@@ -6,7 +6,8 @@
  *   domain's block, with the number of concepts.
  * - Names at a fixed screen size, most connected first; a name whose box
  *   would overlap a title or a name already placed is left out (at most 60).
- *   Drawn for dots, and for pills and cards when their own text is too small.
+ *   Each is centred on its concept (above or below a dot) and kept inside
+ *   its own domain block. Drawn for dots, and for pills and cards when their own text is too small.
  * - The content of the attribute cards in view (name, up to 4 attributes,
  *   what is left out), scaled with the zoom, while 60 or fewer concepts are
  *   in view and the zoom is readable. Otherwise a notice says so.
@@ -25,6 +26,7 @@ import { domainColour } from '../../../theme/brand';
 import { FADED_CLASS, FADED_OPACITY } from '../graph/graphHighlight';
 import { canvasMeasure } from '../graph/graphLabel';
 import { graphFontFamily } from '../graph/graphStyle';
+import { useGraphFullscreenContext } from './graphFullscreen';
 import { ATTRIBUTE_CARD } from './overviewLayout';
 import type { OverviewBlock, OverviewLayout } from './overviewLayout';
 import {
@@ -35,8 +37,12 @@ import {
   NAME_MIN_ZOOM,
   cardFooter,
   conceptsInView,
+  clampNameToBlock,
+  cullLabelOptions,
   cullLabels,
+  fitTitle,
   pickCardRows,
+  titleRoom,
 } from './overviewModel';
 import type { ConceptBoxes, ScreenBox } from './overviewModel';
 
@@ -253,6 +259,7 @@ export function OverviewLayers({ cy, overview, layout, live, ontologyId, onZoomT
   const [frame, setFrame] = useState<Frame | null>(null);
   const [hover, setHover] = useState<{ x: number; y: number; i: number } | null>(null);
   const show = layout.show;
+  const fullscreen = !!useGraphFullscreenContext()?.active;
 
   /** Concepts by importance: most connected first, then by name. */
   const order = useMemo(
@@ -277,6 +284,7 @@ export function OverviewLayers({ cy, overview, layout, live, ontologyId, onZoomT
     let htmlText: boolean | null = null;
     const n = overview.names.length;
     const blocks: OverviewBlock[] = layout.unconnected ? [...layout.blocks, layout.unconnected] : layout.blocks;
+    const blockOf = new Map(layout.blocks.map((b) => [b.domain, b]));
 
     const update = () => {
       handle = 0;
@@ -296,39 +304,33 @@ export function OverviewLayers({ cy, overview, layout, live, ontologyId, onZoomT
         setConceptClass(cy, HTML_TEXT_CLASS, detail);
       }
 
-      // Domain titles: above the top-left corner of each block, never wider than the block.
+      // Domain titles: above the top-left corner of each block; a title may run
+      // up to the next title of its row, loses its count first, then is cut.
+      const shown = blocks
+        .map((b) => ({ b, left: b.x * zoom + pan.x, top: b.y * zoom + pan.y - TITLE_HEIGHT - 2, blockWidth: b.w * zoom }))
+        .filter((t) => t.blockWidth >= TITLE_MIN_BLOCK);
       const titleCandidates: PlacedTitle[] = [];
-      for (const b of blocks) {
-        const blockWidth = b.w * zoom;
-        if (blockWidth < TITLE_MIN_BLOCK) continue;
-        const left = b.x * zoom + pan.x;
-        const top = b.y * zoom + pan.y - TITLE_HEIGHT - 2;
-        if (left > width || left + blockWidth < 0 || top > height || top + TITLE_HEIGHT < 0) continue;
-        const name = b.name.toUpperCase();
-        const count = conceptsText(b.count);
+      shown.forEach((t, index) => {
+        if (t.top > height || t.top + TITLE_HEIGHT < 0 || t.left > width) return;
+        const room = titleRoom(shown, index);
+        if (room < TITLE_MIN_BLOCK) return;
+        const name = t.b.name.toUpperCase();
+        const count = conceptsText(t.b.count);
         // Letter spacing of the title adds about 0.5 px a letter.
         const nameWidth = Math.ceil((measures.title(name) + name.length * 0.5) * MEASURE_SLACK) + 2;
-        const full = nameWidth + 8 + Math.ceil(measures.count(count) * MEASURE_SLACK) + 2;
-        titleCandidates.push({
-          key: `t:${b.domain}`,
-          left,
-          top,
-          width: Math.min(blockWidth, full <= blockWidth ? full : nameWidth),
-          height: TITLE_HEIGHT,
-          name,
-          count,
-          showCount: full <= blockWidth,
-          domain: b.domain,
-        });
-      }
+        const fit = fitTitle(nameWidth, Math.ceil(measures.count(count) * MEASURE_SLACK) + 2, room);
+        if (t.left + fit.width < 0) return;
+        titleCandidates.push({ key: `t:${t.b.domain}`, left: t.left, top: t.top, width: fit.width, height: TITLE_HEIGHT, name, count, showCount: fit.showCount, domain: t.b.domain });
+      });
       const titles = cullLabels(titleCandidates, [], titleCandidates.length);
 
-      // Names at a fixed size: most connected first, the ones that fit.
+      // Names at a fixed size: most connected first, the ones that fit, each
+      // centred on its concept and kept inside its own block.
       let names: PlacedName[] = [];
       if (show === 'dots' || isFar) {
         const visible = new Uint8Array(n);
         for (const i of inView) visible[i] = 1;
-        const candidates: PlacedName[] = [];
+        const candidates: PlacedName[][] = [];
         for (const i of order) {
           if (!visible[i]) continue;
           if (candidates.length >= MAX_NAME_CANDIDATES) break;
@@ -339,11 +341,18 @@ export function OverviewLayers({ cy, overview, layout, live, ontologyId, onZoomT
           }
           const sx = live.x[i] * zoom + pan.x;
           const sy = live.y[i] * zoom + pan.y;
-          // Beside a dot; over the block a pill or card has become.
-          const left = show === 'dots' ? sx + (live.w[i] * zoom) / 2 + 4 : sx - textWidth / 2;
-          candidates.push({ i, left, top: sy - NAME_HEIGHT / 2, width: textWidth, height: NAME_HEIGHT, faded: false });
+          const d = overview.domain[i];
+          const own = layout.linked[i] === 1 || !layout.unconnected ? blockOf.get(d) : layout.unconnected;
+          // A concept dragged out of its block keeps its name on itself.
+          const inside = own && live.x[i] >= own.x && live.x[i] <= own.x + own.w && live.y[i] >= own.y && live.y[i] <= own.y + own.h;
+          const left = clampNameToBlock(sx, textWidth, inside ? { left: own.x * zoom + pan.x, width: own.w * zoom } : null, layout.hubs[d] === i);
+          if (left === null) continue;
+          const box = (top: number): PlacedName => ({ i, left, top, width: textWidth as number, height: NAME_HEIGHT, faded: false });
+          const half = (live.h[i] * zoom) / 2;
+          // Above a dot, else below it; over the block a pill or card has become.
+          candidates.push(show === 'dots' ? [box(sy - half - NAME_HEIGHT - 2), box(sy + half + 2)] : [box(sy - NAME_HEIGHT / 2)]);
         }
-        names = cullLabels(candidates, titles, MAX_NAMES_IN_VIEW).map((name) => ({ ...name, faded: isFaded(cy, name.i) }));
+        names = cullLabelOptions(candidates, titles, MAX_NAMES_IN_VIEW).map((name) => ({ ...name, faded: isFaded(cy, name.i) }));
       }
 
       const cards: PlacedCard[] = detail
@@ -428,7 +437,7 @@ export function OverviewLayers({ cy, overview, layout, live, ontologyId, onZoomT
               overflow: 'hidden',
               textOverflow: 'ellipsis',
             }}
-            style={{ transform: `translate(${name.left}px, ${name.top}px)`, ...(show === 'dots' ? { maxWidth: name.width } : { width: name.width, textAlign: 'center' as const }), opacity: name.faded ? 0.35 : undefined }}
+            style={{ transform: `translate(${name.left}px, ${name.top}px)`, width: name.width, textAlign: 'center', opacity: name.faded ? 0.35 : undefined }}
           >
             {overview.names[name.i]}
           </Box>
@@ -487,7 +496,9 @@ export function OverviewLayers({ cy, overview, layout, live, ontologyId, onZoomT
           variant="outlined"
           sx={{
             position: 'absolute',
-            top: 12,
+            // Bottom centre: clear of the titles of the top row, above the legend
+            // (a strip under the canvas on a phone) and beside the zoom group of full screen.
+            bottom: fullscreen ? { xs: 72, sm: 68 } : { xs: 12, sm: 68 },
             left: '50%',
             transform: 'translateX(-50%)',
             display: 'flex',
@@ -498,7 +509,7 @@ export function OverviewLayers({ cy, overview, layout, live, ontologyId, onZoomT
             px: 1.5,
             py: 0.5,
             width: 'max-content',
-            maxWidth: 'calc(100% - 24px)',
+            maxWidth: fullscreen ? { xs: 'calc(100% - 24px)', sm: 'calc(100% - 232px)' } : 'calc(100% - 24px)',
             bgcolor: alpha(theme.palette.background.paper, 0.96),
           }}
         >

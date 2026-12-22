@@ -79,6 +79,59 @@ export function cullLabels<T extends ScreenBox>(candidates: readonly T[], occupi
   return placed;
 }
 
+/**
+ * Greedy culling with alternatives: each candidate is a list of boxes in
+ * order of preference (for example above the dot, then below it); the first
+ * one that overlaps nothing placed or `occupied` is kept, up to `max`.
+ */
+export function cullLabelOptions<T extends ScreenBox>(candidates: readonly (readonly T[])[], occupied: readonly ScreenBox[] = [], max = MAX_NAMES_IN_VIEW, pad = 2): T[] {
+  const placed: T[] = [];
+  for (const options of candidates) {
+    if (placed.length >= max) break;
+    const fit = options.find((box) => !occupied.some((o) => boxesOverlap(box, o, pad)) && !placed.some((o) => boxesOverlap(box, o, pad)));
+    if (fit) placed.push(fit);
+  }
+  return placed;
+}
+
+/**
+ * Where a name of `width` px, centred on `centre`, starts so that it stays
+ * inside its block (`block.left` to `block.left + block.width`, less `inset`
+ * on each side). Without a block the name is centred on the concept. A name
+ * wider than its block is centred on the block for the block's most connected
+ * concept (`hub`) and left out (null) for every other.
+ */
+export function clampNameToBlock(centre: number, width: number, block: { left: number; width: number } | null, hub: boolean, inset = 2): number | null {
+  const left = centre - width / 2;
+  if (!block) return left;
+  const room = block.width - 2 * inset;
+  if (width > room) return hub ? block.left + (block.width - width) / 2 : null;
+  return Math.min(Math.max(left, block.left + inset), block.left + block.width - inset - width);
+}
+
+/**
+ * The px a title at `boxes[index]` may use: up to the next title that starts
+ * to its right on the same row (tops within `rowTolerance`), less `gap`;
+ * Infinity when it is the last of its row.
+ */
+export function titleRoom(boxes: readonly { left: number; top: number }[], index: number, rowTolerance = 4, gap = 12): number {
+  const own = boxes[index];
+  let next = Infinity;
+  for (let j = 0; j < boxes.length; j += 1) {
+    if (j === index) continue;
+    const other = boxes[j];
+    if (Math.abs(other.top - own.top) <= rowTolerance && other.left > own.left && other.left < next) next = other.left;
+  }
+  return next - own.left - gap;
+}
+
+/** A title in `room` px: with its count when both fit, else the name alone, cut only when it still does not fit. */
+export function fitTitle(nameWidth: number, countWidth: number, room: number, gap = 8): { width: number; showCount: boolean } {
+  const full = nameWidth + gap + countWidth;
+  if (full <= room) return { width: full, showCount: true };
+  return { width: Math.min(nameWidth, room), showCount: false };
+}
+
 /** The attributes a card lists: identifiers first, at most `max`; `more` is how many it leaves out. */
 export function pickCardRows(attributes: readonly ConceptAttribute[], total: number, max = CARD_ATTRIBUTE_ROWS): { rows: ConceptAttribute[]; more: number } {
   const ordered = [...attributes.filter((a) => a.identifier), ...attributes.filter((a) => !a.identifier)];
