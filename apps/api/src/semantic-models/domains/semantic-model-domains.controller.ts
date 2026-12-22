@@ -1,0 +1,99 @@
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
+import { ApiBody, ApiHeader, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Auth } from '../../auth/decorators/auth.decorator';
+import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { PutDomainsDto, SuggestDomainsDto, suggestDomainsSchema } from '../dto/domains.dto';
+import { parseModelVersion } from '../elements/semantic-model-elements.service';
+import { SemanticModelDomainsService } from './semantic-model-domains.service';
+
+/**
+ * SMQ.19 (#482): the business domains of a semantic model. A domain groups
+ * datasets on screen; it is Knecta extension data of the Ossie document.
+ */
+@ApiTags('Semantic Models')
+@Controller('semantic-models/:id/domains')
+export class SemanticModelDomainsController {
+  constructor(private readonly service: SemanticModelDomainsService) {}
+
+  @Get()
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @ApiOperation({
+    summary: 'The business domains of a semantic model and the domain of each dataset',
+    description:
+      '`{ modelVersion, domains: [{ name, description, origin: schema|ai|user, status: suggested|accepted|edited, datasetCount }], ' +
+      'unassignedCount, datasets: [{ name, label, schema, description, domain, reason }] }`. `description` of a dataset is its ' +
+      'first sentence. Requires `semantic_models:read`.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'The domains and the model version' })
+  @ApiResponse({ status: 404, description: 'Model not found' })
+  async get(@Param('id', ParseUUIDPipe) id: string) {
+    return this.service.get(id);
+  }
+
+  @Put()
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @ApiOperation({
+    summary: 'Replace the domains and the dataset assignments in one validated write',
+    description:
+      'The body is the whole wanted state: `{ domains: [{ name, description?, status?, previousName? }], assignments: [{ dataset, domain | null }] }`. ' +
+      '`previousName` renames a domain (its datasets follow). A domain of the model that is not listed is removed and its datasets ' +
+      'become unassigned unless reassigned in the same body (a merge). A dataset not listed keeps its domain. A new domain gets ' +
+      'origin `user` and status `edited`; a changed one becomes `edited`; `status: "accepted"` accepts an unchanged suggested domain. ' +
+      'Names are unique without regard to letter case, at most 60 characters; descriptions at most 300. A domain change never marks ' +
+      'an element edited or an ontology out of date. Requires `semantic_models:write`; audited `semantic_model.domains_changed` (counts only).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiHeader({
+    name: 'If-Match',
+    required: true,
+    description: 'The model version (`modelVersion`) the change is based on. 409 MODEL_VERSION_STALE when it is no longer current, 428 when absent.',
+  })
+  @ApiResponse({ status: 200, description: 'The domains after the change, with the new model version' })
+  @ApiResponse({ status: 404, description: 'Model not found' })
+  @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE or MODEL_EMPTY' })
+  @ApiResponse({ status: 422, description: 'DOMAINS_INVALID with `problems` ([{ pointer, message }]), or OSSIE_SCHEMA_INVALID' })
+  @ApiResponse({ status: 428, description: 'If-Match missing' })
+  async replace(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: PutDomainsDto,
+    @Headers('if-match') ifMatch: string | undefined,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.service.replace(id, body as any, parseModelVersion(ifMatch), userId);
+  }
+
+  @Post('suggest')
+  @HttpCode(HttpStatus.OK)
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
+  @ApiOperation({
+    summary: 'Suggest domains for the stored model (writes nothing)',
+    description:
+      'Runs the domain suggestion of a generation run on the stored model: database schemas first, then one model call (phase `domains`). ' +
+      'Returns the suggestion in the shape of `GET /domains`, with a reason and `currentDomain` per dataset, `assignments`, the `report` ' +
+      '(answer, counts, `fallback` when the call failed and the schema domains were used) and token `usage`. Nothing is saved: apply what you keep with ' +
+      '`PUT /domains`. Spends tokens: 10 per user per minute (429). `report.answer` is `skipped` when `semanticModel.domains.enabled` is off ' +
+      'or the model has fewer than two datasets. Requires `semantic_models:generate`; audited `semantic_model.domains_suggested` (counts only).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'The suggestion' })
+  @ApiResponse({ status: 404, description: 'Model not found' })
+  @ApiResponse({ status: 409, description: 'LLM_NOT_CONFIGURED or MODEL_EMPTY' })
+  @ApiResponse({ status: 429, description: 'Too many suggestions (details.retryAfterSeconds)' })
+  @ApiBody({ type: SuggestDomainsDto, required: false })
+  @ApiResponse({ status: 400, description: 'Invalid request body' })
+  async suggest(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser('id') userId: string,
+    // The body is optional (no body uses the default provider), so it is parsed here
+    @Body() body?: unknown,
+  ) {
+    const parsed = suggestDomainsSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({ message: 'Invalid request body', details: { issues: parsed.error.issues } });
+    }
+    this.service.checkSuggestRateLimit(userId);
+    return this.service.suggest(id, parsed.data, userId);
+  }
+}
