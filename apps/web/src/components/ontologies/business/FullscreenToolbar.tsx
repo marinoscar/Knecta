@@ -2,7 +2,9 @@
  * The graph toolbar in full screen (#467), drawn by `GraphToolbar` into the
  * full-screen frame: one floating row on top (ontology name, entry switch,
  * search, view switch, the view's own tools, "Exit full screen (Esc)") and
- * the zoom group at the bottom right (zoom, fit, re-arrange).
+ * the zoom group at the bottom right (zoom, fit, re-arrange). A view's own
+ * choices (the Overview's Arrange and Show, #512) are switches in the row and,
+ * on a phone, sections of the view menu.
  *
  * On a phone the row holds a view menu (entry, view, auto-hide), a search
  * button that opens the field in the row, and exit; every target is 44 px.
@@ -39,6 +41,8 @@ import {
   Search as SearchIcon,
 } from '@mui/icons-material';
 import type { GraphEntry, GraphViewMode, ToolbarAction } from './GraphToolbar';
+import { ChoiceSwitch, choiceMenuItems } from './ToolbarChoices';
+import type { ToolbarChoice } from './ToolbarChoices';
 import { isTextTarget, useGraphFullscreenContext, useHoldTools } from './graphFullscreen';
 
 export const ENTER_FULLSCREEN_LABEL = 'Full screen (F)';
@@ -58,6 +62,8 @@ export interface FullscreenToolbarProps {
   viewSwitch: ReactNode;
   /** The view's own tools (show every concept, centre here, join labels). */
   actions: ToolbarAction[];
+  /** The view's own choices (the Overview's Arrange and Show). */
+  choices?: ToolbarChoice[];
   /** Zoom in, zoom out, fit, re-arrange. */
   zoomActions: ToolbarAction[];
   countText?: string;
@@ -70,6 +76,20 @@ export interface FullscreenToolbarProps {
 }
 
 function FloatingButton({ action, big }: { action: ToolbarAction; big?: boolean }) {
+  if (action.prominent && !big) {
+    return (
+      <Button
+        size="small"
+        variant="outlined"
+        onClick={action.onClick}
+        disabled={action.disabled}
+        startIcon={<action.Icon fontSize="small" />}
+        sx={{ textTransform: 'none', whiteSpace: 'nowrap', flex: 'none', minHeight: 40 }}
+      >
+        {action.label}
+      </Button>
+    );
+  }
   return (
     <Tooltip title={action.label} placement="left">
       <span>
@@ -147,6 +167,7 @@ export function FullscreenToolbar({
   search,
   viewSwitch,
   actions,
+  choices = [],
   zoomActions,
   countText,
   entry,
@@ -205,6 +226,7 @@ export function FullscreenToolbar({
             <ListItemText>{a.label}</ListItemText>
           </MenuItem>
         ))}
+      {isPhone && choiceMenuItems(choices, closeMenu)}
       {isPhone && views.length > 1 && <ListSubheader>View</ListSubheader>}
       {isPhone &&
         views.length > 1 &&
@@ -270,6 +292,9 @@ export function FullscreenToolbar({
       {entrySwitch}
       {search}
       {viewSwitch}
+      {choices.map((choice) => (
+        <ChoiceSwitch key={choice.key} choice={choice} />
+      ))}
       {actions.map((a) => (
         <FloatingButton key={a.key} action={a} />
       ))}
