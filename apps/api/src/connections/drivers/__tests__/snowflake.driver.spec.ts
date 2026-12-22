@@ -15,6 +15,8 @@ const executed: Executed[] = [];
 const streamed: Array<{ start?: number; end?: number; emitted: number }> = [];
 let table: Record<string, unknown>[] = [];
 let failWith: ((sql: string) => Error | null) | null = null;
+/** Rows per statement; `undefined` falls back to the shared `table`. */
+let answer: ((sql: string) => Record<string, unknown>[] | undefined) | null = null;
 const mockDestroy = jest.fn((cb: (err: Error | null) => void) => cb(null));
 const mockIsValidAsync = jest.fn(async () => true);
 
@@ -52,7 +54,7 @@ const fakeConnection = {
       opts.complete(err, makeStatement());
       return;
     }
-    opts.complete(null, makeStatement(), opts.streamResult ? undefined : table);
+    opts.complete(null, makeStatement(), opts.streamResult ? undefined : (answer?.(opts.sqlText) ?? table));
   },
   destroy: mockDestroy,
   isValidAsync: mockIsValidAsync,
@@ -81,6 +83,7 @@ beforeEach(() => {
   streamed.length = 0;
   table = rowsOf(3);
   failWith = null;
+  answer = null;
 });
 
 describe('SnowflakeDriver.executeReadOnlyQuery', () => {
@@ -173,5 +176,118 @@ describe('SnowflakeSession', () => {
     expect(await session.isAlive()).toBe(false);
     await session.close();
     expect(await session.isAlive()).toBe(false);
+  });
+});
+
+describe('SnowflakeDriver.listTables', () => {
+  const showRows = (tables: Record<string, unknown>[], views: Record<string, unknown>[]) => {
+    answer = (sql) => (sql.startsWith('SHOW TABLES') ? tables : sql.startsWith('SHOW VIEWS') ? views : undefined);
+  };
+
+  it('sends SHOW TABLES then SHOW VIEWS on the qualified schema, on one connection', async () => {
+    showRows([], []);
+    await expect(new SnowflakeDriver().listTables(params, 'DB', 'PUBLIC')).resolves.toEqual([]);
+    expect(executed.map((e) => e.sqlText)).toEqual([
+      'SHOW TABLES IN SCHEMA "DB"."PUBLIC"',
+      'SHOW VIEWS IN SCHEMA "DB"."PUBLIC"',
+    ]);
+    expect(mockCreateConnection).toHaveBeenCalledTimes(1);
+    expect(mockDestroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not read INFORMATION_SCHEMA and sends no binds', async () => {
+    showRows([], []);
+    const execute = jest.spyOn(fakeConnection, 'execute');
+    await new SnowflakeDriver().listTables(params, 'DB', 'PUBLIC');
+    expect(execute).toHaveBeenCalledTimes(2);
+    for (const [opts] of execute.mock.calls) {
+      expect(opts.sqlText).not.toContain('INFORMATION_SCHEMA');
+      expect((opts as { binds?: unknown[] }).binds).toBeUndefined();
+    }
+    execute.mockRestore();
+  });
+
+  it('maps tables and views, with a row count for tables only', async () => {
+    showRows(
+      [
+        { name: 'A_ORDERS', schema_name: 'PUBLIC', rows: '42' },
+        { name: 'B_EMPTY', schema_name: 'PUBLIC', rows: 0 },
+        { name: 'C_EXTERNAL', schema_name: 'PUBLIC', rows: null },
+        { name: 'D_UNKNOWN', schema_name: 'PUBLIC' },
+      ],
+      [{ name: 'E_VIEW', schema_name: 'PUBLIC', rows: 7 }],
+    );
+    const result = await new SnowflakeDriver().listTables(params, 'DB', 'PUBLIC');
+    expect(result).toEqual([
+      { name: 'A_ORDERS', schema: 'PUBLIC', database: 'DB', type: 'TABLE', rowCountEstimate: 42 },
+      { name: 'B_EMPTY', schema: 'PUBLIC', database: 'DB', type: 'TABLE', rowCountEstimate: 0 },
+      { name: 'C_EXTERNAL', schema: 'PUBLIC', database: 'DB', type: 'TABLE', rowCountEstimate: undefined },
+      { name: 'D_UNKNOWN', schema: 'PUBLIC', database: 'DB', type: 'TABLE', rowCountEstimate: undefined },
+      { name: 'E_VIEW', schema: 'PUBLIC', database: 'DB', type: 'VIEW', rowCountEstimate: undefined },
+    ]);
+  });
+
+  it('falls back to the requested schema when a row has no schema_name', async () => {
+    showRows([{ name: 'T' }], [{ name: 'V', schema_name: null }]);
+    const result = await new SnowflakeDriver().listTables(params, 'DB', 'Sales');
+    expect(result.map((t) => t.schema)).toEqual(['Sales', 'Sales']);
+  });
+
+  it('sorts tables and views together by name, a table before a view of the same name', async () => {
+    showRows(
+      [{ name: 'delta' }, { name: 'BETA' }, { name: 'SAME' }],
+      [{ name: 'SAME' }, { name: 'ALPHA' }, { name: 'CHARLIE' }],
+    );
+    const result = await new SnowflakeDriver().listTables(params, 'DB', 'PUBLIC');
+    expect(result.map((t) => `${t.name}:${t.type}`)).toEqual([
+      'ALPHA:VIEW',
+      'BETA:TABLE',
+      'CHARLIE:VIEW',
+      'SAME:TABLE',
+      'SAME:VIEW',
+      'delta:TABLE',
+    ]);
+  });
+
+  it.each([
+    ['a double quote', 'My"DB', 'od"d', '"My""DB"."od""d"'],
+    ['lower case', 'analytics', 'sales', '"analytics"."sales"'],
+    ['a space', 'My DB', 'Raw Data', '"My DB"."Raw Data"'],
+    ['a hyphen', 'my-db', 'raw-data', '"my-db"."raw-data"'],
+  ])('quotes a name with %s as given', async (_label, database, schema, target) => {
+    showRows([{ name: 'T' }], []);
+    const result = await new SnowflakeDriver().listTables(params, database, schema);
+    expect(executed.map((e) => e.sqlText)).toEqual([
+      `SHOW TABLES IN SCHEMA ${target}`,
+      `SHOW VIEWS IN SCHEMA ${target}`,
+    ]);
+    expect(result).toEqual([expect.objectContaining({ database, schema })]);
+  });
+
+  it.each(['SHOW TABLES', 'SHOW VIEWS'])('destroys the connection and propagates the error when %s fails', async (statement) => {
+    const error = new Error('SQL compilation error: Schema does not exist or not authorized.');
+    failWith = (sql) => (sql.startsWith(statement) ? error : null);
+    await expect(new SnowflakeDriver().listTables(params, 'DB', 'PUBLIC')).rejects.toBe(error);
+    expect(mockDestroy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SnowflakeDriver.listSchemas', () => {
+  it('quotes the database as given and leaves out INFORMATION_SCHEMA', async () => {
+    answer = () => [{ name: 'INFORMATION_SCHEMA' }, { name: 'PUBLIC' }, { name: 'Raw Data' }];
+    const result = await new SnowflakeDriver().listSchemas(params, 'my "odd" db');
+    expect(executed.map((e) => e.sqlText)).toEqual(['SHOW SCHEMAS IN DATABASE "my ""odd"" db"']);
+    expect(result).toEqual([
+      { name: 'PUBLIC', database: 'my "odd" db' },
+      { name: 'Raw Data', database: 'my "odd" db' },
+    ]);
+    expect(mockDestroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('destroys the connection and propagates the error when the statement fails', async () => {
+    const error = new Error('Database does not exist or not authorized.');
+    failWith = () => error;
+    await expect(new SnowflakeDriver().listSchemas(params, 'DB')).rejects.toBe(error);
+    expect(mockDestroy).toHaveBeenCalledTimes(1);
   });
 });
