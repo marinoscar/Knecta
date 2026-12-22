@@ -99,11 +99,33 @@ export function UnmappedConceptsNotice({ ontologyId, unmapped, onMapped }: Unmap
 
   return (
     <Box data-testid="unmapped-concepts-notice">
-      <Alert severity="warning" role="status" sx={{ overflowWrap: 'anywhere', '& .MuiAlert-message': { minWidth: 0, flex: 1 } }}>
-        <AlertTitle>{unmappedNoticeTitle(unmapped)}</AlertTitle>
-        <Typography variant="body2" component="p">
-          {UNMAPPED_NOTICE_BODY}
-        </Typography>
+      {/* Compact below `sm`: no icon, small secondary text, the action across the width. From `sm` the action sits beside the text. */}
+      <Alert
+        severity="warning"
+        role="status"
+        sx={{
+          overflowWrap: 'anywhere',
+          py: { xs: 0.25, sm: 0.5 },
+          px: { xs: 1.5, sm: 2 },
+          alignItems: 'center',
+          '& .MuiAlert-icon': { display: { xs: 'none', sm: 'flex' } },
+          '& .MuiAlert-message': {
+            minWidth: 0,
+            flex: 1,
+            display: 'flex',
+            flexDirection: { xs: 'column', sm: 'row' },
+            alignItems: { xs: 'stretch', sm: 'center' },
+            columnGap: 2,
+            rowGap: 1,
+          },
+        }}
+      >
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <AlertTitle sx={{ m: 0, typography: { xs: 'subtitle2', sm: 'subtitle1' }, fontWeight: 600 }}>{unmappedNoticeTitle(unmapped)}</AlertTitle>
+          <Typography component="p" sx={{ typography: { xs: 'caption', sm: 'body2' }, m: 0 }}>
+            {UNMAPPED_NOTICE_BODY}
+          </Typography>
+        </Box>
         <Button
           variant="outlined"
           color="inherit"
@@ -111,7 +133,7 @@ export function UnmappedConceptsNotice({ ontologyId, unmapped, onMapped }: Unmap
           disabled={busy}
           aria-busy={busy}
           startIcon={busy ? <CircularProgress size={16} color="inherit" aria-hidden /> : <MapIcon aria-hidden />}
-          sx={{ mt: 1, minHeight: 44 }}
+          sx={{ flex: 'none', minHeight: 44, width: { xs: '100%', sm: 'auto' }, whiteSpace: 'nowrap' }}
         >
           {busy ? 'Mapping...' : MAP_UNMAPPED_ACTION}
         </Button>

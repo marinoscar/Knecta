@@ -126,6 +126,11 @@ export interface OntologyGraphPanelProps {
   ontologyName?: string;
   /** Told when full screen starts or ends (the page hides its header and tabs). */
   onFullscreenChange?: (active: boolean) => void;
+  /**
+   * The height in px of the notice above the view (#508), 0 without one: the page
+   * grows its panel by it, so the view keeps the height it has without the notice.
+   */
+  onNoticeHeightChange?: (height: number) => void;
 }
 
 function Centered({ children }: { children: React.ReactNode }) {
@@ -154,6 +159,7 @@ function GraphPanelBody({
   onMetricGroupClick,
   physicalSelectedId,
   onPhysicalSelectionChange,
+  onNoticeHeightChange,
 }: Omit<OntologyGraphPanelProps, 'ontologyName' | 'onFullscreenChange'>) {
   const [params, setParams] = useSearchParams();
   const { isPhone } = useBreakpoint();
@@ -386,6 +392,21 @@ function GraphPanelBody({
     setDrawerKey((k) => k + 1);
   }, []);
   const fullscreen = useGraphFullscreenContext()?.active ?? false;
+  // The notice's slot is measured and told to the page, which grows the panel by it.
+  const [noticeSlot, setNoticeSlot] = useState<HTMLElement | null>(null);
+  const noticeHeightRef = useRef(onNoticeHeightChange);
+  noticeHeightRef.current = onNoticeHeightChange;
+  useEffect(() => {
+    if (!noticeSlot) return undefined;
+    const report = () => noticeHeightRef.current?.(Math.ceil(noticeSlot.getBoundingClientRect().height));
+    report();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(report);
+    observer?.observe(noticeSlot);
+    return () => {
+      observer?.disconnect();
+      noticeHeightRef.current?.(0);
+    };
+  }, [noticeSlot]);
   const handleDownload = useCallback(
     (choice: DownloadChoice) => {
       setDownloadError(null);
@@ -601,7 +622,11 @@ function GraphPanelBody({
   const unmapped = canWrite && !fullscreen ? (summary?.status.none ?? 0) : 0;
   const frame = (content: ReactNode) => (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <Box sx={{ flex: 'none', display: fullscreen ? 'none' : 'block', '&:not(:empty)': { px: { xs: 1, sm: 1.5 }, pt: { xs: 1, sm: 1.5 } } }}>
+      <Box
+        ref={setNoticeSlot}
+        data-testid="graph-notice-slot"
+        sx={{ flex: 'none', display: fullscreen ? 'none' : 'block', '&:not(:empty)': { px: { xs: 1, sm: 1.5 }, pt: { xs: 1, sm: 1.5 } } }}
+      >
         {canWrite && <UnmappedConceptsNotice ontologyId={ontologyId} unmapped={unmapped} onMapped={handleMapped} />}
       </Box>
       <Box sx={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>

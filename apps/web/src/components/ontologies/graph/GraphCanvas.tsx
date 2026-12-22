@@ -435,7 +435,8 @@ export function GraphCanvas({
                   key={item.key}
                   data-legend={item.key}
                   tabIndex={item.help ? 0 : undefined}
-                  sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
+                  // The legend lets the pointer through to the graph; an entry with help takes it, for its tooltip.
+                  sx={{ display: 'flex', alignItems: 'center', gap: 1, pointerEvents: item.help ? 'auto' : undefined }}
                 >
                   <Swatch swatch={item.swatch} />
                   <Typography variant="caption" color="text.primary">
