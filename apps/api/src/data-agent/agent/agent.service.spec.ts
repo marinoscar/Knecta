@@ -21,7 +21,14 @@ jest.mock('./graph', () => ({
   buildDataAgentGraph: jest.fn(),
 }));
 
+// The real run-context builder, as a jest.fn so one test can make it throw (DIAG.1)
+jest.mock('../diagnostics/build-run-context', () => {
+  const actual = jest.requireActual('../diagnostics/build-run-context');
+  return { ...actual, buildRunContext: jest.fn(actual.buildRunContext) };
+});
+
 import { buildDataAgentGraph } from './graph';
+import { buildRunContext } from '../diagnostics/build-run-context';
 import { DEFAULT_GUARD_SETTINGS, DEFAULT_VALUE_INDEX_DENY_PATTERNS } from '../../common/schemas/settings.schema';
 
 describe('DataAgentAgentService', () => {
@@ -956,13 +963,66 @@ describe('DataAgentAgentService', () => {
       expect(mockDataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
         mockMessageId,
         '',
-        { error: 'Graph execution failed' },
+        expect.objectContaining({ error: 'Graph execution failed', diagnostics: expect.anything() }),
         'failed',
       );
 
       expect(onEvent).toHaveBeenCalledWith({
         type: 'message_error',
         message: 'Graph execution failed',
+      });
+    });
+
+    describe('metadata.diagnostics (DIAG.1, #515)', () => {
+      const finished = () =>
+        mockGraph.invoke.mockResolvedValue({
+          plan: { complexity: 'simple', steps: [] },
+          explainerOutput: {
+            narrative: 'PRIVATE_ANSWER',
+            dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
+            caveats: [],
+            charts: [],
+          },
+          verificationReport: { status: 'skipped', passed: false, checks: [], diagnosis: '', recommendedTarget: null },
+          toolCalls: [],
+          tokensUsed: { prompt: 0, completion: 0, total: 0 },
+        });
+
+      it('stores the run context and the derived signals on a finished Standard answer', async () => {
+        finished();
+        await service.executeAgent(mockChatId, mockMessageId, 'PRIVATE_QUESTION', mockUserId, jest.fn());
+        const [, , metadata, status] = mockDataAgentService.updateAssistantMessage.mock.calls[0];
+        const { diagnostics } = metadata as any;
+        expect(status).toBe('complete');
+        expect(diagnostics.context).toMatchObject({
+          schemaVersion: 1,
+          mode: 'standard',
+          provider: 'openai',
+          modelsByPhase: { sql: { model: 'mock-model-sql', reasoningEffort: 'medium' } },
+          settings: { agentConfig: null },
+        });
+        expect(diagnostics.context.settings.dataAgent.valueIndex.denyPatternsCount).toBe(
+          DEFAULT_VALUE_INDEX_DENY_PATTERNS.length,
+        );
+        expect(diagnostics.signals).toContainEqual({ code: 'check_inconclusive', phase: 'verifier', name: 'verification_skipped' });
+        expect(JSON.stringify(diagnostics)).not.toMatch(/PRIVATE_QUESTION|PRIVATE_ANSWER/);
+      });
+
+      it('does not fail the answer when the diagnostics cannot be built: the metadata is stored without them', async () => {
+        finished();
+        const spy = (buildRunContext as jest.Mock).mockImplementationOnce(() => {
+          throw new Error('boom');
+        });
+        const onEvent = jest.fn();
+        await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent);
+        expect(spy).toHaveBeenCalled();
+        const [, content, metadata, status] = mockDataAgentService.updateAssistantMessage.mock.calls[0];
+        expect(content).toBe('PRIVATE_ANSWER');
+        expect(status).toBe('complete');
+        expect(metadata).toHaveProperty('verificationReport');
+        expect(metadata).not.toHaveProperty('diagnostics');
+        expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'message_complete' }));
+        expect(onEvent).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'message_error' }));
       });
     });
 
@@ -1232,7 +1292,7 @@ describe('DataAgentAgentService', () => {
       expect(mockDataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
         mockMessageId,
         expect.stringContaining('No datasets found'),
-        { error: 'no_datasets' },
+        expect.objectContaining({ error: 'no_datasets', diagnostics: expect.anything() }),
         'complete',
       );
 

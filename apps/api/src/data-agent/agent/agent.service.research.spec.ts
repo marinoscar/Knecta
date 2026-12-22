@@ -244,6 +244,23 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(registry.size).toBe(0);
   });
 
+  it('stores metadata.diagnostics with context and signals on a finished research answer (DIAG.1, #515)', async () => {
+    invoke.mockResolvedValueOnce(
+      runResult({ report: { ...runResult().report, report: { ...report, stoppedBy: 'maxQueries' } } }),
+    );
+    await run('deep_research');
+    const [, , metadata, status] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
+    expect(status).toBe('complete');
+    expect(metadata.diagnostics.context).toMatchObject({
+      schemaVersion: 1,
+      mode: 'deep_research',
+      provider: 'openai',
+      modelsByPhase: { default: { model: 'm' } },
+      settings: { dataAgent: { research: { enabled: true } } },
+    });
+    expect(metadata.diagnostics.signals).toContainEqual({ code: 'budget_exhausted', name: 'maxQueries' });
+  });
+
   it('registers the run so "Answer now" aborts its signal', async () => {
     invoke.mockImplementationOnce(async () => {
       expect(researchDeps.signal.aborted).toBe(false);
@@ -267,7 +284,11 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(dataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
       messageId,
       expect.stringContaining('Deep research is switched off'),
-      { error: 'RESEARCH_DISABLED', mode: 'deep_research' },
+      expect.objectContaining({
+        error: 'RESEARCH_DISABLED',
+        mode: 'deep_research',
+        diagnostics: expect.objectContaining({ context: expect.objectContaining({ mode: 'deep_research' }) }),
+      }),
       'failed',
     );
     expect(events.at(-1)).toMatchObject({ type: 'message_error', code: 'RESEARCH_DISABLED' });
@@ -316,6 +337,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(content).toContain('while scoping the research');
     expect(metadata).toMatchObject({ mode: 'deep_research', error: 'llm_timeout', reason: 'llm_timeout', failedPhase: 'research_scope' });
     expect(events.at(-1)).toMatchObject({ type: 'message_error', code: 'llm_timeout', phase: 'research_scope' });
+    expect((metadata as any).diagnostics.signals).toContainEqual({ code: 'llm_timeout', phase: 'research_scope' });
     expect(events.filter((e) => e.type === 'activity').map((e) => e.kind)).toEqual(
       expect.arrayContaining(['llm_sent', 'llm_timeout']),
     );
