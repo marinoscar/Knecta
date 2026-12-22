@@ -586,6 +586,38 @@ export const dataAgentLlmSettingsSchema = z.object({
 
 export type DataAgentLlmSettings = z.infer<typeof dataAgentLlmSettingsSchema>;
 
+/**
+ * Diagnostics (epic #514, DIAG.3 #517): the owner of a chat can download the
+ * diagnostics of an answer or of the whole chat. Off: both download routes
+ * answer 404 and `GET /api/data-agent/features` reports `diagnostics: { enabled: false }`.
+ * Recording `metadata.diagnostics` does not depend on this switch.
+ *
+ * `retentionDays` (DIAG.5, #519): the LLM traces of Data Agent answers
+ * (`llm_traces` rows with a `message_id`) are deleted once older than this
+ * many days, with `metadata.activity` of the same messages. 0 keeps
+ * everything; otherwise 7-3650. Retention does not depend on `enabled`:
+ * it is about storage, not about the downloads.
+ */
+export const DIAGNOSTICS_RETENTION_DAYS_DEFAULT = 90;
+export const DIAGNOSTICS_RETENTION_DAYS_MIN = 7;
+export const DIAGNOSTICS_RETENTION_DAYS_MAX = 3650;
+
+export const diagnosticsRetentionDaysSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(DIAGNOSTICS_RETENTION_DAYS_MAX)
+  .refine((v) => v === 0 || v >= DIAGNOSTICS_RETENTION_DAYS_MIN, {
+    message: `retentionDays is 0 (keep everything) or ${DIAGNOSTICS_RETENTION_DAYS_MIN}-${DIAGNOSTICS_RETENTION_DAYS_MAX}`,
+  });
+
+export const diagnosticsSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  retentionDays: diagnosticsRetentionDaysSchema.default(DIAGNOSTICS_RETENTION_DAYS_DEFAULT),
+});
+
+export type DiagnosticsSettings = z.infer<typeof diagnosticsSettingsSchema>;
+
 export const dataAgentSettingsSchema = z.object({
   grounding: groundingSettingsSchema.default({}),
   conversation: conversationSettingsSchema.default({}),
@@ -599,6 +631,7 @@ export const dataAgentSettingsSchema = z.object({
   research: researchSettingsSchema.default({}),
   activity: activitySettingsSchema.default({}),
   llm: dataAgentLlmSettingsSchema.default({}),
+  diagnostics: diagnosticsSettingsSchema.default({}),
 });
 
 export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
@@ -617,6 +650,12 @@ export const dataAgentSettingsPatchSchema = z.object({
   research: researchSettingsPatchSchema.optional(),
   activity: activitySettingsPatchSchema.optional(),
   llm: z.object({ callTimeoutSeconds: dataAgentLlmSettingsSchema.shape.callTimeoutSeconds.optional() }).optional(),
+  diagnostics: z
+    .object({
+      enabled: z.boolean().optional(),
+      retentionDays: diagnosticsRetentionDaysSchema.optional(),
+    })
+    .optional(),
 });
 
 /**

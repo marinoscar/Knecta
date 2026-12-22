@@ -3,7 +3,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../../utils/test-utils';
 import { LlmTracesSection } from '../../../components/data-agent/LlmTracesSection';
-import type { DataAgentStreamEvent } from '../../../types';
+import type { DataAgentStreamEvent, LlmTraceRecord } from '../../../types';
 import * as api from '../../../services/api';
 
 // Mock the API
@@ -342,5 +342,63 @@ describe('LlmTracesSection', () => {
 
       expect(api.getMessageTraces).not.toHaveBeenCalled();
     });
+  });
+});
+
+// Traces deleted by retention (DIAG.5, shown since #520).
+describe('LlmTracesSection with purged traces', () => {
+  const left: LlmTraceRecord = {
+    id: 'trace-1',
+    messageId: 'msg-123',
+    phase: 'planner',
+    callIndex: 0,
+    stepId: null,
+    purpose: 'Plan the answer',
+    provider: 'openai',
+    model: 'gpt-4',
+    temperature: null,
+    reasoningEffort: null,
+    structuredOutput: true,
+    promptMessages: [],
+    responseContent: 'ok',
+    promptTokens: 1,
+    completionTokens: 1,
+    totalTokens: 2,
+    toolCalls: null,
+    durationMs: 100,
+    startedAt: '2026-12-01T00:00:00Z',
+    completedAt: '2026-12-01T00:00:01Z',
+    error: null,
+  } as unknown as LlmTraceRecord;
+
+  const renderHistory = (traces: LlmTraceRecord[], tracesPurged?: { retentionDays?: number }) =>
+    render(<LlmTracesSection streamEvents={[]} isLiveMode={false} historyTraces={traces} tracesPurged={tracesPurged} />);
+
+  it.each([
+    [{ retentionDays: 90 }, 'Traces deleted after 90 days'],
+    [{ retentionDays: 1 }, 'Traces deleted after 1 day'],
+    [{}, 'Traces deleted after the retention period'],
+  ])('says %o instead of "No LLM calls recorded" when none are left', (purged, text) => {
+    renderHistory([], purged);
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.queryByText('No LLM calls recorded')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('traces-purged-note')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [{ retentionDays: 30 }, 'Traces deleted after 30 days. What is left is listed below.'],
+    [{}, 'Traces deleted after the retention period. What is left is listed below.'],
+  ])('shows the note above the traces that are left (%o)', (purged, text) => {
+    renderHistory([left], purged);
+    expect(screen.getByTestId('traces-purged-note')).toHaveTextContent(text);
+    expect(screen.getByText('Plan the answer')).toBeInTheDocument();
+  });
+
+  it('has no note for traces that were not purged, nor in live mode', () => {
+    const { unmount } = renderHistory([left]);
+    expect(screen.queryByTestId('traces-purged-note')).not.toBeInTheDocument();
+    unmount();
+    render(<LlmTracesSection streamEvents={[]} isLiveMode tracesPurged={{ retentionDays: 30 }} />);
+    expect(screen.queryByText(/Traces deleted/)).not.toBeInTheDocument();
   });
 });

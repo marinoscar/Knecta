@@ -248,6 +248,59 @@ describe('SystemSettingsService', () => {
       expect(mockPrisma.ontologyFieldValue.deleteMany).not.toHaveBeenCalled();
     });
 
+    it('should keep dataAgent.diagnostics when a patch changes another block, and change it on its own (DIAG.3, #517)', async () => {
+      const stored = {
+        ...mockSystemSettings,
+        value: { ...DEFAULT_SYSTEM_SETTINGS, dataAgent: { diagnostics: { enabled: false } } } as any,
+      };
+      mockPrisma.systemSettings.findUnique.mockResolvedValue(stored as any);
+      (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({
+        ...stored,
+        value: data.value,
+        version: 2,
+      }));
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+      const written = (n: number) => (mockPrisma.systemSettings.update.mock.calls[n][0] as any).data.value.dataAgent;
+
+      // Another block: the switch-off stays
+      const other = await service.patchSettings({ dataAgent: { grounding: { maxDatasets: 20 } } } as any, mockUserId);
+      expect(written(0).diagnostics).toEqual({ enabled: false, retentionDays: 90 });
+      expect(other.dataAgent.diagnostics).toEqual({ enabled: false, retentionDays: 90 });
+
+      // An empty diagnostics block changes nothing
+      await service.patchSettings({ dataAgent: { diagnostics: {} } } as any, mockUserId);
+      expect(written(1).diagnostics).toEqual({ enabled: false, retentionDays: 90 });
+
+      // The block on its own: the other blocks keep their values
+      const on = await service.patchSettings({ dataAgent: { diagnostics: { enabled: true } } } as any, mockUserId);
+      expect(written(2).diagnostics).toEqual({ enabled: true, retentionDays: 90 });
+      expect(on.dataAgent.diagnostics).toEqual({ enabled: true, retentionDays: 90 });
+      expect(on.dataAgent.grounding).toEqual({ maxDatasets: 12, schemaTokenBudget: 30000 });
+
+      // DIAG.5 (#519): the retention period alone keeps the switch
+      await service.patchSettings({ dataAgent: { diagnostics: { retentionDays: 0 } } } as any, mockUserId);
+      expect(written(3).diagnostics).toEqual({ enabled: false, retentionDays: 0 });
+    });
+
+    it('should return the retention period as stored, not resolved (DIAG.5, #519)', async () => {
+      const stored = (dataAgent: unknown) =>
+        mockPrisma.systemSettings.findUnique.mockResolvedValue({
+          ...mockSystemSettings,
+          value: { ...DEFAULT_SYSTEM_SETTINGS, dataAgent } as any,
+        } as any);
+
+      // An invalid sibling key: getSettings() would answer 90, the stored 0 must win
+      stored({ diagnostics: { retentionDays: 0 }, grounding: { maxDatasets: 0 } });
+      await expect(service.getStoredRetentionDays()).resolves.toBe(0);
+      stored({ diagnostics: { retentionDays: 3 } });
+      await expect(service.getStoredRetentionDays()).resolves.toBe(3);
+      stored(undefined);
+      await expect(service.getStoredRetentionDays()).resolves.toBeUndefined();
+      mockPrisma.systemSettings.findUnique.mockResolvedValue(null);
+      await expect(service.getStoredRetentionDays()).resolves.toBeUndefined();
+      expect(mockPrisma.systemSettings.create).not.toHaveBeenCalled();
+    });
+
     it('should turn the business ontology switch on with a patch (BO.13), keeping the other blocks', async () => {
       (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({
         ...mockSystemSettings,

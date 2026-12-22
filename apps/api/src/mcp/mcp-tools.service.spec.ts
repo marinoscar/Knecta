@@ -320,6 +320,26 @@ describe('McpToolsService', () => {
       expect(JSON.stringify(notifications)).not.toContain('PRIVATE_THINKING');
     });
 
+    it('returns no diagnostics: metadata.diagnostics never reaches the MCP answer (DIAG.1, #515)', async () => {
+      const diagnostics = {
+        context: { schemaVersion: 1, commit: 'PRIVATE_COMMIT', settings: {} },
+        signals: [{ code: 'repair_used' }],
+      };
+      for (const metadata of [
+        { diagnostics, dataLineage: { datasets: ['orders'], joins: [], timeWindow: null, filters: [], grain: '', rowCount: 1 } },
+        { diagnostics, clarificationQuestions: [{ question: 'Which year?', assumption: '2026' }] },
+        { diagnostics, cannotAnswer: { reason: 'no_matching_data' } },
+        { diagnostics, mode: 'deep_research', research: { report: { answer: 'EU', findings: [], unanswered: [], assumptions: [], stoppedBy: null } } },
+      ]) {
+        agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+          onEvent({ type: 'message_complete', status: 'complete', content: 'Ten.', metadata });
+        });
+        const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Ten?' }, {});
+        expect(result.isError).toBeUndefined();
+        expect(JSON.stringify(result)).not.toMatch(/diagnostics|PRIVATE_COMMIT|repair_used/);
+      }
+    });
+
     it('creates a chat named with the client, sends progress and returns the answer', async () => {
       agent.executeAgent.mockImplementation(
         async (_c: string, _m: string, _q: string, _u: string, onEvent: (e: any) => void) => {

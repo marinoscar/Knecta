@@ -269,7 +269,7 @@ jobs:
         # Each spec makes, migrates and drops its own database.
         run: >-
           npx jest --config ./test/jest.config.js -w 1
-          auth-password-lifecycle.pg auth-first-admin-sso.pg auth-mixed-mode.pg auth-upgrade.pg
+          auth-password-lifecycle.pg auth-first-admin-sso.pg auth-mixed-mode.pg auth-upgrade.pg trace-retention.pg
         working-directory: apps/api
         env:
           AUTH_E2E_IT: '1'

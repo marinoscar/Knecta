@@ -54,10 +54,11 @@ export class DataAgentController {
     summary: 'Which Data Agent features are on',
     description:
       'For any user who can use the Data Agent (system settings need system_settings:read): web search ' +
-      '(features.webSearchEnabled), Deep research (dataAgent.research.enabled) and suggestions (dataAgent.suggestions.enabled). ' +
+      '(features.webSearchEnabled), Deep research (dataAgent.research.enabled), suggestions (dataAgent.suggestions.enabled) ' +
+      'and the diagnostics downloads (dataAgent.diagnostics.enabled). ' +
       'The web app hides the Deep research control when research.enabled is false.',
   })
-  @ApiResponse({ status: 200, description: '{ webSearch: { enabled }, research: { enabled }, suggestions: { enabled } }' })
+  @ApiResponse({ status: 200, description: '{ webSearch: { enabled }, research: { enabled }, suggestions: { enabled }, diagnostics: { enabled } }' })
   async getFeatures() {
     return this.dataAgentService.getFeatures();
   }

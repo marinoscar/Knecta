@@ -52,6 +52,8 @@ interface ChatViewProps {
   /** The activity log's open state while an answer runs, remembered per user (DA5.2). */
   activityLogOpen?: boolean;
   onActivityLogOpenChange?: (open: boolean) => void;
+  /** `features.diagnostics.enabled` (DIAG.6): the header offers "Download chat diagnostics", except on a benchmark trial chat. */
+  diagnosticsEnabled?: boolean;
 }
 
 /** Sub-question texts of a stored research brief, for its rebuilt activity log. */
@@ -88,6 +90,7 @@ export function ChatView({
   onStop,
   activityLogOpen,
   onActivityLogOpenChange,
+  diagnosticsEnabled = false,
 }: ChatViewProps) {
   const theme = useTheme();
   const { hasPermission } = usePermissions();
@@ -167,6 +170,7 @@ export function ChatView({
         chatListCollapsed={chatListCollapsed}
         onShowChatList={onShowChatList}
         showChatListButtonRef={showChatListButtonRef}
+        diagnosticsEnabled={diagnosticsEnabled && !isBenchmarkChat}
       />
 
       {/* Messages */}

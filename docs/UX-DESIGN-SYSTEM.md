@@ -779,6 +779,7 @@ Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration",
 | AI | Semantic models | How semantic models are generated; the domain suggestion switch and limit (SMQ.21). | `SchemaOutlined` | `/admin/settings/semantic-models` | `system_settings:read` (saving needs `system_settings:write`) |
 | AI | AI clients (MCP) | Let ChatGPT, Claude and Copilot connect over MCP, and manage their OAuth clients. | `ExtensionOutlined` | `/admin/settings/ai-clients` | `oauth_clients:read` |
 | AI | Benchmarks | Measure the Data Agent and the ontology behind it. | `FactCheckOutlined` | `/admin/settings/benchmarks` | `benchmarks:read` (Run checks, New benchmark and Install need `benchmarks:run`; Install also `ontologies:write`) |
+| AI | Diagnostics | Find and export what the Data Agent did for each answer. | `TroubleshootOutlined` | `/admin/settings/diagnostics` | `data_agent:diagnostics` |
 | Platform | Interface | Interface options for every user. | `DashboardCustomizeOutlined` | `/admin/settings/interface` | `system_settings:read` |
 | Platform | Feature flags | Switch features on or off for everyone. | `FlagOutlined` | `/admin/settings/feature-flags` | `system_settings:read` |
 | Platform | Advanced (JSON) | Edit the raw system settings object. | `CodeOutlined` | `/admin/settings/advanced` | `system_settings:read` |
@@ -956,6 +957,7 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/admin/settings/benchmarks/:id` | `BenchmarkDetailPage` | `RequireSettingsCard` (Benchmarks card) | One benchmark: summary, leaderboard, charts, questions, trials (§9.7h) |
 | `/admin/settings/benchmarks/:id/compare/:baseline` | `BenchmarkComparePage` | `RequireSettingsCard` (Benchmarks card); Set as baseline needs `benchmarks:run` | Deltas against a baseline, fixed and broken questions (§9.7i) |
 | `/admin/settings/benchmarks/:id/trials/:trialId` | `BenchmarkTrialPage` | `RequireSettingsCard` (Benchmarks card); the full trace needs `data_agent:read` | One trial: checks, SQL, grounding, model calls (§9.7j) |
+| `/admin/settings/diagnostics` | `DiagnosticsPage` | `RequireSettingsCard` | The answers of one ontology, row downloads and export (§9.7k); ontology, filters and page live in the address |
 | `/admin/settings/interface` | `InterfaceSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/feature-flags` | `FeatureFlagsPage` | `RequireSettingsCard` | |
 | `/admin/settings/advanced` | `AdvancedSettingsPage` | `RequireSettingsCard` | |
@@ -1328,7 +1330,7 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 **Chat header** (`components/data-agent/ChatHeader.tsx`):
 
 - The chat's title as the page's `<h1>` (two lines, then truncated), then "Asking {ontology} · started {when}"; the ontology name is a link.
-- Labelled **Insights** (a toggle, `aria-pressed`) and **Share** buttons, then a **More** menu (`aria-label="More actions"`): Rename, Preferences, Delete. No delete control sits outside the menu, and Delete confirms through `useConfirm` ("Delete conversation?").
+- Labelled **Insights** (a toggle, `aria-pressed`) and **Share** buttons, then a **More** menu (`aria-label="More actions"`): Rename, Preferences, Download chat diagnostics (only while diagnostics downloads are on, and not on a benchmark trial chat; §9.5b), Delete. No delete control sits outside the menu, and Delete confirms through `useConfirm` ("Delete conversation?").
 - Below `sm`, Insights and Share move into the More menu. Below `md`, where there is no rail, a back arrow ("Back to chats") leads to `/agent`.
 - While the chat list is hidden, a **Show chat list** button leads the header, before the title.
 
@@ -1432,6 +1434,27 @@ When no ontology is ready, `/agent` shows home's first-run guidance instead (§9
 <td align="center"><b>Chats, phone, dark</b><br><img src="ux/screenshots/web-chats-phone-dark.png" width="200" alt="Chats, phone, dark"></td>
 </tr>
 </table>
+
+### 9.5b Diagnostics download menu
+
+One menu (`components/diagnostics/DiagnosticsDownloadMenu.tsx`) serves every diagnostics download, so the choice looks the same everywhere. Behaviour and contents of the files: `docs/specs/DATA_AGENT.md` §17.
+
+It has two parts, top to bottom:
+
+1. **Contents**: two radio items. **Safe to share** ("Data values removed") is selected every time the menu opens. **Full** ("The stored record, unchanged") shows an inline warning `Alert` under the two items: "A full file can hold data values. Share it only with people who may see the data." There is no confirmation dialog.
+2. **Download as**: one item per format. Choosing one closes the menu and starts the download.
+
+| Entry point | Who | Formats |
+|---|---|---|
+| **Download diagnostics** button in the header of the Insights panel, for the answer shown | Chat owner | JSON, Markdown |
+| **Download chat diagnostics** in the chat header's More menu (opens the menu at the More button) | Chat owner | JSON Lines, Markdown |
+| Download icon on a row of Administration > Diagnostics (§9.7k) | `data_agent:diagnostics` | JSON, Markdown |
+| **Export** on Administration > Diagnostics | `data_agent:diagnostics` | JSON Lines, Markdown |
+
+- The chat entry points appear only when `GET /api/data-agent/features` reports `diagnostics.enabled`, and never on a benchmark trial chat or the public share page. The Insights button is also absent while an answer is being written.
+- Feedback goes through `useSaveFeedback`: "Diagnostics downloaded", or the error. A 429 names the wait ("Too many downloads. Try again in 30 seconds.").
+- Menu items and buttons are at least 44 px high. The menu is 300 px wide and never wider than the screen less 32 px.
+- Shots (`scripts/ux-screens/web.mjs`, dark, desktop and phone): `agent-chat-diagnostics-menu`, `agent-diagnostics-menu`.
 
 ### 9.6 Home
 
@@ -1666,6 +1689,18 @@ Contract:
 - **Grounding:** context-pack recall (ontology arms), revisions, caveats shown, a fallback; then, from the API's `grounding` (issue #293; names only, never a value), side by side from `md`: **Context pack**, the datasets in pack order as a numbered list ("3 datasets in pack order · 2 needed by the reference SQL"), each dataset the reference SQL reads marked with an outlined "Needed" chip with a check icon (text and icon, not colour alone); with no reference SQL (`neededKnown: false`) nothing is marked and the line reads "needed datasets are unknown: the question has no reference SQL". **Join path**, the resolver's joins as numbered steps "orders → dim_date via orders_ship_date" (many side → one side, relationship name muted); "Single dataset, no joins" for an empty path and "Not recorded" when no join plan was stored. `grounding: null` reads "Not recorded" in place of both. The schema-only control arm says instead that it has no ontology grounding (no context pack, no join path). Last, the recorded guards as chips ("Ambiguous date · did not act", "Concept coverage · acted · 2 concepts missing"; warning outline when it acted).
 - **Model calls:** Duration, Time to first text, Model calls, Tokens ("9,466 in · 446 out"), Cost; tables of the models that served the trial (provider, model, calls) and time per phase. **Open full trace** (only when the API returns `trace`, i.e. with `data_agent:read`) opens a dialog (full screen on a phone) with the Data Agent's `LlmTracesSection` fed by `GET /api/benchmarks/:id/trials/:trialId/traces`; without the permission the section says the trace needs it because prompts can hold indexed values; a removed chat reads "Chat removed: no trace".
 - **This question across the benchmark:** per arm its attempts as verdict chips, each linking to its trial (the link's name is its visible "Trial 1 Pass", then the arm and reason in visually hidden text), the open one marked "(this trial)" (`aria-current`), and "1 of 3 passed" (judged trials only).
+
+### 9.7k Diagnostics (admin card page)
+
+`/admin/settings/diagnostics` (`pages/admin/DiagnosticsPage.tsx`, spec `docs/specs/DATA_AGENT.md` §17) is an admin card page in the `AdminSettingsPage` frame. Card "Diagnostics" in the AI group, permission `data_agent:diagnostics`.
+
+- **Ontology first:** an **Ontology** picker and, once one is chosen, **Export** (§9.5b) and the filters: From, To, Outcome, Mode, Rating, Signal. Without an ontology: `EmptyState` "Choose an ontology".
+- **List:** a `ResponsiveList`: time, asked by, mode, outcome (`StatusChip`), tier, duration, model calls, cost, rating, signal chips and a download icon. Tier, model calls, cost and rating drop out of the table on narrower screens; a phone card shows all of them. **It never shows question text.** 25, 50 or 100 rows per page.
+- **Address:** the ontology, the filters and the page are query parameters, so a filtered list can be reloaded and shared. A page past the end goes back to the first page.
+- **States:** skeleton on first load; `ErrorBanner` with retry; "No answers match" with **Clear filters**; "No answers yet". A **To** day before the **From** day is marked on the field and nothing is requested.
+- **Export limit:** an export holds at most the newest 500 answers. When the API cuts it, an info `Alert` says "Exported the newest 500 of 1,234 answers."
+- **Settings** are not here: the downloads switch and the trace retention days are the **Diagnostics** section of Administration > Agent configuration (`components/admin/DiagnosticsSettingsForm.tsx`).
+- Shots (`scripts/ux-screens/web.mjs`, dark, desktop and phone): `admin-diagnostics`, `admin-diagnostics-empty`, `admin-diagnostics-export`, `admin-agents-diagnostics`.
 
 ### 9.8 Do / Don't (all patterns)
 
@@ -2018,6 +2053,8 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `chats` | `/agent` (the Chats page, full height) | desktop, phone | light, dark |
 | `agent` | `/agent/ch-1` | desktop, 360 px (`w360`), phone | light, dark |
 | `agent-more-menu` | `/agent/ch-1` (opens "More actions") | desktop, phone | dark |
+| `agent-chat-diagnostics-menu` | `/agent/ch-1` (More actions, then "Download chat diagnostics") | desktop, phone | dark |
+| `agent-diagnostics-menu` | `/agent/ch-6` (Insights, "Download diagnostics" with Full chosen) | desktop, phone | dark |
 | `agent-verified` | `/agent/ch-3` (a verified answer) | desktop, phone | light, dark |
 | `agent-evidence` | `/agent/ch-4` (opens "How this was answered") | desktop, phone | light, dark |
 | `agent-answer-card` | `/agent/ch-5` (the answer card) | desktop, phone | light, dark |
@@ -2056,6 +2093,10 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `admin-ai-clients` | `/admin/settings/ai-clients` (full page) | desktop, phone | light, dark |
 | `admin-about` | `/admin/settings/about` | desktop, phone | light, dark |
 | `admin-semantic-models` | `/admin/settings/semantic-models` | desktop, phone | light, dark |
+| `admin-diagnostics` | `/admin/settings/diagnostics?ontology=o-1` (full page) | desktop, phone | dark |
+| `admin-diagnostics-empty` | `/admin/settings/diagnostics` (no ontology chosen) | desktop, phone | dark |
+| `admin-diagnostics-export` | `/admin/settings/diagnostics?ontology=o-1&outcome=answer` (Export menu with Full chosen) | desktop, phone | dark |
+| `admin-agents-diagnostics` | `/admin/settings/agents` (scrolled to Diagnostics) | desktop, phone | dark |
 | `semantic-model-domains` | `/semantic-models/m-1/domains` | desktop, phone | light, dark |
 | `semantic-model-domains-suggest` | `/semantic-models/m-1/domains` (opens "Review the suggested domains") | desktop, phone | light, dark |
 | `ontology-domains-menu` | `/ontologies/o-2?entry=domains` (opens "Edit domains") | desktop, phone | light, dark |

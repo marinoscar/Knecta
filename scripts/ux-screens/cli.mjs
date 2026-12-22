@@ -82,12 +82,16 @@ function slice(text, from, to) {
 const demo = run(['scripts/demo-output.mjs'], 80);
 const narrow = run(['scripts/demo-output.mjs'], 40);
 const help = run(['bin/app.js', '--help'], 80);
+// The Data Agent diagnostics screens (list and export), from the demo's sample data.
+const diagnostics = run(['scripts/demo-output.mjs', '--screen', 'diagnostics'], 160);
 
 const shots = [
   { name: 'cli-help', title: 'app --help', text: help.split('\n').slice(0, 26).join('\n') },
   { name: 'cli-menu', title: 'app', text: slice(demo, '╭', 'Current user').replace(/\n+$/, '') },
   { name: 'cli-output', title: 'app users list · app status', text: slice(demo, 'Current user', 'Database Connection').split('\n').slice(0, -1).join('\n') },
   { name: 'cli-connection-box', title: 'app prisma info', text: slice(demo, 'Database Connection').split('\n').slice(-14).join('\n') },
+  { name: 'cli-diagnostics-list', title: 'app data-agent diagnostics list --ontology <id>', text: slice(diagnostics, 'Diagnostics', 'Export').replace(/\n+$/, '') },
+  { name: 'cli-diagnostics-export', title: 'app data-agent diagnostics export --ontology <id>', text: slice(diagnostics, 'Wrote') },
   { name: 'cli-menu-narrow', title: 'app (40 columns)', text: slice(narrow, 'Knecta v', 'Current user'), width: 420 },
 ];
 

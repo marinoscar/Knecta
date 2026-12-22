@@ -56,6 +56,7 @@ const BenchmarkDetailPage = lazy(() => import('./pages/admin/BenchmarkDetailPage
 const NewBenchmarkPage = lazy(() => import('./pages/admin/NewBenchmarkPage'));
 const BenchmarkComparePage = lazy(() => import('./pages/admin/BenchmarkComparePage'));
 const BenchmarkTrialPage = lazy(() => import('./pages/admin/BenchmarkTrialPage'));
+const DiagnosticsPage = lazy(() => import('./pages/admin/DiagnosticsPage'));
 const AdvancedSettingsPage = lazy(() => import('./pages/admin/AdvancedSettingsPage'));
 const AboutPage = lazy(() => import('./pages/admin/AboutPage'));
 const SharedChatPage = lazy(() => import('./pages/SharedChatPage'));
@@ -151,6 +152,7 @@ function AppRoutes() {
                   <Route path="/admin/settings/value-index" element={<ValueIndexSettingsPage />} />
                   <Route path="/admin/settings/deep-research" element={<DeepResearchSettingsPage />} />
                   <Route path="/admin/settings/semantic-models" element={<SemanticModelSettingsPage />} />
+                  <Route path="/admin/settings/diagnostics" element={<DiagnosticsPage />} />
                   <Route path="/admin/settings/advanced" element={<AdvancedSettingsPage />} />
                   <Route path="/admin/settings/about" element={<AboutPage />} />
                 </Route>

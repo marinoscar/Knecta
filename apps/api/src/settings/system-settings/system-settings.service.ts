@@ -107,6 +107,21 @@ export class SystemSettingsService {
   }
 
   /**
+   * `dataAgent.diagnostics.retentionDays` as stored, before any resolving
+   * (DIAG.5, #519). `getSettings()` turns an invalid stored `dataAgent` block
+   * into all defaults, which would read a stored 0 (keep everything) as 90;
+   * the retention job deletes rows, so it validates the stored value itself.
+   * Undefined when nothing is stored.
+   */
+  async getStoredRetentionDays(): Promise<unknown> {
+    const settings = await this.prisma.systemSettings.findUnique({
+      where: { key: SETTINGS_KEY },
+      select: { value: true },
+    });
+    return (settings?.value as any)?.dataAgent?.diagnostics?.retentionDays;
+  }
+
+  /**
    * Replace system settings (PUT)
    */
   async replaceSettings(dto: UpdateSystemSettingsDto, userId: string) {
@@ -275,6 +290,8 @@ export class SystemSettingsService {
           },
         },
         llm: { ...current.dataAgent.llm, ...(dto.dataAgent.llm ?? {}) },
+        // Diagnostics downloads (DIAG.3, #517)
+        diagnostics: { ...current.dataAgent.diagnostics, ...(dto.dataAgent.diagnostics ?? {}) },
       };
     } else if (current.dataAgent) {
       merged.dataAgent = current.dataAgent;

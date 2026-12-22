@@ -2586,6 +2586,10 @@ Feedback users left on Data Agent answers over this ontology (see [Answer feedba
 - 403 Forbidden - Missing `ontologies:write` (a Viewer cannot open the queue)
 - 404 Not Found - Ontology not found; feedback not found on this ontology (or on a benchmark chat)
 
+#### Diagnostics of all users (DIAG.4)
+
+`GET /ontologies/:id/diagnostics`, `.../diagnostics/export` and `.../diagnostics/:messageId` list and export the diagnostics of every user's answers on an ontology. They need `data_agent:diagnostics` (Admin only). See [Administrator diagnostics](#administrator-diagnostics-diag4) under Data Agent.
+
 #### Business layer (BO.4)
 
 Concepts, their relationships and mappings, in the [Apache Ossie](https://github.com/apache/ossie) ontology and mapping shapes (draft `0.3.0.dev0`; see [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md#business-layer)). All under `/ontologies/:id/business`, with a web JWT or a personal access token. Reads need `ontologies:read`, writes `ontologies:write`. They are changed only through these endpoints, by a signed-in user; no agent, MCP tool or job writes them (`apps/api/test/architecture/business-ontology.spec.ts`).
@@ -2871,6 +2875,8 @@ Full behaviour: [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md). All routes ar
 | POST | `/chats/:chatId/messages/:messageId/answer-now` | `data_agent:write` | Chat owner: stop a running Deep research answer and write the report from what it found (below) |
 | GET | `/features` | `data_agent:read` | Which Data Agent features are on (below) |
 | GET | `/chats/:chatId/messages/:messageId/traces` | `data_agent:read` | LLM traces of one answer, ordered by call index |
+| GET | `/chats/:chatId/messages/:messageId/diagnostics` | `data_agent:read` | Chat owner: download the diagnostics of one answer (below) |
+| GET | `/chats/:chatId/diagnostics` | `data_agent:read` | Chat owner: download the diagnostics of the whole chat (below) |
 | PUT | `/chats/:chatId/messages/:messageId/feedback` | `data_agent:write` | Chat owner: rate an answer (below) |
 | DELETE | `/chats/:chatId/messages/:messageId/feedback` | `data_agent:write` | Chat owner: remove the rating (204) |
 | POST / GET / DELETE | `/chats/:id/share` | write / read / write | Public share link (below) |
@@ -2915,11 +2921,134 @@ Specified in [`docs/specs/DATA_AGENT_RESEARCH.md`](specs/DATA_AGENT_RESEARCH.md)
 - **Send.** `POST /data-agent/chats/:id/messages` with `{ "content": "...", "mode": "deep_research" }`. 409 `{ code: "RESEARCH_DISABLED" }` while `dataAgent.research.enabled` is off (default). The pending message stores `metadata.mode`; the stream route reads it.
 - **Stream.** The research run adds the events `research_brief`, `sub_question_start`, `sub_question_complete`, `finding`, `research_stopped` and `report`, and the phases `research_scope`, `research_reflect`, `research_combine`, `research_corroborate`, `research_report` (and the trace phase `research_outside_context`). Events of a sub-question's own run carry `subQuestionId`. `llm_call_end.responsePreview` of `research_report` holds slot ids, not answer text. `message_complete.metadata` carries `mode: "deep_research"`, `research` (`brief`, `located`, `report`, `reflections`, `limits`, `corroboration`, `droppedSubQuestions`, `scopeOutcome`, `budget`), `evidence` (the primary finding's), `caveats`, `executedQueries`, `turnSummary` and, on a refusal, `cannotAnswer`. A clarification (`status: "clarification_needed"`) lists `clarificationQuestions[].options` (`{ label, interpretation }`). If the switch was turned off after the send, the stream ends with `message_error` `code: "RESEARCH_DISABLED"`.
 - **`POST /data-agent/chats/:chatId/messages/:messageId/answer-now`.** 202 `{ "messageId": "...", "status": "stopping" }` (also while it is already stopping); 404 for a chat of another user; 409 `{ code: "RESEARCH_NOT_RUNNING" }` for a Standard message, a finished one, or one running on another API instance. The run stops at its next budget check (`research_stopped`, `cap: "user"`), then corroborates and writes the report. Audited `data_agent.answer_now` (ids and outcome).
-- **`GET /data-agent/features`** (`data_agent:read`): `{ "webSearch": { "enabled": false }, "research": { "enabled": false }, "suggestions": { "enabled": true } }`. The web app hides the mode control when `research.enabled` is false; a Contributor needs no `system_settings:read` for it.
+- **`GET /data-agent/features`** (`data_agent:read`): `{ "webSearch": { "enabled": false }, "research": { "enabled": false }, "suggestions": { "enabled": true }, "diagnostics": { "enabled": true } }`. The web app hides the mode control when `research.enabled` is false; a Contributor needs no `system_settings:read` for it. `diagnostics.enabled` is `dataAgent.diagnostics.enabled`: whether the diagnostics downloads are on.
 - **Share view.** A shared research message keeps `mode` and `research.brief` (interpretation, concepts, sub-question texts, `noData`) and `research.report` (answer, findings without ids, unanswered, assumptions, `stoppedBy`), with the evidence stripped as for a Standard message.
 
 #### GET /data-agent/chats/:chatId/messages/:messageId/traces
 Returns the stored LLM calls of one assistant message as a JSON array, ordered by `callIndex`. Only the chat's owner can read them (404 otherwise). Each trace has `phase`, `callIndex`, `stepId`, `purpose`, `provider`, `model`, `temperature`, `reasoningEffort` (the effort sent for the call, or null), `structuredOutput`, `promptMessages`, `responseContent`, `toolCalls`, `promptTokens`, `completionTokens`, `totalTokens`, `startedAt`, `completedAt`, `durationMs`, `timeToFirstTokenMs` (set for streamed calls), `error` and `reasoningSummary` (DA5.1: the provider's reasoning summary, only with `dataAgent.activity.reasoningSummary.enabled`, else null). A streaming fallback or a call that took more than one request is noted at the end of `purpose` (`[stream_fallback=not_streamed attempts=2]`). Prompts contain what the model was shown, which includes value-index values and schema text, so treat the response as sensitive.
+
+After `dataAgent.diagnostics.retentionDays` (default 90; `0` keeps everything) the traces of a message are deleted, and this route returns an empty list. The message's metadata then carries `diagnostics.tracesPurgedAt` and `diagnostics.tracesRetentionDays`, and no `activity`. See [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 17, "Retention".
+
+#### Diagnostics downloads (DIAG.3)
+The owner of a chat downloads what a run used and what happened, as one bundle per answer. The bundle is described in [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 17.
+
+| Route | Returns | `format` |
+|---|---|---|
+| `GET /data-agent/chats/:chatId/messages/:messageId/diagnostics` | the bundle of one assistant message | `json` (default), `md` |
+| `GET /data-agent/chats/:chatId/diagnostics` | the bundles of every assistant message of the chat that is not still `generating`, oldest first | `json` (default), `jsonl`, `md` |
+
+**Permission:** `data_agent:read`, and the chat must be the caller's own. A personal access token works.
+
+**Query Parameters:** `format` (above) and `level`: `shareable` (default) or `full`. `shareable` is redacted: SQL literals and data values are removed, and text written from result rows (the answer among them) is replaced by a marker. It does not prove that no value is left. `full` is the stored record unchanged and can hold data values: treat it as sensitive.
+
+**Response (200):** the file itself, not the `{ data }` envelope.
+
+| `format` | `Content-Type` | Body |
+|---|---|---|
+| `json` | `application/json; charset=utf-8` | one bundle; on the chat route an array of bundles |
+| `jsonl` | `application/x-ndjson; charset=utf-8` | one bundle per line |
+| `md` | `text/markdown; charset=utf-8` | Markdown; on the chat route the bundles are separated by a `---` rule |
+
+Headers: `Content-Disposition: attachment; filename="..."` and `Cache-Control: no-store`. File names hold ids, the level and the extension only: `diagnostics-<messageId>-<level>.<format>` and `diagnostics-chat-<chatId>-<level>.<format>`. A chat with no assistant message to include gives 200 with no bundles.
+
+**Error Cases:**
+- **400** unknown `format` or `level` (`jsonl` on the message route included), or an id that is not a UUID.
+- **401** not signed in; **403** without `data_agent:read`.
+- **404** `dataAgent.diagnostics.enabled` is off; the chat is unknown, not the caller's, or a benchmark trial chat; on the message route, a message that is not an assistant message of the chat.
+- **429** `TOO_MANY_REQUESTS` with `Retry-After` (seconds).
+
+**Rate limit:** 20 downloads per user per minute, counted across both routes (in memory, per API process). A request that ends in 404 for a chat or message counts; one refused with 400, or while the switch is off, does not.
+
+**Audit:** each download writes `data_agent.diagnostics_exported` with `chatId`, `messageId` (message route), `level`, `format`, `messageCount` and `scope` (`message` or `chat`). Never a question, SQL, a prompt, a value or a bundle. A failed audit write does not fail the download.
+
+No MCP tool and no share link returns diagnostics.
+
+#### Administrator diagnostics (DIAG.4)
+The diagnostics of every user's answers on one ontology, to study and improve the agent. The bundle is the same as in [Diagnostics downloads](#diagnostics-downloads-diag3).
+
+| Route | Returns | `format` |
+|---|---|---|
+| `GET /ontologies/:id/diagnostics` | a page of answer summaries, newest first, with no free text | JSON envelope |
+| `GET /ontologies/:id/diagnostics/export` | the bundles of the matching answers, newest first, streamed | `jsonl` (default), `md` |
+| `GET /ontologies/:id/diagnostics/:messageId` | the bundle of one assistant message, whoever owns the chat | `json` (default), `md` |
+
+**Permission:** `data_agent:diagnostics` (Admin only). A web session or a personal access token works. `data_agent:read` is not enough, and this permission does not open the owner-only traces route.
+
+Benchmark trial chats are excluded from all three. The list and the export also leave out answers that are still `generating`.
+
+**Filters** (list and export). All are optional and combine with AND. An empty value (`?outcome=`) counts as not given.
+
+| Parameter | Values |
+|---|---|
+| `from` | ISO 8601 date and time with a time zone (`Z` or an offset). Answers created at or after it (inclusive) |
+| `to` | the same form. Answers created before it (exclusive). Must be after `from` |
+| `outcome` | `answer`, `clarification`, `cannot_answer`, `error` |
+| `mode` | `standard`, `deep_research` |
+| `rating` | `up`, `down`, `none` (no feedback). An answer with any `down` feedback is `down`; else any `up` makes it `up` |
+| `signal` | one signal code: `repair_used`, `fallback_taken`, `stream_fallback`, `llm_retry`, `llm_timeout`, `slow_call`, `result_truncated`, `guard_fired`, `check_inconclusive`, `clarification_asked`, `cannot_answer`, `budget_exhausted` |
+| `userId` | UUID of the chat's owner |
+
+**Other parameters:**
+
+| Route | Parameter | Default | Rule |
+|---|---|---|---|
+| list | `page` | 1 | 1 or more |
+| list | `pageSize` | 50 | 1 to 100 |
+| export | `format` | `jsonl` | `jsonl`, `md` |
+| export, one answer | `level` | `shareable` | `shareable`, `full` |
+| one answer | `format` | `json` | `json`, `md` |
+
+`level` means what it means for the owner: `shareable` is redacted, `full` is the stored record unchanged and can hold data values. An administrator sees other users' questions and SQL at both levels (SQL literals are removed at `shareable`).
+
+**List response (200):** `{ "data": { "items", "total", "page", "pageSize", "totalPages" }, "meta": { "timestamp" } }`. It holds no question, SQL, prompt, answer or comment. It is not audited.
+
+| Item field | Meaning |
+|---|---|
+| `messageId`, `chatId`, `userId` | ids; `userId` is the chat's owner |
+| `createdAt` | when the answer was created |
+| `mode` | `standard` or `deep_research` |
+| `outcome` | `answer`, `clarification`, `cannot_answer`, `error` |
+| `status` | the stored message status |
+| `tier` | routing tier, or null |
+| `durationMs` | or null |
+| `llmCalls` | the stored count, else the number of trace rows left, else null |
+| `costUsd` | only for Deep research answers whose budget recorded a known cost, else null |
+| `rating` | `up`, `down` or null |
+| `reviewRequested` | true when any feedback asked for a review |
+| `signals` | distinct signal codes |
+
+**Export response (200):** the file itself, not the `{ data }` envelope. `jsonl` is `application/x-ndjson; charset=utf-8`, one bundle per line. `md` is `text/markdown; charset=utf-8`, bundles separated by a `---` rule. File name: `diagnostics-ontology-<ontologyId>-<level>.<format>`. No match gives 200 with an empty body.
+
+| Header | Value |
+|---|---|
+| `Content-Disposition` | `attachment; filename="..."` |
+| `Cache-Control` | `no-store` |
+| `X-Diagnostics-Count` | answers selected for the file, at most 500 |
+| `X-Diagnostics-Total` | answers that match the filters |
+| `X-Diagnostics-Truncated` | `true` when more than 500 match (the newest 500 are exported), else `false` |
+
+To get the rest of a truncated export, narrow `from` and `to`.
+
+The bundles are built while the file is sent. An answer deleted in the meantime is left out, so the file can hold fewer bundles than `X-Diagnostics-Count`. If building fails part way, the status and headers are already sent and the download ends short. Compare the number of bundles with `X-Diagnostics-Count` to check the file is complete.
+
+**One answer (200):** the file itself, named `diagnostics-<messageId>-<level>.<format>`, with `Content-Disposition` and `Cache-Control: no-store`.
+
+**Order of answers.** The first check that fails decides:
+1. **401** not signed in.
+2. **403** without `data_agent:diagnostics`.
+3. **404** `dataAgent.diagnostics.enabled` is off.
+4. **400** a parameter or id is not valid.
+5. **429** `TOO_MANY_REQUESTS` with `Retry-After` (export and one answer).
+6. **404** the ontology is unknown; on the one-answer route, also a message that is not an assistant message of a chat of this ontology, or one in a benchmark trial chat.
+
+**Rate limits:** 10 exports per user per minute, and 20 single-answer downloads per user per minute. They are counted apart from each other and from the owner routes (in memory, per API process). The list has no limit. A request refused with 400, or while the switch is off, does not count.
+
+**Audit:** neither entry holds a question, SQL, a prompt, a value or a bundle. A failed audit write does not fail the download.
+
+| Action | Written for | Meta |
+|---|---|---|
+| `data_agent.diagnostics_exported` | each export, before the first bundle is built | `scope: "ontology"`, `ontologyId`, `level`, `format`, `count`, `truncated`, `filters` (every filter key; times in ISO form; null when not used) |
+| `data_agent.diagnostics_viewed` | each single-answer download | `ontologyId`, `messageId`, `chatId`, `level`, `format` |
 
 #### GET /data-agent/ontologies/:id/starter-questions
 Questions a new chat on the ontology can start with (DA4.22). Built in code, no model call; never a value of a field.
@@ -3512,7 +3641,13 @@ Trials in run order (`benchmarks:read`; `pageSize` 1-200, default 50): `{ items,
 One trial (`benchmarks:read`): the list fields plus `checks` (`[{ name, pass, detail }]`), `finalSql` (it can hold warehouse literals), `resultSummary` (`expectedRowCount`, `actualRowCount`, `mismatchKind`: never a result row), `metrics` (spec §8.3), `question` (`text`, `referenceSql`, `expect`, `followUpOf`, `orderMatters`), `siblings` (the same question across arms and attempts: ids and verdicts), `grounding` and `traceAvailable`. `grounding` (BM.27) is `{ datasets: [{ name, needed }], neededKnown, joinPath: [{ from, to, relationship }] | null } | null`: the context pack's datasets with the ones the reference SQL reads marked `needed` (`neededKnown` is `false` when there is no reference SQL, as on an ontology suite), and the join path the resolver returned (`from` the many side; `[]` when every step reads one dataset, `null` when no join plan was recorded). It is read from the trial's stored message metadata only (no LLM call, no warehouse query), holds names only (never a value), and is `null` when nothing was recorded, the trial has no message, or the arm is schema-only (spec §11.5). On an ontology suite `question` is `null` (the text and SQL stay on the ontology's Verified queries tab); a reference SQL that failed is verdict `error`, `failureReason` `reference_error`, with the dry-run or (redacted) execution error in the `reference` check. `trace` (`{ chatId, messageId }`, the full LLM trace) is returned only when the caller also has `data_agent:read`, because prompts can hold value-index values; otherwise it is `null`. **Error Cases:** 404 unknown benchmark, or a trial of another benchmark.
 
 ##### GET /benchmarks/:id/trials/:trialId/traces
-The full LLM trace of one trial (BM.25, #281). Needs both `benchmarks:read` and `data_agent:read`. Benchmark chats belong to the benchmark system user, so the owner-only `GET /data-agent/chats/:chatId/messages/:messageId/traces` cannot serve them; that route stays owner-only. Returns the same JSON array as that route (ordered by `callIndex`, same fields), for the trial's own chat and message only. Prompts can hold value-index values: treat the response as sensitive; it is never logged. Audited as `benchmark.trace_viewed` (`trialId`, `chatId`, `messageId`, `traceCount`: ids and a count only). **Error Cases:** 400 not a UUID; 403 missing either permission; 404 unknown benchmark or trial, a trial with no chat or message (for example a control trial, or one that never ran), or a chat whose `benchmark_id` is not `:id`.
+The full LLM trace of one trial (BM.25, #281). Needs both `benchmarks:read` and `data_agent:read`. Benchmark chats belong to the benchmark system user, so the owner-only `GET /data-agent/chats/:chatId/messages/:messageId/traces` cannot serve them; that route stays owner-only. Returns the same JSON array as that route (ordered by `callIndex`, same fields), for the trial's own chat and message only. Prompts can hold value-index values: treat the response as sensitive; it is never logged. Audited as `benchmark.trace_viewed` (`trialId`, `chatId`, `messageId`, `traceCount`: ids and a count only). Once [trace retention](specs/DATA_AGENT.md#retention) has purged the trial's message, `meta` also carries `purged: true`, `purgedAt` (ISO time) and `retentionDays` (number or null), and `data` is empty (it can still hold the newest rows until a later run). A trial that is not purged has no such keys:
+
+```json
+{ "data": [], "meta": { "timestamp": "...", "purged": true, "purgedAt": "...", "retentionDays": 90 } }
+```
+
+**Error Cases:** 400 not a UUID; 403 missing either permission; 404 unknown benchmark or trial, a trial with no chat or message (for example a control trial, or one that never ran), or a chat whose `benchmark_id` is not `:id`.
 
 ##### GET /benchmarks/:id/scorecard
 The scorecard of spec §9 (`benchmarks:read`): computed live while the benchmark is queued or running, cached in `benchmarks.summary` when it ends (recomputed when the cached one is of another format version). `{ format: "benchmark-scorecard", version, computedAt, trialsPerQuestion, progress, health, arms, categories, matrix, notAlwaysPassed, ontologyLift }`; Optional `gradingRule` (`{ name, title, description }`: `knecta`, or a public pack's `bird_ex` or `livesqlbench_soft_ex`) and `hints` (`true`/`false` for a public pack, else `null`) name how the `rows` check graded and whether hints were given. `arms` are in ranking order, each with accuracy, all-trials-pass, reliability score, cost, latency, model calls, recall, guards, failure and error reasons, ranking and per-category figures.
@@ -3913,7 +4048,7 @@ Audit: `auth.password_sign_in_switched` (`enabled`, `previous`), when the value 
 | `INVALID_BENCHMARK` | 400 | Invalid benchmark body, unknown question or category, duplicate arm label, too many arms |
 | `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |
 | `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
-| `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, password sign-in); see `Retry-After` |
+| `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, password sign-in, diagnostics download); see `Retry-After` |
 | `INVALID_CREDENTIALS` | 401 | Password sign-in failed (unknown email, wrong password, disabled user, not on the allowlist, no password set; one answer for all) |
 | `INVALID_CURRENT_PASSWORD` | 401 | The current password in `POST /auth/password/change` is wrong |
 | `REAUTH_REQUIRED` | 401 | A password change without the current password, from a session that signed in more than 10 minutes ago |
@@ -3946,7 +4081,7 @@ Audit: `auth.password_sign_in_switched` (`enabled`, `previous`), when the value 
 
 > **Note:** Rate limiting is recommended for production deployments but is not currently implemented in the application. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
 
-Three routes are limited in the API process today: `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour) and `GET /api/benchmarks/:id/export` (20 per user per minute); all answer 429 with `Retry-After`. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
+Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export (10 per user per minute) and the administrator single-answer download (20 per user per minute); these answer 429 with `Retry-After`. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
 
 **Recommended limits:**
 
