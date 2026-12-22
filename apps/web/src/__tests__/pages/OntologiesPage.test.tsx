@@ -1,10 +1,11 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
 import { render } from '../utils/test-utils';
 import OntologiesPage from '../../pages/OntologiesPage';
+import { ONTOLOGY_BUILD_POLL_MS } from '../../hooks/useOntologyBuildPolling';
 
 // Mock usePermissions to control permissions
 vi.mock('../../hooks/usePermissions', () => ({
@@ -25,10 +26,19 @@ vi.mock('../../hooks/usePermissions', () => ({
 
 // Mock CreateOntologyDialog component
 vi.mock('../../components/ontologies/CreateOntologyDialog', () => ({
-  CreateOntologyDialog: ({ open, onClose }: { open: boolean; onClose: () => void }) =>
+  CreateOntologyDialog: ({
+    open,
+    onClose,
+    onCreated,
+  }: {
+    open: boolean;
+    onClose: () => void;
+    onCreated: () => void;
+  }) =>
     open ? (
       <div data-testid="create-ontology-dialog">
         <button onClick={onClose}>Close Dialog</button>
+        <button onClick={onCreated}>Finish create</button>
       </div>
     ) : null,
 }));
@@ -523,6 +533,101 @@ describe('OntologiesPage', () => {
       const legacyRow = screen.getByText('Legacy').closest('tr') as HTMLElement;
       expect(within(legacyRow).queryByText('Benchmark suite')).not.toBeInTheDocument();
       expect(screen.getAllByText('Benchmark suite')).toHaveLength(1);
+    });
+  });
+
+  describe('Background build (#535)', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const row = (status: 'creating' | 'ready') => ({
+      id: 'onto-guadalupe',
+      name: 'Ventas de Guadalupe Hernández',
+      description: null,
+      status,
+      nodeCount: status === 'ready' ? 25 : 0,
+      relationshipCount: status === 'ready' ? 30 : 0,
+      semanticModel: { name: 'Sales Model' },
+      createdAt: '2026-12-21T00:00:00Z',
+      updatedAt: '2026-12-21T00:00:00Z',
+    });
+    const body = (status: 'creating' | 'ready') => ({
+      data: { items: [row(status)], total: 1, page: 1, pageSize: 20, totalPages: 1 },
+    });
+
+    const advance = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+
+    it('re-fetches after 3 seconds and turns the row ready without a skeleton, then stops', async () => {
+      let calls = 0;
+      let release: () => void = () => undefined;
+      const poll = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      server.use(
+        http.get('*/api/ontologies', async () => {
+          calls += 1;
+          if (calls === 1) return HttpResponse.json(body('creating'));
+          await poll;
+          return HttpResponse.json(body('ready'));
+        }),
+      );
+
+      render(<OntologiesPage />);
+      expect(await screen.findByText('Creating')).toBeInTheDocument();
+      expect(calls).toBe(1);
+
+      await advance(ONTOLOGY_BUILD_POLL_MS);
+      await waitFor(() => expect(calls).toBe(2));
+
+      // While the refresh is in flight the row stays, with no skeleton or progress bar.
+      expect(screen.getByText('Ventas de Guadalupe Hernández')).toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+
+      await act(async () => release());
+      expect(await screen.findByText('Ready')).toBeInTheDocument();
+      expect(screen.queryByText('Creating')).not.toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
+
+      await advance(ONTOLOGY_BUILD_POLL_MS * 3);
+      expect(calls).toBe(2);
+    });
+
+    it('does not poll when no row is being built', async () => {
+      let calls = 0;
+      server.use(
+        http.get('*/api/ontologies', () => {
+          calls += 1;
+          return HttpResponse.json(body('ready'));
+        }),
+      );
+
+      render(<OntologiesPage />);
+      expect(await screen.findByText('Ready')).toBeInTheDocument();
+
+      await advance(ONTOLOGY_BUILD_POLL_MS * 3);
+      expect(calls).toBe(1);
+    });
+
+    it('says the ontology is being created after the dialog succeeds', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      render(<OntologiesPage />);
+      await screen.findByText('Test Ontology');
+
+      await user.click(screen.getByRole('button', { name: 'New ontology' }));
+      await user.click(screen.getByRole('button', { name: 'Finish create' }));
+
+      expect(
+        await screen.findByText('Creating the ontology. This can take a few minutes for a large model.'),
+      ).toBeInTheDocument();
     });
   });
 });
