@@ -129,6 +129,11 @@ export const mockPermissions = {
     name: 'data_agent:delete',
     description: 'Delete data agent resources',
   },
+  dataAgentDiagnostics: {
+    id: randomUUID(),
+    name: 'data_agent:diagnostics',
+    description: 'Read and export Data Agent diagnostics of all users',
+  },
   dataImportsRead: {
     id: randomUUID(),
     name: 'data_imports:read',
@@ -484,6 +489,7 @@ export const rolePermissionsMap = {
     mockPermissions.dataAgentRead,
     mockPermissions.dataAgentWrite,
     mockPermissions.dataAgentDelete,
+    mockPermissions.dataAgentDiagnostics,
     mockPermissions.dataImportsRead,
     mockPermissions.dataImportsWrite,
     mockPermissions.dataImportsDelete,

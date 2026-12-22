@@ -60,6 +60,8 @@ export const PERMISSIONS = {
   DATA_AGENT_READ: 'data_agent:read',
   DATA_AGENT_WRITE: 'data_agent:write',
   DATA_AGENT_DELETE: 'data_agent:delete',
+  // Admin only: diagnostics of all users' answers
+  DATA_AGENT_DIAGNOSTICS: 'data_agent:diagnostics',
 
   // Data Imports
   DATA_IMPORTS_READ: 'data_imports:read',
