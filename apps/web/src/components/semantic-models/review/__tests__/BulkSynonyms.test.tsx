@@ -104,6 +104,9 @@ function serve() {
     http.get('*/api/semantic-models/:id/elements', () =>
       HttpResponse.json({ data: { items: [], total: 0, page: 1, pageSize: 50, totalPages: 1, modelVersion: VERSION } }),
     ),
+    http.get('*/api/semantic-models/:id/context', () =>
+      HttpResponse.json({ data: { context: 'Amounts are in colones.', length: 23, createdBy: null, updatedBy: null, updatedAt: '2026-12-20T10:00:00Z', modelVersion: VERSION } }),
+    ),
     http.post('*/api/semantic-models/:id/suggestions/synonyms', async ({ request }) => {
       suggestCalls.push((await request.json()) as Record<string, unknown>);
       return suggestReply();
@@ -254,6 +257,54 @@ describe('Bulk synonyms (SMS.4)', () => {
     expect(suggestCalls[1]).toEqual({ mode: 'creative', context: 'Retail in Costa Rica' });
     // The choice made before is kept
     expect(await screen.findByRole('checkbox', { name: /^booking date/ })).toBeChecked();
+  });
+
+  it('sends no context by default, and the override from the Context button when one is applied', async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await user.click(await screen.findByRole('button', { name: 'Suggest synonyms' }));
+    const dialog = await screen.findByRole('dialog', { name: /Suggest synonyms for/ });
+    await within(dialog).findByRole('region', { name: 'Dataset orders' });
+    expect(suggestCalls).toEqual([{ mode: 'grounded' }]);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Context' }));
+    const ctxDialog = await screen.findByRole('dialog', { name: /Generation context/ });
+    await within(ctxDialog).findByTestId('context-text');
+    await user.click(within(ctxDialog).getByRole('button', { name: 'Edit' }));
+    await user.type(within(ctxDialog).getByRole('textbox', { name: 'Context' }), ' Codes are in Spanish.');
+    await user.click(within(ctxDialog).getByRole('button', { name: 'Use for this request' }));
+
+    expect(await within(dialog).findByRole('button', { name: 'Context, changed for this request' })).toBeInTheDocument();
+    expect(within(dialog).getByTestId('context-override-dot')).toBeInTheDocument();
+    await waitFor(() => expect(suggestCalls).toHaveLength(2));
+    expect(suggestCalls[1]).toEqual({ mode: 'grounded', context: 'Amounts are in colones. Codes are in Spanish.' });
+  });
+
+  it('reset to the saved context asks again without a context', async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await user.click(await screen.findByRole('button', { name: 'Suggest synonyms' }));
+    const dialog = await screen.findByRole('dialog', { name: /Suggest synonyms for/ });
+    await within(dialog).findByRole('region', { name: 'Dataset orders' });
+
+    const override = async (open: string) => {
+      await user.click(await within(dialog).findByRole('button', { name: open }));
+      const ctxDialog = await screen.findByRole('dialog', { name: /Generation context/ });
+      await within(ctxDialog).findByTestId('context-text');
+      await user.click(within(ctxDialog).getByRole('button', { name: 'Edit' }));
+      return ctxDialog;
+    };
+    let ctxDialog = await override('Context');
+    await user.type(within(ctxDialog).getByRole('textbox', { name: 'Context' }), ' x');
+    await user.click(within(ctxDialog).getByRole('button', { name: 'Use for this request' }));
+    await waitFor(() => expect(suggestCalls).toHaveLength(2));
+
+    ctxDialog = await override('Context, changed for this request');
+    await user.click(within(ctxDialog).getByRole('button', { name: /Reset to the saved context/ }));
+    await user.click(within(ctxDialog).getByRole('button', { name: 'Use for this request' }));
+    expect(await within(dialog).findByRole('button', { name: 'Context' })).toBeInTheDocument();
+    await waitFor(() => expect(suggestCalls).toHaveLength(3));
+    expect(suggestCalls[2]).toEqual({ mode: 'grounded' });
   });
 
   it('saves the ticked synonyms in one request with If-Match, then reports and refreshes', async () => {
