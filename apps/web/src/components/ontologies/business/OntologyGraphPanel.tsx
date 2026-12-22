@@ -17,6 +17,12 @@
  * such a write the slices on screen are read again in place (summary,
  * overview, the neighbourhood, the Browse page) and the open drawer reloads.
  *
+ * While entity concepts have no mapping (#508; the summary's status counts),
+ * a user with `ontologies:write` sees "N concepts are not mapped to data"
+ * above the view, with "Map from the semantic model"
+ * (`UnmappedConceptsNotice`). After it maps a concept the same slices are read
+ * again. Not shown in full screen.
+ *
  * On a phone (below `sm`, BO.15) the tab opens on Browse, the list, with a
  * "Show graph" action; Domains is a list of domains; the drawer covers the
  * screen and its editors are read-only.
@@ -26,6 +32,7 @@
  * not remount, so every view keeps its state on the way in and out.
  */
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Box, Button, CircularProgress, FormControlLabel, Switch } from '@mui/material';
 import {
@@ -67,6 +74,8 @@ import { ConceptDrawer } from './ConceptDrawer';
 import { mappingDocumentName, parseConceptTab, type ConceptTab } from './conceptDetailModel';
 import { download, type DownloadChoice } from './downloads';
 import { GraphFullscreenFrame } from './GraphFullscreenFrame';
+import { useGraphFullscreenContext } from './graphFullscreen';
+import { UnmappedConceptsNotice } from './UnmappedConceptsNotice';
 
 // Both graphs pull in the graph library: their own chunk, loaded on first use.
 // The scale views (BO.12) are chunks of their own as well.
@@ -272,8 +281,9 @@ function GraphPanelBody({
     };
   }, [ontologyId, exploring, centre, expand, depth, limit, hoodKey]);
 
-  // The summary: Domains draws it, Browse counts its filter chips with it.
-  const needsSummary = businessView && hasConcepts && (entry === 'domains' || entry === 'browse');
+  // The summary: Domains draws it, Browse counts its filter chips with it, and its status
+  // counts tell a user who can write how many concepts have no mapping (#508).
+  const needsSummary = businessView && hasConcepts && (entry === 'domains' || entry === 'browse' || canWrite);
   useEffect(() => {
     if (!needsSummary || (summary && summaryKey.current === slicesKey)) return undefined;
     let cancelled = false;
@@ -368,6 +378,14 @@ function GraphPanelBody({
     setSlicesKey((k) => k + 1);
     setDrawerKey((k) => k + 1);
   }, []);
+  // "Map from the semantic model" mapped concepts (#508): the model record, the slices and the drawer follow.
+  const handleMapped = useCallback(() => {
+    setReloadKey((k) => k + 1);
+    setHoodKey((k) => k + 1);
+    setSlicesKey((k) => k + 1);
+    setDrawerKey((k) => k + 1);
+  }, []);
+  const fullscreen = useGraphFullscreenContext()?.active ?? false;
   const handleDownload = useCallback(
     (choice: DownloadChoice) => {
       setDownloadError(null);
@@ -578,6 +596,20 @@ function GraphPanelBody({
     );
   }
 
+  // Concepts without a mapping (#508): the notice sits above the view, which keeps the rest of the height.
+  // The frame is the same with and without a notice, so the view below never remounts.
+  const unmapped = canWrite && !fullscreen ? (summary?.status.none ?? 0) : 0;
+  const frame = (content: ReactNode) => (
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <Box sx={{ flex: 'none', display: fullscreen ? 'none' : 'block', '&:not(:empty)': { px: { xs: 1, sm: 1.5 }, pt: { xs: 1, sm: 1.5 } } }}>
+        {canWrite && <UnmappedConceptsNotice ontologyId={ontologyId} unmapped={unmapped} onMapped={handleMapped} />}
+      </Box>
+      <Box sx={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>
+        <Box sx={{ position: 'absolute', inset: 0 }}>{content}</Box>
+      </Box>
+    </Box>
+  );
+
   // The concept drawer (BO.10) opens for `?concept=` on every entry: Explore cards, Browse rows.
   const drawer = (
     <ConceptDrawer
@@ -607,125 +639,129 @@ function GraphPanelBody({
     </Box>
   );
 
-  if (entry === 'domains') {
-    return (
-      <>
-        <Suspense fallback={spinner}>
-          {summary ? (
-            <DomainsView
-              summary={summary}
-              onOpenDomain={handleOpenDomain}
-              toolbarProps={toolbarProps}
+  const renderEntry = (): ReactNode => {
+    if (entry === 'domains') {
+      return (
+        <>
+          <Suspense fallback={spinner}>
+            {summary ? (
+              <DomainsView
+                summary={summary}
+                onOpenDomain={handleOpenDomain}
+                toolbarProps={toolbarProps}
+                ontologyId={ontologyId}
+                canWrite={canWrite}
+                semanticModelId={semanticModelId}
+                onDomainsChanged={handleDomainsChanged}
+              />
+            ) : (
+              spinner
+            )}
+          </Suspense>
+          {drawer}
+          {downloadBanner}
+        </>
+      );
+    }
+    if (entry === 'overview') {
+      return (
+        <>
+          <Suspense fallback={spinner}>
+            {overview ? <OverviewView overview={overview} onOpenConcept={handleOpenFromOverview} toolbarProps={toolbarProps} /> : spinner}
+          </Suspense>
+          {drawer}
+          {downloadBanner}
+        </>
+      );
+    }
+    if (entry === 'browse') {
+      return (
+        <>
+          <Suspense fallback={spinner}>
+            <BrowseView
               ontologyId={ontologyId}
+              summary={summary}
+              state={browseState}
+              onChange={handleBrowseChange}
+              onOpenConcept={(name) => handleSelect(name)}
+              toolbarProps={{ ...toolbarProps, actions: [] }}
+              onShowGraph={isPhone ? () => handleEntryChange('explore') : undefined}
               canWrite={canWrite}
-              semanticModelId={semanticModelId}
+              reloadKey={slicesKey}
               onDomainsChanged={handleDomainsChanged}
             />
-          ) : (
-            spinner
-          )}
-        </Suspense>
-        {drawer}
-        {downloadBanner}
-      </>
-    );
-  }
-  if (entry === 'overview') {
-    return (
-      <>
-        <Suspense fallback={spinner}>
-          {overview ? <OverviewView overview={overview} onOpenConcept={handleOpenFromOverview} toolbarProps={toolbarProps} /> : spinner}
-        </Suspense>
-        {drawer}
-        {downloadBanner}
-      </>
-    );
-  }
-  if (entry === 'browse') {
-    return (
-      <>
-        <Suspense fallback={spinner}>
-          <BrowseView
-            ontologyId={ontologyId}
-            summary={summary}
-            state={browseState}
-            onChange={handleBrowseChange}
-            onOpenConcept={(name) => handleSelect(name)}
-            toolbarProps={{ ...toolbarProps, actions: [] }}
-            onShowGraph={isPhone ? () => handleEntryChange('explore') : undefined}
-            canWrite={canWrite}
-            reloadKey={slicesKey}
-            onDomainsChanged={handleDomainsChanged}
-          />
-        </Suspense>
-        {drawer}
-        {downloadBanner}
-      </>
-    );
-  }
+          </Suspense>
+          {drawer}
+          {downloadBanner}
+        </>
+      );
+    }
 
-  if (hoodError) {
-    return (
-      <Box sx={{ p: 2 }}>
-        <ErrorBanner error={hoodError} onClose={() => setHoodError(null)} />
-        {physicalButton}
-      </Box>
-    );
-  }
-  if (!centreParam && defaultCentre === null) {
-    return (
-      <Centered>
-        <Box sx={{ textAlign: 'center' }}>
-          <EmptyState
-            Icon={ConceptIcon}
-            title={domainFilter ? `No concepts in ${domainFilter}` : 'No concept to start from'}
-            body="Browse the concepts as a list, or search for one."
-          />
-          <Button onClick={() => updateParams({ entry: 'browse', domain: null })} sx={{ mt: 1 }}>
-            Browse the concepts
-          </Button>
+    if (hoodError) {
+      return (
+        <Box sx={{ p: 2 }}>
+          <ErrorBanner error={hoodError} onClose={() => setHoodError(null)} />
+          {physicalButton}
         </Box>
-      </Centered>
-    );
-  }
-  if (!hood || (hoodLoading && hood.center !== centre)) return spinner;
+      );
+    }
+    if (!centreParam && defaultCentre === null) {
+      return (
+        <Centered>
+          <Box sx={{ textAlign: 'center' }}>
+            <EmptyState
+              Icon={ConceptIcon}
+              title={domainFilter ? `No concepts in ${domainFilter}` : 'No concept to start from'}
+              body="Browse the concepts as a list, or search for one."
+            />
+            <Button onClick={() => updateParams({ entry: 'browse', domain: null })} sx={{ mt: 1 }}>
+              Browse the concepts
+            </Button>
+          </Box>
+        </Centered>
+      );
+    }
+    if (!hood || (hoodLoading && hood.center !== centre)) return spinner;
 
-  return (
-    <>
-      <Suspense fallback={spinner}>
-        <ExploreView
-          ontologyId={ontologyId}
-          neighbourhood={hood}
-          conceptCount={conceptCount}
-          depth={depth}
-          onDepthChange={handleDepthChange}
-          limit={limit}
-          onShowMore={handleShowMore}
-          domain={domainFilter}
-          onClearDomain={() => updateParams({ domain: null })}
-          q={q}
-          onCloseSearch={() => handleSearch('')}
-          onPickResult={handlePickResult}
-          highlightRelationship={highlight}
-          activeResultKey={highlight ?? (q ? centre : null)}
-          view={view}
-          onViewChange={handleViewChange}
-          entry={entry}
-          onEntryChange={handleEntryChange}
-          availableEntries={toolbarProps.availableEntries}
-          search={searchField}
-          toolbarActions={toolbarProps.actions}
-          physicalGraph={graph}
-          selectedConcept={selected}
-          onSelectConcept={handleSelect}
-          onRecentre={handleRecentre}
-          onExpandGroup={setExpand}
-          unconnected={shelf}
-          onShowAllUnconnected={handleShowAllUnconnected}
-        />
-      </Suspense>
-      {drawer}
-      {downloadBanner}
-    </>
-  );
+    return (
+      <>
+        <Suspense fallback={spinner}>
+          <ExploreView
+            ontologyId={ontologyId}
+            neighbourhood={hood}
+            conceptCount={conceptCount}
+            depth={depth}
+            onDepthChange={handleDepthChange}
+            limit={limit}
+            onShowMore={handleShowMore}
+            domain={domainFilter}
+            onClearDomain={() => updateParams({ domain: null })}
+            q={q}
+            onCloseSearch={() => handleSearch('')}
+            onPickResult={handlePickResult}
+            highlightRelationship={highlight}
+            activeResultKey={highlight ?? (q ? centre : null)}
+            view={view}
+            onViewChange={handleViewChange}
+            entry={entry}
+            onEntryChange={handleEntryChange}
+            availableEntries={toolbarProps.availableEntries}
+            search={searchField}
+            toolbarActions={toolbarProps.actions}
+            physicalGraph={graph}
+            selectedConcept={selected}
+            onSelectConcept={handleSelect}
+            onRecentre={handleRecentre}
+            onExpandGroup={setExpand}
+            unconnected={shelf}
+            onShowAllUnconnected={handleShowAllUnconnected}
+          />
+        </Suspense>
+        {drawer}
+        {downloadBanner}
+      </>
+    );
+  };
+
+  return frame(renderEntry());
 }

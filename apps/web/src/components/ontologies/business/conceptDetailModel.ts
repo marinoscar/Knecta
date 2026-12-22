@@ -14,9 +14,9 @@ import type {
   ObjectMapping,
   ReferentMapping,
 } from '../../../services/businessOntology';
-import { BUILTIN_VALUE_TYPES, STATUS_LABELS } from './businessGraphModel';
+import { BUILTIN_VALUE_TYPES, STATUS_HELP, STATUS_LABELS } from './businessGraphModel';
 
-export { STATUS_LABELS };
+export { STATUS_HELP, STATUS_LABELS };
 
 /** The drawer's tabs, in order; the value is the `?tab=` of the URL. */
 export const CONCEPT_TABS = ['overview', 'attributes', 'relationships', 'rules', 'data', 'yaml'] as const;

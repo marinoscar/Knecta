@@ -122,7 +122,7 @@ export function ConceptOverviewTab({ detail, valueTypes, kpis = [], onOpenConcep
           </Fact>
         ) : (
           <Fact label="Data">
-            <MappingStatusLabel status={detail.status} calculated={detail.calculated} />
+            <MappingStatusLabel status={detail.status} calculated={detail.calculated} concept />
           </Fact>
         )}
       </Paper>

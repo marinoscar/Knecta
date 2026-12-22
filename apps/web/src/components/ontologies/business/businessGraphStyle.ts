@@ -304,5 +304,5 @@ export function buildBusinessLegend(entries: BusinessLegendEntry[], theme: Theme
     'status-conflicting': { type: 'dot', color: c.status.conflicting },
     'status-none': { type: 'dot', color: c.status.none, hollow: true },
   };
-  return entries.map((entry) => ({ key: entry.key, label: entry.label, swatch: swatches[entry.key] }));
+  return entries.map((entry) => ({ key: entry.key, label: entry.label, swatch: swatches[entry.key], ...(entry.help ? { help: entry.help } : {}) }));
 }

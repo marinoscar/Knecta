@@ -43,7 +43,7 @@ import type { Column } from '../../../ui';
 import { GraphToolbar } from './GraphToolbar';
 import type { ScaleToolbarProps } from './DomainsView';
 import { KindTree } from './KindTree';
-import { STATUS_LABELS } from './businessGraphModel';
+import { STATUS_HELP, STATUS_LABELS } from './businessGraphModel';
 import { statusColors } from './businessGraphStyle';
 import { BROWSE_FLAGS, BROWSE_SEARCH_DEBOUNCE_MS, FLAG_LABELS, browseQuery, flagCount, rangeText } from './browseModel';
 import type { BrowseState } from './browseModel';
@@ -67,7 +67,7 @@ function StatusText({ row }: { row: ConceptListRow }) {
   const color = statusColors(theme)[row.status];
   const hollow = row.status === 'none';
   return (
-    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, whiteSpace: 'nowrap' }}>
+    <Box component="span" title={STATUS_HELP[row.status]} sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, whiteSpace: 'nowrap' }}>
       <Box
         component="span"
         aria-hidden
