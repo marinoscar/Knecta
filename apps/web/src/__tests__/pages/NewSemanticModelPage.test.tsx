@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -872,6 +872,107 @@ describe('NewSemanticModelPage', () => {
 
       expect(await screen.findByText('No tables found in the selected import.')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+    });
+  });
+
+  // ================================================================
+  // Database Connection flow — changing the database or the connection (#527)
+  // ================================================================
+
+  describe('Database Connection flow — changing the selection', () => {
+    // Each connection has its own databases; each database has one schema with one table.
+    const databasesOf: Record<string, string[]> = { 'conn-tested': ['ONE', 'TWO'], 'conn-b': ['THREE'] };
+    let databaseRequests: string[];
+    let schemaRequests: string[];
+    let tableRequests: string[];
+
+    beforeEach(() => {
+      databaseRequests = [];
+      schemaRequests = [];
+      tableRequests = [];
+      server.use(
+        http.get('*/api/connections', () =>
+          HttpResponse.json({
+            data: {
+              items: [
+                buildConnectionItem({ name: 'Connection A', dbType: 'snowflake' }),
+                buildConnectionItem({ id: 'conn-b', name: 'Connection B', dbType: 'snowflake' }),
+              ],
+              total: 2,
+              page: 1,
+              pageSize: 100,
+              totalPages: 1,
+            },
+          }),
+        ),
+        http.get('*/api/connections/:id/databases', ({ params }) => {
+          const id = String(params.id);
+          databaseRequests.push(id);
+          return HttpResponse.json({ data: databasesOf[id].map((name) => ({ name })) });
+        }),
+        http.get('*/api/connections/:id/databases/:db/schemas', ({ params }) => {
+          const db = String(params.db);
+          schemaRequests.push(`${String(params.id)}.${db}`);
+          return HttpResponse.json({ data: [{ name: `S_${db}`, database: db }] });
+        }),
+        http.get('*/api/connections/:id/databases/:db/schemas/:schema/tables', ({ params }) => {
+          const db = String(params.db);
+          const schema = String(params.schema);
+          tableRequests.push(`${String(params.id)}.${db}.${schema}`);
+          if (schema !== `S_${db}`) {
+            return HttpResponse.json({ message: `Schema ${db}.${schema} does not exist` }, { status: 500 });
+          }
+          return HttpResponse.json({ data: [{ name: `T_${db}`, schema, database: db, type: 'TABLE' }] });
+        }),
+      );
+    });
+
+    /** Picks connection A and database ONE, and waits for its table on the table step. */
+    async function listTablesOfDatabaseOne() {
+      const user = userEvent.setup();
+      render(<NewSemanticModelPage />);
+
+      await user.click(await screen.findByRole('combobox'));
+      await user.click(await screen.findByRole('option', { name: /Connection A/ }));
+      await user.click(screen.getByRole('button', { name: /next/i }));
+
+      await user.click(await screen.findByRole('combobox'));
+      await user.click(await screen.findByRole('option', { name: 'ONE' }));
+      await user.click(screen.getByRole('button', { name: /next/i }));
+
+      expect(await screen.findByText('T_ONE')).toBeInTheDocument();
+      return user;
+    }
+
+    it('requests only the schemas of the second database after going back to choose it', async () => {
+      const user = await listTablesOfDatabaseOne();
+
+      await user.click(screen.getByRole('button', { name: 'Back' }));
+      await user.click(await screen.findByRole('combobox'));
+      await user.click(await screen.findByRole('option', { name: 'TWO' }));
+      await user.click(screen.getByRole('button', { name: /next/i }));
+
+      expect(await screen.findByText('T_TWO')).toBeInTheDocument();
+      expect(tableRequests).toEqual(['conn-tested.ONE.S_ONE', 'conn-tested.TWO.S_TWO']);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByText('T_ONE')).not.toBeInTheDocument();
+    });
+
+    it('asks nothing of a new connection about the database of the previous one', async () => {
+      const user = await listTablesOfDatabaseOne();
+
+      await user.click(screen.getByRole('button', { name: 'Back' }));
+      await user.click(screen.getByRole('button', { name: 'Back' }));
+      await user.click(await screen.findByRole('combobox'));
+      await user.click(await screen.findByRole('option', { name: /Connection B/ }));
+      await user.click(screen.getByRole('button', { name: /next/i }));
+
+      // The new connection's databases have answered, so any request made with them is recorded
+      await user.click(await screen.findByRole('combobox'));
+      expect(await screen.findByRole('option', { name: 'THREE' })).toBeInTheDocument();
+      expect(databaseRequests).toEqual(['conn-tested', 'conn-b']);
+      expect(schemaRequests).toEqual(['conn-tested.ONE']);
+      expect(tableRequests).toEqual(['conn-tested.ONE.S_ONE']);
     });
   });
 

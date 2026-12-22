@@ -109,6 +109,15 @@ describe('useDiscovery', () => {
     expect(result.current).toMatchObject({ isLoading: false, schemasLoaded: false, error: 'no access', schemas: [] });
   });
 
+  it('drops the schemas of the previous database while the next one is requested', async () => {
+    const result = setup();
+    start(() => result.current.fetchSchemas('c1', 'DB'));
+    await settle(schemaCalls[0], [schema('A')]);
+
+    start(() => result.current.fetchSchemas('c1', 'OTHER'));
+    expect(result.current).toMatchObject({ isLoading: true, schemasLoaded: false, schemas: [] });
+  });
+
   it('stays loading until the last of several schemas has answered', async () => {
     const result = setup();
     fetchTablesOf(result, 'A', 'B', 'C');
