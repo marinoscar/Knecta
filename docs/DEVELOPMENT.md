@@ -40,15 +40,15 @@ This application uses **Fastify** as the HTTP adapter, not Express. This has imp
 ### Prerequisites
 - Node.js 18+
 - Docker Desktop
-- PostgreSQL (via Docker)
-- Google OAuth credentials (from Google Cloud Console)
+- An external PostgreSQL server (there is no database container)
+- Optional: Google or Microsoft OAuth credentials
 
 ### Initial Setup
 
 1. **Clone and install dependencies**
    ```bash
    git clone <repository-url>
-   cd EnterpriseAppBase
+   cd Knecta
    npm install
    ```
 
@@ -56,7 +56,7 @@ This application uses **Fastify** as the HTTP adapter, not Express. This has imp
    ```bash
    cd infra/compose
    cp .env.example .env
-   # Edit .env: sign-in providers (optional) and the other settings
+   # Edit .env: PostgreSQL server (POSTGRES_*), sign-in providers (optional) and the other settings
    ```
 
    Every sign-in method is optional:
@@ -75,16 +75,20 @@ This application uses **Fastify** as the HTTP adapter, not Express. This has imp
 
 3. **Start development environment**
    ```bash
+   docker network create devnet   # once; the API reaches PostgreSQL through it
    cd infra/compose
    docker compose -f base.compose.yml -f dev.compose.yml up
    ```
 
-4. **IMPORTANT: Run database seeds**
+4. **IMPORTANT: Run database migrations and seeds**
 
-   Before your first login, you MUST seed the database with roles and permissions:
+   Before your first login, you MUST create the tables and seed them with roles and permissions:
 
    ```bash
-   # In a new terminal, run the seed script in the API container
+   # In a new terminal, from the repository root: apply migrations
+   npm run db:migrate
+
+   # Then run the seed script in the API container
    cd infra/compose
    docker compose -f base.compose.yml -f dev.compose.yml exec api npm run prisma:seed
    ```
@@ -521,7 +525,8 @@ const response = await request(app.getHttpServer())
 
 3. **Check Container Logs:**
    ```bash
-   docker compose logs api -f
+   cd infra/compose
+   docker compose -f base.compose.yml -f dev.compose.yml logs -f api
    ```
 
 4. **Test OAuth Provider Endpoint:**
@@ -531,15 +536,17 @@ const response = await request(app.getHttpServer())
 
 ### Debugging Database Issues
 
-1. **Check Prisma Connection:**
+1. **Check the Database Connection:**
    ```bash
-   cd apps/api
-   npx prisma db push --preview-feature
+   cd infra/compose
+   docker compose -f base.compose.yml -f dev.compose.yml exec api npm run db:test
    ```
 
 2. **Inspect Database:**
+
+   PostgreSQL is an external server. Connect with any client that can reach it, using the `POSTGRES_*` values from `infra/compose/.env`:
    ```bash
-   docker compose exec db psql -U postgres -d appdb
+   psql -h <POSTGRES_HOST> -p <POSTGRES_PORT> -U <POSTGRES_USER> -d <POSTGRES_DB>
    \dt              # List tables
    SELECT * FROM roles;
    SELECT * FROM permissions;
@@ -576,26 +583,30 @@ const response = await request(app.getHttpServer())
 
 2. **Create Migration:**
    ```bash
-   # Using npm script (recommended - handles environment variables)
+   # On the host, from apps/api, with the POSTGRES_* variables set.
+   # The dev API container mounts prisma/ read-only, so it cannot write migration files.
    npm run prisma:migrate:dev -- --name descriptive_name
-
-   # Or in Docker container
-   docker compose exec api npm run prisma:migrate:dev -- --name descriptive_name
    ```
+
+   To apply existing migrations to the running dev stack, run `npm run db:migrate` from the repository root. It runs `prisma migrate deploy` inside the API container (using `infra/compose/.env`) and generates the Prisma client on the host; the migration step is skipped if the stack is not running.
 
 3. **Generate Prisma Client:**
    ```bash
    # Using npm script (recommended)
    npm run prisma:generate
 
-   # Or in Docker container
-   docker compose exec api npm run prisma:generate
+   # Or in the Docker container (from infra/compose), then restart the API
+   docker compose -f base.compose.yml -f dev.compose.yml exec api npm run prisma:generate
+   docker compose -f base.compose.yml -f dev.compose.yml restart api
    ```
 
 4. **Update Seeds (if needed):**
    ```bash
    # Edit prisma/seed.ts
-   npm run prisma:seed
+   npm run prisma:seed   # needs the POSTGRES_* variables set
+
+   # Or in the Docker container (from infra/compose)
+   docker compose -f base.compose.yml -f dev.compose.yml exec api npm run prisma:seed
    ```
 
 **Note:** The project uses individual database environment variables (`POSTGRES_HOST`, `POSTGRES_PORT`, etc.) instead of a single `DATABASE_URL`. The npm scripts (`prisma:*`) automatically construct the connection URL from these variables. See `apps/api/scripts/README.md` for details.
@@ -668,7 +679,7 @@ const response = await request(app.getHttpServer())
 If you encounter issues:
 
 1. Check this guide for common pitfalls
-2. Review container logs: `docker compose logs api -f`
+2. Review container logs (from `infra/compose`): `docker compose -f base.compose.yml -f dev.compose.yml logs -f api`
 3. Verify database seeds have run
 4. Check environment variables are set correctly
 5. Consult the specification docs in `docs/specs/`
