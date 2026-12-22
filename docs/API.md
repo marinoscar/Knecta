@@ -1062,6 +1062,9 @@ Remove email from allowlist.
 | `profile.displayName` | string \| null | User's display name override |
 | `profile.useProviderImage` | boolean | Whether to use OAuth provider's profile image |
 | `profile.customImageUrl` | string \| null | Custom profile image URL |
+| `defaultProvider` | string | Optional. Preferred LLM provider |
+| `notifications.browser` / `.email` / `.sms` | boolean | Optional. Notification channels |
+| `dataAgent.activityLogOpen` | boolean | Optional. The activity log under the Data Agent's activity line is open (DA5.2, #472). Absent means closed; the web app also keeps a browser copy while settings load |
 | `updatedAt` | string | ISO 8601 timestamp of last update |
 | `version` | number | Version number for optimistic concurrency control |
 
@@ -1096,7 +1099,7 @@ Remove email from allowlist.
 }
 ```
 
-**Note:** This replaces the entire settings object. Use PATCH for partial updates.
+**Note:** This replaces the entire settings object: an optional object left out (`notifications`, `dataAgent`) is removed. Use PATCH for partial updates.
 
 ---
 
@@ -1107,6 +1110,13 @@ Remove email from allowlist.
 ```json
 {
   "theme": "dark"
+}
+```
+
+or, to remember that the Data Agent's activity log is open:
+```json
+{
+  "dataAgent": { "activityLogOpen": true }
 }
 ```
 
@@ -1134,7 +1144,7 @@ If-Match: 1
 - Returns **409 Conflict** if version mismatch detected
 - Prevents lost updates in concurrent scenarios
 
-**Note:** This performs a shallow merge with existing settings.
+**Note:** Top-level keys replace the stored ones; the nested objects `profile`, `notifications` and `dataAgent` merge key by key, so `{ "dataAgent": { "activityLogOpen": true } }` changes that one key and keeps every other setting. A key absent from the body keeps its stored value.
 
 ---
 

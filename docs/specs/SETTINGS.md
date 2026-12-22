@@ -166,6 +166,8 @@ export class UserSettingsDto extends createZodDto(userSettingsSchema) {}
 | `profile.useProviderImage` | Boolean | `true` | Use OAuth provider profile image (Google avatar) |
 | `profile.customImageUrl` | String | `undefined` | Custom profile image URL (overrides provider image) |
 | `defaultProvider` | String | `undefined` | User's preferred LLM provider for Data Agent ('openai', 'anthropic', 'azure') |
+| `notifications.browser` / `.email` / `.sms` | Boolean | `undefined` | Notification channels |
+| `dataAgent.activityLogOpen` | Boolean | `undefined` (closed) | The activity log under the Data Agent's activity line is open (DA5.2, #472); PATCH merges `dataAgent` key by key |
 
 ### Default Values
 
