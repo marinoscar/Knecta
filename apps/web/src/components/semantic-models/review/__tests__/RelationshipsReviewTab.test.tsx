@@ -251,6 +251,43 @@ describe('RelationshipsReviewTab', () => {
     expect(onChanged).toHaveBeenCalled();
   });
 
+  it('reopens an accepted relationship with If-Match, for writers only (SMS.7)', async () => {
+    const user = userEvent.setup();
+    let sent: { body: unknown; ifMatch: string | null } | null = null;
+    server.use(
+      http.patch('*/api/semantic-models/:id/elements/:elementId', async ({ request }) => {
+        sent = { body: await request.json(), ifMatch: request.headers.get('if-match') };
+        return HttpResponse.json({ data: { changed: 1, modelVersion: VERSION + 1, keys: ['order_items_to_orders'] } });
+      }),
+    );
+    const { onChanged } = renderTab();
+    // Waiting for review: Accept and Reject, no Reopen
+    await user.click(await screen.findByText('orders.store_code → stores.code'));
+    expect(within(await screen.findByRole('complementary')).queryByRole('button', { name: 'Reopen' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByText('order_items.order_id → orders.order_id'));
+    const panel = await screen.findByRole('complementary');
+    await waitFor(() => expect(within(panel).queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument());
+    await user.click(within(panel).getByRole('button', { name: 'Reopen' }));
+    await waitFor(() => expect(sent).toEqual({ body: { reviewStatus: 'needs_review' }, ifMatch: '"7"' }));
+    expect(onChanged).toHaveBeenCalled();
+    expect(await screen.findByText('order_items_to_orders reopened for review')).toBeInTheDocument();
+  });
+
+  it('offers Reopen on a rejected relationship', async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await user.click(await screen.findByText('products.supplier_id → stores.store_id'));
+    expect(within(await screen.findByRole('complementary')).getByRole('button', { name: 'Reopen' })).toBeEnabled();
+  });
+
+  it('hides Reopen without semantic_models:write', async () => {
+    const user = userEvent.setup();
+    renderTab({ canWrite: false });
+    await user.click(await screen.findByText('order_items.order_id → orders.order_id'));
+    expect(within(await screen.findByRole('complementary')).queryByRole('button', { name: 'Reopen' })).not.toBeInTheDocument();
+  });
+
   it('runs the proof again and updates the evidence and the status without a reload', async () => {
     const user = userEvent.setup();
     let ifMatch: string | null = null;

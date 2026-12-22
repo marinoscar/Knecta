@@ -49,7 +49,7 @@ import {
   type ReviewStatus,
 } from '../../../services/semanticModelElements';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, YamlCodeEditor, useBreakpoint, useConfirm, type Column } from '../../../ui';
-import { CodeText, ReviewStatusChip } from './ReviewParts';
+import { CodeText, decisionMessage, ReviewStatusChip } from './ReviewParts';
 import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
 import { MetricPanel, metricScope } from './MetricPanel';
 import { MetricEditDialog } from './MetricEditDialog';
@@ -157,7 +157,7 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
     try {
       await reviewElement(modelId, metric.id, status, modelVersion);
       setSelected((s) => (s && s.id === metric.id ? { ...s, reviewStatus: status, inModel: status === 'rejected' ? false : true } : s));
-      afterWrite(status === 'accepted' ? `${metric.name} accepted` : `${metric.name} rejected and kept as a proposal`);
+      afterWrite(decisionMessage(metric.name, status));
     } catch (err) {
       failWrite(err);
     } finally {
@@ -297,6 +297,7 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
       headingId={panelHeadingId}
       onAccept={() => void decide(selected, 'accepted')}
       onReject={() => void decide(selected, 'rejected')}
+      onReopen={() => void decide(selected, 'needs_review')}
       onEdit={() => setEditing(true)}
       onViewYaml={() => setYamlOpen(true)}
       onClose={() => setSelected(null)}

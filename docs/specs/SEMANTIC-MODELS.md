@@ -2370,7 +2370,7 @@ Components in `apps/web/src/components/semantic-models/regeneration/`; API calls
 
 **Screenshots** (dark and light, desktop and phone): `docs/ux/screenshots/web-semantic-model-regenerate-*.png` (the confirm dialog), `web-semantic-model-drift-*.png` (a partial drift check) and `web-semantic-model-proposal-*.png` (the compare view).
 
-**Permissions.** Reading needs `semantic_models:read`. Accept, Reject, Edit, Run the proof again, the bulk buttons, Delete and the YAML save need `semantic_models:write`; without it those controls are not shown (YAML is read-only) and the API answers 403.
+**Permissions.** Reading needs `semantic_models:read`. Accept, Reject, Reopen, Edit, Run the proof again, the bulk buttons, Delete and the YAML save need `semantic_models:write`; without it those controls are not shown (YAML is read-only) and the API answers 403.
 
 **Endpoints used:** `GET /semantic-models/:id`, `GET /semantic-models/:id/elements`, `GET /semantic-models/:id/elements/summary`, `PATCH /semantic-models/:id/elements/:elementId` (`{ reviewStatus }`), `POST /semantic-models/:id/elements/bulk`, `POST /semantic-models/:id/elements/:elementId/recheck`, `PATCH /semantic-models/:id`, `GET /semantic-models/:id/yaml`. Every change sends `If-Match` (see "Element review state"). Spec of the endpoints: `docs/API.md`, "Element review".
 
@@ -2386,9 +2386,9 @@ How a reviewer uses these is in [docs/guides/SEMANTIC-MODEL-REVIEW.md](../guides
 - **Regenerate dialog**: one line names the context the run reads (`contextSummary`), next to the Context button.
 - **Bulk synonyms** (`DatasetsReviewTab` banner, `BulkSynonymsDialog`): with write access, a banner counts the fields with no synonym from the model document (`review/synonymCoverage.ts`; **Hide for now** lasts for the visit). Grounded suggestions start ticked, creative ones unticked; choices are kept when asking again. **Save N synonyms** sends one `add_synonyms` request (at most 10 per field). Full screen on a phone.
 - **Accept all** (`AcceptAllDialog`): **Accept all (N)** above the dataset list and **Accept all in this dataset (N)** on a dataset, both asking for unsaved changes first. The dialog shows the counts of a `dryRun`, with **Include elements whose checks failed** off by default, then applies with `If-Match`. It covers datasets and fields only.
-- **Reopen**: the API can put an element back to `needs_review` (`PATCH .../elements/:elementId`), and the Accept all dialog mentions Reopen, but no web screen has a Reopen button yet.
+- **Reopen** (SMS.7, `ReopenButton` in `review/ReviewParts.tsx`): an accepted or rejected dataset (`DatasetDetail`), field (`FieldPanel`), relationship (`RelationshipPanel`) or metric (`MetricPanel`) shows **Reopen** next to its decision, for writers only. It sends `PATCH .../elements/:elementId` with `{ reviewStatus: 'needs_review' }` and `If-Match`; a rejected element goes back into the document. A 409 `MODEL_VERSION_STALE` shows the stale message with **Reload**, `ELEMENT_REFERENCED` and `ELEMENT_NOT_IN_MODEL` the usual messages (`writeErrorMessage`); after success the counts and lists reload (`onChanged`). The Accept all dialog points to it for undo.
 
-**Screenshots** (dark and light, desktop and phone): `docs/ux/screenshots/web-semantic-model-suggest-synonyms-*`, `-suggest-description-*`, `-context-*`, `-context-edit-*`, `-regenerate-context-*`, `-regenerate-context-override-*`, `-synonyms-banner-*`, `-bulk-synonyms-*`, `-accept-all-*`, `-accept-all-dataset-*`.
+**Screenshots** (dark and light, desktop and phone): `docs/ux/screenshots/web-semantic-model-suggest-synonyms-*`, `-suggest-description-*`, `-context-*`, `-context-edit-*`, `-regenerate-context-*`, `-regenerate-context-override-*`, `-synonyms-banner-*`, `-bulk-synonyms-*`, `-accept-all-*`, `-accept-all-dataset-*`, `-reopen-*` (an accepted field with **Reopen**).
 
 ---
 
