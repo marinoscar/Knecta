@@ -1,4 +1,4 @@
-import { forwardRef, useState } from 'react';
+import { forwardRef, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
@@ -26,6 +26,7 @@ import {
   ChevronRight as ChevronRightIcon,
   DeleteOutline as DeleteIcon,
   Edit as EditIcon,
+  FileDownloadOutlined as DownloadIcon,
   MoreHoriz as MoreIcon,
   Share as ShareIcon,
   Tune as TuneIcon,
@@ -34,6 +35,9 @@ import type { SxProps, Theme } from '@mui/material/styles';
 import type { DataChat } from '../../types';
 import { useConfirm } from '../../ui';
 import { formatRelativeTime } from '../../utils/formatRelativeTime';
+import { DiagnosticsDownloadMenu } from '../diagnostics/DiagnosticsDownloadMenu';
+import { useDiagnosticsDownload } from '../diagnostics/useDiagnosticsDownload';
+import { downloadChatDiagnostics } from '../../services/diagnostics';
 
 export interface ChatHeaderProps {
   chat: DataChat;
@@ -49,9 +53,16 @@ export interface ChatHeaderProps {
   onShowChatList?: () => void;
   /** The "Show chat list" button, so the page can move focus to it when the list is hidden. */
   showChatListButtonRef?: Ref<HTMLButtonElement>;
+  /**
+   * Offer "Download chat diagnostics" in the More menu (DIAG.6): the owner's
+   * chat, with `features.diagnostics.enabled` on, and not a benchmark trial chat.
+   */
+  diagnosticsEnabled?: boolean;
 }
 
 const MENU_ID = 'chat-more-actions';
+const DIAGNOSTICS_MENU_ID = 'chat-diagnostics-menu';
+const CHAT_DIAGNOSTICS_FORMATS = ['jsonl', 'md'] as const;
 
 /** "Show chat list": brings back the chat list hidden beside a chat. The shell rail's expand chevron. */
 export const ShowChatListButton = forwardRef<HTMLButtonElement, { onClick?: () => void; sx?: SxProps<Theme> }>(
@@ -90,6 +101,7 @@ export function ChatHeader({
   chatListCollapsed = false,
   onShowChatList,
   showChatListButtonRef,
+  diagnosticsEnabled = false,
 }: ChatHeaderProps) {
   const theme = useTheme();
   const isCompact = useMediaQuery(theme.breakpoints.down('sm'), { noSsr: true });
@@ -100,6 +112,10 @@ export function ChatHeader({
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
+  // The format and level menu of "Download chat diagnostics" opens from the More button.
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const diagnostics = useDiagnosticsDownload();
 
   const closeMore = () => setMoreAnchor(null);
   const fromMenu = (action: () => void) => () => {
@@ -207,6 +223,7 @@ export function ChatHeader({
           </>
         )}
         <IconButton
+          ref={moreButtonRef}
           aria-label="More actions"
           aria-haspopup="menu"
           aria-controls={moreAnchor ? MENU_ID : undefined}
@@ -254,6 +271,14 @@ export function ChatHeader({
               <ListItemText primary="Preferences" />
             </MenuItem>
           )}
+          {diagnosticsEnabled && (
+            <MenuItem onClick={fromMenu(() => setDiagnosticsOpen(true))} aria-haspopup="menu" disabled={diagnostics.busy}>
+              <ListItemIcon>
+                <DownloadIcon fontSize="small" />
+              </ListItemIcon>
+              <ListItemText primary="Download chat diagnostics" />
+            </MenuItem>
+          )}
           <MenuItem onClick={fromMenu(() => void askDelete())}>
             <ListItemIcon>
               <DeleteIcon fontSize="small" />
@@ -261,6 +286,17 @@ export function ChatHeader({
             <ListItemText primary="Delete" />
           </MenuItem>
         </Menu>
+        {diagnosticsEnabled && (
+          <DiagnosticsDownloadMenu
+            id={DIAGNOSTICS_MENU_ID}
+            anchorEl={moreButtonRef.current}
+            open={diagnosticsOpen}
+            onClose={() => setDiagnosticsOpen(false)}
+            formats={CHAT_DIAGNOSTICS_FORMATS}
+            onDownload={(format, level) => void diagnostics.run(() => downloadChatDiagnostics(chat.id, format, level))}
+          />
+        )}
+        {diagnostics.feedback}
       </Box>
 
       <Dialog open={renaming} onClose={() => setRenaming(false)} aria-labelledby="rename-chat-title" fullWidth maxWidth="xs">

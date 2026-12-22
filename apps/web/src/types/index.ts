@@ -205,7 +205,20 @@ export interface DataAgentSystemSettings {
   research?: ResearchSettings;
   activity?: ActivitySettings;
   llm?: DataAgentLlmSettings;
+  diagnostics?: DiagnosticsSettings;
   [key: string]: unknown;
+}
+
+/**
+ * `dataAgent.diagnostics` (epic #514): the downloads switch (DIAG.3) and how
+ * long model traces are kept (DIAG.5). Defaults in
+ * apps/api/src/common/schemas/settings.schema.ts.
+ */
+export interface DiagnosticsSettings {
+  /** Diagnostics downloads; default true. */
+  enabled: boolean;
+  /** Days model traces are kept: 0 keeps everything, else 7 to 3650; default 90. */
+  retentionDays: number;
 }
 
 export interface AuthProvider {
@@ -933,6 +946,8 @@ export interface DataAgentFeatures {
   /** `dataAgent.research.enabled`: hide the Deep research toggle when false. */
   research: { enabled: boolean };
   suggestions: { enabled: boolean };
+  /** `dataAgent.diagnostics.enabled` (DIAG.3): hide the diagnostics downloads when false. Absent on an older API: off. */
+  diagnostics?: { enabled: boolean };
 }
 
 /** Phases of a research run (`phase_start` / `phase_complete` / `token_update`). */
@@ -1207,6 +1222,18 @@ export interface DataChatMessage {
     guards?: { metricConformance?: MetricConformanceOutcome };
     /** Next questions built in code from the evidence and the context pack (DA4.22); absent when none or the setting is off. */
     followUps?: FollowUp[];
+    /**
+     * What the run used and what happened (DIAG.1, docs/specs/DATA_AGENT.md section 17).
+     * `tracesPurgedAt` is set once the model traces were deleted after the retention period (DIAG.5);
+     * such a message can lack `context` and `signals`, and its traces route returns what is left.
+     */
+    diagnostics?: {
+      context?: unknown;
+      signals?: Array<{ code: string; phase?: string; stepId?: number; count?: number; name?: string }>;
+      tracesPurgedAt?: string;
+      /** The retention period, in days, that deleted them. */
+      tracesRetentionDays?: number;
+    };
     cannotAnswer?: {
       reason: string;
       /** Concepts of the question the ontology has no match for (reason 'no_matching_data'). */
