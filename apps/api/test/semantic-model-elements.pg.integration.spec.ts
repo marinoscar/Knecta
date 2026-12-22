@@ -17,7 +17,7 @@ import { SemanticModelElementsService } from '../src/semantic-models/elements/se
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
 import { validateAndFixModel } from '../src/semantic-models/agent/validation/structural-validator';
 import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-document';
-import { shopModel, expr } from '../src/semantic-models/elements/__tests__/fixtures';
+import { shopModel, expr, field } from '../src/semantic-models/elements/__tests__/fixtures';
 import type { PrismaService } from '../src/prisma/prisma.service';
 
 const database = process.env.ELEMENTS_IT_DATABASE;
@@ -154,4 +154,49 @@ describeIfDb('Semantic model elements on PostgreSQL (integration)', () => {
     expect(JSON.stringify((await doc()).model)).toBe(before);
     expect((await doc()).modelVersion).toBe(11);
   });
+
+  it('accept all on 2,000+ elements, then more than 5,000 ids (#533)', async () => {
+    const bigId = randomUUID();
+    const raw = shopModel();
+    for (let d = 0; d < 41; d += 1) {
+      raw.semantic_model[0].datasets.push({
+        name: `big_${d}`,
+        source: `db.public.big_${d}`,
+        label: `Big ${d}`,
+        ai_context: { synonyms: [] },
+        fields: Array.from({ length: 50 }, (_, f) => field(`col_${f}`)),
+      });
+    }
+    validateAndFixModel(raw);
+    const model = checkOssieDocument(raw).document as any;
+    // Removed with the connection (cascade) in afterAll
+    await prisma.semanticModel.create({ data: { id: bigId, name: 'i533', connectionId, databaseName: 'db', model } });
+    await service.summary(bigId);
+    const where = { semanticModelId: bigId, kind: { in: ['dataset' as const, 'field' as const] } };
+    const total = await prisma.semanticModelElement.count({ where });
+    expect(total).toBeGreaterThan(2000);
+
+    const filter = { kind: ['dataset', 'field'], reviewStatus: ['needs_review'] };
+    const result: any = await service.bulk(bigId, { action: 'accept', filter, includeFailedChecks: false } as any, 1, userId);
+    expect(result).toMatchObject({ changed: total, modelVersion: 2 });
+    expect(
+      await prisma.semanticModelElement.count({
+        where: { ...where, reviewStatus: 'accepted', decidedByUserId: userId, decidedAt: { not: null } },
+      }),
+    ).toBe(total);
+
+    // Past one id chunk: rows without a document element, deleted in two statements
+    await prisma.semanticModelElement.createMany({
+      data: Array.from({ length: 5001 }, (_, i) => ({
+        semanticModelId: bigId,
+        kind: 'field' as const,
+        key: `orders.gone_${i}`,
+        origin: 'imported' as const,
+        reviewStatus: 'rejected' as const,
+        inModel: false,
+      })),
+    });
+    const deleted = await service.bulk(bigId, { action: 'delete_rejected' }, 2, userId);
+    expect(deleted).toMatchObject({ deleted: 5001, modelVersion: 3 });
+  }, 120_000);
 });

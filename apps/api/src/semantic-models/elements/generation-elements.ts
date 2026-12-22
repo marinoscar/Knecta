@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { RelationshipCandidate } from '../agent/types/relationship-candidate';
 import { DocElement, ElementKind, ElementProposal, definitionOf, elementId, extractElements } from './element-document';
 import { ElementDb, ElementOrigin } from './element-sync';
+import { CREATE_CHUNK_SIZE, chunked, groupByData } from './element-batch';
 import type { RelationshipOutcome } from '../agent/relationships/relationship-outcome';
 import type { TableProfile } from '../agent/profile/table-profile';
 
@@ -183,6 +184,7 @@ export async function writeGenerationRows(
   });
   const byId = new Map(existing.map((r) => [elementId(r.kind as ElementKind, r.key), r]));
   const create: GenerationElementRow[] = [];
+  const updates: { id: string; data: Prisma.SemanticModelElementUncheckedUpdateManyInput }[] = [];
   let updated = 0;
   let kept = 0;
   for (const row of rows) {
@@ -195,8 +197,8 @@ export async function writeGenerationRows(
       kept += 1;
       continue;
     }
-    await db.semanticModelElement.update({
-      where: { id: prior.id },
+    updates.push({
+      id: prior.id,
       data: {
         origin: row.origin,
         evidence: row.evidence as Prisma.InputJsonValue,
@@ -210,9 +212,15 @@ export async function writeGenerationRows(
     });
     updated += 1;
   }
-  if (create.length) {
+  // #533: rows that take the same data (most fields: no evidence, not checked) are one statement
+  for (const group of groupByData(updates)) {
+    for (const ids of chunked(group.ids)) {
+      await db.semanticModelElement.updateMany({ where: { semanticModelId, id: { in: ids } }, data: group.data });
+    }
+  }
+  for (const part of chunked(create, CREATE_CHUNK_SIZE)) {
     await db.semanticModelElement.createMany({
-      data: create.map((r) => ({
+      data: part.map((r) => ({
         semanticModelId,
         kind: r.kind,
         key: r.key,
