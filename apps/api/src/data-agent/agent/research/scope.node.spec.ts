@@ -168,12 +168,22 @@ function setup(options: {
   brief: ResearchBriefOutput;
   maxConceptToolCalls?: number;
   maxSubQuestions?: number;
+  /** DA5.1: activity on for the run's tracer. */
+  activity?: boolean;
 }) {
   const services = makeServices(options.starting);
   const model = stubModel(options.turns ?? [], options.brief);
   const events: Array<{ type: string; [key: string]: any }> = [];
   const emit = (e: { type: string; [key: string]: any }) => events.push(e);
-  const tracer = new DataAgentTracer('msg-1', 'openai', 'test-model', 0, emit);
+  const tracer = new DataAgentTracer(
+    'msg-1',
+    'openai',
+    'test-model',
+    0,
+    emit,
+    undefined,
+    options.activity ? { enabled: true, startedAt: Date.now(), slowCallMs: 30_000, callTimeoutMs: 0, maxRetries: 0, reasoningSummary: false } : undefined,
+  );
   const deps: ResearchScopeDeps = {
     llm: model.llm,
     emit,
@@ -472,5 +482,34 @@ describe('research scope node (DA4.9)', () => {
     expect(result.outcome).toBe('failed');
     expect(result.brief).toBeNull();
     expect(model.briefInvoke).toHaveBeenCalledTimes(2);
+  });
+
+  it('emits concept_lookup per tool call with the tool, the concept looked at and counts only (DA5.1)', async () => {
+    const { node, events } = setup({
+      starting: ['Order'],
+      activity: true,
+      maxConceptToolCalls: 5,
+      turns: [
+        callsTurn(toolCall('get_concept', { name: 'Store' }, 'a'), toolCall('search_concepts', { query: 'secret search words' }, 'b')),
+        new AIMessage('ready'),
+      ],
+      brief: brief({ concepts: [{ name: 'Order', role: 'entity' }, { name: 'Store', role: 'entity' }] }),
+    });
+    await node({ question: 'How many orders per store?' });
+    const lookups = events.filter((e) => e.type === 'activity' && e.kind === 'concept_lookup');
+    expect(lookups).toHaveLength(2);
+    expect(lookups[0]).toMatchObject({ phase: 'research_scope', detail: { tool: 'get_concept', concept: 'Store', used: 1, limit: 5 } });
+    expect(lookups[1].detail).toMatchObject({ tool: 'search_concepts', used: 2, limit: 5 });
+    expect(lookups[1].detail).not.toHaveProperty('concept');
+    const text = JSON.stringify(lookups);
+    // Never a search text, a definition, a relationship sentence, a dataset, a column or SQL
+    expect(text).not.toContain('secret search words');
+    for (const key of ['definition', 'description', 'sentence', 'dataset', 'column', 'sql']) expect(text).not.toContain(`"${key}"`);
+    // The scope model calls are reported too (the brief call streamed when the model can)
+    expect(events.filter((e) => e.type === 'activity' && e.kind === 'llm_sent').map((e) => e.phase)).toEqual([
+      'research_scope',
+      'research_scope',
+      'research_scope',
+    ]);
   });
 });

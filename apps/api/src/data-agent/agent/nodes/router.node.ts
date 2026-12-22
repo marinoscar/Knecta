@@ -1,11 +1,12 @@
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
+import { isLlmTimeoutError } from '../utils/activity';
 import { z } from 'zod';
 import { DataAgentStateType } from '../state';
 import { PlanArtifact, RouterOutput, RouterQuery, RoutingInfo } from '../types';
 import { EmitFn } from '../graph';
 import { buildRouterPrompt, buildRouterRequiredConceptsSection } from '../prompts/router.prompt';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
-import { DataAgentTracer } from '../utils/data-agent-tracer';
+import { DataAgentTracer, traceStructured } from '../utils/data-agent-tracer';
 import { ChartIntentSchema } from '../charts/build-chart-spec';
 import { checkConceptCoverage, conceptCoverageInfo, noMatchingDataArtifact } from '../utils/concept-coverage';
 import { AmbiguousDateOutcome, checkAmbiguousDate, hasTimeIntent } from '../utils/ambiguous-date';
@@ -299,16 +300,29 @@ export function createRouterNode(
     let output: RouterOutput | null = null;
     let lastFailure = 'structured output produced no route';
     for (let attempt = 1; attempt <= MAX_ROUTER_ATTEMPTS && !output; attempt++) {
+      if (attempt > 1) {
+        // DA5.1: the second try is visible (the first reply was not a usable route)
+        const last = tracer.getTraces().at(-1);
+        tracer.emitActivity('router', 'llm_retry', {
+          callIndex: last?.callIndex ?? null,
+          attempt,
+          maxAttempts: MAX_ROUTER_ATTEMPTS,
+          reason: 'invalid_output',
+        });
+      }
       try {
-        const { response } = await tracer.trace<any>(
+        // DA5.1: streamed for live activity; the result is what invoke returns
+        const { response } = await traceStructured<any>(tracer, 
           { phase: 'router', purpose: attempt === 1 ? 'route' : 'route_retry', structuredOutput: true },
           messages,
-          () => structuredLlm.invoke(messages),
+          structuredLlm,
         );
         tokens = mergeTokenUsage(tokens, extractTokenUsage(response.raw));
         const parsed = response.parsed as RouterOutput | null | undefined;
         if (parsed && typeof parsed.route === 'string') output = parsed;
       } catch (error) {
+        // A model call past its time limit ends the answer (DA5.1)
+        if (isLlmTimeoutError(error)) throw error;
         lastFailure = error instanceof Error ? error.message : String(error);
       }
     }

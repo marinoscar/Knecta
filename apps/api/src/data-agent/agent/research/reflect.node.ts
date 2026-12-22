@@ -1,4 +1,6 @@
 import { Logger } from '@nestjs/common';
+import { traceStructured } from '../utils/data-agent-tracer';
+import { isLlmTimeoutError } from '../utils/activity';
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
 import { z } from 'zod';
 import type { EmitFn } from '../graph';
@@ -81,10 +83,10 @@ export function createResearchReflectNode(deps: ResearchReflectDeps) {
       const structured = deps.llm.withStructuredOutput(ReflectOutputSchema, { name: 'research_reflect', includeRaw: true });
       for (let attempt = 1; attempt <= MAX_REFLECT_ATTEMPTS && !output; attempt++) {
         try {
-          const { response } = await deps.tracer.trace<any>(
+          const { response } = await traceStructured<any>(deps.tracer, 
             { phase: 'research_reflect', purpose: attempt === 1 ? 'research_reflect' : 'research_reflect_retry', structuredOutput: true },
             messages,
-            () => structured.invoke(messages),
+            structured,
           );
           const usage = extractTokenUsage(response?.raw);
           tokens.prompt += usage.prompt;
@@ -97,9 +99,12 @@ export function createResearchReflectNode(deps: ResearchReflectDeps) {
             stopped = err.stop;
             break;
           }
+          // A model call past its time limit fails the run (DA5.1)
+          if (isLlmTimeoutError(err)) throw err;
         }
       }
-    } catch {
+    } catch (err) {
+      if (isLlmTimeoutError(err)) throw err;
       output = null;
     }
 

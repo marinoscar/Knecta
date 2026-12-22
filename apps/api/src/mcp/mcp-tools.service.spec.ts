@@ -301,6 +301,25 @@ describe('McpToolsService', () => {
       };
     };
 
+    it('returns no activity: neither the activity events nor metadata.activity reach the MCP answer (DA5.1)', async () => {
+      agent.executeAgent.mockImplementation(
+        async (_c: string, _m: string, _q: string, _u: string, onEvent: (e: any) => void) => {
+          onEvent({ type: 'activity', phase: 'router', kind: 'llm_thinking', detail: { callIndex: 0, text: 'PRIVATE_THINKING' }, atMs: 1 });
+          onEvent({
+            type: 'message_complete',
+            content: 'Revenue grew 10%.',
+            status: 'complete',
+            metadata: { activity: [{ type: 'activity', phase: 'router', kind: 'llm_thinking', detail: { callIndex: 0, text: 'PRIVATE_THINKING' }, atMs: 1 }] },
+          });
+        },
+      );
+      const { extra, notifications } = progressExtra();
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'How did revenue change?' }, extra);
+      expect(result.structuredContent).toEqual({ chatId: 'chat-1', answer: 'Revenue grew 10%.', status: 'complete' });
+      expect(JSON.stringify(result)).not.toMatch(/PRIVATE_THINKING|activity/);
+      expect(JSON.stringify(notifications)).not.toContain('PRIVATE_THINKING');
+    });
+
     it('creates a chat named with the client, sends progress and returns the answer', async () => {
       agent.executeAgent.mockImplementation(
         async (_c: string, _m: string, _q: string, _u: string, onEvent: (e: any) => void) => {

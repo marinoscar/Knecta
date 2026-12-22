@@ -43,6 +43,15 @@ export interface OpenAiChatModelInput {
   temperature?: number;
   /** True when the effort came from code defaults rather than an admin setting. */
   effortIsDefault?: boolean;
+  /**
+   * DA5.1: ask for a reasoning summary (`reasoning.summary: "auto"`) on a
+   * model that reasons. OpenAI's reasoning guide: summaries come only from
+   * the Responses API, which `@langchain/openai` then uses for the call
+   * (`_useResponsesApi`); the streamed `response.reasoning_summary_text.delta`
+   * events arrive as `reasoning` content blocks. Some organizations must be
+   * verified before summaries are returned.
+   */
+  reasoningSummary?: boolean;
 }
 
 /**
@@ -64,7 +73,9 @@ export function createOpenAiChatModel(input: OpenAiChatModelInput): {
   const fields: Record<string, any> = {
     ...input.fields,
     ...(settings.temperature !== undefined ? { temperature: settings.temperature } : {}),
-    ...(settings.effort ? { reasoning: { effort: settings.effort } } : {}),
+    ...(settings.effort
+      ? { reasoning: { effort: settings.effort, ...(input.reasoningSummary ? { summary: 'auto' } : {}) } }
+      : {}),
   };
 
   if (settings.effort) {

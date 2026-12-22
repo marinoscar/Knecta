@@ -8,6 +8,7 @@
  * `r_pop_orders_by_segment` (questions.yaml, category research).
  */
 import { DuckFixture } from '../../../../test/benchmark/fixture/duckdb-fixture';
+import type { ActivityOptions } from '../utils/activity';
 import { loadPack } from '../../../benchmarks/suites/suite-registry';
 import { KNECTA_FIXTURE_PACK } from '../../../benchmarks/packs/knecta-fixture/pack';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
@@ -159,16 +160,20 @@ const COMBINE_SQL: Record<string, string> = {
   [SQ.top_growth.text]: 'SELECT segment FROM finding_sq3 ORDER BY change DESC, segment LIMIT 1',
 };
 
-function buildLlm(reflections: Reflection[] = []) {
+function buildLlm(reflections: Reflection[] = [], hangOn?: string) {
   const queue = [...reflections];
   const reflectCalls: any[] = [];
   const routerCalls: any[] = [];
   const combineCalls: any[] = [];
   const structured = (name: string) => ({
-    invoke: jest.fn(async (messages: any[]) => {
+    invoke: jest.fn(async (messages: any[], options?: { signal?: AbortSignal }) => {
       if (name === 'route_question') {
         routerCalls.push(messages);
         const text = String(messages[1].content);
+        // DA5.1: a model that never replies for this sub-question (until the attempt is aborted)
+        if (hangOn && text === hangOn) {
+          await new Promise((_resolve, reject) => options?.signal?.addEventListener('abort', () => reject(new Error('AbortError'))));
+        }
         const entry = Object.values(SQ).find((s) => s.text === text);
         if (!entry) throw new Error('unknown sub-question');
         return {
@@ -282,12 +287,16 @@ function setup(opts: {
   model?: { provider: string; name: string };
   fetchConcept?: ResearchInvestigateDeps['fetchConcept'];
   locate?: (input: LocateSubQuestionInput) => Promise<LocateResult>;
+  /** DA5.1: activity options of the run's tracer. */
+  activity?: Partial<ActivityOptions>;
+  /** DA5.1: the Router never replies for the sub-question with this text. */
+  hangOn?: string;
 } = {}) {
   const events: any[] = [];
   const emit = (e: any) => events.push(e);
   const model = opts.model ?? { provider: 'openai', name: 'test-model' };
-  const tracer = new DataAgentTracer('msg-1', model.provider, model.name, undefined, tagSubQuestionEvents(emit));
-  const { llm, reflectCalls, routerCalls, combineCalls } = buildLlm(opts.reflections);
+  const tracer = new DataAgentTracer('msg-1', model.provider, model.name, undefined, tagSubQuestionEvents(emit), undefined, opts.activity);
+  const { llm, reflectCalls, routerCalls, combineCalls } = buildLlm(opts.reflections, opts.hangOn);
   const discovery = opts.discovery ?? buildDiscovery();
   const budget = new ResearchBudget({ ...LIMITS, ...opts.limits }, { signal: opts.signal, now: opts.now });
   const locateCalls: LocateSubQuestionInput[] = [];
@@ -437,6 +446,45 @@ describe('research investigate loop (DA4.11)', () => {
     expect(fetchConcept).toHaveBeenCalledWith('Store');
     expect(b.research.reflections[0]).toMatchObject({ added: ['sq2'] });
     expect(b.research.brief.concepts.map((c) => c.name)).toContain('Store');
+  });
+
+  describe('activity (DA5.1)', () => {
+    const activity = (overrides: Partial<ActivityOptions> = {}): Partial<ActivityOptions> => ({
+      enabled: true,
+      startedAt: Date.now(),
+      slowCallMs: 30_000,
+      callTimeoutMs: 0,
+      maxRetries: 0,
+      reasoningSummary: false,
+      retryBackoffMs: 0,
+      ...overrides,
+    });
+
+    it('tags data_located and the sub-run model calls with their sub-question', async () => {
+      const { run, events } = setup({ activity: activity(), reflections: [{ decision: 'stop' }] });
+      await run(brief([sub('sq1', 'orders_2023'), sub('sq2', 'orders_2024')]));
+      const located = events.filter((e) => e.type === 'activity' && e.kind === 'data_located');
+      expect(located.map((e) => e.subQuestionId).sort()).toEqual(['sq1', 'sq2']);
+      expect(located[0].detail).toEqual({ datasets: 2, concepts: expect.any(Number), unmapped: expect.any(Number) });
+      const sent = events.filter((e) => e.type === 'activity' && e.kind === 'llm_sent');
+      expect(sent.filter((e) => e.phase === 'router').map((e) => e.subQuestionId).sort()).toEqual(['sq1', 'sq2']);
+      // The reflection is the run's, not a sub-question's
+      expect(sent.filter((e) => e.phase === 'research_reflect').every((e) => e.subQuestionId === undefined)).toBe(true);
+      // Counts only: no sub-question text, SQL or concept definition
+      expect(JSON.stringify(events.filter((e) => e.type === 'activity'))).not.toContain('SELECT');
+    });
+
+    it('a model call that times out ends that sub-question not_answerable (llm_timeout); the run goes on', async () => {
+      const { run, events } = setup({ activity: activity({ callTimeoutMs: 40 }), hangOn: SQ.orders_2023.text });
+      const out = await run(brief([sub('sq1', 'orders_2023'), sub('sq2', 'orders_2024')]));
+      const [a, b] = ['sq1', 'sq2'].map((id) => out.research.findingsRaw.find((f) => f.subQuestionId === id)!);
+      expect(a.outcome).toBe('not_answerable');
+      expect(a.reason).toBe('llm_timeout');
+      expect(a.caveats.join(' ')).toContain('did not reply within');
+      expect(b.outcome).toBe('answered');
+      expect(events.find((e) => e.type === 'activity' && e.kind === 'llm_timeout')).toMatchObject({ subQuestionId: 'sq1', phase: 'router' });
+      expect(out.research.stoppedBy).toBeNull();
+    });
   });
 
   it('carries a failed sub-run as failed with its reason and goes on', async () => {
