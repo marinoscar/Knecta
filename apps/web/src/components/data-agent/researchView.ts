@@ -80,6 +80,63 @@ export function stoppedByText(stop: ResearchStopReason | null | undefined): stri
   }
 }
 
+/**
+ * Why something was not answered, in words (#508). The report stores reason
+ * codes (`no_data_yet`, a cap name, ...); the same codes as `REASON_WORDS` of
+ * the API's report node, worded for the screen.
+ */
+export const UNANSWERED_REASON_TEXT: Record<string, string> = {
+  no_data_yet: 'not mapped to data yet',
+  no_matching_data: 'nothing in the ontology matches it',
+  no_join_path: 'no declared relationship connects the data it needs',
+  input_truncated: 'an earlier result it needs was cut at the row limit',
+  cannot_combine: 'the earlier results could not be combined',
+  dependency_failed: 'a sub-question it depends on was not answered',
+  no_result: 'the query returned no result',
+  not_run: 'it was not run',
+  budget: 'no query was left in the run budget',
+  user: 'the research was stopped at your request',
+  maxSubQuestions: 'the limit of sub-questions was reached',
+  maxQueries: 'the query limit was reached',
+  maxLlmCalls: 'the model call limit was reached',
+  maxDurationSeconds: 'the time limit was reached',
+  budgetUsd: 'the spending limit was reached',
+  maxConceptToolCalls: 'the limit of concept lookups was reached',
+};
+
+/** The reason code a reason starts with ("no_data_yet", "no_data_yet: detail"); the whole text when it is words. */
+export function unansweredReasonCode(reason: string | null | undefined): string {
+  return (reason ?? '').trim().split(/[:\s]/)[0];
+}
+
+/**
+ * A reason in words: a known code becomes its text, a code followed by a
+ * detail keeps the detail ("words: detail"), and a reason that already is
+ * words (or an unknown code) is kept as it is.
+ */
+export function unansweredReasonText(reason: string | null | undefined): string {
+  const text = (reason ?? '').trim();
+  const code = unansweredReasonCode(text);
+  const words = Object.prototype.hasOwnProperty.call(UNANSWERED_REASON_TEXT, code) ? UNANSWERED_REASON_TEXT[code] : null;
+  if (!words) return text;
+  const detail = text.slice(code.length).replace(/^[:\s]+/, '').trim();
+  return detail ? `${words}: ${detail}` : words;
+}
+
+/** Shown under "What we could not answer" when an item is `no_data_yet` (#508). */
+export const NO_DATA_YET_HELP =
+  'These concepts have no dataset mapped. That is about the mapping, not about whether the tables hold data.';
+
+/** An unanswered item is there because a concept has no mapping. */
+export function hasUnmappedRefusal(unanswered: ReadonlyArray<Pick<ResearchUnanswered, 'reason'>>): boolean {
+  return unanswered.some((u) => unansweredReasonCode(u.reason) === 'no_data_yet');
+}
+
+/** The business view of an ontology, where a concept is mapped to data. */
+export function ontologyBusinessViewPath(ontologyId: string): string {
+  return `/ontologies/${encodeURIComponent(ontologyId)}?view=business`;
+}
+
 function plural(n: number, word: string, many = `${word}s`): string {
   return `${n.toLocaleString()} ${n === 1 ? word : many}`;
 }
