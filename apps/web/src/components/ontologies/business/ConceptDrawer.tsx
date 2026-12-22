@@ -15,11 +15,15 @@
  *
  * Data comes from `GET /business/concepts/:name` (BO.4, status from BO.6),
  * the concept mapping, and the value types its attributes use.
+ *
+ * With `ontologies:write` the Domain fact of an entity concept is a picker
+ * (SMQ.21), on a phone too: choosing a domain saves it with `domains/assign`
+ * for this one concept, with the layer version as If-Match.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, Chip, Drawer, IconButton, Snackbar, Tab, Tabs, Tooltip, Typography } from '@mui/material';
 import { Close as CloseIcon, FileDownloadOutlined as DownloadIcon } from '@mui/icons-material';
-import { getConcept, getConceptMapping } from '../../../services/businessOntology';
+import { UNASSIGNED_DOMAIN, assignConceptDomain, domainWriteError, getConcept, getConceptMapping, isStaleLayer } from '../../../services/businessOntology';
 import type { ConceptDetail, ConceptMappingResponse, ConceptWriteResult } from '../../../services/businessOntology';
 import { APP_BAR_HEIGHT, CardSkeleton, ErrorBanner, aboveBottomBar, useBreakpoint } from '../../../ui';
 import { BUILTIN_VALUE_TYPES } from './businessGraphModel';
@@ -40,6 +44,7 @@ import { ConceptDataTab } from './ConceptDataTab';
 import { ConceptYamlTab } from './ConceptYamlTab';
 import { ConceptMappingEditor } from './ConceptMappingEditor';
 import { DownloadMenu } from './DownloadMenu';
+import { DOMAINS_NOT_LOADED_MESSAGE, useBusinessDomains } from './domains/useBusinessDomains';
 import { useGraphFullscreenContext } from './graphFullscreen';
 import type { DownloadChoice } from './downloads';
 
@@ -80,6 +85,8 @@ export interface ConceptDrawerProps {
   onFindSimilar?: (concept: ConceptDetail) => void;
   /** Bump to load the concept again (after an edit). */
   reloadKey?: number;
+  /** After the Domain fact saved a domain (SMQ.21): refresh the slices on screen. */
+  onDomainChanged?: () => void;
 }
 
 const TAB_LABELS: Record<ConceptTab, string> = {
@@ -132,6 +139,7 @@ export function ConceptDrawer({
   onDirtyChange,
   onFindSimilar,
   reloadKey = 0,
+  onDomainChanged,
 }: ConceptDrawerProps) {
   const open = conceptName !== null;
   // Full screen (#467): over the right edge from top to bottom; a bottom sheet on a phone.
@@ -237,6 +245,40 @@ export function ConceptDrawer({
   const openDownloads = (e: React.MouseEvent<HTMLElement>) => setDownloadAnchor(e.currentTarget);
 
   const shown = detail && detail.name === conceptName ? detail : null;
+
+  // The Domain fact as a picker (SMQ.21): entity concepts only, since domains group those.
+  const canAssignDomain = canWrite && shown?.type === 'EntityType';
+  // Read again whenever the concept was (a save moves the layer version on).
+  const domains = useBusinessDomains(ontologyId, open && canWrite, detail);
+  const [domainBusy, setDomainBusy] = useState(false);
+  const [domainError, setDomainError] = useState<string | null>(null);
+  useEffect(() => setDomainError(null), [conceptName]);
+  const handleAssignDomain = async (domain: string | null) => {
+    if (!shown) return;
+    setDomainBusy(true);
+    setDomainError(null);
+    try {
+      const held = await domains.current();
+      if (!held) {
+        setDomainError(DOMAINS_NOT_LOADED_MESSAGE);
+        return;
+      }
+      const result = await assignConceptDomain(ontologyId, [shown.name], domain, held.layerVersion);
+      domains.accept(result);
+      setNotice(domain ? `${conceptLabel(shown)} is now in ${domain}` : `${conceptLabel(shown)} is now ${UNASSIGNED_DOMAIN}`);
+      setRetry((r) => r + 1);
+      onDomainChanged?.();
+    } catch (err) {
+      if (isStaleLayer(err)) {
+        await domains.reload();
+        setRetry((r) => r + 1);
+        onDomainChanged?.();
+      }
+      setDomainError(domainWriteError(err));
+    } finally {
+      setDomainBusy(false);
+    }
+  };
   const editingYaml = editRequested && canEdit && tab === 'yaml';
   const attributeCount = shown ? shown.attributes.length + shown.flags.length : 0;
   const relationshipCount = shown ? shown.links.length : 0;
@@ -372,6 +414,9 @@ export function ConceptDrawer({
                 onTabChange={onTabChange}
                 onAddRelationship={canEdit ? openYaml : undefined}
                 onFindSimilar={onFindSimilar ? () => onFindSimilar(shown) : undefined}
+                domainEditor={
+                  canAssignDomain ? { domains: domains.names, busy: domainBusy, onAssign: (domain) => void handleAssignDomain(domain), error: domainError } : undefined
+                }
               />
             )}
             {shown && tab === 'attributes' && <ConceptAttributesTab detail={shown} valueTypes={valueTypes} />}

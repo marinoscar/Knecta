@@ -12,6 +12,11 @@
  * `bdomain`, `filter`, `bq`, `page`, `kind`. Physical draws the dataset graph
  * of `GET /graph`. Data comes only through `services/businessOntology.ts`.
  *
+ * Domains are edited in three places (SMQ.21, `ontologies:write`): the
+ * drawer's Domain fact, Browse's "Assign domain…" and the Domains view. After
+ * such a write the slices on screen are read again in place (summary,
+ * overview, the neighbourhood, the Browse page) and the open drawer reloads.
+ *
  * On a phone (below `sm`, BO.15) the tab opens on Browse, the list, with a
  * "Show graph" action; Domains is a list of domains; the drawer covers the
  * screen and its editors are read-only.
@@ -29,6 +34,7 @@ import {
   ScatterPlotOutlined as OverviewIcon,
 } from '@mui/icons-material';
 import {
+  UNASSIGNED_DOMAIN,
   getBusinessModel,
   getBusinessOverview,
   getBusinessSummary,
@@ -171,6 +177,12 @@ function GraphPanelBody({
   const [showMetrics, setShowMetrics] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
   const [hoodKey, setHoodKey] = useState(0);
+  // Bumped after a write that can change a domain: the slices on screen are read again, in place.
+  const [slicesKey, setSlicesKey] = useState(0);
+  const summaryKey = useRef(0);
+  const overviewKey = useRef(0);
+  // Bumped after a domain write outside the drawer: the open drawer loads its concept again.
+  const [drawerKey, setDrawerKey] = useState(0);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   // Unsaved edits in the drawer's YAML or mapping editor (BO.11): leaving asks first.
   const confirm = useConfirm();
@@ -263,28 +275,36 @@ function GraphPanelBody({
   // The summary: Domains draws it, Browse counts its filter chips with it.
   const needsSummary = businessView && hasConcepts && (entry === 'domains' || entry === 'browse');
   useEffect(() => {
-    if (!needsSummary || summary) return undefined;
+    if (!needsSummary || (summary && summaryKey.current === slicesKey)) return undefined;
     let cancelled = false;
     getBusinessSummary(ontologyId)
-      .then((s) => !cancelled && setSummary(s))
+      .then((s) => {
+        if (cancelled) return;
+        summaryKey.current = slicesKey;
+        setSummary(s);
+      })
       .catch((err: unknown) => !cancelled && entry === 'domains' && setSliceError(err instanceof Error ? err.message : 'Failed to load the domains'));
     return () => {
       cancelled = true;
     };
-  }, [ontologyId, needsSummary, summary, entry]);
+  }, [ontologyId, needsSummary, summary, entry, slicesKey]);
 
   // The overview: every concept as a dot.
   const needsOverview = businessView && hasConcepts && entry === 'overview';
   useEffect(() => {
-    if (!needsOverview || overview) return undefined;
+    if (!needsOverview || (overview && overviewKey.current === slicesKey)) return undefined;
     let cancelled = false;
     getBusinessOverview(ontologyId)
-      .then((o) => !cancelled && setOverview(o))
+      .then((o) => {
+        if (cancelled) return;
+        overviewKey.current = slicesKey;
+        setOverview(o);
+      })
       .catch((err: unknown) => !cancelled && setSliceError(err instanceof Error ? err.message : 'Failed to load the overview'));
     return () => {
       cancelled = true;
     };
-  }, [ontologyId, needsOverview, overview]);
+  }, [ontologyId, needsOverview, overview, slicesKey]);
 
   // Concepts not connected to anything (the shelf).
   useEffect(() => {
@@ -332,9 +352,22 @@ function GraphPanelBody({
         );
       }
       setHoodKey((k) => k + 1);
+      // The YAML can change the domain: the domain slices follow.
+      setSlicesKey((k) => k + 1);
     },
     [setParams],
   );
+  // A domain changed in the drawer: the slices follow; the drawer reloads itself.
+  const handleDrawerDomainChanged = useCallback(() => {
+    setHoodKey((k) => k + 1);
+    setSlicesKey((k) => k + 1);
+  }, []);
+  // A domain changed in Browse or the Domains view: the slices and the open drawer follow.
+  const handleDomainsChanged = useCallback(() => {
+    setHoodKey((k) => k + 1);
+    setSlicesKey((k) => k + 1);
+    setDrawerKey((k) => k + 1);
+  }, []);
   const handleDownload = useCallback(
     (choice: DownloadChoice) => {
       setDownloadError(null);
@@ -377,6 +410,11 @@ function GraphPanelBody({
   );
   const handleOpenDomain = useMemo(
     () => guard((domain: string) => {
+      // "Unassigned" is not a domain to explore: its concepts are a list in Browse.
+      if (domain === UNASSIGNED_DOMAIN) {
+        updateParams({ entry: 'browse', bdomain: UNASSIGNED_DOMAIN, filter: null, bq: null, page: null, kind: null });
+        return;
+      }
       setExpand(undefined);
       setDefaultCentre(undefined);
       updateParams({ entry: 'explore', domain, centre: null, concept: null, rel: null, limit: null });
@@ -559,6 +597,8 @@ function GraphPanelBody({
       hasSemanticModel={!!semanticModelId}
       onConceptSaved={handleConceptSaved}
       onDirtyChange={handleDirtyChange}
+      onDomainChanged={handleDrawerDomainChanged}
+      reloadKey={drawerKey}
     />
   );
   const downloadBanner = downloadError && (
@@ -571,7 +611,19 @@ function GraphPanelBody({
     return (
       <>
         <Suspense fallback={spinner}>
-          {summary ? <DomainsView summary={summary} onOpenDomain={handleOpenDomain} toolbarProps={toolbarProps} /> : spinner}
+          {summary ? (
+            <DomainsView
+              summary={summary}
+              onOpenDomain={handleOpenDomain}
+              toolbarProps={toolbarProps}
+              ontologyId={ontologyId}
+              canWrite={canWrite}
+              semanticModelId={semanticModelId}
+              onDomainsChanged={handleDomainsChanged}
+            />
+          ) : (
+            spinner
+          )}
         </Suspense>
         {drawer}
         {downloadBanner}
@@ -601,6 +653,9 @@ function GraphPanelBody({
             onOpenConcept={(name) => handleSelect(name)}
             toolbarProps={{ ...toolbarProps, actions: [] }}
             onShowGraph={isPhone ? () => handleEntryChange('explore') : undefined}
+            canWrite={canWrite}
+            reloadKey={slicesKey}
+            onDomainsChanged={handleDomainsChanged}
           />
         </Suspense>
         {drawer}

@@ -2,15 +2,19 @@
  * The Overview tab of the concept drawer (BO.10): meaning first. The
  * description (clamped, expandable, scrolling), the facts grid, the first
  * attributes and rules, and the KPIs the semantic model measures on it.
+ *
+ * With `domainEditor` (SMQ.21, `ontologies:write`) the Domain fact is a
+ * picker: the domains of the ontology, "Unassigned", or a new name.
  */
 import type { ReactNode } from 'react';
-import { Box, Chip, Link, Paper, Typography } from '@mui/material';
+import { Alert, Box, Chip, Link, Paper, Typography } from '@mui/material';
 import type { ConceptDetail } from '../../../services/businessOntology';
 import { AttributesTable } from './ConceptAttributesTab';
 import { ConceptDescription } from './ConceptDescription';
 import { Code, ConceptLink, MappingStatusLabel, SectionHeading } from './ConceptDrawerParts';
 import { UnconnectedNotice } from './ConceptRelationshipsTab';
 import { RuleList } from './ConceptRulesTab';
+import { ConceptDomainPicker } from './domains/ConceptDomainPicker';
 import {
   OVERVIEW_ATTRIBUTES,
   OVERVIEW_RULES,
@@ -37,6 +41,18 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** Makes the Domain fact a picker (SMQ.21). */
+export interface ConceptDomainEditor {
+  /** The domains of the ontology. */
+  domains: readonly string[];
+  /** A write is running. */
+  busy: boolean;
+  /** Null for "Unassigned". */
+  onAssign: (domain: string | null) => void;
+  /** A failed write, in plain words. */
+  error?: string | null;
+}
+
 export interface ConceptOverviewTabProps {
   detail: ConceptDetail;
   valueTypes: Record<string, ValueTypeInfo>;
@@ -46,9 +62,11 @@ export interface ConceptOverviewTabProps {
   onTabChange: (tab: ConceptTab) => void;
   onAddRelationship?: () => void;
   onFindSimilar?: () => void;
+  /** `ontologies:write`: the Domain fact becomes a picker. Read-only text without it. */
+  domainEditor?: ConceptDomainEditor;
 }
 
-export function ConceptOverviewTab({ detail, valueTypes, kpis = [], onOpenConcept, onTabChange, onAddRelationship, onFindSimilar }: ConceptOverviewTabProps) {
+export function ConceptOverviewTab({ detail, valueTypes, kpis = [], onOpenConcept, onTabChange, onAddRelationship, onFindSimilar, domainEditor }: ConceptOverviewTabProps) {
   const description = conceptDescription(detail);
   const iri = conceptIri(detail);
   const members = [...detail.attributes, ...detail.flags];
@@ -83,7 +101,20 @@ export function ConceptOverviewTab({ detail, valueTypes, kpis = [], onOpenConcep
             : dash}
         </Fact>
         <Fact label="Identified by">{ids.length > 0 ? ids.join(', ') : dash}</Fact>
-        <Fact label="Domain">{detail.domain ?? dash}</Fact>
+        <Fact label="Domain">
+          {domainEditor ? (
+            <ConceptDomainPicker
+              domains={domainEditor.domains}
+              value={detail.domain}
+              onChange={domainEditor.onAssign}
+              label={`Domain of ${detail.displayName || detail.name}`}
+              disabled={domainEditor.busy}
+              fullWidth
+            />
+          ) : (
+            (detail.domain ?? dash)
+          )}
+        </Fact>
         <Fact label="Also called">{detail.synonyms.length > 0 ? detail.synonyms.join(', ') : dash}</Fact>
         {iri ? (
           <Fact label="Same as">
@@ -95,6 +126,11 @@ export function ConceptOverviewTab({ detail, valueTypes, kpis = [], onOpenConcep
           </Fact>
         )}
       </Paper>
+      {domainEditor?.error && (
+        <Alert severity="error" sx={{ mt: 1 }}>
+          {domainEditor.error}
+        </Alert>
+      )}
 
       {isUnconnected(detail) && (
         <>
