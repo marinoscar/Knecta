@@ -12,6 +12,7 @@ import {
   getMostConnectedConcept,
   getNeighbourhood,
   listConcepts,
+  mapUnmappedConcepts,
   searchBusiness,
   seedBusinessModel,
 } from '../../services/businessOntology';
@@ -81,5 +82,13 @@ describe('businessOntology client', () => {
     await expect(getHierarchy('o1')).resolves.toEqual({ rows: [], total: 0 });
     await seedBusinessModel('o1');
     expect(api.post).toHaveBeenCalledWith('/ontologies/o1/business/seed', {});
+  });
+
+  it('maps the unmapped concepts through the seed route (#508)', async () => {
+    const result = { mode: 'map_unmapped', mapped: [], skipped: [], layerVersion: 3 };
+    vi.mocked(api.post).mockResolvedValue(result);
+    await expect(mapUnmappedConcepts('o 1')).resolves.toEqual(result);
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.post).toHaveBeenCalledWith('/ontologies/o%201/business/seed', { mode: 'map_unmapped' });
   });
 });
