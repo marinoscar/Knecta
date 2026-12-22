@@ -162,8 +162,9 @@ An ontology with more than a few dozen concepts opens here. Each bubble is a dom
 | **Arrange** | **Domain** (one block per domain, the most connected in the middle), **Flow** (columns left to right along the links; concepts without a link in a "Not connected" block) or **Grid** (one block per domain, in name order) |
 | **Auto arrange** | Concepts can be dragged; this puts them back and fits the view. Dragged positions are not saved |
 
-- **Readable at any size.** The layout never overlaps concepts. Domain titles and the names drawn over dots or zoomed-out blocks keep a fixed size and never overlap each other; only the names that fit are drawn (at most 60), most connected first, inside their domain block. Fit never zooms in past 100%.
+- **Readable at any size.** The layout never overlaps concepts. Domain titles and the names drawn over dots or zoomed-out blocks keep a fixed size and never overlap each other; only the names that fit are drawn (at most 60), most connected first, inside their domain block; a pill or card at least 48 px wide on screen carries its name itself, cut with an ellipsis. A name is never drawn twice. Fit never zooms in past 100%.
 - **Attributes need room.** They are fetched and shown only while 60 or fewer concepts are in view and the zoom is high enough to read them. Otherwise a notice says, for example, "Attributes appear at 60 concepts or fewer in view." and offers **Zoom in**.
+- **On a portrait canvas (a phone).** With Names or Attributes and at most 60 concepts, Domain and Grid put one pill or card per row, one block under another, and Flow becomes an indented outline. The view opens on its width at a readable zoom; the rest is reached by panning.
 - **Marks.** A concept without a link has a dashed border; the most connected concept of each domain a thicker one. Because twelve colours cannot be told apart reliably, Domain and Grid also write each domain's name over its block.
 - **Address.** `?arrange=domain|flow|grid` and `?show=dots|names|attributes`, each left out at its default.
 - **Click** a concept to open Explore on it. On a phone, Show, Arrange and Auto arrange are in the toolbar's menu.
