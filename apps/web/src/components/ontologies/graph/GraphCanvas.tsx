@@ -76,6 +76,37 @@ export interface GraphCanvasProps {
   toolbar?: ReactNode;
   /** Drawn over the canvas, in its coordinate box (HTML labels, tooltips). */
   overlay?: ReactNode;
+  /**
+   * The automatic fits (first render, new nodes, a resize while fitted) never
+   * zoom in past this level: a small drawing stays at its real size instead of
+   * filling the canvas. Without it a fit fills the canvas.
+   */
+  maxFitZoom?: number;
+  /**
+   * The automatic fits never zoom out past this level: when the drawing does
+   * not fit at it, the view starts at the drawing's top-left corner instead
+   * (the rest is reached by panning, or with Fit).
+   */
+  minFitZoom?: number;
+  /** When it changes the view is fitted again (the same nodes were re-arranged). */
+  fitKey?: unknown;
+}
+
+/**
+ * Fit the drawing to the view with the standard padding; with `maxZoom`, a
+ * fit that would zoom in further stops there, centred.
+ */
+export function fitView(cy: Core, maxZoom?: number, minZoom?: number): void {
+  cy.fit(undefined, GRAPH_FIT_PADDING);
+  if (maxZoom !== undefined && cy.zoom() > maxZoom) {
+    cy.zoom(maxZoom);
+    cy.center();
+  } else if (minZoom !== undefined && cy.zoom() < minZoom) {
+    const box = cy.elements().boundingBox();
+    const span = (size: number, view: number, start: number) =>
+      size * minZoom <= view - 2 * GRAPH_FIT_PADDING ? (view - size * minZoom) / 2 - start * minZoom : GRAPH_FIT_PADDING - start * minZoom;
+    cy.viewport({ zoom: minZoom, pan: { x: span(box.w, cy.width(), box.x1), y: span(box.h, cy.height(), box.y1) } });
+  }
 }
 
 function Swatch({ swatch }: { swatch: LegendSwatch }) {
@@ -169,6 +200,9 @@ export function GraphCanvas({
   legendPlacement = 'top-right',
   toolbar,
   overlay,
+  maxFitZoom,
+  minFitZoom,
+  fitKey,
 }: GraphCanvasProps) {
   const theme = useTheme();
   const fullscreen = useGraphFullscreenContext();
@@ -186,6 +220,11 @@ export function GraphCanvas({
    * legend strip changed it). Any pan or zoom by the user clears it.
    */
   const autoFitRef = useRef(false);
+  const maxFitZoomRef = useRef(maxFitZoom);
+  maxFitZoomRef.current = maxFitZoom;
+  const minFitZoomRef = useRef(minFitZoom);
+  minFitZoomRef.current = minFitZoom;
+  const fitKeyRef = useRef(fitKey);
   const handlersRef = useRef({ onNodeTap, onBackgroundTap, onNodeDoubleTap, onCy });
   handlersRef.current = { onNodeTap, onBackgroundTap, onNodeDoubleTap, onCy };
   const frameRef = useRef<HTMLDivElement>(null);
@@ -256,7 +295,7 @@ export function GraphCanvas({
 
     const observer = new ResizeObserver(() => {
       cy.resize();
-      if (autoFitRef.current && hasSize(container)) cy.fit(undefined, GRAPH_FIT_PADDING);
+      if (autoFitRef.current && hasSize(container)) fitView(cy, maxFitZoomRef.current, minFitZoomRef.current);
     });
     observer.observe(container);
 
@@ -300,11 +339,13 @@ export function GraphCanvas({
     if (tappedRef.current && !nextIds.has(tappedRef.current)) tappedRef.current = null;
     refreshHighlight();
 
-    if ((firstRender || added) && nextIds.size > 0) {
-      cy.fit(undefined, GRAPH_FIT_PADDING);
+    const rearranged = fitKeyRef.current !== fitKey;
+    fitKeyRef.current = fitKey;
+    if ((firstRender || added || rearranged) && nextIds.size > 0) {
+      fitView(cy, maxFitZoomRef.current, minFitZoomRef.current);
       autoFitRef.current = true;
     }
-  }, [elements, layout, refreshHighlight]);
+  }, [elements, layout, refreshHighlight, fitKey]);
 
   // Restyle when the stylesheet (theme) changes.
   useEffect(() => {

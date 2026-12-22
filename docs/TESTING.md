@@ -1003,7 +1003,7 @@ docker rm -f neo4j-bo
 
 ### The scale script
 
-`scripts/ontology-scale-check.mjs` measures the real endpoints on the large fixture and exits 1 on a miss. It calls `summary`, `overview`, `concepts` (a page and a filtered page), `neighbourhood` (depth 1, a group expanded to the 150-concept cap, depth 3) and `search`, over HTTP to a running API, and prints response size, the first (cold) time and the median of `--runs` repeats per call against the targets of epic 4.9: under 500 ms, under 300 KB per response, at most 150 concepts on the canvas, pages of 50.
+`scripts/ontology-scale-check.mjs` measures the real endpoints on the large fixture and exits 1 on a miss. It calls `summary`, `overview`, `concepts` (a page and a filtered page), `neighbourhood` (depth 1, a group expanded to the 150-concept cap, depth 3) and `search`, over HTTP to a running API, and prints response size, the first (cold) time and the median of `--runs` repeats per call against the targets of epic 4.9: under 500 ms, under 300 KB per response, at most 150 concepts on the canvas, pages of 50. It does not call the `attributes` or `hierarchy` slices.
 
 ```bash
 # a running API with Neo4j, and a personal access token (Settings -> Access tokens) of a user with ontologies:read/write
@@ -1016,7 +1016,7 @@ KNECTA_API_URL=http://localhost:8319/api KNECTA_PAT=pat_... KNECTA_ONTOLOGY_ID=<
 
 ### Screenshots of the business screens
 
-`scripts/ux-screens/web.mjs` renders every screen of the epic (Business, Mapping, Physical, Domains, overview, Explore with results, Browse, Glossary, details, YAML, edit with a problem, the unconnected case) in a headful Chromium under `xvfb-run -a`, desktop and phone, light and dark, into `docs/ux/screenshots/web-ontology-<shot>-<desktop|phone>-<light|dark>.png`.
+`scripts/ux-screens/web.mjs` renders every screen of the epic (Business, Mapping, Physical, Domains, overview (with its Show and Arrange states), Explore with results, Browse, Glossary, details, YAML, edit with a problem, the unconnected case) in a headful Chromium under `xvfb-run -a`, desktop and phone, light and dark, into `docs/ux/screenshots/web-ontology-<shot>-<desktop|phone>-<light|dark>.png`.
 
 ## Test Configuration
 

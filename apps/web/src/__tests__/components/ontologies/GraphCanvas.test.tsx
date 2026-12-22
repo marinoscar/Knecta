@@ -5,7 +5,9 @@ import type { ElementDefinition, StylesheetJson } from 'cytoscape';
 
 vi.mock('cytoscape', () => import('../../helpers/cytoscapeMock').then((m) => m.cytoscapeModule()));
 
-import { GraphCanvas, GRAPH_FIT_PADDING } from '../../../components/ontologies/graph/GraphCanvas';
+import { GraphCanvas, GRAPH_FIT_PADDING, fitView } from '../../../components/ontologies/graph/GraphCanvas';
+import { fitGraph } from '../../../components/ontologies/graph/graphCamera';
+import type { Core } from 'cytoscape';
 import type { GraphCanvasProps, GraphLegendItem } from '../../../components/ontologies/graph/GraphCanvas';
 import { lightTheme } from '../../../theme';
 import { cyInstances, lastCy, resetCytoscapeMock } from '../../helpers/cytoscapeMock';
@@ -295,5 +297,48 @@ describe('GraphCanvas', () => {
       act(() => lastCy().tapNode('a'));
       expect(faded()).toEqual([]);
     });
+  });
+});
+
+describe('fit with a zoom limit (#512)', () => {
+  beforeEach(() => {
+    resetCytoscapeMock();
+  });
+
+  /** A canvas whose next fit lands on `zoom`. */
+  function fittedAt(zoom: number) {
+    renderCanvas();
+    const cy = lastCy();
+    cy.zoomLevel = zoom;
+    cy.calls.fit.length = 0;
+    cy.calls.zoom.length = 0;
+    cy.calls.center.length = 0;
+    return cy;
+  }
+
+  it.each([
+    ['fitView', (cy: Core) => fitView(cy, 1)],
+    ['fitGraph', (cy: Core) => fitGraph(cy, { maxZoom: 1 })],
+  ])('%s stops at the limit, centred, and leaves a smaller zoom alone', (_name, fit) => {
+    const near = fittedAt(2.4);
+    fit(near as unknown as Core);
+    expect(near.calls.fit).toEqual([[undefined, GRAPH_FIT_PADDING]]);
+    expect(near.zoomLevel).toBe(1);
+    expect(near.calls.center).toHaveLength(1);
+
+    const far = fittedAt(0.4);
+    fit(far as unknown as Core);
+    expect(far.zoomLevel).toBe(0.4);
+    expect(far.calls.center).toHaveLength(0);
+  });
+
+  it('fills the canvas as before without a limit', () => {
+    const cy = fittedAt(2.4);
+    fitGraph(cy as unknown as Core);
+    fitView(cy as unknown as Core);
+    expect(cy.calls.fit).toHaveLength(2);
+    expect(cy.zoomLevel).toBe(2.4);
+    expect(cy.calls.zoom).toHaveLength(0);
+    expect(() => fitGraph(null, { maxZoom: 1 })).not.toThrow();
   });
 });

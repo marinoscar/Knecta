@@ -1,11 +1,111 @@
 import { NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { buildBusinessProjection } from './business-projection-plan';
 import { BusinessSlicesService, SLICE_CYPHER } from './business-slices.service';
-import { GROUP_THRESHOLD, SliceIndex, groupId, neighbourhood } from './business-slices';
+import {
+  ATTRIBUTES_PER_CONCEPT,
+  GROUP_THRESHOLD,
+  SliceIndex,
+  conceptAttributes,
+  groupId,
+  neighbourhood,
+  pickAttributes,
+  type SliceConceptRow,
+  type SliceRelationshipRow,
+} from './business-slices';
 import { fakeBusinessGraph, type FakeBusinessGraph } from '../../../test/helpers/business-graph.fake';
 import { SMALL_BUSINESS_MAPPINGS, SMALL_BUSINESS_ONTOLOGY } from '../../../test/fixtures/small-business-ontology';
 
 const ONTOLOGY = '11111111-1111-4111-8111-111111111111';
+
+const attribute = (owner: string, name: string, valueType = 'String', kind: SliceRelationshipRow['kind'] = 'attribute'): SliceRelationshipRow => ({
+  key: `${owner}.${name}`,
+  owner,
+  name,
+  kind,
+  verbalizes: ['x'],
+  multiplicity: null,
+  calculated: false,
+  status: null,
+  statusReason: null,
+  roles: [
+    { concept: owner, roleName: null, position: 0 },
+    ...(kind === 'flag' ? [] : [{ concept: valueType, roleName: null, position: 1 }]),
+  ],
+});
+
+const concept = (name: string, attributeCount: number): SliceConceptRow => ({
+  name, type: 'entity', displayName: null, summary: null, domain: null, synonyms: [], extends: [], calculated: false,
+  status: null, statusReason: null, attributeCount, linkCount: 0, degree: 0, sources: [],
+});
+
+describe('pickAttributes (#512)', () => {
+  const owned = ['delta', 'bravo', 'echo', 'alpha', 'charlie'].map((n) => attribute('A', n));
+
+  it('puts identifiers first, then the rest, each group by name', () => {
+    expect(pickAttributes(owned, ['echo', 'bravo']).map((a) => [a.name, a.identifier])).toEqual([
+      ['bravo', true],
+      ['echo', true],
+      ['alpha', false],
+      ['charlie', false],
+      ['delta', false],
+    ]);
+  });
+
+  it('orders by name without identifiers, and returns the value type of the additional role', () => {
+    const rows = [attribute('A', 'b', 'Depth'), attribute('A', 'a', 'Integer')];
+    expect(pickAttributes(rows)).toEqual([
+      { name: 'a', valueType: 'Integer', identifier: false },
+      { name: 'b', valueType: 'Depth', identifier: false },
+    ]);
+    const noRole = { ...attribute('A', 'c'), roles: [{ concept: 'A', roleName: null, position: 0 }] };
+    expect(pickAttributes([noRole])).toEqual([{ name: 'c', valueType: null, identifier: false }]);
+  });
+
+  it('leaves out links and flags, and ignores an identifier that is not an owned attribute', () => {
+    const rows = [attribute('A', 'code'), attribute('A', 'linked', 'B', 'link'), attribute('A', 'is_on', '', 'flag')];
+    expect(pickAttributes(rows, ['linked', 'is_on', 'missing'])).toEqual([{ name: 'code', valueType: 'String', identifier: false }]);
+  });
+
+  it(`returns at most ${ATTRIBUTES_PER_CONCEPT}, keeping an identifier that sorts last by name`, () => {
+    const many = Array.from({ length: 12 }, (_, i) => attribute('A', `a${String(i).padStart(2, '0')}`));
+    const picked = pickAttributes(many, ['a11']);
+    expect(ATTRIBUTES_PER_CONCEPT).toBe(8);
+    expect(picked.map((a) => a.name)).toEqual(['a11', 'a00', 'a01', 'a02', 'a03', 'a04', 'a05', 'a06']);
+    expect(pickAttributes(many, [], 2)).toHaveLength(2);
+    expect(pickAttributes(many, [], -1)).toEqual([]);
+  });
+});
+
+describe('conceptAttributes (#512)', () => {
+  const many = Array.from({ length: 10 }, (_, i) => attribute('Big', `f${i}`));
+  const index = new SliceIndex(
+    [concept('Big', 10), concept('Small', 1), concept('Bare', 0)],
+    [...many, attribute('Small', 'code'), attribute('Small', 'is_on', '', 'flag')],
+  );
+
+  it('keeps the order asked and reports the owned count as total, above the cap', () => {
+    const items = conceptAttributes(index, ['Small', 'Bare', 'Big']);
+    expect(items.map((i) => [i.concept, i.total, i.attributes.length])).toEqual([
+      ['Small', 1, 1],
+      ['Bare', 0, 0],
+      ['Big', 10, ATTRIBUTES_PER_CONCEPT],
+    ]);
+  });
+
+  it('leaves out unknown names and collapses duplicates at their first position', () => {
+    expect(conceptAttributes(index, ['Nope', 'Small', 'Big', 'Small', 'small']).map((i) => i.concept)).toEqual(['Small', 'Big']);
+    expect(conceptAttributes(index, ['Nope'])).toEqual([]);
+    expect(conceptAttributes(index, [])).toEqual([]);
+  });
+
+  it('asks for the identifiers of each known concept', () => {
+    const identifiersOf = jest.fn((name: string) => (name === 'Big' ? ['f9'] : undefined));
+    const [big, small] = conceptAttributes(index, ['Big', 'Small', 'Nope'], identifiersOf);
+    expect(big.attributes[0]).toEqual({ name: 'f9', valueType: 'String', identifier: true });
+    expect(small.attributes.every((a) => !a.identifier)).toBe(true);
+    expect(identifiersOf.mock.calls.map((c) => c[0])).toEqual(['Big', 'Small']);
+  });
+});
 
 describe('BusinessSlicesService (BO.7) on a small fixture', () => {
   let graph: FakeBusinessGraph;
@@ -22,6 +122,7 @@ describe('BusinessSlicesService (BO.7) on a small fixture', () => {
     prisma = {
       ontology: { findUnique: jest.fn(async ({ where }: any) => (where.id === ONTOLOGY ? { id: ONTOLOGY } : null)) },
       ontologyBusinessModel: { findUnique: jest.fn(async () => model) },
+      ontologyConcept: { findMany: jest.fn(async () => [{ name: 'Well', identifyBy: ['name'] }]) },
     };
     projection = {
       retryIfStale: jest.fn().mockResolvedValue(true),
@@ -353,6 +454,92 @@ describe('BusinessSlicesService (BO.7) on a small fixture', () => {
 
     it('answers 404 for an unknown concept', async () => {
       await expect(service.neighbourhood(ONTOLOGY, 'Nope', {})).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('attributes (#512)', () => {
+    it('returns the items in the order asked with the layer version, identifiers first', async () => {
+      const result = await service.attributes(ONTOLOGY, ['Lonely', 'Nope', 'Well']);
+      expect(result).toEqual({
+        layerVersion: 3,
+        items: [
+          { concept: 'Lonely', total: 1, attributes: [{ name: 'code', valueType: 'String', identifier: false }] },
+          {
+            concept: 'Well',
+            total: 2,
+            attributes: [
+              { name: 'name', valueType: 'String', identifier: true },
+              { name: 'depth', valueType: 'Depth', identifier: false },
+            ],
+          },
+        ],
+      });
+    });
+
+    it('reports the same total as the list slice, inherited attributes not counted', async () => {
+      const { items } = await service.attributes(ONTOLOGY, ['Well', 'ProductiveWell']);
+      expect(items.map((i) => [i.concept, i.total, i.attributes.length])).toEqual([
+        ['Well', 2, 2],
+        ['ProductiveWell', 0, 0],
+      ]);
+      const list = await service.list(ONTOLOGY, { q: 'oil well' });
+      expect(list.items[0].attributeCount).toBe(items[0].total);
+    });
+
+    it('reads identify_by once per cached index, filtered by ontologyId, and again after the version changes', async () => {
+      await service.attributes(ONTOLOGY, ['Well']);
+      await service.attributes(ONTOLOGY, ['Lonely']);
+      expect(prisma.ontologyConcept.findMany).toHaveBeenCalledTimes(1);
+      expect(graph.readTransaction).toHaveBeenCalledTimes(1);
+
+      model = { version: 4, projectionStale: false };
+      prisma.ontologyConcept.findMany.mockResolvedValue([{ name: 'Well', identifyBy: ['depth'] }]);
+      const after = await service.attributes(ONTOLOGY, ['Well']);
+      expect(after.layerVersion).toBe(4);
+      expect(after.items[0].attributes.map((a) => [a.name, a.identifier])).toEqual([
+        ['depth', true],
+        ['name', false],
+      ]);
+      expect(prisma.ontologyConcept.findMany).toHaveBeenCalledTimes(2);
+
+      for (const [args] of prisma.ontologyConcept.findMany.mock.calls) {
+        expect(args.where.ontologyId).toBe(ONTOLOGY);
+        expect(args.select).toEqual({ name: true, identifyBy: true });
+        expect(args.take).toBeGreaterThan(0);
+      }
+      expect(prisma.ontology.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: ONTOLOGY } }));
+      expect(prisma.ontologyBusinessModel.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { ontologyId: ONTOLOGY } }));
+      expect(graph.runs.every((r) => r.params.ontologyId === ONTOLOGY)).toBe(true);
+    });
+
+    it('does not read identify_by for the other slices', async () => {
+      await service.summary(ONTOLOGY);
+      await service.list(ONTOLOGY, {});
+      expect(prisma.ontologyConcept.findMany).not.toHaveBeenCalled();
+    });
+
+    it('shares one identify_by read between concurrent requests on a cached index', async () => {
+      await service.summary(ONTOLOGY);
+      await Promise.all([service.attributes(ONTOLOGY, ['Well']), service.attributes(ONTOLOGY, ['Well'])]);
+      expect(prisma.ontologyConcept.findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not cache a failed identify_by read, and keeps the index', async () => {
+      prisma.ontologyConcept.findMany.mockRejectedValueOnce(new Error('connection lost'));
+      await expect(service.attributes(ONTOLOGY, ['Well'])).rejects.toThrow('connection lost');
+      const result = await service.attributes(ONTOLOGY, ['Well']);
+      expect(result.items[0].attributes[0]).toMatchObject({ name: 'name', identifier: true });
+      expect(prisma.ontologyConcept.findMany).toHaveBeenCalledTimes(2);
+      expect(graph.readTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers 404 for an unknown ontology without reading concepts, and version 0 before the first write', async () => {
+      await expect(service.attributes('22222222-2222-4222-8222-222222222222', ['Well'])).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.ontologyConcept.findMany).not.toHaveBeenCalled();
+      model = null;
+      graph.projections.clear();
+      prisma.ontologyConcept.findMany.mockResolvedValue([]);
+      expect(await service.attributes(ONTOLOGY, ['Well'])).toEqual({ items: [], layerVersion: 0 });
     });
   });
 });

@@ -10,12 +10,14 @@ import {
   SliceIndex,
   buildOverview,
   buildSummary,
+  conceptAttributes,
   hierarchy,
   listConcepts,
   neighbourhood,
   type BusinessNeighbourhood,
   type BusinessOverview,
   type BusinessSummary,
+  type ConceptAttributes,
   type ConceptListPage,
   type ConceptListQuery,
   type HierarchyRow,
@@ -58,7 +60,11 @@ export const SLICE_CYPHER = {
 
 interface CacheEntry {
   key: string;
+  /** Layer version the index was read at (0 before the first write). */
+  version: number;
   index: SliceIndex;
+  /** `identify_by` of the concepts that have one, read from Postgres on first use (#512). */
+  identifiers?: Promise<Map<string, string[]>>;
   summary?: BusinessSummary;
   overview?: BusinessOverview;
 }
@@ -129,6 +135,18 @@ export class BusinessSlicesService {
     return hierarchy(index, parent, limit);
   }
 
+  /**
+   * The first attributes of up to 100 concepts for the cards of the "every
+   * concept" view (#512): `items` in the order asked, unknown names left out.
+   * Which attributes identify a concept is not in the projection, so
+   * `identify_by` is read from Postgres once per cached index.
+   */
+  async attributes(ontologyId: string, concepts: readonly string[]): Promise<{ items: ConceptAttributes[]; layerVersion: number }> {
+    const entry = await this.entry(ontologyId);
+    const identifiers = await this.identifiers(ontologyId, entry);
+    return { items: conceptAttributes(entry.index, concepts, (name) => identifiers.get(name)), layerVersion: entry.version };
+  }
+
   /** Drop the cached index of one ontology (or all). */
   invalidate(ontologyId?: string): void {
     if (ontologyId) this.cache.delete(ontologyId);
@@ -136,6 +154,21 @@ export class BusinessSlicesService {
   }
 
   // -------------------------------------------------------------------------
+
+  private identifiers(ontologyId: string, entry: CacheEntry): Promise<Map<string, string[]>> {
+    entry.identifiers ??= this.prisma.ontologyConcept
+      .findMany({
+        where: { ontologyId, identifyBy: { isEmpty: false } },
+        select: { name: true, identifyBy: true },
+        take: SLICE_MAX_CONCEPTS,
+      })
+      .then((rows) => new Map(rows.map((r) => [r.name, r.identifyBy])));
+    // A failed read is not kept: the next request reads again.
+    entry.identifiers.catch(() => {
+      entry.identifiers = undefined;
+    });
+    return entry.identifiers;
+  }
 
   private async entry(ontologyId: string): Promise<CacheEntry> {
     const [ontology, model] = await Promise.all([
@@ -152,7 +185,8 @@ export class BusinessSlicesService {
     if (stale) stale = !(await this.projection.retryIfStale(ontologyId, true));
 
     const generation = this.projection.generation(ontologyId);
-    const key = `${model?.version ?? 0}:${generation}`;
+    const version = model?.version ?? 0;
+    const key = `${version}:${generation}`;
     const cached = this.cache.get(ontologyId);
     if (cached && cached.key === key && !stale) {
       // Most recently used last.
@@ -164,7 +198,7 @@ export class BusinessSlicesService {
     const busy = this.projection.isRefreshing(ontologyId);
     const started = Date.now();
     const index = await this.load(ontologyId);
-    const entry: CacheEntry = { key, index };
+    const entry: CacheEntry = { key, version, index };
     if (!stale && !busy && !this.projection.isRefreshing(ontologyId) && this.projection.generation(ontologyId) === generation) {
       this.cache.delete(ontologyId);
       this.cache.set(ontologyId, entry);

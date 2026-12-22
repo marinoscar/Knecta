@@ -7,9 +7,11 @@
  * Business and Mapping start from an entry (BO.12, `?entry=`): Domains (the
  * default past 60 concepts), Explore (the neighbourhood of one concept, BO.7,
  * with search by meaning), Browse (the "kind of" tree and the concept table)
- * or the Overview (every concept as a dot). Each entry keeps its state in the
+ * or the Overview (every concept at once). Each entry keeps its state in the
  * URL: Explore `centre`, `depth`, `limit`, `domain`, `q`, `rel`; Browse
- * `bdomain`, `filter`, `bq`, `page`, `kind`. Physical draws the dataset graph
+ * `bdomain`, `filter`, `bq`, `page`, `kind`; the Overview `arrange`
+ * (domain, flow, grid) and `show` (dots, names, attributes), each left out
+ * at its default (#512). Physical draws the dataset graph
  * of `GET /graph`. Data comes only through `services/businessOntology.ts`.
  *
  * Domains are edited in three places (SMQ.21, `ontologies:write`): the
@@ -66,6 +68,8 @@ import type { ScaleToolbarProps } from './DomainsView';
 import { parseBrowseFlag } from './browseModel';
 import type { BrowseState } from './browseModel';
 import { EXPLORE_LIMIT_STEP, parseDepth, parseLimit } from './exploreModel';
+import { DEFAULT_ARRANGE, defaultShow, parseArrange, parseShow } from './overviewLayout';
+import type { OverviewArrange, OverviewShow } from './overviewLayout';
 import type { ExploreDepth } from './exploreModel';
 import type { UnconnectedShelf } from './BusinessGraph';
 import type { MetricGroupSelection } from '../OntologyGraph';
@@ -467,6 +471,18 @@ function GraphPanelBody({
     }),
     [guard, updateParams],
   );
+  // The Overview's arrangement and detail (#512): in the URL, left out at their defaults.
+  const overviewCount = overview?.names.length ?? conceptCount;
+  const overviewArrange = parseArrange(params.get('arrange'));
+  const overviewShow = parseShow(params.get('show'), overviewCount);
+  const handleArrangeChange = useCallback(
+    (next: OverviewArrange) => updateParams({ arrange: next === DEFAULT_ARRANGE ? null : next }),
+    [updateParams],
+  );
+  const handleShowChange = useCallback(
+    (next: OverviewShow) => updateParams({ show: next === defaultShow(overviewCount) ? null : next }),
+    [updateParams, overviewCount],
+  );
   const handleDepthChange = useCallback(
     (next: ExploreDepth) => {
       setExpand(undefined);
@@ -692,7 +708,20 @@ function GraphPanelBody({
       return (
         <>
           <Suspense fallback={spinner}>
-            {overview ? <OverviewView overview={overview} onOpenConcept={handleOpenFromOverview} toolbarProps={toolbarProps} /> : spinner}
+            {overview ? (
+              <OverviewView
+                overview={overview}
+                onOpenConcept={handleOpenFromOverview}
+                toolbarProps={toolbarProps}
+                ontologyId={ontologyId}
+                arrange={overviewArrange}
+                show={overviewShow}
+                onArrangeChange={handleArrangeChange}
+                onShowChange={handleShowChange}
+              />
+            ) : (
+              spinner
+            )}
           </Suspense>
           {drawer}
           {downloadBanner}
