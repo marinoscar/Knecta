@@ -162,10 +162,17 @@ export function resolveBenchmarksSettings(raw: unknown): BenchmarksSettings {
 
 /**
  * Password sign-in settings (epic #381 section 3.5, AUTH.8). Optional block
- * with defaults so settings rows written before it existed still parse. The
- * sign-in methods themselves are switched by environment variables, not here.
+ * with defaults so settings rows written before it existed still parse.
+ * `enabled` switches email and password sign-in (#477); only the first
+ * administrator changes it, through `PUT /api/admin/auth/password-sign-in`.
+ * The generic settings routes refuse to change it (USE_SIGN_IN_METHOD_ROUTE).
  */
 export const passwordSettingsSchema = z.object({
+  /**
+   * Email and password sign-in switch (#477). Effective state is this OR no
+   * single sign-on provider configured (PasswordSignInService).
+   */
+  enabled: z.boolean().default(false),
   /** Shortest password accepted (the hard maximum is 128). */
   minLength: z.number().int().min(8).max(128).default(12),
   /** Refuse passwords on the bundled common-password list. */
@@ -183,6 +190,16 @@ export const authSettingsSchema = z.object({
 });
 
 export type AuthSettings = z.infer<typeof authSettingsSchema>;
+
+/**
+ * Input form used by PUT /api/system-settings: `password.enabled` has no
+ * default so an absent value keeps the stored one (#477).
+ */
+export const authSettingsInputSchema = z.object({
+  password: passwordSettingsSchema
+    .extend({ enabled: z.boolean().optional() })
+    .default({}),
+});
 
 /** Partial form used by PATCH /api/system-settings. */
 export const authSettingsPatchSchema = z.object({

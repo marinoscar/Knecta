@@ -76,7 +76,8 @@ export class AuthController {
   @ApiOperation({
     summary: 'List enabled sign-in methods',
     description:
-      'Returns the OAuth providers that are configured (client id and secret set) and whether email and password sign-in is switched on. Every method is optional; the API refuses to start with none.',
+      'Returns the OAuth providers that are configured (client id and secret set) and whether email and password sign-in is on ' +
+      '(the auth.password.enabled setting, switched in Administration → Authentication, or forced on when no single sign-on provider is configured).',
   })
   @ApiResponse({
     status: 200,
@@ -88,7 +89,7 @@ export class AuthController {
     return {
       data: {
         providers,
-        password: { enabled: this.authService.isPasswordEnabled() },
+        password: { enabled: await this.authService.isPasswordEnabled() },
       },
     };
   }

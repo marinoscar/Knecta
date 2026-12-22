@@ -80,8 +80,8 @@ services:
       # MCP hosted clients (OAuth 2.1 authorization server)
       - OAUTH_REFRESH_TTL_DAYS=${OAUTH_REFRESH_TTL_DAYS:-30}
       - OAUTH_PRECONFIGURED_CLIENTS=${OAUTH_PRECONFIGURED_CLIENTS:-}
-      # Sign-in methods (every one optional; at least one must be on)
-      - AUTH_PASSWORD_ENABLED=${AUTH_PASSWORD_ENABLED:-false}
+      # Sign-in methods: Google and Microsoft below. Email and password sign-in is
+      # switched in Administration → Authentication (forced on without single sign-on).
       # OAuth - Google
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}

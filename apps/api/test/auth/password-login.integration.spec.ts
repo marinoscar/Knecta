@@ -1,11 +1,11 @@
 import request from 'supertest';
 import * as argon2 from 'argon2';
-import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { TestContext, createTestApp, closeTestApp } from '../helpers/test-app.helper';
 import { resetPrismaMock } from '../mocks/prisma.mock';
 import { setupBaseMocks, setupMockUser } from '../fixtures/mock-setup.helper';
 import { PasswordHasher } from '../../src/auth/password/password-hasher';
+import { PasswordSignInService } from '../../src/auth/password/password-sign-in.service';
 import { LoginRateLimiter, LOGIN_RATE_LIMIT } from '../../src/auth/password/login-rate-limit.guard';
 import { UnknownLoginAttempts } from '../../src/auth/password/login-attempts';
 
@@ -41,10 +41,11 @@ describe('Password sign-in (HTTP)', () => {
     hasher = context.module.get(PasswordHasher);
     sharedHash = await hasher.hash(PASSWORD);
 
-    const config = context.app.get(ConfigService);
-    const original = config.get.bind(config);
-    jest.spyOn(config, 'get').mockImplementation(((key: string, ...rest: any[]) =>
-      key === 'auth.password.enabled' ? passwordEnabled : (original as any)(key, ...rest)) as any);
+    // The effective state of email and password sign-in (#477: the setting,
+    // or forced on without single sign-on), switched per test.
+    jest
+      .spyOn(context.module.get(PasswordSignInService), 'isEnabled')
+      .mockImplementation(async () => passwordEnabled);
   });
 
   afterAll(async () => {
@@ -304,7 +305,7 @@ describe('Password sign-in (HTTP)', () => {
   });
 
   describe('switch off', () => {
-    it('answers 404 while AUTH_PASSWORD_ENABLED is off, even for a valid password or a bad body', async () => {
+    it('answers 404 while password sign-in is off, even for a valid password or a bad body', async () => {
       passwordEnabled = false;
       const res = await login(ACTIVE, PASSWORD).expect(404);
       expect(res.headers['set-cookie']).toBeUndefined();

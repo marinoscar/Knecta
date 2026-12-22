@@ -14,6 +14,7 @@ import {
   passwordSettingsSchema,
   authSettingsSchema,
   authSettingsPatchSchema,
+  authSettingsInputSchema,
   resolveAuthSettings,
   resolvePasswordSettings,
   resolveDataAgentSettings,
@@ -358,7 +359,15 @@ describe('benchmarks settings schema (epic #237)', () => {
 });
 
 describe('auth.password settings schema (AUTH.8, epic #381)', () => {
-  const defaults = { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 };
+  const defaults = { enabled: false, minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 };
+
+  it('enabled (#477): boolean, default false, kept when stored; the PUT input form has no default', () => {
+    expect(resolvePasswordSettings({ auth: { password: { enabled: true } } })).toEqual({ ...defaults, enabled: true });
+    expect(passwordSettingsSchema.safeParse({ enabled: 'yes' }).success).toBe(false);
+    expect(authSettingsInputSchema.parse({ password: { minLength: 14 } }).password.enabled).toBeUndefined();
+    expect(authSettingsInputSchema.parse({ password: { enabled: true } }).password.enabled).toBe(true);
+    expect(authSettingsPatchSchema.parse({ password: { minLength: 14 } })).toEqual({ password: { minLength: 14 } });
+  });
 
   it('fills defaults', () => {
     expect(passwordSettingsSchema.parse({})).toEqual(defaults);
@@ -412,7 +421,9 @@ describe('auth.password settings schema (AUTH.8, epic #381)', () => {
 
   it('the system settings DTOs accept the block and enforce the bounds', () => {
     const base = { ui: { allowUserThemeOverride: true }, features: {} };
-    expect(updateSystemSettingsSchema.parse({ ...base, auth: { password: {} } }).auth).toEqual({ password: defaults });
+    // `enabled` has no default in the PUT body: absent keeps the stored value (#477).
+    const { enabled: _enabled, ...withoutSwitch } = defaults;
+    expect(updateSystemSettingsSchema.parse({ ...base, auth: { password: {} } }).auth).toEqual({ password: withoutSwitch });
     expect(updateSystemSettingsSchema.safeParse({ ...base, auth: { password: { lockoutMinutes: 0 } } }).success).toBe(false);
     expect(patchSystemSettingsSchema.parse({ auth: { password: { minLength: 14 } } })).toEqual({ auth: { password: { minLength: 14 } } });
     expect(patchSystemSettingsSchema.safeParse({ auth: { password: { lockoutThreshold: 21 } } }).success).toBe(false);

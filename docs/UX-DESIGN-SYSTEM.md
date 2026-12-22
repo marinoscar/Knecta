@@ -1445,7 +1445,7 @@ The checkbox is **the only way home asks for the browser's notification permissi
 
 | Part | Contract |
 |---|---|
-| Variants | `hero` (home): two text rows, controls on a second row. `docked` (chat): one row from `sm` up, controls at the right. Both grow to six rows |
+| Variants | `hero` (home): two text rows, controls on a second row. `docked` (chat): one row from `sm` up when the composer itself is at least 600 px wide (760 px with the mode switch), controls at the right; narrower, for example with the Insights panel open, the controls go under the text and the scope label truncates. Both grow to six rows |
 | Scope picker | "Asking {ontology}". A menu of the offered ontologies, with a search field past 8. Fixed (a label, not a button) in a chat, or when there is only one |
 | Mode control | **Standard** and **Deep research**, shown only when Deep research is available and switched on; otherwise absent. One hint line under the box explains the selected mode. It returns to Standard after every submit. The mode chosen on home applies to the first answer of the new chat. There is no other mode toggle |
 | Options menu | "More options" (tune icon), only when the screen passes options. The chat passes the model selector (with more than one provider) and the web search switch (when the system allows it); home passes none |

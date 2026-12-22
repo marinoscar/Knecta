@@ -21,10 +21,11 @@ import { AuthenticatedUser } from './interfaces/authenticated-user.interface';
 import { TokenResponseDto } from './dto/auth-user.dto';
 import { AuthProviderDto } from './dto/auth-provider.dto';
 import { CredentialService } from './password/credential.service';
+import { PasswordSignInService } from './password/password-sign-in.service';
+import { isSuperAdmin } from './super-admin';
 import {
   OAUTH_PROVIDERS,
   isOAuthProviderEnabled,
-  isPasswordSignInEnabled,
 } from './sign-in-methods';
 
 /** A user with roles and permissions, the shape the token code expects. */
@@ -92,6 +93,8 @@ export class AuthService {
     // Optional so unit-test modules without the password providers compile;
     // without it a refreshed token never carries `pcr`.
     @Optional() private readonly credentialService?: CredentialService,
+    // Optional for the same reason; without it password sign-in reads as off.
+    @Optional() private readonly passwordSignIn?: PasswordSignInService,
   ) {}
 
   /**
@@ -463,8 +466,7 @@ export class AuthService {
     // Callers that do not say (device code) get the limited token whenever
     // the password is marked "must change".
     const passwordChangeRequired =
-      options.passwordChangeRequired ??
-      (this.credentialService ? await this.credentialService.mustChange(user.id) : false);
+      options.passwordChangeRequired ?? (await this.mustChangePassword(user.id));
     const accessToken = this.generateAccessToken(user, { ...options, passwordChangeRequired, authTime });
     const refreshToken = await this.createRefreshToken(user.id, authTime);
 
@@ -599,9 +601,7 @@ export class AuthService {
     const authTime = storedToken.createdAt ?? new Date();
     const newRefreshToken = await this.createRefreshToken(storedToken.userId, authTime);
     // A user who still must change the password keeps the limited token.
-    const passwordChangeRequired = this.credentialService
-      ? await this.credentialService.mustChange(storedToken.userId)
-      : false;
+    const passwordChangeRequired = await this.mustChangePassword(storedToken.userId);
     const accessToken = this.generateAccessToken(storedToken.user, { passwordChangeRequired, authTime });
 
     return {
@@ -745,10 +745,22 @@ export class AuthService {
   }
 
   /**
-   * Whether email and password sign-in is switched on (AUTH_PASSWORD_ENABLED)
+   * The password is marked "must change" and password sign-in is effectively
+   * on (#477). While it is off the mark is ignored: the change route answers
+   * 404, so a `pcr` session would be stuck.
    */
-  isPasswordEnabled(): boolean {
-    return isPasswordSignInEnabled(this.configService);
+  private async mustChangePassword(userId: string): Promise<boolean> {
+    if (!this.credentialService) return false;
+    if (!(await this.credentialService.mustChange(userId))) return false;
+    return this.passwordSignIn ? this.passwordSignIn.isEnabled() : true;
+  }
+
+  /**
+   * Whether email and password sign-in is on (#477): the
+   * `auth.password.enabled` setting, or forced on without single sign-on.
+   */
+  async isPasswordEnabled(): Promise<boolean> {
+    return this.passwordSignIn ? this.passwordSignIn.isEnabled() : false;
   }
 
   /**
@@ -829,7 +841,15 @@ export class AuthService {
         mustChange: status?.mustChange ?? false,
       },
       activeSessions,
-      passwordChangeRequired: options.passwordChangeRequired === true || status?.mustChange === true,
+      // Ignored while password sign-in is effectively off (#477).
+      passwordChangeRequired:
+        (options.passwordChangeRequired === true || status?.mustChange === true) &&
+        (this.passwordSignIn ? await this.passwordSignIn.isEnabled() : true),
+      // The first administrator (#477): may switch email and password sign-in.
+      isSuperAdmin: isSuperAdmin(
+        { email: user.email, isActive: user.isActive, roles: roles.map((r) => r.name) },
+        this.configService,
+      ),
     };
   }
 
