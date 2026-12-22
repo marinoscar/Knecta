@@ -6,6 +6,7 @@
  */
 import { api } from './api';
 import type { LlmTraceRecord, SemanticModelRun } from '../types';
+import type { DomainsReport } from './semanticModelDomains';
 
 export type RunReportOutcome = 'completed' | 'completed_with_warnings' | 'failed';
 export type RunPhaseStatus = 'done' | 'partial' | 'skipped' | 'failed';
@@ -77,6 +78,8 @@ export interface SemanticModelRunReport {
   phases: RunPhaseReport[];
   /** Only on a regeneration run (SMQ.16). */
   regeneration?: RegenerationReport;
+  /** SMQ.19: how the domain suggestion of the run went; absent on runs before it. */
+  domains?: DomainsReport;
 }
 
 /** What the run row carries while it runs (written by the agent as it goes). */
