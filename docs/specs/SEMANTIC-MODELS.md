@@ -186,6 +186,10 @@ model SemanticModel {
   specValid           Boolean?             @map("spec_valid")
   specProblems        Json?                @map("spec_problems")
   specValidatedAt     DateTime?            @map("spec_validated_at") @db.Timestamptz
+  generationContext            String?   @map("generation_context") @db.Text
+  generationContextCreatedById String?   @map("generation_context_created_by_id") @db.Uuid
+  generationContextUpdatedById String?   @map("generation_context_updated_by_id") @db.Uuid
+  generationContextUpdatedAt   DateTime? @map("generation_context_updated_at") @db.Timestamptz
   createdByUserId     String?              @map("created_by_user_id") @db.Uuid
   createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz
   updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz
@@ -222,6 +226,10 @@ model SemanticModel {
 | `specValid` | Boolean | No | Whether the stored document passed the vendored Ossie JSON Schema at its last validation; null before the first |
 | `specProblems` | JSONB | No | `[{ pointer, message }]` (JSON Pointer into the document), capped; messages never carry field values |
 | `specValidatedAt` | Timestamp | No | When the last validation ran |
+| `generationContext` | Text | No | Generation context (SMS.1): text every AI run on the model reads with the run instructions; at most 8,000 characters (checked in the API); null when none. Never logged or audited, and not returned by the list or detail routes (they carry `hasGenerationContext`) |
+| `generationContextCreatedById` | UUID | No | Who first wrote the context (users.id, set null on delete) |
+| `generationContextUpdatedById` | UUID | No | Who last changed it (users.id, set null on delete) |
+| `generationContextUpdatedAt` | Timestamp | No | When it last changed |
 | `createdByUserId` | UUID | No | Foreign key to users.id (nullable, for audit tracking) |
 | `createdAt` | Timestamp | Yes | Record creation time |
 | `updatedAt` | Timestamp | Yes | Last update time |
@@ -582,6 +590,7 @@ POST /api/semantic-models/runs
 **Side Effects:**
 - Creates `SemanticModelRun` record with status "pending"
 - Agent execution happens asynchronously via SSE streaming endpoint
+- The model the run creates stores the run's `instructions` as its generation context (SMS.1, see [Generation context](#generation-context-sms1))
 
 ---
 
@@ -905,7 +914,7 @@ Every ended run stores a report in `semantic_model_runs.report` (version 1; `app
   "review": { "ran": true, "skippedReason": null, "findings": [{ "elementKey": "orders.status", "elementKind": "field", "source": "reviewer", "kind": "wrong_description", "message": "...", "status": "open", "hasSuggestedFix": true }], "passes": [{ "pass": 1, "reviewer": "ran", "calls": 1, "groups": 1, "groupsSkipped": 0, "failedCalls": 0, "consistencyFindings": 2, "reviewerFindings": 1, "droppedFindings": 0, "invalidFindings": 0, "inconclusiveChecks": 0 }] },
   "repairs": { "attempted": true, "ran": true, "applied": 2, "notApplied": 1, "dropped": 0, "items": [{ "elementKey": "orders.status", "elementKind": "field", "status": "applied", "fields": ["description"] }] },
   "profile": { "sampleRows": 1000, "tables": [{ "table": "public.orders", "status": "profiled", "rowCountEstimate": 5200, "sampledRows": 1000, "columns": 14, "inconclusiveColumns": 0, "hasComment": true, "commentedColumns": 3, "uniqueColumns": ["id"], "allEmptyColumns": [], "dateFormatColumns": [], "uniqueKeys": [{ "columns": ["order_no"], "basis": "declared" }] }] },
-  "describe": { "calls": 14, "batches": 14, "retries": 1, "droppedNames": 0, "needsReview": [{ "elementKey": "orders.legacy_flag", "reasonCode": "all_empty" }] },
+  "describe": { "calls": 14, "batches": 14, "retries": 1, "droppedNames": 0, "needsReview": [{ "elementKey": "orders.legacy_flag", "reasonCode": "all_empty" }], "fieldsWithoutSynonyms": 12 },
   "phases": [{ "name": "profile_tables", "status": "done|partial|skipped|failed", "llmCalls": 12, "promptTokens": 0, "completionTokens": 0, "warehouseQueries": 0, "ms": 0 }]
 }
 ```
@@ -913,7 +922,7 @@ Every ended run stores a report in `semantic_model_runs.report` (version 1; `app
 - **outcome**: `failed` when validation found a fatal issue or no model was produced (the run is `failed`, no `ready` model is saved); `completed_with_warnings` when the model was saved but a table failed, a check warned or the review did not run; otherwise `completed`.
 - **failed table reason codes**: `discovery_failed` (a warehouse query failed), `llm_error` (provider error or timeout, after one retry), `invalid_response` (the answer did not match the output schema, after one retry with the error fed back), `unknown_error`.
 - **profile** (SMQ.6): present when tables were profiled. Counts, flags and column names only, never a sample value. Table `status` is `profiled`, `inconclusive` or `failed`; `reasonCode` is `query_failed` or `no_rows`. Phases are named `profile_tables` and `describe_datasets` (the latter maps to the `describe` model phase).
-- **describe** (SMQ.6): `calls`, `batches`, `retries`, `droppedNames` (invented names removed) and `needsReview` (`all_empty` or `not_described`), capped like the validation lists.
+- **describe** (SMQ.6): `calls`, `batches`, `retries`, `droppedNames` (invented names removed), `needsReview` (`all_empty` or `not_described`), capped like the validation lists, and `fieldsWithoutSynonyms` (fields of the described datasets left with no synonym after sanitizing; SMS.5, absent in older reports).
 - **relationships** (SMQ.7): `kept` and `rejected` as before, plus the selection and proof counts: `candidates` built in code, `declared` keys, `picked` and `modelProposed` relationships, `unknownIds` and `droppedNames` (invented ids or names removed), `duplicateProposals`, `notPicked`, `retried`, `selectionFailed`, `proofEnabled`, `checks` (`passed`, `inconclusive`, `failed`, `notChecked`), `reasons` (count per reason code) and `junctionDatasets`. Counts only, never a value. The phase `prove_relationships` is `skipped` when the setting is off or there is nothing to prove, `partial` when a statement could not run.
 - **metrics** (SMQ.8): `kept` and `rejected` as before, plus `proposed` (entries after dropping unusable ones and truncating), `answer` (`proposed`, `empty`, `failed`, `skipped`), `answerReason` (`llm_error`, `invalid_response`, `no_datasets`), `dropped` (no usable name, expression or question), `truncated` (over `maxPerModel`), `inconclusive` (kept metrics whose dry run could not run), `dryRunEnabled`, `rejectedByReason` (counts per reason code), `defaultAggregations` (`dataset.field` names) and `items` (name, kept or rejected, check status, reason code; capped). Names and codes only, never an expression, SQL, warehouse value or error text. A failed answer leaves a valid model with no metrics and outcome `completed_with_warnings`.
 - **review.skippedReason**: `fatal_validation_issues`, `model_too_large`, `review_error`, `no_model`, `run_failed`, `verifier_disabled` (SMQ.9: `semanticModel.verifier.enabled` is off).
@@ -934,8 +943,8 @@ Every run records the tokens it spent on its `semantic_model_runs` row, so its c
 
 ### Per-phase models and LLM traces (SMQ.3, #311)
 
-- **Models per phase.** `LlmService.getSemanticModelPhaseModels` builds one chat model per phase from `agentConfigs.semanticModel[provider].phases` (`describe`, `relationships`, `metrics`, `verifier`, `repair`; `docs/specs/SETTINGS.md`). `agent/phase-models.ts` maps nodes to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `verify_model` to `verifier`, `repair_model` to `repair` (SMQ.9). A phase override wins over the provider-level model, effort and temperature; no default effort is set. On Anthropic thinking is off for `relationships`.
-- **One trace per LLM call.** A LangChain callback (`agent/utils/semantic-model-tracer.ts`) writes one `llm_traces` row per call of a generation run: phase, purpose, provider, model, reasoning effort, prompts, response, tokens and timing. `llm_traces.message_id` is nullable and `semantic_model_run_id` (FK to `semantic_model_runs`, cascade) is new; a check constraint requires exactly one of the two owners.
+- **Models per phase.** `LlmService.getSemanticModelPhaseModels` builds one chat model per phase from `agentConfigs.semanticModel[provider].phases` (`describe`, `relationships`, `metrics`, `verifier`, `repair`, and `suggest` for the suggestion endpoint, SMS.2; `docs/specs/SETTINGS.md`). `agent/phase-models.ts` maps nodes to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `verify_model` to `verifier`, `repair_model` to `repair` (SMQ.9). A phase override wins over the provider-level model, effort and temperature; no default effort is set. On Anthropic thinking is off for `relationships`.
+- **One trace per LLM call.** A LangChain callback (`agent/utils/semantic-model-tracer.ts`) writes one `llm_traces` row per call of a generation run: phase, purpose, provider, model, reasoning effort, prompts, response, tokens and timing. `llm_traces.message_id` is nullable and `semantic_model_run_id` (FK to `semantic_model_runs`, cascade) is new; a check constraint requires exactly one of the two owners (since SMS.2 one of three: suggestion calls outside a run set `semantic_model_id`, see [Suggestions](#suggestions-sms2)).
 - **Read them** with `GET /api/semantic-models/runs/:runId/traces` (`semantic_models:read`; `{ "data": [...] }` in call order; 404 for an unknown run). Prompts hold dataset samples and column values from the warehouse: the response is sensitive and traces are never logged or audited.
 
 ### Use by the benchmark (generated semantics)
@@ -1103,21 +1112,15 @@ The semantic model generation uses **LangGraph.js** for agent orchestration with
 
 ### Agent Pattern: Table-by-Table Pipeline with Parallel Processing
 
-The agent follows a linear pipeline with programmatic discovery and focused LLM generation, with parallel table processing for performance:
+The agent is a LangGraph state graph (`agent/graph.ts`, see "Agent Graph Flow" above). Code gathers evidence and decides structure; the model describes, selects and reviews:
 
-1. **Discover**: Programmatic database introspection (no LLM) — **parallel execution**
-2. **Generate**: One focused LLM call per table for dataset metadata — **parallel execution**
-3. **Relate**: One LLM call for relationships across all tables — explicit FKs + naming pattern inference
-4. **Assemble**: Pure programmatic JSON construction
-5. **Validate**: Structural checks + optional LLM quality review
-6. **Persist**: Save to database
+1. **Profile and describe**: `profile_tables` (no LLM), then `describe_datasets` (one call per batch of columns per table)
+2. **Relate**: `discover_relationships` builds numbered candidates (no LLM), `generate_relationships` picks among them, `prove_relationships` checks each in SQL (no LLM)
+3. **Metrics**: `propose_metrics` (one call, or one per connected group when large), then `check_metrics` (rules and a dry run)
+4. **Assemble and verify**: `assemble_model` (code), then `verify_model` (deterministic checks and a reviewer call)
+5. **Finish**: at most one `repair_model` pass, then `persist_model`, or `fail_run` on a fatal issue
 
-**Key Benefits:**
-- ~80% token reduction vs ReAct pattern
-- Better quality (focused prompts per table)
-- Real-time progress tracking (per-table status)
-- Partial recovery (failed tables don't block others)
-- **5-10x speedup** with parallel table processing (configurable concurrency)
+A table that fails to profile or describe does not stop the others. Table work runs in parallel (`SEMANTIC_MODEL_CONCURRENCY`, below).
 
 ### Parallel Table Processing
 
@@ -1382,7 +1385,8 @@ These two nodes replace `discover_and_generate`. Design: `docs/research/semantic
 - One structured-output call per batch of `describe.columnsPerCall` columns per table (default 40). The Zod schema is read from the tool-call arguments, not from free text. Each call gets one retry with the validation error fed back; a table that still fails is `llm_error` or `invalid_response` in the run report.
 - The model returns descriptions, synonyms and per-column hints. It never decides structure: code builds the dataset, fields, primary key, and unique keys. A column the model did not describe is filled by code and listed as `not_described` (needs review); names the model invented are dropped and counted. An all-empty column is listed as `all_empty`.
 - A unique key found from the sample (not declared) needs exact uniqueness, at least 50 sampled rows, a text or integer type, and the column must not be a foreign key source.
-- The prompt says "do not guess, return null", allows zero synonyms, and carries no OSI spec text. Metrics are no longer produced here (SMQ.8).
+- The prompt says "do not guess, return null" and carries no OSI spec text. Metrics are no longer produced here (SMQ.8).
+- Synonyms (SMS.5, #464): the prompt asks for 0 to 5 words a business user would type for each column or table: common alternate business terms, the expanded form of an abbreviation (`ord_dt` → "order date") and domain words (`net_amt` → "net revenue"). It still forbids a meaning the name, a comment, the profile or the instructions do not support, and a synonym that belongs to a different column; an unknown meaning gives an empty list. `sanitizeSynonyms` (`agent/describe/describe-output.ts`) drops only a synonym equal to the raw column or table name (case, spaces, underscores and hyphens ignored) and duplicates, and caps the list at 10; a synonym equal to the label is kept.
 - Progress events and the per-table failure isolation of the old node are unchanged (`table_complete`, `table_error`).
 
 ### Proven metrics (SMQ.8, #316)
@@ -1972,7 +1976,7 @@ Generation persists the model, the spec columns, the element rows and the run re
 - A rejection that would leave a reference dangling (a field used by a relationship or metric, a dataset used by a relationship) is refused with 409 `ELEMENT_REFERENCED` and `details.conflicts` (the referencing keys). Restoring a field or dataset metric whose dataset is not in the model is 409 `ELEMENT_CONFLICT` (`parent_missing`).
 - Every change needs `If-Match: <modelVersion>`: 428 `PRECONDITION_REQUIRED` when absent, 400 `INVALID_IF_MATCH` when unreadable, 409 `MODEL_VERSION_STALE` when not current. It bumps `modelVersion`, re-runs the structural checks (422 `MODEL_INVALID`) and the Ossie schema check (422 `OSSIE_SCHEMA_INVALID`).
 - `PATCH /semantic-models/:id` accepts an optional `If-Match` too and reconciles the rows.
-- **Bulk** is all or nothing. `accept` with a filter and no ids accepts only elements whose checks `passed`; with ids it accepts exactly those. `reject` removes from the document. `delete_rejected` deletes rejected rows (`in_model = false`) and never touches the document.
+- **Bulk** is all or nothing. `accept` with a filter and no ids ("filtered accept", #466) takes rows in `filter.reviewStatus` (default `needs_review`), never a rejected one, and by default only rows with no failed check: relationships and metrics need `passed`; datasets and fields have no check of their own, so `passed` or `not_checked`. `includeFailedChecks: true` also takes `failed`, `inconclusive` and unchecked rows. `dryRun: true` (accept and reject) returns `counts` per kind and `excluded { failedChecks, rejected }` and writes nothing. With ids, `accept` takes exactly those. `reject` removes from the document. `delete_rejected` deletes rejected rows (`in_model = false`) and never touches the document. `add_synonyms` is described under [Bulk synonyms](#bulk-synonyms-sms4).
 - Audit `semantic_model.element_reviewed`: ids, keys (at most 50), action and counts only; never a description, expression or value.
 - **Filters** (SMQ.13): `check` and `origin` take one value or a comma list; `q` also finds a relationship by the datasets and columns it joins.
 
@@ -1989,6 +1993,75 @@ Generation persists the model, the spec columns, the element rows and the run re
 **Review and repair evidence (SMQ.9).** At generation, an element with a verifier finding gets `evidence.review` (`{ source, kind, message, status, pass }`, the short message only, never the suggested fix) and a repaired or refused repair gets `evidence.repair` (`{ applied, fields, reason }`: property names and reason codes, never the new text). An element with an open finding (not an informational one) is `needs_review`, and takes the reason code `review_<kind>` when it has none (a check reason such as `no_better_than_chance` is kept). Code: `elements/review-elements.ts`.
 
 Endpoints: see `docs/API.md`, "Element review". Tests: `elements/__tests__/` and `apps/api/test/semantic-model-elements*.integration.spec.ts`.
+
+## Generation context (SMS.1)
+
+Each semantic model can hold a **generation context**: text written by a person (business definitions, naming rules, what to ignore) that every AI run on the model reads. It is read in the same prompt block as the run instructions ("Instructions from the user" in describe, "Business Context" in relationships, "Business context from the user" in metrics, and the verifier's instructions block), context first, then the run's one-off instructions, separated by a blank line (`context/generation-context.ts`, `effectiveRunInstructions`). With no context the prompts are byte-identical to before. The Data Agent never reads it.
+
+- **Created by the wizard.** A model created by `POST /api/semantic-models/runs` stores the run's `instructions` (trimmed) as its context, with the run's user as author (`persist_model`).
+- **Read and edited** through `GET` and `PUT /api/semantic-models/:id/context`:
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/api/semantic-models/:id/context` | `semantic_models:read` | 200 `{ semanticModelId, context, length, createdBy: { id, name } \| null, updatedBy: { id, name } \| null, updatedAt, modelVersion }`; 404 unknown model |
+| PUT | `/api/semantic-models/:id/context` | `semantic_models:write` | Body `{ context }` (string, at most 8,000 characters, trimmed; an empty string clears it to null). `If-Match: <modelVersion>` required: 428 absent, 409 `MODEL_VERSION_STALE`, 400 unreadable. 200 the same shape plus `changed` |
+
+- **Model version.** A change of the context raises `modelVersion`, like every other `If-Match` guarded write of the model: the version is the model's one concurrency token, so two people editing the context cannot overwrite each other. Saving the text already stored changes nothing (`changed: false`, same version, no audit).
+- **Audit and logs.** Audited `semantic_model.context_updated` with `{ semanticModelId, source: context_route | regeneration_run, length, previousLength, cleared, modelVersion }`. The text is never logged or audited. `GET /api/semantic-models` and `GET /api/semantic-models/:id` carry only `hasGenerationContext`.
+- **Regeneration** reads the saved context unless the request overrides it; see `contextMode` under [Starting a run](#starting-a-run).
+- Code: `apps/api/src/semantic-models/context/` (`generation-context.ts`, `generation-context.service.ts`, `generation-context.controller.ts`); tests `context/__tests__/` and `apps/api/test/semantic-model-context.integration.spec.ts`.
+
+## Suggestions (SMS.2)
+
+A reviewer can ask the AI for **synonyms** or **description** alternatives for one dataset or field. Suggestions only fill the reviewer's form: the endpoint never writes the model or the element. A kept suggestion is saved through the normal edit path (`PATCH /api/semantic-models/:id`), which marks the element edited, so a later regeneration keeps it and offers its own version as a proposal.
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| POST | `/api/semantic-models/:id/elements/:elementId/suggestions` | `semantic_models:write` (it spends tokens) | Body `{ target: synonyms\|description, mode?: grounded\|creative (default grounded), context? (≤ 8,000), count? (1-8) }`. 200 `{ suggestions: [{ text, kind: grounded\|creative, reason, conflict?: { kind: dataset\|field, name, matchedOn: name\|label\|synonym } }], contextUsed: model\|override\|none, traceId }` |
+
+- **Elements.** Datasets and fields only: a relationship or metric is 400 `SUGGESTIONS_NOT_SUPPORTED`; an unknown model or element is 404; an element not in the document (a rejected one) is 409 `ELEMENT_NOT_IN_MODEL`.
+- **Counts.** Synonyms: at most 8 (default 8, `count` lowers it). Descriptions: 3 alternatives (a larger `count` is capped at 3).
+- **Input, built in code** (`suggestions/suggestion-input.ts`): dataset name, label, source table, description, synonyms, primary key, row estimate and field names; for a field also its name, label, data type, description, synonyms, primary key and time flags, the profile counts stored on its element row (distinct count, empty share, sampled rows, unique, all empty, date format; SMQ.12) and at most `semanticModel.profiling.maxSampleValues` of the sample values already stored in the document (none for a column matching `dataAgent.valueIndex.denyPatterns`), the names of the other fields of its dataset, and the context. **The warehouse is not queried.**
+- **Context.** `context` present: used instead of the saved generation context for this request only (`contextUsed: override`; an empty string means none). Absent: the saved context (`model`), or `none`. Never saved by this route.
+- **Modes.** `grounded` keeps the describe phase's rule: a suggestion must be supported by the name, a comment or description, the profile, the values or the context, and the reason says which. `creative` adds plausible business terms (`kind: creative`, the reason says they are not shown by the evidence) to the grounded ones, never instead of them: grounded come first and creative ones get the free places, at least half of `count` when the model offers them (`splitCount`).
+- **Code, not the model, decides what is kept** (`suggestions/suggestion-output.ts`): texts are trimmed and cut (100 characters for a synonym, 2,000 for a description); a synonym equal to the raw name, an existing synonym or another suggestion (`synonymKey`: case, spaces, underscores and hyphens ignored) is dropped; a description equal to the current one or another suggestion is dropped; creative items are dropped in grounded mode. The label stays a valid synonym (SMS.5).
+- **Conflicts.** A suggested synonym that another field of the model (same or another dataset) already uses as its name, label or synonym carries `conflict` (for a dataset: another dataset). The web shows it disabled with the reason. The element's own name, label and synonyms are not conflicts.
+- **Model call.** One structured call per request on the phase `suggest` of `agentConfigs.semanticModel[provider]` (default provider; `docs/specs/SETTINGS.md`). Creative mode raises the phase temperature by 0.4, capped at 1 (`SUGGEST_CREATIVE_TEMPERATURE_BOOST`); a model that accepts no temperature (reasoning models, Anthropic thinking) gets none. On Anthropic thinking is off for `suggest` (structured output). A failed call is 502 `SUGGESTIONS_FAILED`, an answer outside the schema 502 `SUGGESTIONS_INVALID_RESPONSE`.
+- **Trace.** Each call writes one `llm_traces` row with `semantic_model_id` set (no message, no run; the check constraint allows exactly one of `message_id`, `semantic_model_run_id`, `semantic_model_id`; cascade with the model), phase `suggest`, purpose `suggest_synonyms`, `suggest_description` or `suggest_synonyms_bulk`. `traceId` names it. The prompt holds the context and sample values: sensitive, never logged.
+- **Rate limit.** 30 requests per user per minute, then 429 with `details.retryAfterSeconds` (in-memory, per API process).
+- **Audit and logs.** Audited `semantic_model.suggestions_requested` with `{ semanticModelId, elementId, elementKind, target, mode, contextUsed, traceId, outcome (ok, llm_error, invalid_response), count, conflicts }`. Never the prompt, the context, a suggestion or a sample value; logs hold ids and counts.
+- **Bulk synonyms.** `SuggestionsService.suggestFieldSynonyms(modelId, dataset, { mode, fields (1-40 names), context?, countPerField? (default 5, at most 8) }, userId)` suggests synonyms for many fields of one dataset in one call, with the same input, dedupe, conflicts, trace (`suggest_synonyms_bulk`) and audit (`bulk: true`, `dataset`, `fieldCount`). The route over it is SMS.4, below.
+- Code: `apps/api/src/semantic-models/suggestions/` (`suggestion-types.ts`, `suggestion-input.ts`, `suggestion-prompt.ts`, `suggestion-output.ts`, `suggestions.service.ts`, `suggestions.controller.ts`); tests `suggestions/__tests__/` (fake chat model in `fake-suggest-llm.ts`) and `apps/api/test/semantic-model-suggestions.integration.spec.ts`.
+
+### Bulk synonyms (SMS.4)
+
+The Datasets tab offers synonyms for every field that has none, in one review dialog. Two routes: one suggests (never writes), one saves what the reviewer ticked (one write).
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| POST | `/api/semantic-models/:id/suggestions/synonyms` | `semantic_models:write` | Body `{ elementIds?: uuid[] (1-200), datasets?: string[] (1-200), mode?: grounded\|creative (default grounded), context? (≤ 8,000), countPerField? (1-8, default 5) }`. 200 `{ items: [{ elementId, dataset, field, suggestions[] }], skipped: [{ elementId?, dataset, field?, reason }], contextUsed, traceIds, truncated, batches, fieldCount }` |
+| POST | `/api/semantic-models/:id/elements/bulk` | `semantic_models:write` | Action `add_synonyms`: `{ action: "add_synonyms", items: [{ elementId, synonyms: string[] }] }` with `If-Match` |
+
+**Suggesting** (`SuggestionsService.suggestSynonymsBulk`):
+
+- **Targets.** With `elementIds`: those field elements, whether or not they have synonyms. Without: every field element that is in the model, not rejected and whose synonym list is empty. `datasets` narrows either to fields of those datasets. Ordered as in the document. At most 200 fields (`MAX_BULK_SYNONYM_TARGETS`); when more match, the first 200 are covered and `truncated` is true (the rest are not listed). An older model without element rows gets them first (`ensureRows`), so every item has an `elementId`.
+- **Skipped, not refused.** An unknown id (`not_found`), a dataset, relationship or metric id (`not_a_field`), a rejected or out-of-model field (`not_in_model`) and an unknown dataset name (`dataset_not_found`) are listed in `skipped`; the request goes on. Only a bad body is 400, an unknown model 404, a model with no document 409 `MODEL_EMPTY`.
+- **Batches.** Fields are grouped by dataset and sent in batches of at most min(40, `semanticModel.describe.columnsPerCall`) fields, one `suggestFieldSynonyms`-style call each (same prompt, dedupe and conflict rules as SMS.2; one `llm_traces` row each, purpose `suggest_synonyms_bulk`, ids in `traceIds` in batch order). At most two batches run at a time (`BULK_SYNONYM_CONCURRENCY`).
+- **Failures.** A batch whose call fails or answers outside the schema puts each of its fields in `skipped` with reason `llm_error` or `invalid_response`; the other batches go on and the answer is 200. When every batch fails: 502 `SUGGESTIONS_FAILED` with `details.traceIds` and `details.batches`. No target at all: 200 with empty lists and no model call.
+- **Never writes** the model, an element or the saved context; `context` overrides the saved one for this request only.
+- **Rate limit.** 5 bulk requests per user per minute (`BULK_SUGGESTIONS_RATE_LIMIT`, in memory, per API process), separate from the 30 of the one-element route: a bulk request can run up to five model calls per 200 fields, so counting it as one of the 30 would under-count, and counting each batch would let one dialog exhaust the single-element budget. 429 with `details.retryAfterSeconds`.
+- **Audit.** One `semantic_model.suggestions_requested` entry per request: `{ semanticModelId, target: synonyms, mode, bulk: true, contextUsed, outcome (ok, partial, failed), fieldCount, datasetCount, batches, failedBatches, skippedCount, truncated, count, conflicts, traceIds (at most 20) }`. The batches add no entries of their own (the service's internal batch call does not audit), so one request is one entry. Never a prompt, context, suggestion or sample value; logs hold ids and counts.
+
+**Saving** (`add_synonyms`, `SemanticModelElementsService.bulk`):
+
+- **Body.** `items` 1-200 (`MAX_ADD_SYNONYM_ITEMS`), each `{ elementId (uuid), synonyms: 1-10 strings of 1-100 characters, trimmed }`. `add_synonyms` takes `items` only (no `kind`, `ids`, `filter`, `dryRun`), and `items` belongs to `add_synonyms` only; otherwise 400. A repeated `elementId` adds its synonyms after the first entry's.
+- **If-Match** as the other bulk actions: 428 `PRECONDITION_REQUIRED` absent, 409 `MODEL_VERSION_STALE` stale.
+- **All or nothing.** 404 `ELEMENT_NOT_FOUND` (`details.elementIds`) for an id not in the model, 400 `NOT_A_FIELD` for a dataset, relationship or metric, 409 `ELEMENT_NOT_IN_MODEL` (`details.elementIds`, `details.keys`) for a rejected field or one not in the document. Any of them refuses the whole request; nothing is written.
+- **Append.** Each synonym is whitespace-collapsed and trimmed, then dropped when its `synonymKey` (case, spaces, underscores and hyphens ignored) equals the raw field name, an existing synonym or an earlier synonym of the request (`duplicates`), or when the field already holds 10 (`MAX_SYNONYMS`; `overCap`). Existing synonyms are kept as they are. A string `ai_context` becomes `{ instructions: <the string>, synonyms }`.
+- **Write.** The changed document passes the structural validator and the Ossie schema check, like every element write (422 `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`), and is stored normalized with its spec columns and stats, the model version raised once, in one transaction with the element rows. Rows are reconciled as after a PATCH (`syncElements` with `markEdits`), and every changed field's row is set `edited_by_user = true`, so a later regeneration keeps the field and offers its own version as a proposal. **The review status does not change** (an accepted field stays accepted, a field to review stays to review). Nothing new to add: 200 with `changed: 0`, no write, no version change, no audit.
+- **Response.** `{ action: "add_synonyms", changed, modelVersion, keys, counts: { dataset: 0, field, relationship: 0, metric: 0, total }, synonyms: { requested, added, duplicates, overCap }, fields: [{ elementId, key, added, synonyms }] }` (`synonyms` per field is the whole list after the change).
+- **Audit.** `semantic_model.element_reviewed` with `{ action: add_synonyms, count, elementIds, keys (at most 50), requested, added, duplicates, overCap, documentChanged: true, modelVersion }`; never a synonym. Logs hold counts only.
+- Code: `suggestions/suggestions.service.ts` (`suggestSynonymsBulk`), `suggestions/suggestions.controller.ts`, `dto/suggestions.dto.ts`, `elements/semantic-model-elements.service.ts` (`addSynonyms`), `dto/elements.dto.ts`. Tests: `suggestions/__tests__/suggestions-bulk.service.spec.ts`, `elements/__tests__/add-synonyms.service.spec.ts`, `apps/api/test/semantic-model-bulk-synonyms.integration.spec.ts`, and the PostgreSQL case in `apps/api/test/semantic-model-elements.pg.integration.spec.ts`.
 
 ## Regenerating part of a model (SMQ.16)
 
@@ -2007,6 +2080,16 @@ A person can regenerate one or more datasets of a stored model, retry the tables
 | `includeMetrics` | boolean (default `false`) | Propose and check metrics again; off, `propose_metrics` is skipped with `metrics.answerReason: not_in_scope` |
 
 The scope is stored in the run's `plan` column: `{ kind: "regeneration", scope, datasets, tables, includeMetrics, baseModelVersion }`; `selectedTables` holds the tables. An optional `If-Match: <modelVersion>` is checked (409 `MODEL_VERSION_STALE`). Errors: 404 unknown model; 409 `MODEL_EMPTY` (no document), `RUN_IN_PROGRESS` (`details.runId`: a run of this model is `pending`, `planning` or `executing`), `NO_FAILED_TABLES`, `TABLES_IN_MODEL` (`details.keys`); 400 `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES` (`details.keys`), or a body that fails validation. Audited `semantic_models:run:create` with `{ semanticModelId, scope, datasets, tables, includeMetrics, baseModelVersion }` (counts, not names).
+
+**Generation context (SMS.1).** Three more fields choose the context the run reads:
+
+| Field | Type | Notes |
+|---|---|---|
+| `contextMode` | `model` \| `override` (default `model`) | `model` reads the model's saved generation context; `override` reads `context` for this run only |
+| `context` | string (at most 8,000) | Required with `override` (an empty string runs without a context); refused with `model` |
+| `saveContext` | boolean (default `false`) | Only with `override`: also save `context` as the model's generation context (same write as `PUT /:id/context`: audited `semantic_model.context_updated` with `source: "regeneration_run"`, raises the model version; the plan's `baseModelVersion` is the version after it) |
+
+The run's `instructions` column stores what the run reads: the context, a blank line, then the one-off `instructions` (either may be absent). Without a context it holds the one-off instructions unchanged, so every prompt is byte-identical to a run without the feature. The audit meta of `semantic_models:run:create` adds `contextMode`, `contextLength` and `contextSaved` (never the text).
 
 **Failed tables.** A table is an outstanding failed table when a completed run of the model reported it in `report.datasets.failed` and no dataset of the model has it as its source. `GET /api/semantic-models/:id` returns them as `failedTables: [{ table, reasonCode, message, runId }]` (newest first); retrying one that succeeds removes it from the list.
 
@@ -2281,11 +2364,25 @@ Components in `apps/web/src/components/semantic-models/regeneration/`; API calls
 
 **Screenshots** (dark and light, desktop and phone): `docs/ux/screenshots/web-semantic-model-regenerate-*.png` (the confirm dialog), `web-semantic-model-drift-*.png` (a partial drift check) and `web-semantic-model-proposal-*.png` (the compare view).
 
-**Permissions.** Reading needs `semantic_models:read`. Accept, Reject, Edit, Run the proof again, the bulk buttons, Delete and the YAML save need `semantic_models:write`; without it those controls are not shown (YAML is read-only) and the API answers 403.
+**Permissions.** Reading needs `semantic_models:read`. Accept, Reject, Reopen, Edit, Run the proof again, the bulk buttons, Delete and the YAML save need `semantic_models:write`; without it those controls are not shown (YAML is read-only) and the API answers 403.
 
 **Endpoints used:** `GET /semantic-models/:id`, `GET /semantic-models/:id/elements`, `GET /semantic-models/:id/elements/summary`, `PATCH /semantic-models/:id/elements/:elementId` (`{ reviewStatus }`), `POST /semantic-models/:id/elements/bulk`, `POST /semantic-models/:id/elements/:elementId/recheck`, `PATCH /semantic-models/:id`, `GET /semantic-models/:id/yaml`. Every change sends `If-Match` (see "Element review state"). Spec of the endpoints: `docs/API.md`, "Element review".
 
 **Screenshots** (dark and light, from `scripts/ux-screens/web.mjs`): `docs/ux/screenshots/web-semantic-model-metrics-desktop-dark.png`, `web-semantic-model-metrics-desktop-light.png`, `web-semantic-model-metrics-list-phone-*.png` (list on a phone) and `web-semantic-model-metrics-phone-*.png` (the panel full screen).
+
+### Web: suggestions, context, bulk synonyms and Accept all (SMS.3, SMS.4, #466)
+
+How a reviewer uses these is in [docs/guides/SEMANTIC-MODEL-REVIEW.md](../guides/SEMANTIC-MODEL-REVIEW.md). Design mocks: [docs/ux/mocks/semantic-model-suggestions/](../ux/mocks/semantic-model-suggestions/README.md). Components are in `apps/web/src/components/semantic-models/` (`suggestions/`, `context/`, `review/`); API calls in `services/semanticModelSuggestions.ts`, `semanticModelBulkSynonyms.ts` and `semanticModelElements.ts`.
+
+- **Suggest** (`SuggestButton`, `SuggestionPanel`): next to Description and Synonyms in the field panel (hidden when read-only) and in `DatasetEditDialog`. It asks at once, and again on **Again** or a change of Grounded/Creative or context. Synonyms: one checkbox each, none ticked at first; a conflict or a synonym already in the form is disabled. Descriptions: three cards, the chosen one editable (2,000 characters). The result only fills the form; the form's Save writes the model with `PATCH` (the element is marked edited, its review status unchanged). Bottom sheet on a phone.
+- **Context** (`ContextButton`, `GenerationContextDialog`): in the model header (`ModelContextButton`), the suggestion panel, the regenerate dialog and the bulk dialog. In the header it reads the saved text, its authors and count, and **Edit** saves with `PUT .../context` and `If-Match`. In a request it offers **Use for this request only** or **Save as the model's context**: suggestions save at once, a regeneration sends `contextMode: override`, `context` and `saveContext` with the run. A copper dot marks an override. A context write raises the model version without reloading the document, so unsaved form edits are kept (`modelContextInfo.tsx`).
+- **Wizard**: the last step has **Generation context (optional)** (at most 2,000 characters), sent as the run's `instructions` and stored as the model's context.
+- **Regenerate dialog**: one line names the context the run reads (`contextSummary`), next to the Context button.
+- **Bulk synonyms** (`DatasetsReviewTab` banner, `BulkSynonymsDialog`): with write access, a banner counts the fields with no synonym from the model document (`review/synonymCoverage.ts`; **Hide for now** lasts for the visit). Grounded suggestions start ticked, creative ones unticked; choices are kept when asking again. **Save N synonyms** sends one `add_synonyms` request (at most 10 per field). Full screen on a phone.
+- **Accept all** (`AcceptAllDialog`): **Accept all (N)** above the dataset list and **Accept all in this dataset (N)** on a dataset, both asking for unsaved changes first. The dialog shows the counts of a `dryRun`, with **Include elements whose checks failed** off by default, then applies with `If-Match`. It covers datasets and fields only.
+- **Reopen** (SMS.7, `ReopenButton` in `review/ReviewParts.tsx`): an accepted or rejected dataset (`DatasetDetail`), field (`FieldPanel`), relationship (`RelationshipPanel`) or metric (`MetricPanel`) shows **Reopen** next to its decision, for writers only. It sends `PATCH .../elements/:elementId` with `{ reviewStatus: 'needs_review' }` and `If-Match`; a rejected element goes back into the document. A 409 `MODEL_VERSION_STALE` shows the stale message with **Reload**, `ELEMENT_REFERENCED` and `ELEMENT_NOT_IN_MODEL` the usual messages (`writeErrorMessage`); after success the counts and lists reload (`onChanged`). The Accept all dialog points to it for undo.
+
+**Screenshots** (dark and light, desktop and phone): `docs/ux/screenshots/web-semantic-model-suggest-synonyms-*`, `-suggest-description-*`, `-context-*`, `-context-edit-*`, `-regenerate-context-*`, `-regenerate-context-override-*`, `-synonyms-banner-*`, `-bulk-synonyms-*`, `-accept-all-*`, `-accept-all-dataset-*`, `-reopen-*` (an accepted field with **Reopen**).
 
 ---
 

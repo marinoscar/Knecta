@@ -63,7 +63,8 @@ export function createExplainerNode(
         const { response, text } = await tracer.traceStream(
           { phase: 'explainer', purpose, structuredOutput: false },
           messages,
-          () => model.stream(messages),
+          // DA5.1: the attempt's abort signal when a call time limit applies
+          (o?: { signal?: AbortSignal }) => (o?.signal ? model.stream(messages, { signal: o.signal }) : model.stream(messages)),
           (delta) => emit({ type: 'message_chunk', content: delta }),
         );
         return { narrative: text, tokens: extractTokenUsage(response) };

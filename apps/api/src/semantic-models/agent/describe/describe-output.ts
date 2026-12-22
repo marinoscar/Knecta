@@ -26,7 +26,7 @@ export const DescribeFieldSchema = z.object({
   synonyms: z
     .array(z.string())
     .max(MAX_SYNONYMS)
-    .describe('Other names supported by the name, a comment or the instructions; empty when none'),
+    .describe('0-5 words a business user would type for this column (alternate terms, expanded abbreviation, domain words); empty when the meaning is unknown'),
 });
 
 export const DescribeOutputSchema = z.object({
@@ -95,20 +95,40 @@ export function validateDescribeAnswer(candidate: unknown, batchColumns: string[
   return { ok: true, value, unknownFields };
 }
 
-/** Clean a synonym list: trimmed, short, unique (case-insensitive), not the name itself. Pure. */
-export function sanitizeSynonyms(synonyms: string[] | undefined, ...names: (string | undefined | null)[]): string[] {
-  const own = new Set(names.filter((n): n is string => !!n).map((n) => n.trim().toLowerCase()));
+/** Comparison key of a name or synonym: lower case, underscores, hyphens and runs of spaces as one space. */
+export function synonymKey(text: string): string {
+  return text.replace(/[_\s-]+/g, ' ').trim().toLowerCase();
+}
+
+/**
+ * Clean a synonym list: trimmed, short, unique and at most `MAX_SYNONYMS`.
+ * Drops only a synonym that is the raw column or table name itself
+ * (case, whitespace and underscores ignored: "Order_Dt" for `ord_dt` is not
+ * dropped, "ORD DT" is). A synonym equal to the label is kept: it is usually
+ * the word a user types (SMS.5, #464). Pure.
+ */
+export function sanitizeSynonyms(synonyms: string[] | undefined, rawName?: string | null): string[] {
+  const own = rawName ? synonymKey(rawName) : null;
   const out: string[] = [];
   const seen = new Set<string>();
   for (const raw of synonyms ?? []) {
     const s = String(raw ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_SYNONYM_LENGTH);
-    const key = s.toLowerCase();
-    if (!s || own.has(key) || seen.has(key)) continue;
+    if (!s) continue;
+    const key = synonymKey(s);
+    if (key === own || seen.has(key)) continue;
     seen.add(key);
     out.push(s);
     if (out.length >= MAX_SYNONYMS) break;
   }
   return out;
+}
+
+/** Fields of a dataset whose synonym list is empty, for the run report (SMS.5, #464). Pure. */
+export function countFieldsWithoutSynonyms(dataset: OSIDataset): number {
+  return (dataset.fields ?? []).filter((f) => {
+    const synonyms = (f.ai_context as OSIAIContext | undefined)?.synonyms;
+    return !Array.isArray(synonyms) || synonyms.length === 0;
+  }).length;
 }
 
 function cleanText(text: string | null | undefined): string | undefined {
@@ -166,7 +186,7 @@ export function buildDataset(
       ...(isTime ? { dimension: { is_time: true } } : {}),
       label: cleanText(a?.label) ?? humanizeName(col.name),
       ...(description ? { description } : {}),
-      ai_context: { synonyms: sanitizeSynonyms(a?.synonyms, col.name, a?.label) } as OSIAIContext,
+      ai_context: { synonyms: sanitizeSynonyms(a?.synonyms, col.name) } as OSIAIContext,
     };
     return field;
   });
@@ -185,7 +205,7 @@ export function buildDataset(
     ...(uniqueKeys.length > 0 ? { unique_keys: uniqueKeys } : {}),
     ...(description ? { description } : {}),
     ai_context: {
-      synonyms: sanitizeSynonyms(answer.dataset.synonyms, profile.name, label),
+      synonyms: sanitizeSynonyms(answer.dataset.synonyms, profile.name),
       ...(instructions ? { instructions } : {}),
     } as OSIAIContext,
     fields,

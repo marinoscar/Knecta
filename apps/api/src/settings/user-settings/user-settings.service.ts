@@ -39,15 +39,7 @@ export class UserSettingsService {
       this.logger.log(`Created default settings for user: ${userId}`);
     }
 
-    const value = settings.value as unknown as UserSettingsValue;
-
-    return {
-      theme: value.theme,
-      profile: value.profile,
-      defaultProvider: value.defaultProvider,
-      updatedAt: settings.updatedAt,
-      version: settings.version,
-    };
+    return this.toResponse(settings);
   }
 
   /**
@@ -76,15 +68,7 @@ export class UserSettingsService {
 
     this.logger.log(`Settings replaced for user: ${userId}`);
 
-    const value = settings.value as unknown as UserSettingsValue;
-
-    return {
-      theme: value.theme,
-      profile: value.profile,
-      defaultProvider: value.defaultProvider,
-      updatedAt: settings.updatedAt,
-      version: settings.version,
-    };
+    return this.toResponse(settings);
   }
 
   /**
@@ -124,6 +108,13 @@ export class UserSettingsService {
             : current.profile.customImageUrl,
       },
       defaultProvider: dto.defaultProvider ?? current.defaultProvider,
+      // Nested objects merge key by key; an absent object keeps what is stored
+      ...(current.notifications || dto.notifications
+        ? { notifications: { ...current.notifications, ...dto.notifications } }
+        : {}),
+      ...(current.dataAgent || dto.dataAgent
+        ? { dataAgent: { ...current.dataAgent, ...dto.dataAgent } }
+        : {}),
     };
 
     // Validate merged result
@@ -144,12 +135,22 @@ export class UserSettingsService {
 
     this.logger.log(`Settings patched for user: ${userId}`);
 
-    const value = settings.value as unknown as UserSettingsValue;
+    return this.toResponse(settings);
+  }
 
+  /** The stored value as the API returns it: every user setting, then version fields. */
+  private toResponse(settings: {
+    value: unknown;
+    updatedAt: Date;
+    version: number;
+  }) {
+    const value = settings.value as unknown as UserSettingsValue;
     return {
       theme: value.theme,
       profile: value.profile,
       defaultProvider: value.defaultProvider,
+      notifications: value.notifications,
+      dataAgent: value.dataAgent,
       updatedAt: settings.updatedAt,
       version: settings.version,
     };

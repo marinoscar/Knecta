@@ -326,6 +326,8 @@ export function createGroundingNode(
   datasetSource: GroundingDatasetSource,
   ontologyId: string,
   emit: EmitFn,
+  /** DA5.1: `tracer.emitActivity` of the run (gated by `dataAgent.activity.enabled`). */
+  activity?: (phase: string, kind: 'joins_resolved', detail: Record<string, unknown>) => void,
 ) {
   const noTokens = { prompt: 0, completion: 0, total: 0 };
 
@@ -362,6 +364,11 @@ export function createGroundingNode(
         steps.push(await groundStep(step, resolveName, joinPathResolver, ontologyId));
       }
       const resolveMs = Date.now() - resolveStart;
+      // DA5.1: how many joins the resolver returned for the plan's steps (a count only)
+      activity?.('grounding', 'joins_resolved', {
+        count: steps.reduce((n, s) => n + (s.tree?.edges?.length ?? 0), 0),
+        steps: steps.length,
+      });
 
       const planWarnings: string[] = [];
       const dropped = [...new Set(steps.flatMap((s) => s.droppedDatasets))];

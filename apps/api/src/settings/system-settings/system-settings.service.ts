@@ -265,6 +265,16 @@ export class SystemSettingsService {
         businessOntology: { ...current.dataAgent.businessOntology, ...(dto.dataAgent.businessOntology ?? {}) },
         // Deep research (epic #333, DA4.8): a patch of one cap keeps the others
         research: { ...current.dataAgent.research, ...(dto.dataAgent.research ?? {}) },
+        // Live activity and the model call time limit (DA5.1): a patch of one key keeps the others
+        activity: {
+          ...current.dataAgent.activity,
+          ...(dto.dataAgent.activity ?? {}),
+          reasoningSummary: {
+            ...current.dataAgent.activity.reasoningSummary,
+            ...(dto.dataAgent.activity?.reasoningSummary ?? {}),
+          },
+        },
+        llm: { ...current.dataAgent.llm, ...(dto.dataAgent.llm ?? {}) },
       };
     } else if (current.dataAgent) {
       merged.dataAgent = current.dataAgent;

@@ -453,3 +453,30 @@ describe('PatchUserSettingsDto (PATCH)', () => {
     });
   });
 });
+
+describe('dataAgent user setting (DA5.2, #472)', () => {
+  it('PATCH accepts dataAgent.activityLogOpen alone', () => {
+    expect(
+      patchUserSettingsSchema.parse({ dataAgent: { activityLogOpen: true } }),
+    ).toEqual({ dataAgent: { activityLogOpen: true } });
+  });
+
+  it('PATCH rejects a non-boolean activityLogOpen', () => {
+    expect(() =>
+      patchUserSettingsSchema.parse({ dataAgent: { activityLogOpen: 'yes' } }),
+    ).toThrow();
+  });
+
+  it('PUT accepts dataAgent and keeps it optional', () => {
+    const base = { theme: 'dark', profile: { useProviderImage: true } };
+    expect(updateUserSettingsSchema.parse(base)).not.toHaveProperty(
+      'dataAgent',
+    );
+    expect(
+      updateUserSettingsSchema.parse({
+        ...base,
+        dataAgent: { activityLogOpen: false },
+      }).dataAgent,
+    ).toEqual({ activityLogOpen: false });
+  });
+});

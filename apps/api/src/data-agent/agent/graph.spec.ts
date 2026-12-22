@@ -212,6 +212,7 @@ describe('buildDataAgentGraph', () => {
         mockNeoOntologyService,
         'ontology-123',
         mockEmit,
+        expect.any(Function), // DA5.1: joins_resolved activity through the tracer
       );
     });
 

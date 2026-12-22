@@ -25,6 +25,12 @@ export interface RegenerationRequest {
   tables?: string[];
   instructions?: string;
   includeMetrics?: boolean;
+  /** SMS.1: `model` (default) reads the saved generation context; `override` reads `context` for this run. */
+  contextMode?: 'model' | 'override';
+  /** With `override` (at most 8,000; "" runs without a context). */
+  context?: string;
+  /** With `override`: also save `context` as the model's generation context. */
+  saveContext?: boolean;
 }
 
 /** At most this many characters of instructions (the API refuses more). */

@@ -193,6 +193,8 @@ export interface ResearchBudgetSnapshot {
   costUsd: number | null;
   /** False when a model had no price: `costUsd` is then a lower bound. */
   costKnown: boolean;
+  /** The run's spend limit (`dataAgent.research.budgetUsd`), for "$0.31 of $2.00" (DA5.2, #472). */
+  budgetUsd: number;
 }
 
 /**

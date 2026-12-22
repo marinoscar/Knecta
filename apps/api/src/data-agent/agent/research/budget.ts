@@ -1,8 +1,8 @@
-import { AsyncLocalStorage } from 'async_hooks';
+import { currentSubQuestionId, runInSubQuestion, runInSubQuestionSync } from '../utils/sub-question-context';
 import { costOfCall, type PriceOverride } from '../../../llm/pricing';
 import type { EmitFn } from '../graph';
 import type { CollectedTrace } from '../types';
-import type { DataAgentTracer } from '../utils/data-agent-tracer';
+import type { DataAgentTracer, TraceCallOptions } from '../utils/data-agent-tracer';
 import type { ResearchBudgetSnapshot, ResearchCap, ResearchLimits, ResearchStop } from './types';
 
 /**
@@ -172,6 +172,7 @@ export class ResearchBudget {
       elapsedSeconds: Math.round(this.elapsedSeconds()),
       costUsd: this.costKnown || this.costUsd > 0 ? round4(this.costUsd) : null,
       costKnown: this.costKnown,
+      budgetUsd: this.limits.budgetUsd,
     };
   }
 
@@ -217,28 +218,54 @@ export class ResearchBudget {
     const budget = this;
     const count = (trace: CollectedTrace | undefined) =>
       budget.recordLlmCall(trace && !trace.error ? trace : null, counter);
+    // DA5.1: a retry (or the streaming fallback) is one more model request. The attempt that
+    // came before it is counted then, and the new one must pass the caps; the last attempt is
+    // counted with the call's spend when it ends. A request the caps refuse is never counted.
+    const run = async <R extends { trace?: CollectedTrace }>(
+      call: (opts: (o?: TraceCallOptions) => TraceCallOptions) => Promise<R>,
+    ): Promise<R> => {
+      budget.require('llm_call');
+      let refused = false;
+      const extraAttempt = (opts?: TraceCallOptions): TraceCallOptions => ({
+        ...(opts ?? {}),
+        beforeExtraAttempt: () => {
+          opts?.beforeExtraAttempt?.();
+          budget.recordLlmCall(null, counter);
+          try {
+            budget.require('llm_call');
+          } catch (err) {
+            refused = true;
+            throw err;
+          }
+        },
+      });
+      try {
+        const result = await call(extraAttempt);
+        count(result.trace);
+        return result;
+      } catch (err) {
+        if (!refused) count(undefined);
+        throw err;
+      }
+    };
     const wrapped = {
-      async trace(...args: Parameters<DataAgentTracer['trace']>) {
-        budget.require('llm_call');
-        try {
-          const result = await tracer.trace(...args);
-          count(result.trace);
-          return result;
-        } catch (err) {
-          count(undefined);
-          throw err;
-        }
+      trace: <T>(...args: Parameters<DataAgentTracer['trace']>) => {
+        const [input, messages, invokeFn, extract, opts] = args;
+        return run((extra) => tracer.trace<T>(input, messages, invokeFn as any, extract as any, extra(opts)));
       },
-      async traceStream(...args: Parameters<DataAgentTracer['traceStream']>) {
-        budget.require('llm_call');
-        try {
-          const result = await tracer.traceStream(...args);
-          count((result as { trace?: CollectedTrace }).trace);
-          return result;
-        } catch (err) {
-          count(undefined);
-          throw err;
-        }
+      traceStream: (...args: Parameters<DataAgentTracer['traceStream']>) => {
+        const [input, messages, streamFn, onText, opts] = args;
+        return run((extra) => tracer.traceStream(input, messages, streamFn, onText, extra(opts)));
+      },
+      traceStructuredStream: <T>(...args: Parameters<DataAgentTracer['traceStructuredStream']>) => {
+        const [input, messages, runnable, opts] = args;
+        return run((extra) => tracer.traceStructuredStream<T>(input, messages, runnable as any, extra(opts)));
+      },
+      emitActivity: (...args: Parameters<DataAgentTracer['emitActivity']>) => tracer.emitActivity(...args),
+      timeoutFailure: (...args: Parameters<DataAgentTracer['timeoutFailure']>) => tracer.timeoutFailure(...args),
+      assertNotTimedOut: () => tracer.assertNotTimedOut(),
+      get activityEnabled() {
+        return tracer.activityEnabled;
       },
       getTraces: () => tracer.getTraces(),
     };
@@ -261,17 +288,7 @@ function round4(n: number): number {
 
 // ─── subQuestionId on events ───
 
-const subQuestionContext = new AsyncLocalStorage<{ subQuestionId: string }>();
-
-/** Runs `fn` with `subQuestionId` as the current sub-question (read by `tagSubQuestionEvents`). */
-export function runInSubQuestion<T>(subQuestionId: string, fn: () => Promise<T>): Promise<T> {
-  return subQuestionContext.run({ subQuestionId }, fn);
-}
-
-/** The sub-question the current async context runs, or null. */
-export function currentSubQuestionId(): string | null {
-  return subQuestionContext.getStore()?.subQuestionId ?? null;
-}
+export { runInSubQuestion, currentSubQuestionId };
 
 /**
  * An emit function that adds `subQuestionId` to every event sent while a
@@ -285,4 +302,21 @@ export function tagSubQuestionEvents(emit: EmitFn): EmitFn {
     const id = currentSubQuestionId();
     emit(id && event.subQuestionId === undefined ? { ...event, subQuestionId: id } : event);
   };
+}
+
+/**
+ * Emits one `activity` event (DA5.1) through the run's tracer, tagged with a
+ * sub-question when one is given. Does nothing when activity is off or the
+ * tracer has no activity (a test stub).
+ */
+export function emitResearchActivity(
+  tracer: Pick<DataAgentTracer, 'emitActivity'> | undefined,
+  subQuestionId: string | null,
+  phase: string,
+  kind: Parameters<DataAgentTracer['emitActivity']>[1],
+  detail: Record<string, unknown>,
+): void {
+  if (typeof tracer?.emitActivity !== 'function') return;
+  if (subQuestionId) runInSubQuestionSync(subQuestionId, () => tracer.emitActivity(phase, kind, detail));
+  else tracer.emitActivity(phase, kind, detail);
 }

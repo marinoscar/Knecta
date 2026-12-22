@@ -16,6 +16,7 @@ import { createConcurrencyLimiter } from '../utils/concurrency';
 import { injectFieldDataTypes } from '../utils/inject-field-data-types';
 import { FailedTable, RunDescribeReport, truncateMessage } from '../report/run-report';
 import { describeTable, DescribeTableResult } from '../describe/describe-table';
+import { countFieldsWithoutSynonyms } from '../describe/describe-output';
 import { tableConcurrency } from './profile-tables';
 import type { ColumnInfo } from '../../../connections/drivers/driver.interface';
 import type { TableProfile } from '../profile/table-profile';
@@ -62,7 +63,7 @@ export function createDescribeDatasetsNode(
     const failedTableDetails: FailedTable[] = [...(state.failedTableDetails ?? [])];
     const results: (OSIDataset | null)[] = new Array(profiles.length).fill(null);
     const tokensUsed = { ...state.tokensUsed };
-    const report: RunDescribeReport = { calls: 0, batches: 0, retries: 0, droppedNames: 0, needsReview: [] };
+    const report: RunDescribeReport = { calls: 0, batches: 0, retries: 0, droppedNames: 0, needsReview: [], fieldsWithoutSynonyms: 0 };
     const tableStatus: TableStatusEntry[] = profiles.map((p) => ({ tableName: p.table, status: 'pending' }));
     let completed = failedTables.length;
 
@@ -138,6 +139,7 @@ export function createDescribeDatasetsNode(
             injectFieldDataTypes(result.dataset, columnsOf(profile), samples);
             results[i] = result.dataset;
             report.needsReview.push(...result.needsReview);
+            report.fieldsWithoutSynonyms = (report.fieldsWithoutSynonyms ?? 0) + countFieldsWithoutSynonyms(result.dataset);
             tableStatus[i].status = 'completed';
             tableStatus[i].completedAt = new Date().toISOString();
             emitProgress({

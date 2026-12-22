@@ -1,14 +1,14 @@
 /**
  * The side panel of one metric (SMQ.11, mock 1): expression, question, dry
  * run (its outcome and timing: the API stores no warehouse value), each check with its outcome, the plain reason sentence, synonyms, and
- * Accept, Reject, Edit and View YAML. Write buttons only with
+ * Accept, Reject, Reopen (SMS.7), Edit and View YAML. Write buttons only with
  * `semantic_models:write`. The page puts it beside the list from `md` up and
  * in a full-screen drawer on a phone.
  */
 import { Box, Button, Chip, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import { Close as CloseIcon } from '@mui/icons-material';
 import type { ModelElement } from '../../../services/semanticModelElements';
-import { CheckOutcome, CodeText, PanelField, ReviewStatusChip } from './ReviewParts';
+import { CheckOutcome, CodeText, PanelField, ReopenButton, ReviewStatusChip } from './ReviewParts';
 import { dryRunText, metricChecks, metricDryRun, metricReasonCode, metricReasonParams, metricVerdictSentence } from './metricEvidence';
 import { reasonSentence } from './reasonSentences';
 
@@ -19,6 +19,8 @@ export interface MetricPanelProps {
   busy?: boolean;
   onAccept: () => void;
   onReject: () => void;
+  /** SMS.7: back to "needs review"; shown for an accepted or rejected metric. */
+  onReopen?: () => void;
   onEdit: () => void;
   onViewYaml: () => void;
   onClose: () => void;
@@ -53,7 +55,7 @@ function DryRunText({ metric }: { metric: ModelElement }) {
   );
 }
 
-export function MetricPanel({ metric, canWrite, busy = false, onAccept, onReject, onEdit, onViewYaml, onClose, headingId, proposalSlot }: MetricPanelProps) {
+export function MetricPanel({ metric, canWrite, busy = false, onAccept, onReject, onReopen, onEdit, onViewYaml, onClose, headingId, proposalSlot }: MetricPanelProps) {
   const checks = metricChecks(metric.evidence);
   const verdict = metricVerdictSentence(metric);
   const synonyms = metric.summary.synonyms ?? [];
@@ -150,6 +152,7 @@ export function MetricPanel({ metric, canWrite, busy = false, onAccept, onReject
             Reject
           </Button>
         )}
+        {canWrite && onReopen && <ReopenButton reviewStatus={metric.reviewStatus} onClick={onReopen} disabled={busy} />}
         {canWrite && (
           <Tooltip title={notInModel ? 'A rejected metric is not in the model. Accept it before editing.' : ''}>
             <span>

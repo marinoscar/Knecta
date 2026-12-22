@@ -123,6 +123,8 @@ export interface RunDescribeReport {
   retries: number;
   droppedNames: number;
   needsReview: { elementKey: string; reasonCode: string }[];
+  /** Fields of the described datasets with an empty synonym list after sanitizing (SMS.5, #464). Absent in older reports. */
+  fieldsWithoutSynonyms?: number;
 }
 
 /** propose_metrics (SMQ.8): how the answer went. Counts and reason codes only. */

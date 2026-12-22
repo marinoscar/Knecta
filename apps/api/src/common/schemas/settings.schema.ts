@@ -26,6 +26,13 @@ export const userSettingsSchema = z.object({
       sms: z.boolean().optional(),
     })
     .optional(),
+  /** Data Agent display choices (DA5.2, #472). */
+  dataAgent: z
+    .object({
+      /** The activity log under the Data Agent's activity line is open (default closed). */
+      activityLogOpen: z.boolean().optional(),
+    })
+    .optional(),
 });
 
 export type UserSettingsDto = z.infer<typeof userSettingsSchema>;
@@ -520,6 +527,49 @@ export const DEFAULT_RESEARCH_SETTINGS: ResearchSettings = researchSettingsSchem
 /** Partial form of the research block: each key optional, ranges still enforced. */
 export const researchSettingsPatchSchema = researchSettingsSchema.partial();
 
+/**
+ * Live activity (DA5.1, #471; docs/specs/DATA_AGENT.md "Activity"): `activity`
+ * stream events say what the agent is doing, structured model calls are
+ * streamed so their progress can be reported, and a watchdog reports a call
+ * that sends nothing for `slowCallSeconds`. Off: no `activity` event is sent
+ * and no call is streamed (the behaviour before DA5.1). `reasoningSummary`
+ * asks providers that offer one for a reasoning summary (default off: its
+ * cost and latency are not measured).
+ */
+export const activitySettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  slowCallSeconds: z.number().int().min(5).max(600).default(30),
+  reasoningSummary: z.object({ enabled: z.boolean().default(false) }).default({}),
+});
+
+export type ActivitySettings = z.infer<typeof activitySettingsSchema>;
+
+/** Partial form of the activity block. */
+export const activitySettingsPatchSchema = z.object({
+  enabled: z.boolean().optional(),
+  slowCallSeconds: activitySettingsSchema.shape.slowCallSeconds.optional(),
+  reasoningSummary: z.object({ enabled: z.boolean().optional() }).optional(),
+});
+
+/**
+ * Model calls of the Data Agent (DA5.1, #471): `callTimeoutSeconds` is the
+ * time limit of one model request (0 = no limit, else 10-1800). A request
+ * that times out is retried up to `llm.maxRetries` times, each retry visible
+ * as an `llm_retry` activity event; the last one fails the answer with a
+ * message naming the step and the limit.
+ */
+export const dataAgentLlmSettingsSchema = z.object({
+  callTimeoutSeconds: z
+    .number()
+    .int()
+    .min(0)
+    .max(1800)
+    .refine((v) => v === 0 || v >= 10, { message: 'callTimeoutSeconds is 0 (no limit) or 10-1800' })
+    .default(120),
+});
+
+export type DataAgentLlmSettings = z.infer<typeof dataAgentLlmSettingsSchema>;
+
 export const dataAgentSettingsSchema = z.object({
   grounding: groundingSettingsSchema.default({}),
   conversation: conversationSettingsSchema.default({}),
@@ -531,6 +581,8 @@ export const dataAgentSettingsSchema = z.object({
   guards: guardsSettingsSchema.default({}),
   businessOntology: businessOntologySettingsSchema.default({}),
   research: researchSettingsSchema.default({}),
+  activity: activitySettingsSchema.default({}),
+  llm: dataAgentLlmSettingsSchema.default({}),
 });
 
 export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
@@ -547,6 +599,8 @@ export const dataAgentSettingsPatchSchema = z.object({
   guards: guardsSettingsPatchSchema.optional(),
   businessOntology: businessOntologySettingsSchema.partial().optional(),
   research: researchSettingsPatchSchema.optional(),
+  activity: activitySettingsPatchSchema.optional(),
+  llm: z.object({ callTimeoutSeconds: dataAgentLlmSettingsSchema.shape.callTimeoutSeconds.optional() }).optional(),
 });
 
 /**

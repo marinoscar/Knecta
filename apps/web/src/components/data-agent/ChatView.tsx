@@ -47,6 +47,18 @@ interface ChatViewProps {
   chatListCollapsed?: boolean;
   onShowChatList?: () => void;
   showChatListButtonRef?: Ref<HTMLButtonElement>;
+  /** Stops the running answer: offered on the activity line when a model call is slow (DA5.2). */
+  onStop?: () => void;
+  /** The activity log's open state while an answer runs, remembered per user (DA5.2). */
+  activityLogOpen?: boolean;
+  onActivityLogOpenChange?: (open: boolean) => void;
+}
+
+/** Sub-question texts of a stored research brief, for its rebuilt activity log. */
+function subQuestionTexts(message: DataChatMessage): Record<string, string> | undefined {
+  const subs = message.metadata?.research?.brief?.subQuestions;
+  if (!subs?.length) return undefined;
+  return Object.fromEntries(subs.map((s) => [s.id, s.text]));
 }
 
 export function ChatView({
@@ -73,6 +85,9 @@ export function ChatView({
   chatListCollapsed = false,
   onShowChatList,
   showChatListButtonRef,
+  onStop,
+  activityLogOpen,
+  onActivityLogOpenChange,
 }: ChatViewProps) {
   const theme = useTheme();
   const { hasPermission } = usePermissions();
@@ -230,6 +245,8 @@ export function ChatView({
                         totalMs={message.metadata?.durationMs ?? null}
                         onAnswerNow={researchLive && isStreaming ? onAnswerNow : undefined}
                         answerNowState={answerNowState}
+                        activityLogOpen={activityLogOpen}
+                        onActivityLogOpenChange={onActivityLogOpenChange}
                       />
                     )}
                     {feedEvents && !researchRun && (
@@ -238,8 +255,27 @@ export function ChatView({
                         isStreaming={isStreaming}
                         messageStatus={message.status}
                         totalMs={message.metadata?.durationMs ?? null}
+                        errorMessage={message.metadata?.error ?? null}
+                        onStop={message.status === 'generating' && isStreaming ? onStop : undefined}
+                        logOpen={activityLogOpen}
+                        onLogOpenChange={onActivityLogOpenChange}
                       />
                     )}
+                    {/* After a reload, a finished answer's line and log come from its stored activity */}
+                    {!feedEvents &&
+                      message.role === 'assistant' &&
+                      message.status !== 'generating' &&
+                      (message.metadata?.activity?.length ?? 0) > 0 && (
+                        <AgentProgressFeed
+                          events={[]}
+                          storedActivity={message.metadata?.activity}
+                          subQuestionText={subQuestionTexts(message)}
+                          isStreaming={false}
+                          messageStatus={message.status}
+                          totalMs={message.metadata?.durationMs ?? null}
+                          errorMessage={message.metadata?.error ?? null}
+                        />
+                      )}
                     {/* While research runs, the panel above stands in for the typing dots */}
                     {!(researchLive && !message.content) && (
                     <ChatMessage
