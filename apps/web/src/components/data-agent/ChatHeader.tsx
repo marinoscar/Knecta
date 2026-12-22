@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { forwardRef, useState } from 'react';
+import type { Ref } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
   Box,
@@ -14,6 +15,7 @@ import {
   Menu,
   MenuItem,
   TextField,
+  Tooltip,
   Typography,
   useMediaQuery,
   useTheme,
@@ -21,12 +23,14 @@ import {
 import {
   Analytics as AnalyticsIcon,
   ArrowBack as ArrowBackIcon,
+  ChevronRight as ChevronRightIcon,
   DeleteOutline as DeleteIcon,
   Edit as EditIcon,
   MoreHoriz as MoreIcon,
   Share as ShareIcon,
   Tune as TuneIcon,
 } from '@mui/icons-material';
+import type { SxProps, Theme } from '@mui/material/styles';
 import type { DataChat } from '../../types';
 import { useConfirm } from '../../ui';
 import { formatRelativeTime } from '../../utils/formatRelativeTime';
@@ -40,9 +44,34 @@ export interface ChatHeaderProps {
   onRename: (name: string) => Promise<void>;
   /** Called once the user has confirmed the delete. */
   onDelete: () => Promise<void>;
+  /** The chat list beside the chat is hidden (from `md` up): with `onShowChatList`, a "Show chat list" button leads the header. */
+  chatListCollapsed?: boolean;
+  onShowChatList?: () => void;
+  /** The "Show chat list" button, so the page can move focus to it when the list is hidden. */
+  showChatListButtonRef?: Ref<HTMLButtonElement>;
 }
 
 const MENU_ID = 'chat-more-actions';
+
+/** "Show chat list": brings back the chat list hidden beside a chat. The shell rail's expand chevron. */
+export const ShowChatListButton = forwardRef<HTMLButtonElement, { onClick?: () => void; sx?: SxProps<Theme> }>(
+  function ShowChatListButton({ onClick, sx }, ref) {
+    return (
+      <Tooltip title="Show chat list">
+        <IconButton
+          ref={ref}
+          onClick={onClick}
+          aria-label="Show chat list"
+          aria-expanded="false"
+          data-testid="chat-list-show"
+          sx={[{ flexShrink: 0, width: 44, height: 44 }, ...(Array.isArray(sx) ? sx : [sx])]}
+        >
+          <ChevronRightIcon fontSize="small" />
+        </IconButton>
+      </Tooltip>
+    );
+  },
+);
 
 /**
  * The chat's header (epic #397, mock 5): the title as the page's `h1`, "Asking
@@ -58,11 +87,15 @@ export function ChatHeader({
   onOpenPreferences,
   onRename,
   onDelete,
+  chatListCollapsed = false,
+  onShowChatList,
+  showChatListButtonRef,
 }: ChatHeaderProps) {
   const theme = useTheme();
   const isCompact = useMediaQuery(theme.breakpoints.down('sm'), { noSsr: true });
   // The chat list is a rail from `md` up; below it the list is its own screen at /agent.
   const showBack = useMediaQuery(theme.breakpoints.down('md'), { noSsr: true });
+  const showListButton = chatListCollapsed && Boolean(onShowChatList) && !showBack;
   const confirm = useConfirm();
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
   const [renaming, setRenaming] = useState(false);
@@ -124,7 +157,11 @@ export function ChatHeader({
         </IconButton>
       )}
 
-      <Box sx={{ flex: 1, minWidth: 0, pt: showBack ? 0.5 : 0 }}>
+      {showListButton && (
+        <ShowChatListButton ref={showChatListButtonRef} onClick={onShowChatList} sx={{ ml: -1.5 }} />
+      )}
+
+      <Box sx={{ flex: 1, minWidth: 0, pt: showBack || showListButton ? 0.5 : 0 }}>
         <Typography
           variant="h6"
           component="h1"

@@ -1681,6 +1681,8 @@ const SHOTS = [
   // width (it replaces HOME.7's `agent-chats` shot of the rail and "Pick a chat").
   { name: 'chats', path: '/agent', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'w360', 'phone'], modes: ['light', 'dark'] },
+  // #501: the chat list beside the chat hidden (the choice is kept per browser; desktop only, phones have no list beside a chat).
+  { name: 'agent-list-hidden', path: '/agent/ch-1', chatListHidden: true, viewports: ['desktop'], modes: ['light', 'dark'] },
   { name: 'agent-more-menu', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: 'More actions', exact: true }).click(); await p.waitForTimeout(400); } },
   { name: 'agent-verified', path: '/agent/ch-3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // DA4.5: limitations under the answer and the "How this was answered" receipt, opened.
@@ -1814,10 +1816,12 @@ try {
     for (const vp of shot.viewports) {
       for (const mode of shot.modes) {
         const context = await browser.newContext({ viewport: VIEWPORTS[vp], deviceScaleFactor: 2, colorScheme: mode, isMobile: vp === 'phone', hasTouch: vp === 'phone' });
-        await context.addInitScript(([m]) => {
+        // Each shot has its own context, so what is seeded here never reaches another shot.
+        await context.addInitScript(([m, chatListHidden]) => {
           localStorage.setItem('theme_mode', m);
           localStorage.setItem('knecta.railCollapsed', 'false');
-        }, [mode]);
+          if (chatListHidden) localStorage.setItem('knecta.dataAgent.chatListCollapsed', 'true');
+        }, [mode, Boolean(shot.chatListHidden)]);
         await context.route('**/api/**', async (route) => {
           const req = route.request();
           const path = new URL(req.url()).pathname + new URL(req.url()).search;

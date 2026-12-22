@@ -1,4 +1,5 @@
 import { useState, useMemo, useId } from 'react';
+import type { Ref } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
   Box,
@@ -14,6 +15,7 @@ import {
   Menu,
   MenuItem,
   Typography,
+  Tooltip,
   Dialog,
   DialogTitle,
   DialogContent,
@@ -21,6 +23,7 @@ import {
 } from '@mui/material';
 import {
   Add as AddIcon,
+  ChevronLeft as ChevronLeftIcon,
   DeleteOutline as DeleteIcon,
   Edit as EditIcon,
   MoreHoriz as MoreIcon,
@@ -42,6 +45,10 @@ interface ChatSidebarProps {
    * `page`: the whole screen, for `/agent` below `md` where there is no rail.
    */
   variant?: 'rail' | 'page';
+  /** Hides the list (rail only): with it, the header has a "Hide chat list" button. */
+  onCollapse?: () => void;
+  /** The "Hide chat list" button, so the page can move focus to it when the list comes back. */
+  collapseButtonRef?: Ref<HTMLButtonElement>;
 }
 
 /** Where "New question" goes: every chat starts from home's composer (epic #397). */
@@ -200,7 +207,11 @@ export function ChatSidebar({
   onRenameChat,
   isLoading,
   variant = 'rail',
+  onCollapse,
+  collapseButtonRef,
 }: ChatSidebarProps) {
+  const navId = useId();
+  const canCollapse = variant === 'rail' && Boolean(onCollapse);
   const [searchQuery, setSearchQuery] = useState('');
   const [renamingChatId, setRenamingChatId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
@@ -243,16 +254,32 @@ export function ChatSidebar({
   const content = (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
       <Box sx={{ p: 2, borderBottom: 1, borderColor: 'divider', flex: 'none' }}>
-        <Button
-          variant="outlined"
-          fullWidth
-          startIcon={<AddIcon />}
-          component={RouterLink}
-          to={NEW_QUESTION_PATH}
-          sx={{ mb: 2, minHeight: 44 }}
-        >
-          New question
-        </Button>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 2 }}>
+          <Button
+            variant="outlined"
+            startIcon={<AddIcon />}
+            component={RouterLink}
+            to={NEW_QUESTION_PATH}
+            sx={{ flex: 1, minWidth: 0, minHeight: 44 }}
+          >
+            New question
+          </Button>
+          {canCollapse && (
+            <Tooltip title="Hide chat list">
+              <IconButton
+                ref={collapseButtonRef}
+                onClick={onCollapse}
+                aria-label="Hide chat list"
+                aria-expanded="true"
+                aria-controls={navId}
+                data-testid="chat-list-hide"
+                sx={{ flexShrink: 0, width: 44, height: 44, mr: -1 }}
+              >
+                <ChevronLeftIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
+        </Box>
         <TextField
           fullWidth
           size="small"
@@ -363,6 +390,7 @@ export function ChatSidebar({
     // A rail panel beside the thread: the surface colour, a divider on its right, its own scroll.
     <Box
       component="nav"
+      id={navId}
       aria-label="Conversations"
       sx={{
         width: SIDEBAR_WIDTH,

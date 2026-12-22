@@ -152,3 +152,49 @@ describe('ChatHeader on a phone (360 px)', () => {
     expect(handlers.onShare).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('ChatHeader with the chat list hidden', () => {
+  function renderWith(width: number, props: { chatListCollapsed?: boolean; onShowChatList?: () => void }) {
+    restore = mockViewportWidth(width);
+    render(
+      <ChatHeader
+        chat={chat}
+        insightsOpen={false}
+        onToggleInsights={vi.fn()}
+        onShare={vi.fn()}
+        onOpenPreferences={vi.fn()}
+        onRename={vi.fn()}
+        onDelete={vi.fn()}
+        {...props}
+      />,
+    );
+  }
+
+  it.each([900, 1440])('leads with "Show chat list" at %i px and calls the handler', async (width) => {
+    const user = userEvent.setup();
+    const onShowChatList = vi.fn();
+    renderWith(width, { chatListCollapsed: true, onShowChatList });
+    const button = screen.getByRole('button', { name: 'Show chat list' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(button).toHaveAttribute('data-testid', 'chat-list-show');
+    expect(screen.getAllByRole('button')[0]).toBe(button);
+    await user.click(button);
+    expect(onShowChatList).toHaveBeenCalledTimes(1);
+  });
+
+  it('has no button while the list is shown', () => {
+    renderWith(1440, { chatListCollapsed: false, onShowChatList: vi.fn() });
+    expect(screen.queryByRole('button', { name: 'Show chat list' })).not.toBeInTheDocument();
+  });
+
+  it('has no button without a handler', () => {
+    renderWith(1440, { chatListCollapsed: true });
+    expect(screen.queryByRole('button', { name: 'Show chat list' })).not.toBeInTheDocument();
+  });
+
+  it.each([360, 899])('has no button at %i px, only "Back to chats"', (width) => {
+    renderWith(width, { chatListCollapsed: true, onShowChatList: vi.fn() });
+    expect(screen.queryByRole('button', { name: 'Show chat list' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to chats' })).toBeInTheDocument();
+  });
+});

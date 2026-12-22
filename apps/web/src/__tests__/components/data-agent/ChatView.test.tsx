@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeAll } from 'vitest';
 import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { render } from '../../utils/test-utils';
 import { ChatView } from '../../../components/data-agent/ChatView';
+import { mockViewportWidth } from '../../utils/viewport';
 import type { DataChat } from '../../../types';
 
 // The thread's children pull in charts; the frame is what is under test here.
@@ -49,5 +51,33 @@ describe('ChatView', () => {
     // The old unlabelled icons are gone.
     expect(screen.queryByRole('button', { name: 'Delete conversation' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /conversations$/ })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['the header of a chat', chat],
+    ['the placeholder before a chat has loaded', null],
+  ])('offers "Show chat list" in %s while the list is hidden', async (_where, shownChat) => {
+    const restore = mockViewportWidth(1440);
+    const user = userEvent.setup();
+    const onShowChatList = vi.fn();
+    render(
+      <ChatView
+        chat={shownChat}
+        messages={[]}
+        streamEvents={[]}
+        isStreaming={false}
+        insightsPanelOpen={false}
+        onRename={vi.fn()}
+        onDelete={vi.fn()}
+        onToggleInsightsPanel={vi.fn()}
+        onShare={vi.fn()}
+        onOpenPreferences={vi.fn()}
+        chatListCollapsed
+        onShowChatList={onShowChatList}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Show chat list' }));
+    expect(onShowChatList).toHaveBeenCalledTimes(1);
+    restore();
   });
 });

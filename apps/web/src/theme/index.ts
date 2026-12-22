@@ -1,4 +1,4 @@
-import { createTheme } from '@mui/material/styles';
+import { alpha, createTheme } from '@mui/material/styles';
 import type { Components, Theme, ThemeOptions } from '@mui/material/styles';
 
 import { BRAND, DISPLAY_FONT } from './brand';
@@ -34,12 +34,44 @@ function componentOverrides(mode: Mode): Components<Theme> {
   };
 }
 
-/** The brand on top of the base: Space Grotesk display headings and the AppBar's hairline in the divider colour. */
+/**
+ * Thin, rounded scrollbars in a muted tone of the text colour, for the page and every scrolling panel.
+ * The thumb is 50% of the text colour: 3.3:1 or better on the ground and on the surface in both modes.
+ */
+function scrollbarStyles(theme: Theme) {
+  const thumb = alpha(theme.palette.text.primary, 0.5);
+  const thumbHover = alpha(theme.palette.text.primary, 0.65);
+  const thumbActive = alpha(theme.palette.text.primary, 0.8);
+  return {
+    // Native controls (and any scrollbar this cannot style) follow the mode instead of the OS.
+    html: { colorScheme: theme.palette.mode },
+    '*::-webkit-scrollbar': { width: 10, height: 10 },
+    '*::-webkit-scrollbar-track': { backgroundColor: 'transparent' },
+    '*::-webkit-scrollbar-corner': { backgroundColor: 'transparent' },
+    '*::-webkit-scrollbar-button': { display: 'none' },
+    // A 10 px bar with a 2 px transparent border: the thumb reads 6 px wide.
+    '*::-webkit-scrollbar-thumb': {
+      backgroundColor: thumb,
+      borderRadius: 8,
+      border: '2px solid transparent',
+      backgroundClip: 'content-box',
+    },
+    '*::-webkit-scrollbar-thumb:hover': { backgroundColor: thumbHover },
+    '*::-webkit-scrollbar-thumb:active': { backgroundColor: thumbActive },
+    // Firefox. In Chromium the standard properties would replace the pseudo-elements above, hence the guard.
+    '@supports not selector(::-webkit-scrollbar)': {
+      '*': { scrollbarWidth: 'thin', scrollbarColor: `${thumb} transparent` },
+    },
+  };
+}
+
+/** The brand on top of the base: Space Grotesk display headings, the AppBar's hairline in the divider colour, the scrollbars. */
 function brandTypography(theme: Theme): Theme {
   const heading = { fontFamily: DISPLAY_FONT, fontWeight: 700, letterSpacing: '-0.01em' };
   return createTheme(theme, {
     typography: { h1: heading, h2: heading, h3: heading, h4: heading },
     components: {
+      MuiCssBaseline: { styleOverrides: scrollbarStyles(theme) },
       MuiAppBar: {
         styleOverrides: {
           root: {

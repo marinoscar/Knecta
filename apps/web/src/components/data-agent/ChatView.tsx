@@ -1,8 +1,9 @@
 import { useRef, useEffect, useState, useCallback } from 'react';
+import type { Ref } from 'react';
 import { Box, Typography, IconButton, Fade, Snackbar, Alert, Button, useTheme } from '@mui/material';
 import { KeyboardArrowDown as ArrowDownIcon, TravelExplore as ResearchIcon } from '@mui/icons-material';
 import { ChatMessage } from './ChatMessage';
-import { ChatHeader } from './ChatHeader';
+import { ChatHeader, ShowChatListButton } from './ChatHeader';
 import { CHAT_COLUMN_MAX_WIDTH, CHAT_COLUMN_PX } from './layout';
 import { AgentProgressFeed } from './AgentProgressFeed';
 import { StepResultPreview } from './StepResultPreview';
@@ -42,6 +43,10 @@ interface ChatViewProps {
   answerNowState?: AnswerNowState;
   /** "View queries" of a research finding (DA4.16): the Insights panel at that finding's queries. */
   onViewFindingQueries?: (messageId: string, findingId: string) => void;
+  /** The chat list beside the chat is hidden: with `onShowChatList`, the header leads with "Show chat list". */
+  chatListCollapsed?: boolean;
+  onShowChatList?: () => void;
+  showChatListButtonRef?: Ref<HTMLButtonElement>;
   /** Stops the running answer: offered on the activity line when a model call is slow (DA5.2). */
   onStop?: () => void;
   /** The activity log's open state while an answer runs, remembered per user (DA5.2). */
@@ -77,6 +82,9 @@ export function ChatView({
   onAnswerNow,
   answerNowState,
   onViewFindingQueries,
+  chatListCollapsed = false,
+  onShowChatList,
+  showChatListButtonRef,
   onStop,
   activityLogOpen,
   onActivityLogOpenChange,
@@ -126,8 +134,17 @@ export function ChatView({
           alignItems: 'center',
           justifyContent: 'center',
           flex: 1,
+          position: 'relative',
         }}
       >
+        {/* No header yet (the chat is loading, or failed to load): the hidden list can still be brought back. */}
+        {chatListCollapsed && onShowChatList && (
+          <ShowChatListButton
+            ref={showChatListButtonRef}
+            onClick={onShowChatList}
+            sx={{ position: 'absolute', top: 8, left: 8 }}
+          />
+        )}
         <Typography variant="body1" color="text.secondary">
           Select a conversation or start a new one
         </Typography>
@@ -145,6 +162,9 @@ export function ChatView({
         onOpenPreferences={onOpenPreferences}
         onRename={onRename}
         onDelete={onDelete}
+        chatListCollapsed={chatListCollapsed}
+        onShowChatList={onShowChatList}
+        showChatListButtonRef={showChatListButtonRef}
       />
 
       {/* Messages */}
