@@ -21,6 +21,9 @@
  * SMS.4 (#463): with `semantic_models:write`, a banner "N fields in M datasets
  * have no synonyms" opens the bulk suggestion dialog. N is counted from the
  * model document (`synonymCoverage`), so it is current after every write.
+ *
+ * SMS.7 (#494): "Reopen" on an accepted or rejected dataset (here) or field
+ * (in the panel) puts it back to "needs review" with `If-Match`.
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -58,10 +61,18 @@ import {
   Search as SearchIcon,
   TableChartOutlined as DatasetIcon,
 } from '@mui/icons-material';
-import { listElements, type ElementPage, type ModelElement } from '../../../services/semanticModelElements';
+import {
+  STALE_VERSION_MESSAGE,
+  isStaleVersion,
+  listElements,
+  reviewElement,
+  writeErrorMessage,
+  type ElementPage,
+  type ModelElement,
+} from '../../../services/semanticModelElements';
 import type { SemanticModelLastRun } from '../../../types';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useBreakpoint, useConfirm, type Column } from '../../../ui';
-import { CodeText, ReviewStatusChip } from './ReviewParts';
+import { CodeText, ReviewStatusChip, decisionMessage } from './ReviewParts';
 import { DatasetDetail, type FailedTable } from './DatasetDetail';
 import { DatasetEditDialog } from './DatasetEditDialog';
 import { AcceptAllDialog } from './AcceptAllDialog';
@@ -168,6 +179,9 @@ export function DatasetsReviewTab({
   const [reloadKey, setReloadKey] = useState(0);
   const [editingDataset, setEditingDataset] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  /** SMS.7: a dataset reopen in flight, and the error of the last one. */
+  const [reopening, setReopening] = useState(false);
+  const [reopenError, setReopenError] = useState<{ message: string; stale: boolean } | null>(null);
   /** #466: the "Accept all" confirmation, for every dataset (`all`) or the open one. */
   const [acceptAll, setAcceptAll] = useState<'all' | 'dataset' | null>(null);
   /** SMS.4: the bulk synonym dialog, and the banner hidden for this visit. */
@@ -361,6 +375,22 @@ export function DatasetsReviewTab({
     },
     [onChanged, select],
   );
+
+  // A reopen error belongs to the dataset it was about
+  useEffect(() => setReopenError(null), [datasetKey]);
+
+  const reopenDataset = async (row: ModelElement) => {
+    setReopening(true);
+    setReopenError(null);
+    try {
+      await reviewElement(modelId, row.id, 'needs_review', modelVersion);
+      afterWrite(decisionMessage(row.key, 'needs_review'));
+    } catch (err) {
+      setReopenError({ message: writeErrorMessage(err), stale: isStaleVersion(err) });
+    } finally {
+      setReopening(false);
+    }
+  };
 
   const datasetFragment = datasetKey ? findDataset(document, datasetKey) : null;
   const fieldColumns: Column<ModelElement>[] = [
@@ -628,6 +658,33 @@ export function DatasetsReviewTab({
         onRetry={failedSelected ? () => onRegenerate?.({ scope: 'failed_tables', tables: [failedSelected.table] }) : undefined}
         onAcceptAll={datasetInModel ? () => void openAcceptAll('dataset') : undefined}
         acceptAllCount={selectedRow?.reviewCounts?.needs_review ?? null}
+        onReopen={selectedRow && selectedRow.key === datasetKey ? () => void reopenDataset(selectedRow) : undefined}
+        reopening={reopening}
+        errorSlot={
+          reopenError ? (
+            <Alert
+              severity={reopenError.stale ? 'warning' : 'error'}
+              onClose={() => setReopenError(null)}
+              action={
+                reopenError.stale ? (
+                  <Button
+                    color="inherit"
+                    size="small"
+                    onClick={() => {
+                      setReopenError(null);
+                      setReloadKey((k) => k + 1);
+                      onReload();
+                    }}
+                  >
+                    Reload
+                  </Button>
+                ) : undefined
+              }
+            >
+              {reopenError.stale ? STALE_VERSION_MESSAGE : reopenError.message}
+            </Alert>
+          ) : null
+        }
         proposalSlot={
           selectedRow?.regeneratedProposal ? (
             <ProposalNotice

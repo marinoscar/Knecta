@@ -134,7 +134,7 @@ function renderTab(props: Partial<React.ComponentProps<typeof DatasetsReviewTab>
   const onReload = vi.fn();
   render(
     <DatasetsReviewTab modelId={MODEL} document={makeDocument()} modelVersion={VERSION} lastRun={LAST_RUN} canWrite onChanged={onChanged} onReload={onReload} {...props} />,
-    { route },
+    { wrapperOptions: { route } },
   );
   return { onChanged, onReload };
 }
@@ -396,6 +396,107 @@ describe('DatasetsReviewTab', () => {
     for (const name of ['Save and accept', 'Save', 'Reject']) expect(within(panel).queryByRole('button', { name })).not.toBeInTheDocument();
     await user.click(within(panel).getByRole('tab', { name: 'YAML' }));
     expect(code(panel)).toHaveAttribute('readonly');
+  });
+
+  it('reopens an accepted field with If-Match; no Reopen on a field still to review (SMS.7)', async () => {
+    viewport(1400);
+    const user = userEvent.setup();
+    const patches: { url: string; ifMatch: string | null; body: unknown }[] = [];
+    server.use(
+      http.patch('*/api/semantic-models/:id/elements/:elementId', async ({ request, params }) => {
+        patches.push({ url: `element:${params.elementId}`, ifMatch: request.headers.get('If-Match'), body: await request.json() });
+        return HttpResponse.json({ data: { changed: 1, modelVersion: VERSION + 1, keys: ['orders.order_id'] } });
+      }),
+    );
+    const { onChanged } = renderTab();
+    await user.click(await screen.findByText('order_date'));
+    expect(within(await screen.findByRole('complementary')).queryByRole('button', { name: 'Reopen' })).not.toBeInTheDocument();
+
+    await user.click(within(screen.getByRole('table', { name: 'Fields of orders' })).getByText('order_id'));
+    const panel = await screen.findByRole('complementary');
+    await waitFor(() => expect(within(panel).getByRole('heading', { name: 'orders.order_id' })).toBeInTheDocument());
+    await user.click(within(panel).getByRole('button', { name: 'Reopen' }));
+    await waitFor(() => expect(patches).toEqual([{ url: 'element:f-3', ifMatch: '"7"', body: { reviewStatus: 'needs_review' } }]));
+    expect(onChanged).toHaveBeenCalled();
+    expect(await screen.findByText('orders.order_id reopened for review')).toBeInTheDocument();
+  });
+
+  it('reopens an accepted dataset, and shows the stale message with Reload on a 409', async () => {
+    viewport(1400);
+    const user = userEvent.setup();
+    let answer: 'ok' | 'stale' = 'stale';
+    const sent: { body: unknown; ifMatch: string | null }[] = [];
+    server.use(
+      http.patch('*/api/semantic-models/:id/elements/:elementId', async ({ request }) => {
+        sent.push({ body: await request.json(), ifMatch: request.headers.get('If-Match') });
+        return answer === 'stale'
+          ? HttpResponse.json({ code: 'MODEL_VERSION_STALE', message: 'stale' }, { status: 409 })
+          : HttpResponse.json({ data: { changed: 1, modelVersion: VERSION + 1, keys: ['customers'] } });
+      }),
+    );
+    const { onChanged, onReload } = renderTab({}, `/semantic-models/${MODEL}/datasets?dataset=customers`);
+    const detail = await screen.findByRole('region', { name: 'customers' });
+    // The orders dataset still waits for review: no Reopen there
+    await user.click(await within(detail).findByRole('button', { name: 'Reopen' }));
+    const alert = await within(detail).findByRole('alert');
+    expect(alert).toHaveTextContent('Someone changed this model since you opened it');
+    expect(onChanged).not.toHaveBeenCalled();
+    await user.click(within(alert).getByRole('button', { name: 'Reload' }));
+    expect(onReload).toHaveBeenCalled();
+
+    answer = 'ok';
+    await user.click(within(detail).getByRole('button', { name: 'Reopen' }));
+    await waitFor(() => expect(sent[1]).toEqual({ body: { reviewStatus: 'needs_review' }, ifMatch: '"7"' }));
+    expect(onChanged).toHaveBeenCalled();
+    expect(await screen.findByText('customers reopened for review')).toBeInTheDocument();
+  });
+
+  it('shows no Reopen on a dataset still to review, and shows it on an accepted field', async () => {
+    viewport(1400);
+    const user = userEvent.setup();
+    renderTab();
+    const orders = await screen.findByRole('region', { name: 'orders' });
+    expect(within(orders).queryByRole('button', { name: 'Reopen' })).not.toBeInTheDocument();
+    await user.click(within(screen.getByRole('table', { name: 'Fields of orders' })).getByText('order_id'));
+    expect(within(await screen.findByRole('complementary')).getByRole('button', { name: 'Reopen' })).toBeInTheDocument();
+  });
+
+  it('hides Reopen on accepted datasets and fields without semantic_models:write', async () => {
+    viewport(1400);
+    const user = userEvent.setup();
+    renderTab({ canWrite: false }, `/semantic-models/${MODEL}/datasets?dataset=customers`);
+    const detail = await screen.findByRole('region', { name: 'customers' });
+    await waitFor(() => expect(within(detail).getByText('Accepted')).toBeInTheDocument());
+    expect(within(detail).queryByRole('button', { name: 'Reopen' })).not.toBeInTheDocument();
+
+    // An accepted field neither
+    await user.click(within(screen.getByRole('list', { name: 'Datasets of the model' })).getByText('orders'));
+    await user.click(within(await screen.findByRole('table', { name: 'Fields of orders' })).getByText('order_id'));
+    const panel = await screen.findByRole('complementary');
+    await waitFor(() => expect(within(panel).getByRole('heading', { name: 'orders.order_id' })).toBeInTheDocument());
+    expect(within(panel).queryByRole('button', { name: 'Reopen' })).not.toBeInTheDocument();
+  });
+
+  it('reopens a rejected dataset, which is not in the model', async () => {
+    viewport(1400);
+    const user = userEvent.setup();
+    datasets = [DATASETS[0], element({ id: 'd-2', key: 'customers', name: 'customers', dataset: 'customers', reviewStatus: 'rejected', inModel: false })];
+    serve();
+    let sent: { url: string; body: unknown; ifMatch: string | null } | null = null;
+    server.use(
+      http.patch('*/api/semantic-models/:id/elements/:elementId', async ({ request, params }) => {
+        sent = { url: String(params.elementId), body: await request.json(), ifMatch: request.headers.get('If-Match') };
+        return HttpResponse.json({ data: { changed: 1, modelVersion: VERSION + 1, keys: ['customers'] } });
+      }),
+    );
+    const doc = makeDocument();
+    doc.semantic_model[0].datasets = doc.semantic_model[0].datasets.filter((d) => d.name !== 'customers');
+    const { onChanged } = renderTab({ document: doc }, `/semantic-models/${MODEL}/datasets?dataset=customers`);
+    const detail = await screen.findByRole('region', { name: 'customers' });
+    expect(await within(detail).findByText(/This dataset was rejected, so it is not in the model.*Reopen it to put it back/)).toBeInTheDocument();
+    await user.click(within(detail).getByRole('button', { name: 'Reopen' }));
+    await waitFor(() => expect(sent).toEqual({ url: 'd-2', body: { reviewStatus: 'needs_review' }, ifMatch: '"7"' }));
+    expect(onChanged).toHaveBeenCalled();
   });
 
   it('edits a dataset through its form', async () => {

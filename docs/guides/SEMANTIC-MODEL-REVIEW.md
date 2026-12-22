@@ -127,4 +127,6 @@ Before anything changes, the dialog shows the counts.
 
 To undo, reopen an element, which puts it back to **Needs review**.
 
-The dialog says you can undo with Reopen. The web screens do not have a **Reopen** button yet. Today you reopen through the API, one element at a time: `PATCH /api/semantic-models/{id}/elements/{elementId}` with `{"reviewStatus": "needs_review"}` and the `If-Match` header set to the model version. See [docs/API.md](../API.md).
+Every accepted or rejected dataset, field, relationship and metric has a **Reopen** button, next to its status: on the dataset card, in the field panel, and in the relationship and metric panels. Reopening a rejected element puts it back into the model. The counts and lists update at once. Reopen needs `semantic_models:write`; without it the button is not shown. If someone changed the model since you opened it, you are asked to reload and try again.
+
+<img src="../ux/screenshots/web-semantic-model-reopen-desktop-dark.png" alt="Field panel of an accepted field with its Accepted status and a Reopen button next to Save and accept, Save and Reject" width="100%">
