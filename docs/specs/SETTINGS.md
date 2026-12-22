@@ -494,7 +494,7 @@ No model call and no prompt change, so answers are the same either way and no be
 
 | Key | Default | Issue | When on | When off |
 |-----|---------|-------|---------|----------|
-| `diagnostics.enabled` | `true` | DIAG.3, #517 | The owner of a chat can download the diagnostics of one answer or of the whole chat, and `GET /api/data-agent/features` reports `diagnostics: { enabled: true }`. | Both download routes answer 404 and `features` reports `false`. |
+| `diagnostics.enabled` | `true` | DIAG.3, #517 | The owner of a chat can download the diagnostics of one answer or of the whole chat, and `GET /api/data-agent/features` reports `diagnostics: { enabled: true }`. Edited in the web at Administration > Agent configuration, **Diagnostics**, with `retentionDays` (DIAG.6, #520). | Both download routes answer 404 and `features` reports `false`. |
 
 The switch covers downloads only. `metadata.diagnostics` is recorded on each run whether it is on or off. PATCH merges the block: `{ "dataAgent": { "diagnostics": { "enabled": false } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#17-diagnostics).
 
