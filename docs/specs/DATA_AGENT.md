@@ -1100,6 +1100,7 @@ Hooks: `useDataAgent` (streaming), `useDataChat` (sends the mode, `answerNow`), 
 | Prompts | `agent/prompts/` |
 | Charts, conversation context | `agent/charts/`, `agent/conversation/` |
 | Diagnostics: run context and signals (DIAG.1) | `diagnostics/` (`types.ts`, `build-run-context.ts`, `derive-signals.ts`, `trace-summary.ts`) |
+| Diagnostics: bundle, redaction, rendering, service (DIAG.2) | `diagnostics/` (`bundle.types.ts`, `build-bundle.ts`, `redact.ts`, `render-markdown.ts`, `diagnostics.service.ts`) |
 | Join check, validated query, caveats, tracer, tokens | `agent/utils/` |
 | SQL analysis and lineage (DA4.3) | `agent/sql/` (`sql-analysis.ts`, `sql-lineage.ts`) |
 | Evidence receipt and metric conformance (DA4.4) | `agent/evidence/` (`types.ts`, `build-evidence.ts`) |
@@ -1119,9 +1120,17 @@ Hooks: `useDataAgent` (streaming), `useDataChat` (sends the mode, `answerNow`), 
 
 ## 17. Diagnostics
 
-Epic #514 aims at one portable record per answer: what it ran with and what happened. This first step (DIAG.1, #515) stores the run context and derived signals in `metadata.diagnostics`. The diagnostics bundle, its endpoints, export and retention are planned (#516 to #521). None of them exists yet.
+Epic #514 aims at one portable record per answer: what it ran with and what happened.
 
-The code is in `apps/api/src/data-agent/diagnostics/`. It is pure: no model call and no database read. It changes no prompt.
+| Step | State |
+|---|---|
+| DIAG.1 (#515): run context and derived signals stored in `metadata.diagnostics` | done |
+| DIAG.2 (#516): the diagnostic bundle, redaction, Markdown and JSONL rendering, `DiagnosticsService` | done |
+| #517 to #521: endpoints (#517 for the chat owner, #518 for administrators), export and retention | planned |
+
+No route returns a bundle yet.
+
+The code is in `apps/api/src/data-agent/diagnostics/`. It makes no model call and changes no prompt. Only `DiagnosticsService` reads the database. The rest is pure.
 
 ### Stored shape
 
@@ -1190,7 +1199,7 @@ A signal holds a code, and at most a phase, a step id, a count and a name define
 
 ### Who sees it
 
-It is part of the message metadata, so the chat owner receives it with the chat's messages and in `message_complete`. The public share view and the MCP `ask_question` result are built from a list of allowed fields that does not include it.
+The stored `metadata.diagnostics` is part of the message metadata, so the chat owner receives it with the chat's messages and in `message_complete`. The public share view and the MCP `ask_question` result are built from a list of allowed fields that does not include it.
 
 ### Known gaps
 
@@ -1199,3 +1208,154 @@ It is part of the message metadata, so the chat owner receives it with the chat'
 - Deep research sub-runs keep their step results in graph state. Their guards (empty-result probe, metric repair, fan-out) and checks outside the findings' evidence give no signal. Their repairs and truncation are seen only through `executedQueries` and `findings`.
 - `slow_call` uses the total duration of a call, retries and waits included. It is not the time without a fragment that triggers `llm_slow`.
 - `agentConfig` is null when the chat names no provider, even though `provider` then holds the default one.
+
+### The diagnostic bundle
+
+A bundle is one versioned document about one assistant message. It is built on request from stored data: the message and its metadata, the chat row, the question, the message's `llm_traces` rows and its feedback rows. Nothing new is stored.
+
+JSON is the source of truth. The shape is a Zod schema (`DiagnosticBundleSchema` in `bundle.types.ts`). `header.schemaVersion` is `1`. It versions the bundle and is separate from the version of the stored run context.
+
+A missing or old metadata key becomes `null` or an empty list, never an error. In the table, `metadata` is the assistant message's metadata.
+
+| Section | Content | Source |
+|---|---|---|
+| `header` | schema version, level, generation time, message, chat, ontology and owner ids, creation time, benchmark flag, run context | message and chat rows, `metadata.diagnostics.context` |
+| `question` | the question's text, id and time | the latest user message of the chat created no later than the answer |
+| `outcome` | status, outcome, mode, tier and routing, duration, LLM calls, tokens, cost, error and failed phase, "cannot answer", clarification questions, datasets used, follow-up kinds | message status, `metadata`; cost from the trace rows and the price table (`benchmarks.prices` overrides); without traces, the research budget's cost figure |
+| `timeline` | start time, phases with duration and model time, activity events | `metadata.startedAt`, `metadata.activity`, trace rows |
+| `plan` | intent, metrics, dimensions, filters, time window, grain, ambiguities, acceptance checks, required concepts, step count | `metadata.plan` |
+| `grounding` | retrieval and pack datasets, join plan, verified examples (ids and scores), verified query used | `metadata.discovery`, `joinPlan`, `verifiedExamples`, `verifiedQueryUsed` |
+| `steps` | per step: SQL (executed, original, repaired, reconcile), repair, error, row count, columns, truncation, Python output length and chart count, chart type, empty-result probe, metric repair | `metadata.stepResults`, `plan`, `executedQueries`, `toolCalls` |
+| `queries` | every executed statement with engine, dialect, row count, duration and error | `metadata.executedQueries` |
+| `checks` | verification report, guards, evidence receipt, data lineage, caveats | `metadata.verificationReport`, `routing`, `requirements`, `answerCheck`, `guards`, `fanOut`, `evidence`, `dataLineage`, `caveats` |
+| `research` | brief, sub-questions with location, finding and corroboration, reflections, limits, budget, report; `null` in Standard mode | `metadata.research` |
+| `toolCalls` | tracked tool calls: phase, step, name, arguments, rows returned by `query_database` | `metadata.toolCalls` |
+| `llmCalls` | per model call: phase, purpose, model, prompts, response, tool calls, tokens, timing, error, reasoning summary | `llm_traces` |
+| `feedback` | rating, reason, comment, review state, user id | the answer feedback rows |
+| `signals` | the stored signals | `metadata.diagnostics.signals` |
+| `answer` | the final text and its length | the message's content |
+| `redaction` | level, counts per rule, notes | the builder and the redaction |
+
+`llmCalls` is `{ purged: true }` when the message made model calls and none of its trace rows is left.
+
+The builder copies named fields only. It never reads these, so no bundle field holds result rows:
+
+- result data and rows (`stepResults[].sqlResult.data`, `.rows`);
+- Python stdout (only its length) and Python charts (only their count);
+- chart data (categories, series, slices, points);
+- the reconcile row (only whether one came back);
+- the old and new literals of an empty-result repair (only column and operator);
+- tool results (only the row count of `query_database`);
+- research finding charts and the text of follow-up suggestions.
+
+Concept definitions are also left out.
+
+### Levels
+
+| Level | What it holds | Where it may go |
+|---|---|---|
+| `full` | the stored texts as they are | inside the deployment only |
+| `shareable` | a redacted copy of `full` | meant to leave the deployment |
+
+**`full` is not free of data values.** It copies the stored prompts, model replies and the answer text unchanged. The Explainer, the verifier and other calls that read results have result rows in their prompts. Planning prompts can hold value-index values. SQL literals, evidence filter values, finding statements, error texts, feedback comments and reasoning summaries are also kept.
+
+`shareable` reduces what leaves the deployment. It does not prove that no value is left (see "Residual risk").
+
+### Redaction rules (`shareable`)
+
+Redaction (`redactBundle`) works on a copy of the bundle, built from stored text. It never changes what the agent sends to a model, a prompt builder or the tracer.
+
+| Rule | Applies to | Effect |
+|---|---|---|
+| SQL literals | step, query and probe SQL, metric expressions, fenced `sql` blocks and the "Previous queries" retry block in prompts, SQL fields of JSON replies and tool arguments | strings become `'?'`, numbers `0`, comments are removed (`--`, block comments, `#` for MySQL, `//` for Snowflake; with an unknown dialect, `#` too unless it is a JSON operator) |
+| Double-quoted tokens | the same SQL | kept as identifiers for `postgresql`, `snowflake`, `duckdb` and `sqlserver`; masked as `"?"` for any other or unknown dialect. Backtick identifiers, and `[brackets]` for `sqlserver`, are kept |
+| Question | `question.text` | sensitive values become `[value]`; nothing else changes |
+| Free text written before results | plan, brief, clarification questions, lineage and evidence time window, grain and joins, planning prompts and replies, and similar | sensitive values become `[value]`; single-quoted literals (one line, up to 200 characters) become `'?'` |
+| Numbers in structured JSON | JSON replies and tool arguments | become `0`, except under the keys in `STRUCTURAL_NUMBER_KEYS` (`id`, `stepId`, `dependsOn`) and, for concept tools, `CONCEPT_TOOL_NUMBER_KEYS` (also `limit`, `depth`) |
+| Text written by code about a result | warnings, caveats, check details, code-written check messages, fan-out reasons | as above, and numbers become `0` (a number after "step" stays). The example row of a failed grain check is removed. Some texts are removed when they look like an error text |
+| Model-written checks | verification and evidence checks whose name code does not define, and evidence checks repeating a model-written message | name becomes `llm_check`; message or detail removed. A verification message not written by code is removed even under a code check name |
+| Result column names | step, reconcile and finding columns | kept only when the name is an identifier of the redacted SQL of its own step or query; else `[column]` (a step column also loses its label). Columns of `SELECT *` are therefore masked |
+| Errors and one-token texts | step, query, reconcile, run and model call errors, "cannot answer" reason and detail, finding and unanswered reasons | a one-token text is kept only when it is in `KNOWN_CODES`; other error texts are removed |
+| Activity events | `timeline.events` | numbers, booleans and name-like strings stay; other strings are dropped; reasoning summary text is dropped |
+| Omitted | feedback comments, reasoning summaries, evidence filter values | replaced by the `omitted` marker |
+| Answer | `answer.text` | removed, except for a clarification, which is cleaned as free text. `chars` stays |
+| Written from result rows | finding statements, reflection reasons, dropped and unanswered texts, outside context, caveats that quote the verification diagnosis | removed (`contains_result_values`); a known code as an unanswered reason stays |
+| Sub-questions added by a reflection | their text and purpose | removed; the same text repeated in other cleaned text becomes `[redacted: written from results]` |
+
+**A new agent code** (reason, error or outcome written into message metadata) must be added to `KNOWN_CODES` in `redact.ts`, or `shareable` masks it.
+
+**Sensitive values** are the value-index values of the chat's ontology, plus the literals the message itself recorded: evidence filter values (research findings included; a list is also split into its single literals) and the old and new literals of empty-result repairs. A value matches case-insensitively on word boundaries, with any run of whitespace as one space. A value shorter than 3 characters is replaced only between quotes. A value with no letter or digit cannot be matched. A value longer than 40 words is matched on its first 40.
+
+**Prompt blocks that are cut** from planning prompts:
+
+| Block | Effect |
+|---|---|
+| "Column Values (from the value index)" | removed whole |
+| "REVISION REQUIRED" (verifier diagnosis) | removed up to the template's "Rules" heading |
+| "Conversation so far" (research scope) | removed up to the template's next heading |
+| "Previous Conversation" | previous data turns kept (SQL literals replaced); recent messages removed |
+| "Escalated from the Fast Path" (Planner) | removed to the end of the message |
+| "Previous queries" (SQL Builder retry) | kept, with each statement's literals replaced; the message is removed if the block cannot be read |
+
+**What survives in `llmCalls`.** Phase, purpose, model, tokens and timing always stay. Text depends on the phase:
+
+| Call | Prompts and response |
+|---|---|
+| `router`, `planner`, `sql_builder`, `research_scope` | kept, cleaned by the rules above (schema text included) |
+| simple tier repair (`validate`, purpose `simple_query_repair`) | kept and cleaned; the messages after the replayed reply that carry the check failures are removed (`error_text`) |
+| SQL repair (`executor`, purpose `sql_repair_step_*`) | the system prompt is kept and cleaned; other messages are removed (`error_text`); the response is `see_steps_sql` |
+| everything else, including `explainer`, `verifier`, research reflect, report, combine and outside context, the benchmark control arm and any phase added later | prompts, response and tool arguments removed (`contains_result_values`) |
+
+In tool arguments, SQL is redacted for `query_database`, and its other strings and numbers are cleaned; concept tool arguments are cleaned the same way; `run_python` code and arguments of unknown tools are removed.
+
+**Fail closed.** When a text cannot be cleaned, it is replaced by the marker `{ redacted: true, reason }`.
+
+| Reason | When |
+|---|---|
+| `contains_result_values` | the text embeds result rows or is written from them, including the detail of a model-written check |
+| `error_text` | an engine, provider or exception message, or a one-token text not in `KNOWN_CODES` |
+| `unparseable` | SQL with an unclosed string, dollar quote or quoted identifier; a backslash before a quote when the dialect does not say whether it escapes; a prompt block whose end is not found; an unbalanced `sql` fence; a model reply with SQL outside a fence; tool arguments that are not JSON |
+| `sensitive_values_unavailable` | the value list could not be loaded, so every free text is removed. SQL is still shown with its literals replaced; names and codes stay |
+| `see_steps_sql` | a repair reply whose statement is already in `steps` or `queries` |
+| `unknown_tool_arguments` | arguments of a tool the redaction does not know |
+| `model_written_code` | Python a model wrote from result data |
+| `omitted` | a field this level leaves out |
+
+An unparseable SQL field inside a JSON reply becomes the string `[redacted: unparseable]`, not a marker object.
+
+`redaction.counts` and `redaction.notes` say what was done.
+
+### Residual risk
+
+A `shareable` bundle can still hold information about the data. Read it before sending it out.
+
+- Schema text is kept: dataset YAML, descriptions and business terms in prompts. So are dataset, concept and metric names, column names that the SQL names and their labels, ids (the owner's user id included) and the settings snapshot.
+- A value typed in the question survives unless it is in the value index or was recorded as a literal of this message. With the value index empty or disabled, no value-index value is removed from the question; only recorded literals are. The index covers only some text columns.
+- Numbers are kept in the question, the plan, the brief and other free text.
+- A literal in double quotes in prose is not masked.
+- A value that is also a common word is replaced wherever it appears, so some wording is lost.
+- A name-like string in an activity event is kept.
+- In a Deep research sub-run, a model-written check under a code check name keeps its detail, with numbers masked.
+- Engine error texts are dropped, so an error must be diagnosed at level `full` or from codes and signals.
+
+### Markdown and JSONL
+
+`renderBundleMarkdown` renders the same object, so what a level removed is absent there too. A marker renders as `_[redacted: reason]_`. Prompts, responses and the answer are in collapsed blocks.
+
+Order: title and summary table; question (with error, "cannot answer", clarification questions and escalation); signals; timeline; grounding; plan (when present); steps; executed queries; checks and caveats; research; feedback; tool calls; model calls; answer; redaction.
+
+`renderBundlesJsonl` writes one bundle as JSON per line, for many answers.
+
+### `DiagnosticsService`
+
+Exported by the Data Agent module. No route calls it yet (planned: #517 and #518).
+
+| Method | Returns |
+|---|---|
+| `getMessageBundle({ chatId, messageId, level, authorisedAs })` | the bundle of one assistant message; 404 for an unknown chat, or a message that is not an assistant message of that chat |
+| `getChatBundles({ chatId, level, authorisedAs })` | the bundles of the chat's assistant messages, oldest first, without those still `generating` |
+
+- **It performs no access check.** The caller must check first. `authorisedAs` (`chat_owner` or `administrator`) records which check was made; it is logged, not verified.
+- **Sensitive values** are loaded only for `shareable`: the distinct `ontology_field_values` of the chat's ontology, plus the message literals above.
+- **Cap and fail closed.** At most `maxFieldsPerOntology` x `maxValuesPerField` values (`dataAgent.valueIndex`), never over 250,000. Over the cap, or when the read fails, redaction runs with no list and removes every free text. A partial list is never used.
+- **Logs** hold ids, level, `authorisedAs`, counts and timings. Never a question, SQL, a prompt, a value or a bundle.

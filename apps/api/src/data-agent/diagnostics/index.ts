@@ -2,3 +2,25 @@ export * from './types';
 export { buildRunContext, snapshotSettings, type RunContextInput } from './build-run-context';
 export { deriveSignals, type ActivityEventLike, type DeriveSignalsInput } from './derive-signals';
 export { summarizeTraces, type TraceLike } from './trace-summary';
+export * from './bundle.types';
+export {
+  buildBundle,
+  emptyRedactionCounts,
+  type BuildBundleInput,
+  type BundleChatInput,
+  type BundleFeedbackInput,
+  type BundleMessageInput,
+  type BundleQuestionInput,
+  type BundleTraceInput,
+} from './build-bundle';
+export { redactBundle, redactSqlLiterals, SensitiveValueMatcher, type RedactBundleOptions, type SqlRedaction } from './redact';
+export { renderBundleMarkdown, renderBundlesJsonl } from './render-markdown';
+export {
+  DiagnosticsService,
+  literalsOfMessage,
+  SENSITIVE_VALUES_HARD_CAP,
+  type ChatBundlesRequest,
+  type DiagnosticsAuthorisation,
+  type DiagnosticsScope,
+  type MessageBundleRequest,
+} from './diagnostics.service';
