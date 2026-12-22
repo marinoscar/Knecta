@@ -146,7 +146,6 @@ describe('dataAgent settings schema (DA2.6)', () => {
     suggestions: { enabled: true },
     fastPath: { enabled: true },
     guards,
-    businessOntology: { enabled: false },
     research,
     // DA5.1 (#471)
     activity,
@@ -166,7 +165,6 @@ describe('dataAgent settings schema (DA2.6)', () => {
       suggestions: { enabled: true },
       fastPath: { enabled: true },
       guards,
-      businessOntology: { enabled: false },
       research,
       activity,
       llm: { callTimeoutSeconds: 120 },
@@ -195,7 +193,6 @@ describe('dataAgent settings schema (DA2.6)', () => {
       suggestions: { enabled: true },
       fastPath: { enabled: true },
       guards,
-      businessOntology: { enabled: false },
       research,
       activity,
       llm: { callTimeoutSeconds: 120 },
@@ -205,10 +202,20 @@ describe('dataAgent settings schema (DA2.6)', () => {
     expect(() => dataAgentSettingsSchema.parse({ verifiedQueries: { threshold: 1.5 } })).toThrow();
   });
 
-  it('holds the business ontology switch, off by default (BO.13)', () => {
-    expect(resolveDataAgentSettings(undefined).businessOntology.enabled).toBe(false);
-    expect(resolveDataAgentSettings({ businessOntology: { enabled: true } }).businessOntology.enabled).toBe(true);
-    expect(() => dataAgentSettingsSchema.parse({ businessOntology: { enabled: 'yes' } })).toThrow();
+  it('accepts and strips a leftover businessOntology key, in the full and patch schemas (#538)', () => {
+    for (const leftover of [{ enabled: false }, { enabled: true }, { enabled: 'yes' }]) {
+      const dataAgent = { fastPath: { enabled: false }, businessOntology: leftover };
+
+      const full = dataAgentSettingsSchema.parse(dataAgent);
+      const patch = dataAgentSettingsPatchSchema.parse(dataAgent);
+      const system = systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {}, dataAgent });
+
+      expect(full).not.toHaveProperty('businessOntology');
+      expect(patch).toEqual({ fastPath: { enabled: false } });
+      expect(system.dataAgent).not.toHaveProperty('businessOntology');
+      // The rest of a stored row is kept, not replaced by the defaults
+      expect(resolveDataAgentSettings(dataAgent)).toEqual({ ...defaults, fastPath: { enabled: false } });
+    }
   });
 
   it('holds the fast path switch, on by default (DA2.13)', () => {

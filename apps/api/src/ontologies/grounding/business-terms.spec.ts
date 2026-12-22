@@ -155,7 +155,7 @@ describe('business terms (BO.13)', () => {
     });
   });
 
-  describe('GroundingService with dataAgent.businessOntology.enabled', () => {
+  describe('GroundingService in Standard mode, default settings (#538)', () => {
     let reader: any;
     let resolver: JoinPathResolverService;
     let service: GroundingService;
@@ -174,7 +174,8 @@ describe('business terms (BO.13)', () => {
       const embedding: any = { getProvider: () => ({ generateEmbedding: jest.fn().mockResolvedValue([0.1, 0.2]) }) };
       resolver = new JoinPathResolverService({} as any);
       jest.spyOn(resolver, 'getTopology').mockResolvedValue(TOPOLOGY);
-      const settings: any = { getSettings: jest.fn().mockResolvedValue({ dataAgent: { businessOntology: { enabled: true } } }) };
+      // Nothing stored under dataAgent: every setting is its default
+      const settings: any = { getSettings: jest.fn().mockResolvedValue({}) };
       reader = {
         loadCatalog: jest.fn().mockResolvedValue(BUSINESS),
         searchVector: jest.fn().mockResolvedValue({ concepts: [], relationships: [] }),
@@ -209,10 +210,13 @@ describe('business terms (BO.13)', () => {
     });
 
     it('without the business layer the same question finds no dataset (the synonym is on the concept only)', async () => {
-      const pack = await service.buildContextPack(ONTOLOGY, 'How many merchants are there?', [], [], { businessOntology: false });
+      reader.loadCatalog.mockResolvedValue({ concepts: [], relationships: [] });
+      const pack = await service.buildContextPack(ONTOLOGY, 'How many merchants are there?');
       expect(pack.datasets.find((d) => d.name === 'vendor_master')).toBeUndefined();
       expect(pack).not.toHaveProperty('concepts');
-      expect(reader.loadCatalog).not.toHaveBeenCalled();
+      expect(pack).not.toHaveProperty('conceptRelationships');
+      expect(pack.timings).not.toHaveProperty('conceptsMs');
+      expect(pack.warnings.filter((w) => w.startsWith('business_'))).toEqual([]);
     });
 
     it('a concept with no data yet is in the pack with status none and adds no dataset', async () => {
@@ -244,7 +248,7 @@ describe('business terms (BO.13)', () => {
       expect(termsTokens).toBeLessThanOrEqual(1000 * 0.1 + 50);
     });
 
-    it('a failed read is a warning and the pack is built as if the switch were off', async () => {
+    it('a failed read is a warning and the pack is built without concepts', async () => {
       reader.loadCatalog.mockRejectedValue(new Error('neo4j down'));
       const pack = await service.buildContextPack(ONTOLOGY, 'How many merchants are there?');
       expect(pack.warnings).toContain('business_terms_failed');

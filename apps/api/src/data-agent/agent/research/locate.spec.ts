@@ -149,8 +149,7 @@ describe('research Locate (DA4.10)', () => {
     const embedding: any = { getProvider: () => ({ generateEmbedding }) };
     const resolver = new JoinPathResolverService({} as any);
     jest.spyOn(resolver, 'getTopology').mockResolvedValue(TOPOLOGY);
-    // The Standard switch is off: a research run uses the business layer anyway
-    const settings: any = { getSettings: jest.fn().mockResolvedValue({ dataAgent: { businessOntology: { enabled: false } } }) };
+    const settings: any = { getSettings: jest.fn().mockResolvedValue({ dataAgent: {} }) };
     reader = {
       loadCatalog: jest.fn().mockResolvedValue(BUSINESS),
       searchVector: jest.fn().mockResolvedValue({ concepts: [], relationships: [] }),
