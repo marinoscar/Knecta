@@ -4,15 +4,16 @@
  * so each toolbar button calls one function.
  */
 import type { Core } from 'cytoscape';
-import { GRAPH_FIT_PADDING, GRAPH_MAX_ZOOM, GRAPH_MIN_ZOOM } from './GraphCanvas';
+import { GRAPH_MAX_ZOOM, GRAPH_MIN_ZOOM, fitView } from './GraphCanvas';
 
 /** Zoom step of the toolbar buttons. */
 export const ZOOM_STEP = 1.25;
 /** Zoom used when centring on a node chosen in search, when the view is further out. */
 export const READABLE_ZOOM = 1;
 
-export function fitGraph(cy: Core | null): void {
-  cy?.fit(undefined, GRAPH_FIT_PADDING);
+/** Fit the drawing to the view. With `maxZoom`, never zoom in past it (a small drawing keeps its real size). */
+export function fitGraph(cy: Core | null, options: { maxZoom?: number } = {}): void {
+  if (cy) fitView(cy, options.maxZoom);
 }
 
 export function clampZoom(level: number): number {

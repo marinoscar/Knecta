@@ -972,7 +972,7 @@ Epic [#202](https://github.com/marinoscar/knecta/issues/202), issues BO.2 to BO.
 |---|---|
 | Model and concepts | `GET /`, `POST /concepts`, `GET` / `PUT` / `DELETE /concepts/:name`, `GET` / `PUT /concepts/:name/mapping` |
 | Check, import, export, seed | `POST /validate`, `POST /import`, `GET /export`, `GET /concepts/:name/export`, `POST /seed` |
-| Slices | `GET /summary`, `GET /overview`, `GET /concepts`, `GET /concepts/:name/neighbourhood`, `GET /hierarchy` |
+| Slices | `GET /summary`, `GET /overview`, `GET /concepts`, `GET /concepts/:name/neighbourhood`, `GET /hierarchy`, `GET /attributes` |
 | Search | `GET /search` |
 
 **Status of the build.** Storage, validation, the write API, the seed, the projection, the slices and search (BO.3 to BO.8, BO.18) are in the API; the Business, Mapping, Physical, Domains, overview, Explore, Browse and Glossary screens, the concept drawer and the YAML editor (BO.9 to BO.12, BO.16, BO.17) are in the web app; the Data Agent and MCP read the layer (BO.13, BO.14) and the Data Agent does so only behind `dataAgent.businessOntology.enabled`, which ships **off** because the benchmark was not run with it.
@@ -1053,7 +1053,7 @@ Expressions in `requires` and `derived_by` are stored and checked for shape only
 | `business-ontology.service.ts` | `BusinessOntologyService`: `createConcept`, `replaceConcept`, `deleteConcept`, `putConceptMapping`, `importLayer`, `validate`, and `seed` and `seedDomains` (both called only by `BusinessSeedService`), and `assignDomain`, `renameDomain`, `removeDomain` (SMQ.20). Not exported |
 | `business-edit.ts` | Pure: `renameConcept`, `conceptReferences`, `mergeOntology`, `mergeMappings`, `diffLayers`, `annotateProblems` |
 | `business-projection.service.ts` | `BusinessProjectionService.refresh(ontologyId, conceptNames?)`, `removeAll(ontologyId)`, `retryIfStale(ontologyId, stale?)`, `generation(ontologyId)`, `isRefreshing(ontologyId)` (BO.6, see [Graph projection](#graph-projection-bo6)) |
-| `business-slices.service.ts`, `business-slices.ts` | `BusinessSlicesService`: `summary`, `overview`, `list`, `neighbourhood`, `hierarchy` from the projection, cached per layer version; pure slicing and response types (BO.7, see [Slices](#slices-bo7)) |
+| `business-slices.service.ts`, `business-slices.ts` | `BusinessSlicesService`: `summary`, `overview`, `list`, `neighbourhood`, `hierarchy`, `attributes` from the projection, cached per layer version; pure slicing and response types (BO.7, see [Slices](#slices-bo7)) |
 
 The write path, the same for every write (and the seed):
 
@@ -1127,7 +1127,7 @@ Tests: `mapping-status.spec.ts` (one case per status and reason code, preferred 
 
 ### Slices (BO.7)
 
-No screen reads the whole layer. `BusinessSlicesService` (`business-slices.service.ts`) serves five read slices from the projection; `business-slices.ts` holds the pure slicing and the response types. Routes are in `BusinessOntologyController`, `ontologies:read` (a Viewer can read), shapes in [`docs/API.md`](../API.md#business-layer-slices-bo7).
+No screen reads the whole layer. `BusinessSlicesService` (`business-slices.service.ts`) serves six read slices from the projection; `business-slices.ts` holds the pure slicing and the response types. Routes are in `BusinessOntologyController`, `ontologies:read` (a Viewer can read), shapes in [`docs/API.md`](../API.md#business-layer-slices-bo7).
 
 | Endpoint | What it returns |
 |---|---|
@@ -1136,6 +1136,7 @@ No screen reads the whole layer. `BusinessSlicesService` (`business-slices.servi
 | `GET /business/concepts` | Paged list (50 by default, 100 at most) with filters and sorts; rows carry `summary`, never the description |
 | `GET /business/concepts/:name/neighbourhood` | Concepts within 1-3 hops, at most `limit` (60 by default, 150 at most), links among them, group entries for fan-outs |
 | `GET /business/hierarchy` | One level of the "kind of" hierarchy with child and descendant counts |
+| `GET /business/attributes` | The first attributes (name, value type, identifier; at most 8) of 1 to 100 named concepts |
 
 **Reading.** Each request reads the layer `version` and `projection_stale` from Postgres; a stale projection is re-projected first (`retryIfStale`). Two read-only Cypher statements (`SLICE_CYPHER`) read the concepts (with the first 160 characters of the description, `statusReason` and the `MAPS_TO` dataset names) and the relationships with their `PLAYS` role names. Both filter by `ontologyId` and have an explicit `LIMIT` (20,000 concepts, 50,000 relationships; a warning is logged when reached). No embedding and no full description is read. The relationships statement reads `PLAYS` with a pattern comprehension anchored on the relationship node: with `OPTIONAL MATCH (c:Concept {ontologyId})-[:PLAYS]->(r)` the planner scans every concept per relationship (9 million rows on the 3,000-concept fixture).
 
@@ -1148,6 +1149,7 @@ No screen reads the whole layer. `BusinessSlicesService` (`business-slices.servi
 - *Domain links*: each link relationship adds 1 to every pair of distinct domains among its entity concepts.
 - *Neighbourhood*: breadth-first from the centre over links, nearest and most connected first, until `limit` concepts (the centre included); `truncated` is true when one was left out, `total` counts every concept within `depth`. The relationships of a concept are bucketed by relationship name and the role the concept plays; a bucket with more than 12 other concepts becomes a group `{ id: "g:<around>:<name>:<position>", around, relationshipKey (the key, or "*.<name>" when several relationships are pooled), label, count }` and its members are not added unless `expand` names the group. A link is returned when two of its concepts are in the slice (or it is a loop on one). The centre also walks the links of its supertypes; those carry `inheritedFrom` (the supertype whose role the centre plays). Attributes and flags are inside each concept, with `status` and `statusReason`; roles carry `valueType` (true for a value type or a built-in value type).
 - *Hierarchy*: roots are entity concepts with no declared supertype; a concept with several parents is listed under each; `descendants` counts distinct transitive subtypes; at most `limit` rows (1,000 by default), `X-Total-Count` gives the total.
+- *Attributes*: `concept` is repeated (never split on commas; duplicates collapse). Items follow the order asked; unknown names are left out. Identifiers come first, then the rest, each by name; `total` counts every attribute the concept owns. An identifier is an attribute named in the concept's own `identify_by`; that list is not in the projection, so it is read from PostgreSQL once per cached index. The write service is not involved.
 
 **Scale (epic 4.9).** `apps/api/test/fixtures/large-business-ontology.ts` generates 3,000 concepts (2,900 entity, 100 value types) and 3,000 relationships (2,000 links, 800 attributes, 200 flags), 12 domains, 40 entity concepts with no link, four-level hierarchies with concepts of two parents, three-role links, loops and a hub with a fan-out of 150. `test/business-slices.scale.spec.ts` (in CI, in-memory graph) and `test/integration/business-slices-neo4j.spec.ts` (opt-in, `BUSINESS_NEO4J_URL`, a real Neo4j) check every response under 300 KB and 500 ms and print the sizes and times; the live test also checks that the real graph answers exactly what the in-memory fake answers. Largest responses: overview 122 KB, neighbourhood of 150 concepts 149 KB, hierarchy roots 60 KB.
 
@@ -1339,11 +1341,20 @@ The Graph tab of the ontology page (`apps/web/src/pages/OntologyDetailPage.tsx`,
 | Screen | Reads | Notes |
 |---|---|---|
 | Business, Mapping, Physical (BO.9, BO.16, BO.17) | `neighbourhood`, `summary`; the physical graph endpoint | One Cytoscape canvas with HTML card text; Mapping tints the same graph by status; highlight and recentring |
-| Domains, overview (BO.12) | `summary`, `overview` | Bubbles sized by concept count (a list of domains on a phone); dots clustered by domain |
+| Domains, overview (BO.12) | `summary`, `overview`; the overview also `attributes` | Bubbles sized by concept count (a list of domains on a phone); the overview is described below |
 | Explore (BO.12) | `search`, `neighbourhood` | Results grouped by concepts, relationships, KPIs and rules; never more than 150 cards |
 | Browse, Glossary (BO.12) | `hierarchy`, `concepts` | A "kind of" tree beside a filterable, paged list (50); A to Z glossary with a print layout |
 | Concept drawer (BO.10, BO.11) | `GET /concepts/:name`, `/mapping`, the export endpoints | Tabs Overview, Attributes, Relationships, Rules, Data, YAML; edit with `POST /validate` as you type, `PUT` with `If-Match`; full screen on a phone |
 | Import (BO.11) | `POST /import` (dry run, then write) | Page action, `ontologies:write` |
+
+**Overview ("Show every concept", #512).** Every entity concept at once, from the `overview` payload. A click on a concept opens Explore on it.
+
+- **Show** (`?show=dots|names|attributes`): a dot sized by its links, a pill with the name, or a card with the name, up to 4 attributes (identifiers first, with value type) and how many are left out. The default is Names up to 200 concepts and Dots above.
+- **Arrange** (`?arrange=domain|flow|grid`, default `domain`): one block per domain with the most connected in the middle; columns left to right along the links, with concepts without a link in a "Not connected" block; or one block per domain in name order. Both parameters are omitted at their default.
+- **Auto arrange** puts dragged concepts back and fits the view. Dragged positions are not saved.
+- **Attributes** are requested (`GET /business/attributes`) and shown only while 60 or fewer concepts are in view and the zoom is at least 65%; otherwise a notice with "Zoom in" says so.
+- The layout (`overviewLayout.ts`, pure, run in a web worker) reserves the drawn size of every concept, so the layout never overlaps concepts. Domain titles and the names drawn over the canvas keep a fixed screen size (at most 60 names, only those that fit). Zoomed out past readable text, a pill or card becomes a block in its domain's colour and its own text is hidden (class `far`), so a name is drawn once: on the block, cut to its width, when the block is at least 48 px wide on screen (`NAME_ON_BOX_MIN`), else as for a dot. A fit never zooms in past 100%.
+- **Narrow canvas** (`isNarrowOverview`, `OverviewLayout.narrow`): on a canvas narrower than tall (a phone), with Names or Attributes and at most 60 concepts (`NARROW_MAX_CONCEPTS`), `domain` and `grid` put one pill or card per row with the blocks stacked (`domain` most connected first, `grid` by name), and `flow` is an outline: each concept on its own row under the one it was reached from, indented 20 px per step (at most 6 steps), concepts without a link below. The view opens on its width, never below readable zoom (`overviewMinFitZoom`), and the rest is panned to; Auto arrange returns there.
 
 On a phone (BO.15) the Graph tab opens on Browse with a "Show graph" action, Domains is a list, the drawer is full screen with scrollable tabs, the YAML editor is read-only with download and editing says "Edit on a larger screen", touch targets are at least 44 px and the page never scrolls sideways. The patterns are in [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md) section 9.2; the walkthrough, with screenshots, is [`ONTOLOGY-EXPERIENCE.md`](../ONTOLOGY-EXPERIENCE.md).
 

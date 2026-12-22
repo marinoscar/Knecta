@@ -1332,6 +1332,41 @@ const UNCONNECTED = [
   concept('TaxJurisdiction', 'Tax Jurisdiction', 'An authority that taxes sales in an area', 'mapped', ['tax_rates'], { linkCount: 0 }),
 ];
 
+// #512: "Show every concept" of o-1, a small ontology (13 concepts in 3 domains, two of them not connected),
+// and the attributes its cards ask for (`GET /business/attributes?concept=...`).
+const SMALL_CONCEPTS = [
+  // [name, domain index, attributes: [name, value type, identifier]]
+  ['Customer', 0, [['account number', 'Account Number', true], ['name', 'Text', false], ['segment', 'Segment Code', false], ['billing address', 'Address', false], ['credit limit', 'Money', false], ['is active', 'Flag', false]]],
+  ['Invoice', 2, [['invoice number', 'Document Number', true], ['issued on', 'Date', false], ['amount due', 'Money', false], ['due date', 'Date', false], ['currency', 'Currency Code', false]]],
+  ['Order', 0, [['order number', 'Document Number', true], ['ordered on', 'Date', false], ['status', 'Status Code', false], ['total amount', 'Money', false], ['channel', 'Channel Code', false], ['discount', 'Percent', false], ['note', null, false]]],
+  ['Payment', 2, [['payment reference', 'Text', true], ['paid on', 'Date', false], ['amount', 'Money', false], ['method', 'Method Code', false]]],
+  ['Product', 1, [['sku', 'Product Code', true], ['name', 'Text', false], ['list price', 'Money', false], ['category', 'Category Code', false]]],
+  ['Promotion', 0, [['promotion code', 'Text', true], ['starts on', 'Date', false], ['ends on', 'Date', false]]],
+  ['Return', 0, [['return number', 'Document Number', true], ['returned on', 'Date', false], ['reason', 'Reason Code', false], ['refund amount', 'Money', false]]],
+  ['SalesRep', 0, [['employee number', 'Text', true], ['name', 'Text', false], ['quota', 'Money', false]]],
+  ['Store', 1, [['store code', 'Site Code', true], ['name', 'Text', false], ['city', 'Text', false], ['opened on', 'Date', false], ['floor area', 'Area', false]]],
+  ['Supplier', 1, [['supplier number', 'Text', true], ['name', 'Text', false], ['country', 'Country Code', false], ['lead time', 'Duration', false], ['rating', 'Score', false], ['payment terms', 'Text', false], ['contact', 'Text', false], ['website', 'Text', false], ['tax number', 'Text', false]]],
+  ['TaxJurisdiction', 2, [['jurisdiction code', 'Text', true], ['tax rate', 'Percent', false]]],
+  ['Territory', 0, [['territory code', 'Region Code', true], ['name', 'Text', false], ['annual target', 'Money', false]]],
+  ['WeatherReading', 1, [['station', 'Text', true], ['read at', 'Timestamp', true], ['wind speed', 'Speed', false], ['temperature', 'Temperature', false], ['humidity', 'Percent', false]]],
+];
+const SMALL_LINKS = [['Customer', 'Territory'], ['SalesRep', 'Territory'], ['Customer', 'Order'], ['SalesRep', 'Order'], ['Order', 'Product'], ['Order', 'Return'], ['Supplier', 'Product'], ['Order', 'Invoice'], ['Invoice', 'Payment'], ['Customer', 'Invoice'], ['Order', 'Promotion'], ['Store', 'Order'], ['Store', 'Product']];
+const SMALL_OVERVIEW = (() => {
+  const names = SMALL_CONCEPTS.map((c) => c[0]);
+  const links = SMALL_LINKS.map(([a, b]) => [names.indexOf(a), names.indexOf(b)].sort((x, y) => x - y));
+  const degree = names.map((_, i) => links.filter((l) => l.includes(i)).length);
+  return { names, domain: SMALL_CONCEPTS.map((c) => c[1]), degree, status: names.map(() => 3), domains: ['Sales', 'Stores and products', 'Finance'], links: links.flat() };
+})();
+const smallAttributes = (q) => ({
+  layerVersion: 4,
+  items: q.getAll('concept').flatMap((name) => {
+    const c = SMALL_CONCEPTS.find((x) => x[0] === name);
+    if (!c) return [];
+    const all = c[2].map(([n, valueType, identifier]) => ({ name: n, valueType, identifier }));
+    return [{ concept: name, total: all.length, attributes: all.slice(0, 8) }];
+  }),
+});
+
 /** Open "How this was answered" and bring the limitations note to the top of the chat (DA4.5 shot). */
 async function openEvidenceReceipt(p) {
   await p.getByRole('button', { name: /how this was answered/i }).click();
@@ -1590,6 +1625,9 @@ function respond(method, path) {
     // SMQ.21: the domains the drawer's picker and "Assign domain…" offer, with the layer version the writes send.
     [/^\/ontologies\/([^/]+)\/business\/domains$/, () => ({ layerVersion: BUSINESS_MODEL.version, domains: BUSINESS_SUMMARY.domains.map((d) => ({ name: d.name, concepts: d.concepts })), unassigned: 0 })],
     [/^\/ontologies\/([^/]+)\/business\/hierarchy$/, () => []],
+    // #512: every concept of the small ontology, and the attributes its cards show.
+    [/^\/ontologies\/([^/]+)\/business\/overview$/, () => SMALL_OVERVIEW],
+    [/^\/ontologies\/([^/]+)\/business\/attributes$/, () => smallAttributes(q)],
     [/^\/ontologies\/([^/]+)\/business\/concepts$/, () => {
       // The most connected concept (Explore's default centre) is Order; Browse lists them all.
       const all = [...BUSINESS_CONCEPTS, ...UNCONNECTED].map(listRow).sort((a, b) => a.displayName.localeCompare(b.displayName));
@@ -1788,6 +1826,17 @@ const SHOTS = [
   // BO.12: the scale views on the 412-concept ontology, and the Glossary.
   { name: 'ontology-domains', phoneScroll: true, path: '/ontologies/o-2', phonePath: '/ontologies/o-2?entry=domains', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-overview', phoneScroll: true, path: '/ontologies/o-2?entry=overview', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000 },
+  // #512: Show (dots, names, attributes) and Arrange (domain, flow, grid). The small ontology (13 concepts) opens on
+  // names; the large one on dots, where pills become blocks with the names that fit and cards wait for 60 or fewer in view.
+  { name: 'ontology-overview-names', phoneScroll: true, path: '/ontologies/o-1?entry=overview', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000 },
+  { name: 'ontology-overview-attributes', phoneScroll: true, path: '/ontologies/o-1?entry=overview&show=attributes', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3500 },
+  { name: 'ontology-overview-flow', phoneScroll: true, path: '/ontologies/o-1?entry=overview&arrange=flow', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000 },
+  { name: 'ontology-overview-grid', path: '/ontologies/o-1?entry=overview&arrange=grid&show=dots', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3000 },
+  { name: 'ontology-overview-scale-names', path: '/ontologies/o-2?entry=overview&show=names', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3500 },
+  { name: 'ontology-overview-scale-attributes', path: '/ontologies/o-2?entry=overview&show=attributes', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3500 },
+  { name: 'ontology-overview-scale-flow', path: '/ontologies/o-2?entry=overview&arrange=flow', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3500 },
+  // After "Zoom in" of the notice: 60 or fewer cards in view, each with its attributes.
+  { name: 'ontology-overview-scale-cards', path: '/ontologies/o-2?entry=overview&show=attributes', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3500, action: async (p) => { await p.getByRole('status').getByRole('button', { name: 'Zoom in' }).click(); await p.waitForTimeout(1500); } },
   { name: 'ontology-explore-search', phoneScroll: true, path: '/ontologies/o-2?entry=explore&centre=Well&q=what+do+we+produce+from+a+well', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000 },
   { name: 'ontology-browse', phoneScroll: true, path: '/ontologies/o-2?entry=browse', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000, action: async (p) => { const open = p.getByRole('button', { name: 'Open Asset' }); if (await open.isVisible()) { await open.click(); await p.waitForTimeout(400); const well = p.getByRole('button', { name: 'Open Well' }); if (await well.isVisible()) { await well.click(); await p.waitForTimeout(600); } } } },
   // SMQ.21: editing domains in the ontology. A domain's menu (from "Edit domains" beside the bubbles, from the row

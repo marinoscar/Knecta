@@ -1,6 +1,7 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 import {
+  ATTRIBUTES_MAX_CONCEPTS,
   HIERARCHY_DEFAULT_LIMIT,
   LIST_DEFAULT_PAGE_SIZE,
   LIST_MAX_PAGE_SIZE,
@@ -58,6 +59,21 @@ export const hierarchyQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(5000).default(HIERARCHY_DEFAULT_LIMIT),
 });
 
+export const conceptAttributesQuerySchema = z.object({
+  /**
+   * Concept names: repeat the parameter (one value arrives as a string).
+   * Never split on commas; duplicates collapse before the count is checked.
+   */
+  concept: z.preprocess(
+    (v) => (v === undefined ? [] : [...new Set((Array.isArray(v) ? v : [v]).map((x) => String(x).trim()).filter(Boolean))]),
+    z
+      .array(z.string().max(200))
+      .min(1, 'Name at least one concept')
+      .max(ATTRIBUTES_MAX_CONCEPTS, `Name at most ${ATTRIBUTES_MAX_CONCEPTS} concepts`),
+  ),
+});
+
 export class ListConceptsQueryDto extends createZodDto(listConceptsQuerySchema) {}
 export class NeighbourhoodQueryDto extends createZodDto(neighbourhoodQuerySchema) {}
 export class HierarchyQueryDto extends createZodDto(hierarchyQuerySchema) {}
+export class ConceptAttributesQueryDto extends createZodDto(conceptAttributesQuerySchema) {}

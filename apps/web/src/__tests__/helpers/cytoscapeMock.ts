@@ -172,6 +172,21 @@ export class FakeCollection {
     return this;
   }
 
+  /** Position of the first node. */
+  position(): { x: number; y: number } {
+    return { ...(this.items[0]?.position ?? { x: 0, y: 0 }) };
+  }
+
+  /** Jumps to the end of a node animation, then fires its `position` handlers. */
+  animate(props: { position?: { x: number; y: number } }): this {
+    for (const el of this.nodes().items) {
+      if (!props.position) continue;
+      this.cy.calls.nodeAnimate.push(String(el.data.id));
+      this.cy.moveNode(String(el.data.id), props.position);
+    }
+    return this;
+  }
+
   /** Rendered box of the first element: model box × zoom + pan. */
   renderedBoundingBox() {
     const bb = this.boundingBox();
@@ -205,6 +220,8 @@ export class FakeCy {
   readonly calls = {
     zoom: [] as unknown[],
     animate: [] as Record<string, unknown>[],
+    /** Ids of the nodes a node animation moved. */
+    nodeAnimate: [] as string[],
     center: [] as unknown[],
     add: [] as Record<string, unknown>[][],
     layout: [] as { options: Record<string, unknown>; ids: string[] }[],
@@ -239,14 +256,14 @@ export class FakeCy {
     fn();
   }
 
-  add(defs: { group?: string; data: Record<string, unknown>; classes?: string }[]): FakeCollection {
+  add(defs: { group?: string; data: Record<string, unknown>; classes?: string; position?: { x: number; y: number } }[]): FakeCollection {
     this.calls.add.push(defs as Record<string, unknown>[]);
     const added = defs.map<FakeElement>((d) => ({
       group: d.group === 'edges' ? 'edges' : 'nodes',
       data: { ...d.data },
       classes: d.classes,
       selected: false,
-      position: { x: 0, y: 0 },
+      position: { ...(d.position ?? { x: 0, y: 0 }) },
     }));
     this.store.push(...added);
     return new FakeCollection(this, added);
@@ -322,6 +339,7 @@ export class FakeCy {
   animate(opts: Record<string, unknown>): this {
     this.calls.animate.push(opts);
     if (typeof opts.zoom === 'number') this.zoomLevel = opts.zoom;
+    if (opts.pan) this.panPos = { ...(opts.pan as { x: number; y: number }) };
     return this;
   }
 
@@ -393,6 +411,19 @@ export class FakeCy {
       });
       if (matches) h.handler({ target, renderedPosition });
     }
+  }
+
+  /** Move a node, as a drag or a node animation does: fires the `position` handlers. */
+  moveNode(id: string, position: { x: number; y: number }): void {
+    const el = this.node(id);
+    if (!el) throw new Error(`no node ${id}`);
+    el.position = { ...position };
+    const target = {
+      id: () => id,
+      data: (key?: string) => (key === undefined ? el.data : el.data[key]),
+      position: () => ({ ...el.position }),
+    };
+    for (const h of this.handlers) if (h.event === 'position') h.handler({ target });
   }
 
   /** Fire a core event such as 'scrollzoom' (handlers may listen to several, space-separated). */

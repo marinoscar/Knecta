@@ -2806,7 +2806,7 @@ Errors: 409 `LLM_NOT_CONFIGURED` (a model call is needed and no provider is set 
 
 #### Business layer slices (BO.7)
 
-Read slices for screens that must never load the whole layer, served from the Neo4j projection (see [`docs/specs/ONTOLOGY.md`, Slices](specs/ONTOLOGY.md#slices-bo7)). All `GET`, under `/ontologies/:id/business`, `ontologies:read` (a Viewer can read). No response carries an embedding or a full description: concepts carry `summary`, the first 160 characters of the description. `summary` and `overview` are cached per layer version. `status` is `mapped`, `partial`, `conflicting`, `none` or `null` (no status: value types and calculated items); `statusReason` is the reason code or `null`.
+Read slices for screens that must never load the whole layer, served from the Neo4j projection (see [`docs/specs/ONTOLOGY.md`, Slices](specs/ONTOLOGY.md#slices-bo7)). All `GET`, under `/ontologies/:id/business`, `ontologies:read` (a Viewer can read). No response carries an embedding or a full description: concepts carry `summary`, the first 160 characters of the description. `summary`, `overview` and the index `attributes` is cut from are cached per layer version. `status` is `mapped`, `partial`, `conflicting`, `none` or `null` (no status: value types and calculated items); `statusReason` is the reason code or `null`.
 
 | Path | Query | Response (`data`) |
 |---|---|---|
@@ -2815,6 +2815,7 @@ Read slices for screens that must never load the whole layer, served from the Ne
 | `/concepts` | `page` (1), `pageSize` (50, at most 100), `q` (prefix or contains, case-insensitive, on name, display name and synonyms; prefix matches first), `domain` (`Unassigned` for none), `status` (one or a comma list), `kindOf` (transitive), `calculated`, `connected` (entity concepts with or without a link to another concept), `type` (`entity` \| `value`), `sort` (`name` ascending; `degree`, `attributes` descending, then name) | `{ items: [{ name, type, displayName, domain, kindOf, summary, linkCount, attributeCount, degree, status, statusReason, calculated }], total, page, pageSize, totalPages }`. `kindOf`: supertypes, nearest first |
 | `/concepts/:name/neighbourhood` | `depth` (1-3, default 1), `limit` (default 60, at most 150), `expand` (group ids; repeat or comma-separate) | `{ center, concepts, relationships, groups, truncated, total }`, below |
 | `/hierarchy` | `parent` (omit for the roots: entity concepts with no declared supertype), `limit` (1000, at most 5000) | `[{ name, displayName, children, descendants, parents }]` in name order. A concept with several parents appears under each (`parents` lists them). Header `X-Total-Count`: rows before the limit |
+| `/attributes` | `concept` (a concept name; repeat the parameter, 1 to 100) | `{ items: [{ concept, total, attributes: [{ name, valueType, identifier }] }], layerVersion }`, below |
 
 **Neighbourhood.**
 
@@ -2834,8 +2835,23 @@ Read slices for screens that must never load the whole layer, served from the Ne
 }
 ```
 
+**Attributes.** The first attributes of many concepts in one call (the attribute cards of the "every concept" view).
+
+- `concept`: names are trimmed, each at most 200 characters, and duplicates collapse before the limit of 100 is checked. A value is never split on commas (`?concept=A&concept=B`).
+- `items`: in the order asked; a name that is not a concept of the ontology is left out. `total` is the number of attributes the concept owns (the list's `attributeCount`).
+- `attributes`: at most 8, identifiers first, then the rest, each group by name. `identifier` is true when the concept's own `identify_by` names the attribute (an inherited identifier is not flagged). `valueType` is the value type or built-in type, or `null`.
+
+```json
+{
+  "items": [
+    { "concept": "Well", "total": 2, "attributes": [{ "name": "name", "valueType": "String", "identifier": true }, { "name": "depth", "valueType": "Depth", "identifier": false }] }
+  ],
+  "layerVersion": 4
+}
+```
+
 **Error Cases:**
-- 400 Bad Request - Invalid query (`pageSize` over 100, `depth` over 3, `limit` over 150, unknown `sort`, `status` or `type`, `calculated`/`connected` not `true` or `false`)
+- 400 Bad Request - Invalid query (`pageSize` over 100, `depth` over 3, `limit` over 150, unknown `sort`, `status` or `type`, `calculated`/`connected` not `true` or `false`, `attributes` with no `concept`, more than 100 or a name over 200 characters)
 - 401 Unauthorized - No token
 - 403 Forbidden - Missing `ontologies:read`
 - 404 Not Found - Ontology, concept (neighbourhood) or `parent` (hierarchy) not found
