@@ -70,6 +70,8 @@ export default function DataAgentPage() {
   // Deep research (DA4.16): the mode control and "Investigate further" only while it is on
   const features = useDataAgentFeatures();
   const researchEnabled = features?.research?.enabled === true;
+  // Diagnostics downloads (DIAG.6): only while the switch is on
+  const diagnosticsFeatureEnabled = features?.diagnostics?.enabled === true;
 
   const {
     chats,
@@ -101,6 +103,10 @@ export default function DataAgentPage() {
     clearPreferenceSuggestions,
     clearAutoSavedPreferences,
   } = useDataChat();
+  // The Insights panel's "Download diagnostics": not on a benchmark trial chat, whose routes answer 404.
+  // `benchmarkId` comes with the chat from the API but is not on the web type.
+  const diagnosticsEnabled =
+    diagnosticsFeatureEnabled && Boolean(chat) && !(chat as (typeof chat & { benchmarkId?: string | null }) | null)?.benchmarkId;
 
   const {
     preferences,
@@ -467,6 +473,7 @@ export default function DataAgentPage() {
               onStop={cancelStream}
               activityLogOpen={activityLogOpen}
               onActivityLogOpenChange={setActivityLogOpen}
+              diagnosticsEnabled={diagnosticsFeatureEnabled}
             />
             {/* Input area - pinned to the bottom, under the thread (which alone scrolls) */}
             <Box sx={{ flex: 'none' }}>
@@ -517,6 +524,7 @@ export default function DataAgentPage() {
             isStreaming={isStreaming}
             selectedMessageId={selectedMessageId ?? undefined}
             chatId={chatId}
+            diagnosticsEnabled={diagnosticsEnabled}
             onClose={() => setInsightsOpenByUser(false)}
           />
         </Box>
@@ -542,6 +550,7 @@ export default function DataAgentPage() {
             isStreaming={isStreaming}
             selectedMessageId={selectedMessageId ?? undefined}
             chatId={chatId}
+            diagnosticsEnabled={diagnosticsEnabled}
             onClose={() => setInsightsOpenByUser(false)}
           />
         </Drawer>

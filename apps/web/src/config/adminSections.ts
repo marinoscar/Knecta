@@ -14,6 +14,7 @@ import MemoryOutlinedIcon from '@mui/icons-material/MemoryOutlined';
 import PeopleOutlineIcon from '@mui/icons-material/PeopleOutline';
 import PlaylistAddCheckOutlinedIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
 import TravelExploreOutlinedIcon from '@mui/icons-material/TravelExploreOutlined';
+import TroubleshootOutlinedIcon from '@mui/icons-material/TroubleshootOutlined';
 import TuneOutlinedIcon from '@mui/icons-material/TuneOutlined';
 import ManageSearchOutlinedIcon from '@mui/icons-material/ManageSearchOutlined';
 import SchemaOutlinedIcon from '@mui/icons-material/SchemaOutlined';
@@ -115,6 +116,14 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         // `benchmarks:read` is what GET /api/benchmarks and /api/benchmarks/suites enforce;
         // starting checks and benchmarks needs `benchmarks:run` (the page hides those actions).
         permission: 'benchmarks:read',
+      },
+      {
+        title: 'Diagnostics',
+        description: 'Find and export what the Data Agent did for each answer.',
+        Icon: TroubleshootOutlinedIcon,
+        path: '/admin/settings/diagnostics',
+        // `data_agent:diagnostics` is what GET /api/ontologies/:id/diagnostics and its downloads enforce.
+        permission: 'data_agent:diagnostics',
       },
     ],
   },

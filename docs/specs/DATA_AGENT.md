@@ -1132,7 +1132,7 @@ Epic #514 aims at one portable record per answer: what it ran with and what happ
 | DIAG.3 (#517): download routes for the chat owner and the `dataAgent.diagnostics.enabled` switch | done |
 | DIAG.4 (#518): list and export for administrators, permission `data_agent:diagnostics` | done |
 | DIAG.5 (#519): trace retention ([Retention](#retention)) | done |
-| #520 (web) | planned |
+| DIAG.6 (#520): downloads in the chat, the Administration > Diagnostics page and the settings form ([Web](#web)) | done |
 | DIAG.7 (#521): the `app data-agent diagnostics` CLI commands ([CLI](#cli)) | done |
 
 A bundle is returned only by the owner's routes and the administrator routes (see "Endpoints").
@@ -1367,6 +1367,35 @@ Exported by the Data Agent module. The owner's routes call it through `Diagnosti
 - **Sensitive values** are loaded only for `shareable`: the distinct `ontology_field_values` of the chat's ontology, plus the message literals above.
 - **Cap and fail closed.** At most `maxFieldsPerOntology` x `maxValuesPerField` values (`dataAgent.valueIndex`), never over 250,000. Over the cap, or when the read fails, redaction runs with no list and removes every free text. A partial list is never used.
 - **Logs** hold ids, level, `authorisedAs`, counts and timings. Never a question, SQL, a prompt, a value or a bundle.
+
+### Web
+
+The downloads and the administrator page (DIAG.6, #520). The menu pattern, layout and screenshot shots: [`docs/UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md), §9.5b and §9.7k. Code: `apps/web/src/components/diagnostics/`, `services/diagnostics.ts`, `pages/admin/DiagnosticsPage.tsx`.
+
+**Choosing a file.** Every download opens the same menu: first the level, "Safe to share" (`shareable`, selected on each opening) or "Full" (with the warning that the file can hold data values), then the format.
+
+**Chat owner.**
+
+| Where | Covers | Formats |
+|---|---|---|
+| Insights panel, **Download diagnostics** | the answer the panel shows | JSON, Markdown |
+| Chat header, More menu, **Download chat diagnostics** | every finished answer of the chat | JSON Lines, Markdown |
+
+- Both need `diagnostics: { enabled: true }` from `GET /api/data-agent/features`.
+- Neither is offered on a benchmark trial chat or on the public share view.
+- The Insights button is hidden while an answer is being written. The menu item stays; the API leaves out a message that is still `generating`.
+
+**Administrator** (`/admin/settings/diagnostics`, `data_agent:diagnostics`; uses the administrator routes of DIAG.4, #518).
+
+- Pick an ontology. Filter by date range (local days, both included), outcome, mode, rating and signal. The ontology, filters and page are kept in the address.
+- Columns: time, asked by, mode, outcome, tier, duration, model calls, cost, rating, signals. No question text. "Asked by" shows a name only to a viewer with `users:read`, else the start of the user id.
+- 25 (default), 50 or 100 rows per page.
+- A row's icon downloads that answer's bundle (JSON or Markdown).
+- **Export** downloads the filtered set (JSON Lines or Markdown). It holds at most the newest 500 answers; when the response says it was cut (`X-Diagnostics-Truncated`), the page says how many of how many were exported.
+
+**Settings.** Administration > Agent configuration has a **Diagnostics** section that saves `dataAgent.diagnostics`: the switch "Diagnostics downloads" and "Keep model traces for (days)" (`retentionDays`: 0 keeps everything, else 7 to 3650; DIAG.5, #519). Saving needs `system_settings:write`.
+
+**Purged traces.** When a message carries `metadata.diagnostics.tracesPurgedAt`, the Insights panel's LLM Traces section says "Traces deleted after N days" (or "after the retention period"), above any traces that are left.
 
 ### Endpoints
 

@@ -25,6 +25,12 @@ interface LlmTracesSectionProps {
   chatId?: string;
   messageId?: string;
   historyTraces?: LlmTraceRecord[];
+  /**
+   * Set when `metadata.diagnostics.tracesPurgedAt` is: the traces were deleted
+   * after the retention period (DIAG.5), `retentionDays` when the message says how long.
+   * The note shows above whatever traces are left.
+   */
+  tracesPurged?: { retentionDays?: number };
 }
 
 // Phase color mapping (matches PhaseIndicator)
@@ -72,6 +78,7 @@ export function LlmTracesSection({
   chatId,
   messageId,
   historyTraces: preloadedTraces,
+  tracesPurged,
 }: LlmTracesSectionProps) {
   const [fetchedTraces, setFetchedTraces] = useState<LlmTraceRecord[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -97,6 +104,13 @@ export function LlmTracesSection({
   // Display traces (live or history)
   const traces = isLiveMode ? liveTraces : historyTraces;
 
+  const purgedNote =
+    tracesPurged && !isLiveMode
+      ? typeof tracesPurged.retentionDays === 'number'
+        ? `Traces deleted after ${tracesPurged.retentionDays} ${tracesPurged.retentionDays === 1 ? 'day' : 'days'}`
+        : 'Traces deleted after the retention period'
+      : null;
+
   if (isLoading) {
     return (
       <Box>
@@ -117,7 +131,7 @@ export function LlmTracesSection({
           LLM Traces
         </Typography>
         <Typography variant="body2" color="text.secondary" fontStyle="italic">
-          No LLM calls recorded
+          {purgedNote ?? 'No LLM calls recorded'}
         </Typography>
       </Box>
     );
@@ -132,6 +146,11 @@ export function LlmTracesSection({
         </Typography>
         <Chip size="small" label={`${traces.length} calls`} variant="outlined" />
       </Box>
+      {purgedNote && (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }} data-testid="traces-purged-note">
+          {purgedNote}. What is left is listed below.
+        </Typography>
+      )}
 
       {/* Trace Cards */}
       {isLiveMode ? (
