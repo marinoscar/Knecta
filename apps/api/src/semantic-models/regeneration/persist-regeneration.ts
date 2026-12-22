@@ -34,6 +34,7 @@ import { buildGenerationRows, writeGenerationRows } from '../elements/generation
 import { withMetricOutcomes } from '../elements/metric-elements';
 import { withReviewFindings } from '../elements/review-elements';
 import { syncElements } from '../elements/element-sync';
+import { BULK_TRANSACTION_OPTIONS } from '../elements/element-batch';
 import { definitionOf, elementId, ElementKind } from '../elements/element-document';
 import { MergeResult, mergeCounts, mergeRegeneration } from './merge-regeneration';
 import { MergeRow, RegenerationContext } from './regeneration-types';
@@ -278,7 +279,7 @@ export function createRegenerationPersistNode(prisma: PrismaService) {
             });
           }
           return { merge, modelVersion, outOfDate: outOfDate.length };
-        });
+        }, BULK_TRANSACTION_OPTIONS);
         logger.log(
           `Run ${runId} merged into model ${modelId} (version ${out.modelVersion}): ${JSON.stringify(mergeCounts(out.merge))}, ${out.outOfDate} ontologies out of date`,
         );

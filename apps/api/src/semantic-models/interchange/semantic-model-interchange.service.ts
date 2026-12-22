@@ -15,6 +15,7 @@ import { computeModelStats } from '../utils/compute-model-stats';
 import { ossieSpecColumns, checkOssieDocument } from '../agent/osi/ossie-document';
 import { MAX_SCHEMA_PROBLEMS } from '../agent/osi/ossie-schema-validator';
 import { syncElements } from '../elements/element-sync';
+import { chunked, runBulkTransaction } from '../elements/element-batch';
 import { ELEMENT_KINDS } from '../elements/element-document';
 import {
   DocumentCheck,
@@ -182,7 +183,7 @@ export class SemanticModelInterchangeService {
     if (delta.documentChanged) {
       const stats = computeModelStats(next as any);
       const newVersion = existing.modelVersion + 1;
-      const elements = await this.prisma.$transaction(async (tx) => {
+      const elements = await runBulkTransaction(this.prisma, async (tx) => {
         const bumped = await tx.semanticModel.updateMany({
           where: { id, modelVersion: existing.modelVersion },
           data: {
@@ -206,23 +207,25 @@ export class SemanticModelInterchangeService {
         for (const kind of ELEMENT_KINDS) {
           const keys = [...delta.diff[kind].added, ...delta.diff[kind].changed];
           if (keys.length === 0) continue;
-          const r = await tx.semanticModelElement.updateMany({
-            where: { semanticModelId: id, kind, key: { in: keys } },
-            data: {
-              origin: 'imported',
-              reviewStatus: 'needs_review',
-              checkStatus: 'not_checked',
-              reasonCode: null,
-              evidence: {},
-              editedByUser: false,
-              decidedAt: null,
-              decidedByUserId: null,
-              runId: null,
-              inModel: true,
-              proposal: Prisma.DbNull,
-            },
-          });
-          reset += r.count;
+          for (const part of chunked(keys)) {
+            const r = await tx.semanticModelElement.updateMany({
+              where: { semanticModelId: id, kind, key: { in: part } },
+              data: {
+                origin: 'imported',
+                reviewStatus: 'needs_review',
+                checkStatus: 'not_checked',
+                reasonCode: null,
+                evidence: {},
+                editedByUser: false,
+                decidedAt: null,
+                decidedByUserId: null,
+                runId: null,
+                inModel: true,
+                proposal: Prisma.DbNull,
+              },
+            });
+            reset += r.count;
+          }
         }
         return { ...sync.counts, reset };
       });

@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { ElementKind } from './element-document';
 import { planReconcile, ReconcilePlan } from './reconcile-elements';
+import { CREATE_CHUNK_SIZE, chunked } from './element-batch';
 
 /**
  * SMQ.5: applies the reconcile plan to `semantic_model_elements`. Called after
@@ -68,42 +69,44 @@ export async function applyReconcilePlan(
   plan: ReconcilePlan,
   opts: SyncOptions,
 ): Promise<void> {
-  if (plan.remove.length) {
-    await db.semanticModelElement.deleteMany({ where: { semanticModelId, id: { in: plan.remove } } });
+  // #533: id lists and created rows go in sets, so no statement outgrows its parameter limit
+  for (const ids of chunked(plan.remove)) {
+    await db.semanticModelElement.deleteMany({ where: { semanticModelId, id: { in: ids } } });
   }
   // Two steps so that swapped or chained renames never hit the unique key.
+  // A rename's key is its own, so each is one write (a few per edit).
   for (const r of plan.rename) {
     await db.semanticModelElement.update({ where: { id: r.id }, data: { key: `~rename~${r.id}` } });
   }
   for (const r of plan.rename) {
     await db.semanticModelElement.update({ where: { id: r.id }, data: { key: r.to } });
   }
-  if (plan.reinstate.length) {
+  for (const ids of chunked(plan.reinstate)) {
     await db.semanticModelElement.updateMany({
-      where: { semanticModelId, id: { in: plan.reinstate }, reviewStatus: 'rejected' },
+      where: { semanticModelId, id: { in: ids }, reviewStatus: 'rejected' },
       data: { reviewStatus: 'needs_review', decidedAt: null, decidedByUserId: null },
     });
     await db.semanticModelElement.updateMany({
-      where: { semanticModelId, id: { in: plan.reinstate } },
+      where: { semanticModelId, id: { in: ids } },
       data: { inModel: true, proposal: Prisma.DbNull },
     });
   }
-  if (plan.edited.length) {
+  for (const ids of chunked(plan.edited)) {
     await db.semanticModelElement.updateMany({
-      where: { semanticModelId, id: { in: plan.edited } },
+      where: { semanticModelId, id: { in: ids } },
       data: { editedByUser: true },
     });
   }
-  if (plan.joinEdited.length) {
+  for (const ids of chunked(plan.joinEdited)) {
     // SMQ.13: an edited join is not proven until its proof runs again
     await db.semanticModelElement.updateMany({
-      where: { semanticModelId, id: { in: plan.joinEdited } },
+      where: { semanticModelId, id: { in: ids } },
       data: { checkStatus: 'not_checked', reasonCode: null, evidence: { joinEdited: true } },
     });
   }
-  if (plan.create.length) {
+  for (const part of chunked(plan.create, CREATE_CHUNK_SIZE)) {
     await db.semanticModelElement.createMany({
-      data: plan.create.map((c) => ({
+      data: part.map((c) => ({
         semanticModelId,
         kind: c.kind,
         key: c.key,
