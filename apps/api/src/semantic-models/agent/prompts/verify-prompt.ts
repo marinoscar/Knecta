@@ -79,6 +79,7 @@ ${blocks}
 - You may change only: description, label (datasets and fields), synonyms, instructions, is_time (fields only).
 - Never change a name, a key, a relationship, an expression or a data type. An edit that tries is discarded.
 - Return one edit per element you fix, with its exact elementKey. Set every property you do not change to null.
+- is_time stays null unless a finding is about the time flag. true is accepted only for a date or time column, or text with a detected date format.
 - Leave an element out when its finding should not be fixed.
 - Answer with JSON: {"edits":[{"elementKey":"...","description":null,"label":null,"synonyms":null,"instructions":null,"is_time":null}]}`;
 }
