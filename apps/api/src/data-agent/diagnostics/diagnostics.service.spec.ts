@@ -1,0 +1,157 @@
+import { Logger, NotFoundException } from '@nestjs/common';
+import { DiagnosticsService, SENSITIVE_VALUES_HARD_CAP, literalsOfMessage } from './diagnostics.service';
+import { isRedacted } from './bundle.types';
+import { PLANTED, QUESTION, SENSITIVE, allTraces, standardMetadata } from './__fixtures__/bundle.fixtures';
+
+const AT = new Date('2026-12-20T11:00:00.000Z');
+
+function setup(options: { messages?: any[]; values?: string[] | Error; settings?: unknown; chat?: unknown } = {}) {
+  const chat = options.chat === undefined ? { id: 'chat-1', ontologyId: 'onto-1', ownerId: 'user-1', benchmarkId: null } : options.chat;
+  const assistant = {
+    id: 'msg-1',
+    chatId: 'chat-1',
+    role: 'assistant',
+    content: `Answer ${PLANTED.resultName}`,
+    metadata: standardMetadata(),
+    status: 'complete',
+    createdAt: AT,
+  };
+  const user = { id: 'msg-0', chatId: 'chat-1', role: 'user', content: QUESTION, metadata: null, status: 'complete', createdAt: AT };
+  const messages = options.messages ?? [assistant, user];
+  const prisma = {
+    dataChat: { findUnique: jest.fn().mockResolvedValue(chat) },
+    dataChatMessage: {
+      findFirst: jest.fn().mockImplementation(async ({ where }: any) => {
+        if (where.role === 'assistant') return messages.find((m) => m.id === where.id && m.role === 'assistant') ?? null;
+        return user;
+      }),
+      findMany: jest.fn().mockResolvedValue(messages),
+    },
+    ontologyFieldValue: {
+      findMany: jest.fn().mockImplementation(async () => {
+        const values = options.values ?? SENSITIVE;
+        if (values instanceof Error) throw values;
+        return values.map((value) => ({ value }));
+      }),
+    },
+    llmTrace: { findMany: jest.fn().mockResolvedValue(allTraces()) },
+    dataAgentAnswerFeedback: { findMany: jest.fn().mockResolvedValue([]) },
+  };
+  const settings = { getSettings: jest.fn().mockResolvedValue(options.settings ?? {}) };
+  const service = new DiagnosticsService(prisma as any, settings as any);
+  return { service, prisma, settings };
+}
+
+const request = (level: 'full' | 'shareable') => ({ chatId: 'chat-1', messageId: 'msg-1', level, authorisedAs: 'chat_owner' as const });
+
+describe('DiagnosticsService (#516)', () => {
+  let logged: string[];
+
+  beforeEach(() => {
+    logged = [];
+    for (const method of ['log', 'warn', 'error', 'debug', 'verbose'] as const) {
+      jest.spyOn(Logger.prototype, method).mockImplementation((...args: unknown[]) => void logged.push(JSON.stringify(args)));
+    }
+  });
+
+  afterEach(() => {
+    const all = logged.join('\n');
+    for (const needle of [...Object.values(PLANTED), QUESTION, 'SELECT']) expect(all).not.toContain(needle);
+    jest.restoreAllMocks();
+  });
+
+  it('builds a full bundle without reading the value index', async () => {
+    const { service, prisma } = setup();
+    const bundle = await service.getMessageBundle(request('full'));
+    expect(bundle.header.level).toBe('full');
+    expect(bundle.question.text).toBe(QUESTION);
+    expect(prisma.ontologyFieldValue.findMany).not.toHaveBeenCalled();
+    expect(prisma.dataChatMessage.findFirst.mock.calls[0][0].where).toEqual({ id: 'msg-1', chatId: 'chat-1', role: 'assistant' });
+  });
+
+  it('redacts a shareable bundle with the values of the chat ontology', async () => {
+    const { service, prisma } = setup();
+    const bundle = await service.getMessageBundle(request('shareable'));
+    expect(prisma.ontologyFieldValue.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { ontologyId: 'onto-1' } }));
+    expect(bundle.question.text).toBe('Total revenue per region for [value] and [value]');
+    expect(JSON.stringify(bundle)).not.toContain(PLANTED.city);
+    expect(logged.length).toBeGreaterThan(0);
+  });
+
+  it('asks for one value more than the cap the settings allow', async () => {
+    const { service, prisma } = setup({ settings: { dataAgent: { valueIndex: { maxFieldsPerOntology: 2, maxValuesPerField: 10 } } } });
+    await service.getMessageBundle(request('shareable'));
+    const { take } = prisma.ontologyFieldValue.findMany.mock.calls[0][0] as any;
+    expect(take).toBeLessThanOrEqual(SENSITIVE_VALUES_HARD_CAP + 1);
+    expect(take).toBe(21);
+  });
+
+  it.each([
+    ['over the cap', { values: Array.from({ length: 21 }, (_, i) => `v${i}xx`), settings: { dataAgent: { valueIndex: { maxFieldsPerOntology: 2, maxValuesPerField: 10 } } } }],
+    ['unreadable', { values: new Error(`boom ${PLANTED.city}`) }],
+  ])('removes every free text when the value index is %s', async (_name, options) => {
+    const { service } = setup(options);
+    const bundle = await service.getMessageBundle(request('shareable'));
+    expect(bundle.question.text).toEqual({ redacted: true, reason: 'sensitive_values_unavailable' });
+    expect(logged.join()).toContain('free text will be removed');
+  });
+
+  it('keeps working with default settings when they cannot be read', async () => {
+    const { service, settings } = setup();
+    settings.getSettings.mockRejectedValue(new Error(PLANTED.city));
+    const bundle = await service.getMessageBundle(request('shareable'));
+    expect(isRedacted(bundle.question.text)).toBe(false);
+  });
+
+  it('answers 404 for an unknown chat, an unknown message or a user message', async () => {
+    await expect(setup({ chat: null }).service.getMessageBundle(request('full'))).rejects.toThrow(NotFoundException);
+    await expect(setup({ chat: null }).service.getChatBundles({ chatId: 'x', level: 'full', authorisedAs: 'administrator' })).rejects.toThrow(
+      NotFoundException,
+    );
+    await expect(setup().service.getMessageBundle({ ...request('full'), messageId: 'msg-0' })).rejects.toThrow(NotFoundException);
+  });
+
+  it('lists finished assistant messages only, each with its question', async () => {
+    const at = (s: number) => new Date(AT.getTime() + s * 1000);
+    const msg = (id: string, role: string, status: string, s: number) => ({
+      id,
+      chatId: 'chat-1',
+      role,
+      status,
+      content: `content of ${id}`,
+      metadata: {},
+      createdAt: at(s),
+    });
+    const messages = [
+      msg('a1', 'assistant', 'complete', 0),
+      msg('u1', 'user', 'complete', 0),
+      msg('s1', 'system', 'complete', 1),
+      msg('u2', 'user', 'complete', 2),
+      msg('a2', 'assistant', 'failed', 3),
+      msg('u3', 'user', 'complete', 4),
+      msg('a3', 'assistant', 'generating', 5),
+    ];
+    const { service, prisma } = setup({ messages });
+    const bundles = await service.getChatBundles({ chatId: 'chat-1', level: 'shareable', authorisedAs: 'administrator' });
+    expect(bundles.map((b) => [b.header.ids.messageId, b.header.level])).toEqual([
+      ['a1', 'shareable'],
+      ['a2', 'shareable'],
+    ]);
+    expect(bundles[0].question.text).toBe('content of u1');
+    expect(bundles[1].question.text).toBe('content of u2');
+    expect(prisma.ontologyFieldValue.findMany).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('literalsOfMessage', () => {
+  it('collects evidence, finding and repair literals, list items included, without the expression placeholder', () => {
+    const found = literalsOfMessage({
+      evidence: { filters: [{ value: "'Sonora', 'O''Higgins'" }, { value: '(expression)' }, { value: 5 }] },
+      research: { report: { findings: [{ evidence: { filters: [{ value: 'Colima' }] } }] } },
+      stepResults: [{ emptyResultProbe: { changes: [{ from: 'durango', to: 'Durango' }] } }],
+    });
+    expect(found).toEqual(expect.arrayContaining(['Sonora', "O'Higgins", 'Colima', 'durango', 'Durango']));
+    expect(found).not.toContain('(expression)');
+    expect(literalsOfMessage(null)).toEqual([]);
+  });
+});
