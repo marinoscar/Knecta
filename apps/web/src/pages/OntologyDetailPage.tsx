@@ -78,6 +78,8 @@ export default function OntologyDetailPage() {
   // A section starts clean: the other sections' URL state is dropped.
   const setTab = (next: Section) => setSearchParams(next === 'graph' ? {} : { section: next }, { replace: true });
   const [verifiedReloadKey, setVerifiedReloadKey] = useState(0);
+  /** The graph covers the window (#467): the header and tabs are hidden. */
+  const [graphFullscreen, setGraphFullscreen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   /** Bumped after an import: the graph panel loads the business model again. */
   const [businessKey, setBusinessKey] = useState(0);
@@ -304,6 +306,8 @@ export default function OntologyDetailPage() {
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: pageMinHeight, minWidth: 0 }}>
+      {/* Hidden, not unmounted, while the graph is in full screen. */}
+      <Box sx={{ display: graphFullscreen ? 'none' : 'contents' }} data-testid="ontology-page-chrome">
       <PageHeader back={BACK} title={ontology.name} subtitle={ontology.description ?? undefined} actions={actions}>
         <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
           <StatusChip status={ontology.status} size="medium" />
@@ -358,6 +362,7 @@ export default function OntologyDetailPage() {
           {canWrite && <Tab value="review" label="Review" />}
         </Tabs>
       )}
+      </Box>
 
       {tab === 'glossary' && ontology.status !== 'creating' && (
         <Suspense fallback={<CardSkeleton rows={3} />}>
@@ -409,6 +414,8 @@ export default function OntologyDetailPage() {
                   onMetricGroupClick={handleMetricGroupClick}
                   physicalSelectedId={physicalSelectedId}
                   onPhysicalSelectionChange={setPhysicalSelectedId}
+                  ontologyName={ontology.name}
+                  onFullscreenChange={setGraphFullscreen}
                 />
               </Box>
             </Box>

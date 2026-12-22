@@ -539,14 +539,21 @@ describe('AuthService', () => {
   });
 
   describe('isPasswordEnabled', () => {
-    it('should be true only when auth.password.enabled is true', () => {
-      mockConfigService.get.mockImplementation((key: string) =>
-        key === 'auth.password.enabled' ? true : undefined,
-      );
-      expect(service.isPasswordEnabled()).toBe(true);
+    it('should read PasswordSignInService (#477), and be false without it', async () => {
+      await expect(service.isPasswordEnabled()).resolves.toBe(false);
 
-      mockConfigService.get.mockReturnValue(undefined);
-      expect(service.isPasswordEnabled()).toBe(false);
+      const passwordSignIn = { isEnabled: jest.fn().mockResolvedValue(true) };
+      const withSwitch = new AuthService(
+        mockPrisma as any,
+        mockJwtService as any,
+        mockConfigService as any,
+        mockAdminBootstrap as any,
+        mockAllowlistService as any,
+        undefined,
+        passwordSignIn as any,
+      );
+      await expect(withSwitch.isPasswordEnabled()).resolves.toBe(true);
+      expect(passwordSignIn.isEnabled).toHaveBeenCalled();
     });
   });
 
@@ -600,6 +607,42 @@ describe('AuthService', () => {
 
       expect(result.displayName).toBe('Custom Name');
       expect(result.profileImageUrl).toBe('https://custom.com/photo.jpg');
+    });
+
+    it('should set isSuperAdmin only for the active Admin whose email is INITIAL_ADMIN_EMAIL (#477)', async () => {
+      const base = {
+        id: 'user-1',
+        email: 'Ana.Garcia@example.com',
+        displayName: null,
+        providerDisplayName: null,
+        profileImageUrl: null,
+        providerProfileImageUrl: null,
+        isActive: true,
+        createdAt: new Date(),
+        userRoles: [{ role: { name: 'admin', rolePermissions: [] } }],
+      };
+      const original = mockConfigService.get.getMockImplementation();
+      mockConfigService.get.mockImplementation((key: string) =>
+        key === 'INITIAL_ADMIN_EMAIL' ? 'ana.garcia@EXAMPLE.com' : (original as any)?.(key),
+      );
+
+      mockPrisma.user.findUnique.mockResolvedValue(base as any);
+      expect((await service.getCurrentUser('user-1')).isSuperAdmin).toBe(true);
+
+      mockPrisma.user.findUnique.mockResolvedValue({ ...base, userRoles: [{ role: { name: 'contributor', rolePermissions: [] } }] } as any);
+      expect((await service.getCurrentUser('user-1')).isSuperAdmin).toBe(false);
+
+      mockPrisma.user.findUnique.mockResolvedValue({ ...base, email: 'luis.perez@example.com' } as any);
+      expect((await service.getCurrentUser('user-1')).isSuperAdmin).toBe(false);
+
+      mockPrisma.user.findUnique.mockResolvedValue({ ...base, isActive: false } as any);
+      expect((await service.getCurrentUser('user-1')).isSuperAdmin).toBe(false);
+
+      mockConfigService.get.mockImplementation((key: string) =>
+        key === 'INITIAL_ADMIN_EMAIL' ? undefined : (original as any)?.(key),
+      );
+      mockPrisma.user.findUnique.mockResolvedValue(base as any);
+      expect((await service.getCurrentUser('user-1')).isSuperAdmin).toBe(false);
     });
 
     it('should throw UnauthorizedException for non-existent user', async () => {

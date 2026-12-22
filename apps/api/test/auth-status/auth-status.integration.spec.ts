@@ -52,6 +52,7 @@ describe('Admin auth status (integration)', () => {
     prisma.userCredential.count.mockImplementation(async (args?: any) => {
       if (args?.where?.lockedUntil) return 1;
       if (args?.where?.mustChange) return 2;
+      if (args?.where?.user) return 3;
       return 4;
     });
     prisma.user.findFirst.mockResolvedValue(null);
@@ -63,10 +64,15 @@ describe('Admin auth status (integration)', () => {
 
     const data = response.body.data;
     expect(Object.keys(data.methods).sort()).toEqual(['google', 'microsoft', 'password']);
-    expect(data.methods.password).toEqual({ enabled: expect.any(Boolean), variable: 'AUTH_PASSWORD_ENABLED' });
+    expect(data.methods.password).toEqual({
+      enabled: expect.any(Boolean),
+      setting: expect.any(Boolean),
+      forced: expect.any(Boolean),
+      canSwitch: expect.any(Boolean),
+    });
     expect(data.methods.google.variable).toBe('GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET');
     expect(data.methods.microsoft.variable).toBe('MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET');
-    expect(data.users).toEqual({ total: 7, withPassword: 4, withSso: 3, locked: 1, mustChange: 2 });
+    expect(data.users).toEqual({ total: 7, withPassword: 4, withSso: 3, locked: 1, mustChange: 2, passwordOnly: 3 });
     expect(data.initialAdmin).toEqual({
       email: data.initialAdmin.email === null ? null : expect.any(String),
       method: expect.stringMatching(/^(sso|password)$/),

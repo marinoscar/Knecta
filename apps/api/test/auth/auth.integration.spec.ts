@@ -61,7 +61,7 @@ describe('Auth Controller (Integration)', () => {
       );
     });
 
-    it('should report password sign-in off when AUTH_PASSWORD_ENABLED is not set', async () => {
+    it('should report password sign-in off with Google configured and the setting unset (#477)', async () => {
       // .env.test is an "unchanged existing .env": Google set, nothing new.
       const response = await request(context.app.getHttpServer())
         .get('/api/auth/providers')
@@ -152,9 +152,10 @@ describe('Auth Controller (Integration)', () => {
 
   // ── Password only: Google and Microsoft off (epic #381, AUTH.2) ─────────
   //
-  // A short-lived app built with the Google credentials removed and
-  // AUTH_PASSWORD_ENABLED=true. The Google strategy is not registered, so the
-  // Google routes must answer 404, not reach Passport.
+  // A short-lived app built with the Google credentials removed: email and
+  // password sign-in is forced on (#477) whatever the setting. The Google
+  // strategy is not registered, so the Google routes must answer 404, not
+  // reach Passport.
   //
   describe('Sign-in methods — password only', () => {
     let pwContext: TestContext;
@@ -167,8 +168,6 @@ describe('Auth Controller (Integration)', () => {
         savedGoogle[key] = process.env[key];
         delete process.env[key];
       }
-      process.env.AUTH_PASSWORD_ENABLED = 'true';
-
       pwContext = await createTestApp({ useMockDatabase: true });
     });
 
@@ -177,7 +176,6 @@ describe('Auth Controller (Integration)', () => {
       for (const [key, value] of Object.entries(savedGoogle)) {
         if (value !== undefined) process.env[key] = value;
       }
-      delete process.env.AUTH_PASSWORD_ENABLED;
     });
 
     beforeEach(() => {
@@ -185,7 +183,7 @@ describe('Auth Controller (Integration)', () => {
       setupBaseMocks();
     });
 
-    it('starts and reports no OAuth provider and password on', async () => {
+    it('starts and reports no OAuth provider and password forced on', async () => {
       const response = await request(pwContext.app.getHttpServer())
         .get('/api/auth/providers')
         .expect(200);

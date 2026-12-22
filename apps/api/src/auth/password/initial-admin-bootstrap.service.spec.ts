@@ -52,12 +52,18 @@ function fakePrisma() {
 function build(values: Record<string, unknown>, db = fakePrisma()) {
   const settings = { get: jest.fn().mockResolvedValue({ minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 }) };
   const credentials = new CredentialService(db.prisma, new PasswordHasher());
-  const service = new InitialAdminPasswordBootstrap(db.prisma, config(values), credentials, new PasswordPolicy(settings as any));
-  return { service, db };
+  const passwordSignIn = { setSetting: jest.fn(async () => ({ previous: false, changed: true })) };
+  const service = new InitialAdminPasswordBootstrap(
+    db.prisma,
+    config(values),
+    credentials,
+    new PasswordPolicy(settings as any),
+    passwordSignIn as any,
+  );
+  return { service, db, passwordSignIn };
 }
 
 const PASSWORD_ON = {
-  'auth.password.enabled': true,
   'auth.initialAdmin.method': 'password',
   'auth.initialAdmin.password': GOOD_PASSWORD,
   INITIAL_ADMIN_EMAIL: ADMIN_EMAIL,
@@ -108,7 +114,7 @@ describe('InitialAdminPasswordBootstrap', () => {
     });
 
     it('stops when no single sign-on provider is on and the administrator does not exist', async () => {
-      const { service } = build({ INITIAL_ADMIN_EMAIL: ADMIN_EMAIL, 'auth.password.enabled': true });
+      const { service } = build({ INITIAL_ADMIN_EMAIL: ADMIN_EMAIL });
       const error = await service.run().catch((e) => e);
       expect(error).toBeInstanceOf(InitialAdminConfigError);
       expect(error.message).toContain('INITIAL_ADMIN_AUTH');
@@ -118,15 +124,17 @@ describe('InitialAdminPasswordBootstrap', () => {
     it('starts when no provider is on but the administrator already exists', async () => {
       const db = fakePrisma();
       db.users.set('u1', { id: 'u1', email: ADMIN_EMAIL });
-      const { service } = build({ INITIAL_ADMIN_EMAIL: ADMIN_EMAIL, 'auth.password.enabled': true }, db);
+      const { service } = build({ INITIAL_ADMIN_EMAIL: ADMIN_EMAIL }, db);
       await expect(service.run()).resolves.toBe('sso');
     });
   });
 
   describe('password', () => {
     it('creates the administrator once with must_change, Admin role, settings, allowlist claimed and local identity', async () => {
-      const { service, db } = build(PASSWORD_ON);
+      const { service, db, passwordSignIn } = build(PASSWORD_ON);
       await expect(service.run()).resolves.toBe('user_created');
+      // #477: the first administrator can sign in with it (actor system)
+      expect(passwordSignIn.setSetting).toHaveBeenCalledWith(true, null);
 
       const [user] = [...db.users.values()];
       expect(user.email).toBe(ADMIN_EMAIL);
@@ -149,8 +157,10 @@ describe('InitialAdminPasswordBootstrap', () => {
       expect(JSON.stringify(db.audits)).not.toContain(GOOD_PASSWORD);
 
       // A restart, even with another password in the file, changes nothing.
-      const { service: again } = build({ ...PASSWORD_ON, 'auth.initialAdmin.password': 'other-amber-falcon-9911' }, db);
+      const { service: again, passwordSignIn: againSwitch } = build({ ...PASSWORD_ON, 'auth.initialAdmin.password': 'other-amber-falcon-9911' }, db);
       await expect(again.run()).resolves.toBe('already_has_password');
+      // No password given, so the setting is left as the administrator chose it.
+      expect(againSwitch.setSetting).not.toHaveBeenCalled();
       expect(db.users.size).toBe(1);
       expect(db.credentials.get(user.id).passwordHash).toBe(cred.passwordHash);
       expect(db.audits).toHaveLength(1);
@@ -166,8 +176,9 @@ describe('InitialAdminPasswordBootstrap', () => {
     it('adds only a credential to an existing user without a password', async () => {
       const db = fakePrisma();
       db.users.set('existing', { id: 'existing', email: 'Carmen.Ruiz@example.com' });
-      const { service } = build(PASSWORD_ON, db);
+      const { service, passwordSignIn } = build(PASSWORD_ON, db);
       await expect(service.run()).resolves.toBe('credential_added');
+      expect(passwordSignIn.setSetting).toHaveBeenCalledWith(true, null);
       expect(db.prisma.user.create).not.toHaveBeenCalled();
       expect(db.prisma.allowedEmail.upsert).not.toHaveBeenCalled();
       expect(db.credentials.get('existing')).toMatchObject({ mustChange: true });
@@ -176,15 +187,15 @@ describe('InitialAdminPasswordBootstrap', () => {
 
     it.each([
       ['an unknown value', { ...PASSWORD_ON, 'auth.initialAdmin.method': 'magic' }, 'INITIAL_ADMIN_AUTH'],
-      ['password sign-in off', { ...PASSWORD_ON, 'auth.password.enabled': false }, 'AUTH_PASSWORD_ENABLED'],
       ['no INITIAL_ADMIN_PASSWORD', { ...PASSWORD_ON, 'auth.initialAdmin.password': undefined }, 'INITIAL_ADMIN_PASSWORD'],
       ['a password that fails the policy', { ...PASSWORD_ON, 'auth.initialAdmin.password': 'password1234' }, 'INITIAL_ADMIN_PASSWORD'],
       ['a password too short', { ...PASSWORD_ON, 'auth.initialAdmin.password': 'short1' }, 'INITIAL_ADMIN_PASSWORD'],
       ['the email as password', { ...PASSWORD_ON, 'auth.initialAdmin.password': ADMIN_EMAIL }, 'INITIAL_ADMIN_PASSWORD'],
       ['no INITIAL_ADMIN_EMAIL', { ...PASSWORD_ON, INITIAL_ADMIN_EMAIL: undefined }, 'INITIAL_ADMIN_EMAIL'],
     ])('stops the start on %s, naming the variable', async (_label, values, variable) => {
-      const { service, db } = build(values as any);
+      const { service, db, passwordSignIn } = build(values as any);
       const error = await service.run().catch((e) => e);
+      expect(passwordSignIn.setSetting).not.toHaveBeenCalled();
       expect(error).toBeInstanceOf(InitialAdminConfigError);
       expect(error.message).toContain(variable);
       expect(error.message).not.toContain(String((values as any)['auth.initialAdmin.password'] ?? '\u0000'));
@@ -193,8 +204,19 @@ describe('InitialAdminPasswordBootstrap', () => {
     });
 
     it('onApplicationBootstrap rejects on a wrong combination (the API does not start)', async () => {
-      const { service } = build({ ...PASSWORD_ON, 'auth.password.enabled': undefined });
-      await expect(service.onApplicationBootstrap()).rejects.toThrow('AUTH_PASSWORD_ENABLED');
+      const { service } = build({ ...PASSWORD_ON, 'auth.initialAdmin.password': undefined });
+      await expect(service.onApplicationBootstrap()).rejects.toThrow('INITIAL_ADMIN_PASSWORD');
+    });
+
+    it('works with single sign-on configured and the setting off: it switches the setting on (#477)', async () => {
+      const { service, passwordSignIn } = build({
+        ...PASSWORD_ON,
+        'google.clientId': 'id',
+        'google.clientSecret': 'secret',
+      });
+      await expect(service.run()).resolves.toBe('user_created');
+      expect(passwordSignIn.setSetting).toHaveBeenCalledTimes(1);
+      expect(passwordSignIn.setSetting).toHaveBeenCalledWith(true, null);
     });
   });
 });

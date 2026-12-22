@@ -21,6 +21,7 @@ import { Box, useMediaQuery, useTheme } from '@mui/material';
 import { useState, type ReactNode } from 'react';
 import { Outlet } from 'react-router-dom';
 
+import { ShellImmersiveContext } from './immersive';
 import { ShellMainVariantContext, type ShellMainVariant } from './mainVariant';
 import { NAVIGATION, type ShellNavigation } from './navigation';
 import { ShellAppBar } from './ShellAppBar';
@@ -45,6 +46,9 @@ export function ShellLayout({ navigation = NAVIGATION, mainVariant: defaultVaria
   const [requestedVariant, setRequestedVariant] = useState<ShellMainVariant | null>(null);
   const mainVariant = requestedVariant ?? defaultVariant;
   const fullBleed = mainVariant === 'full-bleed';
+  // A full-screen view (the ontology graph) hides the chrome without unmounting it.
+  const [immersive, setImmersive] = useState(false);
+  const chrome = { display: immersive ? 'none' : 'contents' } as const;
 
   return (
     <Box
@@ -58,9 +62,15 @@ export function ShellLayout({ navigation = NAVIGATION, mainVariant: defaultVaria
         backgroundColor: theme.palette.background.default,
       }}
     >
-      <ShellAppBar navigation={navigation} />
+      <Box sx={chrome} data-testid="shell-chrome-top">
+        <ShellAppBar navigation={navigation} />
+      </Box>
       <Box sx={{ display: 'flex', flexGrow: 1, minWidth: 0 }}>
-        {showRail && <ShellNavigationRail navigation={navigation} />}
+        {showRail && (
+          <Box sx={chrome}>
+            <ShellNavigationRail navigation={navigation} />
+          </Box>
+        )}
         <Box
           component="main"
           data-main-variant={mainVariant}
@@ -75,10 +85,16 @@ export function ShellLayout({ navigation = NAVIGATION, mainVariant: defaultVaria
             ...(fullBleed ? { display: 'flex', flexDirection: 'column' } : {}),
           }}
         >
-          <ShellMainVariantContext.Provider value={setRequestedVariant}>{children ?? <Outlet />}</ShellMainVariantContext.Provider>
+          <ShellMainVariantContext.Provider value={setRequestedVariant}>
+            <ShellImmersiveContext.Provider value={setImmersive}>{children ?? <Outlet />}</ShellImmersiveContext.Provider>
+          </ShellMainVariantContext.Provider>
         </Box>
       </Box>
-      {!showRail && <ShellBottomNav navigation={navigation} />}
+      {!showRail && (
+        <Box sx={chrome}>
+          <ShellBottomNav navigation={navigation} />
+        </Box>
+      )}
     </Box>
   );
 }

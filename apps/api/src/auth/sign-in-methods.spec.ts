@@ -2,19 +2,22 @@ import { ExecutionContext, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import configuration from '../config/configuration';
 import {
-  NO_SIGN_IN_METHOD_MESSAGE,
-  assertSignInMethodConfigured,
-  getEnabledSignInMethods,
-  parsePasswordEnabled,
+  LEGACY_PASSWORD_VARIABLE_WARNING,
+  isAnySsoProviderEnabled,
+  isPasswordSignInForced,
+  legacyPasswordVariableWarning,
 } from './sign-in-methods';
 import { AuthService } from './auth.service';
+import { PasswordSignInService } from './password/password-sign-in.service';
 import { AuthController } from './auth.controller';
 import { GoogleOAuthGuard } from './guards/google-oauth.guard';
 import { MicrosoftOAuthGuard } from './guards/microsoft-oauth.guard';
 
 /**
- * Epic #381, AUTH.2: every sign-in method is optional, the API refuses to
- * start with none, and GET /api/auth/providers reports what is on.
+ * Epic #381, AUTH.2 and #477: Google and Microsoft are environment variables;
+ * email and password sign-in is the `auth.password.enabled` setting, forced on
+ * when no single sign-on provider is configured. GET /api/auth/providers
+ * reports what is on.
  *
  * These tests build the real configuration from environment variables, so
  * they cover the path from `.env` to the providers response.
@@ -42,7 +45,6 @@ const MICROSOFT = {
   MICROSOFT_CLIENT_SECRET: 'm-secret',
   MICROSOFT_CALLBACK_URL: 'http://localhost/api/auth/microsoft/callback',
 };
-const PASSWORD = { AUTH_PASSWORD_ENABLED: 'true' };
 
 describe('sign-in methods', () => {
   const saved: Record<string, string | undefined> = {};
@@ -72,47 +74,51 @@ describe('sign-in methods', () => {
     return new ConfigService(configuration());
   }
 
-  /** What GET /api/auth/providers returns for the given env. */
-  async function providersFor(env: Record<string, string>) {
+  /** What GET /api/auth/providers returns for the given env and stored setting. */
+  async function providersFor(env: Record<string, string>, setting = false) {
     const config = configFor(env);
+    const systemSettings = { getPasswordSignInSetting: jest.fn().mockResolvedValue(setting) };
+    const passwordSignIn = new PasswordSignInService(config, systemSettings as any);
     const service = new AuthService(
       {} as any,
       {} as any,
       config,
       {} as any,
       {} as any,
+      undefined,
+      passwordSignIn,
     );
     const controller = new AuthController(service, config);
     return (await controller.getProviders()).data;
   }
 
-  describe('the providers response and the start-up check per combination', () => {
-    it('password only', async () => {
-      const config = configFor(PASSWORD);
-      expect(getEnabledSignInMethods(config)).toEqual({
-        google: false,
-        microsoft: false,
-        password: true,
-      });
-      expect(() => assertSignInMethodConfigured(getEnabledSignInMethods(config))).not.toThrow();
-      expect(await providersFor(PASSWORD)).toEqual({
+  describe('the providers response per combination', () => {
+    it('no single sign-on: password sign-in is forced on, setting off', async () => {
+      const config = configFor({});
+      expect(isAnySsoProviderEnabled(config)).toBe(false);
+      expect(isPasswordSignInForced(config)).toBe(true);
+      expect(await providersFor({}, false)).toEqual({
         providers: [],
         password: { enabled: true },
       });
     });
 
-    it('Google only', async () => {
-      const config = configFor(GOOGLE);
-      expect(() => assertSignInMethodConfigured(getEnabledSignInMethods(config))).not.toThrow();
+    it('Google only, setting off', async () => {
+      expect(isPasswordSignInForced(configFor(GOOGLE))).toBe(false);
       expect(await providersFor(GOOGLE)).toEqual({
         providers: [{ name: 'google', enabled: true }],
         password: { enabled: false },
       });
     });
 
+    it('Google and the setting on', async () => {
+      expect(await providersFor(GOOGLE, true)).toEqual({
+        providers: [{ name: 'google', enabled: true }],
+        password: { enabled: true },
+      });
+    });
+
     it('Microsoft only', async () => {
-      const config = configFor(MICROSOFT);
-      expect(() => assertSignInMethodConfigured(getEnabledSignInMethods(config))).not.toThrow();
       expect(await providersFor(MICROSOFT)).toEqual({
         providers: [{ name: 'microsoft', enabled: true }],
         password: { enabled: false },
@@ -120,15 +126,7 @@ describe('sign-in methods', () => {
     });
 
     it('all three', async () => {
-      const env = { ...GOOGLE, ...MICROSOFT, ...PASSWORD };
-      const config = configFor(env);
-      expect(getEnabledSignInMethods(config)).toEqual({
-        google: true,
-        microsoft: true,
-        password: true,
-      });
-      expect(() => assertSignInMethodConfigured(getEnabledSignInMethods(config))).not.toThrow();
-      expect(await providersFor(env)).toEqual({
+      expect(await providersFor({ ...GOOGLE, ...MICROSOFT }, true)).toEqual({
         providers: [
           { name: 'google', enabled: true },
           { name: 'microsoft', enabled: true },
@@ -137,26 +135,15 @@ describe('sign-in methods', () => {
       });
     });
 
-    it('none: start-up fails with the message naming the three ways to switch one on', () => {
-      const config = configFor({});
-      expect(() => assertSignInMethodConfigured(getEnabledSignInMethods(config))).toThrow(
-        NO_SIGN_IN_METHOD_MESSAGE,
-      );
-      expect(NO_SIGN_IN_METHOD_MESSAGE).toBe(
-        'No sign-in method is switched on. Set AUTH_PASSWORD_ENABLED=true, or GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET.',
-      );
-    });
-
-    it('none: a client id without its secret does not count', () => {
-      const config = configFor({ GOOGLE_CLIENT_ID: 'g-id', MICROSOFT_CLIENT_SECRET: 'm-secret' });
-      expect(() => assertSignInMethodConfigured(getEnabledSignInMethods(config))).toThrow(
-        NO_SIGN_IN_METHOD_MESSAGE,
-      );
+    it('a client id without its secret does not count: password sign-in is forced on', async () => {
+      const env = { GOOGLE_CLIENT_ID: 'g-id', MICROSOFT_CLIENT_SECRET: 'm-secret' };
+      expect(isPasswordSignInForced(configFor(env))).toBe(true);
+      expect((await providersFor(env)).password).toEqual({ enabled: true });
     });
 
     it('an unchanged existing .env (Google set, nothing new) behaves as before', async () => {
       const config = configFor(GOOGLE);
-      expect(config.get('auth.password.enabled')).toBe(false);
+      expect(config.get('auth.password.enabled')).toBeUndefined();
       expect(config.get('auth.initialAdmin.method')).toBe('sso');
       expect(config.get('auth.initialAdmin.password')).toBeUndefined();
       const data = await providersFor(GOOGLE);
@@ -166,19 +153,23 @@ describe('sign-in methods', () => {
     });
   });
 
-  describe('AUTH_PASSWORD_ENABLED parsing', () => {
-    it.each([
-      ['true', true],
-      ['TRUE', true],
-      [' 1 ', true],
-      ['1', true],
-      ['false', false],
-      ['0', false],
-      ['yes', false],
-      ['', false],
-      [undefined, false],
-    ])('%p -> %p', (value, expected) => {
-      expect(parsePasswordEnabled(value as string | undefined)).toBe(expected);
+  describe('the retired AUTH_PASSWORD_ENABLED variable', () => {
+    it('is not read: a set value does not switch password sign-in on', async () => {
+      expect((await providersFor({ ...GOOGLE, AUTH_PASSWORD_ENABLED: 'true' })).password).toEqual({
+        enabled: false,
+      });
+    });
+
+    it('only produces a start-up warning naming Administration → Authentication', () => {
+      expect(legacyPasswordVariableWarning({ AUTH_PASSWORD_ENABLED: 'true' })).toBe(
+        LEGACY_PASSWORD_VARIABLE_WARNING,
+      );
+      expect(LEGACY_PASSWORD_VARIABLE_WARNING).toContain('Administration → Authentication');
+      expect(legacyPasswordVariableWarning({ AUTH_PASSWORD_ENABLED: 'false' })).toBe(
+        LEGACY_PASSWORD_VARIABLE_WARNING,
+      );
+      expect(legacyPasswordVariableWarning({})).toBeNull();
+      expect(legacyPasswordVariableWarning({ AUTH_PASSWORD_ENABLED: ' ' })).toBeNull();
     });
   });
 
@@ -205,7 +196,7 @@ describe('sign-in methods', () => {
     } as unknown as ExecutionContext;
 
     it('Google route with Google off', () => {
-      const guard = new GoogleOAuthGuard(configFor(PASSWORD));
+      const guard = new GoogleOAuthGuard(configFor({}));
       expect(() => guard.canActivate(context)).toThrow(NotFoundException);
       try {
         guard.canActivate(context);

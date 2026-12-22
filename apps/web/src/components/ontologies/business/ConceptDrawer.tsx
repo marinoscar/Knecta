@@ -40,6 +40,7 @@ import { ConceptDataTab } from './ConceptDataTab';
 import { ConceptYamlTab } from './ConceptYamlTab';
 import { ConceptMappingEditor } from './ConceptMappingEditor';
 import { DownloadMenu } from './DownloadMenu';
+import { useGraphFullscreenContext } from './graphFullscreen';
 import type { DownloadChoice } from './downloads';
 
 /** Width of the drawer from `sm` up. */
@@ -133,7 +134,10 @@ export function ConceptDrawer({
   reloadKey = 0,
 }: ConceptDrawerProps) {
   const open = conceptName !== null;
+  // Full screen (#467): over the right edge from top to bottom; a bottom sheet on a phone.
+  const fullscreen = !!useGraphFullscreenContext()?.active;
   const { isPhone } = useBreakpoint();
+  const sheet = fullscreen && isPhone;
   // Editing needs a larger screen: on a phone nothing in the drawer opens an editor.
   const canEdit = canWrite && !isPhone;
   const [detail, setDetail] = useState<ConceptDetail | null>(null);
@@ -239,7 +243,7 @@ export function ConceptDrawer({
 
   return (
     <Drawer
-      anchor="right"
+      anchor={sheet ? 'bottom' : 'right'}
       variant="persistent"
       open={open}
       PaperProps={{
@@ -249,9 +253,11 @@ export function ConceptDrawer({
         sx: {
           width: { xs: '100%', sm: CONCEPT_DRAWER_WIDTH },
           maxWidth: '100%',
-          top: { xs: PHONE_APP_BAR_HEIGHT, sm: APP_BAR_HEIGHT },
-          bottom: aboveBottomBar(),
-          height: 'auto',
+          ...(sheet
+            ? { top: 'auto', bottom: 0, height: '72%', borderTopLeftRadius: 16, borderTopRightRadius: 16 }
+            : fullscreen
+              ? { top: 0, bottom: 0, height: 'auto' }
+              : { top: { xs: PHONE_APP_BAR_HEIGHT, sm: APP_BAR_HEIGHT }, bottom: aboveBottomBar(), height: 'auto' }),
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',

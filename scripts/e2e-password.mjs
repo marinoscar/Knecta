@@ -8,8 +8,8 @@
 //   xvfb-run -a node scripts/e2e-password.mjs --build    # rebuild the API and the web app first
 //
 // The stack: a fresh PostgreSQL database (migrated and seeded), the built API
-// (`apps/api/dist`, AUTH_PASSWORD_ENABLED=true, no single sign-on provider,
-// INITIAL_ADMIN_AUTH=password) and the built web app (`apps/web/dist`) served
+// (`apps/api/dist`, no single sign-on provider so password sign-in is forced
+// on (#477), INITIAL_ADMIN_AUTH=password) and the built web app (`apps/web/dist`) served
 // with `/api` proxied to the API, as nginx does. Neo4j is not needed to sign in,
 // so a preload (scripts/e2e/stub-neo4j.cjs) answers the API's start-up check.
 //
@@ -133,13 +133,13 @@ async function startApi() {
     ENCRYPTION_KEY: 'e2e-password-encryption-key-32by',
     LOG_LEVEL: 'debug',
     OTEL_ENABLED: 'false',
-    AUTH_PASSWORD_ENABLED: 'true',
     INITIAL_ADMIN_AUTH: 'password',
     INITIAL_ADMIN_EMAIL: ADMIN_EMAIL,
     INITIAL_ADMIN_PASSWORD: ADMIN_PASSWORD,
   };
   // No provider: nothing the developer's shell or an .env.test set may switch one on.
-  for (const key of ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'MICROSOFT_CLIENT_ID', 'MICROSOFT_CLIENT_SECRET', 'DATABASE_URL']) delete apiEnv[key];
+  // AUTH_PASSWORD_ENABLED is retired (#477): cleared so a stray value changes nothing.
+  for (const key of ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'MICROSOFT_CLIENT_ID', 'MICROSOFT_CLIENT_SECRET', 'DATABASE_URL', 'AUTH_PASSWORD_ENABLED']) delete apiEnv[key];
   apiProcess = spawn(process.execPath, ['-r', join(root, 'scripts/e2e/stub-neo4j.cjs'), 'dist/main.js'], {
     cwd: apiDir,
     env: apiEnv,
