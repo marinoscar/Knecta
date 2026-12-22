@@ -7,6 +7,7 @@
 import { z } from 'zod';
 import type { OSIAIContext, OSIDataset, OSIField } from '../osi/types';
 import type { ColumnProfile, TableProfile } from '../profile/table-profile';
+import { resolveTimeFlag } from '../utils/time-flag';
 
 export const MAX_SYNONYMS = 10;
 export const MAX_SYNONYM_LENGTH = 100;
@@ -158,7 +159,8 @@ export interface NeedsReview {
  * Build the Ossie dataset of a table from its profile and the merged answers
  * of its batches. Every column becomes exactly one field, in column order.
  * `is_time` is true for a date or time type, or for a text column with a
- * detected date format when the model says so; nothing else. A column the
+ * detected date format when the model says so; nothing else (`resolveTimeFlag`,
+ * the rule `repair_model` also follows). A column the
  * profile found empty in every row gets the fixed description and is listed
  * for review. Pure.
  */
@@ -172,7 +174,7 @@ export function buildDataset(
 
   const fields: OSIField[] = profile.columns.map((col: ColumnProfile) => {
     const a = byName.get(col.name.toLowerCase());
-    const isTime = col.kind === 'temporal' || (!!col.dateFormat && !!a?.is_time);
+    const isTime = resolveTimeFlag(a?.is_time, { temporalType: col.kind === 'temporal', dateFormat: !!col.dateFormat });
     let description = cleanText(a?.description);
     if (col.allEmpty === true) {
       description = ALL_EMPTY_DESCRIPTION;
