@@ -66,6 +66,9 @@ import { DatasetDetail, type FailedTable } from './DatasetDetail';
 import { DatasetEditDialog } from './DatasetEditDialog';
 import { AcceptAllDialog } from './AcceptAllDialog';
 import { BulkSynonymsDialog } from './BulkSynonymsDialog';
+import { ContextButton } from '../context/ContextButton';
+import { GenerationContextDialog } from '../context/GenerationContextDialog';
+import { useModelContextInfo } from '../context/modelContextInfo';
 import { synonymCoverage } from './synonymCoverage';
 import { MAX_BULK_SYNONYM_FIELDS } from '../../../services/semanticModelBulkSynonyms';
 import { FieldPanel } from './FieldPanel';
@@ -170,6 +173,11 @@ export function DatasetsReviewTab({
   /** SMS.4: the bulk synonym dialog, and the banner hidden for this visit. */
   const [bulkSynonyms, setBulkSynonyms] = useState(false);
   const [synonymBannerHidden, setSynonymBannerHidden] = useState(false);
+  /** SMS.4: the context of the bulk request only (null: the model's saved context), as in SuggestionPanel. */
+  const [synonymContext, setSynonymContext] = useState<string | null>(null);
+  const [synonymContextOpen, setSynonymContextOpen] = useState(false);
+  const [synonymAskAgain, setSynonymAskAgain] = useState(0);
+  const contextInfo = useModelContextInfo();
   const dirty = useRef(false);
   const dsRequest = useRef(0);
   const fieldRequest = useRef(0);
@@ -436,6 +444,7 @@ export function DatasetsReviewTab({
 
   const openBulkSynonyms = async () => {
     if (!(await guard())) return;
+    setSynonymContext(null);
     setBulkSynonyms(true);
   };
 
@@ -739,6 +748,9 @@ export function DatasetsReviewTab({
           modelVersion={modelVersion}
           document={document}
           fieldCount={Math.min(coverage.fields, MAX_BULK_SYNONYM_FIELDS)}
+          contextControl={<ContextButton overridden={synonymContext !== null} onClick={() => setSynonymContextOpen(true)} />}
+          context={synonymContext ?? undefined}
+          refreshKey={synonymAskAgain}
           onClose={() => setBulkSynonyms(false)}
           onSaved={(result) => {
             setBulkSynonyms(false);
@@ -753,6 +765,27 @@ export function DatasetsReviewTab({
             setBulkSynonyms(false);
             setReloadKey((k) => k + 1);
             onReload();
+          }}
+        />
+      )}
+
+      {bulkSynonyms && (
+        <GenerationContextDialog
+          open={synonymContextOpen}
+          modelId={modelId}
+          modelName={contextInfo?.modelName}
+          purpose="request"
+          override={synonymContext}
+          modelVersion={contextInfo?.modelVersion ?? modelVersion}
+          canEdit
+          saveNow
+          onClose={() => setSynonymContextOpen(false)}
+          onSaved={(ctx) => contextInfo?.onContextSaved(ctx)}
+          onApply={({ override: next }) => {
+            setSynonymContextOpen(false);
+            // Same context as before: ask again anyway, so the person sees the result of their choice
+            if (next === synonymContext) setSynonymAskAgain((n) => n + 1);
+            else setSynonymContext(next);
           }}
         />
       )}

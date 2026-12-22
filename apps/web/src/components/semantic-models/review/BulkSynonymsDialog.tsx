@@ -16,9 +16,9 @@
  * standard sentence with Reload; 429 says how long to wait; 502 (every batch
  * failed) shows an error with Retry.
  *
- * `contextControl` is rendered next to the mode switch (the Context button of
- * #462 plugs in there); `context`, when defined, overrides the saved
- * generation context for the request.
+ * `contextControl` is rendered next to the mode switch (the Datasets tab puts
+ * the SMS.3 Context button there); `context`, when defined, overrides the
+ * saved generation context for the request, and a change asks again.
  *
  * Phone (below `sm`): a full-screen dialog, rows stacked, 44 px targets.
  */
@@ -114,6 +114,8 @@ export interface BulkSynonymsDialogProps {
   contextControl?: ReactNode;
   /** Overrides the saved generation context for the request when defined ("" = none). */
   context?: string;
+  /** Changing it asks for suggestions again (the same context applied twice). */
+  refreshKey?: number;
   onClose: () => void;
   onSaved: (result: AddSynonymsResult) => void;
   /** Load the latest model (after a stale-version answer). */
@@ -131,6 +133,7 @@ export function BulkSynonymsDialog({
   datasets,
   contextControl,
   context,
+  refreshKey = 0,
   onClose,
   onSaved,
   onReload,
@@ -211,7 +214,7 @@ export function BulkSynonymsDialog({
       .finally(() => {
         if (id === request.current) setLoading(false);
       });
-  }, [open, modelId, mode, context, datasetsKey, attempt]);
+  }, [open, modelId, mode, context, datasetsKey, attempt, refreshKey]);
 
   const toggle = useCallback((key: string, on: boolean) => {
     choices.current.set(key, on);
