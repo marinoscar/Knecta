@@ -45,8 +45,10 @@ export const seedBusinessSchema = z.preprocess((v) => v ?? {}, z.object({
    * one exists). `add_missing`: add concepts only for datasets that no
    * concept maps to. `fill_domains` (SMQ.20): give concepts without a domain
    * the domain of their one mapped dataset; nothing else changes.
+   * `map_unmapped` (#508): give entity concepts that have no mapping the
+   * mapping the seed produces for them; nothing else changes.
    */
-  mode: z.enum(['initial', 'add_missing', 'fill_domains']).default('initial'),
+  mode: z.enum(['initial', 'add_missing', 'fill_domains', 'map_unmapped']).default('initial'),
 }));
 
 /** Loose on the domain name on purpose: the service answers 422 `DOMAIN_NAME_INVALID`. */

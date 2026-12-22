@@ -320,10 +320,12 @@ export class BusinessOntologyController {
   @ApiOperation({
     summary: 'Seed a draft business model from the semantic model (ontologies:write)',
     description:
-      'Deterministic, no model call: one EntityType per dataset, a ValueType and an attribute per field, identify_by from the primary key, a link per relationship, one concept mapping per keyed dataset. Seeded concepts are drafts (origin seeded, review_status draft). mode=initial (default) answers 409 when the ontology already has a business model; mode=add_missing adds concepts only for datasets that no concept maps to and never changes a stored concept. A dataset with a domain in the semantic model gives its entity concept knecta:domain. mode=fill_domains seeds nothing: each entity concept without a domain whose mapping reads exactly one dataset takes that dataset\'s domain, and answers { mode, dryRun, filled, alreadyAssigned, noDatasetDomain, layerVersion }; a concept that has a domain is never changed. Audited as ontology.business_seeded or ontology.business_domains_filled (counts only).',
+      'Deterministic, no model call: one EntityType per dataset, a ValueType and an attribute per field, a link per relationship, one concept mapping per dataset. The key of a concept (identify_by) is the primary key of the dataset, else one of its unique_keys (one that a relationship points at first), else the to_columns that most relationships into the dataset name; a dataset with none of these is mapped by row identity (every field, no identify_by), and only a dataset without fields is left unmapped. datasets[].keySource says which: primary_key, unique_key, relationship, row or none. Seeded concepts are drafts (origin seeded, review_status draft). mode=initial (default) answers 409 when the ontology already has a business model; mode=add_missing adds concepts only for datasets that no concept maps to and never changes a stored concept. A dataset with a domain in the semantic model gives its entity concept knecta:domain. mode=fill_domains seeds nothing: each entity concept without a domain whose mapping reads exactly one dataset takes that dataset\'s domain, and answers { mode, dryRun, filled, alreadyAssigned, noDatasetDomain, layerVersion }; a concept that has a domain is never changed. mode=map_unmapped seeds nothing: each entity concept that has no concept mapping at all takes the mapping the seed gives the concept of the same name, when every relationship that mapping names still exists on it (identify_by is set only when the concept has none), and answers { mode, mapped: [{ concept, dataset, keySource }], skipped: [{ concept, reason }], layerVersion } with reason no_matching_dataset or relationships_changed; a concept that has a mapping is never changed, nothing else of a concept changes, and nothing is written when there is nothing to map. Audited as ontology.business_seeded or ontology.business_domains_filled (counts only).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 201, description: '{ mode, added, datasets: [{ dataset, concept?, mapped, skipped? }], warnings, layerVersion }' })
+  @ApiResponse({ status: 201, description:
+      '{ mode, added, datasets: [{ dataset, concept?, mapped, keySource?, skipped? }], warnings, layerVersion }; mode=fill_domains: { mode, dryRun, filled, alreadyAssigned, noDatasetDomain, layerVersion }; mode=map_unmapped: { mode, mapped: [{ concept, dataset, keySource }], skipped: [{ concept, reason }], layerVersion }',
+  })
   @ApiResponse({ status: 400, description: 'The linked semantic model has no data' })
   @ApiResponse({ status: 409, description: 'A business model exists (mode initial)' })
   @ApiResponse(PROBLEMS_422)
@@ -334,6 +336,7 @@ export class BusinessOntologyController {
     @CurrentUser('id') userId: string,
   ) {
     if (dto.mode === 'fill_domains') return this.seeder.fillDomains(id, userId);
+    if (dto.mode === 'map_unmapped') return this.seeder.mapUnmapped(id, userId);
     return this.seeder.seedOntology(id, dto.mode ?? 'initial', userId);
   }
 

@@ -364,15 +364,22 @@ export class BusinessOntologyService {
    * concepts, through the same validation and transaction as every write.
    * `replace` stores the documents as the layer; `add_missing` only adds
    * concepts (and their mappings) whose names do not exist yet.
+   * `map_unmapped` (#508) adds nothing: each given concept mapping is stored
+   * only while its stored entity concept has no mapping, and the `identify_by`
+   * of the given concept of the same name only while the stored one has none.
+   * Nothing else of a stored concept changes (it keeps its origin and review
+   * status), and a concept that has a mapping is never touched.
    */
   async seed(
     ontologyId: string,
-    documents: { ontology: OntologyDocument; mapping?: MappingDocument },
-    mode: 'replace' | 'add_missing',
+    documents: { ontology: Pick<OntologyDocument, 'concepts'> & Partial<OntologyDocument>; mapping?: MappingDocument },
+    mode: 'replace' | 'add_missing' | 'map_unmapped',
     userId: string | null,
   ): Promise<WriteResult> {
     const result = await this.write(ontologyId, { userId, origin: 'seeded', reviewStatus: 'draft' }, (layer) =>
-      this.importMutation(layer, documents.ontology, documents.mapping, mode === 'replace' ? 'replace' : 'merge', mode === 'add_missing'),
+      mode === 'map_unmapped'
+        ? this.mapUnmappedMutation(layer, documents.ontology.concepts, documents.mapping?.concept_mappings ?? [])
+        : this.importMutation(layer, documents.ontology, documents.mapping, mode === 'replace' ? 'replace' : 'merge', mode === 'add_missing'),
     );
     await this.audit(userId, 'ontology.business_seeded', ontologyId, {
       ontologyId,
@@ -613,6 +620,25 @@ export class BusinessOntologyService {
   // -------------------------------------------------------------------------
   // The write path
   // -------------------------------------------------------------------------
+
+  /** `seed` in mode `map_unmapped`: mappings (and `identify_by`) for stored entity concepts that have neither. */
+  private mapUnmappedMutation(
+    layer: BusinessLayer,
+    keyed: Array<Pick<ConceptDocument, 'name' | 'identify_by'>>,
+    incoming: ConceptMapping[],
+  ): Mutation {
+    const unmapped = new Set(layer.concepts.filter((c) => c.document.type === 'EntityType' && c.mapping === null).map((c) => c.name));
+    const accepted = new Map<string, ConceptMapping>();
+    for (const cm of incoming) if (unmapped.has(cm.concept) && !accepted.has(cm.concept)) accepted.set(cm.concept, clone(cm));
+    const identifyBy = new Map(keyed.filter((c) => (c.identify_by ?? []).length > 0).map((c) => [c.name, c.identify_by as string[]]));
+    const concepts = layer.document.concepts.map((c) => {
+      const key = accepted.has(c.name) && (c.identify_by ?? []).length === 0 ? identifyBy.get(c.name) : undefined;
+      return key ? { ...c, identify_by: [...key] } : c;
+    });
+    const order = new Map(layer.document.concepts.map((c, i) => [c.name, i]));
+    const mappings = [...layer.mappings, ...accepted.values()].sort((a, b) => (order.get(a.concept) ?? 0) - (order.get(b.concept) ?? 0));
+    return { ontology: { ...layer.document, concepts }, mappings };
+  }
 
   private importMutation(
     layer: BusinessLayer,
