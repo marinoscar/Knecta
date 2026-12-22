@@ -700,7 +700,9 @@ describe('NewSemanticModelPage', () => {
       render(<NewSemanticModelPage />);
 
       expect(await screen.findByRole('textbox', { name: /model name/i })).toHaveValue('Retail sales');
-      expect(screen.getByRole('textbox', { name: /instructions for the agent/i })).toHaveValue('Amounts are in cents.');
+      expect(screen.getByRole('textbox', { name: /generation context/i })).toHaveValue('Amounts are in cents.');
+      // SMS.3: the text is saved as the model's generation context
+      expect(screen.getByText(/Saved as the model's generation context: every AI run and suggestion on this model reads it/)).toBeInTheDocument();
       await waitFor(() => expect(screen.getByText('• 2 table(s)')).toBeInTheDocument());
       expect(screen.getByText('retail')).toBeInTheDocument();
     });

@@ -406,6 +406,13 @@ export const handlers = [
     });
   }),
 
+  // SMS.1 generation context: none saved by default
+  http.get(`${API_BASE}/semantic-models/:id/context`, ({ params }) => {
+    return HttpResponse.json({
+      data: { semanticModelId: params.id, context: null, length: 0, createdBy: null, updatedBy: null, updatedAt: null, modelVersion: 1 },
+    });
+  }),
+
   http.get(`${API_BASE}/semantic-models/:id/elements`, () => {
     return HttpResponse.json({ data: { items: [], total: 0, page: 1, pageSize: 50, totalPages: 0, modelVersion: 1 } });
   }),
