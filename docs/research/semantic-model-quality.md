@@ -349,13 +349,15 @@ Added on 2026-12-21 (issues SMQ.19 to SMQ.21). The aim: generation suggests a do
 
 **Suggestion at generation (SMQ.19).**
 
-1. **Step 1, deterministic.** Each business schema of the database is a candidate domain. Technical tables (migrations, audit, staging, logs) are left unassigned.
-2. **Step 2, one structured-output call** in a phase named `domains`. The model may keep a schema domain, rename it, split it by meaning, merge two, or leave a dataset unassigned. The result has from 2 to `semanticModel.domains.max` (12) domains and a short reason per dataset. The prompt carries dataset names, descriptions and field names, never sample values. Code sanitises the output: every dataset must exist, names are trimmed and de-duplicated, and the count is capped. When the call fails or returns nothing valid, the schema domains from step 1 are used and the fallback is recorded on the run report.
+1. **Step 1, deterministic.** Each business schema of the database is a candidate domain. Technical tables (migrations, audit, logs, version stamps; matched by name) are left unassigned.
+2. **Step 2, one structured-output call** in a phase named `domains`. The model may keep a schema domain, rename it, split it by meaning, merge two, or leave a dataset unassigned. The result has from 2 to `semanticModel.domains.max` (12) domains and a short reason per dataset. The prompt carries dataset names, labels, schemas, the first sentence of each description and the proven relationships, never field names or sample values. Code sanitises the output: every dataset must exist, names are trimmed and de-duplicated, and the count is capped. When the call fails or returns nothing valid, the schema domains from step 1 are used and the fallback is recorded on the run report.
 
 **Storage.** In the semantic model's Knecta extension data, so the Ossie document stays valid:
 
 - Model level: `domains: [{ name, description, origin: schema|ai|user, status: suggested|accepted|edited }]`.
-- Dataset level: `domain: { name, reason, confidence }`.
+- Dataset level: `domain` (the domain name, a string) and `domain_reason` (one sentence). There is no confidence value.
+
+These keys are display-only (`KNECTA_DISPLAY_ONLY_KEYS`): they are left out of the model hash, the element content and the inline shape, so they never reach the ontology graph or a prompt, and a domain change never makes an ontology out of date.
 
 An accepted or edited domain is never overwritten by regeneration.
 
