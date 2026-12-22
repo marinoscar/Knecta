@@ -231,6 +231,16 @@ No gradients, no washes and no left-border "accent" cards. A surface stands out 
 - Disabled: MUI defaults. Prefer hiding over disabling when the user can never enable the control.
 - Loading: skeleton on first load only (§8.7). Spinners only for full-screen auth transitions.
 
+### 3.6 Scrollbars
+
+Scrollbars are styled once, for the page and every scrolling panel: `scrollbarStyles` in `apps/web/src/theme/index.ts`, a `MuiCssBaseline` override (§4.3). No component styles its own scrollbar.
+
+- A 10 px bar whose thumb reads 6 px, rounded, on a transparent track, with no arrow buttons.
+- The thumb is 50% of the text colour (3.3:1 or better on the ground and on the surface in both modes), 65% on hover and 80% while dragged.
+- `color-scheme` follows the mode, so native controls do too.
+- Firefox gets `scrollbar-width: thin` and `scrollbar-color`, behind `@supports not selector(::-webkit-scrollbar)`.
+- Where a browser draws overlay scrollbars and ignores these rules (phones), nothing changes. A desktop browser that honours `::-webkit-scrollbar` draws this bar instead of the system's overlay one (macOS included), so it is always visible there.
+
 ---
 
 ## 4. Theme code and fonts
@@ -300,7 +310,7 @@ export const DISPLAY_FONT = '"Space Grotesk", "Inter", "Helvetica Neue", Arial, 
 ### 4.3 `src/theme/index.ts`
 
 ```ts
-import { createTheme } from '@mui/material/styles';
+import { alpha, createTheme } from '@mui/material/styles';
 import type { Components, Theme, ThemeOptions } from '@mui/material/styles';
 
 import { BRAND, DISPLAY_FONT } from './brand';
@@ -336,12 +346,40 @@ function componentOverrides(mode: Mode): Components<Theme> {
   };
 }
 
-/** The brand on top of the base: Space Grotesk display headings and the AppBar's hairline in the divider colour. */
+/** Thin, rounded scrollbars for the page and every scrolling panel (§3.6). */
+function scrollbarStyles(theme: Theme) {
+  const thumb = alpha(theme.palette.text.primary, 0.5);
+  const thumbHover = alpha(theme.palette.text.primary, 0.65);
+  const thumbActive = alpha(theme.palette.text.primary, 0.8);
+  return {
+    html: { colorScheme: theme.palette.mode },
+    '*::-webkit-scrollbar': { width: 10, height: 10 },
+    '*::-webkit-scrollbar-track': { backgroundColor: 'transparent' },
+    '*::-webkit-scrollbar-corner': { backgroundColor: 'transparent' },
+    '*::-webkit-scrollbar-button': { display: 'none' },
+    // A 10 px bar with a 2 px transparent border: the thumb reads 6 px wide.
+    '*::-webkit-scrollbar-thumb': {
+      backgroundColor: thumb,
+      borderRadius: 8,
+      border: '2px solid transparent',
+      backgroundClip: 'content-box',
+    },
+    '*::-webkit-scrollbar-thumb:hover': { backgroundColor: thumbHover },
+    '*::-webkit-scrollbar-thumb:active': { backgroundColor: thumbActive },
+    // Firefox. In Chromium the standard properties would replace the pseudo-elements above, hence the guard.
+    '@supports not selector(::-webkit-scrollbar)': {
+      '*': { scrollbarWidth: 'thin', scrollbarColor: `${thumb} transparent` },
+    },
+  };
+}
+
+/** The brand on top of the base: Space Grotesk display headings, the AppBar's hairline in the divider colour, the scrollbars. */
 function brandTypography(theme: Theme): Theme {
   const heading = { fontFamily: DISPLAY_FONT, fontWeight: 700, letterSpacing: '-0.01em' };
   return createTheme(theme, {
     typography: { h1: heading, h2: heading, h3: heading, h4: heading },
     components: {
+      MuiCssBaseline: { styleOverrides: scrollbarStyles(theme) },
       MuiAppBar: {
         styleOverrides: {
           root: {
@@ -397,6 +435,7 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 
 - [ ] The app renders in both modes with the colours of §2.
 - [ ] `h1`–`h4` render in Space Grotesk, body text in Inter.
+- [ ] The page and its scrolling panels show the scrollbars of §3.6 in both modes.
 - [ ] No hex remains in `src/theme/` outside `brand.ts` and the two `#ffffff` literals in `index.ts`.
 - [ ] Fonts load from your own origin (check the Network tab: no `fonts.googleapis.com`).
 
@@ -640,7 +679,7 @@ Contract (`ShellBottomNav.tsx`):
 
 The variant is reset when the page unmounts. The bottom padding that clears the phone bar applies in both variants.
 
-A full-bleed page fills the window exactly and only its inner region scrolls. Use the constants from `ui/bottomBar.ts` (`APP_BAR_HEIGHT = 64`, `BOTTOM_BAR_HEIGHT = 56`, `SAFE_AREA_BOTTOM = 'env(safe-area-inset-bottom, 0px)'`, `aboveBottomBar(gap)`):
+A full-bleed page fills the window exactly and only its inner region scrolls. Use the constants from `ui/bottomBar.ts` (`APP_BAR_HEIGHT = 64`, `BOTTOM_BAR_HEIGHT = 56`, `SAFE_AREA_BOTTOM = 'env(safe-area-inset-bottom, 0px)'`, `aboveBottomBar(gap)`). The inner region's scrollbar comes from the theme (§3.6):
 
 ```ts
 // DataAgentPage.tsx: phone app bar = theme toolbar height (56) + the bar's 1 px border
@@ -1281,15 +1320,26 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 
 ### 9.5 Chat (Data Agent): full-bleed
 
-`/agent/:id`. `useShellMainVariant('full-bleed')`, window-filling height (§6.8). Left, from `md` up: the chat list as a rail panel (surface, right divider, own scroll, `<nav aria-label="Conversations">`). Right: the header, the thread (which alone scrolls) and the docked composer pinned below it (`flex: none`, never absolutely positioned over the thread), its scope fixed to the chat's ontology (§9.6a). Errors in a collapsing `ErrorBanner` strip. A chat is started from home, never from this screen: "New question" goes to `/`.
+`/agent/:id`. `useShellMainVariant('full-bleed')`, window-filling height (§6.8). Left, from `md` up: the chat list as a rail panel (surface, right divider, own scroll, `<nav aria-label="Conversations">`), which can be hidden (below). Right: the header, the thread (which alone scrolls) and the docked composer pinned below it (`flex: none`, never absolutely positioned over the thread), its scope fixed to the chat's ontology (§9.6a). Errors in a collapsing `ErrorBanner` strip. A chat is started from home, never from this screen: "New question" goes to `/`.
 
 **Chat header** (`components/data-agent/ChatHeader.tsx`):
 
 - The chat's title as the page's `<h1>` (two lines, then truncated), then "Asking {ontology} · started {when}"; the ontology name is a link.
 - Labelled **Insights** (a toggle, `aria-pressed`) and **Share** buttons, then a **More** menu (`aria-label="More actions"`): Rename, Preferences, Delete. No delete control sits outside the menu, and Delete confirms through `useConfirm` ("Delete conversation?").
 - Below `sm`, Insights and Share move into the More menu. Below `md`, where there is no rail, a back arrow ("Back to chats") leads to `/agent`.
+- While the chat list is hidden, a **Show chat list** button leads the header, before the title.
 
 **Chat list** (`ChatSidebar.tsx`): "New question", a search field over the listed chats, chats grouped by date, and "All chats" at the foot. Each row is the title and one status line: the ontology, then the outcome of the last answer in words (Running, Deep research running, Answered, Answered with its number of caveats, Verified answer, Could not answer, Needs your reply, Failed), coloured only for a failure or running research. The words are shared with home (`utils/chatOutcome.ts`) and never come from the message text. Each row has a menu (Rename, Delete with confirmation) that appears on hover and on keyboard focus, and is always visible on a touch screen.
+
+**Hiding the chat list** (beside an open chat, from `md` up):
+
+- **Hide chat list** is a chevron icon button beside "New question" at the top of the list. **Show chat list** is its counterpart in the chat header; while the chat is loading or has failed to load, it sits at the top left of the pane.
+- Both are 44 px, have a tooltip and an `aria-label` with the same words, and carry `aria-expanded`. "Hide chat list" points at the list with `aria-controls`.
+- A hidden list is not rendered, and the thread takes its width.
+- After a toggle, focus moves to the other button. It never moves on first load.
+- The choice is kept per browser in `localStorage` as `knecta.dataAgent.chatListCollapsed` (`useChatListPreference`, `components/data-agent/chatListPreference.ts`). Absent means shown.
+- Below `md` nothing changes. With no chat open, the list always shows.
+- `scripts/ux-screens/web.mjs` includes a shot with the list hidden.
 
 <table>
 <tr>
@@ -1653,7 +1703,7 @@ Navigation names: use the **full label** (Chats, Semantic models, Data import, A
 
 - **Contrast:** at least 4.5:1 for text in both modes (§2.3).
 - **Focus:** always visible. Rail rows, the brand button and the rail toggle use a 2 px primary outline. Table rows that open on click are focusable (`tabIndex 0`) and show a 2 px primary outline on `:focus-visible`.
-- **Names:** every icon-only button has an `aria-label`: `toggle theme`, `Account menu`, `Back`, `More`, `More destinations`, `Collapse navigation` / `Expand navigation`, `Clear settings search`, and item-specific ones (`Delete connection {name}`).
+- **Names:** every icon-only button has an `aria-label`: `toggle theme`, `Account menu`, `Back`, `More`, `More destinations`, `Collapse navigation` / `Expand navigation`, `Hide chat list` / `Show chat list`, `Clear settings search`, and item-specific ones (`Delete connection {name}`).
 - **Landmarks:** `<nav aria-label="Main navigation">` (rail and bottom bar, never both), `Console navigation` in console mode, `Conversations` in chat. One `<h1>` per page (from `PageHeader` or `AuthCard`; home and a chat draw their own); card titles are `<h2>`; hub card names `<h3>`.
 - **Current page:** rail rows and More-sheet rows carry `aria-current="page"`.
 - **Live regions:** `EmptyState` and loading skeletons use `role="status"`; `ErrorBanner` uses `role="alert"`; the hub's no-match line uses `role="status"`.
@@ -2151,6 +2201,7 @@ For every UI change:
 - [ ] Touch targets ≥ 44 px below 600 px
 - [ ] Checked at 360 / 390 / 768 / 900 / 1024 / 1440 px, light and dark
 - [ ] Text contrast ≥ 4.5:1 (token pairs of §2.3)
+- [ ] No component styles its own scrollbar (§3.6)
 - [ ] Copy follows §10.2
 - [ ] New settings are cards in a registry, with the permission the API enforces (§7.5)
 - [ ] New destinations are in `NAVIGATION` only
