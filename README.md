@@ -107,7 +107,7 @@ Details: [docs/specs/DATA_AGENT_RESEARCH.md](docs/specs/DATA_AGENT_RESEARCH.md).
 - **Import and export** [Apache Ossie](https://github.com/apache/ossie) documents as YAML or JSON.
 - **Built for large models**: screens load slices, so an ontology can hold thousands of concepts.
 - A draft model is seeded from the semantic model. Only people with write access change it.
-- Using business concepts in the Data Agent's grounding is **off by default** (`dataAgent.businessOntology.enabled`).
+- The Data Agent always uses the business concepts that match a question.
 
 Details: [docs/specs/ONTOLOGY.md](docs/specs/ONTOLOGY.md) and [docs/ONTOLOGY-EXPERIENCE.md](docs/ONTOLOGY-EXPERIENCE.md).
 

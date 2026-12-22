@@ -82,7 +82,7 @@ flowchart TD
 |---|---|---|---|---|
 | 0 Starting concepts | Question, ontology | Top concepts with definitions | Code. `BusinessSearchService.search`: one embedding call, no chat model | 10 concepts |
 | 1 Scope | Question, conversation context, preferences, business model summary (domains with counts), starting concepts | `ResearchBrief`, stored at `metadata.research.brief`, event `research_brief` | Model: a bounded tool loop over the concept tools (section 4), then one structured call. Code afterwards: drops anything no tool returned (`brief.dropped`), sets each concept's `status`, `definition` and `source` from the read service (`deriveStatus`), synthesizes a sub-question if there is none, ends with `cannotAnswer` if no measure or entity concept has data | `maxConceptToolCalls` tool calls, 6 model turns, `maxSubQuestions` sub-questions |
-| 2 Locate | One sub-question, its concepts, datasets of findings it depends on | `LocatedSubQuestion`: concepts, mappings, datasets, metrics, join status, warnings; stored at `metadata.research.located[]` | Code only. `GroundingService.buildContextPackForSubQuestion` (one embedding call, no chat model) adds the datasets each concept maps to (reason `concept:<name>`) whatever `businessOntology.enabled` says | none of its own |
+| 2 Locate | One sub-question, its concepts, datasets of findings it depends on | `LocatedSubQuestion`: concepts, mappings, datasets, metrics, join status, warnings; stored at `metadata.research.located[]` | Code only. `GroundingService.buildContextPackForSubQuestion` (one embedding call, no chat model) adds the datasets each concept maps to (reason `concept:<name>`) | none of its own |
 | 3 Investigate | Located sub-question, findings it depends on | Raw finding: query specs, step results, verification report, routing, caveats, `cannotAnswer` | Model: the Standard Router, SQL Builder and repair calls inside the sub-run. Code: validation, execution, verification, row cap | `maxQueries`, `maxLlmCalls`, `maxParallel`, `intermediateRowCap`, one repair per query |
 | 3a Combine | A dependent sub-question and its dependencies' results | A finding computed from earlier findings | Push down first: the sub-run's prompt receives the dependencies' SQL as CTEs. DuckDB only when a dependency was produced by DuckDB or push-down failed validation twice: one model-written statement over `finding_<id>` tables of complete rows (#345) | `intermediateRowCap`; a truncated input makes the sub-question `not_answerable` with reason `input_truncated` |
 | 3b Reflect | Brief, findings so far (short statements, status, row counts), at most 20 rows of the latest result | `continue`, `add`, `drop` or `stop` | Model: one structured call (`research_reflect`, low effort) | one call per sub-run or batch |
@@ -884,7 +884,7 @@ When `analyzeSql` returns `parsed: true` for the statement that ran (after any r
 
 ### What comes from the concept mapping
 
-Only in a research run, or when `dataAgent.businessOntology.enabled` is on; empty arrays otherwise.
+Only in a research run, or when the pack carries business concepts; empty arrays otherwise.
 
 - `concepts` (name, definition, the rules applied) and `mappings` (concept, dataset, fields) come from the located sub-question (`metadata.research.located`), read from the business layer in code.
 - `path` is the business sentences of the relationships between the concepts, from the Ossie verbalizations.

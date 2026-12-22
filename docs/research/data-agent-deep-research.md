@@ -2,6 +2,8 @@
 
 This is the research record behind the deep research mode of the Data Agent (epic [#333](https://github.com/marinoscar/Knecta/issues/333)). It keeps the audit, the desk research, the comparison with other products and the decisions as they were when the epic was opened. It is a record, not a specification. How the agent behaves today is in [DATA_AGENT.md](../specs/DATA_AGENT.md). The target design in this document is a proposal. Nothing in it is built. It follows the shape of [data-agent-v2.md](data-agent-v2.md) and [ontology-landscape-2026-12.md](ontology-landscape-2026-12.md).
 
+**Note (2026-12-22).** The setting `dataAgent.businessOntology.enabled` was removed in #538. The Data Agent now always grounds on business concepts. What this record says about that switch describes the state at the study date.
+
 This file is the single record for epic #333 (https://github.com/marinoscar/knecta/issues/333). The epic is the plan, this file is the reasoning. Rules live in `AGENTS.md` and the specs.
 
 **What each date and commit refers to**
@@ -85,7 +87,7 @@ flowchart TD
 
 An analytical question goes Router, Planner, grounding per step, SQL Builder, Executor, Verifier, Explainer. The plan and every query are written before any result is seen. Code: `apps/api/src/data-agent/agent/` (`graph.ts`, `agent.service.ts`, `nodes/*.node.ts`, `utils/`, `verification/`) and `apps/api/src/ontologies/grounding/`.
 
-The business ontology (epic #202) holds concepts, relationships with verbalizations, rules and mappings to `dataset.field`, in the Apache Ossie 0.3.0.dev0 shape. Its use at answer time is behind `dataAgent.businessOntology.enabled`, default off (`apps/api/src/common/schemas/settings.schema.ts`, `businessOntologySettingsSchema`).
+The business ontology (epic #202) holds concepts, relationships with verbalizations, rules and mappings to `dataset.field`, in the Apache Ossie 0.3.0.dev0 shape. Its use at answer time is behind `dataAgent.businessOntology.enabled`, default off (`apps/api/src/common/schemas/settings.schema.ts`, `businessOntologySettingsSchema`). (2026-12-22: the switch was removed in #538.)
 
 ### 4.2 Measured results
 
@@ -437,7 +439,7 @@ With `research.enabled` off, the context pack and every prompt of Standard mode 
 
 ## 11. Risks
 
-- **The business layer decides the ceiling.** Concepts are seeded as drafts from the semantic model and largely mirror the tables. Exploring them adds little until people curate concepts, relationships and rules. Epics #308 (semantic model quality) and #167 (business knowledge layer) raise it, so they are prerequisites in practice. `dataAgent.businessOntology.enabled` is off and unmeasured. A community test of a vendor's auto-derived ontology, recorded in [ontology-landscape-2026-12.md](ontology-landscape-2026-12.md), points the same way: an auto-derived ontology barely beat none, and curated rules did much better.
+- **The business layer decides the ceiling.** Concepts are seeded as drafts from the semantic model and largely mirror the tables. Exploring them adds little until people curate concepts, relationships and rules. Epics #308 (semantic model quality) and #167 (business knowledge layer) raise it, so they are prerequisites in practice. `dataAgent.businessOntology.enabled` is off and unmeasured (2026-12-22: the switch was removed in #538; it is still unmeasured). A community test of a vendor's auto-derived ontology, recorded in [ontology-landscape-2026-12.md](ontology-landscape-2026-12.md), points the same way: an auto-derived ontology barely beat none, and curated rules did much better.
 - **Latency and cost.** Unmeasured. The 1 to 4 minute and 10 to 30 call figures are estimates. DA4.19 measures them. The caps in section 10 bound the worst case.
 - **Unmeasured accuracy.** Nothing since Data Agent v2 has a benchmark run (#174 is open). The same will hold here unless the owner provides for a run.
 - **Ossie 0.3.0.dev0 is unreleased and mutable.** Nothing in the active plan depends on its draft query layer. The deferred compiler would follow it in spirit only.
