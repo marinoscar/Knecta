@@ -54,6 +54,7 @@ export type AgentPhasesConfig = Partial<
  * - metrics:       writes model-level metrics (resolved, used from a later SMQ issue)
  * - verifier:      reviews the assembled model
  * - repair:        repairs an element that failed a check (resolved, used from a later SMQ issue)
+ * - domains:       groups the datasets into business domains (SMQ.19, structured output)
  */
 export const SEMANTIC_MODEL_PHASES = [
   'describe',
@@ -61,6 +62,7 @@ export const SEMANTIC_MODEL_PHASES = [
   'metrics',
   'verifier',
   'repair',
+  'domains',
 ] as const;
 
 export type SemanticModelPhase = (typeof SEMANTIC_MODEL_PHASES)[number];
