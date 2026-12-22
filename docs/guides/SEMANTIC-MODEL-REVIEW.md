@@ -1,0 +1,130 @@
+# Review a semantic model: synonyms, descriptions and context
+
+This guide is for the person who reviews a semantic model. It covers four things: AI suggestions for one dataset or field, synonyms for many fields at once, the model's generation context, and **Accept all**.
+
+The technical detail is in [docs/specs/SEMANTIC-MODELS.md](../specs/SEMANTIC-MODELS.md) and [docs/API.md](../API.md). The design mocks are in [docs/ux/mocks/semantic-model-suggestions/](../ux/mocks/semantic-model-suggestions/README.md).
+
+## Before you start
+
+- You need `semantic_models:write` to use **Suggest**, to save, and to accept. Without it you can still read the model and its context.
+- Suggestions call the language model, so they use tokens.
+- Open a model and go to the **Datasets** tab.
+
+## Suggest synonyms or a description
+
+The Data Agent finds a field by its name, description and synonyms. **Suggest** helps you write the last two.
+
+- **For a field:** open the field. **Suggest** is next to **Description** and next to **Synonyms**.
+- **For a dataset:** press **Edit** on the dataset. **Suggest** is next to **Description** and **Synonyms** in that dialog.
+
+On a phone the suggestions open as a sheet from the bottom.
+
+<img src="../ux/screenshots/web-semantic-model-suggest-synonyms-desktop-dark.png" alt="Field panel with suggested synonyms, each with a Grounded or Creative tag, a reason and a tick box, and one disabled because another field uses it" width="100%">
+
+### Grounded or Creative
+
+| Choice | What you get |
+|---|---|
+| **Grounded** (the default) | Suggestions that the name, comments, profile, stored sample values or context support. |
+| **Creative** | The grounded ones, plus business words people may use. The data does not show these, so check them. |
+
+Each suggestion has a **Grounded** or **Creative** tag and a reason. **Again** asks once more.
+
+### Synonyms
+
+- Tick the ones you want, then press **Add selected**.
+- A crossed-out synonym is already used by another dataset or field, as its name, label or synonym. The line under it says **Used by** and names it. You cannot tick it.
+- A synonym that is already in the form says **Already in the form**.
+
+### Descriptions
+
+You get up to three options. Choose one, change the text if you like, then press **Use this description**.
+
+<img src="../ux/screenshots/web-semantic-model-suggest-description-desktop-dark.png" alt="Field panel with three suggested descriptions to choose from and edit" width="100%">
+
+### Nothing is saved until you press Save
+
+A suggestion only fills the form. Press **Save** (or **Save and accept** on a field) to keep it.
+
+- A saved element is marked **edited**. A later regeneration keeps your text and offers its own version as a proposal that you can compare.
+- **Save** does not change the review status. An element that needs review still needs review.
+
+## Synonyms for many fields
+
+When some fields have no synonyms, the **Datasets** tab shows a banner: **N fields in M datasets have no synonyms**. The **X** hides it for this visit.
+
+<img src="../ux/screenshots/web-semantic-model-synonyms-banner-desktop-dark.png" alt="Datasets tab with a banner counting the fields that have no synonyms and a Suggest synonyms button" width="100%">
+
+Press **Suggest synonyms**. Knecta asks for every field with no synonym, at most 200 at a time.
+
+<img src="../ux/screenshots/web-semantic-model-bulk-synonyms-desktop-dark.png" alt="Dialog listing fields by dataset with suggested synonyms as tick boxes, a Grounded or Creative switch and a Save button" width="100%">
+
+- Grounded suggestions start ticked. Creative ones start unticked.
+- Use **All** and **None** on a row, **Select all** and **Select none**, or the **Dataset** filter.
+- **Used by** marks a synonym that is taken. You cannot tick it.
+- **Not covered** lists the fields that got no answer, with the reason.
+- Press **Save N synonyms** to write them in one step.
+
+The saved synonyms are added to each field. The fields are marked edited, so a regeneration keeps them. Their review status does not change. Nothing is written before you press Save.
+
+You can ask for bulk suggestions 5 times a minute.
+
+## Generation context
+
+The generation context is text about your business that the AI reads when it works on this model: what the data is, who uses it, what words mean, how columns are named, what to ignore.
+
+It is used by generation runs, regeneration runs and suggestions. **It is never sent to the Data Agent.** Synonyms and descriptions that you save are part of the model, and the Data Agent does use those.
+
+### Write it when you create the model
+
+The last step of the new model wizard has **Generation context (optional)**, up to 2,000 characters. Knecta saves it as the model's context.
+
+### Read and edit it
+
+Press **Context** in the model header.
+
+<img src="../ux/screenshots/web-semantic-model-context-desktop-dark.png" alt="Generation context dialog showing the saved text, who saved and edited it, and a character count" width="100%">
+
+The dialog shows the text, who saved it, who last edited it and when. **Edit** lets you change it, up to 8,000 characters. If someone else changed the model in the meantime, press **Reload** and try again.
+
+### Change it for one request only
+
+The suggestion panel, the bulk dialog and the **Regenerate** dialog each have their own **Context** button. After **Edit**, choose:
+
+| Choice | What happens |
+|---|---|
+| **Use for this request only** | This request reads your text. The model's saved context does not change. |
+| **Save as the model's context** | Your text replaces the saved context for everyone. It is recorded as edited by you. |
+
+An empty text means no context for that request. A copper dot on the button shows that you changed the context. **Reset to the saved context** brings the saved text back into the editor.
+
+<img src="../ux/screenshots/web-semantic-model-context-edit-desktop-dark.png" alt="Context dialog in edit mode with the choice between using the text for this request only and saving it as the model's context" width="100%">
+
+### Regenerate
+
+The **Regenerate** dialog names the context the run will read, for example who saved or edited the model's context, or **Your context for this request**. If you choose to save it, it is saved when the run starts. **Instructions for this run** are separate and are used once.
+
+<img src="../ux/screenshots/web-semantic-model-regenerate-context-desktop-dark.png" alt="Regenerate dialog with a line naming the context the run reads and a Context button" width="100%">
+
+## Accept all
+
+**Accept all** accepts the datasets and fields that are still waiting for review.
+
+- **All datasets:** **Accept all (N)** above the dataset list.
+- **One dataset:** **Accept all in this dataset (N)** on the dataset.
+
+<img src="../ux/screenshots/web-semantic-model-accept-all-desktop-dark.png" alt="Accept all dialog with counts of datasets and fields, the fields left out because a check failed, and an unticked box to include them" width="100%">
+
+Before anything changes, the dialog shows the counts.
+
+- Elements whose checks failed, or could not run, are **left out**. Tick **Include elements whose checks failed** to take them too.
+- Rejected elements stay rejected.
+- Relationships and metrics are not touched. Review them in their own tabs.
+
+<img src="../ux/screenshots/web-semantic-model-accept-all-dataset-desktop-dark.png" alt="Accept all dialog for one dataset and its fields" width="100%">
+
+### Undo
+
+To undo, reopen an element, which puts it back to **Needs review**.
+
+The dialog says you can undo with Reopen. The web screens do not have a **Reopen** button yet. Today you reopen through the API, one element at a time: `PATCH /api/semantic-models/{id}/elements/{elementId}` with `{"reviewStatus": "needs_review"}` and the `If-Match` header set to the model version. See [docs/API.md](../API.md).
