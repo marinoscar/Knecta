@@ -82,8 +82,9 @@ export function stoppedByText(stop: ResearchStopReason | null | undefined): stri
 
 /**
  * Why something was not answered, in words (#508). The report stores reason
- * codes (`no_data_yet`, a cap name, ...); the same codes as `REASON_WORDS` of
- * the API's report node, worded for the screen.
+ * codes (`no_data_yet`, a cap name, ...): every code the API's research nodes
+ * emit (`REASON_WORDS` of the report node, and the reasons the investigate
+ * node sets), worded for the screen.
  */
 export const UNANSWERED_REASON_TEXT: Record<string, string> = {
   no_data_yet: 'not mapped to data yet',
@@ -92,8 +93,13 @@ export const UNANSWERED_REASON_TEXT: Record<string, string> = {
   input_truncated: 'an earlier result it needs was cut at the row limit',
   cannot_combine: 'the earlier results could not be combined',
   dependency_failed: 'a sub-question it depends on was not answered',
+  dependency_not_run: 'a sub-question it depends on was not run',
   no_result: 'the query returned no result',
   not_run: 'it was not run',
+  llm_timeout: 'the model took too long to answer',
+  clarification_not_available: 'it needs a clarification, which Deep research cannot ask for',
+  enough_evidence: 'the research had enough evidence without it',
+  refused: 'the research ended early',
   budget: 'no query was left in the run budget',
   user: 'the research was stopped at your request',
   maxSubQuestions: 'the limit of sub-questions was reached',
@@ -104,23 +110,38 @@ export const UNANSWERED_REASON_TEXT: Record<string, string> = {
   maxConceptToolCalls: 'the limit of concept lookups was reached',
 };
 
-/** The reason code a reason starts with ("no_data_yet", "no_data_yet: detail"); the whole text when it is words. */
-export function unansweredReasonCode(reason: string | null | undefined): string {
-  return (reason ?? '').trim().split(/[:\s]/)[0];
+const isReasonCode = (code: string) => Object.prototype.hasOwnProperty.call(UNANSWERED_REASON_TEXT, code);
+
+/** A reason split into its known code and detail; null when it is free text. */
+function parseReason(reason: string | null | undefined): { code: string; detail: string } | null {
+  const text = (reason ?? '').trim();
+  if (isReasonCode(text)) return { code: text, detail: '' };
+  // Only the exact form `<known_code>: <detail>`: the code, then at once a colon.
+  const colon = text.indexOf(':');
+  if (colon <= 0) return null;
+  const code = text.slice(0, colon);
+  return isReasonCode(code) ? { code, detail: text.slice(colon + 1).trim() } : null;
 }
 
 /**
- * A reason in words: a known code becomes its text, a code followed by a
- * detail keeps the detail ("words: detail"), and a reason that already is
- * words (or an unknown code) is kept as it is.
+ * The known reason code of a reason: the whole reason ("no_data_yet") or the
+ * part before the colon of "no_data_yet: detail". Null for anything else, such
+ * as an error text that only starts with a word that is also a code.
+ */
+export function unansweredReasonCode(reason: string | null | undefined): string | null {
+  return parseReason(reason)?.code ?? null;
+}
+
+/**
+ * A reason in words: a known code becomes its text and "code: detail" becomes
+ * "words: detail". Any other reason (words, an error text, an unknown code)
+ * is returned unchanged.
  */
 export function unansweredReasonText(reason: string | null | undefined): string {
-  const text = (reason ?? '').trim();
-  const code = unansweredReasonCode(text);
-  const words = Object.prototype.hasOwnProperty.call(UNANSWERED_REASON_TEXT, code) ? UNANSWERED_REASON_TEXT[code] : null;
-  if (!words) return text;
-  const detail = text.slice(code.length).replace(/^[:\s]+/, '').trim();
-  return detail ? `${words}: ${detail}` : words;
+  const parsed = parseReason(reason);
+  if (!parsed) return reason ?? '';
+  const words = UNANSWERED_REASON_TEXT[parsed.code];
+  return parsed.detail ? `${words}: ${parsed.detail}` : words;
 }
 
 /** Shown under "What we could not answer" when an item is `no_data_yet` (#508). */
