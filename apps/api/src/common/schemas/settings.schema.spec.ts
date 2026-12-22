@@ -150,6 +150,8 @@ describe('dataAgent settings schema (DA2.6)', () => {
     // DA5.1 (#471)
     activity,
     llm: { callTimeoutSeconds: 120 },
+    // DIAG.3 (#517)
+    diagnostics: { enabled: true },
   };
 
   it('fills defaults, and old settings rows without dataAgent still parse', () => {
@@ -167,6 +169,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       research,
       activity,
       llm: { callTimeoutSeconds: 120 },
+      diagnostics: { enabled: true },
     });
     expect(systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {} }).dataAgent).toBeUndefined();
   });
@@ -195,6 +198,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       research,
       activity,
       llm: { callTimeoutSeconds: 120 },
+      diagnostics: { enabled: true },
     });
     expect(() => dataAgentSettingsSchema.parse({ grounding: { maxDatasets: 51 } })).toThrow();
     expect(() => dataAgentSettingsSchema.parse({ verifiedQueries: { threshold: 1.5 } })).toThrow();
@@ -453,5 +457,25 @@ describe('dataAgent activity and model call time limit settings (DA5.1, #471)', 
       reasoningSummary: { enabled: true },
     });
     expect(dataAgentSettingsPatchSchema.parse({ llm: { callTimeoutSeconds: 0 } }).llm).toEqual({ callTimeoutSeconds: 0 });
+  });
+});
+
+describe('dataAgent.diagnostics settings (DIAG.3, #517)', () => {
+  it('is on by default, also for a stored block that predates the key', () => {
+    expect(resolveDataAgentSettings(undefined).diagnostics).toEqual({ enabled: true });
+    expect(resolveDataAgentSettings({ grounding: { maxDatasets: 5 } }).diagnostics).toEqual({ enabled: true });
+  });
+
+  it('keeps a stored switch-off', () => {
+    expect(resolveDataAgentSettings({ diagnostics: { enabled: false } }).diagnostics).toEqual({ enabled: false });
+    expect(dataAgentSettingsSchema.parse({ diagnostics: { enabled: false } }).diagnostics).toEqual({ enabled: false });
+  });
+
+  it('PATCH accepts the block, adds no default to an empty one and rejects a non-boolean', () => {
+    expect(dataAgentSettingsPatchSchema.parse({ diagnostics: { enabled: false } })).toEqual({
+      diagnostics: { enabled: false },
+    });
+    expect(dataAgentSettingsPatchSchema.parse({ diagnostics: {} })).toEqual({ diagnostics: {} });
+    expect(dataAgentSettingsPatchSchema.safeParse({ diagnostics: { enabled: 'no' } }).success).toBe(false);
   });
 });

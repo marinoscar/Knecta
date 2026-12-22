@@ -1072,6 +1072,7 @@ The `audit_events` table provides a comprehensive audit trail for compliance and
 - Allowlist entry claims (when user first logs in)
 - Authentication events (login, logout, token refresh)
 - Data Agent answers (`data_agent.answer_completed`) and answer feedback (`data_agent.feedback_recorded`, `.feedback_removed`, `.feedback_reviewed`), with ids, outcomes and ratings only (see "Answer feedback and the review queue")
+- Data Agent diagnostics downloads (`data_agent.diagnostics_exported`), with ids, level, format, message count and scope only (see "Diagnostics downloads")
 
 **Audit Event Structure:**
 ```typescript
@@ -1509,6 +1510,16 @@ Users can rate a Data Agent answer (DA4.18, `apps/api/src/data-agent/feedback/`)
 ### Answer audit
 
 Every assistant message that ends writes `data_agent.answer_completed` to `audit_events`, from the web chat and from the MCP `ask_question` tool alike (it is written where the message is finalised, `DataAgentService.updateAssistantMessage`). Meta: `chatId`, `messageId`, `ontologyId`, `mode`, `outcome` (`answer`, `clarification`, `cannot_answer`, `error`), routing `tier`, `llmCalls` and `durationMs`. Never the question, the answer, SQL or a value. Benchmark trial chats are not audited, and a failed audit write never fails the answer.
+
+### Diagnostics downloads
+
+The owner of a chat can download the diagnostics of one answer or of the whole chat (`GET /api/data-agent/chats/:chatId/messages/:messageId/diagnostics` and `GET /api/data-agent/chats/:chatId/diagnostics`; DIAG.3, `apps/api/src/data-agent/diagnostics/`).
+
+- **Access.** `data_agent:read` and ownership of the chat. Another user's chat, an unknown chat and a benchmark trial chat answer 404. A personal access token may use both routes. With `dataAgent.diagnostics.enabled` off both answer 404.
+- **Levels.** `full` is the stored record unchanged and can hold data values (prompts, model replies, the answer text): treat the file as sensitive. `shareable` (the default) is redacted and fails closed: a text that cannot be cleaned is replaced by a marker. It still can hold information about the data. Rules and residual risk: [`specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 17.
+- **Limits.** 20 downloads per user per minute across both routes. Responses carry `Cache-Control: no-store`, and file names hold ids only.
+- **Not elsewhere.** No MCP tool returns diagnostics (`apps/api/test/architecture/diagnostics-not-mcp.spec.ts`), and the public share view never includes them.
+- **Audited with ids only.** `data_agent.diagnostics_exported`: `chatId`, `messageId` (one answer), `level`, `format`, `messageCount` and `scope`. Never a question, SQL, a prompt, a value or a bundle. A failed audit write never fails the download.
 
 ### Stored warehouse values (the value index)
 

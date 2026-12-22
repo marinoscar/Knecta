@@ -74,7 +74,13 @@ export class DataAgentService {
    * (`dataAgent.research.enabled`) and suggestions. Defaults when the settings
    * cannot be read.
    */
-  async getFeatures(): Promise<{ webSearch: { enabled: boolean }; research: { enabled: boolean }; suggestions: { enabled: boolean } }> {
+  async getFeatures(): Promise<{
+    webSearch: { enabled: boolean };
+    research: { enabled: boolean };
+    suggestions: { enabled: boolean };
+    /** Whether the diagnostics downloads are on (`dataAgent.diagnostics.enabled`; DIAG.3, #517). */
+    diagnostics: { enabled: boolean };
+  }> {
     const defaults = resolveDataAgentSettings(undefined);
     try {
       const settings: any = this.systemSettingsService ? await this.systemSettingsService.getSettings() : null;
@@ -83,6 +89,7 @@ export class DataAgentService {
         webSearch: { enabled: settings?.features?.['webSearchEnabled'] === true },
         research: { enabled: dataAgent.research.enabled === true },
         suggestions: { enabled: dataAgent.suggestions.enabled },
+        diagnostics: { enabled: dataAgent.diagnostics.enabled },
       };
     } catch (error) {
       this.logger.warn(`Could not read Data Agent features, using defaults: ${(error as Error).message}`);
@@ -90,6 +97,7 @@ export class DataAgentService {
         webSearch: { enabled: false },
         research: { enabled: defaults.research.enabled },
         suggestions: { enabled: defaults.suggestions.enabled },
+        diagnostics: { enabled: defaults.diagnostics.enabled },
       };
     }
   }

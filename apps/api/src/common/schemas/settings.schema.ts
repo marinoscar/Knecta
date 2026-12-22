@@ -586,6 +586,18 @@ export const dataAgentLlmSettingsSchema = z.object({
 
 export type DataAgentLlmSettings = z.infer<typeof dataAgentLlmSettingsSchema>;
 
+/**
+ * Diagnostics (epic #514, DIAG.3 #517): the owner of a chat can download the
+ * diagnostics of an answer or of the whole chat. Off: both download routes
+ * answer 404 and `GET /api/data-agent/features` reports `diagnostics: { enabled: false }`.
+ * Recording `metadata.diagnostics` does not depend on this switch.
+ */
+export const diagnosticsSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+});
+
+export type DiagnosticsSettings = z.infer<typeof diagnosticsSettingsSchema>;
+
 export const dataAgentSettingsSchema = z.object({
   grounding: groundingSettingsSchema.default({}),
   conversation: conversationSettingsSchema.default({}),
@@ -599,6 +611,7 @@ export const dataAgentSettingsSchema = z.object({
   research: researchSettingsSchema.default({}),
   activity: activitySettingsSchema.default({}),
   llm: dataAgentLlmSettingsSchema.default({}),
+  diagnostics: diagnosticsSettingsSchema.default({}),
 });
 
 export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
@@ -617,6 +630,7 @@ export const dataAgentSettingsPatchSchema = z.object({
   research: researchSettingsPatchSchema.optional(),
   activity: activitySettingsPatchSchema.optional(),
   llm: z.object({ callTimeoutSeconds: dataAgentLlmSettingsSchema.shape.callTimeoutSeconds.optional() }).optional(),
+  diagnostics: diagnosticsSettingsSchema.partial().optional(),
 });
 
 /**

@@ -490,6 +490,14 @@ The evidence receipt itself (`metadata.evidence`) is always built for a data ans
 
 No model call and no prompt change, so answers are the same either way and no benchmark is needed. Fields that `valueIndex.denyPatterns` matches are never used as a suggestion's dimension or `detail` filter. PATCH merges the block: `{ "dataAgent": { "suggestions": { "enabled": false } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#suggested-questions-da422-356).
 
+### Diagnostics downloads (`dataAgent.diagnostics`, DIAG.3)
+
+| Key | Default | Issue | When on | When off |
+|-----|---------|-------|---------|----------|
+| `diagnostics.enabled` | `true` | DIAG.3, #517 | The owner of a chat can download the diagnostics of one answer or of the whole chat, and `GET /api/data-agent/features` reports `diagnostics: { enabled: true }`. | Both download routes answer 404 and `features` reports `false`. |
+
+The switch covers downloads only. `metadata.diagnostics` is recorded on each run whether it is on or off. PATCH merges the block: `{ "dataAgent": { "diagnostics": { "enabled": false } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#17-diagnostics).
+
 ### Deep research (`dataAgent.research`, epic #333)
 
 The caps of a Deep research run (`researchSettingsSchema`, added by DA4.8, #341). Every key has a default, so stored settings without `research` keep working; a value outside its range is refused (400). A run reads the block once at its start, so a change does not affect a running research run. Behaviour: [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#6-settings).

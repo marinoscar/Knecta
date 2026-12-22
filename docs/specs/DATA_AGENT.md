@@ -1126,9 +1126,10 @@ Epic #514 aims at one portable record per answer: what it ran with and what happ
 |---|---|
 | DIAG.1 (#515): run context and derived signals stored in `metadata.diagnostics` | done |
 | DIAG.2 (#516): the diagnostic bundle, redaction, Markdown and JSONL rendering, `DiagnosticsService` | done |
-| #517 to #521: endpoints (#517 for the chat owner, #518 for administrators), export and retention | planned |
+| DIAG.3 (#517): download routes for the chat owner and the `dataAgent.diagnostics.enabled` switch | done |
+| #518 to #521: endpoints for administrators (#518), export and retention | planned |
 
-No route returns a bundle yet.
+Only the owner's routes return a bundle (see "Endpoints").
 
 The code is in `apps/api/src/data-agent/diagnostics/`. It makes no model call and changes no prompt. Only `DiagnosticsService` reads the database. The rest is pure.
 
@@ -1272,7 +1273,7 @@ Redaction (`redactBundle`) works on a copy of the bundle, built from stored text
 | Question | `question.text` | sensitive values become `[value]`; nothing else changes |
 | Free text written before results | plan, brief, clarification questions, lineage and evidence time window, grain and joins, planning prompts and replies, and similar | sensitive values become `[value]`; single-quoted literals (one line, up to 200 characters) become `'?'` |
 | Numbers in structured JSON | JSON replies and tool arguments | become `0`, except under the keys in `STRUCTURAL_NUMBER_KEYS` (`id`, `stepId`, `dependsOn`) and, for concept tools, `CONCEPT_TOOL_NUMBER_KEYS` (also `limit`, `depth`) |
-| Text written by code about a result | warnings, caveats, check details, code-written check messages, fan-out reasons | as above, and numbers become `0` (a number after "step" stays). The example row of a failed grain check is removed. Some texts are removed when they look like an error text |
+| Text written by code about a result | warnings, caveats, check details, code-written check messages, fan-out reasons | as above, and numbers become `0` (a number after "step" stays). The example row of a failed grain check is removed. The column list of a grain check that could not run (`(columns: ...)`) is replaced by `[column]`. Some texts are removed when they look like an error text |
 | Model-written checks | verification and evidence checks whose name code does not define, and evidence checks repeating a model-written message | name becomes `llm_check`; message or detail removed. A verification message not written by code is removed even under a code check name |
 | Result column names | step, reconcile and finding columns | kept only when the name is an identifier of the redacted SQL of its own step or query; else `[column]` (a step column also loses its label). Columns of `SELECT *` are therefore masked |
 | Errors and one-token texts | step, query, reconcile, run and model call errors, "cannot answer" reason and detail, finding and unanswered reasons | a one-token text is kept only when it is in `KNOWN_CODES`; other error texts are removed |
@@ -1348,7 +1349,7 @@ Order: title and summary table; question (with error, "cannot answer", clarifica
 
 ### `DiagnosticsService`
 
-Exported by the Data Agent module. No route calls it yet (planned: #517 and #518).
+Exported by the Data Agent module. The owner's routes call it through `DiagnosticsExportService` (below); routes for administrators are planned (#518).
 
 | Method | Returns |
 |---|---|
@@ -1359,3 +1360,18 @@ Exported by the Data Agent module. No route calls it yet (planned: #517 and #518
 - **Sensitive values** are loaded only for `shareable`: the distinct `ontology_field_values` of the chat's ontology, plus the message literals above.
 - **Cap and fail closed.** At most `maxFieldsPerOntology` x `maxValuesPerField` values (`dataAgent.valueIndex`), never over 250,000. Over the cap, or when the read fails, redaction runs with no list and removes every free text. A partial list is never used.
 - **Logs** hold ids, level, `authorisedAs`, counts and timings. Never a question, SQL, a prompt, a value or a bundle.
+
+### Endpoints
+
+`DiagnosticsController` serves the owner's downloads (DIAG.3, #517). Parameters, headers and status codes: [`docs/API.md`](../API.md), "Diagnostics downloads".
+
+| Route | Formats |
+|---|---|
+| `GET /api/data-agent/chats/:chatId/messages/:messageId/diagnostics` | `json` (default), `md` |
+| `GET /api/data-agent/chats/:chatId/diagnostics` | `json` (default), `jsonl`, `md` |
+
+- **Access** is decided in `DiagnosticsExportService`, before `DiagnosticsService` is called: the switch first, then the chat must be the caller's and not a benchmark trial chat. Each failure is 404. Both routes need `data_agent:read`.
+- **Level** is `shareable` by default, or `full`.
+- **Switch.** `dataAgent.diagnostics.enabled` (default true). Off, both routes answer 404 and `GET /api/data-agent/features` reports `diagnostics: { enabled: false }`. Recording `metadata.diagnostics` does not depend on it.
+- **Limit and audit.** 20 downloads per user per minute across both routes (429). Each download writes `data_agent.diagnostics_exported` with ids, level, format, message count and scope only.
+- No MCP tool and no share view returns a bundle.
