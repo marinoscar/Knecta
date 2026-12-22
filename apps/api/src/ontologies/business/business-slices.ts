@@ -261,7 +261,6 @@ export interface NeighbourhoodQuery {
   expand?: string[];
 }
 
-/** One row of `GET /business/hierarchy`. */
 /** One attribute of a concept as a card of the "every concept" view shows it (#512). */
 export interface ConceptAttribute {
   name: string;
@@ -279,6 +278,7 @@ export interface ConceptAttributes {
   attributes: ConceptAttribute[];
 }
 
+/** One row of `GET /business/hierarchy`. */
 export interface HierarchyRow {
   name: string;
   displayName: string | null;
