@@ -115,33 +115,39 @@ describe('AgentProgressFeed', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('lists the steps while the answer is written, with durations and a running step', () => {
-    render(<AgentProgressFeed events={SIMPLE_RUN} isStreaming messageStatus="generating" />);
-    const list = screen.getByRole('list', { name: 'Progress' });
-    const items = within(list).getAllByTestId('progress-step');
-    expect(items.map((i) => i.getAttribute('data-status'))).toEqual(['done', 'done', 'done', 'done', 'running']);
-    expect(within(items[0]).getByText('Understanding the question')).toBeInTheDocument();
-    expect(within(items[0]).getByTestId('progress-step-time')).toHaveTextContent('1.2 s');
-    // The running step shows whole elapsed seconds
-    expect(within(items[4]).getByTestId('progress-step-time').textContent).toMatch(/^\d+ s…$/);
+  it('shows one line naming the running step, with its log closed (DA5.2)', () => {
+    render(<AgentProgressFeed events={SIMPLE_RUN} isStreaming messageStatus="generating" logOpen={false} />);
+    const line = screen.getByRole('button', { name: /Writing the answer/ });
+    expect(line).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('list', { name: 'Activity' })).not.toBeInTheDocument();
     expect(screen.queryByText(/navigat/i)).not.toBeInTheDocument();
   });
 
-  it('collapses to one line when the answer completes, and expands again', async () => {
+  it('lists the steps in the log, each with its time, the running one last', async () => {
+    const user = userEvent.setup();
+    render(<AgentProgressFeed events={SIMPLE_RUN} isStreaming messageStatus="generating" />);
+    await user.click(screen.getByRole('button', { name: /Writing the answer/ }));
+    const items = within(screen.getByRole('list', { name: 'Activity' })).getAllByTestId('activity-entry');
+    expect(items.map((i) => i.getAttribute('data-status'))).toEqual(['done', 'done', 'done', 'done', 'running']);
+    expect(within(items[0]).getByText('Understanding the question')).toBeInTheDocument();
+    expect(within(items[1]).getByTestId('activity-entry-time')).toHaveTextContent('1.2 s');
+  });
+
+  it('collapses to a summary line when the answer completes, and opens the log again', async () => {
     const user = userEvent.setup();
     const events = [...SIMPLE_RUN, at(6900, { type: 'message_complete' })];
     render(<AgentProgressFeed events={events} isStreaming={false} messageStatus="complete" totalMs={6900} />);
-    const toggle = screen.getByRole('button', { name: /Answered in 6\.9 s, 5 steps/ });
+    const toggle = screen.getByRole('button', { name: /Answered in 6\.9 s · 5 steps/ });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByTestId('agent-progress-feed')).toHaveAttribute('data-collapsed', 'true');
     await user.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(within(screen.getByRole('list', { name: 'Progress' })).getAllByTestId('progress-step')).toHaveLength(5);
+    expect(within(screen.getByRole('list', { name: 'Activity' })).getAllByTestId('activity-entry')).toHaveLength(5);
   });
 
   it('falls back to the events span when the message has no duration', () => {
     const events = [...SIMPLE_RUN, at(4000, { type: 'message_complete' })];
     render(<AgentProgressFeed events={events} isStreaming={false} messageStatus="complete" />);
-    expect(screen.getByRole('button', { name: /Answered in 4\.0 s, 5 steps/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Answered in 4\.0 s · 5 steps/ })).toBeInTheDocument();
   });
 });
