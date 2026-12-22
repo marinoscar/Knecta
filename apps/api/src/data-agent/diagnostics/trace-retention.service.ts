@@ -234,8 +234,8 @@ export class TraceRetentionService {
   private async readRetentionDays(): Promise<number | null> {
     let raw: unknown;
     try {
-      const settings: any = await this.systemSettings.getSettings();
-      raw = settings?.dataAgent?.diagnostics?.retentionDays;
+      // The stored value, not the resolved one: resolving replaces an invalid block with 90
+      raw = await this.systemSettings.getStoredRetentionDays();
     } catch (error) {
       this.logger.warn(`Trace retention skipped: system settings could not be read (${errorKind(error)})`);
       return null;
