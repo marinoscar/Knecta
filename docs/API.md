@@ -101,8 +101,8 @@ Endpoints returning lists support pagination with the following query parameters
 ```
 
 - `providers` lists Google and Microsoft only when both their client id and secret are set. The array keeps its shape so an older web client still works.
-- `password.enabled` follows `AUTH_PASSWORD_ENABLED`.
-- A provider that is off also answers 404 on `GET /auth/google`, `GET /auth/microsoft` and their callbacks. With no method on, the API does not start.
+- `password.enabled` is the effective state: the `auth.password.enabled` setting is on, or no single sign-on provider is configured.
+- A provider that is off also answers 404 on `GET /auth/google`, `GET /auth/microsoft` and their callbacks.
 
 ---
 
@@ -155,7 +155,7 @@ Endpoints returning lists support pagination with the following query parameters
 ---
 
 #### POST /auth/login
-**Public endpoint** - Sign in with email and password (epic #381). Answers **404** while `AUTH_PASSWORD_ENABLED` is off.
+**Public endpoint** - Sign in with email and password (epic #381). Answers **404** while password sign-in is off.
 
 **Request:**
 ```json
@@ -211,7 +211,8 @@ Audit: `auth.password_login_succeeded`, `auth.password_login_failed` (`meta.reas
   ],
   "password": { "set": true, "changedAt": "2026-12-21T10:00:00.000Z", "mustChange": false },
   "activeSessions": 2,
-  "passwordChangeRequired": false
+  "passwordChangeRequired": false,
+  "isSuperAdmin": false
 }
 ```
 
@@ -888,7 +889,7 @@ Update user roles (replaces all current roles).
 
 #### Administrator account and password actions (AUTH.5, epic #381)
 
-Every route below needs the signed-in user's **web session**: a personal access token gets 403 `WEB_SESSION_REQUIRED`. All need `users:write`. The password routes (`POST /users`, `PUT /users/:id/password`, `POST /users/password/generate`, `/unlock`, `/require-password-change`) answer 404 while `AUTH_PASSWORD_ENABLED` is off; `POST /users/invitations` answers 404 while neither Google nor Microsoft is configured. A password set here must meet the policy (400 `PASSWORD_POLICY` with `details.failures`, see `SECURITY-ARCHITECTURE.md`). No response other than `generate` holds a password; none holds a hash. No email is sent: the administrator hands the password over.
+Every route below needs the signed-in user's **web session**: a personal access token gets 403 `WEB_SESSION_REQUIRED`. All need `users:write`. The password routes (`POST /users`, `PUT /users/:id/password`, `POST /users/password/generate`, `/unlock`, `/require-password-change`) answer 404 while password sign-in is off; `POST /users/invitations` answers 404 while neither Google nor Microsoft is configured. A password set here must meet the policy (400 `PASSWORD_POLICY` with `details.failures`, see `SECURITY-ARCHITECTURE.md`). No response other than `generate` holds a password; none holds a hash. No email is sent: the administrator hands the password over.
 
 | Route | Body | Result |
 |---|---|---|
@@ -1179,6 +1180,8 @@ Get system-wide settings.
 **Requires:** `system_settings:write` permission (Admin only)
 
 Replace all system settings.
+
+`auth.password.enabled` cannot be changed here or by `PATCH`: a value that differs from the stored one is refused with 400 `USE_SIGN_IN_METHOD_ROUTE`; an absent or equal value keeps the stored one. Use [`PUT /admin/auth/password-sign-in`](#put-adminauthpassword-sign-in).
 
 **Request Body:**
 ```json
@@ -3578,7 +3581,7 @@ Deployed version information. The git commit is the version; there is no product
 - 403 Forbidden - Missing `system_settings:read`
 
 #### GET /admin/auth-status
-The deployment's sign-in configuration, read-only (epic #381, AUTH.10). Shown on the Authentication admin page (`/admin/settings/authentication`).
+The deployment's sign-in configuration (this route only reads) (epic #381, AUTH.10). Shown on the Authentication admin page (`/admin/settings/authentication`).
 
 **Requires:** `system_settings:read` permission (Admin)
 
@@ -3587,19 +3590,20 @@ The deployment's sign-in configuration, read-only (epic #381, AUTH.10). Shown on
 {
   "data": {
     "methods": {
-      "password": { "enabled": true, "variable": "AUTH_PASSWORD_ENABLED" },
+      "password": { "enabled": true, "setting": true, "forced": false, "canSwitch": false },
       "google": { "enabled": true, "variable": "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET" },
       "microsoft": { "enabled": false, "variable": "MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET" }
     },
-    "users": { "total": 12, "withPassword": 5, "withSso": 8, "locked": 1, "mustChange": 2 },
+    "users": { "total": 12, "withPassword": 5, "withSso": 8, "locked": 1, "mustChange": 2, "passwordOnly": 3 },
     "initialAdmin": { "email": "admin@example.com", "method": "password", "state": "set_up" }
   },
   "meta": { "timestamp": "2026-12-21T12:00:00.000Z" }
 }
 ```
 
-- `methods.*.enabled`: the password method follows `AUTH_PASSWORD_ENABLED`; Google and Microsoft are on when both their client id and secret are set. `variable` names what switches each one; the methods are environment variables, not settings.
-- `users`: `total` users; `withPassword` users with a password; `withSso` users with a Google or Microsoft identity (a user can count in both); `locked` passwords locked now (`locked_until` in the future); `mustChange` passwords that must be changed at next sign-in.
+- `methods.password`: `enabled` is the effective state; `setting` is the stored `auth.password.enabled`; `forced` is true when no single sign-on provider is configured; `canSwitch` is true only when the caller is the super administrator.
+- `methods.google`, `methods.microsoft`: on when both their client id and secret are set; `variable` names them.
+- `users`: `total` users; `withPassword` users with a password; `passwordOnly` users with a password and no single sign-on identity; `withSso` users with a Google or Microsoft identity (a user can count in both); `locked` passwords locked now (`locked_until` in the future); `mustChange` passwords that must be changed at next sign-in.
 - `initialAdmin`: `email` is `INITIAL_ADMIN_EMAIL` (lower case) or `null`; `method` is `INITIAL_ADMIN_AUTH` (`sso` or `password`); `state` is `not_created` (no user with that email yet), `temporary_password` (the user's password must still be changed) or `set_up`.
 
 Never returns a password, a hash or any credential row; counts come from the credential service.
@@ -3607,6 +3611,32 @@ Never returns a password, a hash or any credential row; counts come from the cre
 **Error Cases:**
 - 401 Unauthorized - No valid token
 - 403 Forbidden - Missing `system_settings:read`
+
+#### PUT /admin/auth/password-sign-in
+Switch email and password sign-in on or off.
+
+**Requires:** `system_settings:write`, the signed-in user's web session, and the caller must be the super administrator (the active user with the Admin role whose email equals `INITIAL_ADMIN_EMAIL`, case-insensitive).
+
+**Request:**
+```json
+{ "enabled": true }
+```
+
+**Response (200):**
+```json
+{ "data": { "enabled": true, "effective": true, "forced": false } }
+```
+`enabled` is the stored setting, `effective` the setting or forced on, `forced` true when no single sign-on provider is configured. Existing sessions are not revoked; once off, the password routes answer 404.
+
+**Error Cases:**
+- 400 - Body is not `{ enabled: boolean }`
+- 403 `WEB_SESSION_REQUIRED` - Called with a personal access token
+- 403 `SUPER_ADMIN_REQUIRED` - The caller is not the super administrator
+- 403 - Missing `system_settings:write`
+- 409 `NO_OTHER_SIGN_IN_METHOD` - Turning off while no single sign-on provider is configured
+- 409 `WOULD_LOCK_OUT_SUPER_ADMIN` - Turning off while the caller has no single sign-on identity
+
+Audit: `auth.password_sign_in_switched` (`enabled`, `previous`), when the value changes.
 
 ---
 
@@ -3663,6 +3693,10 @@ Never returns a password, a hash or any credential row; counts come from the cre
 | `ACCOUNT_LOCKED` | 423 | Password sign-in is locked; `details.retryAfterSeconds` |
 | `PASSWORD_POLICY` | 400 | The password fails the policy; `details.failures` (`too_short`, `too_long`, `common`, `same_as_email`, `same_as_current`) and `details.minLength` |
 | `USE_CHANGE_PASSWORD` | 400 | An administrator used the set-password route on their own account |
+| `SUPER_ADMIN_REQUIRED` | 403 | Only the super administrator may switch password sign-in |
+| `NO_OTHER_SIGN_IN_METHOD` | 409 | Password sign-in cannot be turned off: no single sign-on provider |
+| `WOULD_LOCK_OUT_SUPER_ADMIN` | 409 | Password sign-in cannot be turned off: the super administrator has no single sign-on identity |
+| `USE_SIGN_IN_METHOD_ROUTE` | 400 | A system-settings write tried to change `auth.password.enabled` |
 | `INVALID_ROLE` | 400 | Unknown role in `POST /users` or `POST /users/invitations` |
 | `USER_EXISTS` | 409 | A user (or invitation) with this email exists |
 | `NO_PASSWORD` | 409 | Unlock or require-password-change on a user without a password |

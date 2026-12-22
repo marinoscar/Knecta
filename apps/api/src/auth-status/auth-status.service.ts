@@ -3,7 +3,10 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { CredentialService } from '../auth/password/credential.service';
 import { initialAdminEmail, initialAdminMethod } from '../auth/password/password-config';
-import { isOAuthProviderEnabled, isPasswordSignInEnabled } from '../auth/sign-in-methods';
+import { PasswordSignInService } from '../auth/password/password-sign-in.service';
+import { isOAuthProviderEnabled } from '../auth/sign-in-methods';
+import { isSuperAdmin } from '../auth/super-admin';
+import { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { AuthStatus, InitialAdminState } from './auth-status.types';
 
 /** Identity providers that count as single sign-on. */
@@ -11,8 +14,9 @@ const SSO_PROVIDERS = ['google', 'microsoft'];
 
 /**
  * The deployment's sign-in configuration for the Authentication admin page
- * (epic #381, AUTH.10): which methods are on and the variables that switch
- * them, user counts, and the first administrator's state. Credential counts
+ * (epic #381, AUTH.10): which methods are on (single sign-on by variables,
+ * email and password by a setting, #477), user counts, and the first
+ * administrator's state. Credential counts
  * come from CredentialService, the only reader of password credentials.
  */
 @Injectable()
@@ -21,21 +25,35 @@ export class AuthStatusService {
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
     private readonly credentials: CredentialService,
+    private readonly passwordSignIn: PasswordSignInService,
   ) {}
 
-  async getStatus(now: Date = new Date()): Promise<AuthStatus> {
-    const [total, withSso, counts, initialAdmin] = await Promise.all([
+  /**
+   * @param caller the signed-in user; `methods.password.canSwitch` is true
+   * only when they are the super administrator (#477).
+   */
+  async getStatus(
+    caller?: Pick<RequestUser, 'email' | 'isActive' | 'roles'>,
+    now: Date = new Date(),
+  ): Promise<AuthStatus> {
+    const [total, withSso, counts, initialAdmin, password] = await Promise.all([
       this.prisma.user.count(),
       this.prisma.user.count({
         where: { identities: { some: { provider: { in: SSO_PROVIDERS } } } },
       }),
       this.credentials.countSummary(now),
       this.getInitialAdmin(),
+      this.passwordSignIn.getState(),
     ]);
 
     return {
       methods: {
-        password: { enabled: isPasswordSignInEnabled(this.config), variable: 'AUTH_PASSWORD_ENABLED' },
+        password: {
+          enabled: password.enabled,
+          setting: password.setting,
+          forced: password.forced,
+          canSwitch: caller ? isSuperAdmin(caller, this.config) : false,
+        },
         google: {
           enabled: isOAuthProviderEnabled(this.config, 'google'),
           variable: 'GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET',
@@ -51,6 +69,7 @@ export class AuthStatusService {
         withSso,
         locked: counts.locked,
         mustChange: counts.mustChange,
+        passwordOnly: counts.passwordOnly,
       },
       initialAdmin,
     };

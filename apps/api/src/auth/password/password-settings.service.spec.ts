@@ -1,7 +1,7 @@
 import { PasswordSettingsService } from './password-settings.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 
-const DEFAULTS = { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 };
+const DEFAULTS = { enabled: false, minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 };
 
 function serviceWith(settings: unknown) {
   const systemSettings = { getSettings: jest.fn().mockResolvedValue(settings) };
@@ -13,7 +13,7 @@ function serviceWith(settings: unknown) {
 
 describe('PasswordSettingsService (AUTH.8)', () => {
   it('returns the stored password settings', async () => {
-    const stored = { minLength: 16, blockCommon: false, lockoutThreshold: 3, lockoutMinutes: 60 };
+    const stored = { enabled: false, minLength: 16, blockCommon: false, lockoutThreshold: 3, lockoutMinutes: 60 };
     const { service, systemSettings } = serviceWith({ ui: {}, features: {}, auth: { password: stored } });
     await expect(service.get()).resolves.toEqual(stored);
     expect(systemSettings.getSettings).toHaveBeenCalledTimes(1);

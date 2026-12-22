@@ -30,6 +30,7 @@ export interface MockAuthFunctions {
   loginWithPassword: (email: string, password: string) => Promise<{ passwordChangeRequired: boolean }>;
   logout: (redirectTo?: string) => Promise<void>;
   refreshUser: () => Promise<void>;
+  refreshProviders: () => Promise<void>;
 }
 
 export interface MockUser {
@@ -42,6 +43,7 @@ export interface MockUser {
   isActive: boolean;
   createdAt: string;
   passwordChangeRequired?: boolean;
+  isSuperAdmin?: boolean;
 }
 
 export const mockUser: MockUser = {
@@ -114,6 +116,7 @@ function MockAuthProvider({
     loginWithPassword: vi.fn().mockResolvedValue({ passwordChangeRequired: false }),
     logout: vi.fn().mockResolvedValue(undefined),
     refreshUser: vi.fn().mockResolvedValue(undefined),
+    refreshProviders: vi.fn().mockResolvedValue(undefined),
     ...authOverrides,
   };
 

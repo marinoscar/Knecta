@@ -1,12 +1,13 @@
 /**
  * Sign-in methods (epic #381, AUTH.2).
  *
- * Every method is optional: Google and Microsoft are on when both their client
- * id and secret are set, the password method when `AUTH_PASSWORD_ENABLED` is
- * true. The API refuses to start when none is on.
+ * Google and Microsoft are on when both their client id and secret are set
+ * (environment variables). Email and password sign-in is a system setting
+ * switched by the first administrator (#477, `PasswordSignInService`), and is
+ * forced on when no single sign-on provider is configured.
  *
- * Pure functions over a config reader so the start-up check, the module
- * factories, the OAuth guards and the providers route agree on one rule.
+ * Pure functions over a config reader so the module factories, the OAuth
+ * guards and the providers route agree on one rule.
  */
 
 /** Anything with a `get(key)` such as `ConfigService`. */
@@ -15,15 +16,6 @@ export interface SignInConfigReader {
 }
 
 export type OAuthProviderName = 'google' | 'microsoft';
-
-export interface EnabledSignInMethods {
-  google: boolean;
-  microsoft: boolean;
-  password: boolean;
-}
-
-export const NO_SIGN_IN_METHOD_MESSAGE =
-  'No sign-in method is switched on. Set AUTH_PASSWORD_ENABLED=true, or GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET.';
 
 /** OAuth providers in the order the providers route lists them. */
 export const OAUTH_PROVIDERS: ReadonlyArray<{
@@ -47,28 +39,30 @@ export function isOAuthProviderEnabled(
   );
 }
 
-/** Parses `AUTH_PASSWORD_ENABLED`: only "true" or "1" (any case, trimmed) switch it on. */
-export function parsePasswordEnabled(value: string | undefined): boolean {
-  if (!value) return false;
-  const v = value.trim().toLowerCase();
-  return v === 'true' || v === '1';
+/** True when Google or Microsoft single sign-on is configured. */
+export function isAnySsoProviderEnabled(config: SignInConfigReader): boolean {
+  return OAUTH_PROVIDERS.some((p) => isOAuthProviderEnabled(config, p.name));
 }
 
-export function isPasswordSignInEnabled(config: SignInConfigReader): boolean {
-  return config.get<boolean>('auth.password.enabled') === true;
+/**
+ * Email and password sign-in is forced on when no single sign-on provider is
+ * configured (#477): otherwise nobody could ever sign in.
+ */
+export function isPasswordSignInForced(config: SignInConfigReader): boolean {
+  return !isAnySsoProviderEnabled(config);
 }
 
-export function getEnabledSignInMethods(config: SignInConfigReader): EnabledSignInMethods {
-  return {
-    google: isOAuthProviderEnabled(config, 'google'),
-    microsoft: isOAuthProviderEnabled(config, 'microsoft'),
-    password: isPasswordSignInEnabled(config),
-  };
-}
+/** The retired variable (#477): read only to warn that it is ignored. */
+export const LEGACY_PASSWORD_VARIABLE = 'AUTH_PASSWORD_ENABLED';
 
-/** Throws with {@link NO_SIGN_IN_METHOD_MESSAGE} when no method is on. */
-export function assertSignInMethodConfigured(methods: EnabledSignInMethods): void {
-  if (!methods.google && !methods.microsoft && !methods.password) {
-    throw new Error(NO_SIGN_IN_METHOD_MESSAGE);
-  }
+export const LEGACY_PASSWORD_VARIABLE_WARNING =
+  'AUTH_PASSWORD_ENABLED is set but no longer read: email and password sign-in is switched in ' +
+  'Administration → Authentication by the first administrator. Remove it from the environment.';
+
+/** The start-up warning when the retired variable is set, else null. */
+export function legacyPasswordVariableWarning(
+  env: Record<string, string | undefined> = process.env,
+): string | null {
+  const value = env[LEGACY_PASSWORD_VARIABLE];
+  return value !== undefined && value.trim() !== '' ? LEGACY_PASSWORD_VARIABLE_WARNING : null;
 }

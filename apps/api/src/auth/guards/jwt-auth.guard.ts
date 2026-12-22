@@ -13,6 +13,7 @@ import { ALLOW_DURING_PASSWORD_CHANGE_KEY } from '../decorators/password-change.
 import { PatService } from '../../pat/pat.service';
 import { AuthCredential, PAT_TOKEN_PREFIX } from '../../pat/pat.types';
 import { CredentialService } from '../password/credential.service';
+import { PasswordSignInService } from '../password/password-sign-in.service';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -51,11 +52,15 @@ export function passwordChangeRequired(): ForbiddenException {
  * route is 403 PASSWORD_CHANGE_REQUIRED. A personal access token is refused
  * with the same 403 on every route while its owner's password must change
  * (one credential lookup per PAT request).
+ *
+ * While email and password sign-in is effectively off (#477), "must change"
+ * is ignored: the change route answers 404, so blocking would strand the user.
  */
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
   private readonly logger = new Logger(JwtAuthGuard.name);
   private credentialService: CredentialService | null | undefined;
+  private passwordSignIn: PasswordSignInService | null | undefined;
 
   constructor(
     private reflector: Reflector,
@@ -95,24 +100,37 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
 
     const result = super.canActivate(context);
     if (result instanceof Promise) {
-      return result.then((ok) => {
-        if (ok) this.enforcePasswordChange(context, request);
+      return result.then(async (ok) => {
+        if (ok) await this.enforcePasswordChange(context, request);
         return ok;
       });
     }
     // Synchronous (tests stub Passport): check what the request carries.
-    if (result === true) this.enforcePasswordChange(context, request);
+    if (result === true) {
+      const check = this.enforcePasswordChange(context, request);
+      if (check instanceof Promise) return check.then(() => true);
+    }
     return result;
   }
 
-  /** 403 PASSWORD_CHANGE_REQUIRED on any route not marked as allowed. */
-  private enforcePasswordChange(context: ExecutionContext, request: any): void {
+  /**
+   * 403 PASSWORD_CHANGE_REQUIRED on any route not marked as allowed, unless
+   * password sign-in is effectively off (#477).
+   */
+  private enforcePasswordChange(context: ExecutionContext, request: any): void | Promise<void> {
     if (request?.user?.passwordChangeRequired !== true) return;
     const allowed = this.reflector.getAllAndOverride<boolean>(ALLOW_DURING_PASSWORD_CHANGE_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
-    if (!allowed) throw passwordChangeRequired();
+    if (allowed) return;
+    const passwordSignIn = this.getPasswordSignIn();
+    if (!passwordSignIn) throw passwordChangeRequired();
+    return passwordSignIn.isEnabled().then((enabled) => {
+      if (enabled) throw passwordChangeRequired();
+      // Ignored while passwords are off: drop the mark for this request.
+      request.user = { ...request.user, passwordChangeRequired: false };
+    });
   }
 
   private async authenticatePat(request: any, rawToken: string): Promise<boolean> {
@@ -124,7 +142,8 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     // choose a new password, it is refused outright.
     const credentials = this.getCredentialService();
     if (credentials && (await credentials.mustChange(resolved.user.id))) {
-      throw passwordChangeRequired();
+      const passwordSignIn = this.getPasswordSignIn();
+      if (!passwordSignIn || (await passwordSignIn.isEnabled())) throw passwordChangeRequired();
     }
     request.user = resolved.user;
     request.authCredential = { kind: 'pat', tokenId: resolved.tokenId };
@@ -142,5 +161,17 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
       }
     }
     return this.credentialService;
+  }
+
+  private getPasswordSignIn(): PasswordSignInService | null {
+    if (this.passwordSignIn === undefined) {
+      try {
+        this.passwordSignIn = this.moduleRef?.get(PasswordSignInService, { strict: false }) ?? null;
+      } catch {
+        // Only in testing modules without AuthModule: "must change" is enforced.
+        this.passwordSignIn = null;
+      }
+    }
+    return this.passwordSignIn;
   }
 }

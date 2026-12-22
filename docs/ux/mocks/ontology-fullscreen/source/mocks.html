@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Knecta ontology viewer: full screen graph mocks</title>
+<link rel="stylesheet" href="mocks.css">
+</head>
+<body>
+<script>
+// Design mocks, not product code. Each .frame is captured as one image by capture.mjs.
+// Example ontology: "Asset maintenance graph" (the fixture in docs/ux/screenshots); example person: María López.
+const P = {
+  full: 'M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z',
+  exit: 'M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z',
+  search: 'M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',
+  plus: 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z',
+  minus: 'M19 13H5v-2h14v2z',
+  fit: 'M5 15H3v4c0 1.1.9 2 2 2h4v-2H5v-4zM5 5h4V3H5c-1.1 0-2 .9-2 2v4h2V5zm14-2h-4v2h4v4h2V5c0-1.1-.9-2-2-2zm0 16h-4v2h4c1.1 0 2-.9 2-2v-4h-2v4zM12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm0 6c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z',
+  relayout: 'M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z',
+  overview: 'M7 14c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3zm0 4c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm4-14C9.34 4 8 5.34 8 7s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3zm0 4c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm5.6 3.2c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3zm0 4c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z',
+  close: 'M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
+  down: 'M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z',
+  up: 'M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z',
+  right: 'M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z',
+  dl: 'M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z',
+  upl: 'M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z',
+  filter: 'M10 18h4v-2h-4v2zM3 6v2h18V6H3zm3 7h12v-2H6v2z',
+  label: 'M17.63 5.84C17.27 5.33 16.67 5 16 5L5 5.01C3.9 5.01 3 5.9 3 7v10c0 1.1.9 1.99 2 1.99L16 19c.67 0 1.27-.33 1.63-.84L22 12l-4.37-6.16zM16 17H5V7h11l3.55 5L16 17z',
+  info: 'M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z',
+  ok: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z',
+  dash: 'M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z',
+  chat: 'M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H6l-2 2V4h16v12z',
+  db: 'M2 20h20v-4H2v4zm2-3h2v2H4v-2zM2 4v4h20V4H2zm4 3H4V5h2v2zm-4 7h20v-4H2v4zm2-3h2v2H4v-2z',
+  tree: 'M22 11V3h-7v3H9V3H2v8h7V8h2v10h4v3h7v-8h-7v3h-2V8h2v3z',
+  gear: 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.488.488 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z',
+  shield: 'M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z',
+  sun: 'M12 7a5 5 0 100 10 5 5 0 000-10zM2 13h2a1 1 0 000-2H2a1 1 0 000 2zm18 0h2a1 1 0 000-2h-2a1 1 0 000 2zM11 2v2a1 1 0 002 0V2a1 1 0 00-2 0zm0 18v2a1 1 0 002 0v-2a1 1 0 00-2 0zM5.99 4.58a1 1 0 00-1.41 1.41l1.06 1.06a1 1 0 001.41-1.41L5.99 4.58zm12.37 12.37a1 1 0 00-1.41 1.41l1.06 1.06a1 1 0 001.41-1.41l-1.06-1.06zm1.06-10.96a1 1 0 00-1.41-1.41l-1.06 1.06a1 1 0 001.41 1.41l1.06-1.06zM7.05 18.36a1 1 0 00-1.41-1.41l-1.06 1.06a1 1 0 001.41 1.41l1.06-1.06z',
+  focus: 'M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm-7 7H3v4c0 1.1.9 2 2 2h4v-2H5v-4zM5 5h4V3H5c-1.1 0-2 .9-2 2v4h2V5zm14-2h-4v2h4v4h2V5c0-1.1-.9-2-2-2zm0 16h-4v2h4c1.1 0 2-.9 2-2v-4h-2v4z',
+  back: 'M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z',
+  link: 'M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z',
+  trash: 'M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z',
+  menu: 'M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z',
+  edit: 'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a.996.996 0 000-1.41l-2.34-2.34a.996.996 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z',
+  check: 'M9 16.17L4.83 12l-1.42 1.42L9 19 21 7l-1.41-1.41z',
+};
+const ic = (n, cls = 'i') => `<svg class="${cls}" viewBox="0 0 24 24"><path d="${P[n]}"/></svg>`;
+const mark = (s = 26) => `<svg viewBox="0 0 120 120" width="${s}" height="${s}" style="flex:none"><path d="M34 24V96M34 60L86 28M34 60L86 92" fill="none" style="stroke:var(--primary)" stroke-width="10" stroke-linecap="round"/><g style="fill:var(--primary)"><circle cx="34" cy="24" r="11"/><circle cx="34" cy="96" r="11"/><circle cx="86" cy="28" r="11"/><circle cx="86" cy="92" r="11"/></g><circle cx="34" cy="60" r="14" style="fill:var(--accent)"/></svg>`;
+const ib = (n, cls = '', extra = '') => `<span class="ib ${cls}" ${extra}>${ic(n)}</span>`;
+const seg = (items, on, cls = '') => `<div class="seg ${cls}">${items.map((t) => `<div class="${t === on ? 'on' : ''}">${t}</div>`).join('')}</div>`;
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const ONTO = 'Asset maintenance graph';
+
+/* ======================= graph drawings (SVG) ======================= */
+const DOMAINS = [
+  // name, concepts, x, y, palette index, attention
+  ['Wells', 58, 720, 470, 1], ['Production', 52, 720, 248, 2, '4 without data'], ['Reservoir', 34, 520, 352, 7],
+  ['Drilling', 46, 935, 352, 3], ['Land and leases', 22, 318, 470, 10], ['Maintenance', 36, 520, 600, 6, '2 conflicts'],
+  ['Equipment', 44, 935, 600, 4], ['Facilities', 38, 720, 712, 5], ['Supply chain', 18, 585, 132, 11],
+  ['People', 12, 1120, 236, 12], ['Finance', 28, 1135, 730, 8], ['HSE', 24, 430, 770, 9],
+];
+const DLINKS = [['Wells','Production',33],['Wells','Reservoir',23],['Wells','Drilling',26],['Wells','Equipment',14],['Wells','Land and leases',10],['Wells','Facilities',29,.38],
+  ['Maintenance','Equipment',29],['Production','People',5],['Production','Equipment',13],['Drilling','People',1],['Supply chain','Maintenance',11],['Facilities','Equipment',23],
+  ['HSE','Facilities',8],['Drilling','Finance',7],['People','Facilities',4],['Reservoir','Supply chain',3]];
+const R = (n) => 8.6 * Math.sqrt(n);
+function domainsSvg(viewBox, opts = {}) {
+  const by = Object.fromEntries(DOMAINS.map((d) => [d[0], d]));
+  const hi = opts.highlight;
+  let s = `<svg viewBox="${viewBox}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="position:absolute;inset:0">`;
+  for (const [a, b, n, t = .5] of DLINKS) {
+    const A = by[a], B = by[b]; const mx = A[2] + (B[2] - A[2]) * t, my = A[3] + (B[3] - A[3]) * t;
+    const w = Math.max(1, Math.min(4, n / 8));
+    const dim = hi && a !== hi && b !== hi;
+    s += `<line x1="${A[2]}" y1="${A[3]}" x2="${B[2]}" y2="${B[3]}" style="stroke:var(--muted);opacity:${dim ? .18 : .55}" stroke-width="${w}"/>`;
+    s += `<g opacity="${dim ? .3 : 1}"><rect x="${mx - 9}" y="${my - 7}" width="18" height="14" rx="4" style="fill:var(--surface);stroke:var(--divider)"/><text x="${mx}" y="${my + 3.5}" text-anchor="middle" font-size="9.5" style="fill:var(--muted)">${n}</text></g>`;
+  }
+  for (const [name, n, x, y, c, att] of DOMAINS) {
+    const r = R(n); const dim = hi && name !== hi && !DLINKS.some(([a, b]) => (a === hi && b === name) || (b === hi && a === name));
+    s += `<g opacity="${dim ? .35 : 1}"><circle cx="${x}" cy="${y}" r="${r}" style="fill:color-mix(in srgb,var(--d${c}) 20%,var(--bg));stroke:var(--d${c})" stroke-width="${name === hi ? 4 : 2}"/>`;
+    s += `<text x="${x}" y="${y - (att ? 6 : 1)}" text-anchor="middle" font-size="${Math.min(r > 50 ? 13 : 11.5, (2 * r - 10) / (name.length * 0.6)).toFixed(1)}" font-weight="700" style="fill:var(--text)">${name}</text>`;
+    s += `<text x="${x}" y="${y + (att ? 9 : 14)}" text-anchor="middle" font-size="${Math.min(r > 50 ? 11.5 : 10.5, (2 * r - 10) / 6.4).toFixed(1)}" style="fill:var(--muted)">${n} concepts</text>`;
+    if (att) s += `<text x="${x}" y="${y + 24}" text-anchor="middle" font-size="10.5" font-weight="600" style="fill:var(--warning)">${att}</text>`;
+    s += `</g>`;
+  }
+  return s + '</svg>';
+}
+
+// Explore: concept cards around a centre (relationship sentences on the lines).
+const STATUS = { m: ['var(--success)', 'Mapped'], p: ['var(--warning)', 'Partly mapped'], n: ['none', 'No data yet'], x: ['var(--error)', 'Sources disagree'] };
+function clip(cx, cy, w, h, tx, ty) { // point where the line from the card centre towards (tx,ty) leaves the card
+  const dx = tx - cx, dy = ty - cy; const s = Math.min(Math.abs((w / 2 + 3) / (dx || 1e-6)), Math.abs((h / 2 + 3) / (dy || 1e-6)));
+  return [cx + dx * s, cy + dy * s];
+}
+function exploreSvg(viewBox, centre, nodes, edges, opts = {}) {
+  const by = Object.fromEntries(nodes.map((n) => [n.id, n]));
+  let s = `<svg viewBox="${viewBox}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="position:absolute;inset:0">
+  <defs><marker id="arr${opts.k || ''}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--muted)"/></marker>
+  <filter id="glow${opts.k || ''}" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="6"/></filter></defs>`;
+  for (const [a, b, label, kpi] of edges) {
+    const A = by[a], B = by[b];
+    const [x1, y1] = clip(A.x, A.y, A.w, A.h, B.x, B.y); const [x2, y2] = clip(B.x, B.y, B.w, B.h, A.x, A.y);
+    const hl = opts.rel && opts.rel === label;
+    s += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" style="stroke:${kpi ? 'var(--accent)' : hl ? 'var(--primary)' : 'var(--muted)'};opacity:${hl ? 1 : .7}" stroke-width="${hl ? 2.5 : 1.3}" ${kpi ? 'stroke-dasharray="4 4"' : `marker-end="url(#arr${opts.k || ''})"`}/>`;
+    if (label) {
+      const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, tw = label.length * 5.6 + 12;
+      s += `<rect x="${mx - tw / 2}" y="${my - 9}" width="${tw}" height="17" rx="4" style="fill:var(--bg);stroke:${hl ? 'var(--primary)' : 'var(--divider)'}"/><text x="${mx}" y="${my + 3.5}" text-anchor="middle" font-size="10.5" font-style="italic" style="fill:${hl ? 'var(--primary-light)' : 'var(--muted)'}">${label}</text>`;
+    }
+  }
+  for (const n of nodes) {
+    const x = n.x - n.w / 2, y = n.y - n.h / 2;
+    if (n.kpi) {
+      s += `<rect x="${x}" y="${y}" width="${n.w}" height="${n.h}" rx="${n.h / 2}" style="fill:var(--surface);stroke:var(--accent)" stroke-width="1.6"/><text x="${n.x}" y="${n.y + 4}" text-anchor="middle" font-size="11.5" style="fill:var(--text)">${n.t}</text>`;
+      continue;
+    }
+    const on = n.id === centre; const st = STATUS[n.st];
+    if (on) s += `<rect x="${x - 2}" y="${y - 2}" width="${n.w + 4}" height="${n.h + 4}" rx="10" style="fill:var(--primary);opacity:.35" filter="url(#glow${opts.k || ''})"/>`;
+    s += `<rect x="${x}" y="${y}" width="${n.w}" height="${n.h}" rx="8" style="fill:${on ? 'var(--selected)' : 'var(--surface)'};stroke:${n.st === 'n' ? 'var(--outline)' : 'var(--primary)'};opacity:${n.st === 'n' ? .75 : 1}" stroke-width="${on ? 2.6 : 1.4}" ${n.st === 'n' ? 'stroke-dasharray="5 4"' : ''}/>`;
+    s += `<text x="${x + 12}" y="${y + 20}" font-size="13" font-weight="700" style="fill:${n.st === 'n' ? 'var(--muted)' : 'var(--text)'}">${n.t}</text>`;
+    s += `<text x="${x + 12}" y="${y + 37}" font-size="11" style="fill:var(--muted)">${n.d}</text>`;
+    s += st[0] === 'none' ? `<circle cx="${x + 16}" cy="${y + 52}" r="3.6" style="fill:none;stroke:var(--muted)" stroke-width="1.3"/>` : `<circle cx="${x + 16}" cy="${y + 52}" r="4" style="fill:${st[0]}"/>`;
+    s += `<text x="${x + 26}" y="${y + 56}" font-size="10.5" style="fill:var(--muted)">${st[1]}</text>`;
+  }
+  return s + '</svg>';
+}
+const card = (id, t, d, st, x, y, w = 196) => ({ id, t, d, st, x, y, w, h: 66 });
+const kpi = (id, t, x, y) => ({ id, t, x, y, w: t.length * 6.6 + 26, h: 28, kpi: true });
+const WO_NODES = [
+  card('wo', 'Work Order', 'A job to inspect, repair or replace…', 'm', 470, 440, 212),
+  card('eq', 'Equipment', 'A physical asset we install and run', 'm', 200, 260),
+  card('mp', 'Maintenance Plan', 'The schedule a crew follows', 'm', 470, 215),
+  card('cr', 'Crew', 'A team of field technicians', 'p', 745, 260),
+  card('fr', 'Failure Report', 'What broke, when, and why', 'x', 175, 470),
+  card('sp', 'Spare Part', 'A part taken from stock for a job', 'n', 770, 480),
+  card('we', 'Well', 'A hole drilled to produce oil or gas', 'm', 250, 690),
+  kpi('k1', 'Mean time to repair', 640, 660), kpi('k2', 'Open work orders', 470, 760),
+];
+const WO_EDGES = [['wo', 'eq', 'is done on'], ['mp', 'wo', 'schedules'], ['wo', 'cr', 'is assigned to'], ['fr', 'wo', 'raises'], ['wo', 'sp', 'uses'], ['eq', 'we', 'is installed at'], ['wo', 'k1', '', 1], ['wo', 'k2', '', 1]];
+
+// Explore centred on Well, for the search frame.
+const WELL_NODES = [
+  card('we', 'Well', 'A hole drilled to produce oil or gas', 'm', 700, 470, 212),
+  card('wb', 'Wellbore', 'The drilled path of a well', 'm', 400, 330),
+  card('dj', 'Drilling Job', 'Work to drill or deepen a well', 'm', 640, 270),
+  card('pv', 'Production Volume', 'What a well produced in a period', 'p', 930, 300),
+  card('fi', 'Field', 'An area with one or more wells', 'm', 1110, 470),
+  card('eq', 'Equipment', 'A physical asset we install and run', 'm', 940, 650),
+  card('co', 'Completion', 'How a well is made to flow', 'm', 380, 560),
+  card('le', 'Lease', 'The right to produce from a tract', 'n', 640, 700),
+  kpi('k1', 'Total production', 1160, 300),
+];
+const WELL_EDGES = [['wb', 'we', 'belongs to'], ['dj', 'we', 'drills'], ['we', 'pv', 'produces'], ['we', 'fi', 'is located in'], ['eq', 'we', 'is installed at'], ['co', 'we', 'completes'], ['we', 'le', 'sits on'], ['pv', 'k1', '', 1]];
+
+// Physical: datasets and joins.
+function physicalSvg(viewBox) {
+  const N = {
+    wo: ['Work orders', 'work_orders', 720, 470, 'd'], fr: ['Failure reports', 'failure_reports', 455, 340, 'd'], mp: ['Maintenance plans', 'maintenance_plans', 985, 340, 'd'],
+    eq: ['Equipment', 'equipment', 520, 620, 'd'], cr: ['Crews', 'crews', 920, 620, 'd'], we: ['Wells', 'wells', 520, 770, 'd'], sp: ['Spare part usage', 'work_order_parts', 1150, 500, 'd'],
+    m1: ['Mean time to repair', 'mean_time_to_repair', 590, 190, 'm'], m2: ['Open work orders', 'open_work_orders', 850, 190, 'm'],
+  };
+  const J = [['wo', 'fr', 'failure_id'], ['wo', 'mp', 'plan_id'], ['wo', 'eq', 'equipment_id'], ['wo', 'cr', 'crew_id'], ['eq', 'we', 'well_id'], ['sp', 'wo', 'work_order_id']];
+  const U = [['m1', 'wo'], ['m1', 'fr'], ['m2', 'wo']];
+  const w = 176, h = 50;
+  let s = `<svg viewBox="${viewBox}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="position:absolute;inset:0"><defs>
+   <marker id="pj" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--muted)"/></marker>
+   <marker id="pu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker></defs>`;
+  for (const [a, b, lab] of J) {
+    const A = N[a], B = N[b]; const [x1, y1] = clip(A[2], A[3], w, h, B[2], B[3]); const [x2, y2] = clip(B[2], B[3], w, h, A[2], A[3]);
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, tw = lab.length * 6 + 12;
+    s += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" style="stroke:var(--muted)" stroke-width="1.4" marker-end="url(#pj)"/>`;
+    s += `<rect x="${mx - tw / 2}" y="${my - 9}" width="${tw}" height="17" rx="4" style="fill:var(--bg);stroke:var(--divider)"/><text x="${mx}" y="${my + 3.5}" text-anchor="middle" font-size="10.5" font-family="DejaVu Sans Mono,monospace" style="fill:var(--muted)">${lab}</text>`;
+  }
+  for (const [a, b] of U) {
+    const A = N[a], B = N[b]; const [x1, y1] = clip(A[2], A[3], w, h, B[2], B[3]); const [x2, y2] = clip(B[2], B[3], w, h, A[2], A[3]);
+    s += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" style="stroke:var(--accent)" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#pu)"/>`;
+  }
+  for (const k in N) {
+    const [t, tab, x, y, kind] = N[k]; const sel = k === 'wo';
+    s += `<rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="${kind === 'm' ? 14 : 7}" style="fill:${sel ? 'var(--selected)' : 'var(--surface)'};stroke:${kind === 'm' ? 'var(--accent)' : 'var(--primary)'}" stroke-width="${sel ? 2.6 : 1.6}"/>`;
+    s += `<text x="${x}" y="${y - 3}" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--text)">${t}</text><text x="${x}" y="${y + 14}" text-anchor="middle" font-size="11" font-family="DejaVu Sans Mono,monospace" style="fill:var(--muted)">${tab}</text>`;
+  }
+  return s + '</svg>';
+}
+
+/* ======================= today's page (frame 01) ======================= */
+const rail = () => `<div class="rail"><div style="padding-top:8px"></div>
+  ${[['dash', 'Home'], ['chat', 'Data Agent'], ['db', 'Connections'], ['tree', 'Semantic Models'], ['overview', 'Ontologies', 1], ['upl', 'Data Import'], ['gear', 'Settings']].map(([i, t, on]) => `<div class="it ${on ? 'on' : ''}">${ic(i)}${t}</div>`).join('')}
+  <div class="bottom"><div class="it">${ic('shield')}Administration</div></div></div>`;
+const legendDomains = `<span><i class="sw-ring"></i>Circle size: number of concepts</span><span><i class="sw-line"></i>Line and number: relationships between two domains</span><span><i class="sw-dot" style="background:var(--warning)"></i>Amber text: data needs attention</span>`;
+const legendBusiness = `<span><i class="sw-box"></i>Business concept</span><span><i class="sw-kpi"></i>KPI</span><span><i class="sw-arrow"></i>Relationship</span><span><i class="sw-dot" style="background:var(--success)"></i>Mapped</span><span><i class="sw-dot" style="background:var(--warning)"></i>Partly mapped</span><span><i class="sw-dot" style="background:var(--error)"></i>Sources disagree</span><span><i class="sw-ring"></i>No data yet</span>`;
+const legendPhysical = `<span><i class="sw-box"></i>Dataset</span><span><i class="sw-kpi"></i>Metric</span><span><i class="sw-arrow"></i>Join</span><span><i class="sw-uses"></i>Uses</span>`;
+
+const frame01 = `<div class="bar"><div class="brand">${mark(28)}<b>knecta</b></div><div style="display:flex;gap:18px;align-items:center">${ic('sun')}<div class="avatar">ML</div></div></div>
+<div class="shell">${rail()}<div class="main">
+  <div class="crumb">← Ontologies</div>
+  <div class="hdr"><div><h1>${ONTO}</h1><div class="lead">Wells, equipment, work orders and crews</div></div>
+    <div class="btns"><span class="btn">${ic('dl')}Export to RDF</span><span class="btn">${ic('upl')}Import business model</span><span class="btn">${ic('relayout')}Rebuild</span><span class="btn d">${ic('trash')}Delete</span></div></div>
+  <div class="chips"><span class="chip ok">${ic('ok')}Ready</span><span class="chip">Nodes: 152</span><span class="chip">Relationships: 171</span><span class="chip">Model: Asset maintenance</span><span class="chip">Values: off</span></div>
+  <div class="tabs"><div class="on">GRAPH</div><div>GLOSSARY</div><div>VERIFIED QUERIES</div></div>
+  <div class="panel"><div class="ptool">${seg(['Domains', 'Explore', 'Browse'], 'Domains')}
+      <div class="search" style="flex:1 1 220px;max-width:300px">${ic('search')}<span class="ph">Search by meaning, for example: who buys our products</span></div>
+      ${seg(['Business', 'Mapping', 'Physical'], 'Business')}<span class="vdiv"></span>${ib('fit')}${ib('plus')}${ib('minus')}${ib('overview')}
+      <span class="count" style="margin-left:auto">12 domains · 412 concepts</span>
+      <span class="vdiv"></span>${ib('full', 'hl')}</div>
+    <div class="pcanvas">${domainsSvg('230 70 1000 850')}
+      <div class="legend" style="position:absolute;left:12px;bottom:12px">${legendDomains}</div></div>
+  </div></div></div>
+<div class="tip" style="right:14px;top:368px">Full screen <kbd>F</kbd></div>
+<div class="note" style="right:30px;top:410px;width:300px"><b>New</b>One icon button at the end of the graph toolbar, in every view (Domains, Explore, Browse, Overview, Mapping, Physical). Press <kbd>F</kbd> anywhere on the Graph tab outside a text field to do the same.</div>`;
+
+/* ======================= full screen chrome ======================= */
+function fsBar({ entry = 'Domains', view = 'Business', search, physical = false, right = '', tipExit = false, focus = false, domain = 'All domains', style = '', compact = false } = {}) {
+  const searchBox = physical
+    ? `<div class="search" style="flex:0 1 300px">${ic('search')}<span class="ph">Find a dataset or metric</span>${ic('down')}</div>`
+    : compact ? `<span class="ib out" title="Search by meaning">${ic('search')}</span>` : `<div class="search ${focus ? 'focus' : ''}">${ic('search')}${search ? `<span class="val">${search}</span>${ic('close')}` : '<span class="ph">Search by meaning, for example: who buys our products</span>'}</div>`;
+  const mid = physical
+    ? `${seg(['Business', 'Mapping', 'Physical'], view)}${searchBox}<span class="sw"><i></i>Show fields</span><span class="sw on"><i></i>Show metrics</span><span class="vdiv"></span>${ib('label', '', 'style="color:var(--primary)"')}`
+    : `${seg(['Domains', 'Explore', 'Browse'], entry)}${searchBox}${seg(['Business', 'Mapping', 'Physical'], view)}
+       <span class="menu">${ic('filter')}${domain === 'All domains' ? '' : '<i class="dot" style="background:var(--d6)"></i>'}${domain}${ic('down')}</span>${ib('overview')}`;
+  return `<div class="fsbar glass" style="${style}"><div class="name">${mark(22)}${compact ? '' : `<b>${ONTO}</b>`}</div><span class="vdiv"></span>${mid}<span class="push"></span>${right}
+    <span class="ib exit" title="Exit full screen">${ic('exit')}</span></div>
+    ${tipExit ? `<div class="tip" style="right:14px;top:76px">Exit full screen <kbd>Esc</kbd></div>` : ''}`;
+}
+const zoomGroup = (relayout = false, style = '') => `<div class="zoom glass" style="${style}">${ib('plus')}${ib('minus')}<div class="hdiv"></div>${ib('fit')}${relayout ? ib('relayout') : ''}</div>`;
+const fsLegend = (inner, count, style = '') => `<div class="fslegend glass" style="${style}">${inner}<span class="count">${count}</span>${ib('down')}</div>`;
+
+const frame02 = `${domainsSvg('0 0 1440 900')}
+  ${fsBar({ tipExit: true })}
+  ${zoomGroup()}
+  ${fsLegend(legendDomains, '12 domains · 412 concepts')}
+  <div class="note" style="left:30px;top:96px;width:260px"><b>Only the graph</b>No top bar, navigation rail, page header or tabs. The browser leaves its own window frame too (Fullscreen API).</div>
+  <div class="note" style="right:30px;top:330px;width:240px"><b>Same tools, one row</b>The toolbar of the Graph tab, floating over the canvas. Zoom moves to the bottom right, the legend to the bottom left and can fold to one line.</div>`;
+
+const frame03 = `<div style="position:absolute;left:0;top:0;width:920px;height:900px">${exploreSvg('0 90 940 760', 'wo', WO_NODES, WO_EDGES, { k: 'a' })}</div>
+  ${fsBar({ entry: 'Explore', domain: 'Maintenance', style: 'right:554px', compact: true })}
+  <div class="centred"><span class="pill glass">${ic('focus')}Centred on Work Order</span><div class="depth glass"><div class="on">1</div><div>2</div><div>3</div></div>
+    <span class="pill glass" style="color:var(--muted)">Not connected · 24 ${ic('right')}</span></div>
+  ${zoomGroup(true, 'right:554px')}
+  ${fsLegend('<span><i class="sw-box"></i>Concept</span><span><i class="sw-kpi"></i>KPI</span><span><i class="sw-dot" style="background:var(--success)"></i>Mapped</span><span><i class="sw-dot" style="background:var(--warning)"></i>Partly</span><span><i class="sw-dot" style="background:var(--error)"></i>Disagree</span>', '9 of 412')}
+  <div class="drawer"><div class="dh"><div class="t1"><span class="cchip">Concept</span><h2>Work Order</h2><span class="btn sm">Edit YAML</span><span class="btn sm">${ic('dl')}Download</span><span class="ib">${ic('close')}</span></div>
+    <div class="meta"><span>Domain: <b>Maintenance</b></span><span>8 attributes · 5 relationships</span><span><i class="sw-dot" style="display:inline-block;background:var(--success);margin-right:6px"></i>Mapped</span></div>
+    <div class="dtabs"><div class="on">OVERVIEW</div><div>ATTRIBUTES · 8</div><div>RELATIONSHIPS · 5</div><div>RULES · 2</div><span style="margin-left:auto;padding:0 4px">${ic('right')}</span></div></div>
+    <div class="dbody"><div class="lbl">Description</div>
+      <div class="desc">A job to inspect, repair or replace a piece of equipment. A work order is raised from a failure report or from a maintenance plan, is assigned to one crew, and stays open until the crew records the work as complete and a supervisor signs it off.</div>
+      <div class="facts"><div><div class="k">Name</div><span class="mono" style="font-size:13px">Work Order</span></div><div><div class="k">A kind of</div><a>Job</a></div><div><div class="k">Identified by</div>Work order number</div>
+        <div><div class="k">Domain</div>Maintenance</div><div><div class="k">Also called</div>job ticket, WO, maintenance job</div><div><div class="k">Same as</div><span class="mono">schema:Action</span></div></div>
+      <div class="lbl">Attributes · 4 of 8</div>
+      <table><tr><th>Attribute</th><th>Kind of value</th><th>Reads as</th><th>How many</th></tr>
+        <tr><td><b>Work order number</b><span class="mono">work_order_id</span></td><td>WorkOrderNumber · text</td><td><i>Work Order is identified by Work order number</i></td><td>One each way</td></tr>
+        <tr><td><b>Status</b><span class="mono">status</span></td><td>Status · text</td><td><i>Work Order is in Status</i></td><td>One per work order</td></tr>
+        <tr><td><b>Opened on</b><span class="mono">opened_at</span></td><td>OpenedOn · date</td><td><i>Work Order was opened on Opened on</i></td><td>One per work order</td></tr>
+        <tr><td><b>Completed on</b><span class="mono">completed_at</span></td><td>CompletedOn · date</td><td><i>Work Order was completed on Completed on</i></td><td>At most one</td></tr></table>
+      <div class="link" style="margin-top:10px">View all 8 attributes →</div></div></div>
+  <div class="note" style="left:560px;top:704px;width:270px"><b>Drawer over the canvas</b>Same drawer as today, laid over the right edge. The toolbar and zoom group move left so nothing hides under it; the graph pans so the open concept stays in view.</div>`;
+
+const frame04 = `<div style="position:absolute;inset:0" class="faded">${exploreSvg('0 0 1440 900', 'we', WELL_NODES, WELL_EDGES, { k: 'b' })}</div>
+  ${fsBar({ entry: 'Explore', focus: true, search: 'who fixes broken pumps' })}
+  <div class="results glass" style="left:530px;top:74px">
+    <div class="rh"><span>9 matches by meaning in 412 concepts</span>${ib('close')}</div>
+    <div class="lbl">Concepts</div>
+    <div class="rcard on"><b>Work Order</b><div class="bar" style="background:linear-gradient(90deg,var(--primary) 96%,var(--divider) 96%)"></div><div class="s">Entity · Maintenance</div><div class="s" style="color:var(--text)">A job to inspect, repair or replace equipment</div><div class="m">Matched by meaning</div></div>
+    <div class="rcard"><b>Field Technician</b><div class="bar" style="background:linear-gradient(90deg,var(--primary) 88%,var(--divider) 88%)"></div><div class="s">Entity · People</div><div class="s" style="color:var(--text)">A person qualified to work on site equipment</div><div class="m">Matched by meaning</div></div>
+    <div class="rcard"><b>Pump</b><div class="bar" style="background:linear-gradient(90deg,var(--primary) 80%,var(--divider) 80%)"></div><div class="s">Entity · Equipment · a kind of Equipment</div><div class="s" style="color:var(--text)">Moves fluid from the well to the surface</div><div class="m">Matched by name</div></div>
+    <div class="rcard"><b>Failure Report</b><div class="bar" style="background:linear-gradient(90deg,var(--primary) 71%,var(--divider) 71%)"></div><div class="s">Entity · Maintenance</div><div class="s" style="color:var(--text)">What broke, when, and why</div><div class="m">Matched by meaning</div></div>
+    <div class="lbl" style="margin-top:12px">Relationships</div>
+    <div class="rcard"><b style="font-weight:500"><i>Field Technician</i> completes <i>Work Order</i></b><div class="bar" style="background:linear-gradient(90deg,var(--primary) 84%,var(--divider) 84%)"></div><div class="m">Matched by the relationship sentence</div></div>
+    <div class="lbl" style="margin-top:12px">KPIs</div>
+    <div class="rcard"><b>Mean time to repair</b><div class="bar" style="background:linear-gradient(90deg,var(--primary) 66%,var(--divider) 66%)"></div><div class="s">KPI · Maintenance</div><div class="m">Matched by meaning</div></div>
+    <div class="rfoot"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Enter</kbd> explore it</span><span><kbd>Esc</kbd> close the results</span></div></div>
+  ${zoomGroup(true)}
+  ${fsLegend(legendBusiness, 'Showing 9 of 412')}
+  <div class="note" style="right:76px;top:96px;width:270px"><b>Results as a popover</b>Today the results take a column beside the graph. In full screen they open under the search field and close when a result is chosen; the graph then centres on it.</div>`;
+
+const frame05 = `${physicalSvg('0 0 1440 900')}
+  ${fsBar({ physical: true, view: 'Physical' })}
+  ${zoomGroup(true)}
+  ${fsLegend(legendPhysical, '7 datasets · 6 joins · 2 metrics')}
+  <div class="note" style="right:76px;top:96px;width:260px"><b>Physical keeps its own tools</b>As today: the dataset search, Show fields, Show metrics and Join labels. The Domains / Explore / Browse switch hides here, as it does on the page.</div>`;
+
+const frame06 = `<div class="edge"></div>${domainsSvg('0 0 1440 900', { highlight: 'Maintenance' })}
+  <div class="mini glass">${mark(18)}<b style="font-weight:600">${ONTO}</b><span class="muted">Domains · Business</span><span class="ib">${ic('down')}</span><span class="vdiv"></span><span class="ib exit">${ic('exit')}</span></div>
+  ${zoomGroup(false, 'opacity:.5')}
+  <div class="fslegend glass" style="opacity:.5;padding:4px 4px 4px 12px"><span class="count" style="border:0;padding:0">12 domains · 412 concepts</span>${ib('up')}</div>
+  <div class="note" style="left:30px;top:80px;width:400px"><b>Option: tools fold after 3 seconds</b>When the pointer leaves the toolbar and nothing is open, the toolbar folds to this pill and the zoom group and legend fade. Moving to the top edge, touching the screen or pressing any key brings everything back. Never folds while search, a menu or the drawer is open. Owner to decide: on by default, or a setting.</div>`;
+
+/* ======================= phone (frame 07) ======================= */
+const PDOTS = [[195, 330, 'wo', 1], [95, 220], [195, 190], [300, 220], [80, 380], [315, 400], [120, 520], [250, 540, 'k'], [195, 600, 'k']];
+function phoneGraph(dim) {
+  let s = `<svg viewBox="0 0 390 844" width="390" height="844" style="position:absolute;inset:0;opacity:${dim ? .55 : 1}">`;
+  const [cx, cy] = PDOTS[0];
+  PDOTS.slice(1).forEach(([x, y, k]) => { s += `<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" style="stroke:${k ? 'var(--accent)' : 'var(--muted)'};opacity:.6" stroke-width="1.2" ${k ? 'stroke-dasharray="3 3"' : ''}/>`; });
+  s += `<line x1="95" y1="220" x2="120" y2="520" style="stroke:var(--muted);opacity:.5"/>`;
+  const names = ['Work Order', 'Equipment', 'Maintenance Plan', 'Crew', 'Failure Report', 'Spare Part', 'Well', 'Mean time to repair', 'Open work orders'];
+  PDOTS.forEach(([x, y, k, on], i) => {
+    if (k === 'k') { const w = names[i].length * 5.4 + 16; s += `<rect x="${x - w / 2}" y="${y - 10}" width="${w}" height="20" rx="10" style="fill:var(--surface);stroke:var(--accent)"/><text x="${x}" y="${y + 4}" text-anchor="middle" font-size="9.5" style="fill:var(--text)">${names[i]}</text>`; return; }
+    if (on) s += `<circle cx="${x}" cy="${y}" r="20" style="fill:var(--primary);opacity:.2"/>`;
+    s += i === 5 ? `<circle cx="${x}" cy="${y}" r="9" style="fill:none;stroke:var(--muted)" stroke-dasharray="3 2" stroke-width="1.5"/>` : `<circle cx="${x}" cy="${y}" r="${on ? 13 : 9}" style="fill:var(--primary);stroke:${on ? 'var(--primary-light)' : 'none'}" stroke-width="3"/>`;
+    s += `<text x="${x}" y="${y + (on ? 32 : 24)}" text-anchor="middle" font-size="${on ? 12.5 : 11}" font-weight="${on ? 700 : 400}" style="fill:${on ? 'var(--text)' : 'var(--muted)'}">${names[i]}</text>`;
+  });
+  return s + '</svg>';
+}
+const ptop = (label = 'Explore', sub = 'Business · Maintenance') => `<div class="ptop glass"><div class="vmenu">${ic('menu')}<div class="v"><b>${label}</b><span class="sub">${sub}</span></div>${ic('down')}</div>
+  <span class="ib44">${ic('search')}</span><span class="ib44 exit">${ic('exit')}</span></div>`;
+const pzoom = `<div class="pzoom glass"><span class="ib44">${ic('plus')}</span><span class="ib44">${ic('minus')}</span><span class="ib44">${ic('fit')}</span></div>`;
+const pinfo = `<div class="pinfo glass"><span class="ib44">${ic('info')}</span>9 of 412 concepts</div>`;
+const pcentred = `<div class="centred" style="left:10px;top:76px"><span class="pill glass" style="height:44px;border-radius:22px">${ic('focus')}Work Order</span><div class="depth glass"><div class="on" style="width:44px;height:44px">1</div><div style="width:44px;height:44px">2</div><div style="width:44px;height:44px">3</div></div></div>`;
+
+const phoneA = `<div class="phone">${phoneGraph()}${ptop()}${pcentred}${pzoom}${pinfo}</div>`;
+const phoneB = `<div class="phone">${phoneGraph()}${ptop()}<div style="position:absolute;inset:0;background:var(--scrim);z-index:12"></div>
+  <div class="pmenu glass">
+    <div class="sec">Start from</div>
+    <div class="row">${ic('overview')}Domains<span class="r">12</span></div><div class="row on">${ic('focus')}Explore${ic('check').replace('class="i"', 'class="i" style="margin-left:auto"')}</div><div class="row">${ic('menu')}Browse</div><div class="row">${ic('overview')}Every concept</div>
+    <div class="hr"></div><div class="sec">View</div>
+    <div style="padding:6px 16px 8px">${seg(['Business', 'Mapping', 'Physical'], 'Business', 'lg')}</div>
+    <div class="hr"></div><div class="sec">Domain</div>
+    <div class="row"><i class="sw-dot" style="background:var(--d6)"></i>Maintenance<span class="r">36 concepts</span>${ic('down')}</div>
+  </div></div>`;
+const phoneC = `<div class="phone">${phoneGraph(true)}${ptop()}
+  <div class="sheet"><div class="handle"></div><div style="padding:4px 18px">
+    <div style="display:flex;align-items:center;gap:8px"><span class="cchip">Concept</span><h2 style="font-size:22px;flex:1">Work Order</h2><span class="ib44">${ic('dl')}</span><span class="ib44">${ic('close')}</span></div>
+    <div class="muted" style="font-size:13px;margin:2px 0 8px">Domain: <b style="color:var(--text)">Maintenance</b> · 8 attributes · <i class="sw-dot" style="display:inline-block;background:var(--success)"></i> Mapped</div>
+    <div class="dtabs" style="margin:0 -18px;padding:0 6px;font-size:12px"><div class="on">OVERVIEW</div><div>ATTRIBUTES · 8</div><div>RELATIONS…</div></div>
+    <div class="lbl" style="margin-top:14px">Description</div>
+    <div class="desc" style="font-size:14px">A job to inspect, repair or replace a piece of equipment. A work order is raised from a failure report or from a maintenance plan, is assigned to one crew, and stays open until the crew records the work as complete.</div>
+    <div class="facts" style="grid-template-columns:1fr 1fr;font-size:13px;margin-bottom:12px"><div><div class="k">A kind of</div><a>Job</a></div><div><div class="k">Identified by</div>Work order number</div><div><div class="k">Also called</div>job ticket, WO</div><div><div class="k">Same as</div><span class="mono">schema:Action</span></div></div>
+    <div class="link" style="font-size:14px">View all 8 attributes →</div>
+  </div></div></div>`;
+const frame07 = `<div class="phones">
+  <div class="pcol"><div class="pcap"><b>Graph in full screen</b>One row of tools: view menu, search, exit.</div>${phoneA}</div>
+  <div class="pcol"><div class="pcap"><b>The view menu</b>Entry, view and domain in one sheet.</div>${phoneB}</div>
+  <div class="pcol"><div class="pcap"><b>Concept as a bottom sheet</b>Drag up for the whole drawer.</div>${phoneC}</div></div>`;
+
+const frames = [
+  ['01-enter-fullscreen', 'Enter full screen', 'Today\'s Graph tab with the new Full screen button at the end of the graph toolbar.', frame01],
+  ['02-fullscreen-domains', 'Full screen: Domains', 'Only the canvas, edge to edge. A floating toolbar on top, zoom bottom right, legend bottom left.', frame02],
+  ['03-fullscreen-explore-drawer', 'Full screen: Explore with a concept open', 'The concept drawer lays over the right edge; the floating tools make room for it.', frame03],
+  ['04-fullscreen-search', 'Full screen: search by meaning', 'Results open as a popover under the search field instead of a column.', frame04],
+  ['05-fullscreen-physical', 'Full screen: Physical', 'Datasets and joins with the same floating controls and the Physical view\'s own tools.', frame05],
+  ['06-fullscreen-autohide', 'Option: tools fold away', 'After a few seconds without the pointer the toolbar folds to a pill. For the owner to decide.', frame06],
+  ['07-fullscreen-phone', 'Full screen on a phone (390 × 844)', 'Toolbar in one row, zoom bottom right, concept drawer as a bottom sheet. Touch targets 44 px.', frame07, 'wide'],
+];
+document.body.innerHTML = frames.map(([id, t, d, html, cls]) => `<div class="frame ${cls || ''}" id="${id}"><div class="capbar"><b>${id.slice(0, 2)}</b><strong>${t}</strong><span>${d}</span></div>${cls === 'wide' ? html : `<div class="screen">${html}</div>`}</div>`).join('');
+</script>
+</body>
+</html>

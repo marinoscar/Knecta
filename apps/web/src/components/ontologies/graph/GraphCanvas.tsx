@@ -13,10 +13,15 @@
  * closed neighbourhood and everything else fades. A tap on the empty canvas
  * or `Esc` clears the selection. It is applied with classes on the
  * instance, never by rebuilding the elements.
+ *
+ * In full screen (#467) the legend can be folded to one line, and it fades
+ * with the other tools when they fold away.
  */
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Box, Paper, Typography, alpha, useTheme } from '@mui/material';
+import { Box, IconButton, Paper, Tooltip, Typography, alpha, useMediaQuery, useTheme } from '@mui/material';
+import { ExpandLess as UnfoldIcon, ExpandMore as FoldIcon } from '@mui/icons-material';
+import { useGraphFullscreenContext } from '../business/graphFullscreen';
 import cytoscape from 'cytoscape';
 import type { Core, ElementDefinition, EventObject, StylesheetJson } from 'cytoscape';
 import { applyHighlight } from './graphHighlight';
@@ -164,6 +169,12 @@ export function GraphCanvas({
   overlay,
 }: GraphCanvasProps) {
   const theme = useTheme();
+  const fullscreen = useGraphFullscreenContext();
+  const fullscreenActive = !!fullscreen?.active;
+  const phone = useMediaQuery(theme.breakpoints.down('sm'));
+  // Folded by default on a phone in full screen, where the strip would take rows of the drawing.
+  const [legendFoldChoice, setLegendFolded] = useState<boolean | null>(null);
+  const legendFolded = legendFoldChoice ?? (fullscreenActive && phone);
   const containerRef = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
   const nodeIdsRef = useRef<Set<string> | null>(null);
@@ -370,10 +381,30 @@ export function GraphCanvas({
             px: 1.5,
             py: { xs: 0.75, sm: 1 },
             bgcolor: alpha(theme.palette.background.paper, 0.92),
-            pointerEvents: 'none',
-            maxWidth: { sm: legendPlacement === 'bottom-left' ? 'calc(100% - 24px)' : 200 },
+            pointerEvents: fullscreenActive ? 'auto' : 'none',
+            maxWidth: { sm: legendPlacement === 'bottom-left' ? (fullscreenActive ? 'calc(100% - 96px)' : 'calc(100% - 24px)') : 200 },
+            ...(fullscreenActive ? { display: 'flex', alignItems: 'center', gap: 1, opacity: fullscreen?.folded ? 0.4 : 1 } : {}),
           }}
         >
+          {fullscreenActive && (
+            <Tooltip title={legendFolded ? 'Show the legend' : 'Fold the legend'}>
+              <IconButton
+                size="small"
+                aria-label={legendFolded ? 'Show the legend' : 'Fold the legend'}
+                aria-expanded={!legendFolded}
+                onClick={() => setLegendFolded(!legendFolded)}
+                sx={{ order: 2, flex: 'none', minWidth: { xs: 44, sm: 'auto' }, minHeight: { xs: 44, sm: 'auto' } }}
+              >
+                {legendFolded ? <UnfoldIcon fontSize="small" /> : <FoldIcon fontSize="small" />}
+              </IconButton>
+            </Tooltip>
+          )}
+          {fullscreenActive && legendFolded ? (
+            <Typography variant="caption" color="text.secondary">
+              Legend
+            </Typography>
+          ) : (
+          <>
           <Typography
             variant="overline"
             component="p"
@@ -404,6 +435,8 @@ export function GraphCanvas({
               </Box>
             ))}
           </Box>
+          </>
+          )}
         </Paper>
       )}
     </Box>
