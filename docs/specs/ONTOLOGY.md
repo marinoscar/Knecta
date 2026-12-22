@@ -19,6 +19,7 @@
 12. [Testing](#testing)
 13. [Configuration](#configuration)
 14. [Business layer](#business-layer)
+    - [Picture download](#picture-download-537)
 
 ---
 
@@ -1367,6 +1368,30 @@ The Graph tab of the ontology page (`apps/web/src/pages/OntologyDetailPage.tsx`,
 - **Narrow canvas** (`isNarrowOverview`, `OverviewLayout.narrow`): on a canvas narrower than tall (a phone), with Names or Attributes and at most 60 concepts (`NARROW_MAX_CONCEPTS`), `domain` and `grid` put one pill or card per row with the blocks stacked (`domain` most connected first, `grid` by name), and `flow` is an outline: each concept on its own row under the one it was reached from, indented 20 px per step (at most 6 steps), concepts without a link below. The view opens on its width, never below readable zoom (`overviewMinFitZoom`), and the rest is panned to; Auto arrange returns there.
 
 On a phone (BO.15) the Graph tab opens on Browse with a "Show graph" action, Domains is a list, the drawer is full screen with scrollable tabs, the YAML editor is read-only with download and editing says "Edit on a larger screen", touch targets are at least 44 px and the page never scrolls sideways. The patterns are in [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md) section 9.2; the walkthrough, with screenshots, is [`ONTOLOGY-EXPERIENCE.md`](../ONTOLOGY-EXPERIENCE.md).
+
+### Picture download (#537)
+
+**Download PNG** saves a graph view as a PNG whose long edge is exactly 3840 or 7680 px, whatever the zoom or the device pixel ratio. What the person sees and chooses: [ONTOLOGY-EXPERIENCE.md](../ONTOLOGY-EXPERIENCE.md) 4.16. It is made **in the browser only**: no API route, permission, setting, migration or audit event, and nothing is logged. A user exports only what `ontologies:read` already shows them; the one request it can make is `GET /business/attributes`.
+
+| File (`apps/web/src/components/ontologies/`) | Role |
+|---|---|
+| `graph/graphPng.ts` | The renderer, free of React: snapshot, off-screen copy, framing, title and legend, fonts, 4K fallback |
+| `graph/graphPaint.ts`, `graph/legendSwatch.ts` | Canvas 2D helpers (text as CSS places it, boxes, icons, legend swatches) |
+| `graph/useGraphPng.tsx`, `graph/GraphPngDialog.tsx` | The toolbar action, the dialog, notices, warnings and errors |
+| `business/conceptCardPaint.ts` | Painter of the Business and Mapping cards |
+| `business/overviewPaint.ts`, `business/overviewLabels.ts` | Painter of the overview; title and name placement shared with the screen |
+
+**Rendering.**
+
+1. `snapshotGraph` copies the elements, data and positions of the live graph, without the classes `far`, `html-text`, the highlight classes and `search-hit`, and records the area on screen. **The live instance is never changed.**
+2. The elements are drawn in a temporary Cytoscape instance off screen (`pixelRatio: 1`, `min-zoomed-font-size: 0`), destroyed with its container in every outcome.
+3. The area is the bounds of every element plus what the painter draws beside them (**Whole diagram**), or the area on screen (**Current view only**). `solveFrame` sizes the file so that its long edge, title and legend included, is exact. `cy.png()` draws the diagram with `maxWidth` and `maxHeight`, on the theme's `background.default`.
+4. The view's painter then draws the text the screen shows as HTML, as vector text in model coordinates, clipped to the diagram. The canvas text of those elements is hidden. Fonts are loaded first.
+5. An 8K picture that fails for any reason is made once in 4K. A drawing that is empty or of the wrong size is an error, so a partial file is never saved.
+
+**Text and limits.** The small-text notice (whole diagram only) appears when the view's smallest concept text would be under `MIN_FILE_TEXT_PX` (9) in the file. The overview fetches missing attributes, at most 100 names a request, for up to `MAX_EXPORT_ATTRIBUTE_CARDS` (150) concepts in the picture; above that, and for concepts whose request failed, cards carry names only, and the dialog says so.
+
+**Adding it to a new graph view.** Call `useGraphPng` with the view's `cy`, file name slug (extend `PngViewSlug`), title label, stylesheet, legend, `ready` and `smallestText`. Add the returned `action` to the toolbar and render `dialog`. If the view draws any text as HTML over the canvas, `prepare` must return a `GraphPngPainter` (`ownsText`, `paint`, and `extraBounds` for anything outside the elements) that uses the same data and measures as the HTML, or that text is missing from the file.
 
 ### Scale and how it is measured (BO.15)
 

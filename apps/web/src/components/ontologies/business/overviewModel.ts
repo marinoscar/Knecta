@@ -63,20 +63,54 @@ export function boxesOverlap(a: ScreenBox, b: ScreenBox, pad = 0): boolean {
   return a.left < b.left + b.width + pad && b.left < a.left + a.width + pad && a.top < b.top + b.height + pad && b.top < a.top + a.height + pad;
 }
 
+/** Side of a cell of the label index, in px. */
+const LABEL_CELL = 64;
+
+/** Boxes by the cells they touch, so that an overlap test looks at its neighbours only. */
+class LabelIndex {
+  private readonly cells = new Map<string, ScreenBox[]>();
+
+  constructor(
+    private readonly pad: number,
+    boxes: readonly ScreenBox[],
+  ) {
+    boxes.forEach((box) => this.add(box));
+  }
+
+  private keys(box: ScreenBox, pad: number): string[] {
+    const cell = (v: number) => Math.floor(v / LABEL_CELL);
+    const keys: string[] = [];
+    for (let cx = cell(box.left - pad); cx <= cell(box.left + box.width + pad); cx += 1) {
+      for (let cy = cell(box.top - pad); cy <= cell(box.top + box.height + pad); cy += 1) keys.push(`${cx}:${cy}`);
+    }
+    return keys;
+  }
+
+  add(box: ScreenBox): void {
+    for (const key of this.keys(box, 0)) {
+      const own = this.cells.get(key);
+      if (own) own.push(box);
+      else this.cells.set(key, [box]);
+    }
+  }
+
+  overlaps(box: ScreenBox): boolean {
+    return this.keys(box, this.pad).some((key) => this.cells.get(key)?.some((other) => boxesOverlap(box, other, this.pad)));
+  }
+}
+
 /**
  * Greedy collision culling: the candidates in their order (most important
  * first), each kept unless its box overlaps one already placed or an
  * `occupied` box, up to `max`.
  */
 export function cullLabels<T extends ScreenBox>(candidates: readonly T[], occupied: readonly ScreenBox[] = [], max = MAX_NAMES_IN_VIEW, pad = 2): T[] {
-  const placed: T[] = [];
-  for (const candidate of candidates) {
-    if (placed.length >= max) break;
-    if (occupied.some((box) => boxesOverlap(candidate, box, pad))) continue;
-    if (placed.some((box) => boxesOverlap(candidate, box, pad))) continue;
-    placed.push(candidate);
-  }
-  return placed;
+  return cullLabelOptions(
+    candidates.map((candidate) => [candidate]),
+    occupied,
+    max,
+    pad,
+  );
 }
 
 /**
@@ -85,11 +119,14 @@ export function cullLabels<T extends ScreenBox>(candidates: readonly T[], occupi
  * one that overlaps nothing placed or `occupied` is kept, up to `max`.
  */
 export function cullLabelOptions<T extends ScreenBox>(candidates: readonly (readonly T[])[], occupied: readonly ScreenBox[] = [], max = MAX_NAMES_IN_VIEW, pad = 2): T[] {
+  const index = new LabelIndex(pad, occupied);
   const placed: T[] = [];
   for (const options of candidates) {
     if (placed.length >= max) break;
-    const fit = options.find((box) => !occupied.some((o) => boxesOverlap(box, o, pad)) && !placed.some((o) => boxesOverlap(box, o, pad)));
-    if (fit) placed.push(fit);
+    const fit = options.find((box) => !index.overlaps(box));
+    if (!fit) continue;
+    placed.push(fit);
+    index.add(fit);
   }
   return placed;
 }

@@ -98,6 +98,14 @@ export function toCardElements(
   });
 }
 
+/** The smallest text on the cards drawn, in model units (the small-text notice of the picture download). */
+export function smallestCardText(elements: ElementDefinition[]): number {
+  const sizes = elements
+    .filter((el) => el.group === 'nodes')
+    .map((el) => (el.data.open ? OPEN_CARD.size : (NODE_TEXT[el.data.kind as ElementKind] ?? NODE_TEXT.dataset).size));
+  return Math.min(NODE_TEXT.dataset.size, ...sizes);
+}
+
 /** Colours of each kind, shared by the stylesheet and the legend so they always match. */
 export function graphPalette(theme: Theme) {
   const p = theme.palette;
