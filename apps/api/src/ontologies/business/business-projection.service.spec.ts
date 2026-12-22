@@ -49,10 +49,12 @@ function fakeNeo(options: { priorNeighbours?: string[]; failWrite?: boolean } = 
       if (cypher === PROJECTION_CYPHER.upsertConcepts || cypher === PROJECTION_CYPHER.upsertRelationships) {
         const prefix = cypher === PROJECTION_CYPHER.upsertConcepts ? 'c:' : 'r:';
         for (const row of params.rows) {
-          const id = prefix + (row.name ?? row.key);
-          if (row.action === 'set') hashes.set(id, row.embeddingHash);
-          if (row.action === 'clear') hashes.delete(id);
+          if (row.action === 'clear') hashes.delete(prefix + (row.name ?? row.key));
         }
+      }
+      if (cypher === PROJECTION_CYPHER.setConceptEmbeddings || cypher === PROJECTION_CYPHER.setRelationshipEmbeddings) {
+        const prefix = cypher === PROJECTION_CYPHER.setConceptEmbeddings ? 'c:' : 'r:';
+        for (const row of params.rows) hashes.set(prefix + (row.name ?? row.key), row.embeddingHash);
       }
       return { records: [] };
     }),
@@ -91,8 +93,15 @@ function setup(opts: { layer: BusinessLayer; neo?: ReturnType<typeof fakeNeo>; p
   return { service, prisma, neo, neoVector, generateEmbeddings, loadLayer };
 }
 
-/** The data transaction of a refresh (the first write transaction holds the index statements). */
-const dataRuns = (writes: Run[][]) => writes[writes.length - 1];
+const EMBEDDING_STATEMENTS: string[] = [PROJECTION_CYPHER.setConceptEmbeddings, PROJECTION_CYPHER.setRelationshipEmbeddings];
+const isEmbeddingWrite = (runs: Run[]) => runs.length > 0 && runs.every((r) => EMBEDDING_STATEMENTS.includes(r.cypher));
+/**
+ * The main data transaction of the last refresh: the first write transaction holds the index
+ * statements, and the transactions after the main one store one embedding batch each (#535).
+ */
+const dataRuns = (writes: Run[][]) => writes.filter((w) => !isEmbeddingWrite(w)).at(-1)!;
+/** The transactions that store embedding batches. */
+const embeddingWrites = (writes: Run[][]) => writes.filter(isEmbeddingWrite);
 const rowsOf = (runs: Run[], cypher: string) => runs.find((r) => r.cypher === cypher)?.params.rows ?? [];
 
 describe('BusinessProjectionService', () => {
@@ -101,9 +110,10 @@ describe('BusinessProjectionService', () => {
     const result = await service.refresh(ONTOLOGY_ID);
     expect(result).toMatchObject({ full: true, removed: [] });
     expect(result!.projected).toHaveLength(7);
-    // One transaction for the range indexes, one for the data.
-    expect(neo.writes).toHaveLength(2);
+    // One transaction for the range indexes, one for the data, one for the single embedding batch (17 texts).
+    expect(neo.writes).toHaveLength(3);
     expect(neo.writes[0].map((r) => r.cypher)).toEqual(BUSINESS_GRAPH_INDEXES);
+    expect(embeddingWrites(neo.writes)).toHaveLength(1);
     const runs = dataRuns(neo.writes);
     expect(rowsOf(runs, PROJECTION_CYPHER.upsertConcepts)).toHaveLength(7);
     expect(rowsOf(runs, PROJECTION_CYPHER.upsertRelationships)).toHaveLength(10);
@@ -116,7 +126,8 @@ describe('BusinessProjectionService', () => {
     const employee = rowsOf(runs, PROJECTION_CYPHER.upsertConcepts).find((r: any) => r.name === 'Employee');
     expect(employee.props).toMatchObject({ type: 'entity', status: 'mapped', statusReason: null });
     expect(employee.props.degree.toNumber()).toBe(2);
-    expect(employee.action).toBe('set');
+    // New text: the main write removes any old vector; the vector comes in the embedding transaction.
+    expect(employee.action).toBe('clear');
   });
 
   it('editing one concept re-projects it and its referrers only', async () => {
@@ -177,17 +188,26 @@ describe('BusinessProjectionService', () => {
     expect(rowsOf(dataRuns(neo.writes), PROJECTION_CYPHER.upsertConcepts).every((r: any) => r.action === 'keep')).toBe(true);
   });
 
-  it('folds the embedding change into the SET map: a vector when set, null (removed) when embedding fails', async () => {
+  it('the main write carries no vector: changed text is cleared there (null in the SET map) and the vector is stored after it', async () => {
     const { service, neo } = setup({ layer: layerOf('people') });
     await service.refresh(ONTOLOGY_ID);
-    const employee = rowsOf(dataRuns(neo.writes), PROJECTION_CYPHER.upsertConcepts).find((r: any) => r.name === 'Employee');
-    expect(employee.props).toMatchObject({ embedding: [0.1, 0.2, 0.3], embeddingHash: employee.embeddingHash });
+    const main = rowsOf(dataRuns(neo.writes), PROJECTION_CYPHER.upsertConcepts);
+    expect(main.every((r: any) => r.action === 'clear' && r.props.embedding === null && r.props.embeddingHash === null)).toBe(true);
+    const stored = embeddingWrites(neo.writes).flatMap((w) => rowsOf(w, PROJECTION_CYPHER.setConceptEmbeddings));
+    const employee = stored.find((r: any) => r.name === 'Employee');
+    expect(employee).toMatchObject({ embedding: [0.1, 0.2, 0.3], embeddingHash: expect.any(String) });
+    // The embedding transaction comes after the main one.
+    expect(neo.writes.indexOf(embeddingWrites(neo.writes)[0])).toBeGreaterThan(neo.writes.indexOf(dataRuns(neo.writes)));
 
+    // A failed embedding call does not fail the refresh: no vector is stored, and the old ones are gone.
     const failing = setup({ layer: layerOf('people') });
     failing.generateEmbeddings.mockRejectedValue(new Error('provider down'));
-    await failing.service.refresh(ONTOLOGY_ID);
+    const result = await failing.service.refresh(ONTOLOGY_ID);
+    expect(result!.embedded).toBe(0);
+    expect(embeddingWrites(failing.neo.writes)).toHaveLength(0);
     const rows = rowsOf(dataRuns(failing.neo.writes), PROJECTION_CYPHER.upsertConcepts);
     expect(rows.every((r: any) => r.action === 'clear' && r.props.embedding === null && r.props.embeddingHash === null)).toBe(true);
+    expect(failing.prisma.$executeRaw.mock.calls.at(-1)!.slice(1)).toEqual([false, ONTOLOGY_ID]);
   });
 
   it('sends the statements of a refresh without waiting for each result, and fails the refresh when one fails', async () => {
