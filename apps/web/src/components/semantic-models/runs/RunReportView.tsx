@@ -23,6 +23,7 @@ import { RunTracesDialog } from './RunTracesDialog';
 import { RegenerationSummary } from '../regeneration/RegenerationSummary';
 import {
   OUTCOME_CHIP,
+  domainsFallbackSentence,
   formatDuration,
   n,
   ossieProblems,
@@ -305,6 +306,25 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
     );
   }
 
+  const domains = report.domains ?? null;
+  const domainsFallback = domains ? domainsFallbackSentence(domains) : null;
+  if (domains && domainsFallback) {
+    reviewRows.push(
+      <ReviewRow
+        key="domains"
+        title={domains.answer === 'failed' ? 'No domains were suggested' : 'The domains come from the database schemas'}
+        body={`${domainsFallback} ${reasonSentence(domains.fallback) ?? ''}`.trim()}
+        action={
+          modelId ? (
+            <Button variant="outlined" component={RouterLink} to={tabPath(modelId, 'domains')}>
+              Open domains
+            </Button>
+          ) : undefined
+        }
+      />,
+    );
+  }
+
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: { xs: 2, sm: 3 } }}>
       <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: { xs: 'flex-start', sm: 'center' }, gap: 1.5 }}>
@@ -366,6 +386,51 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
               ))}
             </Box>
           </Section>
+
+          {domains && (
+            <Section id="run-domains" title="Domains">
+              {domains.answer === 'skipped' ? (
+                <Typography variant="body2" color="text.secondary">
+                  {`No domains were suggested. ${reasonSentence(domains.skippedReason) ?? ''}`.trim()}
+                </Typography>
+              ) : (
+                <>
+                  <Box component="dl" sx={{ m: 0, display: 'grid', gridTemplateColumns: 'auto auto', rowGap: 1, columnGap: 2 }}>
+                    {(
+                      [
+                        ['Suggested', n(domains.suggested)],
+                        ['From the database schema', n(domains.fromSchema)],
+                        ['Suggested by AI', n(domains.fromAi)],
+                        ['Datasets left unassigned', n(domains.unassignedDatasets)],
+                      ] as const
+                    ).map(([k, v]) => (
+                      <Box key={k} sx={{ display: 'contents' }}>
+                        <Typography component="dt" variant="body2" color="text.secondary">
+                          {k}
+                        </Typography>
+                        <Typography component="dd" variant="body2" sx={{ m: 0, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                          {v}
+                        </Typography>
+                      </Box>
+                    ))}
+                  </Box>
+                  {domainsFallback && (
+                    <Typography variant="body2" sx={{ mt: 1.5, color: 'warning.main' }}>
+                      {domainsFallback}
+                    </Typography>
+                  )}
+                </>
+              )}
+              {modelId && isLatest && domains.answer !== 'skipped' && (
+                <>
+                  <Divider sx={{ my: 1.5 }} />
+                  <Link component={RouterLink} to={tabPath(modelId, 'domains')} variant="body2" sx={{ display: 'inline-flex', alignItems: 'center', minHeight: 44 }}>
+                    Open domains
+                  </Link>
+                </>
+              )}
+            </Section>
+          )}
 
           <Section id="run-cost" title="Cost of the run">
             <Box component="dl" sx={{ m: 0, display: 'grid', gridTemplateColumns: 'auto auto', rowGap: 1, columnGap: 2 }}>

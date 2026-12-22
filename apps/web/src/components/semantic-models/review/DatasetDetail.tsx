@@ -7,12 +7,13 @@
  * run. A table no run could generate shows its reason and "Retry this table".
  */
 import type { ReactNode } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
 import { Box, Button, Chip, Paper, Typography } from '@mui/material';
 import { Edit as EditIcon, Refresh as RegenerateIcon, Replay as RetryIcon, VerifiedOutlined as ProvenIcon } from '@mui/icons-material';
 import type { ModelElement } from '../../../services/semanticModelElements';
 import { CodeText, PanelField, ReviewStatusChip } from './ReviewParts';
 import { reasonSentence } from './reasonSentences';
-import { datasetView, findDataset, uniqueKeyBasis } from './datasetDocument';
+import { datasetView, domainsTabPath, findDataset, uniqueKeyBasis } from './datasetDocument';
 
 export interface FailedTable {
   table: string;
@@ -35,6 +36,8 @@ export interface DatasetDetailProps {
   onRetry?: () => void;
   /** SMQ.16: the "New version available" notice of the dataset, when one waits. */
   proposalSlot?: ReactNode;
+  /** SMQ.21: with it, the domain chip links to the Domains tab of this model (where the domain is changed). */
+  modelId?: string;
 }
 
 function Keys({ columns }: { columns: string[] }) {
@@ -63,7 +66,7 @@ function RetryButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-export function DatasetDetail({ datasetKey, document, element, failed, canWrite, onEdit, canGenerate = false, onRegenerate, onRetry, proposalSlot }: DatasetDetailProps) {
+export function DatasetDetail({ datasetKey, document, element, failed, canWrite, onEdit, canGenerate = false, onRegenerate, onRetry, proposalSlot, modelId }: DatasetDetailProps) {
   const fragment = findDataset(document, datasetKey);
   const view = datasetView(fragment, datasetKey);
 
@@ -101,6 +104,21 @@ export function DatasetDetail({ datasetKey, document, element, failed, canWrite,
           )}
         </Box>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
+          {view.domain &&
+            (modelId ? (
+              <Chip
+                size="small"
+                variant="outlined"
+                clickable
+                component={RouterLink}
+                to={domainsTabPath(modelId, view.domain)}
+                label={`Domain: ${view.domain}`}
+                title="Open the Domains tab on this domain"
+                sx={{ maxWidth: '100%' }}
+              />
+            ) : (
+              <Chip size="small" variant="outlined" label={`Domain: ${view.domain}`} sx={{ maxWidth: '100%' }} />
+            ))}
           {element && <ReviewStatusChip reviewStatus={element.reviewStatus} checkStatus={element.checkStatus} />}
           {canWrite && (
             <Button variant="outlined" startIcon={<EditIcon aria-hidden />} onClick={onEdit} sx={{ minHeight: 44 }}>
