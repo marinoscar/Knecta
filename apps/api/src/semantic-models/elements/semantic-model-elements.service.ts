@@ -102,6 +102,26 @@ export function parseModelVersion(header: string | undefined): number | undefine
   return Number(m[1]);
 }
 
+/** 428 when a write that needs `If-Match` came without one. */
+export function requireModelVersion(expected: number | undefined): number {
+  if (expected === undefined) {
+    throw new HttpException(
+      { code: 'PRECONDITION_REQUIRED', message: 'If-Match with the model version is required' },
+      HttpStatus.PRECONDITION_REQUIRED,
+    );
+  }
+  return expected;
+}
+
+/** 409 MODEL_VERSION_STALE (with the current version when known). */
+export function throwStaleModelVersion(current?: number): never {
+  throw new ConflictException({
+    code: 'MODEL_VERSION_STALE',
+    message: 'The semantic model changed since you loaded it; reload and try again',
+    ...(current !== undefined ? { details: { modelVersion: current } } : {}),
+  });
+}
+
 interface Conflict {
   key: string;
   kind: ElementKind;
@@ -1023,13 +1043,7 @@ export class SemanticModelElementsService {
   }
 
   private requireVersion(expected: number | undefined): number {
-    if (expected === undefined) {
-      throw new HttpException(
-        { code: 'PRECONDITION_REQUIRED', message: 'If-Match with the model version is required' },
-        HttpStatus.PRECONDITION_REQUIRED,
-      );
-    }
-    return expected;
+    return requireModelVersion(expected);
   }
 
   private checkVersion(current: number, expected: number) {
@@ -1037,11 +1051,7 @@ export class SemanticModelElementsService {
   }
 
   private stale(current?: number): never {
-    throw new ConflictException({
-      code: 'MODEL_VERSION_STALE',
-      message: 'The semantic model changed since you loaded it; reload and try again',
-      ...(current !== undefined ? { details: { modelVersion: current } } : {}),
-    });
+    throwStaleModelVersion(current);
   }
 
   private async audit(userId: string, semanticModelId: string, meta: Record<string, unknown>) {

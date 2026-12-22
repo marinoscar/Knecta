@@ -6,7 +6,7 @@
 // Shapes: BO.4 (#206) `GET /business`, `GET /business/concepts/:name`;
 // BO.5 (#207) `POST /business/seed`; BO.6 (#208) status on concepts and
 // relationships; BO.7 (#209) the slice endpoints; BO.8 (#210) search.
-import { api } from './api';
+import { api, ApiError } from './api';
 
 const enc = encodeURIComponent;
 
@@ -434,6 +434,163 @@ export function searchBusiness(ontologyId: string, query: BusinessSearchQuery, s
     `${base(ontologyId)}/search${queryString({ q: query.q, types: query.types, limit: query.limit })}`,
     { signal },
   );
+}
+
+// --- Domains (SMQ.20, #483; used by SMQ.21) -------------------------------------
+
+/** The name the API gives concepts without a domain in `summary` and the `domain` filter. */
+export const UNASSIGNED_DOMAIN = 'Unassigned';
+/** Most concepts one `domains/assign` call takes. */
+export const MAX_ASSIGN_CONCEPTS = 500;
+/** Longest domain name the API accepts. */
+export const MAX_BUSINESS_DOMAIN_NAME = 60;
+
+/** `GET /business/domains`: read from PostgreSQL, so it never lags a write. */
+export interface BusinessDomains {
+  /** Send it as If-Match on the domain writes. */
+  layerVersion: number;
+  /** In name order; `concepts` counts entity concepts. */
+  domains: Array<{ name: string; concepts: number }>;
+  /** Entity concepts without a domain. */
+  unassigned: number;
+}
+
+export interface DomainWriteResult {
+  /** The layer version after the write: the If-Match of the next one. */
+  layerVersion: number;
+  /** Concepts whose domain changed. */
+  changed: number;
+  domains: Array<{ name: string; concepts: number }>;
+}
+
+export type DomainSuggestionScope = 'unassigned' | 'all';
+
+/** One suggested placement of `POST /business/domains/suggest`. */
+export interface ConceptDomainSuggestion {
+  concept: string;
+  displayName: string | null;
+  currentDomain: string | null;
+  domain: string;
+  /** One short sentence from the AI; null for a domain taken from the semantic model. */
+  reason: string | null;
+  source: 'semantic_model' | 'ai';
+  /** True when no concept of the ontology is in this domain yet. */
+  newDomain: boolean;
+}
+
+export interface BusinessDomainSuggestion {
+  layerVersion: number;
+  suggestions: ConceptDomainSuggestion[];
+  /** Entity concepts in scope that have no domain and got no suggestion. */
+  unassigned: string[];
+  domains: Array<{ name: string; existing: boolean; concepts: number }>;
+  report: {
+    fromModel: number;
+    fromAi: number;
+    dropped: number;
+    /** The AI call failed twice: only the semantic model's domains are suggested. */
+    fallback?: 'llm_error' | 'invalid_response';
+    /** Why the AI was not asked although concepts were left. */
+    skippedAi?: 'disabled';
+    /** More concepts than one call places: the first 400 by name were sent. */
+    truncated?: boolean;
+    remaining?: number;
+  };
+  usage: { promptTokens: number; completionTokens: number };
+}
+
+/** `POST /business/seed { mode: 'fill_domains' }`: counts only. */
+export interface DomainFillResult {
+  mode: 'fill_domains';
+  dryRun: boolean;
+  /** Concepts that took the domain of their dataset. */
+  filled: number;
+  alreadyAssigned: number;
+  /** Concepts whose dataset has no domain (or that read no single dataset). */
+  noDatasetDomain: number;
+  layerVersion: number;
+}
+
+export function getBusinessDomains(ontologyId: string): Promise<BusinessDomains> {
+  return api.get<BusinessDomains>(`${base(ontologyId)}/domains`);
+}
+
+/** Set the domain of concepts (1 to 500 names), or clear it with `null`. All or nothing. */
+export function assignConceptDomain(ontologyId: string, concepts: string[], domain: string | null, layerVersion: number): Promise<DomainWriteResult> {
+  return api.post<DomainWriteResult>(`${base(ontologyId)}/domains/assign`, { concepts, domain }, ifMatch(layerVersion));
+}
+
+/** Rename a domain; when `to` is already a domain the two are merged. */
+export function renameBusinessDomain(ontologyId: string, from: string, to: string, layerVersion: number): Promise<DomainWriteResult> {
+  return api.post<DomainWriteResult>(`${base(ontologyId)}/domains/rename`, { from, to }, ifMatch(layerVersion));
+}
+
+/** Remove a domain: its concepts become unassigned; no concept is deleted. */
+export function removeBusinessDomain(ontologyId: string, domain: string, layerVersion: number): Promise<DomainWriteResult> {
+  return api.post<DomainWriteResult>(`${base(ontologyId)}/domains/remove`, { domain }, ifMatch(layerVersion));
+}
+
+/** Ask for domain suggestions. Can spend AI tokens; saves nothing. */
+export function suggestBusinessDomains(ontologyId: string, scope: DomainSuggestionScope = 'unassigned'): Promise<BusinessDomainSuggestion> {
+  return api.post<BusinessDomainSuggestion>(`${base(ontologyId)}/domains/suggest`, { scope });
+}
+
+/** Give each concept without a domain the domain of its one dataset in the semantic model. No AI call. */
+export function fillDomainsFromSemanticModel(ontologyId: string): Promise<DomainFillResult> {
+  return api.post<DomainFillResult>(`${base(ontologyId)}/seed`, { mode: 'fill_domains' });
+}
+
+/** True when the layer changed since the screen read it (409 on a domain write). */
+export function isStaleLayer(err: unknown): boolean {
+  if (!(err instanceof ApiError) || err.status !== 409) return false;
+  const reason = (err.details as { reason?: string } | undefined)?.reason;
+  return reason === 'stale' || reason === 'concurrent_write';
+}
+
+/** What every domain control says when the layer changed under it. The control reloads first. */
+export const STALE_LAYER_MESSAGE = 'Someone else changed this business model. The latest version is loaded: check it, then try again.';
+
+/** Why a domain name cannot be used; null when it can. The API checks again. */
+export function domainNameProblem(name: string): string | null {
+  const trimmed = name.trim();
+  if (trimmed === '') return 'A domain needs a name.';
+  if (trimmed.length > MAX_BUSINESS_DOMAIN_NAME) return `A name has at most ${MAX_BUSINESS_DOMAIN_NAME} characters.`;
+  if (trimmed.toLowerCase() === UNASSIGNED_DOMAIN.toLowerCase()) return `"${UNASSIGNED_DOMAIN}" means no domain, so it cannot be a domain name.`;
+  return null;
+}
+
+/** Plain words for a failed domain write. */
+export function domainWriteError(err: unknown): string {
+  if (isStaleLayer(err)) return STALE_LAYER_MESSAGE;
+  if (err instanceof ApiError) {
+    if (err.status === 428) return 'The page did not send the version it had loaded. Reload the page, then try again.';
+    if (err.code === 'CONCEPTS_NOT_FOUND') {
+      const unknown = (err.details as { unknown?: string[] } | undefined)?.unknown ?? [];
+      const n = unknown.length;
+      return n > 0
+        ? `${n === 1 ? '1 concept is' : `${n.toLocaleString('en-US')} concepts are`} no longer in this ontology (${unknown.slice(0, 3).join(', ')}${n > 3 ? ', …' : ''}). Nothing was changed. Reload, then try again.`
+        : 'Some of these concepts are no longer in this ontology. Nothing was changed. Reload, then try again.';
+    }
+    if (err.code === 'DOMAIN_NOT_FOUND') return 'No concept is in that domain any more. Reload to see the domains as they are now.';
+    if (err.code === 'DOMAIN_UNCHANGED') return 'That is the name the domain already has.';
+    if (err.code === 'DOMAIN_NAME_INVALID') return `A domain name has 1 to ${MAX_BUSINESS_DOMAIN_NAME} characters and cannot be "${UNASSIGNED_DOMAIN}".`;
+    if (err.status === 403) return 'You do not have permission to change domains.';
+  }
+  return err instanceof Error && err.message ? err.message : 'The change failed';
+}
+
+/** Plain words for a failed suggestion. */
+export function domainSuggestError(err: unknown): string {
+  if (err instanceof ApiError && err.status === 409 && err.code === 'LLM_NOT_CONFIGURED') {
+    return 'No AI provider is set up, so domains cannot be suggested. An administrator adds one in Administration, LLM providers.';
+  }
+  if (err instanceof ApiError && err.status === 429) {
+    const seconds = (err.details as { retryAfterSeconds?: number } | undefined)?.retryAfterSeconds;
+    return typeof seconds === 'number' && seconds > 0
+      ? `You asked for suggestions too many times. Try again in ${Math.ceil(seconds)} seconds.`
+      : 'You asked for suggestions too many times. Try again in a minute.';
+  }
+  return err instanceof Error && err.message ? err.message : 'The suggestion failed';
 }
 
 /** Create the draft business model from the semantic model (BO.5, `ontologies:write`). */

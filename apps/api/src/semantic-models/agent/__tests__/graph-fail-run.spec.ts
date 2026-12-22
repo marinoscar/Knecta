@@ -213,6 +213,8 @@ function responder(opts: { badModel?: boolean; failOrders?: boolean }): Responde
       if (!prompt.includes('mydb.public.orders')) return JSON.stringify({ selected_candidate_ids: [] });
       return relationshipsAnswer(!!opts.badModel);
     }
+    // SMQ.19: no domain suggested (a valid answer)
+    if (prompt.startsWith('You group the datasets')) return JSON.stringify({ domains: [], unassigned: ['customers', 'orders'] });
     if (prompt.startsWith('You propose business metrics')) return JSON.stringify({ metrics: [] });
     if (prompt.startsWith('You describe one database table')) {
       if (prompt.includes('Table: public.orders')) return opts.failOrders ? 'I cannot do that' : describeAnswer(prompt, 'orders');
@@ -243,7 +245,7 @@ async function runGraph(opts: { badModel?: boolean; failOrders?: boolean; proveR
 
 const PHASES = [
   'profile_tables', 'describe_datasets', 'discover_relationships', 'generate_relationships',
-  'prove_relationships', 'propose_metrics', 'check_metrics', 'assemble_model', 'verify_model',
+  'prove_relationships', 'suggest_domains', 'propose_metrics', 'check_metrics', 'assemble_model', 'verify_model',
 ];
 
 describe('semantic model agent graph (SMQ.2, SMQ.6)', () => {

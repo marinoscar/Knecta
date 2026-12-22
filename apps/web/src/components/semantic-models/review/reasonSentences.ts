@@ -114,6 +114,11 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   // Fields (SMQ.6, SMQ.12)
   all_empty: 'The column is empty in every profiled row.',
   not_described: 'The model gave no description for this column.',
+  // Domain suggestion (SMQ.19): why the step did not run; `llm_error` and `invalid_response` above are its fallback reasons
+  domains_disabled: 'Domain suggestions are switched off in the settings.',
+  fewer_than_two_datasets: 'The model has fewer than two datasets, so there is nothing to group.',
+  nothing_to_assign: 'Every dataset of the run already had a domain.',
+  model_has_no_domains: 'The model has no domains yet, so the new datasets were left unassigned.',
   // Review
   referenced: 'Other elements of the model use it.',
 };

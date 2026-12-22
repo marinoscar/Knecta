@@ -83,7 +83,7 @@ import { useModelContextInfo } from '../context/modelContextInfo';
 import { synonymCoverage } from './synonymCoverage';
 import { MAX_BULK_SYNONYM_FIELDS } from '../../../services/semanticModelBulkSynonyms';
 import { FieldPanel } from './FieldPanel';
-import { findDataset, isKeyField } from './datasetDocument';
+import { datasetDomain, findDataset, isKeyField } from './datasetDocument';
 import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
 import type { RegenerationTarget } from '../regeneration/RegenerateDialog';
 
@@ -574,6 +574,19 @@ export function DatasetsReviewTab({
                   title={d.name}
                   sx={{ minWidth: 0 }}
                   primaryTypographyProps={{ noWrap: true, sx: { fontFamily: 'monospace' }, color: d.key === datasetKey ? 'primary' : undefined }}
+                  secondary={
+                    datasetDomain(document, d.key) ? (
+                      <Chip
+                        component="span"
+                        size="small"
+                        variant="outlined"
+                        label={datasetDomain(document, d.key)}
+                        title={`Domain: ${datasetDomain(document, d.key)}`}
+                        sx={{ height: 20, maxWidth: '100%', mt: 0.25 }}
+                      />
+                    ) : undefined
+                  }
+                  secondaryTypographyProps={{ component: 'span', sx: { display: 'block', minWidth: 0 } }}
                 />
                 <Box sx={{ flexShrink: 0 }}>
                   <DatasetChip element={d} failed={failedByName.has(d.key)} />
@@ -649,6 +662,7 @@ export function DatasetsReviewTab({
       <DatasetDetail
         datasetKey={datasetKey}
         document={document}
+        modelId={modelId}
         element={selectedRow}
         failed={failedSelected}
         canWrite={canWrite}

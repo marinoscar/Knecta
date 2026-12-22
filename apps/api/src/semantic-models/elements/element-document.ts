@@ -12,7 +12,7 @@
  *                 on a dataset (`datasets[].metrics`)
  */
 
-import { datasetLabel, knectaValue, withKnectaInline } from '../agent/osi/knecta-extensions';
+import { copyKnectaDisplayOnly, datasetLabel, knectaValue, withKnectaInline } from '../agent/osi/knecta-extensions';
 
 export const ELEMENT_KINDS = ['dataset', 'field', 'relationship', 'metric'] as const;
 export type ElementKind = (typeof ELEMENT_KINDS)[number];
@@ -454,6 +454,8 @@ export function replaceElementFragment(doc: unknown, kind: ElementKind, key: str
       ...(current.fields !== undefined ? { fields: current.fields } : {}),
       ...(current.metrics !== undefined ? { metrics: current.metrics } : {}),
     };
+    // SMQ.19: the domain is not part of a dataset's version; the one it has stays
+    copyKnectaDisplayOnly(current, at.list[at.index], 'dataset');
   } else {
     at.list[at.index] = { ...next, name: current.name };
   }

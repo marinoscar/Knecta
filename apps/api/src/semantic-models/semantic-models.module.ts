@@ -15,6 +15,8 @@ import { RelationshipRecheckController } from './elements/relationship-recheck.c
 import { RelationshipRecheckService } from './elements/relationship-recheck.service';
 import { SemanticModelRegenerationController } from './regeneration/regeneration.controller';
 import { SemanticModelRegenerationService } from './regeneration/regeneration.service';
+import { SemanticModelDomainsController } from './domains/semantic-model-domains.controller';
+import { SemanticModelDomainsService } from './domains/semantic-model-domains.service';
 import { GenerationContextController } from './context/generation-context.controller';
 import { GenerationContextService } from './context/generation-context.service';
 import { SuggestionsController } from './suggestions/suggestions.controller';
@@ -28,6 +30,7 @@ import { SuggestionsService } from './suggestions/suggestions.service';
     SemanticModelElementsController,
     RelationshipRecheckController,
     SemanticModelRegenerationController,
+    SemanticModelDomainsController,
     GenerationContextController,
     SuggestionsController,
   ],
@@ -39,6 +42,7 @@ import { SuggestionsService } from './suggestions/suggestions.service';
     SemanticModelInterchangeService,
     RelationshipRecheckService,
     SemanticModelRegenerationService,
+    SemanticModelDomainsService,
     GenerationContextService,
     SuggestionsService,
   ],

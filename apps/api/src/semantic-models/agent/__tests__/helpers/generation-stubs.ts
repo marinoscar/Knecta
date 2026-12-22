@@ -67,10 +67,17 @@ function nextAnswer(list: unknown[] | undefined, calls: number, fallback: unknow
   return list[Math.min(calls, list.length - 1)];
 }
 
+/**
+ * SMQ.19: what `suggest_domains` answers; an Error makes the call fail.
+ * Default: no domain, every dataset unassigned (a valid answer).
+ */
+export type DomainsAnswer = unknown | Error;
+
 export function stubLlm(
   relationshipAiContext: Record<string, unknown>,
   metricsAnswer: MetricsAnswer = { metrics: [] },
   verifyAnswers: VerifyAnswers = {},
+  domainsAnswer: DomainsAnswer = { domains: [], unassigned: Object.keys(COLUMNS) },
 ) {
   const counts = { verify_model: 0, repair_model: 0 };
   /** SMQ.9: the prompts the reviewer and the repair call received */
@@ -96,7 +103,7 @@ export function stubLlm(
       invoke: jest.fn(async (messages: Array<{ content: unknown }>) => {
         if (opts?.name === 'describe_dataset') {
           const prompt = String(messages[0]?.content ?? '');
-          const table = /Table: (?:public\.)?(\w+)/.exec(prompt)?.[1];
+          const table = /Table: (?:\w+\.)?(\w+)/.exec(prompt)?.[1];
           if (!table || !COLUMNS[table]) throw new Error('unexpected describe prompt');
           return { parsed: describeAnswer(table), raw: { content: '', ...usage } };
         }
@@ -109,6 +116,11 @@ export function stubLlm(
           counts[name] += 1;
           if (answer instanceof Error) throw answer;
           return { parsed: answer, raw: { content: '', ...usage } };
+        }
+        // SMQ.19: no domains suggested by default (a valid answer)
+        if (opts?.name === 'suggest_domains') {
+          if (domainsAnswer instanceof Error) throw domainsAnswer;
+          return { parsed: domainsAnswer, raw: { content: '', ...usage } };
         }
         // SMQ.8: no metrics proposed by default (a valid answer)
         if (opts?.name === 'propose_metrics') {
@@ -202,11 +214,11 @@ export const service = { updateRunProgress: jest.fn().mockResolvedValue(undefine
 
 export async function runGeneration(
   relationshipAiContext: Record<string, unknown>,
-  opts: { metrics?: MetricsAnswer; generationSettings?: Record<string, unknown>; verify?: VerifyAnswers } = {},
+  opts: { metrics?: MetricsAnswer; generationSettings?: Record<string, unknown>; verify?: VerifyAnswers; domains?: DomainsAnswer } = {},
 ) {
   const prisma = stubPrisma();
   const discovery = stubDiscovery();
-  const llm = stubLlm(relationshipAiContext, opts.metrics, opts.verify);
+  const llm = stubLlm(relationshipAiContext, opts.metrics, opts.verify, opts.domains);
   const graph = buildAgentGraph(
     llm as any,
     discovery as any,

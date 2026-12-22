@@ -49,6 +49,7 @@ const InterfaceSettingsPage = lazy(() => import('./pages/admin/InterfaceSettings
 const FeatureFlagsPage = lazy(() => import('./pages/admin/FeatureFlagsPage'));
 const ValueIndexSettingsPage = lazy(() => import('./pages/admin/ValueIndexSettingsPage'));
 const DeepResearchSettingsPage = lazy(() => import('./pages/admin/DeepResearchSettingsPage'));
+const SemanticModelSettingsPage = lazy(() => import('./pages/admin/SemanticModelSettingsPage'));
 const BenchmarksPage = lazy(() => import('./pages/admin/BenchmarksPage'));
 const BenchmarkSuitePage = lazy(() => import('./pages/admin/BenchmarkSuitePage'));
 const BenchmarkDetailPage = lazy(() => import('./pages/admin/BenchmarkDetailPage'));
@@ -149,6 +150,7 @@ function AppRoutes() {
                   <Route path="/admin/settings/feature-flags" element={<FeatureFlagsPage />} />
                   <Route path="/admin/settings/value-index" element={<ValueIndexSettingsPage />} />
                   <Route path="/admin/settings/deep-research" element={<DeepResearchSettingsPage />} />
+                  <Route path="/admin/settings/semantic-models" element={<SemanticModelSettingsPage />} />
                   <Route path="/admin/settings/advanced" element={<AdvancedSettingsPage />} />
                   <Route path="/admin/settings/about" element={<AboutPage />} />
                 </Route>

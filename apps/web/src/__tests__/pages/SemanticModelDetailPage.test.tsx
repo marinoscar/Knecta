@@ -331,6 +331,33 @@ describe('SemanticModelDetailPage', () => {
       expect(screen.getByText('This model has no metrics')).toBeInTheDocument();
     });
 
+    it('has a Domains tab between Datasets and Relationships, with the domain count (SMQ.21)', async () => {
+      const ext = [{ vendor_name: 'COMMON', data: JSON.stringify({ knecta: { domains: [{ name: 'Sales', status: 'suggested' }, { name: 'People', status: 'accepted' }] } }) }];
+      serveModel({ model: { version: '0.1.1', semantic_model: [{ name: 'retail_sales', custom_extensions: ext, datasets: [], relationships: [], metrics: [] }] } });
+      renderPage();
+      const tabs = await screen.findAllByRole('tab');
+      const names = tabs.map((t) => (t.textContent ?? '').replace(/\d+$/, ''));
+      expect(names.indexOf('Domains')).toBe(names.indexOf('Datasets') + 1);
+      expect(names.indexOf('Relationships')).toBe(names.indexOf('Domains') + 1);
+      const domains = screen.getByRole('tab', { name: /domains/i });
+      expect(domains).toHaveAttribute('href', '/semantic-models/model-1/domains');
+      await waitFor(() => expect(domains).toHaveTextContent('Domains2'));
+    });
+
+    it('opens the Domains tab its address names and loads the domains (SMQ.21)', async () => {
+      serveModel({});
+      server.use(
+        http.get('*/api/semantic-models/model-1/domains', () =>
+          HttpResponse.json({ data: { modelVersion: 7, domains: [{ name: 'Sales', description: '', origin: 'ai', status: 'suggested', datasetCount: 1 }], unassignedCount: 0, datasets: [{ name: 'orders', label: null, schema: null, description: '', domain: 'Sales', reason: null }] } }),
+        ),
+      );
+      mockParams = { id: 'model-1', tab: 'domains' };
+      renderPage();
+      expect(await screen.findByRole('tab', { name: /domains/i })).toHaveAttribute('aria-selected', 'true');
+      expect(await screen.findByRole('heading', { name: 'Sales' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Accept all' })).toBeInTheDocument();
+    });
+
     it('opens the dataset editor on the Datasets tab (SMQ.12)', async () => {
       serveModel({});
       mockParams = { id: 'model-1', tab: 'datasets' };

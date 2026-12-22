@@ -115,7 +115,7 @@ The agent dynamically fetches the latest OSI specification from GitHub before ea
 #### Frontend
 - **NewSemanticModelPage**: wizard of 4 steps for a database connection (Select Source → Select Database → Select Tables → Generate Model) or 3 for a data import (Select Source → Select Tables → Generate Model)
 - **AgentLog**: Log-style progress view with per-table status, markdown rendering, and elapsed timer
-- **SemanticModelDetailPage**: 5-tab view (Overview, Datasets, Relationships, Metrics, YAML)
+- **SemanticModelDetailPage**: tabbed view (Overview, Datasets, Domains, Relationships, Metrics, Run report, YAML)
 - **Review screens** (`components/semantic-models/review/`): metrics (SMQ.11), datasets and fields (SMQ.12)
 - **Hooks**: `useSemanticModels`, `useDiscovery` for state management
 
@@ -131,7 +131,7 @@ The agent dynamically fetches the latest OSI specification from GitHub before ea
 
 ```
 START → profile_tables → describe_datasets → discover_relationships → generate_relationships → prove_relationships
-      → propose_metrics → check_metrics → assemble_model → verify_model ─┬→ fail_run (fatal issue or no model) → END
+      → suggest_domains → propose_metrics → check_metrics → assemble_model → verify_model ─┬→ fail_run (fatal issue or no model) → END
                                                                          ├→ persist_model → END (nothing repairable, or verifier off)
                                                                          └→ repair_model ─┬→ verify_model (second pass; no second repair) → persist_model | fail_run
                                                                                           └→ persist_model (nothing applied)
@@ -142,12 +142,13 @@ START → profile_tables → describe_datasets → discover_relationships → ge
 3. **discoverRelationships**: Programmatic relationship candidate generation and value overlap validation
 4. **generateRelationships** (SMQ.7): the model picks from numbered candidates built in code; it never writes a join from nothing, and proposes no metrics (SMQ.8)
 5. **prove_relationships** (SMQ.7, #315): proves every relationship against the data in SQL before it enters the model (see "Relationship proof" below)
-6. **propose_metrics** and **check_metrics** (SMQ.8, #316): proven metrics over the relationships that were kept (see "Proven metrics" below)
-7. **assemble_model**: Pure programmatic JSON assembly
-8. **verify_model** (SMQ.9, #317): structural checks, then the Ossie schema check (SMQ.4; each problem becomes a fatal entry `Ossie schema: <pointer> <message>`), then deterministic consistency checks and one structured reviewer call (see "Verifier and one repair pass" below). Anything fatal goes to `fail_run` without a review
-9. **repair_model** (SMQ.9): at most one repair pass over findings that carry a suggested fix; a second `verify_model` pass follows and never triggers a second repair
-10. **persist_model**: Save model to database with statistics, element rows (with review findings and repair evidence) and the run report
-11. **fail_run** (SMQ.2): Reached when validation finds a fatal issue or there is no model. Marks the run `failed` with the issues in `errorMessage` and the run report; **no `ready` model is saved** and the quality review is skipped (`review.skippedReason: fatal_validation_issues`).
+6. **suggest_domains** (SMQ.19, #482): a business domain for every dataset, from the database schemas and one model call (see "Domains" below). Skipped when `semanticModel.domains.enabled` is off or the model has fewer than two datasets
+7. **propose_metrics** and **check_metrics** (SMQ.8, #316): proven metrics over the relationships that were kept (see "Proven metrics" below)
+8. **assemble_model**: Pure programmatic JSON assembly; writes the suggested domains into the Knecta extension
+9. **verify_model** (SMQ.9, #317): structural checks, then the Ossie schema check (SMQ.4; each problem becomes a fatal entry `Ossie schema: <pointer> <message>`), then deterministic consistency checks and one structured reviewer call (see "Verifier and one repair pass" below). Anything fatal goes to `fail_run` without a review
+10. **repair_model** (SMQ.9): at most one repair pass over findings that carry a suggested fix; a second `verify_model` pass follows and never triggers a second repair
+11. **persist_model**: Save model to database with statistics, element rows (with review findings and repair evidence) and the run report
+12. **fail_run** (SMQ.2): Reached when validation finds a fatal issue or there is no model. Marks the run `failed` with the issues in `errorMessage` and the run report; **no `ready` model is saved** and the quality review is skipped (`review.skippedReason: fatal_validation_issues`).
 
 #### Fatal structural checks (SMQ.2)
 
@@ -505,6 +506,7 @@ Headers: `X-Ossie-Spec-Version`, `X-Ossie-Spec-Status` (`development` for 0.3, `
 | field `label` | `display_name` | none |
 | field `default_aggregation` (Knecta extension, SMQ.8) | `extended_metadata.default_aggregation` when present | `default_aggregation_unrecognised` |
 | dataset `label` | no 0.3 home; stays in the Knecta extension | `dataset_label_nonportable` |
+| model `domains`, dataset `domain` and `domain_reason` (SMQ.19, Knecta extension) | stay in the Knecta extension, so they leave under `nonportable_extensions` with `vendor_name: "KNECTA"`, on the root and on the dataset. 0.3 has no domain concept (`group_labels` groups fields, not datasets) | none: the exporter does not read them |
 | other keys | dropped | `unknown_property_dropped`, `empty_key_dropped` |
 
 **Conformance.** The 0.3 JSON Schema and the 8 official semantic model examples are vendored byte for byte at a pinned commit (`apache/ossie` `ac32edbe3ba1a3c888a22d1eb8a8268a85307860`, schema SHA-256 `b19c09a4f917130f0027e97904497cf72fd643e6c88d4d7631c7f36f0862e244`; details in `apps/api/src/semantic-models/agent/osi/schema/README.md`). `ossie-03-conformance.spec.ts` validates the examples, the exported fixture gold model and the replayed generated model against it, and fails on a deliberately broken document. CI runs it as the "Ossie 0.3 conformance" step of the `api` job. Updating the pin is a deliberate PR.
@@ -512,6 +514,63 @@ Headers: `X-Ossie-Spec-Version`, `X-Ossie-Spec-Status` (`development` for 0.3, `
 **Tracking upstream.** What to watch in `apache/ossie`: the dated list of spec changes (changelog) and the roadmap in the repository, tags (the next release is `0.3.0-incubating`; no tag carries `0.3.0.dev0`), and any change to `core-spec/ossie-schema.json` on `main`. Because 0.3.0.dev0 is mutable, a schema change can make the export invalid without any Knecta change; the pin keeps CI stable and a re-pin shows the difference. The business layer (`docs/specs/ONTOLOGY.md`) follows the same development version at an earlier commit; the two pins are independent and are moved on purpose.
 
 **Rule.** Storage moves to 0.3 only after a **tagged release**, in its own epic (migration of stored models, validator and generation agent). Importing 0.3 is out of scope here.
+
+### Domains (SMQ.19)
+
+Issue [#482](https://github.com/marinoscar/knecta/issues/482), epic #308. Design: `docs/research/semantic-model-quality.md`, section 5.8.
+
+A **domain** is an area of the business that people name when they ask a question: Sales, Purchasing, Human resources. It groups datasets on screen. Ossie has no domain concept (0.3 has `group_labels` for fields, which is something else), so Knecta stores domains as extension data of the document.
+
+**Storage.** In the Knecta extension (`custom_extensions`, vendor `COMMON`, key `knecta`), read and written only by `apps/api/src/semantic-models/domains/domain-document.ts` (`readDomains`, `writeDomains`):
+
+| Where | Key | Value |
+|---|---|---|
+| `semantic_model[0]` | `domains` | `[{ name, description, origin: schema\|ai\|user, status: suggested\|accepted\|edited }]` |
+| dataset | `domain` | The domain name, a string. `null` is stored as no key |
+| dataset | `domain_reason` | One sentence, at most 200 characters |
+
+A domain is identified by its name, unique without regard to letter case, at most 60 characters. A description has at most 300 characters. `readDomains` is tolerant of a hand-edited document: an entry with no name is skipped, a duplicate name keeps the first, and a dataset that names a domain missing from the list gets an entry for it (origin `user`, status `edited`).
+
+**Display only.** These keys are listed in `KNECTA_DISPLAY_ONLY_KEYS` (`agent/osi/knecta-extensions.ts`) and are left out of the inline shape (`withKnectaInline`, `inlineKnectaDocument`). So they are not part of:
+- the model hash (`hashSemanticModel`): moving a dataset to another domain never makes an ontology "out of date";
+- the element content: a domain change never marks a dataset element as edited by a person, and no element row changes;
+- the ontology graph, grounding and every Data Agent prompt: a domain never reaches Neo4j or a model that answers a question.
+
+`inlineKnectaDocument` and `withKnectaInline` take `keepDisplayOnly` for the one caller that stores a document again after a merge (a regeneration). `replaceElementFragment` and the regeneration merge copy a dataset's display-only values onto the new version (`copyKnectaDisplayOnly`), because the domain is not part of the version.
+
+**Suggestion, in two steps** (`domains/suggest-domains.ts`, used by the node and by `POST /domains/suggest`):
+1. **Schemas, in code** (`domains/schema-domains.ts`). When the datasets span more than one schema, each schema is a candidate domain, its name turned into words (`HumanResources` becomes "Human resources"). A default schema (`dbo`, `public`) is never a candidate while other schemas exist. One schema alone gives no candidate. A **technical table** is left unassigned: by name `log`, `logs`, `errorlog`, `databaselog`, `audit`, `audit_log`, `migrations`, `schema_migrations`, `__efmigrationshistory`, `sysdiagrams`, `buildversion`, `awbuildversion`, `flyway_schema_history`; and, in a default schema only, a name ending in `_log`, `_audit` or `_history`. Candidates have origin `schema` and the reason "It is in the <schema> schema."
+2. **One structured-output call** in the phase `domains`. The prompt holds the dataset names, labels, schemas, the schema candidate of each, the first sentence of each description (at most 160 characters), the proven relationships as `from -> to` pairs, the user's generation instructions, and the limit. It holds no field name, sample value or other warehouse value. The model may keep a schema domain, rename it, split it, merge two or leave a dataset unassigned, and gives one reason per dataset.
+
+**Sanitising** (`domains/suggest-domains-output.ts`, pure). A dataset name the model does not hold is dropped and counted (letter case is forgiven). A dataset named twice keeps its first domain. Names are trimmed, cut to 60 characters and merged without regard to letter case. A domain with no dataset is removed. Over `semanticModel.domains.max`, the smallest domains are dissolved and their datasets become unassigned. Every dataset ends in one domain or in none. A schema candidate kept with the same name and the same datasets keeps origin `schema`; every other suggestion has origin `ai`. All suggestions have status `suggested`.
+
+**Fallback.** A call that throws, or an answer that does not match the schema, is tried once more (the validation error is fed back for a bad answer). A second failure uses the schema candidates of step 1 and is recorded: report `answer: schema_only` and `fallback` `llm_error` or `invalid_response`; with no schema candidate to use, `answer: failed` and no dataset gets a domain. The run outcome becomes `completed_with_warnings` on a fallback.
+
+**Statuses and origins.**
+- `origin`: `schema` (kept from the database schemas), `ai` (named, split or merged by the model), `user` (added by a person).
+- `status`: `suggested` (a run proposed it), `accepted` (a person accepted it unchanged), `edited` (a person added or changed it).
+
+**In a run.** `suggest_domains` runs after `prove_relationships`, so it sees only the relationships that were kept. `assemble_model` writes the result (when at least one domain was suggested). It adds no element row.
+
+**Regeneration** (SMQ.16). The node places only the datasets in scope that have no domain yet, preferring the domains the model already has (the prompt lists their names and datasets, and a suggestion with the same name reuses that entry). It is skipped, with the reason recorded, when every dataset in scope has a domain (`nothing_to_assign`) or when the model has no domains at all (`model_has_no_domains`; `POST /domains/suggest` suggests for the whole model). The merge (`mergeDomains` in `regeneration/merge-regeneration.ts`) never changes a domain entry or an assignment the model already has, whatever its status. A replaced dataset keeps the domain it had. A dataset without one takes the suggested domain, in the existing entry of that name or in a new `suggested` one.
+
+**Endpoints** (`domains/semantic-model-domains.controller.ts`; request and response examples in [`docs/API.md`](../API.md#domains-smq19)):
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/api/semantic-models/:id/domains` | `semantic_models:read` | Domains with `datasetCount`, `unassignedCount`, and every dataset with its domain and reason |
+| PUT | `/api/semantic-models/:id/domains` | `semantic_models:write` | The whole wanted state in one validated write; `If-Match` model version required |
+| POST | `/api/semantic-models/:id/domains/suggest` | `semantic_models:generate` | Suggests with the `domains` model and writes nothing; 10 per user per minute |
+
+Errors: 404 unknown model; 428 `PRECONDITION_REQUIRED` (no `If-Match` on `PUT`); 409 `MODEL_VERSION_STALE`, `MODEL_EMPTY` (no document, `PUT` and `suggest`), `LLM_NOT_CONFIGURED` (`suggest`); 422 `DOMAINS_INVALID` with `problems` (`[{ pointer, message }]`) or `OSSIE_SCHEMA_INVALID`; 429 `RATE_LIMITED` with `details.retryAfterSeconds` (`suggest`); 400 for a bad body.
+
+`PUT` replaces the whole state: a domain of the model that the body does not list is removed (its datasets become unassigned unless the body reassigns them, which is how two domains merge), and `previousName` renames a domain (its datasets follow). A dataset the body does not list keeps its domain. A new domain gets origin `user` and status `edited`, or, sent with `origin: "ai"` (a suggestion the user applies), origin `ai` and status `accepted`; no other origin is accepted from a client, and the origin of an existing domain cannot be changed (422 `DOMAINS_INVALID`). A changed domain becomes `edited`; `status: "accepted"` accepts an unchanged `suggested` domain. An assignment may carry a `reason` (trimmed, at most 200 characters, `MAX_DOMAIN_REASON`, longer is a 422 problem): when it sets a domain the reason is stored as `domain_reason`; without one, a moved dataset keeps no reason. A body that changes nothing writes nothing and keeps the version. A write bumps `modelVersion` and re-checks the document against the Ossie schema (a document that was valid must stay valid), but it changes no element row and no ontology hash.
+
+**Audit and logs.** `semantic_model.domains_changed` (counts: domains, added, renamed, removed, accepted, edited, datasetsMoved, and the new model version) and `semantic_model.domains_suggested` (the report counts, calls and tokens). Never a domain name, description, reason or prompt; logs hold ids, counts and reason codes too.
+
+**Settings.** `semanticModel.domains.enabled` (true) and `semanticModel.domains.max` (12, 2-30), and the phase `domains` under `agentConfigs.semanticModel` (`docs/specs/SETTINGS.md`).
+
+**Tests.** `apps/api/src/semantic-models/domains/` (`*.spec.ts`), the graph and tracer specs under `agent/__tests__/`, and `regeneration/` merge specs.
 
 ### Import, export and validate (SMQ.15)
 
@@ -914,6 +973,7 @@ Every ended run stores a report in `semantic_model_runs.report` (version 1; `app
   "review": { "ran": true, "skippedReason": null, "findings": [{ "elementKey": "orders.status", "elementKind": "field", "source": "reviewer", "kind": "wrong_description", "message": "...", "status": "open", "hasSuggestedFix": true }], "passes": [{ "pass": 1, "reviewer": "ran", "calls": 1, "groups": 1, "groupsSkipped": 0, "failedCalls": 0, "consistencyFindings": 2, "reviewerFindings": 1, "droppedFindings": 0, "invalidFindings": 0, "inconclusiveChecks": 0 }] },
   "repairs": { "attempted": true, "ran": true, "applied": 2, "notApplied": 1, "dropped": 0, "items": [{ "elementKey": "orders.status", "elementKind": "field", "status": "applied", "fields": ["description"] }] },
   "profile": { "sampleRows": 1000, "tables": [{ "table": "public.orders", "status": "profiled", "rowCountEstimate": 5200, "sampledRows": 1000, "columns": 14, "inconclusiveColumns": 0, "hasComment": true, "commentedColumns": 3, "uniqueColumns": ["id"], "allEmptyColumns": [], "dateFormatColumns": [], "uniqueKeys": [{ "columns": ["order_no"], "basis": "declared" }] }] },
+  "domains": { "answer": "suggested", "suggested": 5, "fromSchema": 3, "fromAi": 2, "unassignedDatasets": 1, "droppedNames": 0 },
   "describe": { "calls": 14, "batches": 14, "retries": 1, "droppedNames": 0, "needsReview": [{ "elementKey": "orders.legacy_flag", "reasonCode": "all_empty" }], "fieldsWithoutSynonyms": 12 },
   "phases": [{ "name": "profile_tables", "status": "done|partial|skipped|failed", "llmCalls": 12, "promptTokens": 0, "completionTokens": 0, "warehouseQueries": 0, "ms": 0 }]
 }
@@ -925,6 +985,7 @@ Every ended run stores a report in `semantic_model_runs.report` (version 1; `app
 - **describe** (SMQ.6): `calls`, `batches`, `retries`, `droppedNames` (invented names removed), `needsReview` (`all_empty` or `not_described`), capped like the validation lists, and `fieldsWithoutSynonyms` (fields of the described datasets left with no synonym after sanitizing; SMS.5, absent in older reports).
 - **relationships** (SMQ.7): `kept` and `rejected` as before, plus the selection and proof counts: `candidates` built in code, `declared` keys, `picked` and `modelProposed` relationships, `unknownIds` and `droppedNames` (invented ids or names removed), `duplicateProposals`, `notPicked`, `retried`, `selectionFailed`, `proofEnabled`, `checks` (`passed`, `inconclusive`, `failed`, `notChecked`), `reasons` (count per reason code) and `junctionDatasets`. Counts only, never a value. The phase `prove_relationships` is `skipped` when the setting is off or there is nothing to prove, `partial` when a statement could not run.
 - **metrics** (SMQ.8): `kept` and `rejected` as before, plus `proposed` (entries after dropping unusable ones and truncating), `answer` (`proposed`, `empty`, `failed`, `skipped`), `answerReason` (`llm_error`, `invalid_response`, `no_datasets`), `dropped` (no usable name, expression or question), `truncated` (over `maxPerModel`), `inconclusive` (kept metrics whose dry run could not run), `dryRunEnabled`, `rejectedByReason` (counts per reason code), `defaultAggregations` (`dataset.field` names) and `items` (name, kept or rejected, check status, reason code; capped). Names and codes only, never an expression, SQL, warehouse value or error text. A failed answer leaves a valid model with no metrics and outcome `completed_with_warnings`.
+- **domains** (SMQ.19): `answer` (`suggested`, `schema_only`, `failed`, `skipped`), `suggested` (domains this run suggested), `fromSchema` (schema domains kept as they were), `fromAi` (named, split or merged by the model), `unassignedDatasets`, `droppedNames` (dataset names the model does not hold, removed), `fallback` (`llm_error` or `invalid_response`, when the schema domains were used instead of the answer) and `skippedReason` (`domains_disabled`, `fewer_than_two_datasets`, `nothing_to_assign`, `model_has_no_domains`). Counts and codes only, never a domain name, description or reason. The phase `suggest_domains` is `skipped`, `partial` (schema fallback), `failed` or `done`; a fallback lowers the outcome to `completed_with_warnings`, a skip does not.
 - **review.skippedReason**: `fatal_validation_issues`, `model_too_large`, `review_error`, `no_model`, `run_failed`, `verifier_disabled` (SMQ.9: `semanticModel.verifier.enabled` is off).
 - **review** (SMQ.9): `findings[]` holds `elementKey`, `elementKind`, `source` (`consistency` or `reviewer`), `kind`, a short `message`, `status` (`open` or `repaired`), `pass` and `hasSuggestedFix`. The suggested fix text is never stored. `passes[]` has one entry per verify pass (at most two): `reviewer` (`ran`, `partial`, `skipped`), `skippedReason`, `calls`, `groups`, `groupsSkipped`, `failedCalls`, finding counts, `droppedFindings` (a key not in the document), `invalidFindings` (did not match the finding schema) and `inconclusiveChecks` (a consistency check that could not run for want of a profile). Older reports have `{ message }` only.
 - **repairs** (SMQ.9): top-level block, present when a repair was attempted: `attempted`, `ran` (the call answered), `skippedReason`, `applied`, `notApplied`, `dropped` and `items[]` (`elementKey`, `elementKind`, `status`, the property names changed, a refusal `reason` code). Property names, keys and reason codes only, never a description or fix text. Phases `verify_model` and `repair_model` appear in `phases` (`skipped` when the verifier is off or nothing was repairable).
@@ -943,7 +1004,7 @@ Every run records the tokens it spent on its `semantic_model_runs` row, so its c
 
 ### Per-phase models and LLM traces (SMQ.3, #311)
 
-- **Models per phase.** `LlmService.getSemanticModelPhaseModels` builds one chat model per phase from `agentConfigs.semanticModel[provider].phases` (`describe`, `relationships`, `metrics`, `verifier`, `repair`, and `suggest` for the suggestion endpoint, SMS.2; `docs/specs/SETTINGS.md`). `agent/phase-models.ts` maps nodes to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `verify_model` to `verifier`, `repair_model` to `repair` (SMQ.9). A phase override wins over the provider-level model, effort and temperature; no default effort is set. On Anthropic thinking is off for `relationships`.
+- **Models per phase.** `LlmService.getSemanticModelPhaseModels` builds one chat model per phase from `agentConfigs.semanticModel[provider].phases` (`describe`, `relationships`, `metrics`, `verifier`, `repair`, `domains`, and `suggest` for the suggestion endpoint, SMS.2; `docs/specs/SETTINGS.md`). `agent/phase-models.ts` maps nodes to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `verify_model` to `verifier`, `repair_model` to `repair` (SMQ.9), `suggest_domains` to `domains` (SMQ.19). A phase override wins over the provider-level model, effort and temperature; no default effort is set. On Anthropic thinking is off for `relationships`, `domains` and `suggest` (structured output).
 - **One trace per LLM call.** A LangChain callback (`agent/utils/semantic-model-tracer.ts`) writes one `llm_traces` row per call of a generation run: phase, purpose, provider, model, reasoning effort, prompts, response, tokens and timing. `llm_traces.message_id` is nullable and `semantic_model_run_id` (FK to `semantic_model_runs`, cascade) is new; a check constraint requires exactly one of the two owners (since SMS.2 one of three: suggestion calls outside a run set `semantic_model_id`, see [Suggestions](#suggestions-sms2)).
 - **Read them** with `GET /api/semantic-models/runs/:runId/traces` (`semantic_models:read`; `{ "data": [...] }` in call order; 404 for an unknown run). Prompts hold dataset samples and column values from the warehouse: the response is sensitive and traces are never logged or audited.
 
@@ -2275,19 +2336,41 @@ File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `ap
 
 **Purpose:** Open a generated model, see how far its review is, and review its metrics.
 
-**Route.** `/semantic-models/:id/:tab` with `tab` one of `overview` (the bare address `/semantic-models/:id`), `datasets`, `relationships`, `metrics`, `run-report`, `yaml`. Tabs are route segments, so a link opens one; an unknown segment shows Overview.
+**Route.** `/semantic-models/:id/:tab` with `tab` one of `overview` (the bare address `/semantic-models/:id`), `datasets`, `domains`, `relationships`, `metrics`, `run-report`, `yaml`. Tabs are route segments, so a link opens one; an unknown segment shows Overview.
 
 **Header.** Model name and description, then chips: status, Ossie version (`specVersion`), schema validity and the model version. Actions: **Validate against Ossie**, **Import**, **Schema changes** (SMQ.16, opens the drift dialog), **Export** (a menu), **Delete** (Validate and Import need `semantic_models:write`, Delete `semantic_models:delete`). See [Import, export and validate (SMQ.15)](#import-export-and-validate-smq15), "Web".
 
 **Review progress card** (`ReviewProgressCard`). Counts from `GET /semantic-models/:id/elements/summary`: elements accepted, needing review and rejected, and the check totals.
 
 **Tabs.**
-- **Overview**: connection, database, counts, timestamps, and **Keep the model up to date** (SMQ.16): the outstanding failed tables with their reason sentences, **Retry failed tables** and **Check for schema changes**.
+- **Overview**: connection, database, counts, a **Domains** figure (the number of domains, with a link to the tab that reads "N to review" while any is still suggested, else "Open domains"), timestamps, and **Keep the model up to date** (SMQ.16): the outstanding failed tables with their reason sentences, **Retry failed tables** and **Check for schema changes**.
 - **Datasets**: the dataset and field editor below (SMQ.12).
+- **Domains** (SMQ.21, #484): see "Domains tab" below.
 - **Relationships**: the review screen of SMQ.13 below.
 - **Metrics**: the review screen below.
 - **Run report** (`RunReportTab`, SMQ.14): see "Run report tab" below.
 - **YAML**: the editor (`YamlCodeEditor`). It is read-only without `semantic_models:write`. Saving sends `PATCH /semantic-models/:id` with `If-Match: <modelVersion>`; a 409 `MODEL_VERSION_STALE` asks the person to reload, and a 422 (`MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`) lists the problems (`details.problems`) beside the editor and saves nothing. **Validate** checks the unsaved text with `POST /semantic-models/:id/validate` and `{ document, format: 'yaml' }` (nothing is stored): the Ossie and Knecta results are shown under the editor, and each problem is marked on its line (`yamlPointer.ts` turns the JSON Pointer into a line; a parse error carries its own line and column).
+
+#### Domains tab (SMQ.21, #484)
+
+Files: `apps/web/src/components/semantic-models/domains/` (`DomainsTab`, `DomainCard`, `DomainEditDialog`, `PickDomainDialog`, `SuggestReviewDialog`, `domainChanges.ts`), client `services/semanticModelDomains.ts`. The tab shows the domains that group the datasets (see "Domains (SMQ.19)" for the API). Domains only change how the model is shown: they never reach the model hash, the ontology graph or a prompt.
+
+![Domains tab, desktop, dark](../ux/screenshots/web-semantic-model-domains-desktop-dark.png)
+
+- **Banner.** With suggested domains it reads "AI suggested N domains for M datasets" and offers **Accept all**. Otherwise it counts the domains and says how many datasets have none. **Suggest again** and **New domain** sit in the banner.
+- **Cards.** One card per domain: name, a status chip (Suggested, Accepted, Edited), description, a dataset count that filters the table below, and where it came from (database schema, AI or a person). With `semantic_models:write` a card has **Accept** (only while Suggested), **Edit** (name and description) and a menu with **Merge into…** (pick another domain) and **Remove** (asks first; its datasets become unassigned). An **Unassigned** card counts the datasets with no domain.
+- **Datasets table.** Dataset, schema (hidden below the `lg` breakpoint), "Why it is here" (the reason stored with the dataset) and a domain picker per row. Choosing a domain moves that dataset at once. Filter chips (All, each domain, Unassigned) and a name search sit above it; 50 rows a page; on a phone each row is a card. The filter lives in the address: `?domain=<name>` and `?unassigned=1`. A domain that no longer exists falls back to All.
+- **Bulk move.** With write permission each row has a checkbox; **Move selected to…** opens a picker (a domain or Unassigned) and moves them in one write.
+- **Suggest again.** It asks first ("This uses AI tokens. Nothing changes until you apply what you want to keep."), then calls `POST /domains/suggest`, which saves nothing. The result opens **Review the suggested domains**: one block per proposed domain (marked "New domain" or "Already in the model") with a checkbox per dataset change (current domain, proposed domain, the AI's reason) and a checkbox per block. Datasets with no domain, or in a domain still Suggested, are ticked. A dataset in a domain a person accepted or edited reads "Kept" and is not ticked. **Apply selected** sends one `PUT /domains`: every existing domain stays, a new domain the AI proposed is sent with `origin: "ai"`, and each move carries the AI's `reason`. When the AI failed and the database schemas were used, a warning says so; when it matches the model, the dialog says there is nothing to change. A suggestion with nothing to do, or a failed one, shows a notice on the tab instead of the dialog; with no AI provider the notice links to LLM providers for people who may manage them.
+
+![Review the suggested domains, desktop, dark](../ux/screenshots/web-semantic-model-domains-suggest-desktop-dark.png)
+
+- **Every change is one `PUT`** with `If-Match` set to the version the tab loaded. A stale version (409) shows "Reload"; the tab loads again when another tab changed the model.
+- **Permissions.** Reading needs `semantic_models:read`. Accept, Edit, New domain, Merge, Remove, the pickers and bulk move need `semantic_models:write`. **Suggest again** and **Suggest domains** also need `semantic_models:generate`. Without write permission the cards and the table are read-only text.
+- **Empty state.** With no domains: "No domains yet", with **Suggest domains** and **New domain** where permitted. With no datasets, neither is offered.
+- **Datasets tab.** Each dataset in the list shows a small chip with its domain. The detail panel shows a **Domain: <name>** chip that links to the Domains tab on that domain; the domain is changed there, not in the dataset editor.
+- **Run report.** A **Domains** section lists the counts of the run (suggested, from the database schema, suggested by AI, left unassigned) and a link **Open domains** on the latest run. When the schemas were used because the AI failed, a banner above the report says so with an **Open domains** button.
+- **Settings.** Administration > Semantic models (`/admin/settings/semantic-models`) has the switch "Suggest domains with AI" (`semanticModel.domains.enabled`) and "Most domains per model" (`.max`, 2 to 30).
 
 #### Run report tab (`RunReportTab`, SMQ.14, #322)
 

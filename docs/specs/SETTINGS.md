@@ -383,15 +383,15 @@ phases?: Partial<Record<
 
 ```typescript
 phases?: Partial<Record<
-  'describe' | 'relationships' | 'metrics' | 'verifier' | 'repair' | 'suggest',
+  'describe' | 'relationships' | 'metrics' | 'verifier' | 'repair' | 'domains' | 'suggest',
   { model?: string; reasoningLevel?: string; temperature?: number }
 >>
 ```
 
 - A phase override wins over the provider-level `model`, `reasoningLevel` and `temperature`; a field left out falls back to the provider-level value. There is no default effort: with none set, the provider default is inherited.
 - The provider is the one of the run; when none is passed the default provider is used (`azure` and `azure_openai` are the same key).
-- Graph nodes map to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `verify_model` to `verifier`, `repair_model` to `repair` (SMQ.9, #317). `metrics` is used by `propose_metrics`.
-- On Anthropic, extended thinking is off for `relationships` and `suggest` (structured output).
+- Graph nodes map to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `verify_model` to `verifier`, `repair_model` to `repair` (SMQ.9, #317). `metrics` is used by `propose_metrics`, and `domains` by `suggest_domains` (SMQ.19, #482).
+- On Anthropic, extended thinking is off for `relationships`, `domains` and `suggest` (structured output).
 - `suggest` (SMS.2, #461) is not a graph node: it is the model of `POST /api/semantic-models/:id/elements/:elementId/suggestions` (synonym and description suggestions, on the default provider) and of the bulk synonym suggestions of SMS.4. Same rules as the other phases (no default effort; the provider-level values when the entry is absent). **Creative** suggestions raise its temperature by 0.4 (the phase or provider temperature, else 0, plus 0.4, capped at 1; `SUGGEST_CREATIVE_TEMPERATURE_BOOST` in `apps/api/src/llm/phase-defaults.ts`); grounded ones use it unchanged. A model that accepts no temperature (OpenAI reasoning models above effort `none`, Anthropic with thinking) is sent none in either mode. See `docs/specs/SEMANTIC-MODELS.md`, "Suggestions (SMS.2)".
 - PATCH replaces `phases` as a whole for the provider it is sent for, as for the Data Agent.
 
@@ -426,6 +426,8 @@ The optional `semanticModel` block of system settings (`semanticModelSettingsSch
 | `semanticModel.metrics.maxPerModel` | Integer 0-50 | `15` | Most metrics `propose_metrics` may propose per model (SMQ.8); 0 proposes none; extra entries are counted as truncated in the run report |
 | `semanticModel.metrics.dryRun.enabled` | Boolean | `true` | `check_metrics` runs each metric once on the warehouse (read-only, one row). Off: every kept metric is `inconclusive` and needs review |
 | `semanticModel.verifier.enabled` | Boolean | `true` | SMQ.9 (#317): `verify_model` runs deterministic consistency checks and one reviewer call (phase `verifier`), and `repair_model` may make one repair pass (phase `repair`). Off: only the structural and Ossie schema checks run, the review is recorded as `verifier_disabled`, both phases are `skipped` and the run outcome is not lowered |
+| `semanticModel.domains.enabled` | Boolean | `true` | SMQ.19 (#482): `suggest_domains` suggests a business domain per dataset (database schemas first, then one model call in phase `domains`). Off: a run suggests none, the step is recorded as `domains_disabled` and `POST /semantic-models/:id/domains/suggest` answers `skipped`. Domains already stored are kept. Editable at Administration > Semantic models (`/admin/settings/semantic-models`, SMQ.21) |
+| `semanticModel.domains.max` | Integer 2-30 | `12` | Most domains a suggestion may hold; the smallest are dissolved into unassigned above it. Editable at Administration > Semantic models (`/admin/settings/semantic-models`) |
 | `semanticModel.verifier.tokenBudget` | Integer 1000-500000 | `30000` | Estimated prompt tokens above which the reviewer sees one connected group of datasets per call; a group still over budget is skipped (`model_too_large`, outcome `completed_with_warnings`) |
 
 ```json

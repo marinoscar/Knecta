@@ -18,6 +18,7 @@ export type SemanticModelPhaseModelMap = Partial<Record<SemanticModelPhaseKey, B
  * - `repair_model` proposes the single repair pass → `repair` (SMQ.9)
  * - `propose_metrics` proposes the model's business metrics → `metrics` (SMQ.8)
  * - `validate_model` is the node name before SMQ.9 (kept for traces of older runs)
+ * - `suggest_domains` groups the datasets into business domains → `domains` (SMQ.19)
  */
 export const NODE_PHASES: Readonly<Record<string, SemanticModelPhaseKey>> = {
   describe_datasets: 'describe',
@@ -26,6 +27,7 @@ export const NODE_PHASES: Readonly<Record<string, SemanticModelPhaseKey>> = {
   repair_model: 'repair',
   validate_model: 'verifier',
   propose_metrics: 'metrics',
+  suggest_domains: 'domains',
 };
 
 /** The phase of a call made inside graph node `node`; `default` outside a known node. */
@@ -43,9 +45,10 @@ export function resolveGenerationModels(llm: BaseChatModel | SemanticModelPhaseM
   verifier: BaseChatModel;
   metrics: BaseChatModel;
   repair: BaseChatModel;
+  domains: BaseChatModel;
 } {
   if (isSingleModel(llm)) {
-    return { describe: llm, relationships: llm, verifier: llm, metrics: llm, repair: llm };
+    return { describe: llm, relationships: llm, verifier: llm, metrics: llm, repair: llm, domains: llm };
   }
   const fallback = llm.default as BaseChatModel;
   return {
@@ -54,6 +57,7 @@ export function resolveGenerationModels(llm: BaseChatModel | SemanticModelPhaseM
     verifier: llm.verifier ?? fallback,
     metrics: llm.metrics ?? fallback,
     repair: llm.repair ?? fallback,
+    domains: llm.domains ?? fallback,
   };
 }
 

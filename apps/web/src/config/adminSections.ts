@@ -16,6 +16,7 @@ import PlaylistAddCheckOutlinedIcon from '@mui/icons-material/PlaylistAddCheckOu
 import TravelExploreOutlinedIcon from '@mui/icons-material/TravelExploreOutlined';
 import TuneOutlinedIcon from '@mui/icons-material/TuneOutlined';
 import ManageSearchOutlinedIcon from '@mui/icons-material/ManageSearchOutlined';
+import SchemaOutlinedIcon from '@mui/icons-material/SchemaOutlined';
 import type { SettingsSectionDef } from '../components/settings/registry';
 
 export const ADMIN_HUB_PATH = '/admin/settings';
@@ -72,6 +73,14 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         description: 'Per-provider model parameters for the Data Agent and the Semantic Model Agent.',
         Icon: TuneOutlinedIcon,
         path: '/admin/settings/agents',
+        permission: 'system_settings:read',
+      },
+      {
+        title: 'Semantic models',
+        description: 'How semantic models are generated.',
+        Icon: SchemaOutlinedIcon,
+        path: '/admin/settings/semantic-models',
+        // GET /api/system-settings needs `system_settings:read`; saving needs `system_settings:write`.
         permission: 'system_settings:read',
       },
       {

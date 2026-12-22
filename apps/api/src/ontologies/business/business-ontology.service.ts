@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   HttpException,
   HttpStatus,
@@ -39,6 +40,15 @@ import {
   type ConceptDetail,
 } from './business-ontology-read.service';
 import { BusinessProjectionService } from './business-projection.service';
+import {
+  MAX_DOMAIN_ASSIGN_CONCEPTS,
+  cleanDomainName,
+  conceptDomain,
+  existingSpelling,
+  listDocumentDomains,
+  withDomain,
+  type DomainCount,
+} from './business-domains';
 
 type Origin = 'seeded' | 'user' | 'import';
 
@@ -100,6 +110,14 @@ export interface ValidateRequest {
   conceptMapping?: unknown;
   /** With `concept`: the stored name it replaces (a rename). */
   originalName?: string;
+}
+
+/** `POST /domains/assign|rename|remove`: the layer version after the write and the domains as they now are. */
+export interface DomainWriteResult {
+  layerVersion: number;
+  /** Concepts whose domain changed. */
+  changed: number;
+  domains: DomainCount[];
 }
 
 /** Thrown inside a transaction when another write changed the layer first. */
@@ -409,6 +427,187 @@ export class BusinessOntologyService {
     const { problems } = validateBusinessModel({ ontology, mapping, semanticModel: layer.ontology.semanticModel ?? undefined });
     const mappingList = isObject(mapping) && Array.isArray(mapping.concept_mappings) ? (mapping.concept_mappings as ConceptMapping[]) : mappings;
     return { valid: isValid({ problems }), problems: annotateProblems(problems, ontology, mappingList) };
+  }
+
+  // -------------------------------------------------------------------------
+  // Domains (SMQ.20, #483): the `knecta:domain` annotation of concepts
+  // -------------------------------------------------------------------------
+
+  /**
+   * `POST /domains/assign`: set the domain of the named concepts, or clear it
+   * (`domain: null`). All or nothing: 422 `CONCEPTS_NOT_FOUND` with the names
+   * when one is unknown. A name that differs from a domain of the layer only
+   * by letter case takes the layer's spelling. One validation, one version
+   * bump per changed concept and one projection refresh for the whole call.
+   */
+  async assignDomain(
+    ontologyId: string,
+    request: { concepts: string[]; domain: string | null },
+    expectedLayerVersion: number | undefined,
+    userId: string,
+  ): Promise<DomainWriteResult> {
+    const names = [...new Set(Array.isArray(request.concepts) ? request.concepts : [])];
+    if (names.length < 1 || names.length > MAX_DOMAIN_ASSIGN_CONCEPTS) {
+      throw new BadRequestException({ message: `Name 1 to ${MAX_DOMAIN_ASSIGN_CONCEPTS} concepts` });
+    }
+    const wanted = request.domain === null ? null : this.domainName(request.domain);
+    let domain = wanted;
+    const result = await this.writeDomains(ontologyId, expectedLayerVersion, userId, (layer) => {
+      const known = new Set(layer.concepts.map((c) => c.name));
+      const unknown = names.filter((n) => !known.has(n));
+      if (unknown.length > 0) {
+        throw new UnprocessableEntityException({
+          code: 'CONCEPTS_NOT_FOUND',
+          message: `${unknown.length} concept${unknown.length === 1 ? ' is' : 's are'} not in this ontology; nothing was changed`,
+          details: { unknown },
+        });
+      }
+      domain = wanted === null ? null : existingSpelling(layer.document.concepts, wanted);
+      const target = new Set(names);
+      return (c) => (target.has(c.name) ? domain : undefined);
+    });
+    await this.audit(userId, 'ontology.business_domain_assigned', ontologyId, {
+      ontologyId,
+      domain,
+      requested: names.length,
+      changed: result.changed,
+      layerVersion: result.layerVersion,
+    });
+    return result;
+  }
+
+  /**
+   * `POST /domains/rename`: every concept of `from` moves to `to`; when `to`
+   * is already a domain this merges the two. `from` is matched exactly: 404
+   * `DOMAIN_NOT_FOUND` when no concept has it. `to` takes the spelling of
+   * another domain that differs only by letter case.
+   */
+  async renameDomain(
+    ontologyId: string,
+    request: { from: string; to: string },
+    expectedLayerVersion: number | undefined,
+    userId: string,
+  ): Promise<DomainWriteResult> {
+    const from = typeof request.from === 'string' ? request.from.trim() : '';
+    const wanted = this.domainName(request.to);
+    if (from === wanted) {
+      throw new BadRequestException({ code: 'DOMAIN_UNCHANGED', message: 'The new name is the name the domain already has' });
+    }
+    let to = wanted;
+    let merged = false;
+    const result = await this.writeDomains(ontologyId, expectedLayerVersion, userId, (layer) => {
+      this.requireDomain(layer, from);
+      to = existingSpelling(layer.document.concepts, wanted, from);
+      merged = layer.document.concepts.some((c) => conceptDomain(c) === to);
+      return (c) => (conceptDomain(c) === from ? to : undefined);
+    });
+    await this.audit(userId, 'ontology.business_domain_renamed', ontologyId, {
+      ontologyId,
+      from,
+      to,
+      merged,
+      changed: result.changed,
+      layerVersion: result.layerVersion,
+    });
+    return result;
+  }
+
+  /**
+   * `POST /domains/remove`: the concepts of the domain become unassigned.
+   * No concept is deleted. 404 `DOMAIN_NOT_FOUND` when no concept has it.
+   */
+  async removeDomain(
+    ontologyId: string,
+    request: { domain: string },
+    expectedLayerVersion: number | undefined,
+    userId: string,
+  ): Promise<DomainWriteResult> {
+    const name = typeof request.domain === 'string' ? request.domain.trim() : '';
+    const result = await this.writeDomains(ontologyId, expectedLayerVersion, userId, (layer) => {
+      this.requireDomain(layer, name);
+      return (c) => (conceptDomain(c) === name ? null : undefined);
+    });
+    await this.audit(userId, 'ontology.business_domain_removed', ontologyId, {
+      ontologyId,
+      domain: name,
+      changed: result.changed,
+      layerVersion: result.layerVersion,
+    });
+    return result;
+  }
+
+  /**
+   * The write path of the deterministic domain fill (SMQ.20): gives each
+   * named concept the given domain, but only while it has none; a concept
+   * that has a domain, or no longer exists, is left alone. Called by
+   * BusinessSeedService only, with domains it read from the semantic model.
+   */
+  async seedDomains(ontologyId: string, assign: Record<string, string>, userId: string | null): Promise<DomainWriteResult> {
+    const result = await this.writeDomains(
+      ontologyId,
+      undefined,
+      userId,
+      () => (c) => (conceptDomain(c) === null && Object.prototype.hasOwnProperty.call(assign, c.name) ? assign[c.name] : undefined),
+      false,
+    );
+    await this.audit(userId, 'ontology.business_domains_filled', ontologyId, {
+      ontologyId,
+      requested: Object.keys(assign).length,
+      changed: result.changed,
+      layerVersion: result.layerVersion,
+    });
+    return result;
+  }
+
+  /**
+   * One domain write: `plan` reads the layer (and may refuse), then says per
+   * concept the domain it gets (`null` clears it, `undefined` leaves it).
+   * Concepts keep their origin and review status; nothing but the annotation
+   * changes. The projection is refreshed once, for the changed concepts.
+   */
+  private async writeDomains(
+    ontologyId: string,
+    expectedLayerVersion: number | undefined,
+    userId: string | null,
+    plan: (layer: BusinessLayer) => (concept: ConceptDocument) => string | null | undefined,
+    versionRequired = true,
+  ): Promise<DomainWriteResult> {
+    if (versionRequired && expectedLayerVersion === undefined) {
+      throw new HttpException(
+        { message: 'If-Match with the layer version (from GET /business) is required to change domains' },
+        HttpStatus.PRECONDITION_REQUIRED,
+      );
+    }
+    let domains: DomainCount[] = [];
+    const result = await this.write(ontologyId, { userId, origin: 'user', reviewStatus: 'reviewed', expectedLayerVersion }, (layer) => {
+      const domainFor = plan(layer);
+      const concepts = layer.document.concepts.map((c) => {
+        const next = domainFor(c);
+        return next === undefined || next === conceptDomain(c) ? c : withDomain(c, next);
+      });
+      domains = listDocumentDomains(concepts).domains;
+      return { ontology: { ...layer.document, concepts }, mappings: layer.mappings };
+    });
+    await this.refresh(ontologyId, result.diff);
+    return { layerVersion: result.layerVersion, changed: result.diff.changed.length, domains };
+  }
+
+  /** A usable domain name, or 422 `DOMAIN_NAME_INVALID`. */
+  private domainName(input: unknown): string {
+    const name = cleanDomainName(input);
+    if (name === null) {
+      throw new UnprocessableEntityException({
+        code: 'DOMAIN_NAME_INVALID',
+        message: 'A domain name has 1 to 60 characters and cannot be "Unassigned"',
+      });
+    }
+    return name;
+  }
+
+  private requireDomain(layer: BusinessLayer, name: string): void {
+    if (name === '' || !layer.document.concepts.some((c) => conceptDomain(c) === name)) {
+      throw new NotFoundException({ code: 'DOMAIN_NOT_FOUND', message: 'No concept of this ontology is in that domain' });
+    }
   }
 
   // -------------------------------------------------------------------------

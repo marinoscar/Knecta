@@ -91,6 +91,8 @@ export interface SystemSettings {
   dataAgent?: DataAgentSystemSettings;
   /** Benchmarks (epic #237); the API fills defaults. */
   benchmarks?: BenchmarksSystemSettings;
+  /** Semantic model generation (epic #308); the API fills defaults. Only the blocks the web edits are typed. */
+  semanticModel?: SemanticModelSystemSettings;
   /** Password sign-in settings (AUTH.8, epic #381); the API fills defaults. */
   auth?: AuthSystemSettings;
   updatedAt: string;
@@ -164,6 +166,21 @@ export interface ResearchSettings {
   maxParallel: number;
   budgetUsd: number;
   intermediateRowCap: number;
+}
+
+/**
+ * `semanticModel.domains` (SMQ.19, #482): whether a generation run suggests a
+ * business domain per dataset, and the most domains a suggestion may hold
+ * (2 to 30). Defaults in apps/api/src/common/schemas/settings.schema.ts.
+ */
+export interface SemanticModelDomainsSettings {
+  enabled: boolean;
+  max: number;
+}
+
+export interface SemanticModelSystemSettings {
+  domains?: SemanticModelDomainsSettings;
+  [key: string]: unknown;
 }
 
 /**

@@ -31,6 +31,12 @@ export interface RecordedAnswers {
   review: unknown;
   /** The `repair_model` answer (RepairOutputSchema), only recorded when a repair call happened. */
   repair?: unknown;
+  /**
+   * The `suggest_domains` answer (SuggestDomainsOutputSchema, SMQ.19). Answers
+   * recorded before SMQ.19 have none: the replay then answers "no domain",
+   * which is a valid answer.
+   */
+  domains?: unknown;
 }
 
 export const ANSWERS_PATH = path.join(__dirname, 'answers', 'knecta-fixture.json');
@@ -80,6 +86,8 @@ export function replayModel(answers: RecordedAnswers) {
         } else if (name === 'repair_model') {
           parsed = answers.repair;
           if (parsed === undefined) throw new Error('No recorded repair_model answer, but the graph called repair_model');
+        } else if (name === 'suggest_domains') {
+          parsed = answers.domains ?? { domains: [], unassigned: [] };
         } else {
           throw new Error(`No recorded answer for the structured call ${name}`);
         }
@@ -110,6 +118,7 @@ export function recordingModel(real: any, sink: Partial<RecordedAnswers> & { des
           else if (opts?.name === 'propose_metrics') sink.metrics = res.parsed;
           else if (opts?.name === 'verify_model') sink.review = res.parsed;
           else if (opts?.name === 'repair_model') sink.repair = res.parsed;
+          else if (opts?.name === 'suggest_domains') sink.domains = res.parsed;
           return res;
         },
       };

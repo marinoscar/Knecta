@@ -10,9 +10,7 @@ import { OsiSpecService } from './osi/osi-spec.service';
 import { SemanticModelTracer } from './utils/semantic-model-tracer';
 import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import type { RegenerationContext } from '../regeneration/regeneration-types';
-
-/** Provider aliases that share one settings entry ('azure' is the env name). */
-const PROVIDER_ALIASES: Record<string, string> = { azure: 'azure_openai', azure_openai: 'azure' };
+import { resolveSemanticModelAgentConfig } from '../domains/domains-llm';
 
 @Injectable()
 export class AgentService {
@@ -42,12 +40,7 @@ export class AgentService {
    * lookup used the empty key and the settings were never read.
    */
   async resolveAgentConfig(llmProvider?: string) {
-    const provider = llmProvider || (await this.llmService.getDefaultProvider());
-    const systemSettings = await this.systemSettingsService.getSettings();
-    const configs = systemSettings.agentConfigs?.semanticModel ?? {};
-    const alias = PROVIDER_ALIASES[provider];
-    const agentConfig = configs[provider] || (alias ? configs[alias] : undefined) || undefined;
-    return { provider, agentConfig };
+    return resolveSemanticModelAgentConfig(this.llmService, this.systemSettingsService, llmProvider);
   }
 
   async createAgentGraph(
@@ -90,6 +83,9 @@ export class AgentService {
       // SMQ.9: verify_model reviewer and its single repair pass
       verifierEnabled: semanticModelSettings.verifier.enabled,
       verifierTokenBudget: semanticModelSettings.verifier.tokenBudget,
+      // SMQ.19: suggest_domains switch and the most domains it may suggest
+      domainsEnabled: semanticModelSettings.domains.enabled,
+      domainsMax: semanticModelSettings.domains.max,
     };
 
     // Fetch OSI spec text before building graph

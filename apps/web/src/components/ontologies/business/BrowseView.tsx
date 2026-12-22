@@ -7,10 +7,16 @@
  *
  * Every filter lives in the URL (the panel owns it).
  *
+ * With `ontologies:write` (SMQ.21) rows can be selected: a checkbox per row
+ * in the table, and a "Select" mode on the cards. The selection is kept while
+ * the person pages and filters, and "Assign domain…" sets the domain of all
+ * of it in one write (at most 500 concepts; the bar says so past that).
+ *
  * On a phone (BO.15) Browse is where the Graph tab opens; "Show graph" sits
  * beside "Kinds of things" and goes to the graph.
  */
 import { useEffect, useRef, useState } from 'react';
+import { Alert, Paper, Snackbar } from '@mui/material';
 import {
   Box,
   Chip,
@@ -23,8 +29,14 @@ import {
   Typography,
   useTheme,
 } from '@mui/material';
-import { AccountTreeOutlined as TreeIcon, HubOutlined as GraphIcon, Search as SearchIcon, TableRowsOutlined as ListIcon } from '@mui/icons-material';
-import { listConcepts } from '../../../services/businessOntology';
+import {
+  AccountTreeOutlined as TreeIcon,
+  ChecklistOutlined as SelectIcon,
+  HubOutlined as GraphIcon,
+  Search as SearchIcon,
+  TableRowsOutlined as ListIcon,
+} from '@mui/icons-material';
+import { MAX_ASSIGN_CONCEPTS, UNASSIGNED_DOMAIN, assignConceptDomain, domainWriteError, isStaleLayer, listConcepts } from '../../../services/businessOntology';
 import type { BusinessSummary, ConceptListPage, ConceptListRow } from '../../../services/businessOntology';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useBreakpoint } from '../../../ui';
 import type { Column } from '../../../ui';
@@ -35,6 +47,8 @@ import { STATUS_LABELS } from './businessGraphModel';
 import { statusColors } from './businessGraphStyle';
 import { BROWSE_FLAGS, BROWSE_SEARCH_DEBOUNCE_MS, FLAG_LABELS, browseQuery, flagCount, rangeText } from './browseModel';
 import type { BrowseState } from './browseModel';
+import { AssignDomainDialog } from './domains/AssignDomainDialog';
+import { DOMAINS_NOT_LOADED_MESSAGE, useBusinessDomains } from './domains/useBusinessDomains';
 
 export type { BrowseState } from './browseModel';
 
@@ -149,10 +163,19 @@ export interface BrowseViewProps {
   toolbarProps: ScaleToolbarProps;
   /** Phone only: "Show graph" (BO.15). */
   onShowGraph?: () => void;
+  /** `ontologies:write`: rows can be selected and given a domain (SMQ.21). */
+  canWrite?: boolean;
+  /** Bump to read the page again (a domain changed elsewhere). */
+  reloadKey?: number;
+  /** After "Assign domain…" saved: refresh the other slices on screen. */
+  onDomainsChanged?: () => void;
 }
 
-export function BrowseView({ ontologyId, summary, state, onChange, onOpenConcept, toolbarProps, onShowGraph }: BrowseViewProps) {
-  const { isPhone } = useBreakpoint();
+/** "3 concepts" */
+const conceptsText = (n: number) => `${nf.format(n)} ${n === 1 ? 'concept' : 'concepts'}`;
+
+export function BrowseView({ ontologyId, summary, state, onChange, onOpenConcept, toolbarProps, onShowGraph, canWrite = false, reloadKey = 0, onDomainsChanged }: BrowseViewProps) {
+  const { isPhone, isDesktop } = useBreakpoint();
   const [page, setPage] = useState<ConceptListPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -160,6 +183,17 @@ export function BrowseView({ ontologyId, summary, state, onChange, onOpenConcept
   const [treeOpen, setTreeOpen] = useState(false);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  // Selection (SMQ.21): concept names, kept across pages and filters until assigned or cleared.
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  /** Cards (below `md`) show checkboxes only in select mode; the table always does. */
+  const [selectMode, setSelectMode] = useState(false);
+  const [assignOpen, setAssignOpen] = useState(false);
+  const [assigning, setAssigning] = useState(false);
+  const [assignError, setAssignError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [listKey, setListKey] = useState(0);
+  // The domains to offer and the layer version to send: read when the dialog opens.
+  const domains = useBusinessDomains(ontologyId, canWrite && assignOpen);
 
   useEffect(() => setText(state.q), [state.q]);
   useEffect(() => {
@@ -181,7 +215,67 @@ export function BrowseView({ ontologyId, summary, state, onChange, onOpenConcept
     return () => {
       cancelled = true;
     };
-  }, [ontologyId, domain, flag, q, pageNo, kind]);
+  }, [ontologyId, domain, flag, q, pageNo, kind, reloadKey, listKey]);
+
+  const selecting = canWrite && (isDesktop || selectMode);
+  const tooMany = selected.size > MAX_ASSIGN_CONCEPTS;
+  const toggle = (name: string) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  /** The header checkbox: every row of this page, or none of them. Other pages keep their selection. */
+  const togglePage = () =>
+    setSelected((current) => {
+      const names = (page?.items ?? []).map((r) => r.name);
+      const all = names.length > 0 && names.every((n) => current.has(n));
+      const next = new Set(current);
+      for (const n of names) {
+        if (all) next.delete(n);
+        else next.add(n);
+      }
+      return next;
+    });
+  const clearSelection = () => {
+    setSelected(new Set());
+    setSelectMode(false);
+  };
+
+  const assign = async (target: string | null) => {
+    const names = [...selected];
+    setAssigning(true);
+    setAssignError(null);
+    try {
+      const held = await domains.current();
+      if (!held) {
+        setAssignError(DOMAINS_NOT_LOADED_MESSAGE);
+        return;
+      }
+      const result = await assignConceptDomain(ontologyId, names, target, held.layerVersion);
+      domains.accept(result);
+      const where = target ?? UNASSIGNED_DOMAIN;
+      setNotice(
+        result.changed === 0
+          ? `Nothing changed: ${names.length === 1 ? 'the concept was' : 'the concepts were'} already ${target ? `in ${where}` : where}.`
+          : `${conceptsText(result.changed)} ${result.changed === 1 ? 'is' : 'are'} now ${target ? `in ${where}` : where}.`,
+      );
+      setAssignOpen(false);
+      clearSelection();
+      setListKey((k) => k + 1);
+      onDomainsChanged?.();
+    } catch (err) {
+      if (isStaleLayer(err)) {
+        await domains.reload();
+        setListKey((k) => k + 1);
+        onDomainsChanged?.();
+      }
+      setAssignError(domainWriteError(err));
+    } finally {
+      setAssigning(false);
+    }
+  };
 
   const chip = (key: string, label: string, selected: boolean, onClick: () => void) => (
     <Chip
@@ -280,6 +374,17 @@ export function BrowseView({ ontologyId, summary, state, onChange, onOpenConcept
               sx={{ flex: { xs: '1 1 100%', sm: '0 1 320px' } }}
             />
             {kind && <Chip label={`Kinds of ${kind}`} onDelete={() => onChange({ kind: null, page: 1 })} />}
+            {canWrite && !isDesktop && (
+              <Button
+                variant={selectMode ? 'contained' : 'outlined'}
+                startIcon={<SelectIcon />}
+                onClick={() => setSelectMode((on) => !on)}
+                aria-pressed={selectMode}
+                sx={{ minHeight: 44 }}
+              >
+                {selectMode ? 'Done selecting' : 'Select'}
+              </Button>
+            )}
             <Box sx={{ flex: 1 }} />
             {page && (
               <Typography variant="body2" color="text.secondary" aria-live="polite">
@@ -288,6 +393,36 @@ export function BrowseView({ ontologyId, summary, state, onChange, onOpenConcept
             )}
           </Box>
 
+          {canWrite && selected.size > 0 && (
+            <Paper
+              variant="outlined"
+              component="section"
+              aria-label="Selection"
+              sx={{ position: 'sticky', top: 0, zIndex: 3, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, px: 1.5, py: 1, mb: 1.5, '& .MuiButton-root': { minHeight: 44 } }}
+            >
+              <Box sx={{ flex: '1 1 200px', minWidth: 0 }}>
+                <Typography variant="body2" sx={{ fontWeight: 600 }} aria-live="polite">
+                  {`${conceptsText(selected.size)} selected`}
+                </Typography>
+                {tooMany && (
+                  <Typography variant="body2" color="error" role="alert">
+                    {`A domain can be assigned to at most ${nf.format(MAX_ASSIGN_CONCEPTS)} concepts at a time. Clear ${nf.format(selected.size - MAX_ASSIGN_CONCEPTS)} of them, or assign in two steps.`}
+                  </Typography>
+                )}
+              </Box>
+              <Button
+                variant="contained"
+                disabled={tooMany}
+                onClick={() => {
+                  setAssignError(null);
+                  setAssignOpen(true);
+                }}
+              >
+                Assign domain…
+              </Button>
+              <Button onClick={clearSelection}>Clear selection</Button>
+            </Paper>
+          )}
           {error && <ErrorBanner error={error} onClose={() => setError(null)} />}
           {loading && !page && <ListSkeleton rows={8} />}
           {page && page.items.length === 0 && !loading && (
@@ -303,6 +438,7 @@ export function BrowseView({ ontologyId, summary, state, onChange, onOpenConcept
                 getLabel={(r) => r.displayName || r.name}
                 renderCard={(r) => <ConceptCard row={r} />}
                 onRowClick={(r) => onOpenConcept(r.name)}
+                selection={selecting ? { selected, onToggle: toggle, onToggleAll: togglePage } : undefined}
                 footer={
                   (page.totalPages ?? Math.ceil(page.total / page.pageSize)) > 1 ? (
                     <Box sx={{ display: 'flex', justifyContent: 'center', py: 1.5 }}>
@@ -322,6 +458,23 @@ export function BrowseView({ ontologyId, summary, state, onChange, onOpenConcept
           )}
         </Box>
       </Box>
+      {canWrite && (
+        <AssignDomainDialog
+          open={assignOpen}
+          title={`Assign a domain to ${conceptsText(selected.size)}`}
+          body="Every selected concept moves to the domain you choose. A new name creates the domain."
+          domains={domains.names}
+          busy={assigning}
+          error={assignError}
+          onClose={() => setAssignOpen(false)}
+          onAssign={(target) => void assign(target)}
+        />
+      )}
+      <Snackbar open={notice !== null} autoHideDuration={6000} onClose={(_e, reason) => reason !== 'clickaway' && setNotice(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
+        <Alert severity="success" variant="filled" onClose={() => setNotice(null)} sx={{ width: '100%' }}>
+          {notice}
+        </Alert>
+      </Snackbar>
     </Box>
   );
 }

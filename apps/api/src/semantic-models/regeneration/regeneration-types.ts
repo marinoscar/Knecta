@@ -39,7 +39,10 @@ export interface MergeRow {
 /** In-graph context of a regeneration run (`AgentState.regeneration`). */
 export interface RegenerationContext extends RegenerationPlan {
   semanticModelId: string;
-  /** The stored document when the run started, Knecta values inline (`inlineKnectaDocument`). */
+  /**
+   * The stored document when the run started, Knecta values inline
+   * (`inlineKnectaDocument`), the domains (SMQ.19) kept in their extension.
+   */
   base: Record<string, unknown>;
   /** Element rows when the run started. */
   baseRows: MergeRow[];

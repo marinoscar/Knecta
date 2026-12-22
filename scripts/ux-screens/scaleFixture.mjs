@@ -315,11 +315,55 @@ const SEARCH = {
   ],
 };
 
+// SMQ.21: the domains of the layer (`GET /business/domains`, name order) and what the domain writes answer.
+function domainList() {
+  return summary().domains.map((d) => ({ name: d.name, concepts: d.concepts })).sort((a, b) => (a.name < b.name ? -1 : 1));
+}
+const SCALE_DOMAINS = () => ({ layerVersion: SCALE_MODEL.version, domains: domainList(), unassigned: 0 });
+
+// `POST /business/domains/suggest` (invented): some concepts take the domain of their dataset in the semantic
+// model, the AI places the rest, one into a domain that does not exist yet. Two already have a domain, so the
+// review lists them unticked. Nothing is saved.
+const sg = (concept, displayName, currentDomain, domain, source, reason, newDomain = false) => ({ concept, displayName, currentDomain, domain, reason, source, newDomain });
+export const SCALE_DOMAIN_SUGGESTION = {
+  layerVersion: SCALE_MODEL.version,
+  suggestions: [
+    sg('WellTestRecord', 'Well Test Record', null, 'Wells', 'semantic_model', null),
+    sg('WellboreSurveyLog', 'Wellbore Survey Log', null, 'Wells', 'semantic_model', null),
+    sg('CasingInspection', 'Casing Inspection', 'Maintenance', 'Wells', 'ai', 'It describes the condition of a casing string, which is part of a well.'),
+    sg('FlowLineReading', 'Flow Line Reading', null, 'Production', 'semantic_model', null),
+    sg('DowntimeEstimate', 'Downtime Estimate', null, 'Production', 'ai', 'It estimates the volume lost while a well is shut in.'),
+    sg('EmissionPermit', 'Emission Permit', null, 'Environment', 'ai', 'A permit that limits what a facility may release to the air.', true),
+    sg('FlareVolume', 'Flare Volume', null, 'Environment', 'ai', 'Gas burned at a facility, reported to the regulator.', true),
+    sg('SpillReport', 'Spill Report', 'HSE', 'Environment', 'ai', 'It records a release to soil or water.', true),
+    sg('RoyaltyStatement', 'Royalty Statement', null, 'Finance', 'semantic_model', null),
+  ],
+  unassigned: ['LegacyCode', 'ImportBatch'],
+  domains: [
+    { name: 'Wells', existing: true, concepts: 3 },
+    { name: 'Production', existing: true, concepts: 2 },
+    { name: 'Environment', existing: false, concepts: 3 },
+    { name: 'Finance', existing: true, concepts: 1 },
+  ],
+  report: { fromModel: 4, fromAi: 5, dropped: 0, truncated: true, remaining: 12 },
+  usage: { promptTokens: 6400, completionTokens: 780 },
+};
+
+/** The answer to a write under /ontologies/o-2/business/domains (or the seed's `fill_domains`), or undefined. */
+export function scaleWrite(p) {
+  const rest = p.replace(/^\/ontologies\/[^/]+\/business/, '');
+  if (rest === '/domains/suggest') return SCALE_DOMAIN_SUGGESTION;
+  if (/^\/domains\/(assign|rename|remove)$/.test(rest)) return { layerVersion: SCALE_MODEL.version + 1, changed: 3, domains: domainList() };
+  if (rest === '/seed') return { mode: 'fill_domains', dryRun: false, filled: 96, alreadyAssigned: 304, noDatasetDomain: 12, layerVersion: SCALE_MODEL.version + 1 };
+  return undefined;
+}
+
 /** The answer to a GET under /ontologies/o-2/business, or undefined. */
 export function scaleRespond(p, q) {
   const rest = p.replace(/^\/ontologies\/o-2\/business/, '');
   if (rest === '') return SCALE_MODEL;
   if (rest === '/summary') return summary();
+  if (rest === '/domains') return SCALE_DOMAINS();
   if (rest === '/overview') return overview();
   if (rest === '/concepts') return list(q);
   if (rest === '/hierarchy') return hierarchy(q.get('parent'));

@@ -3,7 +3,7 @@
  * the header (name, Ossie spec version, schema result, edit version,
  * description; Validate against Ossie, Import, Export, Delete), the review
  * progress card, and tabs that are route segments, so a link opens one:
- * `/semantic-models/:id/<overview|datasets|relationships|metrics|run-report|yaml>`.
+ * `/semantic-models/:id/<overview|datasets|domains|relationships|metrics|run-report|yaml>`.
  *
  * Built here: the shell and the Metrics tab; the Datasets tab is SMQ.12 and
  * the Relationships tab is SMQ.13; the Run report tab is SMQ.14. Write
@@ -11,6 +11,7 @@
  * SMQ.16: "Schema changes" (drift), "Keep the model up to date" on Overview
  * and regeneration of datasets or failed tables (`semantic_models:generate`),
  * also "Retry this table" on the Run report.
+ * SMQ.21: the Domains tab (the business domains that group the datasets).
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
@@ -22,6 +23,7 @@ import {
   Chip,
   CircularProgress,
   Divider,
+  Link,
   Snackbar,
   Tab,
   Tabs,
@@ -51,6 +53,8 @@ import { MetricsReviewTab } from '../components/semantic-models/review/MetricsRe
 import { RunReportTab } from '../components/semantic-models/runs/RunReportTab';
 import { DatasetsReviewTab } from '../components/semantic-models/review/DatasetsReviewTab';
 import { RelationshipsReviewTab } from '../components/semantic-models/review/RelationshipsReviewTab';
+import { DomainsTab } from '../components/semantic-models/domains/DomainsTab';
+import { modelDomainCounts } from '../components/semantic-models/review/datasetDocument';
 import { useRegenerationFlow } from '../components/semantic-models/regeneration/useRegenerationFlow';
 import { ModelContextButton } from '../components/semantic-models/context/ModelContextButton';
 import { ModelContextInfoProvider, type ModelContextInfo } from '../components/semantic-models/context/modelContextInfo';
@@ -63,12 +67,13 @@ import { CardSkeleton, ErrorBanner, PageContainer, PageHeader, StatusChip, useCo
 const BACK = { to: '/semantic-models', label: 'Semantic models' };
 
 /** The tabs, in order. Each is a route segment; Overview is the bare address. */
-export const MODEL_TABS = ['overview', 'datasets', 'relationships', 'metrics', 'run-report', 'yaml'] as const;
+export const MODEL_TABS = ['overview', 'datasets', 'domains', 'relationships', 'metrics', 'run-report', 'yaml'] as const;
 export type ModelTab = (typeof MODEL_TABS)[number];
 
 const TAB_LABEL: Record<ModelTab, string> = {
   overview: 'Overview',
   datasets: 'Datasets',
+  domains: 'Domains',
   relationships: 'Relationships',
   metrics: 'Metrics',
   'run-report': 'Run report',
@@ -103,6 +108,7 @@ function OssieChips({ model, children }: { model: SemanticModel; children?: Reac
 }
 
 function OverviewTab({ model }: { model: SemanticModel }) {
+  const domains = modelDomainCounts(model.model);
   return (
     <Card variant="outlined">
       <CardContent>
@@ -139,6 +145,17 @@ function OverviewTab({ model }: { model: SemanticModel }) {
               <Typography variant="h6">{n}</Typography>
             </Box>
           ))}
+          {model.model && (
+            <Box>
+              <Typography variant="body2" color="text.secondary">
+                Domains
+              </Typography>
+              <Typography variant="h6">{domains.total}</Typography>
+              <Link component={RouterLink} to={modelTabPath(model.id, 'domains')} variant="body2" sx={{ display: 'inline-flex', alignItems: 'center', minHeight: 44 }}>
+                {domains.suggested > 0 ? `${domains.suggested.toLocaleString('en-US')} to review` : 'Open domains'}
+              </Link>
+            </Box>
+          )}
         </Box>
         <Divider sx={{ my: 2 }} />
         <Typography variant="subtitle2" color="text.secondary" gutterBottom>
@@ -345,6 +362,7 @@ export default function SemanticModelDetailPage() {
   const tabCount = (t: ModelTab): number | null => {
     if (!summary) return null;
     if (t === 'datasets') return summary.byKind.dataset.total;
+    if (t === 'domains') return model.model ? modelDomainCounts(model.model).total : null;
     if (t === 'relationships') return summary.byKind.relationship.total;
     if (t === 'metrics') return summary.byKind.metric.total;
     return null;
@@ -449,6 +467,16 @@ export default function SemanticModelDetailPage() {
             onChanged={() => void refresh()}
             onReload={() => void refresh()}
             waitingCount={summary ? summary.byKind.dataset.needs_review + summary.byKind.field.needs_review : null}
+          />
+        )}
+        {tab === 'domains' && (
+          <DomainsTab
+            modelId={model.id}
+            modelVersion={model.modelVersion}
+            canWrite={canWrite}
+            canGenerate={canGenerate}
+            onChanged={() => void refresh()}
+            onReload={() => void refresh()}
           />
         )}
         {tab === 'relationships' && (

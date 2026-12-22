@@ -147,6 +147,33 @@ export interface MetricsProposalReport {
   dryRunEnabled?: boolean;
 }
 
+/**
+ * suggest_domains (SMQ.19): how the domain suggestion went. Counts and reason
+ * codes only: never a domain description or a reason text.
+ */
+export interface RunDomainsReport {
+  /**
+   * `suggested`: the model call answered; `schema_only`: the call failed and
+   * the schema domains were used; `failed`: the call failed and there was no
+   * schema domain to fall back on; `skipped`: the step did not run.
+   */
+  answer: 'suggested' | 'schema_only' | 'skipped' | 'failed';
+  /** Domains suggested by this run. */
+  suggested: number;
+  /** Of those, schema domains kept as they were. */
+  fromSchema: number;
+  /** Of those, domains the model named, split or merged. */
+  fromAi: number;
+  /** Datasets the run looked at and left without a domain. */
+  unassignedDatasets: number;
+  /** Dataset names in the answer that the model does not hold. */
+  droppedNames: number;
+  /** Why the schema domains were used instead of the model's answer. */
+  fallback?: 'llm_error' | 'invalid_response';
+  /** Why the step did not run (`domains_disabled`, `fewer_than_two_datasets`, `nothing_to_assign`, `model_has_no_domains`). */
+  skippedReason?: string;
+}
+
 /** Metric section of the report (SMQ.8). `kept` and `rejected` are the version 1 fields. */
 export interface RunMetricsReport {
   kept: number;
@@ -182,6 +209,8 @@ export interface SemanticModelRunReport {
   describe?: RunDescribeReport;
   /** SMQ.9: the single repair pass, when one was attempted */
   repairs?: RunRepairsReport;
+  /** SMQ.19: the domain suggestion */
+  domains?: RunDomainsReport;
 }
 
 /** Review skip reasons (`review.skippedReason`). */
@@ -224,8 +253,9 @@ function countRelationships(model: Record<string, unknown> | null): number {
 
 /**
  * Outcome of a run. `failed` when validation found a fatal issue (or there is
- * no model); `completed_with_warnings` when a table failed or the review did
- * not run; `completed` otherwise. Validator warnings (a missing label, a
+ * no model); `completed_with_warnings` when a table failed, the review did
+ * not run, the metrics call failed or the domain suggestion fell back to the
+ * schema domains (a skipped domain step is not a warning); `completed` otherwise. Validator warnings (a missing label, a
  * missing data type) are routine and do not change the outcome.
  */
 export function deriveOutcome(input: {
@@ -235,9 +265,11 @@ export function deriveOutcome(input: {
   hasModel: boolean;
   /** SMQ.8: the metrics call failed (the model is valid, without metrics) */
   metricsFailed?: boolean;
+  /** SMQ.19: the domains call failed and the schema domains were used */
+  domainsFallback?: boolean;
 }): RunReportOutcome {
   if (!input.hasModel || input.fatal > 0) return 'failed';
-  if (input.failedTables > 0 || !input.reviewRan || input.metricsFailed) return 'completed_with_warnings';
+  if (input.failedTables > 0 || !input.reviewRan || input.metricsFailed || input.domainsFallback) return 'completed_with_warnings';
   return 'completed';
 }
 
@@ -267,6 +299,7 @@ export function buildRunReport(state: AgentStateType, opts: { failed?: boolean }
         reviewRan: review.ran || review.skippedReason === REVIEW_SKIPPED.verifierDisabled,
         hasModel: !!state.semanticModel,
         metricsFailed: state.metricsProposal?.answer === 'failed',
+        domainsFallback: !!state.domainProposal?.report.fallback,
       });
 
   return {
@@ -292,6 +325,7 @@ export function buildRunReport(state: AgentStateType, opts: { failed?: boolean }
     phases: state.phases ?? [],
     ...profileAndDescribe(state),
     ...(state.repairs ? { repairs: capRepairs(state.repairs) } : {}),
+    ...(state.domainProposal ? { domains: { ...state.domainProposal.report } } : {}),
   };
 }
 

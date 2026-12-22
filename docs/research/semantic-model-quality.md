@@ -351,21 +351,32 @@ Added on 2026-12-21 (issues SMQ.19 to SMQ.21). The aim: generation suggests a do
 
 **Suggestion at generation (SMQ.19).**
 
-1. **Step 1, deterministic.** Each business schema of the database is a candidate domain. Technical tables (migrations, audit, staging, logs) are left unassigned.
-2. **Step 2, one structured-output call** in a phase named `domains`. The model may keep a schema domain, rename it, split it by meaning, merge two, or leave a dataset unassigned. The result has from 2 to `semanticModel.domains.max` (12) domains and a short reason per dataset. The prompt carries dataset names, descriptions and field names, never sample values. Code sanitises the output: every dataset must exist, names are trimmed and de-duplicated, and the count is capped. When the call fails or returns nothing valid, the schema domains from step 1 are used and the fallback is recorded on the run report.
+1. **Step 1, deterministic.** Each business schema of the database is a candidate domain. Technical tables (migrations, audit, logs, version stamps; matched by name) are left unassigned.
+2. **Step 2, one structured-output call** in a phase named `domains`. The model may keep a schema domain, rename it, split it by meaning, merge two, or leave a dataset unassigned. The result has from 2 to `semanticModel.domains.max` (12) domains and a short reason per dataset. The prompt carries dataset names, labels, schemas, the first sentence of each description and the proven relationships, never field names or sample values. Code sanitises the output: every dataset must exist, names are trimmed and de-duplicated, and the count is capped. When the call fails or returns nothing valid, the schema domains from step 1 are used and the fallback is recorded on the run report.
 
 **Storage.** In the semantic model's Knecta extension data, so the Ossie document stays valid:
 
 - Model level: `domains: [{ name, description, origin: schema|ai|user, status: suggested|accepted|edited }]`.
-- Dataset level: `domain: { name, reason, confidence }`.
+- Dataset level: `domain` (the domain name, a string) and `domain_reason` (one sentence). There is no confidence value.
+
+These keys are display-only (`KNECTA_DISPLAY_ONLY_KEYS`): they are left out of the model hash, the element content and the inline shape, so they never reach the ontology graph or a prompt, and a domain change never makes an ontology out of date.
 
 An accepted or edited domain is never overwritten by regeneration.
 
 **Into the business ontology (SMQ.20).**
 
-- The deterministic seed copies the dataset's domain to `knecta:domain` on the seeded entity concept. There is no model call in the seed. A backfill does the same for seeded drafts that nobody has touched.
+- The deterministic seed copies the dataset's domain to `knecta:domain` on the seeded entity concept. There is no model call in the seed. A backfill does the same for concepts that are still seeded drafts (`origin` `seeded`, `review_status` `draft`); an edit through the API does not change those fields today, so it cannot tell a draft a person edited, and it only sets a domain where none is set.
 - New business endpoints: list domains; `domains/assign` (set or clear the domain of many concepts); `domains/rename` (a merge when the target name exists); and `domains/suggest`, which returns suggestions and writes nothing.
 - The rule stays: no model output writes a concept or a domain. Only a signed-in user with `ontologies:write` through the business controller, and the deterministic seed, do (`apps/api/test/architecture/business-ontology.spec.ts`).
+
+**As built (SMQ.20, #483).** The endpoints differ from the list above in these ways. Full behaviour is in [`ONTOLOGY.md`](../specs/ONTOLOGY.md#domains-smq20).
+
+- There is a fourth write route, `domains/remove` (the concepts of a domain become unassigned; none is deleted), and a read route, `GET /business/domains`.
+- The three writes need the layer version in `If-Match` (428 without it, 409 when stale), not a concept version.
+- `domains/rename` merges when the target exists. Names are 1 to 60 characters and `Unassigned` is reserved.
+- A deterministic fill, `POST /business/seed` with `mode: "fill_domains"`, gives the domain of its one mapped dataset to each entity concept that has none. It never changes a domain that is set. The `seedDomains` method, called only by the seed service, is its write path, so the seed has two methods (`seed`, `seedDomains`) in the architecture test.
+- `domains/suggest` works in two steps: concepts that map to one dataset take its domain with no model call, then one structured call places the rest, at most 400 at a time. It sends concept names, display names, the first sentence of the description, parents and links, and nothing about data. It is rate limited (10 per user per minute). It writes nothing.
+- The backfill is `node scripts/backfill-business-seed.mjs --fill-domains`. It is stricter than the endpoint: it skips concepts whose `origin` is not `seeded` or whose `review_status` is not `draft`. An edit through the API does not change those fields today, so it cannot detect a seeded draft that a person edited. It only sets a domain where none is set.
 
 **Semantic model API (SMQ.19).** `GET /api/semantic-models/:id/domains` and `PUT /api/semantic-models/:id/domains`.
 
@@ -406,6 +417,10 @@ What was kept, what was rejected and why, the failed table, and the cost. Four t
 ![Mock 5: domains with AI suggestions](../semantic-models/screens/05-domains-suggestions.png)
 
 The Domains tab of the semantic model page. It uses the AdventureWorks sample database, with invented counts and statuses. Each domain shows its datasets, a description, its origin (from the database schema, suggested by the model, or set by a person) and a status (suggested, accepted, edited). A person can accept, rename, merge, move a dataset to another domain, or leave it unassigned. Every suggestion shows its reason. The "Suggest domains" dialog lists the proposed changes with a checkbox each and applies only the ones a person ticks. Open the HTML: [05-domains-suggestions.html](../semantic-models/mocks/05-domains-suggestions.html).
+
+**As built (SMQ.21, #484).** The built screen differs from the mock in three ways. The actions are on each card (Accept, Edit, and a menu with Merge into and Remove) instead of a left and right split. A confirmation comes before the AI call, because it uses tokens. The suggestion opens a review dialog ("Review the suggested domains") where each change has a checkbox and one **Apply selected** writes them. Behaviour: [`SEMANTIC-MODELS.md`](../specs/SEMANTIC-MODELS.md#domains-tab-smq21-484).
+
+![The Domains tab as built, desktop, dark](../ux/screenshots/web-semantic-model-domains-desktop-dark.png)
 
 ## 7. The approach
 
@@ -536,7 +551,7 @@ These are the choices written into the epic. The owner can change them here befo
 4. **Metric cap.** The default of 15 per model is a starting point with no measurement behind it. Confirm or give a number.
 5. **Per-phase settings schema** (decided in SMQ.3, confirm). Phase names `describe`, `relationships`, `metrics` and `domains` are new and need a schema extension (section 5.4). SMQ.3 gives the semantic model block its own phase list. Confirm, or ask for the Data Agent list to be reused.
 6. **Spec version pin** (decided in SMQ.4, confirm). The code pins the tag `osi-0.1.1-rc1`; its content is spec version 0.1.1. SMQ.4 vendors the schema from the final 0.1.1 release tag when one exists and its schema is identical, and otherwise from the pinned tag, and records which.
-7. **Domains on an existing ontology.** Should domains suggested for the semantic model also be applied to an ontology that already exists, or only at seed time and on request? Default taken: only at seed time, by backfill for untouched seeded drafts, and on request through Suggest domains. Nothing overwrites a concept a person edited.
+7. **Domains on an existing ontology.** Should domains suggested for the semantic model also be applied to an ontology that already exists, or only at seed time and on request? Default taken: only at seed time, by backfill for concepts that are still seeded drafts, and on request through Suggest domains. Nothing overwrites a domain that is set. **Answered in SMQ.20:** an existing ontology gets domains on request only: the fill (`mode: "fill_domains"`) for concepts without one, the `--fill-domains` backfill for concepts that are still seeded drafts (it cannot detect a draft a person edited, because an API edit does not change `origin` or `review_status`), and Suggest domains. Nothing runs automatically after the first seed, and the fill never changes a domain that is set.
 
 ## 10. Out of scope
 

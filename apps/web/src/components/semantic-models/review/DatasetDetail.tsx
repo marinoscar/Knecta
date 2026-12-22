@@ -8,12 +8,13 @@
  * An accepted or rejected dataset offers "Reopen" (SMS.7) to writers.
  */
 import type { ReactNode } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
 import { Box, Button, Chip, Paper, Typography } from '@mui/material';
 import { DoneAll as AcceptAllIcon, Edit as EditIcon, Refresh as RegenerateIcon, Replay as RetryIcon, VerifiedOutlined as ProvenIcon } from '@mui/icons-material';
 import type { ModelElement } from '../../../services/semanticModelElements';
 import { CodeText, PanelField, ReopenButton, ReviewStatusChip } from './ReviewParts';
 import { reasonSentence } from './reasonSentences';
-import { datasetView, findDataset, uniqueKeyBasis } from './datasetDocument';
+import { datasetView, domainsTabPath, findDataset, uniqueKeyBasis } from './datasetDocument';
 
 export interface FailedTable {
   table: string;
@@ -36,6 +37,8 @@ export interface DatasetDetailProps {
   onRetry?: () => void;
   /** SMQ.16: the "New version available" notice of the dataset, when one waits. */
   proposalSlot?: ReactNode;
+  /** SMQ.21: with it, the domain chip links to the Domains tab of this model (where the domain is changed). */
+  modelId?: string;
   /** #466: "Accept all in this dataset (N)"; N is the dataset and its fields still waiting for review. */
   onAcceptAll?: () => void;
   acceptAllCount?: number | null;
@@ -89,6 +92,7 @@ export function DatasetDetail({
   onReopen,
   reopening = false,
   errorSlot,
+  modelId,
 }: DatasetDetailProps) {
   const fragment = findDataset(document, datasetKey);
   const view = datasetView(fragment, datasetKey);
@@ -133,6 +137,21 @@ export function DatasetDetail({
           )}
         </Box>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
+          {view.domain &&
+            (modelId ? (
+              <Chip
+                size="small"
+                variant="outlined"
+                clickable
+                component={RouterLink}
+                to={domainsTabPath(modelId, view.domain)}
+                label={`Domain: ${view.domain}`}
+                title="Open the Domains tab on this domain"
+                sx={{ maxWidth: '100%' }}
+              />
+            ) : (
+              <Chip size="small" variant="outlined" label={`Domain: ${view.domain}`} sx={{ maxWidth: '100%' }} />
+            ))}
           {element && <ReviewStatusChip reviewStatus={element.reviewStatus} checkStatus={element.checkStatus} />}
           {canWrite && (
             <Button variant="outlined" startIcon={<EditIcon aria-hidden />} onClick={onEdit} sx={{ minHeight: 44 }}>
