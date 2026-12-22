@@ -4,9 +4,30 @@ import type { BusinessProblem } from './business-edit';
 import { BusinessOntologyService } from './business-ontology.service';
 import { BusinessOntologyReadService } from './business-ontology-read.service';
 import { BusinessProjectionService } from './business-projection.service';
-import { findMappingGaps, seedBusinessModel, type MappingGap, type SeedDatasetOutcome } from './business-seed';
+import { findMappingGaps, planDomainFill, seedBusinessModel, type MappingGap, type SeedDatasetOutcome } from './business-seed';
 
 export type SeedMode = 'initial' | 'add_missing';
+
+/** `mode: "fill_domains"` of `POST /business/seed` (SMQ.20, #483). */
+export interface DomainFillOutcome {
+  mode: 'fill_domains';
+  dryRun: boolean;
+  /** Entity concepts given the domain of their one mapped dataset (in a dry run: that would be). */
+  filled: number;
+  /** Entity concepts that already had a domain: never changed. */
+  alreadyAssigned: number;
+  /** Entity concepts without a domain whose mapping gives none. */
+  noDatasetDomain: number;
+  /** Only with `onlySeededDrafts`: concepts left alone because they are no longer seeded drafts. */
+  notSeededDraft?: number;
+  layerVersion: number;
+}
+
+export interface DomainBackfillResult {
+  dryRun: boolean;
+  ontologies: Array<{ ontologyId: string; filled: number; alreadyAssigned: number; noDatasetDomain: number; notSeededDraft: number }>;
+  failed: Array<{ ontologyId: string; reason: string }>;
+}
 
 export interface SeedOutcome {
   mode: SeedMode;
@@ -53,7 +74,7 @@ function message(error: unknown): string {
 /**
  * The deterministic seed of the business layer (epic #202, BO.5) and what a
  * rebuild does to the layer. The seed is the only writer of the business
- * layer besides its controller, and it calls `seed` only
+ * layer besides its controller, and it calls `seed` and `seedDomains` only
  * (apps/api/test/architecture/business-ontology.spec.ts). Seeded concepts
  * are drafts (`origin: seeded`, `review_status: draft`).
  *
@@ -111,6 +132,68 @@ export class BusinessSeedService {
       `Business seed (${mode}) of ontology ${ontologyId}: ${result.diff.added.length} concepts added, layer version ${result.layerVersion}`,
     );
     return { mode, added: result.diff.added, datasets: seed.datasets, warnings: result.problems, layerVersion: result.layerVersion };
+  }
+
+  /**
+   * Give concepts without a domain the domain of their dataset (SMQ.20):
+   * an entity concept whose object mapping reads exactly one dataset takes
+   * that dataset's domain from the semantic model. Deterministic, no model
+   * call. A concept that has a domain is never changed.
+   * `onlySeededDrafts` (the backfill, which runs without a user) also leaves
+   * alone every concept that is no longer `origin: seeded`, `review_status: draft`.
+   */
+  async fillDomains(
+    ontologyId: string,
+    userId: string | null,
+    options: { dryRun?: boolean; onlySeededDrafts?: boolean } = {},
+  ): Promise<DomainFillOutcome> {
+    const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
+    const plan = planDomainFill(layer.concepts, layer.ontology.semanticModel, { onlySeededDrafts: options.onlySeededDrafts });
+    const wanted = Object.keys(plan.assign).length;
+    const outcome: DomainFillOutcome = {
+      mode: 'fill_domains',
+      dryRun: options.dryRun === true,
+      filled: wanted,
+      alreadyAssigned: plan.alreadyAssigned,
+      noDatasetDomain: plan.noDatasetDomain,
+      ...(options.onlySeededDrafts ? { notSeededDraft: plan.notSeededDraft } : {}),
+      layerVersion: layer.model?.version ?? 0,
+    };
+    if (outcome.dryRun || wanted === 0) return outcome;
+    const result = await this.writer.seedDomains(ontologyId, plan.assign, userId);
+    this.logger.log(`Domain fill of ontology ${ontologyId}: ${result.changed} concepts, layer version ${result.layerVersion}`);
+    // A concept that got a domain between the read and the write was left alone
+    return { ...outcome, filled: result.changed, alreadyAssigned: plan.alreadyAssigned + (wanted - result.changed), layerVersion: result.layerVersion };
+  }
+
+  /**
+   * One-off backfill of domains (SMQ.20): `fillDomains` for every ready
+   * ontology that has a business model, seeded drafts only. Used by
+   * `scripts/backfill-business-seed.mjs --fill-domains`.
+   */
+  async backfillDomains(options: { dryRun?: boolean } = {}): Promise<DomainBackfillResult> {
+    const ontologies = await this.prisma.ontology.findMany({
+      where: { status: 'ready', businessModel: { isNot: null } },
+      select: { id: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const result: DomainBackfillResult = { dryRun: options.dryRun === true, ontologies: [], failed: [] };
+    for (const o of ontologies) {
+      try {
+        const r = await this.fillDomains(o.id, null, { dryRun: options.dryRun, onlySeededDrafts: true });
+        result.ontologies.push({
+          ontologyId: o.id,
+          filled: r.filled,
+          alreadyAssigned: r.alreadyAssigned,
+          noDatasetDomain: r.noDatasetDomain,
+          notSeededDraft: r.notSeededDraft ?? 0,
+        });
+      } catch (error) {
+        this.logger.error(`Domain backfill of ontology ${o.id} failed: ${message(error)}`);
+        result.failed.push({ ontologyId: o.id, reason: message(error).slice(0, 500) });
+      }
+    }
+    return result;
   }
 
   /**

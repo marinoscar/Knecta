@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from '../prisma/prisma.module';
 import { SettingsModule } from '../settings/settings.module';
+import { LlmModule } from '../llm/llm.module';
 import { OntologiesController } from './ontologies.controller';
 import { OntologiesService } from './ontologies.service';
 import { NeoOntologyService } from './neo-ontology.service';
@@ -18,6 +19,7 @@ import { BusinessProjectionService } from './business/business-projection.servic
 import { BusinessSeedService } from './business/business-seed.service';
 import { BusinessSlicesService } from './business/business-slices.service';
 import { BusinessSearchService } from './business/business-search.service';
+import { DomainSuggestionService } from './business/domain-suggestion.service';
 import { StarterQuestionsService } from './suggestions/starter-questions.service';
 
 // VerifiedQueriesService is deliberately not exported (DA2.15): only its
@@ -25,8 +27,11 @@ import { StarterQuestionsService } from './suggestions/starter-questions.service
 // only its controller and BusinessSeedService (BO.5) write the business layer;
 // BusinessOntologyReadService is the exported read surface, with the
 // read-only BusinessSlicesService and BusinessSearchService (DA4.9).
+// DomainSuggestionService (SMQ.20) is not exported either: only the business
+// controller reaches it, and it makes the one model call of this module
+// (LlmModule imports PrismaModule only, so there is no import cycle).
 @Module({
-  imports: [PrismaModule, SettingsModule, DiscoveryModule],
+  imports: [PrismaModule, SettingsModule, DiscoveryModule, LlmModule],
   controllers: [OntologiesController, VerifiedQueriesController, BusinessOntologyController],
   providers: [
     OntologiesService,
@@ -43,6 +48,7 @@ import { StarterQuestionsService } from './suggestions/starter-questions.service
     BusinessSeedService,
     BusinessSlicesService,
     BusinessSearchService,
+    DomainSuggestionService,
   ],
   exports: [
     OntologiesService,
