@@ -1,5 +1,10 @@
 import { BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
-import { CREATION_INTERRUPTED_MESSAGE, OntologiesService } from './ontologies.service';
+import {
+  CREATION_INTERRUPTED_MESSAGE,
+  ONTOLOGY_BUILDING,
+  ONTOLOGY_BUILDING_MESSAGE,
+  OntologiesService,
+} from './ontologies.service';
 
 describe('OntologiesService.rebuild', () => {
   const ontologyId = 'ont-1';
@@ -456,5 +461,76 @@ describe('OntologiesService.onApplicationBootstrap (#535)', () => {
 
     await expect(t.service.onApplicationBootstrap()).resolves.toBeUndefined();
     expect(Logger.prototype.error).toHaveBeenCalledWith(expect.stringContaining('database down'));
+  });
+});
+
+describe('OntologiesService.delete while the graph is being built (#535)', () => {
+  const ontologyId = 'ont-1';
+
+  function build(status: string) {
+    const prisma: any = {
+      ontology: {
+        findUnique: jest.fn().mockResolvedValue({ id: ontologyId, name: 'O', status }),
+        delete: jest.fn().mockResolvedValue({}),
+      },
+      auditEvent: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const neo: any = { deleteGraph: jest.fn().mockResolvedValue(undefined) };
+    const resolver: any = { invalidate: jest.fn() };
+    const grounding: any = { invalidate: jest.fn() };
+    const projection: any = { removeAll: jest.fn().mockResolvedValue(undefined) };
+    const service = new OntologiesService(
+      prisma,
+      neo,
+      resolver,
+      grounding,
+      undefined,
+      undefined,
+      undefined,
+      projection,
+    );
+    return { prisma, neo, resolver, grounding, projection, service };
+  }
+
+  it('refuses an ontology in creating with 409 ONTOLOGY_BUILDING and deletes nothing', async () => {
+    const { prisma, neo, resolver, grounding, projection, service } = build('creating');
+
+    const error: any = await service.delete(ontologyId, 'user-1').catch((e) => e);
+
+    expect(error).toBeInstanceOf(ConflictException);
+    expect(error.getStatus()).toBe(409);
+    expect(error.getResponse()).toEqual({ code: ONTOLOGY_BUILDING, message: ONTOLOGY_BUILDING_MESSAGE });
+    expect(ONTOLOGY_BUILDING).toBe('ONTOLOGY_BUILDING');
+    expect(ONTOLOGY_BUILDING_MESSAGE).toBe(
+      'The ontology is still being built. Wait until it is ready or failed, then delete it.',
+    );
+
+    expect(neo.deleteGraph).not.toHaveBeenCalled();
+    expect(projection.removeAll).not.toHaveBeenCalled();
+    expect(prisma.ontology.delete).not.toHaveBeenCalled();
+    expect(resolver.invalidate).not.toHaveBeenCalled();
+    expect(grounding.invalidate).not.toHaveBeenCalled();
+    expect(prisma.auditEvent.create).not.toHaveBeenCalled();
+  });
+
+  it.each(['ready', 'failed'])('still deletes an ontology in %s', async (status) => {
+    const { prisma, neo, projection, service } = build(status);
+
+    await expect(service.delete(ontologyId, 'user-1')).resolves.toBeUndefined();
+
+    expect(neo.deleteGraph).toHaveBeenCalledWith(ontologyId);
+    expect(projection.removeAll).toHaveBeenCalledWith(ontologyId);
+    expect(prisma.ontology.delete).toHaveBeenCalledWith({ where: { id: ontologyId } });
+    expect(prisma.auditEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ action: 'ontology.deleted', targetId: ontologyId }),
+    });
+  });
+
+  it('answers 404 before looking at the status when the ontology does not exist', async () => {
+    const { prisma, neo, service } = build('creating');
+    prisma.ontology.findUnique.mockResolvedValue(null);
+
+    await expect(service.delete(ontologyId, 'user-1')).rejects.toBeInstanceOf(NotFoundException);
+    expect(neo.deleteGraph).not.toHaveBeenCalled();
   });
 });

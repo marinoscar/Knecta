@@ -668,6 +668,10 @@ DELETE /api/ontologies/:id
 
 **Response (404):** Ontology not found
 
+**Response (409):** code `ONTOLOGY_BUILDING`, message `The ontology is still being built. Wait until it is ready or failed, then delete it.`
+
+An ontology whose status is `creating` (a create or a rebuild in progress) is not deleted: the build keeps writing nodes to Neo4j after the graph is deleted, which would leave nodes with no ontology. Nothing is deleted and no audit event is written. An ontology left `creating` by an API restart is marked `failed` at start-up (see Create Ontology, Failure), so it never stays undeletable.
+
 **Side Effects:**
 - Deletes ontology record from PostgreSQL
 - Deletes all Neo4j nodes/relationships with matching `ontologyId`
@@ -1875,6 +1879,7 @@ File: `apps/api/test/ontologies.integration.spec.ts`
 - ✅ 204 on success
 - ✅ 404 for non-existent ontology
 - ✅ Deletes Neo4j graph
+- ✅ 409 `ONTOLOGY_BUILDING` while the status is `creating`, nothing deleted (`src/ontologies/ontologies.service.spec.ts`)
 
 **GET /api/ontologies/:id/graph**
 - ✅ 401 if not authenticated

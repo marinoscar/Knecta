@@ -115,10 +115,19 @@ export class OntologiesController {
   @Delete(':id')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_DELETE] })
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Delete an ontology' })
+  @ApiOperation({
+    summary: 'Delete an ontology',
+    description:
+      'Deletes the ontology from PostgreSQL and its graph from Neo4j. Refused with 409 ONTOLOGY_BUILDING while the status is "creating" (a create or a rebuild in progress): wait until it is ready or failed. Requires ontologies:delete. Audited as ontology.deleted.',
+  })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 204, description: 'Ontology deleted' })
+  @ApiResponse({ status: 403, description: 'Missing ontologies:delete' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse({
+    status: 409,
+    description: 'ONTOLOGY_BUILDING: the ontology is still being built (status "creating"); nothing is deleted',
+  })
   async delete(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser('id') userId: string,

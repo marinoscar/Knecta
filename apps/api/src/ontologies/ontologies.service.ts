@@ -30,6 +30,13 @@ import { BusinessProjectionService } from './business/business-projection.servic
 export const CREATION_INTERRUPTED_MESSAGE =
   'Creation was interrupted by an API restart. Delete this ontology and create it again.';
 
+/** Body code of the 409 that refuses to delete an ontology whose graph is being built (#535). */
+export const ONTOLOGY_BUILDING = 'ONTOLOGY_BUILDING';
+
+/** Message of that 409. */
+export const ONTOLOGY_BUILDING_MESSAGE =
+  'The ontology is still being built. Wait until it is ready or failed, then delete it.';
+
 /**
  * What the list, get and availability routes load with an ontology: its
  * semantic model's name and status, and the benchmark suite install that owns
@@ -392,7 +399,13 @@ export class OntologiesService implements OnApplicationBootstrap {
   }
 
   /**
-   * Delete ontology (from both PostgreSQL and Neo4j)
+   * Delete ontology (from both PostgreSQL and Neo4j).
+   *
+   * Refused with 409 `ONTOLOGY_BUILDING` while the status is `creating`
+   * (a create or a rebuild in progress): the build keeps writing nodes after
+   * `deleteGraph`, which would leave them behind with no ontology (#535). An
+   * ontology left `creating` by a restart is marked `failed` at start-up, so
+   * it never stays undeletable.
    */
   async delete(id: string, userId: string) {
     // Verify ontology exists
@@ -402,6 +415,13 @@ export class OntologiesService implements OnApplicationBootstrap {
 
     if (!ontology) {
       throw new NotFoundException(`Ontology with ID ${id} not found`);
+    }
+
+    if (ontology.status === 'creating') {
+      throw new ConflictException({
+        code: ONTOLOGY_BUILDING,
+        message: ONTOLOGY_BUILDING_MESSAGE,
+      });
     }
 
     // Try to delete from Neo4j (log warning if it fails, but still delete PG record)

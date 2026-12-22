@@ -2386,7 +2386,7 @@ Errors: 404 unknown model; 409 `MODEL_EMPTY` (no stored document; `PUT` and `sug
 
 ### Ontologies
 
-Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers creation, the availability switch, the rebuild action, the value index and verified queries.
+Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers creation, deletion, the availability switch, the rebuild action, the value index and verified queries.
 
 Every ontology object carries `dataAgentEnabled` ("Available in the Data Agent", default `true`). `GET /ontologies`, `GET /ontologies/:id` and `PATCH /ontologies/:id` also return `benchmarkSuiteKey` (BM.29): the key of the benchmark suite whose gold ontology or generated variant this is, else `null` (read-only). `GET /ontologies` accepts `?dataAgentEnabled=true|false` (any other value is 400).
 
@@ -2436,6 +2436,21 @@ Poll `GET /ontologies/:id` (or the list) until the status is `ready` or `failed`
 - 400 Bad Request - Invalid body, or the semantic model is not `ready` or has no data
 - 403 Forbidden - Missing `ontologies:write`
 - 404 Not Found - Semantic model not found
+
+#### DELETE /ontologies/:id
+Delete an ontology: its PostgreSQL record and its Neo4j graph. Audited as `ontology.deleted`.
+
+**Permission:** `ontologies:delete`
+
+**Response (204):** no content.
+
+**Errors:**
+- 403 Forbidden - Missing `ontologies:delete`
+- 404 Not Found - Ontology not found
+- 409 Conflict - Code `ONTOLOGY_BUILDING`: the status is `creating` (a create or a rebuild in progress). Nothing is deleted. Wait until the status is `ready` or `failed`, then delete it. An ontology left `creating` by an API restart is marked `failed` at start-up, so it can always be deleted afterwards:
+```json
+{ "statusCode": 409, "code": "ONTOLOGY_BUILDING", "message": "The ontology is still being built. Wait until it is ready or failed, then delete it.", "timestamp": "...", "path": "/api/ontologies/uuid" }
+```
 
 #### PATCH /ontologies/:id
 Switch the ontology on or off for the Data Agent. Off keeps it out of new chats, new messages and MCP; existing chats stay readable, share links keep working, and the ontology pages, graph, rebuild, value index and verified queries are unchanged. Audited as `ontology.data_agent_availability_changed` with meta `{ "dataAgentEnabled": <value> }`.
