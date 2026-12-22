@@ -149,7 +149,7 @@ export function getOntologyDiagnostics(
 ): Promise<DiagnosticsListResponse> {
   const params = filterParams(query);
   if (query.page) params.set('page', String(query.page));
-  if (query.pageSize) params.set('pageSize', String(query.pageSize));
+  if (query.pageSize) params.set('pageSize', String(Math.min(query.pageSize, DIAGNOSTICS_PAGE_SIZE_MAX)));
   const qs = params.toString();
   return api.get<DiagnosticsListResponse>(`/ontologies/${enc(ontologyId)}/diagnostics${qs ? `?${qs}` : ''}`);
 }

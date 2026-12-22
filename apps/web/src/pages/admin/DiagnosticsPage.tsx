@@ -224,7 +224,10 @@ export default function DiagnosticsPage() {
     setListError(null);
     getOntologyDiagnostics(ontologyId, { ...filters, page, pageSize })
       .then((res) => {
-        if (!cancelled) setList(res);
+        if (cancelled) return;
+        // A page past the end (an old link, or answers since deleted) goes back to the first page.
+        if (page > 1 && res.items.length === 0 && res.total > 0) setValues({ page: null });
+        else setList(res);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -237,7 +240,7 @@ export default function DiagnosticsPage() {
     return () => {
       cancelled = true;
     };
-  }, [ontologyId, filters, page, pageSize, rangeError, attempt]);
+  }, [ontologyId, filters, page, pageSize, rangeError, attempt, setValues]);
   // A new ontology starts from nothing; a new filter or page keeps the rows, dimmed.
   useEffect(() => setList(null), [ontologyId]);
 
