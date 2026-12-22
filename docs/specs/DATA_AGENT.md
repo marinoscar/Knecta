@@ -1132,7 +1132,8 @@ Epic #514 aims at one portable record per answer: what it ran with and what happ
 | DIAG.3 (#517): download routes for the chat owner and the `dataAgent.diagnostics.enabled` switch | done |
 | DIAG.4 (#518): list and export for administrators, permission `data_agent:diagnostics` | done |
 | DIAG.5 (#519): trace retention ([Retention](#retention)) | done |
-| #520 (web), #521 (CLI) | planned |
+| #520 (web) | planned |
+| DIAG.7 (#521): the `app data-agent diagnostics` CLI commands ([CLI](#cli)) | done |
 
 A bundle is returned only by the owner's routes and the administrator routes (see "Endpoints").
 
@@ -1410,6 +1411,10 @@ Exported by the Data Agent module. The owner's routes call it through `Diagnosti
 - **Export.** At most 500 ids are selected, then `streamOntologyBundles` builds them 20 at a time while the response is read, so memory does not grow with the export. Price overrides and, for `shareable`, the ontology's sensitive values are loaded once per export. Messages, traces and feedback are loaded per batch.
 - **Count header.** `X-Diagnostics-Count` is the number of answers selected when the request started. A message deleted while the file is sent is left out, so the file can hold fewer bundles. A failure part way ends the download short; the log holds ids and counts only.
 - **Limit and audit.** 10 exports and 20 single-answer downloads per user per minute, counted apart from the owner routes. An export writes `data_agent.diagnostics_exported` (`scope: ontology`); one answer writes `data_agent.diagnostics_viewed`. The list is not audited.
+
+### CLI
+
+`app data-agent diagnostics show|chat|list|export` (DIAG.7, #521; `tools/app/src/commands/data-agent.ts`) calls the routes above and computes nothing itself: `show` and `chat` use the owner's routes, while `list`, `export` and `show --ontology` use the administrator routes. Commands, options and errors: [`tools/app/README.md`](../../tools/app/README.md#data-agent-diagnostics).
 
 ### Retention
 

@@ -261,6 +261,81 @@ Answer benchmarks and component checks (docs/specs/BENCHMARKS.md). Reading needs
 
 `install`, `restore` and `checks` also take `--wait` (exit 1 when the operation fails). Every command except `export` takes `--json`.
 
+### Data Agent diagnostics
+
+The record of what an answer ran with and what happened, from the terminal (`docs/specs/DATA_AGENT.md` §17, `docs/API.md`, "Diagnostics downloads" and "Administrator diagnostics"). Log in first with `app auth login`. The CLI prints or writes what the API returns; it computes, filters and redacts nothing itself.
+
+| Command | Description | Permission |
+|---------|-------------|------------|
+| `app data-agent diagnostics show <chatId> <messageId>` | Diagnostics of one answer of your own chat: printed as Markdown, or written with `--out` | `data_agent:read` |
+| `app data-agent diagnostics show <messageId> --ontology <id>` | One answer of any user on that ontology (a chat id given first is ignored) | `data_agent:diagnostics` |
+| `app data-agent diagnostics chat <chatId>` | Every finished answer of one of your chats | `data_agent:read` |
+| `app data-agent diagnostics list --ontology <id>` | Summaries of all users' answers on an ontology as a table, newest first | `data_agent:diagnostics` |
+| `app data-agent diagnostics export --ontology <id>` | Write the diagnostics of the matching answers to a file | `data_agent:diagnostics` |
+
+**Options**
+
+| Option | Commands | Meaning and default |
+|--------|----------|---------------------|
+| `--level <level>` | `show`, `chat`, `export` | `shareable` (redacted, default) or `full` (the stored record, can hold data values) |
+| `--format <format>` | `show` | `json` or `md`. Default `md`; `json` when `--out` ends in `.json` |
+| `--format <format>` | `chat` | `json`, `jsonl` or `md`. Default: the extension of `--out` when it is one of these, else `md` |
+| `--format <format>` | `export` | `jsonl` or `md`. Default `jsonl`; `md` when `--out` ends in `.md` |
+| `--out <file>` | `show`, `chat` | Write to this file. Without it, or with `-`, the document is printed |
+| `--out <file>` | `export` | File to write. Default: the name the API gives, in the current directory. `-` writes to stdout |
+| `--force` | `show`, `chat`, `export` | Overwrite an existing file |
+| `--from <when>`, `--to <when>` | `list`, `export` | Answers created at or after `--from` and before `--to` (exclusive) |
+| `--outcome <outcome>` | `list`, `export` | `answer`, `clarification`, `cannot_answer`, `error` |
+| `--mode <mode>` | `list`, `export` | `standard`, `deep_research` |
+| `--rating <rating>` | `list`, `export` | `up`, `down`, `none` (no feedback) |
+| `--signal <code>` | `list`, `export` | `repair_used`, `fallback_taken`, `stream_fallback`, `llm_retry`, `llm_timeout`, `slow_call`, `result_truncated`, `guard_fired`, `check_inconclusive`, `clarification_asked`, `cannot_answer`, `budget_exhausted` |
+| `--user <id>` | `list`, `export` | Only the chats of this user (user id) |
+| `--page <n>`, `--page-size <n>` | `list` | Page (default 1) and answers per page (default 50, at most 100) |
+| `--json` | `list` | Print the data the API returned (user ids whole; the table shortens them) |
+
+**Examples**
+
+```bash
+# Failed answers of an ontology since 1 December 2026
+app data-agent diagnostics list --ontology <ontologyId> --outcome error --from 2026-12-01
+
+# The answers users rated down, as a file (jsonl, shareable)
+app data-agent diagnostics export --ontology <ontologyId> --rating down --out rated-down.jsonl
+
+# One of your answers as Markdown in the terminal
+app data-agent diagnostics show <chatId> <messageId>
+
+# Pipe an export: stdout carries only the file
+app data-agent diagnostics export --ontology <ontologyId> --out - | wc -l
+```
+
+**Rules**
+
+- **Level.** The default is `shareable`. `--level full` prints "A full bundle can hold data values. Keep it inside your deployment." and carries on; it never prompts.
+- **Dates.** A plain date `YYYY-MM-DD` is midnight UTC of that day, so `--to 2026-12-31` leaves out 31 December. Otherwise give an ISO 8601 date and time with a zone (`2026-12-31T08:00:00Z`).
+- **Files.** An existing file is not overwritten without `--force`.
+- **Output.** When the document goes to stdout, notices go to stderr. Errors always go to stderr and the exit code is 1.
+- **Large exports.** One export holds at most the newest 500 matching answers. When more match, the CLI says "Exported the newest N of M answers. Narrow the filters to get the rest."
+
+**Errors**
+
+| API status | Message |
+|------------|---------|
+| 404 | "Diagnostics are switched off or the id was not found." (`dataAgent.diagnostics.enabled`, or an unknown id, or a chat that is not yours) |
+| 403 | "Not allowed. This needs the `<permission>` permission." |
+| 429 | "Too many downloads. Try again in N seconds." (or "Try again later.") |
+
+**Hand diagnostics to an analyst or a coding agent**
+
+```bash
+app auth login
+app data-agent diagnostics list --ontology <ontologyId> --from 2026-12-01     # see what there is
+app data-agent diagnostics export --ontology <ontologyId> --from 2026-12-01 \
+  --level shareable --out diagnostics.jsonl
+```
+
+`diagnostics.jsonl` holds one answer per line. `shareable` removes SQL literals and values of the data, but it does not prove that none is left (`docs/specs/DATA_AGENT.md` §17, "Residual risk"): read the file before you send it outside your organisation.
+
 ## Configuration
 
 The CLI can be configured to work with any deployed instance of the application, not just localhost.

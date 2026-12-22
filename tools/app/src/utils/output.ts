@@ -56,6 +56,16 @@ export function error(message: string): void {
   console.log(c.error(/^\s/.test(message) ? message : `${GLYPHS.cross} ${message}`));
 }
 
+/** A warning on stderr: for a command whose stdout carries a document or a file. */
+export function warnStderr(message: string): void {
+  console.error(c.warning(message));
+}
+
+/** An error line on stderr, with the ✖ glyph. */
+export function errorStderr(message: string): void {
+  console.error(c.error(`${GLYPHS.cross} ${message}`));
+}
+
 export function dim(message: string): void {
   console.log(c.dim(message));
 }
