@@ -26,6 +26,13 @@ export const userSettingsSchema = z.object({
       sms: z.boolean().optional(),
     })
     .optional(),
+  /** Data Agent display choices (DA5.2, #472). */
+  dataAgent: z
+    .object({
+      /** The activity log under the Data Agent's activity line is open (default closed). */
+      activityLogOpen: z.boolean().optional(),
+    })
+    .optional(),
 });
 
 export type UserSettingsDto = z.infer<typeof userSettingsSchema>;
