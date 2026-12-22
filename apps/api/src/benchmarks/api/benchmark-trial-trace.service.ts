@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DataAgentService } from '../../data-agent/data-agent.service';
+import { readTracesPurged } from '../../data-agent/diagnostics/types';
 
 /**
  * The full LLM trace of one benchmark trial (BM.25, #281).
@@ -13,6 +14,11 @@ import { DataAgentService } from '../../data-agent/data-agent.service';
  *
  * Traces hold prompts, which can hold value-index values: they are returned,
  * never logged. The audit entry `benchmark.trace_viewed` holds ids only.
+ *
+ * Trace retention (DIAG.5, #519) deletes the traces of a trial like those of
+ * any answer. The list is then empty (or partial for a day) and the response
+ * carries `meta.purged: true`, `meta.purgedAt` and `meta.retentionDays`; a
+ * trial whose traces are still stored answers the bare list as before.
  */
 @Injectable()
 export class BenchmarkTrialTraceService {
@@ -40,7 +46,7 @@ export class BenchmarkTrialTraceService {
 
     const message = await this.prisma.dataChatMessage.findFirst({
       where: { id: trial.messageId, chatId: chat.id },
-      select: { id: true },
+      select: { id: true, metadata: true },
     });
     if (!message) throw notFound();
 
@@ -53,7 +59,18 @@ export class BenchmarkTrialTraceService {
       traceCount: traces.length,
     });
 
-    return traces;
+    const purge = readTracesPurged(message.metadata);
+    if (!purge) return traces;
+    // Already in the response envelope, so the transform interceptor passes it through
+    return {
+      data: traces,
+      meta: {
+        timestamp: new Date().toISOString(),
+        purged: true as const,
+        purgedAt: purge.purgedAt,
+        retentionDays: purge.retentionDays,
+      },
+    };
   }
 
   /** Ids and a count only: never a prompt, a response or a value. */

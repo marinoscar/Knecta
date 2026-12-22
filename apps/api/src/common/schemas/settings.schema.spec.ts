@@ -6,6 +6,7 @@ import {
   guardsSettingsSchema,
   mergeGuardSettings,
   dataAgentSettingsSchema,
+  DIAGNOSTICS_RETENTION_DAYS_DEFAULT,
   dataAgentSettingsPatchSchema,
   mcpSettingsSchema,
   benchmarksSettingsSchema,
@@ -150,8 +151,8 @@ describe('dataAgent settings schema (DA2.6)', () => {
     // DA5.1 (#471)
     activity,
     llm: { callTimeoutSeconds: 120 },
-    // DIAG.3 (#517)
-    diagnostics: { enabled: true },
+    // DIAG.3 (#517), DIAG.5 (#519)
+    diagnostics: { enabled: true, retentionDays: 90 },
   };
 
   it('fills defaults, and old settings rows without dataAgent still parse', () => {
@@ -169,7 +170,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       research,
       activity,
       llm: { callTimeoutSeconds: 120 },
-      diagnostics: { enabled: true },
+      diagnostics: { enabled: true, retentionDays: 90 },
     });
     expect(systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {} }).dataAgent).toBeUndefined();
   });
@@ -198,7 +199,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       research,
       activity,
       llm: { callTimeoutSeconds: 120 },
-      diagnostics: { enabled: true },
+      diagnostics: { enabled: true, retentionDays: 90 },
     });
     expect(() => dataAgentSettingsSchema.parse({ grounding: { maxDatasets: 51 } })).toThrow();
     expect(() => dataAgentSettingsSchema.parse({ verifiedQueries: { threshold: 1.5 } })).toThrow();
@@ -462,13 +463,16 @@ describe('dataAgent activity and model call time limit settings (DA5.1, #471)', 
 
 describe('dataAgent.diagnostics settings (DIAG.3, #517)', () => {
   it('is on by default, also for a stored block that predates the key', () => {
-    expect(resolveDataAgentSettings(undefined).diagnostics).toEqual({ enabled: true });
-    expect(resolveDataAgentSettings({ grounding: { maxDatasets: 5 } }).diagnostics).toEqual({ enabled: true });
+    expect(resolveDataAgentSettings(undefined).diagnostics).toEqual({ enabled: true, retentionDays: 90 });
+    expect(resolveDataAgentSettings({ grounding: { maxDatasets: 5 } }).diagnostics).toEqual({ enabled: true, retentionDays: 90 });
   });
 
   it('keeps a stored switch-off', () => {
-    expect(resolveDataAgentSettings({ diagnostics: { enabled: false } }).diagnostics).toEqual({ enabled: false });
-    expect(dataAgentSettingsSchema.parse({ diagnostics: { enabled: false } }).diagnostics).toEqual({ enabled: false });
+    expect(resolveDataAgentSettings({ diagnostics: { enabled: false } }).diagnostics).toEqual({ enabled: false, retentionDays: 90 });
+    expect(dataAgentSettingsSchema.parse({ diagnostics: { enabled: false } }).diagnostics).toEqual({
+      enabled: false,
+      retentionDays: 90,
+    });
   });
 
   it('PATCH accepts the block, adds no default to an empty one and rejects a non-boolean', () => {
@@ -477,5 +481,39 @@ describe('dataAgent.diagnostics settings (DIAG.3, #517)', () => {
     });
     expect(dataAgentSettingsPatchSchema.parse({ diagnostics: {} })).toEqual({ diagnostics: {} });
     expect(dataAgentSettingsPatchSchema.safeParse({ diagnostics: { enabled: 'no' } }).success).toBe(false);
+  });
+});
+
+describe('dataAgent.diagnostics.retentionDays (DIAG.5, #519)', () => {
+  const stored = (retentionDays: unknown) => dataAgentSettingsSchema.safeParse({ diagnostics: { retentionDays } });
+  const patch = (retentionDays: unknown) => dataAgentSettingsPatchSchema.safeParse({ diagnostics: { retentionDays } });
+
+  it('defaults to 90, also for a stored block that only has the switch', () => {
+    expect(resolveDataAgentSettings(undefined).diagnostics.retentionDays).toBe(90);
+    expect(dataAgentSettingsSchema.parse({ diagnostics: { enabled: false } }).diagnostics.retentionDays).toBe(90);
+    expect(DIAGNOSTICS_RETENTION_DAYS_DEFAULT).toBe(90);
+  });
+
+  it.each([0, 7, 90, 3650])('accepts %s in the stored and the patch schema', (days) => {
+    expect(stored(days).success).toBe(true);
+    expect(patch(days).success).toBe(true);
+    expect(resolveDataAgentSettings({ diagnostics: { retentionDays: days } }).diagnostics.retentionDays).toBe(days);
+  });
+
+  it.each([1, 6, 3651, -1, -90, 7.5, 90.1, '90', null, Number.NaN, Number.POSITIVE_INFINITY])(
+    'rejects %s in the stored and the patch schema',
+    (days) => {
+      expect(stored(days).success).toBe(false);
+      expect(patch(days).success).toBe(false);
+    },
+  );
+
+  it('PATCH keeps only what was sent: no default is added', () => {
+    expect(dataAgentSettingsPatchSchema.parse({ diagnostics: { retentionDays: 0 } })).toEqual({
+      diagnostics: { retentionDays: 0 },
+    });
+    expect(dataAgentSettingsPatchSchema.parse({ diagnostics: { enabled: true } })).toEqual({
+      diagnostics: { enabled: true },
+    });
   });
 });

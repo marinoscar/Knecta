@@ -1073,6 +1073,7 @@ The `audit_events` table provides a comprehensive audit trail for compliance and
 - Authentication events (login, logout, token refresh)
 - Data Agent answers (`data_agent.answer_completed`) and answer feedback (`data_agent.feedback_recorded`, `.feedback_removed`, `.feedback_reviewed`), with ids, outcomes and ratings only (see "Answer feedback and the review queue")
 - Data Agent diagnostics downloads (`data_agent.diagnostics_exported`), with ids, level, format, message count and scope only (see "Diagnostics downloads")
+- Trace retention (`data_agent.traces_purged`): system actor (no user), with counts, the cut-off, the period, the batch count and whether the run was complete (see "Trace retention")
 
 **Audit Event Structure:**
 ```typescript
@@ -1521,6 +1522,15 @@ The owner of a chat can download the diagnostics of one answer or of the whole c
 - **Not elsewhere.** No MCP tool returns diagnostics (`apps/api/test/architecture/diagnostics-not-mcp.spec.ts`), and the public share view never includes them.
 - **Audited with ids only.** `data_agent.diagnostics_exported`: `chatId`, `messageId` (one answer), `level`, `format`, `messageCount` and `scope`. Never a question, SQL, a prompt, a value or a bundle. A failed audit write never fails the download.
 
+### Trace retention
+
+LLM traces hold prompts, which can hold value-index values and result rows. The traces of Data Agent answers are not kept for ever: a daily job deletes them after `dataAgent.diagnostics.retentionDays` (default 90; `0` keeps everything; otherwise 7-3650), with `metadata.activity` of the same messages (DIAG.5, #519).
+
+- **What stays.** The answer text and the rest of the message metadata (including SQL and filter values) stay until the chat is deleted. Traces of semantic model runs and suggestions are not deleted by this job. Retention does not reach files that were already downloaded, or database backups.
+- **Audit.** A run that deleted rows writes `data_agent.traces_purged` with no actor and counts, the cut-off, the period, the batch count and `complete` only. Logs hold the same kind of figures, never a prompt, a response, a question or a message id.
+
+Details: [`specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 17.
+
 ### Stored warehouse values (the value index)
 
 The value index (DA2.14, `apps/api/src/ontologies/value-index/`) copies the distinct values of low-cardinality text columns from the warehouse into Knecta's database (`ontology_field_values`), so the Data Agent can turn a filter term into the literal a column stores. These values are warehouse data and are handled as such:
@@ -1528,7 +1538,7 @@ The value index (DA2.14, `apps/api/src/ontologies/value-index/`) copies the dist
 - **Read-only collection.** Values are read with `DiscoveryService.getColumnStats` / `getDistinctColumnValues`, which go through the read-only driver path above.
 - **What is never collected.** Keys (primary and unique keys, id-like names), time fields, non-text and calculated fields; fields whose `ai_context` or custom extensions mark them sensitive (`sensitive`, `pii`, a `classification` or `tags` naming PII, confidential, restricted, secret or personal data, on the field or its dataset); fields whose names match the deny patterns (`dataAgent.valueIndex.denyPatterns`, by default e-mail, phone, national ids, passwords, tokens and secrets, addresses, names of people, birth dates, card and account numbers, IP addresses); fields with more than `maxValuesPerField` values; values longer than 200 characters.
 - **Access.** Values are read only through the ontology: the Data Agent's context pack for a question on that ontology. `GET /api/ontologies/:id/values` (`ontologies:read`) returns counts and per-field outcomes, never values. `POST /api/ontologies/:id/values/refresh` needs `ontologies:write`. No MCP tool returns them.
-- **Never logged or audited.** Build and matching logs carry ontology ids, field names, counts and timings only; no audit entry holds a value; the `discovery_complete` event carries no values. **LLM traces store the prompts sent to the model, and those prompts contain the values the context pack listed** (the Column Values section); traces are readable by whoever can read the chat's traces.
+- **Never logged or audited.** Build and matching logs carry ontology ids, field names, counts and timings only; no audit entry holds a value; the `discovery_complete` event carries no values. **LLM traces store the prompts sent to the model, and those prompts contain the values the context pack listed** (the Column Values section); traces are readable by whoever can read the chat's traces. Traces of Data Agent answers are deleted after the retention period (see "Trace retention").
 - **Deletion.** Deleting an ontology deletes its values (foreign key cascade). Turning `dataAgent.valueIndex.enabled` off (PUT or PATCH `/api/system-settings`, or the **Value index** admin card) deletes every stored value and field statistic at once, and matching stops.
 
 ---

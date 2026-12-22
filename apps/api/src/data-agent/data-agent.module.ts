@@ -16,6 +16,8 @@ import { ResearchRunRegistry } from './agent/research/run-registry';
 import { DiagnosticsService } from './diagnostics/diagnostics.service';
 import { DiagnosticsExportService } from './diagnostics/diagnostics-export.service';
 import { DiagnosticsController } from './diagnostics/diagnostics.controller';
+import { TraceRetentionService } from './diagnostics/trace-retention.service';
+import { TraceRetentionTask } from './diagnostics/trace-retention.task';
 import {
   AnswerFeedbackController,
   AnswerFeedbackReviewController,
@@ -42,6 +44,7 @@ import {
   // ResearchRunRegistry (DA4.15): the in-process Deep research runs, for "Answer now"
   // DiagnosticsService (DIAG.2, #516): builds diagnostic bundles; its callers check access
   // DiagnosticsExportService (DIAG.3, #517): the owner's downloads (switch, ownership, audit)
+  // TraceRetentionService and its daily task (DIAG.5, #519): delete message traces after the retention period
   providers: [
     DataAgentService,
     DataAgentAgentService,
@@ -49,7 +52,9 @@ import {
     ResearchRunRegistry,
     DiagnosticsService,
     DiagnosticsExportService,
+    TraceRetentionService,
+    TraceRetentionTask,
   ],
-  exports: [DataAgentService, DataAgentAgentService, DiagnosticsService],
+  exports: [DataAgentService, DataAgentAgentService, DiagnosticsService, TraceRetentionService],
 })
 export class DataAgentModule {}

@@ -4,6 +4,7 @@ import {
   type DiagnosticBundle,
   type DiagnosticLlmCall,
 } from './bundle.types';
+import { readTracesPurged } from './types';
 
 /**
  * `buildBundle` (DIAG.2, #516): the level `full` diagnostic bundle of one
@@ -231,10 +232,20 @@ export function buildBundle(input: BuildBundleInput): DiagnosticBundle {
   const executed = recs(meta.executedQueries);
   const tracked = recs(meta.toolCalls);
 
-  // The run made model calls and none of its rows is left: retention (DIAG.5) deleted them
+  // Retention (DIAG.5, #519) deleted the rows: the message carries the marker (rows that
+  // straddle the cut-off can outlive it by a day; a partial list is not shown as the run),
+  // or the run made model calls and none of its rows is left
+  const purgeMarker = readTracesPurged(meta);
   const madeCalls = (llmCallCount ?? 0) > 0 || tokenCount.total > 0;
-  const llmCalls: DiagnosticBundle['llmCalls'] =
-    traces.length === 0 && madeCalls ? { purged: true } : traces.map(buildCall);
+  const llmCalls: DiagnosticBundle['llmCalls'] = purgeMarker
+    ? {
+        purged: true,
+        purgedAt: purgeMarker.purgedAt,
+        ...(purgeMarker.retentionDays !== null ? { retentionDays: purgeMarker.retentionDays } : {}),
+      }
+    : traces.length === 0 && madeCalls
+      ? { purged: true }
+      : traces.map(buildCall);
 
   const content = typeof message.content === 'string' ? message.content : '';
 

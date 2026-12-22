@@ -126,6 +126,31 @@ export interface DiagnosticRunContext {
 export interface MessageDiagnostics {
   context: DiagnosticRunContext;
   signals: DiagnosticSignal[];
+  /**
+   * Set by trace retention (DIAG.5, #519), never by a run: the ISO time at
+   * which the `llm_traces` rows of the message were deleted and
+   * `metadata.activity` removed. A message that predates diagnostics can
+   * carry this marker with no `context` and no `signals`: read both as
+   * optional on stored data.
+   */
+  tracesPurgedAt?: string;
+  /** `dataAgent.diagnostics.retentionDays` of the run that set `tracesPurgedAt`. */
+  tracesRetentionDays?: number;
+}
+
+/** The retention marker of stored message metadata; null when the traces were not purged. */
+export function readTracesPurged(metadata: unknown): { purgedAt: string; retentionDays: number | null } | null {
+  const diagnostics =
+    metadata && typeof metadata === 'object' && !Array.isArray(metadata)
+      ? (metadata as Record<string, unknown>).diagnostics
+      : null;
+  if (!diagnostics || typeof diagnostics !== 'object' || Array.isArray(diagnostics)) return null;
+  const { tracesPurgedAt, tracesRetentionDays } = diagnostics as Record<string, unknown>;
+  if (typeof tracesPurgedAt !== 'string' || !tracesPurgedAt) return null;
+  return {
+    purgedAt: tracesPurgedAt,
+    retentionDays: typeof tracesRetentionDays === 'number' && Number.isFinite(tracesRetentionDays) ? tracesRetentionDays : null,
+  };
 }
 
 /**

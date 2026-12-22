@@ -733,7 +733,7 @@ Deep research adds `concept_lookup`, `data_located`, `combine_started` and `corr
 
 **Switch.** `dataAgent.activity.enabled` (default on). Off: no `activity` event, no streamed structured call, no `metadata.activity`; the calls are made exactly as before.
 
-**Stored.** A finished message stores the events in `metadata.activity` (at most 200, `llm_thinking` reduced to the last text per call). Benchmark trial chats store none. The share view and the MCP `ask_question` result never include it.
+**Stored.** A finished message stores the events in `metadata.activity` (at most 200, `llm_thinking` reduced to the last text per call). [Trace retention](#retention) removes it together with the message's traces. Benchmark trial chats store none. The share view and the MCP `ask_question` result never include it.
 
 **Never logged.** Thinking text, reasoning summaries and field values are never logged or audited; log lines hold ids, phase, kind, counts and timings.
 
@@ -841,7 +841,7 @@ Each phase calls its own model with its own reasoning effort, set under `agentCo
 
 ### Tracing
 
-Every LLM call goes through `DataAgentTracer` (`utils/data-agent-tracer.ts`): `trace` for ordinary calls, `traceStructuredStream` for structured calls (DA5.1, section 11) and `traceStream` for the streamed Explainer call. Each call emits `llm_call_start` and `llm_call_end` events and is collected in memory. When the run ends, the traces are written to `llm_traces` (`DataAgentService.persistTraces`, not on the response's critical path). The table keeps, per call: `phase`, `callIndex`, `stepId`, `purpose`, `provider`, `model`, `temperature`, `reasoningEffort`, `structuredOutput`, the full prompt messages, the response, tool calls, token counts, `startedAt`, `completedAt`, `durationMs`, `timeToFirstTokenMs` (streamed calls), `error` and `reasoningSummary` (DA5.1: the provider's reasoning summary, only with `dataAgent.activity.reasoningSummary.enabled`; never logged, not in a share). A streaming fallback and a call that needed more than one request are noted in `purpose` (`[stream_fallback=…]`, `[attempts=N]`). Rows cascade with their message. `GET /api/data-agent/chats/:chatId/messages/:messageId/traces` returns them to the chat's owner ([API.md](../API.md#data-agent)).
+Every LLM call goes through `DataAgentTracer` (`utils/data-agent-tracer.ts`): `trace` for ordinary calls, `traceStructuredStream` for structured calls (DA5.1, section 11) and `traceStream` for the streamed Explainer call. Each call emits `llm_call_start` and `llm_call_end` events and is collected in memory. When the run ends, the traces are written to `llm_traces` (`DataAgentService.persistTraces`, not on the response's critical path). The table keeps, per call: `phase`, `callIndex`, `stepId`, `purpose`, `provider`, `model`, `temperature`, `reasoningEffort`, `structuredOutput`, the full prompt messages, the response, tool calls, token counts, `startedAt`, `completedAt`, `durationMs`, `timeToFirstTokenMs` (streamed calls), `error` and `reasoningSummary` (DA5.1: the provider's reasoning summary, only with `dataAgent.activity.reasoningSummary.enabled`; never logged, not in a share). A streaming fallback and a call that needed more than one request are noted in `purpose` (`[stream_fallback=…]`, `[attempts=N]`). Rows cascade with their message. Rows of Data Agent messages are also deleted after the retention period ([Retention](#retention), section 17). `GET /api/data-agent/chats/:chatId/messages/:messageId/traces` returns them to the chat's owner ([API.md](../API.md#data-agent)).
 
 Purposes in use: `plan_generation`, `plan_generation_retry`, `query_generation`, `query_generation_retry`, `query_generation_join_check_retry`, `sql_repair_step_N`, `python_gen_step_N`, `verification_code`, `narrative`, `conversational_narrative`.
 
@@ -1127,7 +1127,8 @@ Epic #514 aims at one portable record per answer: what it ran with and what happ
 | DIAG.1 (#515): run context and derived signals stored in `metadata.diagnostics` | done |
 | DIAG.2 (#516): the diagnostic bundle, redaction, Markdown and JSONL rendering, `DiagnosticsService` | done |
 | DIAG.3 (#517): download routes for the chat owner and the `dataAgent.diagnostics.enabled` switch | done |
-| #518 to #521: endpoints for administrators (#518), export and retention | planned |
+| DIAG.5 (#519): trace retention ([Retention](#retention)) | done |
+| #518 (endpoints for administrators), #520, #521 | planned |
 
 Only the owner's routes return a bundle (see "Endpoints").
 
@@ -1237,7 +1238,7 @@ A missing or old metadata key becomes `null` or an empty list, never an error. I
 | `answer` | the final text and its length | the message's content |
 | `redaction` | level, counts per rule, notes | the builder and the redaction |
 
-`llmCalls` is `{ purged: true }` when the message made model calls and none of its trace rows is left.
+`llmCalls` is `{ purged: true }` when [retention](#retention) deleted the traces. With the retention marker it also has `purgedAt` and `retentionDays`. Without a marker it is `{ purged: true }` when the message made model calls and none of its trace rows is left. Both levels keep it, and the Markdown says the traces were deleted.
 
 The builder copies named fields only. It never reads these, so no bundle field holds result rows:
 
@@ -1375,3 +1376,36 @@ Exported by the Data Agent module. The owner's routes call it through `Diagnosti
 - **Switch.** `dataAgent.diagnostics.enabled` (default true). Off, both routes answer 404 and `GET /api/data-agent/features` reports `diagnostics: { enabled: false }`. Recording `metadata.diagnostics` does not depend on it.
 - **Limit and audit.** 20 downloads per user per minute across both routes (429). Each download writes `data_agent.diagnostics_exported` with ids, level, format, message count and scope only.
 - No MCP tool and no share view returns a bundle.
+
+### Retention
+
+A daily job deletes old traces, so that `llm_traces` does not grow without bound (DIAG.5, #519; `trace-retention.service.ts` and `trace-retention.task.ts`). The period is `dataAgent.diagnostics.retentionDays`: default 90; `0` keeps everything; otherwise 7-3650 ([SETTINGS.md](SETTINGS.md)). It does not depend on `diagnostics.enabled`.
+
+**When.** Every day at 05:00, in the API process's time zone. A trace is deleted when its `created_at` is older than now minus the period.
+
+**What is deleted.**
+
+- `llm_traces` rows with a `message_id`: answers from the web chat, MCP and benchmark trials. Traces of semantic model runs and suggestions are not touched.
+- `metadata.activity` of the messages whose rows are deleted.
+
+**Marker.** Those messages get `metadata.diagnostics.tracesPurgedAt` (the run's time) and `tracesRetentionDays` (the run's period). It is written once: a later run does not change it. No other metadata key changes, so context, signals, checks and SQL stay and a bundle still builds, with `llmCalls: { "purged": true, "purgedAt": "...", "retentionDays": 90 }`. A message recorded before diagnostics can have the marker with no `context` and no `signals`. Metadata that is not a JSON object is left alone.
+
+**Batches.** At most 5,000 rows per batch, oldest first. Each batch deletes the rows and marks their messages in one transaction. One run does at most 200 batches (1,000,000 rows); the next run continues.
+
+**Run status.** `purgeExpired()` returns one of these, and never throws:
+
+| Status | Meaning |
+|---|---|
+| `completed` | The batches ran. `complete: false` means rows older than the cut-off may be left. |
+| `disabled` | `retentionDays` is `0`. |
+| `already_running` | The previous run of this process is still going. |
+| `settings_unavailable` | The settings cannot be read, or the stored value is not valid. Nothing is deleted. |
+| `failed` | A batch failed. The batches before it stay committed. |
+
+**Audit.** A run that deleted at least one row writes `data_agent.traces_purged`, with no actor, `targetType: data_agent`, `targetId: llm_traces` and meta `{ tracesDeleted, messagesAffected, cutoff, retentionDays, batches, complete }`. A failed audit write only logs.
+
+**Logs** hold the status, counts, the period, the cut-off, timings and, on an error, its class and code. Never a prompt, a response, a question or a message id.
+
+**Several API instances.** The overlap guard is per process. Two instances running at the same time is harmless: the statements can be repeated and the marker is written once.
+
+**After deletion.** `GET .../messages/:messageId/traces` returns an empty list for a purged message. Its metadata says why. A message can be marked while some of its rows are newer than the cut-off. Until a later run deletes them, the route returns those rows, and a bundle already says `purged`.

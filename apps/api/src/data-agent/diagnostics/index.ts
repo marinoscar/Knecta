@@ -24,3 +24,11 @@ export {
   type DiagnosticsScope,
   type MessageBundleRequest,
 } from './diagnostics.service';
+export {
+  TraceRetentionService,
+  TRACE_RETENTION_BATCH_SIZE,
+  TRACE_RETENTION_CLOCK,
+  TRACE_RETENTION_MAX_BATCHES,
+  type TraceRetentionResult,
+  type TraceRetentionStatus,
+} from './trace-retention.service';

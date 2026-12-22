@@ -518,8 +518,22 @@ const LlmCallSchema = z.object({
 });
 export type DiagnosticLlmCall = z.infer<typeof LlmCallSchema>;
 
-/** `{ purged: true }` when the message made model calls and none of its trace rows is left (retention, DIAG.5). */
-const LlmCallsSchema = z.union([z.object({ purged: z.literal(true) }), z.array(LlmCallSchema)]);
+/**
+ * `{ purged: true }` when retention (DIAG.5, #519) deleted the trace rows of
+ * the message: its metadata carries the marker `diagnostics.tracesPurgedAt`,
+ * or it made model calls and none of its rows is left. `purgedAt` and
+ * `retentionDays` come from the marker and are absent without one.
+ */
+const LlmCallsSchema = z.union([
+  z.object({
+    purged: z.literal(true),
+    /** ISO time of the retention run that deleted the rows. */
+    purgedAt: str.optional(),
+    /** `dataAgent.diagnostics.retentionDays` of that run. */
+    retentionDays: num.optional(),
+  }),
+  z.array(LlmCallSchema),
+]);
 
 /** Tool calls the agent tracked in `metadata.toolCalls` (`query_database`, `run_python`, ...). Results are never copied. */
 const ToolCallSchema = z.object({
