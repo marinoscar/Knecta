@@ -4,6 +4,8 @@ This is the research record behind the deep research mode of the Data Agent (epi
 
 **Note (2026-12-22).** The setting `dataAgent.businessOntology.enabled` was removed in #538. The Data Agent now always grounds on business concepts. What this record says about that switch describes the state at the study date.
 
+**Note (2026-12-22, #540).** The setting `dataAgent.research.enabled` and the refusal `RESEARCH_DISABLED` were removed by owner decision. Deep research is always available; `standard` is still the default mode, and the caps and `budgetUsd` still apply. What this record says about that switch, including the defaults and conditions under "Results (#352)", is history. The mode was still unmeasured when the switch was removed: the conditions below were not met by a run.
+
 This file is the single record for epic #333 (https://github.com/marinoscar/knecta/issues/333). The epic is the plan, this file is the reasoning. Rules live in `AGENTS.md` and the specs.
 
 **What each date and commit refers to**

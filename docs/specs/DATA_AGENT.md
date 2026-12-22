@@ -22,7 +22,7 @@ This is the specification of the Data Agent, version 2 (epic [#108](https://gith
 16. [Reference](#16-reference)
 17. [Diagnostics](#17-diagnostics)
 
-Deep research mode (epic #333) is specified in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md). The send-message call takes `mode` (`standard`, the default, or `deep_research`; 409 `RESEARCH_DISABLED` while `dataAgent.research.enabled` is off); a `deep_research` message runs the research graph (`agent/research/graph.ts`, #348) in place of the graph below. With the mode absent or `standard`, everything in this file is unchanged: no research code runs, the pending message is stored as `{}` and the final metadata has no `mode`.
+Deep research mode (epic #333) is specified in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md). The send-message call takes `mode` (`standard`, the default, or `deep_research`); a `deep_research` message runs the research graph (`agent/research/graph.ts`, #348) in place of the graph below. With the mode absent or `standard`, everything in this file is unchanged: no research code runs, the pending message is stored as `{}` and the final metadata has no `mode`.
 
 ---
 
@@ -35,7 +35,7 @@ The agent is a LangGraph `StateGraph` (`apps/api/src/data-agent/agent/graph.ts`)
 ### Principles
 
 1. **The ontology decides structure; the LLM decides meaning.** Which tables exist, how they join, what a metric's formula is and which values a column holds come from the graph through code. The LLM maps the question to those objects and writes SQL around them.
-2. **Navigation of the physical ontology is deterministic.** No LLM call lists datasets or looks for joins. The graph is read by the grounding service and traversed by the join path resolver. Deep research mode (epic #333, behind `dataAgent.research.enabled`, default off; specified in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md)) may navigate the business layer through bounded read-only tools, in its scope stage only.
+2. **Navigation of the physical ontology is deterministic.** No LLM call lists datasets or looks for joins. The graph is read by the grounding service and traversed by the join path resolver. Deep research mode (epic #333, chosen per question; specified in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md)) may navigate the business layer through bounded read-only tools, in its scope stage only.
 3. **One query by default.** A question that one SQL statement can answer does not need the multi-step pipeline.
 4. **Nothing fails silently.** A fallback, a skipped check, a repair or a truncated result is recorded in the message metadata and shown to the user as a caveat.
 5. **Every change is measured** against the benchmark (section 14) for accuracy, LLM call count and latency.
@@ -1004,7 +1004,7 @@ Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEM
 - **Caveat texts for the guards** are listed in the guards table in section 1; each is added to `metadata.caveats` with the result caveats of section 8.
 - **Benchmark coverage.** One run per question with a single model; the fast-path-off run is partial (50 of 76 questions); p90 durations include stalled network runs.
 - **Not built.** `Field.dataType` (planned in the epic) is not in the graph. "Investigate further" does not pass the Standard answer's evidence to the research run (DATA_AGENT_RESEARCH.md section 10.2), and the semantic query compiler (#339, #340) is deferred.
-- **Deep research is unmeasured.** Deep research mode (epic #333) exists behind `dataAgent.research.enabled` (off) and is covered by offline specs and stub-model graph tests only. Its accuracy, cost, latency and the share of runs stopped by a cap are not known; the "10 to 30 model calls, 1 to 4 minutes" figures are estimates. It has its own limits (caps, partial reports, one warehouse per run) in DATA_AGENT_RESEARCH.md sections 6 and 7.
+- **Deep research is unmeasured.** Deep research mode (epic #333) is always available (#540) and is covered by offline specs and stub-model graph tests only. Its accuracy, cost, latency and the share of runs stopped by a cap are not known; the "10 to 30 model calls, 1 to 4 minutes" figures are estimates. It has its own limits (caps, partial reports, one warehouse per run) in DATA_AGENT_RESEARCH.md sections 6 and 7.
 - **The metric conformance rate is unknown.** `metadata.guards.metricConformance` records how often a pack metric is "not applied as defined", but no fixture run or production figure has been read, so the value of a query compiler (#339, #340) is unmeasured. `metricConformance.repair` and `evidence.inPrompt` stay off for the same reason.
 
 ---
@@ -1087,7 +1087,7 @@ Components in `apps/web/src/components/data-agent/`:
 - **Status row** (`AnswerStatusRow`): verification chip, dataset count, the verified-query badge, **View SQL** and **Mark as verified** on the left; an `actions` slot on the right (`ChatMessage`'s `answerActions` prop) for answer feedback. **View SQL** selects the message, opens the Insights panel and scrolls it to the SQL section (`insightsFocus.ts`: the element marked `data-insights-section="sql"`, else the panel's "SQL" heading, looked for while the traces load).
 - Every button is at least 44 px high. Screenshots: `web-agent-answer-card-*` and `web-agent-answer-card-table-*` (`scripts/ux-screens/web.mjs`).
 
-**Standard and Deep research (DA4.16, #349).** When `GET /api/data-agent/features` reports `research.enabled`, the question box has an "Answer mode" control (Standard, selected by default, and Deep research, with the hint "Investigates step by step. Usually 1 to 4 minutes."); the mode is sent with the question and the control returns to Standard. A research run shows `ResearchRunPanel` (brief, progress feed, findings as they arrive, elapsed time, queries against the cap, **Answer now**), and the finished message shows `ResearchReport` (direct answer, findings with status, chart and evidence, what could not be answered, assumptions, outside context, the brief; **View queries** opens Insights on the finding's queries). A completed Standard data answer offers **Investigate further**, which asks the same question in Deep research mode. With research off neither the control nor the button is shown. The share page renders the same report read-only. Details: `docs/specs/DATA_AGENT_RESEARCH.md`, "Web view as built". Screenshots: `web-agent-research-*`.
+**Standard and Deep research (DA4.16, #349).** The question box has an "Answer mode" control (Standard, selected by default, and Deep research, with the hint "Investigates step by step. Usually 1 to 4 minutes."); the mode is sent with the question and the control returns to Standard. A research run shows `ResearchRunPanel` (brief, progress feed, findings as they arrive, elapsed time, queries against the cap, **Answer now**), and the finished message shows `ResearchReport` (direct answer, findings with status, chart and evidence, what could not be answered, assumptions, outside context, the brief; **View queries** opens Insights on the finding's queries). A completed Standard data answer offers **Investigate further**, which asks the same question in Deep research mode. With research off neither the control nor the button is shown. The share page renders the same report read-only. Details: `docs/specs/DATA_AGENT_RESEARCH.md`, "Web view as built". Screenshots: `web-agent-research-*`.
 
 Hooks: `useDataAgent` (streaming), `useDataChat` (sends the mode, `answerNow`), `useDataAgentFeatures`, `useAgentPreferences`, `useChatShare`.
 
@@ -1199,7 +1199,7 @@ A signal holds a code, and at most a phase, a step id, a count and a name define
 ### When it is written
 
 - Standard and Deep research runs, from the web chat, MCP `ask_question` and benchmark trial chats. Trials store it although they store no `metadata.activity`.
-- On complete and clarification messages, and on the failures the agent service stores: no datasets, planning failed, time-out, research failed or unavailable, research switched off, and an error raised while the graph runs.
+- On complete and clarification messages, and on the failures the agent service stores: no datasets, planning failed, time-out, research failed or unavailable, and an error raised while the graph runs.
 - A failure to build it never fails an answer. The metadata is stored without it, and the log line holds the message id only.
 - It does not depend on `dataAgent.activity.enabled`.
 
