@@ -37,7 +37,14 @@ import { buildResearchTurnSummary } from './research/turn-summary';
 import { RESEARCH_DISABLED, type AgentMode, type MessageResearchMetadata, type ResearchLimits } from './research/types';
 import { ActivityRecorder, ActivityOptions, createActivityEmitter, llmTimeoutMessage, namesSummary } from './utils/activity';
 import type { ChatClientOptions } from '../../llm/llm.service';
-import type { ActivitySettings } from '../../common/schemas/settings.schema';
+import type { ActivitySettings, DataAgentSettings } from '../../common/schemas/settings.schema';
+import { parseCommit } from '../../about/about.service';
+import { buildRunContext, deriveSignals, summarizeTraces, type MessageDiagnostics } from '../diagnostics';
+import type { CollectedTrace } from './types';
+import type { PhaseModelInfoMap } from './phase-models';
+
+/** Adds `diagnostics` to the metadata a run stores (DIAG.1, #515); returns the metadata unchanged when it cannot be built. */
+type WithDiagnostics = <M extends object>(metadata: M, status: 'complete' | 'failed' | 'clarification_needed', traces?: CollectedTrace[]) => M;
 
 export { RESEARCH_DISABLED };
 
@@ -241,13 +248,31 @@ export class DataAgentAgentService {
       const list = keepActivity ? activityLog.list() : [];
       return list.length ? { ...metadata, activity: list } : metadata;
     };
+    // DIAG.1 (#515): the run context and derived signals, stored with every metadata this run writes
+    // (benchmark trials included). The provider and the models are filled in once they are resolved.
+    const diagnosticsRun: { provider: string | null; phaseInfo: PhaseModelInfoMap | null } = {
+      provider: provider ?? null,
+      phaseInfo: null,
+    };
+    const withDiagnostics: WithDiagnostics = (metadata, status, traces) =>
+      this.attachDiagnostics(metadata, status, {
+        messageId,
+        mode: deepResearch ? 'deep_research' : 'standard',
+        provider: diagnosticsRun.provider,
+        phaseInfo: diagnosticsRun.phaseInfo,
+        providerConfig,
+        agentSettings,
+        activity: activityLog.list(),
+        traces: traces ?? [],
+        callTimeoutMs: activityOptions.callTimeoutMs,
+      });
     if (deepResearch && !agentSettings.research.enabled) {
       // dataAgent.research.enabled was switched off after the message was sent: refused, never run as Standard
       const refusal = 'Deep research is switched off (dataAgent.research.enabled). No data was queried.';
       await this.dataAgentService.updateAssistantMessage(
         messageId,
         refusal,
-        { error: RESEARCH_DISABLED, mode: 'deep_research' },
+        withDiagnostics({ error: RESEARCH_DISABLED, mode: 'deep_research' }, 'failed'),
         'failed',
       );
       onEvent({ type: 'message_error', message: refusal, code: RESEARCH_DISABLED });
@@ -290,7 +315,7 @@ export class DataAgentAgentService {
       await this.dataAgentService.updateAssistantMessage(
         messageId,
         errorMsg,
-        { error: 'no_datasets' },
+        withDiagnostics({ error: 'no_datasets' }, 'complete'),
         'complete',
       );
       onEvent({ type: 'text', content: errorMsg });
@@ -343,6 +368,8 @@ export class DataAgentAgentService {
     // Create web search tool when enabled; resolve the effective provider name for tool config
     const resolvedProvider = provider || await this.llmService.getDefaultProvider();
     const webSearchTool = webSearchEnabled ? createWebSearchTool(resolvedProvider) : null;
+    diagnosticsRun.provider = resolvedProvider || providerName;
+    diagnosticsRun.phaseInfo = phaseInfo;
 
     // ── Deep research (DA4.15, #348): the research graph; Standard below is unchanged ──
     if (deepResearch) {
@@ -372,6 +399,7 @@ export class DataAgentAgentService {
         startedAt,
         activityOptions,
         withActivity,
+        withDiagnostics,
       });
       return;
     }
@@ -401,6 +429,10 @@ export class DataAgentAgentService {
       evidenceInPrompt: agentSettings.evidenceInPrompt,
     });
 
+    // A failed run's metadata: its activity, then its diagnostics
+    const withFailure = <M extends object>(metadata: M): M =>
+      withDiagnostics(withActivity(metadata), 'failed', tracer.getTraces());
+
     try {
       const finalState = await graph.invoke({
         userQuestion,
@@ -425,7 +457,7 @@ export class DataAgentAgentService {
       // ── A model call timed out after its retries (DA5.1): the message fails, naming the step and the limit ──
       const timedOut = tracer.timeoutFailure();
       if (timedOut) {
-        await this.failOnTimeout(messageId, onEvent, timedOut, tracer, startedAt, withActivity, finalState.tokensUsed);
+        await this.failOnTimeout(messageId, onEvent, timedOut, tracer, startedAt, withFailure, finalState.tokensUsed);
         return;
       }
 
@@ -445,19 +477,23 @@ export class DataAgentAgentService {
             .catch((err) => this.logger.error(`Failed to persist LLM traces: ${err.message}`));
         }
 
-        const metadata: DataAgentMessageMetadata = withActivity({
-          toolCalls: finalState.toolCalls || [],
-          tokensUsed: finalState.tokensUsed || { prompt: 0, completion: 0, total: 0 },
-          datasetsUsed: datasetNames,
-          plan: finalState.plan,
-          clarificationQuestions: questions,
-          revisionsUsed: 0,
-          durationMs: Date.now() - startedAt,
-          startedAt,
-          llmCallCount: traces.length,
-          discovery: discoveryResult,
-          routing: routingMetadata(finalState.routing, finalState.plan, finalState.conceptCoverage),
-        });
+        const metadata: DataAgentMessageMetadata = withDiagnostics(
+          withActivity({
+            toolCalls: finalState.toolCalls || [],
+            tokensUsed: finalState.tokensUsed || { prompt: 0, completion: 0, total: 0 },
+            datasetsUsed: datasetNames,
+            plan: finalState.plan,
+            clarificationQuestions: questions,
+            revisionsUsed: 0,
+            durationMs: Date.now() - startedAt,
+            startedAt,
+            llmCallCount: traces.length,
+            discovery: discoveryResult,
+            routing: routingMetadata(finalState.routing, finalState.plan, finalState.conceptCoverage),
+          }),
+          'clarification_needed',
+          traces,
+        );
 
         await this.dataAgentService.updateAssistantMessage(
           messageId,
@@ -493,7 +529,7 @@ export class DataAgentAgentService {
         await this.dataAgentService.updateAssistantMessage(
           messageId,
           planningError,
-          withActivity({
+          withFailure({
             error: 'planning_failed',
             tokensUsed: finalState.tokensUsed || { prompt: 0, completion: 0, total: 0 },
             durationMs: Date.now() - startedAt,
@@ -595,6 +631,10 @@ export class DataAgentAgentService {
       const storedActivity = (withActivity({}) as { activity?: DataAgentMessageMetadata['activity'] }).activity;
       if (storedActivity) metadata.activity = storedActivity;
 
+      // Diagnostics (DIAG.1): the run context and the signals derived from the metadata above
+      const diagnostics = withDiagnostics(metadata, 'complete', traces).diagnostics;
+      if (diagnostics) metadata.diagnostics = diagnostics;
+
       await this.dataAgentService.updateAssistantMessage(
         messageId,
         finalContent,
@@ -664,7 +704,7 @@ export class DataAgentAgentService {
       // A model call timed out after its retries (DA5.1)
       const timedOut = tracer.timeoutFailure();
       if (timedOut) {
-        await this.failOnTimeout(messageId, onEvent, timedOut, tracer, startedAt, withActivity);
+        await this.failOnTimeout(messageId, onEvent, timedOut, tracer, startedAt, withFailure);
         return;
       }
       const errorMessage = error instanceof Error ? error.message : 'Agent execution failed';
@@ -681,7 +721,7 @@ export class DataAgentAgentService {
       await this.dataAgentService.updateAssistantMessage(
         messageId,
         '',
-        { error: errorMessage },
+        withDiagnostics({ error: errorMessage }, 'failed', errorTraces),
         'failed',
       );
 
@@ -727,9 +767,12 @@ export class DataAgentAgentService {
     activityOptions?: ActivityOptions;
     /** DA5.1: adds `activity` to stored metadata (never on benchmark trials). */
     withActivity?: <M extends object>(metadata: M) => M;
+    /** DIAG.1: adds `diagnostics` to stored metadata. */
+    withDiagnostics?: WithDiagnostics;
   }): Promise<void> {
     const { chatId, messageId, userQuestion, userId, onEvent, startedAt, agentSettings } = ctx;
     const withActivity = ctx.withActivity ?? (<M extends object>(m: M) => m);
+    const withDiagnostics: WithDiagnostics = ctx.withDiagnostics ?? ((m) => m);
     // llm_call_* of a sub-run carry its subQuestionId (section 5)
     const tracer = new DataAgentTracer(
       messageId,
@@ -751,12 +794,20 @@ export class DataAgentAgentService {
 
     if (!this.businessReadService || !this.businessSlicesService || !this.businessSearchService) {
       const message = 'Deep research is not available on this server (the business ontology services are missing). No data was queried.';
-      await this.dataAgentService.updateAssistantMessage(messageId, message, { error: 'research_unavailable', mode: 'deep_research' }, 'failed');
+      await this.dataAgentService.updateAssistantMessage(
+        messageId,
+        message,
+        withDiagnostics({ error: 'research_unavailable', mode: 'deep_research' }, 'failed'),
+        'failed',
+      );
       onEvent({ type: 'message_error', message, code: 'research_unavailable' });
       return;
     }
 
     const limits = researchLimitsOf(agentSettings.research);
+    // A failed run's metadata: its activity, then its diagnostics
+    const withFailure = <M extends object>(metadata: M): M =>
+      withDiagnostics(withActivity(metadata), 'failed', tracer.getTraces());
     const signal = this.researchRuns.register({ messageId, chatId, userId });
     try {
       const research = buildResearchGraph({
@@ -806,7 +857,7 @@ export class DataAgentAgentService {
       // A model call of the run itself (scope, reflection, combine, report) timed out after its retries (DA5.1)
       const timedOut = tracer.timeoutFailure();
       if (timedOut) {
-        await this.failOnTimeout(messageId, onEvent, timedOut, tracer, startedAt, withActivity, run.tokensUsed, {
+        await this.failOnTimeout(messageId, onEvent, timedOut, tracer, startedAt, withFailure, run.tokensUsed, {
           mode: 'deep_research',
         });
         return;
@@ -834,7 +885,7 @@ export class DataAgentAgentService {
         await this.dataAgentService.updateAssistantMessage(
           messageId,
           message,
-          withActivity({ ...common, error: 'research_failed', research: researchMeta }),
+          withFailure({ ...common, error: 'research_failed', research: researchMeta }),
           'failed',
         );
         onEvent({ type: 'message_error', message, code: 'research_failed' });
@@ -852,7 +903,11 @@ export class DataAgentAgentService {
               `\n   *If not specified, I\u2019ll assume: ${q.assumption}*`,
             )
             .join('\n\n');
-        const metadata = withActivity({ ...common, clarificationQuestions: questions, research: researchMeta });
+        const metadata = withDiagnostics(
+          withActivity({ ...common, clarificationQuestions: questions, research: researchMeta }),
+          'clarification_needed',
+          traces,
+        );
         await this.dataAgentService.updateAssistantMessage(messageId, content, metadata, 'clarification_needed');
         onEvent({ type: 'clarification_requested', questions });
         onEvent({ type: 'message_complete', content, metadata, status: 'clarification_needed' });
@@ -875,22 +930,79 @@ export class DataAgentAgentService {
       if (turnSummary) metadata.turnSummary = turnSummary;
       const storedActivity = (withActivity({}) as { activity?: DataAgentMessageMetadata['activity'] }).activity;
       if (storedActivity) metadata.activity = storedActivity;
+      const diagnostics = withDiagnostics(metadata, 'complete', traces).diagnostics;
+      if (diagnostics) metadata.diagnostics = diagnostics;
 
       await this.dataAgentService.updateAssistantMessage(messageId, content, metadata, 'complete');
       onEvent({ type: 'message_complete', content, metadata });
     } catch (error) {
       const timedOut = tracer.timeoutFailure();
       if (timedOut) {
-        await this.failOnTimeout(messageId, onEvent, timedOut, tracer, startedAt, withActivity, undefined, { mode: 'deep_research' });
+        await this.failOnTimeout(messageId, onEvent, timedOut, tracer, startedAt, withFailure, undefined, { mode: 'deep_research' });
         return;
       }
       const errorMessage = error instanceof Error ? error.message : 'Research run failed';
       this.logger.error(`Research run failed for message ${messageId}: ${error instanceof Error ? error.name : 'error'}`);
-      persistTraces();
-      await this.dataAgentService.updateAssistantMessage(messageId, '', { error: errorMessage, mode: 'deep_research' }, 'failed');
+      const errorTraces = persistTraces();
+      await this.dataAgentService.updateAssistantMessage(
+        messageId,
+        '',
+        withDiagnostics({ error: errorMessage, mode: 'deep_research' }, 'failed', errorTraces),
+        'failed',
+      );
       onEvent({ type: 'message_error', message: errorMessage });
     } finally {
       this.researchRuns.unregister(messageId);
+    }
+  }
+
+  /**
+   * `metadata.diagnostics` of a run (DIAG.1, #515): the run context and the
+   * signals derived from the metadata being stored, the run's activity events
+   * and a summary of its model calls. Built from what the run already holds:
+   * it sends nothing to a model and reads no database. A failure never fails
+   * the answer: the metadata is returned unchanged and the log holds the
+   * message id only.
+   */
+  private attachDiagnostics<M extends object>(
+    metadata: M,
+    status: 'complete' | 'failed' | 'clarification_needed',
+    run: {
+      messageId: string;
+      mode: AgentMode;
+      provider: string | null;
+      phaseInfo: PhaseModelInfoMap | null;
+      providerConfig?: LlmModelConfig;
+      agentSettings: Awaited<ReturnType<DataAgentAgentService['agentSettings']>>;
+      activity: ReadonlyArray<{ phase: string; kind: string; detail: Record<string, unknown> }>;
+      traces: CollectedTrace[];
+      callTimeoutMs: number;
+    },
+  ): M & { diagnostics?: MessageDiagnostics } {
+    try {
+      const diagnostics: MessageDiagnostics = {
+        context: buildRunContext({
+          commit: parseCommit(process.env.KNECTA_GIT_SHA),
+          mode: run.mode,
+          provider: run.provider,
+          phaseInfo: run.phaseInfo,
+          dataAgentSettings: run.agentSettings.dataAgent,
+          agentConfig: run.providerConfig ?? null,
+        }),
+        signals: deriveSignals({
+          metadata,
+          status,
+          activity: run.activity,
+          traces: summarizeTraces(run.traces, {
+            timeoutMessage: (phase) => (run.callTimeoutMs > 0 ? llmTimeoutMessage(phase, run.callTimeoutMs) : null),
+          }),
+          slowCallSeconds: run.agentSettings.activity.slowCallSeconds,
+        }),
+      };
+      return { ...metadata, diagnostics };
+    } catch {
+      this.logger.warn(`Diagnostics could not be built for message ${run.messageId}`);
+      return metadata;
     }
   }
 
@@ -998,6 +1110,8 @@ export class DataAgentAgentService {
     priceOverrides: PriceOverride[];
     activity: ActivitySettings;
     callTimeoutSeconds: number;
+    /** The whole effective `dataAgent` block, for the diagnostics snapshot (DIAG.1). */
+    dataAgent: DataAgentSettings;
   }> {
     const defaults = resolveDataAgentSettings(undefined);
     const fallback = {
@@ -1011,6 +1125,7 @@ export class DataAgentAgentService {
       priceOverrides: [] as PriceOverride[],
       activity: defaults.activity,
       callTimeoutSeconds: defaults.llm.callTimeoutSeconds,
+      dataAgent: defaults,
     };
     if (!this.systemSettingsService) {
       return fallback;
@@ -1031,6 +1146,7 @@ export class DataAgentAgentService {
         // DA5.1: live activity and the model call time limit
         activity: dataAgent.activity,
         callTimeoutSeconds: dataAgent.llm.callTimeoutSeconds,
+        dataAgent,
       };
     } catch (error) {
       this.logger.warn(`Could not read Data Agent settings, using defaults: ${(error as Error).message}`);
