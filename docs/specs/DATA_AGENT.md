@@ -20,6 +20,7 @@ This is the specification of the Data Agent, version 2 (epic [#108](https://gith
 14. [Benchmark](#14-benchmark)
 15. [Limits and known gaps](#15-limits-and-known-gaps)
 16. [Reference](#16-reference)
+17. [Diagnostics](#17-diagnostics)
 
 Deep research mode (epic #333) is specified in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md). The send-message call takes `mode` (`standard`, the default, or `deep_research`; 409 `RESEARCH_DISABLED` while `dataAgent.research.enabled` is off); a `deep_research` message runs the research graph (`agent/research/graph.ts`, #348) in place of the graph below. With the mode absent or `standard`, everything in this file is unchanged: no research code runs, the pending message is stored as `{}` and the final metadata has no `mode`.
 
@@ -779,6 +780,7 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `error` | `no_datasets`, `planning_failed`, `llm_timeout` on failed messages | changed |
 | `reason`, `failedPhase`, `limitSeconds` | on an `llm_timeout` message: `llm_timeout`, the phase of the call and the limit (DA5.1) | new |
 | `activity` | the answer's `activity` events (at most 200, `llm_thinking` reduced to the last text per call); not on benchmark trials, never in a share or MCP answer (DA5.1) | new |
+| `diagnostics` | the run context and derived signals ([section 17](#17-diagnostics), DIAG.1); benchmark trials too; never in a share or MCP answer | new |
 
 The public share view strips ids, tool calls, token usage and discovery internals and keeps `plan`, `stepResults`, `verificationReport`, `dataLineage`, a reduced `joinPlan` (dataset names and descriptions and `joinPaths`), `cannotAnswer`, `caveats`, `durationMs`, `revisionsUsed`, `evidence` without ids, timings or names (`shareEvidence`: no `queries[].queryId` or `executedAt`, and `verifiedQuery` reduced to `question` and `verifiedAt`) and `executedQueries` reduced to `sql`, `kind`, `origin`, `rowCount`, plus `runnableOnSource` and `standaloneSql` so a combine statement can still be copied (`shareExecutedQueries`: no ids, step or finding links, timings, dialect or error).
 
@@ -1097,6 +1099,7 @@ Hooks: `useDataAgent` (streaming), `useDataChat` (sends the mode, `answerNow`), 
 | Nodes | `agent/nodes/` (`planner`, `grounding`, `sql-builder`, `executor`, `verifier`, `explainer`) |
 | Prompts | `agent/prompts/` |
 | Charts, conversation context | `agent/charts/`, `agent/conversation/` |
+| Diagnostics: run context and signals (DIAG.1) | `diagnostics/` (`types.ts`, `build-run-context.ts`, `derive-signals.ts`, `trace-summary.ts`) |
 | Join check, validated query, caveats, tracer, tokens | `agent/utils/` |
 | SQL analysis and lineage (DA4.3) | `agent/sql/` (`sql-analysis.ts`, `sql-lineage.ts`) |
 | Evidence receipt and metric conformance (DA4.4) | `agent/evidence/` (`types.ts`, `build-evidence.ts`) |
@@ -1111,3 +1114,88 @@ Hooks: `useDataAgent` (streaming), `useDataChat` (sends the mode, `answerNow`), 
 | Warehouse access | `apps/api/src/discovery/`, `apps/api/src/connections/drivers/`, `apps/api/src/connections/pool/` |
 | Benchmark | `apps/api/test/benchmark/` (command-line runner), `apps/api/src/benchmarks/` (product: packs, grading, trial executor) |
 | Architecture tests | `apps/api/test/architecture/` |
+
+---
+
+## 17. Diagnostics
+
+Epic #514 aims at one portable record per answer: what it ran with and what happened. This first step (DIAG.1, #515) stores the run context and derived signals in `metadata.diagnostics`. The diagnostics bundle, its endpoints, export and retention are planned (#516 to #521). None of them exists yet.
+
+The code is in `apps/api/src/data-agent/diagnostics/`. It is pure: no model call and no database read. It changes no prompt.
+
+### Stored shape
+
+```
+metadata.diagnostics = {
+  context: {
+    schemaVersion: 1,
+    commit,                 // KNECTA_GIT_SHA, as the About page reads it; null when not recorded
+    mode,                   // 'standard' | 'deep_research'
+    provider,               // null when the run ended before one was resolved
+    modelsByPhase: { <phase>: { model, reasoningEffort, temperature? } },
+    settings: {
+      dataAgent,            // the effective `dataAgent` block, defaults filled in
+      agentConfig,          // the `agentConfigs.dataAgent` entry the run was given, or null
+    },
+  },
+  signals: [{ code, phase?, stepId?, count?, name? }],
+}
+```
+
+`modelsByPhase` is empty when the run ended before the models were built. `temperature` is absent when the request left it out. A benchmark trial's `agentConfig` is the configuration built for its arm.
+
+### Snapshot rules
+
+`snapshotSettings` copies both settings objects under these rules.
+
+| Value | Stored as |
+|---|---|
+| Boolean, `null`, finite number | as is |
+| String of at most 100 characters | as is |
+| Longer string | dropped |
+| List | `<key>Count`, its length (`valueIndex.denyPatternsCount`, never the patterns) |
+| Nested object | the same rules, at most 6 levels |
+| Anything else | dropped |
+| Key that could name a secret (`secret`, `password`, `passwd`, `credential`, `apiKey`, `accessKey`, `privateKey`, `authorization`, `bearer`, `cookie`, `dsn`) | dropped, whatever the value |
+
+Model names and efforts in `modelsByPhase`, and `provider`, are cut at 100 characters.
+
+### Signals
+
+A signal holds a code, and at most a phase, a step id, a count and a name defined in code. It never holds a value, a phrase, a question, SQL or an error text. Signals with the same code, phase, step and name are merged and their counts added. `count` is absent when it is 1. The list follows the order of this table.
+
+| Code | Meaning | Source fields | `name` values |
+|---|---|---|---|
+| `repair_used` | a statement was repaired | `routing.repairs`, `stepResults[].repaired`; Deep research: `executedQueries[]` of kind `answer` or `combine` with origin `repaired` | none |
+| `fallback_taken` | a declared fallback answered | `routing.escalated`, `discovery.retrievalMode` `lexical`, `answerCheck.outcome` `fallback`, `research.report.writer` `rows`, `research.reflections[].fallback` | `route_escalated`, `lexical_retrieval`, `answer_rows`, `report_rows`, `reflection` |
+| `stream_fallback` | a call meant to stream did not | trace `streamFallback` (or the mark in a stored trace's purpose) | `not_streamed`, `stream_error` |
+| `llm_retry` | a model call was requested again; `count` is the extra requests | trace `attempts`; with no traces, `llm_retry` activity events | none |
+| `llm_timeout` | a call passed the time limit | a trace whose error is the time-limit text, `llm_timeout` activity events, `error` or `reason` `llm_timeout` with `failedPhase` | none |
+| `slow_call` | a call took at least `dataAgent.activity.slowCallSeconds` | trace `durationMs`; with no traces, `llm_slow` activity events | none |
+| `result_truncated` | a result was cut at its row cap | `stepResults[].sqlResult.truncated`; Deep research: `research.report.findings[].truncated` | none |
+| `guard_fired` | an answer-time guard acted or found something | `routing.conceptCoverage`, `routing.ambiguousDate`, `stepResults[].emptyResultProbe` and `metricRepair`, `requirements`, `answerCheck`, `research.report.answerCheck`, `guards.metricConformance`, `fanOut[]` (`fan_out` or `multi_fact`) | `conceptCoverage`, `ambiguousDate`, `emptyResultProbe`, `requirementsCheck`, `answerNumbers`, `metricConformance`, `fanOut` |
+| `check_inconclusive` | a check could not run or decide | `verificationReport.status`, `evidence.checks[]` (and each finding's), `guards.metricConformance.checked`, `routing.conceptCoverage.checked`, `requirements.checked[]`, `stepResults[].emptyResultProbe.outcome`, `joinPlan.steps[].joinCheckSource` `declared`, `research.corroboration[]` | `verification`, `verification_skipped`, `evidence_check`, `metricConformance`, `conceptCoverage`, `requirementsCheck`, `emptyResultProbe`, `join_check`, `total_check`, `second_route` |
+| `clarification_asked` | the run ended with questions; `count` is the questions | status `clarification_needed` or `clarificationQuestions` | none |
+| `cannot_answer` | the run ended without an answer the ontology can give | `cannotAnswer`, `research.scopeOutcome` | `sql_generation_failed`, `no_matching_data`, `no_data_yet`; any other reason has no name |
+| `budget_exhausted` | a Deep research cap stopped the run | `research.report.stoppedBy` | `maxSubQuestions`, `maxQueries`, `maxLlmCalls`, `maxConceptToolCalls`, `maxDurationSeconds`, `budgetUsd` |
+
+`guard_fired` for `emptyResultProbe` means the probe ran (a query returned no rows), whatever it found.
+
+### When it is written
+
+- Standard and Deep research runs, from the web chat, MCP `ask_question` and benchmark trial chats. Trials store it although they store no `metadata.activity`.
+- On complete and clarification messages, and on the failures the agent service stores: no datasets, planning failed, time-out, research failed or unavailable, research switched off, and an error raised while the graph runs.
+- A failure to build it never fails an answer. The metadata is stored without it, and the log line holds the message id only.
+- It does not depend on `dataAgent.activity.enabled`.
+
+### Who sees it
+
+It is part of the message metadata, so the chat owner receives it with the chat's messages and in `message_complete`. The public share view and the MCP `ask_question` result are built from a list of allowed fields that does not include it.
+
+### Known gaps
+
+- A run that throws before the graph starts (for example during grounding) stores no diagnostics.
+- The benchmark's schema-only control arm gets none.
+- Deep research sub-runs keep their step results in graph state. Their guards (empty-result probe, metric repair, fan-out) and checks outside the findings' evidence give no signal. Their repairs and truncation are seen only through `executedQueries` and `findings`.
+- `slow_call` uses the total duration of a call, retries and waits included. It is not the time without a fragment that triggers `llm_slow`.
+- `agentConfig` is null when the chat names no provider, even though `provider` then holds the default one.
