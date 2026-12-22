@@ -737,6 +737,7 @@ Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration",
 | People & access | Allowlist | The email addresses allowed to sign in. | `PlaylistAddCheckOutlined` | `/admin/settings/allowlist` | `allowlist:read` |
 | AI | LLM providers | Add, test and choose the default AI providers. | `MemoryOutlined` | `/admin/settings/llm-providers` | `llm_providers:read` **and** admin |
 | AI | Agent configuration | Per-provider model parameters for the Data Agent and the Semantic Model Agent. | `TuneOutlined` | `/admin/settings/agents` | `system_settings:read` |
+| AI | Semantic models | How semantic models are generated; the domain suggestion switch and limit (SMQ.21). | `SchemaOutlined` | `/admin/settings/semantic-models` | `system_settings:read` (saving needs `system_settings:write`) |
 | AI | AI clients (MCP) | Let ChatGPT, Claude and Copilot connect over MCP, and manage their OAuth clients. | `ExtensionOutlined` | `/admin/settings/ai-clients` | `oauth_clients:read` |
 | AI | Benchmarks | Measure the Data Agent and the ontology behind it. | `FactCheckOutlined` | `/admin/settings/benchmarks` | `benchmarks:read` (Run checks, New benchmark and Install need `benchmarks:run`; Install also `ontologies:write`) |
 | Platform | Interface | Interface options for every user. | `DashboardCustomizeOutlined` | `/admin/settings/interface` | `system_settings:read` |
@@ -1970,6 +1971,12 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `settings-connected-apps` | `/settings/connected-apps` | desktop, phone | light, dark |
 | `admin-ai-clients` | `/admin/settings/ai-clients` (full page) | desktop, phone | light, dark |
 | `admin-about` | `/admin/settings/about` | desktop, phone | light, dark |
+| `admin-semantic-models` | `/admin/settings/semantic-models` | desktop, phone | light, dark |
+| `semantic-model-domains` | `/semantic-models/m-1/domains` | desktop, phone | light, dark |
+| `semantic-model-domains-suggest` | `/semantic-models/m-1/domains` (opens "Review the suggested domains") | desktop, phone | light, dark |
+| `ontology-domains-menu` | `/ontologies/o-2?entry=domains` (opens "Edit domains") | desktop, phone | light, dark |
+| `ontology-domains-suggest` | `/ontologies/o-2?entry=domains` (opens "Review the suggested domains") | desktop, phone | light, dark |
+| `ontology-browse-assign` | `/ontologies/o-2?entry=browse` (opens "Assign domain…") | desktop, phone | light, dark |
 | `rail-collapsed` | `/semantic-models` | tablet | light |
 | `phone-more-sheet` | `/` (clicks "More destinations") | phone | light |
 | `user-menu` | `/connections` (opens "Account menu") | desktop | light |

@@ -115,7 +115,7 @@ The agent dynamically fetches the latest OSI specification from GitHub before ea
 #### Frontend
 - **NewSemanticModelPage**: wizard of 4 steps for a database connection (Select Source → Select Database → Select Tables → Generate Model) or 3 for a data import (Select Source → Select Tables → Generate Model)
 - **AgentLog**: Log-style progress view with per-table status, markdown rendering, and elapsed timer
-- **SemanticModelDetailPage**: 5-tab view (Overview, Datasets, Relationships, Metrics, YAML)
+- **SemanticModelDetailPage**: tabbed view (Overview, Datasets, Domains, Relationships, Metrics, Run report, YAML)
 - **Review screens** (`components/semantic-models/review/`): metrics (SMQ.11), datasets and fields (SMQ.12)
 - **Hooks**: `useSemanticModels`, `useDiscovery` for state management
 
@@ -2253,19 +2253,41 @@ File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `ap
 
 **Purpose:** Open a generated model, see how far its review is, and review its metrics.
 
-**Route.** `/semantic-models/:id/:tab` with `tab` one of `overview` (the bare address `/semantic-models/:id`), `datasets`, `relationships`, `metrics`, `run-report`, `yaml`. Tabs are route segments, so a link opens one; an unknown segment shows Overview.
+**Route.** `/semantic-models/:id/:tab` with `tab` one of `overview` (the bare address `/semantic-models/:id`), `datasets`, `domains`, `relationships`, `metrics`, `run-report`, `yaml`. Tabs are route segments, so a link opens one; an unknown segment shows Overview.
 
 **Header.** Model name and description, then chips: status, Ossie version (`specVersion`), schema validity and the model version. Actions: **Validate against Ossie**, **Import**, **Schema changes** (SMQ.16, opens the drift dialog), **Export** (a menu), **Delete** (Validate and Import need `semantic_models:write`, Delete `semantic_models:delete`). See [Import, export and validate (SMQ.15)](#import-export-and-validate-smq15), "Web".
 
 **Review progress card** (`ReviewProgressCard`). Counts from `GET /semantic-models/:id/elements/summary`: elements accepted, needing review and rejected, and the check totals.
 
 **Tabs.**
-- **Overview**: connection, database, counts, timestamps, and **Keep the model up to date** (SMQ.16): the outstanding failed tables with their reason sentences, **Retry failed tables** and **Check for schema changes**.
+- **Overview**: connection, database, counts, a **Domains** figure (the number of domains, with a link to the tab that reads "N to review" while any is still suggested, else "Open domains"), timestamps, and **Keep the model up to date** (SMQ.16): the outstanding failed tables with their reason sentences, **Retry failed tables** and **Check for schema changes**.
 - **Datasets**: the dataset and field editor below (SMQ.12).
+- **Domains** (SMQ.21, #484): see "Domains tab" below.
 - **Relationships**: the review screen of SMQ.13 below.
 - **Metrics**: the review screen below.
 - **Run report** (`RunReportTab`, SMQ.14): see "Run report tab" below.
 - **YAML**: the editor (`YamlCodeEditor`). It is read-only without `semantic_models:write`. Saving sends `PATCH /semantic-models/:id` with `If-Match: <modelVersion>`; a 409 `MODEL_VERSION_STALE` asks the person to reload, and a 422 (`MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`) lists the problems (`details.problems`) beside the editor and saves nothing. **Validate** checks the unsaved text with `POST /semantic-models/:id/validate` and `{ document, format: 'yaml' }` (nothing is stored): the Ossie and Knecta results are shown under the editor, and each problem is marked on its line (`yamlPointer.ts` turns the JSON Pointer into a line; a parse error carries its own line and column).
+
+#### Domains tab (SMQ.21, #484)
+
+Files: `apps/web/src/components/semantic-models/domains/` (`DomainsTab`, `DomainCard`, `DomainEditDialog`, `PickDomainDialog`, `SuggestReviewDialog`, `domainChanges.ts`), client `services/semanticModelDomains.ts`. The tab shows the domains that group the datasets (see "Domains (SMQ.19)" for the API). Domains only change how the model is shown: they never reach the model hash, the ontology graph or a prompt.
+
+![Domains tab, desktop, dark](../ux/screenshots/web-semantic-model-domains-desktop-dark.png)
+
+- **Banner.** With suggested domains it reads "AI suggested N domains for M datasets" and offers **Accept all**. Otherwise it counts the domains and says how many datasets have none. **Suggest again** and **New domain** sit in the banner.
+- **Cards.** One card per domain: name, a status chip (Suggested, Accepted, Edited), description, a dataset count that filters the table below, and where it came from (database schema, AI or a person). With `semantic_models:write` a card has **Accept** (only while Suggested), **Edit** (name and description) and a menu with **Merge into…** (pick another domain) and **Remove** (asks first; its datasets become unassigned). An **Unassigned** card counts the datasets with no domain.
+- **Datasets table.** Dataset, schema (hidden below the `lg` breakpoint), "Why it is here" (the reason stored with the dataset) and a domain picker per row. Choosing a domain moves that dataset at once. Filter chips (All, each domain, Unassigned) and a name search sit above it; 50 rows a page; on a phone each row is a card. The filter lives in the address: `?domain=<name>` and `?unassigned=1`. A domain that no longer exists falls back to All.
+- **Bulk move.** With write permission each row has a checkbox; **Move selected to…** opens a picker (a domain or Unassigned) and moves them in one write.
+- **Suggest again.** It asks first ("This uses AI tokens. Nothing changes until you apply what you want to keep."), then calls `POST /domains/suggest`, which saves nothing. The result opens **Review the suggested domains**: one block per proposed domain (marked "New domain" or "Already in the model") with a checkbox per dataset change (current domain, proposed domain, the AI's reason) and a checkbox per block. Datasets with no domain, or in a domain still Suggested, are ticked. A dataset in a domain a person accepted or edited reads "Kept" and is not ticked. **Apply selected** sends one `PUT /domains`: every existing domain stays, a new domain the AI proposed is sent with `origin: "ai"`, and each move carries the AI's `reason`. When the AI failed and the database schemas were used, a warning says so; when it matches the model, the dialog says there is nothing to change. A suggestion with nothing to do, or a failed one, shows a notice on the tab instead of the dialog; with no AI provider the notice links to LLM providers for people who may manage them.
+
+![Review the suggested domains, desktop, dark](../ux/screenshots/web-semantic-model-domains-suggest-desktop-dark.png)
+
+- **Every change is one `PUT`** with `If-Match` set to the version the tab loaded. A stale version (409) shows "Reload"; the tab loads again when another tab changed the model.
+- **Permissions.** Reading needs `semantic_models:read`. Accept, Edit, New domain, Merge, Remove, the pickers and bulk move need `semantic_models:write`. **Suggest again** and **Suggest domains** also need `semantic_models:generate`. Without write permission the cards and the table are read-only text.
+- **Empty state.** With no domains: "No domains yet", with **Suggest domains** and **New domain** where permitted. With no datasets, neither is offered.
+- **Datasets tab.** Each dataset in the list shows a small chip with its domain. The detail panel shows a **Domain: <name>** chip that links to the Domains tab on that domain; the domain is changed there, not in the dataset editor.
+- **Run report.** A **Domains** section lists the counts of the run (suggested, from the database schema, suggested by AI, left unassigned) and a link **Open domains** on the latest run. When the schemas were used because the AI failed, a banner above the report says so with an **Open domains** button.
+- **Settings.** Administration > Semantic models (`/admin/settings/semantic-models`) has the switch "Suggest domains with AI" (`semanticModel.domains.enabled`) and "Most domains per model" (`.max`, 2 to 30).
 
 #### Run report tab (`RunReportTab`, SMQ.14, #322)
 

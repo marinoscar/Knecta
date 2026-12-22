@@ -184,6 +184,21 @@ The hierarchy on the left follows "is a kind of". A concept with two parents app
 
 In the app (BO.12, #214), each way in keeps its state in the address, so a view can be shared and the Back button works: `?entry=domains|explore|browse|overview`; Explore adds `centre`, `depth` (1 to 3 hops), `limit`, `domain`, `q` (the search) and `rel` (a relationship hit, highlighted around its concept); Browse adds `bdomain`, `filter` (`calculated`, `unconnected`, `attention`), `bq`, `kind` and `page`. An ontology with more than 60 concepts opens at Domains. Explore never draws more than 150 concept cards; "Show more" widens the neighbourhood in steps of 60. When meaning search is unavailable the results say so and show name matches only. Real screenshots: `docs/ux/screenshots/web-ontology-{domains,overview,explore-search,browse,glossary}-*.png`.
 
+### 4.8b Editing domains
+
+**Built (SMQ.21, #484).** A person with `ontologies:write` can change domains from the screens that show them. Details: [ONTOLOGY.md, "Domains in the web app"](specs/ONTOLOGY.md#domains-in-the-web-app-smq21).
+
+- **Drawer:** the Domain fact is a picker. Pick a domain, "Unassigned" or type a new name.
+- **Browse:** tick concepts, then **Assign domain…** (up to 500 at a time).
+- **Domains view:** **Suggest domains**, **Use the semantic model's domains** and **Edit domains**, a list where each domain has **Rename…**, **Merge into…** and **Remove domain**.
+- **Suggest domains:** choose the scope, then review. Each proposed move has a checkbox, a reason and its source; concepts without a domain are ticked, concepts that have one are not. Nothing is saved until **Apply selected**. A note says when the list was cut at 400 concepts.
+- **Unassigned** in the Domains view opens Browse on the concepts without a domain.
+
+<table>
+<tr><td align="center"><b>Edit domains</b><br><img src="ux/screenshots/web-ontology-domains-menu-desktop-dark.png" width="420" alt="Edit domains list with a domain menu, desktop, dark"></td><td align="center"><b>Review the suggestion</b><br><img src="ux/screenshots/web-ontology-domains-suggest-desktop-dark.png" width="420" alt="Review the suggested domains, desktop, dark"></td></tr>
+<tr><td align="center" colspan="2"><b>Assign domain in Browse</b><br><img src="ux/screenshots/web-ontology-browse-assign-desktop-dark.png" width="420" alt="Browse with Assign domain, desktop, dark"></td></tr>
+</table>
+
 ### 4.8a Glossary
 
 **Built (not in the original mocks).** Added in BO.12.

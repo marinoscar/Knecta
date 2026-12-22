@@ -121,6 +121,7 @@ Details: [docs/specs/ONTOLOGY.md](docs/specs/ONTOLOGY.md) and [docs/ONTOLOGY-EXP
 - Each relationship is **proven in SQL** before it enters the model, and metrics are **dry-run** on the warehouse.
 - **Accept or reject** every dataset, field, relationship and metric.
 - A **run report** says what was kept, rejected or failed, and why.
+- **Domains**: the AI suggests a business domain for each dataset, and people review, edit, merge or move them in the semantic model and in the ontology.
 - **Schema drift** shows what changed in the database; **regenerate part** of a model without losing accepted or edited elements.
 - Documents are checked against **Apache Ossie 0.1.1**, with import and export (and an export-only preview of the 0.3 draft).
 
