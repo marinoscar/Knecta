@@ -367,6 +367,15 @@ An accepted or edited domain is never overwritten by regeneration.
 - New business endpoints: list domains; `domains/assign` (set or clear the domain of many concepts); `domains/rename` (a merge when the target name exists); and `domains/suggest`, which returns suggestions and writes nothing.
 - The rule stays: no model output writes a concept or a domain. Only a signed-in user with `ontologies:write` through the business controller, and the deterministic seed, do (`apps/api/test/architecture/business-ontology.spec.ts`).
 
+**As built (SMQ.20, #483).** The endpoints differ from the list above in these ways. Full behaviour is in [`ONTOLOGY.md`](../specs/ONTOLOGY.md#domains-smq20).
+
+- There is a fourth write route, `domains/remove` (the concepts of a domain become unassigned; none is deleted), and a read route, `GET /business/domains`.
+- The three writes need the layer version in `If-Match` (428 without it, 409 when stale), not a concept version.
+- `domains/rename` merges when the target exists. Names are 1 to 60 characters and `Unassigned` is reserved.
+- A deterministic fill, `POST /business/seed` with `mode: "fill_domains"`, gives the domain of its one mapped dataset to each entity concept that has none. It never changes a domain that is set. The `seedDomains` method, called only by the seed service, is its write path, so the seed has two methods (`seed`, `seedDomains`) in the architecture test.
+- `domains/suggest` works in two steps: concepts that map to one dataset take its domain with no model call, then one structured call places the rest, at most 400 at a time. It sends concept names, display names, the first sentence of the description, parents and links, and nothing about data. It is rate limited (10 per user per minute). It writes nothing.
+- The backfill is `node scripts/backfill-business-seed.mjs --fill-domains`. It is stricter than the endpoint: only concepts that are still seeded drafts.
+
 **Semantic model API (SMQ.19).** `GET /api/semantic-models/:id/domains` and `PUT /api/semantic-models/:id/domains`.
 
 **Web (SMQ.21).** A Domains tab on the semantic model page (mock 5), a domain picker in the concept drawer, bulk "Assign domain" in Browse, rename and merge in the Domains view, and a "Suggest domains" dialog where a person reviews each suggestion before anything is saved.
@@ -536,7 +545,7 @@ These are the choices written into the epic. The owner can change them here befo
 4. **Metric cap.** The default of 15 per model is a starting point with no measurement behind it. Confirm or give a number.
 5. **Per-phase settings schema** (decided in SMQ.3, confirm). Phase names `describe`, `relationships`, `metrics` and `domains` are new and need a schema extension (section 5.4). SMQ.3 gives the semantic model block its own phase list. Confirm, or ask for the Data Agent list to be reused.
 6. **Spec version pin** (decided in SMQ.4, confirm). The code pins the tag `osi-0.1.1-rc1`; its content is spec version 0.1.1. SMQ.4 vendors the schema from the final 0.1.1 release tag when one exists and its schema is identical, and otherwise from the pinned tag, and records which.
-7. **Domains on an existing ontology.** Should domains suggested for the semantic model also be applied to an ontology that already exists, or only at seed time and on request? Default taken: only at seed time, by backfill for untouched seeded drafts, and on request through Suggest domains. Nothing overwrites a concept a person edited.
+7. **Domains on an existing ontology.** Should domains suggested for the semantic model also be applied to an ontology that already exists, or only at seed time and on request? Default taken: only at seed time, by backfill for untouched seeded drafts, and on request through Suggest domains. Nothing overwrites a concept a person edited. **Answered in SMQ.20:** an existing ontology gets domains on request only: the fill (`mode: "fill_domains"`) for concepts without one, the `--fill-domains` backfill for untouched seeded drafts, and Suggest domains. Nothing runs automatically after the first seed, and the fill never changes a domain that is set.
 
 ## 10. Out of scope
 
