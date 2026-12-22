@@ -105,6 +105,8 @@ beforeEach(() => {
     updatedAt: null,
   });
   service.getMostConnectedConcept.mockResolvedValue('Order');
+  // A user who can write also reads the summary on Explore, for the unmapped-concepts notice (#508).
+  service.getBusinessSummary.mockResolvedValue({ domains: [], links: [], status: { mapped: 8, partial: 0, conflicting: 0, none: 0 }, notConnected: 0, calculated: 0, totalConcepts: 8 });
   service.getNeighbourhood.mockResolvedValue(salesNeighbourhood);
   service.listConcepts.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 5 });
   service.getConcept.mockResolvedValue(wellDetail);

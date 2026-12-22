@@ -44,6 +44,14 @@ export const STATUS_LABELS: Record<MappingStatus, string> = {
   none: 'No data yet',
 };
 
+/**
+ * What a concept's status means, where its label alone misleads (#508): "No
+ * data yet" is about the mapping, not about whether the tables hold rows.
+ */
+export const STATUS_HELP: Partial<Record<MappingStatus, string>> = {
+  none: 'No dataset is mapped to this concept',
+};
+
 /** Built-in value types of Ossie: a role played by one is a value, never a card. */
 export const BUILTIN_VALUE_TYPES = new Set(['String', 'Integer', 'Decimal', 'Float', 'Boolean', 'Date', 'DateTime']);
 
@@ -414,6 +422,8 @@ export type BusinessLegendKey =
 export interface BusinessLegendEntry {
   key: BusinessLegendKey;
   label: string;
+  /** What the entry means, shown as its tooltip. */
+  help?: string;
 }
 
 const LEGEND_ORDER: BusinessLegendEntry[] = [
@@ -428,7 +438,7 @@ const LEGEND_ORDER: BusinessLegendEntry[] = [
   { key: 'status-mapped', label: STATUS_LABELS.mapped },
   { key: 'status-partial', label: STATUS_LABELS.partial },
   { key: 'status-conflicting', label: STATUS_LABELS.conflicting },
-  { key: 'status-none', label: STATUS_LABELS.none },
+  { key: 'status-none', label: STATUS_LABELS.none, help: STATUS_HELP.none },
 ];
 
 /** Legend entries for what is drawn, in a fixed order. */

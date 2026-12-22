@@ -601,6 +601,30 @@ export function seedBusinessModel(
   return api.post<BusinessModelSummary>(`${base(ontologyId)}/seed`, mode ? { mode } : {});
 }
 
+/** How the seed chose the key of a mapped concept (#508). */
+export type SeedKeySource = 'primary_key' | 'unique_key' | 'relationship' | 'row';
+
+/** Why `map_unmapped` left a concept without a mapping. */
+export type MapUnmappedSkipReason = 'no_matching_dataset' | 'relationships_changed';
+
+/** `POST /business/seed { mode: 'map_unmapped' }` (#508). */
+export interface MapUnmappedResult {
+  mode: 'map_unmapped';
+  /** Concepts that had no mapping and now read a dataset of the semantic model. */
+  mapped: Array<{ concept: string; dataset: string; keySource: SeedKeySource }>;
+  skipped: Array<{ concept: string; reason: MapUnmappedSkipReason }>;
+  layerVersion: number;
+}
+
+/**
+ * Map the concepts that have no mapping at all to their dataset of the
+ * semantic model (#508, `ontologies:write`). Deterministic; a concept that has
+ * a mapping never changes. Nothing to map answers with an empty `mapped`.
+ */
+export function mapUnmappedConcepts(ontologyId: string): Promise<MapUnmappedResult> {
+  return api.post<MapUnmappedResult>(`${base(ontologyId)}/seed`, { mode: 'map_unmapped' });
+}
+
 /**
  * The concept to open first in Explore: the most connected entity concept,
  * of one domain when given (`Unassigned` for none), or null when there is none.

@@ -4,13 +4,26 @@
  * a section heading, a monospace expression and a relationship sentence.
  */
 import type { ReactNode } from 'react';
-import { Box, Chip, Link, Typography, useTheme } from '@mui/material';
+import { Box, Chip, Link, Tooltip, Typography, useTheme } from '@mui/material';
 import type { MappingStatus } from '../../../services/businessOntology';
 import { statusColors } from './businessGraphStyle';
-import { STATUS_LABELS, sentenceParts } from './conceptDetailModel';
+import { STATUS_HELP, STATUS_LABELS, sentenceParts } from './conceptDetailModel';
 
-/** A data status: a dot (hollow for "No data yet") and its words; colour is never the only signal. */
-export function MappingStatusLabel({ status, calculated }: { status: MappingStatus | null | undefined; calculated?: boolean }) {
+/**
+ * A data status: a dot (hollow for "No data yet") and its words; colour is never the only signal.
+ * With `concept` (the status is a concept's own, not an attribute's or a relationship's) the label
+ * carries what the status means as a tooltip and description (#508): "No dataset is mapped to this concept".
+ */
+export function MappingStatusLabel({
+  status,
+  calculated,
+  concept = false,
+}: {
+  status: MappingStatus | null | undefined;
+  calculated?: boolean;
+  /** The status of a concept itself: adds the helper text of `STATUS_HELP`. */
+  concept?: boolean;
+}) {
   const theme = useTheme();
   if (calculated) {
     return (
@@ -27,8 +40,9 @@ export function MappingStatusLabel({ status, calculated }: { status: MappingStat
     );
   }
   const color = statusColors(theme)[status];
-  return (
-    <Box component="span" data-status={status} sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, whiteSpace: 'nowrap' }}>
+  const help = concept ? STATUS_HELP[status] : undefined;
+  const label = (
+    <Box component="span" data-status={status} tabIndex={help ? 0 : undefined} sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, whiteSpace: 'nowrap' }}>
       <Box
         component="span"
         aria-hidden
@@ -38,6 +52,14 @@ export function MappingStatusLabel({ status, calculated }: { status: MappingStat
         {STATUS_LABELS[status]}
       </Typography>
     </Box>
+  );
+  // `describeChild`: the visible words stay the name; the helper is the description.
+  return help ? (
+    <Tooltip title={help} describeChild enterTouchDelay={0}>
+      {label}
+    </Tooltip>
+  ) : (
+    label
   );
 }
 

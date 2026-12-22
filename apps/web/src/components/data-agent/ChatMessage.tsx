@@ -38,6 +38,8 @@ interface ChatMessageProps {
   feedbackChatId?: string;
   /** A research report's "View queries" (DA4.16): opens the Insights panel at that finding's queries. */
   onViewFindingQueries?: (findingId: string) => void;
+  /** The chat's ontology, given only where the viewer may open ontologies: a research report links to it (#508). */
+  ontologyId?: string;
 }
 
 function TypingIndicator() {
@@ -266,6 +268,7 @@ export function ChatMessage({
   answerActions,
   feedbackChatId,
   onViewFindingQueries,
+  ontologyId,
 }: ChatMessageProps) {
   const theme = useTheme();
   const isUser = message.role === 'user';
@@ -338,6 +341,7 @@ export function ChatMessage({
             view={research}
             durationMs={message.metadata?.durationMs ?? null}
             onViewFindingQueries={onViewFindingQueries}
+            ontologyId={ontologyId}
             renderMarkdown={(text) => (
               <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents(theme)}>
                 {text}

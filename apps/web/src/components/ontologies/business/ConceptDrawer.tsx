@@ -377,7 +377,7 @@ export function ConceptDrawer({
                   {attributeCount === 1 ? '1 attribute' : `${attributeCount} attributes`} ·{' '}
                   {relationshipCount === 0 ? 'no relationships' : relationshipCount === 1 ? '1 relationship' : `${relationshipCount} relationships`}
                 </span>
-                {(shown.status || shown.calculated) && <MappingStatusLabel status={shown.status} calculated={shown.calculated} />}
+                {(shown.status || shown.calculated) && <MappingStatusLabel status={shown.status} calculated={shown.calculated} concept />}
               </Box>
             )}
             <Tabs

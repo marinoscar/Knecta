@@ -43,6 +43,8 @@ export interface GraphLegendItem {
   key: string;
   label: string;
   swatch: LegendSwatch;
+  /** What the entry means, when its label needs it: a tooltip and its description. */
+  help?: string;
 }
 
 export interface GraphCanvasProps {
@@ -426,14 +428,30 @@ export function GraphCanvas({
               rowGap: 0.5,
             }}
           >
-            {legend.map((item) => (
-              <Box component="li" key={item.key} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                <Swatch swatch={item.swatch} />
-                <Typography variant="caption" color="text.primary">
-                  {item.label}
-                </Typography>
-              </Box>
-            ))}
+            {legend.map((item) => {
+              const entry = (
+                <Box
+                  component="li"
+                  key={item.key}
+                  data-legend={item.key}
+                  tabIndex={item.help ? 0 : undefined}
+                  // The legend lets the pointer through to the graph; an entry with help takes it, for its tooltip.
+                  sx={{ display: 'flex', alignItems: 'center', gap: 1, pointerEvents: item.help ? 'auto' : undefined }}
+                >
+                  <Swatch swatch={item.swatch} />
+                  <Typography variant="caption" color="text.primary">
+                    {item.label}
+                  </Typography>
+                </Box>
+              );
+              return item.help ? (
+                <Tooltip key={item.key} title={item.help} describeChild enterTouchDelay={0}>
+                  {entry}
+                </Tooltip>
+              ) : (
+                entry
+              );
+            })}
           </Box>
           </>
           )}

@@ -2,7 +2,7 @@ import { useId, type ReactNode } from 'react';
 import { Box, Paper, Stack, Typography } from '@mui/material';
 import { TravelExploreOutlined as BriefIcon } from '@mui/icons-material';
 import { StatusChip } from '../../ui';
-import { CONCEPT_STATUS_CHIP, type BriefView } from './researchView';
+import { CONCEPT_STATUS_CHIP, NO_DATA_YET_HELP, type BriefView } from './researchView';
 
 interface ResearchBriefCardProps {
   brief: BriefView;
@@ -108,6 +108,9 @@ export function ResearchBriefCard({ brief, embedded = false, hideSubQuestions = 
                 <StatusChip key={name} status="pending" label={`${name}: No data yet`} />
               ))}
             </Box>
+            <Typography variant="caption" color="text.secondary" component="p" data-testid="brief-no-data-help" sx={{ mt: 0.5 }}>
+              {NO_DATA_YET_HELP}
+            </Typography>
           </Row>
         )}
       </Box>

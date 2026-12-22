@@ -93,6 +93,8 @@ export function ChatView({
   const { hasPermission } = usePermissions();
   // Verified queries change answers for everyone on the ontology: ontologies:write only (DA2.15)
   const canVerify = hasPermission('ontologies:write');
+  // A research report links to the ontology's business view only for a user who can open it (#508)
+  const canOpenOntology = hasPermission('ontologies:read');
   // The owner rates answers of their own chats (DA4.18); a benchmark trial chat takes no feedback.
   // `benchmarkId` comes with the chat from the API (all its columns) but is not on the web type.
   const isBenchmarkChat = Boolean((chat as (DataChat & { benchmarkId?: string | null }) | null)?.benchmarkId);
@@ -281,6 +283,7 @@ export function ChatView({
                     <ChatMessage
                       message={message}
                       isStreaming={isStreaming}
+                      ontologyId={canOpenOntology ? chat?.ontologyId : undefined}
                       onViewFindingQueries={
                         onViewFindingQueries && message.role === 'assistant'
                           ? (findingId) => onViewFindingQueries(message.id, findingId)

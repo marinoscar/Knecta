@@ -17,7 +17,7 @@ import {
   CenterFocusStrong as CentreIcon,
 } from '@mui/icons-material';
 import type { Core, EventObject } from 'cytoscape';
-import type { ConceptListRow, Neighbourhood } from '../../../services/businessOntology';
+import type { ConceptListRow, MappingStatus, Neighbourhood } from '../../../services/businessOntology';
 import type { OntologyGraph } from '../../../types';
 import { EmptyState } from '../../../ui';
 import { GraphCanvas } from '../graph/GraphCanvas';
@@ -25,6 +25,8 @@ import { runSchemaLayout } from '../graph/graphLayout';
 import { graphFontFamily } from '../graph/graphStyle';
 import { fitGraph, zoomBy, ZOOM_STEP } from '../graph/graphCamera';
 import {
+  STATUS_HELP,
+  STATUS_LABELS,
   attachKpis,
   buildBusinessElements,
   businessCountText,
@@ -133,6 +135,11 @@ function HoverDetails({ hover }: { hover: HoverCard }) {
           {d.description ? (
             <Typography variant="body2" sx={{ mt: 0.5 }}>
               {String(d.description)}
+            </Typography>
+          ) : null}
+          {!d.calculated && STATUS_HELP[d.status as MappingStatus] ? (
+            <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0.5 }}>
+              {STATUS_LABELS[d.status as MappingStatus]}: {STATUS_HELP[d.status as MappingStatus]}
             </Typography>
           ) : null}
         </>

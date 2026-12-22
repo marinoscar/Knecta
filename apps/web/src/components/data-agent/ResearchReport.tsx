@@ -6,8 +6,10 @@ import {
   Box,
   Button,
   Chip,
+  Link,
   Typography,
 } from '@mui/material';
+import { Link as RouterLink } from 'react-router-dom';
 import { alpha } from '@mui/material/styles';
 import {
   Code as CodeIcon,
@@ -21,8 +23,12 @@ import { EvidenceReceipt } from './EvidenceReceipt';
 import { ResearchBriefCard } from './ResearchBriefCard';
 import {
   FINDING_STATUS_CHIP,
+  NO_DATA_YET_HELP,
+  hasUnmappedRefusal,
+  ontologyBusinessViewPath,
   researchFacts,
   stoppedByText,
+  unansweredReasonText,
   type ReportFindingView,
   type ResearchReportView,
 } from './researchView';
@@ -35,6 +41,11 @@ interface ResearchReportProps {
   durationMs?: number | null;
   /** Opens the Insights panel at this finding's queries; the link is hidden without it. */
   onViewFindingQueries?: (findingId: string) => void;
+  /**
+   * The chat's ontology, given only where the viewer may open ontologies (needs a router):
+   * the note under unmapped concepts then links to its business view (#508).
+   */
+  ontologyId?: string;
 }
 
 function Section({ title, children, testId }: { title: string; children: ReactNode; testId?: string }) {
@@ -103,7 +114,7 @@ function FindingItem({
       <AccordionDetails id={detailsId} sx={{ px: 0, pt: 0 }}>
         {finding.reason && (
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1, overflowWrap: 'anywhere' }}>
-            {finding.status === 'confirmed' ? finding.reason : `Why: ${finding.reason}`}
+            {finding.status === 'confirmed' ? finding.reason : `Why: ${unansweredReasonText(finding.reason)}`}
           </Typography>
         )}
         {finding.chart && <ChartPanel chartSpec={finding.chart} />}
@@ -141,7 +152,7 @@ function FindingItem({
  * "What we could not answer"; "Assumptions"; "Outside context". Rendered the
  * same from the stream, after a reload and on the shared page.
  */
-export function ResearchReport({ view, renderMarkdown, durationMs, onViewFindingQueries }: ResearchReportProps) {
+export function ResearchReport({ view, renderMarkdown, durationMs, onViewFindingQueries, ontologyId }: ResearchReportProps) {
   const facts = researchFacts(view, durationMs);
   const stopped = stoppedByText(view.stoppedBy);
   const confirmed = view.findings.filter((f) => f.status === 'confirmed').length;
@@ -215,10 +226,27 @@ export function ResearchReport({ view, renderMarkdown, durationMs, onViewFinding
                 <Box component="span" sx={{ fontWeight: 600 }}>
                   {u.what}
                 </Box>
-                : {u.reason}
+                : {unansweredReasonText(u.reason)}
               </Typography>
             ))}
           </Box>
+        )}
+        {hasUnmappedRefusal(view.unanswered) && (
+          <Typography variant="body2" color="text.secondary" data-testid="report-unmapped-help" sx={{ mt: 1, overflowWrap: 'anywhere' }}>
+            {NO_DATA_YET_HELP}
+            {ontologyId && (
+              <>
+                {' '}
+                <Link
+                  component={RouterLink}
+                  to={ontologyBusinessViewPath(ontologyId)}
+                  sx={{ display: 'inline-block', py: { xs: 1.25, sm: 0 } }}
+                >
+                  Open the ontology
+                </Link>
+              </>
+            )}
+          </Typography>
         )}
       </Section>
 

@@ -7,6 +7,7 @@ import { createMockContributorUser, createMockViewerUser, authHeader } from './h
 import { installBusinessStore, BusinessStore } from './helpers/business-store.fake';
 import { BusinessProjectionService } from '../src/ontologies/business/business-projection.service';
 import { NeoOntologyService } from '../src/ontologies/neo-ontology.service';
+import { BusinessSeedService } from '../src/ontologies/business/business-seed.service';
 import { buildOsiModel } from '../src/benchmarks/packs/knecta-fixture/osi-model';
 
 /**
@@ -196,12 +197,205 @@ describe('Business seed (Integration)', () => {
 
       const res = await request(server()).post(`/api/ontologies/${created.id}/business/seed`).set(auth).send({ mode: 'add_missing' }).expect(201);
       expect(res.body.data.added.sort()).toEqual(['Return', 'ReturnId', 'ReturnOrderId']);
-      expect(res.body.data.datasets.filter((d: any) => !d.skipped)).toEqual([{ dataset: 'returns', concept: 'Return', mapped: true }]);
+      expect(res.body.data.datasets.filter((d: any) => !d.skipped)).toEqual([{ dataset: 'returns', concept: 'Return', mapped: true, keySource: 'primary_key' }]);
       // Stored concepts are untouched.
       for (const c of before) expect(store.concepts.find((x) => x.name === c.name)!.version).toBe(c.version);
       const ret = await request(server()).get(`/api/ontologies/${created.id}/business/concepts/Return`).set(auth).expect(200);
       expect(ret.body.data.links.map((l: any) => l.concepts)).toEqual([['Order']]);
       expect(store.concepts.find((c) => c.name === 'Return')).toMatchObject({ origin: 'seeded', reviewStatus: 'draft' });
+    });
+  });
+
+  describe('POST /business/seed mode map_unmapped (#508)', () => {
+    const map = { mode: 'map_unmapped' };
+
+    async function setUp() {
+      const contributor = await createMockContributorUser(context);
+      const auth = authHeader(contributor.accessToken);
+      const created = await createOntology(contributor.accessToken);
+      const base = `/api/ontologies/${created.id}/business`;
+      const get = async (name: string) => (await request(server()).get(`${base}/concepts/${name}`).set(auth).expect(200)).body.data;
+      const unmap = (name: string) => request(server()).put(`${base}/concepts/${name}/mapping`).set(auth).send({}).expect(200);
+      const seed = () => request(server()).post(`${base}/seed`).set(auth).send(map);
+      return { auth, id: created.id as string, base, get, unmap, seed };
+    }
+
+    const concept = (name: string) => store.concepts.find((c) => c.name === name)!;
+    const seedAudits = () => audits().filter((a: any) => a.action === 'ontology.business_seeded' && a.meta.mode === 'map_unmapped');
+    const snapshot = () =>
+      JSON.stringify({
+        models: store.models.map(({ updatedAt, ...m }) => m),
+        concepts: store.concepts.map(({ updatedAt, ...c }) => c),
+        mappings: store.mappings.map((m) => [m.conceptId, m.objectMappings, m.linkMappings]),
+      });
+
+    it('maps the concepts without a mapping and changes nothing else', async () => {
+      const t = await setUp();
+      const seededMapping = (await request(server()).get(`${t.base}/concepts/Product/mapping`).set(t.auth).expect(200)).body.data.mapping;
+      await t.unmap('Product');
+      await t.unmap('Customer');
+      const before = { product: await t.get('Product'), customer: await t.get('Customer'), order: await t.get('Order') };
+      expect(before.product.status).toBe('none');
+      expect(before.customer.status).toBe('none');
+      const version = store.models[0].version;
+      refreshSpy.mockClear();
+
+      const res = await t.seed().expect(201);
+
+      expect(res.body.data).toEqual({
+        mode: 'map_unmapped',
+        mapped: [
+          { concept: 'Product', dataset: 'products', keySource: 'primary_key' },
+          { concept: 'Customer', dataset: 'customers', keySource: 'primary_key' },
+        ],
+        skipped: [],
+        layerVersion: version + 1,
+      });
+      for (const [name, old] of [['Product', before.product], ['Customer', before.customer]] as const) {
+        const now = await t.get(name);
+        expect(now.status).toBe('mapped');
+        expect(now.version).toBe(old.version + 1);
+        expect(now).toMatchObject({ origin: old.origin, reviewStatus: old.reviewStatus, domain: old.domain });
+        expect(now.document).toEqual(old.document);
+      }
+      const restored = (await request(server()).get(`${t.base}/concepts/Product/mapping`).set(t.auth).expect(200)).body.data.mapping;
+      expect(restored).toEqual(seededMapping);
+      // A concept that had a mapping is not rewritten.
+      expect((await t.get('Order')).version).toBe(before.order.version);
+      expect(refreshSpy).toHaveBeenCalledWith(t.id, expect.arrayContaining(['Product', 'Customer']));
+    });
+
+    it('repairs an ontology of a keyless model as the old seed left it, keeping a person\'s edits', async () => {
+      // A data lake reports no key constraints.
+      for (const d of currentModel.semantic_model[0].datasets) {
+        d.primary_key = [];
+        d.unique_keys = [];
+      }
+      const t = await setUp();
+      // As the old seed left it: no mapping, no identify_by, drafts.
+      store.mappings.length = 0;
+      for (const c of store.concepts) c.identifyBy = [];
+      const got = await t.get('Customer');
+      const edited = {
+        ...got.document,
+        description: 'A person or company that buys from us.',
+        annotations: { ...got.document.annotations, 'knecta:domain': 'Sales' },
+      };
+      await request(server()).put(`${t.base}/concepts/Customer`).set(t.auth).set('If-Match', `"${got.version}"`).send(edited).expect(200);
+      const before = await t.get('Customer');
+
+      const res = await t.seed().expect(201);
+
+      expect(res.body.data.mapped).toHaveLength(13);
+      expect(res.body.data.skipped).toEqual([]);
+      const sources = new Set(res.body.data.mapped.map((m: any) => m.keySource));
+      expect(sources).toContain('relationship');
+      expect(sources).toContain('row');
+      for (const c of store.concepts.filter((x) => x.type === 'entity')) {
+        expect([c.name, (await t.get(c.name)).status]).toEqual([c.name, 'mapped']);
+      }
+      const after = await t.get('Customer');
+      expect(after).toMatchObject({ origin: before.origin, reviewStatus: before.reviewStatus, domain: 'Sales' });
+      expect(after.document.description).toBe('A person or company that buys from us.');
+      expect(concept('Order')).toMatchObject({ origin: 'seeded', reviewStatus: 'draft' });
+      for (const m of res.body.data.mapped) {
+        const identifyBy = (await t.get(m.concept)).document.identify_by;
+        if (m.keySource === 'row') expect(identifyBy).toBeUndefined();
+        else expect(identifyBy?.length).toBeGreaterThan(0);
+      }
+    });
+
+    it('maps nothing the second time: no write, no audit, same layer version', async () => {
+      const t = await setUp();
+      await t.unmap('Product');
+      const first = await t.seed().expect(201);
+      const after = snapshot();
+      const audited = seedAudits().length;
+      refreshSpy.mockClear();
+
+      const second = await t.seed().expect(201);
+
+      expect(second.body.data).toEqual({ mode: 'map_unmapped', mapped: [], skipped: [], layerVersion: first.body.data.layerVersion });
+      expect(snapshot()).toBe(after);
+      expect(seedAudits()).toHaveLength(audited);
+      expect(refreshSpy).not.toHaveBeenCalled();
+    });
+
+    it('reports concepts it cannot map and leaves them unchanged', async () => {
+      const t = await setUp();
+      await t.unmap('Product');
+      await t.unmap('Customer');
+      // Product: its dataset is gone. Customer: its dataset gained a field the concept has no attribute for.
+      const def = currentModel.semantic_model[0];
+      def.datasets = def.datasets.filter((d: any) => d.name !== 'products');
+      def.datasets.find((d: any) => d.name === 'customers').fields.push({ name: 'loyalty_tier', expression: { dialects: [] } });
+      const before = snapshot();
+
+      const res = await t.seed().expect(201);
+
+      expect(res.body.data.mapped).toEqual([]);
+      expect(res.body.data.skipped).toEqual(
+        expect.arrayContaining([
+          { concept: 'Product', reason: 'no_matching_dataset' },
+          { concept: 'Customer', reason: 'relationships_changed' },
+        ]),
+      );
+      expect(res.body.data.skipped).toHaveLength(2);
+      expect(snapshot()).toBe(before);
+      expect(seedAudits()).toHaveLength(0);
+    });
+
+    it('401 without a token and 403 without ontologies:write', async () => {
+      const t = await setUp();
+      await t.unmap('Product');
+      const viewer = await createMockViewerUser(context);
+      const before = snapshot();
+
+      await request(server()).post(`${t.base}/seed`).send(map).expect(401);
+      await request(server()).post(`${t.base}/seed`).set(authHeader(viewer.accessToken)).send(map).expect(403);
+
+      expect(snapshot()).toBe(before);
+    });
+
+    it('400 when the semantic model has no data', async () => {
+      const t = await setUp();
+      await t.unmap('Product');
+      currentModel = null;
+      const before = snapshot();
+
+      await t.seed().expect(400);
+
+      expect(snapshot()).toBe(before);
+    });
+
+    it('the response and the audit hold names and counts only, no description or expression', async () => {
+      const t = await setUp();
+      await t.unmap('Product');
+
+      const res = await t.seed().expect(201);
+
+      const [audit] = seedAudits();
+      expect(seedAudits()).toHaveLength(1);
+      expect(audit.meta).toEqual({ ontologyId: t.id, mode: 'map_unmapped', added: 0, changed: 1, removed: 0 });
+      const text = JSON.stringify([res.body, audit.meta]);
+      expect(text).not.toContain('Products sold by the stores.');
+      expect(text).not.toContain('products.');
+    });
+
+    it('the backfill dry run reports what would be mapped and writes nothing', async () => {
+      const t = await setUp();
+      await t.unmap('Product');
+      context.prismaMock.ontology.findMany.mockResolvedValue([{ id: t.id }] as any);
+      const before = snapshot();
+      const seeder = context.module.get(BusinessSeedService);
+
+      const dry = await seeder.backfillMappings({ dryRun: true });
+      expect(dry).toEqual({ dryRun: true, ontologies: [{ ontologyId: t.id, mapped: 1, skipped: 0 }], failed: [] });
+      expect(snapshot()).toBe(before);
+
+      const run = await seeder.backfillMappings();
+      expect(run.ontologies).toEqual([{ ontologyId: t.id, mapped: 1, skipped: 0 }]);
+      expect(store.mappings).toHaveLength(13);
     });
   });
 

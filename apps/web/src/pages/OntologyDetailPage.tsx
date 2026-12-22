@@ -80,6 +80,7 @@ export default function OntologyDetailPage() {
   const [verifiedReloadKey, setVerifiedReloadKey] = useState(0);
   /** The graph covers the window (#467): the header and tabs are hidden. */
   const [graphFullscreen, setGraphFullscreen] = useState(false);
+  const [graphNoticeHeight, setGraphNoticeHeight] = useState(0);
   const [importOpen, setImportOpen] = useState(false);
   /** Bumped after an import: the graph panel loads the business model again. */
   const [businessKey, setBusinessKey] = useState(0);
@@ -246,9 +247,11 @@ export default function OntologyDetailPage() {
   // plus a 1 px border on a phone; `APP_BAR_HEIGHT` includes it from `sm` up)
   // and <main>'s padding (its bottom padding on a phone also clears the bottom bar).
   const phoneToolbar = typeof theme.mixins.toolbar.minHeight === 'number' ? theme.mixins.toolbar.minHeight : APP_BAR_HEIGHT;
+  // A notice above the graph (#508) adds its height to the page and the panel, so the graph keeps its own.
+  const noticeExtra = tab === 'graph' && !graphFullscreen ? graphNoticeHeight : 0;
   const pageMinHeight = {
-    xs: `calc(100dvh - ${phoneToolbar + 1}px - ${theme.spacing(3)} - ${theme.spacing(10)})`,
-    sm: `calc(100dvh - ${APP_BAR_HEIGHT}px - ${theme.spacing(3)} - ${theme.spacing(3)})`,
+    xs: `calc(100dvh - ${phoneToolbar + 1}px - ${theme.spacing(3)} - ${theme.spacing(10)} + ${noticeExtra}px)`,
+    sm: `calc(100dvh - ${APP_BAR_HEIGHT}px - ${theme.spacing(3)} - ${theme.spacing(3)} + ${noticeExtra}px)`,
   };
 
   if (loading) {
@@ -398,7 +401,7 @@ export default function OntologyDetailPage() {
           {/* Takes the height the header leaves, never less than the floor. */}
           <Paper
             variant="outlined"
-            sx={{ position: 'relative', flex: '1 1 auto', minHeight: { xs: PHONE_GRAPH_MIN_HEIGHT, sm: GRAPH_MIN_HEIGHT }, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}
+            sx={{ position: 'relative', flex: '1 1 auto', minHeight: { xs: PHONE_GRAPH_MIN_HEIGHT + noticeExtra, sm: GRAPH_MIN_HEIGHT + noticeExtra }, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}
           >
             <Box sx={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>
               <Box sx={{ position: 'absolute', inset: 0 }}>
@@ -416,6 +419,7 @@ export default function OntologyDetailPage() {
                   onPhysicalSelectionChange={setPhysicalSelectedId}
                   ontologyName={ontology.name}
                   onFullscreenChange={setGraphFullscreen}
+                  onNoticeHeightChange={setGraphNoticeHeight}
                 />
               </Box>
             </Box>

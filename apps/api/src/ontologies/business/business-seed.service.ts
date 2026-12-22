@@ -4,7 +4,17 @@ import type { BusinessProblem } from './business-edit';
 import { BusinessOntologyService } from './business-ontology.service';
 import { BusinessOntologyReadService } from './business-ontology-read.service';
 import { BusinessProjectionService } from './business-projection.service';
-import { findMappingGaps, planDomainFill, seedBusinessModel, type MappingGap, type SeedDatasetOutcome } from './business-seed';
+import {
+  findMappingGaps,
+  planDomainFill,
+  planMappingRepair,
+  seedBusinessModel,
+  type MappingGap,
+  type MappingRepairSkipReason,
+  type SeedDatasetOutcome,
+  type SeedKeySource,
+} from './business-seed';
+import { buildMappingDocument } from './business-rows';
 
 export type SeedMode = 'initial' | 'add_missing';
 
@@ -21,6 +31,22 @@ export interface DomainFillOutcome {
   /** Only with `onlySeededDrafts`: concepts left alone because they are no longer seeded drafts. */
   notSeededDraft?: number;
   layerVersion: number;
+}
+
+/** `mode: "map_unmapped"` of `POST /business/seed` (#508). */
+export interface MapUnmappedOutcome {
+  mode: 'map_unmapped';
+  /** Entity concepts that had no mapping and were given the one the seed produces (in a dry run: that would be). */
+  mapped: Array<{ concept: string; dataset: string; keySource: SeedKeySource }>;
+  /** Entity concepts without a mapping that were left as they are. */
+  skipped: Array<{ concept: string; reason: MappingRepairSkipReason }>;
+  layerVersion: number;
+}
+
+export interface MappingBackfillResult {
+  dryRun: boolean;
+  ontologies: Array<{ ontologyId: string; mapped: number; skipped: number }>;
+  failed: Array<{ ontologyId: string; reason: string }>;
 }
 
 export interface DomainBackfillResult {
@@ -81,6 +107,10 @@ function message(error: unknown): string {
  * A rebuild never deletes or changes a concept: `afterRebuild` only reads,
  * reports mappings that no longer match the semantic model and refreshes the
  * projection (which derives the statuses).
+ *
+ * `mapUnmapped` (#508) repairs concepts that were seeded without a mapping:
+ * it goes through `seed` too, and changes nothing but the mapping (and
+ * `identify_by` where there is none) of concepts that have no mapping.
  */
 @Injectable()
 export class BusinessSeedService {
@@ -132,6 +162,79 @@ export class BusinessSeedService {
       `Business seed (${mode}) of ontology ${ontologyId}: ${result.diff.added.length} concepts added, layer version ${result.layerVersion}`,
     );
     return { mode, added: result.diff.added, datasets: seed.datasets, warnings: result.problems, layerVersion: result.layerVersion };
+  }
+
+  /**
+   * Map the entity concepts that have no concept mapping at all (#508): each
+   * takes the mapping a seed of the current semantic model gives the concept
+   * of the same name, when every relationship that mapping names still
+   * exists. A concept that has a mapping is never changed, and nothing else
+   * of a concept changes. Deterministic, no model call. One validated write;
+   * no write when there is nothing to map. 400 when the semantic model has
+   * no data.
+   */
+  async mapUnmapped(ontologyId: string, userId: string | null, options: { dryRun?: boolean } = {}): Promise<MapUnmappedOutcome> {
+    const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
+    const semanticModel = layer.ontology.semanticModel;
+    if (!semanticModel) throw new BadRequestException('The linked semantic model has no data');
+    const plan = planMappingRepair({
+      semanticModel,
+      ontologyName: layer.document.name,
+      semanticModelName: layer.ontology.semanticModelName,
+      concepts: layer.concepts,
+    });
+    const report = (r: (typeof plan.repairs)[number]) => ({ concept: r.concept, dataset: r.dataset, keySource: r.keySource });
+    const outcome: MapUnmappedOutcome = {
+      mode: 'map_unmapped',
+      mapped: plan.repairs.map(report),
+      skipped: plan.skipped,
+      layerVersion: layer.model?.version ?? 0,
+    };
+    if (options.dryRun || plan.repairs.length === 0) return outcome;
+    const result = await this.writer.seed(
+      ontologyId,
+      {
+        ontology: { concepts: plan.repairs.map((r) => ({ name: r.concept, type: 'EntityType' as const, ...(r.identifyBy ? { identify_by: r.identifyBy } : {}) })) },
+        mapping: buildMappingDocument({
+          name: `${layer.document.name}_mapping`,
+          ontologyRef: { name: layer.document.name },
+          semanticModelRef: { name: layer.ontology.semanticModelName ?? layer.document.name },
+          conceptMappings: plan.repairs.map((r) => r.mapping),
+        }),
+      },
+      'map_unmapped',
+      userId,
+    );
+    // A concept that got a mapping between the read and the write was left alone
+    const written = new Set(result.diff.changed);
+    const mapped = plan.repairs.filter((r) => written.has(r.concept)).map(report);
+    this.logger.log(
+      `Business seed (map_unmapped) of ontology ${ontologyId}: ${mapped.length} concepts mapped, ${plan.skipped.length} skipped, layer version ${result.layerVersion}`,
+    );
+    return { ...outcome, mapped, layerVersion: result.layerVersion };
+  }
+
+  /**
+   * One-off repair (#508): `mapUnmapped` for every ready ontology that has a
+   * business model. Used by `scripts/backfill-business-seed.mjs --map-unmapped`.
+   */
+  async backfillMappings(options: { dryRun?: boolean } = {}): Promise<MappingBackfillResult> {
+    const ontologies = await this.prisma.ontology.findMany({
+      where: { status: 'ready', businessModel: { isNot: null } },
+      select: { id: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const result: MappingBackfillResult = { dryRun: options.dryRun === true, ontologies: [], failed: [] };
+    for (const o of ontologies) {
+      try {
+        const r = await this.mapUnmapped(o.id, null, { dryRun: options.dryRun });
+        result.ontologies.push({ ontologyId: o.id, mapped: r.mapped.length, skipped: r.skipped.length });
+      } catch (error) {
+        this.logger.error(`Mapping backfill of ontology ${o.id} failed: ${message(error)}`);
+        result.failed.push({ ontologyId: o.id, reason: message(error).slice(0, 500) });
+      }
+    }
+    return result;
   }
 
   /**

@@ -8,11 +8,11 @@
  * |---|---|
  * | Dataset | `EntityType`; name = singular PascalCase of the dataset name |
  * | Field | `ValueType` `<Concept><Field>` extending the built-in for `ai_context.data_type` (default `String`), and an attribute `"{Concept} has {ValueType}"`, `ManyToOne` |
- * | `primary_key` | `identify_by` naming the key attribute(s); `OneToOne` when the key is one field |
+ * | Key | `identify_by` naming the key attribute(s); `OneToOne` when the key is one field. The key is the `primary_key`, else a `unique_keys` entry (one a relationship points at first), else the `to_columns` most relationships into the dataset name (#508) |
  * | Relationship (`from` many, `to` one) | A link on the `from` concept, `ManyToOne`, `"{From} relates to {To}"` (no verb is invented); a self-relationship gets a role name |
  * | Metric | Nothing: KPIs stay in the semantic model |
  * | Dataset domain (Knecta extension data, SMQ.19) | `knecta:domain` on the entity concept; a dataset without a domain gives none, and value types never get one |
- * | Mapping | One concept mapping per keyed dataset: object mapping from the key, one link mapping with a child per field and per relationship. A dataset without a key gets no mapping |
+ * | Mapping | One concept mapping per dataset: object mapping from the key, one link mapping with a child per field and per relationship. A dataset without any key is mapped by row identity: the object mapping names every field, and the concept gets no `identify_by`. Only a dataset without fields gets no mapping |
  */
 import { expressionFieldRefs } from './business-expressions';
 import { buildMappingDocument } from './business-rows';
@@ -49,6 +49,7 @@ interface SmDataset {
   label?: unknown;
   description?: unknown;
   primary_key?: unknown;
+  unique_keys?: unknown;
   ai_context?: unknown;
   fields?: unknown;
   custom_extensions?: unknown;
@@ -69,6 +70,8 @@ interface Dataset {
   description?: string;
   synonyms: string[];
   primaryKey: string[];
+  /** `unique_keys`: each entry a list of column names, in document order. */
+  uniqueKeys: string[][];
   /** Business domain of the dataset in the semantic model (SMQ.19), if any. */
   domain?: string;
   fields: Array<{ name: string; label?: string; description?: string; synonyms: string[]; dataType?: string }>;
@@ -100,12 +103,23 @@ export interface SeedInput {
   existing?: { concepts: ConceptDocument[]; mappings: ConceptMapping[] };
 }
 
+/**
+ * Where the key of a seeded concept comes from (#508), in order of preference:
+ * the declared `primary_key`; a `unique_keys` entry; the `to_columns` of the
+ * relationships into the dataset; `row` when none exists (mapped by row
+ * identity: every field, no `identify_by`); `none` for a dataset without
+ * fields (no mapping).
+ */
+export type SeedKeySource = 'primary_key' | 'unique_key' | 'relationship' | 'row' | 'none';
+
 export interface SeedDatasetOutcome {
   dataset: string;
   /** The concept seeded for the dataset; absent when skipped. */
   concept?: string;
-  /** True when the dataset has a usable primary key, so the concept is mapped. */
+  /** True when the concept is mapped to the dataset: every key source but `none`. */
   mapped: boolean;
+  /** How the concept's key was chosen; absent when the dataset was skipped. */
+  keySource?: SeedKeySource;
   /** Why the dataset was not seeded (`already_mapped`: add_missing). */
   skipped?: 'already_mapped';
 }
@@ -267,6 +281,7 @@ function readModel(model: unknown): { datasets: Dataset[]; relationships: Relati
         description: str(raw.description),
         synonyms: synonymsOf(raw.ai_context),
         primaryKey: strings(raw.primary_key),
+        uniqueKeys: Array.isArray(raw.unique_keys) ? raw.unique_keys.map((k) => strings(k)).filter((k) => k.length > 0) : [],
         domain: def === defs[0] && Object.prototype.hasOwnProperty.call(domainOf, name) ? str(domainOf[name].domain) : undefined,
         fields,
       });
@@ -355,8 +370,70 @@ interface Planned {
   concept: string;
   /** Field name -> value type name. */
   valueTypes: Map<string, string>;
-  /** The primary key, when every key field is a field of the dataset. */
+  /** The key, in the dataset's field spelling; empty for `row` and `none`. */
   key: string[];
+  keySource: SeedKeySource;
+}
+
+/** The name in `names` equal to `name`, else the first that differs only by letter case. */
+function spelledAs(name: string, names: string[]): string | undefined {
+  if (names.includes(name)) return name;
+  const lower = name.toLowerCase();
+  return names.find((n) => n.toLowerCase() === lower);
+}
+
+/** The columns as the dataset spells its fields; undefined when empty or one is not a field. */
+function fieldsFor(columns: string[], fieldNames: string[]): string[] | undefined {
+  if (columns.length === 0) return undefined;
+  const out: string[] = [];
+  for (const c of columns) {
+    const f = spelledAs(c, fieldNames);
+    if (f === undefined || out.includes(f)) return undefined;
+    out.push(f);
+  }
+  return out;
+}
+
+/** A column set regardless of order and letter case. */
+function columnSetKey(columns: string[]): string {
+  return columns.map((c) => c.toLowerCase()).sort().join('\u0000');
+}
+
+/**
+ * The key of a dataset (#508): the primary key; else a unique key (one that a
+ * relationship into the dataset points at first, else the first usable one);
+ * else the `to_columns` that most relationships into the dataset name (ties:
+ * first in document order); else none, and the concept is mapped by row
+ * identity. Every key field is a field of the dataset, in its spelling.
+ */
+function chooseKey(ds: Dataset, relationships: Relationship[]): { key: string[]; keySource: SeedKeySource } {
+  const fieldNames = ds.fields.map((f) => f.name);
+  if (fieldNames.length === 0) return { key: [], keySource: 'none' };
+
+  const primary = fieldsFor(ds.primaryKey, fieldNames);
+  if (primary) return { key: primary, keySource: 'primary_key' };
+
+  // Column sets that relationships into this dataset name, in document order.
+  const targeted: Array<{ key: string[]; setKey: string; count: number }> = [];
+  for (const r of relationships) {
+    if (r.to.toLowerCase() !== ds.name.toLowerCase()) continue;
+    const key = fieldsFor(r.toColumns, fieldNames);
+    if (!key) continue;
+    const setKey = columnSetKey(key);
+    const known = targeted.find((t) => t.setKey === setKey);
+    if (known) known.count += 1;
+    else targeted.push({ key, setKey, count: 1 });
+  }
+
+  const unique = ds.uniqueKeys.map((k) => fieldsFor(k, fieldNames)).filter((k): k is string[] => k !== undefined);
+  const pointedAt = unique.find((k) => targeted.some((t) => t.setKey === columnSetKey(k)));
+  if (pointedAt ?? unique[0]) return { key: (pointedAt ?? unique[0]) as string[], keySource: 'unique_key' };
+
+  let best: (typeof targeted)[number] | undefined;
+  for (const t of targeted) if (!best || t.count > best.count) best = t;
+  if (best) return { key: best.key, keySource: 'relationship' };
+
+  return { key: [], keySource: 'row' };
 }
 
 /**
@@ -390,9 +467,7 @@ export function seedBusinessModel(input: SeedInput): SeedResult {
     }
     const singular = conceptNameFor(ds.name);
     const concept = claim(taken, [singular, pascalCase(ds.name)]);
-    const fieldNames = new Set(ds.fields.map((f) => f.name));
-    const key = ds.primaryKey.length > 0 && ds.primaryKey.every((k) => fieldNames.has(k)) ? ds.primaryKey : [];
-    planned.push({ dataset: ds, concept, valueTypes: new Map(), key });
+    planned.push({ dataset: ds, concept, valueTypes: new Map(), ...chooseKey(ds, relationships) });
   }
   for (const p of planned) {
     for (const f of p.dataset.fields) {
@@ -407,13 +482,13 @@ export function seedBusinessModel(input: SeedInput): SeedResult {
   const existingByName = new Map(existingConcepts.map((c) => [c.name, c]));
 
   /** Concept name and its attribute names, for the `to` side of a link. */
-  const target = (dataset: string): { concept: string; attributes: Set<string> } | undefined => {
+  const target = (dataset: string): { concept: string; attributes: string[] } | undefined => {
     const seeded = seededByDataset.get(dataset.toLowerCase());
-    if (seeded) return { concept: seeded.concept, attributes: new Set(seeded.dataset.fields.map((f) => f.name)) };
+    if (seeded) return { concept: seeded.concept, attributes: seeded.dataset.fields.map((f) => f.name) };
     const stored = storedByDataset.get(dataset.toLowerCase());
     if (!stored) return undefined;
     const doc = existingByName.get(stored);
-    return { concept: stored, attributes: new Set((doc?.relationships ?? []).map((r) => r.name)) };
+    return { concept: stored, attributes: (doc?.relationships ?? []).map((r) => r.name) };
   };
 
   const concepts: ConceptDocument[] = [];
@@ -456,16 +531,18 @@ export function seedBusinessModel(input: SeedInput): SeedResult {
         verbalizes: [self ? `{${p.concept}} relates to {${to.concept}:${roleName}}` : `{${p.concept}} relates to {${to.concept}}`],
       };
       rels.push(rel);
-      const pairs = r.toColumns.map((tc, i) => [tc, r.fromColumns[i]] as const);
-      const usable =
-        pairs.length > 0 &&
-        pairs.every(([tc, fc]) => typeof fc === 'string' && fc.length > 0 && to.attributes.has(tc) && ds.fields.some((f) => f.name === fc));
-      if (usable) {
+      // Columns are matched to attribute and field names regardless of letter case, and written in their spelling.
+      const ownFields = ds.fields.map((f) => f.name);
+      const pairs = r.toColumns.map((tc, i) => {
+        const fc = r.fromColumns[i];
+        return [spelledAs(tc, to.attributes), typeof fc === 'string' && fc.length > 0 ? spelledAs(fc, ownFields) : undefined] as const;
+      });
+      if (pairs.length > 0 && pairs.every(([tc, fc]) => tc !== undefined && fc !== undefined)) {
         children.push({
           relationship: name,
           object_mapping: {
             concept: to.concept,
-            referent_mappings: pairs.map(([tc, fc]) => ({ relationship: tc, expression: fieldExpression(ds.name, fc) })),
+            referent_mappings: pairs.map(([tc, fc]) => ({ relationship: tc as string, expression: fieldExpression(ds.name, fc as string) })),
           },
         });
       }
@@ -494,9 +571,11 @@ export function seedBusinessModel(input: SeedInput): SeedResult {
       });
     }
 
-    if (p.key.length > 0) {
+    // Objects are found by the key; without one, by row identity: every field (#508).
+    const identifying = p.keySource === 'row' ? ds.fields.map((f) => f.name) : p.key;
+    if (identifying.length > 0) {
       const identity = (): ObjectMapping => ({
-        referent_mappings: p.key.map((k) => ({ relationship: k, expression: fieldExpression(ds.name, k) })),
+        referent_mappings: identifying.map((k) => ({ relationship: k, expression: fieldExpression(ds.name, k) })),
       });
       conceptMappings.push({
         concept: p.concept,
@@ -504,7 +583,7 @@ export function seedBusinessModel(input: SeedInput): SeedResult {
         ...(children.length > 0 ? { link_mappings: [{ object_mapping: identity(), children }] } : {}),
       });
     }
-    outcomes.push({ dataset: ds.name, concept: p.concept, mapped: p.key.length > 0 });
+    outcomes.push({ dataset: ds.name, concept: p.concept, mapped: identifying.length > 0, keySource: p.keySource });
   }
 
   // Outcomes in dataset order.
@@ -537,6 +616,126 @@ function roleNameFor(r: Relationship, dataset: string): string {
   const prefix = `${dataset.toLowerCase()}_to_`;
   const rest = r.name.toLowerCase().startsWith(prefix) ? r.name.slice(prefix.length) : '';
   return rest.length > 0 ? rest : r.name;
+}
+
+// ---------------------------------------------------------------------------
+// Repair: map stored concepts that have no mapping (#508)
+// ---------------------------------------------------------------------------
+
+export type MappingRepairSkipReason = 'no_matching_dataset' | 'relationships_changed';
+
+export interface MappingRepair {
+  concept: string;
+  /** The dataset the concept is mapped to. */
+  dataset: string;
+  keySource: SeedKeySource;
+  /** The concept mapping to store. */
+  mapping: ConceptMapping;
+  /** Set only when the stored concept has no `identify_by` and the mapping has a key. */
+  identifyBy?: string[];
+}
+
+export interface MappingRepairPlan {
+  repairs: MappingRepair[];
+  /** Unmapped concepts left as they are, in concept order. */
+  skipped: Array<{ concept: string; reason: MappingRepairSkipReason }>;
+}
+
+/** The concept a relationship leads to: the one playing its last role. */
+function lastRoleConcept(rel: RelationshipDocument | undefined): string | undefined {
+  const roles = Array.isArray(rel?.roles) ? rel.roles : [];
+  return roles.length > 0 ? str(roles[roles.length - 1]?.concept) : undefined;
+}
+
+/**
+ * The mappings `mode: "map_unmapped"` would write: for each stored entity
+ * concept that has no concept mapping at all (calculated concepts aside), the
+ * mapping a seed of the current semantic model gives the concept of the same
+ * name. Pure and deterministic.
+ *
+ * A concept is skipped with `no_matching_dataset` when the seed has no mapped
+ * concept of that name, and with `relationships_changed` when the seeded
+ * mapping names a relationship the stored concept (or, for a link, the stored
+ * concept it leads to) no longer has. Each mapped relationship keeps the
+ * concept it leads to in the stored layer. Nothing but the mapping, and
+ * `identify_by` where the stored concept has none, is planned.
+ */
+export function planMappingRepair(input: {
+  semanticModel: unknown;
+  ontologyName: string;
+  semanticModelName?: string | null;
+  /** The stored concepts with their mappings (`BusinessLayer.concepts`). */
+  concepts: Array<{ document: ConceptDocument; mapping: ConceptMapping | null }>;
+}): MappingRepairPlan {
+  const seed = seedBusinessModel({
+    semanticModel: input.semanticModel,
+    ontologyName: input.ontologyName,
+    semanticModelName: input.semanticModelName,
+  });
+  const outcomeOf = new Map<string, SeedDatasetOutcome>();
+  for (const o of seed.datasets) if (o.concept && o.mapped) outcomeOf.set(o.concept, o);
+  const seededMapping = new Map(seed.mapping.concept_mappings.map((cm) => [cm.concept, cm]));
+  const seededConcept = new Map(seed.ontology.concepts.map((c) => [c.name, c]));
+  const stored = new Map(input.concepts.map((c) => [c.document.name, c.document]));
+  const relationshipsOf = (concept: string | undefined) =>
+    new Map((concept !== undefined ? stored.get(concept)?.relationships ?? [] : []).map((r) => [r.name, r]));
+
+  const plan: MappingRepairPlan = { repairs: [], skipped: [] };
+  for (const c of input.concepts) {
+    const doc = c.document;
+    if (doc.type !== 'EntityType' || c.mapping !== null || (doc.derived_by ?? []).length > 0) continue;
+    const outcome = outcomeOf.get(doc.name);
+    const seeded = seededMapping.get(doc.name);
+    if (!outcome || !seeded) {
+      plan.skipped.push({ concept: doc.name, reason: 'no_matching_dataset' });
+      continue;
+    }
+    const own = relationshipsOf(doc.name);
+    let matches = true;
+    const identity = (om: ObjectMapping | undefined): ObjectMapping => {
+      const referents = (om?.referent_mappings ?? []).map((rm) => ({ ...rm }));
+      if (referents.some((rm) => !own.has(rm.relationship))) matches = false;
+      return { referent_mappings: referents };
+    };
+    const child = (lm: LinkMapping): LinkMapping => {
+      const rel = lm.relationship !== undefined ? own.get(lm.relationship) : undefined;
+      // The stored relationship says which concept it leads to (a value type may have been renamed).
+      const leadsTo = lastRoleConcept(rel);
+      if (!rel || leadsTo === undefined || !(stored.has(leadsTo) || BUILT_IN_CONCEPTS.includes(leadsTo))) {
+        matches = false;
+        return lm;
+      }
+      const referents = lm.object_mapping.referent_mappings;
+      if (referents !== undefined) {
+        const targetRelationships = relationshipsOf(leadsTo);
+        if (referents.some((rm) => !targetRelationships.has(rm.relationship))) matches = false;
+      }
+      return { relationship: lm.relationship, object_mapping: { ...lm.object_mapping, concept: leadsTo } };
+    };
+    const mapping: ConceptMapping = {
+      concept: doc.name,
+      object_mappings: (seeded.object_mappings ?? []).map(identity),
+      ...(seeded.link_mappings
+        ? { link_mappings: seeded.link_mappings.map((lm) => ({ object_mapping: identity(lm.object_mapping), children: (lm.children ?? []).map(child) })) }
+        : {}),
+    };
+    if (!matches) {
+      plan.skipped.push({ concept: doc.name, reason: 'relationships_changed' });
+      continue;
+    }
+    // An identifying relationship is binary: the key attributes are, unless someone changed them.
+    const key = seededConcept.get(doc.name)?.identify_by ?? [];
+    const identifyBy =
+      (doc.identify_by ?? []).length === 0 && key.length > 0 && key.every((k) => (own.get(k)?.roles ?? []).length === 1) ? [...key] : undefined;
+    plan.repairs.push({
+      concept: doc.name,
+      dataset: outcome.dataset,
+      keySource: outcome.keySource ?? 'none',
+      mapping,
+      ...(identifyBy ? { identifyBy } : {}),
+    });
+  }
+  return plan;
 }
 
 // ---------------------------------------------------------------------------
