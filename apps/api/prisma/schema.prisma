@@ -1135,6 +1135,7 @@ model LlmTrace {
   @@index([semanticModelRunId])
   @@index([semanticModelRunId, phase])
   @@index([semanticModelId])
+  @@index([createdAt])
   @@map("llm_traces")
 }
 
