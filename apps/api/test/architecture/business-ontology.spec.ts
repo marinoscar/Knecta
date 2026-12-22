@@ -142,6 +142,81 @@ describe('business layer: only a user action writes it (architecture)', () => {
     expect(MCP_TOOL_DEFINITIONS.get_concept.readOnly).toBe(true);
   });
 
+  describe('domains (SMQ.20, #483): no model output writes a concept or a domain', () => {
+    const SUGGESTION_FILES = [`${DIR}domain-suggestion.service.ts`, `${DIR}domain-suggestion.ts`];
+    const PRISMA_WRITE = /\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(/;
+
+    /** Files that read the suggestion and also reach the write surface or write a table. */
+    const suggestionOffenders = (list: SourceFile[]): string[] =>
+      list
+        .filter((f) => SUGGESTION_FILES.includes(f.path))
+        .filter((f) => {
+          if (importsWriteService(f.text)) return true;
+          // The one write the suggestion service makes is its own audit event
+          const withoutAudit = f.text.replace(/this\.prisma\.auditEvent\.create\(/g, '');
+          return PRISMA_WRITE.test(withoutAudit.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, ''));
+        })
+        .map((f) => f.path);
+
+    it('the seed methods are exactly seed and seedDomains, and only the seed service calls them', () => {
+      expect(SEED_METHODS).toEqual(['seed', 'seedDomains']);
+      const callers = files.filter((f) => f.path !== SERVICE && SEED_METHODS.some((m) => new RegExp(`\\.${m}\\(`).test(f.text)) && /BusinessOntologyService\b/.test(f.text));
+      expect(callers.map((f) => f.path)).toEqual([SEED]);
+      const controller = files.find((f) => f.path === CONTROLLER)!.text;
+      for (const m of CONTROLLER_METHODS) expect(controller).toContain(`this.service.${m}(`);
+      for (const m of SEED_METHODS) expect(controller).not.toContain(`this.service.${m}(`);
+      expect(CONTROLLER_METHODS).toEqual(expect.arrayContaining(['assignDomain', 'renameDomain', 'removeDomain']));
+    });
+
+    it('the suggestion service and its pure module exist, do not import the write service and call no Prisma create, update, delete or upsert', () => {
+      for (const path of SUGGESTION_FILES) expect(files.find((f) => f.path === path)).toBeDefined();
+      expect(files.filter((f) => SUGGESTION_FILES.includes(f.path)).filter((f) => importsWriteService(f.text)).map((f) => f.path)).toEqual([]);
+      expect(suggestionOffenders(files)).toEqual([]);
+      const pure = files.find((f) => f.path === `${DIR}domain-suggestion.ts`)!.text;
+      expect(pure).not.toMatch(/prisma|PrismaService/i);
+      const service = files.find((f) => f.path === `${DIR}domain-suggestion.service.ts`)!.text;
+      expect(service).toMatch(/BusinessOntologyReadService/);
+      expect([...service.matchAll(/this\.prisma\.(\w+)\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(/g)].map((m) => `${m[1]}.${m[2]}`)).toEqual(['auditEvent.create']);
+    });
+
+    it('the suggestion rule fails when suggestion code imports the write service or writes a table (self-test)', () => {
+      const planted: SourceFile[] = [
+        { path: SUGGESTION_FILES[0], text: "import { BusinessOntologyService } from './business-ontology.service';" },
+        { path: SUGGESTION_FILES[1], text: 'await this.prisma.ontologyConcept.update({ where, data });' },
+        { path: 'ontologies/business/other.ts', text: 'constructor(private readonly s: BusinessOntologyService) {}' },
+      ];
+      expect(suggestionOffenders(planted)).toEqual(SUGGESTION_FILES);
+      const audit: SourceFile[] = [{ path: SUGGESTION_FILES[0], text: 'await this.prisma.auditEvent.create({ data });' }];
+      expect(suggestionOffenders(audit)).toEqual([]);
+    });
+
+    it('the Data Agent, the MCP server and OAuth do not import the suggestion code', () => {
+      const importers = files.filter((f) => /^(data-agent|mcp|oauth)\//.test(f.path) && /domain-suggestion/.test(f.text)).map((f) => f.path);
+      expect(importers).toEqual([]);
+      // and only the controller and the module use it
+      const users = files.filter((f) => /domain-suggestion(\.service)?['"]/.test(f.text)).map((f) => f.path).sort();
+      expect(users).toEqual([`${DIR}business-ontology.controller.ts`, `${DIR}domain-suggestion.service.ts`, MODULE].sort());
+    });
+
+    it('no MCP tool writes or even names domains', () => {
+      const names = [...new Set([...Object.keys(MCP_TOOL_DEFINITIONS), ...Object.keys(MCP_TOOL_SCOPES)])];
+      expect(names.filter((n) => /domain/i.test(n))).toEqual([]);
+      expect(names.filter((n) => /^(create|update|delete|assign|rename|remove|suggest)_/.test(n))).toEqual([]);
+      const mcp = files.filter((f) => f.path.startsWith('mcp/'));
+      for (const f of mcp) {
+        expect({ file: f.path, mentions: /domains\/(assign|rename|remove|suggest)|assignDomain|renameDomain|removeDomain|seedDomains/.test(f.text) }).toEqual({ file: f.path, mentions: false });
+      }
+    });
+
+    it('the domain routes are written through the write service from the controller only', () => {
+      const controller = files.find((f) => f.path === CONTROLLER)!.text;
+      expect(controller).toContain("@Post('domains/assign')");
+      expect(controller).toContain('this.service.assignDomain(');
+      const others = files.filter((f) => f.path !== SERVICE && f.path !== CONTROLLER && /\b(assignDomain|renameDomain|removeDomain)\(/.test(f.text)).map((f) => f.path);
+      expect(others).toEqual([]);
+    });
+  });
+
   it('OntologiesModule exports the read service but not the write service', () => {
     const mod = files.find((f) => f.path === MODULE)!.text;
     const exportsBlock = mod.slice(mod.indexOf('exports:'));
