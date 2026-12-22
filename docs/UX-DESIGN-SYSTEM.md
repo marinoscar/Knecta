@@ -1341,7 +1341,7 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 </tr>
 </table>
 
-Screenshots: `docs/ux/screenshots/web-agent-activity-{line,log,slow,done,research}-{desktop,phone}-{light,dark}.png`.
+Screenshots: `docs/ux/screenshots/web-agent-activity-{line,log,slow,done,research}-{desktop,phone}-{light,dark}.png`. The switches and limits are in Administration > Agent configuration, **Live activity** (`web-admin-agents-live-activity-{desktop,phone}-{light,dark}.png`).
 
 **A data answer as a card** (DA4.21, #355; `docs/specs/DATA_AGENT.md`, "Frontend"): an outlined card the width of the thread, in this order: headline (`h6` size) and the rest of the narrative; "How I read your question" (measure, grouping, period, filters, data, from the evidence receipt; open from `sm`, collapsed on a phone; the full receipt behind **Details**); the chart with its type switch (only valid types), **Table** and **Download PNG**; the result table (business labels, sortable, first column fixed, scrolling inside its own box) with **Copy** and **Download CSV**; the limitations; the status row (verification, datasets, verified-query badge, **View SQL**, **Mark as verified**, then answer actions on the right). Buttons are 44 px high. Conversational answers and messages stored before the card keep the bubble.
 
