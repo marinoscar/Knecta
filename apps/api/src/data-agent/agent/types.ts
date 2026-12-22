@@ -24,6 +24,7 @@ import type { Evidence, MessageGuardOutcomes, MetricConformanceOutcome } from '.
 import type { FollowUp } from './suggestions/follow-ups';
 import type { ExecutedQuery } from './executed-queries/types';
 import type { ActivityEvent } from './utils/activity';
+import type { MessageDiagnostics } from '../diagnostics/types';
 
 // ─── Planner Artifacts ───
 
@@ -695,6 +696,13 @@ export interface DataAgentMessageMetadata {
    * Owner only: not in shared chats, MCP answers or benchmark trials.
    */
   activity?: ActivityEvent[];
+  /**
+   * Diagnostics of the run (DIAG.1, #515): the context it ran in (commit,
+   * mode, provider, models, effective settings) and signals derived in code.
+   * Codes, names defined in code, numbers and switches only: never a value, a
+   * phrase, SQL or a secret. Also stored on benchmark trial chats.
+   */
+  diagnostics?: MessageDiagnostics;
 }
 
 // ─── LLM Tracing ───
