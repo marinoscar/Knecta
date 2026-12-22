@@ -190,3 +190,45 @@ describe('ChatSidebar', () => {
     });
   });
 });
+
+describe('ChatSidebar, hiding the list', () => {
+  const renderList = (extra: Partial<Parameters<typeof ChatSidebar>[0]>) =>
+    render(
+      <ChatSidebar
+        chats={mockChats}
+        isLoading={false}
+        onSelectChat={vi.fn()}
+        onDeleteChat={vi.fn()}
+        onRenameChat={vi.fn()}
+        {...extra}
+      />,
+    );
+
+  it('has a "Hide chat list" button that says it is expanded and points at the list', () => {
+    renderList({ onCollapse: vi.fn() });
+    const button = screen.getByRole('button', { name: 'Hide chat list' });
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(button).toHaveAttribute('data-testid', 'chat-list-hide');
+    const nav = screen.getByRole('navigation', { name: 'Conversations' });
+    expect(nav.id).not.toBe('');
+    expect(button).toHaveAttribute('aria-controls', nav.id);
+  });
+
+  it('calls onCollapse', async () => {
+    const user = userEvent.setup();
+    const onCollapse = vi.fn();
+    renderList({ onCollapse });
+    await user.click(screen.getByRole('button', { name: 'Hide chat list' }));
+    expect(onCollapse).toHaveBeenCalledTimes(1);
+  });
+
+  it('has no hide button without onCollapse', () => {
+    renderList({});
+    expect(screen.queryByRole('button', { name: 'Hide chat list' })).not.toBeInTheDocument();
+  });
+
+  it('has no hide button when the list is the page itself', () => {
+    renderList({ variant: 'page', onCollapse: vi.fn() });
+    expect(screen.queryByRole('button', { name: 'Hide chat list' })).not.toBeInTheDocument();
+  });
+});

@@ -5,6 +5,8 @@ import { Route, Routes } from 'react-router-dom';
 import { render } from '../utils/test-utils';
 import { mockViewportWidth } from '../utils/viewport';
 import DataAgentPage from '../../pages/DataAgentPage';
+import { CHAT_LIST_COLLAPSED_KEY } from '../../components/data-agent/chatListPreference';
+import type { Ref } from 'react';
 import type { DataChat, HomeSummary } from '../../types';
 
 vi.mock('../../hooks/useDataAgent');
@@ -21,9 +23,20 @@ vi.mock('../../services/api', () => ({
   ),
 }));
 // The thread and the panel are tested on their own; the frame is under test here.
-vi.mock('../../components/data-agent/ChatView', () => ({
-  ChatView: ({ chat }: { chat: DataChat | null }) => <div data-testid="chat-view">{chat?.name}</div>,
-}));
+// The stand-in keeps the one control the frame owns through it: the real "Show chat list" button.
+vi.mock('../../components/data-agent/ChatView', async () => {
+  const { ShowChatListButton } = await import('../../components/data-agent/ChatHeader');
+  return {
+    ChatView: ({ chat, chatListCollapsed, onShowChatList, showChatListButtonRef }: ChatViewStubProps) => (
+      <div data-testid="chat-view">
+        {chatListCollapsed && onShowChatList && (
+          <ShowChatListButton ref={showChatListButtonRef} onClick={onShowChatList} />
+        )}
+        {chat?.name}
+      </div>
+    ),
+  };
+});
 vi.mock('../../components/data-agent/AgentInsightsPanel', () => ({ AgentInsightsPanel: () => null }));
 
 import { useDataAgent } from '../../hooks/useDataAgent';
@@ -33,6 +46,13 @@ import { useLlmProviders } from '../../hooks/useLlmProviders';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useSystemSettings } from '../../hooks/useSystemSettings';
 import { getDataAgentFeatures, getDataChats, getHomeSummary } from '../../services/api';
+
+interface ChatViewStubProps {
+  chat: DataChat | null;
+  chatListCollapsed?: boolean;
+  onShowChatList?: () => void;
+  showChatListButtonRef?: Ref<HTMLButtonElement>;
+}
 
 const chats: DataChat[] = [
   {
@@ -75,6 +95,7 @@ function renderAt(route: string, width = 1440) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.localStorage.clear();
   vi.mocked(useDataAgent).mockReturnValue({
     chats,
     total: chats.length,
@@ -247,5 +268,61 @@ describe('DataAgentPage, the composer mode control (HOME.10)', () => {
     renderAt('/agent/chat-1');
     const group = await screen.findByRole('group', { name: 'Answer mode' });
     expect(within(group).getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'false');
+  });
+});
+
+describe('DataAgentPage, hiding the chat list', () => {
+  const list = () => screen.queryByRole('navigation', { name: 'Conversations' });
+  const hideButton = () => screen.queryByRole('button', { name: 'Hide chat list' });
+  const showButton = () => screen.queryByRole('button', { name: 'Show chat list' });
+
+  it('shows the list by default and takes no focus on first load', () => {
+    renderAt('/agent/chat-1');
+    expect(list()).toBeInTheDocument();
+    expect(showButton()).not.toBeInTheDocument();
+    expect(hideButton()).not.toHaveFocus();
+  });
+
+  it('hides the list and moves focus to "Show chat list", then back', async () => {
+    const user = userEvent.setup();
+    renderAt('/agent/chat-1');
+
+    await user.click(screen.getByRole('button', { name: 'Hide chat list' }));
+    expect(list()).not.toBeInTheDocument();
+    expect(showButton()).toHaveFocus();
+    expect(window.localStorage.getItem(CHAT_LIST_COLLAPSED_KEY)).toBe('true');
+
+    await user.click(screen.getByRole('button', { name: 'Show chat list' }));
+    expect(list()).toBeInTheDocument();
+    expect(showButton()).not.toBeInTheDocument();
+    expect(hideButton()).toHaveFocus();
+    expect(window.localStorage.getItem(CHAT_LIST_COLLAPSED_KEY)).toBe('false');
+  });
+
+  it('starts hidden when that was stored, without taking focus', () => {
+    window.localStorage.setItem(CHAT_LIST_COLLAPSED_KEY, 'true');
+    renderAt('/agent/chat-1');
+    expect(list()).not.toBeInTheDocument();
+    expect(showButton()).toBeInTheDocument();
+    expect(showButton()).not.toHaveFocus();
+  });
+
+  it('below md is the same with the choice stored: only the chat, neither button', () => {
+    window.localStorage.setItem(CHAT_LIST_COLLAPSED_KEY, 'true');
+    renderAt('/agent/chat-1', 360);
+    expect(screen.getByTestId('chat-view')).toBeInTheDocument();
+    expect(list()).not.toBeInTheDocument();
+    expect(hideButton()).not.toBeInTheDocument();
+    expect(showButton()).not.toBeInTheDocument();
+  });
+
+  it('with no chat open keeps the list, with no hide button, whatever was stored', async () => {
+    window.localStorage.setItem(CHAT_LIST_COLLAPSED_KEY, 'true');
+    vi.mocked(getHomeSummary).mockResolvedValue(summary('setup'));
+    renderAt('/agent');
+    expect(await screen.findByTestId('home-first-run')).toBeInTheDocument();
+    expect(list()).toBeInTheDocument();
+    expect(hideButton()).not.toBeInTheDocument();
+    expect(showButton()).not.toBeInTheDocument();
   });
 });
