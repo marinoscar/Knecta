@@ -1426,6 +1426,19 @@ async function enterFullscreen(p) {
   await p.waitForTimeout(1200);
 }
 
+// #537: "Download PNG" opens its dialog. On a phone the action sits in the toolbar's menu.
+async function openDownloadPng(p, vp) {
+  if (vp === 'phone') {
+    await p.getByRole('button', { name: 'More graph tools' }).click();
+    await p.getByRole('menuitem', { name: 'Download PNG' }).click();
+  } else {
+    await p.getByRole('button', { name: 'Download PNG' }).click();
+  }
+  await p.getByRole('dialog', { name: 'Download PNG' }).waitFor();
+  // The small-text notice comes after the whole diagram is measured.
+  await p.waitForTimeout(1500);
+}
+
 async function editYamlWithProblem(p, vp) {
   // A phone has no editor (BO.15): the shot shows the read-only YAML with "Edit on a larger screen".
   if (vp === 'phone') return;
@@ -1889,6 +1902,9 @@ const SHOTS = [
   { name: 'ontology-fullscreen-search', path: '/ontologies/o-2?entry=explore&centre=Well&q=what+do+we+produce+from+a+well', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3000, action: enterFullscreen },
   { name: 'ontology-fullscreen-physical', path: '/ontologies/o-1?view=physical', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: enterFullscreen },
   { name: 'ontology-fullscreen-view-menu', path: '/ontologies/o-2?entry=explore&centre=Well', viewports: ['phone'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await enterFullscreen(p); await p.getByRole('button', { name: /^View menu/ }).click(); await p.waitForTimeout(500); } },
+  // #537: the "Download PNG" dialog, and on the large ontology what it says before the download (at 4K).
+  { name: 'ontology-download-png', phoneScroll: true, path: '/ontologies/o-1?entry=explore', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: openDownloadPng },
+  { name: 'ontology-download-png-large', path: '/ontologies/o-2?entry=overview&show=attributes', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3500, action: async (p, vp) => { await openDownloadPng(p, vp); await p.getByRole('radio', { name: '4K (3840 px)' }).check(); await p.waitForTimeout(500); } },
   // HOME.8 (#405, mock 6): `/agent` with no chat open is the Chats history page on every
   // width (it replaces HOME.7's `agent-chats` shot of the rail and "Pick a chat").
   { name: 'chats', path: '/agent', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },

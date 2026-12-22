@@ -27,6 +27,7 @@ import type { GraphLegendItem } from '../graph/GraphCanvas';
 import { fitGraph, zoomBy, ZOOM_STEP } from '../graph/graphCamera';
 import { FADED_CLASS, FADED_OPACITY, HIGHLIGHTED_CLASS } from '../graph/graphHighlight';
 import { graphFontFamily } from '../graph/graphStyle';
+import { useGraphPng } from '../graph/useGraphPng';
 import { GraphToolbar } from './GraphToolbar';
 import type { ToolbarAction, ToolbarChoice } from './GraphToolbar';
 import type { ScaleToolbarProps } from './DomainsView';
@@ -50,11 +51,15 @@ import {
   MIN_READABLE_FONT,
   NAME_MIN_ZOOM,
   SHOW_LABELS,
+  conceptsInView,
   nearestConcept,
   overviewAriaLabel,
   zoomForCount,
 } from './overviewModel';
-import type { ConceptBoxes } from './overviewModel';
+import type { ConceptBoxes, Extent } from './overviewModel';
+import { ATTRIBUTE_TEXT, loadAttributes } from './overviewLabels';
+import type { AttributeCache } from './overviewLabels';
+import { MAX_EXPORT_ATTRIBUTE_CARDS, overviewPainter } from './overviewPaint';
 
 /** Lines drawn at most (pairs beyond are left out; the concepts stay). */
 export const OVERVIEW_MAX_LINES = 5000;
@@ -120,7 +125,7 @@ export function useOverviewLayout(
 
 /** The domain-colour dot at the left of a pill, as an image the canvas draws in the node. */
 function pillDotImage(color: string): string {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${PILL.width}" height="${PILL.height}"><circle cx="17" cy="${PILL.height / 2}" r="5" fill="${color}"/></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${PILL.width}" height="${PILL.height}"><circle cx="${PILL.dotX}" cy="${PILL.height / 2}" r="${PILL.dotRadius}" fill="${color}"/></svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
@@ -312,6 +317,12 @@ function overviewLegend(theme: Theme, show: OverviewShow): GraphLegendItem[] {
   ];
 }
 
+/** Said once a picture is saved without the attributes it should have. */
+export const ATTRIBUTES_FAILED_WARNING = 'Some attributes could not be loaded: those cards show names only.';
+
+/** Font size of the smallest text of a concept, per detail; the names of dots have a size of their own. */
+const SMALLEST_TEXT: Record<OverviewShow, number | null> = { dots: null, names: CANVAS_NAME_FONT, attributes: ATTRIBUTE_TEXT.type.size };
+
 /** Positions come with the elements (computed in code), so there is nothing to lay out. */
 const presetLayout = () => {};
 
@@ -442,6 +453,36 @@ export function OverviewView({ overview, onOpenConcept, toolbarProps, ontologyId
     cy.animate({ zoom, pan: { x: width / 2 - target.x * zoom, y: height / 2 - target.y * zoom } } as never, { duration: MOVE_MS, easing: 'ease-out' } as never);
   }, [cy, live]);
 
+  /** Attributes loaded so far, shared by the cards on screen and the picture download. */
+  const attributeCache = useMemo<AttributeCache>(() => new Map(), [overview]);
+  /** Concepts in the area of a picture; null for the whole diagram. */
+  const inPicture = (area: Extent | null) => (area ? conceptsInView(live, area) : overview.names.map((_, i) => i));
+  const png = useGraphPng({
+    cy,
+    view: 'overview',
+    viewLabel: `Overview \u00b7 ${ARRANGE_LABELS[layout?.arrange ?? arrange]}, ${SHOW_LABELS[layout?.show ?? show].toLowerCase()}`,
+    stylesheet,
+    // What a click does means nothing in a file.
+    legend: legend.filter((item) => item.key !== 'open'),
+    // Another arrangement or detail is being laid out: the drawing on screen is the last one.
+    ready: !!layout && count > 0 && layout.arrange === arrange && layout.show === show,
+    smallestText: layout ? SMALLEST_TEXT[layout.show] : null,
+    notice: (area) => {
+      if (layout?.show !== 'attributes') return null;
+      const shown = inPicture(area).length;
+      return shown > MAX_EXPORT_ATTRIBUTE_CARDS
+        ? `Attributes are drawn for ${MAX_EXPORT_ATTRIBUTE_CARDS} concepts or fewer. This picture has ${new Intl.NumberFormat('en').format(shown)}, so its cards show names only.`
+        : null;
+    },
+    prepare: async (area) => {
+      if (!layout) throw new Error('The overview has no layout yet');
+      const indices = layout.show === 'attributes' ? inPicture(area) : [];
+      if (!ontologyId || indices.length === 0 || indices.length > MAX_EXPORT_ATTRIBUTE_CARDS) return { painter: overviewPainter(overview, layout, theme) };
+      const { states, failed } = await loadAttributes(ontologyId, indices.map((i) => overview.names[i]), attributeCache);
+      return { painter: overviewPainter(overview, layout, theme, states), warning: failed ? ATTRIBUTES_FAILED_WARNING : undefined };
+    },
+  });
+
   const choices: ToolbarChoice[] = [
     {
       key: 'arrange',
@@ -469,7 +510,7 @@ export function OverviewView({ overview, onOpenConcept, toolbarProps, ontologyId
   const toolbar = (
     <GraphToolbar
       {...toolbarProps}
-      actions={[...(toolbarProps.actions ?? []), autoArrangeAction]}
+      actions={[...(toolbarProps.actions ?? []), png.action, autoArrangeAction]}
       choices={choices}
       onFit={() => fitGraph(cy, { maxZoom: OVERVIEW_MAX_FIT_ZOOM })}
       onZoomIn={() => zoomBy(cy, ZOOM_STEP)}
@@ -498,13 +539,14 @@ export function OverviewView({ overview, onOpenConcept, toolbarProps, ontologyId
           onCy={setCy}
           ariaLabel={overviewAriaLabel(countText, overview.domains.length, layout?.arrange ?? arrange, layout?.show ?? show)}
           toolbar={toolbar}
-          overlay={layout ? <OverviewLayers cy={cy} overview={overview} layout={layout} live={live} ontologyId={ontologyId} onZoomToCards={zoomToCards} /> : null}
+          overlay={layout ? <OverviewLayers cy={cy} overview={overview} layout={layout} live={live} ontologyId={ontologyId} attributeCache={attributeCache} onZoomToCards={zoomToCards} /> : null}
           maxFitZoom={OVERVIEW_MAX_FIT_ZOOM}
           minFitZoom={minFitZoom}
           fitKey={layout}
           emptyState={<EmptyState Icon={OverviewIcon} title="No concepts to show" />}
         />
       )}
+      {png.dialog}
     </Box>
   );
 }

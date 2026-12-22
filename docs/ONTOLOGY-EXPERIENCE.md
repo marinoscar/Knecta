@@ -311,6 +311,37 @@ The document is checked as it is typed. A mistake is marked on its line with a p
 - **Phone.** One row: a view menu (start from, view, the view's tools, auto-hide), a search button that opens the field in the row, and exit. Zoom at the bottom right, the legend folded, the concept drawer as a bottom sheet, every target 44 px. The "Not connected" shelf is left out below `md`; those concepts stay in Browse and search.
 - **Built from.** `apps/web/src/components/ontologies/business/graphFullscreen.tsx` (the hook, Esc and F, auto-hide), `GraphFullscreenFrame.tsx` (the wrapper), `FullscreenToolbar.tsx`, and `useShellImmersive` (`apps/web/src/components/shell/immersive.ts`). The browser's full screen is requested on the document, not on the wrapper, so menus, tooltips and dialogs (portalled to the body) still show. No new endpoint: the same slice calls as outside full screen.
 
+### 4.16 Download PNG
+
+**Built (#537).** **Download PNG**, in the graph toolbar, saves the diagram as a high definition picture for a deck or a document. It works in the Physical, Domains, Business and Mapping views and in the overview, in the normal toolbar, in full screen and, on a phone, in the toolbar's menu. It is off while the graph is empty or being laid out. Lists have no picture: Browse, Glossary and the list of domains on a phone. Neither has the join graph dialog of the Data Agent.
+
+<table>
+<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-download-png-desktop-light.png" width="420" alt="Download PNG dialog, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-download-png-desktop-dark.png" width="420" alt="Download PNG dialog, desktop, dark"></td></tr>
+<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-download-png-phone-light.png" width="200" alt="Download PNG dialog, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-download-png-phone-dark.png" width="200" alt="Download PNG dialog, phone, dark"></td></tr>
+</table>
+
+| Option | Choices |
+|---|---|
+| **What** | **Whole diagram** (default), everything the graph holds, also what is off screen; or **Current view only**, the area on screen now |
+| **Size** | **4K** (3840 px) or **8K** (7680 px, default), measured on the long edge |
+| **Include title and legend** | On by default: the ontology, view and date above the diagram, the legend below it. Neither covers a concept |
+
+- **What the file shows.** The diagram as arranged now (dragged concepts, expanded groups, Focus, Show, Arrange), in the theme on screen, on its background. Card descriptions or data sources, flags, mapping status, domain titles, names and attributes are all in it, drawn sharp at the file's size. Selection, highlight and fading are left out.
+- **In the overview**, the names over dots are placed again for the size of the file, so more of them fit than on screen (no limit of 60).
+- **File name.** `<ontology>_<view>_<yyyy-mm-dd>_<4k|8k>.png`, where the view is `physical`, `domains`, `business`, `mapping` or `overview`.
+
+<table>
+<tr><td align="center"><b>Large ontology, light</b><br><img src="ux/screenshots/web-ontology-download-png-large-desktop-light.png" width="420" alt="Download PNG notices on a large ontology, desktop, light"></td><td align="center"><b>Large ontology, dark</b><br><img src="ux/screenshots/web-ontology-download-png-large-desktop-dark.png" width="420" alt="Download PNG notices on a large ontology, desktop, dark"></td></tr>
+</table>
+
+| Limit | What happens |
+|---|---|
+| **Small text** | When the whole diagram would draw a concept's smallest text under 9 px, the dialog says so before the download and suggests **Current view only**. The names of dots are not measured |
+| **Attributes** | Drawn for at most 150 concepts in the picture. Above that the dialog says so and the cards carry names only. If attributes cannot be loaded, the file is saved, those cards carry names only and the dialog says so |
+| **8K not possible** | Some browsers, phones most of all, cannot draw a picture that large. The file is then made in 4K and the dialog says so. If 4K fails too, the dialog shows an error and nothing is saved |
+
+The picture is made in the browser: nothing is sent to the server except the request for attributes that are not yet loaded. It has not been tried in Safari or on a real phone.
+
 ## 5. Vocabulary
 
 | Term | Meaning | In Apache Ossie |

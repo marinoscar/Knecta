@@ -23,69 +23,39 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Box, Button, Paper, Skeleton, Typography, alpha, useTheme } from '@mui/material';
 import type { Core, EventObject } from 'cytoscape';
-import { ATTRIBUTES_MAX_CONCEPTS, getConceptAttributes } from '../../../services/businessOntology';
-import type { BusinessOverview, ConceptAttribute } from '../../../services/businessOntology';
+import { ATTRIBUTES_MAX_CONCEPTS } from '../../../services/businessOntology';
+import type { BusinessOverview } from '../../../services/businessOntology';
 import { domainColour } from '../../../theme/brand';
 import { FADED_CLASS, FADED_OPACITY } from '../graph/graphHighlight';
-import { canvasMeasure } from '../graph/graphLabel';
 import { graphFontFamily } from '../graph/graphStyle';
 import { useGraphFullscreenContext } from './graphFullscreen';
 import { ATTRIBUTE_CARD } from './overviewLayout';
-import type { OverviewBlock, OverviewLayout } from './overviewLayout';
+import type { OverviewLayout } from './overviewLayout';
 import {
   CARD_MIN_ZOOM,
   MAX_CARDS_IN_VIEW,
-  MAX_NAMES_IN_VIEW,
-  MAX_NAME_CANDIDATES,
   NAME_MIN_ZOOM,
   cardFooter,
   conceptsInView,
-  clampNameToBlock,
-  cullLabelOptions,
-  cullLabels,
-  fitTitle,
   pickCardRows,
-  titleRoom,
 } from './overviewModel';
-import type { ConceptBoxes, ScreenBox } from './overviewModel';
+import type { ConceptBoxes } from './overviewModel';
+import { ATTRIBUTE_TEXT, NAME_LABEL, TITLE_LABEL, conceptOrder, fetchAttributes, labelMeasures, placeNames, placeTitles } from './overviewLabels';
+import type { AttributeCache, AttributeState, PlacedName, PlacedTitle } from './overviewLabels';
+
+export { NAME_ON_BOX_MIN } from './overviewLabels';
 
 /** Class of a pill or card whose own text is too small: drawn as a block of its domain's colour. */
 export const FAR_CLASS = 'far';
 /** Class of a card whose content the HTML layer draws (the canvas name hides). */
 export const HTML_TEXT_CLASS = 'html-text';
 
-const NAME_FONT = 12;
-const NAME_HEIGHT = 16;
-const NAME_MAX_WIDTH = 168;
-/** A pill or card at least this wide on screen carries its name itself, cut to its width; a smaller one gets a free label, as a dot does. */
-export const NAME_ON_BOX_MIN = 48;
-/** Space kept between a name and the sides of the pill or card it sits on. */
-const NAME_BOX_INSET = 3;
-const TITLE_FONT = 13;
-const TITLE_HEIGHT = 20;
-const COUNT_FONT = 12;
-/** A block narrower than this on screen gets no title. */
-const TITLE_MIN_BLOCK = 44;
-/** The measure can run before the web font has loaded: boxes are sized a little wider than measured. */
-const MEASURE_SLACK = 1.12;
 /** Debounce of the attributes request after the view moved. */
 export const ATTRIBUTES_DEBOUNCE_MS = 200;
 
 const nf = new Intl.NumberFormat('en');
-const conceptsText = (n: number) => `${nf.format(n)} ${n === 1 ? 'concept' : 'concepts'}`;
-
-interface PlacedTitle extends ScreenBox {
-  key: string;
-  name: string;
-  count: string;
-  showCount: boolean;
-  domain: number;
-}
-
-interface PlacedName extends ScreenBox {
-  i: number;
-  faded: boolean;
-}
+/** A name on screen; it fades with its concept. */
+type ShownName = PlacedName & { faded: boolean };
 
 interface PlacedCard {
   i: number;
@@ -97,7 +67,7 @@ interface PlacedCard {
 interface Frame {
   zoom: number;
   titles: PlacedTitle[];
-  names: PlacedName[];
+  names: ShownName[];
   /** Cards whose content is drawn; empty unless `detail`. */
   cards: PlacedCard[];
   /** Concepts in view. */
@@ -105,12 +75,6 @@ interface Frame {
   /** Attribute cards show their content. */
   detail: boolean;
 }
-
-type AttributeState =
-  | { status: 'loading' }
-  | { status: 'ready'; total: number; attributes: ConceptAttribute[] }
-  /** Not a concept the API knows, or the request failed: the name only. */
-  | { status: 'none' };
 
 function isFaded(cy: Core, i: number): boolean {
   const node = cy.getElementById(`o:${i}`) as unknown as { hasClass?: (name: string) => boolean };
@@ -130,13 +94,16 @@ function setConceptClass(cy: Core, name: string, on: boolean): void {
  * `active`, 200 ms after the set last changed, at most 100 names a request;
  * kept until the overview object changes.
  */
-function useConceptAttributes(ontologyId: string | undefined, overview: BusinessOverview, wanted: number[], active: boolean): Map<string, AttributeState> {
-  const cache = useRef(new Map<string, AttributeState>());
-  const owner = useRef(overview);
-  if (owner.current !== overview) {
-    owner.current = overview;
-    cache.current = new Map();
-  }
+function useConceptAttributes(
+  ontologyId: string | undefined,
+  overview: BusinessOverview,
+  wanted: number[],
+  active: boolean,
+  shared: AttributeCache | undefined,
+): AttributeCache {
+  const own = useMemo<AttributeCache>(() => new Map(), [overview]);
+  const cache = useRef(own);
+  cache.current = shared ?? own;
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const key = active && ontologyId ? wanted.join(',') : '';
   const wantedRef = useRef(wanted);
@@ -153,14 +120,8 @@ function useConceptAttributes(ontologyId: string | undefined, overview: Business
       if (missing.length === 0) return;
       for (const name of missing) map.set(name, { status: 'loading' });
       rerender();
-      getConceptAttributes(ontologyId, missing)
-        .then((res) => {
-          const got = new Map(res.items.map((item) => [item.concept, item]));
-          for (const name of missing) {
-            const item = got.get(name);
-            map.set(name, item ? { status: 'ready', total: item.total, attributes: item.attributes } : { status: 'none' });
-          }
-        })
+      fetchAttributes(ontologyId, missing)
+        .then((got) => got.forEach((state, name) => map.set(name, state)))
         .catch(() => {
           // The view keeps working: these cards show their name only.
           for (const name of missing) map.set(name, { status: 'none' });
@@ -177,51 +138,52 @@ function useConceptAttributes(ontologyId: string | undefined, overview: Business
 
 /** The content of one attribute card at zoom 1 (the layer scales it). */
 export function AttributeCardBody({ name, state, linked }: { name: string; state: AttributeState | undefined; linked: boolean }) {
+  const text = ATTRIBUTE_TEXT;
   const picked = state?.status === 'ready' ? pickCardRows(state.attributes, state.total) : null;
   return (
     <Box
       sx={{
         width: ATTRIBUTE_CARD.width,
         height: ATTRIBUTE_CARD.height,
-        px: '12px',
-        py: '10px',
+        px: `${text.paddingX}px`,
+        py: `${text.paddingY}px`,
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
       }}
     >
-      <Typography component="p" data-part="name" noWrap sx={{ fontSize: 13, fontWeight: 600, lineHeight: '18px', color: 'text.primary' }}>
+      <Typography component="p" data-part="name" noWrap sx={{ fontSize: text.name.size, fontWeight: text.name.weight, lineHeight: `${text.name.lineHeight}px`, color: 'text.primary' }}>
         {name}
       </Typography>
       {state?.status === 'loading' && <Skeleton variant="text" width="70%" sx={{ mt: '6px', fontSize: 12 }} />}
       {picked && state?.status === 'ready' && (
         <>
-          <Box component="ul" sx={{ listStyle: 'none', m: 0, mt: '6px', p: 0, flex: '1 1 0', minHeight: 0 }}>
+          <Box component="ul" sx={{ listStyle: 'none', m: 0, mt: `${text.rowsTop}px`, p: 0, flex: '1 1 0', minHeight: 0 }}>
             {picked.rows.map((row) => (
-              <Box component="li" key={row.name} sx={{ display: 'flex', alignItems: 'center', gap: '6px', height: 20, minWidth: 0 }}>
+              <Box component="li" key={row.name} sx={{ display: 'flex', alignItems: 'center', gap: `${text.row.gap}px`, height: text.row.height, minWidth: 0 }}>
                 {row.identifier && (
                   <Box
                     component="span"
                     sx={{
                       flex: 'none',
-                      px: '4px',
-                      borderRadius: '4px',
+                      px: `${text.badge.paddingX}px`,
+                      borderRadius: `${text.badge.radius}px`,
                       border: 1,
                       borderColor: 'primary.main',
                       color: 'primary.main',
-                      fontSize: 9.5,
-                      fontWeight: 700,
-                      lineHeight: '13px',
+                      fontSize: text.badge.size,
+                      fontWeight: text.badge.weight,
+                      lineHeight: `${text.badge.lineHeight}px`,
                     }}
                   >
                     ID
                   </Box>
                 )}
-                <Typography component="span" noWrap sx={{ flex: '1 1 auto', minWidth: 0, fontSize: 12, lineHeight: '20px', color: 'text.primary' }}>
+                <Typography component="span" noWrap sx={{ flex: '1 1 auto', minWidth: 0, fontSize: text.row.size, lineHeight: `${text.row.height}px`, color: 'text.primary' }}>
                   {row.name}
                 </Typography>
                 {row.valueType && (
-                  <Typography component="span" noWrap sx={{ flex: '0 1 auto', maxWidth: '45%', fontSize: 11, lineHeight: '20px', color: 'text.secondary' }}>
+                  <Typography component="span" noWrap sx={{ flex: '0 1 auto', maxWidth: `${text.type.share * 100}%`, fontSize: text.type.size, lineHeight: `${text.row.height}px`, color: 'text.secondary' }}>
                     {row.valueType}
                   </Typography>
                 )}
@@ -232,14 +194,14 @@ export function AttributeCardBody({ name, state, linked }: { name: string; state
             component="p"
             data-part="footer"
             noWrap
-            sx={{ flex: 'none', fontSize: 11.5, lineHeight: '18px', fontWeight: linked ? 400 : 600, color: linked ? 'text.secondary' : 'warning.main' }}
+            sx={{ flex: 'none', fontSize: text.footer.size, lineHeight: `${text.footer.lineHeight}px`, fontWeight: linked ? 400 : 600, color: linked ? 'text.secondary' : 'warning.main' }}
           >
             {cardFooter(state.total, picked.more, linked)}
           </Typography>
         </>
       )}
       {state?.status === 'none' && !linked && (
-        <Typography component="p" data-part="footer" noWrap sx={{ mt: 'auto', fontSize: 11.5, lineHeight: '18px', fontWeight: 600, color: 'warning.main' }}>
+        <Typography component="p" data-part="footer" noWrap sx={{ mt: 'auto', fontSize: text.footer.size, lineHeight: `${text.footer.lineHeight}px`, fontWeight: 600, color: 'warning.main' }}>
           Not connected
         </Typography>
       )}
@@ -255,11 +217,13 @@ export interface OverviewLayersProps {
   live: ConceptBoxes;
   /** For the attributes of the cards; without it the cards show names only. */
   ontologyId?: string;
+  /** Attributes already loaded, shared with the picture download; without it the layers keep their own. */
+  attributeCache?: AttributeCache;
   /** "Zoom in" of the notice: bring 60 concepts or fewer into view. */
   onZoomToCards: () => void;
 }
 
-export function OverviewLayers({ cy, overview, layout, live, ontologyId, onZoomToCards }: OverviewLayersProps) {
+export function OverviewLayers({ cy, overview, layout, live, ontologyId, attributeCache, onZoomToCards }: OverviewLayersProps) {
   const theme = useTheme();
   const mode = theme.palette.mode;
   const font = graphFontFamily(theme);
@@ -268,19 +232,8 @@ export function OverviewLayers({ cy, overview, layout, live, ontologyId, onZoomT
   const show = layout.show;
   const fullscreen = !!useGraphFullscreenContext()?.active;
 
-  /** Concepts by importance: most connected first, then by name. */
-  const order = useMemo(
-    () => Array.from({ length: overview.names.length }, (_, i) => i).sort((a, b) => (overview.degree[b] ?? 0) - (overview.degree[a] ?? 0) || a - b),
-    [overview],
-  );
-  const measures = useMemo(
-    () => ({
-      name: canvasMeasure(`600 ${NAME_FONT}px ${font}`, NAME_FONT),
-      title: canvasMeasure(`700 ${TITLE_FONT}px ${font}`, TITLE_FONT),
-      count: canvasMeasure(`400 ${COUNT_FONT}px ${font}`, COUNT_FONT),
-    }),
-    [font],
-  );
+  const order = useMemo(() => conceptOrder(overview), [overview]);
+  const measures = useMemo(() => labelMeasures(font), [font]);
   /** Width of each name, measured once. */
   const nameWidths = useMemo(() => new Map<number, number>(), [overview, measures]);
 
@@ -289,9 +242,6 @@ export function OverviewLayers({ cy, overview, layout, live, ontologyId, onZoomT
     let handle = 0;
     let far: boolean | null = null;
     let htmlText: boolean | null = null;
-    const n = overview.names.length;
-    const blocks: OverviewBlock[] = layout.unconnected ? [...layout.blocks, layout.unconnected] : layout.blocks;
-    const blockOf = new Map(layout.blocks.map((b) => [b.domain, b]));
 
     const update = () => {
       handle = 0;
@@ -311,66 +261,15 @@ export function OverviewLayers({ cy, overview, layout, live, ontologyId, onZoomT
         setConceptClass(cy, HTML_TEXT_CLASS, detail);
       }
 
-      // Domain titles: above the top-left corner of each block; a title may run
-      // up to the next title of its row, loses its count first, then is cut.
-      const shown = blocks
-        .map((b) => ({ b, left: b.x * zoom + pan.x, top: b.y * zoom + pan.y - TITLE_HEIGHT - 2, blockWidth: b.w * zoom }))
-        .filter((t) => t.blockWidth >= TITLE_MIN_BLOCK);
-      const titleCandidates: PlacedTitle[] = [];
-      shown.forEach((t, index) => {
-        if (t.top > height || t.top + TITLE_HEIGHT < 0 || t.left > width) return;
-        const room = titleRoom(shown, index);
-        if (room < TITLE_MIN_BLOCK) return;
-        const name = t.b.name.toUpperCase();
-        const count = conceptsText(t.b.count);
-        // Letter spacing of the title adds about 0.5 px a letter.
-        const nameWidth = Math.ceil((measures.title(name) + name.length * 0.5) * MEASURE_SLACK) + 2;
-        const fit = fitTitle(nameWidth, Math.ceil(measures.count(count) * MEASURE_SLACK) + 2, room);
-        if (t.left + fit.width < 0) return;
-        titleCandidates.push({ key: `t:${t.b.domain}`, left: t.left, top: t.top, width: fit.width, height: TITLE_HEIGHT, name, count, showCount: fit.showCount, domain: t.b.domain });
-      });
-      const titles = cullLabels(titleCandidates, [], titleCandidates.length);
-
-      // Names at a fixed size: most connected first, the ones that fit, each
-      // centred on its concept and kept inside its own block.
-      let names: PlacedName[] = [];
-      if (show === 'dots' || isFar) {
-        const visible = new Uint8Array(n);
-        for (const i of inView) visible[i] = 1;
-        const candidates: PlacedName[][] = [];
-        for (const i of order) {
-          if (!visible[i]) continue;
-          if (candidates.length >= MAX_NAME_CANDIDATES) break;
-          let textWidth = nameWidths.get(i);
-          if (textWidth === undefined) {
-            textWidth = Math.min(NAME_MAX_WIDTH, Math.ceil(measures.name(overview.names[i]) * MEASURE_SLACK) + 10);
-            nameWidths.set(i, textWidth);
-          }
-          const sx = live.x[i] * zoom + pan.x;
-          const sy = live.y[i] * zoom + pan.y;
-          const d = overview.domain[i];
-          const drawn = show === 'dots' ? 0 : live.w[i] * zoom;
-          let nameWidth = textWidth;
-          let left: number | null;
-          if (drawn >= NAME_ON_BOX_MIN) {
-            // On its pill or card: never wider than the box, cut with an ellipsis.
-            nameWidth = Math.min(textWidth, Math.floor(drawn) - 2 * NAME_BOX_INSET);
-            left = sx - nameWidth / 2;
-          } else {
-            const own = layout.linked[i] === 1 || !layout.unconnected ? blockOf.get(d) : layout.unconnected;
-            // A concept dragged out of its block keeps its name on itself.
-            const inside = own && live.x[i] >= own.x && live.x[i] <= own.x + own.w && live.y[i] >= own.y && live.y[i] <= own.y + own.h;
-            left = clampNameToBlock(sx, textWidth, inside ? { left: own.x * zoom + pan.x, width: own.w * zoom } : null, layout.hubs[d] === i);
-          }
-          if (left === null) continue;
-          const at = left;
-          const box = (top: number): PlacedName => ({ i, left: at, top, width: nameWidth, height: NAME_HEIGHT, faded: false });
-          const half = (live.h[i] * zoom) / 2;
-          // Above a dot, else below it; over the block a pill or card has become.
-          candidates.push(show === 'dots' ? [box(sy - half - NAME_HEIGHT - 2), box(sy + half + 2)] : [box(sy - NAME_HEIGHT / 2)]);
-        }
-        names = cullLabelOptions(candidates, titles, MAX_NAMES_IN_VIEW).map((name) => ({ ...name, faded: isFaded(cy, name.i) }));
-      }
+      const view = { zoom, pan, width, height };
+      const titles = placeTitles(layout, view, measures);
+      const names: ShownName[] =
+        show === 'dots' || isFar
+          ? placeNames({ overview, layout, boxes: live, show, view, inView, order, occupied: titles, measures, widths: nameWidths }).map((name) => ({
+              ...name,
+              faded: isFaded(cy, name.i),
+            }))
+          : [];
 
       const cards: PlacedCard[] = detail
         ? inView.map((i) => ({
@@ -411,9 +310,9 @@ export function OverviewLayers({ cy, overview, layout, live, ontologyId, onZoomT
   }, [cy, overview, layout, live, show, order, measures, nameWidths]);
 
   const wanted = useMemo(() => (frame?.detail ? frame.cards.map((c) => c.i) : []), [frame]);
-  const attributes = useConceptAttributes(ontologyId, overview, wanted, !!frame?.detail);
+  const attributes = useConceptAttributes(ontologyId, overview, wanted, !!frame?.detail, attributeCache);
 
-  const surface = alpha(theme.palette.background.default, 0.82);
+  const surface = alpha(theme.palette.background.default, NAME_LABEL.surface);
   const hoverName = hover ? overview.names[hover.i] : undefined;
   const hoverDomain = hover ? overview.domains[overview.domain[hover.i]] : undefined;
 
@@ -442,14 +341,14 @@ export function OverviewLayers({ cy, overview, layout, live, ontologyId, onZoomT
               position: 'absolute',
               left: 0,
               top: 0,
-              height: NAME_HEIGHT,
-              px: '4px',
-              borderRadius: '4px',
+              height: NAME_LABEL.height,
+              px: `${NAME_LABEL.paddingX}px`,
+              borderRadius: `${NAME_LABEL.radius}px`,
               bgcolor: surface,
               color: 'text.primary',
-              fontSize: NAME_FONT,
-              fontWeight: 600,
-              lineHeight: `${NAME_HEIGHT}px`,
+              fontSize: NAME_LABEL.size,
+              fontWeight: NAME_LABEL.weight,
+              lineHeight: `${NAME_LABEL.height}px`,
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
@@ -467,11 +366,11 @@ export function OverviewLayers({ cy, overview, layout, live, ontologyId, onZoomT
               position: 'absolute',
               left: 0,
               top: 0,
-              height: TITLE_HEIGHT,
+              height: TITLE_LABEL.height,
               display: 'flex',
               alignItems: 'baseline',
-              gap: '8px',
-              lineHeight: `${TITLE_HEIGHT}px`,
+              gap: `${TITLE_LABEL.gap}px`,
+              lineHeight: `${TITLE_LABEL.height}px`,
               whiteSpace: 'nowrap',
               overflow: 'hidden',
             }}
@@ -479,13 +378,13 @@ export function OverviewLayers({ cy, overview, layout, live, ontologyId, onZoomT
           >
             <Box
               component="span"
-              sx={{ flex: '0 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', fontSize: TITLE_FONT, fontWeight: 700, letterSpacing: '0.5px' }}
+              sx={{ flex: '0 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', fontSize: TITLE_LABEL.size, fontWeight: TITLE_LABEL.weight, letterSpacing: `${TITLE_LABEL.letterSpacing}px` }}
               style={{ color: title.domain >= 0 ? domainColour(mode, title.domain) : theme.palette.text.secondary }}
             >
               {title.name}
             </Box>
             {title.showCount && (
-              <Box component="span" sx={{ flex: 'none', fontSize: COUNT_FONT, color: 'text.secondary' }}>
+              <Box component="span" sx={{ flex: 'none', fontSize: TITLE_LABEL.countSize, color: 'text.secondary' }}>
                 {title.count}
               </Box>
             )}

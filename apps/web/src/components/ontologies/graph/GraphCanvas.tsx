@@ -25,6 +25,7 @@ import { useGraphFullscreenContext } from '../business/graphFullscreen';
 import cytoscape from 'cytoscape';
 import type { Core, ElementDefinition, EventObject, StylesheetJson } from 'cytoscape';
 import { applyHighlight } from './graphHighlight';
+import { SWATCH, SWATCH_ARROW, cutSwatchPoints, swatchBox, swatchDash } from './legendSwatch';
 
 export const GRAPH_MIN_ZOOM = 0.08;
 export const GRAPH_MAX_ZOOM = 3;
@@ -109,67 +110,51 @@ export function fitView(cy: Core, maxZoom?: number, minZoom?: number): void {
   }
 }
 
+const svgPoints = (points: ReadonlyArray<readonly [number, number]>) => points.map((p) => p.join(',')).join(' ');
+
 function Swatch({ swatch }: { swatch: LegendSwatch }) {
+  const { width, height } = SWATCH[swatch.type];
+  const dash = swatchDash(swatch).join(' ') || undefined;
+  const svg = { width, height, viewBox: `0 0 ${width} ${height}`, 'aria-hidden': true, focusable: 'false' } as const;
   if (swatch.type === 'dot') {
     return (
-      <svg width={12} height={12} viewBox="0 0 12 12" aria-hidden focusable="false">
-        <circle cx={6} cy={6} r={4.5} fill={swatch.hollow ? 'none' : swatch.color} stroke={swatch.color} strokeWidth={1.5} />
+      <svg {...svg}>
+        <circle
+          cx={width / 2}
+          cy={height / 2}
+          r={SWATCH.dot.radius}
+          fill={swatch.hollow ? 'none' : swatch.color}
+          stroke={swatch.color}
+          strokeWidth={SWATCH.dot.stroke}
+        />
       </svg>
     );
   }
   if (swatch.type === 'edge') {
+    const { start, end, arrowStart, stroke } = SWATCH.edge;
     return (
-      <svg width={26} height={12} viewBox="0 0 26 12" aria-hidden focusable="false">
+      <svg {...svg}>
         <line
-          x1={1}
-          y1={6}
-          x2={swatch.arrow ? 19 : 25}
-          y2={6}
+          x1={start}
+          y1={height / 2}
+          x2={swatch.arrow ? arrowStart : end}
+          y2={height / 2}
           stroke={swatch.color}
-          strokeWidth={2}
-          strokeDasharray={swatch.dashed ? '4 3' : swatch.dotted ? '1.5 2.5' : undefined}
+          strokeWidth={stroke}
+          strokeDasharray={dash}
         />
-        {swatch.arrow && <polygon points="18,2 25,6 18,10" fill={swatch.color} />}
+        {swatch.arrow && <polygon points={svgPoints(SWATCH_ARROW)} fill={swatch.color} />}
       </svg>
     );
   }
-  const inset = swatch.borderWidth / 2;
-  const w = 26 - swatch.borderWidth;
-  const h = 14 - swatch.borderWidth;
-  const cut = 4;
+  const { x, y, w, h } = swatchBox(swatch.borderWidth);
+  const paint = { fill: swatch.fill, stroke: swatch.borderColor, strokeWidth: swatch.borderWidth, strokeDasharray: dash };
   return (
-    <svg width={26} height={14} viewBox="0 0 26 14" aria-hidden focusable="false">
-      {swatch.shape === 'round' || swatch.shape === 'pill' ? (
-        <rect
-          x={inset}
-          y={inset}
-          width={w}
-          height={h}
-          rx={swatch.shape === 'pill' ? h / 2 : 3}
-          fill={swatch.fill}
-          stroke={swatch.borderColor}
-          strokeWidth={swatch.borderWidth}
-          strokeDasharray={swatch.dashed ? '3 2' : undefined}
-        />
+    <svg {...svg}>
+      {swatch.shape === 'cut' ? (
+        <polygon points={svgPoints(cutSwatchPoints(swatch.borderWidth))} {...paint} />
       ) : (
-        <polygon
-          points={[
-            [inset + cut, inset],
-            [inset + w - cut, inset],
-            [inset + w, inset + cut],
-            [inset + w, inset + h - cut],
-            [inset + w - cut, inset + h],
-            [inset + cut, inset + h],
-            [inset, inset + h - cut],
-            [inset, inset + cut],
-          ]
-            .map((p) => p.join(','))
-            .join(' ')}
-          fill={swatch.fill}
-          stroke={swatch.borderColor}
-          strokeWidth={swatch.borderWidth}
-          strokeDasharray={swatch.dashed ? '3 2' : undefined}
-        />
+        <rect x={x} y={y} width={w} height={h} rx={swatch.shape === 'pill' ? h / 2 : SWATCH.node.radius} {...paint} />
       )}
     </svg>
   );

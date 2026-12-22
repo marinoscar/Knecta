@@ -29,8 +29,9 @@ export const CARD = {
   title: { size: 15, weight: 600, lineHeight: 1.3, maxLines: 2 },
   body: { size: 12.5, weight: 400, lineHeight: 1.4, maxLines: 2 },
   source: { size: 11.5, weight: 400, lineHeight: 1.45, maxLines: 2 },
-  chips: { height: 22, gap: 6 },
-  status: { size: 12.5, weight: 500, lineHeight: 1.4 },
+  chips: { height: 22, gap: 6, size: 11.5, paddingX: 8, iconSize: 12, iconGap: 3, maxWidth: 140, tint: 0.14 },
+  calculated: { size: 11, lineHeight: 18, paddingX: 6, iconSize: 12, iconGap: 2, gap: 8 },
+  status: { size: 12.5, weight: 500, lineHeight: 1.4, dot: 9, dotBorder: 1.5, gap: 6 },
   gap: 4,
 } as const;
 
