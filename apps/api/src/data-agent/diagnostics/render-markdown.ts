@@ -382,7 +382,9 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
   // ── Model calls ──
   out.push('## Model calls', '');
   if (!Array.isArray(bundle.llmCalls)) {
-    out.push('The traces of this message were deleted (retention): prompts and responses are no longer stored.', '');
+    const when = bundle.llmCalls.purgedAt ? ` on ${bundle.llmCalls.purgedAt}` : '';
+    const after = bundle.llmCalls.retentionDays ? ` after ${bundle.llmCalls.retentionDays} days` : '';
+    out.push(`The traces of this message were deleted${when}${after} (retention): prompts and responses are no longer stored.`, '');
   } else if (bundle.llmCalls.length === 0) {
     out.push('No model call.', '');
   } else {

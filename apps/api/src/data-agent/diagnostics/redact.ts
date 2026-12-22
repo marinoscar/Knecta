@@ -1241,7 +1241,7 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
     },
     research: bundle.research ? redactResearch(r, bundle.research, addedByReflection, queries) : null,
     toolCalls: bundle.toolCalls.map((t) => ({ ...t, args: r.toolArgs(t.name, t.args) })),
-    llmCalls: Array.isArray(bundle.llmCalls) ? bundle.llmCalls.map((c) => redactCall(r, c)) : { purged: true },
+    llmCalls: Array.isArray(bundle.llmCalls) ? bundle.llmCalls.map((c) => redactCall(r, c)) : { ...bundle.llmCalls },
     feedback: bundle.feedback.map((f) => ({ ...f, comment: r.omit(f.comment) })),
     signals: bundle.signals.map((s) => ({ ...s })),
     answer: { text: answerText, chars: bundle.answer.chars },
