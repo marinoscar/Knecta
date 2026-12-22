@@ -15,6 +15,7 @@ import { useNotifications } from '../contexts/NotificationContext';
 import { getHomeSummary } from '../services/api';
 import type { HomeOntology, HomeSetup } from '../types';
 import { ChatsPage } from './ChatsPage';
+import { useChatListPreference } from '../components/data-agent/chatListPreference';
 import { readInsightsPrefs, useInsightsUserId, writeInsightsPrefs } from '../components/data-agent/insightsPrefs';
 import { focusInsightsFinding, focusInsightsSql } from '../components/data-agent/insightsFocus';
 import { useDataAgent } from '../hooks/useDataAgent';
@@ -163,6 +164,22 @@ export default function DataAgentPage() {
   const [setup, setSetup] = useState<HomeSetup | null>(null);
   // The ontologies the Chats page offers as filter chips (the summary's ready ontologies).
   const [summaryOntologies, setSummaryOntologies] = useState<HomeOntology[] | null>(null);
+  // The chat list beside a chat, hidden or shown. After the user's toggle the focus moves
+  // to the button that undoes it (never on first load).
+  const { chatListCollapsed, toggleChatListCollapsed } = useChatListPreference();
+  const hideChatListButtonRef = useRef<HTMLButtonElement>(null);
+  const showChatListButtonRef = useRef<HTMLButtonElement>(null);
+  const chatListToggledByUser = useRef(false);
+  const handleToggleChatList = useCallback(() => {
+    chatListToggledByUser.current = true;
+    toggleChatListCollapsed();
+  }, [toggleChatListCollapsed]);
+  useEffect(() => {
+    if (!chatListToggledByUser.current) return;
+    chatListToggledByUser.current = false;
+    (chatListCollapsed ? showChatListButtonRef : hideChatListButtonRef).current?.focus();
+  }, [chatListCollapsed]);
+
   const summaryRequest = useRef(0);
   const refreshSummary = useCallback(async () => {
     const request = ++summaryRequest.current;
@@ -340,6 +357,9 @@ export default function DataAgentPage() {
   }, [isStreaming, isLargeScreen]);
 
   const noChatOpen = !chatId;
+  // The chat list beside a chat can be hidden (from `md` up). With no chat open there is
+  // no header to bring it back from, so it stays.
+  const listHidden = hasRail && chatListCollapsed && !noChatOpen;
   const needsSetup = noChatOpen && setupState === 'not_ready';
   // `/agent` with no chat open is the Chats history page (#405), on every width, unless
   // no ontology is ready yet (first-run guidance instead). It is an ordinary padded page
@@ -376,7 +396,7 @@ export default function DataAgentPage() {
       }}
     >
       {/* The chat list: a rail from `md` up */}
-      {hasRail && (
+      {hasRail && !listHidden && (
         <ChatSidebar
           chats={chats}
           activeChatId={chatId}
@@ -384,6 +404,8 @@ export default function DataAgentPage() {
           onDeleteChat={handleDeleteChat}
           onRenameChat={renameChat}
           isLoading={chatsLoading}
+          onCollapse={noChatOpen ? undefined : handleToggleChatList}
+          collapseButtonRef={hideChatListButtonRef}
         />
       )}
 
@@ -436,6 +458,9 @@ export default function DataAgentPage() {
               onAnswerNow={answerNow}
               answerNowState={answerNowState}
               onViewFindingQueries={handleViewFindingQueries}
+              chatListCollapsed={listHidden}
+              onShowChatList={listHidden ? handleToggleChatList : undefined}
+              showChatListButtonRef={showChatListButtonRef}
             />
             {/* Input area - pinned to the bottom, under the thread (which alone scrolls) */}
             <Box sx={{ flex: 'none' }}>
