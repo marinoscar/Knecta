@@ -6,6 +6,7 @@
  */
 import request from 'supertest';
 import { randomBytes } from 'crypto';
+import { Prisma } from '@prisma/client';
 import { TestContext, createTestApp, closeTestApp } from './helpers/test-app.helper';
 import { resetPrismaMock, mockPrismaTransaction } from './mocks/prisma.mock';
 import { setupBaseMocks } from './fixtures/mock-setup.helper';
@@ -15,6 +16,7 @@ import { shopModel } from '../src/semantic-models/elements/__tests__/fixtures';
 import { validateAndFixModel } from '../src/semantic-models/agent/validation/structural-validator';
 import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-document';
 import { toYaml } from '../src/semantic-models/agent/osi/yaml-serializer';
+import { BULK_TRANSACTION_OPTIONS } from '../src/semantic-models/elements/element-batch';
 
 const id = '123e4567-e89b-12d3-a456-426614174323';
 const connectionId = '123e4567-e89b-12d3-a456-426614174001';
@@ -150,6 +152,28 @@ describe('Semantic model import, validate and export (Integration)', () => {
       expect(audit[0].data).toMatchObject({ actorUserId: user.id, targetType: 'semantic_model', targetId: id });
       expect(audit[0].data.meta).toMatchObject({ mode: 'replace', format: 'yaml', removed: 3, added: 0, changed: 0 });
       expect(JSON.stringify(audit[0].data.meta)).not.toMatch(/db\.public|ANSI_SQL|Revenue/);
+    });
+  });
+
+  describe('a timed-out transaction (#533)', () => {
+    it('answers 503 BULK_TIMEOUT over HTTP and audits nothing', async () => {
+      const user = await createMockContributorUser(context);
+      context.prismaMock.$transaction.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('Transaction already closed', { code: 'P2028', clientVersion: 'test' }),
+      );
+      const doc = storedShop();
+      doc.semantic_model[0].datasets.pop();
+      const res = await request(server())
+        .post(`/api/semantic-models/${id}/import`)
+        .set(authHeader(user.accessToken))
+        .set('If-Match', '3')
+        .send({ document: toYaml(doc), mode: 'replace' })
+        .expect(503);
+      expect(res.body.code).toBe('BULK_TIMEOUT');
+      expect(context.prismaMock.$transaction).toHaveBeenCalledWith(expect.any(Function), BULK_TRANSACTION_OPTIONS);
+      expect(context.prismaMock.auditEvent.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ action: 'semantic_model.imported' }) }),
+      );
     });
   });
 

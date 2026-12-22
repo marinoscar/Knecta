@@ -5,6 +5,7 @@
 import { createPersistNode } from '../nodes/persist-model';
 import { createFailRunNode } from '../nodes/fail-run';
 import { isRunCancelled, RunCancelledError } from '../run-cancellation';
+import { BULK_TRANSACTION_OPTIONS } from '../../elements/element-batch';
 
 function prismaWithStatus(status: string) {
   const tx = {
@@ -56,6 +57,12 @@ describe('run cancellation (SMQ.14)', () => {
     prisma.$transaction.mockRejectedValueOnce(new Error('db down'));
     await expect(createPersistNode(prisma as any)(state)).rejects.toThrow('db down');
     expect(new RunCancelledError('x')).toBeInstanceOf(Error);
+  });
+
+  it('persist_model gives its transaction the bulk limits (#533)', async () => {
+    const { prisma } = prismaWithStatus('cancelled');
+    await createPersistNode(prisma as any)(state);
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), BULK_TRANSACTION_OPTIONS);
   });
 
   it('fail_run leaves a cancelled run cancelled', async () => {
