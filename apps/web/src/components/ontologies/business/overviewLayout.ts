@@ -64,7 +64,7 @@ export const DOT_MAX = 14;
 /** Cell of a dot in the grid and flow arrangements. */
 export const DOT_CELL = 20;
 /** A pill (detail `names`): the drawn box, in the cell the layout reserves. */
-export const PILL = { width: 176, height: 36, cellWidth: 196, cellHeight: 52 } as const;
+export const PILL = { width: 176, height: 36, cellWidth: 196, cellHeight: 52, dotX: 17, dotRadius: 5 } as const;
 /** A card (detail `attributes`): the drawn box, in the cell the layout reserves. */
 export const ATTRIBUTE_CARD = { width: 176, height: 148, cellWidth: 196, cellHeight: 172 } as const;
 /** Space between a block's border and its cells. */

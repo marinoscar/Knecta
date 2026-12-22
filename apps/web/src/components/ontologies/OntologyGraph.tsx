@@ -12,9 +12,10 @@ import { EmptyState } from '../../ui';
 import { buildElements, countElements, countText, legendEntries } from './graph/graphModel';
 import type { GraphFocus } from './graph/graphModel';
 import { GraphCanvas } from './graph/GraphCanvas';
-import { buildGraphLegend, buildGraphStylesheet, graphFontFamily, toCardElements } from './graph/graphStyle';
+import { buildGraphLegend, buildGraphStylesheet, graphFontFamily, smallestCardText, toCardElements } from './graph/graphStyle';
 import { runSchemaLayout } from './graph/graphLayout';
 import { centreOnNode, fitGraph, zoomBy, ZOOM_STEP } from './graph/graphCamera';
+import { useGraphPng } from './graph/useGraphPng';
 import { GraphToolbar } from './business/GraphToolbar';
 import type { GraphToolbarProps } from './business/GraphToolbar';
 
@@ -36,6 +37,8 @@ interface OntologyGraphProps {
   toolbar?: boolean;
   /** Extra toolbar settings, such as the view switch of the ontology page. */
   toolbarProps?: Partial<Pick<GraphToolbarProps, 'view' | 'onViewChange' | 'views' | 'entry' | 'onEntryChange' | 'availableEntries'>>;
+  /** Offer "Download PNG" in the toolbar. Default true. */
+  downloadable?: boolean;
   /**
    * Select (and centre) this node from outside, such as "Related datasets"
    * in the inspector. Undefined leaves the selection to taps.
@@ -89,6 +92,7 @@ export function OntologyGraph({
   showMetrics = true,
   toolbar = true,
   toolbarProps,
+  downloadable = true,
   selectedNodeId,
   onSelectionChange,
 }: OntologyGraphProps) {
@@ -133,6 +137,16 @@ export function OntologyGraph({
   const elements = useMemo(() => toCardElements(model, fontFamily), [model, fontFamily]);
   const stylesheet = useMemo(() => buildGraphStylesheet(theme), [theme]);
   const legend = useMemo(() => buildGraphLegend(legendEntries(model), theme), [model, theme]);
+
+  const png = useGraphPng({
+    cy,
+    view: 'physical',
+    viewLabel: 'Physical view',
+    stylesheet,
+    legend,
+    ready: elements.some((el) => el.group === 'nodes'),
+    smallestText: smallestCardText(elements),
+  });
 
   const counts = countElements(model);
   const ariaLabel = `Ontology graph: ${plural(counts.datasets, 'dataset')}, ${plural(counts.metrics, 'metric')}, ${plural(counts.joins, 'join')}`;
@@ -257,95 +271,99 @@ export function OntologyGraph({
   );
 
   return (
-    <GraphCanvas
-      elements={elements}
-      stylesheet={stylesheet}
-      layout={runSchemaLayout}
-      legend={legend}
-      legendPlacement={toolbar ? 'bottom-left' : 'top-right'}
-      onNodeTap={handleNodeTap}
-      onBackgroundTap={() => select(null)}
-      selectedId={selected}
-      onNodeDoubleTap={handleDoubleTap}
-      onCy={handleCy}
-      ariaLabel={ariaLabel}
-      toolbar={
-        toolbar ? (
-          <GraphToolbar
-            view="physical"
-            views={['physical']}
-            {...toolbarProps}
-            search={search}
-            onFit={() => fitGraph(cy)}
-            onZoomIn={() => zoomBy(cy, ZOOM_STEP)}
-            onZoomOut={() => zoomBy(cy, 1 / ZOOM_STEP)}
-            actions={[
-              ...(focusAvailable
-                ? [
-                    {
-                      key: 'focus',
-                      label: focus ? 'Leave focus' : selected ? 'Focus on the selection' : 'Focus (select a node first)',
-                      Icon: FocusIcon,
-                      pressed: !!focus,
-                      disabled: !focus && !selected,
-                      onClick: () => setFocus(focus ? null : selected ? { nodeId: selected, depth: 1 } : null),
-                    },
-                  ]
-                : []),
-              { key: 'relayout', label: 'Re-arrange', Icon: RelayoutIcon, onClick: relayout },
-              {
-                key: 'join-labels',
-                label: 'Join labels',
-                Icon: JoinLabelIcon,
-                pressed: showJoinLabels,
-                onClick: () => setShowJoinLabels((v) => !v),
-              },
-            ]}
-            countText={countText(counts, { showMetrics })}
-          />
-        ) : undefined
-      }
-      overlay={
-        <>
-          {focus && (
-            <Box sx={{ position: 'absolute', top: 8, left: 8, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', zIndex: 1, maxWidth: 'calc(100% - 16px)' }}>
-              <Chip
-                size="small"
-                icon={<FocusIcon aria-hidden />}
-                label={`Focused on ${focusLabel}`}
-                onDelete={() => setFocus(null)}
-                sx={{ bgcolor: alpha(theme.palette.background.paper, 0.92), border: 1, borderColor: 'divider', maxWidth: 320 }}
-              />
-              <ToggleButtonGroup
-                size="small"
-                exclusive
-                value={focus.depth}
-                onChange={(_e, next: 1 | 2 | null) => next && setFocus({ ...focus, depth: next })}
-                aria-label="Hops around the focused node"
-                sx={{ bgcolor: alpha(theme.palette.background.paper, 0.92) }}
-              >
-                <ToggleButton value={1} aria-label="1 hop" sx={{ py: 0.25, px: 1, minWidth: 32 }}>
-                  1
-                </ToggleButton>
-                <ToggleButton value={2} aria-label="2 hops" sx={{ py: 0.25, px: 1, minWidth: 32 }}>
-                  2
-                </ToggleButton>
-              </ToggleButtonGroup>
-            </Box>
-          )}
-          {hover ? (
-          <Paper role="tooltip" elevation={6} sx={{ position: 'absolute', left: hover.x + 14, top: hover.y + 14, p: 1.25, maxWidth: 320, pointerEvents: 'none', zIndex: 2 }}>
-            {hover.name && <Typography variant="subtitle2">{hover.name}</Typography>}
-            {(hover.fromColumns.length > 0 || hover.toColumns.length > 0) && (
-              <Typography variant="body2" sx={{ fontFamily: 'monospace', wordBreak: 'break-word' }}>
-                {hover.fromColumns.map((c, i) => `${c} = ${hover.toColumns[i] ?? '?'}`).join(', ') || hover.toColumns.join(', ')}
-              </Typography>
+    <>
+      <GraphCanvas
+        elements={elements}
+        stylesheet={stylesheet}
+        layout={runSchemaLayout}
+        legend={legend}
+        legendPlacement={toolbar ? 'bottom-left' : 'top-right'}
+        onNodeTap={handleNodeTap}
+        onBackgroundTap={() => select(null)}
+        selectedId={selected}
+        onNodeDoubleTap={handleDoubleTap}
+        onCy={handleCy}
+        ariaLabel={ariaLabel}
+        toolbar={
+          toolbar ? (
+            <GraphToolbar
+              view="physical"
+              views={['physical']}
+              {...toolbarProps}
+              search={search}
+              onFit={() => fitGraph(cy)}
+              onZoomIn={() => zoomBy(cy, ZOOM_STEP)}
+              onZoomOut={() => zoomBy(cy, 1 / ZOOM_STEP)}
+              actions={[
+                ...(focusAvailable
+                  ? [
+                      {
+                        key: 'focus',
+                        label: focus ? 'Leave focus' : selected ? 'Focus on the selection' : 'Focus (select a node first)',
+                        Icon: FocusIcon,
+                        pressed: !!focus,
+                        disabled: !focus && !selected,
+                        onClick: () => setFocus(focus ? null : selected ? { nodeId: selected, depth: 1 } : null),
+                      },
+                    ]
+                  : []),
+                { key: 'relayout', label: 'Re-arrange', Icon: RelayoutIcon, onClick: relayout },
+                {
+                  key: 'join-labels',
+                  label: 'Join labels',
+                  Icon: JoinLabelIcon,
+                  pressed: showJoinLabels,
+                  onClick: () => setShowJoinLabels((v) => !v),
+                },
+                ...(downloadable ? [png.action] : []),
+              ]}
+              countText={countText(counts, { showMetrics })}
+            />
+          ) : undefined
+        }
+        overlay={
+          <>
+            {focus && (
+              <Box sx={{ position: 'absolute', top: 8, left: 8, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', zIndex: 1, maxWidth: 'calc(100% - 16px)' }}>
+                <Chip
+                  size="small"
+                  icon={<FocusIcon aria-hidden />}
+                  label={`Focused on ${focusLabel}`}
+                  onDelete={() => setFocus(null)}
+                  sx={{ bgcolor: alpha(theme.palette.background.paper, 0.92), border: 1, borderColor: 'divider', maxWidth: 320 }}
+                />
+                <ToggleButtonGroup
+                  size="small"
+                  exclusive
+                  value={focus.depth}
+                  onChange={(_e, next: 1 | 2 | null) => next && setFocus({ ...focus, depth: next })}
+                  aria-label="Hops around the focused node"
+                  sx={{ bgcolor: alpha(theme.palette.background.paper, 0.92) }}
+                >
+                  <ToggleButton value={1} aria-label="1 hop" sx={{ py: 0.25, px: 1, minWidth: 32 }}>
+                    1
+                  </ToggleButton>
+                  <ToggleButton value={2} aria-label="2 hops" sx={{ py: 0.25, px: 1, minWidth: 32 }}>
+                    2
+                  </ToggleButton>
+                </ToggleButtonGroup>
+              </Box>
             )}
-          </Paper>
-          ) : null}
-        </>
-      }
-      emptyState={<EmptyState Icon={GraphIcon} title="Nothing to draw" body="This graph has no datasets to show." />}
-    />
+            {hover ? (
+            <Paper role="tooltip" elevation={6} sx={{ position: 'absolute', left: hover.x + 14, top: hover.y + 14, p: 1.25, maxWidth: 320, pointerEvents: 'none', zIndex: 2 }}>
+              {hover.name && <Typography variant="subtitle2">{hover.name}</Typography>}
+              {(hover.fromColumns.length > 0 || hover.toColumns.length > 0) && (
+                <Typography variant="body2" sx={{ fontFamily: 'monospace', wordBreak: 'break-word' }}>
+                  {hover.fromColumns.map((c, i) => `${c} = ${hover.toColumns[i] ?? '?'}`).join(', ') || hover.toColumns.join(', ')}
+                </Typography>
+              )}
+            </Paper>
+            ) : null}
+          </>
+        }
+        emptyState={<EmptyState Icon={GraphIcon} title="Nothing to draw" body="This graph has no datasets to show." />}
+      />
+      {png.dialog}
+    </>
   );
 }

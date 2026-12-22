@@ -32,6 +32,7 @@ import { GraphCanvas } from '../graph/GraphCanvas';
 import type { GraphLegendItem } from '../graph/GraphCanvas';
 import { fitGraph, zoomBy, ZOOM_STEP } from '../graph/graphCamera';
 import { graphFontFamily } from '../graph/graphStyle';
+import { useGraphPng } from '../graph/useGraphPng';
 import { GraphToolbar } from './GraphToolbar';
 import type { GraphToolbarProps } from './GraphToolbar';
 import { attentionText, buildDomainElements, domainsCountText, needsAttention } from './domainsModel';
@@ -97,6 +98,9 @@ function NoDomains({ editing, onBrowse }: { editing: DomainEditing; onBrowse: ()
   );
 }
 
+/** Font size of the smallest text in a bubble (what needs attention). */
+const ATTENTION_FONT = 12.5;
+
 export function buildDomainsStylesheet(theme: Theme): StylesheetJson {
   const p = theme.palette;
   const font = graphFontFamily(theme);
@@ -140,7 +144,7 @@ export function buildDomainsStylesheet(theme: Theme): StylesheetJson {
         'border-width': 0,
         label: 'data(label)',
         'font-family': font,
-        'font-size': 12.5,
+        'font-size': ATTENTION_FONT,
         'font-weight': 600,
         color: p.warning.main,
         'text-valign': 'center',
@@ -283,6 +287,15 @@ function DomainsBubbles({ summary, onOpenDomain, toolbarProps, editing }: Domain
 
   const stylesheet = useMemo(() => buildDomainsStylesheet(theme), [theme]);
   const legend = useMemo(() => domainsLegend(theme), [theme]);
+  const png = useGraphPng({
+    cy,
+    view: 'domains',
+    viewLabel: 'Domains view',
+    stylesheet,
+    legend,
+    ready: elements.length > 0,
+    smallestText: ATTENTION_FONT,
+  });
 
   const handleTap = useCallback(
     (data: Record<string, unknown>) => {
@@ -305,7 +318,7 @@ function DomainsBubbles({ summary, onOpenDomain, toolbarProps, editing }: Domain
         toolbar={
           <GraphToolbar
             {...toolbarProps}
-            actions={[...editing.actions, ...(toolbarProps.actions ?? [])]}
+            actions={[...editing.actions, ...(toolbarProps.actions ?? []), png.action]}
             onFit={() => fitGraph(cy)}
             onZoomIn={() => zoomBy(cy, ZOOM_STEP)}
             onZoomOut={() => zoomBy(cy, 1 / ZOOM_STEP)}
@@ -314,6 +327,7 @@ function DomainsBubbles({ summary, onOpenDomain, toolbarProps, editing }: Domain
         }
         emptyState={<NoDomains editing={editing} onBrowse={() => onOpenDomain(UNASSIGNED_DOMAIN)} />}
       />
+      {png.dialog}
       {/* The same domains for the keyboard and screen readers. */}
       <Box component="nav" aria-label="Domains" sx={visuallyHidden}>
         <Typography component="h3">Domains</Typography>
