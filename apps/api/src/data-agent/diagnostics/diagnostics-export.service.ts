@@ -8,22 +8,9 @@ import { renderBundleMarkdown, renderBundlesJsonl } from './render-markdown';
 import type { DiagnosticBundle, DiagnosticBundleLevel } from './bundle.types';
 import type { ChatDiagnosticsFormat, MessageDiagnosticsFormat } from './dto/diagnostics-query.dto';
 
-/** A download: sent as an attachment, never in the `{ data }` envelope. */
-export interface DiagnosticsFile {
-  /** Ids, the level and the extension only: never text of the chat. */
-  filename: string;
-  contentType: string;
-  body: string;
-}
+import { DIAGNOSTICS_CONTENT_TYPES as CONTENT_TYPES, DIAGNOSTICS_MARKDOWN_SEPARATOR, type DiagnosticsFile } from './diagnostics-http';
 
-/** Between the bundles of a chat in the Markdown download. */
-export const DIAGNOSTICS_MARKDOWN_SEPARATOR = '\n\n---\n\n';
-
-const CONTENT_TYPES: Record<ChatDiagnosticsFormat, string> = {
-  json: 'application/json; charset=utf-8',
-  jsonl: 'application/x-ndjson; charset=utf-8',
-  md: 'text/markdown; charset=utf-8',
-};
+export { DIAGNOSTICS_MARKDOWN_SEPARATOR, type DiagnosticsFile } from './diagnostics-http';
 
 /**
  * The chat owner's diagnostics downloads (DIAG.3, #517; epic #514).

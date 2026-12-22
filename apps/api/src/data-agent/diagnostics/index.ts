@@ -23,6 +23,8 @@ export {
   type DiagnosticsAuthorisation,
   type DiagnosticsScope,
   type MessageBundleRequest,
+  type OntologyBundlesRequest,
+  DIAGNOSTICS_BATCH_SIZE,
 } from './diagnostics.service';
 export {
   TraceRetentionService,
@@ -32,3 +34,4 @@ export {
   type TraceRetentionResult,
   type TraceRetentionStatus,
 } from './trace-retention.service';
+export { deriveMode, deriveOutcome, DIAGNOSTIC_MODES, DIAGNOSTIC_OUTCOMES, type DiagnosticMode, type DiagnosticOutcome } from './outcome';
