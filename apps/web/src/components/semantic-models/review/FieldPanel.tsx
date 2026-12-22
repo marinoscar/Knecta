@@ -12,7 +12,8 @@
  * "Suggest" next to Description and Synonyms (SMS.3) opens the suggestion
  * panel; what it keeps only fills the form, saved with the form.
  *
- * Buttons: "Save and accept", "Save", "Reject". A save writes a copy of the
+ * Buttons: "Save and accept", "Save", "Reject", and "Reopen" (SMS.7) for an
+ * accepted or rejected field, which puts it back to "needs review". A save writes a copy of the
  * document with `PATCH /semantic-models/:id` and `If-Match`; a 409 asks to
  * reload, a 422 lists the problems. Without `semantic_models:write` both tabs
  * are read-only and the buttons are hidden.
@@ -40,7 +41,7 @@ import { ApiError, getSemanticModel, updateSemanticModel, validateSemanticModel 
 import { STALE_VERSION_MESSAGE, isStaleVersion, reviewElement, writeErrorMessage, type ModelElement } from '../../../services/semanticModelElements';
 import { YamlCodeEditor, useConfirm } from '../../../ui';
 import { YamlDocumentEditor } from '../../ontologies/business/YamlDocumentEditor';
-import { PanelField, ReviewStatusChip } from './ReviewParts';
+import { PanelField, ReopenButton, ReviewStatusChip, decisionMessage } from './ReviewParts';
 import { reasonSentence } from './reasonSentences';
 import {
   applyFieldEdit,
@@ -233,11 +234,11 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
     onSaved(accept ? `${field.key} ${formDirty ? 'saved and accepted' : 'accepted'}` : `${field.key} saved`);
   };
 
-  const decide = async (status: 'accepted' | 'rejected') => {
+  const decide = async (status: 'accepted' | 'rejected' | 'needs_review') => {
     if (dirty) {
       const ok = await confirm({
         title: 'Discard your changes?',
-        body: `Your unsaved changes to ${field.key} are lost when you ${status === 'rejected' ? 'reject' : 'accept'} it.`,
+        body: `Your unsaved changes to ${field.key} are lost when you ${status === 'rejected' ? 'reject' : status === 'accepted' ? 'accept' : 'reopen'} it.`,
         confirmLabel: 'Discard and continue',
         destructive: true,
       });
@@ -250,7 +251,7 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
     try {
       await reviewElement(modelId, field.id, status, modelVersion);
       setValues(stored);
-      onSaved(status === 'rejected' ? `${field.key} rejected and kept as a proposal` : `${field.key} accepted`);
+      onSaved(decisionMessage(field.key, status));
     } catch (err) {
       fail(err);
     } finally {
@@ -338,7 +339,7 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
 
       {notInModel && (
         <Alert severity="info">
-          This field was rejected, so it is not in the model. {canWrite ? 'Accept it to put it back and edit it.' : ''}
+          This field was rejected, so it is not in the model. {canWrite ? 'Accept or reopen it to put it back and edit it.' : ''}
         </Alert>
       )}
 
@@ -524,9 +525,12 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
       {canWrite && (
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, '& .MuiButton-root': { minHeight: 44 } }}>
           {notInModel ? (
-            <Button variant="contained" onClick={() => void decide('accepted')} disabled={busy}>
-              Accept
-            </Button>
+            <>
+              <Button variant="contained" onClick={() => void decide('accepted')} disabled={busy}>
+                Accept
+              </Button>
+              <ReopenButton reviewStatus={field.reviewStatus} onClick={() => void decide('needs_review')} disabled={busy} />
+            </>
           ) : (
             tab === 'form' && (
               <>
@@ -546,6 +550,7 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
                     Reject
                   </Button>
                 )}
+                <ReopenButton reviewStatus={field.reviewStatus} onClick={() => void decide('needs_review')} disabled={busy} />
               </>
             )
           )}

@@ -5,12 +5,13 @@
  * does), synonyms and instructions for AI. Edit opens a form; "Regenerate
  * this dataset" (SMQ.16) asks for confirmation and starts a regeneration
  * run. A table no run could generate shows its reason and "Retry this table".
+ * An accepted or rejected dataset offers "Reopen" (SMS.7) to writers.
  */
 import type { ReactNode } from 'react';
 import { Box, Button, Chip, Paper, Typography } from '@mui/material';
 import { DoneAll as AcceptAllIcon, Edit as EditIcon, Refresh as RegenerateIcon, Replay as RetryIcon, VerifiedOutlined as ProvenIcon } from '@mui/icons-material';
 import type { ModelElement } from '../../../services/semanticModelElements';
-import { CodeText, PanelField, ReviewStatusChip } from './ReviewParts';
+import { CodeText, PanelField, ReopenButton, ReviewStatusChip } from './ReviewParts';
 import { reasonSentence } from './reasonSentences';
 import { datasetView, findDataset, uniqueKeyBasis } from './datasetDocument';
 
@@ -38,6 +39,12 @@ export interface DatasetDetailProps {
   /** #466: "Accept all in this dataset (N)"; N is the dataset and its fields still waiting for review. */
   onAcceptAll?: () => void;
   acceptAllCount?: number | null;
+  /** SMS.7: back to "needs review" (a rejected dataset returns to the model); shown for an accepted or rejected dataset. */
+  onReopen?: () => void;
+  /** The reopen request is in flight. */
+  reopening?: boolean;
+  /** The error of the last reopen, with Reload for a stale version. */
+  errorSlot?: ReactNode;
 }
 
 function Keys({ columns }: { columns: string[] }) {
@@ -79,9 +86,13 @@ export function DatasetDetail({
   proposalSlot,
   onAcceptAll,
   acceptAllCount,
+  onReopen,
+  reopening = false,
+  errorSlot,
 }: DatasetDetailProps) {
   const fragment = findDataset(document, datasetKey);
   const view = datasetView(fragment, datasetKey);
+  const reopen = canWrite && element && onReopen ? <ReopenButton reviewStatus={element.reviewStatus} onClick={onReopen} disabled={reopening} /> : null;
 
   if (!fragment) {
     return (
@@ -90,13 +101,18 @@ export function DatasetDetail({
           <Typography id="dataset-detail-title" variant="h6" component="h2" sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
             {failed ? failed.table : datasetKey}
           </Typography>
-          {canGenerate && failed && onRetry && <RetryButton onClick={onRetry} />}
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
+            {element && !failed && <ReviewStatusChip reviewStatus={element.reviewStatus} checkStatus={element.checkStatus} />}
+            {!failed && reopen}
+            {canGenerate && failed && onRetry && <RetryButton onClick={onRetry} />}
+          </Box>
         </Box>
+        {errorSlot && <Box sx={{ mb: 1.5 }}>{errorSlot}</Box>}
         <Typography variant="body2" color="text.secondary">
           {failed
             ? `A generation run could not build this table. ${reasonSentence(failed.reasonCode) ?? ''}`
             : element && !element.inModel
-              ? 'This dataset was rejected, so it is not in the model. Its fields left with it.'
+              ? `This dataset was rejected, so it is not in the model. Its fields left with it.${canWrite && onReopen ? ' Reopen it to put it back.' : ''}`
               : 'This dataset is not in the model.'}
         </Typography>
       </Paper>
@@ -123,6 +139,7 @@ export function DatasetDetail({
               Edit
             </Button>
           )}
+          {reopen}
           {canGenerate && onRegenerate && view.source && <RegenerateButton onClick={onRegenerate} />}
           {canWrite && onAcceptAll && (
             <Button
@@ -138,6 +155,7 @@ export function DatasetDetail({
         </Box>
       </Box>
 
+      {errorSlot && <Box sx={{ mb: 1.5 }}>{errorSlot}</Box>}
       {proposalSlot && <Box sx={{ mb: 1.5 }}>{proposalSlot}</Box>}
 
       {failed && (

@@ -47,7 +47,7 @@ import {
 } from '../../../services/semanticModelElements';
 import { recheckRelationship } from '../../../services/semanticModelRelationships';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useBreakpoint, useConfirm, type Column } from '../../../ui';
-import { CodeText } from './ReviewParts';
+import { CodeText, decisionMessage } from './ReviewParts';
 import { RelationshipPanel, RelationshipStatusChip, relationshipTitle } from './RelationshipPanel';
 import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
 import { RelationshipEditDialog } from './RelationshipEditDialog';
@@ -176,7 +176,7 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
     try {
       await reviewElement(modelId, r.id, status, modelVersion);
       setSelected((s) => (s && s.id === r.id ? { ...s, reviewStatus: status, inModel: status !== 'rejected' } : s));
-      afterWrite(status === 'accepted' ? `${r.name} accepted` : `${r.name} rejected and kept as a proposal`);
+      afterWrite(decisionMessage(r.name, status));
     } catch (err) {
       failWrite(err);
     } finally {
@@ -303,6 +303,7 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
       headingId={panelHeadingId}
       onAccept={() => void decide(selected, 'accepted')}
       onReject={() => void decide(selected, 'rejected')}
+      onReopen={() => void decide(selected, 'needs_review')}
       onEdit={() => setEditing(true)}
       onRecheck={() => void recheck(selected)}
       onClose={() => setSelected(null)}
