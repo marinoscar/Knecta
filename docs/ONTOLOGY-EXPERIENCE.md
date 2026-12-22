@@ -534,7 +534,7 @@ What the product had before this work, and what it has now.
 | Node details | A read-only drawer per dataset, field or metric | Concept drawer with six tabs (#212). **Built** |
 | YAML | The semantic model only; an ontology exported as RDF Turtle only | Concept, ontology, mapping and semantic model as YAML or JSON; editor with live checks (#213). **Built** |
 | Semantic model format | Ossie 0.1.1 | Unchanged |
-| Data Agent | Keyed on dataset, field and relationship names | Reads concepts for meaning, answers "no data yet" (#215). **Built, behind `dataAgent.businessOntology.enabled`, off by default**: the benchmark was not run with it (no LLM key) |
+| Data Agent | Keyed on dataset, field and relationship names | Reads concepts for meaning, answers "no data yet" (#215). **Built, always on** (#538); not measured by a benchmark (no LLM key) |
 | MCP | Listed datasets and relationships | Read-only `list_concepts` and `get_concept` (#216). **Built** |
 | Phone layout | Required by the design system | Every screen captured on a phone with no sideways scroll (#217). **Built** |
 | Scale | Not measured | Measured on a generated 3,000-concept ontology by `scripts/ontology-scale-check.mjs` (#217; results in the pull request). **Built** |
@@ -561,7 +561,7 @@ Reused as it is: the CodeMirror YAML editor, the embedding service, the lexical 
 | BO.10 | #212 | Concept details drawer | BO.9 | Built |
 | BO.11 | #213 | YAML view, editor and downloads | BO.10 | Built |
 | BO.12 | #214 | Domains, overview, Explore with search, Browse, Glossary | BO.8, BO.9 | Built |
-| BO.13 | #215 | Data Agent reads concepts; "no data yet" | BO.6 | Built, switch off by default |
+| BO.13 | #215 | Data Agent reads concepts; "no data yet" | BO.6 | Built |
 | BO.14 | #216 | Read-only MCP tools for concepts | BO.4 | Built |
 | BO.15 | #217 | Phone layouts, real screenshots, scale measurement, documentation | BO.9 to BO.12 | Built |
 | BO.18 | #235 | A fast full projection refresh at 3,000 concepts (added during the build) | BO.6 | Built |

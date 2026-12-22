@@ -48,8 +48,8 @@ export interface ContextPackDataset {
   score: number;
   /**
    * Why the dataset is in the pack. `concept:<name>`: a matched business
-   * concept maps to it (BO.13; only with `dataAgent.businessOntology.enabled`,
-   * or in a Deep research sub-question pack). `dependency`: a finding the
+   * concept maps to it (BO.13; Standard packs and Deep research sub-question
+   * packs alike). `dependency`: a finding the
    * research sub-question depends on used it (#343; research packs only).
    */
   reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value' | 'verified' | 'dependency' | 'bridge' | ConceptReason>;
@@ -194,11 +194,13 @@ export interface ContextPack {
   /** User preferences, passed through for the prompts. */
   preferences: GroundingPreference[];
   /**
-   * Business concepts that matched the question, best first (BO.13). Absent
-   * when `dataAgent.businessOntology.enabled` is off.
+   * Business concepts that matched the question, best first (BO.13). Present
+   * (possibly empty) whenever the ontology has a business layer; absent when
+   * it has no concept and no relationship, or when the layer could not be
+   * read (see `warnings`).
    */
   concepts?: ContextPackConcept[];
-  /** Business relationships that matched the question, as sentences (BO.13). Absent when off. */
+  /** Business relationships that matched the question, as sentences (BO.13). Absent when `concepts` is. */
   conceptRelationships?: ContextPackConceptRelationship[];
   timings: ContextPackTimings;
   /** Top fused hits per node type, best first. */
@@ -243,6 +245,4 @@ export interface GroundingOptions {
    * changed. Absent or empty: retrieval is exactly as before.
    */
   excludeVerifiedQueryIds?: string[];
-  /** Overrides `dataAgent.businessOntology.enabled` (BO.13). */
-  businessOntology?: boolean;
 }

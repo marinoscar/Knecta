@@ -377,6 +377,7 @@ export const KNOWN_CODES: ReadonlySet<string> = new Set<string>([
   'research_failed',
   'llm_timeout',
   'business_layer_unavailable',
+  // No longer written: the refusal went away with its switch (#540). Kept because messages stored before still hold it
   'RESEARCH_DISABLED',
   // `cannotAnswer.reason`
   'sql_generation_failed',

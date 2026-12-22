@@ -94,7 +94,7 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
       },
       {
         title: 'Deep research',
-        description: 'Let people choose a researched report with evidence, and set its limits.',
+        description: 'Set the limits of a researched report with evidence.',
         Icon: TravelExploreOutlinedIcon,
         path: '/admin/settings/deep-research',
         // GET /api/system-settings needs `system_settings:read`; saving needs `system_settings:write`.

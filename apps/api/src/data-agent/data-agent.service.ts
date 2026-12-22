@@ -32,22 +32,12 @@ import {
 import { shareExecutedQueries } from './agent/executed-queries/recorder';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
-import { RESEARCH_DISABLED, type AgentMode } from './agent/research/types';
+import { type AgentMode } from './agent/research/types';
 
 /** Options of `createMessagePair`: the availability bypass (benchmarks only) and the mode (DA4.15). */
 export interface CreateMessageOptions extends OntologyAvailabilityOptions {
-  /** `deep_research` is refused with 409 RESEARCH_DISABLED while `dataAgent.research.enabled` is off. Default `standard`. */
+  /** Default `standard`. */
   mode?: AgentMode;
-}
-
-/** 409 with body code RESEARCH_DISABLED: Deep research is switched off (`dataAgent.research.enabled`). */
-export class ResearchDisabledException extends ConflictException {
-  constructor() {
-    super({
-      code: RESEARCH_DISABLED,
-      message: 'Deep research is switched off (dataAgent.research.enabled)',
-    });
-  }
 }
 
 /**
@@ -70,13 +60,12 @@ export class DataAgentService {
 
   /**
    * Which Data Agent features are on, for any user who can use the Data Agent
-   * (DA4.15): web search (global feature flag), Deep research
-   * (`dataAgent.research.enabled`) and suggestions. Defaults when the settings
-   * cannot be read.
+   * (DA4.15): web search (global feature flag), suggestions and the
+   * diagnostics downloads. Defaults when the settings cannot be read. Deep
+   * research is always available, so it is not listed (#540).
    */
   async getFeatures(): Promise<{
     webSearch: { enabled: boolean };
-    research: { enabled: boolean };
     suggestions: { enabled: boolean };
     /** Whether the diagnostics downloads are on (`dataAgent.diagnostics.enabled`; DIAG.3, #517). */
     diagnostics: { enabled: boolean };
@@ -87,7 +76,6 @@ export class DataAgentService {
       const dataAgent = resolveDataAgentSettings(settings?.dataAgent);
       return {
         webSearch: { enabled: settings?.features?.['webSearchEnabled'] === true },
-        research: { enabled: dataAgent.research.enabled === true },
         suggestions: { enabled: dataAgent.suggestions.enabled },
         diagnostics: { enabled: dataAgent.diagnostics.enabled },
       };
@@ -95,27 +83,10 @@ export class DataAgentService {
       this.logger.warn(`Could not read Data Agent features, using defaults: ${(error as Error).message}`);
       return {
         webSearch: { enabled: false },
-        research: { enabled: defaults.research.enabled },
         suggestions: { enabled: defaults.suggestions.enabled },
         diagnostics: { enabled: defaults.diagnostics.enabled },
       };
     }
-  }
-
-  /** Whether `dataAgent.research.enabled` is on (false when the settings cannot be read). */
-  async isResearchEnabled(): Promise<boolean> {
-    if (!this.systemSettingsService) return false;
-    try {
-      const settings: any = await this.systemSettingsService.getSettings();
-      return resolveDataAgentSettings(settings?.dataAgent).research.enabled === true;
-    } catch {
-      return false;
-    }
-  }
-
-  /** Throws 409 RESEARCH_DISABLED while `dataAgent.research.enabled` is off. */
-  async assertResearchEnabled(): Promise<void> {
-    if (!(await this.isResearchEnabled())) throw new ResearchDisabledException();
   }
 
   /**
@@ -403,9 +374,7 @@ export class DataAgentService {
     // A chat on a switched-off ontology stays readable but takes no messages
     const { mode, ...availability } = options;
     await this.assertOntologyAvailableForAgent(chat.ontologyId, availability);
-    // Deep research (DA4.15): refused while switched off, never downgraded to Standard
     const deepResearch = mode === 'deep_research';
-    if (deepResearch) await this.assertResearchEnabled();
 
     // Create both messages in a transaction
     const [userMessage, assistantMessage] = await this.prisma.$transaction([

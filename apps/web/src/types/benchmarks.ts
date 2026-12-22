@@ -541,7 +541,7 @@ export interface CreateBenchmarkArm {
   label?: string;
   /** Ontology arms only; default `gold` (BM.19). `generated` needs a current generated variant (409 otherwise). */
   semantics?: BenchmarkArmSemantics;
-  /** Ontology arms only; default `standard` (DA4.15). `deep_research` while Deep research is off is 409 `RESEARCH_DISABLED`. */
+  /** Ontology arms only; default `standard` (DA4.15). */
   agentMode?: BenchmarkArmAgentMode;
 }
 

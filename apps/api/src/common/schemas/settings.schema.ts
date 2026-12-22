@@ -507,24 +507,15 @@ export function mergeGuardSettings(current: GuardSettings, patch?: GuardSettings
 }
 
 /**
- * Business ontology in the Data Agent (BO.13, #215): concept retrieval in
- * grounding, the "Business terms" prompt block, the `no_data_yet` refusal and
- * concept definitions on the information route. Off by default until the
- * benchmark has run with it; off, nothing changes and no extra query runs.
- */
-export const businessOntologySettingsSchema = z.object({
-  enabled: z.boolean().default(false),
-});
-
-/**
  * Deep research mode (epic #333; docs/specs/DATA_AGENT_RESEARCH.md section 6).
- * Off by default. The caps are read once at the start of a run and bound it:
+ * Always available, not a setting (#540): a leftover `enabled` key in stored
+ * settings or a request is ignored and dropped on the next write. The caps are
+ * read once at the start of a run and bound it:
  * sub-questions, warehouse and DuckDB statements, model calls, concept tool
  * calls of the scope stage (DA4.8, #341), wall time, parallel sub-runs, spend
  * and the rows of an intermediate result.
  */
 export const researchSettingsSchema = z.object({
-  enabled: z.boolean().default(false),
   maxSubQuestions: z.number().int().min(1).max(20).default(8),
   maxQueries: z.number().int().min(1).max(100).default(20),
   maxLlmCalls: z.number().int().min(5).max(200).default(40),
@@ -627,7 +618,6 @@ export const dataAgentSettingsSchema = z.object({
   suggestions: suggestionsSettingsSchema.default({}),
   fastPath: fastPathSettingsSchema.default({}),
   guards: guardsSettingsSchema.default({}),
-  businessOntology: businessOntologySettingsSchema.default({}),
   research: researchSettingsSchema.default({}),
   activity: activitySettingsSchema.default({}),
   llm: dataAgentLlmSettingsSchema.default({}),
@@ -646,7 +636,6 @@ export const dataAgentSettingsPatchSchema = z.object({
   suggestions: suggestionsSettingsSchema.partial().optional(),
   fastPath: fastPathSettingsSchema.partial().optional(),
   guards: guardsSettingsPatchSchema.optional(),
-  businessOntology: businessOntologySettingsSchema.partial().optional(),
   research: researchSettingsPatchSchema.optional(),
   activity: activitySettingsPatchSchema.optional(),
   llm: z.object({ callTimeoutSeconds: dataAgentLlmSettingsSchema.shape.callTimeoutSeconds.optional() }).optional(),

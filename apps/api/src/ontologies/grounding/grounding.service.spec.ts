@@ -73,6 +73,15 @@ function datasetYaml(name: string): string {
   });
 }
 
+/** An ontology with no business layer. */
+function emptyBusinessReader(): any {
+  return {
+    loadCatalog: jest.fn().mockResolvedValue({ concepts: [], relationships: [] }),
+    searchVector: jest.fn().mockResolvedValue({ concepts: [], relationships: [] }),
+    loadRules: jest.fn().mockResolvedValue(new Map()),
+  };
+}
+
 type Hits = Partial<Record<'Dataset' | 'Field' | 'Metric', Array<{ name: string; datasetName?: string; score?: number }>>>;
 
 describe('GroundingService', () => {
@@ -104,7 +113,7 @@ describe('GroundingService', () => {
     resolver = new JoinPathResolverService({} as any);
     jest.spyOn(resolver, 'getTopology').mockResolvedValue(TOPOLOGY);
     settings = { getSettings: jest.fn().mockResolvedValue({ dataAgent: { grounding: { maxDatasets: 12, schemaTokenBudget: 30000 } } }) };
-    service = new GroundingService(neoOntology, neoVector, embedding, resolver, settings);
+    service = new GroundingService(neoOntology, neoVector, embedding, resolver, settings, undefined, undefined, emptyBusinessReader());
   });
 
   it('searches Field, Metric and Dataset nodes of the ontology only (graph v2) and fuses with lexical matches', async () => {
@@ -141,6 +150,18 @@ describe('GroundingService', () => {
       expect.objectContaining({ embeddingMs: expect.any(Number), retrievalMs: expect.any(Number), resolveMs: expect.any(Number) }),
     );
     expect(pack.warnings).toEqual([]);
+  });
+
+  it('warns business_terms_unavailable and builds the pack without concepts when no business reader is wired', async () => {
+    service = new GroundingService(neoOntology, neoVector, embedding, resolver, settings);
+
+    const pack = await service.buildContextPack(ONTOLOGY, 'revenue by region');
+
+    expect(pack.warnings).toEqual(['business_terms_unavailable']);
+    expect(pack).not.toHaveProperty('concepts');
+    expect(pack).not.toHaveProperty('conceptRelationships');
+    expect(pack.timings).not.toHaveProperty('conceptsMs');
+    expect(pack.datasets.length).toBeGreaterThan(0);
   });
 
   it('adds bridge datasets from the resolver with their YAML, and every declared edge among pack datasets', async () => {
@@ -374,7 +395,7 @@ describe('GroundingService with the value index (DA2.14)', () => {
       matchQuestion: jest.fn().mockResolvedValue([]),
       fieldValueLists: jest.fn().mockResolvedValue([]),
     };
-    service = new GroundingService(neoOntology, neoVector as any, embedding as any, resolver, settings as any, valueIndex);
+    service = new GroundingService(neoOntology, neoVector as any, embedding as any, resolver, settings as any, valueIndex, undefined, emptyBusinessReader());
   });
 
   it('lists every value of small fields of pack datasets with the pack', async () => {

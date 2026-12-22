@@ -30,9 +30,6 @@ export type AgentMode = 'standard' | 'deep_research';
 /** The values of `AgentMode` (send-message `mode`, MCP `ask_question` `mode`, a benchmark arm's `agentMode`). */
 export const AGENT_MODES = ['standard', 'deep_research'] as const;
 
-/** Code of the refusal of a Deep research request while `dataAgent.research.enabled` is off (409; an MCP tool error). */
-export const RESEARCH_DISABLED = 'RESEARCH_DISABLED';
-
 /**
  * Whether data backs a concept. Set in code from the business read service
  * (`deriveStatus`), never typed by a model:

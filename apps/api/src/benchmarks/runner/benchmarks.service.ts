@@ -184,17 +184,11 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
     if (!bs.enabled) {
       throw new ForbiddenException({ code: 'BENCHMARKS_DISABLED', message: 'Benchmarks are switched off in the system settings' });
     }
-    // DA4.15: a deep_research arm needs an agent (not schema_only) and the research switch on
+    // DA4.15: a deep_research arm needs an agent, so not schema_only
     for (const a of input.arms) {
       if (a.agentMode !== 'deep_research') continue;
       if (a.mode === 'schema_only') {
         throw this.invalid(`Arm "${a.label}" is schema_only: it has no agent, so it cannot use "deep_research"`);
-      }
-      if (settings.dataAgent?.research?.enabled !== true) {
-        throw new ConflictException({
-          code: 'RESEARCH_DISABLED',
-          message: 'Deep research is switched off (dataAgent.research.enabled)',
-        });
       }
     }
 

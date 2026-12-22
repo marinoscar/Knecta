@@ -1,13 +1,12 @@
 // Deep research (epic #333, DRD.1 #447): `dataAgent.research` in the system
-// settings. The switch offers Deep research in the chat; the limits bound each
-// run. Ranges and defaults follow `researchSettingsSchema` in
+// settings, the limits that bound each run. The mode itself is always offered in
+// the chat (#540). Ranges and defaults follow `researchSettingsSchema` in
 // apps/api/src/common/schemas/settings.schema.ts, which also checks them on save.
-import { Alert, Box, Button, FormControlLabel, Switch, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, TextField, Typography } from '@mui/material';
 import { useEffect, useState } from 'react';
 import type { ResearchSettings } from '../../types';
 
 export const RESEARCH_DEFAULTS: ResearchSettings = {
-  enabled: false,
   maxSubQuestions: 8,
   maxQueries: 20,
   maxLlmCalls: 40,
@@ -18,7 +17,7 @@ export const RESEARCH_DEFAULTS: ResearchSettings = {
   intermediateRowCap: 10000,
 };
 
-type LimitKey = Exclude<keyof ResearchSettings, 'enabled'>;
+type LimitKey = keyof ResearchSettings;
 
 export interface ResearchLimit {
   key: LimitKey;
@@ -62,12 +61,10 @@ export interface DeepResearchSettingsFormProps {
 
 export function DeepResearchSettingsForm({ settings, onSave, disabled }: DeepResearchSettingsFormProps) {
   const current: ResearchSettings = { ...RESEARCH_DEFAULTS, ...settings };
-  const [enabled, setEnabled] = useState(current.enabled);
   const [texts, setTexts] = useState(() => toTexts(current));
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
-    setEnabled(current.enabled);
     setTexts(toTexts(current));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings]);
@@ -77,11 +74,8 @@ export function DeepResearchSettingsForm({ settings, onSave, disabled }: DeepRes
     string | null
   >;
   const invalid = Object.values(errors).some((e) => e !== null);
-  const next = {
-    enabled,
-    ...Object.fromEntries(RESEARCH_LIMITS.map((l) => [l.key, Number(texts[l.key])])),
-  } as ResearchSettings;
-  const hasChanges = (Object.keys(RESEARCH_DEFAULTS) as (keyof ResearchSettings)[]).some((k) => next[k] !== current[k]);
+  const next = Object.fromEntries(RESEARCH_LIMITS.map((l) => [l.key, Number(texts[l.key])])) as unknown as ResearchSettings;
+  const hasChanges = RESEARCH_LIMITS.some((l) => next[l.key] !== current[l.key]);
 
   const handleSave = async () => {
     setIsSaving(true);
@@ -103,19 +97,12 @@ export function DeepResearchSettingsForm({ settings, onSave, disabled }: DeepRes
         finding.
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        When it is on, people choose Standard or Deep research for each question in the chat. Standard stays the
-        default.
+        People choose Standard or Deep research for each question in the chat. Standard is the default.
       </Typography>
       <Alert severity="info" sx={{ mb: 2 }}>
         A Deep research answer takes minutes rather than seconds and spends several times the tokens of a Standard
-        answer. It has not yet been measured by a benchmark, so it ships switched off.
+        answer. It has not yet been measured by a benchmark.
       </Alert>
-
-      <FormControlLabel
-        control={<Switch checked={enabled} onChange={(e) => setEnabled(e.target.checked)} disabled={disabled} />}
-        label="Offer Deep research in the chat"
-        sx={{ minHeight: 44 }}
-      />
 
       <Typography variant="subtitle2" component="h3" sx={{ mt: 3 }}>
         Limits of one answer

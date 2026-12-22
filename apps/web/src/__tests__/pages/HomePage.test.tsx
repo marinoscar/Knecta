@@ -16,10 +16,7 @@ vi.mock('../../hooks/useLlmProviders');
 vi.mock('../../hooks/useUserSettings');
 vi.mock('../../services/api', () => ({
   createDataChat: vi.fn(),
-  // Deep research off and no starter questions unless a test says otherwise (HOME.10).
-  getDataAgentFeatures: vi.fn(() =>
-    Promise.resolve({ webSearch: { enabled: false }, research: { enabled: false }, suggestions: { enabled: true } }),
-  ),
+  // No starter questions unless a test says otherwise (HOME.10).
   getStarterQuestions: vi.fn(() => Promise.resolve({ ontologyId: 'ont-1', questions: [] })),
 }));
 vi.mock('react-router-dom', async () => {
@@ -644,14 +641,6 @@ describe('HomePage, permissions and setup', () => {
 // HOME.10 (#452): the parts that waited on epic #333
 // ---------------------------------------------------------------------------
 
-function researchSwitch(enabled: boolean) {
-  vi.mocked(api.getDataAgentFeatures).mockResolvedValue({
-    webSearch: { enabled: false },
-    research: { enabled },
-    suggestions: { enabled: true },
-  });
-}
-
 const STARTERS = [
   { text: 'Net revenue by region for a quarter', source: 'verified_query' as const },
   { text: 'Average order value per customer segment', source: 'verified_query' as const },
@@ -661,15 +650,15 @@ const STARTERS = [
 ];
 
 describe('HomePage, Deep research in the composer (HOME.10)', () => {
-  it('offers no mode control while Deep research is off', async () => {
-    researchSwitch(false);
+  // The API mock has no features call: the control depends on nothing (#540).
+  it('offers Standard and Deep research from the first render, with Standard preselected', () => {
     renderAs();
-    await waitFor(() => expect(api.getDataAgentFeatures).toHaveBeenCalled());
-    expect(screen.queryByRole('group', { name: 'Answer mode' })).not.toBeInTheDocument();
+    const group = screen.getByRole('group', { name: 'Answer mode' });
+    expect(within(group).getByRole('button', { name: 'Standard' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(group).getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('offers Standard and Deep research when it is on, and opens the chat with the chosen mode', async () => {
-    researchSwitch(true);
+  it('opens the chat with the chosen mode', async () => {
     vi.mocked(api.createDataChat).mockResolvedValue({ id: 'chat-research' } as any);
     renderAs();
 

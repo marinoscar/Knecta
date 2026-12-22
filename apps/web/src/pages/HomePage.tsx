@@ -8,7 +8,6 @@ import { useLlmProviders } from '../hooks/useLlmProviders';
 import { useUserSettings } from '../hooks/useUserSettings';
 import { usePermissions } from '../hooks/usePermissions';
 import { useNotifications } from '../contexts/NotificationContext';
-import { useDataAgentFeatures } from '../hooks/useDataAgentFeatures';
 import type { HomeSectionName } from '../types';
 import { AskComposer, type AskMode, type AskSubmission } from '../components/ask';
 import { FirstRun } from '../components/home/FirstRun';
@@ -24,7 +23,7 @@ import { ErrorBanner, ListSkeleton, PageContainer, useBreakpoint } from '../ui';
 /** Where home remembers the data the user last chose to ask. */
 export const HOME_ONTOLOGY_STORAGE_KEY = 'knecta.home.ontologyId';
 
-/** Offered when Deep research is switched on (`research.enabled` of GET /api/data-agent/features, #349). */
+/** The answer modes a question can be asked in; Standard is preselected. */
 const ASK_MODES: AskMode[] = ['standard', 'deep_research'];
 
 /** Home's column: one left edge, at most 860 px. */
@@ -92,9 +91,6 @@ export default function HomePage() {
 
   const [question, setQuestion] = useState('');
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
-  // Deep research (epic #333): the composer offers the mode only while it is switched on
-  const features = useDataAgentFeatures();
-  const researchEnabled = features?.research?.enabled === true;
   const [chosenOntologyId, setChosenOntologyId] = useState<string | null>(readStoredOntologyId);
   // The first-run opt-in lives here so it survives the switch to the ready home.
   const [notifyWhenReady, setNotifyWhenReady] = useState(false);
@@ -232,7 +228,7 @@ export default function HomePage() {
                   ontologies={ontologies.map((o) => ({ id: o.id, name: o.name }))}
                   ontologyId={selectedId}
                   onOntologyChange={handleOntologyChange}
-                  modes={researchEnabled ? ASK_MODES : undefined}
+                  modes={ASK_MODES}
                   inputRef={composerInputRef}
                   disabled={noProvider || ontologies.length === 0}
                   disabledReason={disabledReason}

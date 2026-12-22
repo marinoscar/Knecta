@@ -1523,7 +1523,7 @@ The checkbox is **the only way home asks for the browser's notification permissi
 |---|---|
 | Variants | `hero` (home): two text rows, controls on a second row. `docked` (chat): one row from `sm` up when the composer itself is at least 600 px wide (760 px with the mode switch), controls at the right; narrower, for example with the Insights panel open, the controls go under the text and the scope label truncates. Both grow to six rows |
 | Scope picker | "Asking {ontology}". A menu of the offered ontologies, with a search field past 8. Fixed (a label, not a button) in a chat, or when there is only one |
-| Mode control | **Standard** and **Deep research**, shown only when Deep research is available and switched on; otherwise absent. One hint line under the box explains the selected mode. It returns to Standard after every submit. The mode chosen on home applies to the first answer of the new chat. There is no other mode toggle |
+| Mode control | **Standard** and **Deep research**, always shown. One hint line under the box explains the selected mode. It returns to Standard after every submit. The mode chosen on home applies to the first answer of the new chat. There is no other mode toggle |
 | Options menu | "More options" (tune icon), only when the screen passes options. The chat passes the model selector (with more than one provider) and the web search switch (when the system allows it); home passes none |
 | Ask and Stop | "Ask" is disabled while the text is blank or a send is under way. While an answer streams, it becomes **Stop** (`aria-label="Stop generating"`) and the text field is disabled |
 | Keyboard | Enter sends; Shift+Enter is a new line; Enter while composing text in an input method does not send. The field's label is "Your question" (visually hidden) |
@@ -2002,7 +2002,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | Name | Path | Viewports | Modes |
 |---|---|---|---|
 | `home` | `/` | desktop, phone | light, dark |
-| `home-research` | `/` (Deep research switched on, full height) | desktop, phone | light, dark |
+| `home-research` | `/` (full height, with the mode control) | desktop, phone | light, dark |
 | `home-first-run` | `/` (first-run summary fixture) | desktop, phone | light, dark |
 | `connections` | `/connections` | desktop, phone | light |
 | `semantic-models` | `/semantic-models` | desktop | light, dark |

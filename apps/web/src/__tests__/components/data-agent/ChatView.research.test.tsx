@@ -70,7 +70,7 @@ describe('ChatView — Deep research (DA4.16)', () => {
     expect(onInvestigateFurther).toHaveBeenCalledWith(question.content);
   });
 
-  it('has no "Investigate further" while research is off', () => {
+  it('has no "Investigate further" when the page passes no handler (ontology not available)', () => {
     renderView();
     expect(screen.queryByRole('button', { name: 'Investigate further' })).not.toBeInTheDocument();
   });

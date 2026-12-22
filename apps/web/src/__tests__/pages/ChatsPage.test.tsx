@@ -7,13 +7,8 @@ import { mockViewportWidth } from '../utils/viewport';
 import { ChatsPage, CHATS_PAGE_SIZE, groupChatsByDay, type ChatsPageOntology } from '../../pages/ChatsPage';
 import type { DataChat, DataChatsResponse, LastAnswer } from '../../types';
 
-vi.mock('../../services/api', () => ({ getDataChats: vi.fn(), getDataAgentFeatures: vi.fn() }));
-import { getDataAgentFeatures, getDataChats } from '../../services/api';
-
-/** `GET /api/data-agent/features` with Deep research on or off. */
-function features(research: boolean) {
-  return { webSearch: { enabled: false }, research: { enabled: research }, suggestions: { enabled: true } };
-}
+vi.mock('../../services/api', () => ({ getDataChats: vi.fn() }));
+import { getDataChats } from '../../services/api';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -62,7 +57,6 @@ const now = new Date();
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(getDataAgentFeatures).mockResolvedValue(features(false));
   vi.mocked(getDataChats).mockResolvedValue(
     response([
       chat('c-1', 'Top customers by revenue', new Date(now.getTime() - 60_000), answer('answered', { verified: true })),
@@ -162,16 +156,16 @@ describe('ChatsPage', () => {
   });
 
   describe('the "Deep research" filter (HOME.10)', () => {
-    it('is not offered while Deep research is off', async () => {
-      renderPage();
+    // The API mock has no features call: the filter depends on nothing (#540).
+    it.each([['desktop', 1440], ['phone', 360]])('is there from the first render, not pressed (%s)', async (_name, width) => {
+      renderPage({}, width);
+      const group = screen.getByRole('group', { name: 'Filter by answer mode' });
+      expect(within(group).getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'false');
       await screen.findByText('Top customers by revenue');
-      await waitFor(() => expect(getDataAgentFeatures).toHaveBeenCalled());
-      expect(screen.queryByRole('group', { name: 'Filter by answer mode' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Deep research' })).not.toBeInTheDocument();
+      expect(getDataChats).toHaveBeenCalledWith({ page: 1, pageSize: 30 });
     });
 
     it('is a toggle chip that asks for mode=deep_research, alone or with the other filters', async () => {
-      vi.mocked(getDataAgentFeatures).mockResolvedValue(features(true));
       const user = userEvent.setup();
       renderPage();
       await screen.findByText('Top customers by revenue');
@@ -195,7 +189,6 @@ describe('ChatsPage', () => {
     });
 
     it('"Clear filters" also clears it when nothing matches', async () => {
-      vi.mocked(getDataAgentFeatures).mockResolvedValue(features(true));
       const user = userEvent.setup();
       renderPage();
       await screen.findByText('Top customers by revenue');

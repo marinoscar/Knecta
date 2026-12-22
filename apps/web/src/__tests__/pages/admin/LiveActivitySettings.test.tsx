@@ -76,7 +76,7 @@ describe('Live activity settings', () => {
     const updateSettings = setup(WRITE, {
       activity: { enabled: true, slowCallSeconds: 45, reasoningSummary: { enabled: false } },
       llm: { callTimeoutSeconds: 120 },
-      research: { enabled: true },
+      research: { maxQueries: 20 },
     });
     await user.click(screen.getByLabelText('Ask the model for a reasoning summary'));
     const limit = screen.getByLabelText('Model call time limit (s)');

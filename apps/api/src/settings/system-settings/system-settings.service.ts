@@ -276,8 +276,6 @@ export class SystemSettingsService {
         fastPath: { ...current.dataAgent.fastPath, ...(dto.dataAgent.fastPath ?? {}) },
         // Guards (epic #166): merged per guard, so a patch of one key keeps the others
         guards: mergeGuardSettings(current.dataAgent.guards, dto.dataAgent.guards),
-        // Business ontology in the Data Agent (BO.13)
-        businessOntology: { ...current.dataAgent.businessOntology, ...(dto.dataAgent.businessOntology ?? {}) },
         // Deep research (epic #333, DA4.8): a patch of one cap keeps the others
         research: { ...current.dataAgent.research, ...(dto.dataAgent.research ?? {}) },
         // Live activity and the model call time limit (DA5.1): a patch of one key keeps the others

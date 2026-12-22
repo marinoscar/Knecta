@@ -1,6 +1,6 @@
 /**
  * BO.13 (#215) — the Data Agent with business concepts in the context pack
- * (`dataAgent.businessOntology.enabled` on):
+ * (grounding always reads the business layer, #538):
  * - a question about a concept the business model defines but no data is
  *   mapped to (status `none`) is refused with `no_data_yet`, the concept's
  *   display name and definition, no SQL and no clarification;

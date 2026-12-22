@@ -15,7 +15,6 @@ import { useSystemSettings } from '../../../hooks/useSystemSettings';
 import { usePermissions } from '../../../hooks/usePermissions';
 
 const research = {
-  enabled: false,
   maxSubQuestions: 8,
   maxQueries: 20,
   maxLlmCalls: 40,
@@ -80,16 +79,17 @@ describe('DeepResearchSettingsPage', () => {
   it('saves only the research block of the Data Agent settings', async () => {
     const user = userEvent.setup();
     const updateSettings = setup(['system_settings:read', 'system_settings:write']);
-    await user.click(screen.getByLabelText('Offer Deep research in the chat'));
+    const field = screen.getByLabelText('Most queries');
+    await user.clear(field);
+    await user.type(field, '30');
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(1));
-    expect(updateSettings).toHaveBeenCalledWith({ dataAgent: { research: { ...research, enabled: true } } });
+    expect(updateSettings).toHaveBeenCalledWith({ dataAgent: { research: { ...research, maxQueries: 30 } } });
   });
 
   it('is read-only without system_settings:write', () => {
     setup(['system_settings:read']);
     expect(screen.getByText(/Read-only: you can view these settings/)).toBeInTheDocument();
-    expect(screen.getByLabelText('Offer Deep research in the chat')).toBeDisabled();
     expect(screen.getByLabelText('Most queries')).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
   });

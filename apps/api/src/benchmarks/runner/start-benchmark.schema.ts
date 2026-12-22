@@ -21,7 +21,7 @@ export const startBenchmarkArmSchema = z.object({
   mode: armModeSchema.default('ontology'),
   /** `gold` (default) or `generated` (BM.19; needs a current generated variant). */
   semantics: armSemanticsSchema.optional(),
-  /** `standard` (default) or `deep_research` (DA4.15; ontology arms only, needs `dataAgent.research.enabled`). */
+  /** `standard` (default) or `deep_research` (DA4.15; ontology arms only). */
   agentMode: armAgentModeSchema.optional(),
   phases: armPhasesSchema.optional(),
 });

@@ -67,9 +67,7 @@ export default function DataAgentPage() {
   } = useLlmProviders(userSettings?.defaultProvider);
   const { settings: systemSettings } = useSystemSettings();
   const globalWebSearchEnabled = systemSettings?.features?.webSearchEnabled === true;
-  // Deep research (DA4.16): the mode control and "Investigate further" only while it is on
   const features = useDataAgentFeatures();
-  const researchEnabled = features?.research?.enabled === true;
   // Diagnostics downloads (DIAG.6): only while the switch is on
   const diagnosticsFeatureEnabled = features?.diagnostics?.enabled === true;
 
@@ -463,7 +461,7 @@ export default function DataAgentPage() {
               onOpenPreferences={() => setPreferencesDialogOpen(true)}
               onShare={() => setShareDialogOpen(true)}
               onFollowUp={ontologyUnavailable ? undefined : (question) => sendMessage(question)}
-              onInvestigateFurther={researchEnabled && !ontologyUnavailable ? handleInvestigateFurther : undefined}
+              onInvestigateFurther={ontologyUnavailable ? undefined : handleInvestigateFurther}
               onAnswerNow={answerNow}
               answerNowState={answerNowState}
               onViewFindingQueries={handleViewFindingQueries}
@@ -498,7 +496,6 @@ export default function DataAgentPage() {
                 providers={providers}
                 selectedProvider={chat?.llmProvider ?? defaultProvider ?? null}
                 onProviderChange={changeProvider}
-                researchAvailable={researchEnabled}
               />
             </Box>
           </>

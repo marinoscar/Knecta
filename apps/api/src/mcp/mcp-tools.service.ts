@@ -12,7 +12,7 @@ import {
   DataAgentAgentService,
 } from '../data-agent/agent/agent.service';
 import { DataAgentMessageMetadata } from '../data-agent/agent/types';
-import { AGENT_MODES, AgentMode, RESEARCH_DISABLED, ResearchReport } from '../data-agent/agent/research/types';
+import { AGENT_MODES, AgentMode, ResearchReport } from '../data-agent/agent/research/types';
 import { UserSettingsService } from '../settings/user-settings/user-settings.service';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
@@ -147,8 +147,9 @@ export const MCP_TOOL_DEFINITIONS = {
       'Ask a natural-language question about the data in an ontology. The Knecta Data Agent plans and runs the queries ' +
       'and returns a narrative answer, chart specifications and data lineage. Creates a chat the user can open in Knecta. ' +
       'Long questions may return status "partial" with the chat id; the answer then appears in that chat. ' +
-      'mode "deep_research" (when the administrator enabled it) investigates the question in several checked steps and ' +
-      'returns a report with findings, their status and evidence, and what could not be answered; it takes minutes.',
+      'mode "deep_research" investigates the question in several checked steps and ' +
+      'returns a report with findings, their status and evidence, and what could not be answered; ' +
+      'it takes minutes and costs more than the default mode "standard".',
   },
 } as const;
 
@@ -471,7 +472,7 @@ export class McpToolsService {
             .optional()
             .describe(
               'standard (default): one answer in seconds. deep_research: a report from several checked queries, ' +
-                'in minutes; refused with RESEARCH_DISABLED unless the administrator enabled it.',
+                'in minutes and at a higher cost.',
             ),
         },
         askQuestionOutput,
@@ -818,10 +819,6 @@ export class McpToolsService {
     const { askQuestionTimeoutSeconds } = await this.mcpSettings.get();
 
     await this.loadReadyOntology(ontologyId);
-    // DA4.15: Deep research is refused while dataAgent.research.enabled is off (before any chat is created)
-    if (deepResearch && !(await this.dataAgentService.isResearchEnabled())) {
-      throw new McpToolFailure(RESEARCH_DISABLED, 'Deep research is switched off by the administrator. Ask again with mode "standard".');
-    }
 
     const userSettings = await this.userSettingsService.getSettings(userId);
     const provider = userSettings.defaultProvider || undefined;
