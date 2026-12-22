@@ -505,6 +505,7 @@ erDiagram
 | `users:read` | View user list and details | ✅ | ❌ | ❌ |
 | `users:write` | Modify user accounts (activate/deactivate, assign roles) | ✅ | ❌ | ❌ |
 | `rbac:manage` | Assign roles to users | ✅ | ❌ | ❌ |
+| `data_agent:diagnostics` | Read and export Data Agent diagnostics of all users (see "Diagnostics downloads") | ✅ | ❌ | ❌ |
 | `allowlist:read` | View allowlisted email addresses | ✅ | ❌ | ❌ |
 | `allowlist:write` | Add/remove emails from allowlist | ✅ | ❌ | ❌ |
 | `user_settings:read` | View own user settings | ✅ | ✅ | ✅ |
@@ -1072,7 +1073,7 @@ The `audit_events` table provides a comprehensive audit trail for compliance and
 - Allowlist entry claims (when user first logs in)
 - Authentication events (login, logout, token refresh)
 - Data Agent answers (`data_agent.answer_completed`) and answer feedback (`data_agent.feedback_recorded`, `.feedback_removed`, `.feedback_reviewed`), with ids, outcomes and ratings only (see "Answer feedback and the review queue")
-- Data Agent diagnostics downloads (`data_agent.diagnostics_exported`), with ids, level, format, message count and scope only (see "Diagnostics downloads")
+- Data Agent diagnostics downloads (`data_agent.diagnostics_exported`, and `data_agent.diagnostics_viewed` when an administrator downloads one answer), with ids, enumerated filter values, times, level, format, counts and scope only (see "Diagnostics downloads")
 - Trace retention (`data_agent.traces_purged`): system actor (no user), with counts, the cut-off, the period, the batch count and whether the run was complete (see "Trace retention")
 
 **Audit Event Structure:**
@@ -1521,6 +1522,17 @@ The owner of a chat can download the diagnostics of one answer or of the whole c
 - **Limits.** 20 downloads per user per minute across both routes. Responses carry `Cache-Control: no-store`, and file names hold ids only.
 - **Not elsewhere.** No MCP tool returns diagnostics (`apps/api/test/architecture/diagnostics-not-mcp.spec.ts`), and the public share view never includes them.
 - **Audited with ids only.** `data_agent.diagnostics_exported`: `chatId`, `messageId` (one answer), `level`, `format`, `messageCount` and `scope`. Never a question, SQL, a prompt, a value or a bundle. A failed audit write never fails the download.
+
+#### Administrator access to every user's diagnostics
+
+**`data_agent:diagnostics` (Admin only) lets an administrator read every user's Data Agent questions, SQL and, at level `full`, prompts with data values, for an ontology.** It is a separate permission, seeded for the Admin role only. `data_agent:read` is unchanged, and the traces route stays owner-only.
+
+- **Routes.** `GET /api/ontologies/:id/diagnostics` (list), `.../diagnostics/export` and `.../diagnostics/:messageId` (DIAG.4). A web session or a personal access token may use them. Benchmark trial chats are excluded. With `dataAgent.diagnostics.enabled` off all three answer 404.
+- **List.** Ids, times, codes and numbers only: no question, SQL, prompt or answer. It is not audited.
+- **Downloads.** Same levels and redaction as for the owner. `shareable` is the default; `full` is for use inside the deployment.
+- **Limits.** 10 exports and 20 single-answer downloads per user per minute. An export holds at most 500 answers. Responses carry `Cache-Control: no-store`, and file names hold ids only.
+- **No MCP.** There is no MCP scope for this permission and no MCP tool that returns diagnostics.
+- **Audited.** `data_agent.diagnostics_exported` with `scope: ontology`, `ontologyId`, `level`, `format`, `count`, `truncated` and `filters` (codes, ids and times; there is no free-text filter). `data_agent.diagnostics_viewed` for one answer: `ontologyId`, `messageId`, `chatId`, `level` and `format`. Never a question, SQL, a prompt, a value or a bundle. A failed audit write never fails the download.
 
 ### Trace retention
 

@@ -1044,6 +1044,7 @@ A user can mark an answer as right or wrong and ask for a review; reviewers see 
 | `data_agent:read` | Viewer, Contributor, Admin | Own chats, messages, traces, preferences |
 | `data_agent:write` | Contributor, Admin | Create chats, send messages, stream, share, preferences, feedback on own answers |
 | `data_agent:delete` | Contributor, Admin | Delete own chats |
+| `data_agent:diagnostics` | Admin | List and export every user's diagnostics on an ontology ([section 17](#17-diagnostics)) |
 | `ontologies:read` | all roles | List ontologies and verified queries, value index status |
 | `ontologies:write` | Contributor, Admin | Rebuild, refresh the value index, manage verified queries, the answer feedback review queue |
 
@@ -1101,6 +1102,8 @@ Hooks: `useDataAgent` (streaming), `useDataChat` (sends the mode, `answerNow`), 
 | Charts, conversation context | `agent/charts/`, `agent/conversation/` |
 | Diagnostics: run context and signals (DIAG.1) | `diagnostics/` (`types.ts`, `build-run-context.ts`, `derive-signals.ts`, `trace-summary.ts`) |
 | Diagnostics: bundle, redaction, rendering, service (DIAG.2) | `diagnostics/` (`bundle.types.ts`, `build-bundle.ts`, `redact.ts`, `render-markdown.ts`, `diagnostics.service.ts`) |
+| Diagnostics: owner downloads (DIAG.3) | `diagnostics/` (`diagnostics.controller.ts`, `diagnostics-export.service.ts`, `diagnostics-http.ts`, `dto/diagnostics-query.dto.ts`) |
+| Diagnostics: administrator list and export (DIAG.4) | `diagnostics/` (`admin-diagnostics.controller.ts`, `admin-diagnostics.service.ts`, `admin-diagnostics.sql.ts`, `diagnostics-enabled.guard.ts`, `outcome.ts`, `dto/admin-diagnostics-query.dto.ts`) |
 | Join check, validated query, caveats, tracer, tokens | `agent/utils/` |
 | SQL analysis and lineage (DA4.3) | `agent/sql/` (`sql-analysis.ts`, `sql-lineage.ts`) |
 | Evidence receipt and metric conformance (DA4.4) | `agent/evidence/` (`types.ts`, `build-evidence.ts`) |
@@ -1127,12 +1130,13 @@ Epic #514 aims at one portable record per answer: what it ran with and what happ
 | DIAG.1 (#515): run context and derived signals stored in `metadata.diagnostics` | done |
 | DIAG.2 (#516): the diagnostic bundle, redaction, Markdown and JSONL rendering, `DiagnosticsService` | done |
 | DIAG.3 (#517): download routes for the chat owner and the `dataAgent.diagnostics.enabled` switch | done |
+| DIAG.4 (#518): list and export for administrators, permission `data_agent:diagnostics` | done |
 | DIAG.5 (#519): trace retention ([Retention](#retention)) | done |
-| #518 (endpoints for administrators), #520, #521 | planned |
+| #520 (web), #521 (CLI) | planned |
 
-Only the owner's routes return a bundle (see "Endpoints").
+A bundle is returned only by the owner's routes and the administrator routes (see "Endpoints").
 
-The code is in `apps/api/src/data-agent/diagnostics/`. It makes no model call and changes no prompt. Only `DiagnosticsService` reads the database. The rest is pure.
+The code is in `apps/api/src/data-agent/diagnostics/`. It makes no model call and changes no prompt. Bundles are built from the database by `DiagnosticsService`. The export services also read it, to check access, select answers and write audit rows.
 
 ### Stored shape
 
@@ -1201,7 +1205,7 @@ A signal holds a code, and at most a phase, a step id, a count and a name define
 
 ### Who sees it
 
-The stored `metadata.diagnostics` is part of the message metadata, so the chat owner receives it with the chat's messages and in `message_complete`. The public share view and the MCP `ask_question` result are built from a list of allowed fields that does not include it.
+The stored `metadata.diagnostics` is part of the message metadata, so the chat owner receives it with the chat's messages and in `message_complete`. The public share view and the MCP `ask_question` result are built from a list of allowed fields that does not include it. An administrator with `data_agent:diagnostics` sees its signal codes in the list and reads it inside a bundle.
 
 ### Known gaps
 
@@ -1350,12 +1354,13 @@ Order: title and summary table; question (with error, "cannot answer", clarifica
 
 ### `DiagnosticsService`
 
-Exported by the Data Agent module. The owner's routes call it through `DiagnosticsExportService` (below); routes for administrators are planned (#518).
+Exported by the Data Agent module. The owner's routes call it through `DiagnosticsExportService`, the administrator routes through `AdminDiagnosticsService` (below).
 
 | Method | Returns |
 |---|---|
 | `getMessageBundle({ chatId, messageId, level, authorisedAs })` | the bundle of one assistant message; 404 for an unknown chat, or a message that is not an assistant message of that chat |
 | `getChatBundles({ chatId, level, authorisedAs })` | the bundles of the chat's assistant messages, oldest first, without those still `generating` |
+| `streamOntologyBundles({ ontologyId, messageIds, level, authorisedAs, batchSize? })` | an async stream of bundles in the order of `messageIds`; `authorisedAs` must be `administrator`; a message that is not a finished assistant message of a non-benchmark chat of the ontology is left out |
 
 - **It performs no access check.** The caller must check first. `authorisedAs` (`chat_owner` or `administrator`) records which check was made; it is logged, not verified.
 - **Sensitive values** are loaded only for `shareable`: the distinct `ontology_field_values` of the chat's ontology, plus the message literals above.
@@ -1376,6 +1381,35 @@ Exported by the Data Agent module. The owner's routes call it through `Diagnosti
 - **Switch.** `dataAgent.diagnostics.enabled` (default true). Off, both routes answer 404 and `GET /api/data-agent/features` reports `diagnostics: { enabled: false }`. Recording `metadata.diagnostics` does not depend on it.
 - **Limit and audit.** 20 downloads per user per minute across both routes (429). Each download writes `data_agent.diagnostics_exported` with ids, level, format, message count and scope only.
 - No MCP tool and no share view returns a bundle.
+
+#### Administrator routes (DIAG.4, #518)
+
+`AdminDiagnosticsController` serves every user's diagnostics on one ontology. Parameters, headers and status codes: [`docs/API.md`](../API.md), "Administrator diagnostics".
+
+| Route | Formats |
+|---|---|
+| `GET /api/ontologies/:id/diagnostics` | paged JSON summaries |
+| `GET /api/ontologies/:id/diagnostics/export` | `jsonl` (default), `md` |
+| `GET /api/ontologies/:id/diagnostics/:messageId` | `json` (default), `md` |
+
+- **Access** is `data_agent:diagnostics` (Admin only). `DiagnosticsEnabledGuard` answers 404 while the switch is off, after authentication and the permission check and before parameters are validated. Every read is scoped to the ontology of the route and to chats with no `benchmark_id`.
+- **Scope of the list and export.** Assistant messages whose status is not `generating`, newest first (`created_at`, then id). The index `data_chat_messages (chat_id, role, created_at)` supports the query.
+- **What the filters read.** All values are bound parameters (`admin-diagnostics.sql.ts`).
+
+| Filter | Reads |
+|---|---|
+| `from`, `to` | `data_chat_messages.created_at` |
+| `userId` | `data_chats.owner_id` |
+| `outcome` | `status` and `metadata.cannotAnswer`, `metadata.error` |
+| `mode` | `metadata.mode` and `metadata.research` |
+| `rating` | the feedback rows of the ontology, read through Prisma and passed to the query as message ids |
+| `signal` | `metadata.diagnostics.signals` |
+
+- **Outcome and mode** (`outcome.ts`, mirrored in SQL; change both together). Status `failed` is `error` and `clarification_needed` is `clarification`, whatever the metadata says. Then a recorded `cannotAnswer` is `cannot_answer`, a recorded `error` is `error`, and anything else is `answer`. The mode is `deep_research` when `metadata.mode` says so or `metadata.research` is an object, else `standard`.
+- **Where the list values come from.** The list reads columns and a few metadata paths only, never the content, the whole metadata or a trace body. `tier` is `metadata.routing.tier` and `durationMs` is `metadata.durationMs`. `llmCalls` is `metadata.llmCallCount`, else the count of `llm_traces` rows, else null. `costUsd` is `metadata.research.budget.costUsd` when `costKnown` is true, else null: the list prices no trace. `rating` and `reviewRequested` come from the feedback rows of the listed messages (any `down` wins). `signals` is the distinct known codes of `metadata.diagnostics.signals`; an answer with no stored diagnostics has none.
+- **Export.** At most 500 ids are selected, then `streamOntologyBundles` builds them 20 at a time while the response is read, so memory does not grow with the export. Price overrides and, for `shareable`, the ontology's sensitive values are loaded once per export. Messages, traces and feedback are loaded per batch.
+- **Count header.** `X-Diagnostics-Count` is the number of answers selected when the request started. A message deleted while the file is sent is left out, so the file can hold fewer bundles. A failure part way ends the download short; the log holds ids and counts only.
+- **Limit and audit.** 10 exports and 20 single-answer downloads per user per minute, counted apart from the owner routes. An export writes `data_agent.diagnostics_exported` (`scope: ontology`); one answer writes `data_agent.diagnostics_viewed`. The list is not audited.
 
 ### Retention
 

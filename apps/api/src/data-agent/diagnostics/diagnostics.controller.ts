@@ -1,4 +1,4 @@
-import { Controller, Get, HttpException, HttpStatus, Param, ParseUUIDPipe, Query, Res } from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe, Query, Res } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 
@@ -6,7 +6,8 @@ import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
-import { DiagnosticsExportService, type DiagnosticsFile } from './diagnostics-export.service';
+import { DiagnosticsExportService } from './diagnostics-export.service';
+import { countDiagnosticsDownload, DIAGNOSTICS_LEVEL_NOTE as LEVEL_NOTE, sendDiagnosticsFile } from './diagnostics-http';
 import { DIAGNOSTIC_BUNDLE_LEVELS } from './bundle.types';
 import {
   CHAT_DIAGNOSTICS_FORMATS,
@@ -17,10 +18,6 @@ import {
 
 export const DIAGNOSTICS_RATE_LIMIT = 20;
 export const DIAGNOSTICS_RATE_WINDOW_MS = 60 * 1000;
-
-const LEVEL_NOTE =
-  'level shareable (default) is redacted: SQL literals and values of the data are removed, and any text written from result rows ' +
-  '(the answer among them) is replaced by a marker; level full is the stored record unchanged and is sensitive.';
 
 /**
  * Diagnostics downloads for the owner of a chat (DIAG.3, #517; epic #514).
@@ -63,9 +60,9 @@ export class DiagnosticsController {
     @Res() res: FastifyReply,
   ) {
     await this.exportService.assertEnabled();
-    this.countDownload(userId, res);
+    countDiagnosticsDownload(this.limiter, userId, res);
     const file = await this.exportService.exportMessage(chatId, messageId, userId, query.format, query.level);
-    return this.send(res, file);
+    return sendDiagnosticsFile(res, file);
   }
 
   @Get('chats/:chatId/diagnostics')
@@ -95,28 +92,8 @@ export class DiagnosticsController {
     @Res() res: FastifyReply,
   ) {
     await this.exportService.assertEnabled();
-    this.countDownload(userId, res);
+    countDiagnosticsDownload(this.limiter, userId, res);
     const file = await this.exportService.exportChat(chatId, userId, query.format, query.level);
-    return this.send(res, file);
-  }
-
-  /** One hit of the caller's shared limit; 429 with Retry-After when over it. */
-  private countDownload(userId: string, res: FastifyReply): void {
-    const limit = this.limiter.hit(userId);
-    if (limit.allowed) return;
-    res.header('Retry-After', String(limit.retryAfterSeconds));
-    throw new HttpException(
-      { code: 'TOO_MANY_REQUESTS', message: 'Too many diagnostics downloads; try again later' },
-      HttpStatus.TOO_MANY_REQUESTS,
-    );
-  }
-
-  private send(res: FastifyReply, file: DiagnosticsFile) {
-    return res
-      .status(200)
-      .header('Content-Type', file.contentType)
-      .header('Content-Disposition', `attachment; filename="${file.filename}"`)
-      .header('Cache-Control', 'no-store')
-      .send(file.body);
+    return sendDiagnosticsFile(res, file);
   }
 }

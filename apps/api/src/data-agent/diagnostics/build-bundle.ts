@@ -1,4 +1,5 @@
 import { costOfAnswer, type PriceOverride } from '../../llm/pricing';
+import { deriveMode, deriveOutcome } from './outcome';
 import {
   DIAGNOSTIC_BUNDLE_SCHEMA_VERSION,
   type DiagnosticBundle,
@@ -179,7 +180,7 @@ export function buildBundle(input: BuildBundleInput): DiagnosticBundle {
   const meta = rec(message.metadata) ?? {};
   const traces = (input.traces ?? []).filter((t) => t && typeof t.phase === 'string');
   const research = rec(meta.research);
-  const mode: 'standard' | 'deep_research' = meta.mode === 'deep_research' || research ? 'deep_research' : 'standard';
+  const mode = deriveMode(meta);
   const diagnostics = rec(meta.diagnostics);
   const routing = rec(meta.routing);
   const status = str(message.status) ?? 'complete';
@@ -217,16 +218,7 @@ export function buildBundle(input: BuildBundleInput): DiagnosticBundle {
     ? { usd: priced.usd, known: priced.known, unpricedModels: priced.unpricedModels }
     : { usd: num(budget?.costUsd), known: budget?.costKnown === true && num(budget?.costUsd) !== null, unpricedModels: [] };
 
-  const outcome: DiagnosticBundle['outcome']['outcome'] =
-    status === 'failed'
-      ? 'error'
-      : status === 'clarification_needed'
-        ? 'clarification'
-        : meta.cannotAnswer
-          ? 'cannot_answer'
-          : meta.error
-            ? 'error'
-            : 'answer';
+  const outcome: DiagnosticBundle['outcome']['outcome'] = deriveOutcome(status, meta);
 
   const cannot = rec(meta.cannotAnswer);
   const executed = recs(meta.executedQueries);

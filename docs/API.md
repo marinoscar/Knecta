@@ -2586,6 +2586,10 @@ Feedback users left on Data Agent answers over this ontology (see [Answer feedba
 - 403 Forbidden - Missing `ontologies:write` (a Viewer cannot open the queue)
 - 404 Not Found - Ontology not found; feedback not found on this ontology (or on a benchmark chat)
 
+#### Diagnostics of all users (DIAG.4)
+
+`GET /ontologies/:id/diagnostics`, `.../diagnostics/export` and `.../diagnostics/:messageId` list and export the diagnostics of every user's answers on an ontology. They need `data_agent:diagnostics` (Admin only). See [Administrator diagnostics](#administrator-diagnostics-diag4) under Data Agent.
+
 #### Business layer (BO.4)
 
 Concepts, their relationships and mappings, in the [Apache Ossie](https://github.com/apache/ossie) ontology and mapping shapes (draft `0.3.0.dev0`; see [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md#business-layer)). All under `/ontologies/:id/business`, with a web JWT or a personal access token. Reads need `ontologies:read`, writes `ontologies:write`. They are changed only through these endpoints, by a signed-in user; no agent, MCP tool or job writes them (`apps/api/test/architecture/business-ontology.spec.ts`).
@@ -2942,6 +2946,93 @@ Headers: `Content-Disposition: attachment; filename="..."` and `Cache-Control: n
 **Audit:** each download writes `data_agent.diagnostics_exported` with `chatId`, `messageId` (message route), `level`, `format`, `messageCount` and `scope` (`message` or `chat`). Never a question, SQL, a prompt, a value or a bundle. A failed audit write does not fail the download.
 
 No MCP tool and no share link returns diagnostics.
+
+#### Administrator diagnostics (DIAG.4)
+The diagnostics of every user's answers on one ontology, to study and improve the agent. The bundle is the same as in [Diagnostics downloads](#diagnostics-downloads-diag3).
+
+| Route | Returns | `format` |
+|---|---|---|
+| `GET /ontologies/:id/diagnostics` | a page of answer summaries, newest first, with no free text | JSON envelope |
+| `GET /ontologies/:id/diagnostics/export` | the bundles of the matching answers, newest first, streamed | `jsonl` (default), `md` |
+| `GET /ontologies/:id/diagnostics/:messageId` | the bundle of one assistant message, whoever owns the chat | `json` (default), `md` |
+
+**Permission:** `data_agent:diagnostics` (Admin only). A web session or a personal access token works. `data_agent:read` is not enough, and this permission does not open the owner-only traces route.
+
+Benchmark trial chats are excluded from all three. The list and the export also leave out answers that are still `generating`.
+
+**Filters** (list and export). All are optional and combine with AND. An empty value (`?outcome=`) counts as not given.
+
+| Parameter | Values |
+|---|---|
+| `from` | ISO 8601 date and time with a time zone (`Z` or an offset). Answers created at or after it (inclusive) |
+| `to` | the same form. Answers created before it (exclusive). Must be after `from` |
+| `outcome` | `answer`, `clarification`, `cannot_answer`, `error` |
+| `mode` | `standard`, `deep_research` |
+| `rating` | `up`, `down`, `none` (no feedback). An answer with any `down` feedback is `down`; else any `up` makes it `up` |
+| `signal` | one signal code: `repair_used`, `fallback_taken`, `stream_fallback`, `llm_retry`, `llm_timeout`, `slow_call`, `result_truncated`, `guard_fired`, `check_inconclusive`, `clarification_asked`, `cannot_answer`, `budget_exhausted` |
+| `userId` | UUID of the chat's owner |
+
+**Other parameters:**
+
+| Route | Parameter | Default | Rule |
+|---|---|---|---|
+| list | `page` | 1 | 1 or more |
+| list | `pageSize` | 50 | 1 to 100 |
+| export | `format` | `jsonl` | `jsonl`, `md` |
+| export, one answer | `level` | `shareable` | `shareable`, `full` |
+| one answer | `format` | `json` | `json`, `md` |
+
+`level` means what it means for the owner: `shareable` is redacted, `full` is the stored record unchanged and can hold data values. An administrator sees other users' questions and SQL at both levels (SQL literals are removed at `shareable`).
+
+**List response (200):** `{ "data": { "items", "total", "page", "pageSize", "totalPages" }, "meta": { "timestamp" } }`. It holds no question, SQL, prompt, answer or comment. It is not audited.
+
+| Item field | Meaning |
+|---|---|
+| `messageId`, `chatId`, `userId` | ids; `userId` is the chat's owner |
+| `createdAt` | when the answer was created |
+| `mode` | `standard` or `deep_research` |
+| `outcome` | `answer`, `clarification`, `cannot_answer`, `error` |
+| `status` | the stored message status |
+| `tier` | routing tier, or null |
+| `durationMs` | or null |
+| `llmCalls` | the stored count, else the number of trace rows left, else null |
+| `costUsd` | only for Deep research answers whose budget recorded a known cost, else null |
+| `rating` | `up`, `down` or null |
+| `reviewRequested` | true when any feedback asked for a review |
+| `signals` | distinct signal codes |
+
+**Export response (200):** the file itself, not the `{ data }` envelope. `jsonl` is `application/x-ndjson; charset=utf-8`, one bundle per line. `md` is `text/markdown; charset=utf-8`, bundles separated by a `---` rule. File name: `diagnostics-ontology-<ontologyId>-<level>.<format>`. No match gives 200 with an empty body.
+
+| Header | Value |
+|---|---|
+| `Content-Disposition` | `attachment; filename="..."` |
+| `Cache-Control` | `no-store` |
+| `X-Diagnostics-Count` | answers selected for the file, at most 500 |
+| `X-Diagnostics-Total` | answers that match the filters |
+| `X-Diagnostics-Truncated` | `true` when more than 500 match (the newest 500 are exported), else `false` |
+
+To get the rest of a truncated export, narrow `from` and `to`.
+
+The bundles are built while the file is sent. An answer deleted in the meantime is left out, so the file can hold fewer bundles than `X-Diagnostics-Count`. If building fails part way, the status and headers are already sent and the download ends short. Compare the number of bundles with `X-Diagnostics-Count` to check the file is complete.
+
+**One answer (200):** the file itself, named `diagnostics-<messageId>-<level>.<format>`, with `Content-Disposition` and `Cache-Control: no-store`.
+
+**Order of answers.** The first check that fails decides:
+1. **401** not signed in.
+2. **403** without `data_agent:diagnostics`.
+3. **404** `dataAgent.diagnostics.enabled` is off.
+4. **400** a parameter or id is not valid.
+5. **429** `TOO_MANY_REQUESTS` with `Retry-After` (export and one answer).
+6. **404** the ontology is unknown; on the one-answer route, also a message that is not an assistant message of a chat of this ontology, or one in a benchmark trial chat.
+
+**Rate limits:** 10 exports per user per minute, and 20 single-answer downloads per user per minute. They are counted apart from each other and from the owner routes (in memory, per API process). The list has no limit. A request refused with 400, or while the switch is off, does not count.
+
+**Audit:** neither entry holds a question, SQL, a prompt, a value or a bundle. A failed audit write does not fail the download.
+
+| Action | Written for | Meta |
+|---|---|---|
+| `data_agent.diagnostics_exported` | each export, before the first bundle is built | `scope: "ontology"`, `ontologyId`, `level`, `format`, `count`, `truncated`, `filters` (every filter key; times in ISO form; null when not used) |
+| `data_agent.diagnostics_viewed` | each single-answer download | `ontologyId`, `messageId`, `chatId`, `level`, `format` |
 
 #### GET /data-agent/ontologies/:id/starter-questions
 Questions a new chat on the ontology can start with (DA4.22). Built in code, no model call; never a value of a field.
@@ -3974,7 +4065,7 @@ Audit: `auth.password_sign_in_switched` (`enabled`, `previous`), when the value 
 
 > **Note:** Rate limiting is recommended for production deployments but is not currently implemented in the application. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
 
-Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) and the two Data Agent diagnostics downloads (20 per user per minute, shared); these answer 429 with `Retry-After`. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
+Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export (10 per user per minute) and the administrator single-answer download (20 per user per minute); these answer 429 with `Retry-After`. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
 
 **Recommended limits:**
 

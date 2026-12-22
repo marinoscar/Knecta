@@ -18,6 +18,9 @@ import { DiagnosticsExportService } from './diagnostics/diagnostics-export.servi
 import { DiagnosticsController } from './diagnostics/diagnostics.controller';
 import { TraceRetentionService } from './diagnostics/trace-retention.service';
 import { TraceRetentionTask } from './diagnostics/trace-retention.task';
+import { AdminDiagnosticsService } from './diagnostics/admin-diagnostics.service';
+import { AdminDiagnosticsController } from './diagnostics/admin-diagnostics.controller';
+import { DiagnosticsEnabledGuard } from './diagnostics/diagnostics-enabled.guard';
 import {
   AnswerFeedbackController,
   AnswerFeedbackReviewController,
@@ -40,11 +43,13 @@ import {
     AnswerFeedbackController,
     AnswerFeedbackReviewController,
     DiagnosticsController,
+    AdminDiagnosticsController,
   ],
   // ResearchRunRegistry (DA4.15): the in-process Deep research runs, for "Answer now"
   // DiagnosticsService (DIAG.2, #516): builds diagnostic bundles; its callers check access
   // DiagnosticsExportService (DIAG.3, #517): the owner's downloads (switch, ownership, audit)
   // TraceRetentionService and its daily task (DIAG.5, #519): delete message traces after the retention period
+  // AdminDiagnosticsService (DIAG.4, #518): the administrator's list and export per ontology (data_agent:diagnostics)
   providers: [
     DataAgentService,
     DataAgentAgentService,
@@ -54,6 +59,8 @@ import {
     DiagnosticsExportService,
     TraceRetentionService,
     TraceRetentionTask,
+    AdminDiagnosticsService,
+    DiagnosticsEnabledGuard,
   ],
   exports: [DataAgentService, DataAgentAgentService, DiagnosticsService, TraceRetentionService],
 })
