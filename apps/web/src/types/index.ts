@@ -166,10 +166,28 @@ export interface ResearchSettings {
   intermediateRowCap: number;
 }
 
+/**
+ * Live activity (DA5.1, #471): `dataAgent.activity` in the system settings.
+ * Ranges and defaults follow `activitySettingsSchema` in
+ * apps/api/src/common/schemas/settings.schema.ts.
+ */
+export interface ActivitySettings {
+  enabled: boolean;
+  slowCallSeconds: number;
+  reasoningSummary: { enabled: boolean };
+}
+
+/** `dataAgent.llm`: the time limit of one model call (0 = no limit, else 10-1800 s). */
+export interface DataAgentLlmSettings {
+  callTimeoutSeconds: number;
+}
+
 export interface DataAgentSystemSettings {
   grounding?: { maxDatasets: number; schemaTokenBudget: number };
   valueIndex?: ValueIndexSettings;
   research?: ResearchSettings;
+  activity?: ActivitySettings;
+  llm?: DataAgentLlmSettings;
   [key: string]: unknown;
 }
 
