@@ -19,6 +19,7 @@ import {
 import { businessModelRowToOntology, buildMappingDocument, rowToConcept, rowToConceptMapping } from './business-rows';
 import { classifyRelationship } from './business-validator';
 import { conceptReferences } from './business-edit';
+import { listDomains, type DomainList } from './business-domains';
 import { deriveStatus, type ConceptStatus, type MappedSource, type MappingStatus, type MappingStatusReason } from './mapping-status';
 // Circular file import (the projection builds its own reader): resolved lazily through forwardRef.
 import { BusinessProjectionService } from './business-projection.service';
@@ -309,6 +310,24 @@ export class BusinessOntologyReadService {
       projectionStale,
       updatedAt: row.updatedAt,
     };
+  }
+
+  /**
+   * `GET /domains` (SMQ.20): the domains concepts name, with their entity
+   * concept counts, and the entity concepts without one. Reads the `domain`
+   * column, never the documents.
+   */
+  async getDomains(ontologyId: string): Promise<{ layerVersion: number } & DomainList> {
+    const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true } });
+    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    const [model, groups] = await Promise.all([
+      this.prisma.ontologyBusinessModel.findUnique({ where: { ontologyId }, select: { version: true } }),
+      this.prisma.ontologyConcept.groupBy({ by: ['type', 'domain'], where: { ontologyId }, _count: { _all: true } }),
+    ]);
+    const list = listDomains(
+      groups.map((g) => ({ type: g.type === 'value' ? ('value' as const) : ('entity' as const), domain: g.domain, count: g._count._all })),
+    );
+    return { layerVersion: model?.version ?? 0, ...list };
   }
 
   /** `GET /concepts/:name`: one concept with its relationships, rules and hierarchy. */

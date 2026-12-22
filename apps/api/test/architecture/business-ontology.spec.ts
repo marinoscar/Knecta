@@ -43,10 +43,22 @@ const SERVICE = `${DIR}business-ontology.service.ts`;
 const CONTROLLER = `${DIR}business-ontology.controller.ts`;
 const PROJECTION = `${DIR}business-projection.service.ts`;
 const MODULE = 'ontologies/ontologies.module.ts';
-/** BO.5 adds this file; it may call `seed` only. */
+/** BO.5 adds this file; it may call `seed` and (SMQ.20) `seedDomains` only. */
 const SEED = `${DIR}business-seed.service.ts`;
-const WRITE_METHODS = ['createConcept', 'replaceConcept', 'deleteConcept', 'putConceptMapping', 'importLayer', 'seed'];
-const CONTROLLER_METHODS = WRITE_METHODS.filter((m) => m !== 'seed');
+const SEED_METHODS = ['seed', 'seedDomains'];
+const WRITE_METHODS = [
+  'createConcept',
+  'replaceConcept',
+  'deleteConcept',
+  'putConceptMapping',
+  'importLayer',
+  // SMQ.20 (#483): domains
+  'assignDomain',
+  'renameDomain',
+  'removeDomain',
+  ...SEED_METHODS,
+];
+const CONTROLLER_METHODS = WRITE_METHODS.filter((m) => !SEED_METHODS.includes(m));
 const TABLES = ['ontologyBusinessModel', 'ontologyConcept', 'ontologyConceptRelationship', 'ontologyConceptMapping'];
 const SQL_TABLES = ['ontology_business_models', 'ontology_concepts', 'ontology_concept_relationships', 'ontology_concept_mappings'];
 const RESTRICTED = /^(data-agent|mcp|oauth|semantic-models|data-imports|jobs?)\//;
@@ -72,11 +84,11 @@ describe('business layer: only a user action writes it (architecture)', () => {
   it('the write methods are called only from the controller; seed only from the seed', () => {
     const controller = files.find((f) => f.path === CONTROLLER)!.text;
     for (const m of CONTROLLER_METHODS) expect(controller).toContain(`this.service.${m}(`);
-    expect(controller).not.toMatch(/\.seed\(/);
+    expect(controller).not.toMatch(/\.seed(Domains)?\(/);
     for (const f of files) {
       if (f.path === SERVICE || f.path === CONTROLLER) continue;
       if (!/BusinessOntologyService\b/.test(f.text)) continue;
-      const allowed = f.path === SEED ? ['seed'] : [];
+      const allowed = f.path === SEED ? SEED_METHODS : [];
       for (const m of WRITE_METHODS) {
         if (allowed.includes(m)) continue;
         const called = new RegExp(`\\.${m}\\(`).test(f.text);
