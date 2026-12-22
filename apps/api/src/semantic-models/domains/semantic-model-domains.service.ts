@@ -1,7 +1,5 @@
 import {
   ConflictException,
-  HttpException,
-  HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
@@ -33,10 +31,9 @@ import {
   writeDomains,
 } from './domain-document';
 import { suggestDomains } from './suggest-domains';
+import { DOMAIN_SUGGEST_RATE_LIMIT, DOMAIN_SUGGEST_RATE_WINDOW_MS, domainsChatModel, hitDomainSuggestRateLimit } from './domains-llm';
 
-/** `POST /domains/suggest` spends tokens: at most this many per user per minute. */
-export const DOMAIN_SUGGEST_RATE_LIMIT = 10;
-export const DOMAIN_SUGGEST_RATE_WINDOW_MS = 60_000;
+export { DOMAIN_SUGGEST_RATE_LIMIT, DOMAIN_SUGGEST_RATE_WINDOW_MS };
 
 const lc = (s: string) => s.trim().toLowerCase();
 
@@ -269,13 +266,7 @@ export class SemanticModelDomainsService {
 
   /** Counts one suggestion for the user; 429 (`details.retryAfterSeconds`) over the limit. */
   checkSuggestRateLimit(userId: string): void {
-    const hit = this.suggestLimiter.hit(userId);
-    if (!hit.allowed) {
-      throw new HttpException(
-        { code: 'RATE_LIMITED', message: 'Too many domain suggestions; try again later', details: { retryAfterSeconds: hit.retryAfterSeconds } },
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    hitDomainSuggestRateLimit(this.suggestLimiter, userId);
   }
 
   /**
@@ -380,16 +371,6 @@ export class SemanticModelDomainsService {
 
   /** The chat model of the `domains` phase; 409 LLM_NOT_CONFIGURED when none can be built. */
   private async domainsModel(llmProvider?: string): Promise<BaseChatModel> {
-    try {
-      const { provider, agentConfig } = await this.agentService.resolveAgentConfig(llmProvider);
-      const { config } = await this.llmService.resolveSemanticModelPhaseConfig(provider, agentConfig, 'domains');
-      return await this.llmService.getChatModel(provider, config);
-    } catch (error) {
-      this.logger.warn(`No chat model for the domains phase (${(error as Error)?.name ?? 'Error'})`);
-      throw new ConflictException({
-        code: 'LLM_NOT_CONFIGURED',
-        message: 'No LLM provider is configured for domain suggestions. Add or enable one under Administration, LLM providers.',
-      });
-    }
+    return domainsChatModel(this.llmService, () => this.agentService.resolveAgentConfig(llmProvider), this.logger);
   }
 }
