@@ -392,7 +392,7 @@ describe('research investigate loop (DA4.11)', () => {
     // Stops before the Explainer
     expect(events.some((e) => e.phase === 'explainer')).toBe(false);
     const complete = ofType(events, 'sub_question_complete').find((e) => e.subQuestionId === 'sq3');
-    expect(complete).toMatchObject({ findingId: 'f3', queries: 1, budget: { queries: 3, maxQueries: 20, llmCalls: 4, maxLlmCalls: 40 } });
+    expect(complete).toMatchObject({ findingId: 'f3', queries: 1, budget: { queries: 3, maxQueries: 20, llmCalls: 4, maxLlmCalls: 40, budgetUsd: 2 } });
   });
 
   it('runs one at a time with maxParallel 1, reflecting after each', async () => {
@@ -578,6 +578,8 @@ describe('research investigate loop (DA4.11)', () => {
       await run(brief([sub('sq1', 'total')]));
       expect(budget.costKnown).toBe(false);
       expect(budget.snapshot().costUsd).toBeNull();
+      // The spend limit still travels with the snapshot ("of $0.00" on the activity line, #472)
+      expect(budget.snapshot().budgetUsd).toBe(0.001);
       expect(ofType(events, 'research_stopped')).toHaveLength(0);
     });
   });

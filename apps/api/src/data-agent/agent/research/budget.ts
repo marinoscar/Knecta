@@ -172,6 +172,7 @@ export class ResearchBudget {
       elapsedSeconds: Math.round(this.elapsedSeconds()),
       costUsd: this.costKnown || this.costUsd > 0 ? round4(this.costUsd) : null,
       costKnown: this.costKnown,
+      budgetUsd: this.limits.budgetUsd,
     };
   }
 
