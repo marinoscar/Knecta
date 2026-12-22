@@ -20,7 +20,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { scaleRespond } from './scaleFixture.mjs';
+import { scaleRespond, scaleWrite } from './scaleFixture.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -881,6 +881,8 @@ const systemSettings = {
   ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearch: false, sharing: true },
   auth: { password: { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 } },
   agents: {},
+  // Semantic models card (SMQ.21, #484): the domain suggestion, as the API defaults it.
+  semanticModel: { domains: { enabled: true, max: 12 } },
   // Deep research card (DRD.1, #447): switched on, a few limits changed from the defaults.
   dataAgent: {
     research: { enabled: true, maxSubQuestions: 6, maxQueries: 24, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 420, maxParallel: 3, budgetUsd: 1.5, intermediateRowCap: 10000 },
@@ -1336,6 +1338,8 @@ function respond(method, path) {
     // SMQ.21: a suggestion writes nothing; a domain write answers the domains again.
     if (/^\/semantic-models\/[^/]+\/domains\/suggest$/.test(p)) return SM_DOMAIN_SUGGESTION;
     if (/^\/semantic-models\/[^/]+\/domains$/.test(p)) return SM_DOMAINS;
+    // SMQ.21, the ontology side: a concept suggestion writes nothing; a domain write answers the new version and the domains.
+    if (/^\/ontologies\/[^/]+\/business\/(domains\/(suggest|assign|rename|remove)|seed)$/.test(p)) return scaleWrite(p) ?? {};
     return {};
   }
   // BO.12: o-2 is a large ontology (412 concepts in 12 domains) for the scale views.
@@ -1376,6 +1380,8 @@ function respond(method, path) {
     [/^\/ontologies\/([^/]+)\/graph$/, () => graph],
     [/^\/ontologies\/([^/]+)\/business$/, () => BUSINESS_MODEL],
     [/^\/ontologies\/([^/]+)\/business\/summary$/, () => BUSINESS_SUMMARY],
+    // SMQ.21: the domains the drawer's picker and "Assign domain…" offer, with the layer version the writes send.
+    [/^\/ontologies\/([^/]+)\/business\/domains$/, () => ({ layerVersion: BUSINESS_MODEL.version, domains: BUSINESS_SUMMARY.domains.map((d) => ({ name: d.name, concepts: d.concepts })), unassigned: 0 })],
     [/^\/ontologies\/([^/]+)\/business\/hierarchy$/, () => []],
     [/^\/ontologies\/([^/]+)\/business\/concepts$/, () => {
       // The most connected concept (Explore's default centre) is Order; Browse lists them all.
@@ -1529,6 +1535,39 @@ const SHOTS = [
   { name: 'ontology-overview', phoneScroll: true, path: '/ontologies/o-2?entry=overview', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000 },
   { name: 'ontology-explore-search', phoneScroll: true, path: '/ontologies/o-2?entry=explore&centre=Well&q=what+do+we+produce+from+a+well', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000 },
   { name: 'ontology-browse', phoneScroll: true, path: '/ontologies/o-2?entry=browse', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000, action: async (p) => { const open = p.getByRole('button', { name: 'Open Asset' }); if (await open.isVisible()) { await open.click(); await p.waitForTimeout(400); const well = p.getByRole('button', { name: 'Open Well' }); if (await well.isVisible()) { await well.click(); await p.waitForTimeout(600); } } } },
+  // SMQ.21: editing domains in the ontology. A domain's menu (from "Edit domains" beside the bubbles, from the row
+  // on a phone), the review of a suggestion before anything is saved, and Browse with a selection and its bar.
+  {
+    name: 'ontology-domains-menu', phoneScroll: true, path: '/ontologies/o-2?entry=domains', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500,
+    action: async (p) => {
+      const edit = p.getByRole('button', { name: 'Edit domains' });
+      if (await edit.isVisible()) { await edit.click(); await p.waitForTimeout(400); }
+      await p.getByRole('button', { name: 'Actions for Wells' }).click();
+      await p.waitForTimeout(400);
+    },
+  },
+  {
+    name: 'ontology-domains-suggest', path: '/ontologies/o-2?entry=domains', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500,
+    action: async (p) => {
+      const suggest = p.getByRole('button', { name: 'Suggest domains' });
+      if (await suggest.isVisible()) await suggest.click();
+      else { await p.getByRole('button', { name: 'More graph tools' }).click(); await p.getByRole('menuitem', { name: 'Suggest domains' }).click(); }
+      await p.getByRole('button', { name: 'Suggest', exact: true }).click();
+      await p.getByRole('heading', { name: 'Review the suggested domains' }).waitFor();
+      await p.waitForTimeout(500);
+    },
+  },
+  {
+    name: 'ontology-browse-assign', phoneScroll: true, path: '/ontologies/o-2?entry=browse', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000,
+    action: async (p) => {
+      const select = p.getByRole('button', { name: 'Select', exact: true });
+      if (await select.isVisible()) { await select.click(); await p.waitForTimeout(300); }
+      // The first checkbox is "Select all": tick three rows after it.
+      const rows = p.getByRole('checkbox', { name: /^Select (?!all$)/ });
+      for (const i of [0, 1, 3]) await rows.nth(i).check();
+      await p.waitForTimeout(400);
+    },
+  },
   { name: 'ontology-glossary', path: '/ontologies/o-2?section=glossary', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   // BO.17: a selected concept (from the URL) lit with its neighbours, the rest faded.
   { name: 'ontology-highlight', path: '/ontologies/o-1?concept=Customer', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
@@ -1592,6 +1631,7 @@ const SHOTS = [
   { name: 'admin-authentication', path: '/admin/settings/authentication', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-llm-providers', path: '/admin/settings/llm-providers', viewports: ['desktop'], modes: ['light'] },
   // Deep research card and the research phases in Agent configuration (DRD.1, #447).
+  { name: 'admin-semantic-models', path: '/admin/settings/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-deep-research', path: '/admin/settings/deep-research', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-agents-research-phases', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { const phases = p.getByRole('button', { name: /Advanced: per phase/ }).first(); await phases.click(); await p.waitForTimeout(500); await p.getByText('Research scope', { exact: true }).first().scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
