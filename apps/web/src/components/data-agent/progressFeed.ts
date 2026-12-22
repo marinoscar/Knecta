@@ -296,6 +296,8 @@ const DECISION_TEXT: Record<string, string> = {
   conversational: 'no data is needed',
   information: 'a question about the data itself',
   continue: 'keep investigating',
+  add: 'investigate further',
+  drop: 'drop sub-questions that cannot help',
   stop: 'enough evidence to write the report',
 };
 
@@ -342,15 +344,59 @@ function decisionText(summary: unknown): string | null {
   return null;
 }
 
-type FieldKind = 'sql' | 'data' | 'decision';
+/** Fields of a structured reply that hold SQL (`{ lines }`). `reconcileSql` has its own row. */
+const SQL_FIELDS = new Set(['sql', 'fullSql']);
+/** Fields that hold dataset names (`{ count, names, more }`). */
+const DATASET_FIELDS = new Set(['datasetsUsed', 'measureDatasets', 'datasets']);
+/** Enum fields that say what the model decided. */
+const DECISION_FIELDS = new Set(['route', 'complexity', 'decision']);
+/** Enum fields that add nothing to the line: the confidence, and a follow-up (already said by `context_read`). */
+const SILENT_FIELDS = new Set(['confidenceLevel', 'followUpOf']);
+/** Words for list fields that arrive as `{ count }`; folded into the call's one row. */
+const COUNT_WORDS: Record<string, [string, string]> = {
+  ambiguities: ['ambiguity', 'ambiguities'],
+  clarificationQuestions: ['clarifying question', 'clarifying questions'],
+  requiredConcepts: ['required concept', 'required concepts'],
+  requirements: ['requirement', 'requirements'],
+  metrics: ['metric', 'metrics'],
+  dimensions: ['dimension', 'dimensions'],
+  filters: ['filter', 'filters'],
+  acceptanceChecks: ['acceptance check', 'acceptance checks'],
+  expectedColumns: ['expected column', 'expected columns'],
+  groupByColumns: ['grouping column', 'grouping columns'],
+  relationshipsUsed: ['relationship', 'relationships'],
+  assumptions: ['assumption', 'assumptions'],
+  concepts: ['concept', 'concepts'],
+  subQuestions: ['sub-question', 'sub-questions'],
+  noData: ['concept without data', 'concepts without data'],
+  alternatives: ['alternative', 'alternatives'],
+};
+/** What the call's one row says while no decision has arrived, per phase. */
+const WORKING_TEXT: Record<string, string> = {
+  router: 'Model is reading the question',
+  planner: 'Model is planning the steps',
+  sql_builder: 'Model is writing the query',
+  validate: 'Model is fixing the query',
+  verifier: 'Model is checking the result',
+  explainer: 'Model is writing the answer',
+  research_scope: 'Model is scoping the research',
+  research_reflect: 'Model is reviewing the findings',
+  research_corroborate: 'Model is cross-checking the findings',
+  research_report: 'Model is writing the report',
+};
 
-function fieldKind(field: string, summary: unknown): FieldKind {
-  const o = summary && typeof summary === 'object' && !Array.isArray(summary) ? (summary as Record<string, unknown>) : null;
-  if (/sql|query/i.test(field) || (o && n(o.lines) !== null)) return 'sql';
-  if (/dataset|table|step|plan|data/i.test(field) || Array.isArray(summary) || (o && (Array.isArray(o.names) || Array.isArray(o.datasets)))) {
-    return 'data';
-  }
-  return 'decision';
+const objectOf = (v: unknown): Record<string, unknown> | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+
+/** "metrics" → "2 metrics"; an unknown list field is named from its key. Zero gives null. */
+function countPart(field: string, c: number): string | null {
+  if (c <= 0) return null;
+  if (field === 'add') return `+${count(c, 'new sub-question')}`;
+  if (field === 'drop') return `${count(c, 'sub-question')} dropped`;
+  const words = COUNT_WORDS[field];
+  if (words) return `${c.toLocaleString('en-US')} ${c === 1 ? words[0] : words[1]}`;
+  const name = field.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+  return `${c.toLocaleString('en-US')} ${name}`;
 }
 
 /** "0.4 s", "12 s", "1 min 5 s": the log's time column. */
@@ -377,6 +423,8 @@ function buildActivity(events: DataAgentStreamEvent[], options: ActivityOptions)
   /** Phase rows that stand for a phase until its own activity arrives. */
   const placeholders = new Map<string, { entry: ActivityEntry; phase: string }>();
   const firstToken = new Set<string>();
+  /** Per model call: the parts of its one "decided" row, in arrival order. */
+  const callParts = new Map<string, { decision: string | null; parts: Map<string, string> }>();
   const sentKeys = new Set<string>();
   const groups = new Map<string, { entry: ActivityEntry; index: number | null; text: string; running: boolean }>();
   const conceptsSeen: string[] = [];
@@ -500,7 +548,9 @@ function buildActivity(events: DataAgentStreamEvent[], options: ActivityOptions)
         const at = atOf(e);
         const d = (e.detail ?? {}) as Record<string, unknown>;
         const phase = e.phase ?? '';
-        const call = `${lane}|${phase}|${n(d.callIndex) ?? '?'}`;
+        const callIndex = n(d.callIndex);
+        // A retry before any trace exists has no call index yet
+        const call = `${lane}|${phase}|${callIndex ?? 'pre'}`;
         supersede(lane, e.phase);
         switch (e.kind) {
           case 'context_read':
@@ -546,15 +596,64 @@ function buildActivity(events: DataAgentStreamEvent[], options: ActivityOptions)
           case 'llm_field': {
             firstToken.add(call);
             const field = str(d.field) ?? '';
-            const kind = fieldKind(field, d.summary);
-            if (kind === 'sql') {
-              const o = d.summary && typeof d.summary === 'object' ? (d.summary as Record<string, unknown>) : {};
-              const lines = n(o.lines) ?? n(d.summary);
+            const summary = d.summary;
+            const o = objectOf(summary);
+            const dataRow = (names: unknown) => {
+              const text = namesText(names);
+              const total = objectOf(names) ? n(objectOf(names)!.count) : Array.isArray(names) ? names.length : null;
+              if (text && total !== 0) upsert(lane, `data:${call}`, at, 'Model picked the data', text, 'normal', 'llm_field', call);
+            };
+            if (SQL_FIELDS.has(field)) {
+              const lines = o ? n(o.lines) : n(summary);
               upsert(lane, `sql:${call}`, at, 'Model is writing the query', lines !== null ? `${count(lines, 'line')} so far` : undefined, 'normal', e.kind, call);
-            } else if (kind === 'data') {
-              upsert(lane, `field:${call}:${field}`, at, 'Model picked the data', namesText(d.summary) ?? undefined, 'normal', e.kind, call);
-            } else {
-              upsert(lane, `field:${call}:${field}`, at, 'Model decided', decisionText(d.summary) ?? undefined, 'normal', e.kind, call);
+            } else if (field === 'reconcileSql') {
+              const lines = o ? n(o.lines) : n(summary);
+              upsert(lane, `reconcile:${call}`, at, 'Model is writing the check query', lines !== null ? count(lines, 'line') : undefined, 'normal', e.kind, call);
+            } else if (field === 'query' && o) {
+              const lines = n(o.lines);
+              if (lines !== null && lines > 0) upsert(lane, `sql:${call}`, at, 'Model is writing the query', `${count(lines, 'line')} so far`, 'normal', e.kind, call);
+              if (o.datasets !== undefined) dataRow(o.datasets);
+            } else if (field === 'queries' && o) {
+              const c = n(o.count);
+              const lines = Array.isArray(o.lines) ? o.lines.reduce<number>((sum, v) => sum + (n(v) ?? 0), 0) : n(o.lines);
+              const parts = [c !== null ? count(c, 'query', 'queries') : null, lines !== null ? count(lines, 'line') : null].filter(Boolean);
+              upsert(lane, `sql:${call}`, at, 'Model is writing the query', parts.join(' · ') || undefined, 'normal', e.kind, call);
+              if (o.datasets !== undefined) dataRow(o.datasets);
+            } else if (field === 'steps' && o) {
+              const c = n(o.count);
+              const ds = objectOf(o.datasets) ?? o.datasets;
+              const names = namesText(ds);
+              const parts = [c !== null ? count(c, 'step') : null, names && n(objectOf(ds)?.count) !== 0 ? names : null].filter(Boolean);
+              if (parts.length) upsert(lane, `steps:${call}`, at, 'Model planned the steps', parts.join(' · '), 'normal', e.kind, call);
+            } else if (DATASET_FIELDS.has(field)) {
+              dataRow(summary);
+            } else if (!SILENT_FIELDS.has(field)) {
+              // Decisions and counts fold into one row per call; nothing to say, no row
+              let state = callParts.get(call);
+              if (!state) {
+                state = { decision: null, parts: new Map() };
+                callParts.set(call, state);
+              }
+              if (DECISION_FIELDS.has(field) && typeof summary === 'string') {
+                state.decision = DECISION_TEXT[summary] ?? oneLine(summary.replace(/_/g, ' '));
+              } else if (field === 'shouldClarify') {
+                if (summary === true || summary === 'true') state.decision = 'will ask a clarifying question';
+              } else if (o && n(o.count) !== null && Object.keys(o).length === 1) {
+                const part = countPart(field, n(o.count)!);
+                if (part) state.parts.set(field, part);
+              } else if (o && (o.decision !== undefined || o.newSubQuestions !== undefined)) {
+                const text = decisionText(o);
+                if (text) state.decision = text;
+              } else if (typeof summary === 'string' && !DECISION_FIELDS.has(field)) {
+                const text = decisionText(summary);
+                if (text) state.parts.set(field, text);
+              }
+              const detail = [state.decision, ...state.parts.values()].filter(Boolean).join(' · ');
+              if (detail) {
+                const main = state.decision ? 'Model decided' : WORKING_TEXT[phase] ?? 'Model is working';
+                const entry = upsert(lane, `decide:${call}`, at, main, detail, 'normal', e.kind, call);
+                entry.main = main;
+              }
             }
             break;
           }
@@ -566,7 +665,7 @@ function buildActivity(events: DataAgentStreamEvent[], options: ActivityOptions)
             const max = n(d.maxAttempts);
             add(
               lane,
-              `retry:${call}:${attempt ?? at}`,
+              callIndex !== null ? `retry:${call}:${attempt ?? at}` : `retry:${lane}|${phase}|attempt-${attempt ?? at}`,
               at,
               'Asking the model again',
               attempt !== null ? (max !== null ? `attempt ${attempt} of ${max}` : `attempt ${attempt}`) : undefined,

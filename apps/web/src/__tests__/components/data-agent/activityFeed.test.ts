@@ -372,3 +372,124 @@ describe('Deep research', () => {
     expect(formatLogTime(65_000)).toBe('1 min 5 s');
   });
 });
+
+// The llm_field summaries the API builds (apps/api/src/data-agent/agent/utils/activity.ts, summarizeField)
+describe('llm_field summaries as the API sends them', () => {
+  const feedOf = (...events: DataAgentStreamEvent[]) => buildProgressFeed([ev(0, { type: 'message_start' }), ...events]).activity;
+  const ds = (names: string[], more = 0) => ({ count: names.length + more, names, more });
+
+  it('planner steps: the step count and the datasets from the nested object', () => {
+    const rows = feedOf(act(100, 'llm_field', { callIndex: 0, field: 'steps', summary: { count: 3, datasets: ds(['orders', 'regions'], 1) } }, 'planner'));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ main: 'Model planned the steps', detail: '3 steps · orders, regions +1 more' });
+  });
+
+  it('SQL Builder queries: count and total lines, and the data they read', () => {
+    const rows = feedOf(
+      act(100, 'llm_field', { callIndex: 1, field: 'queries', summary: { count: 2, lines: [14, 17], datasets: ds(['work_orders', 'assets']) } }, 'sql_builder'),
+    );
+    expect(rows.map((r) => [r.main, r.detail])).toEqual([
+      ['Model is writing the query', '2 queries · 31 lines'],
+      ['Model picked the data', 'work_orders, assets'],
+    ]);
+  });
+
+  it('router query: lines and datasets', () => {
+    const rows = feedOf(act(100, 'llm_field', { callIndex: 0, field: 'query', summary: { lines: 9, datasets: ds(['orders']) } }));
+    expect(rows.map((r) => [r.main, r.detail])).toEqual([
+      ['Model is writing the query', '9 lines so far'],
+      ['Model picked the data', 'orders'],
+    ]);
+  });
+
+  it('reconcileSql has its own row and does not overwrite the query', () => {
+    const rows = feedOf(
+      act(100, 'llm_field', { callIndex: 2, field: 'sql', summary: { lines: 12 } }, 'validate'),
+      act(200, 'llm_field', { callIndex: 2, field: 'reconcileSql', summary: { lines: 5 } }, 'validate'),
+    );
+    expect(rows.map((r) => [r.main, r.detail])).toEqual([
+      ['Model is writing the query', '12 lines so far'],
+      ['Model is writing the check query', '5 lines'],
+    ]);
+  });
+
+  it('counts fold into the call\'s one row; no empty rows', () => {
+    const rows = feedOf(
+      act(100, 'llm_field', { callIndex: 0, field: 'ambiguities', summary: { count: 0 } }, 'planner'),
+      act(150, 'llm_field', { callIndex: 0, field: 'metrics', summary: { count: 3 } }, 'planner'),
+      act(200, 'llm_field', { callIndex: 0, field: 'filters', summary: { count: 2 } }, 'planner'),
+      act(250, 'llm_field', { callIndex: 0, field: 'acceptanceChecks', summary: { count: 1 } }, 'planner'),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ main: 'Model is planning the steps', detail: '3 metrics · 2 filters · 1 acceptance check' });
+    expect(rows.every((r) => r.detail)).toBe(true);
+  });
+
+  it('a call with only zero counts adds no row', () => {
+    const rows = feedOf(act(100, 'llm_field', { callIndex: 0, field: 'clarificationQuestions', summary: { count: 0 } }, 'planner'));
+    expect(rows).toHaveLength(0);
+  });
+
+  it('route and counts share one "Model decided" row', () => {
+    const rows = feedOf(
+      act(100, 'llm_field', { callIndex: 0, field: 'route', summary: 'analytical' }),
+      act(200, 'llm_field', { callIndex: 0, field: 'requiredConcepts', summary: { count: 2 } }),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ main: 'Model decided', detail: 'this needs a plan of several steps · 2 required concepts' });
+  });
+
+  it('reflect: decision add with the add count', () => {
+    const rows = feedOf(
+      act(100, 'llm_field', { callIndex: 3, field: 'decision', summary: 'add' }, 'research_reflect'),
+      act(200, 'llm_field', { callIndex: 3, field: 'add', summary: { count: 2 } }, 'research_reflect'),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ main: 'Model decided', detail: 'investigate further · +2 new sub-questions' });
+  });
+
+  it('reflect: drop and stop read as words', () => {
+    expect(feedOf(act(100, 'llm_field', { callIndex: 3, field: 'decision', summary: 'drop' }, 'research_reflect'))[0].detail).toBe('drop sub-questions that cannot help');
+    expect(feedOf(act(100, 'llm_field', { callIndex: 3, field: 'decision', summary: 'stop' }, 'research_reflect'))[0].detail).toBe('enough evidence to write the report');
+  });
+
+  it('scope counts fold into one row', () => {
+    const rows = feedOf(
+      act(100, 'llm_field', { callIndex: 0, field: 'concepts', summary: { count: 4 } }, 'research_scope'),
+      act(200, 'llm_field', { callIndex: 0, field: 'subQuestions', summary: { count: 5 } }, 'research_scope'),
+      act(300, 'llm_field', { callIndex: 0, field: 'noData', summary: { count: 1 } }, 'research_scope'),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ main: 'Model is scoping the research', detail: '4 concepts · 5 sub-questions · 1 concept without data' });
+  });
+
+  it('shouldClarify true says so; false, confidenceLevel and followUpOf add no row', () => {
+    expect(feedOf(act(100, 'llm_field', { callIndex: 0, field: 'shouldClarify', summary: true }))[0]).toMatchObject({
+      main: 'Model decided',
+      detail: 'will ask a clarifying question',
+    });
+    expect(
+      feedOf(
+        act(100, 'llm_field', { callIndex: 0, field: 'shouldClarify', summary: false }),
+        act(150, 'llm_field', { callIndex: 0, field: 'confidenceLevel', summary: 'high' }),
+        act(200, 'llm_field', { callIndex: 0, field: 'followUpOf', summary: 'previous' }),
+      ),
+    ).toHaveLength(0);
+  });
+
+  it('datasets field with no names adds no row', () => {
+    expect(feedOf(act(100, 'llm_field', { callIndex: 0, field: 'datasetsUsed', summary: { count: 0, names: [], more: 0 } }))).toHaveLength(0);
+  });
+
+  it('llm_retry without a call index gets a stable id per phase and attempt', () => {
+    const events = [
+      act(100, 'llm_retry', { callIndex: null, attempt: 2, maxAttempts: 3, reason: 'invalid_output' }),
+      act(200, 'llm_retry', { callIndex: null, attempt: 3, maxAttempts: 3, reason: 'invalid_output' }),
+    ];
+    const a = feedOf(...events);
+    const b = feedOf(...events);
+    expect(a.map((r) => r.detail)).toEqual(['attempt 2 of 3', 'attempt 3 of 3']);
+    expect(a.map((r) => r.id)).toEqual(b.map((r) => r.id));
+    expect(a.some((r) => r.id.includes('?'))).toBe(false);
+  });
+});
