@@ -130,14 +130,29 @@ describe('business seed (pure)', () => {
   describe('edge cases', () => {
     const model = (datasets: unknown[], relationships: unknown[] = []) => ({ semantic_model: [{ name: 'm', datasets, relationships }] });
 
-    it('a dataset without a primary key gets a concept and no mapping', () => {
-      const seed = seedBusinessModel({
-        semanticModel: model([{ name: 'events', fields: [{ name: 'kind' }] }]),
-        ontologyName: 'X',
-      });
+    it('a dataset without any key is mapped by row identity, with no identify_by (#508)', () => {
+      const semanticModel = model([{ name: 'events', fields: [{ name: 'kind' }] }]);
+      const seed = seedBusinessModel({ semanticModel, ontologyName: 'X' });
+      const event = concept(seed.ontology.concepts, 'Event');
+      expect(event.identify_by).toBeUndefined();
+      expect(event.relationships?.map((r) => r.multiplicity)).toEqual(['ManyToOne']);
+      const identity = { referent_mappings: [{ relationship: 'kind', expression: 'events.kind' }] };
+      expect(seed.mapping.concept_mappings).toEqual([
+        {
+          concept: 'Event',
+          object_mappings: [identity],
+          link_mappings: [{ object_mapping: identity, children: [{ relationship: 'kind', object_mapping: { concept: 'EventKind', expression: 'events.kind' } }] }],
+        },
+      ]);
+      expect(seed.datasets).toEqual([{ dataset: 'events', concept: 'Event', mapped: true, keySource: 'row' }]);
+      expect(validateBusinessModel({ ontology: seed.ontology, mapping: seed.mapping, semanticModel }).problems).toEqual([]);
+    });
+
+    it('a dataset without fields gets a concept and no mapping', () => {
+      const seed = seedBusinessModel({ semanticModel: model([{ name: 'events', primary_key: ['id'] }]), ontologyName: 'X' });
       expect(concept(seed.ontology.concepts, 'Event').identify_by).toBeUndefined();
       expect(seed.mapping.concept_mappings).toEqual([]);
-      expect(seed.datasets).toEqual([{ dataset: 'events', concept: 'Event', mapped: false }]);
+      expect(seed.datasets).toEqual([{ dataset: 'events', concept: 'Event', mapped: false, keySource: 'none' }]);
       expect(isValid(validateBusinessModel({ ontology: seed.ontology, mapping: seed.mapping }))).toBe(true);
     });
 

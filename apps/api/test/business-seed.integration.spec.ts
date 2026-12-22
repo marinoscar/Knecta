@@ -196,7 +196,7 @@ describe('Business seed (Integration)', () => {
 
       const res = await request(server()).post(`/api/ontologies/${created.id}/business/seed`).set(auth).send({ mode: 'add_missing' }).expect(201);
       expect(res.body.data.added.sort()).toEqual(['Return', 'ReturnId', 'ReturnOrderId']);
-      expect(res.body.data.datasets.filter((d: any) => !d.skipped)).toEqual([{ dataset: 'returns', concept: 'Return', mapped: true }]);
+      expect(res.body.data.datasets.filter((d: any) => !d.skipped)).toEqual([{ dataset: 'returns', concept: 'Return', mapped: true, keySource: 'primary_key' }]);
       // Stored concepts are untouched.
       for (const c of before) expect(store.concepts.find((x) => x.name === c.name)!.version).toBe(c.version);
       const ret = await request(server()).get(`/api/ontologies/${created.id}/business/concepts/Return`).set(auth).expect(200);
