@@ -9,7 +9,7 @@
  * applied, on the server given by POSTGRES_HOST / POSTGRES_PORT /
  * POSTGRES_USER / POSTGRES_PASSWORD. It creates its own users, connection,
  * semantic model and ontologies and deletes them (cascade) at the end.
- *   DIAG_IT_DATABASE=appdb POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_PASSWORD=postgres \
+ *   DIAG_IT_DATABASE=appdb POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
  *     npx jest --config ./test/jest.config.js data-agent-admin-diagnostics.pg
  *
  * The session time zone is set away from UTC so that a time filter bound
