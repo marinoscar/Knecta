@@ -49,7 +49,7 @@ const ADMIN_PERMISSIONS = [
   'semantic_models:read', 'semantic_models:write', 'semantic_models:delete', 'semantic_models:generate', 'ontologies:read', 'ontologies:write',
   'ontologies:delete', 'data_agent:read', 'data_agent:write', 'data_agent:delete', 'data_imports:read', 'data_imports:write', 'data_imports:delete',
   'llm_providers:read', 'llm_providers:write', 'llm_providers:delete', 'storage:read', 'storage:write',
-  'oauth_clients:read', 'oauth_clients:write', 'benchmarks:read', 'benchmarks:run',
+  'oauth_clients:read', 'oauth_clients:write', 'benchmarks:read', 'benchmarks:run', 'data_agent:diagnostics',
 ];
 const me = {
   id: 'u-1', email: 'maria.lopez@example.com', displayName: 'Maria Lopez', profileImageUrl: null,
@@ -959,6 +959,8 @@ const systemSettings = {
     // DA5.1/DA5.2 (#471, #472): live activity and the model call time limit
     activity: { enabled: true, slowCallSeconds: 30, reasoningSummary: { enabled: false } },
     llm: { callTimeoutSeconds: 120 },
+    // DIAG.3/DIAG.5 (#517, #519): diagnostics downloads and how long model traces are kept
+    diagnostics: { enabled: true, retentionDays: 90 },
   },
   mcp: { enabled: true, allowDynamicRegistration: true, acceptClientMetadataDocuments: true, redirectHostAllowlist: ['chatgpt.com', 'claude.ai'], sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 120 },
   updatedAt: ago(60 * 24), updatedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, version: 7,
@@ -1495,6 +1497,35 @@ const CONCEPT_MAPPINGS = {
   },
 };
 
+// DIAG.6 (#520): Administration > Diagnostics. Rows in the shape of `GET /api/ontologies/:id/diagnostics`
+// (apps/web/src/types/diagnostics.ts): ids, outcome, timing, cost, rating and signal codes. The people
+// are the users fixture (Daniel Rojas, Ana Jiménez, Javier Castillo, Paola Vargas).
+const diagRow = (n, userId, minutes, mode, outcome, { status = 'complete', tier = 'simple', durationMs = 8400, llmCalls = 2, costUsd = 0.012, rating = null, reviewRequested = false, signals = [] } = {}) => ({
+  messageId: `dm-${n}`, chatId: `dc-${n}`, userId, createdAt: ago(minutes), mode, outcome, status, tier, durationMs, llmCalls, costUsd, rating, reviewRequested, signals,
+});
+const DIAGNOSTICS_ROWS = [
+  diagRow(1, 'u-2', 14, 'standard', 'answer', { durationMs: 7200, rating: 'up' }),
+  diagRow(2, 'u-3', 52, 'standard', 'answer', { tier: 'analytical', durationMs: 31400, llmCalls: 6, costUsd: 0.084, signals: ['repair_used', 'slow_call'] }),
+  diagRow(3, 'u-5', 95, 'deep_research', 'answer', { tier: null, durationMs: 214000, llmCalls: 27, costUsd: 0.91, rating: 'down', reviewRequested: true, signals: ['budget_exhausted', 'check_inconclusive', 'result_truncated'] }),
+  diagRow(4, 'u-6', 60 * 3, 'standard', 'clarification', { durationMs: 3100, llmCalls: 1, costUsd: 0.004, signals: ['clarification_asked'] }),
+  diagRow(5, 'u-2', 60 * 5, 'standard', 'cannot_answer', { durationMs: 5600, costUsd: 0.009, signals: ['cannot_answer', 'guard_fired'] }),
+  diagRow(6, 'u-3', 60 * 8, 'standard', 'error', { status: 'failed', tier: 'analytical', durationMs: 124000, llmCalls: 4, costUsd: null, signals: ['llm_timeout', 'llm_retry'] }),
+  diagRow(7, 'u-5', 60 * 26, 'standard', 'answer', { durationMs: 9800, rating: 'up', signals: ['fallback_taken'] }),
+  diagRow(8, 'u-6', 60 * 30, 'standard', 'answer', { tier: 'analytical', durationMs: 18700, llmCalls: 5, costUsd: 0.051, signals: ['stream_fallback'] }),
+];
+function diagnosticsList(q) {
+  const items = DIAGNOSTICS_ROWS.filter((r) => (!q.get('outcome') || r.outcome === q.get('outcome')) && (!q.get('mode') || r.mode === q.get('mode'))
+    && (!q.get('rating') || r.rating === q.get('rating')) && (!q.get('signal') || r.signals.includes(q.get('signal'))));
+  return { items, total: items.length, page: 1, pageSize: Number(q.get('pageSize') ?? 25), totalPages: 1 };
+}
+/** Open the Insights panel's "Download diagnostics" menu and choose "Full", so its warning shows. */
+const openDiagnosticsMenu = async (p) => {
+  await openInsights(p);
+  await p.getByRole('button', { name: 'Download diagnostics' }).click();
+  await p.getByRole('menuitemradio', { name: /^Full/ }).click();
+  await p.waitForTimeout(400);
+};
+
 /** The response for one request, or `undefined` for the generic fallback. */
 function respond(method, path) {
   const bench = BENCH.respond(method, path);
@@ -1575,6 +1606,8 @@ function respond(method, path) {
     [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)\/mapping$/, (m) => ({ concept: decodeURIComponent(m[2]), version: 7, mapping: CONCEPT_MAPPINGS[decodeURIComponent(m[2])] ?? null })],
     [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)$/, (m) => conceptDetail(decodeURIComponent(m[2]))],
     [/^\/ontologies\/([^/]+)\/verified-queries(\?.*)?$/, () => ({ items: verifiedQueries, total: verifiedQueries.length })],
+    // DIAG.6 (#520): the administrator's list of answers; never a question.
+    [/^\/ontologies\/([^/]+)\/diagnostics$/, () => diagnosticsList(q)],
     [/^\/ontologies\/([^/]+)\/answer-feedback$/, () => page(answerFeedback.filter((f) => (!q.get('reviewStatus') || f.reviewStatus === q.get('reviewStatus')) && (!q.get('rating') || f.rating === q.get('rating'))))],
     [/^\/ontologies\/([^/]+)$/, (m) => ontologies.find((x) => x.id === m[1]) ?? ontologies[0]],
     [/^\/data-imports$/, () => page(imports)],
@@ -1814,6 +1847,9 @@ const SHOTS = [
   // #501: the chat list beside the chat hidden (the choice is kept per browser; desktop only, phones have no list beside a chat).
   { name: 'agent-list-hidden', path: '/agent/ch-1', chatListHidden: true, viewports: ['desktop'], modes: ['light', 'dark'] },
   { name: 'agent-more-menu', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: 'More actions', exact: true }).click(); await p.waitForTimeout(400); } },
+  // DIAG.6 (#520): "Download chat diagnostics" in the More menu, and the format and level menu of one answer.
+  { name: 'agent-chat-diagnostics-menu', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: 'More actions', exact: true }).click(); await p.getByRole('menuitem', { name: 'Download chat diagnostics' }).click(); await p.waitForTimeout(400); } },
+  { name: 'agent-diagnostics-menu', path: '/agent/ch-6', settle: 1500, viewports: ['desktop', 'phone'], modes: ['dark'], action: openDiagnosticsMenu },
   { name: 'agent-verified', path: '/agent/ch-3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // DA4.5: limitations under the answer and the "How this was answered" receipt, opened.
   { name: 'agent-evidence', path: '/agent/ch-4', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: openEvidenceReceipt },
@@ -1881,6 +1917,11 @@ const SHOTS = [
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'settings-connected-apps', path: '/settings/connected-apps', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-ai-clients', path: '/admin/settings/ai-clients', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
+  // DIAG.6 (#520): Administration > Diagnostics, its export menu, and the retention setting.
+  { name: 'admin-diagnostics', path: '/admin/settings/diagnostics?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },
+  { name: 'admin-diagnostics-empty', path: '/admin/settings/diagnostics', viewports: ['desktop', 'phone'], modes: ['dark'] },
+  { name: 'admin-diagnostics-export', path: '/admin/settings/diagnostics?ontology=o-1&outcome=answer', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Export' }).click(); await p.getByRole('menuitemradio', { name: /^Full/ }).click(); await p.waitForTimeout(400); } },
+  { name: 'admin-agents-diagnostics', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Diagnostics', exact: true }).evaluate((el) => el.scrollIntoView({ block: 'start' })); await p.waitForTimeout(400); } },
   { name: 'admin-about', path: '/admin/settings/about', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
   { name: 'rail-collapsed', path: '/semantic-models', viewports: ['tablet'], modes: ['light'] },
   { name: 'phone-more-sheet', path: '/', viewports: ['phone'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /more destinations/i }).click(); await p.waitForTimeout(400); } },
@@ -1959,7 +2000,7 @@ try {
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
           // Deep research (DA4.16) is off unless the shot turns it on, as in the product
           if (/\/data-agent\/features$/.test(path)) {
-            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, research: { enabled: Boolean(shot.research) }, suggestions: { enabled: true } } } });
+            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, research: { enabled: Boolean(shot.research) }, suggestions: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false } } } });
           }
           const own = shot.mock?.(req.method(), new URL(req.url()).pathname);
           if (own) return route.fulfill(own);
