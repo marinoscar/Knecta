@@ -399,6 +399,110 @@ describe('UserSettingsService', () => {
     });
   });
 
+  describe('nested settings (notifications, dataAgent)', () => {
+    const stored = {
+      ...mockUserSettings,
+      value: {
+        ...DEFAULT_USER_SETTINGS,
+        notifications: { browser: true, email: false },
+        dataAgent: { activityLogOpen: true },
+      } as any,
+    };
+
+    it('getSettings returns notifications and dataAgent', async () => {
+      mockPrisma.userSettings.findUnique.mockResolvedValue(stored as any);
+
+      const result = await service.getSettings(mockUserId);
+
+      expect(result.notifications).toEqual({ browser: true, email: false });
+      expect(result.dataAgent).toEqual({ activityLogOpen: true });
+    });
+
+    it('PATCH of another key keeps stored notifications and dataAgent', async () => {
+      mockPrisma.userSettings.findUnique.mockResolvedValue(stored as any);
+      mockPrisma.userSettings.update.mockImplementation(
+        (args: any) =>
+          ({ ...stored, value: args.data.value, version: 2 }) as any,
+      );
+
+      const result = await service.patchSettings(mockUserId, {
+        theme: 'dark',
+      });
+
+      const written = (mockPrisma.userSettings.update.mock.calls[0][0] as any)
+        .data.value as UserSettingsValue;
+      expect(written.notifications).toEqual({ browser: true, email: false });
+      expect(written.dataAgent).toEqual({ activityLogOpen: true });
+      expect(result.theme).toBe('dark');
+      expect(result.dataAgent).toEqual({ activityLogOpen: true });
+    });
+
+    it('PATCH dataAgent.activityLogOpen merges into stored dataAgent', async () => {
+      mockPrisma.userSettings.findUnique.mockResolvedValue(stored as any);
+      mockPrisma.userSettings.update.mockImplementation(
+        (args: any) =>
+          ({ ...stored, value: args.data.value, version: 2 }) as any,
+      );
+
+      const result = await service.patchSettings(mockUserId, {
+        dataAgent: { activityLogOpen: false },
+      });
+
+      expect(result.dataAgent).toEqual({ activityLogOpen: false });
+      expect(result.notifications).toEqual({ browser: true, email: false });
+    });
+
+    it('PATCH notifications merges key by key', async () => {
+      mockPrisma.userSettings.findUnique.mockResolvedValue(stored as any);
+      mockPrisma.userSettings.update.mockImplementation(
+        (args: any) =>
+          ({ ...stored, value: args.data.value, version: 2 }) as any,
+      );
+
+      const result = await service.patchSettings(mockUserId, {
+        notifications: { sms: true },
+      });
+
+      expect(result.notifications).toEqual({
+        browser: true,
+        email: false,
+        sms: true,
+      });
+    });
+
+    it('PATCH on settings without the nested objects adds none', async () => {
+      mockPrisma.userSettings.findUnique.mockResolvedValue(
+        mockUserSettings as any,
+      );
+      mockPrisma.userSettings.update.mockImplementation(
+        (args: any) =>
+          ({ ...mockUserSettings, value: args.data.value, version: 2 }) as any,
+      );
+
+      await service.patchSettings(mockUserId, { theme: 'light' });
+
+      const written = (mockPrisma.userSettings.update.mock.calls[0][0] as any)
+        .data.value;
+      expect(written).not.toHaveProperty('notifications');
+      expect(written).not.toHaveProperty('dataAgent');
+    });
+
+    it('PUT stores and returns dataAgent', async () => {
+      mockPrisma.userSettings.upsert.mockImplementation(
+        (args: any) =>
+          ({ ...mockUserSettings, value: args.update.value, version: 2 }) as any,
+      );
+
+      const result = await service.replaceSettings(mockUserId, {
+        theme: 'system',
+        profile: { useProviderImage: true },
+        dataAgent: { activityLogOpen: true },
+      });
+
+      expect(result.dataAgent).toEqual({ activityLogOpen: true });
+    });
+  });
+
   describe('updateProfileImage', () => {
     beforeEach(() => {
       mockPrisma.userSettings.findUnique.mockResolvedValue(

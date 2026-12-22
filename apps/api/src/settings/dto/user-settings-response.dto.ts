@@ -8,6 +8,19 @@ export const userSettingsResponseSchema = z.object({
     useProviderImage: z.boolean(),
     customImageUrl: z.string().url().nullable().optional(),
   }),
+  defaultProvider: z.string().optional(),
+  notifications: z
+    .object({
+      browser: z.boolean().optional(),
+      email: z.boolean().optional(),
+      sms: z.boolean().optional(),
+    })
+    .optional(),
+  dataAgent: z
+    .object({
+      activityLogOpen: z.boolean().optional(),
+    })
+    .optional(),
   updatedAt: z.date(),
   version: z.number(),
 });

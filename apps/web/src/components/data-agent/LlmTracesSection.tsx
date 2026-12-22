@@ -319,6 +319,17 @@ export function LlmTracesSection({
                   <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: 'block' }}>
                     {formatTokenCount(trace.promptTokens)} in / {formatTokenCount(trace.completionTokens)} out
                   </Typography>
+                  {trace.reasoningSummary && (
+                    // The provider's own summary of its reasoning (DA5.1), when the API returns one
+                    <Box data-testid="trace-reasoning-summary" sx={{ mb: 1 }}>
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontWeight: 600 }}>
+                        Reasoning summary
+                      </Typography>
+                      <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                        {trace.reasoningSummary}
+                      </Typography>
+                    </Box>
+                  )}
                   <Box
                     sx={{
                       fontSize: '0.8rem',

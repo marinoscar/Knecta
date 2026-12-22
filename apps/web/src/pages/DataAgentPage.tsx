@@ -24,6 +24,7 @@ import type { AgentMode } from '../types';
 import { useAgentPreferences } from '../hooks/useAgentPreferences';
 import { useLlmProviders } from '../hooks/useLlmProviders';
 import { useUserSettings } from '../hooks/useUserSettings';
+import { useActivityLogPreference } from '../hooks/useActivityLogPreference';
 import { useSystemSettings } from '../hooks/useSystemSettings';
 import { useShellMainVariant } from '../components/shell';
 import { APP_BAR_HEIGHT, BOTTOM_BAR_HEIGHT, SAFE_AREA_BOTTOM, ErrorBanner } from '../ui';
@@ -54,7 +55,9 @@ export default function DataAgentPage() {
   // From `md` up the chat list is a rail beside the thread; below it, `/agent` is the list.
   const hasRail = useMediaQuery(theme.breakpoints.up('md'), { noSsr: true });
 
-  const { settings: userSettings } = useUserSettings();
+  const { settings: userSettings, updateSettings: updateUserSettings } = useUserSettings();
+  // The activity log under the line: open or closed is the user's choice (DA5.2)
+  const [activityLogOpen, setActivityLogOpen] = useActivityLogPreference(userSettings, updateUserSettings);
   const {
     providers,
     defaultProvider,
@@ -436,6 +439,9 @@ export default function DataAgentPage() {
               onAnswerNow={answerNow}
               answerNowState={answerNowState}
               onViewFindingQueries={handleViewFindingQueries}
+              onStop={cancelStream}
+              activityLogOpen={activityLogOpen}
+              onActivityLogOpenChange={setActivityLogOpen}
             />
             {/* Input area - pinned to the bottom, under the thread (which alone scrolls) */}
             <Box sx={{ flex: 'none' }}>
