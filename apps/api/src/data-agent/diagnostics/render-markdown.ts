@@ -5,9 +5,10 @@ import { isRedacted, type BundleText, type DiagnosticBundle, type DiagnosticLlmC
  * rendered from the bundle object only: whatever a level removed from the
  * bundle is absent here too. A redacted text renders as `_[redacted: reason]_`.
  *
- * Order: title and summary, signals, timeline, grounding, plan, steps (SQL),
- * queries, checks and caveats, research, feedback, model calls (prompts and
- * responses collapsed), answer, redaction notes.
+ * Order: title and summary, question, signals, timeline, grounding, plan,
+ * steps (SQL), executed queries, checks and caveats, research, feedback,
+ * tool calls, model calls (prompts and responses collapsed), answer,
+ * redaction notes.
  */
 
 const dash = '—';

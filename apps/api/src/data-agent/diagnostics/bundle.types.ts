@@ -7,11 +7,12 @@ import { z } from 'zod';
  * JSON is the source of truth; Markdown is rendered from the same object.
  *
  * Rules:
- * - Result rows and cell values have no field in a bundle, at any level. Row
- *   counts and column names do. (At level `full` the stored prompts,
- *   responses and the answer text are copied as they are, so they can hold
- *   values the agent sent to or received from a model; level `shareable`
- *   removes them.)
+ * - No field of a bundle holds result rows, at any level. Row counts and
+ *   column names have fields. Level `full` keeps what is stored as it is:
+ *   the filter values of the evidence, the finding statements, the answer
+ *   text and the stored prompts and responses, all of which can hold data
+ *   values. Level `shareable` removes or masks them, and keeps a result
+ *   column name only when its own SQL names it.
  * - A bundle, a question, SQL or a prompt is never written to a log or an
  *   audit row.
  * - Every section builds from partial or old metadata: a missing key is
@@ -565,12 +566,14 @@ const RedactionSchema = z.object({
     values: num,
     /** Single-quoted literals in free text replaced by `'?'`. */
     quotedLiterals: num,
-    /** Numbers in code-written texts (check messages, caveats) replaced by `0`. */
+    /** Numbers replaced by `0`: in code-written texts (check messages, caveats) and in structured replies and tool arguments. */
     numbers: num,
     /** Known prompt blocks removed (value lists, previous messages, verifier diagnosis). */
     promptBlocks: num,
     /** Free texts that were cleaned and kept. */
     texts: num,
+    /** Result column names replaced by `[column]` (not an identifier of their own SQL). */
+    columns: num,
     /** Texts replaced by a marker. */
     redactedTexts: num,
     /** Fields the level leaves out (feedback comment, reasoning summary, filter literals). */

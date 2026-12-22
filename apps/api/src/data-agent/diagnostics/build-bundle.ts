@@ -377,6 +377,7 @@ export function emptyRedactionCounts(): DiagnosticBundle['redaction']['counts'] 
     quotedLiterals: 0,
     numbers: 0,
     promptBlocks: 0,
+    columns: 0,
     texts: 0,
     redactedTexts: 0,
     omitted: 0,

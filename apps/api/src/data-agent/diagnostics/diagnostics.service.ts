@@ -209,7 +209,11 @@ export function literalsOfMessage(metadata: unknown): string[] {
   const meta = metadata && typeof metadata === 'object' ? (metadata as Record<string, any>) : {};
   const out = new Set<string>();
   const add = (value: unknown) => {
-    if (typeof value === 'string' && value.trim()) out.add(value);
+    // `(expression)` is the evidence builder's placeholder for a filter with no literal
+    if (typeof value !== 'string' || !value.trim() || value === '(expression)') return;
+    out.add(value);
+    // A list (`'a', 'b'`): each literal is a value of its own
+    for (const m of value.matchAll(/'((?:[^']|'')+)'/g)) out.add(m[1].replace(/''/g, "'"));
   };
   const filters = (evidence: any) => {
     for (const f of Array.isArray(evidence?.filters) ? evidence.filters : []) add(f?.value);

@@ -7,6 +7,7 @@ import {
   type RedactionReason,
 } from './bundle.types';
 import { emptyRedactionCounts } from './build-bundle';
+import { DIAGNOSTIC_FALLBACK_NAMES, DIAGNOSTIC_GUARD_NAMES, DIAGNOSTIC_SIGNAL_CODES } from './types';
 
 /**
  * Redaction of a diagnostic bundle to level `shareable` (DIAG.2, #516): safe
@@ -20,11 +21,18 @@ import { emptyRedactionCounts } from './build-bundle';
  *    prompts, SQL fields of JSON replies and tool arguments): string literals
  *    become `'?'`, numbers `0`, comments are removed (`redactSqlLiterals`).
  * 2. Free text a person or a model wrote before any result existed (the
- *    question, the plan, the brief, clarification questions, planning prompts
- *    and replies): every sensitive value becomes `[value]` and every
- *    single-quoted literal `'?'`.
+ *    plan, the brief, clarification questions, planning prompts and replies):
+ *    every sensitive value becomes `[value]` and every single-quoted literal
+ *    `'?'`. In a structured reply or in tool arguments (JSON) a number becomes
+ *    `0` unless its key is structural (`STRUCTURAL_NUMBER_KEYS`). The user's
+ *    question gets the value replacement only: its quoted literals and its
+ *    numbers stay, by design (the wording is what an analyst needs).
  * 3. Text written by code about a result (check messages, caveats, warnings):
- *    rule 2 plus every number becomes `0`.
+ *    rule 2 plus every number becomes `0`. A one-word text is kept only when
+ *    it is a code defined in code (`KNOWN_CODES`).
+ *    A result column name is kept only when it is an identifier of the
+ *    redacted SQL of its own step or query, else it becomes `[column]`
+ *    (a PIVOT names columns after data).
  * 4. FAIL CLOSED: a text that embeds result rows or is written from them (the
  *    answer, the Explainer's, verifier's, reflection's and report's prompts
  *    and replies, finding statements), an engine or provider error text, SQL
@@ -94,8 +102,13 @@ export function redactSqlLiterals(sql: string, dialect?: string | null): SqlReda
     const c = sql[i];
     const next = sql[i + 1];
 
-    // Line comment
-    if (c === '-' && next === '-') {
+    // Line comment: `--`; `//` in Snowflake; `#` in MySQL, and for an unknown dialect unless it is a
+    // PostgreSQL JSON operator (`#>`, `#-`)
+    if (
+      (c === '-' && next === '-') ||
+      (c === '/' && next === '/' && d === 'snowflake') ||
+      (c === '#' && (d === 'mysql' || (d === '' && next !== '>' && next !== '-')))
+    ) {
       while (i < n && sql[i] !== '\n') i++;
       comments++;
       continue;
@@ -339,12 +352,178 @@ function prefixOfWords(core: string, words: number): string {
 const SQL_KEYS = new Set(['sql', 'fullSql', 'reconcileSql', 'standaloneSql', 'originalSql', 'repairedSql']);
 /** The research scope stage's read-only concept tools: their arguments are concept names and a search text. */
 const CONCEPT_TOOLS = new Set(['search_concepts', 'get_concept', 'concept_neighbourhood', 'concept_hierarchy']);
-/** A code such as `llm_timeout` or `no_matching_data`: kept as is. */
+/** The shape of a one-token text: a code, or one word of data. Only a member of `KNOWN_CODES` is kept. */
 const CODE_LIKE = /^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/;
+
+/**
+ * Every one-token reason, error or outcome code the agent's code writes into
+ * message metadata. A one-token text that is not in this set may be a word of
+ * data (an engine message, a value) and is replaced by a marker.
+ * Sources: `diagnostics/types.ts` (signals, guards, fallbacks), `agent.service.ts`
+ * (run errors), `CannotAnswerArtifact.reason`, `agent/research/types.ts`
+ * (`ResearchStopReason`, `NotAnswerableReason`, sub-question reasons),
+ * `research/scope.node.ts`, `JoinPlanStatus`, `EmptyResultProbeOutcome`,
+ * the business-terms warnings of `utils/result-caveats.ts`.
+ */
+export const KNOWN_CODES: ReadonlySet<string> = new Set<string>([
+  ...DIAGNOSTIC_SIGNAL_CODES,
+  ...DIAGNOSTIC_GUARD_NAMES,
+  ...DIAGNOSTIC_FALLBACK_NAMES,
+  // Run errors (`metadata.error`, `message_error.code`)
+  'no_datasets',
+  'planning_failed',
+  'planner_failed',
+  'research_unavailable',
+  'research_failed',
+  'llm_timeout',
+  'business_layer_unavailable',
+  'RESEARCH_DISABLED',
+  // `cannotAnswer.reason`
+  'sql_generation_failed',
+  'no_matching_data',
+  'no_data_yet',
+  // Deep research: not answerable, sub-question reasons, stop reasons and caps
+  'no_join_path',
+  'input_truncated',
+  'dependency_failed',
+  'enough_evidence',
+  'maxSubQuestions',
+  'maxQueries',
+  'maxLlmCalls',
+  'maxConceptToolCalls',
+  'maxDurationSeconds',
+  'budgetUsd',
+  'user',
+  'refused',
+  'answered',
+  'push_down_failed_validation',
+  'dependency_from_duckdb',
+  // Deep research: why a sub-question has no finding (`investigate.node.ts`, `corroborate.ts`, `report.node.ts`, `graph.ts`)
+  'cannot_combine',
+  'clarification_not_available',
+  'dependency_not_run',
+  'no_result',
+  'not_run',
+  'no_brief',
+  // Join plan status, probe outcomes, stages
+  'ok',
+  'ambiguous',
+  'single',
+  'not_connected',
+  'not_resolved',
+  'genuine_empty',
+  'repaired',
+  'unmatched',
+  'inconclusive',
+  'validate',
+  'execute',
+  // Business-terms warnings of the context pack
+  'business_terms_failed',
+  'business_terms_unavailable',
+  'business_vector_search_failed',
+  'business_rules_failed',
+  // Stream fallbacks
+  'not_streamed',
+  'stream_error',
+]);
+const isKnownCode = (text: string): boolean => KNOWN_CODES.has(text);
+
+/**
+ * Keys of a structured reply whose number is structure, never data: the plan
+ * step number (`planner.node.ts` `id`, `dependsOn`; `sql-builder.node.ts`
+ * `stepId`). The router and the research brief schemas hold no number. Any
+ * other number in a reply or in tool arguments is masked.
+ */
+export const STRUCTURAL_NUMBER_KEYS: ReadonlySet<string> = new Set(['id', 'stepId', 'dependsOn']);
+/** As above for the arguments of a concept tool (`concept-tools.ts`): `limit` 1-10 and `depth` 1-2, bounded by the schema. */
+export const CONCEPT_TOOL_NUMBER_KEYS: ReadonlySet<string> = new Set([...STRUCTURAL_NUMBER_KEYS, 'limit', 'depth']);
+
+/** What replaces a result column name that is not an identifier of its own SQL. */
+const COLUMN_PLACEHOLDER = '[column]';
+
+/**
+ * The identifiers of a redacted SQL text, lower-cased: every word, and the
+ * whole content of each quoted identifier. The text holds no literal any more
+ * (`'?'`, `"?"`, `0`), so a name that stood only in a literal is not here.
+ */
+function identifiersOf(sqls: ReadonlyArray<BundleText | null>): Set<string> {
+  const out = new Set<string>();
+  for (const sql of sqls) {
+    if (sql === null || isRedacted(sql)) continue;
+    for (const m of sql.matchAll(/"((?:[^"]|"")*)"|`([^`]*)`|\[([^\]\n]*)\]/g)) {
+      const inner = (m[1] !== undefined ? m[1].replace(/""/g, '"') : (m[2] ?? m[3] ?? '')).trim().toLowerCase();
+      if (inner && inner !== '?') out.add(inner);
+    }
+    for (const m of sql.matchAll(/[\p{L}\p{N}_$]+/gu)) out.add(m[0].toLowerCase());
+  }
+  return out;
+}
+
+/** A column name without its quotes, lower-cased. */
+function bareColumn(name: string): string {
+  const t = name.trim();
+  const quoted = /^"([\s\S]*)"$|^`([\s\S]*)`$|^\[([\s\S]*)\]$/.exec(t);
+  return (quoted ? (quoted[1] ?? quoted[2] ?? quoted[3] ?? '') : t).trim().toLowerCase();
+}
 /** A text that carries an engine, provider or exception message. */
 const ERROR_LIKE = /\berror\b|\bexception\b|\bdry run\b|\bsyntax\b|failed:/i;
 /** A name an activity event may carry (same rule as `utils/activity.ts`). */
 const NAME_PATTERN = /^[\p{L}\p{N}_.\- ]{1,100}$/u;
+
+/**
+ * The check names code defines (`verification/checks.ts`, the evidence builder,
+ * the corroboration and the verifier's fixed reports). Any other check was
+ * named and worded by the model from result rows.
+ */
+const CODE_CHECK_NAMES = new Set([
+  'row_count',
+  'grain',
+  'null_keys',
+  'fan_out_reconcile',
+  'truncated',
+  'empty_result_probe',
+  'join_check',
+  'sql_analysis',
+  'metric_conformance',
+  'requirements_check',
+  'answer_numbers',
+  'total_check',
+  'second_route',
+  'verification',
+  'step_error',
+  'no_results',
+  'no_query_result',
+  'no_code',
+  'parse_warning',
+  'error_bypass',
+]);
+const isCodeCheck = (name: string): boolean => CODE_CHECK_NAMES.has(name.replace(/ \(step \d+\)$/, ''));
+/** What replaces the name of a check the model named. */
+const MODEL_CHECK_NAME = 'llm_check';
+
+/** A caveat that quotes the verification diagnosis, which a model can have written from result rows. */
+const DIAGNOSIS_CAVEAT = /^Verification found issues:|verification could not be completed \(/;
+
+/**
+ * The grain check quotes result data in two messages: one duplicated row, cell
+ * values included, after "(e.g. ", and, when a group-by column is missing, the
+ * result's column names (a PIVOT names columns after data).
+ */
+function withoutRowExample(input: string): string {
+  const text = input.replace(/\(columns: [^\n]*?\); grain not checked/g, `(columns: ${COLUMN_PLACEHOLDER}); grain not checked`);
+  const at = text.indexOf('(e.g. ');
+  if (at < 0 || !text.includes('Grain check failed')) return text;
+  const end = text.lastIndexOf('). Each group must be one row');
+  return `${text.slice(0, at)}(e.g. ${VALUE_PLACEHOLDER}${end > at ? text.slice(end) : ')'}`;
+}
+
+/** Why a finding is not confirmed: `<check name>: <detail>` for a check, else a code or a sentence. */
+function isCodeReason(reason: string): boolean {
+  const colon = reason.indexOf(': ');
+  if (colon < 0 || !isCodeCheck(reason.slice(0, colon))) return false;
+  const failed = /^verification: (.+) failed$/.exec(reason);
+  return !failed || failed[1] === 'the checks' || isCodeCheck(failed[1]);
+}
 
 const NOTES = {
   sql: "SQL: string literals replaced by '?', numbers by 0, comments removed.",
@@ -362,8 +541,14 @@ const NOTES = {
   errors: 'Engine, provider and exception texts are removed unless they are a code (error_text).',
   unparseable: 'A SQL text or prompt block whose literals could not be delimited is removed whole (unparseable).',
   findings: 'Deep research: finding statements, reflection reasons, dropped and unanswered texts and the outside context are removed (written from result rows).',
+  columns:
+    'Result column names that are not an identifier of the redacted SQL of their own step or query are replaced by [column] (a statement can name columns after data).',
+  jsonNumbers: 'Structured replies and tool arguments: numbers replaced by 0, except plan step numbers and the bounded limit and depth of a concept tool.',
   omitted: 'Left out at this level: feedback comments, reasoning summaries, filter literals of the evidence.',
   toolArgs: 'Tool arguments: SQL redacted as above; Python and arguments of unknown tools removed.',
+  modelChecks: 'Checks named by a model (written from result rows): names replaced by llm_check, messages and details removed.',
+  rowExample: 'Check messages: the example row and the result column list of a grain check are removed.',
+  reflection: 'Text a reflection wrote from result rows (added sub-questions) is replaced wherever it is repeated.',
   unavailable:
     'The sensitive values could not be loaded: every free text is removed (sensitive_values_unavailable). SQL is still shown with its literals replaced.',
   noValues: 'No sensitive value was supplied (the value index is empty or off): nothing to replace in free text.',
@@ -381,6 +566,10 @@ class Redactor {
     sensitiveValues: readonly string[] | null,
     /** Dialect of the run's warehouse; null when no executed query recorded one. */
     private readonly dialect: string | null,
+    /** Texts written from result rows that later prompts and artifacts repeat; removed wherever they appear. */
+    private readonly rowTexts: readonly string[] = [],
+    /** Messages of the verifier's model-written checks: the evidence repeats them under a name that may look like a code check. */
+    private readonly modelMessages: ReadonlySet<BundleText> = new Set(),
   ) {
     this.matcher = sensitiveValues ? new SensitiveValueMatcher(sensitiveValues) : null;
     if (!this.matcher) this.note('unavailable');
@@ -437,7 +626,13 @@ class Redactor {
   // ── Free text ──
 
   private replaceValues(text: string): string {
-    const result = this.matcher!.replace(text);
+    let source = text;
+    for (const rowText of this.rowTexts) {
+      if (!source.includes(rowText)) continue;
+      source = source.split(rowText).join('[redacted: written from results]');
+      this.note('reflection');
+    }
+    const result = this.matcher!.replace(source);
     this.counts.values += result.count;
     return result.text;
   }
@@ -487,32 +682,86 @@ class Redactor {
     if (value === null || isRedacted(value)) return value;
     if (!this.matcher) return this.mark('sensitive_values_unavailable');
     this.note('numbers');
-    return this.freeString(value, { numbers: true });
+    const cleaned = withoutRowExample(value);
+    if (cleaned !== value) this.note('rowExample');
+    return this.freeString(cleaned, { numbers: true });
   }
 
   /** As `derived`, for a text that can quote an engine error: such a text is removed. */
   derivedOrError(value: BundleText | null): BundleText | null {
     if (value === null || isRedacted(value)) return value;
-    if (CODE_LIKE.test(value)) return value;
-    if (ERROR_LIKE.test(value)) return this.mark('error_text');
+    if (isKnownCode(value)) return value;
+    // One token that is not a known code can be one word of data
+    if (CODE_LIKE.test(value) || ERROR_LIKE.test(value)) return this.mark('error_text');
+    return this.derived(value);
+  }
+
+  /** A caveat: as `derivedOrError`; one that quotes the verification diagnosis is removed. */
+  caveat(value: BundleText): BundleText {
+    if (!isRedacted(value) && DIAGNOSIS_CAVEAT.test(value)) return this.mark('contains_result_values');
+    return this.derivedOrError(value) as BundleText;
+  }
+
+  /** A check with a detail: one the model named keeps only its outcome. */
+  check<T extends { name: string; detail: BundleText | null }>(c: T): T {
+    if (isCodeCheck(c.name) && !(c.detail && this.modelMessages.has(c.detail))) return { ...c, detail: this.derived(c.detail) };
+    this.note('modelChecks');
+    return { ...c, name: MODEL_CHECK_NAME, detail: this.drop(c.detail, 'contains_result_values') };
+  }
+
+  /** The reason of a finding: a code, a code check with its detail, else removed. */
+  findingReason(value: BundleText | null): BundleText | null {
+    if (value === null || isRedacted(value)) return value;
+    if (isKnownCode(value)) return value;
+    if (!isCodeReason(value)) return this.mark('contains_result_values');
     return this.derived(value);
   }
 
   /** An engine, provider or exception text: kept only when it is a code. */
   error(value: BundleText | null): BundleText | null {
     if (value === null || isRedacted(value)) return value;
-    return CODE_LIKE.test(value) ? value : this.mark('error_text');
+    return isKnownCode(value) ? value : this.mark('error_text');
   }
 
   /** A reason that is a code, else free text. */
   codeOrFree(value: BundleText | null): BundleText | null {
     if (value === null || isRedacted(value)) return value;
-    return CODE_LIKE.test(value) ? value : this.free(value);
+    if (isKnownCode(value)) return value;
+    // One token that is not a known code can be one word of data
+    if (CODE_LIKE.test(value)) return this.mark('error_text');
+    return this.free(value);
+  }
+
+  /** A reason that is a known code, else removed for `reason`. */
+  codeOrDrop(value: BundleText | null, reason: RedactionReason): BundleText | null {
+    if (value === null || isRedacted(value)) return value;
+    return isKnownCode(value) ? value : this.mark(reason);
+  }
+
+  // ── Result column names ──
+
+  /** True when the name is an identifier of the (redacted) SQL it came from. */
+  private keepsColumn(name: string, identifiers: ReadonlySet<string>): boolean {
+    if (identifiers.has(bareColumn(name))) return true;
+    this.counts.columns++;
+    this.note('columns');
+    return false;
+  }
+
+  columnNames(names: readonly string[], sqls: ReadonlyArray<BundleText | null>): string[] {
+    const identifiers = identifiersOf(sqls);
+    return names.map((n) => (this.keepsColumn(n, identifiers) ? n : COLUMN_PLACEHOLDER));
+  }
+
+  /** Result columns of a step: the label is schema text of the field, kept only with its name. */
+  columns<T extends { name: string; label: string | null }>(columns: readonly T[], sqls: ReadonlyArray<BundleText | null>): T[] {
+    const identifiers = identifiersOf(sqls);
+    return columns.map((c) => (this.keepsColumn(c.name, identifiers) ? c : { ...c, name: COLUMN_PLACEHOLDER, label: null }));
   }
 
   // ── JSON (structured replies, tool arguments) ──
 
-  private jsonValue(value: unknown, key: string | null): unknown {
+  private jsonValue(value: unknown, key: string | null, numberKeys: ReadonlySet<string>): unknown {
     if (typeof value === 'string') {
       if (key !== null && SQL_KEYS.has(key)) {
         const sql = this.sqlString(value);
@@ -523,17 +772,24 @@ class Redactor {
       }
       return this.freeString(value);
     }
-    if (Array.isArray(value)) return value.map((v) => this.jsonValue(v, key));
+    if (Array.isArray(value)) return value.map((v) => this.jsonValue(v, key, numberKeys));
     if (value && typeof value === 'object') {
       const out: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(value)) out[k] = this.jsonValue(v, k);
+      for (const [k, v] of Object.entries(value)) out[k] = this.jsonValue(v, k, numberKeys);
       return out;
+    }
+    // A number the model wrote can be a filter value: only a structural key keeps it. Booleans and null stay.
+    if (typeof value === 'number' || typeof value === 'bigint') {
+      if (key !== null && numberKeys.has(key)) return value;
+      this.counts.numbers++;
+      this.note('jsonNumbers');
+      return 0;
     }
     return value;
   }
 
   /** A JSON text: SQL fields redacted as SQL, every other string as free text. Null when it is not JSON. */
-  private jsonText(text: string): string | null {
+  private jsonText(text: string, numberKeys: ReadonlySet<string> = STRUCTURAL_NUMBER_KEYS): string | null {
     const trimmed = text.trim();
     if (!(trimmed.startsWith('{') || trimmed.startsWith('['))) return null;
     let parsed: unknown;
@@ -542,7 +798,7 @@ class Redactor {
     } catch {
       return null;
     }
-    return JSON.stringify(this.jsonValue(parsed, null));
+    return JSON.stringify(this.jsonValue(parsed, null, numberKeys));
   }
 
   /** Arguments of a tool call (JSON text). */
@@ -552,7 +808,7 @@ class Redactor {
     if (name === 'run_python') return this.mark('model_written_code');
     if (name !== 'query_database' && !CONCEPT_TOOLS.has(name)) return this.mark('unknown_tool_arguments');
     if (!this.matcher) return this.mark('sensitive_values_unavailable');
-    return this.jsonText(args) ?? this.mark('unparseable');
+    return this.jsonText(args, CONCEPT_TOOLS.has(name) ? CONCEPT_TOOL_NUMBER_KEYS : STRUCTURAL_NUMBER_KEYS) ?? this.mark('unparseable');
   }
 
   // ── Prompts ──
@@ -619,7 +875,39 @@ class Redactor {
       this.note('conversation');
     }
 
-    // 5. Fenced SQL (verified examples, the previous turn's SQL, the dependencies of a research step)
+    // 5. The fast path's escalation (Planner): its reason and failed checks can quote the dry run's error text.
+    //    It is appended last but for fixed instructions, so it is cut to the end.
+    const escalatedAt = out.indexOf('\n## Escalated from the Fast Path\n');
+    if (escalatedAt >= 0) {
+      out = `${out.slice(0, escalatedAt)}\n## Escalated from the Fast Path\n[redacted: failed checks of the first attempt]`;
+      this.counts.promptBlocks++;
+      this.note('errors');
+    }
+
+    // 6. The SQL Builder's retry lists its previous statements without a fence
+    const previousAt = out.indexOf('\n\nPrevious queries:\n');
+    if (previousAt >= 0) {
+      const end = out.lastIndexOf('\n\nRegenerate ALL queries.');
+      if (end <= previousAt) return this.mark('unparseable');
+      const block = out.slice(previousAt, end);
+      let statements = 0;
+      let unreadable = false;
+      const cleaned = block.replace(
+        /(\nStep [^\n]*:\n)([\s\S]*?)(\nrelationshipsUsed: )/g,
+        (_match, head: string, body: string, tail: string) => {
+          statements++;
+          const sql = this.sqlString(body);
+          if (sql === null) unreadable = true;
+          return `${head}${sql ?? ''}${tail}`;
+        },
+      );
+      if (unreadable || statements !== block.split('\nrelationshipsUsed: ').length - 1 || statements === 0) {
+        return this.mark('unparseable');
+      }
+      out = out.slice(0, previousAt) + cleaned + out.slice(end);
+    }
+
+    // 7. Fenced SQL (verified examples, the previous turn's SQL, the dependencies of a research step)
     const openers = (out.match(/```sql/gi) ?? []).length;
     let fences = 0;
     let failed = false;
@@ -634,7 +922,7 @@ class Redactor {
     });
     if (failed || fences !== openers) return this.mark('unparseable');
 
-    // 6. A model's reply that holds SQL outside a fence cannot be delimited
+    // 8. A model's reply that holds SQL outside a fence cannot be delimited
     if ((role === 'ai' || role === 'assistant') && /\bselect\b[\s\S]*\bfrom\b/i.test(out.replace(/```[\s\S]*?```/g, ''))) {
       return this.mark('unparseable');
     }
@@ -758,17 +1046,25 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
     bundle.queries.find((q) => q.engine === 'warehouse' && q.dialect)?.dialect ??
     bundle.queries.find((q) => q.dialect && q.dialect !== 'duckdb')?.dialect ??
     null;
-  const r = new Redactor(options.sensitiveValues, dialect);
+  // Sub-questions a reflection added were written by a call that read result rows
+  const addedByReflection = new Set((bundle.research?.reflections ?? []).flatMap((x) => x.added));
+  const rowTexts = (bundle.research?.subQuestions ?? [])
+    .filter((s) => addedByReflection.has(s.id))
+    .flatMap((s) => [s.text, s.purpose])
+    .filter((t): t is string => typeof t === 'string' && t.length > 0)
+    .sort((a, b) => b.length - a.length);
+  const modelMessages = new Set(
+    (bundle.checks.verification?.checks ?? []).filter((c) => c.source !== 'code' && c.message).map((c) => c.message as BundleText),
+  );
+  const r = new Redactor(options.sensitiveValues, dialect, rowTexts, modelMessages);
 
   const free = (v: BundleText | null) => r.free(v);
   const freeText = (v: BundleText) => r.free(v) as BundleText;
   const derivedText = (v: BundleText) => r.derived(v) as BundleText;
   const derivedOrErrorText = (v: BundleText) => r.derivedOrError(v) as BundleText;
-  const check = <T extends { detail: BundleText | null }>(c: T): T => ({ ...c, detail: r.derived(c.detail) });
+  const caveatText = (v: BundleText) => r.caveat(v);
 
   const o = bundle.outcome;
-  // Sub-questions a reflection added were written by a call that read result rows
-  const addedByReflection = new Set((bundle.research?.reflections ?? []).flatMap((x) => x.added));
 
   // The answer states result values. Only a clarification (questions, no result) is kept.
   let answerText: BundleText | null;
@@ -779,6 +1075,14 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
     r.note('answer');
     answerText = r.drop(bundle.answer.text, 'contains_result_values');
   }
+
+  const queries = bundle.queries.map((q) => ({
+    ...q,
+    sql: r.sql(q.sql, q.dialect),
+    // A standalone statement runs on the warehouse, whatever engine ran the combine
+    standaloneSql: r.sql(q.standaloneSql, q.engine === 'duckdb' ? dialect : q.dialect),
+    error: r.error(q.error),
+  }));
 
   const result: DiagnosticBundle = {
     header: { ...bundle.header, level: 'shareable', ids: { ...bundle.header.ids } },
@@ -854,18 +1158,24 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
         ? { ...bundle.grounding.verifiedQueryUsed, question: free(bundle.grounding.verifiedQueryUsed.question) }
         : null,
     },
-    steps: bundle.steps.map((s) => ({
-      ...s,
-      description: free(s.description),
-      sql: {
+    steps: bundle.steps.map((s) => {
+      const sql = {
         executed: r.sql(s.sql.executed),
         original: r.sql(s.sql.original),
         repaired: r.sql(s.sql.repaired),
         reconcile: r.sql(s.sql.reconcile),
-      },
+      };
+      return {
+      ...s,
+      description: free(s.description),
+      sql,
       error: r.error(s.error),
+      // A column name is kept only when the step's own redacted SQL names it
+      columns: r.columns(s.columns, [sql.executed, sql.original, sql.repaired]),
       chartCaveats: s.chartCaveats.map(derivedText),
-      reconcile: s.reconcile ? { ...s.reconcile, error: r.error(s.reconcile.error) } : null,
+      reconcile: s.reconcile
+        ? { ...s.reconcile, columns: r.columnNames(s.reconcile.columns, [sql.reconcile]), error: r.error(s.reconcile.error) }
+        : null,
       emptyResultProbe: s.emptyResultProbe
         ? {
             ...s.emptyResultProbe,
@@ -874,14 +1184,9 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
             repairedSql: r.sql(s.emptyResultProbe.repairedSql),
           }
         : null,
-    })),
-    queries: bundle.queries.map((q) => ({
-      ...q,
-      sql: r.sql(q.sql, q.dialect),
-      // A standalone statement runs on the warehouse, whatever engine ran the combine
-      standaloneSql: r.sql(q.standaloneSql, q.engine === 'duckdb' ? dialect : q.dialect),
-      error: r.error(q.error),
-    })),
+      };
+    }),
+    queries,
     checks: {
       verification: bundle.checks.verification
         ? {
@@ -889,6 +1194,7 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
             // A code check's message is a fixed sentence with counts; an LLM-written check prints what it read
             checks: bundle.checks.verification.checks.map((c) => ({
               ...c,
+              name: isCodeCheck(c.name) ? c.name : MODEL_CHECK_NAME,
               message: c.source === 'code' ? r.derived(c.message) : r.drop(c.message, 'contains_result_values'),
             })),
           }
@@ -917,8 +1223,8 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
             filters: bundle.checks.evidence.filters.map((f) => ({ ...f, value: r.omit(f.value) })),
             timeWindow: free(bundle.checks.evidence.timeWindow),
             grain: free(bundle.checks.evidence.grain),
-            checks: bundle.checks.evidence.checks.map(check),
-            caveats: bundle.checks.evidence.caveats.map(derivedOrErrorText),
+            checks: bundle.checks.evidence.checks.map((c) => r.check(c)),
+            caveats: bundle.checks.evidence.caveats.map(caveatText),
           }
         : null,
       dataLineage: bundle.checks.dataLineage
@@ -931,9 +1237,9 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
           }
         : null,
       // A caveat is a sentence built in code; one that quotes a step or Explainer error is removed
-      caveats: bundle.checks.caveats.map(derivedOrErrorText),
+      caveats: bundle.checks.caveats.map(caveatText),
     },
-    research: bundle.research ? redactResearch(r, bundle.research, addedByReflection) : null,
+    research: bundle.research ? redactResearch(r, bundle.research, addedByReflection, queries) : null,
     toolCalls: bundle.toolCalls.map((t) => ({ ...t, args: r.toolArgs(t.name, t.args) })),
     llmCalls: Array.isArray(bundle.llmCalls) ? bundle.llmCalls.map((c) => redactCall(r, c)) : { purged: true },
     feedback: bundle.feedback.map((f) => ({ ...f, comment: r.omit(f.comment) })),
@@ -949,6 +1255,8 @@ function redactResearch(
   r: Redactor,
   research: NonNullable<DiagnosticBundle['research']>,
   addedByReflection: ReadonlySet<string>,
+  /** The run's executed queries, already redacted: a finding's column names are checked against its own. */
+  queries: DiagnosticBundle['queries'],
 ): NonNullable<DiagnosticBundle['research']> {
   const freeText = (v: BundleText) => r.free(v) as BundleText;
   const check = <T extends { detail: BundleText | null }>(c: T): T => ({ ...c, detail: r.derived(c.detail) });
@@ -984,10 +1292,16 @@ function redactResearch(
         finding: s.finding
           ? {
               ...s.finding,
-              reason: r.derivedOrError(s.finding.reason),
+              reason: r.findingReason(s.finding.reason),
               // Its figures are value slots filled from the result
               statement: r.drop(s.finding.statement, 'contains_result_values'),
-              checks: s.finding.checks.map(check),
+              columns: r.columnNames(
+                s.finding.columns,
+                queries
+                  .filter((q) => (s.finding!.id !== null && q.findingId === s.finding!.id) || q.subQuestionId === s.id)
+                  .flatMap((q) => [q.sql, q.standaloneSql]),
+              ),
+              checks: s.finding.checks.map((c) => r.check(c)),
             }
           : null,
         corroboration: s.corroboration
@@ -1009,7 +1323,7 @@ function redactResearch(
           ...research.report,
           unanswered: research.report.unanswered.map((u) => ({
             what: r.drop(u.what, 'contains_result_values') as BundleText,
-            reason: u.reason !== null && !isRedacted(u.reason) && CODE_LIKE.test(u.reason) ? u.reason : r.drop(u.reason, 'contains_result_values'),
+            reason: r.codeOrDrop(u.reason, 'contains_result_values'),
           })),
           assumptions: research.report.assumptions.map(freeText),
           outsideContext: r.drop(research.report.outsideContext, 'contains_result_values'),
