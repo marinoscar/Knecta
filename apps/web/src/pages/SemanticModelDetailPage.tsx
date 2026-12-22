@@ -52,6 +52,9 @@ import { RunReportTab } from '../components/semantic-models/runs/RunReportTab';
 import { DatasetsReviewTab } from '../components/semantic-models/review/DatasetsReviewTab';
 import { RelationshipsReviewTab } from '../components/semantic-models/review/RelationshipsReviewTab';
 import { useRegenerationFlow } from '../components/semantic-models/regeneration/useRegenerationFlow';
+import { ModelContextButton } from '../components/semantic-models/context/ModelContextButton';
+import { ModelContextInfoProvider, type ModelContextInfo } from '../components/semantic-models/context/modelContextInfo';
+import type { GenerationContext } from '../services/semanticModelSuggestions';
 import { SchemaDriftDialog } from '../components/semantic-models/regeneration/SchemaDriftDialog';
 import { KeepUpToDateCard } from '../components/semantic-models/regeneration/KeepUpToDateCard';
 import type { OutstandingFailedTable } from '../services/semanticModelRegeneration';
@@ -82,7 +85,7 @@ export function modelTabPath(id: string, tab: ModelTab): string {
 }
 
 /** The Ossie chips of the header: spec version, schema result, edit version. */
-function OssieChips({ model }: { model: SemanticModel }) {
+function OssieChips({ model, children }: { model: SemanticModel; children?: React.ReactNode }) {
   const problems = model.specProblems?.length ?? 0;
   return (
     <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
@@ -94,6 +97,7 @@ function OssieChips({ model }: { model: SemanticModel }) {
       )}
       {(model.specValid === null || model.specValid === undefined) && model.model && <Chip size="small" label="Not checked against the Ossie schema yet" />}
       <Chip size="small" label={`Version ${model.modelVersion}`} />
+      {children}
     </Box>
   );
 }
@@ -219,6 +223,18 @@ export default function SemanticModelDetailPage() {
     () => model?.failedTables ?? (model?.lastRun?.failedTables ?? []).map((t) => ({ ...t, runId: model!.lastRun!.id })),
     [model],
   );
+  /** SMS.3: a context write raises the version only; the document (and unsaved form edits) stay. */
+  const onContextSaved = useCallback((ctx: GenerationContext) => {
+    setModel((m) => (m ? { ...m, modelVersion: ctx.modelVersion, hasGenerationContext: ctx.context !== null } : m));
+  }, []);
+  const contextInfo: ModelContextInfo | null = useMemo(
+    () =>
+      model
+        ? { modelId: model.id, modelName: model.name, modelVersion: model.modelVersion, hasContext: !!model.hasGenerationContext, canWrite, onContextSaved }
+        : null,
+    [model, canWrite, onContextSaved],
+  );
+
   const regeneration = useRegenerationFlow({
     modelId: model?.id ?? id ?? '',
     modelVersion: model?.modelVersion ?? 0,
@@ -335,6 +351,7 @@ export default function SemanticModelDetailPage() {
   };
 
   return (
+    <ModelContextInfoProvider value={contextInfo}>
     <PageContainer width="wide">
       <PageHeader
         title={model.name}
@@ -367,7 +384,19 @@ export default function SemanticModelDetailPage() {
           { key: 'delete', label: 'Delete', Icon: DeleteIcon, color: 'error', onClick: () => void handleDelete(), hidden: !canDelete },
         ]}
       >
-        <OssieChips model={model} />
+        <OssieChips model={model}>
+          <ModelContextButton
+            modelId={model.id}
+            modelName={model.name}
+            modelVersion={model.modelVersion}
+            canWrite={canWrite}
+            onSaved={(ctx) => {
+              onContextSaved(ctx);
+              setSnackbar({ open: true, message: ctx.changed === false ? 'The context was already saved' : 'Context saved', severity: 'success' });
+            }}
+            onReload={() => void refresh()}
+          />
+        </OssieChips>
       </PageHeader>
 
       <ReviewProgressCard summary={summary} lastRun={model.lastRun} error={summaryError} />
@@ -501,5 +530,6 @@ export default function SemanticModelDetailPage() {
         </Alert>
       </Snackbar>
     </PageContainer>
+    </ModelContextInfoProvider>
   );
 }

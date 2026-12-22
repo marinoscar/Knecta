@@ -643,6 +643,7 @@ export function DatasetsReviewTab({
           document={document}
           modelVersion={modelVersion}
           datasetKey={datasetKey}
+          elementId={canWrite && selectedRow?.inModel !== false ? selectedRow?.id ?? null : null}
           onClose={() => setEditingDataset(false)}
           onSaved={() => {
             setEditingDataset(false);
