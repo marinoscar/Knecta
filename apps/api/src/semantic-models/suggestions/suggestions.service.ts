@@ -23,7 +23,7 @@ import { invokeStructured } from '../agent/nodes/verify-model';
 import { extractTokenUsage } from '../agent/utils';
 import { splitChildKey } from '../elements/element-document';
 import { normalizeGenerationContext } from '../context/generation-context';
-import { buildDatasetFacts, buildFieldFacts, fieldsOf, findDataset, ModelTermIndex, FieldFactsOptions } from './suggestion-input';
+import { buildDatasetFacts, buildFieldFacts, datasetsOf, fieldsOf, findDataset, ModelTermIndex, FieldFactsOptions, synonymsOf } from './suggestion-input';
 import { buildBulkSynonymPrompt, buildElementSuggestionPrompt } from './suggestion-prompt';
 import {
   BulkSynonymOutputSchema,
@@ -32,8 +32,14 @@ import {
   finalizeSynonymSuggestions,
 } from './suggestion-output';
 import {
+  BULK_SUGGESTIONS_RATE_LIMIT,
+  BULK_SYNONYM_CONCURRENCY,
+  BulkSynonymItem,
+  BulkSynonymSkipped,
   BulkSynonymSuggestionsResult,
+  BulkSynonymsResponse,
   ContextUsed,
+  MAX_BULK_SYNONYM_TARGETS,
   MAX_DESCRIPTION_SUGGESTIONS,
   MAX_SYNONYM_SUGGESTIONS,
   SUGGESTIONS_RATE_LIMIT,
@@ -77,6 +83,28 @@ interface CallResult {
   error?: string;
 }
 
+/** `POST /api/semantic-models/:id/suggestions/synonyms` (SMS.4). */
+export interface BulkSynonymsRequest {
+  mode: SuggestionMode;
+  /** Field elements to cover (any synonyms); absent: every field without synonyms. */
+  elementIds?: string[];
+  /** Only fields of these datasets. */
+  datasets?: string[];
+  context?: string;
+  countPerField?: number;
+}
+
+interface BulkTarget {
+  elementId: string;
+  dataset: string;
+  field: string;
+  key: string;
+}
+
+type BatchRun =
+  | { ok: true; call: CallResult; contextUsed: ContextUsed; fieldCount: number; result: BulkSynonymSuggestionsResult }
+  | { ok: false; outcome: 'llm_error' | 'invalid_response'; call: CallResult; contextUsed: ContextUsed; fieldCount: number };
+
 /**
  * SMS.2 (#461): AI suggestions of synonyms and descriptions for a dataset or
  * a field of a semantic model, and (SMS.4, #463) of synonyms for many fields
@@ -93,6 +121,8 @@ interface CallResult {
 export class SuggestionsService {
   private readonly logger = new Logger(SuggestionsService.name);
   readonly limiter = new InMemoryRateLimiter(SUGGESTIONS_RATE_LIMIT, SUGGESTIONS_RATE_WINDOW_MS);
+  /** SMS.4: bulk requests have their own limit (each runs up to five model calls per 200 fields). */
+  readonly bulkLimiter = new InMemoryRateLimiter(BULK_SUGGESTIONS_RATE_LIMIT, SUGGESTIONS_RATE_WINDOW_MS);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -209,10 +239,218 @@ export class SuggestionsService {
    * Synonym suggestions for several fields of one dataset in one model call
    * (SMS.4, #463 adds the route). Same rules as one field: code dedupes per
    * field and flags conflicts across the model. 400 for an empty or too long
-   * list or an unknown field; 404 for an unknown dataset.
+   * list or an unknown field; 404 for an unknown dataset. Audits one
+   * `semantic_model.suggestions_requested` entry; 502 when the call fails.
    */
   async suggestFieldSynonyms(modelId: string, datasetName: string, req: BulkSynonymRequest, userId: string): Promise<BulkSynonymSuggestionsResult> {
     const model = await this.loadModel(modelId);
+    const batch = await this.runFieldSynonymBatch(model, datasetName, req, await this.factsOptions(), new ModelTermIndex(model.model));
+    const auditBase = {
+      semanticModelId: modelId,
+      dataset: datasetName,
+      fieldCount: batch.fieldCount,
+      target: 'synonyms',
+      mode: req.mode,
+      bulk: true,
+      contextUsed: batch.contextUsed,
+      traceId: batch.call.traceId,
+    };
+    if (!batch.ok) {
+      await this.audit(userId, modelId, { ...auditBase, outcome: batch.outcome, count: 0 });
+      this.fail(batch.call, modelId, 'suggest_synonyms_bulk', false);
+    }
+    const total = batch.result.fields.reduce((n, f) => n + f.suggestions.length, 0);
+    await this.audit(userId, modelId, { ...auditBase, outcome: 'ok', count: total });
+    this.logger.log(
+      `Bulk synonym suggestions for ${batch.fieldCount} fields of model ${modelId}: ${req.mode}, ${total} returned, context ${batch.contextUsed}, by user ${userId}`,
+    );
+    return batch.result;
+  }
+
+  /** Counts one bulk request for the user; 429 (details.retryAfterSeconds) over 5 per minute. */
+  checkBulkRateLimit(userId: string): void {
+    const hit = this.bulkLimiter.hit(userId);
+    if (!hit.allowed) {
+      throw new HttpException(
+        {
+          code: 'TOO_MANY_REQUESTS',
+          message: 'Too many bulk suggestion requests; try again later',
+          details: { retryAfterSeconds: hit.retryAfterSeconds },
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+  }
+
+  /**
+   * `POST /api/semantic-models/:id/suggestions/synonyms` (SMS.4, #463).
+   * Targets: the given field elements (with or without synonyms), else every
+   * field of the model (of `datasets` when given) that is in the model, not
+   * rejected and has no synonym; at most `MAX_BULK_SYNONYM_TARGETS`
+   * (`truncated` beyond). Fields are grouped by dataset and sent in batches
+   * of at most min(40, `semanticModel.describe.columnsPerCall`), two at a
+   * time. A failed batch puts its fields in `skipped` and the rest go on;
+   * 502 only when every batch failed. Never writes the model or an element.
+   * One audit entry for the whole request (the batches audit nothing).
+   */
+  async suggestSynonymsBulk(modelId: string, req: BulkSynonymsRequest, userId: string): Promise<BulkSynonymsResponse> {
+    const model = await this.loadModel(modelId);
+    const { contextUsed } = this.resolveContext(model, req.context);
+    const skipped: BulkSynonymSkipped[] = [];
+    const targets = await this.bulkTargets(modelId, model.model, req, skipped);
+    const truncated = targets.length > MAX_BULK_SYNONYM_TARGETS;
+    const chosen = targets.slice(0, MAX_BULK_SYNONYM_TARGETS);
+
+    const settings = await this.systemSettingsService.getSettings();
+    const batchSize = Math.max(1, Math.min(MAX_BULK_FIELDS, resolveSemanticModelSettings(settings?.semanticModel).describe.columnsPerCall));
+    const batches: BulkTarget[][] = [];
+    const byDataset = new Map<string, BulkTarget[]>();
+    for (const t of chosen) byDataset.set(t.dataset, [...(byDataset.get(t.dataset) ?? []), t]);
+    for (const list of byDataset.values()) {
+      for (let i = 0; i < list.length; i += batchSize) batches.push(list.slice(i, i + batchSize));
+    }
+
+    const factsOpts = await this.factsOptions();
+    const index = new ModelTermIndex(model.model);
+    const results: Array<{ batch: BulkTarget[]; run: BatchRun }> = new Array(batches.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < batches.length) {
+        const i = next++;
+        const batch = batches[i];
+        const run = await this.runFieldSynonymBatch(
+          model,
+          batch[0].dataset,
+          { mode: req.mode, fields: batch.map((t) => t.field), context: req.context, countPerField: req.countPerField },
+          factsOpts,
+          index,
+        );
+        results[i] = { batch, run };
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(BULK_SYNONYM_CONCURRENCY, batches.length) }, worker));
+
+    const items: BulkSynonymItem[] = [];
+    const traceIds: Array<string | null> = [];
+    let failed = 0;
+    for (const { batch, run } of results) {
+      traceIds.push(run.call.traceId);
+      if (!run.ok) {
+        failed += 1;
+        for (const t of batch) skipped.push({ elementId: t.elementId, dataset: t.dataset, field: t.field, reason: run.outcome });
+        continue;
+      }
+      const byField = new Map(run.result.fields.map((f) => [f.field, f.suggestions]));
+      for (const t of batch) items.push({ elementId: t.elementId, dataset: t.dataset, field: t.field, suggestions: byField.get(t.field) ?? [] });
+    }
+
+    const count = items.reduce((n, f) => n + f.suggestions.length, 0);
+    const conflicts = items.reduce((n, f) => n + f.suggestions.filter((s) => s.conflict).length, 0);
+    const allFailed = batches.length > 0 && failed === batches.length;
+    await this.audit(userId, modelId, {
+      semanticModelId: modelId,
+      target: 'synonyms',
+      mode: req.mode,
+      bulk: true,
+      contextUsed,
+      outcome: allFailed ? 'failed' : failed > 0 ? 'partial' : 'ok',
+      fieldCount: chosen.length,
+      datasetCount: byDataset.size,
+      batches: batches.length,
+      failedBatches: failed,
+      skippedCount: skipped.length,
+      truncated,
+      count,
+      conflicts,
+      traceIds: traceIds.slice(0, 20),
+    });
+    this.logger.log(
+      `Bulk synonym suggestions on model ${modelId}: ${chosen.length} fields in ${batches.length} batches (${failed} failed), ` +
+        `${count} returned, ${skipped.length} skipped${truncated ? ', truncated' : ''}, ${req.mode}, context ${contextUsed}, by user ${userId}`,
+    );
+    if (allFailed) {
+      throw new BadGatewayException({
+        code: 'SUGGESTIONS_FAILED',
+        message: 'Every model call failed; try again',
+        details: { traceIds, batches: batches.length },
+      });
+    }
+    return { items, skipped, contextUsed, traceIds, truncated, batches: batches.length, fieldCount: chosen.length };
+  }
+
+  /**
+   * The fields a bulk request covers, in document order per dataset. Element
+   * ids that are unknown, not a field, rejected or out of the model, and
+   * unknown dataset names, go to `skipped`.
+   */
+  private async bulkTargets(modelId: string, doc: unknown, req: BulkSynonymsRequest, skipped: BulkSynonymSkipped[]): Promise<BulkTarget[]> {
+    const datasets = datasetsOf(doc);
+    const order = new Map<string, number>();
+    datasets.forEach((d, i) => fieldsOf(d).forEach((f, j) => order.set(`${d.name}.${f.name}`, i * 100_000 + j)));
+    const docField = (key: string) => {
+      const { dataset, name } = splitChildKey('field', key);
+      const ds = findDataset(doc, dataset);
+      const field = ds ? fieldsOf(ds).find((f) => f.name === name) : undefined;
+      return { dataset, name, ds, field };
+    };
+    const wantedDatasets = req.datasets ? [...new Set(req.datasets)] : undefined;
+    for (const d of wantedDatasets ?? []) if (!findDataset(doc, d)) skipped.push({ dataset: d, reason: 'dataset_not_found' });
+    const inDatasets = (dataset: string) => !wantedDatasets || wantedDatasets.includes(dataset);
+
+    const out: BulkTarget[] = [];
+    if (req.elementIds) {
+      const ids = [...new Set(req.elementIds)];
+      const rows = await this.prisma.semanticModelElement.findMany({
+        where: { semanticModelId: modelId, id: { in: ids } },
+        select: { id: true, kind: true, key: true, inModel: true, reviewStatus: true },
+      });
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      for (const id of ids) {
+        const r = byId.get(id);
+        if (!r) {
+          skipped.push({ elementId: id, dataset: '', reason: 'not_found' });
+          continue;
+        }
+        if (r.kind !== 'field') {
+          skipped.push({ elementId: id, dataset: r.kind === 'dataset' ? r.key : '', reason: 'not_a_field' });
+          continue;
+        }
+        const f = docField(r.key);
+        if (!inDatasets(f.dataset)) continue;
+        if (!r.inModel || r.reviewStatus === 'rejected' || !f.field) {
+          skipped.push({ elementId: id, dataset: f.dataset, field: f.name, reason: 'not_in_model' });
+          continue;
+        }
+        out.push({ elementId: r.id, dataset: f.dataset, field: f.name, key: r.key });
+      }
+    } else {
+      const rows = await this.prisma.semanticModelElement.findMany({
+        where: { semanticModelId: modelId, kind: 'field', inModel: true, reviewStatus: { not: 'rejected' } },
+        select: { id: true, key: true },
+      });
+      for (const r of rows) {
+        const f = docField(r.key);
+        if (!f.field || !inDatasets(f.dataset)) continue;
+        if (synonymsOf(f.field).length > 0) continue;
+        out.push({ elementId: r.id, dataset: f.dataset, field: f.name, key: r.key });
+      }
+    }
+    return out.sort((a, b) => (order.get(a.key) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.key) ?? Number.MAX_SAFE_INTEGER));
+  }
+
+  /**
+   * One bulk synonym call for fields of one dataset: validates the fields,
+   * calls the model, finalizes the suggestions. Neither audits nor throws on
+   * a failed call (the caller decides); 400/404 for bad input as above.
+   */
+  private async runFieldSynonymBatch(
+    model: LoadedModel,
+    datasetName: string,
+    req: BulkSynonymRequest,
+    factsOpts: FieldFactsOptions,
+    index: ModelTermIndex,
+  ): Promise<BatchRun> {
+    const modelId = model.id;
     const dataset = findDataset(model.model, datasetName);
     if (!dataset) throw new NotFoundException(`Dataset ${datasetName} not found in semantic model ${modelId}`);
     const wanted = [...new Set(req.fields)];
@@ -231,37 +469,25 @@ export class SuggestionsService {
       select: { kind: true, key: true, evidence: true },
     });
     const evidenceOf = (kind: string, key: string) => rows.find((r) => r.kind === kind && r.key === key)?.evidence;
-    const factsOpts = await this.factsOptions();
     const datasetFacts = buildDatasetFacts(dataset, evidenceOf('dataset', datasetName));
     const fields = wanted.map((n) => buildFieldFacts(datasetName, byName.get(n)!, evidenceOf('field', `${datasetName}.${n}`), factsOpts));
     const { context, contextUsed } = this.resolveContext(model, req.context);
     const count = Math.min(MAX_SYNONYM_SUGGESTIONS, Math.max(1, Math.floor(req.countPerField ?? DEFAULT_BULK_SYNONYMS_PER_FIELD)));
 
     const prompt = buildBulkSynonymPrompt({ mode: req.mode, count, dataset: datasetFacts, fields, context });
-    const purpose = 'suggest_synonyms_bulk';
-    const call = await this.callModel(modelId, req.mode, BulkSynonymOutputSchema, purpose, prompt);
-    const auditBase = {
-      semanticModelId: modelId,
-      dataset: datasetName,
-      fieldCount: fields.length,
-      target: 'synonyms',
-      mode: req.mode,
-      bulk: true,
-      contextUsed,
-      traceId: call.traceId,
-    };
+    const call = await this.callModel(modelId, req.mode, BulkSynonymOutputSchema, 'suggest_synonyms_bulk', prompt);
     const parsed = call.error ? null : BulkSynonymOutputSchema.safeParse(call.candidate);
     if (!parsed?.success) {
-      await this.audit(userId, modelId, { ...auditBase, outcome: call.error ? 'llm_error' : 'invalid_response', count: 0 });
-      this.fail(call, modelId, purpose);
+      if (!call.error) this.logger.warn(`Suggestion call suggest_synonyms_bulk on model ${modelId} answered outside the schema (trace ${call.traceId ?? 'not stored'})`);
+      else this.logger.warn(`Suggestion call suggest_synonyms_bulk on model ${modelId} failed (trace ${call.traceId ?? 'not stored'})`);
+      return { ok: false, outcome: call.error ? 'llm_error' : 'invalid_response', call, contextUsed, fieldCount: fields.length };
     }
 
     const answers = new Map<string, (typeof parsed.data.fields)[number]['suggestions']>();
-    for (const f of parsed!.data.fields) {
+    for (const f of parsed.data.fields) {
       const name = wanted.find((n) => n.toLowerCase() === f.name.trim().toLowerCase());
       if (name && !answers.has(name)) answers.set(name, f.suggestions);
     }
-    const index = new ModelTermIndex(model.model);
     const out = fields.map((f) => ({
       field: f.name,
       key: `${datasetName}.${f.name}`,
@@ -274,12 +500,13 @@ export class SuggestionsService {
         own: { kind: 'field', key: `${datasetName}.${f.name}` },
       }),
     }));
-    const total = out.reduce((n, f) => n + f.suggestions.length, 0);
-    await this.audit(userId, modelId, { ...auditBase, outcome: 'ok', count: total });
-    this.logger.log(
-      `Bulk synonym suggestions for ${fields.length} fields of model ${modelId}: ${req.mode}, ${total} returned, context ${contextUsed}, by user ${userId}`,
-    );
-    return { dataset: datasetName, fields: out, contextUsed, traceId: call.traceId };
+    return {
+      ok: true,
+      call,
+      contextUsed,
+      fieldCount: fields.length,
+      result: { dataset: datasetName, fields: out, contextUsed, traceId: call.traceId },
+    };
   }
 
   // ---------------------------------------------------------------------------
@@ -375,12 +602,12 @@ export class SuggestionsService {
     return { candidate, traceId, ...(error ? { error } : {}) };
   }
 
-  private fail(call: CallResult, modelId: string, purpose: string): never {
+  private fail(call: CallResult, modelId: string, purpose: string, log = true): never {
     if (call.error) {
-      this.logger.warn(`Suggestion call ${purpose} on model ${modelId} failed (trace ${call.traceId ?? 'not stored'})`);
+      if (log) this.logger.warn(`Suggestion call ${purpose} on model ${modelId} failed (trace ${call.traceId ?? 'not stored'})`);
       throw new BadGatewayException({ code: 'SUGGESTIONS_FAILED', message: 'The model call failed; try again', details: { traceId: call.traceId } });
     }
-    this.logger.warn(`Suggestion call ${purpose} on model ${modelId} answered outside the schema (trace ${call.traceId ?? 'not stored'})`);
+    if (log) this.logger.warn(`Suggestion call ${purpose} on model ${modelId} answered outside the schema (trace ${call.traceId ?? 'not stored'})`);
     throw new BadGatewayException({
       code: 'SUGGESTIONS_INVALID_RESPONSE',
       message: 'The model answer could not be read; try again',

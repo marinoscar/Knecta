@@ -7,18 +7,29 @@ export interface FakeSuggestLlm {
   llm: any;
   prompts: string[];
   names: string[];
+  /** Most calls in flight at once (with `delayMs`). */
+  stats: { maxInFlight: number };
 }
 
-export function fakeSuggestLlm(answer: (prompt: string) => unknown, opts: { throws?: boolean } = {}): FakeSuggestLlm {
+export function fakeSuggestLlm(answer: (prompt: string) => unknown, opts: { throws?: boolean; delayMs?: number } = {}): FakeSuggestLlm {
   const prompts: string[] = [];
   const names: string[] = [];
+  let inFlight = 0;
+  const stats = { maxInFlight: 0 };
   const llm = {
     withStructuredOutput: (_schema: unknown, o: { name?: string } = {}) => ({
       invoke: async (messages: Array<{ content: string }>) => {
         const prompt = String(messages[0]?.content ?? '');
         prompts.push(prompt);
         names.push(o.name ?? '');
-        if (opts.throws) throw new Error('provider unavailable');
+        inFlight += 1;
+        stats.maxInFlight = Math.max(stats.maxInFlight, inFlight);
+        try {
+          if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
+          if (opts.throws) throw new Error('provider unavailable');
+        } finally {
+          inFlight -= 1;
+        }
         const parsed = answer(prompt);
         return {
           parsed,
@@ -34,7 +45,12 @@ export function fakeSuggestLlm(answer: (prompt: string) => unknown, opts: { thro
       throw new Error('fake model: plain invoke not supported');
     },
   };
-  return { llm, prompts, names };
+  return { llm, prompts, names, stats };
+}
+
+/** Field names of a bulk synonym prompt, in order (SMS.4 tests). */
+export function bulkPromptFields(prompt: string): string[] {
+  return [...prompt.matchAll(/^\{"name":"([^"]+)"/gm)].map((m) => m[1]);
 }
 
 export const grounded = (text: string, reason = 'Expanded abbreviation of the name') => ({ text, kind: 'grounded', reason });

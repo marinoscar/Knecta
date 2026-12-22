@@ -18,14 +18,17 @@ import {
   ElementKind,
   ElementProposal,
   childKeys,
+  definitionOf,
   extractElements,
   insertElement,
   metricContext,
   replaceElementFragment,
   referencesTo,
   removeElement,
+  splitChildKey,
   summarizeFragment,
 } from './element-document';
+import { MAX_SYNONYMS, MAX_SYNONYM_LENGTH, synonymKey } from '../agent/describe/describe-output';
 import { syncElements } from './element-sync';
 import { datasetLabel } from '../agent/osi/knecta-extensions';
 
@@ -378,6 +381,9 @@ export class SemanticModelElementsService {
    */
   async bulk(semanticModelId: string, body: BulkElementsBody, expectedVersion: number | undefined, userId: string) {
     const model = await this.ensureRows(semanticModelId);
+    if (body.action === 'add_synonyms') {
+      return this.addSynonyms(semanticModelId, body.items ?? [], expectedVersion, userId);
+    }
     if (body.action === 'delete_rejected') {
       return this.deleteRejected(semanticModelId, body, expectedVersion, userId);
     }
@@ -685,6 +691,167 @@ export class SemanticModelElementsService {
     });
     this.logger.log(`Model ${semanticModelId}: ${ids.length} rejected element row(s) deleted`);
     return { deleted: ids.length, modelVersion: newVersion, keys };
+  }
+
+  /**
+   * `POST /elements/bulk` action `add_synonyms` (SMS.4, #463): append
+   * synonyms to field elements in one write, all or nothing. Each synonym is
+   * trimmed and dropped when it equals (by `synonymKey`) an existing synonym,
+   * the raw field name or an earlier one of the request; a field keeps at
+   * most `MAX_SYNONYMS`. Every changed field is marked edited by a person, as
+   * an edit through PATCH marks it; its review status does not change. The
+   * document passes the same structural and Ossie checks as any write, and
+   * the model version rises once. 404 for an unknown element, 400 for one
+   * that is not a field, 409 for a rejected one or one not in the model.
+   */
+  private async addSynonyms(
+    semanticModelId: string,
+    items: Array<{ elementId: string; synonyms: string[] }>,
+    expectedVersion: number | undefined,
+    userId: string,
+  ) {
+    const version = this.requireVersion(expectedVersion);
+    const model = await this.prisma.semanticModel.findUnique({
+      where: { id: semanticModelId },
+      select: { id: true, model: true, modelVersion: true },
+    });
+    if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    this.checkVersion(model.modelVersion, version);
+    if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
+
+    // One entry per element, in request order (a repeated id adds its synonyms after the first)
+    const wanted = new Map<string, string[]>();
+    for (const it of items) wanted.set(it.elementId, [...(wanted.get(it.elementId) ?? []), ...it.synonyms]);
+    const ids = [...wanted.keys()];
+    const rows = await this.prisma.semanticModelElement.findMany({
+      where: { semanticModelId, id: { in: ids } },
+      select: { id: true, kind: true, key: true, inModel: true, reviewStatus: true },
+    });
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const unknown = ids.filter((id) => !byId.has(id));
+    if (unknown.length > 0) {
+      throw new NotFoundException({
+        code: 'ELEMENT_NOT_FOUND',
+        message: 'Some elements are not in this semantic model',
+        details: { elementIds: unknown.slice(0, AUDIT_KEYS) },
+      });
+    }
+    const notFields = rows.filter((r) => r.kind !== 'field');
+    if (notFields.length > 0) {
+      throw new HttpException(
+        { code: 'NOT_A_FIELD', message: 'Synonyms can be added to fields only', details: { elementIds: notFields.slice(0, AUDIT_KEYS).map((r) => r.id) } },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const before = model.model;
+    const doc = JSON.parse(JSON.stringify(before));
+    const def = definitionOf(doc);
+    const fieldOf = (key: string): Record<string, any> | undefined => {
+      const { dataset, name } = splitChildKey('field', key);
+      const ds = (Array.isArray(def?.datasets) ? def!.datasets : []).find((d: any) => d && typeof d === 'object' && d.name === dataset);
+      return Array.isArray(ds?.fields) ? ds.fields.find((f: any) => f && typeof f === 'object' && f.name === name) : undefined;
+    };
+    const outOfModel = rows.filter((r) => !r.inModel || r.reviewStatus === 'rejected' || !fieldOf(r.key));
+    if (outOfModel.length > 0) {
+      throw new ConflictException({
+        code: 'ELEMENT_NOT_IN_MODEL',
+        message: 'Some fields are rejected or not in the model document',
+        details: { elementIds: outOfModel.slice(0, AUDIT_KEYS).map((r) => r.id), keys: outOfModel.slice(0, AUDIT_KEYS).map((r) => r.key) },
+      });
+    }
+
+    const tally = { requested: 0, added: 0, duplicates: 0, overCap: 0 };
+    const changed: Array<{ id: string; key: string; added: number; synonyms: string[] }> = [];
+    for (const id of ids) {
+      const row = byId.get(id)!;
+      const field = fieldOf(row.key)!;
+      const ctx = field.ai_context;
+      const current: string[] =
+        ctx && typeof ctx === 'object' && !Array.isArray(ctx) && Array.isArray(ctx.synonyms)
+          ? ctx.synonyms.filter((x: unknown): x is string => typeof x === 'string')
+          : [];
+      const seen = new Set([synonymKey(field.name), ...current.map(synonymKey)]);
+      const next = [...current];
+      let added = 0;
+      for (const raw of wanted.get(id)!) {
+        tally.requested += 1;
+        const text = raw.replace(/\s+/g, ' ').trim().slice(0, MAX_SYNONYM_LENGTH);
+        const k = synonymKey(text);
+        if (!k || seen.has(k)) {
+          tally.duplicates += 1;
+          continue;
+        }
+        if (next.length >= MAX_SYNONYMS) {
+          tally.overCap += 1;
+          continue;
+        }
+        seen.add(k);
+        next.push(text);
+        added += 1;
+      }
+      if (added === 0) continue;
+      tally.added += added;
+      field.ai_context =
+        ctx && typeof ctx === 'object' && !Array.isArray(ctx)
+          ? { ...ctx, synonyms: next }
+          : typeof ctx === 'string' && ctx.trim() !== ''
+            ? { instructions: ctx, synonyms: next }
+            : { synonyms: next };
+      changed.push({ id, key: row.key, added, synonyms: next });
+    }
+
+    const counts: BulkCounts = { dataset: 0, field: changed.length, relationship: 0, metric: 0, total: changed.length };
+    if (changed.length === 0) {
+      return { action: 'add_synonyms' as const, changed: 0, modelVersion: model.modelVersion, keys: [] as string[], counts, synonyms: tally, fields: [] };
+    }
+
+    const checked = this.checkForStore(semanticModelId, doc, 'adding synonyms');
+    const stored = checked.document;
+    const changedIds = changed.map((c) => c.id);
+    const newVersion = await this.prisma.$transaction(async (tx) => {
+      const bumped = await tx.semanticModel.updateMany({
+        where: { id: semanticModelId, modelVersion: version },
+        data: {
+          modelVersion: { increment: 1 },
+          model: stored as Prisma.InputJsonValue,
+          ...computeModelStats(stored as Record<string, unknown>),
+          ...ossieSpecColumns(checked),
+        },
+      });
+      if (bumped.count === 0) this.stale();
+      // As a PATCH edit: rows follow the document and changed elements read edited
+      await syncElements(tx, semanticModelId, before, stored, { origin: 'user', markEdits: true });
+      await tx.semanticModelElement.updateMany({ where: { semanticModelId, id: { in: changedIds } }, data: { editedByUser: true } });
+      return version + 1;
+    });
+
+    const keys = changed.map((c) => c.key);
+    await this.audit(userId, semanticModelId, {
+      action: 'add_synonyms',
+      count: changed.length,
+      elementIds: changedIds.slice(0, AUDIT_KEYS),
+      keys: keys.slice(0, AUDIT_KEYS),
+      requested: tally.requested,
+      added: tally.added,
+      duplicates: tally.duplicates,
+      overCap: tally.overCap,
+      documentChanged: true,
+      modelVersion: newVersion,
+    });
+    this.logger.log(
+      `Model ${semanticModelId}: ${tally.added} synonym(s) added to ${changed.length} field(s), ${tally.duplicates} duplicate(s) and ` +
+        `${tally.overCap} over the cap dropped (version ${newVersion})`,
+    );
+    return {
+      action: 'add_synonyms' as const,
+      changed: changed.length,
+      modelVersion: newVersion,
+      keys,
+      counts,
+      synonyms: tally,
+      fields: changed.map((c) => ({ elementId: c.id, key: c.key, added: c.added, synonyms: c.synonyms })),
+    };
   }
 
   // -------------------------------------------------------------- helpers
