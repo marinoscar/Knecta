@@ -2173,7 +2173,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 ### Semantic Models
 
-Full reference: [`docs/specs/SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md). This section covers the run report and failure behaviour (SMQ.2), the Ossie schema check (SMQ.4), the Ossie 0.3 export (SMQ.17) and import, export and validate (SMQ.15).
+Full reference: [`docs/specs/SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md). This section covers the run report and failure behaviour (SMQ.2), the Ossie schema check (SMQ.4), the Ossie 0.3 export (SMQ.17), import, export and validate (SMQ.15) and domains (SMQ.19).
 
 Every stored model is validated against the vendored official Ossie 0.1.1 JSON Schema (tag `osi-0.1.1-rc1`) after normalization: the root `version: "0.1.1"` is added and Knecta-only values (`data_type`, `is_primary_key`, `sample_data`, relationship `column_types`, `source`, `confidence`, `overlap_ratio`, dataset `label`) are stored in `custom_extensions` as `{ "vendor_name": "COMMON", "data": "{\"knecta\":{...}}" }`.
 
@@ -2289,6 +2289,80 @@ Regenerate datasets, retry failed tables or add new tables of an existing model 
 | POST | `/semantic-models/:id/elements/:elementId/proposal` | `semantic_models:write` | `If-Match` required. Body `{ action: apply\|dismiss }`; 200 `{ action, modelVersion, element }`. `apply` puts the regenerated version in the model (row `accepted`, not edited); `dismiss` keeps the model. 409 `NO_PROPOSAL`, `ELEMENT_CONFLICT`, `MODEL_VERSION_STALE`; 422 `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`; audited `semantic_model.element_reviewed` (`apply_proposal` / `dismiss_proposal`) |
 
 Merge rules: an accepted or edited element is never overwritten (a different regenerated version becomes its `regeneratedProposal`); an unedited `needs_review` element is replaced; a rejected element stays rejected; new elements arrive `needs_review`; a field not produced again is flagged `no_longer_generated`; a field whose column disappeared is kept and flagged `column_missing`; elements and relationships of datasets outside the scope are never touched. The run report adds a `regeneration` block (scope, merge counts, element ids per outcome, `outOfDateOntologies: [{ id, name }]` whose `source_model_hash` no longer matches). Run creation is audited `semantic_models:run:create`, the merge `semantic_models:run:merge` (ids and counts only).
+
+#### Domains (SMQ.19)
+
+Business domains of a model and the domain of each dataset; spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#domains-smq19). A domain is Knecta extension data of the document, not part of the model hash or of an element's content: a change here never marks an element edited or an ontology out of date.
+
+| Method | Path | Permission | Notes |
+|--------|------|------------|-------|
+| GET | `/semantic-models/:id/domains` | `semantic_models:read` | 200 the domains and the model version; 404 unknown model |
+| PUT | `/semantic-models/:id/domains` | `semantic_models:write` | Replace the domains and the assignments in one validated write; `If-Match` required; audited `semantic_model.domains_changed` |
+| POST | `/semantic-models/:id/domains/suggest` | `semantic_models:generate` | Suggest domains with the `domains` model; writes nothing; 10 per user per minute; audited `semantic_model.domains_suggested` |
+
+`GET /semantic-models/:id/domains` (also the shape of a `PUT` response, with the new `modelVersion`):
+
+```json
+{
+  "modelVersion": 7,
+  "domains": [
+    { "name": "Sales", "description": "Orders, customers and sales territories.", "origin": "schema", "status": "accepted", "datasetCount": 2 },
+    { "name": "Human resources", "description": "Employees and their departments.", "origin": "ai", "status": "suggested", "datasetCount": 1 }
+  ],
+  "unassignedCount": 1,
+  "datasets": [
+    { "name": "sales_order", "label": "Sales order", "schema": "Sales", "description": "One row per customer order.", "domain": "Sales", "reason": "It is in the Sales schema." },
+    { "name": "customer", "label": "Customer", "schema": "Sales", "description": "A person or company that buys.", "domain": "Sales", "reason": "It is in the Sales schema." },
+    { "name": "employee", "label": "Employee", "schema": "HumanResources", "description": "A person employed by the company.", "domain": "Human resources", "reason": "Employees and departments belong together." },
+    { "name": "build_version", "label": null, "schema": "dbo", "description": "", "domain": null, "reason": null }
+  ]
+}
+```
+
+`origin` is `schema`, `ai` or `user`; `status` is `suggested`, `accepted` or `edited`. A dataset's `description` is its first sentence.
+
+`PUT /semantic-models/:id/domains` takes the whole wanted state and `If-Match: <modelVersion>` (428 `PRECONDITION_REQUIRED` absent, 409 `MODEL_VERSION_STALE` stale):
+
+```json
+{
+  "domains": [
+    { "name": "Sales", "status": "accepted" },
+    { "name": "People", "previousName": "Human resources", "description": "Employees, departments and pay." }
+  ],
+  "assignments": [
+    { "dataset": "build_version", "domain": null },
+    { "dataset": "employee", "domain": "People" }
+  ]
+}
+```
+
+- `previousName` renames a domain; its datasets follow. A domain of the model that is not listed is removed, and its datasets become unassigned unless the body assigns them elsewhere (that is a merge). A dataset not listed keeps its domain.
+- A new domain gets origin `user` and status `edited`. A domain whose name or description changed becomes `edited` and keeps its origin. `status: "accepted"` accepts an unchanged `suggested` domain; no other status value has an effect.
+- Names are unique without regard to letter case, at most 60 characters; descriptions at most 300. An assignment names a dataset of the model and a domain of the list, or `null`.
+- A body that changes nothing writes nothing and returns the current version. A change bumps `modelVersion`; no element row changes.
+
+`POST /semantic-models/:id/domains/suggest` takes an optional body `{ "llmProvider": "openai" }` (the default provider when omitted). It runs the suggestion of a generation run on the stored model and saves nothing; apply what you keep with `PUT`:
+
+```json
+{
+  "modelVersion": 7,
+  "domains": [
+    { "name": "Purchasing", "description": "Vendors and purchase orders.", "origin": "ai", "status": "suggested", "datasetCount": 2, "existing": false },
+    { "name": "Sales", "description": "Orders, customers and sales territories.", "origin": "schema", "status": "accepted", "datasetCount": 2, "existing": true }
+  ],
+  "unassignedCount": 1,
+  "datasets": [
+    { "name": "vendor", "label": "Vendor", "schema": "Purchasing", "description": "A company the business buys from.", "domain": "Purchasing", "reason": "Vendors are what purchase orders are placed with.", "currentDomain": null }
+  ],
+  "assignments": [{ "dataset": "vendor", "domain": "Purchasing", "reason": "Vendors are what purchase orders are placed with." }],
+  "report": { "answer": "suggested", "suggested": 1, "fromSchema": 0, "fromAi": 1, "unassignedDatasets": 1, "droppedNames": 0 },
+  "usage": { "promptTokens": 1840, "completionTokens": 310 }
+}
+```
+
+`datasets` lists every dataset of the model, with its suggested `domain` and `reason` and the `currentDomain` it has now. `existing: true` marks a suggestion whose name the model already has (the stored entry is returned). `report.answer` is `suggested`, `schema_only` (the call failed twice and the schema domains were used; `report.fallback` is `llm_error` or `invalid_response`), `failed` or `skipped` (`report.skippedReason` is `domains_disabled` or `fewer_than_two_datasets`; nothing is called and no token is spent).
+
+Errors: 404 unknown model; 409 `MODEL_EMPTY` (no stored document; `PUT` and `suggest`), `LLM_NOT_CONFIGURED` (`suggest`); 400 invalid body; 422 `DOMAINS_INVALID` with `details.problems` (`[{ pointer, message }]`, for example `/domains/1/name` or `/assignments/employee`), or `OSSIE_SCHEMA_INVALID` when the document would no longer match the schema (`PUT`); 429 `RATE_LIMITED` with `details.retryAfterSeconds` (`suggest`). Audit entries hold ids and counts only.
 
 ### Ontologies
 
