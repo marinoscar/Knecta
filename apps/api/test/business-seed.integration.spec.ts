@@ -80,8 +80,18 @@ describe('Business seed (Integration)', () => {
       .set(authHeader(token))
       .send({ name, description: 'Retail benchmark', semanticModelId })
       .expect(201);
-    return res.body.data;
+    // The request answers with the ontology in `creating`; the graph and the
+    // seed are built in the background (#535). The `ontology.created` audit
+    // event is the build's last write, so wait for it, then read the row.
+    expect(res.body.data.status).toBe('creating');
+    const id: string = res.body.data.id;
+    const built = () => audits().some((a: any) => a.action === 'ontology.created' && a.targetId === id);
+    for (let i = 0; i < 500 && !built(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(built()).toBe(true);
+    return { ...res.body.data, status: store.ontologies.get(id).status as string };
   }
+
+  const createdAuditOf = (id: string) => audits().find((a: any) => a.action === 'ontology.created' && a.targetId === id);
 
   async function exportYaml(token: string, id: string, part: 'ontology' | 'mapping') {
     const res = await request(server()).get(`/api/ontologies/${id}/business/export?part=${part}`).set(authHeader(token)).expect(200);
@@ -92,16 +102,16 @@ describe('Business seed (Integration)', () => {
     const contributor = await createMockContributorUser(context);
     const created = await createOntology(contributor.accessToken);
     expect(created.status).toBe('ready');
-    expect(created.businessSeed).toEqual({ status: 'seeded', conceptCount: expect.any(Number) });
-    expect(created.businessSeed.conceptCount).toBeGreaterThan(13);
+    const createdAudit = createdAuditOf(created.id);
+    expect(createdAudit.meta).toMatchObject({ businessSeed: 'seeded', businessSeedConcepts: expect.any(Number) });
+    expect(createdAudit.meta.businessSeedConcepts).toBeGreaterThan(13);
 
     const entities = store.concepts.filter((c) => c.type === 'entity');
     expect(entities).toHaveLength(13);
     expect(store.concepts.every((c) => c.origin === 'seeded' && c.reviewStatus === 'draft')).toBe(true);
     expect(store.mappings).toHaveLength(13);
     expect(audits().map((a: any) => a.action)).toEqual(expect.arrayContaining(['ontology.business_seeded', 'ontology.created']));
-    const createdAudit = audits().find((a: any) => a.action === 'ontology.created');
-    expect(createdAudit.meta).toMatchObject({ businessSeed: 'seeded', businessSeedConcepts: created.businessSeed.conceptCount });
+    expect(createdAudit.meta.businessSeedConcepts).toBe(store.concepts.length);
     expect(refreshSpy).toHaveBeenCalled();
 
     const res = await request(server())
@@ -126,9 +136,7 @@ describe('Business seed (Integration)', () => {
     context.prismaMock.ontologyBusinessModel.create.mockRejectedValueOnce(new Error('database unavailable'));
     const created = await createOntology(contributor.accessToken);
     expect(created.status).toBe('ready');
-    expect(created.businessSeed).toMatchObject({ status: 'failed', conceptCount: 0, reason: 'database unavailable' });
-    const createdAudit = audits().find((a: any) => a.action === 'ontology.created');
-    expect(createdAudit.meta).toMatchObject({ businessSeed: 'failed' });
+    expect(createdAuditOf(created.id).meta).toMatchObject({ businessSeed: 'failed', businessSeedConcepts: 0 });
   });
 
   it('does not seed when the graph could not be built', async () => {
@@ -136,7 +144,7 @@ describe('Business seed (Integration)', () => {
     neo().createGraph.mockRejectedValueOnce(new Error('neo4j down'));
     const created = await createOntology(contributor.accessToken);
     expect(created.status).toBe('failed');
-    expect(created.businessSeed).toBeUndefined();
+    expect(createdAuditOf(created.id).meta).not.toHaveProperty('businessSeed');
     expect(store.concepts).toHaveLength(0);
   });
 

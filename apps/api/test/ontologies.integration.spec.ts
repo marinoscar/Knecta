@@ -21,6 +21,18 @@ import { NeoOntologyService } from '../src/ontologies/neo-ontology.service';
 import { JoinPathResolverService } from '../src/ontologies/join-paths/join-path-resolver.service';
 import { ValueIndexService } from '../src/ontologies/value-index/value-index.service';
 
+/**
+ * POST /api/ontologies answers with the ontology in `creating` and builds it in
+ * the background (#535). The `ontology.created` audit event is the build's last
+ * write, so its presence means the build has ended.
+ */
+async function waitForCreationBuild(context: TestContext): Promise<void> {
+  const built = () =>
+    context.prismaMock.auditEvent.create.mock.calls.some((c: any[]) => c[0]?.data?.action === 'ontology.created');
+  for (let i = 0; i < 200 && !built(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(built()).toBe(true);
+}
+
 describe('Ontologies (Integration)', () => {
   let context: TestContext;
 
@@ -470,11 +482,18 @@ describe('Ontologies (Integration)', () => {
 
       expect(response.body.data).toHaveProperty('id');
       expect(response.body.data).toHaveProperty('name', 'Test Ontology');
-      expect(response.body.data).toHaveProperty('status', 'ready');
-      expect(response.body.data).toHaveProperty('nodeCount', 25);
-      expect(response.body.data).toHaveProperty('relationshipCount', 30);
+      // The request answers before the build: the row is still `creating`.
+      expect(response.body.data).toHaveProperty('status', 'creating');
+      expect(response.body.data.nodeCount).toBeNull();
       expect(context.prismaMock.ontology.create).toHaveBeenCalled();
-      expect(context.prismaMock.ontology.update).toHaveBeenCalled();
+
+      await waitForCreationBuild(context);
+      expect(context.prismaMock.ontology.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: mockOntology.id },
+          data: expect.objectContaining({ status: 'ready', nodeCount: 25, relationshipCount: 30 }),
+        }),
+      );
 
       // Verify createdByUserId is passed (system-level resource)
       expect(context.prismaMock.ontology.create).toHaveBeenCalledWith(
@@ -560,10 +579,18 @@ describe('Ontologies (Integration)', () => {
         })
         .expect(201);
 
-      expect(response.body.data).toHaveProperty('status', 'failed');
-      expect(response.body.data).toHaveProperty('errorMessage');
+      expect(response.body.data).toHaveProperty('status', 'creating');
       expect(response.body.data.nodeCount).toBeNull();
       expect(response.body.data.relationshipCount).toBeNull();
+
+      // The background build records the failure on the row.
+      await waitForCreationBuild(context);
+      expect(context.prismaMock.ontology.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: mockOntology.id },
+          data: { status: 'failed', errorMessage: 'Neo4j connection failed' },
+        }),
+      );
     });
   });
 
