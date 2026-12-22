@@ -799,6 +799,8 @@ export class SemanticModelsService {
       specValid: model.specValid ?? null,
       specProblems: model.specProblems ?? null,
       specValidatedAt: model.specValidatedAt ?? null,
+      // SMS.1: only whether a generation context is set; the text is read through GET /:id/context
+      hasGenerationContext: typeof model.generationContext === 'string' && model.generationContext.length > 0,
       createdByUserId: model.createdByUserId,
       createdAt: model.createdAt,
       updatedAt: model.updatedAt,

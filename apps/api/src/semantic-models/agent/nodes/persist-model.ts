@@ -7,6 +7,7 @@ import { buildGenerationRows, writeGenerationRows } from '../../elements/generat
 import { withMetricOutcomes } from '../../elements/metric-elements';
 import { RunCancelledError } from '../run-cancellation';
 import { withReviewFindings } from '../../elements/review-elements';
+import { GENERATION_CONTEXT_MAX_LENGTH, normalizeGenerationContext } from '../../context/generation-context';
 
 const logger = new Logger('PersistModel');
 
@@ -51,6 +52,8 @@ export function createPersistNode(prisma: PrismaService) {
       state.repairs ?? null,
     );
     const report: SemanticModelRunReport | null = state.runId ? buildRunReport(state) : null;
+    // SMS.1: the wizard's instructions become the model's generation context
+    const generationContext = normalizeGenerationContext(state.instructions)?.slice(0, GENERATION_CONTEXT_MAX_LENGTH) ?? null;
     const stored = state.runId ? await readStoredReport(prisma, state.runId) : null;
 
     let persisted: { semanticModel: { id: string }; elements: { created: number } };
@@ -74,6 +77,14 @@ export function createPersistNode(prisma: PrismaService) {
             relationshipCount: stats.relationshipCount,
             metricCount: stats.metricCount,
             createdByUserId: state.userId,
+            ...(generationContext
+              ? {
+                  generationContext,
+                  generationContextCreatedById: state.userId || null,
+                  generationContextUpdatedById: state.userId || null,
+                  generationContextUpdatedAt: new Date(),
+                }
+              : {}),
             ...(state.specValidation
               ? {
                   specVersion: state.specValidation.specVersion,

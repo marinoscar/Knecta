@@ -280,13 +280,19 @@ export class LlmService {
    * the phase's entry under `agentConfigs.semanticModel[provider].phases`,
    * then the provider-level values. No code default effort: a phase without
    * one sends the provider-level reasoning level, or none.
+   *
+   * `temperatureBoost` (SMS.2 creative suggestions) raises the resolved
+   * temperature (0 when none is set) by that much, capped at 1. Whether the
+   * request carries a temperature at all is still decided per model, so a
+   * model that accepts none gets none.
    */
   async resolveSemanticModelPhaseConfig(
     provider: string | undefined,
     config: LlmModelConfig | undefined,
     phase: SemanticModelPhaseKey,
+    opts: { temperatureBoost?: number } = {},
   ): Promise<{ config: LlmModelConfig; info: PhaseModelInfo }> {
-    return this.resolveAgentPhaseConfig(provider, config, phase, SEMANTIC_MODEL_PHASE_RULES);
+    return this.resolveAgentPhaseConfig(provider, config, phase, SEMANTIC_MODEL_PHASE_RULES, opts.temperatureBoost);
   }
 
   private async resolveAgentPhaseConfig(
@@ -294,12 +300,17 @@ export class LlmService {
     config: LlmModelConfig | undefined,
     phase: string,
     rules: PhaseRules,
+    temperatureBoost?: number,
   ): Promise<{ config: LlmModelConfig; info: PhaseModelInfo }> {
     const providerType = await this.resolveProviderType(provider);
     const entry = phase === 'default' ? undefined : config?.phases?.[phase];
 
     const model = entry?.model || config?.model;
-    const temperature = entry?.temperature ?? config?.temperature;
+    const configured = entry?.temperature ?? config?.temperature;
+    const temperature =
+      temperatureBoost && temperatureBoost > 0
+        ? Math.min(1, Math.round(((configured ?? 0) + temperatureBoost) * 100) / 100)
+        : configured;
     const modelName = await this.resolveModelName(provider, { model });
     const openAiLike = providerType === 'openai' || providerType === 'azure_openai';
 

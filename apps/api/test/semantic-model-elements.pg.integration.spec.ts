@@ -124,4 +124,34 @@ describeIfDb('Semantic model elements on PostgreSQL (integration)', () => {
     const audits = await prisma.auditEvent.count({ where: { targetId: modelId, action: 'semantic_model.element_reviewed' } });
     expect(audits).toBe(7);
   });
+
+  it('add_synonyms (SMS.4): one transaction, edited, review status kept, all or nothing', async () => {
+    const amount = (await row('field', 'orders.amount'))!;
+    const region = (await row('field', 'customers.region'))!;
+    await service.review(modelId, amount.id, 'accepted', 9, userId);
+    const res: any = await service.bulk(
+      modelId,
+      { action: 'add_synonyms', items: [{ elementId: amount.id, synonyms: ['revenue', 'AMOUNT', 'sales value'] }, { elementId: region.id, synonyms: ['territory'] }] } as any,
+      10,
+      userId,
+    );
+    expect(res).toMatchObject({ changed: 2, modelVersion: 11, synonyms: { requested: 4, added: 3, duplicates: 1 } });
+    const stored = (await doc()) as any;
+    expect(stored.modelVersion).toBe(11);
+    expect(stored.specValid).toBe(true);
+    const fieldOf = (d: string, f: string) => stored.model.semantic_model[0].datasets.find((x: any) => x.name === d).fields.find((x: any) => x.name === f);
+    expect(fieldOf('orders', 'amount').ai_context.synonyms).toEqual(['revenue', 'sales value']);
+    expect(await row('field', 'orders.amount')).toMatchObject({ editedByUser: true, reviewStatus: 'accepted' });
+    expect(await row('field', 'customers.region')).toMatchObject({ editedByUser: true, reviewStatus: 'needs_review' });
+
+    // A metric in the list refuses the whole request; nothing changes
+    const metric = (await row('metric', 'revenue'))!;
+    const before = JSON.stringify((await doc()).model);
+    await expect(
+      service.bulk(modelId, { action: 'add_synonyms', items: [{ elementId: region.id, synonyms: ['zone'] }, { elementId: metric.id, synonyms: ['x'] }] } as any, 11, userId),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(service.bulk(modelId, { action: 'add_synonyms', items: [{ elementId: region.id, synonyms: ['zone'] }] } as any, 10, userId)).rejects.toMatchObject({ status: 409 });
+    expect(JSON.stringify((await doc()).model)).toBe(before);
+    expect((await doc()).modelVersion).toBe(11);
+  });
 });

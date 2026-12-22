@@ -381,6 +381,8 @@ export interface SemanticModel {
   lastRun?: SemanticModelLastRun | null;
   /** Failed tables of every completed run that no later run recovered (SMQ.16), newest first. */
   failedTables?: { table: string; reasonCode: string; message: string; runId: string }[];
+  /** SMS.1: the model has a saved generation context (the text is read from `GET .../context`). */
+  hasGenerationContext?: boolean;
 }
 
 /** One Ossie JSON Schema problem: where (a JSON Pointer) and what. */

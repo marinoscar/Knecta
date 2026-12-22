@@ -2,8 +2,11 @@
  * Prompt of one `describe_datasets` call (SMQ.6, #314). The model receives
  * the evidence of one table (or of one batch of its columns, with the table
  * summary repeated) and answers with labels, descriptions, `is_time` and
- * synonyms. It is told not to guess: an unknown meaning is null, zero
- * synonyms is a valid answer. No metrics (SMQ.8 owns them) and no spec text.
+ * synonyms. It is told not to guess: an unknown meaning is null. Synonyms
+ * are the 0-5 words a business user would type for a column (alternate
+ * terms, the expanded abbreviation, domain words; SMS.5, #464), never a
+ * meaning the evidence does not support. No metrics (SMQ.8 owns them) and no
+ * spec text.
  *
  * Sample values reach this prompt only for low-cardinality text columns
  * outside the deny patterns (see `profile/table-profile.ts`). The prompt is
@@ -70,8 +73,10 @@ export function describeColumnLine(col: ColumnProfile, profile: TableProfile): s
 const EXAMPLES = `Example 1 (columns with evidence):
 {"name":"ord_dt","type":"date","distinct":812,"empty":"0%","range":["2021-01-03","2024-06-30"]}
 {"name":"sts_cd","type":"character varying","distinct":3,"empty":"0%","values":["A","C","P"]}
-→ {"name":"ord_dt","label":"Order Date","description":"Date the order was placed.","is_time":true,"synonyms":["order date"]}
-→ {"name":"sts_cd","label":"Status Code","description":"Order status code (A, C or P); the meaning of each code is not documented.","is_time":false,"synonyms":["status"]}
+{"name":"net_amt","type":"numeric","distinct":9310,"empty":"0%","range":["0.50","18250.00"]}
+→ {"name":"ord_dt","label":"Order Date","description":"Date the order was placed.","is_time":true,"synonyms":["order date","purchase date","date ordered"]}
+→ {"name":"sts_cd","label":"Status Code","description":"Order status code (A, C or P); the meaning of each code is not documented.","is_time":false,"synonyms":["status","order status"]}
+→ {"name":"net_amt","label":"Net Amount","description":"Net amount of the order.","is_time":false,"synonyms":["net amount","net revenue","net sales"]}
 
 Example 2 (opaque name, no evidence of meaning):
 {"name":"x7_flag","type":"integer","distinct":2,"empty":"40%","range":["0","1"]}
@@ -105,7 +110,8 @@ ${batch.columns.map((c) => describeColumnLine(c, profile)).join('\n')}
 ${params.instructions ? `\n## Instructions from the user\n${params.instructions}\n` : ''}
 ## Rules
 - Describe what the evidence shows. Do not guess: when the meaning of the table or a column is unknown, return null for its description and say nothing more.
-- A synonym only when the name, a comment or the user's instructions support it. An empty list is a valid answer; never invent synonyms to fill a list.
+- Synonyms: 0 to 5 words or short phrases a business user would type to mean this column or table. Give common alternate business terms, the expanded form of an abbreviation (ord_dt → "order date") and domain words (net_amt → "net revenue"). The label itself is a valid synonym.
+- Never guess a meaning for a synonym that the name, a comment, the profile or the user's instructions do not support, and never give a synonym that belongs to a different column. When the meaning is unknown, the list is empty.
 - Abbreviated or opaque names: describe them from their values and comments, or say that the meaning is unknown.
 - "is_time" is true only for date or time columns, or text columns with a "date_format".
 - A column with "all_empty" gets a label only; its description is written by the system.
