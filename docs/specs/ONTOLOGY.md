@@ -1177,20 +1177,58 @@ Every ontology starts with a draft business layer derived from its semantic mode
 |---|---|
 | Dataset | An `EntityType`. `name` = PascalCase of the dataset name with the last word made singular by suffix rules (`order_items` → `OrderItem`, `categories` → `Category`); when that name is taken or built-in, the plain PascalCase, then a number. `description` = the dataset description, `knecta:display_name` = `label` or a humanised name, `knecta:synonyms` = `ai_context.synonyms`. `knecta:domain` = the dataset's domain in the semantic model (SMQ.19, SMQ.20), when it has one; a dataset without a domain gives none, and a value type never gets one. |
 | Field | A `ValueType` named `<Concept><Field>` (`OrderStatus`; `OrderId` rather than `OrderOrderId` when the field already starts with the concept name) extending the built-in for `ai_context.data_type` (`Integer`, `Decimal`, `Float`, `Boolean`, `Date`, `DateTime`; default `String`), with the field description, label and synonyms. An attribute on the concept named after the field: `roles: [{ concept: <ValueType> }]`, `multiplicity: ManyToOne`, `verbalizes: ["{Concept} has {ValueType}"]`. |
-| `primary_key` | `identify_by` naming the key attribute(s); the attribute of a one-field key is `OneToOne`. A key that names a field the dataset does not have is ignored. |
+| Key (see [Datasets without a primary key](#datasets-without-a-primary-key)) | `identify_by` naming the key attribute(s); the attribute of a one-field key is `OneToOne`. The key is the first usable of `primary_key`, a `unique_keys` entry, or the `to_columns` of the relationships into the dataset. With none there is no `identify_by`. |
 | Relationship (`from` many, `to` one) | A link on the `from` concept named after the relationship: `roles: [{ concept: To }]`, `multiplicity: ManyToOne`, `verbalizes: ["{From} relates to {To}"]`, the relationship's `ai_context` (text) as description. No verb is invented. A self-relationship gets a role name (`stores_to_manager` on `stores` → `manager`; otherwise the relationship name): `"{Employee} relates to {Employee:manager}"`. |
 | Metric | Not a concept. KPIs stay in the semantic model. |
-| Mapping | One concept mapping per dataset with a key: an object mapping from the key (`referent_mappings` over the key attributes, `dataset.field` expressions), and one link mapping identified the same way with a child per field (`object_mapping: { concept: <ValueType>, expression: dataset.field }`) and per relationship (`object_mapping: { concept: To, referent_mappings }` from `to_columns` to `from_columns`). A dataset without a key gets no concept mapping (the concept starts as "No data yet"). |
+| Mapping | One concept mapping per dataset: an object mapping from the key (`referent_mappings` over the key attributes, `dataset.field` expressions; over every field when the dataset has no key), and one link mapping identified the same way with a child per field (`object_mapping: { concept: <ValueType>, expression: dataset.field }`) and per relationship (`object_mapping: { concept: To, referent_mappings }` from `to_columns` to `from_columns`). Only a dataset without fields gets no concept mapping (the concept starts as "No data yet"). |
 
 Seeded concepts are `origin: seeded`, `review_status: draft`. The seed goes through the same write path as every write (`BusinessOntologyService.seed`: validation of the whole result, one transaction, audit `ontology.business_seeded` with counts, projection refresh); `BusinessSeedService` is the only caller of `seed` (architecture test). The benchmark fixture model (`apps/api/src/benchmarks/packs/knecta-fixture/osi-model.ts`) seeds 13 concepts and 13 mappings with no validator problem.
+
+#### Datasets without a primary key
+
+A semantic model declares no primary key over a data lake connection, and over PostgreSQL or Snowflake tables without a key constraint. The seed then chooses the key of each dataset (`chooseKey`), in this order. Every key column must be a field of the dataset. Column names match without regard to letter case, and the key takes the field's spelling.
+
+| Order | Key | `keySource` |
+|---|---|---|
+| 1 | `primary_key` | `primary_key` |
+| 2 | A `unique_keys` entry: first the one whose columns are the `to_columns` of a relationship into the dataset, else the first usable one in document order | `unique_key` |
+| 3 | The `to_columns` named by the most relationships into the dataset (ties: the first in document order) | `relationship` |
+| 4 | None. The concept is mapped by row identity: one referent mapping per field, no `identify_by`, no `OneToOne` attribute | `row` |
+| - | The dataset has no fields: no concept mapping | `none` |
+
+The seed outcome reports this per dataset: `datasets[]` is `{ dataset, concept?, mapped, keySource?, skipped? }`. `mapped` is true for every `keySource` but `none`.
+
+The choice is deterministic: no model call and no warehouse query. A key taken from a unique key or a relationship is a draft for a person to review, not a proven key.
 
 It runs:
 
 - **At ontology creation**, after the physical graph is built (`OntologiesService.create`, status `ready` only). A failure is logged and recorded in the response (`businessSeed`) and the audit meta; it never fails the ontology.
-- **Through `POST /api/ontologies/:id/business/seed`** (`ontologies:write`), body `{ mode?: "initial" | "add_missing" | "fill_domains" }`. `initial` (the default) answers 409 `details.reason: "exists"` when the ontology has a business model. `add_missing` adds concepts only for datasets that no stored mapping references (a dataset is mapped when any expression of any concept mapping names it); names never clash with stored concepts; links of new concepts point at stored concepts by their current names (a renamed concept is found through its mapping); stored concepts are never changed, so no link is added to them. With nothing to add it writes nothing. Without a business model, `add_missing` is a full seed. 400 when the semantic model has no data.
+- **Through `POST /api/ontologies/:id/business/seed`** (`ontologies:write`), body `{ mode?: "initial" | "add_missing" | "fill_domains" | "map_unmapped" }`. `initial` (the default) answers 409 `details.reason: "exists"` when the ontology has a business model. `add_missing` adds concepts only for datasets that no stored mapping references (a dataset is mapped when any expression of any concept mapping names it); names never clash with stored concepts; links of new concepts point at stored concepts by their current names (a renamed concept is found through its mapping); stored concepts are never changed, so no link is added to them. With nothing to add it writes nothing. Without a business model, `add_missing` is a full seed. 400 when the semantic model has no data.
 - **`fill_domains` seeds no concept** (SMQ.20). It gives the domain of the dataset to each entity concept that has none (see [Domains](#domains-smq20)). Response 201 `{ mode: "fill_domains", dryRun, filled, alreadyAssigned, noDatasetDomain, layerVersion }`. It needs no `If-Match`, because it only fills gaps and never replaces a value. A concept that has a domain is never changed, whoever set it. It also works on a layer that has concepts but no seeded ones, so it is the way to fill domains on an ontology seeded before SMQ.19.
+- **`map_unmapped` seeds no concept** (#508). It repairs concepts that have no mapping (see [Repair](#repair-concepts-without-a-mapping)).
 - **Once, as a backfill** for ontologies created before BO.5: `node scripts/backfill-business-seed.mjs [--dry-run]` (in the dev API container when it runs, otherwise on this machine with `infra/compose/.env`), or `npm run business:seed-backfill -- [--dry-run]` in `apps/api`, or `node dist/cli/backfill-business-seed.js` in the production image. It seeds every `ready` ontology without a business model and prints ids and counts. Not a migration.
 - **Domains once, for older ontologies** (SMQ.20): `node scripts/backfill-business-seed.mjs --fill-domains [--dry-run]` (the same ways to run it; `npm run business:seed-backfill -- --fill-domains`). It seeds nothing. For every `ready` ontology that has a business model it fills the domain of each entity concept that has none, is still `origin: seeded` and `review_status: draft`, and whose mapping reads exactly one dataset that has a domain. The script is stricter than the endpoint: a concept whose `origin` is not `seeded`, or whose `review_status` is not `draft`, is skipped and counted as `notSeededDraft`. An edit through the API does not change those two fields today, so the script cannot tell a seeded draft that a person edited from an untouched one. It only ever sets a domain where none is set. It runs without a user, so the audit event has no actor. It prints ids and counts per ontology (`filled`, `alreadyAssigned`, `noDatasetDomain`, `notSeededDraft`); exit 1 when an ontology failed.
+
+#### Repair: concepts without a mapping
+
+Ontologies seeded before the key fallback (#508) can hold concepts with no mapping. `POST /business/seed` with `mode: "map_unmapped"` (`ontologies:write`) repairs them. It is deterministic, with no model call.
+
+- It looks at each stored entity concept that has no concept mapping at all (calculated concepts aside). It runs the seed on the current semantic model and writes the mapping of the seeded concept with the same name.
+- A concept that has a mapping is never changed. Description, domain, relationships, origin and review status never change. `identify_by` is set only where the concept has none and the key attributes are still there.
+- A concept is skipped with `no_matching_dataset` when the seed has no mapped concept of that name (for example a renamed concept, or one a person created). It is skipped with `relationships_changed` when the seeded mapping names a relationship that the stored layer no longer has.
+- Response 201 `{ mode: "map_unmapped", mapped: [{ concept, dataset, keySource }], skipped: [{ concept, reason }], layerVersion }`. 400 when the semantic model has no data. With nothing to map it writes nothing.
+- One validated write and one projection refresh. Audit `ontology.business_seeded` with the mode and counts only.
+
+For every ontology at once: `node scripts/backfill-business-seed.mjs --map-unmapped [--dry-run]` (the same ways to run it as the backfills above; `npm run business:seed-backfill -- --map-unmapped`). It covers every `ready` ontology that has a business model. It writes unless `--dry-run` is given, runs without a user, and prints ids and counts (`mapped`, `skipped`); exit 1 when an ontology failed.
+
+#### Troubleshooting: every concept says "No data yet"
+
+"No data yet" means that no dataset is mapped to the concept. It says nothing about whether the tables hold rows. A Deep research question on such concepts ends with `no_data_yet` and runs no query.
+
+- **Cause.** The semantic model declares no primary keys, and the ontology was seeded before the key fallback, so its concepts have no mapping.
+- **Repair.** On the ontology's business view choose **Map from the semantic model**, or call `mode: "map_unmapped"`, or run the backfill with `--map-unmapped`.
+- **Do not use `add_missing` for this.** It treats a dataset with no mapping as missing and adds a second concept for it.
+- A concept that is still skipped can be mapped by hand (`PUT /business/concepts/:name/mapping`, or the Data tab of the concept).
 
 ### Domains (SMQ.20)
 

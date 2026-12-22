@@ -96,6 +96,7 @@ And three ways in, because a large ontology cannot be shown at once:
 - Each **line** is a relationship, labelled with its verb ("places", "contains", "covers"). Hovering a line shows the full sentences in both directions.
 - **KPIs** are attached to the concept they measure.
 - A concept with **no data** is still drawn, with a dashed border.
+- When concepts have no mapping, a user with `ontologies:write` sees the notice "N concepts are not mapped to data" above the view, with the action **Map from the semantic model**. It maps what it can and reports how many it mapped and how many it could not. It is not shown in full screen.
 - There is no table name anywhere. A bridge table such as `order_items` is not a box; it is simply how "Order contains Product" is stored.
 
 Light and dark are both shown above; the design mock in light is [02-business-view-light.png](ux/mocks/ontology/02-business-view-light.png). A phone opens on Browse (the list) with a **Show graph** action; the phone picture is the graph itself.
@@ -327,6 +328,8 @@ The business model stands on its own. The system works out a status for each con
 | **Partly mapped** | Some of it has data | The concept is mapped, but an attribute or relationship is not, or a mapping points at a dataset or field that no longer exists |
 | **Sources disagree** | More than one source claims it | More than one object mapping from different datasets, and no preferred source is named |
 | **No data yet** | Defined, with nothing behind it | The concept has no mapping |
+
+"No data yet" is about the mapping, not about whether the tables hold rows. A concept's status carries the helper text "No dataset is mapped to this concept" (drawer, list, and the graph's legend and hover card).
 
 Consequences:
 
