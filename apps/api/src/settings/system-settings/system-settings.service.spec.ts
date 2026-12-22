@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ConflictException } from '@nestjs/common';
-import { SystemSettingsService } from './system-settings.service';
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import { SystemSettingsService, USE_SIGN_IN_METHOD_ROUTE } from './system-settings.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   createMockPrismaService,
@@ -295,7 +295,7 @@ describe('SystemSettingsService', () => {
     });
 
     describe('auth.password block (AUTH.8)', () => {
-      const passwordDefaults = { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 };
+      const passwordDefaults = { enabled: false, minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 };
 
       beforeEach(() => {
         (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({
@@ -346,6 +346,119 @@ describe('SystemSettingsService', () => {
           service.patchSettings({ auth: { password: { minLength: 7 } } } as any, mockUserId),
         ).rejects.toThrow();
         expect(mockPrisma.systemSettings.update).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('auth.password.enabled: only the sign-in method route changes it (#477)', () => {
+      const passwordDefaults = { enabled: false, minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 };
+      const storedWith = (enabled: boolean) =>
+        mockPrisma.systemSettings.findUnique.mockResolvedValue({
+          ...mockSystemSettings,
+          value: { ...DEFAULT_SYSTEM_SETTINGS, auth: { password: { ...passwordDefaults, enabled } } },
+        } as any);
+
+      beforeEach(() => {
+        (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({
+          ...mockSystemSettings,
+          value: data.value,
+          version: 2,
+        }));
+        (mockPrisma.systemSettings.upsert as jest.Mock).mockImplementation(async ({ update }: any) => ({
+          ...mockSystemSettings,
+          value: update.value,
+          version: 2,
+        }));
+        mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+      });
+
+      it('PATCH with a different value is refused with 400 USE_SIGN_IN_METHOD_ROUTE and writes nothing', async () => {
+        storedWith(false);
+        const error = await service
+          .patchSettings({ auth: { password: { enabled: true } } } as any, mockUserId)
+          .catch((e) => e);
+        expect(error).toBeInstanceOf(BadRequestException);
+        expect(error.getResponse()).toMatchObject({ code: USE_SIGN_IN_METHOD_ROUTE });
+        expect(mockPrisma.systemSettings.update).not.toHaveBeenCalled();
+      });
+
+      it('PATCH with the stored value or without it keeps the stored value', async () => {
+        storedWith(true);
+        const equal = await service.patchSettings(
+          { auth: { password: { enabled: true, minLength: 14 } } } as any,
+          mockUserId,
+        );
+        expect(equal.auth.password).toMatchObject({ enabled: true, minLength: 14 });
+        const absent = await service.patchSettings({ auth: { password: { minLength: 15 } } } as any, mockUserId);
+        expect(absent.auth.password.enabled).toBe(true);
+      });
+
+      it('PUT with a different value is refused with 400 USE_SIGN_IN_METHOD_ROUTE and writes nothing', async () => {
+        storedWith(true);
+        const error = await service
+          .replaceSettings(
+            { ui: { allowUserThemeOverride: true }, features: {}, auth: { password: { ...passwordDefaults, enabled: false } } } as any,
+            mockUserId,
+          )
+          .catch((e) => e);
+        expect(error).toBeInstanceOf(BadRequestException);
+        expect(error.getResponse()).toMatchObject({ code: USE_SIGN_IN_METHOD_ROUTE });
+        expect(mockPrisma.systemSettings.upsert).not.toHaveBeenCalled();
+      });
+
+      it('PUT without the value keeps the stored one, also without an auth block', async () => {
+        storedWith(true);
+        const result = await service.replaceSettings(
+          { ui: { allowUserThemeOverride: true }, features: {} } as any,
+          mockUserId,
+        );
+        expect(result.auth.password.enabled).toBe(true);
+        const withBlock = await service.replaceSettings(
+          { ui: { allowUserThemeOverride: true }, features: {}, auth: { password: { minLength: 20 } } } as any,
+          mockUserId,
+        );
+        expect(withBlock.auth.password).toMatchObject({ enabled: true, minLength: 20 });
+      });
+
+      it('setPasswordSignInSetting writes the value and audits { enabled, previous } with the actor', async () => {
+        storedWith(false);
+        await expect(service.setPasswordSignInSetting(true, mockUserId)).resolves.toEqual({
+          previous: false,
+          changed: true,
+        });
+        const written = (mockPrisma.systemSettings.upsert.mock.calls[0][0] as any).update.value;
+        expect(written.auth.password).toEqual({ ...passwordDefaults, enabled: true });
+        expect(mockPrisma.auditEvent.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            actorUserId: mockUserId,
+            action: 'auth.password_sign_in_switched',
+            meta: { enabled: true, previous: false },
+          }),
+        });
+      });
+
+      it('setPasswordSignInSetting with an unchanged value writes and audits nothing; actor null is the system', async () => {
+        storedWith(true);
+        await expect(service.setPasswordSignInSetting(true, null)).resolves.toEqual({
+          previous: true,
+          changed: false,
+        });
+        expect(mockPrisma.systemSettings.upsert).not.toHaveBeenCalled();
+        expect(mockPrisma.auditEvent.create).not.toHaveBeenCalled();
+
+        await service.setPasswordSignInSetting(false, null);
+        expect(mockPrisma.auditEvent.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({ actorUserId: null, meta: { enabled: false, previous: true } }),
+        });
+      });
+
+      it('getPasswordSignInSetting is false for a row without the key', async () => {
+        mockPrisma.systemSettings.findUnique.mockResolvedValue({
+          ...mockSystemSettings,
+          value: DEFAULT_SYSTEM_SETTINGS,
+        } as any);
+        await expect(service.getPasswordSignInSetting()).resolves.toBe(false);
+        storedWith(true);
+        await expect(service.getPasswordSignInSetting()).resolves.toBe(true);
       });
     });
 

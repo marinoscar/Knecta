@@ -11,8 +11,8 @@ import {
   initialAdminMethod,
   initialAdminPassword,
   isAnySsoProviderEnabled,
-  isPasswordSignInEnabled,
 } from './password-config';
+import { PasswordSignInService } from './password-sign-in.service';
 
 export const INITIAL_ADMIN_METHODS = ['sso', 'password'] as const;
 
@@ -43,7 +43,9 @@ export type InitialAdminOutcome =
  *   if present, is ignored with a warning that does not print it.
  * - `password`: when INITIAL_ADMIN_EMAIL has no password yet, the user is
  *   created if missing (Admin role, settings, allowlist entry claimed,
- *   `local` identity) and given INITIAL_ADMIN_PASSWORD, marked "must change".
+ *   `local` identity) and given INITIAL_ADMIN_PASSWORD, marked "must change",
+ *   and the `auth.password.enabled` setting is switched on (#477) so they can
+ *   sign in with it.
  *   A user that exists without a password only gets the credential. An
  *   existing password is never overwritten, so a restart cannot reset it.
  *
@@ -60,6 +62,7 @@ export class InitialAdminPasswordBootstrap implements OnApplicationBootstrap {
     private readonly config: ConfigService,
     private readonly credentials: CredentialService,
     private readonly policy: PasswordPolicy,
+    private readonly passwordSignIn: PasswordSignInService,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -99,11 +102,6 @@ export class InitialAdminPasswordBootstrap implements OnApplicationBootstrap {
   }
 
   private async runPassword(): Promise<InitialAdminOutcome> {
-    if (!isPasswordSignInEnabled(this.config)) {
-      throw new InitialAdminConfigError(
-        'INITIAL_ADMIN_AUTH is "password" but password sign-in is off. Set AUTH_PASSWORD_ENABLED=true.',
-      );
-    }
     const email = initialAdminEmail(this.config);
     if (!email) {
       throw new InitialAdminConfigError(
@@ -144,14 +142,28 @@ export class InitialAdminPasswordBootstrap implements OnApplicationBootstrap {
       });
       if (!created) return 'already_has_password';
       await this.audit(existing.id, false);
+      await this.switchPasswordSignInOn();
       this.logger.log(`First administrator ${existing.id}: password added (must change at first sign-in)`);
       return 'credential_added';
     }
 
     const userId = await this.createAdministrator(email, password);
     await this.audit(userId, true);
+    await this.switchPasswordSignInOn();
     this.logger.log(`First administrator ${userId} created with a password (must change at first sign-in)`);
     return 'user_created';
+  }
+
+  /**
+   * The first administrator was given a password, so they must be able to
+   * use it (#477): switch the `auth.password.enabled` setting on (audited
+   * `auth.password_sign_in_switched`, actor system).
+   */
+  private async switchPasswordSignInOn(): Promise<void> {
+    const { changed } = await this.passwordSignIn.setSetting(true, null);
+    if (changed) {
+      this.logger.log('Email and password sign-in switched on for the first administrator');
+    }
   }
 
   private findUser(email: string) {

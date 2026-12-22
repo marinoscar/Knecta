@@ -56,19 +56,18 @@ This application uses **Fastify** as the HTTP adapter, not Express. This has imp
    ```bash
    cd infra/compose
    cp .env.example .env
-   # Edit .env: switch on at least one sign-in method, plus the other settings
+   # Edit .env: sign-in providers (optional) and the other settings
    ```
 
-   Every sign-in method is optional, but the API refuses to start with none:
+   Every sign-in method is optional:
    - **Google**: set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (and `GOOGLE_CALLBACK_URL`).
    - **Microsoft**: set `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET` (see `docs/specs/AZURE-AD-AUTH.md`).
-   - **Email and password**: set `AUTH_PASSWORD_ENABLED=true` (default `false`).
+   - **Email and password**: no variable. The super administrator
+     (`INITIAL_ADMIN_EMAIL`) switches it in Administration → Authentication, and
+     it is on whenever no provider is configured.
 
    A provider whose client id or secret is missing is off: it is left out of
-   `GET /api/auth/providers` and its routes answer 404. With none on, the API
-   logs `No sign-in method is switched on. Set AUTH_PASSWORD_ENABLED=true, or
-   GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or MICROSOFT_CLIENT_ID and
-   MICROSOFT_CLIENT_SECRET.` and exits.
+   `GET /api/auth/providers` and its routes answer 404.
 
    `INITIAL_ADMIN_AUTH` (`sso` default, or `password`) and `INITIAL_ADMIN_PASSWORD`
    choose how the initial administrator signs in. A temporary password must be
@@ -85,15 +84,9 @@ This application uses **Fastify** as the HTTP adapter, not Express. This has imp
    Before your first login, you MUST seed the database with roles and permissions:
 
    ```bash
-   # In a new terminal, exec into the API container
-   docker compose exec api sh
-
-   # Run the seed script
-   cd /app/apps/api
-   npx tsx prisma/seed.ts
-
-   # Exit the container
-   exit
+   # In a new terminal, run the seed script in the API container
+   cd infra/compose
+   docker compose -f base.compose.yml -f dev.compose.yml exec api npm run prisma:seed
    ```
 
    **Why this is critical:**
@@ -377,15 +370,15 @@ The seed script (`apps/api/prisma/seed.ts`) is idempotent and safe to run multip
 
 **In Docker:**
 ```bash
-docker compose exec api sh
-cd /app/apps/api
-npx tsx prisma/seed.ts
+cd infra/compose
+docker compose -f base.compose.yml -f dev.compose.yml exec api npm run prisma:seed
 ```
 
 **Locally:**
 ```bash
+# Needs the POSTGRES_* variables set
 cd apps/api
-npx tsx prisma/seed.ts
+npm run prisma:seed
 ```
 
 **What Gets Seeded:**
@@ -412,10 +405,8 @@ npx tsx prisma/seed.ts
 
 **Solution:**
 ```bash
-docker compose exec api sh
-cd /app/apps/api
-npx tsx prisma/seed.ts
-exit
+cd infra/compose
+docker compose -f base.compose.yml -f dev.compose.yml exec api npm run prisma:seed
 ```
 
 ### 2. Passport OAuth Not Working with Fastify
@@ -569,7 +560,7 @@ const response = await request(app.getHttpServer())
 ⚠️ Security alert: Possible token theft
 
 **"Default role not found - run database seeds"**
-❌ Database not seeded - run `npx tsx prisma/seed.ts`
+❌ Database not seeded - run `npm run prisma:seed`
 
 ---
 
@@ -604,7 +595,7 @@ const response = await request(app.getHttpServer())
 4. **Update Seeds (if needed):**
    ```bash
    # Edit prisma/seed.ts
-   npx tsx prisma/seed.ts
+   npm run prisma:seed
    ```
 
 **Note:** The project uses individual database environment variables (`POSTGRES_HOST`, `POSTGRES_PORT`, etc.) instead of a single `DATABASE_URL`. The npm scripts (`prisma:*`) automatically construct the connection URL from these variables. See `apps/api/scripts/README.md` for details.
@@ -688,7 +679,7 @@ If you encounter issues:
 Key takeaways for developers:
 
 - ✅ **Use Fastify methods**: `code()` and `send()`, not `status()` and `json()`
-- ✅ **Seed before first login**: `npx tsx prisma/seed.ts` in the API container
+- ✅ **Seed before first login**: `npm run prisma:seed` in the API container
 - ✅ **Use transactions**: Wrap related creates in `prisma.$transaction()`
 - ✅ **Return raw objects for OAuth**: Override guard methods for Passport compatibility
 - ✅ **Sanitize redirect URLs**: Encode and remove newlines from error messages

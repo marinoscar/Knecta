@@ -9,7 +9,8 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Box, Button, Chip, Divider, Paper, ToggleButton, ToggleButtonGroup, Typography, alpha, useTheme } from '@mui/material';
+import { Box, Button, Chip, Divider, Paper, ToggleButton, ToggleButtonGroup, Typography, alpha, useMediaQuery, useTheme } from '@mui/material';
+import { useGraphFullscreenContext } from './graphFullscreen';
 import {
   AccountTreeOutlined as GraphIcon,
   Autorenew as RelayoutIcon,
@@ -251,6 +252,7 @@ export function BusinessGraph({
   highlightRelationship,
 }: BusinessGraphProps) {
   const theme = useTheme();
+  const fullscreen = useGraphFullscreenContext();
   const fontFamily = graphFontFamily(theme);
   const [cy, setCy] = useState<Core | null>(null);
   const [hover, setHover] = useState<HoverCard | null>(null);
@@ -325,6 +327,10 @@ export function BusinessGraph({
     fitGraph(cy);
   }, [cy]);
 
+  // Full screen below md (#467): the shelf would sit under the drawing and take half the screen;
+  // the concepts stay in Browse ("Not connected") and search.
+  const stacked = useMediaQuery(theme.breakpoints.down('md'));
+  const hideShelf = !!fullscreen?.active && stacked;
   const ariaLabel = `Business graph centred on ${neighbourhood.center}: ${countText}`;
   const nameOf = (name: string) => neighbourhood.concepts.find((c) => c.name === name)?.displayName || name;
   const centreName = nameOf(neighbourhood.center);
@@ -422,7 +428,7 @@ export function BusinessGraph({
           emptyState={<EmptyState Icon={GraphIcon} title="Nothing to draw" body="This concept has nothing around it to show." />}
         />
       </Box>
-      {unconnected && unconnected.total > 0 && (
+      {unconnected && unconnected.total > 0 && !hideShelf && (
         <Shelf shelf={unconnected} onOpen={onRecentre} onShowAll={onShowAllUnconnected} />
       )}
     </Box>

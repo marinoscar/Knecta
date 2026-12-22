@@ -6,15 +6,16 @@ This guide shows how to deploy Knecta with email and password sign-in, with sing
 
 ## Overview
 
-Knecta has three sign-in methods. Each is switched on by environment variables, not by a setting:
+Knecta has three sign-in methods:
 
 | Method | Switched on by | Default |
 |---|---|---|
-| Email and password | `AUTH_PASSWORD_ENABLED=true` | off |
+| Email and password | The **super administrator**, in **Administration > Authentication** (system setting `auth.password.enabled`). Always on when neither Google nor Microsoft is configured | off |
 | Google | `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (both) | off when unset |
 | Microsoft | `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET` (both) | off when unset |
 
-- Any mix is valid. With none on, the API refuses to start.
+- Any mix is valid. There is always at least one way in: with no provider configured, password sign-in is on and cannot be turned off.
+- Turning password sign-in on or off needs no server access and no restart. Google and Microsoft stay environment variables because they need secrets.
 - The email is the user name. One person has one account however they sign in.
 - Knecta sends no email for passwords: no reset link, no invitation mail, no notice. An administrator creates passwords and hands them over.
 - The email allowlist applies to every method.
@@ -31,10 +32,29 @@ Variables referenced below live in `infra/compose/.env` (template: `infra/compos
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `AUTH_PASSWORD_ENABLED` | `false` | Switches email and password sign-in on |
-| `INITIAL_ADMIN_EMAIL` | none | The first administrator |
+| `INITIAL_ADMIN_EMAIL` | none | The first administrator, who is also the super administrator |
 | `INITIAL_ADMIN_AUTH` | `sso` | How the first administrator signs in: `sso` or `password` |
 | `INITIAL_ADMIN_PASSWORD` | unset | First password of the first administrator when `INITIAL_ADMIN_AUTH=password`. Remove it after the first sign-in |
+
+---
+
+## Switching password sign-in on and off
+
+Only the **super administrator** can switch it: the active user with the Admin role whose email equals `INITIAL_ADMIN_EMAIL` (case-insensitive). Other administrators see the switch read-only. With `INITIAL_ADMIN_EMAIL` unset, nobody can switch it.
+
+1. Sign in as the super administrator (a browser session; a personal access token is refused).
+2. Open **Administration > Authentication** (`/admin/settings/authentication`).
+3. Use the switch on the **Email and password** row. It takes effect on the sign-in page and for new users without a restart. Turning it off asks for confirmation and names how many users sign in only with a password.
+
+Turning it off:
+
+- does not end existing sessions;
+- makes password sign-in and every password route answer 404 from then on. Stored passwords are kept and work again when it is turned on;
+- is refused while no single sign-on provider is configured (409 `NO_OTHER_SIGN_IN_METHOD`; the switch is locked on);
+- is refused while the super administrator has no Google or Microsoft identity (409 `WOULD_LOCK_OUT_SUPER_ADMIN`). Sign in once with single sign-on as `INITIAL_ADMIN_EMAIL` first;
+- suspends the "must change" mark: a user marked "must change" who signs in with single sign-on is not asked for a new password while passwords are off. The mark applies again when password sign-in is turned back on.
+
+The route behind the switch is `PUT /api/admin/auth/password-sign-in` `{ "enabled": true }` ([API.md](../API.md)). Each change is audited as `auth.password_sign_in_switched`. `PATCH /api/system-settings` cannot change it (400 `USE_SIGN_IN_METHOD_ROUTE`).
 
 ---
 
@@ -51,9 +71,8 @@ Air-gapped note: sign-in needs nothing from outside. Other features have their o
    ```bash
    cp infra/compose/.env.example infra/compose/.env
    ```
-3. **Set the sign-in variables** in `infra/compose/.env`:
+3. **Set the first administrator** in `infra/compose/.env`. No variable switches password sign-in on: without a provider it is always on.
    ```bash
-   AUTH_PASSWORD_ENABLED=true
    INITIAL_ADMIN_EMAIL=admin@example.com
    INITIAL_ADMIN_AUTH=password
    INITIAL_ADMIN_PASSWORD=choose-a-long-temporary-password
@@ -67,7 +86,7 @@ Air-gapped note: sign-in needs nothing from outside. Other features have their o
    ```
    Use `dev.compose.yml` instead of `prod.compose.yml` for development.
 6. **Apply the migrations.** The API does not migrate by itself. On a fresh database run, in the API container, `npm run prisma:migrate` (in development, `node scripts/run-migrations.mjs`). Then restart the API if it stopped for lack of tables.
-7. **Check the start.** On first start the API creates the user `INITIAL_ADMIN_EMAIL` with the Admin role and the password, marked "must change at next sign-in". If a variable is wrong, the API stops and names it (see [Troubleshooting](#troubleshooting)).
+7. **Check the start.** On first start the API creates the user `INITIAL_ADMIN_EMAIL` with the Admin role and the password, marked "must change at next sign-in", and turns the `auth.password.enabled` setting on. If a variable is wrong, the API stops and names it (see [Troubleshooting](#troubleshooting)).
 8. **First sign-in.** Open `APP_URL`. The sign-in page shows the email and password form and no provider buttons. Sign in with `INITIAL_ADMIN_EMAIL` and `INITIAL_ADMIN_PASSWORD`. Knecta asks you to choose your own password before anything else. Choose one that meets the rules. You land in the app as Admin.
 9. **Remove the temporary password.** Delete `INITIAL_ADMIN_PASSWORD` from `infra/compose/.env` and restart the API. Keep `INITIAL_ADMIN_AUTH=password`. Once the administrator has a password, the variable is ignored and never overwrites it, but it is a plain-text secret and should not stay in the file.
 10. **Add users.** See [Adding users](#adding-users).
@@ -76,7 +95,7 @@ Air-gapped note: sign-in needs nothing from outside. Other features have their o
 
 ## Mode 2: single sign-on only
 
-This is the default and what every deployment did before password sign-in existed. Set Google, Microsoft or both:
+This is the default: the password switch is off. Set Google, Microsoft or both:
 
 ```bash
 GOOGLE_CLIENT_ID=...
@@ -85,7 +104,7 @@ GOOGLE_CALLBACK_URL=https://knecta.example.com/api/auth/google/callback
 INITIAL_ADMIN_EMAIL=admin@example.com
 ```
 
-`AUTH_PASSWORD_ENABLED` stays `false` (or unset) and `INITIAL_ADMIN_AUTH` stays `sso` (or unset). The first person who signs in with Google or Microsoft as `INITIAL_ADMIN_EMAIL` becomes Admin. Every password route answers 404 and the web shows no password field.
+Leave the password switch off. `INITIAL_ADMIN_AUTH` stays `sso` (or unset). The first person who signs in with Google or Microsoft as `INITIAL_ADMIN_EMAIL` becomes Admin. Every password route answers 404 and the web shows no password field.
 
 With `INITIAL_ADMIN_AUTH=sso`, the API refuses to start when no provider is on and the first administrator does not exist yet.
 
@@ -95,20 +114,21 @@ Steps from an empty database are as in mode 1, with the variables above and no p
 
 ## Mode 3: password and single sign-on together
 
-Switch on the password and at least one provider:
+Configure at least one provider, then switch password sign-in on in the panel:
 
 ```bash
-AUTH_PASSWORD_ENABLED=true
 GOOGLE_CLIENT_ID=...
 GOOGLE_CLIENT_SECRET=...
 INITIAL_ADMIN_EMAIL=admin@example.com
 INITIAL_ADMIN_AUTH=sso            # or password
 ```
 
+With `sso`, sign in as `INITIAL_ADMIN_EMAIL`, open **Administration > Authentication** and turn **Email and password** on. With `password`, giving the first administrator a password turns it on at start.
+
 - The sign-in page shows the provider buttons and the email and password form.
 - Choose how the first administrator signs in:
   - `sso`: nothing is created at start. The first person who signs in with the provider as `INITIAL_ADMIN_EMAIL` becomes Admin.
-  - `password`: as in mode 1 (set `INITIAL_ADMIN_PASSWORD`, change it at first sign-in, remove it from the file).
+  - `password`: as in mode 1 (set `INITIAL_ADMIN_PASSWORD`; the switch is turned on at start; change the password at first sign-in, remove it from the file).
 - One account can have both. A user with a password who signs in with Google or Microsoft with the same email lands in the same account. A single sign-on user gets a password only when an administrator sets one or the user sets one in **Settings > Sign-in and security**.
 - A deployment that can use single sign-on should prefer it for administrators: there is no multi-factor authentication for passwords yet.
 
@@ -194,27 +214,39 @@ Changes apply at once. **Administration > Authentication** (`/admin/settings/aut
 
 ## Upgrading an existing deployment
 
-Nothing changes until you set a variable.
+`AUTH_PASSWORD_ENABLED` is no longer read: if it is set, the API only logs a warning at start, so remove it.
 
-- Every new variable has a default that means "as before": `AUTH_PASSWORD_ENABLED=false`, `INITIAL_ADMIN_AUTH=sso`.
-- Migrations only add (a new table and a nullable column). No existing row changes.
-- Users, sessions, personal access tokens, connected apps and the allowlist keep working. The sign-in page is the same, and every password route answers 404.
-- Google no longer has to be configured: it is on only when both its id and secret are set. A deployment that already sets both is unaffected.
+The setting that replaces it, `auth.password.enabled`, starts **off**. What that means:
 
-To add password sign-in later, set `AUTH_PASSWORD_ENABLED=true` and restart the API. Existing single sign-on users keep signing in as before. See [Mode 3](#mode-3-password-and-single-sign-on-together).
+| Your deployment | After the upgrade |
+|---|---|
+| Single sign-on only | No change |
+| Password only (no provider configured) | No change: password sign-in is forced on |
+| Password and single sign-on | **Password sign-in is off** until the super administrator turns it on |
+
+For a mixed deployment, plan this before you upgrade:
+
+1. Check that `INITIAL_ADMIN_EMAIL` is set, that this user is an active Admin, and that they can sign in with Google or Microsoft with that email. People already signed in stay signed in.
+2. Upgrade and restart.
+3. Sign in as the super administrator with single sign-on and turn **Email and password** on in **Administration > Authentication**.
+
+A restart does not turn it on by itself: `INITIAL_ADMIN_AUTH=password` switches it on only at the moment the bootstrap gives the first administrator a password. If the super administrator cannot use single sign-on, see [Troubleshooting](#troubleshooting).
+
+Migrations only add. Users, stored passwords, sessions, personal access tokens, connected apps and the allowlist are kept.
 
 ---
 
 ## Switching modes
 
-Edit `infra/compose/.env`, then restart the API (`docker compose ... up -d`). Variables are read at start.
+Password sign-in is switched in the panel. Providers are variables in `infra/compose/.env`; restart the API after editing them (`docker compose ... up -d`).
 
 | From | To | Change |
 |---|---|---|
-| Single sign-on only | Mixed | Set `AUTH_PASSWORD_ENABLED=true`. Add password users from Users, or set a password for an existing user |
-| Mixed | Single sign-on only | Set `AUTH_PASSWORD_ENABLED=false`. Passwords stay stored but cannot be used; password routes answer 404. Users without a provider identity cannot sign in until a provider they can use is on |
-| Mixed or password only | Password only | Remove the provider ids and secrets. Users who signed in only with a provider cannot sign in until an administrator sets a password for them (needs `AUTH_PASSWORD_ENABLED=true`) |
-| Single sign-on only, first administrator | Password for the first administrator | Set `AUTH_PASSWORD_ENABLED=true`, `INITIAL_ADMIN_AUTH=password`, `INITIAL_ADMIN_PASSWORD`. If that user exists without a password, they only get the credential. Remove the variable after the first sign-in |
+| Single sign-on only | Mixed | Turn **Email and password** on. Add password users from Users, or set a password for an existing user |
+| Mixed | Single sign-on only | Turn it off. Passwords stay stored but cannot be used. Users without a provider identity cannot sign in |
+| Mixed or single sign-on | Password only | First set a password for the administrators (or use `INITIAL_ADMIN_AUTH=password`), then remove the provider ids and secrets. Password sign-in is then forced on. Users without a password cannot sign in until an administrator sets one |
+| Password only | Mixed | If the setting is on (the bootstrap turned it on), just add the provider. If it is off (`GET /api/admin/auth-status`, `methods.password.setting`), password sign-in goes off when the provider is added: the super administrator then signs in with single sign-on and turns it on. The switch is locked while no provider is configured |
+| Single sign-on only, first administrator | Password for the first administrator | Set `INITIAL_ADMIN_AUTH=password` and `INITIAL_ADMIN_PASSWORD`. If that user exists without a password, they only get the credential, and password sign-in is switched on. Remove the variable after the first sign-in |
 
 Before you switch a method off, make sure at least one administrator can still sign in with a method that stays on.
 
@@ -224,9 +256,11 @@ Before you switch a method off, make sure at least one administrator can still s
 
 | Symptom | Cause and fix |
 |---|---|
-| The API stops at start with "No sign-in method is switched on. Set AUTH_PASSWORD_ENABLED=true, or GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET." | No method is on. Set one of them. Remember a provider needs both its id and its secret |
-| The API stops with a message naming `INITIAL_ADMIN_AUTH`, `INITIAL_ADMIN_PASSWORD` or `INITIAL_ADMIN_EMAIL` | `INITIAL_ADMIN_AUTH` is not `sso` or `password`; or `password` without `AUTH_PASSWORD_ENABLED=true`, without `INITIAL_ADMIN_EMAIL`, or without `INITIAL_ADMIN_PASSWORD` while the administrator has no password; or the password fails the rules (the message lists which); or `sso` with no provider on and the administrator not created yet. Fix the named variable |
-| `POST /api/auth/login`, `/api/users/password/generate` or another password route answers 404 | `AUTH_PASSWORD_ENABLED` is not `true` or `1`. Set it and restart. The invitation route answers 404 when no Google or Microsoft provider is on |
+| The API logs a warning about a password environment variable that is no longer read | Remove that variable. Use the switch in **Administration > Authentication** |
+| The API stops with a message naming `INITIAL_ADMIN_AUTH`, `INITIAL_ADMIN_PASSWORD` or `INITIAL_ADMIN_EMAIL` | `INITIAL_ADMIN_AUTH` is not `sso` or `password`; or `password` without `INITIAL_ADMIN_EMAIL`, or without `INITIAL_ADMIN_PASSWORD` while the administrator has no password; or the password fails the rules (the message lists which); or `sso` with no provider on and the administrator not created yet. Fix the named variable |
+| `POST /api/auth/login`, `/api/users/password/generate` or another password route answers 404 | Password sign-in is off. The super administrator turns it on in **Administration > Authentication**. The invitation route answers 404 when no Google or Microsoft provider is on |
+| The switch on the Authentication page is disabled | You are not the super administrator, or `INITIAL_ADMIN_EMAIL` is unset, or no provider is configured (forced on) |
+| The super administrator cannot sign in because password sign-in is off and single sign-on does not work for them | Remove the provider ids and secrets and restart: password sign-in is forced on. Sign in with the password and fix the cause. To keep passwords on after you restore the providers, the stored setting must be on; the switch is locked while forced, so call `PUT /api/admin/auth/password-sign-in` `{ "enabled": true }` with your web session's access token first. With no password, set `INITIAL_ADMIN_AUTH=password` and `INITIAL_ADMIN_PASSWORD` |
 | `/api/auth/google` or `/api/auth/microsoft` answers 404 | That provider is off: set both its client id and secret |
 | The sign-in page shows no password form | Password sign-in is off (`GET /api/auth/providers` shows `password.enabled: false`) |
 | "The email or password is not correct." | One message for every failure: wrong password, unknown email, disabled user, email not on the allowlist, or no password set. Check the allowlist and Users, then set a password |

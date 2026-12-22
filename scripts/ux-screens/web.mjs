@@ -54,6 +54,8 @@ const ADMIN_PERMISSIONS = [
 const me = {
   id: 'u-1', email: 'maria.lopez@example.com', displayName: 'Maria Lopez', profileImageUrl: null,
   roles: [{ name: 'admin' }], permissions: ADMIN_PERMISSIONS, isActive: true, createdAt: ago(60 * 24 * 90),
+  // The first administrator (INITIAL_ADMIN_EMAIL): may switch password sign-in (#477).
+  isSuperAdmin: true,
   // Sign-in and security (epic #381, issue #391).
   signInMethods: [{ provider: 'google', email: 'maria.lopez@example.com', linkedAt: ago(60 * 24 * 60) }],
   password: { set: true, changedAt: ago(60 * 24 * 90), mustChange: false }, activeSessions: 3, passwordChangeRequired: false,
@@ -853,13 +855,14 @@ const users = [
   fixtureUser('u-6', 'paola.vargas@example.com', 'Paola Vargas', 'contributor', ['local'], 'locked', { lockedUntil: new Date(now + 3 * 60_000).toISOString() }),
   fixtureUser('u-7', 'tomas.guerrero@example.com', 'Tomás Guerrero', 'viewer', ['microsoft', 'local'], 'set', { isActive: false, status: 'disabled' }),
 ];
+// #477: password sign-in is switched in Administration by the first administrator.
 const AUTH_STATUS = {
   methods: {
-    password: { enabled: true, variable: 'AUTH_PASSWORD_ENABLED' },
+    password: { enabled: true, setting: true, forced: false, canSwitch: true },
     google: { enabled: true, variable: 'GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET' },
     microsoft: { enabled: false, variable: 'MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET' },
   },
-  users: { total: 7, withPassword: 5, withSso: 3, locked: 1, mustChange: 1 },
+  users: { total: 7, withPassword: 5, withSso: 3, locked: 1, mustChange: 1, passwordOnly: 3 },
   initialAdmin: { email: 'maria.lopez@example.com', method: 'password', state: 'set_up' },
 };
 const allowlist = [
@@ -1190,6 +1193,17 @@ async function startWizardRun(p) {
   await p.getByRole('button', { name: 'Start Agent' }).click();
   await p.getByRole('button', { name: 'Cancel run' }).waitFor();
   await p.waitForTimeout(600);
+}
+
+/** #467: enter full screen: the button at the end of the graph toolbar, or F where the drawer covers it. */
+async function enterFullscreen(p) {
+  const button = p.getByRole('button', { name: 'Full screen (F)' }).first();
+  try {
+    await button.click({ timeout: 2000 });
+  } catch {
+    await p.keyboard.press('f');
+  }
+  await p.waitForTimeout(1200);
 }
 
 async function editYamlWithProblem(p, vp) {
@@ -1552,6 +1566,12 @@ const SHOTS = [
   { name: 'ontology-concept-yaml', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept-download', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Download' }).first().click(); await p.waitForTimeout(500); } },
   { name: 'ontology-concept-yaml-edit', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: editYamlWithProblem },
+  // #467: the graph in full screen (only the canvas and its tools).
+  { name: 'ontology-fullscreen-domains', path: '/ontologies/o-2', phonePath: '/ontologies/o-2?entry=explore&centre=Well', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: enterFullscreen },
+  { name: 'ontology-fullscreen-drawer', path: '/ontologies/o-1?entry=explore&concept=Customer', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: enterFullscreen },
+  { name: 'ontology-fullscreen-search', path: '/ontologies/o-2?entry=explore&centre=Well&q=what+do+we+produce+from+a+well', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3000, action: enterFullscreen },
+  { name: 'ontology-fullscreen-physical', path: '/ontologies/o-1?view=physical', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: enterFullscreen },
+  { name: 'ontology-fullscreen-view-menu', path: '/ontologies/o-2?entry=explore&centre=Well', viewports: ['phone'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await enterFullscreen(p); await p.getByRole('button', { name: /^View menu/ }).click(); await p.waitForTimeout(500); } },
   // HOME.8 (#405, mock 6): `/agent` with no chat open is the Chats history page on every
   // width (it replaces HOME.7's `agent-chats` shot of the rail and "Pick a chat").
   { name: 'chats', path: '/agent', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
@@ -1596,6 +1616,17 @@ const SHOTS = [
   { name: 'admin-add-user-password', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Add user' }).click(); await p.waitForTimeout(400); await p.getByRole('button', { name: 'Email and password' }).click(); await p.getByLabel('Email', { exact: true }).fill('ana.jimenez@example.com'); await p.getByRole('button', { name: 'Generate' }).click(); await p.waitForTimeout(400); } },
   { name: 'admin-set-password', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Actions for paola.vargas@example.com' }).click(); await p.waitForTimeout(300); await p.getByRole('menuitem', { name: 'Set a new password' }).click(); await p.waitForTimeout(400); await p.getByRole('button', { name: 'Generate' }).click(); await p.waitForTimeout(400); } },
   { name: 'admin-authentication', path: '/admin/settings/authentication', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  // #477: another administrator sees the switch read-only; the first administrator is asked before turning it off.
+  {
+    name: 'admin-authentication-readonly', path: '/admin/settings/authentication', viewports: ['desktop', 'phone'], modes: ['light', 'dark'],
+    respond: (m, p) => {
+      if (m !== 'GET') return undefined;
+      if (/\/auth\/me$/.test(p)) return { ...me, id: 'u-8', email: 'lucia.fernandez@example.com', displayName: 'Lucía Fernández', isSuperAdmin: false };
+      if (/\/admin\/auth-status$/.test(p)) return { ...AUTH_STATUS, methods: { ...AUTH_STATUS.methods, password: { ...AUTH_STATUS.methods.password, canSwitch: false } } };
+      return undefined;
+    },
+  },
+  { name: 'admin-authentication-turn-off', path: '/admin/settings/authentication', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('switch', { name: 'Allow email and password sign-in' }).click(); await p.waitForTimeout(500); } },
   { name: 'admin-llm-providers', path: '/admin/settings/llm-providers', viewports: ['desktop'], modes: ['light'] },
   // Deep research card and the research phases in Agent configuration (DRD.1, #447).
   { name: 'admin-deep-research', path: '/admin/settings/deep-research', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },

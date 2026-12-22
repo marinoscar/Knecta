@@ -1,7 +1,7 @@
 import {
+  BadRequestException,
   Injectable,
   Logger,
-  NotFoundException,
   ConflictException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -23,6 +23,34 @@ import {
 } from '../../common/schemas/settings.schema';
 
 const SETTINGS_KEY = 'global';
+
+/**
+ * Error code of a generic settings write that tries to change
+ * `auth.password.enabled` (#477): only the first administrator switches it,
+ * through `PUT /api/admin/auth/password-sign-in`.
+ */
+export const USE_SIGN_IN_METHOD_ROUTE = 'USE_SIGN_IN_METHOD_ROUTE';
+
+/** Audit action of the password sign-in switch (#477). */
+export const PASSWORD_SIGN_IN_SWITCHED = 'auth.password_sign_in_switched';
+
+/** `auth.password.enabled` of a request body, or undefined when absent. */
+function requestedPasswordSwitch(dto: unknown): boolean | undefined {
+  const value = (dto as { auth?: { password?: { enabled?: unknown } } } | undefined)?.auth
+    ?.password?.enabled;
+  return typeof value === 'boolean' ? value : undefined;
+}
+
+function refusePasswordSwitchChange(requested: boolean | undefined, stored: boolean): void {
+  if (requested !== undefined && requested !== stored) {
+    throw new BadRequestException({
+      code: USE_SIGN_IN_METHOD_ROUTE,
+      message:
+        'Email and password sign-in is switched in Administration → Authentication ' +
+        '(PUT /api/admin/auth/password-sign-in), by the first administrator only.',
+    });
+  }
+}
 
 @Injectable()
 export class SystemSettingsService {
@@ -82,9 +110,19 @@ export class SystemSettingsService {
    * Replace system settings (PUT)
    */
   async replaceSettings(dto: UpdateSystemSettingsDto, userId: string) {
+    const stored = await this.readStoredValue();
+    // The password sign-in switch has its own route (#477): a different value
+    // is refused, an absent or equal one keeps the stored value.
+    const storedPasswordSwitch = resolveAuthSettings(stored?.auth).password.enabled;
+    refusePasswordSwitchChange(requestedPasswordSwitch(dto), storedPasswordSwitch);
+
     // Validate against schema
     const validated = systemSettingsSchema.parse(dto);
-    const wasValueIndexEnabled = await this.isValueIndexEnabled();
+    if (validated.auth || storedPasswordSwitch) {
+      const auth = validated.auth ?? resolveAuthSettings(undefined);
+      validated.auth = { ...auth, password: { ...auth.password, enabled: storedPasswordSwitch } };
+    }
+    const wasValueIndexEnabled = resolveDataAgentSettings(stored?.dataAgent).valueIndex.enabled;
 
     const settings = await this.prisma.systemSettings.upsert({
       where: { key: SETTINGS_KEY },
@@ -148,6 +186,9 @@ export class SystemSettingsService {
         `Settings version mismatch. Expected ${expectedVersion}, found ${current.version}`,
       );
     }
+
+    // The password sign-in switch has its own route (#477)
+    refusePasswordSwitchChange(requestedPasswordSwitch(dto), current.auth.password.enabled);
 
     // Deep merge with existing settings
     const merged: SystemSettingsValue = {
@@ -240,7 +281,12 @@ export class SystemSettingsService {
     if (dto.auth) {
       merged.auth = {
         ...current.auth,
-        password: { ...current.auth.password, ...(dto.auth.password ?? {}) },
+        password: {
+          ...current.auth.password,
+          ...(dto.auth.password ?? {}),
+          // Never changed here (#477): refused above when it differs
+          enabled: current.auth.password.enabled,
+        },
       };
     } else if (current.auth) {
       merged.auth = current.auth;
@@ -297,11 +343,60 @@ export class SystemSettingsService {
     };
   }
 
-  /** Whether the value index (DA2.14) is on in the stored settings. */
-  private async isValueIndexEnabled(): Promise<boolean> {
+  /** The stored settings value, or undefined when no row exists yet. */
+  private async readStoredValue(): Promise<SystemSettingsValue | undefined> {
     const stored = await this.prisma.systemSettings.findUnique({ where: { key: SETTINGS_KEY } });
-    const value = stored?.value as unknown as SystemSettingsValue | undefined;
-    return resolveDataAgentSettings(value?.dataAgent).valueIndex.enabled;
+    return stored?.value as unknown as SystemSettingsValue | undefined;
+  }
+
+  /** The stored `auth.password.enabled` switch (#477), false when unset. */
+  async getPasswordSignInSetting(): Promise<boolean> {
+    const value = await this.readStoredValue();
+    return resolveAuthSettings(value?.auth).password.enabled;
+  }
+
+  /**
+   * Writes `auth.password.enabled` (#477). Called only by the password
+   * sign-in switch (first administrator) and the first-administrator
+   * bootstrap (actor null = system); the generic routes refuse it. Audited
+   * as `auth.password_sign_in_switched` with `{ enabled, previous }` when the
+   * value changes; an unchanged value writes nothing.
+   */
+  async setPasswordSignInSetting(
+    enabled: boolean,
+    actorUserId: string | null,
+  ): Promise<{ previous: boolean; changed: boolean }> {
+    const stored = await this.prisma.systemSettings.findUnique({ where: { key: SETTINGS_KEY } });
+    const value = (stored?.value ?? DEFAULT_SYSTEM_SETTINGS) as unknown as SystemSettingsValue;
+    const auth = resolveAuthSettings(value.auth);
+    const previous = auth.password.enabled;
+    if (stored && previous === enabled) return { previous, changed: false };
+
+    const next = { ...value, auth: { ...auth, password: { ...auth.password, enabled } } };
+    const row = await this.prisma.systemSettings.upsert({
+      where: { key: SETTINGS_KEY },
+      update: {
+        value: next as any,
+        updatedByUserId: actorUserId,
+        version: { increment: 1 },
+      },
+      create: { key: SETTINGS_KEY, value: next as any, updatedByUserId: actorUserId },
+    });
+    if (previous !== enabled) {
+      await this.prisma.auditEvent.create({
+        data: {
+          actorUserId,
+          action: PASSWORD_SIGN_IN_SWITCHED,
+          targetType: 'system_settings',
+          targetId: row.id,
+          meta: { enabled, previous },
+        },
+      });
+      this.logger.log(
+        `Email and password sign-in setting switched ${enabled ? 'on' : 'off'} by ${actorUserId ?? 'system'}`,
+      );
+    }
+    return { previous, changed: previous !== enabled };
   }
 
   /**

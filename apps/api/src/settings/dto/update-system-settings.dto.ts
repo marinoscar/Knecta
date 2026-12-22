@@ -7,7 +7,7 @@ import {
   dataAgentSettingsPatchSchema,
   benchmarksSettingsSchema,
   benchmarksSettingsPatchSchema,
-  authSettingsSchema,
+  authSettingsInputSchema,
   authSettingsPatchSchema,
   semanticModelSettingsSchema,
   semanticModelSettingsPatchSchema,
@@ -50,7 +50,7 @@ export const updateSystemSettingsSchema = z.object({
   mcp: mcpSettingsSchema.optional(),
   dataAgent: dataAgentSettingsSchema.optional(),
   benchmarks: benchmarksSettingsSchema.optional(),
-  auth: authSettingsSchema.optional(),
+  auth: authSettingsInputSchema.optional(),
   semanticModel: semanticModelSettingsSchema.optional(),
 });
 

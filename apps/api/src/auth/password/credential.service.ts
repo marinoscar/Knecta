@@ -21,6 +21,8 @@ export interface CredentialCountSummary {
   withPassword: number;
   locked: number;
   mustChange: number;
+  /** Users with a password and no single sign-on identity (#477). */
+  passwordOnly: number;
 }
 
 /**
@@ -254,12 +256,16 @@ export class CredentialService {
    * choose a new one. Counts only; no row leaves this service.
    */
   async countSummary(now: Date = new Date()): Promise<CredentialCountSummary> {
-    const [withPassword, locked, mustChange] = await Promise.all([
+    const [withPassword, locked, mustChange, passwordOnly] = await Promise.all([
       this.prisma.userCredential.count(),
       this.prisma.userCredential.count({ where: { lockedUntil: { gt: now } } }),
       this.prisma.userCredential.count({ where: { mustChange: true } }),
+      // No identity other than `local`: they sign in only with the password.
+      this.prisma.userCredential.count({
+        where: { user: { identities: { none: { provider: { not: LOCAL_PROVIDER } } } } },
+      }),
     ]);
-    return { withPassword, locked, mustChange };
+    return { withPassword, locked, mustChange, passwordOnly };
   }
 
   /** The `local` identity (provider subject = the user id), created once. */

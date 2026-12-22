@@ -76,9 +76,10 @@ In short: a router reads the grounded context and, for a simple question, writes
 ## Deep research
 
 <p align="center">
-  <a href="docs/specs/DATA_AGENT_RESEARCH.md"><img src="docs/ux/screenshots/web-agent-research-report-desktop-dark.png" alt="Deep research report with a summary and findings marked confirmed or inconclusive, each with its evidence and queries" width="80%"></a>
+  <a href="docs/specs/DATA_AGENT_RESEARCH.md"><img src="docs/ux/screenshots/web-agent-research-report-desktop-dark.png" alt="Deep research report with a summary and findings marked confirmed or inconclusive, each with its evidence and queries" width="49%"></a>
+  <a href="docs/specs/DATA_AGENT_RESEARCH.md"><img src="docs/ux/screenshots/web-agent-research-running-desktop-dark.png" alt="Deep research run in progress with its sub-questions, query count and the Answer now button" width="49%"></a>
   <br>
-  <sub>A research report: the summary, then each finding with its status and evidence.</sub>
+  <sub>The finished report, and a run in progress.</sub>
 </p>
 
 For questions one query cannot answer, such as why a number changed.
@@ -200,7 +201,7 @@ The web app works on phone and desktop. The CLI is in [tools/app](tools/app/READ
 
 - Docker and Docker Compose
 - An external PostgreSQL server (the compose files do not include one)
-- A sign-in method: Google or Microsoft OAuth credentials, or email and password (see [docs/guides/PASSWORD-SIGN-IN.md](docs/guides/PASSWORD-SIGN-IN.md))
+- A sign-in method: Google or Microsoft OAuth credentials, or email and password (on automatically without a provider; otherwise switched on in Administration → Authentication; see [docs/guides/PASSWORD-SIGN-IN.md](docs/guides/PASSWORD-SIGN-IN.md))
 - An LLM provider: OpenAI, Anthropic, Azure OpenAI, Snowflake Cortex or Databricks ([docs/specs/LLM-PROVIDERS.md](docs/specs/LLM-PROVIDERS.md))
 
 ### Quick Start
@@ -211,7 +212,7 @@ git clone https://github.com/marinoscar/knecta.git && cd knecta
 
 # 2. Copy and configure environment variables
 cp infra/compose/.env.example infra/compose/.env
-# Edit .env: POSTGRES_* (your server), a sign-in method, INITIAL_ADMIN_EMAIL,
+# Edit .env: POSTGRES_* (your server), OAuth credentials or INITIAL_ADMIN_AUTH=password, INITIAL_ADMIN_EMAIL,
 # secrets, ENCRYPTION_KEY and, optionally, LLM API keys.
 
 # 3. Create the Docker network the API uses to reach PostgreSQL

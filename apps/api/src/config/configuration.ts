@@ -1,4 +1,3 @@
-import { parsePasswordEnabled } from '../auth/sign-in-methods';
 
 export default () => {
   // Construct DATABASE_URL from individual PostgreSQL variables
@@ -66,11 +65,9 @@ export default () => {
   initialAdminEmail: process.env.INITIAL_ADMIN_EMAIL,
 
   // Sign-in methods (epic #381). Google and Microsoft are on when their client
-  // id and secret are set; the password method only when switched on here.
+  // id and secret are set. Email and password sign-in is a system setting
+  // switched in Administration → Authentication (#477), not a variable.
   auth: {
-    password: {
-      enabled: parsePasswordEnabled(process.env.AUTH_PASSWORD_ENABLED),
-    },
     initialAdmin: {
       // 'sso' (default) or 'password'. Kept raw (trimmed, lower case) so that
       // an unknown value stops the start with a message (AUTH.4 bootstrap).

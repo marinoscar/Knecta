@@ -14,6 +14,11 @@ export interface User {
   permissions: string[];
   isActive: boolean;
   createdAt: string;
+  /**
+   * The first administrator (`INITIAL_ADMIN_EMAIL` with the Admin role): the
+   * only one who can switch password sign-in (#477). Absent on an older API.
+   */
+  isSuperAdmin?: boolean;
 }
 
 export interface UserSettings {
@@ -117,6 +122,12 @@ export interface PasswordSystemSettings {
   lockoutThreshold: number;
   /** Integer 1-1440, default 15. */
   lockoutMinutes: number;
+  /**
+   * Password sign-in switch (#477, default false). Changed only through
+   * `PUT /api/admin/auth/password-sign-in`; the settings routes refuse a
+   * differing value (400 `USE_SIGN_IN_METHOD_ROUTE`), so never send it.
+   */
+  enabled?: boolean;
 }
 
 export interface AuthSystemSettings {
