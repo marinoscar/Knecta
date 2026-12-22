@@ -41,6 +41,8 @@ import type { BusinessModelSummary, BusinessSummary } from '../../../services/bu
 import { OntologyGraphPanel } from '../../../components/ontologies/business/OntologyGraphPanel';
 import { DomainsView } from '../../../components/ontologies/business/DomainsView';
 import { OverviewView } from '../../../components/ontologies/business/OverviewView';
+import { computeOverviewLayout, overviewBounds } from '../../../components/ontologies/business/overviewLayout';
+import { MAX_NAMES_IN_VIEW } from '../../../components/ontologies/business/overviewModel';
 import { BrowseView } from '../../../components/ontologies/business/BrowseView';
 import type { BrowseState } from '../../../components/ontologies/business/BrowseView';
 import { SEARCH_DEBOUNCE_MS } from '../../../components/ontologies/business/BusinessSearchField';
@@ -58,6 +60,7 @@ import {
   largeSummary,
 } from '../../fixtures/largeBusinessOntology';
 import { salesNeighbourhood } from '../../fixtures/businessNeighbourhood';
+import { ownerOverview } from '../../fixtures/ownerOverview';
 
 const toolbarProps = { view: 'business' as const, entry: 'domains' as const, availableEntries: ['domains', 'explore', 'browse'] as const };
 
@@ -184,7 +187,7 @@ describe('Domains', () => {
 });
 
 describe('Overview', () => {
-  it('draws 3,000 dots in 12 named clusters within a recorded time budget, and opens a dot in Explore', async () => {
+  it('draws 3,000 dots in 12 named domain blocks within a recorded time budget, and opens a dot in Explore', async () => {
     const onOpen = vi.fn();
     const started = performance.now();
     render(<OverviewView overview={largeOverview()} onOpenConcept={onOpen} toolbarProps={{ ...toolbarProps, entry: 'overview' }} />);
@@ -194,12 +197,24 @@ describe('Overview', () => {
     console.info(`overview of ${LARGE_CONCEPTS} concepts rendered in ${ms.toFixed(0)} ms`);
     expect(ms).toBeLessThan(3000);
     const cy = lastCy();
-    const titles = cy.store.filter((e) => e.data.kind === 'clusterLabel');
-    expect(titles).toHaveLength(12);
-    expect(titles.map((t) => t.data.label)).toContain('PRODUCTION');
-    const named = cy.store.filter((e) => e.data.kind === 'dot' && e.data.label);
-    expect(named.length).toBeGreaterThan(0);
-    expect(named.length).toBeLessThanOrEqual(40);
+    const blocks = cy.store.filter((e) => e.data.kind === 'block');
+    expect(blocks).toHaveLength(12);
+    expect(blocks.map((b) => b.data.name)).toContain('Production');
+
+    // Titles and names are HTML over the canvas: bring the whole drawing into the fake view.
+    const bounds = overviewBounds(computeOverviewLayout(largeOverview(), 16 / 9, { show: 'dots' }));
+    act(() => {
+      cy.zoomLevel = Math.min(cy.viewWidth / bounds.x2, cy.viewHeight / bounds.y2);
+      cy.panPos = { x: 0, y: 24 };
+      cy.emit('render');
+    });
+    const layers = screen.getByTestId('overview-layers');
+    await waitFor(() => expect(layers.querySelectorAll('[data-title]')).toHaveLength(12));
+    expect([...layers.querySelectorAll('[data-title]')].map((t) => t.getAttribute('data-title'))).toContain('PRODUCTION');
+    const names = layers.querySelectorAll('[data-name]');
+    expect(names.length).toBeGreaterThan(0);
+    expect(names.length).toBeLessThanOrEqual(MAX_NAMES_IN_VIEW);
+
     cy.tapNode('o:7');
     expect(onOpen).toHaveBeenCalledWith(largeName(7));
     expect(screen.getByText('3,000 of 3,000 concepts')).toBeInTheDocument();
@@ -210,6 +225,39 @@ describe('Overview', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Show every concept' }));
     await waitFor(() => expect(search().get('entry')).toBe('overview'));
     await waitFor(() => expect(getBusinessOverview).toHaveBeenCalled());
+  });
+
+  const pressed = (group: string, name: string) =>
+    expect(within(screen.getByRole('group', { name: group })).getByRole('button', { name })).toHaveAttribute('aria-pressed', 'true');
+  const choose = (group: string, name: string) => fireEvent.click(within(screen.getByRole('group', { name: group })).getByRole('button', { name }));
+
+  it('reads the arrangement and detail from the URL', async () => {
+    vi.mocked(getBusinessOverview).mockResolvedValue(ownerOverview);
+    renderPanel('/ontologies/o1?entry=overview&arrange=grid&show=dots');
+    await screen.findByRole('group', { name: 'Arrange' });
+    pressed('Arrange', 'Grid');
+    pressed('Show', 'Dots');
+  });
+
+  it('writes them to the URL, and leaves the defaults out', async () => {
+    vi.mocked(getBusinessOverview).mockResolvedValue(ownerOverview);
+    // Unknown values fall back: by domain, and names for 13 concepts.
+    renderPanel('/ontologies/o1?entry=overview&arrange=nope&show=nope');
+    await screen.findByRole('group', { name: 'Arrange' });
+    pressed('Arrange', 'Domain');
+    pressed('Show', 'Names');
+
+    choose('Arrange', 'Flow');
+    await waitFor(() => expect(search().get('arrange')).toBe('flow'));
+    choose('Show', 'Dots');
+    await waitFor(() => expect(search().get('show')).toBe('dots'));
+    expect(search().get('arrange')).toBe('flow');
+
+    choose('Arrange', 'Domain');
+    await waitFor(() => expect(search().has('arrange')).toBe(false));
+    choose('Show', 'Names');
+    await waitFor(() => expect(search().has('show')).toBe(false));
+    expect(search().get('entry')).toBe('overview');
   });
 });
 
