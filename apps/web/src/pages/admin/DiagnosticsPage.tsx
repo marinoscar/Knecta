@@ -117,7 +117,7 @@ function SignalChips({ signals }: { signals: readonly string[] }) {
     );
   }
   return (
-    <Box component="ul" aria-label="Signals" sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, p: 0, m: 0, listStyle: 'none', whiteSpace: 'normal', minWidth: { md: 160 } }}>
+    <Box component="ul" aria-label="Signals" sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, p: 0, m: 0, listStyle: 'none', whiteSpace: 'normal' }}>
       {signals.map((code) => (
         <li key={code}>
           <Chip size="small" variant="outlined" label={signalLabel(code)} data-signal={code} />
@@ -126,6 +126,32 @@ function SignalChips({ signals }: { signals: readonly string[] }) {
     </Box>
   );
 }
+
+/** A table cell of two lines: the main value, and a quieter one under it. */
+function TwoLines({ primary, secondary }: { primary: React.ReactNode; secondary: React.ReactNode }) {
+  return (
+    <>
+      <Typography variant="body2" component="div">
+        {primary}
+      </Typography>
+      <Typography variant="caption" color="text.secondary" component="div">
+        {secondary}
+      </Typography>
+    </>
+  );
+}
+
+/** Model calls and cost, the second line of the table's "Duration" cell. */
+function callsAndCost(row: DiagnosticsSummary): string {
+  const calls = row.llmCalls === null || row.llmCalls === undefined ? 'Calls not known' : `${row.llmCalls} ${row.llmCalls === 1 ? 'call' : 'calls'}`;
+  return `${calls} · ${formatUsdSmall(row.costUsd) ?? 'Not known'}`;
+}
+
+/** Keeps a header's text for assistive technology without showing it. */
+const VISUALLY_HIDDEN = { position: 'absolute', width: '1px', height: '1px', m: '-1px', p: 0, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0 } as const;
+
+/** Below `md` a field is a touch target: at least 44 px tall. */
+const TOUCH_FIELD = { '& .MuiInputBase-root': { minHeight: { xs: 44, md: 0 } } } as const;
 
 /** One labelled fact on a phone card. */
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
@@ -264,7 +290,8 @@ export default function DiagnosticsPage() {
   };
 
   const downloadButton = (row: DiagnosticsSummary) => {
-    const label = `Download diagnostics of the answer of ${when(row)}`;
+    // Time and person: two answers of one minute still get different names.
+    const label = `Download diagnostics, ${when(row)}, ${userLabel(row.userId, userNames)}`;
     return (
       <Tooltip title="Download diagnostics">
         <IconButton
@@ -280,27 +307,57 @@ export default function DiagnosticsPage() {
     );
   };
 
+  // Sized to fit the admin content area at 1280 px and up without scrolling
+  // sideways: related facts share a cell, and Signals takes the rest and wraps.
   const columns: Column<DiagnosticsSummary>[] = [
-    { key: 'time', header: 'Time', render: when },
     {
-      key: 'user',
-      header: 'Asked by',
-      grow: true,
+      key: 'time',
+      header: 'Time, asked by',
       render: (row) => (
-        <Typography variant="body2" sx={{ overflowWrap: 'anywhere', minWidth: 120 }} title={row.userId}>
-          {userLabel(row.userId, userNames)}
-        </Typography>
+        <TwoLines
+          primary={when(row)}
+          secondary={
+            <Box component="span" sx={{ display: 'block', whiteSpace: 'normal', overflowWrap: 'anywhere', maxWidth: 200 }} title={row.userId}>
+              {userLabel(row.userId, userNames)}
+            </Box>
+          }
+        />
       ),
     },
-    { key: 'mode', header: 'Mode', render: (row) => MODE_LABELS[row.mode] ?? row.mode },
+    {
+      key: 'mode',
+      header: 'Mode',
+      render: (row) => <TwoLines primary={MODE_LABELS[row.mode] ?? row.mode} secondary={row.tier ? `Tier: ${row.tier}` : 'No tier'} />,
+    },
     { key: 'outcome', header: 'Outcome', render: (row) => <OutcomeChip row={row} /> },
-    { key: 'tier', header: 'Tier', hideBelow: 'lg', render: (row) => row.tier ?? '—' },
-    { key: 'duration', header: 'Duration', align: 'right', render: (row) => formatLatency(row.durationMs) ?? '—' },
-    { key: 'llmCalls', header: 'Model calls', align: 'right', hideBelow: 'lg', render: (row) => row.llmCalls ?? '—' },
-    { key: 'cost', header: 'Cost', align: 'right', hideBelow: 'xl', render: (row) => formatUsdSmall(row.costUsd) ?? 'Not known' },
-    { key: 'rating', header: 'Rating', hideBelow: 'lg', render: (row) => <RatingText row={row} /> },
-    { key: 'signals', header: 'Signals', render: (row) => <SignalChips signals={row.signals} /> },
-    { key: 'actions', header: '', align: 'right', width: 56, render: downloadButton },
+    {
+      key: 'run',
+      header: 'Duration',
+      align: 'right',
+      render: (row) => <TwoLines primary={formatLatency(row.durationMs) ?? '—'} secondary={callsAndCost(row)} />,
+    },
+    {
+      key: 'rating',
+      header: 'Rating',
+      // Narrow enough that "review asked" goes on a second line.
+      render: (row) => (
+        <Box sx={{ whiteSpace: 'normal', width: 104 }}>
+          <RatingText row={row} />
+        </Box>
+      ),
+    },
+    { key: 'signals', header: 'Signals', grow: true, render: (row) => <SignalChips signals={row.signals} /> },
+    {
+      key: 'actions',
+      header: (
+        <Box component="span" sx={VISUALLY_HIDDEN}>
+          Download
+        </Box>
+      ),
+      align: 'right',
+      width: 56,
+      render: downloadButton,
+    },
   ];
 
   const renderCard = (row: DiagnosticsSummary) => (
@@ -346,6 +403,7 @@ export default function DiagnosticsPage() {
       onChange={(e) => setValues({ [key]: e.target.value || null })}
       SelectProps={{ displayEmpty: true, SelectDisplayProps: { style: { minHeight: 28 } } }}
       InputLabelProps={{ shrink: true }}
+      sx={TOUCH_FIELD}
       fullWidth
     >
       <MenuItem value="" sx={{ minHeight: 44 }}>
@@ -369,6 +427,7 @@ export default function DiagnosticsPage() {
       InputLabelProps={{ shrink: true }}
       error={Boolean(error)}
       helperText={error ?? undefined}
+      sx={TOUCH_FIELD}
       fullWidth
     />
   );
@@ -390,7 +449,7 @@ export default function DiagnosticsPage() {
           onChange={(e) => setValues({ ontology: e.target.value || null })}
           disabled={!ontologies}
           helperText={ontologies && ontologies.length === 0 ? 'No ontology yet' : undefined}
-          sx={{ width: { xs: '100%', sm: 360 } }}
+          sx={{ width: { xs: '100%', sm: 360 }, ...TOUCH_FIELD }}
         >
           {(ontologies ?? []).map((o) => (
             <MenuItem key={o.id} value={o.id} sx={{ minHeight: 44 }}>
@@ -463,7 +522,8 @@ export default function DiagnosticsPage() {
               />
             )
           ) : list ? (
-            <Box sx={{ opacity: loading ? 0.6 : 1 }} aria-busy={loading}>
+            // Tighter cells below `xl`, so that every column fits beside the admin rail at 1280 px.
+            <Box sx={{ opacity: loading ? 0.6 : 1, '& .MuiTableCell-root': { px: { md: 1, xl: 2 } } }} aria-busy={loading}>
               <ResponsiveList
                 items={list.items}
                 columns={columns}

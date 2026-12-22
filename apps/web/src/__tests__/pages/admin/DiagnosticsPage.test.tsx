@@ -169,7 +169,7 @@ describe('the list', () => {
     renderPage('?ontology=o1', viewer, 390);
     const cards = await screen.findByRole('list', { name: 'Answers' });
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
-    expect(within(cards).getAllByRole('button', { name: /^Download diagnostics of the answer of/ })).toHaveLength(2);
+    expect(within(cards).getAllByRole('button', { name: /^Download diagnostics, / })).toHaveLength(2);
   });
 
   it('names who asked with users:read, and shortens the id of an unknown person', async () => {
@@ -316,7 +316,7 @@ describe('pagination', () => {
 describe('downloading one answer', () => {
   it('downloads the row with the chosen level and format', async () => {
     const user = renderPage();
-    const buttons = within(await table()).getAllByRole('button', { name: /^Download diagnostics of the answer of/ });
+    const buttons = within(await table()).getAllByRole('button', { name: /^Download diagnostics, / });
     await user.click(buttons[1]);
     expect(screen.queryByRole('menuitem', { name: 'JSON Lines' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('menuitemradio', { name: /Full/ }));
@@ -330,7 +330,7 @@ describe('downloading one answer', () => {
   it('shows why it failed', async () => {
     vi.mocked(downloadOntologyMessageDiagnostics).mockRejectedValue(new Error('Too many downloads. Try again in 5 seconds.'));
     const user = renderPage();
-    const [button] = within(await table()).getAllByRole('button', { name: /^Download diagnostics of/ });
+    const [button] = within(await table()).getAllByRole('button', { name: /^Download diagnostics, / });
     await user.click(button);
     await user.click(screen.getByRole('menuitem', { name: 'Markdown' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Try again in 5 seconds.');
