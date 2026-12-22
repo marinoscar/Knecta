@@ -1,5 +1,8 @@
 import { DiagnosticBundleSchema } from './bundle.types';
 import { buildBundle, emptyRedactionCounts } from './build-bundle';
+import { redactBundle } from './redact';
+import { renderBundleMarkdown } from './render-markdown';
+import { readTracesPurged } from './types';
 import {
   ALL_FIXTURES,
   NOW,
@@ -138,5 +141,73 @@ describe('buildBundle (#516)', () => {
   it('marks benchmark chats', () => {
     const b = buildBundle(inputFor({}, { chat: { id: 'chat-1', benchmarkId: 'bm' } }));
     expect(b.header.benchmark).toBe(true);
+  });
+});
+
+describe('buildBundle and trace retention (DIAG.5, #519)', () => {
+  const PURGED_AT = '2026-12-19T05:00:00.000Z';
+  const marker = { tracesPurgedAt: PURGED_AT, tracesRetentionDays: 90 };
+  const expected = { purged: true, purgedAt: PURGED_AT, retentionDays: 90 };
+
+  /** A purged answer: the marker written, `activity` removed, the rest kept. */
+  function purgedMetadata() {
+    const meta = standardMetadata();
+    delete meta.activity;
+    meta.diagnostics = { ...meta.diagnostics, ...marker };
+    return meta;
+  }
+
+  it('reports the marker in the full and the shareable bundle and in their Markdown', () => {
+    const full = buildBundle(inputFor(purgedMetadata(), { traces: [] }));
+    const shareable = redactBundle(full, { sensitiveValues: [] });
+    for (const bundle of [full, shareable]) {
+      expect(bundle.llmCalls).toEqual(expected);
+      expect(() => DiagnosticBundleSchema.parse(bundle)).not.toThrow();
+      expect(renderBundleMarkdown(bundle)).toContain(
+        `The traces of this message were deleted on ${PURGED_AT} after 90 days (retention)`,
+      );
+    }
+    // Everything else of the answer is still there
+    expect(full.header.context).not.toBeUndefined();
+    expect(full.signals).toEqual(buildBundle(standardInput()).signals);
+    expect(full.steps).toHaveLength(1);
+    expect(shareable.llmCalls).not.toBe(full.llmCalls);
+  });
+
+  it('rows that outlived the cut-off are not shown as the run', () => {
+    const bundle = buildBundle(inputFor(purgedMetadata()));
+    expect(bundle.llmCalls).toEqual(expected);
+  });
+
+  it('a marker without a period leaves retentionDays out', () => {
+    const bundle = buildBundle(inputFor({ diagnostics: { tracesPurgedAt: PURGED_AT } }, { traces: [] }));
+    expect(bundle.llmCalls).toEqual({ purged: true, purgedAt: PURGED_AT });
+    const md = renderBundleMarkdown(bundle);
+    expect(md).toContain(`deleted on ${PURGED_AT} (retention)`);
+  });
+
+  it('a message from before DIAG.1 that holds only the marker builds', () => {
+    const input = { message: { id: 'm', chatId: 'c', metadata: { diagnostics: { ...marker } } }, chat: { id: 'c' }, now: NOW };
+    const full = buildBundle(input);
+    expect(full.header.context).toBeNull();
+    expect(full.signals).toEqual([]);
+    expect(full.llmCalls).toEqual(expected);
+    const shareable = redactBundle(full, { sensitiveValues: null });
+    for (const bundle of [full, shareable]) {
+      expect(() => DiagnosticBundleSchema.parse(bundle)).not.toThrow();
+      expect(() => renderBundleMarkdown(bundle)).not.toThrow();
+    }
+    expect(shareable.llmCalls).toEqual(expected);
+  });
+
+  it.each([
+    ['no metadata', null],
+    ['an array', [1]],
+    ['no diagnostics', { plan: {} }],
+    ['diagnostics that is not an object', { diagnostics: 'x' }],
+    ['an empty time', { diagnostics: { tracesPurgedAt: '' } }],
+    ['a time that is not a string', { diagnostics: { tracesPurgedAt: 1 } }],
+  ])('readTracesPurged: %s is not purged', (_name, metadata) => {
+    expect(readTracesPurged(metadata)).toBeNull();
   });
 });
