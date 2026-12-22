@@ -217,6 +217,9 @@ const SMS_DESCRIPTIONS = {
 const smsSuggest = (answer) => (method, path) =>
   method === 'POST' && /\/api\/semantic-models\/[^/]+\/elements\/[^/]+\/suggestions$/.test(path.split('?')[0]) ? answer : undefined;
 const smsOpenField = async (p, target) => {
+  // SMS.4's banner on the Datasets tab has its own "Suggest synonyms" (the bulk dialog): hide it, so the field's button is the one clicked
+  const hide = p.getByRole('button', { name: 'Hide for now' });
+  if (await hide.count()) await hide.first().click();
   await p.getByRole('button', { name: target === 'synonyms' ? 'Suggest synonyms' : 'Suggest a description' }).first().click();
   await p.waitForTimeout(900);
 };
