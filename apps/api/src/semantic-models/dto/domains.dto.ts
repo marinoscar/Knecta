@@ -20,12 +20,27 @@ export const putDomainsSchema = z
             status: z.enum(DOMAIN_STATUSES).optional(),
             /** The name the domain had, when this call renames it. */
             previousName: z.string().max(500).optional(),
+            /**
+             * `ai` on a new domain: it comes from a suggestion the user applies, and is
+             * stored with origin `ai`, status `accepted`. Any other value on a new domain,
+             * or one that differs from an existing domain's origin, is a 422 problem.
+             */
+            origin: z.string().max(50).optional(),
           })
           .strict(),
       )
       .max(500),
     assignments: z
-      .array(z.object({ dataset: z.string().min(1).max(500), domain: z.string().max(500).nullable() }).strict())
+      .array(
+        z
+          .object({
+            dataset: z.string().min(1).max(500),
+            domain: z.string().max(500).nullable(),
+            /** Why the dataset is in this domain (a suggestion's reason); at most 200 characters after trimming. */
+            reason: z.string().max(5000).optional(),
+          })
+          .strict(),
+      )
       .max(10000)
       .default([]),
   })

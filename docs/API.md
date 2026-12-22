@@ -2327,18 +2327,21 @@ Business domains of a model and the domain of each dataset; spec: [`SEMANTIC-MOD
 {
   "domains": [
     { "name": "Sales", "status": "accepted" },
-    { "name": "People", "previousName": "Human resources", "description": "Employees, departments and pay." }
+    { "name": "People", "previousName": "Human resources", "description": "Employees, departments and pay." },
+    { "name": "Purchasing", "description": "Vendors and purchase orders.", "origin": "ai" }
   ],
   "assignments": [
     { "dataset": "build_version", "domain": null },
-    { "dataset": "employee", "domain": "People" }
+    { "dataset": "employee", "domain": "People" },
+    { "dataset": "vendor", "domain": "Purchasing", "reason": "Vendors are who the company buys from." }
   ]
 }
 ```
 
 - `previousName` renames a domain; its datasets follow. A domain of the model that is not listed is removed, and its datasets become unassigned unless the body assigns them elsewhere (that is a merge). A dataset not listed keeps its domain.
-- A new domain gets origin `user` and status `edited`. A domain whose name or description changed becomes `edited` and keeps its origin. `status: "accepted"` accepts an unchanged `suggested` domain; no other status value has an effect.
+- A new domain gets origin `user` and status `edited`. With `origin: "ai"` (a suggested domain the user applies) it gets origin `ai` and status `accepted`. `origin` takes no other value on a new domain, and on an existing domain it must equal the stored origin (it is then ignored): anything else is a 422 `DOMAINS_INVALID` problem. A domain whose name or description changed becomes `edited` and keeps its origin. `status: "accepted"` accepts an unchanged `suggested` domain; no other status value has an effect.
 - Names are unique without regard to letter case, at most 60 characters; descriptions at most 300. An assignment names a dataset of the model and a domain of the list, or `null`.
+- An assignment may carry a `reason` (trimmed, at most 200 characters, longer is a 422 problem). When the assignment sets a domain, it is stored as the dataset's reason, also when the dataset stays in its domain. Without one, a dataset that moves keeps no reason and one that stays keeps the reason it had. A reason next to `"domain": null` is ignored.
 - A body that changes nothing writes nothing and returns the current version. A change bumps `modelVersion`; no element row changes.
 
 `POST /semantic-models/:id/domains/suggest` takes an optional body `{ "llmProvider": "openai" }` (the default provider when omitted). It runs the suggestion of a generation run on the stored model and saves nothing; apply what you keep with `PUT`:
