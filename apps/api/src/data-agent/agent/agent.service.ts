@@ -34,7 +34,7 @@ import { tagSubQuestionEvents } from './research/budget';
 import { buildResearchGraph, type ResearchRunResult } from './research/graph';
 import { ResearchRunRegistry } from './research/run-registry';
 import { buildResearchTurnSummary } from './research/turn-summary';
-import { RESEARCH_DISABLED, type AgentMode, type MessageResearchMetadata, type ResearchLimits } from './research/types';
+import { type AgentMode, type MessageResearchMetadata, type ResearchLimits } from './research/types';
 import { ActivityRecorder, ActivityOptions, createActivityEmitter, llmTimeoutMessage, namesSummary } from './utils/activity';
 import type { ChatClientOptions } from '../../llm/llm.service';
 import type { ActivitySettings, DataAgentSettings } from '../../common/schemas/settings.schema';
@@ -45,8 +45,6 @@ import type { PhaseModelInfoMap } from './phase-models';
 
 /** Adds `diagnostics` to the metadata a run stores (DIAG.1, #515); returns the metadata unchanged when it cannot be built. */
 type WithDiagnostics = <M extends object>(metadata: M, status: 'complete' | 'failed' | 'clarification_needed', traces?: CollectedTrace[]) => M;
-
-export { RESEARCH_DISABLED };
 
 /** The caps of a research run from `dataAgent.research`, read once at its start. */
 export function researchLimitsOf(settings: ResearchSettings): ResearchLimits {
@@ -266,18 +264,6 @@ export class DataAgentAgentService {
         traces: traces ?? [],
         callTimeoutMs: activityOptions.callTimeoutMs,
       });
-    if (deepResearch && !agentSettings.research.enabled) {
-      // dataAgent.research.enabled was switched off after the message was sent: refused, never run as Standard
-      const refusal = 'Deep research is switched off (dataAgent.research.enabled). No data was queried.';
-      await this.dataAgentService.updateAssistantMessage(
-        messageId,
-        refusal,
-        withDiagnostics({ error: RESEARCH_DISABLED, mode: 'deep_research' }, 'failed'),
-        'failed',
-      );
-      onEvent({ type: 'message_error', message: refusal, code: RESEARCH_DISABLED });
-      return;
-    }
     const conversation = buildConversationContext(
       previousMessages.map((m) => ({ role: m.role, content: m.content, status: m.status, metadata: m.metadata })),
       agentSettings.contextBudgetTokens,

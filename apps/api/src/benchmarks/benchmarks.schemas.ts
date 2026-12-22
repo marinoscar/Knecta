@@ -26,9 +26,8 @@ export type ArmSemantics = z.infer<typeof armSemanticsSchema>;
 
 /**
  * The Data Agent mode an `ontology` arm answers in (DA4.15, #348): `standard`
- * (absent) or `deep_research` (the research graph; refused while
- * `dataAgent.research.enabled` is off). A `schema_only` arm has no agent and
- * must not say `deep_research`.
+ * (absent) or `deep_research` (the research graph). A `schema_only` arm has no
+ * agent and must not say `deep_research`.
  */
 export const ARM_AGENT_MODES = ['standard', 'deep_research'] as const;
 export const armAgentModeSchema = z.enum(ARM_AGENT_MODES);

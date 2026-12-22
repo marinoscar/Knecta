@@ -54,7 +54,7 @@ describe('DataAgentController', () => {
     });
 
     it('returns the features of the Data Agent', async () => {
-      const features = { webSearch: { enabled: false }, research: { enabled: true }, suggestions: { enabled: true } };
+      const features = { webSearch: { enabled: false }, suggestions: { enabled: true }, diagnostics: { enabled: true } };
       mockService.getFeatures.mockResolvedValue(features);
       await expect(controller.getFeatures()).resolves.toEqual(features);
     });

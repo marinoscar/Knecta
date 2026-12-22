@@ -42,8 +42,7 @@ import type {
  * section 2): scope → locate → investigate ⇄ reflect (combine inside
  * investigate) → corroborate → report. Built once per Deep research run by
  * `DataAgentAgentService.executeAgent` when the message's mode is
- * `deep_research` and `dataAgent.research.enabled` is on; Standard mode never
- * builds it.
+ * `deep_research`; Standard mode never builds it.
  *
  * The stages are the ones of #342 to #347, wired here:
  * - one `ResearchBudget` per run, created first (scope counts against it

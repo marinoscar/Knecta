@@ -81,7 +81,6 @@ const guards = {
 };
 
 const research = {
-  enabled: false,
   maxSubQuestions: 8,
   maxQueries: 20,
   maxLlmCalls: 40,
@@ -93,7 +92,7 @@ const research = {
 };
 
 describe('dataAgent research settings (epic #333, DA4.8)', () => {
-  it('defaults every key, off by default', () => {
+  it('defaults every key; there is no on/off switch (#540)', () => {
     expect(researchSettingsSchema.parse({})).toEqual(research);
     expect(DEFAULT_RESEARCH_SETTINGS).toEqual(research);
     expect(resolveDataAgentSettings(undefined).research).toEqual(research);
@@ -121,11 +120,23 @@ describe('dataAgent research settings (epic #333, DA4.8)', () => {
   it('accepts the range ends; integers stay integers', () => {
     expect(researchSettingsSchema.safeParse({ maxSubQuestions: 1, maxLlmCalls: 200, budgetUsd: 0.05, intermediateRowCap: 50000 }).success).toBe(true);
     expect(researchSettingsSchema.safeParse({ maxQueries: 2.5 }).success).toBe(false);
-    expect(researchSettingsSchema.safeParse({ enabled: 'yes' }).success).toBe(false);
   });
 
   it('the patch schema accepts one key without filling defaults', () => {
-    expect(dataAgentSettingsPatchSchema.parse({ research: { enabled: true } }).research).toEqual({ enabled: true });
+    expect(dataAgentSettingsPatchSchema.parse({ research: { maxQueries: 5 } }).research).toEqual({ maxQueries: 5 });
+  });
+
+  it('accepts and strips a leftover enabled key, in the full and patch schemas (#540)', () => {
+    for (const leftover of [false, true, 'yes', null]) {
+      const stored = { research: { enabled: leftover, maxQueries: 5 }, fastPath: { enabled: false } };
+
+      expect(researchSettingsSchema.parse({ enabled: leftover })).toEqual(research);
+      const resolved = resolveDataAgentSettings(stored);
+      expect(resolved.research).toEqual({ ...research, maxQueries: 5 });
+      // The rest of the block is read, not replaced by the defaults
+      expect(resolved.fastPath.enabled).toBe(false);
+      expect(dataAgentSettingsPatchSchema.parse(stored).research).toEqual({ maxQueries: 5 });
+    }
   });
 });
 

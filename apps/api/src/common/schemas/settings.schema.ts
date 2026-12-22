@@ -508,13 +508,14 @@ export function mergeGuardSettings(current: GuardSettings, patch?: GuardSettings
 
 /**
  * Deep research mode (epic #333; docs/specs/DATA_AGENT_RESEARCH.md section 6).
- * Off by default. The caps are read once at the start of a run and bound it:
+ * Always available, not a setting (#540): a leftover `enabled` key in stored
+ * settings or a request is ignored and dropped on the next write. The caps are
+ * read once at the start of a run and bound it:
  * sub-questions, warehouse and DuckDB statements, model calls, concept tool
  * calls of the scope stage (DA4.8, #341), wall time, parallel sub-runs, spend
  * and the rows of an intermediate result.
  */
 export const researchSettingsSchema = z.object({
-  enabled: z.boolean().default(false),
   maxSubQuestions: z.number().int().min(1).max(20).default(8),
   maxQueries: z.number().int().min(1).max(100).default(20),
   maxLlmCalls: z.number().int().min(5).max(200).default(40),

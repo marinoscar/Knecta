@@ -90,6 +90,11 @@ describe('one-token errors, reasons and caveats', () => {
     expect(b.checks.caveats).toEqual(['business_terms_failed']);
   });
 
+  it('keeps the refusal code of messages stored before Deep research became always available (#540)', () => {
+    const b = share({ error: 'RESEARCH_DISABLED', mode: 'deep_research' }, { status: 'failed', content: '' });
+    expect(b.outcome.error).toBe('RESEARCH_DISABLED');
+  });
+
   it('holds every literal run error, cannot-answer and research reason of the agent source', () => {
     const agent = join(__dirname, '..', 'agent');
     const files = (dir: string): string[] =>

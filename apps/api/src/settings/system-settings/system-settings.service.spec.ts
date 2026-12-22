@@ -325,6 +325,30 @@ describe('SystemSettingsService', () => {
       expect(result.dataAgent).not.toHaveProperty('businessOntology');
     });
 
+    it('should read a stored research.enabled: false without it and drop it on the next patch (#540)', async () => {
+      mockPrisma.systemSettings.findUnique.mockResolvedValue({
+        ...mockSystemSettings,
+        value: { ...(mockSystemSettings.value as any), dataAgent: { research: { enabled: false, maxQueries: 7 } } },
+      } as any);
+      (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({
+        ...mockSystemSettings,
+        value: data.value,
+        version: 2,
+      }));
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+
+      const read = (await service.getSettings()).dataAgent.research;
+      expect(read).not.toHaveProperty('enabled');
+      expect(read.maxQueries).toBe(7);
+
+      const result = await service.patchSettings({ dataAgent: { research: { maxParallel: 2 } } } as any, mockUserId);
+
+      const written = (mockPrisma.systemSettings.update.mock.calls[0][0] as any).data.value;
+      expect(written.dataAgent.research).toMatchObject({ maxQueries: 7, maxParallel: 2 });
+      expect(written.dataAgent.research).not.toHaveProperty('enabled');
+      expect(result.dataAgent.research).not.toHaveProperty('enabled');
+    });
+
     it('should patch one research cap and keep the other research keys (DA4.8)', async () => {
       (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({
         ...mockSystemSettings,
@@ -336,7 +360,8 @@ describe('SystemSettingsService', () => {
       const result = await service.patchSettings({ dataAgent: { research: { maxConceptToolCalls: 5 } } } as any, mockUserId);
 
       const written = (mockPrisma.systemSettings.update.mock.calls[0][0] as any).data.value;
-      expect(written.dataAgent.research).toMatchObject({ enabled: false, maxConceptToolCalls: 5, maxQueries: 20, budgetUsd: 2 });
+      expect(written.dataAgent.research).toMatchObject({ maxConceptToolCalls: 5, maxQueries: 20, budgetUsd: 2 });
+      expect(written.dataAgent.research).not.toHaveProperty('enabled');
       expect(result.dataAgent.research.maxConceptToolCalls).toBe(5);
       expect(result.dataAgent.research.maxSubQuestions).toBe(8);
     });

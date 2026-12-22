@@ -1,12 +1,12 @@
 /**
- * DataAgentService and the Deep research mode (DA4.15, #348): the send-message
- * refusal while `dataAgent.research.enabled` is off, the mode on the pending
- * message, the claim of a research message, the features read by the chat,
+ * DataAgentService and the Deep research mode (DA4.15, #348): always
+ * accepted (#540), the mode on the pending message, the claim of a research
+ * message, the features read by the chat,
  * the answer-now audit and the shared research view.
  */
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
-import { DataAgentService, ResearchDisabledException, shareResearch } from './data-agent.service';
+import { DataAgentService, shareResearch } from './data-agent.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { createMockPrismaService, MockPrismaService } from '../../test/mocks/prisma.mock';
@@ -33,7 +33,7 @@ describe('DataAgentService — Deep research (DA4.15)', () => {
 
   beforeEach(async () => {
     prisma = createMockPrismaService();
-    settings = { getSettings: jest.fn().mockResolvedValue({ dataAgent: { research: { enabled: true } }, features: {} }) };
+    settings = { getSettings: jest.fn().mockResolvedValue({}) }; // default settings
     prisma.dataChat.findFirst.mockResolvedValue(chat as any);
     prisma.ontology.findUnique.mockResolvedValue(ontology as any);
     prisma.$transaction.mockResolvedValue([{ id: 'u' }, { id: 'a' }] as any);
@@ -58,20 +58,23 @@ describe('DataAgentService — Deep research (DA4.15)', () => {
       expect(settings.getSettings).not.toHaveBeenCalled();
     });
 
-    it('refuses deep_research with 409 RESEARCH_DISABLED while the switch is off and writes nothing', async () => {
-      settings.getSettings.mockResolvedValue({ dataAgent: { research: { enabled: false } } });
-      const error = await service.createMessagePair('chat-1', 'Why?', 'user-1', { mode: 'deep_research' }).catch((e) => e);
-      expect(error).toBeInstanceOf(ResearchDisabledException);
-      expect(error.getStatus()).toBe(409);
-      expect(error.getResponse()).toMatchObject({ code: 'RESEARCH_DISABLED' });
-      expect(prisma.$transaction).not.toHaveBeenCalled();
+    it.each([
+      ['default settings', {}],
+      ['a stored research.enabled: false (#540)', { dataAgent: { research: { enabled: false } } }],
+    ])('accepts deep_research with %s', async (_name, stored) => {
+      settings.getSettings.mockResolvedValue(stored);
+      await expect(service.createMessagePair('chat-1', 'Why?', 'user-1', { mode: 'deep_research' })).resolves.toEqual({
+        userMessage: { id: 'u' },
+        assistantMessage: { id: 'a' },
+      });
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      const assistant = prisma.dataChatMessage.create.mock.calls.find((c: any[]) => c[0].data.role === 'assistant')![0];
+      expect(assistant.data.metadata).toEqual({ mode: 'deep_research' });
     });
 
-    it('refuses deep_research by default (the setting is off when absent)', async () => {
-      settings.getSettings.mockResolvedValue({});
-      await expect(service.createMessagePair('chat-1', 'Why?', 'user-1', { mode: 'deep_research' })).rejects.toBeInstanceOf(
-        ResearchDisabledException,
-      );
+    it('accepts deep_research without a settings service', async () => {
+      await build(false);
+      await expect(service.createMessagePair('chat-1', 'Why?', 'user-1', { mode: 'deep_research' })).resolves.toBeDefined();
     });
 
     it('passes allowDisabled through to the availability check alongside the mode (benchmarks)', async () => {
@@ -110,11 +113,10 @@ describe('DataAgentService — Deep research (DA4.15)', () => {
   });
 
   describe('getFeatures', () => {
-    it('reports the research, web search and suggestions switches', async () => {
-      settings.getSettings.mockResolvedValue({ dataAgent: { research: { enabled: true } }, features: { webSearchEnabled: true } });
+    it('reports the web search, suggestions and diagnostics switches, and no research switch (#540)', async () => {
+      settings.getSettings.mockResolvedValue({ dataAgent: { research: { enabled: false } }, features: { webSearchEnabled: true } });
       await expect(service.getFeatures()).resolves.toEqual({
         webSearch: { enabled: true },
-        research: { enabled: true },
         suggestions: { enabled: true },
         diagnostics: { enabled: true },
       });
@@ -130,18 +132,6 @@ describe('DataAgentService — Deep research (DA4.15)', () => {
       expect((await service.getFeatures()).diagnostics).toEqual({ enabled: true });
       settings.getSettings.mockRejectedValueOnce(new Error('down'));
       expect((await service.getFeatures()).diagnostics).toEqual({ enabled: true });
-    });
-
-    it('reports research off by default and when the settings cannot be read', async () => {
-      settings.getSettings.mockResolvedValueOnce({});
-      expect((await service.getFeatures()).research.enabled).toBe(false);
-      settings.getSettings.mockRejectedValueOnce(new Error('down'));
-      expect((await service.getFeatures()).research.enabled).toBe(false);
-    });
-
-    it('treats research as off without a settings service', async () => {
-      await build(false);
-      await expect(service.isResearchEnabled()).resolves.toBe(false);
     });
   });
 

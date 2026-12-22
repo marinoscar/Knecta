@@ -8,15 +8,17 @@
  *
  * Path: install the knecta-fixture suite (the ontology, its curated business
  * layer and the warehouse), switch the ontology on for the Data Agent, then
- *  1. Deep research off: 409 RESEARCH_DISABLED on POST messages
- *  2. switch it on through PATCH /api/system-settings; GET /features shows it
+ *  1. a `research.enabled: false` stored before #540 does not refuse a Deep
+ *     research message; GET /features has no research switch
+ *  2. PATCH /api/system-settings drops that key and keeps the caps
  *  3. chat, message with mode deep_research, stream the SSE to the end: the
  *     message holds a report with findings, evidence, executed queries with
  *     rows, budget usage and a caveats list
  *  4. GET /chats/:id returns the same thing; the audit event has the mode
  *  5. a second run is stopped with "Answer now" (202) and still yields a report
  *  6. MCP ask_question with mode deep_research returns the report
- *  7. no question text, sub-question text or SQL reached a log line
+ *  7. the same with the old key stored again
+ *  8. no question text, sub-question text or SQL reached a log line
  *
  * Opt-in: runs only when BENCHMARK_E2E_IT=1. Needs a migrated, throwaway
  * Knecta database (POSTGRES_*, a user that can create databases and roles),
@@ -47,7 +49,6 @@ import { SuiteRegistry } from '../src/benchmarks/suites/suite-registry';
 import { SuiteInstallService } from '../src/benchmarks/suites/suite-install.service';
 import { DataAgentAgentService } from '../src/data-agent/agent/agent.service';
 import { McpServerService } from '../src/mcp/mcp-server.service';
-import { SystemSettingsService } from '../src/settings/system-settings/system-settings.service';
 
 const enabled = process.env.BENCHMARK_E2E_IT === '1';
 const describeIf = enabled ? describe : describe.skip;
@@ -296,7 +297,6 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
   let prisma: PrismaService;
   let suites: SuiteInstallService;
   let fake: FakeResearchLlm;
-  let settings: SystemSettingsService;
   let userId: string;
   let roleId: string;
   let token: string;
@@ -401,6 +401,19 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     expect(res.status).toBe(200);
   }
 
+  /** The system settings row as stored, before any resolving. */
+  async function storedSettingsRow() {
+    const row = await prisma.systemSettings.findFirstOrThrow({ where: { key: 'global' } });
+    return { id: row.id, value: row.value as any };
+  }
+
+  /** Writes `research.enabled: false` into the stored row, as a deployment from before #540 can hold it. */
+  async function storeOldSwitchOff() {
+    const { id, value } = await storedSettingsRow();
+    const dataAgent = { ...value.dataAgent, research: { ...value.dataAgent?.research, enabled: false } };
+    await prisma.systemSettings.update({ where: { id }, data: { value: { ...value, dataAgent } } });
+  }
+
   beforeAll(async () => {
     process.env.BENCHMARK_DB_NAME = BENCH_DB;
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
@@ -418,7 +431,6 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     prisma = app.get(PrismaService);
     suites = app.get(SuiteInstallService);
     suites.pollMs = 200;
-    settings = app.get(SystemSettingsService);
 
     // The reference SQL of the two sub-questions, by question text
     const loaded = app.get(SuiteRegistry).load(KEY);
@@ -486,7 +498,7 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
   afterAll(async () => {
     restoreWrites.forEach((restore) => restore());
     if (!app) return;
-    await setResearch({ enabled: false, maxParallel: 3 }).catch(() => undefined);
+    await setResearch({ maxParallel: 3 }).catch(() => undefined);
     await cleanSuite().catch(() => undefined);
     await prisma.dataChat.deleteMany({ where: { id: { in: chatIds } } });
     await prisma.auditEvent.deleteMany({ where: { actorUserId: userId } });
@@ -496,8 +508,8 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
   });
 
   it('1. installs the fixture suite and makes its ontology available to the Data Agent', async () => {
-    // Research is off in this database, whatever an earlier run left
-    await setResearch({ enabled: false, maxParallel: 3 });
+    // Known caps in this database, whatever an earlier run left
+    await setResearch({ maxParallel: 3 });
 
     const accepted = await api('POST', `/benchmarks/suites/${KEY}/install`);
     expect(accepted.status).toBe(202);
@@ -521,33 +533,30 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     captureLogs(); // from here on, every log line is checked in the last test
   });
 
-  it('2. refuses a Deep research message with 409 RESEARCH_DISABLED while the switch is off', async () => {
+  it('2. accepts a Deep research message with an old research.enabled: false stored (#540)', async () => {
+    await storeOldSwitchOff();
     const features = await api('GET', '/data-agent/features');
     expect(features.status).toBe(200);
-    expect(features.data.research.enabled).toBe(false);
+    expect(features.data).not.toHaveProperty('research');
 
-    const chatId = await createChat('research e2e: disabled');
-    const refused = await sendMessage(chatId, QUESTION_HTTP, 'deep_research');
-    expect(refused.status).toBe(409);
-    expect(JSON.stringify(refused.body)).toContain('RESEARCH_DISABLED');
-    // Nothing was stored for the refused message
-    const messages = await prisma.dataChatMessage.count({ where: { chatId } });
-    expect(messages).toBe(0);
-    expect(fake.calls).toBe(0);
+    const chatId = await createChat('research e2e: old switch');
+    const sent = await sendMessage(chatId, QUESTION_HTTP, 'deep_research');
+    expect(sent.status).toBe(201);
+    expect(sent.data.assistantMessage.metadata).toEqual({ mode: 'deep_research' });
 
-    // A Standard message is not affected by the switch
-    const standard = await sendMessage(chatId, 'How many customers do we have?', 'standard');
+    // No mode still means Standard
+    const standard = await api('POST', `/data-agent/chats/${chatId}/messages`, { content: 'How many customers do we have?' });
     expect(standard.status).toBe(201);
+    expect(standard.data.assistantMessage.metadata).toEqual({});
+    expect(fake.calls).toBe(0);
   });
 
-  it('3. the switch is turned on through system settings and the features endpoint shows it', async () => {
-    await setResearch({ enabled: true });
-    const stored: any = await settings.getSettings();
-    expect(stored.dataAgent.research.enabled).toBe(true);
-
-    const features = await api('GET', '/data-agent/features');
-    expect(features.status).toBe(200);
-    expect(features.data.research.enabled).toBe(true);
+  it('3. the next settings change drops the old key and keeps the caps', async () => {
+    expect((await storedSettingsRow()).value.dataAgent.research.enabled).toBe(false);
+    await setResearch({ maxParallel: 3 });
+    const { value } = await storedSettingsRow();
+    expect(value.dataAgent.research).not.toHaveProperty('enabled');
+    expect(value.dataAgent.research).toMatchObject({ maxParallel: 3, maxQueries: expect.any(Number), budgetUsd: expect.any(Number) });
   });
 
   it('4. a Deep research message streams to completion with a report, evidence and executed queries', async () => {
@@ -750,8 +759,8 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     expect(JSON.stringify(tool!.meta)).not.toContain('marker charlie');
   });
 
-  it('8. MCP ask_question with mode deep_research is refused with RESEARCH_DISABLED while the switch is off', async () => {
-    await setResearch({ enabled: false });
+  it('8. MCP ask_question with mode deep_research is accepted with an old research.enabled: false stored (#540)', async () => {
+    await storeOldSwitchOff();
     const permissions = ['ontologies:read', 'data_agent:read', 'data_agent:write'];
     const server = app.get(McpServerService).createServer({
       user: { id: userId, email: 'research-e2e', roles: [], permissions, isActive: true } as any,
@@ -767,14 +776,16 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     const client = new McpClient({ name: 'research-e2e', version: '1.0.0' });
     await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
     try {
-      const before = fake.calls;
       const result: any = await client.callTool({
         name: 'ask_question',
         arguments: { ontologyId, question: QUESTION_MCP, mode: 'deep_research' },
       });
-      expect(result.isError).toBe(true);
-      expect(JSON.stringify(result.content)).toContain('RESEARCH_DISABLED');
-      expect(fake.calls).toBe(before);
+      expect(result.isError).not.toBe(true);
+      const out = result.structuredContent;
+      chatIds.push(out.chatId);
+      expect(out.status).toBe('complete');
+      expect(out.mode).toBe('deep_research');
+      expect(out.report.findings).toHaveLength(2);
     } finally {
       await client.close().catch(() => undefined);
       await server.close().catch(() => undefined);
