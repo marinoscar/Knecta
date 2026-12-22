@@ -14,6 +14,8 @@ import { DataAgentAgentService } from './agent/agent.service';
 import { AnswerFeedbackService } from './feedback/answer-feedback.service';
 import { ResearchRunRegistry } from './agent/research/run-registry';
 import { DiagnosticsService } from './diagnostics/diagnostics.service';
+import { DiagnosticsExportService } from './diagnostics/diagnostics-export.service';
+import { DiagnosticsController } from './diagnostics/diagnostics.controller';
 import {
   AnswerFeedbackController,
   AnswerFeedbackReviewController,
@@ -35,10 +37,19 @@ import {
     AgentStreamController,
     AnswerFeedbackController,
     AnswerFeedbackReviewController,
+    DiagnosticsController,
   ],
   // ResearchRunRegistry (DA4.15): the in-process Deep research runs, for "Answer now"
   // DiagnosticsService (DIAG.2, #516): builds diagnostic bundles; its callers check access
-  providers: [DataAgentService, DataAgentAgentService, AnswerFeedbackService, ResearchRunRegistry, DiagnosticsService],
+  // DiagnosticsExportService (DIAG.3, #517): the owner's downloads (switch, ownership, audit)
+  providers: [
+    DataAgentService,
+    DataAgentAgentService,
+    AnswerFeedbackService,
+    ResearchRunRegistry,
+    DiagnosticsService,
+    DiagnosticsExportService,
+  ],
   exports: [DataAgentService, DataAgentAgentService, DiagnosticsService],
 })
 export class DataAgentModule {}
