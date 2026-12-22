@@ -1,10 +1,11 @@
 import { Divider } from '@mui/material';
 
 import { AgentConfigSettings } from '../../components/admin/AgentConfigSettings';
+import { DiagnosticsSettingsForm } from '../../components/admin/DiagnosticsSettingsForm';
 import { LiveActivitySettingsForm } from '../../components/admin/LiveActivitySettingsForm';
 import { SystemSettingsFrame } from './SystemSettingsFrame';
 
-/** `/admin/settings/agents`: per-provider parameters of the two agents, each under its own h6 title, and the Data Agent's live activity. */
+/** `/admin/settings/agents`: per-provider parameters of the two agents, each under its own h6 title, and the Data Agent's live activity and diagnostics. */
 export default function AgentConfigPage() {
   return (
     <SystemSettingsFrame path="/admin/settings/agents">
@@ -23,6 +24,13 @@ export default function AgentConfigPage() {
             llm={settings.dataAgent?.llm}
             // Only these two blocks: the API merges them key by key over the stored Data Agent settings.
             onSave={(value) => save('dataAgent', value)}
+            disabled={disabled}
+          />
+          <Divider sx={{ my: 4 }} />
+          <DiagnosticsSettingsForm
+            settings={settings.dataAgent?.diagnostics}
+            // Only this block: the API merges it key by key over the stored Data Agent settings.
+            onSave={(diagnostics) => save('dataAgent', { diagnostics })}
             disabled={disabled}
           />
           <Divider sx={{ my: 4 }} />
