@@ -152,12 +152,11 @@ export interface BenchmarksSystemSettings {
 }
 
 /**
- * Deep research mode (epic #333, DRD.1 #447): `dataAgent.research` in the
+ * Limits of a Deep research run (epic #333, DRD.1 #447): `dataAgent.research` in the
  * system settings. Ranges and defaults follow `researchSettingsSchema` in
  * apps/api/src/common/schemas/settings.schema.ts.
  */
 export interface ResearchSettings {
-  enabled: boolean;
   maxSubQuestions: number;
   maxQueries: number;
   maxLlmCalls: number;
@@ -943,8 +942,6 @@ export type AgentMode = 'standard' | 'deep_research';
 /** `GET /api/data-agent/features`: switches the chat needs (any user with `data_agent:read`). */
 export interface DataAgentFeatures {
   webSearch: { enabled: boolean };
-  /** `dataAgent.research.enabled`: hide the Deep research toggle when false. */
-  research: { enabled: boolean };
   suggestions: { enabled: boolean };
   /** `dataAgent.diagnostics.enabled` (DIAG.3): hide the diagnostics downloads when false. Absent on an older API: off. */
   diagnostics?: { enabled: boolean };

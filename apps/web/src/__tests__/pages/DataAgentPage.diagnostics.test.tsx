@@ -20,7 +20,7 @@ vi.mock('../../services/api', () => ({
   getHomeSummary: vi.fn(),
   getDataChats: vi.fn(),
   getDataAgentFeatures: vi.fn(() =>
-    Promise.resolve({ webSearch: { enabled: false }, research: { enabled: false }, suggestions: { enabled: true } }),
+    Promise.resolve({ webSearch: { enabled: false }, suggestions: { enabled: true } }),
   ),
 }));
 // The thread and the panel are tested on their own; the frame is under test here.
@@ -161,7 +161,6 @@ afterEach(() => {
 
 const features = (diagnostics?: { enabled: boolean }) => ({
   webSearch: { enabled: false },
-  research: { enabled: false },
   suggestions: { enabled: true },
   ...(diagnostics && { diagnostics }),
 });

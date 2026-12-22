@@ -7,14 +7,12 @@ import { CHAT_COLUMN_MAX_WIDTH, CHAT_COLUMN_PX } from './layout';
 /** Stands in for the chat's ontology id when the caller does not pass one: the scope is fixed anyway. */
 const CURRENT_CHAT_SCOPE = 'current-chat';
 
-/** Offered when Deep research is switched on (`research.enabled` of GET /api/data-agent/features, #349). */
+/** The answer modes a question can be asked in; Standard is preselected. */
 const CHAT_MODES: AgentMode[] = ['standard', 'deep_research'];
 
 interface ChatInputProps {
   /** `mode` is sent with the question (DA4.16); Standard unless the person chose Deep research. */
   onSend: (content: string, mode: AgentMode) => void;
-  /** `research.enabled` from GET /api/data-agent/features: the mode control is hidden when false. */
-  researchAvailable?: boolean;
   isStreaming: boolean;
   disabled?: boolean;
   webSearchEnabled?: boolean;
@@ -45,7 +43,6 @@ export function ChatInput({
   providers,
   selectedProvider = null,
   onProviderChange,
-  researchAvailable = false,
 }: ChatInputProps) {
   const scopeId = ontologyId ?? CURRENT_CHAT_SCOPE;
 
@@ -108,7 +105,7 @@ export function ChatInput({
           ontologies={ontologyName ? [{ id: scopeId, name: ontologyName }] : []}
           ontologyId={scopeId}
           onSubmit={(q) => onSend(q.text, q.mode)}
-          modes={researchAvailable ? CHAT_MODES : undefined}
+          modes={CHAT_MODES}
           busy={isStreaming}
           onStop={onStop}
           disabled={disabled}

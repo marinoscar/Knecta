@@ -27,7 +27,7 @@ describe('ChatInput', () => {
         <ChatInput onSend={mockOnSend} isStreaming={false} />
       );
 
-      const sendButton = screen.getByRole('button');
+      const sendButton = screen.getByRole('button', { name: 'Ask' });
       expect(sendButton).toBeInTheDocument();
     });
   });
@@ -57,7 +57,7 @@ describe('ChatInput', () => {
       const input = screen.getByPlaceholderText('Ask a question about your data...');
       await user.type(input, 'Test question');
 
-      const sendButton = screen.getByRole('button');
+      const sendButton = screen.getByRole('button', { name: 'Ask' });
       await user.click(sendButton);
 
       expect(mockOnSend).toHaveBeenCalledWith('Test question', 'standard');
@@ -72,7 +72,7 @@ describe('ChatInput', () => {
 
       const input = screen.getByPlaceholderText('Ask a question about your data...');
       await user.type(input, 'Test question');
-      await user.click(screen.getByRole('button'));
+      await user.click(screen.getByRole('button', { name: 'Ask' }));
 
       expect(input).toHaveValue('');
     });
@@ -122,7 +122,7 @@ describe('ChatInput', () => {
       );
 
       // Send button should be disabled when input is empty
-      const sendButton = screen.getByRole('button');
+      const sendButton = screen.getByRole('button', { name: 'Ask' });
       expect(sendButton).toBeDisabled();
 
       // Verify onSend was never called
@@ -154,7 +154,7 @@ describe('ChatInput', () => {
         <ChatInput onSend={mockOnSend} isStreaming={true} />
       );
 
-      const sendButton = screen.getByRole('button');
+      const sendButton = screen.getByRole('button', { name: 'Ask' });
       expect(sendButton).toBeDisabled();
     });
 
@@ -163,7 +163,7 @@ describe('ChatInput', () => {
         <ChatInput onSend={mockOnSend} isStreaming={false} />
       );
 
-      const sendButton = screen.getByRole('button');
+      const sendButton = screen.getByRole('button', { name: 'Ask' });
       expect(sendButton).toBeDisabled();
     });
 
@@ -177,7 +177,7 @@ describe('ChatInput', () => {
       const input = screen.getByPlaceholderText('Ask a question about your data...');
       await user.type(input, 'Test');
 
-      const sendButton = screen.getByRole('button');
+      const sendButton = screen.getByRole('button', { name: 'Ask' });
       expect(sendButton).not.toBeDisabled();
     });
   });
@@ -346,18 +346,11 @@ describe('ChatInput', () => {
     });
   });
 
-  // #349's toggle now lives in the shared composer (HOME.10): ChatInput passes
-  // `modes` to AskComposer while Deep research is on.
+  // #349's toggle now lives in the shared composer (HOME.10): ChatInput always
+  // passes `modes` to AskComposer (#540).
   describe('Standard / Deep research in the composer (DA4.16, HOME.10)', () => {
-    it('is absent while Deep research is off', () => {
-      render(<ChatInput onSend={mockOnSend} isStreaming={false} />);
-      expect(screen.queryByRole('group', { name: 'Answer mode' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Deep research' })).not.toBeInTheDocument();
-      expect(screen.queryByText(MODE_HINT.deep_research)).not.toBeInTheDocument();
-    });
-
     it('starts on Standard, with the Standard hint', () => {
-      render(<ChatInput onSend={mockOnSend} isStreaming={false} researchAvailable />);
+      render(<ChatInput onSend={mockOnSend} isStreaming={false} />);
       expect(screen.getByRole('group', { name: 'Answer mode' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Standard' })).toHaveAttribute('aria-pressed', 'true');
       expect(screen.getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'false');
@@ -367,7 +360,7 @@ describe('ChatInput', () => {
 
     it('shows the Deep research hint once it is chosen', async () => {
       const user = userEvent.setup();
-      render(<ChatInput onSend={mockOnSend} isStreaming={false} researchAvailable />);
+      render(<ChatInput onSend={mockOnSend} isStreaming={false} />);
       await user.click(screen.getByRole('button', { name: 'Deep research' }));
       expect(screen.getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'true');
       expect(screen.getByText(MODE_HINT.deep_research)).toBeInTheDocument();
@@ -377,7 +370,7 @@ describe('ChatInput', () => {
 
     it('sends the chosen mode and returns to Standard after sending', async () => {
       const user = userEvent.setup();
-      render(<ChatInput onSend={mockOnSend} isStreaming={false} researchAvailable />);
+      render(<ChatInput onSend={mockOnSend} isStreaming={false} />);
       await user.click(screen.getByRole('button', { name: 'Deep research' }));
       await user.type(screen.getByRole('textbox'), 'Why did cost rise?{Enter}');
       expect(mockOnSend).toHaveBeenCalledWith('Why did cost rise?', 'deep_research');
@@ -390,13 +383,13 @@ describe('ChatInput', () => {
 
     it('is keyboard accessible', async () => {
       const user = userEvent.setup();
-      render(<ChatInput onSend={mockOnSend} isStreaming={false} researchAvailable />);
+      render(<ChatInput onSend={mockOnSend} isStreaming={false} />);
       screen.getByRole('button', { name: 'Deep research' }).focus();
       await user.keyboard('{Enter}');
       expect(screen.getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'true');
     });
 
-    it('sends Standard when the control is hidden', async () => {
+    it('sends Standard when no mode was chosen', async () => {
       const user = userEvent.setup();
       render(<ChatInput onSend={mockOnSend} isStreaming={false} />);
       await user.type(screen.getByRole('textbox'), 'Hello{Enter}');
@@ -404,7 +397,7 @@ describe('ChatInput', () => {
     });
 
     it('is the only mode control: no separate toggle under the box', () => {
-      render(<ChatInput onSend={mockOnSend} isStreaming={false} researchAvailable />);
+      render(<ChatInput onSend={mockOnSend} isStreaming={false} />);
       expect(screen.getAllByRole('group', { name: 'Answer mode' })).toHaveLength(1);
       expect(screen.queryByTestId('mode-control')).not.toBeInTheDocument();
       expect(screen.queryByTestId('deep-research-hint')).not.toBeInTheDocument();

@@ -953,9 +953,9 @@ const systemSettings = {
   agents: {},
   // Semantic models card (SMQ.21, #484): the domain suggestion, as the API defaults it.
   semanticModel: { domains: { enabled: true, max: 12 } },
-  // Deep research card (DRD.1, #447): switched on, a few limits changed from the defaults.
+  // Deep research card (DRD.1, #447): a few limits changed from the defaults.
   dataAgent: {
-    research: { enabled: true, maxSubQuestions: 6, maxQueries: 24, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 420, maxParallel: 3, budgetUsd: 1.5, intermediateRowCap: 10000 },
+    research: { maxSubQuestions: 6, maxQueries: 24, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 420, maxParallel: 3, budgetUsd: 1.5, intermediateRowCap: 10000 },
     // DA5.1/DA5.2 (#471, #472): live activity and the model call time limit
     activity: { enabled: true, slowCallSeconds: 30, reasoningSummary: { enabled: false } },
     llm: { callTimeoutSeconds: 120 },
@@ -1706,8 +1706,8 @@ async function fillFeedbackForm(p) {
 
 const SHOTS = [
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
-  // HOME.10 (#452): Deep research switched on, so the composer offers the mode; starter questions under the status line.
-  { name: 'home-research', path: '/', research: true, settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  // HOME.10 (#452): the composer offers the Deep research mode; starter questions under the status line.
+  { name: 'home-research', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'home-first-run', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: (method, path) => (method === 'GET' && /\/api\/home\/summary$/.test(path.split('?')[0]) ? HOME_SUMMARY_FIRST_RUN : undefined) },
   { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop'], modes: ['light', 'dark'] },
@@ -1911,12 +1911,12 @@ const SHOTS = [
   { name: 'agent-insights', path: '/agent/ch-6', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: openInsights },
   { name: 'agent-insights-research', path: '/agent/ch-7', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await openInsights(p); await p.getByText('Finding 3', { exact: true }).click(); await p.waitForTimeout(500); await p.getByText(/^This step ran on combined results/).scrollIntoViewIfNeeded(); await p.waitForTimeout(400); } },
   // DA4.18: the feedback row on an answer, the "Not right" form and the ontology's Review tab.
-  // DA4.16 (#349): Deep research switched on (`research` answers the features route with it on).
-  { name: 'agent-research-toggle', path: '/agent/ch-6', research: true, settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: chooseDeepResearch },
-  { name: 'agent-research-running', path: '/agent/ch-8', research: true, stream: 'research', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askResearchQuestion },
-  { name: 'agent-research-report', path: '/agent/ch-9', research: true, settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'research-report-card') },
-  { name: 'agent-research-findings', path: '/agent/ch-9', research: true, settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'report-findings') },
-  { name: 'agent-research-queries', path: '/agent/ch-9', research: true, settle: 1500, viewports: ['desktop'], modes: ['light', 'dark'], action: viewFindingQueries },
+  // DA4.16 (#349): Deep research, always available (#540).
+  { name: 'agent-research-toggle', path: '/agent/ch-6', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: chooseDeepResearch },
+  { name: 'agent-research-running', path: '/agent/ch-8', stream: 'research', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askResearchQuestion },
+  { name: 'agent-research-report', path: '/agent/ch-9', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'research-report-card') },
+  { name: 'agent-research-findings', path: '/agent/ch-9', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'report-findings') },
+  { name: 'agent-research-queries', path: '/agent/ch-9', settle: 1500, viewports: ['desktop'], modes: ['light', 'dark'], action: viewFindingQueries },
   { name: 'agent-feedback', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: scrollToFeedback },
   { name: 'agent-feedback-form', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: fillFeedbackForm },
   { name: 'ontology-review', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500 },
@@ -1928,7 +1928,7 @@ const SHOTS = [
   { name: 'agent-activity-log', path: '/agent/ch-1', stream: 'activity', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askForActivity('14 lines so far', { open: true }) },
   { name: 'agent-activity-slow', path: '/agent/ch-1', stream: 'activity-slow', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askForActivity('attempt 2 of 2', { open: true }) },
   { name: 'agent-activity-done', path: '/agent/ch-1', stream: 'activity-done', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askForActivity('Answered in') },
-  { name: 'agent-activity-research', path: '/agent/ch-8', research: true, stream: 'research-activity', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askResearchActivity },
+  { name: 'agent-activity-research', path: '/agent/ch-8', stream: 'research-activity', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askResearchActivity },
   // DA4.23 (#357): the answered message with its folded progress feed, and a result table that scrolls in its own box.
   { name: 'agent-answered', path: '/agent/ch-1', stream: 'done', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['light', 'dark'], action: askAndWaitForAnswer },
   // The Insights panel as a full-height sheet on a phone.
@@ -2047,9 +2047,8 @@ try {
           const req = route.request();
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
-          // Deep research (DA4.16) is off unless the shot turns it on, as in the product
           if (/\/data-agent\/features$/.test(path)) {
-            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, research: { enabled: Boolean(shot.research) }, suggestions: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false } } } });
+            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, suggestions: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false } } } });
           }
           const own = shot.mock?.(req.method(), new URL(req.url()).pathname);
           if (own) return route.fulfill(own);
