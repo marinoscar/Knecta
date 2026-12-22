@@ -586,4 +586,27 @@ describe('planMappingRepair (#508)', () => {
     expect(names).not.toContain('ProductName');
     expect(names).toHaveLength(5);
   });
+
+  it('maps an attribute whose stored role is a built-in value type', () => {
+    const semanticModel = { semantic_model: [{ name: 'm', datasets: [{ name: 'things', primary_key: ['id'], fields: [{ name: 'id' }, { name: 'label' }] }] }] };
+    const seed = seedBusinessModel({ semanticModel, ontologyName: 'X' });
+    const layer: Stored[] = seed.ontology.concepts
+      .filter((c) => c.name !== 'ThingLabel')
+      .map((c) => ({ document: JSON.parse(JSON.stringify(c)) as ConceptDocument, mapping: null }));
+    const label = stored(layer, 'Thing').document.relationships!.find((r) => r.name === 'label')!;
+    label.roles = [{ concept: 'String' }];
+    label.verbalizes = ['{Thing} has {String}'];
+
+    const result = plan(layer, semanticModel);
+    expect(result.skipped).toEqual([]);
+    expect(result.repairs.map((r) => [r.concept, r.dataset, r.keySource])).toEqual([['Thing', 'things', 'primary_key']]);
+    const children = result.repairs[0].mapping.link_mappings![0].children!;
+    expect(children.find((c) => c.relationship === 'label')!.object_mapping).toEqual({ concept: 'String', expression: 'things.label' });
+    const { problems } = validateBusinessModel({
+      ontology: { name: 'X', concepts: layer.map((c) => c.document) },
+      mapping: { ...seed.mapping, concept_mappings: result.repairs.map((r) => r.mapping) },
+      semanticModel,
+    });
+    expect(problems.filter((p) => p.severity === 'error')).toEqual([]);
+  });
 });

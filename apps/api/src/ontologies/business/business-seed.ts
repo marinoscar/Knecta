@@ -701,7 +701,7 @@ export function planMappingRepair(input: {
       const rel = lm.relationship !== undefined ? own.get(lm.relationship) : undefined;
       // The stored relationship says which concept it leads to (a value type may have been renamed).
       const leadsTo = lastRoleConcept(rel);
-      if (!rel || leadsTo === undefined || !stored.has(leadsTo)) {
+      if (!rel || leadsTo === undefined || !(stored.has(leadsTo) || BUILT_IN_CONCEPTS.includes(leadsTo))) {
         matches = false;
         return lm;
       }
