@@ -76,9 +76,10 @@ In short: a router reads the grounded context and, for a simple question, writes
 ## Deep research
 
 <p align="center">
-  <a href="docs/specs/DATA_AGENT_RESEARCH.md"><img src="docs/ux/screenshots/web-agent-research-report-desktop-dark.png" alt="Deep research report with a summary and findings marked confirmed or inconclusive, each with its evidence and queries" width="80%"></a>
+  <a href="docs/specs/DATA_AGENT_RESEARCH.md"><img src="docs/ux/screenshots/web-agent-research-report-desktop-dark.png" alt="Deep research report with a summary and findings marked confirmed or inconclusive, each with its evidence and queries" width="49%"></a>
+  <a href="docs/specs/DATA_AGENT_RESEARCH.md"><img src="docs/ux/screenshots/web-agent-research-running-desktop-dark.png" alt="Deep research run in progress with its sub-questions, query count and the Answer now button" width="49%"></a>
   <br>
-  <sub>A research report: the summary, then each finding with its status and evidence.</sub>
+  <sub>The finished report, and a run in progress.</sub>
 </p>
 
 For questions one query cannot answer, such as why a number changed.

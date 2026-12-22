@@ -769,7 +769,7 @@ Pack, `apps/api/src/benchmarks/packs/knecta-fixture/`:
 | `schema.sql` | 13 tables: two fact tables sharing dimensions (`order_items`, `inventory`), a bridge table (`product_promotions`), two relationships between `orders` and `dim_date` (order date, ship date) and between `stores` and `employees` (works at, manages), state codes stored as `CA` |
 | `data.ts` | Deterministic seed data (fixed-seed generator, about 3,700 rows, loads in seconds) |
 | `osi-model.ts` | Hand-written OSI semantic model: synonyms, relationships (many side to one side), 7 metrics. It goes through the normal ontology creation path |
-| `questions.yaml` | 83 questions in 12 categories with `referenceSql` (76 in the first 10 categories, at least 6 each; `empty_result` has 3 and `information` has 4) |
+| `questions.yaml` | 101 questions in 13 categories, 87 of them with `referenceSql` (76 in the first 10 categories, at least 6 each; `empty_result` has 3, `information` has 4 and `research` has 18) |
 | `verified-queries.yaml` | 8 verified examples, paraphrases of benchmark questions (DA2.15) |
 | `value-phrases.yaml` | 16 labelled phrases (phrase in a question, field and stored value) for the value-index component check |
 
