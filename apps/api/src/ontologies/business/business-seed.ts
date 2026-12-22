@@ -11,11 +11,13 @@
  * | `primary_key` | `identify_by` naming the key attribute(s); `OneToOne` when the key is one field |
  * | Relationship (`from` many, `to` one) | A link on the `from` concept, `ManyToOne`, `"{From} relates to {To}"` (no verb is invented); a self-relationship gets a role name |
  * | Metric | Nothing: KPIs stay in the semantic model |
+ * | Dataset domain (Knecta extension data, SMQ.19) | `knecta:domain` on the entity concept; a dataset without a domain gives none, and value types never get one |
  * | Mapping | One concept mapping per keyed dataset: object mapping from the key, one link mapping with a child per field and per relationship. A dataset without a key gets no mapping |
  */
 import { expressionFieldRefs } from './business-expressions';
 import { buildMappingDocument } from './business-rows';
 import { datasetLabel, knectaValue } from '../../semantic-models/agent/osi/knecta-extensions';
+import { readDomains } from '../../semantic-models/domains/domain-document';
 import {
   BUILT_IN_CONCEPTS,
   KNECTA_ANNOTATION,
@@ -67,6 +69,8 @@ interface Dataset {
   description?: string;
   synonyms: string[];
   primaryKey: string[];
+  /** Business domain of the dataset in the semantic model (SMQ.19), if any. */
+  domain?: string;
   fields: Array<{ name: string; label?: string; description?: string; synonyms: string[]; dataType?: string }>;
 }
 
@@ -232,6 +236,8 @@ function readModel(model: unknown): { datasets: Dataset[]; relationships: Relati
   const relationships: Relationship[] = [];
   const seen = new Set<string>();
   let description: string | undefined;
+  // Domains are extension data of the document's first definition (SMQ.19, #482)
+  const domainOf = readDomains(model).assignments;
   for (const def of defs) {
     description ??= str(def.description);
     for (const raw of Array.isArray(def.datasets) ? (def.datasets as SmDataset[]) : []) {
@@ -261,6 +267,7 @@ function readModel(model: unknown): { datasets: Dataset[]; relationships: Relati
         description: str(raw.description),
         synonyms: synonymsOf(raw.ai_context),
         primaryKey: strings(raw.primary_key),
+        domain: def === defs[0] && Object.prototype.hasOwnProperty.call(domainOf, name) ? str(domainOf[name].domain) : undefined,
         fields,
       });
     }
@@ -282,6 +289,13 @@ function readModel(model: unknown): { datasets: Dataset[]; relationships: Relati
     }
   }
   return { datasets, relationships, description };
+}
+
+/** Domain of each dataset of the semantic model that has one, keyed by the lower-cased dataset name. */
+export function datasetDomains(semanticModel: unknown): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const d of readModel(semanticModel).datasets) if (d.domain) out.set(d.name.toLowerCase(), d.domain);
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -459,6 +473,7 @@ export function seedBusinessModel(input: SeedInput): SeedResult {
 
     const annotations: Record<string, unknown> = { [KNECTA_ANNOTATION.displayName]: ds.label ?? humanize(ds.name) };
     if (ds.synonyms.length > 0) annotations[KNECTA_ANNOTATION.synonyms] = ds.synonyms;
+    if (ds.domain) annotations[KNECTA_ANNOTATION.domain] = ds.domain;
     concepts.push({
       name: p.concept,
       type: 'EntityType',
@@ -559,4 +574,72 @@ export function findMappingGaps(mappings: ConceptMapping[], semanticModel: unkno
     if (missingDatasets.length > 0 || missingFields.length > 0) gaps.push({ concept: cm.concept, missingDatasets, missingFields });
   }
   return gaps;
+}
+
+// ---------------------------------------------------------------------------
+// Domains for concepts that have none (SMQ.20, #483)
+// ---------------------------------------------------------------------------
+
+/**
+ * The domain a concept takes from its data: the domain of the one dataset its
+ * object mapping reads (`domains` from `datasetDomains`). Undefined without a
+ * mapping, with several datasets, or when the dataset has no domain.
+ */
+export function mappedDatasetDomain(mapping: ConceptMapping | null | undefined, domains: Map<string, string>): string | undefined {
+  if (!mapping) return undefined;
+  const datasets = [...new Set(mappingFieldRefs(mapping, 'object').map((r) => r.dataset.toLowerCase()))];
+  return datasets.length === 1 ? domains.get(datasets[0]) : undefined;
+}
+
+export interface DomainFillPlan {
+  /** Concept name -> the domain of its one mapped dataset. */
+  assign: Record<string, string>;
+  /** Entity concepts that already have a domain (never changed). */
+  alreadyAssigned: number;
+  /** Entity concepts without a domain whose mapping gives none: no mapping, several datasets, or a dataset without a domain. */
+  noDatasetDomain: number;
+  /** Entity concepts left alone because a person may have edited them (`onlySeededDrafts`). */
+  notSeededDraft: number;
+}
+
+/**
+ * Which entity concepts without a domain can take the domain of their
+ * dataset: a concept whose object mapping reads exactly one dataset, when
+ * that dataset has a domain in the semantic model. Pure and deterministic. A
+ * domain that differs from one the layer already uses only by letter case
+ * takes the layer's spelling.
+ */
+export function planDomainFill(
+  concepts: Array<{ document: ConceptDocument; mapping: ConceptMapping | null; origin?: string; reviewStatus?: string }>,
+  semanticModel: unknown,
+  options: { onlySeededDrafts?: boolean } = {},
+): DomainFillPlan {
+  const domains = datasetDomains(semanticModel);
+  const domainOf = (doc: ConceptDocument) => str(isObject(doc.annotations) ? doc.annotations[KNECTA_ANNOTATION.domain] : undefined);
+  const spelling = new Map<string, string>();
+  for (const c of concepts) {
+    const d = domainOf(c.document);
+    if (d && !spelling.has(d.toLowerCase())) spelling.set(d.toLowerCase(), d);
+  }
+  const plan: DomainFillPlan = { assign: {}, alreadyAssigned: 0, noDatasetDomain: 0, notSeededDraft: 0 };
+  for (const c of concepts) {
+    if (c.document.type !== 'EntityType') continue;
+    if (domainOf(c.document)) {
+      plan.alreadyAssigned += 1;
+      continue;
+    }
+    if (options.onlySeededDrafts && !(c.origin === 'seeded' && c.reviewStatus === 'draft')) {
+      plan.notSeededDraft += 1;
+      continue;
+    }
+    const domain = mappedDatasetDomain(c.mapping, domains);
+    if (!domain) {
+      plan.noDatasetDomain += 1;
+      continue;
+    }
+    const name = spelling.get(domain.toLowerCase()) ?? domain;
+    spelling.set(domain.toLowerCase(), name);
+    plan.assign[c.document.name] = name;
+  }
+  return plan;
 }
