@@ -10,6 +10,8 @@ import {
   DOT_CELL,
   DOT_MAX,
   NAMES_DEFAULT_MAX,
+  NARROW_FLOW_INDENT,
+  NARROW_MAX_CONCEPTS,
   OVERVIEW_ARRANGES,
   OVERVIEW_SHOWS,
   PILL,
@@ -17,6 +19,7 @@ import {
   computeOverviewLayout,
   defaultShow,
   gridDims,
+  isNarrowOverview,
   overviewBounds,
   overviewCell,
   overviewLinkCounts,
@@ -68,9 +71,16 @@ const fixtures: Array<[string, BusinessOverview]> = [
   ['3,000 concepts in 12 domains', largeOverview()],
 ];
 
-describe.each(fixtures)('overview layout of %s', (_label, overview) => {
+/** A desktop canvas, and a phone's (narrower than tall). */
+const aspects: Array<[string, number]> = [
+  ['16:9', 16 / 9],
+  ['390:600', 390 / 600],
+];
+const cases = fixtures.flatMap(([label, overview]) => aspects.map(([name, aspect]) => [label, name, overview, aspect] as const));
+
+describe.each(cases)('overview layout of %s on a %s canvas', (_label, _name, overview, aspect) => {
   it.each(combos)('$arrange with $show: no boxes intersect, concepts stay in their block, deterministic', ({ arrange, show }) => {
-    const layout = computeOverviewLayout(overview, 16 / 9, { arrange, show });
+    const layout = computeOverviewLayout(overview, aspect, { arrange, show });
     const n = overview.names.length;
     expect(layout.x).toHaveLength(n);
     expect([...layout.x, ...layout.y].every(Number.isFinite)).toBe(true);
@@ -96,7 +106,78 @@ describe.each(fixtures)('overview layout of %s', (_label, overview) => {
       for (const b of layout.blocks) expect(b.count).toBe(overview.domain.filter((d) => d === b.domain).length);
     }
 
-    expect(computeOverviewLayout(overview, 16 / 9, { arrange, show })).toEqual(layout);
+    expect(layout.narrow).toBe(isNarrowOverview(n, aspect, show));
+    expect(computeOverviewLayout(overview, aspect, { arrange, show })).toEqual(layout);
+  });
+});
+
+describe('overview layout on a canvas narrower than tall', () => {
+  const portrait = 390 / 600;
+  const readable = OVERVIEW_SHOWS.filter((show) => show !== 'dots');
+
+  it('is narrow only for pills and cards, up to 60 concepts, on a portrait canvas', () => {
+    expect(NARROW_MAX_CONCEPTS).toBe(60);
+    expect(isNarrowOverview(13, portrait, 'names')).toBe(true);
+    expect(isNarrowOverview(13, portrait, 'attributes')).toBe(true);
+    expect(isNarrowOverview(60, 0.9, 'names')).toBe(true);
+    expect(isNarrowOverview(13, portrait, 'dots')).toBe(false);
+    expect(isNarrowOverview(61, portrait, 'names')).toBe(false);
+    expect(isNarrowOverview(3000, portrait, 'attributes')).toBe(false);
+    expect(isNarrowOverview(13, 1, 'names')).toBe(false);
+    expect(isNarrowOverview(13, 16 / 9, 'names')).toBe(false);
+    expect(isNarrowOverview(0, portrait, 'names')).toBe(false);
+  });
+
+  it.each(readable.flatMap((show) => (['domain', 'grid'] as const).map((arrange) => ({ arrange, show }))))(
+    '$arrange with $show: one concept per row, the blocks one under another',
+    ({ arrange, show }) => {
+      const layout = computeOverviewLayout(ownerOverview, portrait, { arrange, show });
+      const { cellW, cellH } = overviewCell(show);
+      expect(layout.narrow).toBe(true);
+      // Every concept in the one column, a cell apart at least.
+      expect(new Set(layout.x).size).toBe(1);
+      const ys = [...layout.y].sort((a, b) => a - b);
+      for (let k = 1; k < ys.length; k += 1) expect(ys[k] - ys[k - 1]).toBeGreaterThanOrEqual(cellH);
+      expect(layout.blocks.map((b) => b.x)).toEqual([0, 0]);
+      expect(new Set(layout.blocks.map((b) => b.w))).toEqual(new Set([cellW + 2 * BLOCK_PADDING]));
+      expect(layout.blocks[1].y).toBeGreaterThan(layout.blocks[0].y + layout.blocks[0].h);
+      const bounds = overviewBounds(layout);
+      // One cell and its padding wide: a 340 px canvas shows it at 100%.
+      expect(bounds.x2 - bounds.x1).toBe(cellW + 2 * BLOCK_PADDING);
+      // Domain: the most connected of each block at the top. Grid: the first by name.
+      const top = (domain: number) => ownerOverview.names.map((_, i) => i).filter((i) => ownerOverview.domain[i] === domain).sort((a, b) => layout.y[a] - layout.y[b])[0];
+      expect([top(0), top(1)]).toEqual([0, 7]);
+    },
+  );
+
+  it.each(readable)('flow with %s: an outline, each concept under the one it was reached from and a step further right', (show) => {
+    // 0 is the most connected; 1 and 2 hang from it, 3 from 1, 4 from 3; 5 has no link.
+    const overview: BusinessOverview = {
+      names: ['A', 'B', 'C', 'D', 'E', 'F'],
+      domain: [0, 0, 0, 0, 0, 0],
+      degree: [2, 2, 1, 2, 1, 0],
+      status: [3, 3, 3, 3, 3, 3],
+      domains: ['One'],
+      links: [0, 1, 0, 2, 1, 3, 3, 4],
+    };
+    const layout = computeOverviewLayout(overview, portrait, { arrange: 'flow', show });
+    const { cellH } = overviewCell(show);
+    expect(layout.narrow).toBe(true);
+    const [a, b, c, d, e, f] = layout.x.map((x, i) => ({ x, y: layout.y[i] }));
+    // Rows, top to bottom: A, B, D, E, C, then the block of the unconnected.
+    expect([b.y - a.y, d.y - b.y, e.y - d.y, c.y - e.y]).toEqual([cellH, cellH, cellH, cellH]);
+    expect([b.x - a.x, d.x - a.x, e.x - a.x, c.x - a.x]).toEqual([1, 2, 3, 1].map((steps) => steps * NARROW_FLOW_INDENT));
+    expect(layout.unconnected).toMatchObject({ count: 1, x: 0 });
+    expect(f.y).toBeGreaterThan(c.y + cellH);
+  });
+
+  it('keeps the wide layout above 60 concepts, and for dots', () => {
+    const large = largeOverview();
+    for (const options of combos) {
+      expect(computeOverviewLayout(large, portrait, options).narrow).toBe(false);
+    }
+    expect(computeOverviewLayout(ownerOverview, portrait, { show: 'dots' }).narrow).toBe(false);
+    expect(computeOverviewLayout(ownerOverview, portrait, { show: 'dots' })).toEqual({ ...computeOverviewLayout(ownerOverview, portrait), narrow: false });
   });
 });
 

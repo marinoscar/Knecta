@@ -13,6 +13,11 @@
  *   most connected concept of each connected group), the groups stacked one
  *   under another, the concepts without a link in a grid at the end.
  *
+ * On a canvas narrower than tall (a phone), up to `NARROW_MAX_CONCEPTS` pills
+ * or cards are laid out one per row instead (`narrow`): the blocks one under
+ * another, the flow as an indented outline. The width then fits the canvas at
+ * a zoom where the text is readable, and the rest is reached by panning down.
+ *
  * Every arrangement reserves the drawn size of the chosen detail, so no two
  * boxes overlap by construction. Pure and deterministic (same overview, same
  * positions), O(n + links), and free of DOM and React, so it runs in a web
@@ -71,6 +76,21 @@ export const FLOW_COLUMN_GAP = { dots: 40, names: 72, attributes: 72 } as const;
 /** Space between two connected groups of the flow. */
 export const FLOW_GROUP_GAP = 56;
 
+/** Below this canvas width over height, pills and cards are laid out one per row (`narrow`). */
+export const NARROW_ASPECT = 1;
+/** Above this many concepts a narrow canvas keeps the wide layout: one per row would be too long to pan. */
+export const NARROW_MAX_CONCEPTS = 60;
+/** Narrow layout: space between two blocks, one under another (room for the domain name). */
+export const NARROW_BLOCK_GAP = 56;
+/** Narrow layout of the flow: each link away from the most connected concept is this much further right, up to the cap. */
+export const NARROW_FLOW_INDENT = 20;
+export const NARROW_FLOW_MAX_INDENTS = 6;
+
+/** Whether the layout is the narrow one: pills or cards, few enough, on a canvas narrower than tall. */
+export function isNarrowOverview(conceptCount: number, aspect: number, show: OverviewShow): boolean {
+  return show !== 'dots' && aspect < NARROW_ASPECT && conceptCount > 0 && conceptCount <= NARROW_MAX_CONCEPTS;
+}
+
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
 export interface OverviewCluster {
@@ -101,6 +121,11 @@ export interface OverviewBlock {
 export interface OverviewLayout {
   arrange: OverviewArrange;
   show: OverviewShow;
+  /**
+   * One pill or card per row, for a canvas narrower than tall: the view fits
+   * the width at a readable zoom and the rest is reached by panning.
+   */
+  narrow: boolean;
   /** Per concept, parallel to `overview.names`: the centre of its box. */
   x: number[];
   y: number[];
@@ -256,6 +281,7 @@ interface Working {
   x: number[];
   y: number[];
   show: OverviewShow;
+  narrow: boolean;
   cellW: number;
   cellH: number;
   /** Most connected first; the index breaks ties (`names` is sorted). */
@@ -317,19 +343,28 @@ function layoutSpirals(work: Working, aspect: number): { blocks: OverviewBlock[]
 
 /**
  * One block of grid cells per domain. `centreOut`: the most connected in the
- * centre cell and the rest outward; else row by row in name order.
+ * centre cell and the rest outward; else row by row in name order. Narrow:
+ * one cell per row and the blocks one under another, the most connected (or
+ * the first by name) at the top.
  */
 function layoutBlocks(work: Working, aspect: number, centreOut: boolean): { blocks: OverviewBlock[]; clusters: OverviewCluster[] } {
-  const { cellW, cellH } = work;
+  const { cellW, cellH, narrow } = work;
   const groups = domainMembers(work.overview);
-  const dims = groups.map((g) => gridDims(g.list.length, cellW, cellH));
+  const dims = groups.map((g) => (narrow ? { cols: 1, rows: Math.max(g.list.length, 1) } : gridDims(g.list.length, cellW, cellH)));
   const sizes = dims.map((d) => ({ w: d.cols * cellW + 2 * BLOCK_PADDING, h: d.rows * cellH + 2 * BLOCK_PADDING }));
-  const corners = packRects(sizes, aspect, work.show === 'dots' ? CLUSTER_GAP : BLOCK_GAP);
+  let stackY = 0;
+  const corners = narrow
+    ? sizes.map((s) => {
+        const corner = { x: 0, y: stackY };
+        stackY += s.h + NARROW_BLOCK_GAP;
+        return corner;
+      })
+    : packRects(sizes, aspect, work.show === 'dots' ? CLUSTER_GAP : BLOCK_GAP);
   const blocks: OverviewBlock[] = [];
   groups.forEach((g, k) => {
     const { cols, rows } = dims[k];
     const order = centreOut ? [...g.list].sort(work.byDegree) : g.list;
-    const cells = centreOut ? centreOutCells(order.length, cols, rows) : null;
+    const cells = centreOut && !narrow ? centreOutCells(order.length, cols, rows) : null;
     order.forEach((index, j) => {
       const col = cells ? cells[j][0] : j % cols;
       const row = cells ? cells[j][1] : Math.floor(j / cols);
@@ -341,9 +376,13 @@ function layoutBlocks(work: Working, aspect: number, centreOut: boolean): { bloc
   return { blocks, clusters: blocks.map((b) => clusterOf(b)) };
 }
 
-/** `flow`: columns by distance from the most connected concept of each connected group. */
+/**
+ * `flow`: columns by distance from the most connected concept of each connected group.
+ * Narrow: an outline instead, one concept per row, each under the concept it
+ * was reached from and a step further right.
+ */
 function layoutFlow(work: Working, aspect: number, linkCounts: number[]): OverviewBlock | null {
-  const { overview, n, cellW, cellH } = work;
+  const { overview, n, cellW, cellH, narrow } = work;
   // Neighbours of each concept as one flat array (CSR), in link order.
   const start = new Array<number>(n + 1).fill(0);
   for (let i = 0; i < n; i += 1) start[i + 1] = start[i] + linkCounts[i];
@@ -370,6 +409,8 @@ function layoutFlow(work: Working, aspect: number, linkCounts: number[]): Overvi
 
   // Breadth-first: a column per distance; children follow the order of their parents, which keeps linked concepts near.
   const seen = new Uint8Array(n);
+  /** The concept each one was reached from; -1 for the first of its group. */
+  const parent = new Int32Array(n).fill(-1);
   const groups: Array<{ columns: number[][]; size: number; w: number; h: number }> = [];
   for (const root of roots) {
     if (seen[root]) continue;
@@ -386,6 +427,7 @@ function layoutFlow(work: Working, aspect: number, linkCounts: number[]): Overvi
           const j = neighbours[k];
           if (seen[j]) continue;
           seen[j] = 1;
+          parent[j] = i;
           next.push(j);
         }
       }
@@ -411,7 +453,31 @@ function layoutFlow(work: Working, aspect: number, linkCounts: number[]): Overvi
   let cursorY = 0;
   let right = 0;
   let bottom = 0;
-  for (const group of groups) {
+  if (narrow) {
+    // An outline: every concept on its own row, under the concept it was reached from.
+    const children = new Map<number, number[]>();
+    for (const group of groups) {
+      for (const column of group.columns.slice(1)) {
+        for (const index of column) {
+          const list = children.get(parent[index]);
+          if (list) list.push(index);
+          else children.set(parent[index], [index]);
+        }
+      }
+      const stack: Array<[number, number]> = [[group.columns[0][0], 0]];
+      while (stack.length > 0) {
+        const [index, depth] = stack.pop() as [number, number];
+        work.x[index] = Math.min(depth, NARROW_FLOW_MAX_INDENTS) * NARROW_FLOW_INDENT + cellW / 2;
+        work.y[index] = cursorY + cellH / 2;
+        cursorY += cellH;
+        const below = children.get(index) ?? [];
+        for (let k = below.length - 1; k >= 0; k -= 1) stack.push([below[k], depth + 1]);
+      }
+      bottom = cursorY;
+      cursorY += FLOW_GROUP_GAP;
+    }
+  }
+  for (const group of narrow ? [] : groups) {
     if (cursorY > 0 && cursorY + group.h > bandHeight) {
       bandX += bandW + 2 * FLOW_GROUP_GAP;
       bandW = 0;
@@ -439,9 +505,9 @@ function layoutFlow(work: Working, aspect: number, linkCounts: number[]): Overvi
   for (let i = 0; i < n; i += 1) if (linkCounts[i] === 0) alone.push(i);
   if (alone.length === 0) return null;
   const fitting = Math.floor((right - 2 * BLOCK_PADDING) / cellW);
-  const cols = Math.min(alone.length, Math.max(fitting, gridDims(alone.length, cellW, cellH, Math.max(aspect, 0.3)).cols));
+  const cols = narrow ? 1 : Math.min(alone.length, Math.max(fitting, gridDims(alone.length, cellW, cellH, Math.max(aspect, 0.3)).cols));
   const rows = Math.ceil(alone.length / cols);
-  const top = groups.length > 0 ? bottom + BLOCK_GAP : 0;
+  const top = groups.length > 0 ? bottom + (narrow ? NARROW_BLOCK_GAP : BLOCK_GAP) : 0;
   alone.forEach((index, j) => {
     work.x[index] = BLOCK_PADDING + (j % cols) * cellW + cellW / 2;
     work.y[index] = top + BLOCK_PADDING + Math.floor(j / cols) * cellH + cellH / 2;
@@ -467,7 +533,8 @@ export function computeOverviewLayout(overview: BusinessOverview, aspect = 16 / 
   }
   const byDegree = (a: number, b: number) => (overview.degree[b] ?? 0) - (overview.degree[a] ?? 0) || a - b;
   const linkCounts = overviewLinkCounts(overview);
-  const work: Working = { overview, n, x, y, show, cellW, cellH, byDegree };
+  const narrow = isNarrowOverview(n, aspect, show);
+  const work: Working = { overview, n, x, y, show, narrow, cellW, cellH, byDegree };
 
   let blocks: OverviewBlock[] = [];
   let clusters: OverviewCluster[] = [];
@@ -499,6 +566,7 @@ export function computeOverviewLayout(overview: BusinessOverview, aspect = 16 / 
   return {
     arrange,
     show,
+    narrow,
     x,
     y,
     w: show === 'dots' ? size.slice() : new Array<number>(n).fill(boxW),

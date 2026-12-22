@@ -7,7 +7,9 @@
  * layout (`overviewLayout.ts`, in a web worker) reserves the drawn size of
  * every concept, so nothing overlaps. Domain titles, the names of dots and
  * the content of the cards are HTML over the canvas (`OverviewLayers`), at a
- * readable size whatever the zoom. A fit never zooms in past 100%.
+ * readable size whatever the zoom. A fit never zooms in past 100%. On a
+ * canvas narrower than tall the layout is one pill or card per row (`narrow`)
+ * and the view opens on its width at a readable zoom; the rest is panned to.
  *
  * A click on a concept opens Explore on it. A concept can be dragged; "Auto
  * arrange" puts every concept back and fits the view.
@@ -40,7 +42,18 @@ import {
   overviewBounds,
 } from './overviewLayout';
 import type { OverviewArrange, OverviewLayout, OverviewLayoutOptions, OverviewShow } from './overviewLayout';
-import { ARRANGE_LABELS, CANVAS_NAME_FONT, CARD_MIN_ZOOM, MAX_CARDS_IN_VIEW, MIN_READABLE_FONT, SHOW_LABELS, nearestConcept, overviewAriaLabel, zoomForCount } from './overviewModel';
+import {
+  ARRANGE_LABELS,
+  CANVAS_NAME_FONT,
+  CARD_MIN_ZOOM,
+  MAX_CARDS_IN_VIEW,
+  MIN_READABLE_FONT,
+  NAME_MIN_ZOOM,
+  SHOW_LABELS,
+  nearestConcept,
+  overviewAriaLabel,
+  zoomForCount,
+} from './overviewModel';
 import type { ConceptBoxes } from './overviewModel';
 
 /** Lines drawn at most (pairs beyond are left out; the concepts stay). */
@@ -250,10 +263,12 @@ export function buildOverviewStylesheet(theme: Theme): StylesheetJson {
     { selector: `node.card.${HTML_TEXT_CLASS}`, style: { 'text-opacity': 0 } },
     { selector: 'node.pill.hub, node.card.hub', style: { 'border-width': 3.5 } },
     { selector: 'node.pill.isolated, node.card.isolated', style: { 'border-style': 'dashed' } },
-    // Zoomed out past readable text: a block of the domain's colour (the names are drawn over it).
+    // Zoomed out past readable text: a block of the domain's colour. Its own text is
+    // hidden whatever the pixel ratio (the canvas would still draw it, small, on a
+    // dense screen): the fixed-size names are the only names then.
     {
       selector: `node.pill.${FAR_CLASS}, node.card.${FAR_CLASS}`,
-      style: { 'background-color': 'data(color)', 'background-opacity': 0.4, 'background-image-opacity': 0, 'border-width': 2 },
+      style: { 'background-color': 'data(color)', 'background-opacity': 0.4, 'background-image-opacity': 0, 'border-width': 2, 'text-opacity': 0 },
     },
     { selector: `node.pill.${FAR_CLASS}.hub, node.card.${FAR_CLASS}.hub`, style: { 'background-opacity': 0.9, 'border-width': 6 } },
     { selector: `node.pill.${FAR_CLASS}.isolated, node.card.${FAR_CLASS}.isolated`, style: { 'background-opacity': 0.06, 'border-width': 4 } },
@@ -300,12 +315,28 @@ function overviewLegend(theme: Theme, show: OverviewShow): GraphLegendItem[] {
 /** Positions come with the elements (computed in code), so there is nothing to lay out. */
 const presetLayout = () => {};
 
-/** The canvas shape of the view at mount, for the layout; 16:9 where it has no size (tests). */
-function measureAspect(el: HTMLElement | null): number {
+/** The shape and width of the view at mount, for the layout and its first fit; 16:9 and no width where it has no size (tests). */
+function measureFrame(el: HTMLElement | null): { aspect: number; width: number } {
   const width = el?.clientWidth ?? 0;
   const height = el?.clientHeight ?? 0;
-  if (width <= 0 || height <= 0) return 16 / 9;
-  return Math.min(2.6, Math.max(0.5, Math.round((width / height) * 10) / 10));
+  if (width <= 0 || height <= 0) return { aspect: 16 / 9, width: 0 };
+  return { aspect: Math.min(2.6, Math.max(0.5, Math.round((width / height) * 10) / 10)), width };
+}
+
+/**
+ * The zoom the automatic fits of a layout never go below, if any. A narrow
+ * layout (one pill or card per row) opens on its width, never smaller than
+ * readable text: the rest is reached by panning down. Few enough cards to show
+ * every one's attributes start readable rather than whole.
+ */
+export function overviewMinFitZoom(layout: OverviewLayout | null, conceptCount: number, canvasWidth: number): number | undefined {
+  if (!layout || layout.show === 'dots') return undefined;
+  const readable = layout.show === 'attributes' ? CARD_MIN_ZOOM : NAME_MIN_ZOOM;
+  if (layout.narrow === true && canvasWidth > 0) {
+    const b = overviewBounds(layout);
+    return Math.min(OVERVIEW_MAX_FIT_ZOOM, Math.max(readable, (canvasWidth - 2 * GRAPH_FIT_PADDING) / Math.max(b.x2 - b.x1, 1)));
+  }
+  return layout.show === 'attributes' && conceptCount <= MAX_CARDS_IN_VIEW ? CARD_MIN_ZOOM : undefined;
 }
 
 export interface OverviewViewProps {
@@ -331,9 +362,10 @@ export function OverviewView({ overview, onOpenConcept, toolbarProps, ontologyId
   const show = showProp ?? ownShow ?? defaultShow(count);
 
   const frameRef = useRef<HTMLDivElement>(null);
-  const [aspect, setAspect] = useState<number | null>(null);
-  useLayoutEffect(() => setAspect(measureAspect(frameRef.current)), []);
-  const { layout } = useOverviewLayout(aspect === null ? null : overview, aspect ?? undefined, { arrange, show });
+  const [frame, setFrame] = useState<{ aspect: number; width: number } | null>(null);
+  useLayoutEffect(() => setFrame(measureFrame(frameRef.current)), []);
+  const { layout } = useOverviewLayout(frame === null ? null : overview, frame?.aspect, { arrange, show });
+  const minFitZoom = useMemo(() => overviewMinFitZoom(layout, count, frame?.width ?? 0), [layout, count, frame]);
 
   const mode = theme.palette.mode;
   const elements = useMemo(() => (layout ? buildOverviewElements(overview, layout, mode) : []), [overview, layout, mode]);
@@ -389,12 +421,13 @@ export function OverviewView({ overview, onOpenConcept, toolbarProps, ontologyId
     const width = cy.width();
     const height = cy.height();
     const fit = Math.min((width - 2 * GRAPH_FIT_PADDING) / Math.max(b.x2 - b.x1, 1), (height - 2 * GRAPH_FIT_PADDING) / Math.max(b.y2 - b.y1, 1));
-    const zoom = Math.min(OVERVIEW_MAX_FIT_ZOOM, Math.max(GRAPH_MIN_ZOOM, fit));
-    cy.animate(
-      { zoom, pan: { x: width / 2 - ((b.x1 + b.x2) / 2) * zoom, y: height / 2 - ((b.y1 + b.y2) / 2) * zoom } } as never,
-      { duration: MOVE_MS, easing: 'ease-out' } as never,
-    );
-  }, [cy, layout]);
+    // A narrow layout goes back to how it opened: its width in view, from the top.
+    const zoom = Math.min(OVERVIEW_MAX_FIT_ZOOM, Math.max(GRAPH_MIN_ZOOM, layout.narrow === true ? (minFitZoom ?? 0) : 0, fit));
+    // Centred where it fits; from its start (the top, the left) where it does not.
+    const pan = (from: number, to: number, view: number) =>
+      (to - from) * zoom <= view - 2 * GRAPH_FIT_PADDING + 1 ? view / 2 - ((from + to) / 2) * zoom : GRAPH_FIT_PADDING - from * zoom;
+    cy.animate({ zoom, pan: { x: pan(b.x1, b.x2, width), y: pan(b.y1, b.y2, height) } } as never, { duration: MOVE_MS, easing: 'ease-out' } as never);
+  }, [cy, layout, minFitZoom]);
 
   /** "Zoom in" of the attributes notice: toward the concept nearest the centre, until 60 or fewer are in view. */
   const zoomToCards = useCallback(() => {
@@ -467,8 +500,7 @@ export function OverviewView({ overview, onOpenConcept, toolbarProps, ontologyId
           toolbar={toolbar}
           overlay={layout ? <OverviewLayers cy={cy} overview={overview} layout={layout} live={live} ontologyId={ontologyId} onZoomToCards={zoomToCards} /> : null}
           maxFitZoom={OVERVIEW_MAX_FIT_ZOOM}
-          // Few enough cards to show every one's attributes: start readable rather than whole.
-          minFitZoom={layout?.show === 'attributes' && count <= MAX_CARDS_IN_VIEW ? CARD_MIN_ZOOM : undefined}
+          minFitZoom={minFitZoom}
           fitKey={layout}
           emptyState={<EmptyState Icon={OverviewIcon} title="No concepts to show" />}
         />

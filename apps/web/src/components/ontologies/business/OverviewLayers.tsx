@@ -7,7 +7,10 @@
  * - Names at a fixed screen size, most connected first; a name whose box
  *   would overlap a title or a name already placed is left out (at most 60).
  *   Each is centred on its concept (above or below a dot) and kept inside
- *   its own domain block. Drawn for dots, and for pills and cards when their own text is too small.
+ *   its own domain block. Drawn for dots, and for pills and cards when their
+ *   own text is too small: that text is hidden then (class `far`), so a name
+ *   is never drawn twice. On a pill or card wide enough to carry it, the name
+ *   is cut to the width of that box.
  * - The content of the attribute cards in view (name, up to 4 attributes,
  *   what is left out), scaled with the zoom, while 60 or fewer concepts are
  *   in view and the zoom is readable. Otherwise a notice says so.
@@ -54,6 +57,10 @@ export const HTML_TEXT_CLASS = 'html-text';
 const NAME_FONT = 12;
 const NAME_HEIGHT = 16;
 const NAME_MAX_WIDTH = 168;
+/** A pill or card at least this wide on screen carries its name itself, cut to its width; a smaller one gets a free label, as a dot does. */
+export const NAME_ON_BOX_MIN = 48;
+/** Space kept between a name and the sides of the pill or card it sits on. */
+const NAME_BOX_INSET = 3;
 const TITLE_FONT = 13;
 const TITLE_HEIGHT = 20;
 const COUNT_FONT = 12;
@@ -342,12 +349,22 @@ export function OverviewLayers({ cy, overview, layout, live, ontologyId, onZoomT
           const sx = live.x[i] * zoom + pan.x;
           const sy = live.y[i] * zoom + pan.y;
           const d = overview.domain[i];
-          const own = layout.linked[i] === 1 || !layout.unconnected ? blockOf.get(d) : layout.unconnected;
-          // A concept dragged out of its block keeps its name on itself.
-          const inside = own && live.x[i] >= own.x && live.x[i] <= own.x + own.w && live.y[i] >= own.y && live.y[i] <= own.y + own.h;
-          const left = clampNameToBlock(sx, textWidth, inside ? { left: own.x * zoom + pan.x, width: own.w * zoom } : null, layout.hubs[d] === i);
+          const drawn = show === 'dots' ? 0 : live.w[i] * zoom;
+          let nameWidth = textWidth;
+          let left: number | null;
+          if (drawn >= NAME_ON_BOX_MIN) {
+            // On its pill or card: never wider than the box, cut with an ellipsis.
+            nameWidth = Math.min(textWidth, Math.floor(drawn) - 2 * NAME_BOX_INSET);
+            left = sx - nameWidth / 2;
+          } else {
+            const own = layout.linked[i] === 1 || !layout.unconnected ? blockOf.get(d) : layout.unconnected;
+            // A concept dragged out of its block keeps its name on itself.
+            const inside = own && live.x[i] >= own.x && live.x[i] <= own.x + own.w && live.y[i] >= own.y && live.y[i] <= own.y + own.h;
+            left = clampNameToBlock(sx, textWidth, inside ? { left: own.x * zoom + pan.x, width: own.w * zoom } : null, layout.hubs[d] === i);
+          }
           if (left === null) continue;
-          const box = (top: number): PlacedName => ({ i, left, top, width: textWidth as number, height: NAME_HEIGHT, faded: false });
+          const at = left;
+          const box = (top: number): PlacedName => ({ i, left: at, top, width: nameWidth, height: NAME_HEIGHT, faded: false });
           const half = (live.h[i] * zoom) / 2;
           // Above a dot, else below it; over the block a pill or card has become.
           candidates.push(show === 'dots' ? [box(sy - half - NAME_HEIGHT - 2), box(sy + half + 2)] : [box(sy - NAME_HEIGHT / 2)]);

@@ -14,11 +14,12 @@ vi.mock('../../../services/businessOntology', async (importOriginal) => {
 
 import { render } from '../../utils/test-utils';
 import { getConceptAttributes } from '../../../services/businessOntology';
-import { OverviewView } from '../../../components/ontologies/business/OverviewView';
+import { useTheme } from '@mui/material';
+import { OverviewView, buildOverviewStylesheet, overviewMinFitZoom } from '../../../components/ontologies/business/OverviewView';
 import type { OverviewViewProps } from '../../../components/ontologies/business/OverviewView';
-import { ATTRIBUTES_DEBOUNCE_MS } from '../../../components/ontologies/business/OverviewLayers';
-import { computeOverviewLayout } from '../../../components/ontologies/business/overviewLayout';
-import { conceptsInView } from '../../../components/ontologies/business/overviewModel';
+import { ATTRIBUTES_DEBOUNCE_MS, NAME_ON_BOX_MIN } from '../../../components/ontologies/business/OverviewLayers';
+import { ATTRIBUTE_CARD, BLOCK_PADDING, PILL, computeOverviewLayout } from '../../../components/ontologies/business/overviewLayout';
+import { CARD_MIN_ZOOM, NAME_MIN_ZOOM, conceptsInView } from '../../../components/ontologies/business/overviewModel';
 import { lastCy, resetCytoscapeMock } from '../../helpers/cytoscapeMock';
 import { largeOverview } from '../../fixtures/largeBusinessOntology';
 import { ownerOverview } from '../../fixtures/ownerOverview';
@@ -133,6 +134,112 @@ describe('OverviewView controls', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Auto arrange' }));
     expect(cy.calls.nodeAnimate).toHaveLength(2);
+  });
+});
+
+describe('OverviewView names: one rendering of a name at any zoom', () => {
+  /** Zoom the fake 1000 x 700 view, the whole drawing from its top-left corner. */
+  const zoomTo = (zoom: number) =>
+    act(() => {
+      const cy = lastCy();
+      cy.zoomLevel = zoom;
+      cy.panPos = { x: 20, y: 40 };
+      cy.emit('render');
+    });
+  const pills = () => lastCy().store.filter((e) => e.data.kind === 'pill' || e.data.kind === 'card');
+  const names = () => [...layers().querySelectorAll<HTMLElement>('[data-name]')];
+
+  it('hides the canvas text of a pill or card that is too small to read, whatever the pixel ratio', () => {
+    let style: ReturnType<typeof buildOverviewStylesheet> = [];
+    function Probe() {
+      style = buildOverviewStylesheet(useTheme());
+      return null;
+    }
+    render(<Probe />);
+    const far = (style as unknown as Array<{ selector: string; style: Record<string, unknown> }>).find((rule) => rule.selector === 'node.pill.far, node.card.far');
+    expect(far?.style['text-opacity']).toBe(0);
+  });
+
+  it.each(['names', 'attributes'] as const)('%s: readable, the canvas draws the names and no fixed-size name is added', async (show) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderView({ show });
+    await drawn();
+    zoomTo(Math.max(NAME_MIN_ZOOM, 0.62));
+    await settle();
+    expect(pills().every((p) => !/\bfar\b/.test(String(p.classes)))).toBe(true);
+    expect(names()).toHaveLength(0);
+  });
+
+  it.each(['names', 'attributes'] as const)('%s: too small to read, every box is far and its name is cut to the box', async (show) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderView({ show });
+    await drawn();
+    // Rows of pills are still further apart than a name is tall.
+    const zoom = 0.4;
+    zoomTo(zoom);
+    await settle();
+    expect(pills()).toHaveLength(13);
+    expect(pills().every((p) => /\bfar\b/.test(String(p.classes)))).toBe(true);
+    const box = (show === 'names' ? PILL.width : ATTRIBUTE_CARD.width) * zoom;
+    expect(box).toBeGreaterThanOrEqual(NAME_ON_BOX_MIN);
+    const cy = lastCy();
+    // Every name is drawn: cut to its box, none overlaps another.
+    expect(names()).toHaveLength(13);
+    for (const el of names()) {
+      const i = ownerOverview.names.indexOf(el.getAttribute('data-name')!);
+      const width = parseFloat(el.style.width);
+      const left = Number(/translate\(([-\d.]+)px/.exec(el.style.transform)![1]);
+      const centre = cy.node(`o:${i}`)!.position.x * zoom + 20;
+      expect(width).toBeLessThan(box);
+      expect(left).toBeGreaterThanOrEqual(centre - box / 2);
+      expect(left + width).toBeLessThanOrEqual(centre + box / 2);
+    }
+  });
+
+  it('names: a pill too small to carry a name gets a free label, as a dot does', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderView({ show: 'names' });
+    await drawn();
+    const zoom = 0.2;
+    expect(PILL.width * zoom).toBeLessThan(NAME_ON_BOX_MIN);
+    zoomTo(zoom);
+    await settle();
+    expect(pills().every((p) => /\bfar\b/.test(String(p.classes)))).toBe(true);
+    const order = names().find((el) => el.getAttribute('data-name') === 'Order');
+    expect(order).toBeDefined();
+    expect(names().some((el) => parseFloat(el.style.width) > PILL.width * zoom)).toBe(true);
+  });
+});
+
+describe('overviewMinFitZoom', () => {
+  const portrait = 390 / 600;
+  const layoutOf = (aspect: number, show: 'dots' | 'names' | 'attributes', arrange: 'domain' | 'flow' = 'domain') => computeOverviewLayout(ownerOverview, aspect, { arrange, show });
+
+  it('opens a narrow layout on its width, never past 100% and never smaller than readable', () => {
+    const block = PILL.cellWidth + 2 * BLOCK_PADDING;
+    // A 340 px canvas holds the one column at 100%.
+    expect(overviewMinFitZoom(layoutOf(portrait, 'names'), 13, 340)).toBe(1);
+    expect(overviewMinFitZoom(layoutOf(portrait, 'attributes'), 13, 340)).toBe(1);
+    // The outline of the flow is four steps deep here: a little wider than the canvas at 100%.
+    const flow = layoutOf(portrait, 'names', 'flow');
+    expect(overviewMinFitZoom(flow, 13, 340)).toBeCloseTo((340 - 104) / (Math.max(...flow.x) + PILL.width / 2), 5);
+    expect(overviewMinFitZoom(flow, 13, 340)).toBeGreaterThan(NAME_MIN_ZOOM);
+    // A narrower one: the width that is left, over the width of the column.
+    expect(overviewMinFitZoom(layoutOf(portrait, 'names'), 13, 270)).toBeCloseTo((270 - 104) / block, 5);
+    expect(overviewMinFitZoom(layoutOf(portrait, 'names'), 13, 150)).toBe(NAME_MIN_ZOOM);
+    expect(overviewMinFitZoom(layoutOf(portrait, 'attributes'), 13, 150)).toBe(CARD_MIN_ZOOM);
+  });
+
+  it('leaves the wide layouts as they were', () => {
+    expect(overviewMinFitZoom(null, 13, 340)).toBeUndefined();
+    expect(overviewMinFitZoom(layoutOf(16 / 9, 'names'), 13, 1200)).toBeUndefined();
+    expect(overviewMinFitZoom(layoutOf(16 / 9, 'dots'), 13, 1200)).toBeUndefined();
+    expect(overviewMinFitZoom(layoutOf(portrait, 'dots'), 13, 340)).toBeUndefined();
+    expect(overviewMinFitZoom(layoutOf(16 / 9, 'attributes'), 13, 1200)).toBe(CARD_MIN_ZOOM);
+    expect(overviewMinFitZoom(layoutOf(16 / 9, 'attributes'), 61, 1200)).toBeUndefined();
+    // No measured width (a canvas without a size): the narrow layout keeps the rule of the wide one.
+    expect(overviewMinFitZoom(layoutOf(portrait, 'names'), 13, 0)).toBeUndefined();
+    expect(overviewMinFitZoom(layoutOf(portrait, 'attributes'), 13, 0)).toBe(CARD_MIN_ZOOM);
   });
 });
 
