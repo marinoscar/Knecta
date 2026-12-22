@@ -17,6 +17,10 @@
  * SMQ.16: "Regenerate this dataset", "Retry this table" and "Retry failed
  * tables" start a regeneration through `onRegenerate` (the page's flow);
  * rows with a regenerated version waiting carry "New version available".
+ *
+ * SMS.4 (#463): with `semantic_models:write`, a banner "N fields in M datasets
+ * have no synonyms" opens the bulk suggestion dialog. N is counted from the
+ * model document (`synonymCoverage`), so it is current after every write.
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -29,6 +33,7 @@ import {
   CardContent,
   Chip,
   Drawer,
+  IconButton,
   InputAdornment,
   List,
   ListItemButton,
@@ -43,6 +48,8 @@ import { useTheme } from '@mui/material/styles';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import {
   ArrowBack as BackIcon,
+  AutoAwesome as SuggestIcon,
+  Close as CloseIcon,
   DoneAll as AcceptAllIcon,
   CheckCircleOutline as ReviewedIcon,
   ErrorOutline as FailedIcon,
@@ -58,6 +65,9 @@ import { CodeText, ReviewStatusChip } from './ReviewParts';
 import { DatasetDetail, type FailedTable } from './DatasetDetail';
 import { DatasetEditDialog } from './DatasetEditDialog';
 import { AcceptAllDialog } from './AcceptAllDialog';
+import { BulkSynonymsDialog } from './BulkSynonymsDialog';
+import { synonymCoverage } from './synonymCoverage';
+import { MAX_BULK_SYNONYM_FIELDS } from '../../../services/semanticModelBulkSynonyms';
 import { FieldPanel } from './FieldPanel';
 import { findDataset, isKeyField } from './datasetDocument';
 import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
@@ -157,9 +167,14 @@ export function DatasetsReviewTab({
   const [toast, setToast] = useState<string | null>(null);
   /** #466: the "Accept all" confirmation, for every dataset (`all`) or the open one. */
   const [acceptAll, setAcceptAll] = useState<'all' | 'dataset' | null>(null);
+  /** SMS.4: the bulk synonym dialog, and the banner hidden for this visit. */
+  const [bulkSynonyms, setBulkSynonyms] = useState(false);
+  const [synonymBannerHidden, setSynonymBannerHidden] = useState(false);
   const dirty = useRef(false);
   const dsRequest = useRef(0);
   const fieldRequest = useRef(0);
+
+  const coverage = useMemo(() => synonymCoverage(document), [document]);
 
   const failedTables: FailedTable[] = useMemo(() => outstanding ?? lastRun?.failedTables ?? [], [outstanding, lastRun]);
   const failedByName = useMemo(() => new Map(failedTables.map((t) => [tableName(t.table), t])), [failedTables]);
@@ -419,6 +434,43 @@ export function DatasetsReviewTab({
     setAcceptAll(scope);
   };
 
+  const openBulkSynonyms = async () => {
+    if (!(await guard())) return;
+    setBulkSynonyms(true);
+  };
+
+  const synonymBanner = canWrite && coverage.fields > 0 && !synonymBannerHidden && (
+    <Paper
+      variant="outlined"
+      component="section"
+      aria-label="Fields without synonyms"
+      sx={{ mb: 2, p: 2, display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: { xs: 'stretch', sm: 'center' }, gap: 2, borderColor: 'primary.main', bgcolor: 'action.hover', position: 'relative' }}
+    >
+      <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'flex-start', flex: 1, minWidth: 0, pr: { xs: 5, sm: 0 } }}>
+        <SuggestIcon color="secondary" aria-hidden sx={{ mt: 0.25 }} />
+        <Box sx={{ minWidth: 0 }}>
+          <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600 }}>
+            {coverage.fields.toLocaleString('en-US')} {coverage.fields === 1 ? 'field' : 'fields'} in {coverage.datasets.toLocaleString('en-US')}{' '}
+            {coverage.datasets === 1 ? 'dataset' : 'datasets'} {coverage.fields === 1 ? 'has' : 'have'} no synonyms
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            The Data Agent finds a field by its name, description and synonyms. Get suggestions for all of them, then keep the ones you want.
+          </Typography>
+        </Box>
+      </Box>
+      <Button variant="contained" startIcon={<SuggestIcon aria-hidden />} onClick={() => void openBulkSynonyms()} sx={{ minHeight: 44, flexShrink: 0 }}>
+        Suggest synonyms
+      </Button>
+      <IconButton
+        aria-label="Hide for now"
+        onClick={() => setSynonymBannerHidden(true)}
+        sx={{ width: 44, height: 44, flexShrink: 0, position: { xs: 'absolute', sm: 'static' }, top: 8, right: 8 }}
+      >
+        <CloseIcon />
+      </IconButton>
+    </Paper>
+  );
+
   const acceptAllButton = canWrite && (
     <Box sx={{ mb: 1.5 }}>
       <Button
@@ -611,6 +663,7 @@ export function DatasetsReviewTab({
           You can read this model. Editing needs the semantic model write permission.
         </Alert>
       )}
+      {synonymBanner}
       {isPhone ? (
         datasetParam ? detailColumn : listColumn
       ) : (
@@ -672,6 +725,31 @@ export function DatasetsReviewTab({
           }}
           onReload={() => {
             setAcceptAll(null);
+            setReloadKey((k) => k + 1);
+            onReload();
+          }}
+        />
+      )}
+
+      {bulkSynonyms && (
+        <BulkSynonymsDialog
+          open
+          modelId={modelId}
+          modelVersion={modelVersion}
+          document={document}
+          fieldCount={Math.min(coverage.fields, MAX_BULK_SYNONYM_FIELDS)}
+          onClose={() => setBulkSynonyms(false)}
+          onSaved={(result) => {
+            setBulkSynonyms(false);
+            const added = result.synonyms.added;
+            afterWrite(
+              added === 0
+                ? 'Nothing new to add: the fields already have those synonyms'
+                : `${added.toLocaleString('en-US')} ${added === 1 ? 'synonym' : 'synonyms'} added to ${result.changed.toLocaleString('en-US')} ${result.changed === 1 ? 'field' : 'fields'}`,
+            );
+          }}
+          onReload={() => {
+            setBulkSynonyms(false);
             setReloadKey((k) => k + 1);
             onReload();
           }}
