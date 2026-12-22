@@ -4,7 +4,7 @@
  * Ontologies that have one are never touched. Not a migration: run it once
  * after deploying BO.5.
  *
- *   node scripts/backfill-business-seed.mjs [--fill-domains] [--dry-run]       (repo root)
+ *   node scripts/backfill-business-seed.mjs [--fill-domains | --map-unmapped] [--dry-run]       (repo root)
  *   npm run business:seed-backfill -- [--dry-run]             (apps/api)
  *   node dist/cli/backfill-business-seed.js [--dry-run]       (production image)
  *
@@ -14,11 +14,17 @@
  * semantic model. A concept with a domain, or one a person changed, is never
  * touched. `--dry-run` prints what would be filled.
  *
+ * With `--map-unmapped` (#508) it seeds nothing: every ready ontology that has
+ * a business model gets, on each entity concept that has no mapping at all,
+ * the mapping the seed produces for the concept of the same name. A concept
+ * that has a mapping is never touched. `--dry-run` prints what would be mapped.
+ *
  * Prints ontology ids and counts only. Exit 1 when any seed failed.
  */
 async function main(): Promise<number> {
   const dryRun = process.argv.includes('--dry-run');
   const fillDomains = process.argv.includes('--fill-domains');
+  const mapUnmapped = process.argv.includes('--map-unmapped');
 
   // Loaded late: these modules read the configuration when imported.
   const { NestFactory } = await import('@nestjs/core');
@@ -35,6 +41,15 @@ async function main(): Promise<number> {
           `[backfill] ${o.ontologyId}: ${dryRun ? 'would fill' : 'filled'} ${o.filled}, already assigned ${o.alreadyAssigned}, ` +
             `no dataset domain ${o.noDatasetDomain}, not a seeded draft ${o.notSeededDraft}`,
         );
+      }
+      for (const f of result.failed) console.log(`[backfill] FAILED ${f.ontologyId}: ${f.reason}`);
+      return result.failed.length > 0 ? 1 : 0;
+    }
+    if (mapUnmapped) {
+      const result = await app.get(BusinessSeedService, { strict: false }).backfillMappings({ dryRun });
+      console.log(`[backfill] ontologies with a business model: ${result.ontologies.length + result.failed.length}${dryRun ? ' (dry run, nothing written)' : ''}`);
+      for (const o of result.ontologies) {
+        console.log(`[backfill] ${o.ontologyId}: ${dryRun ? 'would map' : 'mapped'} ${o.mapped}, skipped ${o.skipped}`);
       }
       for (const f of result.failed) console.log(`[backfill] FAILED ${f.ontologyId}: ${f.reason}`);
       return result.failed.length > 0 ? 1 : 0;
