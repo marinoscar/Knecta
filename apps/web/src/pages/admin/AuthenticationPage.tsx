@@ -1,12 +1,14 @@
-// `/admin/settings/authentication` (mock 10, issue #391): the sign-in methods
-// this deployment offers, read-only with the environment variable that
-// switches each one, the user counts, the first administrator, the password
-// rules (system settings `auth.password`) and the fixed "How passwords are
-// protected" panel. Viewing needs `system_settings:read`; saving the rules
-// needs `system_settings:write`. The password parts show only while password
-// sign-in is on.
+// `/admin/settings/authentication` (mock 10, issues #391 and #477): the
+// sign-in methods this deployment offers, the user counts, the first
+// administrator, the password rules (system settings `auth.password`) and the
+// fixed "How passwords are protected" panel. Single sign-on providers show the
+// environment variable that switches them; email and password has a switch
+// that only the first administrator (the super administrator) can use, and
+// that stays on while no single sign-on provider is configured. Viewing needs
+// `system_settings:read`; saving the rules needs `system_settings:write`. The
+// password parts show only while password sign-in is on.
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
-import { Box, Divider, Paper, Stack, Typography } from '@mui/material';
+import { Box, Divider, Paper, Stack, Switch, Typography } from '@mui/material';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 
 import { MethodIcon, methodLabel } from '../../components/account-security/signInLabels';
@@ -15,12 +17,14 @@ import { SettingsPage } from '../../components/settings/SettingsPage';
 import { settingsCard } from '../../components/settings/registry';
 import { useSaveFeedback } from '../../components/settings/useSaveFeedback';
 import { ADMIN_SECTIONS } from '../../config/adminSections';
+import { useAuth } from '../../contexts/AuthContext';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useSignInMethods } from '../../hooks/useSignInMethods';
 import { useSystemSettings } from '../../hooks/useSystemSettings';
-import { getAuthStatus } from '../../services/adminAuth';
+import { getAuthStatus, setPasswordSignIn } from '../../services/adminAuth';
+import { ApiError } from '../../services/api';
 import type { AdminAuthStatus, PasswordPolicySettings } from '../../types/account-security';
-import { CardSkeleton, ErrorBanner, StatusChip } from '../../ui';
+import { CardSkeleton, ErrorBanner, StatusChip, useConfirm } from '../../ui';
 import { ADMIN_BACK } from './AdminSettingsPage';
 
 const PATH = '/admin/settings/authentication';
@@ -103,14 +107,57 @@ function initialAdminText(admin: AdminAuthStatus['initialAdmin']): { detail: str
   };
 }
 
+/** Who may switch password sign-in, or why nobody can, under the "Email and password" row. */
+function passwordSwitchCaption(status: AdminAuthStatus): string {
+  const { password } = status.methods;
+  if (password.forced) return 'No single sign-on provider is configured, so password sign-in stays on.';
+  if (password.canSwitch) return 'Takes effect at once for the sign-in page and new users. No restart needed.';
+  if (!status.initialAdmin.email) return 'Set INITIAL_ADMIN_EMAIL to choose who can change this.';
+  return `Only the first administrator (${status.initialAdmin.email}) can change this.`;
+}
+
+/** Plain text for a refused switch (`PUT /api/admin/auth/password-sign-in`). */
+function switchErrorText(err: unknown): string {
+  const code = err instanceof ApiError ? err.code : undefined;
+  switch (code) {
+    case 'SUPER_ADMIN_REQUIRED':
+      return 'Only the first administrator can change password sign-in.';
+    case 'NO_OTHER_SIGN_IN_METHOD':
+      return "Password sign-in can't be turned off: no single sign-on provider is configured, so nobody could sign in.";
+    case 'WOULD_LOCK_OUT_SUPER_ADMIN':
+      return "Password sign-in can't be turned off: you sign in only with a password and would be locked out. Sign in once with single sign-on first.";
+    case 'WEB_SESSION_REQUIRED':
+      return 'Change this from a browser session; an access token cannot.';
+    default:
+      return err instanceof Error && err.message ? err.message : "Couldn't change password sign-in.";
+  }
+}
+
+function turnOffBody(passwordOnly: number): string {
+  const lines = ['Nobody can sign in with a password from the moment it is off. People already signed in stay signed in until their session expires.'];
+  if (passwordOnly > 0) {
+    lines.push(
+      passwordOnly === 1
+        ? '1 user signs in only with a password and will not be able to sign in.'
+        : `${passwordOnly} users sign in only with a password and will not be able to sign in.`,
+    );
+  }
+  return lines.join('\n\n');
+}
+
 export default function AuthenticationPage() {
   const { hasPermission } = usePermissions();
   const canWrite = hasPermission('system_settings:write');
   const { succeed, fail, feedback } = useSaveFeedback();
-  const { settings, isLoading: settingsLoading, error: settingsError, isSaving, updateSettings } = useSystemSettings();
-  const { methods: publicMethods } = useSignInMethods();
+  const { settings, isLoading: settingsLoading, error: settingsError, isSaving, updateSettings, refresh: refreshSettings } = useSystemSettings();
+  const { methods: publicMethods, reload: reloadMethods } = useSignInMethods();
+  const { refreshProviders } = useAuth();
+  const confirm = useConfirm();
   const [status, setStatus] = useState<AdminAuthStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
+  // The value being saved, shown on the switch until the status is read again.
+  const [pending, setPending] = useState<boolean | null>(null);
+  const [switchError, setSwitchError] = useState<string | null>(null);
 
   const loadStatus = useCallback(async () => {
     setStatusError(null);
@@ -128,8 +175,35 @@ export default function AuthenticationPage() {
   // The deployment's own answer when it has one, else the public providers list.
   const passwordOn = status ? status.methods.password.enabled : publicMethods.password;
 
+  const switchPassword = async (next: boolean) => {
+    if (!status) return;
+    if (!next) {
+      const ok = await confirm({
+        title: 'Turn off email and password sign-in?',
+        body: turnOffBody(status.users.passwordOnly),
+        confirmLabel: 'Turn off',
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+    setSwitchError(null);
+    setPending(next);
+    try {
+      await setPasswordSignIn(next);
+      succeed(next ? 'Email and password sign-in is on' : 'Email and password sign-in is off');
+      // The status, the app-wide providers (sign-in page, Users → Add user) and
+      // the stored settings all changed.
+      await Promise.all([loadStatus(), refreshProviders(), reloadMethods(), refreshSettings()]);
+    } catch (err) {
+      setSwitchError(switchErrorText(err));
+    } finally {
+      setPending(null);
+    }
+  };
+
   const saveRules = async (password: PasswordPolicySettings) => {
     try {
+      // `password` is the rules only: `auth.password.enabled` changes through its own route.
       await updateSettings({ auth: { ...settings?.auth, password } });
       succeed('Password rules saved');
     } catch (err) {
@@ -152,29 +226,55 @@ export default function AuthenticationPage() {
       <Stack spacing={{ xs: 2, sm: 3 }}>
         <Section
           title="Sign-in methods"
-          intro="Which methods this deployment offers. They are switched on by the deployment's environment, so that a wrong setting here can never lock everyone out. Any combination works; at least one must be on."
+          intro="Which methods this deployment offers. Single sign-on providers are switched on by the deployment's environment. Email and password is switched here by the first administrator, and stays on while no single sign-on provider is configured, so nobody is ever locked out."
         >
           <ErrorBanner error={statusError} onRetry={loadStatus} />
+          <ErrorBanner error={switchError} onClose={() => setSwitchError(null)} />
           {!status && !statusError && <CardSkeleton rows={3} />}
           {status && (
             <>
               <Stack divider={<Divider flexItem />} sx={{ borderTop: 1, borderColor: 'divider' }}>
                 {methodRows.map(({ key, count }) => {
+                  const userCount = count !== undefined && (
+                    <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>
+                      {plural(count, 'user')}
+                    </Typography>
+                  );
+                  if (key === 'password') {
+                    const pw = status.methods.password;
+                    const checked = pending ?? pw.enabled;
+                    return (
+                      <Line
+                        key={key}
+                        icon={<MethodIcon method={key} sx={{ color: checked ? 'primary.main' : 'text.disabled' }} />}
+                        title={methodLabel(key)}
+                        detail={<span data-testid="password-switch-caption">{passwordSwitchCaption(status)}</span>}
+                        end={
+                          <>
+                            {userCount}
+                            <Switch
+                              checked={checked}
+                              disabled={!pw.canSwitch || pw.forced || pending !== null}
+                              onChange={(e) => void switchPassword(e.target.checked)}
+                              inputProps={{ role: 'switch', 'aria-label': 'Allow email and password sign-in' }}
+                              sx={{ m: -0.5 }}
+                            />
+                          </>
+                        }
+                      />
+                    );
+                  }
                   const method = status.methods[key];
                   return (
                     <Line
                       key={key}
                       icon={<MethodIcon method={key} sx={{ color: method.enabled ? 'primary.main' : 'text.disabled' }} />}
                       title={methodLabel(key)}
-                      detail={<Variable>{key === 'password' && method.enabled ? `${method.variable}=true` : method.variable}</Variable>}
+                      detail={<Variable>{method.variable}</Variable>}
                       end={
                         <>
                           {method.enabled ? <StatusChip status="active" label="On" /> : <StatusChip status="draft" label="Not configured" />}
-                          {count !== undefined && (
-                            <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>
-                              {plural(count, 'user')}
-                            </Typography>
-                          )}
+                          {userCount}
                         </>
                       }
                     />
@@ -224,8 +324,10 @@ export default function AuthenticationPage() {
         ) : (
           status && (
             <Typography variant="body2" color="text.secondary">
-              Password sign-in is off. Set <Variable>AUTH_PASSWORD_ENABLED=true</Variable> in the deployment's environment and restart it to
-              offer it; the password rules appear here then.
+              Password sign-in is off.{' '}
+              {status.methods.password.canSwitch
+                ? 'Switch it on under Sign-in methods to offer it; the password rules appear here then.'
+                : 'The first administrator can switch it on under Sign-in methods; the password rules appear here then.'}
             </Typography>
           )
         )}

@@ -24,7 +24,7 @@ interface AuthContextValue {
   isLoading: boolean;
   isAuthenticated: boolean;
   providers: AuthProviderType[];
-  /** Email and password sign-in is switched on (`AUTH_PASSWORD_ENABLED`). */
+  /** Email and password sign-in is on (Administration → Authentication, #477). */
   passwordEnabled: boolean;
   /** `GET /api/auth/providers` has answered (or failed). */
   providersLoaded: boolean;
@@ -40,6 +40,8 @@ interface AuthContextValue {
   /** Sign out and go to `redirectTo` (default `/login`). */
   logout: (redirectTo?: string) => Promise<void>;
   refreshUser: () => Promise<void>;
+  /** Re-read `GET /api/auth/providers`, e.g. after password sign-in is switched (#477). */
+  refreshProviders: () => Promise<void>;
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
@@ -58,23 +60,24 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const location = useLocation();
   const initRef = useRef(false);
 
+  const fetchProviders = useCallback(async () => {
+    try {
+      const response = await api.get<AuthProvidersResponse>('/auth/providers', {
+        skipAuth: true,
+      });
+      setProviders((response.providers ?? []) as AuthProviderType[]);
+      setPasswordEnabled(response.password?.enabled === true);
+    } catch (error) {
+      console.error('Failed to fetch auth providers:', error);
+    } finally {
+      setProvidersLoaded(true);
+    }
+  }, []);
+
   // Fetch auth providers on mount
   useEffect(() => {
-    const fetchProviders = async () => {
-      try {
-        const response = await api.get<AuthProvidersResponse>('/auth/providers', {
-          skipAuth: true,
-        });
-        setProviders((response.providers ?? []) as AuthProviderType[]);
-        setPasswordEnabled(response.password?.enabled === true);
-      } catch (error) {
-        console.error('Failed to fetch auth providers:', error);
-      } finally {
-        setProvidersLoaded(true);
-      }
-    };
-    fetchProviders();
-  }, []);
+    void fetchProviders();
+  }, [fetchProviders]);
 
   // Check for existing session on mount (runs only once)
   useEffect(() => {
@@ -174,6 +177,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     loginWithPassword: signInWithPassword,
     logout,
     refreshUser,
+    refreshProviders: fetchProviders,
   };
 
   return (

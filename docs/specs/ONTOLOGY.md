@@ -1,6 +1,6 @@
 # Ontology Feature Specification
 
-> In progress: a business layer (concepts, relationships, mappings, Business/Mapping/Physical views) is designed in [ONTOLOGY-EXPERIENCE.md](../ONTOLOGY-EXPERIENCE.md), epic [#202](https://github.com/marinoscar/knecta/issues/202). Its storage, types, validator, API, Neo4j projection, mapping status and read slices exist ([Business layer](#business-layer)); its screens are not built yet. The rest of this spec describes the current graph.
+> A business layer (concepts, relationships, mappings, Business/Mapping/Physical views) sits on top of the graph. It was built in epic [#202](https://github.com/marinoscar/knecta/issues/202): its storage, API, Neo4j projection and screens are described in [Business layer](#business-layer), and its design in [ONTOLOGY-EXPERIENCE.md](../ONTOLOGY-EXPERIENCE.md). The rest of this spec describes the physical graph.
 
 ## Table of Contents
 

@@ -310,7 +310,7 @@ describe('semantic model agent graph (SMQ.2, SMQ.6)', () => {
     expect(describePhase.promptTokens).toBe(300);
     expect(describePhase.completionTokens).toBe(30);
     expect(describePhase.warehouseQueries).toBe(0);
-    expect(report.describe).toMatchObject({ calls: 3, batches: 2, retries: 1, droppedNames: 0 });
+    expect(report.describe).toMatchObject({ calls: 3, batches: 2, retries: 1, droppedNames: 0, fieldsWithoutSynonyms: 5 });
     const total = report.phases.reduce((a, p) => a + p.llmCalls, 0);
     expect(total).toBe(llm.calls.length);
   });

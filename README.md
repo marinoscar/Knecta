@@ -76,9 +76,10 @@ In short: a router reads the grounded context and, for a simple question, writes
 ## Deep research
 
 <p align="center">
-  <a href="docs/specs/DATA_AGENT_RESEARCH.md"><img src="docs/ux/screenshots/web-agent-research-report-desktop-dark.png" alt="Deep research report with a summary and findings marked confirmed or inconclusive, each with its evidence and queries" width="80%"></a>
+  <a href="docs/specs/DATA_AGENT_RESEARCH.md"><img src="docs/ux/screenshots/web-agent-research-report-desktop-dark.png" alt="Deep research report with a summary and findings marked confirmed or inconclusive, each with its evidence and queries" width="49%"></a>
+  <a href="docs/specs/DATA_AGENT_RESEARCH.md"><img src="docs/ux/screenshots/web-agent-research-running-desktop-dark.png" alt="Deep research run in progress with its sub-questions, query count and the Answer now button" width="49%"></a>
   <br>
-  <sub>A research report: the summary, then each finding with its status and evidence.</sub>
+  <sub>The finished report, and a run in progress.</sub>
 </p>
 
 For questions one query cannot answer, such as why a number changed.
@@ -122,10 +123,11 @@ Details: [docs/specs/ONTOLOGY.md](docs/specs/ONTOLOGY.md) and [docs/ONTOLOGY-EXP
 - **Accept or reject** every dataset, field, relationship and metric.
 - A **run report** says what was kept, rejected or failed, and why.
 - **Domains**: the AI suggests a business domain for each dataset, and people review, edit, merge or move them in the semantic model and in the ontology.
+- **AI suggestions** for synonyms and descriptions, guided by a **generation context** you write for each model. Nothing is saved until you save.
 - **Schema drift** shows what changed in the database; **regenerate part** of a model without losing accepted or edited elements.
 - Documents are checked against **Apache Ossie 0.1.1**, with import and export (and an export-only preview of the 0.3 draft).
 
-Details: [docs/specs/SEMANTIC-MODELS.md](docs/specs/SEMANTIC-MODELS.md) and the [quality review](docs/research/semantic-model-quality.md).
+Details: [docs/specs/SEMANTIC-MODELS.md](docs/specs/SEMANTIC-MODELS.md), [reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md) and the [quality review](docs/research/semantic-model-quality.md).
 
 ## Measured, not claimed: benchmarks
 
@@ -200,7 +202,7 @@ The web app works on phone and desktop. The CLI is in [tools/app](tools/app/READ
 
 - Docker and Docker Compose
 - An external PostgreSQL server (the compose files do not include one)
-- A sign-in method: Google or Microsoft OAuth credentials, or email and password (see [docs/guides/PASSWORD-SIGN-IN.md](docs/guides/PASSWORD-SIGN-IN.md))
+- A sign-in method: Google or Microsoft OAuth credentials, or email and password (on automatically without a provider; otherwise switched on in Administration → Authentication; see [docs/guides/PASSWORD-SIGN-IN.md](docs/guides/PASSWORD-SIGN-IN.md))
 - An LLM provider: OpenAI, Anthropic, Azure OpenAI, Snowflake Cortex or Databricks ([docs/specs/LLM-PROVIDERS.md](docs/specs/LLM-PROVIDERS.md))
 
 ### Quick Start
@@ -211,7 +213,7 @@ git clone https://github.com/marinoscar/knecta.git && cd knecta
 
 # 2. Copy and configure environment variables
 cp infra/compose/.env.example infra/compose/.env
-# Edit .env: POSTGRES_* (your server), a sign-in method, INITIAL_ADMIN_EMAIL,
+# Edit .env: POSTGRES_* (your server), OAuth credentials or INITIAL_ADMIN_AUTH=password, INITIAL_ADMIN_EMAIL,
 # secrets, ENCRYPTION_KEY and, optionally, LLM API keys.
 
 # 3. Create the Docker network the API uses to reach PostgreSQL
@@ -290,7 +292,7 @@ cd apps/web && npm test
 
 - [Development](docs/DEVELOPMENT.md), [Architecture](docs/ARCHITECTURE.md), [API](docs/API.md), [Testing](docs/TESTING.md)
 - [Security architecture](docs/SECURITY-ARCHITECTURE.md), [Password sign-in](docs/guides/PASSWORD-SIGN-IN.md), [Device authorization](docs/DEVICE-AUTH.md), [Service access](docs/SERVICE-ACCESS.md)
-- [AI clients (MCP)](docs/MCP-CLIENTS.md), [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md)
+- [AI clients (MCP)](docs/MCP-CLIENTS.md), [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md), [Reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md)
 - [Snowflake key pair setup](docs/guides/SNOWFLAKE-KEY-PAIR-SETUP.md), [Databricks OAuth setup](docs/guides/DATABRICKS-OAUTH-M2M-SETUP.md)
 
 **Research** (records of why, not of current behaviour)

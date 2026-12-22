@@ -762,11 +762,11 @@ export default function NewSemanticModelPage() {
                       multiline
                       minRows={3}
                       maxRows={6}
-                      label="Instructions for the Agent (optional)"
+                      label="Generation context (optional)"
                       value={modelInstructions}
                       onChange={(e) => setModelInstructions(e.target.value)}
-                      placeholder="Describe the database, industry, or business context to help the agent generate better results"
-                      helperText="Provide context about your business domain, common terms, or specific requirements"
+                      placeholder="Business domain, audience, glossary, naming conventions, what to ignore"
+                      helperText={`Saved as the model's generation context: every AI run and suggestion on this model reads it. You can read and edit it later with the model's Context button. ${modelInstructions.length.toLocaleString('en-US')} / 2,000`}
                       sx={{ mb: 3 }}
                       inputProps={{ maxLength: 2000 }}
                     />

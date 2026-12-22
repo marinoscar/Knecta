@@ -98,6 +98,12 @@ export interface SubRunResult {
   resultData: Record<number, StepResultData>;
   /** The sub-run failed (a node error, or the graph threw). */
   error: string | null;
+  /**
+   * DA5.1: a model call of the sub-run exceeded `dataAgent.llm.callTimeoutSeconds`
+   * after its retries: the sub-question ends `not_answerable` with reason
+   * `llm_timeout` and the run goes on. Absent otherwise.
+   */
+  timedOut?: { phase: string; limitMs: number };
   /** A cap or "Answer now" refused a statement or a model call inside the sub-run. */
   stoppedBy: ResearchStop | null;
   /** True when the clarify route ended the sub-run (its questions are in `assumptions`). */
@@ -224,11 +230,21 @@ export async function runSubQuestion(
     )) as DataAgentStateType;
   } catch (err) {
     const stop = err instanceof ResearchBudgetStopError ? err.stop : deps.budget.stopped;
-    return empty(err instanceof Error ? err.message : String(err), stop);
+    return withTimeout(empty(err instanceof Error ? err.message : String(err), stop), base.tracer, id);
   }
 
   const clarified = !!(finalState.plan?.shouldClarify && (finalState.plan.clarificationQuestions?.length ?? 0) > 0);
-  return assemble(finalState, finalState.error ?? null, deps.budget.stopped, clarified, counter, started, id);
+  return withTimeout(
+    assemble(finalState, finalState.error ?? null, deps.budget.stopped, clarified, counter, started, id),
+    base.tracer,
+    id,
+  );
+}
+
+/** Marks a sub-run whose model call timed out (DA5.1). */
+function withTimeout(result: SubRunResult, tracer: { timeoutFailure?: (id?: string | null) => { phase: string; limitMs: number } | null }, id: string): SubRunResult {
+  const timedOut = typeof tracer?.timeoutFailure === 'function' ? tracer.timeoutFailure(id) : null;
+  return timedOut ? { ...result, timedOut } : result;
 }
 
 function assemble(

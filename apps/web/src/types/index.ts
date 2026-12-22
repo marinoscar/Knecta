@@ -14,6 +14,11 @@ export interface User {
   permissions: string[];
   isActive: boolean;
   createdAt: string;
+  /**
+   * The first administrator (`INITIAL_ADMIN_EMAIL` with the Admin role): the
+   * only one who can switch password sign-in (#477). Absent on an older API.
+   */
+  isSuperAdmin?: boolean;
 }
 
 export interface UserSettings {
@@ -28,6 +33,11 @@ export interface UserSettings {
     browser?: boolean;
     email?: boolean;
     sms?: boolean;
+  };
+  /** Data Agent display choices (DA5.2, #472). */
+  dataAgent?: {
+    /** The activity log under the line is open (default closed). */
+    activityLogOpen?: boolean;
   };
   updatedAt: string;
   version: number;
@@ -119,6 +129,12 @@ export interface PasswordSystemSettings {
   lockoutThreshold: number;
   /** Integer 1-1440, default 15. */
   lockoutMinutes: number;
+  /**
+   * Password sign-in switch (#477, default false). Changed only through
+   * `PUT /api/admin/auth/password-sign-in`; the settings routes refuse a
+   * differing value (400 `USE_SIGN_IN_METHOD_ROUTE`), so never send it.
+   */
+  enabled?: boolean;
 }
 
 export interface AuthSystemSettings {
@@ -167,10 +183,28 @@ export interface SemanticModelSystemSettings {
   [key: string]: unknown;
 }
 
+/**
+ * Live activity (DA5.1, #471): `dataAgent.activity` in the system settings.
+ * Ranges and defaults follow `activitySettingsSchema` in
+ * apps/api/src/common/schemas/settings.schema.ts.
+ */
+export interface ActivitySettings {
+  enabled: boolean;
+  slowCallSeconds: number;
+  reasoningSummary: { enabled: boolean };
+}
+
+/** `dataAgent.llm`: the time limit of one model call (0 = no limit, else 10-1800 s). */
+export interface DataAgentLlmSettings {
+  callTimeoutSeconds: number;
+}
+
 export interface DataAgentSystemSettings {
   grounding?: { maxDatasets: number; schemaTokenBudget: number };
   valueIndex?: ValueIndexSettings;
   research?: ResearchSettings;
+  activity?: ActivitySettings;
+  llm?: DataAgentLlmSettings;
   [key: string]: unknown;
 }
 
@@ -364,6 +398,8 @@ export interface SemanticModel {
   lastRun?: SemanticModelLastRun | null;
   /** Failed tables of every completed run that no later run recovered (SMQ.16), newest first. */
   failedTables?: { table: string; reasonCode: string; message: string; runId: string }[];
+  /** SMS.1: the model has a saved generation context (the text is read from `GET .../context`). */
+  hasGenerationContext?: boolean;
 }
 
 /** One Ossie JSON Schema problem: where (a JSON Pointer) and what. */
@@ -717,6 +753,8 @@ export interface LlmTraceRecord {
   temperature: number | null;
   /** Effort sent (OpenAI) or thinking setting (Anthropic); null when none. Absent on older traces. */
   reasoningEffort?: string | null;
+  /** The provider's reasoning summary of the call (DA5.1, #471); null or absent when none. */
+  reasoningSummary?: string | null;
   structuredOutput: boolean;
   promptMessages: Array<{ role: string; content: string }>;
   responseContent: string;
@@ -982,6 +1020,8 @@ export interface ResearchBudgetSnapshot {
   elapsedSeconds: number;
   costUsd: number | null;
   costKnown: boolean;
+  /** The spending limit of the run, when the stream sends it. */
+  budgetUsd?: number;
 }
 
 /** One finding of a research report; every figure in `statement` was placed by code. */
@@ -1136,6 +1176,8 @@ export interface DataChatMessage {
     clarificationQuestions?: Array<{ question: string; assumption: string; options?: ResearchAlternative[] }>;
     /** Data Agent mode (DA4.15): `deep_research`; absent means standard. */
     mode?: AgentMode;
+    /** What the agent did, for the activity log after a reload (DA5.1, #471); absent on older messages. */
+    activity?: DataAgentActivityRecord[];
     /** Deep research run (DA4.15): brief, located sub-questions, reflections, report, limits, budget. */
     research?: MessageResearchMetadata;
     /** The answer's SQL matched this verified query of the ontology (DA2.15). */
@@ -1321,6 +1363,8 @@ export interface SharedLlmTrace {
   temperature: number | null;
   /** Effort sent (OpenAI) or thinking setting (Anthropic); null when none. Absent on older traces. */
   reasoningEffort?: string | null;
+  /** The provider's reasoning summary of the call (DA5.1, #471); null or absent when none. */
+  reasoningSummary?: string | null;
   structuredOutput: boolean;
   promptMessages: Array<{ role: string; content: string }>;
   responseContent: string;
@@ -1403,6 +1447,40 @@ export interface SharedChatMessage {
   traces?: SharedLlmTrace[];
 }
 
+/**
+ * What an `activity` event says the agent is doing (DA5.1, #471). A closed
+ * list: the web maps each kind to its own words (`progressFeed.ts`) and
+ * renders free text from the server only for `llm_thinking.text` and
+ * `llm_field.summary`.
+ */
+export type DataAgentActivityKind =
+  | 'context_read'
+  | 'datasets_found'
+  | 'joins_resolved'
+  | 'examples_matched'
+  | 'llm_sent'
+  | 'llm_first_token'
+  | 'llm_thinking'
+  | 'llm_field'
+  | 'llm_slow'
+  | 'llm_retry'
+  | 'llm_timeout'
+  // Deep research
+  | 'concept_lookup'
+  | 'data_located'
+  | 'combine_started'
+  | 'corroboration_checked';
+
+/** One stored activity event: `metadata.activity` of a finished answer (at most 200). */
+export interface DataAgentActivityRecord {
+  type?: 'activity';
+  phase: string;
+  kind: DataAgentActivityKind;
+  detail: Record<string, unknown>;
+  atMs: number;
+  subQuestionId?: string | null;
+}
+
 export interface DataAgentStreamEvent {
   type:
     | 'message_start'
@@ -1424,6 +1502,8 @@ export interface DataAgentStreamEvent {
     | 'tool_error'
     | 'llm_call_start'
     | 'llm_call_end'
+    // What the agent is doing inside a phase (DA5.1, #471): `kind`, `detail`, `atMs`
+    | 'activity'
     | 'clarification_requested'
     | 'preference_suggested'
     | 'preference_auto_saved'
@@ -1513,6 +1593,11 @@ export interface DataAgentStreamEvent {
   // Context pack fields (DA2.6)
   timings?: { embeddingMs: number; retrievalMs: number; resolveMs: number; yamlFetchMs: number; totalMs: number };
   retrieval?: Array<{ node: string; type: 'dataset' | 'field' | 'metric'; score: number; source: string }>;
+  // Activity fields (DA5.1, #471): `kind` is a closed list, `detail` its data,
+  // `atMs` milliseconds since the run started; `subQuestionId` inside a research sub-run
+  kind?: DataAgentActivityKind;
+  detail?: Record<string, unknown>;
+  atMs?: number;
   // Set by the web client when the event arrives (not sent by the API): the
   // progress feed times each step from them
   receivedAt?: number;

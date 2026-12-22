@@ -279,7 +279,20 @@ describe('HomePage, sections', () => {
 
     expect(screen.queryByTestId('home-attention')).not.toBeInTheDocument();
     expect(screen.queryByText('Needs your attention')).not.toBeInTheDocument();
-    expect(screen.getByTestId('home-recent-chats').closest('.MuiGrid-item')).toHaveClass('MuiGrid-grid-md-12');
+    expect(screen.getByTestId('home-sections')).toHaveAttribute('data-columns', '1');
+  });
+
+  it('puts both sections directly in one two-column grid, with no MUI Grid container (issue #496)', () => {
+    // An MUI `Grid container` compensates its item padding with negative margins; the page's
+    // `Stack` resets them, which pushed both sections right of the column and past its edge.
+    mockSummary(readySummary());
+    const { container } = renderAs();
+
+    const sections = screen.getByTestId('home-sections');
+    expect(sections).toHaveAttribute('data-columns', '2');
+    expect(screen.getByTestId('home-recent-chats').parentElement).toBe(sections);
+    expect(screen.getByTestId('home-attention').parentElement).toBe(sections);
+    expect(container.querySelector('.MuiGrid-container')).toBeNull();
   });
 
   it('renders no attention section when attention is null', () => {

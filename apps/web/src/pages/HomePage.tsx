@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
-import { Box, Button, Grid, Skeleton, Stack, Typography } from '@mui/material';
+import { Box, Button, Skeleton, Stack, Typography } from '@mui/material';
 import { useAuth } from '../contexts/AuthContext';
 import { createDataChat } from '../services/api';
 import { useHomeSummary } from '../hooks/useHomeSummary';
@@ -29,6 +29,21 @@ const ASK_MODES: AskMode[] = ['standard', 'deep_research'];
 
 /** Home's column: one left edge, at most 860 px. */
 const COLUMN_MAX_WIDTH = 860;
+
+/**
+ * The grid of the two lower sections ("Pick up where you left off", "Needs your attention").
+ *
+ * A CSS grid with a gap, not an MUI `Grid container`: the container compensates its item
+ * padding with negative margins, and the `Stack` it sits in resets the margins of its
+ * children, which left the sections 16-24 px to the right of the column and past its edge.
+ * One column below `md`, `columns` equal columns from `md`.
+ */
+const sectionGridSx = (columns: 1 | 2) => ({
+  display: 'grid',
+  gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: `repeat(${columns}, minmax(0, 1fr))` },
+  gap: { xs: 2, sm: 3 },
+  minWidth: 0,
+});
 
 /** "Good morning" / "Good afternoon" / "Good evening", from the local hour. */
 function greeting(hour: number = new Date().getHours()): string {
@@ -247,35 +262,27 @@ export default function HomePage() {
           )}
 
           {loadingFirst ? (
-            <Grid container spacing={{ xs: 2, sm: 3 }}>
-              <Grid item xs={12} md={6}>
-                <ListSkeleton rows={isPhone ? 2 : 3} />
-              </Grid>
-              <Grid item xs={12} md={6}>
-                <ListSkeleton rows={isPhone ? 2 : 3} />
-              </Grid>
-            </Grid>
+            <Box sx={sectionGridSx(2)}>
+              <ListSkeleton rows={isPhone ? 2 : 3} />
+              <ListSkeleton rows={isPhone ? 2 : 3} />
+            </Box>
           ) : (
             summary && (
               <>
                 {(summary.recentChats !== null || failed('recentChats') || showAttention) && (
-                  <Grid container spacing={{ xs: 2, sm: 3 }}>
+                  <Box sx={sectionGridSx(showAttention ? 2 : 1)} data-testid="home-sections" data-columns={showAttention ? 2 : 1}>
                     {(summary.recentChats !== null || failed('recentChats')) && (
-                      <Grid item xs={12} md={showAttention ? 6 : 12}>
-                        <RecentChats
-                          chats={summary.recentChats}
-                          failed={failed('recentChats')}
-                          onRetry={retry}
-                          max={isPhone ? 2 : 3}
-                        />
-                      </Grid>
+                      <RecentChats
+                        chats={summary.recentChats}
+                        failed={failed('recentChats')}
+                        onRetry={retry}
+                        max={isPhone ? 2 : 3}
+                      />
                     )}
                     {showAttention && (
-                      <Grid item xs={12} md={6}>
-                        <AttentionList items={summary.attention} failed={failed('attention')} onRetry={retry} max={3} />
-                      </Grid>
+                      <AttentionList items={summary.attention} failed={failed('attention')} onRetry={retry} max={3} />
                     )}
-                  </Grid>
+                  </Box>
                 )}
                 <YourDataFooter
                   counts={summary.counts}

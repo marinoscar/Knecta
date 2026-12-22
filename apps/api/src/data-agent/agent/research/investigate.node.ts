@@ -1,8 +1,9 @@
 import { Logger } from '@nestjs/common';
+import { llmTimeoutMessage } from '../utils/activity';
 import type { DataAgentGraphDeps } from '../graph';
 import { resolveGraphModels } from '../phase-models';
 import { FULL_QUERY_ROW_CAP } from '../utils/result-caveats';
-import { ResearchBudget, runInSubQuestion, type BudgetCounter } from './budget';
+import { ResearchBudget, emitResearchActivity, runInSubQuestion, type BudgetCounter } from './budget';
 import {
   buildDependencyContext,
   combineFindings,
@@ -238,6 +239,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
       reason: 'dependency_from_duckdb' | 'push_down_failed_validation',
     ): Promise<CombineOutcome> => {
       const counter: BudgetCounter = { queries: 0, llmCalls: 0 };
+      emitResearchActivity(deps.graph.tracer, sq.id, 'research_investigate', 'combine_started', { inputs: inputs.length, engine: 'duckdb' });
       const models = resolveGraphModels(deps.graph);
       const outcome = await runInSubQuestion(sq.id, () =>
         combineFindings(
@@ -303,6 +305,12 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         raw.outcome = 'not_answerable';
         raw.reason = outcome.refused.reason;
         raw.caveats = [...raw.caveats, outcome.refused.detail];
+      } else if (deps.graph.tracer.timeoutFailure?.(sq.id)) {
+        // DA5.1: the combine's model call passed its time limit; the run goes on
+        const timedOut = deps.graph.tracer.timeoutFailure(sq.id)!;
+        raw.outcome = 'not_answerable';
+        raw.reason = 'llm_timeout';
+        raw.caveats = [...raw.caveats, `${llmTimeoutMessage(timedOut.phase, timedOut.limitMs)} This sub-question was not answered.`];
       } else if (outcome.stoppedBy) {
         raw.outcome = 'abandoned';
         raw.reason = outcome.stoppedBy.cap;
@@ -358,6 +366,12 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         index,
         total: brief.subQuestions.length,
       });
+      // DA5.1: what Locate found for this sub-question (counts only)
+      emitResearchActivity(deps.graph.tracer, sq.id, 'research_investigate', 'data_located', {
+        datasets: loc.located.datasets.length,
+        concepts: loc.located.concepts.length,
+        unmapped: loc.located.concepts.filter((c) => !loc.located.mappings.some((m) => m.concept === c)).length,
+      });
 
       // Results this one builds on (#345): pushed down as CTEs, or combined in DuckDB
       const inputs = deps_.map(dependencyOf).filter((d): d is CombineDependency => d !== null);
@@ -369,7 +383,10 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         return raw;
       }
       const pushDown = inputs.filter((d) => d.engine === 'warehouse');
-      if (pushDown.length > 0) raw.combine = { mode: 'push_down', inputs: pushDown.map(combineInputOf) };
+      if (pushDown.length > 0) {
+        raw.combine = { mode: 'push_down', inputs: pushDown.map(combineInputOf) };
+        emitResearchActivity(deps.graph.tracer, sq.id, 'research_investigate', 'combine_started', { inputs: pushDown.length, engine: 'warehouse' });
+      }
 
       const result: SubRunResult = await runSubQuestion(sq, loc, {
         graph: deps.graph,
@@ -411,6 +428,11 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
       const stepError = result.stepResults.find((s) => s.error)?.error;
       if (hasResult) {
         raw.outcome = 'answered';
+      } else if (result.timedOut) {
+        // DA5.1: a model call of this sub-question passed its time limit; the run goes on
+        raw.outcome = 'not_answerable';
+        raw.reason = 'llm_timeout';
+        raw.caveats = [...raw.caveats, `${llmTimeoutMessage(result.timedOut.phase, result.timedOut.limitMs)} This sub-question was not answered.`];
       } else if (result.stoppedBy) {
         // A cap or "Answer now" refused a statement or a model call before a result existed
         raw.outcome = 'abandoned';

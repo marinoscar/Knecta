@@ -13,6 +13,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
 import { TokenCleanupTask } from './tasks/token-cleanup.task';
 import { isOAuthProviderEnabled } from './sign-in-methods';
 import { PasswordSettingsService } from './password/password-settings.service';
+import { PasswordSignInService } from './password/password-sign-in.service';
 import { PasswordHasher } from './password/password-hasher';
 import { PasswordPolicy } from './password/password-policy';
 import { PasswordGenerator } from './password/password-generator';
@@ -71,6 +72,8 @@ import { InitialAdminPasswordBootstrap } from './password/initial-admin-bootstra
     JwtStrategy,
     TokenCleanupTask,
     PasswordSettingsService,
+    // Email and password sign-in switch (#477)
+    PasswordSignInService,
     // Email and password sign-in (AUTH.4)
     PasswordHasher,
     PasswordPolicy,
@@ -88,6 +91,7 @@ import { InitialAdminPasswordBootstrap } from './password/initial-admin-bootstra
     AuthService,
     JwtModule,
     PasswordSettingsService,
+    PasswordSignInService,
     PasswordPolicy,
     PasswordGenerator,
     CredentialService,

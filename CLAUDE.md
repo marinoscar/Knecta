@@ -27,7 +27,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | `backend-dev` | NestJS API, Fastify, auth, RBAC | **ANY** backend code: endpoints, services, guards, middleware, JWT, OAuth |
 | `frontend-dev` | React, MUI, TypeScript | **ANY** frontend code: components, pages, hooks, theming, responsive design |
 | `database-dev` | PostgreSQL, Prisma | **ANY** database work: schema changes, migrations, seeds, queries |
-| `testing-dev` | Jest, Supertest, RTL | **ANY** testing: unit tests, integration tests, typecheck, test fixtures |
+| `testing-dev` | Jest, Supertest, Vitest, RTL | **ANY** testing: unit tests, integration tests, typecheck, test fixtures |
 | `docs-dev` | Technical documentation | **ANY** documentation: ARCHITECTURE.md, SECURITY.md, API.md, README updates |
 | `ops-dev` | Routine operations (Haiku) | Rebuilding/restarting containers, running Prisma migrations, running typecheck. NEVER for state-changing git operations |
 
@@ -76,7 +76,7 @@ For tasks spanning multiple domains, you MUST invoke multiple agents sequentiall
 - Do NOT write NestJS controllers, services, or guards without `backend-dev`
 - Do NOT create React components or pages without `frontend-dev`
 - Do NOT modify Prisma schema or create migrations without `database-dev`
-- Do NOT write Jest/RTL tests without `testing-dev`
+- Do NOT write Jest, Vitest or RTL tests without `testing-dev`
 - Do NOT update documentation files without `docs-dev`
 
 The only exceptions are:

@@ -2,7 +2,10 @@
  * AUTH.11 (#392, epic #381): a mixed deployment, password sign-in and a mocked
  * Google provider together. The administrator invites a single-sign-on
  * account and adds a password user, and a password user who signs in with the
- * provider lands in the same account. Opt-in: AUTH_E2E_IT=1.
+ * provider lands in the same account. Email and password sign-in is the
+ * `auth.password.enabled` setting (#477): the first-administrator bootstrap
+ * turns it on, and the super administrator switches it through
+ * `PUT /api/admin/auth/password-sign-in`. Opt-in: AUTH_E2E_IT=1.
  */
 import { Client } from 'pg';
 import {
@@ -43,7 +46,6 @@ describeAuthPg('Mixed mode: password and single sign-on together (AUTH.11)', () 
     migrateDatabase(DB);
     seedDatabase(DB);
     useEnvironment(DB, {
-      AUTH_PASSWORD_ENABLED: 'true',
       GOOGLE_CLIENT_ID: 'mock-client-id',
       GOOGLE_CLIENT_SECRET: 'mock-client-secret',
       GOOGLE_CALLBACK_URL: 'http://localhost:8319/api/auth/google/callback',
@@ -64,6 +66,13 @@ describeAuthPg('Mixed mode: password and single sign-on together (AUTH.11)', () 
     await db?.end();
     await real?.close();
     await dropDatabase(DB);
+  });
+
+  it('the bootstrap gave the first administrator a password and switched the setting on (#477)', async () => {
+    const { rows } = await db.query(`SELECT value FROM system_settings WHERE key = 'global'`);
+    expect(rows[0].value.auth.password.enabled).toBe(true);
+    const status = await api.as(admin).get('/api/admin/auth-status');
+    expect(status.body.data.methods.password).toEqual({ enabled: true, setting: true, forced: false, canSwitch: true });
   });
 
   it('offers both methods on the providers route', async () => {
@@ -157,5 +166,83 @@ describeAuthPg('Mixed mode: password and single sign-on together (AUTH.11)', () 
     expect(result.session).toBeDefined();
     expect(jwtPayload(result.session!.accessToken).pcr).toBe(true);
     expect((await api.as(result.session!).get('/api/pat')).body.code).toBe('PASSWORD_CHANGE_REQUIRED');
+  });
+
+  describe('the super administrator switches password sign-in (#477)', () => {
+    const switchTo = (enabled: boolean) => api.as(admin).put('/api/admin/auth/password-sign-in', { enabled });
+
+    it('cannot turn it off while they have no single sign-on identity', async () => {
+      const res = await switchTo(false);
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('WOULD_LOCK_OUT_SUPER_ADMIN');
+    });
+
+    it('another administrator cannot switch it', async () => {
+      // Carlos becomes an administrator, but is not INITIAL_ADMIN_EMAIL.
+      const roles = await api.as(admin).put(`/api/users/${passwordUserId}/roles`, { roleNames: ['admin', 'viewer'] });
+      expect([200, 204]).toContain(roles.status);
+      // He was marked must-change above: clear it for this check, then mark him again.
+      const reset = await api.as(admin).put(`/api/users/${passwordUserId}/password`, {
+        password: PASSWORD_USER_PASSWORD,
+        mustChange: false,
+      });
+      expect([200, 204]).toContain(reset.status);
+      const carlos = await api.signIn(PASSWORD_USER, PASSWORD_USER_PASSWORD);
+      const res = await api.as(carlos).put('/api/admin/auth/password-sign-in', { enabled: false });
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('SUPER_ADMIN_REQUIRED');
+      const me = await api.as(carlos).get('/api/auth/me');
+      expect(me.body.data.isSuperAdmin).toBe(false);
+      expect((await api.as(admin).post(`/api/users/${passwordUserId}/require-password-change`)).status).toBe(204);
+    });
+
+    it('once linked to Google, turns it off: providers and password routes follow at once, the must-change mark is ignored', async () => {
+      profile = { id: 'google-ana', email: ADMIN, displayName: 'Ana Root' };
+      const linked = await api.googleCallback();
+      expect(linked.session).toBeDefined();
+      expect(jwtPayload(linked.session!.accessToken).sub).toBe((await api.as(admin).get('/api/auth/me')).body.data.id);
+
+      const res = await switchTo(false);
+      expect(res.status).toBe(200);
+      expect(res.body.data).toEqual({ enabled: false, effective: false, forced: false });
+      const audit = await db.query(
+        `SELECT actor_user_id, meta FROM audit_events WHERE action = 'auth.password_sign_in_switched' ORDER BY created_at`,
+      );
+      expect(audit.rows.map((r) => r.meta)).toEqual([
+        { enabled: true, previous: false },
+        { enabled: false, previous: true },
+      ]);
+      expect(audit.rows[1].actor_user_id).toBe(jwtPayload(admin.accessToken).sub);
+
+      const providers = await api.send('get', '/api/auth/providers');
+      expect(providers.body.data.password).toEqual({ enabled: false });
+      expect((await api.login(PASSWORD_USER, PASSWORD_USER_PASSWORD)).status).toBe(404);
+      expect((await api.as(admin).post('/api/users/password/generate')).status).toBe(404);
+
+      // Carlos was marked must-change: with passwords off his Google session is not limited.
+      profile = { id: 'google-carlos', email: PASSWORD_USER, displayName: 'Carlos Mendoza' };
+      const carlos = await api.googleCallback();
+      expect(carlos.session).toBeDefined();
+      expect(jwtPayload(carlos.session!.accessToken).pcr).toBeUndefined();
+      expect((await api.as(carlos.session!).get('/api/pat')).status).toBe(200);
+      expect((await api.as(carlos.session!).get('/api/auth/me')).body.data.passwordChangeRequired).toBe(false);
+    });
+
+    it('turns it on again through the route: the password form is back without a restart', async () => {
+      const res = await switchTo(true);
+      expect(res.status).toBe(200);
+      expect(res.body.data).toEqual({ enabled: true, effective: true, forced: false });
+      const providers = await api.send('get', '/api/auth/providers');
+      expect(providers.body.data.password).toEqual({ enabled: true });
+      const login = await api.login(PASSWORD_USER, PASSWORD_USER_PASSWORD);
+      expect(login.status).toBe(200);
+      expect(login.body.data.passwordChangeRequired).toBe(true);
+    });
+
+    it('the generic settings route cannot change it', async () => {
+      const res = await api.as(admin).patch('/api/system-settings', { auth: { password: { enabled: false } } });
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe('USE_SIGN_IN_METHOD_ROUTE');
+    });
   });
 });

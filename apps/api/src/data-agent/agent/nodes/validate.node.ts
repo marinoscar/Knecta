@@ -1,10 +1,11 @@
 import { AIMessage, HumanMessage, SystemMessage } from '@langchain/core/messages';
+import { isLlmTimeoutError } from '../utils/activity';
 import { DataAgentStateType } from '../state';
 import { GroundedStep, JoinPlanArtifact, QuerySpec, RequirementCheck, RequirementsReport, RouterQuery, RoutingInfo } from '../types';
 import { EmitFn } from '../graph';
 import { buildRouterPrompt } from '../prompts/router.prompt';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
-import { DataAgentTracer } from '../utils/data-agent-tracer';
+import { DataAgentTracer, traceStructured } from '../utils/data-agent-tracer';
 import { checkSimpleQuery, SimpleCheckDataset, SimpleCheckResult } from '../utils/simple-query-check';
 import { buildDatasetNameResolver, GroundingDatasetSource, GroundingJoinResolver, joinPathsFromSteps } from './grounding.node';
 import { normalizeRouterQuery, planFromRouterQuery, QUERY_ASSUMPTION, RouterQuerySchema } from './router.node';
@@ -204,14 +205,16 @@ export function createValidateNode(
         let repairError: string | null = null;
         try {
           const structured = repairLlm.withStructuredOutput(RouterQuerySchema, { name: 'repair_query', includeRaw: true });
-          const { response } = await tracer.trace<any>(
+          const { response } = await traceStructured<any>(tracer, 
             { phase: 'validate', purpose: 'simple_query_repair', structuredOutput: true },
             messages,
-            () => structured.invoke(messages),
+            structured,
           );
           tokens = mergeTokenUsage(tokens, extractTokenUsage(response.raw));
           repaired = response.parsed?.sql ? normalizeRouterQuery(response.parsed as RouterQuery) : null;
         } catch (err) {
+          // A model call past its time limit ends the answer (DA5.1)
+          if (isLlmTimeoutError(err)) throw err;
           repairError = messageOf(err);
         }
         repairs = 1;

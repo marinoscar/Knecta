@@ -12,7 +12,7 @@ Web Application Foundation with React UI + Node API + PostgreSQL. Production-gra
 - **Frontend**: React + TypeScript, Material UI (MUI)
 - **Database**: PostgreSQL with Prisma ORM (external server, not containerized)
 - **Auth**: Passport strategies (Google OAuth and Microsoft Azure AD, both optional) and optional email and password sign-in
-- **Testing**: Jest + Supertest (backend), React Testing Library + Jest (frontend)
+- **Testing**: Jest + Supertest (backend), Vitest + React Testing Library (frontend)
 - **Observability**: OpenTelemetry, Uptrace, Pino structured logging
 - **Containerization**: Docker + Docker Compose
 - **Reverse Proxy**: Nginx (same-origin routing)
@@ -370,18 +370,18 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 ## API Endpoints (MVP)
 
 ### Authentication
-- `GET /api/auth/providers` - Enabled sign-in methods (Public): `{ providers: [{ name, enabled }], password: { enabled } }`; the array lists only configured OAuth providers, and a disabled provider's routes answer 404
+- `GET /api/auth/providers` - Enabled sign-in methods (Public): `{ providers: [{ name, enabled }], password: { enabled } }` (`password.enabled` is the effective state of the password switch); the array lists only configured OAuth providers, and a disabled provider's routes answer 404
 - `GET /api/auth/google` - Initiate Google OAuth
 - `GET /api/auth/google/callback` - OAuth callback
 - `GET /api/auth/microsoft` - Initiate Microsoft OAuth
 - `GET /api/auth/microsoft/callback` - Microsoft OAuth callback
-- `POST /api/auth/login` - Email and password sign-in (Public; 404 unless `AUTH_PASSWORD_ENABLED=true`; one 401 `INVALID_CREDENTIALS` for every failure, 423 `ACCOUNT_LOCKED` after 5 failures for 15 minutes, unknown emails too; 429 over 10 per address per minute; `passwordChangeRequired` and JWT `pcr: true` when the password must change). Only `apps/api/src/auth/password/credential.service.ts` touches `user_credentials` (`apps/api/test/architecture/password-credentials.spec.ts`); first administrator by `INITIAL_ADMIN_AUTH`: `docs/SECURITY-ARCHITECTURE.md`
+- `POST /api/auth/login` - Email and password sign-in (Public; 404 while password sign-in is off, see "Authentication rules"; one 401 `INVALID_CREDENTIALS` for every failure, 423 `ACCOUNT_LOCKED` after 5 failures for 15 minutes, unknown emails too; 429 over 10 per address per minute; `passwordChangeRequired` and JWT `pcr: true` when the password must change). Only `apps/api/src/auth/password/credential.service.ts` touches `user_credentials` (`apps/api/test/architecture/password-credentials.spec.ts`); first administrator by `INITIAL_ADMIN_AUTH`: `docs/SECURITY-ARCHITECTURE.md`
 - `POST /api/auth/refresh` - Refresh access token
 - `POST /api/auth/logout` - Logout and invalidate session
 - `POST /api/auth/logout-all` - Logout from all devices
 - `POST /api/auth/logout-others` - Sign out every other session, keep this one (204; web session only, PAT 403; audited `auth.sessions_revoked`)
 - `POST /api/auth/password/change` - Change or set your own password `{ currentPassword?, newPassword }` (204; web session only, PAT 403; 404 when password sign-in is off; 401 `INVALID_CURRENT_PASSWORD`, counted toward lockout; `currentPassword` may be omitted only with no password yet or "must change", and only within 10 minutes of sign-in (`auth_time`), else 401 `REAUTH_REQUIRED`; 400 `PASSWORD_POLICY` incl. `same_as_current`; revokes other sessions; audited `auth.password_changed`/`auth.password_set`). While the JWT has `pcr: true`, `JwtAuthGuard` allows only `me`, `logout`, `refresh`, `providers` and this route; everything else (and the user's PATs) is 403 `PASSWORD_CHANGE_REQUIRED`
-- `GET /api/auth/me` - Get current user, with `signInMethods: [{ provider, email, linkedAt }]`, `password: { set, changedAt, mustChange }`, `activeSessions` and `passwordChangeRequired`
+- `GET /api/auth/me` - Get current user, with `signInMethods: [{ provider, email, linkedAt }]`, `password: { set, changedAt, mustChange }`, `activeSessions`, `passwordChangeRequired` and `isSuperAdmin`
 
 ### Personal Access Tokens (any signed-in user, own tokens only)
 - `POST /api/pat` - Create a token (`name`, `durationValue` 1-999, `durationUnit` minutes|days|months); the raw `pat_` token is returned once
@@ -405,7 +405,7 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `PATCH /api/users/{id}` - Update user (roles, activation)
 - `PUT /api/users/{id}/roles` - Update user roles
 
-Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `status` (`active|disabled|invited`) and `lockedUntil`; pending invitations follow the users as rows with id `invite:<allowlistId>` (`?status=invited`). The routes below need `users:write` and a web session (a PAT gets 403 `WEB_SESSION_REQUIRED`, `@Auth({ webSessionOnly: true })`); password routes answer 404 while `AUTH_PASSWORD_ENABLED` is off. Never a password (except `generate`) or a hash in a response, log or audit row.
+Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `status` (`active|disabled|invited`) and `lockedUntil`; pending invitations follow the users as rows with id `invite:<allowlistId>` (`?status=invited`). The routes below need `users:write` and a web session (a PAT gets 403 `WEB_SESSION_REQUIRED`, `@Auth({ webSessionOnly: true })`); password routes answer 404 while password sign-in is off. Never a password (except `generate`) or a hash in a response, log or audit row.
 - `POST /api/users` - Add a user with a password (`{ email, role, password, mustChange = true }`; 409 `USER_EXISTS`; 400 `PASSWORD_POLICY`, `INVALID_ROLE`)
 - `POST /api/users/invitations` - Invite a single sign-on account with a role (`{ email, role }`; allowlist `invited_role`, given at first sign-in; 404 without an SSO provider)
 - `POST /api/users/password/generate` - One generated password that passes the policy (nothing stored)
@@ -457,18 +457,22 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `POST /api/semantic-models/:id/import` - Import an Ossie 0.1.1 document (YAML or JSON), `mode` replace|merge (merge never removes), `dryRun` returns problems, diff and counts per kind and a source check (`semantic_models:write`; `If-Match` model version to apply, a stale one is 409 `MODEL_VERSION_STALE` also on a dry run, absent is 428; 422 `IMPORT_UNREADABLE`, `IMPORT_TOO_LARGE`, `OSSIE_VERSION_UNSUPPORTED`, `IMPORT_INVALID`; audited `semantic_model.imported`, applied imports only)
 - `POST /api/semantic-models/:id/validate` - Check against the Ossie schema and Knecta's rules: no body checks and stores the stored model's result (`spec_*`); `{ document, format? }` checks that text and stores nothing (`semantic_models:write`)
 - `GET /api/semantic-models/:id/runs` - List runs for model
+- `GET /api/semantic-models/:id/context` - Generation context of the model: `{ context, length, createdBy, updatedBy, updatedAt, modelVersion }` (`semantic_models:read`; read by every AI run on the model with the run instructions; the wizard stores the run's instructions; list and detail carry only `hasGenerationContext`)
+- `PUT /api/semantic-models/:id/context` - Replace it `{ context }` (≤ 8,000; `""` clears) (`semantic_models:write`; `If-Match` model version: 428 absent, 409 `MODEL_VERSION_STALE`; a change raises the model version; audited `semantic_model.context_updated`, ids and length only, never the text)
 - `GET /api/semantic-models/:id/elements?kind=&status=&check=&origin=&q=&dataset=&page=&pageSize=` - Review state of datasets, fields, relationships and metrics (`semantic_models:read`; 50 per page, at most 100; rows created lazily for older models)
 - `GET /api/semantic-models/:id/elements/summary` - Counts per kind, review status and check status (`semantic_models:read`)
 - `PATCH /api/semantic-models/:id/elements/:elementId` - Accept, reject or reopen one element (`semantic_models:write`; `If-Match` model version: 428 absent, 409 `MODEL_VERSION_STALE`; reject removes it from the document into `proposal`, accept restores it; 409 `ELEMENT_REFERENCED` with `details.conflicts`; audited `semantic_model.element_reviewed`)
-- `POST /api/semantic-models/:id/elements/bulk` - `{ action: accept|reject|delete_rejected, kind?, ids?, filter? }`, all or nothing (`semantic_models:write`; `If-Match`; `accept` with a filter takes only passed checks; `delete_rejected` never touches the document)
+- `POST /api/semantic-models/:id/elements/bulk` - `{ action: accept|reject|delete_rejected|add_synonyms, kind?, ids?, filter?: { kind[], dataset, reviewStatus[], ... }, includeFailedChecks?, dryRun?, items? }`, all or nothing (`semantic_models:write`; `If-Match`, optional on `dryRun` but 409 when stale; a filtered accept takes `needs_review` rows, never rejected ones, and only those with no failed check unless `includeFailedChecks`; returns `counts` per kind and `excluded`, the same on `dryRun`, which writes nothing; `delete_rejected` never touches the document; `add_synonyms` (SMS.4) takes `items: [{ elementId, synonyms[] }]` (≤ 200 fields, ≤ 10 synonyms), appends them deduped (`synonymKey`, cap 10) in one write, marks the fields edited and keeps their review status; 404 `ELEMENT_NOT_FOUND`, 400 `NOT_A_FIELD`, 409 `ELEMENT_NOT_IN_MODEL`; audited ids and counts only)
 - `GET /api/semantic-models/:id/elements/:elementId` - One element with its fragment and any regenerated version waiting (`regeneratedProposal`) (`semantic_models:read`)
 - `POST /api/semantic-models/:id/elements/:elementId/proposal` - Apply or dismiss the regenerated version of an accepted or edited element (`{ action: apply|dismiss }`; `semantic_models:write`; `If-Match` required; 409 `NO_PROPOSAL`)
-- `POST /api/semantic-models/:id/runs` - Regenerate part of a model: `{ scope: datasets|failed_tables|new_tables, datasets?, tables?, instructions?, includeMetrics? }` (`semantic_models:generate`; run bound to the model, executed by the stream route; accepted or edited elements are kept and the new version offered as a proposal; 409 `RUN_IN_PROGRESS`, `MODEL_VERSION_STALE` with `If-Match`)
+- `POST /api/semantic-models/:id/runs` - Regenerate part of a model: `{ scope: datasets|failed_tables|new_tables, datasets?, tables?, instructions?, includeMetrics?, contextMode?: model|override, context?, saveContext? }` (`semantic_models:generate`; reads the saved generation context unless `override`, `saveContext` also saves the override; run bound to the model, executed by the stream route; accepted or edited elements are kept and the new version offered as a proposal; 409 `RUN_IN_PROGRESS`, `MODEL_VERSION_STALE` with `If-Match`)
 - `GET /api/semantic-models/:id/drift` - Schema drift against the live catalog: new tables, new and removed columns, changed types, failed tables (`semantic_models:read`; read-only, no model call)
 - `POST /api/semantic-models/:id/elements/:elementId/recheck` - Run the relationship proof again, read-only (`semantic_models:write`; `If-Match`; updates check status, reason code and evidence, never the review decision; 400 `NOT_A_RELATIONSHIP`; audited `semantic_model.relationship_rechecked`, ids and counts only)
 - `GET /api/semantic-models/:id/domains` - Business domains and the domain of each dataset (`semantic_models:read`; display-only Knecta extension data: never in the model hash, an element's content, the ontology graph or a prompt)
 - `PUT /api/semantic-models/:id/domains` - Replace the domains and assignments in one validated write: `{ domains: [{ name, description?, status?, previousName? }], assignments: [{ dataset, domain|null }] }` (`semantic_models:write`; `If-Match` required; 422 `DOMAINS_INVALID`; audited `semantic_model.domains_changed`)
 - `POST /api/semantic-models/:id/domains/suggest` - Suggest domains with the `domains` model, writes nothing (`semantic_models:generate`; 10 per user per minute; 409 `LLM_NOT_CONFIGURED`; audited `semantic_model.domains_suggested`)
+- `POST /api/semantic-models/:id/elements/:elementId/suggestions` - AI synonym or description suggestions for one dataset or field: `{ target: synonyms|description, mode?: grounded|creative, context?, count? }` → `{ suggestions: [{ text, kind, reason, conflict? }], contextUsed, traceId }` (`semantic_models:write`; up to 8 synonyms or 3 descriptions; creative adds to grounded; code dedupes and flags a synonym another field already uses; `context` overrides the saved one for this request only; never writes the model, never queries the warehouse; phase `suggest`; 400 `SUGGESTIONS_NOT_SUPPORTED` for relationships and metrics; 30 per user per minute; audited `semantic_model.suggestions_requested`, ids and counts only)
+- `POST /api/semantic-models/:id/suggestions/synonyms` - Synonym suggestions for many fields: `{ elementIds?, datasets?, mode?, context?, countPerField? }` → `{ items: [{ elementId, dataset, field, suggestions }], skipped, contextUsed, traceIds, truncated, batches, fieldCount }` (`semantic_models:write`; default every in-model, non-rejected field with no synonym, at most 200; batches per dataset of min(40, `semanticModel.describe.columnsPerCall`), two at a time; a failed batch goes to `skipped` (`llm_error`, `invalid_response`), 502 only when all fail; never writes; 5 per user per minute; one audit `semantic_model.suggestions_requested` with `bulk: true`, counts only; save with `elements/bulk` `add_synonyms`)
 - `POST /api/semantic-models/runs` - Create agent run
 - `GET /api/semantic-models/runs/:runId` - Get run status
 - `POST /api/semantic-models/runs/:runId/cancel` - Cancel run
@@ -638,7 +642,8 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 
 ### System
 - `GET /api/admin/about` - Deployed source commit (the git commit is the version), API start time and uptime, Node version, environment, latest database migration, repository links (`system_settings:read`). Shown at `/admin/settings/about`.
-- `GET /api/admin/auth-status` - Sign-in methods on and the variable that switches each, user counts (total, with a password, with single sign-on, locked, must change) and the first administrator (`INITIAL_ADMIN_EMAIL`, `INITIAL_ADMIN_AUTH`, `not_created`, `temporary_password` or `set_up`); never a password or a hash (`system_settings:read`). Shown at `/admin/settings/authentication`.
+- `GET /api/admin/auth-status` - Sign-in methods (`methods.password` = `{ enabled, setting, forced, canSwitch }`; Google and Microsoft with the variables that switch them), user counts (total, with a password, `passwordOnly`, with single sign-on, locked, must change) and the first administrator (`INITIAL_ADMIN_EMAIL`, `INITIAL_ADMIN_AUTH`, `not_created`, `temporary_password` or `set_up`); never a password or a hash (`system_settings:read`). Shown at `/admin/settings/authentication`.
+- `PUT /api/admin/auth/password-sign-in` - Switch email and password sign-in `{ enabled }` → `{ enabled, effective, forced }` (`system_settings:write`, web session only, super administrator only: 403 `SUPER_ADMIN_REQUIRED`; turning off 409 `NO_OTHER_SIGN_IN_METHOD` or `WOULD_LOCK_OUT_SUPER_ADMIN`; audited `auth.password_sign_in_switched`)
 
 ### Health
 - `GET /api/health/live` - Liveness check
@@ -685,7 +690,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `storage_objects` - File metadata, status, storage references
 - `storage_object_chunks` - Multipart upload chunk tracking
 - `data_connections` - Database connection configurations (system-level, encrypted credentials)
-- `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level; `spec_version`, `spec_valid`, `spec_problems`, `spec_validated_at`: result of the Ossie 0.1.1 schema check, SMQ.4)
+- `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level; `spec_version`, `spec_valid`, `spec_problems`, `spec_validated_at`: result of the Ossie 0.1.1 schema check, SMQ.4; `generation_context` with its author, editor and time: text every AI run on the model reads, SMS.1, never logged)
 - `semantic_model_runs` - Agent execution tracking (status, plan, progress; prompt and completion tokens, LLM calls, provider and model of the run; `report` JSONB: outcome, failed tables with reason codes, validation, review, phases)
 - `semantic_model_elements` - Review state per dataset, field, relationship and metric of a semantic model (kind, key, origin, review and check status, reason code, evidence counts only, `in_model`, `proposal` of a rejected element, edited flag, decision; unique per model, kind and key; cascade with the model)
 - `ontologies` - Graph ontology metadata (status, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from)
@@ -700,7 +705,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)
 - `data_agent_verified_queries` - Approved question and SQL pairs per ontology (embedding, status, last validation)
 - `data_agent_answer_feedback` - A user's rating of one assistant message (`up`/`down`, reason, comment ≤ 1,000, review requested, review status `none|open|resolved|dismissed`, resolved by/at; unique per message and user; cascade with message, chat, ontology and user)
-- `llm_traces` - One row per LLM call of an answer or of a semantic model generation run (`message_id` or `semantic_model_run_id`, exactly one): phase, purpose, provider, model, reasoning effort, prompts, response, tokens, timing (prompts can hold value-index values)
+- `llm_traces` - One row per LLM call of an answer, of a semantic model generation run or of a suggestion call on a semantic model (`message_id`, `semantic_model_run_id` or `semantic_model_id`, exactly one): phase, purpose, provider, model, reasoning effort, prompts, response, tokens, timing (prompts can hold value-index values)
 - `data_chat_shares` - Public chat share links (token, expiry, view count, revocation)
 - `data_imports` - Data import metadata (source file, config, output tables, status)
 - `data_import_runs` - Import execution tracking (status, progress, phases)
@@ -746,9 +751,10 @@ Read `docs/SECURITY-ARCHITECTURE.md` ("Password sign-in") before changing anythi
 - **A personal access token cannot set, change or reset a password**, or add a user or invitation. These routes use `WebSessionOnlyGuard` (403 `WEB_SESSION_REQUIRED`), as OAuth consent does. A PAT of a user whose password must change is refused with 403 `PASSWORD_CHANGE_REQUIRED`.
 - **Token rules stay as they are.** A password sign-in issues the same web session (15-minute access token, `refresh_token` cookie). MCP tokens, `McpAuthGuard` and the consent API do not change. The access token carries `pcr: true` while the password must change and `auth_time` for session freshness.
 - **A forced change blocks everything else.** While `pcr` is set, `JwtAuthGuard` allows only routes marked `@AllowDuringPasswordChange()` and the public refresh and providers routes; the rest is 403 `PASSWORD_CHANGE_REQUIRED`.
-- **An existing deployment is not disrupted.** Every new variable defaults to "as before" (`AUTH_PASSWORD_ENABLED` off, `INITIAL_ADMIN_AUTH=sso`), migrations only add, and an unchanged `.env` gives the same sign-in page and routes.
-- **With `AUTH_PASSWORD_ENABLED` unset, every password route answers 404** (`PasswordEnabledGuard`) and the web shows no password field, link or card.
-- **Sign-in methods are environment variables, not settings.** A setting can be changed only by someone already signed in, so a wrong value could lock a deployment out. At least one method must be on or the API refuses to start (`assertSignInMethodConfigured`).
+- **An existing deployment keeps its sign-in page by default.** The password switch defaults to off, `INITIAL_ADMIN_AUTH` to `sso`, and migrations only add.
+- **While password sign-in is effectively off, every password route answers 404** (`PasswordEnabledGuard`) and the web shows no password field, link or card. Effective means the setting is on, or no single sign-on provider is configured; `PasswordSignInService` is the one source of truth. Turning it off does not end existing sessions.
+- **The password switch is a setting only the super administrator changes.** `auth.password.enabled` (default off) is written only by `PUT /api/admin/auth/password-sign-in` (web session, super administrator: the active Admin whose email equals `INITIAL_ADMIN_EMAIL`) and by the first-administrator bootstrap; `PUT`/`PATCH /api/system-settings` refuse a different value with 400 `USE_SIGN_IN_METHOD_ROUTE`. Keep the lock-out safeguards: without single sign-on it is forced on and cannot be turned off, and it cannot be turned off while the super administrator has no single sign-on identity.
+- **Google and Microsoft remain environment variables** because they need secrets.
 - **`INITIAL_ADMIN_PASSWORD` never overwrites a password.** It is read from the environment only, never logged, applied while that user has no password, and must be changed at first sign-in. Operators remove it afterwards.
 - **No hex colours and no new navigation outside the tables** on the authentication screens: they follow `docs/UX-DESIGN-SYSTEM.md`, work on a phone and are in `scripts/ux-screens/web.mjs`.
 - Update `docs/SECURITY-ARCHITECTURE.md`, `docs/API.md` and `docs/guides/PASSWORD-SIGN-IN.md` when you change a route, variable, setting or rule here.
@@ -832,7 +838,7 @@ The application uses an **email allowlist** to restrict access to pre-authorized
 - Three admin cards cover access:
   - **Users** (`/admin/settings/users`): Manage registered users; **Add user** either invites a single sign-on account (email and role on the allowlist, no password; listed as Invited until first sign-in) or adds an email and password user. Each choice is offered only when its method is on. The row menu sets a new password (shown once, in clear with a copy button), unlocks an account, requires a new password at next sign-in and signs a user out of all devices
   - **Allowlist** (`/admin/settings/allowlist`): Pre-authorize email addresses for future logins
-  - **Authentication** (`/admin/settings/authentication`): The sign-in methods (read-only, with the variable that switches each), the password rules (`auth.password`), the first administrator's state and how passwords are protected (`GET /api/admin/auth-status`)
+  - **Authentication** (`/admin/settings/authentication`): The sign-in methods (Google and Microsoft read-only, with their variables; **Email and password** has a switch that only the super administrator can use, locked on without single sign-on), the password rules (`auth.password`), the first administrator's state and how passwords are protected (`GET /api/admin/auth-status`, `PUT /api/admin/auth/password-sign-in`)
 - The old addresses `/admin` and `/admin/users` redirect to the new ones
 
 ### Status Tracking
@@ -883,16 +889,15 @@ Note: `DATABASE_URL` is constructed automatically from these variables at runtim
 - `JWT_SECRET` - JWT signing secret (min 32 chars)
 - `JWT_ACCESS_TTL_MINUTES` - Access token TTL (default: 15)
 - `JWT_REFRESH_TTL_DAYS` - Refresh token TTL (default: 14)
-- `AUTH_PASSWORD_ENABLED` - Email and password sign-in (default: false; `true` or `1` = on)
 - `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` - Google OAuth credentials (optional; Google is on only when both are set)
 - `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` - Microsoft Azure AD OAuth credentials (optional; on only when both are set)
 - `MICROSOFT_TENANT_ID` - Azure AD tenant (default: common)
 - `MICROSOFT_CALLBACK_URL` - Microsoft OAuth callback URL
-- `INITIAL_ADMIN_EMAIL` - First user with this email becomes Admin
-- `INITIAL_ADMIN_AUTH` - How the initial administrator signs in: `sso` (default) or `password`
+- `INITIAL_ADMIN_EMAIL` - First user with this email becomes Admin; while active and Admin, also the super administrator who alone switches password sign-in
+- `INITIAL_ADMIN_AUTH` - How the initial administrator signs in: `sso` (default) or `password` (giving the first password also switches password sign-in on)
 - `INITIAL_ADMIN_PASSWORD` - Temporary password for the initial administrator (changed at first sign-in; remove it from `.env` afterwards; never logged)
 
-Every sign-in method is optional, but at least one must be on: with none, the API refuses to start and names the three ways to switch one on.
+Email and password sign-in is not an environment variable: it is the system setting `auth.password.enabled`, switched in Administration → Authentication, and forced on when neither Google nor Microsoft is configured.
 - `DEVICE_CODE_EXPIRY_MINUTES` - Device code lifetime (default: 15)
 - `DEVICE_CODE_POLL_INTERVAL` - Device polling interval in seconds (default: 5)
 - `OAUTH_REFRESH_TTL_DAYS` - Refresh token life for MCP apps (default: 30)
@@ -942,9 +947,10 @@ Both are set when a session opens, before its configuration is locked, and passe
 - `dataAgent.guards.*` (answer-time guards, epic #166; defaults in `settings.schema.ts`): `conceptCoverage.enabled` (true), `ambiguousDate.enabled` (true), `emptyResultProbe.enabled` (true) and `.maxFilters` (4, 1-10), `requirementsCheck.enabled` (false), `answerNumbers.enabled` (false), `information.enabled` (true); the last two stay off until benchmarked
 - `dataAgent.businessOntology.enabled` (false) - Business concepts in grounding, the "Business terms" prompt block, `no_data_yet` refusals and concept definitions on the information route (BO.13); stays off until benchmarked
 - `dataAgent.suggestions.enabled` (true) - Starter questions and up to 3 `metadata.followUps` (`drill`, `compare`, `detail`) under a data answer, built in code with no model call or prompt change (DA4.22); off, the endpoint returns an empty list and no `followUps` is stored
+- `dataAgent.activity.enabled` (true), `activity.slowCallSeconds` (30, 5-600), `activity.reasoningSummary.enabled` (false) - `activity` stream events, streamed structured calls and `metadata.activity` (DA5.1); off behaves as before. `dataAgent.llm.callTimeoutSeconds` (120; 0 off, else 10-1800) - Time limit of one model call; the last attempt past it fails the step with `llm_timeout` (a Deep research sub-question ends `not_answerable` instead)
 - `dataAgent.research.*` (Deep research, epic #333; `docs/specs/DATA_AGENT_RESEARCH.md` §6): `enabled` (false), `maxSubQuestions` (8, 1-20), `maxQueries` (20, 1-100), `maxLlmCalls` (40, 5-200), `maxConceptToolCalls` (15, 0-50; concept tool calls of the scope stage), `maxDurationSeconds` (300, 30-1800), `maxParallel` (3, 1-8), `budgetUsd` (2, 0.05-100), `intermediateRowCap` (10000, 100-50000)
 - `agentConfigs.dataAgent.<provider>.phases.<phase>` - `model`, `reasoningLevel`, `temperature` per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md`
-- `agentConfigs.semanticModel.<provider>.phases.<phase>` - same fields for semantic model generation (`describe`, `relationships`, `metrics`, `verifier`, `repair`, `domains`); see `docs/specs/SETTINGS.md`
+- `agentConfigs.semanticModel.<provider>.phases.<phase>` - same fields for semantic model generation (`describe`, `relationships`, `metrics`, `verifier`, `repair`, `domains`) and suggestions (`suggest`; creative mode adds 0.4 to its temperature, capped at 1); see `docs/specs/SETTINGS.md`
 
 **Benchmarks system settings** (block `benchmarks`; defaults in `settings.schema.ts`):
 - `benchmarks.enabled` (true) - Off: starting a benchmark answers 403 `BENCHMARKS_DISABLED`
@@ -952,7 +958,8 @@ Both are set when a session opens, before its configuration is locked, and passe
 - `benchmarks.healthMaxErrorRate` (0.05) - Error share above which the headline is withheld
 - `benchmarks.prices` - Price overrides for models the built-in table (`apps/api/src/llm/pricing.ts`) lacks or prices differently
 
-**Auth system settings** (block `auth`; defaults in `settings.schema.ts`; the sign-in method switches are environment variables, not settings):
+**Auth system settings** (block `auth`; defaults in `settings.schema.ts`; Google and Microsoft are environment variables, not settings):
+- `auth.password.enabled` (false) - Email and password sign-in; changed only by the super administrator through `PUT /api/admin/auth/password-sign-in` (the generic routes answer 400 `USE_SIGN_IN_METHOD_ROUTE`)
 - `auth.password.minLength` (12, 8-128), `blockCommon` (true), `lockoutThreshold` (5, 3-20), `lockoutMinutes` (15, 1-1440) - Password policy and lockout; read through `PasswordSettingsService` (`apps/api/src/auth/password/`)
 
 **Build info (build args, not runtime env):**

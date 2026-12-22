@@ -1,4 +1,5 @@
 import { ChatOpenAI } from '@langchain/openai';
+import { isLlmTimeoutError } from '../utils/activity';
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
 import { DataAgentStateType } from '../state';
 import { PlanArtifact } from '../types';
@@ -7,7 +8,7 @@ import { buildPlannerPrompt } from '../prompts/planner.prompt';
 import { buildPlannerFollowUpSection } from '../prompts/follow-up.prompt';
 import { z } from 'zod';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
-import { DataAgentTracer } from '../utils/data-agent-tracer';
+import { DataAgentTracer, traceStructured } from '../utils/data-agent-tracer';
 import { buildVerifiedExamplesSection } from '../prompts/verified-examples.prompt';
 import { buildPlannerEscalationSection } from '../prompts/router.prompt';
 import { buildPlannerRequiredConceptsSection } from '../prompts/planner.prompt';
@@ -195,14 +196,14 @@ export function createPlannerNode(
       let lastFailure = 'structured output produced no plan';
       for (let attempt = 1; attempt <= MAX_PLANNER_ATTEMPTS && !result; attempt++) {
         try {
-          const { response } = await tracer.trace<any>(
+          const { response } = await traceStructured<any>(tracer, 
             {
               phase: 'planner',
               purpose: attempt === 1 ? 'plan_generation' : 'plan_generation_retry',
               structuredOutput: true,
             },
             messages,
-            () => structuredLlm.invoke(messages),
+            structuredLlm,
           );
           nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(response.raw));
           const parsed = response.parsed as PlanArtifact | null | undefined;
@@ -212,6 +213,8 @@ export function createPlannerNode(
             lastFailure = 'structured output produced no plan';
           }
         } catch (invokeError) {
+          // A model call past its time limit ends the answer (DA5.1)
+          if (isLlmTimeoutError(invokeError)) throw invokeError;
           lastFailure = invokeError instanceof Error ? invokeError.message : String(invokeError);
         }
       }

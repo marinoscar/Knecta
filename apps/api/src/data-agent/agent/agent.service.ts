@@ -35,6 +35,9 @@ import { buildResearchGraph, type ResearchRunResult } from './research/graph';
 import { ResearchRunRegistry } from './research/run-registry';
 import { buildResearchTurnSummary } from './research/turn-summary';
 import { RESEARCH_DISABLED, type AgentMode, type MessageResearchMetadata, type ResearchLimits } from './research/types';
+import { ActivityRecorder, ActivityOptions, createActivityEmitter, llmTimeoutMessage, namesSummary } from './utils/activity';
+import type { ChatClientOptions } from '../../llm/llm.service';
+import type { ActivitySettings } from '../../common/schemas/settings.schema';
 
 export { RESEARCH_DISABLED };
 
@@ -160,13 +163,16 @@ export class DataAgentAgentService {
     messageId: string,
     userQuestion: string,
     userId: string,
-    onEvent: (event: AgentStreamEvent) => void,
+    onStreamEvent: (event: AgentStreamEvent) => void,
     provider?: string,
     providerConfig?: LlmModelConfig,
     webSearchEnabled: boolean = false,
     options: ExecuteAgentOptions = {},
   ): Promise<void> {
     const deepResearch = options.mode === 'deep_research';
+    // DA5.1: every activity event of the answer is also kept for metadata.activity
+    const activityLog = new ActivityRecorder();
+    const onEvent = activityLog.wrap(onStreamEvent);
     // ── Step 1: Load the chat and related data ──
     const chat = await this.prisma.dataChat.findFirst({
       where: { id: chatId, ownerId: userId },
@@ -226,6 +232,15 @@ export class DataAgentAgentService {
     // summaries (full SQL of the most recent one), message text, clarification
     // exchanges in full, all within a token budget.
     const agentSettings = await this.agentSettings();
+    // DA5.1: activity events, the model call time limit and visible retries
+    const activityOptions = this.activityOptions(agentSettings, startedAt);
+    const activity = createActivityEmitter(onEvent, activityOptions);
+    // Benchmark trials store no metadata.activity
+    const keepActivity = activityOptions.enabled && !chat.benchmarkId;
+    const withActivity = <M extends object>(metadata: M): M => {
+      const list = keepActivity ? activityLog.list() : [];
+      return list.length ? { ...metadata, activity: list } : metadata;
+    };
     if (deepResearch && !agentSettings.research.enabled) {
       // dataAgent.research.enabled was switched off after the message was sent: refused, never run as Standard
       const refusal = 'Deep research is switched off (dataAgent.research.enabled). No data was queried.';
@@ -244,6 +259,7 @@ export class DataAgentAgentService {
     );
     const conversationContext = conversation.text;
     const previousTurn = conversation.previousTurn;
+    activity('grounding', 'context_read', { followUp: !!previousTurn, turns: conversation.stats.dataTurns });
     this.logger.log(
       `Conversation context: ${conversation.stats.dataTurns} data turns, ${conversation.stats.messages} messages, ` +
         `~${conversation.stats.estimatedTokens}/${conversation.stats.budgetTokens} tokens`,
@@ -290,6 +306,10 @@ export class DataAgentAgentService {
     }
 
     const datasetNames = contextPack.datasets.map((ds) => ds.name);
+    // DA5.1: what grounding found (dataset names and counts only)
+    activity('grounding', 'datasets_found', namesSummary(datasetNames));
+    activity('grounding', 'joins_resolved', { count: contextPack.relationships?.length ?? 0 });
+    activity('grounding', 'examples_matched', { count: contextPack.verifiedExamples?.length ?? 0 });
     const relevantDatasetDetails = contextPack.datasets.map((ds) => ({
       name: ds.name,
       description: ds.description,
@@ -307,15 +327,18 @@ export class DataAgentAgentService {
     // ── Step 5: Build and invoke multi-phase graph ──
     // One model per phase (DA2.9): each phase gets its own model and reasoning
     // effort from agentConfigs.dataAgent[provider].phases, else the code defaults.
+    // DA5.1: the clients get the call time limit; their own retries are off and the tracer retries
+    // (same total attempts as llm.maxRetries) so each retry is visible.
     const { models: phaseModels, info: phaseInfo } = await this.llmService.getPhaseModels(
       provider,
       providerConfig,
+      this.clientOptions(activityOptions),
     );
 
     // Create tracer for LLM interaction diagnostics
     const providerName = provider || 'default';
     const modelName = phaseInfo.default?.model || await this.llmService.resolveModelName(provider, providerConfig);
-    const tracer = new DataAgentTracer(messageId, providerName, modelName, providerConfig?.temperature, onEvent, phaseInfo);
+    const tracer = new DataAgentTracer(messageId, providerName, modelName, providerConfig?.temperature, onEvent, phaseInfo, activityOptions);
 
     // Create web search tool when enabled; resolve the effective provider name for tool config
     const resolvedProvider = provider || await this.llmService.getDefaultProvider();
@@ -347,6 +370,8 @@ export class DataAgentAgentService {
         datasetNames,
         discoveryResult,
         startedAt,
+        activityOptions,
+        withActivity,
       });
       return;
     }
@@ -397,6 +422,13 @@ export class DataAgentAgentService {
         clarificationRound,
       });
 
+      // ── A model call timed out after its retries (DA5.1): the message fails, naming the step and the limit ──
+      const timedOut = tracer.timeoutFailure();
+      if (timedOut) {
+        await this.failOnTimeout(messageId, onEvent, timedOut, tracer, startedAt, withActivity, finalState.tokensUsed);
+        return;
+      }
+
       // ── Check if clarification was requested (graph terminated early at planner) ──
       if (finalState.plan?.shouldClarify && finalState.plan.clarificationQuestions?.length > 0) {
         const questions = finalState.plan.clarificationQuestions;
@@ -413,7 +445,7 @@ export class DataAgentAgentService {
             .catch((err) => this.logger.error(`Failed to persist LLM traces: ${err.message}`));
         }
 
-        const metadata: DataAgentMessageMetadata = {
+        const metadata: DataAgentMessageMetadata = withActivity({
           toolCalls: finalState.toolCalls || [],
           tokensUsed: finalState.tokensUsed || { prompt: 0, completion: 0, total: 0 },
           datasetsUsed: datasetNames,
@@ -425,7 +457,7 @@ export class DataAgentAgentService {
           llmCallCount: traces.length,
           discovery: discoveryResult,
           routing: routingMetadata(finalState.routing, finalState.plan, finalState.conceptCoverage),
-        };
+        });
 
         await this.dataAgentService.updateAssistantMessage(
           messageId,
@@ -461,13 +493,13 @@ export class DataAgentAgentService {
         await this.dataAgentService.updateAssistantMessage(
           messageId,
           planningError,
-          {
+          withActivity({
             error: 'planning_failed',
             tokensUsed: finalState.tokensUsed || { prompt: 0, completion: 0, total: 0 },
             durationMs: Date.now() - startedAt,
             startedAt,
             llmCallCount: failedTraces.length,
-          },
+          }),
           'failed',
         );
 
@@ -559,6 +591,10 @@ export class DataAgentAgentService {
         this.logger.log(`follow_ups count=${followUps.length} kinds=${followUps.map((f) => f.kind).join(',') || 'none'} messageId=${messageId}`);
       }
 
+      // The answer's activity (DA5.1): the events of the run, for the log after a reload
+      const storedActivity = (withActivity({}) as { activity?: DataAgentMessageMetadata['activity'] }).activity;
+      if (storedActivity) metadata.activity = storedActivity;
+
       await this.dataAgentService.updateAssistantMessage(
         messageId,
         finalContent,
@@ -625,6 +661,12 @@ export class DataAgentAgentService {
       }
 
     } catch (error) {
+      // A model call timed out after its retries (DA5.1)
+      const timedOut = tracer.timeoutFailure();
+      if (timedOut) {
+        await this.failOnTimeout(messageId, onEvent, timedOut, tracer, startedAt, withActivity);
+        return;
+      }
       const errorMessage = error instanceof Error ? error.message : 'Agent execution failed';
       const errorStack = error instanceof Error ? error.stack : undefined;
       this.logger.error(`Agent execution failed: ${errorMessage}`, errorStack);
@@ -681,8 +723,13 @@ export class DataAgentAgentService {
     datasetNames: string[];
     discoveryResult: DiscoveryResult;
     startedAt: number;
+    /** DA5.1: activity, time limit and visible retries of the run. */
+    activityOptions?: ActivityOptions;
+    /** DA5.1: adds `activity` to stored metadata (never on benchmark trials). */
+    withActivity?: <M extends object>(metadata: M) => M;
   }): Promise<void> {
     const { chatId, messageId, userQuestion, userId, onEvent, startedAt, agentSettings } = ctx;
+    const withActivity = ctx.withActivity ?? (<M extends object>(m: M) => m);
     // llm_call_* of a sub-run carry its subQuestionId (section 5)
     const tracer = new DataAgentTracer(
       messageId,
@@ -691,6 +738,7 @@ export class DataAgentAgentService {
       ctx.providerConfig?.temperature,
       tagSubQuestionEvents(onEvent),
       ctx.phaseInfo,
+      ctx.activityOptions,
     );
     const persistTraces = () => {
       const traces = tracer.getTraces();
@@ -755,6 +803,14 @@ export class DataAgentAgentService {
         conversationContext: ctx.conversationContext,
         clarificationRound: ctx.clarificationRound,
       });
+      // A model call of the run itself (scope, reflection, combine, report) timed out after its retries (DA5.1)
+      const timedOut = tracer.timeoutFailure();
+      if (timedOut) {
+        await this.failOnTimeout(messageId, onEvent, timedOut, tracer, startedAt, withActivity, run.tokensUsed, {
+          mode: 'deep_research',
+        });
+        return;
+      }
       const traces = persistTraces();
       const researchMeta = this.researchMetadata(run, limits);
       const common = {
@@ -778,7 +834,7 @@ export class DataAgentAgentService {
         await this.dataAgentService.updateAssistantMessage(
           messageId,
           message,
-          { ...common, error: 'research_failed', research: researchMeta },
+          withActivity({ ...common, error: 'research_failed', research: researchMeta }),
           'failed',
         );
         onEvent({ type: 'message_error', message, code: 'research_failed' });
@@ -796,7 +852,7 @@ export class DataAgentAgentService {
               `\n   *If not specified, I\u2019ll assume: ${q.assumption}*`,
             )
             .join('\n\n');
-        const metadata = { ...common, clarificationQuestions: questions, research: researchMeta };
+        const metadata = withActivity({ ...common, clarificationQuestions: questions, research: researchMeta });
         await this.dataAgentService.updateAssistantMessage(messageId, content, metadata, 'clarification_needed');
         onEvent({ type: 'clarification_requested', questions });
         onEvent({ type: 'message_complete', content, metadata, status: 'clarification_needed' });
@@ -817,10 +873,17 @@ export class DataAgentAgentService {
       // A Standard follow-up after a research answer keeps its context (section 1)
       const turnSummary = report ? buildResearchTurnSummary(userQuestion, report.report) : null;
       if (turnSummary) metadata.turnSummary = turnSummary;
+      const storedActivity = (withActivity({}) as { activity?: DataAgentMessageMetadata['activity'] }).activity;
+      if (storedActivity) metadata.activity = storedActivity;
 
       await this.dataAgentService.updateAssistantMessage(messageId, content, metadata, 'complete');
       onEvent({ type: 'message_complete', content, metadata });
     } catch (error) {
+      const timedOut = tracer.timeoutFailure();
+      if (timedOut) {
+        await this.failOnTimeout(messageId, onEvent, timedOut, tracer, startedAt, withActivity, undefined, { mode: 'deep_research' });
+        return;
+      }
       const errorMessage = error instanceof Error ? error.message : 'Research run failed';
       this.logger.error(`Research run failed for message ${messageId}: ${error instanceof Error ? error.name : 'error'}`);
       persistTraces();
@@ -829,6 +892,78 @@ export class DataAgentAgentService {
     } finally {
       this.researchRuns.unregister(messageId);
     }
+  }
+
+  /** The run's activity options (DA5.1) from `dataAgent.activity`, `dataAgent.llm` and `llm.maxRetries`. */
+  private activityOptions(
+    settings: Pick<Awaited<ReturnType<DataAgentAgentService['agentSettings']>>, 'activity' | 'callTimeoutSeconds'>,
+    startedAt: number,
+  ): ActivityOptions {
+    const maxRetries =
+      typeof (this.llmService as Partial<LlmService>).getMaxRetries === 'function' ? this.llmService.getMaxRetries() : 3;
+    return {
+      enabled: settings.activity.enabled,
+      startedAt,
+      slowCallMs: settings.activity.slowCallSeconds * 1000,
+      callTimeoutMs: settings.callTimeoutSeconds * 1000,
+      maxRetries,
+      reasoningSummary: settings.activity.reasoningSummary.enabled,
+    };
+  }
+
+  /**
+   * Request options of the run's provider clients (DA5.1): the call time
+   * limit, no client retries (the tracer retries with the same total
+   * attempts, each one visible) and, when switched on, reasoning summaries.
+   */
+  private clientOptions(activity: ActivityOptions): ChatClientOptions {
+    return {
+      maxRetries: 0,
+      ...(activity.callTimeoutMs > 0 ? { timeoutMs: activity.callTimeoutMs } : {}),
+      ...(activity.reasoningSummary ? { reasoningSummary: true } : {}),
+    };
+  }
+
+  /**
+   * A model call's last attempt exceeded `dataAgent.llm.callTimeoutSeconds`
+   * (DA5.1): the message fails with a text naming the step and the limit, its
+   * metadata records the failed phase and `reason: "llm_timeout"`, and
+   * `message_error` carries the same text. Logs hold ids, phase and limit.
+   */
+  private async failOnTimeout(
+    messageId: string,
+    onEvent: (event: AgentStreamEvent) => void,
+    timedOut: { phase: string; limitMs: number },
+    tracer: DataAgentTracer,
+    startedAt: number,
+    withActivity: <M extends object>(metadata: M) => M,
+    tokensUsed?: { prompt: number; completion: number; total: number },
+    extra: Record<string, unknown> = {},
+  ): Promise<void> {
+    const message = `${llmTimeoutMessage(timedOut.phase, timedOut.limitMs)} No answer was produced. Please try again.`;
+    this.logger.warn(`Data Agent model call timed out for message ${messageId}: phase=${timedOut.phase} limitMs=${timedOut.limitMs}`);
+    const traces = tracer.getTraces();
+    if (traces.length > 0) {
+      this.dataAgentService.persistTraces(messageId, traces)
+        .catch((err) => this.logger.error(`Failed to persist LLM traces: ${err.message}`));
+    }
+    await this.dataAgentService.updateAssistantMessage(
+      messageId,
+      message,
+      withActivity({
+        ...extra,
+        error: 'llm_timeout',
+        reason: 'llm_timeout',
+        failedPhase: timedOut.phase,
+        limitSeconds: Math.round(timedOut.limitMs / 1000),
+        tokensUsed: tokensUsed ?? { prompt: 0, completion: 0, total: 0 },
+        durationMs: Date.now() - startedAt,
+        startedAt,
+        llmCallCount: traces.length,
+      }),
+      'failed',
+    );
+    onEvent({ type: 'message_error', message, code: 'llm_timeout', phase: timedOut.phase });
   }
 
   /** `metadata.research` of a run (never result rows). */
@@ -861,6 +996,8 @@ export class DataAgentAgentService {
     suggestionsEnabled: boolean;
     research: ResearchSettings;
     priceOverrides: PriceOverride[];
+    activity: ActivitySettings;
+    callTimeoutSeconds: number;
   }> {
     const defaults = resolveDataAgentSettings(undefined);
     const fallback = {
@@ -872,6 +1009,8 @@ export class DataAgentAgentService {
       suggestionsEnabled: defaults.suggestions.enabled,
       research: defaults.research ?? DEFAULT_RESEARCH_SETTINGS,
       priceOverrides: [] as PriceOverride[],
+      activity: defaults.activity,
+      callTimeoutSeconds: defaults.llm.callTimeoutSeconds,
     };
     if (!this.systemSettingsService) {
       return fallback;
@@ -889,6 +1028,9 @@ export class DataAgentAgentService {
         research: dataAgent.research ?? DEFAULT_RESEARCH_SETTINGS,
         // Research budgetUsd prices calls like the benchmarks (benchmarks.prices overrides)
         priceOverrides: Array.isArray(settings?.benchmarks?.prices) ? settings.benchmarks.prices : [],
+        // DA5.1: live activity and the model call time limit
+        activity: dataAgent.activity,
+        callTimeoutSeconds: dataAgent.llm.callTimeoutSeconds,
       };
     } catch (error) {
       this.logger.warn(`Could not read Data Agent settings, using defaults: ${(error as Error).message}`);

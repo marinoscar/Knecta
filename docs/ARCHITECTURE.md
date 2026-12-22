@@ -258,7 +258,7 @@ All components served from the same base URL via Nginx reverse proxy:
 ### 5.1 Repository Structure
 
 ```
-EnterpriseAppBase/
+Knecta/
 ├── apps/
 │   ├── api/                          # Backend API (NestJS + Fastify)
 │   │   ├── src/
@@ -1025,7 +1025,11 @@ services:
   nginx:        # Reverse proxy (port 8319)
   api:          # NestJS backend (port 3000)
   web:          # React frontend (port 5173)
-  db:           # PostgreSQL (port 5432)
+  neo4j:        # Graph database for ontologies
+  sandbox:      # Python code execution
+
+# PostgreSQL is not a compose service: it is an external server,
+# reached by the api container through the external Docker network devnet.
 
 # Observability (otel.compose.yml)
 services:
@@ -1040,24 +1044,24 @@ services:
 ┌─────────────────────────────────────────────────────────────┐
 │                    Docker Network                           │
 │                                                             │
-│  ┌─────────┐    ┌─────────┐    ┌─────────┐    ┌─────────┐  │
-│  │  nginx  │    │   api   │    │   web   │    │   db    │  │
-│  │  :8319  │───▶│  :3000  │    │  :5173  │    │  :5432  │  │
-│  │         │    └─────────┘    └─────────┘    └─────────┘  │
-│  │         │         │                            ▲        │
-│  │         │─────────┼────────────────────────────┘        │
-│  └─────────┘         │                                     │
-│       │              ▼                                     │
-│       │         ┌─────────┐                                │
-│       │         │  otel   │                                │
-│       │         │collector│                                │
-│       │         └─────────┘                                │
-│       │              │                                     │
-│       │              ▼                                     │
-│       │         ┌─────────┐    ┌─────────┐                 │
-│       │         │ uptrace │───▶│clickhse │                 │
-│       │         │ :14318  │    │         │                 │
-│       │         └─────────┘    └─────────┘                 │
+│  ┌─────────┐    ┌─────────┐    ┌─────────┐                  │
+│  │  nginx  │    │   api   │    │   web   │                  │      ┌────────────┐
+│  │  :8319  │───▶│  :3000  │    │  :5173  │                  │      │ PostgreSQL │
+│  │         │    └─────────┘    └─────────┘                  │      │ (external  │
+│  │         │         │ └─────────────── devnet ─────────────┼─────▶│  server)   │
+│  │         │         │                                      │      └────────────┘
+│  └─────────┘         │                                      │
+│       │              ▼                                      │
+│       │         ┌─────────┐                                 │
+│       │         │  otel   │                                 │
+│       │         │collector│                                 │
+│       │         └─────────┘                                 │
+│       │              │                                      │
+│       │              ▼                                      │
+│       │         ┌─────────┐    ┌─────────┐                  │
+│       │         │ uptrace │───▶│clickhse │                  │
+│       │         │ :14318  │    │         │                  │
+│       │         └─────────┘    └─────────┘                  │
 └───────┼─────────────────────────────────────────────────────┘
         │
         ▼
@@ -1076,7 +1080,7 @@ PORT=3000
 APP_URL=http://localhost:8319
 
 # Database
-POSTGRES_HOST=db
+POSTGRES_HOST=<your-postgres-server>   # external; required
 POSTGRES_PORT=5432
 POSTGRES_USER=postgres
 POSTGRES_PASSWORD=postgres
@@ -1595,20 +1599,22 @@ The orchestrating agent (Claude) handles:
 ```bash
 # 1. Clone repository
 git clone <repository-url>
-cd EnterpriseAppBase
+cd Knecta
+npm install
 
 # 2. Configure environment
 cp infra/compose/.env.example infra/compose/.env
-# Edit .env with your Google OAuth credentials
+# Edit .env: external PostgreSQL server (POSTGRES_*), secrets, sign-in method
 
 # 3. Start services
+docker network create devnet   # once; the API reaches PostgreSQL through it
 cd infra/compose
 docker compose -f base.compose.yml -f dev.compose.yml up
 
-# 4. Seed database (first time only)
-docker compose exec api sh
-cd /app/apps/api && npx tsx prisma/seed.ts
-exit
+# 4. Migrate and seed the database (first time only, in a new terminal)
+npm run db:migrate             # from the repository root
+cd infra/compose
+docker compose -f base.compose.yml -f dev.compose.yml exec api npm run prisma:seed
 
 # 5. Access application
 # UI: http://localhost:8319
@@ -1678,7 +1684,7 @@ cd apps/web && npm run typecheck
 | Application | http://localhost:8319 |
 | Swagger UI | http://localhost:8319/api/docs |
 | Uptrace | http://localhost:14318 |
-| PostgreSQL | localhost:5432 |
+| PostgreSQL | External server (`POSTGRES_HOST`, `POSTGRES_PORT`) |
 
 #### Key Commands
 

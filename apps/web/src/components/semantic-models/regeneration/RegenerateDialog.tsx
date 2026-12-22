@@ -4,6 +4,11 @@
  * new version becomes a proposal), takes optional instructions and whether
  * metrics are proposed again, and starts the run. Errors from the API are
  * shown in words, by code.
+ *
+ * SMS.3 (mock 05): one line names the context the run reads ("Model's
+ * context · edited by …") with the small Context button. An override for this
+ * run sends `contextMode: "override"` and `context`; "Save as the model's
+ * context" adds `saveContext: true` (the API saves it with the run).
  */
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -29,6 +34,10 @@ import {
   type RegenerationScope,
 } from '../../../services/semanticModelRegeneration';
 import { reasonSentence } from '../review/reasonSentences';
+import { contextSummary, getGenerationContext, type GenerationContext } from '../../../services/semanticModelSuggestions';
+import { ContextButton } from '../context/ContextButton';
+import { GenerationContextDialog } from '../context/GenerationContextDialog';
+import { useModelContextInfo } from '../context/modelContextInfo';
 
 /** What a caller asks to regenerate; the dialog adds instructions and metrics. */
 export interface RegenerationTarget {
@@ -38,6 +47,8 @@ export interface RegenerationTarget {
 }
 
 export interface RegenerateDialogProps {
+  /** The model: with it the dialog shows the context line and its button. */
+  modelId?: string;
   target: RegenerationTarget | null;
   /** Outstanding failed tables: listed with a checkbox each for `failed_tables`. */
   failedTables?: OutstandingFailedTable[];
@@ -67,8 +78,13 @@ const CONFIRM_LABEL: Record<RegenerationScope, string> = {
   new_tables: 'Add tables',
 };
 
-export function RegenerateDialog({ target, failedTables = [], onClose, onConfirm }: RegenerateDialogProps) {
+export function RegenerateDialog({ modelId, target, failedTables = [], onClose, onConfirm }: RegenerateDialogProps) {
   const { isPhone } = useBreakpoint();
+  const info = useModelContextInfo();
+  const [ctx, setCtx] = useState<GenerationContext | null>(null);
+  const [override, setOverride] = useState<string | null>(null);
+  const [saveContext, setSaveContext] = useState(false);
+  const [contextOpen, setContextOpen] = useState(false);
   const [instructions, setInstructions] = useState('');
   const [includeMetrics, setIncludeMetrics] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
@@ -85,7 +101,23 @@ export function RegenerateDialog({ target, failedTables = [], onClose, onConfirm
     setError(null);
     setBusy(false);
     setSelected(target.scope === 'failed_tables' ? target.tables ?? failedRef.current.map((t) => t.table) : []);
+    setOverride(null);
+    setSaveContext(false);
+    setContextOpen(false);
   }, [target]);
+
+  // The context line: who saved the model's context
+  useEffect(() => {
+    if (!target || !modelId) return;
+    let live = true;
+    setCtx(null);
+    getGenerationContext(modelId)
+      .then((c) => live && setCtx(c))
+      .catch(() => live && setCtx(null));
+    return () => {
+      live = false;
+    };
+  }, [target, modelId]);
 
   if (!target) return null;
   const isFailed = target.scope === 'failed_tables';
@@ -103,6 +135,7 @@ export function RegenerateDialog({ target, failedTables = [], onClose, onConfirm
       ...(isFailed ? { tables: selected } : {}),
       ...(instructions.trim() ? { instructions: instructions.trim() } : {}),
       includeMetrics,
+      ...(override !== null ? { contextMode: 'override' as const, context: override, ...(saveContext ? { saveContext: true } : {}) } : {}),
     };
     try {
       await onConfirm(request);
@@ -177,6 +210,15 @@ export function RegenerateDialog({ target, failedTables = [], onClose, onConfirm
           </Box>
         )}
 
+        {modelId && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+            <ContextButton overridden={override !== null} onClick={() => setContextOpen(true)} />
+            <Typography variant="body2" color="text.secondary" data-testid="regenerate-context-line" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+              {contextSummary(ctx, override)}
+              {override !== null && saveContext ? ' · saved as the model\u2019s context when the run starts' : ''}
+            </Typography>
+          </Box>
+        )}
         <TextField
           label="Instructions for this run (optional)"
           multiline
@@ -206,6 +248,22 @@ export function RegenerateDialog({ target, failedTables = [], onClose, onConfirm
           <Alert severity="error" role="alert">
             {error}
           </Alert>
+        )}
+        {modelId && (
+          <GenerationContextDialog
+            open={contextOpen}
+            modelId={modelId}
+            modelName={info?.modelName}
+            purpose="request"
+            override={override}
+            canEdit
+            onClose={() => setContextOpen(false)}
+            onApply={(choice) => {
+              setOverride(choice.override);
+              setSaveContext(choice.override !== null && choice.save);
+              setContextOpen(false);
+            }}
+          />
         )}
       </DialogContent>
       <DialogActions sx={{ flexDirection: { xs: 'column-reverse', sm: 'row' }, gap: 1, px: 3, pb: 2, '& > :not(style) ~ :not(style)': { ml: { xs: 0, sm: 1 } } }}>

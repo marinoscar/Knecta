@@ -40,6 +40,24 @@ describe('AuthContext: password sign-in', () => {
     expect(result.current.providers).toEqual([]);
   });
 
+  it('refreshProviders re-reads the switch without a reload (#477)', async () => {
+    let enabled = false;
+    server.use(
+      ...signedOut,
+      http.get('*/api/auth/providers', () =>
+        HttpResponse.json({ data: { providers: [{ name: 'google', enabled: true }], password: { enabled } } }),
+      ),
+    );
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.providersLoaded).toBe(true));
+    expect(result.current.passwordEnabled).toBe(false);
+    enabled = true;
+    await act(async () => {
+      await result.current.refreshProviders();
+    });
+    expect(result.current.passwordEnabled).toBe(true);
+  });
+
   it('treats an older API without the password block as password off', async () => {
     server.use(...signedOut);
     const { result } = renderHook(() => useAuth(), { wrapper });
