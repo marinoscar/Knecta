@@ -47,7 +47,8 @@ export function ManageDomainsDialog({ open, domains, busy, onClose, onOpenMenu }
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="xs" fullScreen={isPhone} aria-labelledby="manage-domains-title">
       <DialogTitle id="manage-domains-title">Edit domains</DialogTitle>
-      <DialogContent>
+      {/* `colorScheme`: the content scrolls, and its scrollbar follows the theme instead of the browser's light default. */}
+      <DialogContent dividers sx={{ colorScheme: (theme) => theme.palette.mode }}>
         {domains.length === 0 ? (
           <DialogContentText>No concept has a domain yet.</DialogContentText>
         ) : (

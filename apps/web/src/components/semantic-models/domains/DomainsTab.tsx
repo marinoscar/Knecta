@@ -431,9 +431,9 @@ export function DomainsTab({ modelId, modelVersion, canWrite, canGenerate, onCha
     {
       key: 'dataset',
       header: 'Dataset',
-      grow: true,
+      width: '28%',
       render: (d) => (
-        <Box sx={{ minWidth: 0 }}>
+        <Box sx={{ minWidth: 0, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
           {d.label && <Typography variant="body2">{d.label}</Typography>}
           <CodeText>{d.name}</CodeText>
         </Box>
@@ -442,21 +442,23 @@ export function DomainsTab({ modelId, modelVersion, canWrite, canGenerate, onCha
     {
       key: 'schema',
       header: 'Schema',
-      width: 150,
+      width: '14%',
       hideBelow: 'lg',
       render: (d) => (d.schema ? <CodeText>{d.schema}</CodeText> : <Typography variant="body2" color="text.secondary">None</Typography>),
     },
     {
       key: 'why',
       header: 'Why it is here',
-      width: '32%',
+      // The reason is a sentence: it takes the flexible width and wraps.
+      width: '38%',
+      grow: true,
       render: (d) => (
         <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
           {why(d)}
         </Typography>
       ),
     },
-    { key: 'domain', header: 'Domain', width: 260, render: domainCell },
+    { key: 'domain', header: 'Domain', width: '20%', render: (d) => <Box sx={{ minWidth: 200 }}>{domainCell(d)}</Box> },
   ];
 
   const renderCard = (d: DomainDataset) => (

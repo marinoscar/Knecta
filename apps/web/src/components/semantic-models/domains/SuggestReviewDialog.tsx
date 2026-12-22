@@ -27,11 +27,12 @@ export interface SuggestReviewDialogProps {
   onApply: (selected: Set<string>) => void;
 }
 
+// `flexShrink: 0`: the dialog content is a flex column that scrolls; a section keeps its height instead of clipping its rows.
 function GroupBlock({ group, selected, toggle, toggleGroup, disabled }: { group: SuggestionGroup; selected: Set<string>; toggle: (name: string) => void; toggleGroup: (group: SuggestionGroup) => void; disabled: boolean }) {
   const name = group.domain?.name ?? UNASSIGNED_LABEL;
   const ticked = group.changes.filter((c) => selected.has(c.dataset.name)).length;
   return (
-    <Box component="section" aria-label={name} sx={{ border: 1, borderColor: 'divider', borderRadius: 1, overflow: 'hidden' }}>
+    <Box component="section" aria-label={name} sx={{ border: 1, borderColor: 'divider', borderRadius: 1, overflow: 'hidden', flexShrink: 0 }}>
       <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.5, p: 1, bgcolor: 'action.hover' }}>
         <Checkbox
           checked={ticked === group.changes.length}
@@ -139,7 +140,7 @@ export function SuggestReviewDialog({ review, busy, onClose, onApply }: SuggestR
   return (
     <Dialog open={review !== null} onClose={busy ? undefined : onClose} fullWidth maxWidth="md" fullScreen={isPhone} aria-labelledby="suggest-review-title">
       <DialogTitle id="suggest-review-title">Review the suggested domains</DialogTitle>
-      <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, colorScheme: (theme) => theme.palette.mode }}>
         {fellBack && <Alert severity="warning">{SCHEMA_FALLBACK_SENTENCE}</Alert>}
         {plan && total === 0 ? (
           <Typography variant="body2" role="status">

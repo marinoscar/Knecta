@@ -82,6 +82,7 @@ export function SuggestScopeDialog({ open, busy, onClose, onSuggest }: SuggestSc
   );
 }
 
+// `flexShrink: 0`: the dialog content is a flex column that scrolls; a section keeps its height instead of clipping its rows.
 function GroupBlock({
   group,
   selected,
@@ -97,7 +98,7 @@ function GroupBlock({
 }) {
   const ticked = group.suggestions.filter((s) => selected.has(s.concept)).length;
   return (
-    <Box component="section" aria-label={group.domain} sx={{ border: 1, borderColor: 'divider', borderRadius: 1, overflow: 'hidden' }}>
+    <Box component="section" aria-label={group.domain} sx={{ border: 1, borderColor: 'divider', borderRadius: 1, overflow: 'hidden', flexShrink: 0 }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, p: 1, bgcolor: 'action.hover' }}>
         <Checkbox
           checked={ticked === group.suggestions.length}
@@ -209,7 +210,7 @@ export function SuggestConceptDomainsDialog({ review, busy, onClose, onApply }: 
   return (
     <Dialog open={review !== null} onClose={busy ? undefined : onClose} fullWidth maxWidth="md" fullScreen={isPhone} aria-labelledby="suggest-concepts-title">
       <DialogTitle id="suggest-concepts-title">Review the suggested domains</DialogTitle>
-      <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, colorScheme: (theme) => theme.palette.mode }}>
         {notes.map((note) => (
           <Alert key={note} severity="warning">
             {note}
