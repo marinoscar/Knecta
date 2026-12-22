@@ -182,6 +182,22 @@ const smAcceptAll = (counts) => (method, path) =>
   method === 'POST' && /\/api\/semantic-models\/[^/]+\/elements\/bulk$/.test(path.split('?')[0]) ? { dryRun: true, ...counts } : undefined;
 const SM466_ALL = { counts: { dataset: 1, field: 6, total: 7 }, excluded: { failedChecks: 1, rejected: 1 } };
 const SM466_ORDERS = { counts: { dataset: 0, field: 2, total: 2 }, excluded: { failedChecks: 0, rejected: 0 } };
+// SMS.4 (#463, mocks 06a/06b of docs/ux/mocks/semantic-model-suggestions/): synonym suggestions for the fields with none.
+const smSug = (text, kind, reason, conflict) => ({ text, kind, reason, ...(conflict ? { conflict } : {}) });
+const SM463_SUGGESTIONS = {
+  items: [
+    { elementId: 'fd-2', dataset: 'orders', field: 'customer_id', suggestions: [smSug('customer number', 'grounded', 'The label names the customer.'), smSug('buyer id', 'grounded', 'Common term for who placed the order.'), smSug('client id', 'creative', 'Used by account teams.')] },
+    { elementId: 'fd-3', dataset: 'orders', field: 'status', suggestions: [smSug('order status', 'grounded', 'The description names the stage of the order.'), smSug('order state', 'grounded', 'Same meaning.'), smSug('fulfilment stage', 'creative', 'Operations wording.')] },
+    { elementId: 'fd-4', dataset: 'orders', field: 'tax_amount', suggestions: [smSug('VAT', 'grounded', 'Tax charged on a sale.'), smSug('sales tax', 'grounded', 'Tax charged on a sale.'), smSug('tax charged', 'grounded', 'Words of the description.')] },
+    { elementId: 'fd-5', dataset: 'orders', field: 'legacy_flag', suggestions: [] },
+    { elementId: 'fc-1', dataset: 'customers', field: 'segment_code', suggestions: [smSug('segment', 'grounded', 'The name ends in segment.'), smSug('customer type', 'grounded', 'Business wording.'), smSug('purchases', 'grounded', 'Seen in the values.', { kind: 'dataset', name: 'orders', matchedOn: 'synonym' }), smSug('market tier', 'creative', 'Marketing wording.')] },
+    { elementId: 'fc-2', dataset: 'customers', field: 'country_code', suggestions: [smSug('country', 'grounded', 'ISO country code.'), smSug('nation', 'grounded', 'Same meaning.'), smSug('market', 'creative', 'Sales wording.')] },
+  ],
+  skipped: [{ elementId: 'fs-1', dataset: 'stores', field: 'region_id', reason: 'llm_error' }],
+  contextUsed: 'model', traceIds: ['t-1', 't-2', null], truncated: false, batches: 3, fieldCount: 7,
+};
+const smBulkSynonyms = (method, path) =>
+  method === 'POST' && /\/api\/semantic-models\/[^/]+\/suggestions\/synonyms$/.test(path.split('?')[0]) ? SM463_SUGGESTIONS : undefined;
 // SMQ.16: a regeneration produced a new version of the accepted, edited orders.status field.
 const SM16_STATUS_FIELD = SM12_ORDER_FIELDS.find((f) => f.name === 'status');
 const SM16_STATUS_PROPOSAL = {
@@ -1424,6 +1440,9 @@ const SHOTS = [
   // #466 (mocks 08-10 of docs/ux/mocks/semantic-model-suggestions/): Accept all, for every dataset and for one
   { name: 'semantic-model-accept-all', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smAcceptAll(SM466_ALL), action: async (p) => { await p.getByRole('button', { name: /^Accept all \(/ }).click(); await p.waitForTimeout(800); } },
   { name: 'semantic-model-accept-all-dataset', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smAcceptAll(SM466_ORDERS), action: async (p) => { await p.getByRole('button', { name: /^Accept all in this dataset/ }).click(); await p.waitForTimeout(800); } },
+  // SMS.4 (#463, mocks 06a/06b): the "fields without synonyms" banner and the bulk suggestion dialog
+  { name: 'semantic-model-synonyms-banner', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200 },
+  { name: 'semantic-model-bulk-synonyms', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smBulkSynonyms, action: async (p) => { await p.getByRole('button', { name: 'Suggest synonyms' }).click(); await p.getByRole('region', { name: 'Dataset orders' }).waitFor(); await p.getByRole('button', { name: 'Creative' }).click(); await p.getByRole('region', { name: 'Dataset orders' }).waitFor(); await p.waitForTimeout(600); } },
   { name: 'semantic-model-datasets-field', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200 },
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
   // The Graph tab: Business (Explore) on a desktop; a phone opens on Browse (BO.15), so its Business shot asks for Explore.
