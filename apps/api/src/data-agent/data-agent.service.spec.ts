@@ -1004,6 +1004,7 @@ describe('DataAgentService', () => {
             durationMs: 1000,
             timeToFirstTokenMs: 250,
             error: null,
+            reasoningSummary: null,
           },
           {
             messageId,
@@ -1027,9 +1028,38 @@ describe('DataAgentService', () => {
             durationMs: 1000,
             timeToFirstTokenMs: null,
             error: null,
+            reasoningSummary: null,
           },
         ],
       });
+    });
+
+    it('stores the reasoning summary and notes a streaming fallback and retries in the purpose (DA5.1)', async () => {
+      mockPrisma.llmTrace.createMany.mockResolvedValue({ count: 1 } as any);
+      await service.persistTraces('msg-da51', [
+        {
+          phase: 'router',
+          callIndex: 0,
+          purpose: 'route',
+          provider: 'openai',
+          model: 'gpt-5',
+          structuredOutput: true,
+          promptMessages: [],
+          responseContent: '{}',
+          promptTokens: 1,
+          completionTokens: 1,
+          totalTokens: 2,
+          startedAt: 1000,
+          completedAt: 2000,
+          durationMs: 1000,
+          reasoningSummary: 'summary text',
+          streamFallback: 'not_streamed',
+          attempts: 2,
+        } as any,
+      ]);
+      const row = (mockPrisma.llmTrace.createMany as jest.Mock).mock.calls.at(-1)[0].data[0];
+      expect(row.reasoningSummary).toBe('summary text');
+      expect(row.purpose).toBe('route [stream_fallback=not_streamed attempts=2]');
     });
 
     it('does nothing when traces array is empty', async () => {

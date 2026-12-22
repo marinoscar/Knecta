@@ -9,7 +9,11 @@
  * document editor, checked against the Ossie schema as you type, problems
  * marked on their lines.
  *
- * Buttons: "Save and accept", "Save", "Reject". A save writes a copy of the
+ * "Suggest" next to Description and Synonyms (SMS.3) opens the suggestion
+ * panel; what it keeps only fills the form, saved with the form.
+ *
+ * Buttons: "Save and accept", "Save", "Reject", and "Reopen" (SMS.7) for an
+ * accepted or rejected field, which puts it back to "needs review". A save writes a copy of the
  * document with `PATCH /semantic-models/:id` and `If-Match`; a 409 asks to
  * reload, a 422 lists the problems. Without `semantic_models:write` both tabs
  * are read-only and the buttons are hidden.
@@ -37,7 +41,7 @@ import { ApiError, getSemanticModel, updateSemanticModel, validateSemanticModel 
 import { STALE_VERSION_MESSAGE, isStaleVersion, reviewElement, writeErrorMessage, type ModelElement } from '../../../services/semanticModelElements';
 import { YamlCodeEditor, useConfirm } from '../../../ui';
 import { YamlDocumentEditor } from '../../ontologies/business/YamlDocumentEditor';
-import { PanelField, ReviewStatusChip } from './ReviewParts';
+import { PanelField, ReopenButton, ReviewStatusChip, decisionMessage } from './ReviewParts';
 import { reasonSentence } from './reasonSentences';
 import {
   applyFieldEdit,
@@ -52,6 +56,9 @@ import {
 } from './datasetDocument';
 import { fragmentProblems, isOwnFragmentProblem, problemsOf } from './ossieProblems';
 import { ProposalNotice } from '../regeneration/ProposalCompare';
+import { SuggestButton } from '../suggestions/SuggestButton';
+import { SuggestionPanel } from '../suggestions/SuggestionPanel';
+import type { SuggestionTarget } from '../../../services/semanticModelSuggestions';
 
 export interface FieldPanelProps {
   modelId: string;
@@ -132,6 +139,7 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
   const [stale, setStale] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [suggest, setSuggest] = useState<SuggestionTarget | null>(null);
 
   // A new field, or the stored document changed (a save, a reload): start from what is stored
   useEffect(() => {
@@ -140,6 +148,7 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
   }, [stored]);
   useEffect(() => {
     setTab('form');
+    setSuggest(null);
     setStale(false);
     setProblems([]);
     setError(null);
@@ -157,6 +166,27 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
   const dataset = field.dataset ?? field.key.split('.')[0];
 
   const set = <K extends keyof FieldValues>(k: K, v: FieldValues[K]) => setValues((cur) => ({ ...cur, [k]: v }));
+  const addSynonyms = (list: string[]) =>
+    setValues((cur) => {
+      const next = [...cur.synonyms];
+      for (const s of list) if (!next.some((x) => x.toLowerCase() === s.toLowerCase())) next.push(s);
+      return { ...cur, synonyms: next };
+    });
+  const suggestPanel = (target: SuggestionTarget) =>
+    suggest === target && !readOnly ? (
+      <SuggestionPanel
+        modelId={modelId}
+        elementId={field.id}
+        elementKey={field.key}
+        target={target}
+        formSynonyms={values.synonyms}
+        currentDescription={values.description}
+        onAddSynonyms={addSynonyms}
+        onUseDescription={(text) => set('description', text)}
+        onClose={() => setSuggest(null)}
+      />
+    ) : null;
+  const toggleSuggest = (target: SuggestionTarget) => setSuggest((cur) => (cur === target ? null : target));
   const addSynonym = () => {
     const s = synonymDraft.trim();
     if (!s) return;
@@ -204,11 +234,11 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
     onSaved(accept ? `${field.key} ${formDirty ? 'saved and accepted' : 'accepted'}` : `${field.key} saved`);
   };
 
-  const decide = async (status: 'accepted' | 'rejected') => {
+  const decide = async (status: 'accepted' | 'rejected' | 'needs_review') => {
     if (dirty) {
       const ok = await confirm({
         title: 'Discard your changes?',
-        body: `Your unsaved changes to ${field.key} are lost when you ${status === 'rejected' ? 'reject' : 'accept'} it.`,
+        body: `Your unsaved changes to ${field.key} are lost when you ${status === 'rejected' ? 'reject' : status === 'accepted' ? 'accept' : 'reopen'} it.`,
         confirmLabel: 'Discard and continue',
         destructive: true,
       });
@@ -221,7 +251,7 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
     try {
       await reviewElement(modelId, field.id, status, modelVersion);
       setValues(stored);
-      onSaved(status === 'rejected' ? `${field.key} rejected and kept as a proposal` : `${field.key} accepted`);
+      onSaved(decisionMessage(field.key, status));
     } catch (err) {
       fail(err);
     } finally {
@@ -309,7 +339,7 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
 
       {notInModel && (
         <Alert severity="info">
-          This field was rejected, so it is not in the model. {canWrite ? 'Accept it to put it back and edit it.' : ''}
+          This field was rejected, so it is not in the model. {canWrite ? 'Accept or reopen it to put it back and edit it.' : ''}
         </Alert>
       )}
 
@@ -357,7 +387,18 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
           sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}
         >
           <TextField label="Display name" value={values.label} onChange={(e) => set('label', e.target.value)} InputProps={inputProps} />
-          <TextField label="Description" value={values.description} onChange={(e) => set('description', e.target.value)} multiline minRows={2} InputProps={inputProps} />
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+            {!readOnly && (
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
+                  Description
+                </Typography>
+                <SuggestButton target="description" active={suggest === 'description'} onClick={() => toggleSuggest('description')} />
+              </Box>
+            )}
+            <TextField label="Description" value={values.description} onChange={(e) => set('description', e.target.value)} multiline minRows={2} InputProps={inputProps} />
+            {suggestPanel('description')}
+          </Box>
           <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2, alignItems: 'start' }}>
             {catalogType || readOnly ? (
               <PanelField label="Datatype">
@@ -388,7 +429,16 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
             helperText={!readOnly && expressionMissing ? 'A field needs an expression' : 'SQL over the columns of the dataset'}
             InputProps={{ ...inputProps, sx: { fontFamily: 'monospace' } }}
           />
-          <PanelField label={<>Synonyms (Ossie <code>ai_context.synonyms</code>)</>}>
+          <PanelField
+            label={
+              <Box component="span" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <Box component="span" sx={{ flexGrow: 1 }}>
+                  Synonyms (Ossie <code>ai_context.synonyms</code>)
+                </Box>
+                {!readOnly && <SuggestButton target="synonyms" active={suggest === 'synonyms'} onClick={() => toggleSuggest('synonyms')} />}
+              </Box>
+            }
+          >
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, alignItems: 'center' }}>
               {values.synonyms.length === 0 && readOnly && (
                 <Typography variant="body2" color="text.secondary">
@@ -426,6 +476,7 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
                 </Button>
               </Box>
             )}
+            {suggestPanel('synonyms') && <Box sx={{ mt: 1.5 }}>{suggestPanel('synonyms')}</Box>}
           </PanelField>
           <TextField
             label="Instructions for AI"
@@ -474,9 +525,12 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
       {canWrite && (
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, '& .MuiButton-root': { minHeight: 44 } }}>
           {notInModel ? (
-            <Button variant="contained" onClick={() => void decide('accepted')} disabled={busy}>
-              Accept
-            </Button>
+            <>
+              <Button variant="contained" onClick={() => void decide('accepted')} disabled={busy}>
+                Accept
+              </Button>
+              <ReopenButton reviewStatus={field.reviewStatus} onClick={() => void decide('needs_review')} disabled={busy} />
+            </>
           ) : (
             tab === 'form' && (
               <>
@@ -496,6 +550,7 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
                     Reject
                   </Button>
                 )}
+                <ReopenButton reviewStatus={field.reviewStatus} onClick={() => void decide('needs_review')} disabled={busy} />
               </>
             )
           )}

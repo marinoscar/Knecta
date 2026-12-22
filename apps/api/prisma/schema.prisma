@@ -40,6 +40,8 @@ model User {
   storageObjects            StorageObject[]  @relation("UserStorageObjects")
   dataConnections           DataConnection[] @relation("UserDataConnections")
   semanticModels            SemanticModel[]  @relation("UserSemanticModels")
+  semanticModelContextsCreated SemanticModel[] @relation("UserSemanticModelContextCreated")
+  semanticModelContextsUpdated SemanticModel[] @relation("UserSemanticModelContextUpdated")
   semanticModelRuns         SemanticModelRun[] @relation("UserSemanticModelRuns")
   decidedSemanticModelElements SemanticModelElement[] @relation("UserDecidedSemanticModelElements")
   ontologies                Ontology[]       @relation("UserOntologies")
@@ -630,6 +632,11 @@ model SemanticModel {
   specValid         Boolean?            @map("spec_valid")
   specProblems      Json?               @map("spec_problems") // [{ pointer, message }], capped; never values
   specValidatedAt   DateTime?           @map("spec_validated_at") @db.Timestamptz
+  // SMS.1: user-provided context for every AI run on this model; length is checked in the API
+  generationContext            String?   @map("generation_context") @db.Text
+  generationContextCreatedById String?   @map("generation_context_created_by_id") @db.Uuid
+  generationContextUpdatedById String?   @map("generation_context_updated_by_id") @db.Uuid
+  generationContextUpdatedAt   DateTime? @map("generation_context_updated_at") @db.Timestamptz
   createdByUserId   String?             @map("created_by_user_id") @db.Uuid
   createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz
   updatedAt         DateTime            @updatedAt @map("updated_at") @db.Timestamptz
@@ -637,8 +644,11 @@ model SemanticModel {
   // Relations
   createdByUser User?            @relation("UserSemanticModels", fields: [createdByUserId], references: [id], onDelete: SetNull)
   connection    DataConnection   @relation("ConnectionSemanticModels", fields: [connectionId], references: [id], onDelete: Cascade)
+  generationContextCreatedBy User? @relation("UserSemanticModelContextCreated", fields: [generationContextCreatedById], references: [id], onDelete: SetNull)
+  generationContextUpdatedBy User? @relation("UserSemanticModelContextUpdated", fields: [generationContextUpdatedById], references: [id], onDelete: SetNull)
   runs          SemanticModelRun[]
   elements      SemanticModelElement[]
+  llmTraces     LlmTrace[]       @relation("SemanticModelTraces")
   ontologies    Ontology[]       @relation("SemanticModelOntologies")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallSemanticModel")
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedSemanticModel")
@@ -646,6 +656,8 @@ model SemanticModel {
   @@index([createdByUserId])
   @@index([connectionId])
   @@index([status])
+  @@index([generationContextCreatedById])
+  @@index([generationContextUpdatedById])
   @@map("semantic_models")
 }
 
@@ -1084,10 +1096,12 @@ model DataAgentAnswerFeedback {
 
 model LlmTrace {
   id               String   @id @default(uuid()) @db.Uuid
-  // SMQ.3: a trace belongs to a Data Agent message OR a semantic model run
-  // (a CHECK constraint enforces exactly one of the two).
+  // SMQ.3: a trace belongs to a Data Agent message, a semantic model run or
+  // (SMS.2) a semantic model directly, for suggestion calls made outside a
+  // run. A CHECK constraint enforces exactly one of the three.
   messageId        String?  @map("message_id") @db.Uuid
   semanticModelRunId String? @map("semantic_model_run_id") @db.Uuid
+  semanticModelId  String?  @map("semantic_model_id") @db.Uuid
   phase            String   @db.VarChar(30)
   callIndex        Int      @map("call_index")
   stepId           Int?     @map("step_id")
@@ -1099,6 +1113,7 @@ model LlmTrace {
   structuredOutput Boolean  @default(false) @map("structured_output")
   promptMessages   Json     @map("prompt_messages")
   responseContent  String   @map("response_content") @db.Text
+  reasoningSummary String?  @map("reasoning_summary") @db.Text
   toolCalls        Json?    @map("tool_calls")
   promptTokens     Int      @default(0) @map("prompt_tokens")
   completionTokens Int      @default(0) @map("completion_tokens")
@@ -1113,11 +1128,13 @@ model LlmTrace {
   // Relations
   message          DataChatMessage?   @relation(fields: [messageId], references: [id], onDelete: Cascade)
   semanticModelRun SemanticModelRun?  @relation("SemanticModelRunTraces", fields: [semanticModelRunId], references: [id], onDelete: Cascade)
+  semanticModel    SemanticModel?     @relation("SemanticModelTraces", fields: [semanticModelId], references: [id], onDelete: Cascade)
 
   @@index([messageId])
   @@index([messageId, phase])
   @@index([semanticModelRunId])
   @@index([semanticModelRunId, phase])
+  @@index([semanticModelId])
   @@map("llm_traces")
 }
 

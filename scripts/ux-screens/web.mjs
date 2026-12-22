@@ -20,7 +20,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { scaleRespond } from './scaleFixture.mjs';
+import { scaleRespond, scaleWrite } from './scaleFixture.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -54,6 +54,8 @@ const ADMIN_PERMISSIONS = [
 const me = {
   id: 'u-1', email: 'maria.lopez@example.com', displayName: 'Maria Lopez', profileImageUrl: null,
   roles: [{ name: 'admin' }], permissions: ADMIN_PERMISSIONS, isActive: true, createdAt: ago(60 * 24 * 90),
+  // The first administrator (INITIAL_ADMIN_EMAIL): may switch password sign-in (#477).
+  isSuperAdmin: true,
   // Sign-in and security (epic #381, issue #391).
   signInMethods: [{ provider: 'google', email: 'maria.lopez@example.com', linkedAt: ago(60 * 24 * 60) }],
   password: { set: true, changedAt: ago(60 * 24 * 90), mustChange: false }, activeSessions: 3, passwordChangeRequired: false,
@@ -155,8 +157,9 @@ const SM12_ORDER_FIELDS = [
   smField('legacy_flag', 'Legacy flag', 'varchar', 'No description: the column is empty in every row.'),
 ];
 const SM12_DATASETS = [
-  { name: 'orders', source: 'retail.public.orders', primary_key: ['order_id'], unique_keys: [['order_number']], description: 'One row per customer order, with its status, store and totals.', ai_context: { synonyms: ['purchases', 'sales orders'], instructions: 'Count orders, not order lines.' }, custom_extensions: smExt({ label: 'Orders' }), fields: SM12_ORDER_FIELDS, metrics: [] },
-  ...['order_items', 'customers', 'products', 'stores'].map((n) => ({ name: n, source: `retail.public.${n}`, primary_key: [`${n.replace(/s$/, '')}_id`], fields: [], metrics: [] })),
+  { name: 'orders', source: 'retail.public.orders', primary_key: ['order_id'], unique_keys: [['order_number']], description: 'One row per customer order, with its status, store and totals.', ai_context: { synonyms: ['purchases', 'sales orders'], instructions: 'Count orders, not order lines.' }, custom_extensions: smExt({ label: 'Orders', domain: 'Sales', domain_reason: 'One row per order.' }), fields: SM12_ORDER_FIELDS, metrics: [] },
+  // SMQ.21: each dataset names its domain (Knecta extension), shown as a chip on the Datasets tab.
+  ...['order_items', 'customers', 'products', 'stores'].map((n) => ({ name: n, source: `retail.public.${n}`, primary_key: [`${n.replace(/s$/, '')}_id`], fields: [], metrics: [], custom_extensions: smExt({ domain: { customers: 'Person', products: 'Production' }[n] ?? 'Sales' }) })),
 ];
 const smRow = (id, kind, key, name, dataset, extra = {}) => ({
   id, kind, key, name, dataset, summary: extra.summary ?? {}, origin: 'generated', reviewStatus: extra.status ?? 'needs_review', checkStatus: 'not_checked',
@@ -177,6 +180,73 @@ const SM12_FIELD_ROWS = SM12_ORDER_FIELDS.map((f, i) => smRow(`fd-${i}`, 'field'
   evidence: f.name === 'order_date' ? { profileStatus: 'profiled', sampledRows: 1000, distinctCount: 1096, emptyCount: 0, emptyShare: 0, isUnique: false, allEmpty: false }
     : f.name === 'legacy_flag' ? { profileStatus: 'profiled', sampledRows: 1000, distinctCount: 0, emptyCount: 1000, emptyShare: 1, isUnique: false, allEmpty: true } : {},
 }));
+// SMS.3 (#462, mocks 01-05 and 07 of docs/ux/mocks/semantic-model-suggestions/): the model's generation context and
+// suggestions for orders.order_date. The request body is not seen here, so each shot answers one target.
+const SMS_CONTEXT = {
+  semanticModelId: 'm-1',
+  context: [
+    'Business domain. Retail sales warehouse for the EMEA team: orders, order lines, customers, products and stores in 14 countries, including UK stores.',
+    'Audience. Finance analysts and country managers. Prefer the words used in the monthly finance close: "net sales", "bookings".',
+    'Glossary. Amounts are in EUR. "Net" means after discounts and before VAT.',
+    'Naming conventions. Column suffixes: _amt amount, _dt date, _cd code, _flg Y/N flag. Tables starting stg_ are staging copies.',
+  ].join('\n\n'),
+  createdBy: { id: 'u-1', name: 'María López' },
+  updatedBy: { id: 'u-7', name: 'Javier Castillo' },
+  updatedAt: ago(60 * 24 * 3),
+  modelVersion: 7,
+};
+SMS_CONTEXT.length = SMS_CONTEXT.context.length;
+const SMS_SYNONYMS = {
+  suggestions: [
+    { text: 'order day', kind: 'grounded', reason: 'From the display name and the date datatype.' },
+    { text: 'placed on', kind: 'grounded', reason: 'Matches the description: the day the customer placed the order.' },
+    { text: 'purchase day', kind: 'grounded', reason: 'From the dataset synonym "purchases".' },
+    { text: 'booking date', kind: 'creative', reason: 'Finance teams speak of bookings, from the model\'s context.' },
+    { text: 'sales date', kind: 'creative', reason: 'A common business word for when a sale happened; not shown by the data.' },
+    { text: 'transaction date', kind: 'grounded', reason: 'A date of the order.', conflict: { kind: 'field', name: 'payments.transaction_date', matchedOn: 'name' } },
+  ],
+  contextUsed: 'model',
+  traceId: 'tr-sms-1',
+};
+const SMS_DESCRIPTIONS = {
+  suggestions: [
+    { text: 'Day the customer placed the order, in the store\'s local time. Use it for "when was it ordered"; use the ship date for delivery questions.', kind: 'grounded', reason: 'From the column name, the instructions for AI and 1,096 distinct days in the sample.' },
+    { text: 'Calendar date of the order (no time of day).', kind: 'grounded', reason: 'From the date datatype and the profile: no empty values.' },
+    { text: 'The booking date finance uses to close the month: an order counts in the month it was placed.', kind: 'creative', reason: 'Says more than the data shows: nothing proves the finance close uses this date. Check before you use it.' },
+  ],
+  contextUsed: 'model',
+  traceId: 'tr-sms-2',
+};
+const smsSuggest = (answer) => (method, path) =>
+  method === 'POST' && /\/api\/semantic-models\/[^/]+\/elements\/[^/]+\/suggestions$/.test(path.split('?')[0]) ? answer : undefined;
+const smsOpenField = async (p, target) => {
+  // SMS.4's banner on the Datasets tab has its own "Suggest synonyms" (the bulk dialog): hide it, so the field's button is the one clicked
+  const hide = p.getByRole('button', { name: 'Hide for now' });
+  if (await hide.count()) await hide.first().click();
+  await p.getByRole('button', { name: target === 'synonyms' ? 'Suggest synonyms' : 'Suggest a description' }).first().click();
+  await p.waitForTimeout(900);
+};
+// #466: "Accept all" dry runs (POST /elements/bulk with dryRun), one per screen: the request body is not seen here.
+const smAcceptAll = (counts) => (method, path) =>
+  method === 'POST' && /\/api\/semantic-models\/[^/]+\/elements\/bulk$/.test(path.split('?')[0]) ? { dryRun: true, ...counts } : undefined;
+const SM466_ALL = { counts: { dataset: 1, field: 6, total: 7 }, excluded: { failedChecks: 1, rejected: 1 } };
+const SM466_ORDERS = { counts: { dataset: 0, field: 2, total: 2 }, excluded: { failedChecks: 0, rejected: 0 } };
+// SMS.4 (#463, mocks 06a/06b of docs/ux/mocks/semantic-model-suggestions/): synonym suggestions for the fields with none.
+const smSug = (text, kind, reason, conflict) => ({ text, kind, reason, ...(conflict ? { conflict } : {}) });
+const SM463_SUGGESTIONS = {
+  items: [
+    { elementId: 'fd-2', dataset: 'orders', field: 'customer_id', suggestions: [smSug('customer number', 'grounded', 'The label names the customer.'), smSug('buyer id', 'grounded', 'Common term for who placed the order.'), smSug('client id', 'creative', 'Used by account teams.')] },
+    { elementId: 'fd-3', dataset: 'orders', field: 'status', suggestions: [smSug('order status', 'grounded', 'The description names the stage of the order.'), smSug('order state', 'grounded', 'Same meaning.'), smSug('fulfilment stage', 'creative', 'Operations wording.')] },
+    { elementId: 'fd-4', dataset: 'orders', field: 'tax_amount', suggestions: [smSug('VAT', 'grounded', 'Tax charged on a sale.'), smSug('sales tax', 'grounded', 'Tax charged on a sale.'), smSug('tax charged', 'grounded', 'Words of the description.')] },
+    { elementId: 'fd-5', dataset: 'orders', field: 'legacy_flag', suggestions: [] },
+    { elementId: 'fc-1', dataset: 'customers', field: 'segment_code', suggestions: [smSug('segment', 'grounded', 'The name ends in segment.'), smSug('customer type', 'grounded', 'Business wording.'), smSug('purchases', 'grounded', 'Seen in the values.', { kind: 'dataset', name: 'orders', matchedOn: 'synonym' }), smSug('market tier', 'creative', 'Marketing wording.')] },
+    { elementId: 'fc-2', dataset: 'customers', field: 'country_code', suggestions: [smSug('country', 'grounded', 'ISO country code.'), smSug('nation', 'grounded', 'Same meaning.'), smSug('market', 'creative', 'Sales wording.')] },
+  ],
+  skipped: [{ elementId: 'fs-1', dataset: 'stores', field: 'region_id', reason: 'llm_error' }],
+  contextUsed: 'model', traceIds: ['t-1', 't-2', null], truncated: false, batches: 3, fieldCount: 7,
+};
+const smBulkSynonyms = (method, path) =>
+  method === 'POST' && /\/api\/semantic-models\/[^/]+\/suggestions\/synonyms$/.test(path.split('?')[0]) ? SM463_SUGGESTIONS : undefined;
 // SMQ.16: a regeneration produced a new version of the accepted, edited orders.status field.
 const SM16_STATUS_FIELD = SM12_ORDER_FIELDS.find((f) => f.name === 'status');
 const SM16_STATUS_PROPOSAL = {
@@ -217,10 +287,83 @@ function smDatasetElements(q) {
   const pageSize = Number(q.get('pageSize') ?? 50);
   return { items: rows.slice(0, pageSize), total: rows.length, page: 1, pageSize, totalPages: Math.max(1, Math.ceil(rows.length / pageSize)), modelVersion: 7 };
 }
+// SMQ.21: the Domains tab (mock 5, docs/semantic-models/screens/05-domains-suggestions.png) in the shape of
+// `GET /semantic-models/:id/domains` (SMQ.19): an AdventureWorks-like model with five domains of mixed status and
+// three technical tables without a domain. Reasons are the AI's one-sentence placements; never a warehouse value.
+const SM_DOMAIN_LIST = [
+  { name: 'Sales', description: 'Orders, order lines, customers, territories and the offers behind a sale.', origin: 'ai', status: 'suggested' },
+  { name: 'Production', description: 'Products, their categories, stock, work orders and bills of materials.', origin: 'schema', status: 'accepted' },
+  { name: 'Person', description: 'People and how to reach them: names, addresses, phones and email.', origin: 'schema', status: 'edited' },
+  { name: 'Human resources', description: 'Employees, departments, shifts and pay history.', origin: 'schema', status: 'accepted' },
+  { name: 'Purchasing', description: 'Vendors, purchase orders and how goods are shipped in.', origin: 'schema', status: 'suggested' },
+];
+const smDomainDataset = (schema, table, label, description, domain, reason = null) => ({
+  name: table.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase(), label, schema, description, domain, reason,
+});
+const SM_DOMAIN_DATASETS = [
+  smDomainDataset('Sales', 'SalesOrderHeader', 'Sales order header', 'One row per customer order.', 'Sales', 'One row per order.'),
+  smDomainDataset('Sales', 'SalesOrderDetail', 'Sales order detail', 'The lines of an order.', 'Sales', 'Lines of an order. Joins to the order.'),
+  smDomainDataset('Sales', 'Customer', 'Customer', 'A person or store that buys.', 'Sales', 'The buyer of each order.'),
+  smDomainDataset('Sales', 'SalesTerritory', 'Sales territory', 'Regions sales are reported by.', 'Sales', 'Orders and customers are grouped by territory.'),
+  smDomainDataset('Sales', 'SpecialOffer', 'Special offer', 'Discounts and promotions.', 'Sales', 'Discounts applied to order lines.'),
+  smDomainDataset('Sales', 'CurrencyRate', 'Currency rate', 'Daily exchange rates.', 'Sales', 'Not sure: used by orders only for conversion.'),
+  smDomainDataset('Production', 'Product', 'Product', 'Items sold or used to build them.', 'Production', 'Schema Production.'),
+  smDomainDataset('Production', 'ProductCategory', 'Product category', 'Top level of the product hierarchy.', 'Production', 'Schema Production.'),
+  smDomainDataset('Production', 'ProductSubcategory', 'Product subcategory', 'Second level of the product hierarchy.', 'Production', 'Schema Production.'),
+  smDomainDataset('Production', 'ProductInventory', 'Product inventory', 'Stock per product and location.', 'Production', 'Schema Production.'),
+  smDomainDataset('Production', 'WorkOrder', 'Work order', 'Manufacturing orders.', 'Production', 'Schema Production.'),
+  smDomainDataset('Production', 'BillOfMaterials', 'Bill of materials', 'Components of each assembly.', 'Production', 'Schema Production.'),
+  smDomainDataset('Person', 'Person', 'Person', 'Everyone the company knows: customers, employees, contacts.', 'Person', 'Schema Person.'),
+  smDomainDataset('Person', 'Address', 'Address', 'Street addresses.', 'Person', 'Schema Person.'),
+  smDomainDataset('Person', 'EmailAddress', 'Email address', 'Email addresses of people.', 'Person', 'Schema Person.'),
+  smDomainDataset('Person', 'PersonPhone', 'Person phone', 'Phone numbers of people.', 'Person'),
+  smDomainDataset('HumanResources', 'Employee', 'Employee', 'People who work for the company.', 'Human resources', 'Schema HumanResources.'),
+  smDomainDataset('HumanResources', 'Department', 'Department', 'Departments of the company.', 'Human resources', 'Schema HumanResources.'),
+  smDomainDataset('HumanResources', 'Shift', 'Shift', 'Work shifts.', 'Human resources', 'Schema HumanResources.'),
+  smDomainDataset('HumanResources', 'EmployeePayHistory', 'Employee pay history', 'Pay rate changes per employee.', 'Human resources', 'Schema HumanResources.'),
+  smDomainDataset('Purchasing', 'PurchaseOrderHeader', 'Purchase order header', 'One row per purchase order.', 'Purchasing', 'Schema Purchasing.'),
+  smDomainDataset('Purchasing', 'PurchaseOrderDetail', 'Purchase order detail', 'The lines of a purchase order.', 'Purchasing', 'Schema Purchasing.'),
+  smDomainDataset('Purchasing', 'Vendor', 'Vendor', 'Companies goods are bought from.', 'Purchasing', 'Schema Purchasing.'),
+  smDomainDataset('Purchasing', 'ShipMethod', 'Ship method', 'Shipping companies.', 'Purchasing', 'Not sure: also used by sales orders.'),
+  smDomainDataset('dbo', 'AWBuildVersion', 'Build version', 'Version of the sample database.', null),
+  smDomainDataset('dbo', 'DatabaseLog', 'Database log', 'Log of schema changes.', null),
+  smDomainDataset('dbo', 'ErrorLog', 'Error log', 'Errors raised by stored procedures.', null),
+];
+const smDomainCount = (rows, name) => rows.filter((d) => d.domain === name).length;
+const SM_DOMAINS = {
+  modelVersion: 7,
+  domains: SM_DOMAIN_LIST.map((d) => ({ ...d, datasetCount: smDomainCount(SM_DOMAIN_DATASETS, d.name) })),
+  unassignedCount: smDomainCount(SM_DOMAIN_DATASETS, null),
+  datasets: SM_DOMAIN_DATASETS,
+};
+// `POST /domains/suggest`: the AI splits Sales in two by meaning and finds a home for one technical table. Nothing is saved.
+const SM_SUGGESTED_MOVES = {
+  customer: ['Customers and territories', 'Describes who buys, not an order.'],
+  sales_territory: ['Customers and territories', 'Customers and sales people are grouped by territory.'],
+  person_phone: ['Customers and territories', 'Not sure: phone numbers are mostly used to reach customers.'],
+  ship_method: ['Sales', 'Not sure: orders name how they were shipped.'],
+};
+const SM_SUGGESTION_DATASETS = SM_DOMAIN_DATASETS.map((d) => ({
+  ...d, currentDomain: d.domain, domain: SM_SUGGESTED_MOVES[d.name]?.[0] ?? d.domain, reason: SM_SUGGESTED_MOVES[d.name]?.[1] ?? d.reason,
+}));
+const SM_DOMAIN_SUGGESTION = {
+  modelVersion: 7,
+  domains: [
+    ...SM_DOMAIN_LIST.map((d) => ({ ...d, datasetCount: smDomainCount(SM_SUGGESTION_DATASETS, d.name), existing: true })),
+    { name: 'Customers and territories', description: 'Who buys and where: customers, their territories and how to reach them.', origin: 'ai', status: 'suggested', datasetCount: 3, existing: false },
+  ],
+  unassignedCount: 3,
+  datasets: SM_SUGGESTION_DATASETS,
+  assignments: SM_SUGGESTION_DATASETS.map((d) => ({ dataset: d.name, domain: d.domain, reason: d.reason })),
+  report: { answer: 'suggested', suggested: 6, fromSchema: 4, fromAi: 2, unassignedDatasets: 3, droppedNames: 0 },
+  usage: { promptTokens: 4200, completionTokens: 900 },
+};
 const SM_DOCUMENT = {
   version: '0.1.1',
   semantic_model: [{
     name: 'Sales and customers',
+    // SMQ.21: the domain list of the model (the tab count and the Overview figure read it)
+    custom_extensions: smExt({ domains: SM_DOMAIN_LIST }),
     datasets: SM12_DATASETS,
     relationships: [],
     metrics: SM_METRICS.filter((m) => m.inModel && !m.dataset).map((m) => ({
@@ -304,7 +447,7 @@ function smElements(q) {
 const SM_PHASES = [
   ['profile_tables', 'partial', 0, 0, 0, 52, 61000], ['describe_datasets', 'done', 13, 150000, 30000, 0, 120000],
   ['discover_relationships', 'done', 0, 0, 0, 12, 4000], ['generate_relationships', 'done', 1, 20000, 3000, 0, 9000],
-  ['prove_relationships', 'done', 0, 0, 0, 54, 15000], ['propose_metrics', 'done', 1, 25000, 4000, 0, 12000],
+  ['prove_relationships', 'done', 0, 0, 0, 54, 15000], ['suggest_domains', 'done', 1, 4200, 900, 0, 5000], ['propose_metrics', 'done', 1, 25000, 4000, 0, 12000],
   ['check_metrics', 'done', 0, 0, 0, 23, 6000], ['assemble_model', 'done', 0, 0, 0, 0, 100], ['validate_model', 'done', 4, 17400, 1900, 0, 25000],
 ].map(([name, status, llmCalls, promptTokens, completionTokens, warehouseQueries, ms]) => ({ name, status, llmCalls, promptTokens, completionTokens, warehouseQueries, ms }));
 const SM_REPORT = {
@@ -313,6 +456,8 @@ const SM_REPORT = {
   relationships: { kept: 14, rejected: 3, proofEnabled: true, checks: { passed: 13, inconclusive: 1, failed: 3, notChecked: 0 } },
   metrics: { kept: 5, rejected: 5, proposed: 10, answer: 'proposed', items: [] },
   validation: { fatal: [], warnings: ['w1', 'w2'], autoFixes: [] }, review: { ran: true, findings: [] }, phases: SM_PHASES,
+  // SMQ.19: how the domain suggestion of the run went (counts only)
+  domains: { answer: 'suggested', suggested: 5, fromSchema: 4, fromAi: 1, unassignedDatasets: 3, droppedNames: 0 },
 };
 const smRun = (id, minutes, over = {}) => ({
   id, semanticModelId: 'm-1', connectionId: 'c-1', databaseName: 'ANALYTICS', selectedSchemas: ['SALES'],
@@ -786,13 +931,14 @@ const users = [
   fixtureUser('u-6', 'paola.vargas@example.com', 'Paola Vargas', 'contributor', ['local'], 'locked', { lockedUntil: new Date(now + 3 * 60_000).toISOString() }),
   fixtureUser('u-7', 'tomas.guerrero@example.com', 'Tomás Guerrero', 'viewer', ['microsoft', 'local'], 'set', { isActive: false, status: 'disabled' }),
 ];
+// #477: password sign-in is switched in Administration by the first administrator.
 const AUTH_STATUS = {
   methods: {
-    password: { enabled: true, variable: 'AUTH_PASSWORD_ENABLED' },
+    password: { enabled: true, setting: true, forced: false, canSwitch: true },
     google: { enabled: true, variable: 'GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET' },
     microsoft: { enabled: false, variable: 'MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET' },
   },
-  users: { total: 7, withPassword: 5, withSso: 3, locked: 1, mustChange: 1 },
+  users: { total: 7, withPassword: 5, withSso: 3, locked: 1, mustChange: 1, passwordOnly: 3 },
   initialAdmin: { email: 'maria.lopez@example.com', method: 'password', state: 'set_up' },
 };
 const allowlist = [
@@ -805,9 +951,14 @@ const systemSettings = {
   ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearch: false, sharing: true },
   auth: { password: { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 } },
   agents: {},
+  // Semantic models card (SMQ.21, #484): the domain suggestion, as the API defaults it.
+  semanticModel: { domains: { enabled: true, max: 12 } },
   // Deep research card (DRD.1, #447): switched on, a few limits changed from the defaults.
   dataAgent: {
     research: { enabled: true, maxSubQuestions: 6, maxQueries: 24, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 420, maxParallel: 3, budgetUsd: 1.5, intermediateRowCap: 10000 },
+    // DA5.1/DA5.2 (#471, #472): live activity and the model call time limit
+    activity: { enabled: true, slowCallSeconds: 30, reasoningSummary: { enabled: false } },
+    llm: { callTimeoutSeconds: 120 },
   },
   mcp: { enabled: true, allowDynamicRegistration: true, acceptClientMetadataDocuments: true, redirectHostAllowlist: ['chatgpt.com', 'claude.ai'], sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 120 },
   updatedAt: ago(60 * 24), updatedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, version: 7,
@@ -916,9 +1067,79 @@ const RESEARCH_STREAM = [
   { wait: 0, e: { type: 'phase_start', subQuestionId: 'sq3', phase: 'sql_builder' } },
 ];
 
+// DA5.2 (#472): the activity line. The `activity` events of DA5.1 say what the
+// agent does inside each phase; without `atMs` the server below stamps the time
+// since the stream started. Model names and texts are invented.
+const ACT = (kind, detail = {}, phase = 'router', extra = {}) => ({ type: 'activity', kind, phase, detail, ...extra });
+const ACTIVITY_HEAD = [
+  { wait: 0, e: { type: 'message_start' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'router', description: 'Reading the question' } },
+  { wait: 100, e: ACT('context_read', { followUp: false }) },
+  { wait: 200, e: ACT('datasets_found', { count: 12, names: ['work_orders', 'assets', 'regions', 'crews'], more: 8 }, 'grounding') },
+  { wait: 200, e: ACT('joins_resolved', { count: 3 }, 'grounding') },
+  { wait: 100, e: ACT('llm_sent', { callIndex: 0, model: 'reasoning-large', effort: 'medium', promptTokens: 8400 }) },
+  { wait: 700, e: ACT('llm_first_token', { callIndex: 0, waitedMs: 700 }) },
+  { wait: 600, e: ACT('llm_thinking', { callIndex: 0, text: 'Overdue means open past its due date; region comes from the asset of each work order' }) },
+  { wait: 700, e: ACT('llm_field', { callIndex: 0, field: 'route', summary: 'simple' }) },
+  { wait: 300, e: ACT('llm_field', { callIndex: 0, field: 'datasets', summary: { count: 2, names: ['work_orders', 'assets'], more: 0 } }) },
+  { wait: 0, e: { type: 'phase_complete', phase: 'router' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'sql_builder', description: 'Writing SQL' } },
+  { wait: 100, e: ACT('llm_sent', { callIndex: 1, model: 'reasoning-large', effort: 'low', promptTokens: 5200 }, 'sql_builder') },
+  { wait: 400, e: ACT('llm_first_token', { callIndex: 1, waitedMs: 400 }, 'sql_builder') },
+  { wait: 300, e: ACT('llm_field', { callIndex: 1, field: 'sql', summary: { lines: 5 } }, 'sql_builder') },
+  { wait: 300, e: ACT('llm_field', { callIndex: 1, field: 'sql', summary: { lines: 11 } }, 'sql_builder') },
+  { wait: 300, e: ACT('llm_field', { callIndex: 1, field: 'sql', summary: { lines: 14 } }, 'sql_builder') },
+];
+const ACTIVITY_DONE = [
+  ...ACTIVITY_HEAD,
+  { wait: 200, e: { type: 'phase_complete', phase: 'sql_builder' } },
+  ...STREAM_HEAD.slice(STREAM_HEAD.findIndex((x) => x.e.type === 'phase_start' && x.e.phase === 'executor')),
+  { wait: 600, e: { type: 'text', content: ANSWERED_TEXT } },
+  { wait: 0, e: { type: 'phase_complete', phase: 'explainer' } },
+  { wait: 0, e: { type: 'message_complete', content: ANSWERED_TEXT, status: 'complete', metadata: { ...insightsChatDetail.messages[1].metadata, durationMs: 12_000 } } },
+];
+// A model call that sends nothing: slow notices, then a second attempt (times are the server's).
+const ACTIVITY_SLOW = [
+  { wait: 0, e: { type: 'message_start' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'router', description: 'Reading the question' } },
+  { wait: 50, e: ACT('context_read', { followUp: true }, 'router', { atMs: 100 }) },
+  { wait: 50, e: ACT('datasets_found', { count: 12, names: ['work_orders', 'assets', 'regions', 'crews'], more: 8 }, 'grounding', { atMs: 300 }) },
+  { wait: 50, e: ACT('llm_sent', { callIndex: 0, model: 'reasoning-large', effort: 'medium', promptTokens: 8400 }, 'router', { atMs: 600 }) },
+  { wait: 50, e: ACT('llm_slow', { callIndex: 0, waitedMs: 30_000 }, 'router', { atMs: 30_600 }) },
+  { wait: 50, e: ACT('llm_slow', { callIndex: 0, waitedMs: 60_000 }, 'router', { atMs: 60_600 }) },
+  { wait: 50, e: ACT('llm_retry', { callIndex: 0, attempt: 2, maxAttempts: 2, reason: 'timeout' }, 'router', { atMs: 60_700 }) },
+];
+// Deep research on the same line (mock 09): two sub-questions run at once.
+const rbSpent = (sq, used, costUsd) => ({ ...rb(sq, used), costUsd, costKnown: true, budgetUsd: 2 });
+const RESEARCH_ACTIVITY = [
+  { wait: 0, e: { type: 'message_start' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'research_scope' } },
+  { wait: 200, e: ACT('concept_lookup', { tool: 'search_concepts', concept: 'Maintenance cost', used: 2, limit: 15 }, 'research_scope') },
+  { wait: 200, e: ACT('concept_lookup', { tool: 'get_concept', concept: 'Work order', used: 4, limit: 15 }, 'research_scope') },
+  { wait: 200, e: ACT('concept_lookup', { tool: 'concept_neighbourhood', concept: 'Asset', used: 6, limit: 15 }, 'research_scope') },
+  { wait: 300, e: { type: 'phase_complete', phase: 'research_scope' } },
+  { wait: 0, e: { type: 'research_brief', brief: researchBrief } },
+  { wait: 200, e: ACT('data_located', { datasets: 5, concepts: 3, unmapped: 1 }, 'research_locate') },
+  { wait: 100, e: { type: 'sub_question_start', subQuestionId: 'sq1', text: researchBrief.subQuestions[0].text, purpose: 'Size of the rise', dependsOn: [], index: 1, total: 4 } },
+  { wait: 100, e: ACT('llm_sent', { callIndex: 0, model: 'reasoning-large', effort: 'low' }, 'router', { subQuestionId: 'sq1' }) },
+  { wait: 300, e: ACT('llm_field', { callIndex: 1, field: 'sql', summary: { lines: 9 } }, 'sql_builder', { subQuestionId: 'sq1' }) },
+  { wait: 300, e: { type: 'tool_end', subQuestionId: 'sq1', stepId: 1, name: 'query_database', queryId: 'q1', result: '2 rows returned' } },
+  { wait: 200, e: { type: 'sub_question_complete', subQuestionId: 'sq1', findingId: 'f1', status: 'confirmed', durationMs: 21000, queries: 2, budget: rbSpent(1, 6, 0.31) } },
+  { wait: 0, e: { type: 'sub_question_start', subQuestionId: 'sq2', text: researchBrief.subQuestions[1].text, purpose: 'Where', dependsOn: ['sq1'], index: 2, total: 4 } },
+  { wait: 0, e: { type: 'sub_question_start', subQuestionId: 'sq4', text: researchBrief.subQuestions[3].text, purpose: 'Who', dependsOn: [], index: 4, total: 4 } },
+  { wait: 200, e: ACT('llm_sent', { callIndex: 0, model: 'reasoning-large', effort: 'low' }, 'router', { subQuestionId: 'sq2' }) },
+  { wait: 100, e: ACT('llm_sent', { callIndex: 0, model: 'reasoning-large', effort: 'low' }, 'router', { subQuestionId: 'sq4' }) },
+  { wait: 400, e: ACT('llm_field', { callIndex: 1, field: 'sql', summary: { lines: 22 } }, 'sql_builder', { subQuestionId: 'sq2' }) },
+  { wait: 300, e: { type: 'phase_start', subQuestionId: 'sq4', phase: 'executor' } },
+];
+
 const STREAMS = {
   live: STREAM_HEAD,
   research: RESEARCH_STREAM,
+  activity: ACTIVITY_HEAD,
+  'activity-done': ACTIVITY_DONE,
+  'activity-slow': ACTIVITY_SLOW,
+  'research-activity': RESEARCH_ACTIVITY,
   done: [
     ...STREAM_HEAD,
     { wait: 1200, e: { type: 'text', content: ANSWERED_TEXT } },
@@ -932,13 +1153,19 @@ const streamServer = createServer(async (req, res) => {
   const name = (req.url ?? '').split('/').pop();
   const stream = STREAMS[name] ?? STREAMS.live;
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'Access-Control-Allow-Origin': '*' });
+  const t0 = Date.now();
   for (const { wait, e } of stream) {
     if (wait) await new Promise((r) => setTimeout(r, wait));
     if (res.destroyed) return;
-    const event = e.type === 'message_start' ? { ...e, startedAt: Date.now() } : e;
+    const event =
+      e.type === 'message_start'
+        ? { ...e, startedAt: Date.now() }
+        : e.type === 'activity' && e.atMs === undefined
+          ? { ...e, atMs: Date.now() - t0 }
+          : e;
     res.write(`data: ${JSON.stringify(event)}\n\n`);
   }
-  if (name === 'done') res.end();
+  if (name === 'done' || name === 'activity-done') res.end();
   // `live` stays open: the page shows a running step until the shot is taken
 });
 const STREAM_PORT = PORT + 1;
@@ -954,6 +1181,32 @@ const askStreamingQuestion = async (p) => {
   // The feed is the subject: bring it to the top of the thread (a phone would show only the table)
   await p.getByTestId('agent-progress-feed').evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await p.waitForTimeout(400);
+};
+
+// DA5.2 (#472): the activity line. Sends the question and waits until the line
+// names `text`; `open` presses the line to open its log. The line is brought to the top.
+const askForActivity = (text, { open = false } = {}) => async (p) => {
+  const input = p.getByPlaceholder(/^Ask a /);
+  await input.fill(STREAMING_QUESTION);
+  await input.press('Enter');
+  await p.getByTestId('activity-line-text').filter({ hasText: text }).waitFor({ timeout: 20_000 });
+  if (open) await p.getByRole('button', { name: /Activity log$/ }).click();
+  await p.waitForTimeout(700);
+  await p.getByTestId('agent-progress-feed').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(300);
+};
+// DA5.2: a Deep research run on the same line, two sub-questions running, its log open.
+const askResearchActivity = async (p) => {
+  await pickDeepResearch(p);
+  const input = p.getByLabel('Your question');
+  await input.fill(RESEARCH_QUESTION);
+  await input.press('Enter');
+  await p.getByTestId('activity-line-text').filter({ hasText: '2 sub-questions running' }).waitFor({ timeout: 20_000 });
+  await p.waitForTimeout(500);
+  await p.getByRole('button', { name: /Activity log$/ }).click();
+  await p.waitForTimeout(700);
+  await p.getByTestId('agent-progress-feed').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(300);
 };
 
 // Asks the question and waits for the answer to end: the feed folds to one line.
@@ -1257,6 +1510,11 @@ function respond(method, path) {
     if (/^\/ontologies\/[^/]+\/business\/validate$/.test(p)) return { valid: false, problems: [YAML_PROBLEM] };
     if (/^\/semantic-models\/[^/]+\/import$/.test(p)) return SM_IMPORT_DRY_RUN;
     if (/^\/semantic-models\/[^/]+\/validate$/.test(p)) return SM_VALIDATION;
+    // SMQ.21: a suggestion writes nothing; a domain write answers the domains again.
+    if (/^\/semantic-models\/[^/]+\/domains\/suggest$/.test(p)) return SM_DOMAIN_SUGGESTION;
+    if (/^\/semantic-models\/[^/]+\/domains$/.test(p)) return SM_DOMAINS;
+    // SMQ.21, the ontology side: a concept suggestion writes nothing; a domain write answers the new version and the domains.
+    if (/^\/ontologies\/[^/]+\/business\/(domains\/(suggest|assign|rename|remove)|seed)$/.test(p)) return scaleWrite(p) ?? {};
     return {};
   }
   // BO.12: o-2 is a large ontology (412 concepts in 12 domains) for the scale views.
@@ -1290,12 +1548,16 @@ function respond(method, path) {
     [/^\/semantic-models\/([^/]+)\/elements$/, () => smElements(q)],
     [/^\/semantic-models\/([^/]+)\/elements\/([^/]+)$/, (m) => smElementDetail(m[2])],
     [/^\/semantic-models\/([^/]+)\/drift$/, () => SM16_DRIFT],
+    [/^\/semantic-models\/([^/]+)\/domains$/, () => SM_DOMAINS],
+    [/^\/semantic-models\/([^/]+)\/context$/, () => SMS_CONTEXT],
     [/^\/semantic-models\/([^/]+)$/, (m) => smModel(models.find((x) => x.id === m[1]) ?? models[0])],
     // The Data Agent welcome screen asks for ready ontologies only (status=ready).
     [/^\/ontologies$/, () => page(q.get('dataAgentEnabled') && q.get('status') ? ontologies.filter((o) => o.status === q.get('status')) : ontologies)],
     [/^\/ontologies\/([^/]+)\/graph$/, () => graph],
     [/^\/ontologies\/([^/]+)\/business$/, () => BUSINESS_MODEL],
     [/^\/ontologies\/([^/]+)\/business\/summary$/, () => BUSINESS_SUMMARY],
+    // SMQ.21: the domains the drawer's picker and "Assign domain…" offer, with the layer version the writes send.
+    [/^\/ontologies\/([^/]+)\/business\/domains$/, () => ({ layerVersion: BUSINESS_MODEL.version, domains: BUSINESS_SUMMARY.domains.map((d) => ({ name: d.name, concepts: d.concepts })), unassigned: 0 })],
     [/^\/ontologies\/([^/]+)\/business\/hierarchy$/, () => []],
     [/^\/ontologies\/([^/]+)\/business\/concepts$/, () => {
       // The most connected concept (Explore's default centre) is Order; Browse lists them all.
@@ -1416,6 +1678,17 @@ const SHOTS = [
   { name: 'semantic-model-wizard-tables', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: (p) => wizardToTables(p, 'order') },
   { name: 'semantic-model-run-view', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: startWizardRun },
   { name: 'semantic-model-datasets', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', phonePath: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  // SMQ.21: the Domains tab (mock 5), and the review of an AI suggestion before anything is saved.
+  { name: 'semantic-model-domains', path: '/semantic-models/m-1/domains', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  {
+    name: 'semantic-model-domains-suggest', path: '/semantic-models/m-1/domains', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
+    action: async (p) => {
+      await p.getByRole('button', { name: 'Suggest again' }).click();
+      await p.getByRole('button', { name: 'Suggest', exact: true }).click();
+      await p.getByRole('heading', { name: 'Review the suggested domains' }).waitFor();
+      await p.waitForTimeout(500);
+    },
+  },
   // SMQ.16: regenerate one dataset (confirm dialog), schema changes (drift), and the compare view of a regenerated version.
   { name: 'semantic-model-regenerate', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Regenerate this dataset' }).click(); await p.waitForTimeout(500); } },
   {
@@ -1427,6 +1700,52 @@ const SHOTS = [
     },
   },
   { name: 'semantic-model-proposal', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.status', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Compare' }).click(); await p.waitForTimeout(800); } },
+  // #466 (mocks 08-10 of docs/ux/mocks/semantic-model-suggestions/): Accept all, for every dataset and for one
+  { name: 'semantic-model-accept-all', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smAcceptAll(SM466_ALL), action: async (p) => { await p.getByRole('button', { name: /^Accept all \(/ }).click(); await p.waitForTimeout(800); } },
+  { name: 'semantic-model-accept-all-dataset', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smAcceptAll(SM466_ORDERS), action: async (p) => { await p.getByRole('button', { name: /^Accept all in this dataset/ }).click(); await p.waitForTimeout(800); } },
+  // SMS.7 (#494): an accepted field (orders.customer_id) with Reopen next to its decision; on a phone the panel scrolls to it.
+  { name: 'semantic-model-reopen', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.customer_id', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Reopen' }).last().scrollIntoViewIfNeeded(); await p.waitForTimeout(400); } },
+  // SMS.4 (#463, mocks 06a/06b): the "fields without synonyms" banner and the bulk suggestion dialog
+  { name: 'semantic-model-synonyms-banner', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200 },
+  { name: 'semantic-model-bulk-synonyms', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smBulkSynonyms, action: async (p) => { await p.getByRole('button', { name: 'Suggest synonyms' }).click(); await p.getByRole('region', { name: 'Dataset orders' }).waitFor(); await p.getByRole('button', { name: 'Creative' }).click(); await p.getByRole('region', { name: 'Dataset orders' }).waitFor(); await p.waitForTimeout(600); } },
+  // SMS.3 (#462): Suggest synonyms and a description on a field, the Context modal (read, and edit for this request),
+  // and the regenerate dialog with its context line, then an override for the run.
+  {
+    name: 'semantic-model-suggest-synonyms', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, respond: smsSuggest(SMS_SYNONYMS),
+    action: async (p) => {
+      await smsOpenField(p, 'synonyms');
+      for (const t of ['order day', 'placed on', 'booking date']) await p.getByRole('checkbox', { name: t }).click();
+      await p.waitForTimeout(300);
+    },
+  },
+  { name: 'semantic-model-suggest-description', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, respond: smsSuggest(SMS_DESCRIPTIONS), action: (p) => smsOpenField(p, 'description') },
+  { name: 'semantic-model-context', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Context', exact: true }).first().click(); await p.waitForTimeout(800); } },
+  {
+    name: 'semantic-model-context-edit', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smsSuggest(SMS_SYNONYMS),
+    action: async (p) => {
+      await smsOpenField(p, 'synonyms');
+      await p.getByRole('region', { name: 'Suggested synonyms' }).or(p.locator('.MuiDrawer-paperAnchorBottom')).first().getByRole('button', { name: 'Context', exact: true }).click();
+      await p.waitForTimeout(700);
+      await p.getByRole('dialog', { name: /Generation context/ }).getByRole('button', { name: 'Edit' }).click();
+      await p.getByRole('textbox', { name: 'Context' }).press('Control+End');
+      await p.getByRole('textbox', { name: 'Context' }).pressSequentially('\nUK stores say turnover for revenue.');
+      await p.waitForTimeout(300);
+    },
+  },
+  { name: 'semantic-model-regenerate-context', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Regenerate this dataset' }).click(); await p.waitForTimeout(800); } },
+  {
+    name: 'semantic-model-regenerate-context-override', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
+    action: async (p) => {
+      await p.getByRole('button', { name: 'Regenerate this dataset' }).click();
+      await p.waitForTimeout(800);
+      await p.getByRole('dialog', { name: /^Regenerate/ }).getByRole('button', { name: 'Context', exact: true }).click();
+      await p.waitForTimeout(600);
+      await p.getByRole('dialog', { name: /Generation context/ }).getByRole('button', { name: 'Edit' }).click();
+      await p.getByRole('textbox', { name: 'Context' }).fill('Amounts are in cents in this source. Status codes follow the order lifecycle.');
+      await p.getByRole('button', { name: 'Use for this request' }).click();
+      await p.waitForTimeout(800);
+    },
+  },
   { name: 'semantic-model-datasets-field', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200 },
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
   // The Graph tab: Business (Explore) on a desktop; a phone opens on Browse (BO.15), so its Business shot asks for Explore.
@@ -1438,6 +1757,39 @@ const SHOTS = [
   { name: 'ontology-overview', phoneScroll: true, path: '/ontologies/o-2?entry=overview', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000 },
   { name: 'ontology-explore-search', phoneScroll: true, path: '/ontologies/o-2?entry=explore&centre=Well&q=what+do+we+produce+from+a+well', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000 },
   { name: 'ontology-browse', phoneScroll: true, path: '/ontologies/o-2?entry=browse', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000, action: async (p) => { const open = p.getByRole('button', { name: 'Open Asset' }); if (await open.isVisible()) { await open.click(); await p.waitForTimeout(400); const well = p.getByRole('button', { name: 'Open Well' }); if (await well.isVisible()) { await well.click(); await p.waitForTimeout(600); } } } },
+  // SMQ.21: editing domains in the ontology. A domain's menu (from "Edit domains" beside the bubbles, from the row
+  // on a phone), the review of a suggestion before anything is saved, and Browse with a selection and its bar.
+  {
+    name: 'ontology-domains-menu', phoneScroll: true, path: '/ontologies/o-2?entry=domains', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500,
+    action: async (p) => {
+      const edit = p.getByRole('button', { name: 'Edit domains' });
+      if (await edit.isVisible()) { await edit.click(); await p.waitForTimeout(400); }
+      await p.getByRole('button', { name: 'Actions for Wells' }).click();
+      await p.waitForTimeout(400);
+    },
+  },
+  {
+    name: 'ontology-domains-suggest', path: '/ontologies/o-2?entry=domains', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500,
+    action: async (p) => {
+      const suggest = p.getByRole('button', { name: 'Suggest domains' });
+      if (await suggest.isVisible()) await suggest.click();
+      else { await p.getByRole('button', { name: 'More graph tools' }).click(); await p.getByRole('menuitem', { name: 'Suggest domains' }).click(); }
+      await p.getByRole('button', { name: 'Suggest', exact: true }).click();
+      await p.getByRole('heading', { name: 'Review the suggested domains' }).waitFor();
+      await p.waitForTimeout(500);
+    },
+  },
+  {
+    name: 'ontology-browse-assign', phoneScroll: true, path: '/ontologies/o-2?entry=browse', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000,
+    action: async (p) => {
+      const select = p.getByRole('button', { name: 'Select', exact: true });
+      if (await select.isVisible()) { await select.click(); await p.waitForTimeout(300); }
+      // The first checkbox is "Select all": tick three rows after it.
+      const rows = p.getByRole('checkbox', { name: /^Select (?!all$)/ });
+      for (const i of [0, 1, 3]) await rows.nth(i).check();
+      await p.waitForTimeout(400);
+    },
+  },
   { name: 'ontology-glossary', path: '/ontologies/o-2?section=glossary', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   // BO.17: a selected concept (from the URL) lit with its neighbours, the rest faded.
   { name: 'ontology-highlight', path: '/ontologies/o-1?concept=Customer', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
@@ -1483,6 +1835,13 @@ const SHOTS = [
   { name: 'ontology-review', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500 },
   { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'w900', 'w1024', 'desktop'], modes: ['light'], action: askStreamingQuestion },
   { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['dark'], action: askStreamingQuestion },
+  // DA5.2 (#472): the activity line while the agent works, its log open, a slow model call
+  // with Stop, the summary after the answer, and a Deep research run on the same line.
+  { name: 'agent-activity-line', path: '/agent/ch-1', stream: 'activity', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askForActivity('14 lines so far') },
+  { name: 'agent-activity-log', path: '/agent/ch-1', stream: 'activity', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askForActivity('14 lines so far', { open: true }) },
+  { name: 'agent-activity-slow', path: '/agent/ch-1', stream: 'activity-slow', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askForActivity('attempt 2 of 2', { open: true }) },
+  { name: 'agent-activity-done', path: '/agent/ch-1', stream: 'activity-done', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askForActivity('Answered in') },
+  { name: 'agent-activity-research', path: '/agent/ch-8', research: true, stream: 'research-activity', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askResearchActivity },
   // DA4.23 (#357): the answered message with its folded progress feed, and a result table that scrolls in its own box.
   { name: 'agent-answered', path: '/agent/ch-1', stream: 'done', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['light', 'dark'], action: askAndWaitForAnswer },
   // The Insights panel as a full-height sheet on a phone.
@@ -1499,9 +1858,23 @@ const SHOTS = [
   { name: 'admin-add-user-password', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Add user' }).click(); await p.waitForTimeout(400); await p.getByRole('button', { name: 'Email and password' }).click(); await p.getByLabel('Email', { exact: true }).fill('ana.jimenez@example.com'); await p.getByRole('button', { name: 'Generate' }).click(); await p.waitForTimeout(400); } },
   { name: 'admin-set-password', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Actions for paola.vargas@example.com' }).click(); await p.waitForTimeout(300); await p.getByRole('menuitem', { name: 'Set a new password' }).click(); await p.waitForTimeout(400); await p.getByRole('button', { name: 'Generate' }).click(); await p.waitForTimeout(400); } },
   { name: 'admin-authentication', path: '/admin/settings/authentication', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  // #477: another administrator sees the switch read-only; the first administrator is asked before turning it off.
+  {
+    name: 'admin-authentication-readonly', path: '/admin/settings/authentication', viewports: ['desktop', 'phone'], modes: ['light', 'dark'],
+    respond: (m, p) => {
+      if (m !== 'GET') return undefined;
+      if (/\/auth\/me$/.test(p)) return { ...me, id: 'u-8', email: 'lucia.fernandez@example.com', displayName: 'Lucía Fernández', isSuperAdmin: false };
+      if (/\/admin\/auth-status$/.test(p)) return { ...AUTH_STATUS, methods: { ...AUTH_STATUS.methods, password: { ...AUTH_STATUS.methods.password, canSwitch: false } } };
+      return undefined;
+    },
+  },
+  { name: 'admin-authentication-turn-off', path: '/admin/settings/authentication', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('switch', { name: 'Allow email and password sign-in' }).click(); await p.waitForTimeout(500); } },
   { name: 'admin-llm-providers', path: '/admin/settings/llm-providers', viewports: ['desktop'], modes: ['light'] },
   // Deep research card and the research phases in Agent configuration (DRD.1, #447).
+  { name: 'admin-semantic-models', path: '/admin/settings/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-deep-research', path: '/admin/settings/deep-research', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  // DA5.2 (#472): the Live activity section of the Agent configuration page.
+  { name: 'admin-agents-live-activity', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Live activity' }).evaluate((el) => el.scrollIntoView({ block: 'start' })); await p.waitForTimeout(400); } },
   { name: 'admin-agents-research-phases', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { const phases = p.getByRole('button', { name: /Advanced: per phase/ }).first(); await phases.click(); await p.waitForTimeout(500); await p.getByText('Research scope', { exact: true }).first().scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'settings-connected-apps', path: '/settings/connected-apps', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },

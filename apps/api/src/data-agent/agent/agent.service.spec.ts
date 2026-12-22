@@ -733,7 +733,8 @@ describe('DataAgentAgentService', () => {
         connectionId: mockConnectionId,
         databaseName: undefined,
         databaseType: 'postgresql',
-        emit: onEvent,
+        // DA5.1: the run's emit records activity events for metadata.activity
+        emit: expect.any(Function),
         tracer: expect.any(Object),
         webSearchTool: null,
         fastPath: true, // dataAgent.fastPath.enabled defaults to on (DA2.13)
@@ -1323,7 +1324,8 @@ describe('DataAgentAgentService', () => {
       );
 
       expect(mockLlmService.getPhaseModels).toHaveBeenCalledTimes(1);
-      expect(mockLlmService.getPhaseModels).toHaveBeenCalledWith('openai', providerConfig);
+      // DA5.1: the clients get the call time limit and no client retries (the tracer retries, visibly)
+      expect(mockLlmService.getPhaseModels).toHaveBeenCalledWith('openai', providerConfig, { maxRetries: 0, timeoutMs: 120000 });
       // The old "structuredLlm without reasoning" second model is gone
       expect(mockLlmService.getChatModel).not.toHaveBeenCalled();
     });

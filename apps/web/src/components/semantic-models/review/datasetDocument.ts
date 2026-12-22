@@ -135,6 +135,8 @@ export interface DatasetView {
   uniqueKeys: string[][];
   synonyms: string[];
   instructions: string;
+  /** The business domain (Knecta `domain`, SMQ.19); empty for none. Read here, changed in the Domains tab. */
+  domain: string;
 }
 
 export function datasetView(dataset: Obj | null, fallbackName: string): DatasetView {
@@ -148,6 +150,7 @@ export function datasetView(dataset: Obj | null, fallbackName: string): DatasetV
     uniqueKeys: Array.isArray(dataset?.unique_keys) ? dataset!.unique_keys.map(strings).filter((k: string[]) => k.length > 0) : [],
     synonyms: strings(ctx.synonyms),
     instructions: text(ctx.instructions),
+    domain: text(knectaValue(dataset, 'domain')).trim(),
   };
 }
 
@@ -338,4 +341,32 @@ export function fieldEvidenceLines(evidence: Record<string, unknown> | null | un
   if (sampled !== null && out.length > 0) out.push({ label: 'Rows profiled', value: sampled.toLocaleString('en-US') });
   if (evidence.profileStatus === 'inconclusive') out.push({ label: 'Profile', value: 'inconclusive for this column' });
   return out;
+}
+
+// ------------------------------------------------------------------ domains (SMQ.19)
+
+/** The domain of a dataset of the document; empty for none or an unknown dataset. */
+export function datasetDomain(doc: unknown, key: string): string {
+  return text(knectaValue(findDataset(doc, key), 'domain')).trim();
+}
+
+/** How many domains the document lists, and how many are still suggestions. Read from the Knecta extension of the model. */
+export function modelDomainCounts(doc: unknown): { total: number; suggested: number } {
+  const list = knectaValue(definition(doc), 'domains');
+  const names = new Set<string>();
+  let suggested = 0;
+  for (const d of Array.isArray(list) ? list : []) {
+    if (!isObj(d) || typeof d.name !== 'string' || d.name.trim() === '') continue;
+    const name = d.name.trim().toLowerCase();
+    if (names.has(name)) continue;
+    names.add(name);
+    // As the API reads it: a domain without a known status is a suggestion
+    if (d.status !== 'accepted' && d.status !== 'edited') suggested += 1;
+  }
+  return { total: names.size, suggested };
+}
+
+/** The address of the Domains tab of a model, on one domain when given. */
+export function domainsTabPath(modelId: string, domain?: string): string {
+  return `/semantic-models/${modelId}/domains${domain ? `?domain=${encodeURIComponent(domain)}` : ''}`;
 }

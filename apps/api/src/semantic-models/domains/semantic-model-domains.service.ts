@@ -24,6 +24,7 @@ import {
   DomainEntry,
   DomainProblem,
   DomainState,
+  MAX_DOMAIN_REASON,
   domainDatasets,
   domainRelationshipPairs,
   readDomains,
@@ -85,19 +86,28 @@ export interface DomainChange {
  *   body assigns them elsewhere.
  * - A domain of the model that the body does not list is removed; its
  *   datasets become unassigned unless the body reassigns them (a merge).
- * - A new domain gets origin `user` and status `edited`; a domain whose name
- *   or description changed keeps its origin and becomes `edited`; `status:
- *   "accepted"` accepts an unchanged `suggested` domain.
- * - A dataset this call moves keeps no reason from where it was.
+ * - A new domain gets origin `user` and status `edited`, or, with `origin:
+ *   "ai"` (a suggestion the user applies), origin `ai` and status `accepted`;
+ *   a domain whose name or description changed keeps its origin and becomes
+ *   `edited`; `status: "accepted"` accepts an unchanged `suggested` domain.
+ * - `origin` is a problem when it is anything but `ai` on a new domain, or
+ *   differs from the origin of an existing one: a client never changes it.
+ * - An assignment's `reason` (at most 200 characters after trimming) is
+ *   stored with the dataset when the assignment sets a domain. Without one, a
+ *   dataset this call moves keeps no reason from where it was.
  */
 export function planDomainChange(current: DomainState, datasetNames: string[], body: PutDomainsBody): DomainChange {
   const problems: DomainProblem[] = [];
-  const wanted: Record<string, { domain: string | null }> = {};
+  const wanted: Record<string, { domain: string | null; reason?: string }> = {};
   body.assignments.forEach((a, i) => {
     if (Object.prototype.hasOwnProperty.call(wanted, a.dataset)) {
       problems.push({ pointer: `/assignments/${i}`, message: `Dataset "${a.dataset}" is assigned twice` });
     }
-    wanted[a.dataset] = { domain: a.domain === null ? null : a.domain.trim() };
+    const reason = typeof a.reason === 'string' ? a.reason.trim() : '';
+    if (reason.length > MAX_DOMAIN_REASON) {
+      problems.push({ pointer: `/assignments/${i}/reason`, message: `A reason has at most ${MAX_DOMAIN_REASON} characters` });
+    }
+    wanted[a.dataset] = { domain: a.domain === null ? null : a.domain.trim(), ...(reason ? { reason } : {}) };
   });
   problems.push(...validateDomainState(body.domains, wanted, datasetNames));
 
@@ -134,8 +144,16 @@ export function planDomainChange(current: DomainState, datasetNames: string[], b
     const prev = source[i];
     if (!prev) {
       counts.added += 1;
-      domains.push({ name, description: (d.description ?? '').trim(), origin: 'user', status: 'edited' });
+      if (d.origin !== undefined && d.origin !== 'ai') {
+        problems.push({ pointer: `/domains/${i}/origin`, message: 'The origin of a new domain can only be "ai"' });
+      }
+      // An applied suggestion: the user confirmed it by saving it
+      const fromAi = d.origin === 'ai';
+      domains.push({ name, description: (d.description ?? '').trim(), origin: fromAi ? 'ai' : 'user', status: fromAi ? 'accepted' : 'edited' });
       return;
+    }
+    if (d.origin !== undefined && d.origin !== prev.origin) {
+      problems.push({ pointer: `/domains/${i}/origin`, message: `The origin of domain "${prev.name}" cannot be changed` });
     }
     const description = d.description === undefined ? prev.description : d.description.trim();
     const renamed = name !== prev.name;
@@ -164,7 +182,9 @@ export function planDomainChange(current: DomainState, datasetNames: string[], b
     const target = explicit ? wanted[dataset].domain : carried;
     const moved = lc(target ?? '') !== lc(carried ?? '');
     if (moved) counts.datasetsMoved += 1;
-    assignments[dataset] = { domain: target, ...(!moved && target && before.reason ? { reason: before.reason } : {}) };
+    const given = explicit && target ? wanted[dataset].reason : undefined;
+    const reason = given ?? (!moved && target ? before.reason : undefined);
+    assignments[dataset] = { domain: target, ...(reason ? { reason } : {}) };
   }
   return { domains, assignments, problems, counts };
 }

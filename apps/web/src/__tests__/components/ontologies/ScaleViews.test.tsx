@@ -163,6 +163,16 @@ describe('Domains', () => {
     expect(drawn.every((e) => e.data.name === centre || e.data.domain === 'Production')).toBe(true);
   });
 
+  it('opens Browse on the concepts without a domain from the "Unassigned" entry (SMQ.21)', async () => {
+    vi.mocked(getBusinessModel).mockResolvedValue(model(LARGE_CONCEPTS));
+    vi.mocked(getBusinessSummary).mockResolvedValue(smallSummary);
+    renderPanel('/ontologies/o1?entry=domains');
+    fireEvent.click(await screen.findByRole('button', { name: 'Browse the 1 concept without a domain' }));
+    await waitFor(() => expect(search().get('entry')).toBe('browse'));
+    expect(search().get('bdomain')).toBe('Unassigned');
+    await waitFor(() => expect(listConcepts).toHaveBeenCalledWith('o1', expect.objectContaining({ domain: 'Unassigned', type: 'entity' })));
+  });
+
   it('opens Explore for a small ontology', async () => {
     vi.mocked(getBusinessModel).mockResolvedValue(model(9));
     vi.mocked(getNeighbourhood).mockResolvedValue(salesNeighbourhood);

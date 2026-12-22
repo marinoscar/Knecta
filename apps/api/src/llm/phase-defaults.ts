@@ -60,14 +60,23 @@ export const SEMANTIC_MODEL_PHASE_EFFORT_DEFAULTS: Record<SemanticModelPhase, Se
   verifier: 'inherit',
   repair: 'inherit',
   domains: 'inherit',
+  suggest: 'inherit',
 };
 
 /**
  * Semantic model phases whose calls use `withStructuredOutput` (the
- * relationships call, and the domains call of SMQ.19). Thinking stays off for
- * them on Anthropic, as for the Data Agent's structured phases.
+ * relationships call, the domains call of SMQ.19 and the suggestion call of SMS.2). Thinking stays off
+ * for them on Anthropic, as for the Data Agent's structured phases.
  */
 export const SEMANTIC_MODEL_STRUCTURED_OUTPUT_PHASES: ReadonlySet<SemanticModelPhase> = new Set<SemanticModelPhase>([
   'relationships',
   'domains',
+  'suggest',
 ]);
+
+/**
+ * How much creative suggestions (SMS.2, #461) raise the `suggest` phase's
+ * temperature, capped at 1. Left out of the request, like any temperature,
+ * when the model accepts none (reasoning models, Anthropic thinking).
+ */
+export const SUGGEST_CREATIVE_TEMPERATURE_BOOST = 0.4;

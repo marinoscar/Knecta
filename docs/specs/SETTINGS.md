@@ -166,6 +166,8 @@ export class UserSettingsDto extends createZodDto(userSettingsSchema) {}
 | `profile.useProviderImage` | Boolean | `true` | Use OAuth provider profile image (Google avatar) |
 | `profile.customImageUrl` | String | `undefined` | Custom profile image URL (overrides provider image) |
 | `defaultProvider` | String | `undefined` | User's preferred LLM provider for Data Agent ('openai', 'anthropic', 'azure') |
+| `notifications.browser` / `.email` / `.sms` | Boolean | `undefined` | Notification channels |
+| `dataAgent.activityLogOpen` | Boolean | `undefined` (closed) | The activity log under the Data Agent's activity line is open (DA5.2, #472); PATCH merges `dataAgent` key by key |
 
 ### Default Values
 
@@ -381,7 +383,7 @@ phases?: Partial<Record<
 
 ```typescript
 phases?: Partial<Record<
-  'describe' | 'relationships' | 'metrics' | 'verifier' | 'repair' | 'domains',
+  'describe' | 'relationships' | 'metrics' | 'verifier' | 'repair' | 'domains' | 'suggest',
   { model?: string; reasoningLevel?: string; temperature?: number }
 >>
 ```
@@ -389,7 +391,8 @@ phases?: Partial<Record<
 - A phase override wins over the provider-level `model`, `reasoningLevel` and `temperature`; a field left out falls back to the provider-level value. There is no default effort: with none set, the provider default is inherited.
 - The provider is the one of the run; when none is passed the default provider is used (`azure` and `azure_openai` are the same key).
 - Graph nodes map to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `verify_model` to `verifier`, `repair_model` to `repair` (SMQ.9, #317). `metrics` is used by `propose_metrics`, and `domains` by `suggest_domains` (SMQ.19, #482).
-- On Anthropic, extended thinking is off for `relationships` and `domains` (structured output).
+- On Anthropic, extended thinking is off for `relationships`, `domains` and `suggest` (structured output).
+- `suggest` (SMS.2, #461) is not a graph node: it is the model of `POST /api/semantic-models/:id/elements/:elementId/suggestions` (synonym and description suggestions, on the default provider) and of the bulk synonym suggestions of SMS.4. Same rules as the other phases (no default effort; the provider-level values when the entry is absent). **Creative** suggestions raise its temperature by 0.4 (the phase or provider temperature, else 0, plus 0.4, capped at 1; `SUGGEST_CREATIVE_TEMPERATURE_BOOST` in `apps/api/src/llm/phase-defaults.ts`); grounded ones use it unchanged. A model that accepts no temperature (OpenAI reasoning models above effort `none`, Anthropic with thinking) is sent none in either mode. See `docs/specs/SEMANTIC-MODELS.md`, "Suggestions (SMS.2)".
 - PATCH replaces `phases` as a whole for the provider it is sent for, as for the Data Agent.
 
 ```json
@@ -423,8 +426,8 @@ The optional `semanticModel` block of system settings (`semanticModelSettingsSch
 | `semanticModel.metrics.maxPerModel` | Integer 0-50 | `15` | Most metrics `propose_metrics` may propose per model (SMQ.8); 0 proposes none; extra entries are counted as truncated in the run report |
 | `semanticModel.metrics.dryRun.enabled` | Boolean | `true` | `check_metrics` runs each metric once on the warehouse (read-only, one row). Off: every kept metric is `inconclusive` and needs review |
 | `semanticModel.verifier.enabled` | Boolean | `true` | SMQ.9 (#317): `verify_model` runs deterministic consistency checks and one reviewer call (phase `verifier`), and `repair_model` may make one repair pass (phase `repair`). Off: only the structural and Ossie schema checks run, the review is recorded as `verifier_disabled`, both phases are `skipped` and the run outcome is not lowered |
-| `semanticModel.domains.enabled` | Boolean | `true` | SMQ.19 (#482): `suggest_domains` suggests a business domain per dataset (database schemas first, then one model call in phase `domains`). Off: a run suggests none, the step is recorded as `domains_disabled` and `POST /semantic-models/:id/domains/suggest` answers `skipped`. Domains already stored are kept |
-| `semanticModel.domains.max` | Integer 2-30 | `12` | Most domains a suggestion may hold; the smallest are dissolved into unassigned above it |
+| `semanticModel.domains.enabled` | Boolean | `true` | SMQ.19 (#482): `suggest_domains` suggests a business domain per dataset (database schemas first, then one model call in phase `domains`). Off: a run suggests none, the step is recorded as `domains_disabled` and `POST /semantic-models/:id/domains/suggest` answers `skipped`. Domains already stored are kept. Editable at Administration > Semantic models (`/admin/settings/semantic-models`, SMQ.21) |
+| `semanticModel.domains.max` | Integer 2-30 | `12` | Most domains a suggestion may hold; the smallest are dissolved into unassigned above it. Editable at Administration > Semantic models (`/admin/settings/semantic-models`) |
 | `semanticModel.verifier.tokenBudget` | Integer 1000-500000 | `30000` | Estimated prompt tokens above which the reviewer sees one connected group of datasets per call; a group still over budget is skipped (`model_too_large`, outcome `completed_with_warnings`) |
 
 ```json
@@ -507,6 +510,17 @@ The **Deep research** card in Administration (`/admin/settings/deep-research`; D
 
 PATCH merges the block key by key: `{ "dataAgent": { "research": { "maxConceptToolCalls": 5 } } }` changes that cap and keeps the others. Every cap is read once at the start of a research run (`research/budget.ts`, #348) and recorded at `metadata.research.limits`; `maxConceptToolCalls` also bounds the concept tools of the scope stage (#341). Defaults, as decided in #352: **every switch stays at its current default because its effect on answers is unmeasured** (`research.enabled` `false`, `guards.metricConformance.repair` `false`, `evidence.inPrompt` `false`; `metricConformance.enabled` and `suggestions.enabled` `true` because neither changes a prompt or the SQL), and the caps are the design values above, not tuned. No paid benchmark has run ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#defaults-decided-in-352)).
 
+### Activity and model call time limit (`dataAgent.activity`, `dataAgent.llm`, DA5.1, #471)
+
+What the Data Agent shows while it works, and how long one model call may take. Every key has a default, so stored settings without these blocks keep working; PATCH merges key by key (`reasoningSummary` too). Behaviour: [DATA_AGENT.md](DATA_AGENT.md) section 11.
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `activity.enabled` | `true` | | `activity` events, streamed structured calls and `metadata.activity`. Off: no event, no streaming, calls made exactly as before |
+| `activity.slowCallSeconds` | `30` | 5-600 | Silence of a model call after which `llm_slow` is sent (then again every period) |
+| `activity.reasoningSummary.enabled` | `false` | | Ask the provider for a reasoning summary where it offers one ([LLM-PROVIDERS.md](LLM-PROVIDERS.md#reasoning-summaries-and-the-call-time-limit-da51)): `llm_thinking` events and the trace's `reasoningSummary`. Off until its cost and latency are measured |
+| `llm.callTimeoutSeconds` | `120` | 0, or 10-1800 | Time limit of one Data Agent model call, passed to the provider client and enforced between streamed fragments; 0 means none. The last attempt past it fails the step (`llm_timeout`) |
+
 ### Benchmarks settings (`benchmarks`, epic #237)
 
 The optional `benchmarks` block of system settings (`benchmarksSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) configures the Benchmarks feature ([BENCHMARKS.md](BENCHMARKS.md) section 13). Every key has a default, so rows saved before the block existed still parse; an invalid stored block falls back to the defaults (`resolveBenchmarksSettings`). PATCH merges the block shallowly: a patch of one key keeps the others (`prices` is replaced as a whole).
@@ -529,6 +543,7 @@ The optional `auth` block of system settings (`authSettingsSchema` and `password
 
 | Key | Default | Bounds | Effect |
 |-----|---------|--------|--------|
+| `password.enabled` | `false` | boolean | Email and password sign-in. Changed only by the super administrator through `PUT /api/admin/auth/password-sign-in`; forced on in effect without a single sign-on provider |
 | `password.minLength` | `12` | integer 8-128 | Shortest password accepted (the hard maximum is 128) |
 | `password.blockCommon` | `true` | boolean | Refuse passwords on the bundled common-password list |
 | `password.lockoutThreshold` | `5` | integer 3-20 | Failed sign-ins in a row that lock the account |
@@ -538,7 +553,9 @@ The optional `auth` block of system settings (`authSettingsSchema` and `password
 { "auth": { "password": { "minLength": 14 } } }
 ```
 
-The password policy and the lockout read the block through `PasswordSettingsService.get()` (`apps/api/src/auth/password/password-settings.service.ts`), on every call, so a change applies at once. There is no composition rule and no email setting: Knecta sends no email. Which sign-in methods are on (password, Google, Microsoft) is decided by environment variables, never by system settings.
+The password policy and the lockout read the block through `PasswordSettingsService.get()` (`apps/api/src/auth/password/password-settings.service.ts`), on every call, so a change applies at once. There is no composition rule and no email setting: Knecta sends no email. Google and Microsoft are switched on by environment variables because they need secrets.
+
+`password.enabled` is the exception to the generic routes: `PUT` and `PATCH /api/system-settings` refuse a value that differs from the stored one with 400 `USE_SIGN_IN_METHOD_ROUTE`, and keep the stored value when it is absent or equal. It is written by the sign-in method route and by the first-administrator bootstrap, and audited as `auth.password_sign_in_switched` (`{ enabled, previous }`). See [SECURITY-ARCHITECTURE.md](../SECURITY-ARCHITECTURE.md), "The password switch".
 
 ### Audit Trail
 

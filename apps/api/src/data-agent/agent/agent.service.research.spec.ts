@@ -298,6 +298,30 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(registry.size).toBe(0);
   });
 
+  it('a scope model call past its time limit fails the message with llm_timeout (DA5.1)', async () => {
+    const real = (service as any).activityOptions.bind(service);
+    jest.spyOn(service as any, 'activityOptions').mockImplementation((...args: unknown[]) => ({ ...real(...args), callTimeoutMs: 30, maxRetries: 0 }));
+    invoke.mockImplementationOnce(async () => {
+      const silent = {
+        invoke: (_m: unknown, o?: { signal?: AbortSignal }) =>
+          new Promise((_r, reject) => o?.signal?.addEventListener('abort', () => reject(new Error('AbortError')))),
+      };
+      await researchDeps.graph.tracer.traceStructuredStream({ phase: 'research_scope', purpose: 'research_brief', structuredOutput: true }, [], silent);
+      return runResult();
+    });
+    const events: any[] = [];
+    await run('deep_research', events);
+    const [, content, metadata, status] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
+    expect(status).toBe('failed');
+    expect(content).toContain('while scoping the research');
+    expect(metadata).toMatchObject({ mode: 'deep_research', error: 'llm_timeout', reason: 'llm_timeout', failedPhase: 'research_scope' });
+    expect(events.at(-1)).toMatchObject({ type: 'message_error', code: 'llm_timeout', phase: 'research_scope' });
+    expect(events.filter((e) => e.type === 'activity').map((e) => e.kind)).toEqual(
+      expect.arrayContaining(['llm_sent', 'llm_timeout']),
+    );
+    expect(registry.size).toBe(0);
+  });
+
   it('leaves Standard unchanged: no research graph, no mode in the metadata', async () => {
     await run();
     expect(buildResearchGraph).not.toHaveBeenCalled();

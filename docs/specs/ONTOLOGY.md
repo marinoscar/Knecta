@@ -1,6 +1,6 @@
 # Ontology Feature Specification
 
-> In progress: a business layer (concepts, relationships, mappings, Business/Mapping/Physical views) is designed in [ONTOLOGY-EXPERIENCE.md](../ONTOLOGY-EXPERIENCE.md), epic [#202](https://github.com/marinoscar/knecta/issues/202). Its storage, types, validator, API, Neo4j projection, mapping status and read slices exist ([Business layer](#business-layer)); its screens are not built yet. The rest of this spec describes the current graph.
+> A business layer (concepts, relationships, mappings, Business/Mapping/Physical views) sits on top of the graph. It was built in epic [#202](https://github.com/marinoscar/knecta/issues/202): its storage, API, Neo4j projection and screens are described in [Business layer](#business-layer), and its design in [ONTOLOGY-EXPERIENCE.md](../ONTOLOGY-EXPERIENCE.md). The rest of this spec describes the physical graph.
 
 ## Table of Contents
 
@@ -1190,7 +1190,7 @@ It runs:
 - **Through `POST /api/ontologies/:id/business/seed`** (`ontologies:write`), body `{ mode?: "initial" | "add_missing" | "fill_domains" }`. `initial` (the default) answers 409 `details.reason: "exists"` when the ontology has a business model. `add_missing` adds concepts only for datasets that no stored mapping references (a dataset is mapped when any expression of any concept mapping names it); names never clash with stored concepts; links of new concepts point at stored concepts by their current names (a renamed concept is found through its mapping); stored concepts are never changed, so no link is added to them. With nothing to add it writes nothing. Without a business model, `add_missing` is a full seed. 400 when the semantic model has no data.
 - **`fill_domains` seeds no concept** (SMQ.20). It gives the domain of the dataset to each entity concept that has none (see [Domains](#domains-smq20)). Response 201 `{ mode: "fill_domains", dryRun, filled, alreadyAssigned, noDatasetDomain, layerVersion }`. It needs no `If-Match`, because it only fills gaps and never replaces a value. A concept that has a domain is never changed, whoever set it. It also works on a layer that has concepts but no seeded ones, so it is the way to fill domains on an ontology seeded before SMQ.19.
 - **Once, as a backfill** for ontologies created before BO.5: `node scripts/backfill-business-seed.mjs [--dry-run]` (in the dev API container when it runs, otherwise on this machine with `infra/compose/.env`), or `npm run business:seed-backfill -- [--dry-run]` in `apps/api`, or `node dist/cli/backfill-business-seed.js` in the production image. It seeds every `ready` ontology without a business model and prints ids and counts. Not a migration.
-- **Domains once, for older ontologies** (SMQ.20): `node scripts/backfill-business-seed.mjs --fill-domains [--dry-run]` (the same ways to run it; `npm run business:seed-backfill -- --fill-domains`). It seeds nothing. For every `ready` ontology that has a business model it fills the domain of each entity concept that has none, is still `origin: seeded` and `review_status: draft`, and whose mapping reads exactly one dataset that has a domain. The script is stricter than the endpoint: a concept a person has touched is left alone and counted as `notSeededDraft`. It runs without a user, so the audit event has no actor. It prints ids and counts per ontology (`filled`, `alreadyAssigned`, `noDatasetDomain`, `notSeededDraft`); exit 1 when an ontology failed.
+- **Domains once, for older ontologies** (SMQ.20): `node scripts/backfill-business-seed.mjs --fill-domains [--dry-run]` (the same ways to run it; `npm run business:seed-backfill -- --fill-domains`). It seeds nothing. For every `ready` ontology that has a business model it fills the domain of each entity concept that has none, is still `origin: seeded` and `review_status: draft`, and whose mapping reads exactly one dataset that has a domain. The script is stricter than the endpoint: a concept whose `origin` is not `seeded`, or whose `review_status` is not `draft`, is skipped and counted as `notSeededDraft`. An edit through the API does not change those two fields today, so the script cannot tell a seeded draft that a person edited from an untouched one. It only ever sets a domain where none is set. It runs without a user, so the audit event has no actor. It prints ids and counts per ontology (`filled`, `alreadyAssigned`, `noDatasetDomain`, `notSeededDraft`); exit 1 when an ontology failed.
 
 ### Domains (SMQ.20)
 
@@ -1256,6 +1256,23 @@ A domain name is a label an administrator chose, so it may appear in audit meta.
 **Cost control.** It spends tokens, so a user may make 10 requests a minute (`DOMAIN_SUGGEST_RATE_LIMIT`, per process): 429 `RATE_LIMITED` with `details.retryAfterSeconds`. The check runs before any work.
 
 **Audit** `ontology.business_domains_suggested`: `ontologyId`, `layerVersion`, `scope`, `inScope`, `fromModel`, `fromAi`, `dropped`, `fallback`, `skippedAi`, `truncated`, `remaining`, `llmCalls`, `promptTokens`, `completionTokens`. Counts and token numbers only. The logs hold the same. No concept name, reason, description or prompt is logged or audited, and the response is not stored.
+
+### Domains in the web app (SMQ.21)
+
+Code: `apps/web/src/components/ontologies/business/domains/` (picker, assign dialog, edit and rename dialogs, suggestion dialogs, `useDomainEditing`), `BrowseView.tsx`, `DomainsView.tsx`, `ConceptDrawer.tsx`. Every control needs `ontologies:write`; a reader sees none of them.
+
+- **The drawer.** With `ontologies:write` the Domain fact of an entity concept is a picker: an existing domain, "Unassigned" or a new name typed in (`New domain "<name>"`). Choosing one saves it with `domains/assign`, on a phone too. Value types have no picker.
+- **Browse.** With `ontologies:write` rows have checkboxes. **Assign domain…** opens a dialog (a domain, Unassigned or a new name) and sets the domain of every selected concept in one `domains/assign`. At most 500 concepts at a time: above that the toolbar says how many to clear, or to assign in two steps.
+- **Domains view.** Actions in the header (`ontologies:write`): **Suggest domains**, **Use the semantic model's domains** (only when the semantic model has domains; the fill, no AI) and **Edit domains**. **Edit domains** lists the domains, each with a menu: **Rename…** (a name another domain has merges the two, and the dialog says so), **Merge into…** and **Remove domain** (its concepts become Unassigned; none is deleted). On a phone the list of domains has the same menu. An ontology with no domain shows "No domains yet" with the same actions.
+- **Suggest domains.** Two steps. First a dialog asks for the scope (**Only concepts without a domain** or **All concepts**) and says the AI uses tokens. Then **Review the suggested domains** lists, per proposed domain, the concepts it would take: current domain, proposed domain, the reason and where it came from (the semantic model or the AI), each with a checkbox. Concepts with no domain are ticked; a concept that has one is not, and says it stays unless ticked. Notes above the list say when the AI failed or is switched off (only the semantic model's domains are suggested) and, when more than 400 concepts were left, "Showing the first 400 concepts. N more are left; run it again after applying." **Apply selected** sends one `domains/assign` per target domain, in chunks of at most 500, each with the layer version the one before returned. If one fails, the notice says which domains were applied and which were not.
+- **Unassigned.** Its entry in the Domains view opens Browse on the concepts without a domain, not Explore.
+- **Stale layer.** A write that finds the layer changed (409) reads the domains again and asks the person to try again.
+
+![Domains view with the Edit domains list, desktop, dark](../ux/screenshots/web-ontology-domains-menu-desktop-dark.png)
+
+![Review the suggested domains, desktop, dark](../ux/screenshots/web-ontology-domains-suggest-desktop-dark.png)
+
+![Browse with Assign domain, desktop, dark](../ux/screenshots/web-ontology-browse-assign-desktop-dark.png)
 
 ### Rebuild and the business layer
 

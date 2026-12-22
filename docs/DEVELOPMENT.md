@@ -40,15 +40,15 @@ This application uses **Fastify** as the HTTP adapter, not Express. This has imp
 ### Prerequisites
 - Node.js 18+
 - Docker Desktop
-- PostgreSQL (via Docker)
-- Google OAuth credentials (from Google Cloud Console)
+- An external PostgreSQL server (there is no database container)
+- Optional: Google or Microsoft OAuth credentials
 
 ### Initial Setup
 
 1. **Clone and install dependencies**
    ```bash
    git clone <repository-url>
-   cd EnterpriseAppBase
+   cd Knecta
    npm install
    ```
 
@@ -56,19 +56,18 @@ This application uses **Fastify** as the HTTP adapter, not Express. This has imp
    ```bash
    cd infra/compose
    cp .env.example .env
-   # Edit .env: switch on at least one sign-in method, plus the other settings
+   # Edit .env: PostgreSQL server (POSTGRES_*), sign-in providers (optional) and the other settings
    ```
 
-   Every sign-in method is optional, but the API refuses to start with none:
+   Every sign-in method is optional:
    - **Google**: set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (and `GOOGLE_CALLBACK_URL`).
    - **Microsoft**: set `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET` (see `docs/specs/AZURE-AD-AUTH.md`).
-   - **Email and password**: set `AUTH_PASSWORD_ENABLED=true` (default `false`).
+   - **Email and password**: no variable. The super administrator
+     (`INITIAL_ADMIN_EMAIL`) switches it in Administration → Authentication, and
+     it is on whenever no provider is configured.
 
    A provider whose client id or secret is missing is off: it is left out of
-   `GET /api/auth/providers` and its routes answer 404. With none on, the API
-   logs `No sign-in method is switched on. Set AUTH_PASSWORD_ENABLED=true, or
-   GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or MICROSOFT_CLIENT_ID and
-   MICROSOFT_CLIENT_SECRET.` and exits.
+   `GET /api/auth/providers` and its routes answer 404.
 
    `INITIAL_ADMIN_AUTH` (`sso` default, or `password`) and `INITIAL_ADMIN_PASSWORD`
    choose how the initial administrator signs in. A temporary password must be
@@ -76,24 +75,22 @@ This application uses **Fastify** as the HTTP adapter, not Express. This has imp
 
 3. **Start development environment**
    ```bash
+   docker network create devnet   # once; the API reaches PostgreSQL through it
    cd infra/compose
    docker compose -f base.compose.yml -f dev.compose.yml up
    ```
 
-4. **IMPORTANT: Run database seeds**
+4. **IMPORTANT: Run database migrations and seeds**
 
-   Before your first login, you MUST seed the database with roles and permissions:
+   Before your first login, you MUST create the tables and seed them with roles and permissions:
 
    ```bash
-   # In a new terminal, exec into the API container
-   docker compose exec api sh
+   # In a new terminal, from the repository root: apply migrations
+   npm run db:migrate
 
-   # Run the seed script
-   cd /app/apps/api
-   npx tsx prisma/seed.ts
-
-   # Exit the container
-   exit
+   # Then run the seed script in the API container
+   cd infra/compose
+   docker compose -f base.compose.yml -f dev.compose.yml exec api npm run prisma:seed
    ```
 
    **Why this is critical:**
@@ -377,15 +374,15 @@ The seed script (`apps/api/prisma/seed.ts`) is idempotent and safe to run multip
 
 **In Docker:**
 ```bash
-docker compose exec api sh
-cd /app/apps/api
-npx tsx prisma/seed.ts
+cd infra/compose
+docker compose -f base.compose.yml -f dev.compose.yml exec api npm run prisma:seed
 ```
 
 **Locally:**
 ```bash
+# Needs the POSTGRES_* variables set
 cd apps/api
-npx tsx prisma/seed.ts
+npm run prisma:seed
 ```
 
 **What Gets Seeded:**
@@ -412,10 +409,8 @@ npx tsx prisma/seed.ts
 
 **Solution:**
 ```bash
-docker compose exec api sh
-cd /app/apps/api
-npx tsx prisma/seed.ts
-exit
+cd infra/compose
+docker compose -f base.compose.yml -f dev.compose.yml exec api npm run prisma:seed
 ```
 
 ### 2. Passport OAuth Not Working with Fastify
@@ -530,7 +525,8 @@ const response = await request(app.getHttpServer())
 
 3. **Check Container Logs:**
    ```bash
-   docker compose logs api -f
+   cd infra/compose
+   docker compose -f base.compose.yml -f dev.compose.yml logs -f api
    ```
 
 4. **Test OAuth Provider Endpoint:**
@@ -540,15 +536,17 @@ const response = await request(app.getHttpServer())
 
 ### Debugging Database Issues
 
-1. **Check Prisma Connection:**
+1. **Check the Database Connection:**
    ```bash
-   cd apps/api
-   npx prisma db push --preview-feature
+   cd infra/compose
+   docker compose -f base.compose.yml -f dev.compose.yml exec api npm run db:test
    ```
 
 2. **Inspect Database:**
+
+   PostgreSQL is an external server. Connect with any client that can reach it, using the `POSTGRES_*` values from `infra/compose/.env`:
    ```bash
-   docker compose exec db psql -U postgres -d appdb
+   psql -h <POSTGRES_HOST> -p <POSTGRES_PORT> -U <POSTGRES_USER> -d <POSTGRES_DB>
    \dt              # List tables
    SELECT * FROM roles;
    SELECT * FROM permissions;
@@ -569,7 +567,7 @@ const response = await request(app.getHttpServer())
 ⚠️ Security alert: Possible token theft
 
 **"Default role not found - run database seeds"**
-❌ Database not seeded - run `npx tsx prisma/seed.ts`
+❌ Database not seeded - run `npm run prisma:seed`
 
 ---
 
@@ -585,26 +583,30 @@ const response = await request(app.getHttpServer())
 
 2. **Create Migration:**
    ```bash
-   # Using npm script (recommended - handles environment variables)
+   # On the host, from apps/api, with the POSTGRES_* variables set.
+   # The dev API container mounts prisma/ read-only, so it cannot write migration files.
    npm run prisma:migrate:dev -- --name descriptive_name
-
-   # Or in Docker container
-   docker compose exec api npm run prisma:migrate:dev -- --name descriptive_name
    ```
+
+   To apply existing migrations to the running dev stack, run `npm run db:migrate` from the repository root. It runs `prisma migrate deploy` inside the API container (using `infra/compose/.env`) and generates the Prisma client on the host; the migration step is skipped if the stack is not running.
 
 3. **Generate Prisma Client:**
    ```bash
    # Using npm script (recommended)
    npm run prisma:generate
 
-   # Or in Docker container
-   docker compose exec api npm run prisma:generate
+   # Or in the Docker container (from infra/compose), then restart the API
+   docker compose -f base.compose.yml -f dev.compose.yml exec api npm run prisma:generate
+   docker compose -f base.compose.yml -f dev.compose.yml restart api
    ```
 
 4. **Update Seeds (if needed):**
    ```bash
    # Edit prisma/seed.ts
-   npx tsx prisma/seed.ts
+   npm run prisma:seed   # needs the POSTGRES_* variables set
+
+   # Or in the Docker container (from infra/compose)
+   docker compose -f base.compose.yml -f dev.compose.yml exec api npm run prisma:seed
    ```
 
 **Note:** The project uses individual database environment variables (`POSTGRES_HOST`, `POSTGRES_PORT`, etc.) instead of a single `DATABASE_URL`. The npm scripts (`prisma:*`) automatically construct the connection URL from these variables. See `apps/api/scripts/README.md` for details.
@@ -677,7 +679,7 @@ const response = await request(app.getHttpServer())
 If you encounter issues:
 
 1. Check this guide for common pitfalls
-2. Review container logs: `docker compose logs api -f`
+2. Review container logs (from `infra/compose`): `docker compose -f base.compose.yml -f dev.compose.yml logs -f api`
 3. Verify database seeds have run
 4. Check environment variables are set correctly
 5. Consult the specification docs in `docs/specs/`
@@ -688,7 +690,7 @@ If you encounter issues:
 Key takeaways for developers:
 
 - ✅ **Use Fastify methods**: `code()` and `send()`, not `status()` and `json()`
-- ✅ **Seed before first login**: `npx tsx prisma/seed.ts` in the API container
+- ✅ **Seed before first login**: `npm run prisma:seed` in the API container
 - ✅ **Use transactions**: Wrap related creates in `prisma.$transaction()`
 - ✅ **Return raw objects for OAuth**: Override guard methods for Passport compatibility
 - ✅ **Sanitize redirect URLs**: Encode and remove newlines from error messages

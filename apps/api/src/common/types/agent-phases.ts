@@ -55,6 +55,10 @@ export type AgentPhasesConfig = Partial<
  * - verifier:      reviews the assembled model
  * - repair:        repairs an element that failed a check (resolved, used from a later SMQ issue)
  * - domains:       groups the datasets into business domains (SMQ.19, structured output)
+ * - suggest:       synonym and description suggestions for one element or the
+ *                  fields of one dataset, outside a run (SMS.2, #461; structured
+ *                  output). Creative mode raises the temperature by
+ *                  `SUGGEST_CREATIVE_TEMPERATURE_BOOST`.
  */
 export const SEMANTIC_MODEL_PHASES = [
   'describe',
@@ -63,6 +67,7 @@ export const SEMANTIC_MODEL_PHASES = [
   'verifier',
   'repair',
   'domains',
+  'suggest',
 ] as const;
 
 export type SemanticModelPhase = (typeof SEMANTIC_MODEL_PHASES)[number];

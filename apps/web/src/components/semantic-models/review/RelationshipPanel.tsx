@@ -2,7 +2,7 @@
  * The side panel of one relationship (SMQ.13, mock 3): the join, cardinality,
  * how it was found, the proof list run against the warehouse, a plain
  * sentence that explains the verdict, the note for AI (`ai_context`), and
- * Accept, Reject, Edit and "Run the proof again". Write buttons only with
+ * Accept, Reject, Reopen (SMS.7), Edit and "Run the proof again". Write buttons only with
  * `semantic_models:write`. Beside the list from `md` up, a full-screen drawer
  * on a phone.
  */
@@ -17,7 +17,7 @@ import {
   RemoveCircleOutline as NotCheckedIcon,
 } from '@mui/icons-material';
 import type { CheckStatus, ModelElement, ReviewStatus } from '../../../services/semanticModelElements';
-import { CheckOutcome, CodeText, PanelField } from './ReviewParts';
+import { CheckOutcome, CodeText, PanelField, ReopenButton } from './ReviewParts';
 import { cardinalityLabel, joinConditions, originLabel, proofSteps, relationshipStatus, relationshipVerdict, relationshipEvidence } from './relationshipEvidence';
 
 export interface RelationshipPanelProps {
@@ -29,6 +29,8 @@ export interface RelationshipPanelProps {
   rechecking?: boolean;
   onAccept: () => void;
   onReject: () => void;
+  /** SMS.7: back to "needs review"; shown for an accepted or rejected relationship. */
+  onReopen?: () => void;
   onEdit: () => void;
   onRecheck: () => void;
   onClose: () => void;
@@ -62,7 +64,7 @@ export function relationshipTitle(r: Pick<ModelElement, 'summary' | 'name'>): st
   return r.summary.from && r.summary.to ? `${r.summary.from} to ${r.summary.to}` : r.name;
 }
 
-export function RelationshipPanel({ relationship: r, canWrite, busy = false, rechecking = false, onAccept, onReject, onEdit, onRecheck, onClose, headingId, proposalSlot }: RelationshipPanelProps) {
+export function RelationshipPanel({ relationship: r, canWrite, busy = false, rechecking = false, onAccept, onReject, onReopen, onEdit, onRecheck, onClose, headingId, proposalSlot }: RelationshipPanelProps) {
   const steps = proofSteps(r);
   const ev = relationshipEvidence(r);
   const notInModel = !r.inModel;
@@ -152,6 +154,7 @@ export function RelationshipPanel({ relationship: r, canWrite, busy = false, rec
               Reject
             </Button>
           )}
+          {onReopen && <ReopenButton reviewStatus={r.reviewStatus} onClick={onReopen} disabled={busy || rechecking} />}
           <Button
             variant="outlined"
             onClick={onRecheck}

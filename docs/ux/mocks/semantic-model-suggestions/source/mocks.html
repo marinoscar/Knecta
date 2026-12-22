@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Knecta semantic models: AI suggestions, generation context and accept all (design mocks)</title>
+<link rel="stylesheet" href="mocks.css">
+</head>
+<body>
+<div id="root"></div>
+<script>
+// Static design mocks with invented people and data. Not application code.
+// Each .frame is captured as one image by capture.mjs.
+const P = {
+  spark: 'M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z',
+  close: 'M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
+  edit: 'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z',
+  cbOn: 'M19 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.11 0 2-.9 2-2V5c0-1.1-.89-2-2-2zm-9 14l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z',
+  cbOff: 'M19 5v14H5V5h14m0-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z',
+  cbDis: 'M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-2 10H7v-2h10v2z',
+  rOn: 'M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zm0-5C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z',
+  rOff: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z',
+  ok: 'M16.59 7.58L10 14.17l-3.59-3.58L5 12l5 5 8-8zM12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z',
+  done: 'M18 7l-1.41-1.41-6.34 6.34 1.41 1.41L18 7zm4.24-1.41L11.66 16.17 7.48 12l-1.41 1.41L11.66 19l12-12-1.42-1.41zM.41 13.41L6 19l1.41-1.41L1.83 12 .41 13.41z',
+  hour: 'M6 2v6h.01L6 8.01 10 12l-4 4 .01.01H6V22h12v-5.99h-.01L18 16l-4-4 4-3.99-.01-.01H18V2H6zm10 14.5V20H8v-3.5l4-4 4 4zm-4-5l-4-4V4h8v3.5l-4 4z',
+  err: 'M11 15h2v2h-2zm0-8h2v6h-2zm.99-5C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z',
+  info: 'M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z',
+  refresh: 'M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z',
+  search: 'M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',
+  validate: 'M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V5h14v14zM17.99 9l-1.41-1.42-6.59 6.59-2.58-2.57-1.42 1.41 4 3.99z',
+  upload: 'M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z',
+  download: 'M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z',
+  del: 'M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z',
+  sync: 'M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.930 7.930 0 0020 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.930 7.930 0 004 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z',
+  caret: 'M7 10l5 5 5-5z',
+  home: 'M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z',
+  chat: 'M20 2H4c-1.1 0-1.99.9-1.99 2L2 22l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H5.17L4 17.17V4h16v12z',
+  storage: 'M2 20h20v-4H2v4zm2-3h2v2H4v-2zM2 4v4h20V4H2zm4 3H4V5h2v2zm-4 7h20v-4H2v4zm2-3h2v2H4v-2z',
+  tree: 'M22 11V3h-7v3H9V3H2v8h7V8h2v10h4v3h7v-8h-7v3h-2V8h2v3z',
+  hub: 'M12 2a3 3 0 00-1 5.830V10.1a4 4 0 00-2.9 2.3l-2.15-.72A3 3 0 103 14a3 3 0 002.3-1.08l2.2.74a4 4 0 001.2 3.04l-1.3 1.63A3 3 0 105 21a3 3 0 00.4-1.48l1.5-1.86a4 4 0 004.2 0l1.5 1.86A3 3 0 1015 18l-1.3-1.63a4 4 0 001.2-3.04l2.2-.74A3 3 0 1021 14a3 3 0 00-2.05-2.32l-2.15.72A4 4 0 0013 10.1V7.83A3 3 0 0012 2z',
+  gear: 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.488.488 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z',
+  sun: 'M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.990 4.58a.996.996 0 00-1.41 0 .996.996 0 000 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37a.996.996 0 00-1.41 0 .996.996 0 000 1.41l1.06 1.06c.39.39 1.03.39 1.41 0a.996.996 0 000-1.41l-1.06-1.06zm1.06-10.96a.996.996 0 000-1.41.996.996 0 00-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06zM7.05 18.36a.996.996 0 000-1.41.996.996 0 00-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.06-1.06z',
+  menu: 'M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z',
+  ground: 'M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z',
+  history: 'M13 3a9 9 0 00-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.060l-1.42 1.42A8.954 8.954 0 0013 21a9 9 0 000-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z',
+  undo: 'M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8z',
+  notes: 'M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z',
+  back: 'M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z',
+};
+const ic = (n, c = '') => `<svg class="i ${c}" viewBox="0 0 24 24"><path d="${P[n]}"/></svg>`;
+const logo = `<div class="logo"><svg viewBox="0 0 120 120" width="30" height="30"><path d="M34 24V96M34 60L86 28M34 60L86 92" fill="none" stroke="#6cb4e8" stroke-width="10" stroke-linecap="round"/><circle cx="34" cy="24" r="11" fill="#6cb4e8"/><circle cx="34" cy="96" r="11" fill="#6cb4e8"/><circle cx="86" cy="28" r="11" fill="#6cb4e8"/><circle cx="86" cy="92" r="11" fill="#6cb4e8"/><circle cx="34" cy="60" r="14" fill="#fb923c"/></svg><b>knecta</b></div>`;
+const tagG = `<span class="tag g">Grounded</span>`;
+const tagC = `<span class="tag c">${ic('spark')}Creative</span>`;
+const frame = (id, n, title, body, cls = '') => `<section class="frame ${cls}" id="${id}"><div class="caption"><b>${n}</b>${title}</div>${body}</section>`;
+
+/* ---------- page shell ---------- */
+const rail = `<nav class="rail">
+  ${[['home','Home'],['chat','Data Agent'],['storage','Connections'],['tree','Semantic Models',1],['hub','Ontologies'],['upload','Data Import'],['gear','Settings']]
+    .map(([i,l,on]) => `<div class="it ${on?'on':''}">${ic(i)}${l}</div>`).join('')}
+</nav>`;
+const header = (o = {}) => `
+  <a class="back">← Semantic models</a>
+  <div class="ph">
+    <h1>Sales and customers</h1>
+    <div class="acts">
+      <span class="btn o">${ic('validate')}Validate against Ossie</span>
+      <span class="btn o">${ic('upload')}Import</span>
+      <span class="btn o">${ic('sync')}Schema changes</span>
+      <span class="btn o">${ic('download')}Export ${ic('caret')}</span>
+      <span class="btn d">${ic('del')}Delete</span>
+    </div>
+  </div>
+  <div class="subtitle">Sales and customers across 18 tables</div>
+  <div class="row wrap" style="gap:8px">
+    <span class="chip ok">${ic('ok')}Ready</span><span class="chip oi">Ossie 0.1.1</span>
+    <span class="chip ok">${ic('ok')}Valid against the Ossie schema</span><span class="chip">Version 9</span>
+    <span style="width:4px"></span>${ctxBtn(false, 'Context', o.ctxHl)}
+  </div>
+  <div class="card progress">
+    <div class="grow"><div class="row sp"><b style="font-weight:600">Review progress</b><span class="muted small">${o.reviewed ?? '49 of 63'} elements reviewed</span></div>
+      <div class="bartrack"><i style="width:${o.pct ?? 78}%"></i></div></div>
+    <span class="chip wa">${ic('hour')}${o.need ?? 14} need review</span><span class="chip er">${ic('err')}8 rejected by checks</span>
+  </div>`;
+const tabs = (on, n = 12) => `<div class="tabs">${[['Overview'],['Datasets',n],['Relationships',8],['Metrics',10],['Run report'],['YAML']]
+  .map(([l,c]) => `<div class="${l===on?'on':''}">${l}${c?` <span class="chip">${c}</span>`:''}</div>`).join('')}</div>`;
+const page = (tab, content, extra = '', ho = {}) => `
+  <div class="bar">${logo}<div class="row" style="gap:16px"><span class="iconbtn" style="color:var(--text)">${ic('sun','l')}</span><span class="avatar">ML</span></div></div>
+  <div class="shell">${rail}<main class="main">${header(ho)}${tabs(tab)}${content}</main></div>${extra}`;
+
+/* ---------- datasets tab ---------- */
+const dsList = (o = {}) => `<div class="card dslist" ${o.wide ? 'style="width:250px"' : ''}>
+  ${o.acceptAll ? `<div class="listhead"><span class="btn o lg full ${o.acceptHl ? '' : ''}" style="${o.acceptHl ? 'box-shadow:0 0 0 2px rgba(108,180,232,.45)' : ''}">${ic('done')}Accept all (148)</span><span class="xs muted" style="text-align:center">148 waiting for review in 10 datasets</span></div>` : ''}
+  <div class="search"><label>Search datasets and fields</label>${ic('search')}Name, synonym…</div>
+  <div class="it on">orders <span class="chip wa">${ic('hour')}${o.ordersN ?? 2}</span></div>
+  <div class="it">order_items <span class="chip ok">${ic('ok')}</span></div>
+  <div class="it">customers <span class="chip wa">${ic('hour')}${o.custN ?? 5}</span></div>
+  <div class="it">products <span class="chip ok">${ic('ok')}</span></div>
+  <div class="it">stores <span class="chip ok">${ic('ok')}</span></div>
+  <div class="it">returns <span class="chip er">${ic('err')}</span></div>
+  <div class="muted small" style="text-align:center;padding:10px 0 2px">1–6 of 12</div>
+</div>`;
+const fieldRows = [
+  ['order_id','integer','Identifier of the order.','ok','Accepted','Key'],
+  ['ord_dt','date','Day the customer placed the order.','ok','Accepted','Time'],
+  ['cust_id','integer','Customer who placed the order.','ok','Accepted'],
+  ['cust_seg_cd','varchar','Customer segment code at order time.','wa','Needs review'],
+  ['net_amt','numeric','Order total after discounts, before tax.','wa','Needs review'],
+  ['tax_amt','numeric','Tax charged on the order.','ok','Accepted'],
+  ['ord_stat_cd','varchar','Stage of the order: placed, shipped, delivered or returned.','ok','Accepted'],
+];
+const stChip = (s, l) => `<span class="chip ${s}">${ic(s==='ok'?'ok':s==='er'?'err':s==='ne'?'close':'hour')}${l}</span>`;
+const fieldTable = (rows, sel) => `<div class="card" style="overflow:hidden"><table>
+    <tr><th>Field</th><th>Datatype</th><th>Description</th><th>Status</th></tr>
+    ${rows.map(([f,t,d,s,sl,tag]) => `<tr class="${f===sel?'sel':''}"><td><b class="mono" style="font-size:13px">${f}</b>${tag?` <span class="chip oi sm">${tag}</span>`:''}</td><td>${t}</td><td>${d}</td><td>${stChip(s, sl)}</td></tr>`).join('')}
+  </table></div>`;
+const dsInfo = (o = {}) => `<div class="card dsinfo" style="position:relative">
+    <div class="row sp top"><div><h2 class="mono" style="font-size:22px;font-family:'JetBrains Mono'">orders</h2><div class="muted">Orders</div></div>
+      <div class="row wrap" style="justify-content:flex-end">${o.dsChip ?? stChip('ok','Accepted')}${o.compact?'':`<span class="btn o">${ic('edit')}Edit</span>`}${o.acceptBtn ? `<span class="btn p" style="box-shadow:0 0 0 3px rgba(108,180,232,.3)">${ic('done')}Accept all in this dataset (18)</span>` : ''}</div></div>
+    <p style="margin:12px 0 14px;font-size:15px">One row per customer order, with its status, store and totals.</p>
+    <div class="row top" style="gap:28px"><div><div class="k">Source</div><code>sales.public.orders</code></div><div><div class="k">Primary key</div><code>order_id</code></div><div><div class="k">Synonyms</div><span class="chip ol">purchases</span> <span class="chip ol">sales orders</span></div></div>
+    ${o.pop || ''}
+  </div>`;
+const dsDetail = (sel = 'net_amt', compact = false) => `<div class="detail">${dsInfo({ compact })}${fieldTable(fieldRows, sel)}</div>`;
+const panelTop = `
+  <div class="row sp top"><div><h2 class="mono" style="font-size:17px;font-family:'JetBrains Mono'">orders.net_amt</h2><div class="muted xs" style="margin-top:2px">Field of orders</div></div>
+    <div class="row" style="gap:4px"><span class="chip wa">${ic('hour')}Needs review</span><span class="iconbtn">${ic('close')}</span></div></div>
+  <div class="ptabs"><div class="on">Form</div><div>YAML</div></div>
+  <div class="tf"><label>Display name</label>Net amount</div>`;
+const descWithSuggest = `<div class="sechead"><span class="k">Description</span><span class="btn sm o">${ic('spark','s')}Suggest</span></div>
+  <div class="tf" style="margin-top:-6px"><label>Description</label>Order total after discounts, before tax.</div>`;
+const midFields = `
+  <div class="row top" style="gap:18px"><div class="grow"><div class="k">Datatype</div>numeric(12,2)<div class="muted xs">From the database catalog</div></div><div class="grow"><div class="k">Time dimension</div>No</div></div>
+  <div><div class="tf mono"><label style="font-family:Inter">Expression *</label>net_amt</div><div class="help">SQL over the columns of the dataset</div></div>`;
+const synHead = (btn = true, active = false) => `<div class="sechead"><span class="k">Synonyms (Ossie <code style="font-size:11.5px">ai_context.synonyms</code>)</span>${btn?`<span class="btn sm ${active?'cu':'o'}">${ic('spark','s')}Suggest</span>`:''}</div>
+  <div class="row wrap" style="gap:6px;margin-top:-6px"><span class="chip ol del">net amount ${ic('close')}</span></div>
+  <div class="row" style="gap:8px;margin-top:-4px"><div class="tf grow" style="color:var(--faint);min-height:44px;padding:10px 14px">New synonym</div><span class="btn dis lg">Add</span></div>`;
+const panelBottom = `
+  <div class="tf"><label>Instructions for AI</label>Sum for revenue. Returns are separate rows with negative amounts.</div>
+  <div class="evid"><div class="k">Evidence from the data</div><div class="row wrap" style="gap:4px 22px"><span><span class="muted">Distinct values:</span> 8,412</span><span><span class="muted">Empty:</span> 0%</span><span><span class="muted">Min:</span> −420.00</span><span><span class="muted">Max:</span> 18,950.00</span></div>
+  <div class="muted" style="margin-top:4px">Column comment: “net revenue per order, EUR”</div></div>
+  <div class="row" style="gap:8px"><span class="btn p lg">Save and accept</span><span class="btn o lg">Save</span><span class="btn d lg">Reject</span></div>`;
+const ctxLine = () => `<div class="ctx">${ic('history','s')}<span class="t"><b>Context:</b> Retail sales warehouse for the EMEA team. Amounts in EUR; “net” means after discounts…</span><span class="btn sm" style="padding:0 8px">${ic('edit','s')}Edit</span></div>`;
+const ctxBtn = (chg = false, label = 'Context', hl = false) => `<span class="cbtn ${chg?'chg':''}" style="${hl?'box-shadow:0 0 0 3px rgba(108,180,232,.55);border-color:var(--primary);position:relative;z-index:6;background:var(--bg)':''}">${ic('notes')}${label}${chg?'<i class="dot" title="Changed for this request"></i>':''}</span>`;
+const seg = (mode) => `<div class="seg"><div class="${mode==='g'?'on':''}">${ic('ground')}Grounded</div><div class="${mode==='c'?'on cr':''}">${ic('spark')}Creative</div></div>`;
+
+const sItem = (on, word, kind, why, o = {}) => `<div class="si ${o.off?'off':''}">
+  <span class="cb ${on?'on':''}">${ic(o.off?'cbDis':on?'cbOn':'cbOff')}</span>
+  <div class="body"><span class="schip ${on?'on':''} ${kind==='c'?'cr':''}">${word}${kind==='c'?tagC:kind==='g'?tagG:''}</span>
+  <div class="why ${o.warn?'warn':''}">${why}</div></div></div>`;
+const synSuggestions = [
+  [true,'revenue','g','From the column comment “net revenue per order”.'],
+  [true,'net sales','g','Matches the description: after discounts, before tax.'],
+  [false,'order value','g','From the name and the default sum aggregation.'],
+  [true,'sales amount','c','Wording finance teams use, from the model’s context.'],
+  [false,'turnover','c','British term for revenue; the context names UK stores.'],
+  [false,'gross sales','', 'Not offered: gross means before discounts, and <code>orders.gross_amt</code> already uses it.', {off:true}],
+];
+
+const suggestBox = (o = {}) => `<div class="sugg">
+  <div class="hd">${ic('spark')}<span class="grow">Suggested synonyms</span><span class="btn sm" style="color:var(--muted);padding:0 6px">${ic('refresh','s')}Again</span><span class="iconbtn" style="width:32px;height:32px">${ic('close','s')}</span></div>
+  <div class="col" style="gap:6px"><div class="row sp">${seg('c')}${ctxBtn(o.chg)}</div><span class="muted xs">Creative also offers business words people may use; they are tagged.</span></div>
+  <div class="slist">${synSuggestions.map(a => sItem(...a)).join('')}</div>
+  <div class="sfoot"><span class="btn p">Add selected (3)</span><span class="btn">Dismiss</span></div>
+  <div class="note" style="margin-top:-4px">Added synonyms go into the form. Nothing is saved until you press Save.</div>
+</div>`;
+
+/* ---------- 01 ---------- */
+const m1 = page('Datasets', `<div class="dsgrid">${dsList()}${dsDetail()}
+  <aside class="card panel">${panelTop}${descWithSuggest}${midFields}${synHead(true, true)}${suggestBox()}${panelBottom}</aside></div>`);
+
+/* ---------- 02 ---------- */
+const descBox = `<div class="sugg">
+  <div class="hd">${ic('spark')}<span class="grow">Suggested descriptions</span><span class="btn sm" style="color:var(--muted);padding:0 6px">${ic('refresh','s')}Again</span><span class="iconbtn" style="width:32px;height:32px">${ic('close','s')}</span></div>
+  <div class="row sp">${seg('c')}${ctxBtn()}</div>
+  <div><div class="k">Current description</div><div class="cur">Order total after discounts, before tax.</div></div>
+  <div class="opt on"><span class="rb">${ic('rOn')}</span><div class="grow">
+    <div class="row sp" style="margin-bottom:6px"><b class="small" style="font-weight:600">Option 1</b>${tagG}</div>
+    <div class="edit">Order total in EUR after line discounts and before tax. Sum it for revenue; a return is a separate row with a negative amount.<span class="caret"></span></div>
+    <div class="row sp top" style="margin-top:6px"><span class="why" style="margin:0">From the column comment, the sampled range (−420.00 to 18,950.00) and the instructions for AI.</span><span class="xs muted" style="white-space:nowrap;margin-left:8px">131 / 500</span></div>
+    <div class="row xs" style="gap:6px;margin-top:6px;color:var(--accent)">${ic('edit','s')}Edited by you</div>
+  </div></div>
+  <div class="opt"><span class="rb">${ic('rOff')}</span><div class="grow">
+    <div class="row sp" style="margin-bottom:4px"><b class="small" style="font-weight:600">Option 2</b>${tagG}</div>
+    <div class="txt">Net value of the order in EUR: what the customer pays before VAT.</div>
+    <div class="why">From the column name, its datatype and the model’s context (amounts in EUR).</div>
+  </div></div>
+  <div class="opt crb"><span class="rb">${ic('rOff')}</span><div class="grow">
+    <div class="row sp" style="margin-bottom:4px"><b class="small" style="font-weight:600">Option 3</b>${tagC}</div>
+    <div class="txt">The money an order brings in once discounts are taken off: the figure sales teams call “net sales”. Excludes VAT and shipping.</div>
+    <div class="why warn">Says more than the data shows: nothing proves shipping is excluded. Check before you use it.</div>
+  </div></div>
+  <div class="sfoot"><span class="btn p">Use this description</span><span class="btn">Dismiss</span></div>
+  <div class="note" style="margin-top:-4px">Replaces the description in the form. Nothing is saved until you press Save.</div>
+</div>`;
+const m2 = page('Datasets', `<div class="dsgrid">${dsList()}${dsDetail()}
+  <aside class="card panel">${panelTop}<div class="sechead"><span class="k">Description</span><span class="btn sm cu">${ic('spark','s')}Suggest</span></div>
+  <div class="tf" style="margin-top:-6px"><label>Description</label>Order total after discounts, before tax.</div>
+  ${descBox}${midFields}${synHead()}${panelBottom}</aside></div>`);
+
+/* ---------- context modal (03, 04) ---------- */
+const ctxParas = `<p><b>Business domain.</b> Retail sales warehouse for the EMEA team: orders, order lines, customers, products and stores in 14 countries, including UK stores.</p>
+  <p><b>Audience.</b> Finance analysts and country managers. Prefer the words used in the monthly finance close.</p>
+  <p><b>Glossary.</b> Amounts are in EUR. “Net” means after discounts and before VAT. Segments (<code>cust_seg_cd</code>): RET retail, SMB small business, ENT enterprise.</p>
+  <p><b>Naming conventions.</b> Column suffixes: <code>_amt</code> amount, <code>_dt</code> date, <code>_cd</code> code, <code>_flg</code> Y/N flag. Tables starting <code>stg_</code> are staging copies.</p>`;
+const ctxMeta = `<div class="metaxs"><span>Saved when the model was created by <b>María López</b> · 12 Dec 2026</span><span>Edited by <b>Javier Castillo</b> · 18 Dec 2026</span></div>`;
+const ctxHead = `<div class="row sp" style="padding:20px 24px 4px"><div><div class="dt" style="padding:0">Generation context</div><div class="muted small" style="margin-top:2px">Sales and customers · sent with generation runs and suggestions</div></div><span class="iconbtn">${ic('close')}</span></div>`;
+const ctxModalRead = `<div class="dlg md">${ctxHead}
+  <div class="dc" style="gap:12px"><div class="ctxread">${ctxParas}</div>
+  <div class="row sp top">${ctxMeta}<span class="xs muted">684 / 2,000</span></div></div>
+  <div class="da"><span class="btn lg">Close</span><span class="btn o lg">${ic('edit')}Edit</span></div></div>`;
+const ctxModalEdit = `<div class="dlg md">${ctxHead}
+  <div class="dc" style="gap:12px">
+    <div><div class="ta focus"><label style="background:var(--dlg)">Context</label>Retail sales warehouse for the EMEA team: orders, order lines, customers, products and stores in 14 countries, including UK stores.
+Audience: finance analysts and country managers. Prefer the words used in the monthly finance close: “net sales”, “bookings”.<span class="caret"></span>
+Glossary: amounts are in EUR. “Net” means after discounts and before VAT. Segments (cust_seg_cd): RET retail, SMB small business, ENT enterprise.
+Naming conventions: _amt amount, _dt date, _cd code, _flg Y/N flag. Tables starting stg_ are staging copies.</div>
+      <div class="help"><a class="row" style="gap:4px;font-size:12px">${ic('undo','s')}Reset to the saved context</a><span>712 / 2,000</span></div></div>
+    <div class="col" style="gap:2px">
+      <div class="rad on"><span class="rb">${ic('rOn')}</span><div><div>Use for this request only</div><div class="note">The model’s saved context does not change.</div></div></div>
+      <div class="rad"><span class="rb">${ic('rOff')}</span><div><div>Save as the model’s context</div><div class="note">Replaces it for everyone who uses this model. Recorded as edited by you.</div></div></div>
+    </div>
+    ${ctxMeta}
+  </div>
+  <div class="da"><span class="btn lg">Cancel</span><span class="btn p lg">Use for this request</span></div></div>`;
+
+const m3 = page('Datasets', `<div class="dsgrid">${dsList()}${dsDetail()}
+  <aside class="card panel">${panelTop}${descWithSuggest}${midFields}${synHead(true, true)}${suggestBox({ chg: true })}${panelBottom}</aside></div>`,
+  `<div class="scrim" style="padding-top:150px">${ctxModalEdit}</div>`);
+
+/* ---------- 04 ---------- */
+const ovLeft = `<div class="card ovcard" style="max-width:760px">
+  <div class="sub2">Connection</div><div class="row" style="margin-bottom:16px">EMEA warehouse <span class="chip">postgresql</span></div>
+  <div class="sub2">Database</div><div style="margin-bottom:4px">sales</div>
+  <div class="hr"></div><div class="sub2">Model statistics</div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+    <div><div class="muted small">Tables</div><div class="stat">18</div></div><div><div class="muted small">Fields</div><div class="stat">214</div></div>
+    <div><div class="muted small">Relationships</div><div class="stat">8</div></div><div><div class="muted small">Metrics</div><div class="stat">10</div></div></div>
+  <div class="hr"></div><div class="sub2">Timestamps</div>
+  <div class="small">Created: 12/12/2026, 9:41:07 AM</div><div class="small">Updated: 12/18/2026, 4:02:51 PM</div><div class="small">Version: 9</div>
+</div>`;
+const m4 = page('Overview', ovLeft, `<div class="scrim" style="padding-top:330px">${ctxModalRead}</div>`, { ctxHl: true });
+
+/* ---------- 05 ---------- */
+const regenDlg = `<div class="dlg">
+  <div class="dt">Regenerate orders</div>
+  <div class="dc">
+    <div>Only orders is generated again, with the relationships that touch it. Other datasets are not changed.</div>
+    <ul><li>Elements you accepted or edited are kept as they are. Where the run produces something different, the new version is offered as a proposal you can compare, then apply or dismiss.</li>
+      <li>Elements still waiting for review, and that nobody edited, are replaced by the new version.</li>
+      <li>Rejected elements stay rejected. Nothing is deleted.</li></ul>
+    <div class="row" style="gap:10px">${ctxBtn()}<span class="small muted">Model’s context · edited by Javier Castillo, 18 Dec 2026</span></div>
+    <div><div class="ta" style="min-height:84px;color:var(--faint)"><label style="background:var(--dlg);color:var(--muted)">Instructions for this run (optional)</label>For example: amounts are in cents; status codes follow the order lifecycle.</div>
+      <div class="help"><span>For this run only; never saved.</span><span>0 / 2,000</span></div></div>
+    <div class="ck"><span class="cb" style="margin-left:-8px">${ic('cbOff')}</span><div><div>Propose metrics again</div><div class="note">Off: the model’s metrics are left as they are.</div></div></div>
+    <div class="muted" style="font-size:13.5px">The run calls the language model and uses tokens. Ontologies built from this model become out of date when it changes; the run report names them.</div>
+  </div>
+  <div class="da"><span class="btn lg">Cancel</span><span class="btn p lg">Regenerate</span></div>
+</div>`;
+const m5 = page('Datasets', `<div class="dsgrid">${dsList()}${dsDetail('', true)}</div>`, `<div class="scrim" style="padding-top:44px">${regenDlg}</div>`);
+
+/* ---------- 06a banner ---------- */
+const banner = `<div class="banner">${ic('spark','l')}<div class="grow"><b style="font-weight:600">24 fields in 6 datasets have no synonyms</b><div class="small muted">The Data Agent finds a field by its name, description and synonyms. Get suggestions for all of them, then keep the ones you want.</div></div>
+  <span class="btn p lg">${ic('spark','s')}Suggest synonyms</span><span class="iconbtn">${ic('close')}</span></div>`;
+const m6a = page('Datasets', `${banner}<div class="dsgrid">${dsList()}${dsDetail('', false)}</div>`);
+
+/* ---------- 06b dialog ---------- */
+const bc = (on, w, kind) => `<span class="bchip ${on?'on':''} ${kind==='c'?'cr':''}">${ic(on?'cbOn':'cbOff')}${w}${kind==='c'?tagC:''}</span>`;
+const brow = (f, label, cur, chips, o = {}) => `<tr><td style="width:250px"><b class="mono" style="font-size:13px">${f}</b><div class="small muted">${label}</div></td>
+  <td style="width:150px">${cur || '<span class="faint">None</span>'}</td>
+  <td>${o.none ? `<span class="small muted">${o.none}</span>` : `<div class="chips">${chips.map(c => bc(...c)).join('')}</div>`}</td>
+  <td style="width:96px">${o.none ? '' : `<div class="rowacts"><a>All</a><span class="faint">·</span><a>None</a></div>`}</td></tr>`;
+const bulkDlg = `<div class="dlg wide">
+  <div class="row sp" style="padding:20px 24px 6px"><div><div class="dt" style="padding:0">Suggest synonyms for 24 fields</div><div class="muted small" style="margin-top:4px">38 suggested · <b style="color:var(--text)">31 selected</b> · 9 creative · 2 fields with no suggestion</div></div><span class="iconbtn">${ic('close')}</span></div>
+  <div class="dc" style="gap:12px">
+    <div class="dlgtool">${seg('c')}${ctxBtn()}
+      <span class="btn sm o" style="margin-left:auto">All datasets ${ic('caret','s')}</span><a class="small">Select all</a><a class="small">Select none</a></div>
+    <div style="border:1px solid #384560;border-radius:10px;overflow:hidden"><table class="bt">
+      <tr><th>Field</th><th>Current synonyms</th><th>Suggested synonyms</th><th>Row</th></tr>
+      ${brow('orders.ord_dt','Order date','',[[1,'order date'],[1,'purchase date'],[1,'date ordered'],[0,'booking date','c']])}
+      ${brow('orders.cust_seg_cd','Customer segment','',[[1,'segment'],[1,'customer type'],[1,'market segment'],[1,'channel tier','c']])}
+      ${brow('orders.tax_amt','Tax amount','<span class="chip ol sm">tax</span>',[[1,'VAT'],[1,'sales tax'],[0,'tax charged']])}
+      ${brow('order_items.qty','Quantity','',[[1,'units'],[1,'quantity sold'],[1,'items'],[0,'volume','c']])}
+      ${brow('order_items.disc_amt','Discount amount','',[[1,'discount'],[1,'markdown'],[1,'price reduction'],[1,'promo savings','c']])}
+      ${brow('customers.cust_nm','Customer name','',[[1,'client name'],[1,'account name','c'],[1,'buyer']])}
+      ${brow('customers.ctry_cd','Country','',[[1,'country'],[1,'market','c'],[0,'nation']])}
+      ${brow('customers.legacy_flg','Legacy flag','',[],{none:'No suggestion: the column is empty in every profiled row.'})}
+      <tr><td colspan="4" class="small muted" style="text-align:center;padding:10px">Showing 8 of 24 fields · scroll for more</td></tr>
+    </table></div>
+  </div>
+  <div class="row" style="gap:16px;padding:14px 24px 20px;border-top:1px solid #384560;margin-top:8px">
+    <div class="foot-note">${ic('info')}<div>Nothing is saved until you keep them. Kept synonyms are added to each field and marked as edited by you, so a regeneration keeps them. Review status does not change.</div></div>
+    <span class="btn lg">Cancel</span><span class="btn p lg">Keep 31 selected synonyms</span>
+  </div>
+</div>`;
+const m6b = page('Datasets', `${banner}<div class="dsgrid">${dsList()}${dsDetail('', false)}</div>`, `<div class="scrim" style="padding-top:40px">${bulkDlg}</div>`);
+
+/* ---------- 07 phone ---------- */
+const phoneBar = `<div class="pbar"><span class="iconbtn" style="color:var(--text)">${ic('menu')}</span>${logo}<span class="avatar" style="width:30px;height:30px;font-size:12px">ML</span></div>`;
+const phoneItems = synSuggestions.slice(0,5).map(a => sItem(...a)).join('');
+const m7 = `${phoneBar}
+  <div style="padding:14px 16px;display:flex;flex-direction:column;gap:14px">
+    <div class="row sp"><div><h2 class="mono" style="font-size:16px;font-family:'JetBrains Mono'">orders.net_amt</h2><div class="muted xs">Field of orders</div></div><span class="iconbtn">${ic('close')}</span></div>
+    <div class="tf"><label>Display name</label>Net amount</div>
+    <div class="sechead"><span class="k">Synonyms</span><span class="btn sm cu">${ic('spark','s')}Suggest</span></div>
+  </div>
+  <div class="scrim" style="padding:0"></div>
+  <div class="sheet" style="top:196px">
+    <div class="handle"></div>
+    <div style="padding:4px 16px 0;display:flex;flex-direction:column;gap:10px;flex:1;min-height:0">
+      <div class="row sp"><div class="row" style="gap:8px;font-weight:600;font-size:16px"><span style="color:var(--accent);display:flex">${ic('spark')}</span>Suggested synonyms</div><span class="iconbtn">${ic('close')}</span></div>
+      <div class="row sp" style="margin-top:-10px"><span class="muted xs">For <code>orders.net_amt</code> · 5 suggestions</span>${ctxBtn()}</div>
+      <div class="seg" style="width:100%;height:44px"><div class="grow" style="justify-content:center">${ic('ground')}Grounded</div><div class="on cr grow" style="justify-content:center">${ic('spark')}Creative</div></div>
+      
+      <div class="slist" style="overflow:hidden">${phoneItems}</div>
+    </div>
+    <div style="padding:12px 16px 18px;border-top:1px solid #384560;display:flex;flex-direction:column;gap:8px">
+      <span class="btn p lg full">Add selected (3)</span><span class="btn lg full">Dismiss</span>
+    </div>
+  </div>`;
+
+/* ---------- 08 accept all (all datasets) ---------- */
+const failedCk = (n, extra = '') => `<div class="ck"><span class="cb" style="margin-left:-8px">${ic('cbOff')}</span><div><div>Include elements whose checks failed (${n})</div><div class="note">Off: they stay waiting for review, so you look at each one.${extra}</div></div></div>`;
+const acceptAllDlg = (phone = false) => `<div class="dlg xs" style="${phone ? 'width:358px' : ''}">
+  <div class="dt" style="font-size:20px">Accept everything in all datasets?</div>
+  <div class="dc" style="gap:14px">
+    <div>Every dataset and field still waiting for review is accepted in one step.</div>
+    <ul class="kinds">
+      <li><span>Datasets</span><b>10</b></li>
+      <li><span>Fields</span><b>133</b></li>
+      <li style="color:var(--muted)"><span>Fields whose checks failed, left out</span><b style="color:var(--muted)">5</b></li>
+    </ul>
+    ${failedCk(5)}
+    <ul style="padding-left:20px;font-size:13.5px;color:#cbd5e3">
+      <li>Rejected elements stay rejected (8).</li>
+      <li>Relationships and metrics are not touched: review them in their tabs.</li>
+      <li>You can undo it per element with Reopen.</li>
+    </ul>
+  </div>
+  <div class="da" style="${phone ? 'flex-direction:column-reverse;gap:8px' : ''}"><span class="btn lg ${phone?'full':''}">Cancel</span><span class="btn p lg ${phone?'full':''}">Accept 143</span></div>
+</div>`;
+const m8 = page('Datasets', `<div class="dsgrid">${dsList({ acceptAll: true, wide: true, acceptHl: true })}${dsDetail('', false)}</div>`,
+  `<div class="scrim" style="padding-top:150px">${acceptAllDlg()}</div>`, { need: 154, reviewed: '81 of 243', pct: 33 });
+
+/* ---------- 09 accept all in one dataset ---------- */
+const ordersRows = [
+  ['order_id','integer','Identifier of the order.','wa','Needs review','Key'],
+  ['ord_dt','date','Day the customer placed the order.','wa','Needs review','Time'],
+  ['cust_id','integer','Customer who placed the order.','wa','Needs review'],
+  ['store_id','integer','Store that took the order.','ok','Accepted'],
+  ['cust_seg_cd','varchar','Customer segment code at order time.','er','Checks failed'],
+  ['net_amt','numeric','Order total after discounts, before tax.','wa','Needs review'],
+  ['tax_amt','numeric','Tax charged on the order.','wa','Needs review'],
+  ['ord_stat_cd','varchar','Stage of the order: placed, shipped, delivered or returned.','wa','Needs review'],
+  ['legacy_flg','varchar','The column is empty in every profiled row.','ne','Rejected'],
+];
+const popover = `<div class="pop" style="top:66px;right:14px">
+  <div style="font-weight:600;font-size:16px">Accept the orders dataset and its 17 fields?</div>
+  <div class="small" style="color:#cbd5e3">Accepts the dataset and every field of it still waiting for review: <b>1 dataset, 16 fields</b>. Fields already accepted are not changed.</div>
+  ${failedCk(1, ' <code>cust_seg_cd</code>: the expression returned an error.')}
+  <div class="xs muted">Rejected fields stay rejected (1). Undo per field with Reopen.</div>
+  <div class="row" style="justify-content:flex-end;gap:8px"><span class="btn">Cancel</span><span class="btn p">Accept 17</span></div>
+</div>`;
+const m9 = page('Datasets', `<div class="dsgrid">${dsList({ ordersN: 18 })}<div class="detail" style="position:relative">
+  ${dsInfo({ dsChip: stChip('wa','Needs review'), acceptBtn: true, pop: popover })}
+  <div class="row sp"><span class="small muted">17 fields · 16 waiting for review · 1 check failed · 1 rejected</span><span class="small muted">1–9 of 17</span></div>
+  ${fieldTable(ordersRows, '')}</div></div>`, '', { need: 32, reviewed: '31 of 63', pct: 49 });
+
+/* ---------- 10 accept all phone ---------- */
+const phoneList = `${phoneBar}
+  <div style="padding:14px 16px;display:flex;flex-direction:column;gap:10px">
+    <div class="small" style="color:var(--primary)">← Sales and customers</div>
+    <h2 style="font-size:22px">Datasets</h2>
+    <span class="btn o lg full" style="box-shadow:0 0 0 2px rgba(108,180,232,.45)">${ic('done')}Accept all (148)</span>
+    <div class="xs muted" style="text-align:center;margin-top:-4px">148 waiting for review in 10 datasets</div>
+    <div class="search" style="margin:6px 0 0"><label style="background:var(--bg)">Search datasets and fields</label>${ic('search')}Name, synonym…</div>
+    ${[['orders','wa','2 to review'],['order_items','ok','Reviewed'],['customers','wa','5 to review'],['products','ok','Reviewed'],['stores','ok','Reviewed'],['returns','er','Failed'],['inventory','wa','12 to review']]
+      .map(([n,s,l]) => `<div class="card row sp" style="padding:0 14px;height:52px"><span class="mono">${n}</span>${stChip(s,l)}</div>`).join('')}
+  </div>`;
+const m10 = `<div class="screens">
+  <div><div class="pcap">1 · Dataset list with Accept all</div><div class="pscreen">${phoneList}</div></div>
+  <div><div class="pcap">2 · Confirmation</div><div class="pscreen">${phoneList}<div class="scrim" style="padding:0;align-items:center">${acceptAllDlg(true)}</div></div></div>
+</div>`;
+
+document.getElementById('root').innerHTML = [
+  frame('01-field-suggest-synonyms', '01', 'Field panel: suggest synonyms for orders.net_amt (Creative on)', m1),
+  frame('02-field-suggest-description', '02', 'Field panel: suggest a description, compare with the current one, edit before use', m2),
+  frame('03-suggest-context-override', '03', 'Context modal opened from the suggest panel: edit, for this request only', m3),
+  frame('04-model-context-card', '04', 'Model header: the Context button opens the saved context (read mode)', m4),
+  frame('05-regenerate-with-context', '05', 'Regenerate dialog: a small Context button replaces the context section', m5),
+  frame('06a-bulk-suggest-banner', '06a', 'Datasets: fields without synonyms', m6a),
+  frame('06b-bulk-suggest-synonyms', '06b', 'Bulk review: suggested synonyms for many fields', m6b),
+  frame('07-suggest-phone', '07', 'Phone (390 px): suggestions in a bottom sheet', m7, 'phone'),
+  frame('08-datasets-accept-all', '08', 'Datasets: accept everything in all datasets, with confirmation', m8),
+  frame('09-dataset-accept-all', '09', 'Dataset orders: accept all in this dataset, with a smaller confirmation', m9),
+  frame('10-accept-all-phone', '10', 'Phone (390 px): accept all, then the confirmation', m10, 'pair'),
+].join('');
+</script>
+</body>
+</html>

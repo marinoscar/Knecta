@@ -323,6 +323,52 @@ describe('MetricsReviewTab', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('total_revenue (used by margin)');
   });
 
+  it('reopens a rejected metric with If-Match; no Reopen while it waits for review or without write permission (SMS.7)', async () => {
+    const user = userEvent.setup();
+    let sent: { url: string; body: unknown; ifMatch: string | null } | null = null;
+    server.use(
+      http.patch('*/api/semantic-models/:id/elements/:elementId', async ({ request, params }) => {
+        sent = { url: String(params.elementId), body: await request.json(), ifMatch: request.headers.get('if-match') };
+        return HttpResponse.json({ data: { changed: 1, modelVersion: VERSION + 1, keys: ['orders::sum_store_id'] } });
+      }),
+    );
+    const { onChanged } = renderTab();
+    await user.click(await screen.findByText('total_revenue'));
+    expect(within(await screen.findByRole('complementary')).queryByRole('button', { name: 'Reopen' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByText('sum_store_id'));
+    const panel = await screen.findByRole('complementary');
+    await waitFor(() => expect(within(panel).getByRole('heading', { name: 'sum_store_id' })).toBeInTheDocument());
+    await user.click(within(panel).getByRole('button', { name: 'Reopen' }));
+    await waitFor(() => expect(sent).toEqual({ url: 'm-2', body: { reviewStatus: 'needs_review' }, ifMatch: '"7"' }));
+    expect(onChanged).toHaveBeenCalled();
+    expect(await screen.findByText('sum_store_id reopened for review')).toBeInTheDocument();
+  });
+
+  it('hides Reopen without semantic_models:write', async () => {
+    const user = userEvent.setup();
+    renderTab({ canWrite: false });
+    await user.click(await screen.findByText('sum_store_id'));
+    expect(within(await screen.findByRole('complementary')).queryByRole('button', { name: 'Reopen' })).not.toBeInTheDocument();
+  });
+
+  it('says the model changed and offers Reload when a reopen is stale (409)', async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.patch('*/api/semantic-models/:id/elements/:elementId', () =>
+        HttpResponse.json({ code: 'MODEL_VERSION_STALE', message: 'stale' }, { status: 409 }),
+      ),
+    );
+    const { onReload, onChanged } = renderTab();
+    await user.click(await screen.findByText('sum_store_id'));
+    await user.click(within(await screen.findByRole('complementary')).getByRole('button', { name: 'Reopen' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Someone changed this model since you opened it');
+    expect(onChanged).not.toHaveBeenCalled();
+    await user.click(within(alert).getByRole('button', { name: 'Reload' }));
+    expect(onReload).toHaveBeenCalled();
+  });
+
   it('edits a metric through the model API with If-Match, and lists the problems of a 422', async () => {
     const user = userEvent.setup();
     const sent: { body: any; ifMatch: string | null }[] = [];

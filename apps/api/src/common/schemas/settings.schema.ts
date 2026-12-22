@@ -26,6 +26,13 @@ export const userSettingsSchema = z.object({
       sms: z.boolean().optional(),
     })
     .optional(),
+  /** Data Agent display choices (DA5.2, #472). */
+  dataAgent: z
+    .object({
+      /** The activity log under the Data Agent's activity line is open (default closed). */
+      activityLogOpen: z.boolean().optional(),
+    })
+    .optional(),
 });
 
 export type UserSettingsDto = z.infer<typeof userSettingsSchema>;
@@ -162,10 +169,17 @@ export function resolveBenchmarksSettings(raw: unknown): BenchmarksSettings {
 
 /**
  * Password sign-in settings (epic #381 section 3.5, AUTH.8). Optional block
- * with defaults so settings rows written before it existed still parse. The
- * sign-in methods themselves are switched by environment variables, not here.
+ * with defaults so settings rows written before it existed still parse.
+ * `enabled` switches email and password sign-in (#477); only the first
+ * administrator changes it, through `PUT /api/admin/auth/password-sign-in`.
+ * The generic settings routes refuse to change it (USE_SIGN_IN_METHOD_ROUTE).
  */
 export const passwordSettingsSchema = z.object({
+  /**
+   * Email and password sign-in switch (#477). Effective state is this OR no
+   * single sign-on provider configured (PasswordSignInService).
+   */
+  enabled: z.boolean().default(false),
   /** Shortest password accepted (the hard maximum is 128). */
   minLength: z.number().int().min(8).max(128).default(12),
   /** Refuse passwords on the bundled common-password list. */
@@ -183,6 +197,16 @@ export const authSettingsSchema = z.object({
 });
 
 export type AuthSettings = z.infer<typeof authSettingsSchema>;
+
+/**
+ * Input form used by PUT /api/system-settings: `password.enabled` has no
+ * default so an absent value keeps the stored one (#477).
+ */
+export const authSettingsInputSchema = z.object({
+  password: passwordSettingsSchema
+    .extend({ enabled: z.boolean().optional() })
+    .default({}),
+});
 
 /** Partial form used by PATCH /api/system-settings. */
 export const authSettingsPatchSchema = z.object({
@@ -519,6 +543,49 @@ export const DEFAULT_RESEARCH_SETTINGS: ResearchSettings = researchSettingsSchem
 /** Partial form of the research block: each key optional, ranges still enforced. */
 export const researchSettingsPatchSchema = researchSettingsSchema.partial();
 
+/**
+ * Live activity (DA5.1, #471; docs/specs/DATA_AGENT.md "Activity"): `activity`
+ * stream events say what the agent is doing, structured model calls are
+ * streamed so their progress can be reported, and a watchdog reports a call
+ * that sends nothing for `slowCallSeconds`. Off: no `activity` event is sent
+ * and no call is streamed (the behaviour before DA5.1). `reasoningSummary`
+ * asks providers that offer one for a reasoning summary (default off: its
+ * cost and latency are not measured).
+ */
+export const activitySettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  slowCallSeconds: z.number().int().min(5).max(600).default(30),
+  reasoningSummary: z.object({ enabled: z.boolean().default(false) }).default({}),
+});
+
+export type ActivitySettings = z.infer<typeof activitySettingsSchema>;
+
+/** Partial form of the activity block. */
+export const activitySettingsPatchSchema = z.object({
+  enabled: z.boolean().optional(),
+  slowCallSeconds: activitySettingsSchema.shape.slowCallSeconds.optional(),
+  reasoningSummary: z.object({ enabled: z.boolean().optional() }).optional(),
+});
+
+/**
+ * Model calls of the Data Agent (DA5.1, #471): `callTimeoutSeconds` is the
+ * time limit of one model request (0 = no limit, else 10-1800). A request
+ * that times out is retried up to `llm.maxRetries` times, each retry visible
+ * as an `llm_retry` activity event; the last one fails the answer with a
+ * message naming the step and the limit.
+ */
+export const dataAgentLlmSettingsSchema = z.object({
+  callTimeoutSeconds: z
+    .number()
+    .int()
+    .min(0)
+    .max(1800)
+    .refine((v) => v === 0 || v >= 10, { message: 'callTimeoutSeconds is 0 (no limit) or 10-1800' })
+    .default(120),
+});
+
+export type DataAgentLlmSettings = z.infer<typeof dataAgentLlmSettingsSchema>;
+
 export const dataAgentSettingsSchema = z.object({
   grounding: groundingSettingsSchema.default({}),
   conversation: conversationSettingsSchema.default({}),
@@ -530,6 +597,8 @@ export const dataAgentSettingsSchema = z.object({
   guards: guardsSettingsSchema.default({}),
   businessOntology: businessOntologySettingsSchema.default({}),
   research: researchSettingsSchema.default({}),
+  activity: activitySettingsSchema.default({}),
+  llm: dataAgentLlmSettingsSchema.default({}),
 });
 
 export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
@@ -546,6 +615,8 @@ export const dataAgentSettingsPatchSchema = z.object({
   guards: guardsSettingsPatchSchema.optional(),
   businessOntology: businessOntologySettingsSchema.partial().optional(),
   research: researchSettingsPatchSchema.optional(),
+  activity: activitySettingsPatchSchema.optional(),
+  llm: z.object({ callTimeoutSeconds: dataAgentLlmSettingsSchema.shape.callTimeoutSeconds.optional() }).optional(),
 });
 
 /**

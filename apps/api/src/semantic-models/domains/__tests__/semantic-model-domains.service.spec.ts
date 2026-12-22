@@ -118,6 +118,64 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
       expect(readDomains(doc()).assignments.orders).toEqual({ domain: 'Ops' });
     });
 
+    it('stores the reason of an assignment, trimmed, and keeps none on a dataset set to no domain', async () => {
+      const { service, id, doc, prisma } = await setup();
+      const hash = hashSemanticModel(doc());
+      await service.replace(
+        id,
+        put(
+          [{ name: 'Sales' }, { name: 'Ops' }],
+          [
+            { dataset: 'orders', domain: 'Ops', reason: '  APPLIED-REASON-TEXT  ' },
+            { dataset: 'customers', domain: 'Sales', reason: 'Same domain, new reason.' },
+            { dataset: 'notes', domain: null, reason: 'ignored' },
+          ],
+        ),
+        1,
+        USER,
+      );
+      const s = readDomains(doc());
+      expect(s.assignments.orders).toEqual({ domain: 'Ops', reason: 'APPLIED-REASON-TEXT' });
+      expect(s.assignments.customers).toEqual({ domain: 'Sales', reason: 'Same domain, new reason.' });
+      expect(s.assignments.notes).toEqual({ domain: null });
+      // display-only: no hash change, no element row; the audit holds no reason
+      expect(hashSemanticModel(doc())).toBe(hash);
+      expect(prisma.elements).toHaveLength(0);
+      expect(prisma.audits).toHaveLength(1);
+      expect(prisma.audits[0].meta).toMatchObject({ datasetsMoved: 2 });
+      expect(JSON.stringify(prisma.audits[0])).not.toMatch(/APPLIED-REASON-TEXT|new reason|ignored/);
+    });
+
+    it('accepts a reason of 200 characters; a blank one counts as absent (the old reason stays on an unmoved dataset)', async () => {
+      const { service, id, doc } = await setup();
+      const long = 'r'.repeat(200);
+      await service.replace(id, put([{ name: 'Sales' }, { name: 'Ops' }], [{ dataset: 'notes', domain: 'Ops', reason: long }, { dataset: 'orders', domain: 'Sales', reason: '   ' }]), 1, USER);
+      const s = readDomains(doc());
+      expect(s.assignments.notes).toEqual({ domain: 'Ops', reason: long });
+      expect(s.assignments.orders).toEqual({ domain: 'Sales', reason: 'SECRET-REASON-TEXT' });
+    });
+
+    it("a new domain with `origin: 'ai'` is stored as origin `ai`, status `accepted`; an equal origin on an existing domain is ignored", async () => {
+      const { service, id, doc, prisma } = await setup();
+      const hash = hashSemanticModel(doc());
+      await service.replace(
+        id,
+        put([{ name: 'Sales', origin: 'ai' }, { name: 'Ops', origin: 'schema' }, { name: 'Support', description: 'Help desk', origin: 'ai' }], [{ dataset: 'notes', domain: 'Support', reason: 'Notes are support cases.' }]),
+        1,
+        USER,
+      );
+      const s = readDomains(doc());
+      expect(s.domains.find((d) => d.name === 'Support')).toEqual({ name: 'Support', description: 'Help desk', origin: 'ai', status: 'accepted' });
+      expect(s.domains.find((d) => d.name === 'Sales')).toMatchObject({ origin: 'ai', status: 'suggested' });
+      expect(s.domains.find((d) => d.name === 'Ops')).toMatchObject({ origin: 'schema', status: 'suggested' });
+      expect(s.assignments.notes).toEqual({ domain: 'Support', reason: 'Notes are support cases.' });
+      expect(hashSemanticModel(doc())).toBe(hash);
+      expect(prisma.audits[0].meta).toMatchObject({ added: 1, accepted: 0, edited: 0, datasetsMoved: 1 });
+      expect(Object.keys(prisma.audits[0].meta).sort()).toEqual(
+        ['accepted', 'added', 'datasetsMoved', 'domains', 'edited', 'modelVersion', 'removed', 'renamed', 'semanticModelId'].sort(),
+      );
+    });
+
     it("`status: 'accepted'` accepts an unchanged suggested domain", async () => {
       const { service, id, doc } = await setup();
       await service.replace(id, put([{ name: 'Sales', status: 'accepted' }, { name: 'Ops' }]), 1, USER);
@@ -143,6 +201,14 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
         put([{ name: 'Sales' }], [{ dataset: 'orders', domain: 'Missing' }]),
         put([{ name: 'X', previousName: 'Nope' }]),
         put([{ name: 'Sales' }], [{ dataset: 'orders', domain: 'Sales' }, { dataset: 'orders', domain: null }]),
+        // a reason over 200 characters
+        put([{ name: 'Sales' }, { name: 'Ops' }], [{ dataset: 'orders', domain: 'Ops', reason: 'r'.repeat(201) }]),
+        // a client may only give origin `ai`, and only to a new domain
+        put([{ name: 'Sales' }, { name: 'Ops' }, { name: 'New', origin: 'user' }]),
+        put([{ name: 'Sales' }, { name: 'Ops' }, { name: 'New', origin: 'schema' }]),
+        put([{ name: 'Sales' }, { name: 'Ops' }, { name: 'New', origin: 'nonsense' }]),
+        put([{ name: 'Sales' }, { name: 'Ops', origin: 'ai' }]),
+        put([{ name: 'Revenue', previousName: 'Sales', origin: 'user' }, { name: 'Ops' }]),
       ];
       for (const body of cases) {
         const r = await failure(service.replace(id, body, 1, USER));

@@ -119,7 +119,8 @@ describe('ConceptDrawer Overview', () => {
     expect(facts).toHaveTextContent('Well');
     expect(facts).toHaveTextContent('borehole, producer');
     expect(facts).toHaveTextContent('osdu:Well');
-    expect(facts).toHaveTextContent('Wells');
+    // SMQ.21: with ontologies:write (the default here) the Domain fact is a picker holding the domain.
+    expect(within(facts).getByRole('combobox', { name: 'Domain of Well' })).toHaveValue('Wells');
     await waitFor(() => expect(facts).toHaveTextContent('Unique well identifier'));
 
     expect(within(drawer).getByText('Attributes · 4 of 5')).toBeInTheDocument();

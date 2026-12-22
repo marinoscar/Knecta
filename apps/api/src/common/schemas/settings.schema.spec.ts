@@ -14,6 +14,7 @@ import {
   passwordSettingsSchema,
   authSettingsSchema,
   authSettingsPatchSchema,
+  authSettingsInputSchema,
   resolveAuthSettings,
   resolvePasswordSettings,
   resolveDataAgentSettings,
@@ -128,6 +129,7 @@ describe('dataAgent research settings (epic #333, DA4.8)', () => {
 });
 
 describe('dataAgent settings schema (DA2.6)', () => {
+  const activity = { enabled: true, slowCallSeconds: 30, reasoningSummary: { enabled: false } };
   const valueIndex = {
     enabled: true,
     maxValuesPerField: 1000,
@@ -145,6 +147,9 @@ describe('dataAgent settings schema (DA2.6)', () => {
     guards,
     businessOntology: { enabled: false },
     research,
+    // DA5.1 (#471)
+    activity,
+    llm: { callTimeoutSeconds: 120 },
   };
 
   it('fills defaults, and old settings rows without dataAgent still parse', () => {
@@ -160,6 +165,8 @@ describe('dataAgent settings schema (DA2.6)', () => {
       guards,
       businessOntology: { enabled: false },
       research,
+      activity,
+      llm: { callTimeoutSeconds: 120 },
     });
     expect(systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {} }).dataAgent).toBeUndefined();
   });
@@ -186,6 +193,8 @@ describe('dataAgent settings schema (DA2.6)', () => {
       guards,
       businessOntology: { enabled: false },
       research,
+      activity,
+      llm: { callTimeoutSeconds: 120 },
     });
     expect(() => dataAgentSettingsSchema.parse({ grounding: { maxDatasets: 51 } })).toThrow();
     expect(() => dataAgentSettingsSchema.parse({ verifiedQueries: { threshold: 1.5 } })).toThrow();
@@ -350,7 +359,15 @@ describe('benchmarks settings schema (epic #237)', () => {
 });
 
 describe('auth.password settings schema (AUTH.8, epic #381)', () => {
-  const defaults = { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 };
+  const defaults = { enabled: false, minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 };
+
+  it('enabled (#477): boolean, default false, kept when stored; the PUT input form has no default', () => {
+    expect(resolvePasswordSettings({ auth: { password: { enabled: true } } })).toEqual({ ...defaults, enabled: true });
+    expect(passwordSettingsSchema.safeParse({ enabled: 'yes' }).success).toBe(false);
+    expect(authSettingsInputSchema.parse({ password: { minLength: 14 } }).password.enabled).toBeUndefined();
+    expect(authSettingsInputSchema.parse({ password: { enabled: true } }).password.enabled).toBe(true);
+    expect(authSettingsPatchSchema.parse({ password: { minLength: 14 } })).toEqual({ password: { minLength: 14 } });
+  });
 
   it('fills defaults', () => {
     expect(passwordSettingsSchema.parse({})).toEqual(defaults);
@@ -404,10 +421,37 @@ describe('auth.password settings schema (AUTH.8, epic #381)', () => {
 
   it('the system settings DTOs accept the block and enforce the bounds', () => {
     const base = { ui: { allowUserThemeOverride: true }, features: {} };
-    expect(updateSystemSettingsSchema.parse({ ...base, auth: { password: {} } }).auth).toEqual({ password: defaults });
+    // `enabled` has no default in the PUT body: absent keeps the stored value (#477).
+    const { enabled: _enabled, ...withoutSwitch } = defaults;
+    expect(updateSystemSettingsSchema.parse({ ...base, auth: { password: {} } }).auth).toEqual({ password: withoutSwitch });
     expect(updateSystemSettingsSchema.safeParse({ ...base, auth: { password: { lockoutMinutes: 0 } } }).success).toBe(false);
     expect(patchSystemSettingsSchema.parse({ auth: { password: { minLength: 14 } } })).toEqual({ auth: { password: { minLength: 14 } } });
     expect(patchSystemSettingsSchema.safeParse({ auth: { password: { lockoutThreshold: 21 } } }).success).toBe(false);
     expect(systemSettingsSchema.parse({ ...base, auth: { password: { minLength: 9 } } }).auth).toEqual({ password: { ...defaults, minLength: 9 } });
+  });
+});
+
+describe('dataAgent activity and model call time limit settings (DA5.1, #471)', () => {
+  it('defaults: activity on, slow after 30 s, summaries off, 120 s per call', () => {
+    const s = resolveDataAgentSettings(undefined);
+    expect(s.activity).toEqual({ enabled: true, slowCallSeconds: 30, reasoningSummary: { enabled: false } });
+    expect(s.llm).toEqual({ callTimeoutSeconds: 120 });
+  });
+
+  it('enforces the bounds: slowCallSeconds 5-600, callTimeoutSeconds 0 or 10-1800', () => {
+    expect(() => dataAgentSettingsSchema.parse({ activity: { slowCallSeconds: 4 } })).toThrow();
+    expect(() => dataAgentSettingsSchema.parse({ activity: { slowCallSeconds: 601 } })).toThrow();
+    expect(dataAgentSettingsSchema.parse({ llm: { callTimeoutSeconds: 0 } }).llm.callTimeoutSeconds).toBe(0);
+    expect(dataAgentSettingsSchema.parse({ llm: { callTimeoutSeconds: 10 } }).llm.callTimeoutSeconds).toBe(10);
+    expect(dataAgentSettingsSchema.parse({ llm: { callTimeoutSeconds: 1800 } }).llm.callTimeoutSeconds).toBe(1800);
+    expect(() => dataAgentSettingsSchema.parse({ llm: { callTimeoutSeconds: 5 } })).toThrow();
+    expect(() => dataAgentSettingsSchema.parse({ llm: { callTimeoutSeconds: 1801 } })).toThrow();
+  });
+
+  it('the patch schema takes one key without filling defaults', () => {
+    expect(dataAgentSettingsPatchSchema.parse({ activity: { reasoningSummary: { enabled: true } } }).activity).toEqual({
+      reasoningSummary: { enabled: true },
+    });
+    expect(dataAgentSettingsPatchSchema.parse({ llm: { callTimeoutSeconds: 0 } }).llm).toEqual({ callTimeoutSeconds: 0 });
   });
 });

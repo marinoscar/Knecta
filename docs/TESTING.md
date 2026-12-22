@@ -769,7 +769,7 @@ Pack, `apps/api/src/benchmarks/packs/knecta-fixture/`:
 | `schema.sql` | 13 tables: two fact tables sharing dimensions (`order_items`, `inventory`), a bridge table (`product_promotions`), two relationships between `orders` and `dim_date` (order date, ship date) and between `stores` and `employees` (works at, manages), state codes stored as `CA` |
 | `data.ts` | Deterministic seed data (fixed-seed generator, about 3,700 rows, loads in seconds) |
 | `osi-model.ts` | Hand-written OSI semantic model: synonyms, relationships (many side to one side), 7 metrics. It goes through the normal ontology creation path |
-| `questions.yaml` | 83 questions in 12 categories with `referenceSql` (76 in the first 10 categories, at least 6 each; `empty_result` has 3 and `information` has 4) |
+| `questions.yaml` | 101 questions in 13 categories, 87 of them with `referenceSql` (76 in the first 10 categories, at least 6 each; `empty_result` has 3, `information` has 4 and `research` has 18) |
 | `verified-queries.yaml` | 8 verified examples, paraphrases of benchmark questions (DA2.15) |
 | `value-phrases.yaml` | 16 labelled phrases (phrase in a question, field and stored value) for the value-index component check |
 
@@ -899,7 +899,7 @@ Email and password sign-in has three layers of tests. Design and rules: [SECURIT
 
 ### Unit and architecture specs
 
-They run with the rest of `npm test` in `apps/api` and need no database. They sit next to the code in `apps/api/src/auth/password/` (`password-hasher.spec.ts`, `password-policy.spec.ts`, `lockout.spec.ts`, `credential.service.spec.ts`, `initial-admin-bootstrap.service.spec.ts`, `password-generator.spec.ts`), plus `apps/api/src/auth/sign-in-methods.spec.ts` and `apps/api/src/auth/guards/jwt-auth.guard.spec.ts`.
+They run with the rest of `npm test` in `apps/api` and need no database. They sit next to the code in `apps/api/src/auth/password/` (`password-hasher.spec.ts`, `password-policy.spec.ts`, `lockout.spec.ts`, `credential.service.spec.ts`, `initial-admin-bootstrap.service.spec.ts`, `password-generator.spec.ts`, `password-sign-in.service.spec.ts`), `apps/api/src/auth-status/password-sign-in-switch.service.spec.ts` (who may switch and the lock-out refusals), plus `apps/api/src/auth/sign-in-methods.spec.ts` and `apps/api/src/auth/guards/jwt-auth.guard.spec.ts`.
 
 `apps/api/test/architecture/password-credentials.spec.ts` reads the source tree and fails when a file outside `src/auth/password/` mentions `user_credentials` or the Prisma delegate, when a file other than `credential.service.ts` calls the delegate, or when a DTO or controller mentions `passwordHash`.
 
@@ -909,7 +909,7 @@ These start the Nest app with the Prisma client mocked (no PostgreSQL, no Google
 
 | Spec | Covers |
 |---|---|
-| `apps/api/test/auth/password-login.integration.spec.ts` | Sign-in success and cookie, `pcr`, rehash, one answer for every failure, lockout (also for unknown emails), the per-address rate limit, 404 while the switch is off |
+| `apps/api/test/auth/password-login.integration.spec.ts` | Sign-in success and cookie, `pcr`, rehash, one answer for every failure, lockout (also for unknown emails), the per-address rate limit, 404 while password sign-in is off |
 | `apps/api/test/auth/password-change.integration.spec.ts` | Change and first password, current-password check and its lockout, session freshness (`REAUTH_REQUIRED`), other sessions revoked, forced change, PAT refusal, `logout-others` |
 | `apps/api/test/users-admin.integration.spec.ts` | Add user, set password, generate, unlock, require change, sign out everywhere, invitations, the users list, who may call, and that no response, audit row or log line holds a password or hash |
 | `apps/api/test/auth-status/auth-status.integration.spec.ts` | `GET /api/admin/auth-status` |
@@ -937,7 +937,7 @@ Four specs in `apps/api/test/` run the real Nest app on a real PostgreSQL databa
 | `auth-password-lifecycle.pg.integration.spec.ts` | The lifecycle and the security properties: byte-identical failures for known and unknown emails, Argon2id with a unique salt per user, and no password or hash in a response, a log line or `audit_events` |
 | `auth-first-admin-sso.pg.integration.spec.ts` | The first administrator through single sign-on (`INITIAL_ADMIN_AUTH=sso`) with the mocked provider |
 | `auth-mixed-mode.pg.integration.spec.ts` | Password and the mocked provider together: a password user signing in with the provider reaches the same account |
-| `auth-upgrade.pg.integration.spec.ts` | A database from before the epic, started with no new variable: sign-in page, users, sessions and allowlist kept, every password route answers 404 |
+| `auth-upgrade.pg.integration.spec.ts` | A database from before the epic, started with no new variable and a single sign-on provider: sign-in page, users, sessions and allowlist kept, every password route answers 404 |
 
 The connection comes from `AUTH_E2E_PG_HOST`, `AUTH_E2E_PG_PORT`, `AUTH_E2E_PG_USER` and `AUTH_E2E_PG_PASSWORD` (default `127.0.0.1:5432`, `postgres`/`postgres`), not from `POSTGRES_*`: `.env.test` points those at port 5433. The user must be able to create databases.
 
@@ -951,7 +951,7 @@ When you filter specs with `--testPathIgnorePatterns`, do not use `e2e` in a wor
 
 #### Browser test (headful)
 
-The browser test drives the real web app in a headful Chromium window against a throwaway stack: a password-only deployment (`AUTH_PASSWORD_ENABLED=true`, no provider, `INITIAL_ADMIN_AUTH=password`), built API (`apps/api/dist`) and built web app (`apps/web/dist`) served with `/api` proxied, as nginx does. It needs a PostgreSQL server (same `AUTH_E2E_PG_*` variables) and runs under a virtual display, never headless (`AGENTS.md`, "Never a headless browser").
+The browser test drives the real web app in a headful Chromium window against a throwaway stack: a password-only deployment (no provider, so password sign-in is on; `INITIAL_ADMIN_AUTH=password`), built API (`apps/api/dist`) and built web app (`apps/web/dist`) served with `/api` proxied, as nginx does. It needs a PostgreSQL server (same `AUTH_E2E_PG_*` variables) and runs under a virtual display, never headless (`AGENTS.md`, "Never a headless browser").
 
 ```bash
 # One time: the Playwright runner and its Chromium

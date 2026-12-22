@@ -19,7 +19,10 @@ export class SemanticModelRegenerationController {
     summary: 'Regenerate part of a semantic model (semantic_models:generate)',
     description:
       'Creates a pending run bound to the model; `POST /semantic-models/runs/:runId/stream` executes it. ' +
-      'Body `{ scope: datasets | failed_tables | new_tables, datasets?, tables?, instructions?, includeMetrics? }`. ' +
+      'Body `{ scope: datasets | failed_tables | new_tables, datasets?, tables?, instructions?, includeMetrics?, contextMode?, context?, saveContext? }`. ' +
+      'contextMode `model` (default) runs with the model generation context; `override` runs with `context` (at most 8,000 characters, ' +
+      'required) for this run only, and `saveContext: true` also saves it to the model (audited semantic_model.context_updated, raises the ' +
+      'model version). The run stores the context and the one-off instructions together in `instructions` (context first). ' +
       'The run regenerates only the tables in scope and merges the result into the model: accepted or edited elements ' +
       'are kept (the new version becomes a proposal), rejected elements stay rejected, elements of other datasets are ' +
       'not touched. Audited `semantic_models:run:create` (ids and counts).',

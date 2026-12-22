@@ -1,6 +1,5 @@
 import { useId, useMemo } from 'react';
-import { Box, Button, LinearProgress, Paper, Typography } from '@mui/material';
-import { FastForward as AnswerNowIcon } from '@mui/icons-material';
+import { Box, LinearProgress, Paper, Typography } from '@mui/material';
 import type { DataAgentStreamEvent, DataChatMessage } from '../../types';
 import { StatusChip } from '../../ui';
 import { useElapsedTimer } from '../../hooks/useElapsedTimer';
@@ -24,6 +23,9 @@ interface ResearchRunPanelProps {
   /** Stops the run; the report is written from what it found. Hidden without it. */
   onAnswerNow?: () => void;
   answerNowState?: AnswerNowState;
+  /** The activity log's open state while the run streams: the user's remembered choice. */
+  activityLogOpen?: boolean;
+  onActivityLogOpenChange?: (open: boolean) => void;
 }
 
 function FindingRow({ item, index }: { item: LiveSubQuestion; index: number }) {
@@ -55,9 +57,10 @@ function FindingRow({ item, index }: { item: LiveSubQuestion; index: number }) {
 
 /**
  * A Deep research run while it streams (DA4.16, #349): the brief, the
- * progress feed of #357, one row per sub-question with its state and, once
- * checked, its finding, then the elapsed time, the query count against the
- * cap and "Answer now".
+ * activity line of #472 (sub-questions running, budget, "Answer now" and the
+ * log grouped by sub-question), then one row per sub-question with its state
+ * and, once checked, its finding, the elapsed time and the query count
+ * against the cap.
  */
 export function ResearchRunPanel({
   events,
@@ -66,6 +69,8 @@ export function ResearchRunPanel({
   totalMs,
   onAnswerNow,
   answerNowState = 'idle',
+  activityLogOpen,
+  onActivityLogOpenChange,
 }: ResearchRunPanelProps) {
   const run = useMemo(() => buildResearchRun(events), [events]);
   const live = isStreaming && messageStatus === 'generating';
@@ -77,11 +82,6 @@ export function ResearchRunPanel({
     return <AgentProgressFeed events={events} isStreaming={isStreaming} messageStatus={messageStatus} totalMs={totalMs} />;
   }
 
-  const pressed = answerNowState !== 'idle';
-  const answerNowLabel =
-    answerNowState === 'pending' || answerNowState === 'stopping' || run.stopped
-      ? 'Writing the report…'
-      : 'Answer now';
   const queriesText =
     run.maxQueries !== null ? `${run.queries} of ${run.maxQueries} queries` : `${run.queries} ${run.queries === 1 ? 'query' : 'queries'}`;
   const progress = run.maxQueries ? Math.min(100, (run.queries / run.maxQueries) * 100) : null;
@@ -101,7 +101,17 @@ export function ResearchRunPanel({
           hideSubQuestions
         />
       )}
-      <AgentProgressFeed events={events} isStreaming={isStreaming} messageStatus={messageStatus} totalMs={totalMs} />
+      <AgentProgressFeed
+        events={events}
+        isStreaming={isStreaming}
+        messageStatus={messageStatus}
+        totalMs={totalMs}
+        onAnswerNow={onAnswerNow}
+        // After a cap stopped the run, the report is already on its way
+        answerNowState={run.stopped && answerNowState === 'idle' ? 'stopping' : answerNowState}
+        logOpen={activityLogOpen}
+        onLogOpenChange={onActivityLogOpenChange}
+      />
       <Paper
         variant="outlined"
         component="section"
@@ -143,33 +153,7 @@ export function ResearchRunPanel({
           <Typography variant="body2" color="text.secondary" data-testid="research-budget" sx={{ fontVariantNumeric: 'tabular-nums' }}>
             {elapsed} elapsed · {queriesText}
           </Typography>
-          <Box sx={{ flex: 1 }} />
-          {onAnswerNow && (
-            <Button
-              variant="contained"
-              startIcon={<AnswerNowIcon />}
-              onClick={(e) => {
-                e.stopPropagation();
-                onAnswerNow();
-              }}
-              disabled={pressed || Boolean(run.stopped)}
-              sx={{ minHeight: 44 }}
-              data-testid="answer-now"
-            >
-              {answerNowLabel}
-            </Button>
-          )}
         </Box>
-        {answerNowState === 'not_running' && (
-          <Typography variant="caption" color="text.secondary" role="status" sx={{ display: 'block', mt: 0.5 }}>
-            The research is no longer running here; its report is on its way.
-          </Typography>
-        )}
-        {answerNowState === 'error' && (
-          <Typography variant="caption" color="error" role="status" sx={{ display: 'block', mt: 0.5 }}>
-            Could not stop the research. Use Stop to end it.
-          </Typography>
-        )}
         {progress !== null && (
           <LinearProgress
             variant="determinate"

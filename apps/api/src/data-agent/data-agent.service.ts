@@ -609,7 +609,8 @@ export class DataAgentService {
         phase: trace.phase,
         callIndex: trace.callIndex,
         stepId: trace.stepId ?? null,
-        purpose: trace.purpose,
+        // DA5.1: a streaming fallback is recorded on the row, never silent
+        purpose: tracePurposeForRow(trace),
         provider: trace.provider,
         model: trace.model,
         temperature: trace.temperature ?? null,
@@ -626,6 +627,8 @@ export class DataAgentService {
         durationMs: trace.durationMs,
         timeToFirstTokenMs: trace.timeToFirstTokenMs ?? null,
         error: trace.error ?? null,
+        // DA5.1: the provider's reasoning summary (only with dataAgent.activity.reasoningSummary.enabled)
+        reasoningSummary: trace.reasoningSummary ?? null,
       })),
     });
   }
@@ -1023,7 +1026,10 @@ export class DataAgentService {
       status: message.status,
       createdAt: message.createdAt,
       metadata: safeMetadata,
-      traces: Array.isArray(traces) ? traces : [],
+      // DA5.1: the reasoning summary is returned by the two trace routes only, never in a share
+      traces: Array.isArray(traces)
+        ? traces.map(({ reasoningSummary: _summary, ...trace }: Record<string, unknown>) => trace)
+        : [],
     };
   }
 }
@@ -1105,4 +1111,19 @@ export function shareResearch(raw: unknown): Record<string, unknown> | null {
     };
   }
   return Object.keys(out).length ? out : null;
+}
+
+/**
+ * The `purpose` stored on a trace row (DA5.1): the call's purpose, with the
+ * streaming fallback and the number of requests appended when there was one
+ * (`route [stream_fallback=not_streamed]`, `plan_generation [attempts=2]`),
+ * so the row says how the reply was obtained. At most 100 characters.
+ */
+export function tracePurposeForRow(trace: Pick<CollectedTrace, 'purpose' | 'streamFallback' | 'attempts'>): string {
+  const notes = [
+    ...(trace.streamFallback ? [`stream_fallback=${trace.streamFallback}`] : []),
+    ...(trace.attempts && trace.attempts > 1 ? [`attempts=${trace.attempts}`] : []),
+  ];
+  const purpose = notes.length ? `${trace.purpose} [${notes.join(' ')}]` : trace.purpose;
+  return purpose.slice(0, 100);
 }

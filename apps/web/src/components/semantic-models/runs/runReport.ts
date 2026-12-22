@@ -44,10 +44,12 @@ export function plural(count: number, one: string, many: string): string {
 }
 
 /** The steps a person reads, each made of the graph nodes (phases) of the report. */
-export const STEP_GROUPS: { key: string; label: string; phases: string[] }[] = [
+export const STEP_GROUPS: { key: string; label: string; phases: string[]; optional?: boolean }[] = [
   { key: 'profile', label: 'Profile the tables', phases: ['profile_tables'] },
   { key: 'describe', label: 'Describe datasets and fields', phases: ['describe_datasets'] },
   { key: 'relationships', label: 'Find and prove relationships', phases: ['discover_relationships', 'generate_relationships', 'prove_relationships'] },
+  // SMQ.19: listed only for a run that has the phase (runs before it never had the step)
+  { key: 'domains', label: 'Suggest domains', phases: ['suggest_domains'], optional: true },
   { key: 'metrics', label: 'Propose and check metrics', phases: ['propose_metrics', 'check_metrics'] },
   { key: 'assemble', label: 'Assemble the model', phases: ['assemble_model'] },
   { key: 'validate', label: 'Verify and validate against Ossie', phases: ['validate_model'] },
@@ -75,7 +77,7 @@ export function runSteps(report: SemanticModelRunReport): RunStep[] {
   const phases = report.phases ?? [];
   const known = new Set(STEP_GROUPS.flatMap((g) => g.phases));
   const groups = [
-    ...STEP_GROUPS,
+    ...STEP_GROUPS.filter((g) => !g.optional || phases.some((p) => g.phases.includes(p.name))),
     ...phases.filter((p) => !known.has(p.name)).map((p) => ({ key: p.name, label: words(p.name), phases: [p.name] })),
   ];
   const tablesPartial = `${n(report.datasets.generated)} of ${n(report.datasets.selected)}`;
@@ -122,4 +124,11 @@ export function runCost(run: Pick<RunWithReport, 'llmCalls' | 'promptTokens' | '
 /** The Ossie entries among the fatal issues (validate_model prefixes them). */
 export function ossieProblems(report: SemanticModelRunReport): string[] {
   return report.validation.fatal.filter((f) => f.startsWith('Ossie schema'));
+}
+
+/** The one sentence for a domain suggestion that fell back on the database schemas or did not answer; null when it went well. */
+export function domainsFallbackSentence(domains: NonNullable<SemanticModelRunReport['domains']>): string | null {
+  if (domains.answer === 'failed') return 'The AI could not suggest domains, and the tables have no database schema to group them by.';
+  if (domains.fallback || domains.answer === 'schema_only') return 'The AI could not suggest domains, so the database schemas were used.';
+  return null;
 }

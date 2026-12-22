@@ -3,7 +3,7 @@
  * SMQ.14): the review status chip and a check outcome. Colour is never the
  * only signal: each carries an icon and words.
  */
-import { Box, Chip, Typography } from '@mui/material';
+import { Box, Button, Chip, Typography } from '@mui/material';
 import {
   CheckCircleOutline as PassedIcon,
   ErrorOutline as FailedIcon,
@@ -11,6 +11,7 @@ import {
   RemoveCircleOutline as NotCheckedIcon,
   HourglassEmpty as WaitingIcon,
   Block as RejectedIcon,
+  Undo as ReopenIcon,
 } from '@mui/icons-material';
 import type { CheckStatus, ReviewStatus } from '../../../services/semanticModelElements';
 import { CHECK_STATUS_COLOR, CHECK_STATUS_LABEL, reviewChip } from './reasonSentences';
@@ -75,4 +76,24 @@ export function CodeText({ children, block = false }: { children: React.ReactNod
       {children}
     </Typography>
   );
+}
+
+/**
+ * SMS.7: "Reopen" for an accepted or rejected element. It sends
+ * `reviewStatus: 'needs_review'`; a rejected element goes back into the
+ * document. Nothing for an element still waiting for review. The caller
+ * shows it to writers only.
+ */
+export function ReopenButton({ reviewStatus, onClick, disabled = false }: { reviewStatus: ReviewStatus; onClick: () => void; disabled?: boolean }) {
+  if (reviewStatus === 'needs_review') return null;
+  return (
+    <Button variant="outlined" startIcon={<ReopenIcon aria-hidden />} onClick={onClick} disabled={disabled} sx={{ minHeight: 44 }}>
+      Reopen
+    </Button>
+  );
+}
+
+/** The toast after a decision: "x accepted", "x rejected and kept as a proposal", "x reopened for review". */
+export function decisionMessage(name: string, status: ReviewStatus): string {
+  return status === 'accepted' ? `${name} accepted` : status === 'rejected' ? `${name} rejected and kept as a proposal` : `${name} reopened for review`;
 }

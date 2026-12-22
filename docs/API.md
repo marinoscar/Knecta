@@ -101,8 +101,8 @@ Endpoints returning lists support pagination with the following query parameters
 ```
 
 - `providers` lists Google and Microsoft only when both their client id and secret are set. The array keeps its shape so an older web client still works.
-- `password.enabled` follows `AUTH_PASSWORD_ENABLED`.
-- A provider that is off also answers 404 on `GET /auth/google`, `GET /auth/microsoft` and their callbacks. With no method on, the API does not start.
+- `password.enabled` is the effective state: the `auth.password.enabled` setting is on, or no single sign-on provider is configured.
+- A provider that is off also answers 404 on `GET /auth/google`, `GET /auth/microsoft` and their callbacks.
 
 ---
 
@@ -155,7 +155,7 @@ Endpoints returning lists support pagination with the following query parameters
 ---
 
 #### POST /auth/login
-**Public endpoint** - Sign in with email and password (epic #381). Answers **404** while `AUTH_PASSWORD_ENABLED` is off.
+**Public endpoint** - Sign in with email and password (epic #381). Answers **404** while password sign-in is off.
 
 **Request:**
 ```json
@@ -211,7 +211,8 @@ Audit: `auth.password_login_succeeded`, `auth.password_login_failed` (`meta.reas
   ],
   "password": { "set": true, "changedAt": "2026-12-21T10:00:00.000Z", "mustChange": false },
   "activeSessions": 2,
-  "passwordChangeRequired": false
+  "passwordChangeRequired": false,
+  "isSuperAdmin": false
 }
 ```
 
@@ -888,7 +889,7 @@ Update user roles (replaces all current roles).
 
 #### Administrator account and password actions (AUTH.5, epic #381)
 
-Every route below needs the signed-in user's **web session**: a personal access token gets 403 `WEB_SESSION_REQUIRED`. All need `users:write`. The password routes (`POST /users`, `PUT /users/:id/password`, `POST /users/password/generate`, `/unlock`, `/require-password-change`) answer 404 while `AUTH_PASSWORD_ENABLED` is off; `POST /users/invitations` answers 404 while neither Google nor Microsoft is configured. A password set here must meet the policy (400 `PASSWORD_POLICY` with `details.failures`, see `SECURITY-ARCHITECTURE.md`). No response other than `generate` holds a password; none holds a hash. No email is sent: the administrator hands the password over.
+Every route below needs the signed-in user's **web session**: a personal access token gets 403 `WEB_SESSION_REQUIRED`. All need `users:write`. The password routes (`POST /users`, `PUT /users/:id/password`, `POST /users/password/generate`, `/unlock`, `/require-password-change`) answer 404 while password sign-in is off; `POST /users/invitations` answers 404 while neither Google nor Microsoft is configured. A password set here must meet the policy (400 `PASSWORD_POLICY` with `details.failures`, see `SECURITY-ARCHITECTURE.md`). No response other than `generate` holds a password; none holds a hash. No email is sent: the administrator hands the password over.
 
 | Route | Body | Result |
 |---|---|---|
@@ -1061,6 +1062,9 @@ Remove email from allowlist.
 | `profile.displayName` | string \| null | User's display name override |
 | `profile.useProviderImage` | boolean | Whether to use OAuth provider's profile image |
 | `profile.customImageUrl` | string \| null | Custom profile image URL |
+| `defaultProvider` | string | Optional. Preferred LLM provider |
+| `notifications.browser` / `.email` / `.sms` | boolean | Optional. Notification channels |
+| `dataAgent.activityLogOpen` | boolean | Optional. The activity log under the Data Agent's activity line is open (DA5.2, #472). Absent means closed; the web app also keeps a browser copy while settings load |
 | `updatedAt` | string | ISO 8601 timestamp of last update |
 | `version` | number | Version number for optimistic concurrency control |
 
@@ -1095,7 +1099,7 @@ Remove email from allowlist.
 }
 ```
 
-**Note:** This replaces the entire settings object. Use PATCH for partial updates.
+**Note:** This replaces the entire settings object: an optional object left out (`notifications`, `dataAgent`) is removed. Use PATCH for partial updates.
 
 ---
 
@@ -1106,6 +1110,13 @@ Remove email from allowlist.
 ```json
 {
   "theme": "dark"
+}
+```
+
+or, to remember that the Data Agent's activity log is open:
+```json
+{
+  "dataAgent": { "activityLogOpen": true }
 }
 ```
 
@@ -1133,7 +1144,7 @@ If-Match: 1
 - Returns **409 Conflict** if version mismatch detected
 - Prevents lost updates in concurrent scenarios
 
-**Note:** This performs a shallow merge with existing settings.
+**Note:** Top-level keys replace the stored ones; the nested objects `profile`, `notifications` and `dataAgent` merge key by key, so `{ "dataAgent": { "activityLogOpen": true } }` changes that one key and keeps every other setting. A key absent from the body keeps its stored value.
 
 ---
 
@@ -1179,6 +1190,8 @@ Get system-wide settings.
 **Requires:** `system_settings:write` permission (Admin only)
 
 Replace all system settings.
+
+`auth.password.enabled` cannot be changed here or by `PATCH`: a value that differs from the stored one is refused with 400 `USE_SIGN_IN_METHOD_ROUTE`; an absent or equal value keeps the stored one. Use [`PUT /admin/auth/password-sign-in`](#put-adminauthpassword-sign-in).
 
 **Request Body:**
 ```json
@@ -2179,7 +2192,9 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 
 | Method | Path | Permission | Notes |
 |--------|------|------------|-------|
-| GET | `/semantic-models`, `/semantic-models/:id` | `semantic_models:read` | Each model carries `specVersion`, `specValid`, `specProblems` (`[{ pointer, message }]`) and `specValidatedAt`; all `null` before the first validation. `GET /semantic-models/:id` also returns `lastRun: { id, outcome, failedTables } \| null` and `failedTables: [{ table, reasonCode, message, runId }]` (outstanding failed tables of all completed runs, SMQ.16) |
+| GET | `/semantic-models`, `/semantic-models/:id` | `semantic_models:read` | Each model carries `specVersion`, `specValid`, `specProblems` (`[{ pointer, message }]`) and `specValidatedAt`; all `null` before the first validation. `GET /semantic-models/:id` also returns `lastRun: { id, outcome, failedTables } \| null` and `failedTables: [{ table, reasonCode, message, runId }]` (outstanding failed tables of all completed runs, SMQ.16). Both carry `hasGenerationContext` (SMS.1), never the context text |
+| GET | `/semantic-models/:id/context` | `semantic_models:read` | SMS.1: 200 `{ semanticModelId, context (string or null), length, createdBy: { id, name } \| null, updatedBy: { id, name } \| null, updatedAt, modelVersion }`; 404 unknown model. The generation context every AI run on the model reads with the run instructions; a model created by `POST /semantic-models/runs` starts with the run's `instructions` |
+| PUT | `/semantic-models/:id/context` | `semantic_models:write` | SMS.1: body `{ context }` (at most 8,000 characters, trimmed; `""` clears it). `If-Match` model version required: 428 absent, 409 `MODEL_VERSION_STALE`, 400 unreadable or a body over the limit. 200 the GET shape plus `changed`; a change raises `modelVersion`, the same text changes nothing. Audited `semantic_model.context_updated` (`semanticModelId`, `source`, `length`, `previousLength`, `cleared`, `modelVersion`); the text is never logged or audited |
 | PATCH | `/semantic-models/:id` | `semantic_models:write` | A `model` body runs the structural checks first: 422 `{ message: "Semantic model validation failed", details: { fatalIssues, warnings } }`. Then it is normalized and validated: 422 `OSSIE_SCHEMA_INVALID` with `details: { specVersion, problems: [{ pointer, message }], truncated }`. Nothing is saved on either. A success response adds `validation.normalization` |
 | POST | `/semantic-models/validate` | `semantic_models:write` | 200 `{ isValid, fatalIssues, fixedIssues, warnings, specVersion, specValid, problems, truncated, normalization }`; saves nothing |
 | GET | `/semantic-models/:id/yaml` | `semantic_models:read` | 200 `{ yaml, name, specVersion, specValid, problems }`; the YAML editor's read. Delegates to the export code (stored 0.1.1 shape) and is not refused when the document does not conform. Not audited |
@@ -2272,8 +2287,10 @@ Review state of datasets, fields, relationships and metrics; spec: [`SEMANTIC-MO
 | GET | `/semantic-models/:id/elements?kind=&status=&check=&origin=&q=&dataset=&page=&pageSize=` | `semantic_models:read` | 200 `{ items, total, page, pageSize, totalPages, modelVersion }`; 50 per page, at most 100. Item: `id, kind, key, name, dataset, summary, origin, reviewStatus, checkStatus, reasonCode, evidence, inModel, editedByUser, decidedByUserId, decidedAt, runId, updatedAt`; a dataset item also has `reviewCounts { total, needs_review, accepted, rejected }` for the dataset and its fields (SMQ.12). `check` and `origin` (SMQ.13) take one value or a comma list (`check=inconclusive,failed,not_checked`, `origin=inferred,model_suggested`). `q` matches the key, a metric's question (SMQ.11), a dataset's or field's name, display name, description or synonyms (a matching field also finds its dataset, SMQ.12), and the datasets and columns a relationship joins (SMQ.13). A relationship's `summary` also carries `cardinality` and `note` (its `ai_context`) |
 | GET | `/semantic-models/:id/elements/summary` | `semantic_models:read` | 200 `{ modelVersion, total, needs_review, accepted, rejected, checks: { passed, failed, inconclusive, not_checked }, byKind: { dataset, field, relationship, metric } }`, each kind with the same counts |
 | PATCH | `/semantic-models/:id/elements/:elementId` | `semantic_models:write` | Body `{ reviewStatus: needs_review\|accepted\|rejected }`; 200 `{ changed, modelVersion, keys, element }`. Reject removes the element from the document and keeps it as a proposal; accept restores it at its old index. 404 unknown element |
-| POST | `/semantic-models/:id/elements/bulk` | `semantic_models:write` | Body `{ action: accept\|reject\|delete_rejected, kind?, ids? (1-1000), filter?: { status, check, origin, q, dataset } }`; 200 `{ changed \| deleted, modelVersion, keys }`. All or nothing. `accept` with a filter and no ids accepts only `check_status: passed` |
+| POST | `/semantic-models/:id/elements/bulk` | `semantic_models:write` | Body `{ action: accept\|reject\|delete_rejected\|add_synonyms, kind?, ids? (1-1000), filter?: { kind, reviewStatus, status, check, origin, q, dataset }, includeFailedChecks?, dryRun? }`. `kind` (top level or in `filter`, not both) and `filter.reviewStatus` take one value or an array. `filter.dataset` matches the dataset, its fields and metrics and the relationships that touch it; narrow with `kind: [dataset, field]`. 200 `{ dryRun: false, changed, modelVersion, keys, counts, excluded }` (accept, reject) or `{ deleted, modelVersion, keys }` (delete_rejected). All or nothing. **Filtered accept** (no ids, #466): takes rows in `filter.reviewStatus` (default `needs_review`), never a rejected row nor a field or metric that left the model with a rejected dataset; by default only rows with no failed check (relationships and metrics: `passed`; datasets and fields, which have no check: `passed` or `not_checked`); `includeFailedChecks: true` (accept only) also takes `failed`, `inconclusive` and unchecked rows. `counts { dataset, field, relationship, metric, total }` are the rows changed; `excluded { failedChecks, rejected }` the rows in scope left as they are. **`dryRun: true`** (accept, reject): 200 `{ dryRun: true, modelVersion, counts, excluded }`, nothing written or audited; `If-Match` optional, a stale one is 409 `MODEL_VERSION_STALE`; the counts equal those of the applied call on the same version (a dry run does not check references, so the applied call can still answer 409 `ELEMENT_REFERENCED`). Audit meta of a bulk change adds `counts`, `excluded`, `includeFailedChecks`. **`add_synonyms`** (SMS.4): body `{ action: "add_synonyms", items: [{ elementId, synonyms: string[] (1-10, 1-100 characters) }] (1-200) }` and nothing else; `If-Match` required (428, 409 `MODEL_VERSION_STALE`). Appends each synonym to the field in the model document unless it equals (case, spaces, underscores and hyphens ignored) the raw field name, an existing synonym or an earlier one (`duplicates`), keeping at most 10 per field (`overCap`); one transaction, structural and Ossie checks (422), model version raised once; each changed field is marked edited (`editedByUser`), its review status unchanged. 200 `{ action: "add_synonyms", changed, modelVersion, keys, counts, synonyms: { requested, added, duplicates, overCap }, fields: [{ elementId, key, added, synonyms }] }`; nothing new: `changed: 0`, no write. All or nothing: 404 `ELEMENT_NOT_FOUND`, 400 `NOT_A_FIELD`, 409 `ELEMENT_NOT_IN_MODEL` (rejected or not in the document). Audited `semantic_model.element_reviewed` with action `add_synonyms`, ids, keys and counts; never a synonym |
 | POST | `/semantic-models/:id/elements/:elementId/recheck` | `semantic_models:write` | SMQ.13: run the relationship proof (SMQ.7) again on the relationship as stored now (in the document, or a rejected proposal's fragment), read-only against the warehouse. 200 `{ element, modelVersion }`: new `checkStatus`, `reasonCode` and `evidence` (counts and ratios, plus `recheckedAt`); the proof's cardinality and check status go into the relationship's Knecta extension. Never moves the relationship in or out of the model and never changes a review decision. A statement that cannot run gives `inconclusive` with its reason (`timeout`, `permission_denied`, `query_failed`, ...). `If-Match` required; 400 `NOT_A_RELATIONSHIP`; 404 unknown element; 409 `ELEMENT_NOT_FOUND_IN_MODEL`. Audited `semantic_model.relationship_rechecked` (ids, key, outcome, reason code, statement count, ms) |
+| POST | `/semantic-models/:id/elements/:elementId/suggestions` | `semantic_models:write` | SMS.2: AI suggestions for one dataset or field; never writes the model or the element and never queries the warehouse. Body `{ target: synonyms\|description, mode? (grounded\|creative, default grounded), context? (≤ 8,000; used instead of the saved generation context for this request only, `""` for none), count? (1-8) }`. 200 `{ suggestions: [{ text, kind: grounded\|creative, reason, conflict?: { kind: dataset\|field, name, matchedOn: name\|label\|synonym } }], contextUsed: model\|override\|none, traceId }`. Synonyms at most 8 (default 8); descriptions 3 alternatives. Creative mode adds `creative` suggestions after the grounded ones, never instead of them. Code drops duplicates of the existing synonyms, the raw name and each other, and sets `conflict` when another field (for a dataset: another dataset) already uses the synonym as its name, label or synonym (shown disabled). Input: names, labels, type, description, synonyms, stored profile counts, at most `semanticModel.profiling.maxSampleValues` stored sample values, neighbouring field names and the context. One call on the `suggest` phase of `agentConfigs.semanticModel` (creative: temperature +0.4, capped at 1, when the model takes one), traced in `llm_traces` with `semantic_model_id` (`traceId`). 400 bad body or `SUGGESTIONS_NOT_SUPPORTED` (relationship, metric); 404 unknown model or element; 409 `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`; 429 over 30 per user per minute (`details.retryAfterSeconds`); 502 `SUGGESTIONS_FAILED`, `SUGGESTIONS_INVALID_RESPONSE`. Audited `semantic_model.suggestions_requested` (`semanticModelId`, `elementId`, `elementKind`, `target`, `mode`, `contextUsed`, `traceId`, `outcome`, `count`, `conflicts`); never the prompt, context, suggestions or sample values |
+| POST | `/semantic-models/:id/suggestions/synonyms` | `semantic_models:write` | SMS.4: synonym suggestions for many fields in one request; never writes the model or an element. Body `{ elementIds?: uuid[] (1-200 field elements, with or without synonyms), datasets?: string[] (only fields of these datasets), mode? (grounded\|creative, default grounded), context? (≤ 8,000, this request only), countPerField? (1-8, default 5) }`. Without `elementIds`: every field in the model, not rejected, with no synonym; at most 200 (`truncated: true` when more matched). Grouped by dataset, batches of at most min(40, `semanticModel.describe.columnsPerCall`) fields, two at a time, one call each on the `suggest` phase, traced (`traceIds`). Same dedupe and conflict rules as one element. 200 `{ items: [{ elementId, dataset, field, suggestions: [{ text, kind, reason, conflict? }] }], skipped: [{ elementId?, dataset, field?, reason: not_found\|not_a_field\|not_in_model\|dataset_not_found\|llm_error\|invalid_response }], contextUsed, traceIds, truncated, batches, fieldCount }`: a failed batch lists its fields in `skipped` and the rest go on. 400 bad body; 404 unknown model; 409 `MODEL_EMPTY`; 429 over 5 bulk requests per user per minute (separate from the 30 of one element); 502 `SUGGESTIONS_FAILED` when every batch failed. One audit entry `semantic_model.suggestions_requested` per request (`bulk: true`, `outcome` ok\|partial\|failed, `fieldCount`, `datasetCount`, `batches`, `failedBatches`, `skippedCount`, `truncated`, `count`, `conflicts`, `traceIds`); never text. Save the chosen ones with `elements/bulk` action `add_synonyms` |
 
 Errors on change: 409 `ELEMENT_REFERENCED` with `details.conflicts` (the referencing keys) when a rejection would leave a dangling reference; 409 `ELEMENT_CONFLICT` (parent missing) when a restore needs an element not in the model; 422 `MODEL_INVALID` or `OSSIE_SCHEMA_INVALID` when the resulting document is not valid; nothing is saved. Each change is audited `semantic_model.element_reviewed` (ids, at most 50 keys, counts). A `PATCH /semantic-models/:id` that changes a relationship's datasets, columns or cardinality sets its `checkStatus` to `not_checked` (evidence `{ joinEdited: true }`) until the proof runs again (SMQ.13).
 
@@ -2283,12 +2300,12 @@ Regenerate datasets, retry failed tables or add new tables of an existing model 
 
 | Method | Path | Permission | Notes |
 |--------|------|------------|-------|
-| POST | `/semantic-models/:id/runs` | `semantic_models:generate` | Body `{ scope: datasets\|failed_tables\|new_tables, datasets? (1-200 names; required for datasets), tables? (1-200 schema.table; required for new_tables, optional for failed_tables), instructions? (≤ 2000), includeMetrics? (default false) }`; optional `If-Match`. 201 the run (same shape as `GET /semantic-models/runs/:runId`, `status: pending`, `semanticModelId` set, `plan: { kind: "regeneration", scope, datasets, tables, includeMetrics, baseModelVersion }`). Execute it with `POST /semantic-models/runs/:runId/stream`. 409 `MODEL_EMPTY`, `MODEL_VERSION_STALE`, `RUN_IN_PROGRESS` (`details.runId`), `NO_FAILED_TABLES`, `TABLES_IN_MODEL` (`details.keys`); 400 `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES` (`details.keys`); 404 unknown model |
+| POST | `/semantic-models/:id/runs` | `semantic_models:generate` | Body `{ scope: datasets\|failed_tables\|new_tables, datasets? (1-200 names; required for datasets), tables? (1-200 schema.table; required for new_tables, optional for failed_tables), instructions? (≤ 2000), includeMetrics? (default false), contextMode? (model\|override, default model), context? (≤ 8000; required with override, refused otherwise), saveContext? (default false; only with override) }`; optional `If-Match`. `model` reads the saved generation context, `override` reads `context` for this run only, and `saveContext` also saves it to the model (audited `semantic_model.context_updated`, raises the model version). The run's `instructions` holds the context, a blank line, then the one-off instructions; without a context, the instructions unchanged. 201 the run (same shape as `GET /semantic-models/runs/:runId`, `status: pending`, `semanticModelId` set, `plan: { kind: "regeneration", scope, datasets, tables, includeMetrics, baseModelVersion }`). Execute it with `POST /semantic-models/runs/:runId/stream`. 409 `MODEL_EMPTY`, `MODEL_VERSION_STALE`, `RUN_IN_PROGRESS` (`details.runId`), `NO_FAILED_TABLES`, `TABLES_IN_MODEL` (`details.keys`); 400 `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES` (`details.keys`); 404 unknown model |
 | GET | `/semantic-models/:id/drift` | `semantic_models:read` | 200 `{ semanticModelId, modelVersion, checkedAt, status: checked\|partial\|inconclusive, schemas, newTables[{ table, type, previouslyFailed }], removedTables[{ dataset, table }], newColumns[{ dataset, table, column, dataType }], removedColumns[{ dataset, table, field, column }], changedTypes[{ dataset, table, field, column, modelType, liveType }], inconclusiveTables[{ dataset, table, reasonCode }], uncheckedFields, counts, failedTables }`. Read-only catalog reads, no model call, no values; 409 `MODEL_EMPTY` |
 | GET | `/semantic-models/:id/elements/:elementId` | `semantic_models:read` | 200 the element row with `fragment` (as in the model, or a rejected element's stored fragment), `regeneratedProposal: { runId, fragment } \| null` and `modelVersion`. List items also carry `regeneratedProposal: { runId, summary } \| null` |
 | POST | `/semantic-models/:id/elements/:elementId/proposal` | `semantic_models:write` | `If-Match` required. Body `{ action: apply\|dismiss }`; 200 `{ action, modelVersion, element }`. `apply` puts the regenerated version in the model (row `accepted`, not edited); `dismiss` keeps the model. 409 `NO_PROPOSAL`, `ELEMENT_CONFLICT`, `MODEL_VERSION_STALE`; 422 `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`; audited `semantic_model.element_reviewed` (`apply_proposal` / `dismiss_proposal`) |
 
-Merge rules: an accepted or edited element is never overwritten (a different regenerated version becomes its `regeneratedProposal`); an unedited `needs_review` element is replaced; a rejected element stays rejected; new elements arrive `needs_review`; a field not produced again is flagged `no_longer_generated`; a field whose column disappeared is kept and flagged `column_missing`; elements and relationships of datasets outside the scope are never touched. The run report adds a `regeneration` block (scope, merge counts, element ids per outcome, `outOfDateOntologies: [{ id, name }]` whose `source_model_hash` no longer matches). Run creation is audited `semantic_models:run:create`, the merge `semantic_models:run:merge` (ids and counts only).
+Merge rules: an accepted or edited element is never overwritten (a different regenerated version becomes its `regeneratedProposal`); an unedited `needs_review` element is replaced; a rejected element stays rejected; new elements arrive `needs_review`; a field not produced again is flagged `no_longer_generated`; a field whose column disappeared is kept and flagged `column_missing`; elements and relationships of datasets outside the scope are never touched. The run report adds a `regeneration` block (scope, merge counts, element ids per outcome, `outOfDateOntologies: [{ id, name }]` whose `source_model_hash` no longer matches). Run creation is audited `semantic_models:run:create` (with `contextMode`, `contextLength`, `contextSaved`), the merge `semantic_models:run:merge` (ids and counts only).
 
 #### Domains (SMQ.19)
 
@@ -2327,18 +2344,21 @@ Business domains of a model and the domain of each dataset; spec: [`SEMANTIC-MOD
 {
   "domains": [
     { "name": "Sales", "status": "accepted" },
-    { "name": "People", "previousName": "Human resources", "description": "Employees, departments and pay." }
+    { "name": "People", "previousName": "Human resources", "description": "Employees, departments and pay." },
+    { "name": "Purchasing", "description": "Vendors and purchase orders.", "origin": "ai" }
   ],
   "assignments": [
     { "dataset": "build_version", "domain": null },
-    { "dataset": "employee", "domain": "People" }
+    { "dataset": "employee", "domain": "People" },
+    { "dataset": "vendor", "domain": "Purchasing", "reason": "Vendors are who the company buys from." }
   ]
 }
 ```
 
 - `previousName` renames a domain; its datasets follow. A domain of the model that is not listed is removed, and its datasets become unassigned unless the body assigns them elsewhere (that is a merge). A dataset not listed keeps its domain.
-- A new domain gets origin `user` and status `edited`. A domain whose name or description changed becomes `edited` and keeps its origin. `status: "accepted"` accepts an unchanged `suggested` domain; no other status value has an effect.
+- A new domain gets origin `user` and status `edited`. With `origin: "ai"` (a suggested domain the user applies) it gets origin `ai` and status `accepted`. `origin` takes no other value on a new domain, and on an existing domain it must equal the stored origin (it is then ignored): anything else is a 422 `DOMAINS_INVALID` problem. A domain whose name or description changed becomes `edited` and keeps its origin. `status: "accepted"` accepts an unchanged `suggested` domain; no other status value has an effect.
 - Names are unique without regard to letter case, at most 60 characters; descriptions at most 300. An assignment names a dataset of the model and a domain of the list, or `null`.
+- An assignment may carry a `reason` (trimmed, at most 200 characters, longer is a 422 problem). When the assignment sets a domain, it is stored as the dataset's reason, also when the dataset stays in its domain. Without one, a dataset that moves keeps no reason and one that stays keeps the reason it had. A reason next to `"domain": null` is ignored.
 - A body that changes nothing writes nothing and returns the current version. A change bumps `modelVersion`; no element row changes.
 
 `POST /semantic-models/:id/domains/suggest` takes an optional body `{ "llmProvider": "openai" }` (the default provider when omitted). It runs the suggestion of a generation run on the stored model and saves nothing; apply what you keep with `PUT`:
@@ -2864,6 +2884,14 @@ The caller's own chats, paginated. Benchmark trial chats (`benchmark_id` set) an
 
 `lastAnswer` (HOME.8) is the outcome of the chat's last assistant message, or `null` for a chat with no answer yet. It has the same shape and rules as `recentChats[].lastAnswer` of [`GET /home/summary`](#get-homesummary) (`status`: `running`, `answered`, `cannot_answer`, `clarification`, `failed`; `mode`: `standard` or `deep_research`; `verified`; `caveatCount`). It is derived from the message's status and metadata only; neither the message text nor its metadata is returned. The last answers of the whole page are read in the same query as the chats (no query per chat).
 
+#### Activity events and the model call time limit (DA5.1)
+
+Specified in [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 11.
+
+- **Stream.** The stream sends `activity` events: `{ "type": "activity", "phase": "router", "kind": "llm_field", "detail": { "callIndex": 0, "field": "route", "summary": "simple" }, "atMs": 812 }`, with `subQuestionId` inside a Deep research sub-question. Kinds: `context_read`, `datasets_found`, `joins_resolved`, `examples_matched`, `llm_sent`, `llm_first_token`, `llm_thinking`, `llm_field`, `llm_slow`, `llm_retry`, `llm_timeout`, and in Deep research `concept_lookup`, `data_located`, `combine_started`, `corroboration_checked`. `detail` holds names, counts, enum values and timings, never SQL text or a value. Off with `dataAgent.activity.enabled: false`.
+- **Time limit.** When a model call's last attempt passes `dataAgent.llm.callTimeoutSeconds`, the stream sends `activity` `llm_timeout`, then `message_error` `{ "code": "llm_timeout", "phase": "router", "message": "The model did not reply within 120 s while understanding the question. No answer was produced. Please try again." }`; the message is stored `failed` with `metadata.error` and `metadata.reason` `llm_timeout`, `failedPhase` and `limitSeconds`.
+- **Stored.** `metadata.activity` (at most 200 events) on a finished message, for the owner only: not on benchmark trials, not in `GET /data-agent/share/:shareToken`, not in the MCP `ask_question` result.
+
 #### Deep research (DA4.15)
 
 Specified in [`docs/specs/DATA_AGENT_RESEARCH.md`](specs/DATA_AGENT_RESEARCH.md) (section 2, "Research graph as built"; events in section 5).
@@ -2875,7 +2903,7 @@ Specified in [`docs/specs/DATA_AGENT_RESEARCH.md`](specs/DATA_AGENT_RESEARCH.md)
 - **Share view.** A shared research message keeps `mode` and `research.brief` (interpretation, concepts, sub-question texts, `noData`) and `research.report` (answer, findings without ids, unanswered, assumptions, `stoppedBy`), with the evidence stripped as for a Standard message.
 
 #### GET /data-agent/chats/:chatId/messages/:messageId/traces
-Returns the stored LLM calls of one assistant message as a JSON array, ordered by `callIndex`. Only the chat's owner can read them (404 otherwise). Each trace has `phase`, `callIndex`, `stepId`, `purpose`, `provider`, `model`, `temperature`, `reasoningEffort` (the effort sent for the call, or null), `structuredOutput`, `promptMessages`, `responseContent`, `toolCalls`, `promptTokens`, `completionTokens`, `totalTokens`, `startedAt`, `completedAt`, `durationMs`, `timeToFirstTokenMs` (set for streamed calls) and `error`. Prompts contain what the model was shown, which includes value-index values and schema text, so treat the response as sensitive.
+Returns the stored LLM calls of one assistant message as a JSON array, ordered by `callIndex`. Only the chat's owner can read them (404 otherwise). Each trace has `phase`, `callIndex`, `stepId`, `purpose`, `provider`, `model`, `temperature`, `reasoningEffort` (the effort sent for the call, or null), `structuredOutput`, `promptMessages`, `responseContent`, `toolCalls`, `promptTokens`, `completionTokens`, `totalTokens`, `startedAt`, `completedAt`, `durationMs`, `timeToFirstTokenMs` (set for streamed calls), `error` and `reasoningSummary` (DA5.1: the provider's reasoning summary, only with `dataAgent.activity.reasoningSummary.enabled`, else null). A streaming fallback or a call that took more than one request is noted at the end of `purpose` (`[stream_fallback=not_streamed attempts=2]`). Prompts contain what the model was shown, which includes value-index values and schema text, so treat the response as sensitive.
 
 #### GET /data-agent/ontologies/:id/starter-questions
 Questions a new chat on the ontology can start with (DA4.22). Built in code, no model call; never a value of a field.
@@ -3765,7 +3793,7 @@ Deployed version information. The git commit is the version; there is no product
 - 403 Forbidden - Missing `system_settings:read`
 
 #### GET /admin/auth-status
-The deployment's sign-in configuration, read-only (epic #381, AUTH.10). Shown on the Authentication admin page (`/admin/settings/authentication`).
+The deployment's sign-in configuration (this route only reads) (epic #381, AUTH.10). Shown on the Authentication admin page (`/admin/settings/authentication`).
 
 **Requires:** `system_settings:read` permission (Admin)
 
@@ -3774,19 +3802,20 @@ The deployment's sign-in configuration, read-only (epic #381, AUTH.10). Shown on
 {
   "data": {
     "methods": {
-      "password": { "enabled": true, "variable": "AUTH_PASSWORD_ENABLED" },
+      "password": { "enabled": true, "setting": true, "forced": false, "canSwitch": false },
       "google": { "enabled": true, "variable": "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET" },
       "microsoft": { "enabled": false, "variable": "MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET" }
     },
-    "users": { "total": 12, "withPassword": 5, "withSso": 8, "locked": 1, "mustChange": 2 },
+    "users": { "total": 12, "withPassword": 5, "withSso": 8, "locked": 1, "mustChange": 2, "passwordOnly": 3 },
     "initialAdmin": { "email": "admin@example.com", "method": "password", "state": "set_up" }
   },
   "meta": { "timestamp": "2026-12-21T12:00:00.000Z" }
 }
 ```
 
-- `methods.*.enabled`: the password method follows `AUTH_PASSWORD_ENABLED`; Google and Microsoft are on when both their client id and secret are set. `variable` names what switches each one; the methods are environment variables, not settings.
-- `users`: `total` users; `withPassword` users with a password; `withSso` users with a Google or Microsoft identity (a user can count in both); `locked` passwords locked now (`locked_until` in the future); `mustChange` passwords that must be changed at next sign-in.
+- `methods.password`: `enabled` is the effective state; `setting` is the stored `auth.password.enabled`; `forced` is true when no single sign-on provider is configured; `canSwitch` is true only when the caller is the super administrator.
+- `methods.google`, `methods.microsoft`: on when both their client id and secret are set; `variable` names them.
+- `users`: `total` users; `withPassword` users with a password; `passwordOnly` users with a password and no single sign-on identity; `withSso` users with a Google or Microsoft identity (a user can count in both); `locked` passwords locked now (`locked_until` in the future); `mustChange` passwords that must be changed at next sign-in.
 - `initialAdmin`: `email` is `INITIAL_ADMIN_EMAIL` (lower case) or `null`; `method` is `INITIAL_ADMIN_AUTH` (`sso` or `password`); `state` is `not_created` (no user with that email yet), `temporary_password` (the user's password must still be changed) or `set_up`.
 
 Never returns a password, a hash or any credential row; counts come from the credential service.
@@ -3794,6 +3823,32 @@ Never returns a password, a hash or any credential row; counts come from the cre
 **Error Cases:**
 - 401 Unauthorized - No valid token
 - 403 Forbidden - Missing `system_settings:read`
+
+#### PUT /admin/auth/password-sign-in
+Switch email and password sign-in on or off.
+
+**Requires:** `system_settings:write`, the signed-in user's web session, and the caller must be the super administrator (the active user with the Admin role whose email equals `INITIAL_ADMIN_EMAIL`, case-insensitive).
+
+**Request:**
+```json
+{ "enabled": true }
+```
+
+**Response (200):**
+```json
+{ "data": { "enabled": true, "effective": true, "forced": false } }
+```
+`enabled` is the stored setting, `effective` the setting or forced on, `forced` true when no single sign-on provider is configured. Existing sessions are not revoked; once off, the password routes answer 404.
+
+**Error Cases:**
+- 400 - Body is not `{ enabled: boolean }`
+- 403 `WEB_SESSION_REQUIRED` - Called with a personal access token
+- 403 `SUPER_ADMIN_REQUIRED` - The caller is not the super administrator
+- 403 - Missing `system_settings:write`
+- 409 `NO_OTHER_SIGN_IN_METHOD` - Turning off while no single sign-on provider is configured
+- 409 `WOULD_LOCK_OUT_SUPER_ADMIN` - Turning off while the caller has no single sign-on identity
+
+Audit: `auth.password_sign_in_switched` (`enabled`, `previous`), when the value changes.
 
 ---
 
@@ -3850,6 +3905,10 @@ Never returns a password, a hash or any credential row; counts come from the cre
 | `ACCOUNT_LOCKED` | 423 | Password sign-in is locked; `details.retryAfterSeconds` |
 | `PASSWORD_POLICY` | 400 | The password fails the policy; `details.failures` (`too_short`, `too_long`, `common`, `same_as_email`, `same_as_current`) and `details.minLength` |
 | `USE_CHANGE_PASSWORD` | 400 | An administrator used the set-password route on their own account |
+| `SUPER_ADMIN_REQUIRED` | 403 | Only the super administrator may switch password sign-in |
+| `NO_OTHER_SIGN_IN_METHOD` | 409 | Password sign-in cannot be turned off: no single sign-on provider |
+| `WOULD_LOCK_OUT_SUPER_ADMIN` | 409 | Password sign-in cannot be turned off: the super administrator has no single sign-on identity |
+| `USE_SIGN_IN_METHOD_ROUTE` | 400 | A system-settings write tried to change `auth.password.enabled` |
 | `INVALID_ROLE` | 400 | Unknown role in `POST /users` or `POST /users/invitations` |
 | `USER_EXISTS` | 409 | A user (or invitation) with this email exists |
 | `NO_PASSWORD` | 409 | Unlock or require-password-change on a user without a password |

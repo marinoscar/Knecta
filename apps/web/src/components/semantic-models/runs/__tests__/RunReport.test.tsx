@@ -390,3 +390,49 @@ describe('run report helpers', () => {
     expect(formatDuration(3_780_000)).toBe('1 h 3 min');
   });
 });
+
+describe('RunReportTab domains section (SMQ.21)', () => {
+  const withDomains = (domains: any) => run({ report: { ...CLEAN_REPORT, ...(domains ? { domains } : {}) } as any });
+
+  it('shows counts and a link to the Domains tab for the latest run', async () => {
+    serve([withDomains({ answer: 'suggested', suggested: 5, fromSchema: 3, fromAi: 2, unassignedDatasets: 1, droppedNames: 0 })]);
+    renderTab();
+    const section = (await screen.findByRole('heading', { name: 'Domains' })).closest('section')!;
+    const text = section.textContent;
+    expect(text).toContain('Suggested5');
+    expect(text).toContain('From the database schema3');
+    expect(text).toContain('Suggested by AI2');
+    expect(text).toContain('Datasets left unassigned1');
+    expect(within(section).getByRole('link', { name: 'Open domains' })).toHaveAttribute('href', '/semantic-models/model-1/domains');
+    expect(screen.queryByText(/could not suggest domains/)).not.toBeInTheDocument();
+  });
+
+  it('says the schemas were used on a fallback, with a review row that opens the tab', async () => {
+    serve([withDomains({ answer: 'schema_only', suggested: 2, fromSchema: 2, fromAi: 0, unassignedDatasets: 0, droppedNames: 0, fallback: 'llm_error' })]);
+    renderTab();
+    expect((await screen.findAllByText(/The AI could not suggest domains, so the database schemas were used\./)).length).toBeGreaterThan(0);
+    expect(screen.getByText('The domains come from the database schemas')).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'Open domains' }).length).toBeGreaterThan(0);
+  });
+
+  it('says no domains were suggested when the step failed', async () => {
+    serve([withDomains({ answer: 'failed', suggested: 0, fromSchema: 0, fromAi: 0, unassignedDatasets: 4, droppedNames: 0 })]);
+    renderTab();
+    expect(await screen.findByText('No domains were suggested')).toBeInTheDocument();
+  });
+
+  it('shows a skipped step as one sentence with no link', async () => {
+    serve([withDomains({ answer: 'skipped', suggested: 0, fromSchema: 0, fromAi: 0, unassignedDatasets: 0, droppedNames: 0, skippedReason: 'unknown_error' })]);
+    renderTab();
+    const section = (await screen.findByRole('heading', { name: 'Domains' })).closest('section')!;
+    expect(within(section).getByText(/^No domains were suggested\./)).toBeInTheDocument();
+    expect(within(section).queryByRole('link', { name: 'Open domains' })).not.toBeInTheDocument();
+  });
+
+  it('has no Domains section for an older report', async () => {
+    serve([withDomains(null)]);
+    renderTab();
+    await screen.findByRole('heading', { level: 2, name: /^Run of/ });
+    expect(screen.queryByRole('heading', { name: 'Domains' })).not.toBeInTheDocument();
+  });
+});

@@ -1,11 +1,12 @@
 import request from 'supertest';
 import { createHash } from 'crypto';
-import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { TestContext, createTestApp, closeTestApp } from '../helpers/test-app.helper';
 import { resetPrismaMock } from '../mocks/prisma.mock';
 import { setupBaseMocks, setupMockUser } from '../fixtures/mock-setup.helper';
 import { PasswordHasher } from '../../src/auth/password/password-hasher';
+import { AuthService } from '../../src/auth/auth.service';
+import { PasswordSignInService } from '../../src/auth/password/password-sign-in.service';
 import { LoginRateLimiter } from '../../src/auth/password/login-rate-limit.guard';
 import { UnknownLoginAttempts } from '../../src/auth/password/login-attempts';
 
@@ -44,10 +45,11 @@ describe('Change password and forced change (HTTP)', () => {
     jwt = context.module.get(JwtService);
     sharedHash = await hasher.hash(PASSWORD);
 
-    const config = context.app.get(ConfigService);
-    const original = config.get.bind(config);
-    jest.spyOn(config, 'get').mockImplementation(((key: string, ...rest: any[]) =>
-      key === 'auth.password.enabled' ? passwordEnabled : (original as any)(key, ...rest)) as any);
+    // The effective state of email and password sign-in (#477: the setting,
+    // or forced on without single sign-on), switched per test.
+    jest
+      .spyOn(context.module.get(PasswordSignInService), 'isEnabled')
+      .mockImplementation(async () => passwordEnabled);
   });
 
   afterAll(async () => {
@@ -430,6 +432,44 @@ describe('Change password and forced change (HTTP)', () => {
       pats.push({ id: 'pat-2', userId: forcedId, tokenHash: hashToken(raw), revokedAt: null, expiresAt: new Date(Date.now() + 86_400_000) });
       const res = await request(server()).get('/api/user-settings').set('Authorization', `Bearer ${raw}`).expect(403);
       expect(res.body.code).toBe('PASSWORD_CHANGE_REQUIRED');
+    });
+
+    it('is ignored while password sign-in is off (#477): no pcr, refresh drops it, nothing is blocked', async () => {
+      // A session with pcr from before the switch was turned off.
+      const mine = await signIn(FORCED);
+      expect((jwt.decode(mine.accessToken) as any).pcr).toBe(true);
+      passwordEnabled = false;
+      const auth = { Authorization: `Bearer ${mine.accessToken}` };
+
+      // The guard no longer blocks (the change route would answer 404).
+      await request(server()).get('/api/pat').set(auth).expect(200);
+      await request(server()).post('/api/auth/password/change').set(auth).send({ newPassword: 'x' }).expect(404);
+      const me = await request(server()).get('/api/auth/me').set(auth).expect(200);
+      expect(me.body.data.passwordChangeRequired).toBe(false);
+      expect(me.body.data.password.mustChange).toBe(true);
+
+      // A refresh issues a token without pcr.
+      const refreshed = await request(server())
+        .post('/api/auth/refresh')
+        .set('Cookie', `refresh_token=${mine.refreshToken}`)
+        .expect(200);
+      expect((jwt.decode(accessTokenOf(refreshed)) as any).pcr).toBeUndefined();
+
+      // A new single sign-on session gets no pcr.
+      const user = await context.prismaMock.user.findUnique({ where: { id: forcedId } } as any);
+      const sso = await context.module.get(AuthService).generateFullTokens(user as any);
+      expect((jwt.decode(sso.accessToken) as any).pcr).toBeUndefined();
+
+      // A personal access token of the user works.
+      const raw = `pat_${'ab'.repeat(32)}`;
+      pats.push({ id: 'pat-4', userId: forcedId, tokenHash: hashToken(raw), revokedAt: null, expiresAt: new Date(Date.now() + 86_400_000) });
+      await request(server()).get('/api/user-settings').set('Authorization', `Bearer ${raw}`).expect(200);
+
+      // On again: the mark applies again.
+      passwordEnabled = true;
+      expect((await request(server()).get('/api/pat').set(auth).expect(403)).body.code).toBe('PASSWORD_CHANGE_REQUIRED');
+      const again = await context.module.get(AuthService).generateFullTokens(user as any);
+      expect((jwt.decode(again.accessToken) as any).pcr).toBe(true);
     });
 
     it('a personal access token of a user without a forced change still works', async () => {

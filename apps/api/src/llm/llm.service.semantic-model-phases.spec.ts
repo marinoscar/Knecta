@@ -29,7 +29,7 @@ describe('LlmService semantic model phases', () => {
   it('builds the default model and one per phase', async () => {
     const { models, info } = await service.getSemanticModelPhaseModels('openai', undefined);
     expect(Object.keys(models).sort()).toEqual(
-      ['default', 'describe', 'metrics', 'relationships', 'repair', 'verifier', 'domains'].sort(),
+      ['default', 'describe', 'domains', 'metrics', 'relationships', 'repair', 'suggest', 'verifier'].sort(),
     );
     expect(info.describe.model).toBe('gpt-5.2');
   });
@@ -73,5 +73,41 @@ describe('LlmService semantic model phases', () => {
     expect((models.relationships as ChatAnthropic).thinking?.type ?? 'disabled').toBe('disabled');
     expect(info.relationships.reasoningEffort).toBeNull();
     expect((models.describe as ChatAnthropic).thinking).toEqual({ type: 'adaptive' });
+  });
+
+  describe('suggest phase (SMS.2)', () => {
+    it('a temperature boost raises the resolved temperature, capped at 1', async () => {
+      const grounded = await service.resolveSemanticModelPhaseConfig('openai', { temperature: 0.2 }, 'suggest');
+      expect(grounded.config.temperature).toBe(0.2);
+      const creative = await service.resolveSemanticModelPhaseConfig('openai', { temperature: 0.2 }, 'suggest', { temperatureBoost: 0.4 });
+      expect(creative.config.temperature).toBe(0.6);
+      // gpt-5.2 at effort none sends a temperature
+      expect(creative.info.temperature).toBe(0.6);
+
+      const fromNothing = await service.resolveSemanticModelPhaseConfig('openai', undefined, 'suggest', { temperatureBoost: 0.4 });
+      expect(fromNothing.config.temperature).toBe(0.4);
+      const capped = await service.resolveSemanticModelPhaseConfig(
+        'openai',
+        { phases: { suggest: { temperature: 0.9 } } },
+        'suggest',
+        { temperatureBoost: 0.4 },
+      );
+      expect(capped.config.temperature).toBe(1);
+    });
+
+    it('a model that takes no temperature gets none, boost or not', async () => {
+      const creative = await service.resolveSemanticModelPhaseConfig('openai', { model: 'gpt-6.1' }, 'suggest', { temperatureBoost: 0.4 });
+      expect(creative.info.temperature).toBeUndefined();
+      const model = await service.getChatModel('openai', creative.config);
+      expect(params(model).temperature).toBeUndefined();
+    });
+
+    it('keeps thinking off for the structured suggest call on Anthropic, so the temperature is sent', async () => {
+      const { info } = await service.resolveSemanticModelPhaseConfig('anthropic', { reasoningLevel: 'adaptive' }, 'suggest', {
+        temperatureBoost: 0.4,
+      });
+      expect(info.reasoningEffort).toBeNull();
+      expect(info.temperature).toBe(0.4);
+    });
   });
 });

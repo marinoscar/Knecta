@@ -1,4 +1,5 @@
 import { SystemMessage, HumanMessage } from '@langchain/core/messages';
+import { isLlmTimeoutError } from '../utils/activity';
 import { z } from 'zod';
 import { DataAgentStateType } from '../state';
 import { QuerySpec } from '../types';
@@ -7,7 +8,7 @@ import { buildSqlBuilderPrompt } from '../prompts/sql-builder.prompt';
 import { buildSqlBuilderFollowUpSection } from '../prompts/follow-up.prompt';
 import { NeoOntologyService } from '../../../ontologies/neo-ontology.service';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
-import { DataAgentTracer } from '../utils/data-agent-tracer';
+import { DataAgentTracer, traceStructured } from '../utils/data-agent-tracer';
 import { ChartIntentSchema } from '../charts/build-chart-spec';
 import { applyUsedJoins, joinCheckReport, QueryJoinCheck } from '../utils/join-check';
 import { sqlDialectOf } from '../sql/sql-analysis';
@@ -184,14 +185,14 @@ export function createSqlBuilderNode(
       let lastFailure = 'structured output produced no queries';
       for (let attempt = 1; attempt <= MAX_SQL_BUILDER_ATTEMPTS && querySpecs.length === 0; attempt++) {
         try {
-          const { response } = await tracer.trace<any>(
+          const { response } = await traceStructured<any>(tracer, 
             {
               phase: 'sql_builder',
               purpose: attempt === 1 ? 'query_generation' : 'query_generation_retry',
               structuredOutput: true,
             },
             messages,
-            () => structuredLlm.invoke(messages),
+            structuredLlm,
           );
           nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(response.raw));
           // Null-safe access: response.parsed can be null when structured output fails
@@ -200,6 +201,8 @@ export function createSqlBuilderNode(
             lastFailure = 'structured output produced no queries';
           }
         } catch (invokeError) {
+          // A model call past its time limit ends the answer (DA5.1)
+          if (isLlmTimeoutError(invokeError)) throw invokeError;
           lastFailure = invokeError instanceof Error ? invokeError.message : String(invokeError);
         }
       }
@@ -245,18 +248,19 @@ export function createSqlBuilderNode(
         ];
         let regenerated: QuerySpec[] = [];
         try {
-          const { response } = await tracer.trace<any>(
+          const { response } = await traceStructured<any>(tracer, 
             {
               phase: 'sql_builder',
               purpose: joinFailed ? 'query_generation_join_check_retry' : 'query_generation_requirements_retry',
               structuredOutput: true,
             },
             retryMessages,
-            () => structuredLlm.invoke(retryMessages),
+            structuredLlm,
           );
           nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(response.raw));
           regenerated = normalizeQuerySpecs(response.parsed?.queries);
         } catch (invokeError) {
+          if (isLlmTimeoutError(invokeError)) throw invokeError;
           violations = [
             ...violations,
             `Regeneration failed: ${invokeError instanceof Error ? invokeError.message : String(invokeError)}`,

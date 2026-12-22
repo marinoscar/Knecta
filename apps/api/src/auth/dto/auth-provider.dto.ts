@@ -23,7 +23,7 @@ export class AuthProviderDto {
 export class PasswordSignInDto {
   @ApiProperty({
     example: false,
-    description: 'Whether email and password sign-in is switched on (AUTH_PASSWORD_ENABLED)',
+    description: 'Whether email and password sign-in is on: the auth.password.enabled setting, or forced on without single sign-on',
   })
   enabled!: boolean;
 }

@@ -35,6 +35,8 @@ function fakePrisma() {
         [...credentials.values()].filter((row) => {
           if (where?.mustChange !== undefined && row.mustChange !== where.mustChange) return false;
           if (where?.lockedUntil?.gt && !(row.lockedUntil && row.lockedUntil > where.lockedUntil.gt)) return false;
+          const notProvider = where?.user?.identities?.none?.provider?.not;
+          if (notProvider !== undefined && identities.some((i) => i.userId === row.userId && i.provider !== notProvider)) return false;
           return true;
         }).length,
       ),
@@ -164,15 +166,19 @@ describe('CredentialService', () => {
     await expect(service.mustChange(user.id)).resolves.toBe(true);
   });
 
-  it('countSummary counts passwords, current locks and required changes, never returning a row', async () => {
-    const { prisma, credentials } = fakePrisma();
+  it('countSummary counts passwords, current locks, required changes and password-only users, never returning a row', async () => {
+    const { prisma, credentials, identities } = fakePrisma();
+    // b also has Google; a and c only their `local` identity
+    identities.push({ userId: 'a', provider: 'local', providerSubject: 'a' });
+    identities.push({ userId: 'b', provider: 'local', providerSubject: 'b' });
+    identities.push({ userId: 'b', provider: 'google', providerSubject: 'g-b' });
     const service = new CredentialService(prisma, hasher);
     const now = new Date('2026-12-21T12:00:00Z');
     credentials.set('a', { userId: 'a', passwordHash: 'h', mustChange: true, lockedUntil: null });
     credentials.set('b', { userId: 'b', passwordHash: 'h', mustChange: false, lockedUntil: new Date(now.getTime() + 60_000) });
     credentials.set('c', { userId: 'c', passwordHash: 'h', mustChange: false, lockedUntil: new Date(now.getTime() - 60_000) });
     const summary = await service.countSummary(now);
-    expect(summary).toEqual({ withPassword: 3, locked: 1, mustChange: 1 });
+    expect(summary).toEqual({ withPassword: 3, locked: 1, mustChange: 1, passwordOnly: 2 });
     expect(JSON.stringify(summary)).not.toContain('passwordHash');
     expect(prisma.userCredential.count).toHaveBeenCalledWith({ where: { lockedUntil: { gt: now } } });
   });

@@ -17,6 +17,13 @@
  * SMQ.16: "Regenerate this dataset", "Retry this table" and "Retry failed
  * tables" start a regeneration through `onRegenerate` (the page's flow);
  * rows with a regenerated version waiting carry "New version available".
+ *
+ * SMS.4 (#463): with `semantic_models:write`, a banner "N fields in M datasets
+ * have no synonyms" opens the bulk suggestion dialog. N is counted from the
+ * model document (`synonymCoverage`), so it is current after every write.
+ *
+ * SMS.7 (#494): "Reopen" on an accepted or rejected dataset (here) or field
+ * (in the panel) puts it back to "needs review" with `If-Match`.
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -29,6 +36,7 @@ import {
   CardContent,
   Chip,
   Drawer,
+  IconButton,
   InputAdornment,
   List,
   ListItemButton,
@@ -43,6 +51,9 @@ import { useTheme } from '@mui/material/styles';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import {
   ArrowBack as BackIcon,
+  AutoAwesome as SuggestIcon,
+  Close as CloseIcon,
+  DoneAll as AcceptAllIcon,
   CheckCircleOutline as ReviewedIcon,
   ErrorOutline as FailedIcon,
   HourglassEmpty as WaitingIcon,
@@ -50,14 +61,29 @@ import {
   Search as SearchIcon,
   TableChartOutlined as DatasetIcon,
 } from '@mui/icons-material';
-import { listElements, type ElementPage, type ModelElement } from '../../../services/semanticModelElements';
+import {
+  STALE_VERSION_MESSAGE,
+  isStaleVersion,
+  listElements,
+  reviewElement,
+  writeErrorMessage,
+  type ElementPage,
+  type ModelElement,
+} from '../../../services/semanticModelElements';
 import type { SemanticModelLastRun } from '../../../types';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useBreakpoint, useConfirm, type Column } from '../../../ui';
-import { CodeText, ReviewStatusChip } from './ReviewParts';
+import { CodeText, ReviewStatusChip, decisionMessage } from './ReviewParts';
 import { DatasetDetail, type FailedTable } from './DatasetDetail';
 import { DatasetEditDialog } from './DatasetEditDialog';
+import { AcceptAllDialog } from './AcceptAllDialog';
+import { BulkSynonymsDialog } from './BulkSynonymsDialog';
+import { ContextButton } from '../context/ContextButton';
+import { GenerationContextDialog } from '../context/GenerationContextDialog';
+import { useModelContextInfo } from '../context/modelContextInfo';
+import { synonymCoverage } from './synonymCoverage';
+import { MAX_BULK_SYNONYM_FIELDS } from '../../../services/semanticModelBulkSynonyms';
 import { FieldPanel } from './FieldPanel';
-import { findDataset, isKeyField } from './datasetDocument';
+import { datasetDomain, findDataset, isKeyField } from './datasetDocument';
 import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
 import type { RegenerationTarget } from '../regeneration/RegenerateDialog';
 
@@ -84,6 +110,8 @@ export interface DatasetsReviewTabProps {
   onChanged: () => void;
   /** Load the latest model (after a stale-version answer). */
   onReload: () => void;
+  /** #466: datasets and fields still waiting for review (the summary), for "Accept all (N)"; null while unknown. */
+  waitingCount?: number | null;
 }
 
 /** The dataset name of a failed `schema.table`. */
@@ -125,6 +153,7 @@ export function DatasetsReviewTab({
   onRegenerate,
   onChanged,
   onReload,
+  waitingCount = null,
 }: DatasetsReviewTabProps) {
   const theme = useTheme();
   const { isPhone, isDesktop } = useBreakpoint();
@@ -150,9 +179,24 @@ export function DatasetsReviewTab({
   const [reloadKey, setReloadKey] = useState(0);
   const [editingDataset, setEditingDataset] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  /** SMS.7: a dataset reopen in flight, and the error of the last one. */
+  const [reopening, setReopening] = useState(false);
+  const [reopenError, setReopenError] = useState<{ message: string; stale: boolean } | null>(null);
+  /** #466: the "Accept all" confirmation, for every dataset (`all`) or the open one. */
+  const [acceptAll, setAcceptAll] = useState<'all' | 'dataset' | null>(null);
+  /** SMS.4: the bulk synonym dialog, and the banner hidden for this visit. */
+  const [bulkSynonyms, setBulkSynonyms] = useState(false);
+  const [synonymBannerHidden, setSynonymBannerHidden] = useState(false);
+  /** SMS.4: the context of the bulk request only (null: the model's saved context), as in SuggestionPanel. */
+  const [synonymContext, setSynonymContext] = useState<string | null>(null);
+  const [synonymContextOpen, setSynonymContextOpen] = useState(false);
+  const [synonymAskAgain, setSynonymAskAgain] = useState(0);
+  const contextInfo = useModelContextInfo();
   const dirty = useRef(false);
   const dsRequest = useRef(0);
   const fieldRequest = useRef(0);
+
+  const coverage = useMemo(() => synonymCoverage(document), [document]);
 
   const failedTables: FailedTable[] = useMemo(() => outstanding ?? lastRun?.failedTables ?? [], [outstanding, lastRun]);
   const failedByName = useMemo(() => new Map(failedTables.map((t) => [tableName(t.table), t])), [failedTables]);
@@ -332,6 +376,22 @@ export function DatasetsReviewTab({
     [onChanged, select],
   );
 
+  // A reopen error belongs to the dataset it was about
+  useEffect(() => setReopenError(null), [datasetKey]);
+
+  const reopenDataset = async (row: ModelElement) => {
+    setReopening(true);
+    setReopenError(null);
+    try {
+      await reviewElement(modelId, row.id, 'needs_review', modelVersion);
+      afterWrite(decisionMessage(row.key, 'needs_review'));
+    } catch (err) {
+      setReopenError({ message: writeErrorMessage(err), stale: isStaleVersion(err) });
+    } finally {
+      setReopening(false);
+    }
+  };
+
   const datasetFragment = datasetKey ? findDataset(document, datasetKey) : null;
   const fieldColumns: Column<ModelElement>[] = [
     {
@@ -407,8 +467,72 @@ export function DatasetsReviewTab({
 
   // ---------------------------------------------------------------- columns
 
+  const openAcceptAll = async (scope: 'all' | 'dataset') => {
+    if (!(await guard())) return;
+    setAcceptAll(scope);
+  };
+
+  const openBulkSynonyms = async () => {
+    if (!(await guard())) return;
+    setSynonymContext(null);
+    setBulkSynonyms(true);
+  };
+
+  const synonymBanner = canWrite && coverage.fields > 0 && !synonymBannerHidden && (
+    <Paper
+      variant="outlined"
+      component="section"
+      aria-label="Fields without synonyms"
+      sx={{ mb: 2, p: 2, display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: { xs: 'stretch', sm: 'center' }, gap: 2, borderColor: 'primary.main', bgcolor: 'action.hover', position: 'relative' }}
+    >
+      <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'flex-start', flex: 1, minWidth: 0, pr: { xs: 5, sm: 0 } }}>
+        <SuggestIcon color="secondary" aria-hidden sx={{ mt: 0.25 }} />
+        <Box sx={{ minWidth: 0 }}>
+          <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600 }}>
+            {coverage.fields.toLocaleString('en-US')} {coverage.fields === 1 ? 'field' : 'fields'} in {coverage.datasets.toLocaleString('en-US')}{' '}
+            {coverage.datasets === 1 ? 'dataset' : 'datasets'} {coverage.fields === 1 ? 'has' : 'have'} no synonyms
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            The Data Agent finds a field by its name, description and synonyms. Get suggestions for all of them, then keep the ones you want.
+          </Typography>
+        </Box>
+      </Box>
+      <Button variant="contained" startIcon={<SuggestIcon aria-hidden />} onClick={() => void openBulkSynonyms()} sx={{ minHeight: 44, flexShrink: 0 }}>
+        Suggest synonyms
+      </Button>
+      <IconButton
+        aria-label="Hide for now"
+        onClick={() => setSynonymBannerHidden(true)}
+        sx={{ width: 44, height: 44, flexShrink: 0, position: { xs: 'absolute', sm: 'static' }, top: 8, right: 8 }}
+      >
+        <CloseIcon />
+      </IconButton>
+    </Paper>
+  );
+
+  const acceptAllButton = canWrite && (
+    <Box sx={{ mb: 1.5 }}>
+      <Button
+        fullWidth
+        variant="outlined"
+        startIcon={<AcceptAllIcon aria-hidden />}
+        onClick={() => void openAcceptAll('all')}
+        disabled={waitingCount === 0}
+        sx={{ minHeight: 44 }}
+      >
+        {waitingCount === null ? 'Accept all' : `Accept all (${waitingCount.toLocaleString('en-US')})`}
+      </Button>
+      {waitingCount !== null && (
+        <Typography variant="caption" color="text.secondary" component="p" sx={{ textAlign: 'center', mt: 0.5 }}>
+          {waitingCount === 0 ? 'Nothing waiting for review' : `${waitingCount.toLocaleString('en-US')} waiting for review`}
+        </Typography>
+      )}
+    </Box>
+  );
+
   const listColumn = (
     <Paper variant="outlined" component="nav" aria-label="Datasets" sx={{ p: 1.5 }}>
+      {acceptAllButton}
       <TextField
         type="search"
         size="small"
@@ -450,6 +574,19 @@ export function DatasetsReviewTab({
                   title={d.name}
                   sx={{ minWidth: 0 }}
                   primaryTypographyProps={{ noWrap: true, sx: { fontFamily: 'monospace' }, color: d.key === datasetKey ? 'primary' : undefined }}
+                  secondary={
+                    datasetDomain(document, d.key) ? (
+                      <Chip
+                        component="span"
+                        size="small"
+                        variant="outlined"
+                        label={datasetDomain(document, d.key)}
+                        title={`Domain: ${datasetDomain(document, d.key)}`}
+                        sx={{ height: 20, maxWidth: '100%', mt: 0.25 }}
+                      />
+                    ) : undefined
+                  }
+                  secondaryTypographyProps={{ component: 'span', sx: { display: 'block', minWidth: 0 } }}
                 />
                 <Box sx={{ flexShrink: 0 }}>
                   <DatasetChip element={d} failed={failedByName.has(d.key)} />
@@ -525,6 +662,7 @@ export function DatasetsReviewTab({
       <DatasetDetail
         datasetKey={datasetKey}
         document={document}
+        modelId={modelId}
         element={selectedRow}
         failed={failedSelected}
         canWrite={canWrite}
@@ -532,6 +670,35 @@ export function DatasetsReviewTab({
         canGenerate={canGenerate && !!onRegenerate}
         onRegenerate={() => onRegenerate?.({ scope: 'datasets', datasets: [datasetKey] })}
         onRetry={failedSelected ? () => onRegenerate?.({ scope: 'failed_tables', tables: [failedSelected.table] }) : undefined}
+        onAcceptAll={datasetInModel ? () => void openAcceptAll('dataset') : undefined}
+        acceptAllCount={selectedRow?.reviewCounts?.needs_review ?? null}
+        onReopen={selectedRow && selectedRow.key === datasetKey ? () => void reopenDataset(selectedRow) : undefined}
+        reopening={reopening}
+        errorSlot={
+          reopenError ? (
+            <Alert
+              severity={reopenError.stale ? 'warning' : 'error'}
+              onClose={() => setReopenError(null)}
+              action={
+                reopenError.stale ? (
+                  <Button
+                    color="inherit"
+                    size="small"
+                    onClick={() => {
+                      setReopenError(null);
+                      setReloadKey((k) => k + 1);
+                      onReload();
+                    }}
+                  >
+                    Reload
+                  </Button>
+                ) : undefined
+              }
+            >
+              {reopenError.stale ? STALE_VERSION_MESSAGE : reopenError.message}
+            </Alert>
+          ) : null
+        }
         proposalSlot={
           selectedRow?.regeneratedProposal ? (
             <ProposalNotice
@@ -576,6 +743,7 @@ export function DatasetsReviewTab({
           You can read this model. Editing needs the semantic model write permission.
         </Alert>
       )}
+      {synonymBanner}
       {isPhone ? (
         datasetParam ? detailColumn : listColumn
       ) : (
@@ -608,6 +776,7 @@ export function DatasetsReviewTab({
           document={document}
           modelVersion={modelVersion}
           datasetKey={datasetKey}
+          elementId={canWrite && selectedRow?.inModel !== false ? selectedRow?.id ?? null : null}
           onClose={() => setEditingDataset(false)}
           onSaved={() => {
             setEditingDataset(false);
@@ -616,6 +785,78 @@ export function DatasetsReviewTab({
           onReload={() => {
             setEditingDataset(false);
             onReload();
+          }}
+        />
+      )}
+
+      {acceptAll && (
+        <AcceptAllDialog
+          open
+          modelId={modelId}
+          modelVersion={modelVersion}
+          dataset={acceptAll === 'dataset' && datasetKey ? datasetKey : undefined}
+          datasetFieldCount={acceptAll === 'dataset' ? (fields?.total ?? (selectedRow?.reviewCounts ? selectedRow.reviewCounts.total - 1 : undefined)) : undefined}
+          onClose={() => setAcceptAll(null)}
+          onAccepted={(result) => {
+            const scope = acceptAll;
+            setAcceptAll(null);
+            afterWrite(
+              `${result.counts.total.toLocaleString('en-US')} ${result.counts.total === 1 ? 'element' : 'elements'} accepted${scope === 'dataset' && datasetKey ? ` in ${datasetKey}` : ''}`,
+            );
+          }}
+          onReload={() => {
+            setAcceptAll(null);
+            setReloadKey((k) => k + 1);
+            onReload();
+          }}
+        />
+      )}
+
+      {bulkSynonyms && (
+        <BulkSynonymsDialog
+          open
+          modelId={modelId}
+          modelVersion={modelVersion}
+          document={document}
+          fieldCount={Math.min(coverage.fields, MAX_BULK_SYNONYM_FIELDS)}
+          contextControl={<ContextButton overridden={synonymContext !== null} onClick={() => setSynonymContextOpen(true)} />}
+          context={synonymContext ?? undefined}
+          refreshKey={synonymAskAgain}
+          onClose={() => setBulkSynonyms(false)}
+          onSaved={(result) => {
+            setBulkSynonyms(false);
+            const added = result.synonyms.added;
+            afterWrite(
+              added === 0
+                ? 'Nothing new to add: the fields already have those synonyms'
+                : `${added.toLocaleString('en-US')} ${added === 1 ? 'synonym' : 'synonyms'} added to ${result.changed.toLocaleString('en-US')} ${result.changed === 1 ? 'field' : 'fields'}`,
+            );
+          }}
+          onReload={() => {
+            setBulkSynonyms(false);
+            setReloadKey((k) => k + 1);
+            onReload();
+          }}
+        />
+      )}
+
+      {bulkSynonyms && (
+        <GenerationContextDialog
+          open={synonymContextOpen}
+          modelId={modelId}
+          modelName={contextInfo?.modelName}
+          purpose="request"
+          override={synonymContext}
+          modelVersion={contextInfo?.modelVersion ?? modelVersion}
+          canEdit
+          saveNow
+          onClose={() => setSynonymContextOpen(false)}
+          onSaved={(ctx) => contextInfo?.onContextSaved(ctx)}
+          onApply={({ override: next }) => {
+            setSynonymContextOpen(false);
+            // Same context as before: ask again anyway, so the person sees the result of their choice
+            if (next === synonymContext) setSynonymAskAgain((n) => n + 1);
+            else setSynonymContext(next);
           }}
         />
       )}

@@ -3,8 +3,8 @@ import { test, expect, type Page } from '@playwright/test';
 
 /**
  * AUTH.11 (#392, epic #381): the password-only lifecycle through the real web
- * UI, on a stack with AUTH_PASSWORD_ENABLED=true and no single sign-on
- * provider (started by `node scripts/e2e-password.mjs`).
+ * UI, on a stack with no single sign-on provider, so email and password
+ * sign-in is forced on (#477), started by `node scripts/e2e-password.mjs`.
  *
  *  1. The first administrator signs in with the password from the environment
  *     and must choose their own before anything else.

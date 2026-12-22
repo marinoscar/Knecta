@@ -15,6 +15,7 @@ import { shopModel } from '../src/semantic-models/elements/__tests__/fixtures';
 import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-document';
 import { validateAndFixModel } from '../src/semantic-models/agent/validation/structural-validator';
 import { readDomains, writeDomains } from '../src/semantic-models/domains/domain-document';
+import { hashSemanticModel } from '../src/semantic-models/utils/semantic-model-hash';
 import { LlmService } from '../src/llm/llm.service';
 import { AgentService } from '../src/semantic-models/agent/agent.service';
 import { SemanticModelDomainsService } from '../src/semantic-models/domains/semantic-model-domains.service';
@@ -143,6 +144,50 @@ describe('Semantic model domains (Integration, SMQ.19)', () => {
       expect(res.body.code).toBe('DOMAINS_INVALID');
       expect(res.body.details.problems.map((p: any) => p.pointer)).toEqual(expect.arrayContaining(['/domains/1/name', '/assignments/ghost']));
       expect(store.models[0].modelVersion).toBe(1);
+    });
+
+    it('applies a suggestion: a new domain with origin `ai` is `accepted` and the reason is stored, never audited; the hash is unchanged', async () => {
+      const user = await createMockContributorUser(context);
+      const hash = hashSemanticModel(store.models[0].model);
+      const res = await request(server())
+        .put(base)
+        .set(authHeader(user.accessToken))
+        .set('If-Match', '1')
+        .send({
+          domains: [{ name: 'Sales', origin: 'ai' }, { name: 'Support', description: 'Help desk', origin: 'ai' }, { name: 'Mine' }],
+          assignments: [{ dataset: 'notes', domain: 'Support', reason: '  APPLIED-REASON  ' }],
+        })
+        .expect(200);
+      expect(res.body.data.domains.map((d: any) => [d.name, d.origin, d.status])).toEqual([
+        ['Sales', 'ai', 'suggested'],
+        ['Support', 'ai', 'accepted'],
+        ['Mine', 'user', 'edited'],
+      ]);
+      expect(res.body.data.datasets.find((d: any) => d.name === 'notes')).toMatchObject({ domain: 'Support', reason: 'APPLIED-REASON' });
+      expect(readDomains(store.models[0].model).assignments.notes).toEqual({ domain: 'Support', reason: 'APPLIED-REASON' });
+      expect(hashSemanticModel(store.models[0].model)).toBe(hash);
+
+      const [audit] = audits('semantic_model.domains_changed');
+      expect(audit.meta).toMatchObject({ modelVersion: 2, added: 2, datasetsMoved: 1 });
+      expect(JSON.stringify(audit)).not.toMatch(/APPLIED-REASON|Help desk|Support/);
+    });
+
+    it('422 DOMAINS_INVALID for an origin a client may not give and for a reason over 200 characters', async () => {
+      const user = await createMockContributorUser(context);
+      const send = (b: unknown) => request(server()).put(base).set(authHeader(user.accessToken)).set('If-Match', '1').send(b as object);
+      const cases: Array<[unknown, string]> = [
+        [{ domains: [{ name: 'Sales' }, { name: 'New', origin: 'user' }] }, '/domains/1/origin'],
+        [{ domains: [{ name: 'Sales' }, { name: 'New', origin: 'schema' }] }, '/domains/1/origin'],
+        [{ domains: [{ name: 'Sales', origin: 'user' }] }, '/domains/0/origin'],
+        [{ domains: [{ name: 'Sales' }], assignments: [{ dataset: 'notes', domain: 'Sales', reason: 'r'.repeat(201) }] }, '/assignments/0/reason'],
+      ];
+      for (const [b, pointer] of cases) {
+        const res = await send(b).expect(422);
+        expect(res.body.code).toBe('DOMAINS_INVALID');
+        expect(res.body.details.problems.map((p: any) => p.pointer)).toContain(pointer);
+      }
+      expect(store.models[0].modelVersion).toBe(1);
+      expect(audits('semantic_model.domains_changed')).toHaveLength(0);
     });
 
     it('400 for a body the schema refuses', async () => {

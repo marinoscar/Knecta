@@ -79,6 +79,44 @@ describe('SemanticModelDetailPage', () => {
     expect(screen.getByRole('link', { name: /semantic models/i })).toHaveAttribute('href', '/semantic-models');
   });
 
+  it('puts a Context button next to the version chip; saving raises the version without reloading the model (SMS.3)', async () => {
+    let puts: { body: unknown; ifMatch: string | null }[] = [];
+    let modelLoads = 0;
+    server.use(
+      http.get('*/api/semantic-models/:id', ({ params }) => {
+        modelLoads += 1;
+        return HttpResponse.json({
+          data: {
+            id: params.id, name: 'Test Semantic Model', description: null, connectionId: 'conn-1', databaseName: 'testdb', status: 'ready',
+            model: { tables: [] }, modelVersion: 1, tableCount: 1, fieldCount: 1, relationshipCount: 0, metricCount: 0,
+            createdByUserId: 'u', createdAt: '2026-12-12T00:00:00.000Z', updatedAt: '2026-12-12T00:00:00.000Z', hasGenerationContext: false,
+          },
+        });
+      }),
+      http.put('*/api/semantic-models/:id/context', async ({ request }) => {
+        puts.push({ body: await request.json(), ifMatch: request.headers.get('if-match') });
+        return HttpResponse.json({
+          data: { semanticModelId: 'model-1', context: 'EMEA retail.', length: 12, createdBy: { id: 'u', name: 'María López' }, updatedBy: { id: 'u', name: 'María López' }, updatedAt: '2026-12-21T00:00:00.000Z', modelVersion: 2, changed: true },
+        });
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole('heading', { level: 1, name: 'Test Semantic Model' });
+    expect(screen.getByText('Version 1')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Context' }));
+    const dialog = await screen.findByRole('dialog', { name: /Generation context/ });
+    expect(await within(dialog).findByText(/No context is saved for this model/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Edit' }));
+    await user.type(within(dialog).getByRole('textbox', { name: 'Context' }), 'EMEA retail.');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toEqual({ body: { context: 'EMEA retail.' }, ifMatch: '"1"' });
+    expect(await screen.findByText('Version 2')).toBeInTheDocument();
+    expect(modelLoads).toBe(1);
+    puts = [];
+  });
+
   it('offers an Export menu (YAML or JSON, Ossie 0.1.1 or 0.3 development) and Delete', async () => {
     const user = userEvent.setup();
     renderPage();
@@ -291,6 +329,33 @@ describe('SemanticModelDetailPage', () => {
       expect(await screen.findByRole('tab', { name: /metrics/i })).toHaveAttribute('aria-selected', 'true');
       expect(await screen.findByRole('button', { name: 'All · 10' })).toBeInTheDocument();
       expect(screen.getByText('This model has no metrics')).toBeInTheDocument();
+    });
+
+    it('has a Domains tab between Datasets and Relationships, with the domain count (SMQ.21)', async () => {
+      const ext = [{ vendor_name: 'COMMON', data: JSON.stringify({ knecta: { domains: [{ name: 'Sales', status: 'suggested' }, { name: 'People', status: 'accepted' }] } }) }];
+      serveModel({ model: { version: '0.1.1', semantic_model: [{ name: 'retail_sales', custom_extensions: ext, datasets: [], relationships: [], metrics: [] }] } });
+      renderPage();
+      const tabs = await screen.findAllByRole('tab');
+      const names = tabs.map((t) => (t.textContent ?? '').replace(/\d+$/, ''));
+      expect(names.indexOf('Domains')).toBe(names.indexOf('Datasets') + 1);
+      expect(names.indexOf('Relationships')).toBe(names.indexOf('Domains') + 1);
+      const domains = screen.getByRole('tab', { name: /domains/i });
+      expect(domains).toHaveAttribute('href', '/semantic-models/model-1/domains');
+      await waitFor(() => expect(domains).toHaveTextContent('Domains2'));
+    });
+
+    it('opens the Domains tab its address names and loads the domains (SMQ.21)', async () => {
+      serveModel({});
+      server.use(
+        http.get('*/api/semantic-models/model-1/domains', () =>
+          HttpResponse.json({ data: { modelVersion: 7, domains: [{ name: 'Sales', description: '', origin: 'ai', status: 'suggested', datasetCount: 1 }], unassignedCount: 0, datasets: [{ name: 'orders', label: null, schema: null, description: '', domain: 'Sales', reason: null }] } }),
+        ),
+      );
+      mockParams = { id: 'model-1', tab: 'domains' };
+      renderPage();
+      expect(await screen.findByRole('tab', { name: /domains/i })).toHaveAttribute('aria-selected', 'true');
+      expect(await screen.findByRole('heading', { name: 'Sales' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Accept all' })).toBeInTheDocument();
     });
 
     it('opens the dataset editor on the Datasets tab (SMQ.12)', async () => {
