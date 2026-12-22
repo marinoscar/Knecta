@@ -361,6 +361,7 @@ describe('Ontologies (Integration)', () => {
           semanticModelId: '123e4567-e89b-12d3-a456-426614174999',
         })
         .expect(404);
+      expect(context.prismaMock.ontology.create).not.toHaveBeenCalled();
     });
 
     it('should return 400 if semantic model not ready', async () => {
@@ -386,6 +387,7 @@ describe('Ontologies (Integration)', () => {
           semanticModelId: '11111111-1111-1111-1111-111111111111',
         })
         .expect(400);
+      expect(context.prismaMock.ontology.create).not.toHaveBeenCalled();
     });
 
     it('should create ontology successfully', async () => {
@@ -511,6 +513,47 @@ describe('Ontologies (Integration)', () => {
             ownerId: expect.anything(),
           }),
         }),
+      );
+    });
+
+    it('answers 201 while the graph is still being built (#535)', async () => {
+      const contributor = await createMockContributorUser(context);
+      const semanticModelId = '11111111-1111-1111-1111-111111111111';
+      const row = createMockOntology({
+        id: '44444444-4444-4444-4444-444444444444',
+        name: 'Ventas de María Fernández',
+        semanticModelId,
+        status: 'creating',
+        createdByUserId: contributor.id,
+      });
+      context.prismaMock.semanticModel.findUnique.mockResolvedValue(
+        createMockSemanticModel({
+          id: semanticModelId,
+          status: 'ready',
+          createdByUserId: contributor.id,
+          model: { semantic_model: [{ name: 'Test', datasets: [], relationships: [] }] },
+        }),
+      );
+      context.prismaMock.ontology.create.mockResolvedValue(row as any);
+      context.prismaMock.ontology.update.mockResolvedValue({ ...row, status: 'ready' } as any);
+      context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
+      let release!: (counts: { nodeCount: number; relationshipCount: number }) => void;
+      const createGraph = (context.module.get(NeoOntologyService) as any).createGraph;
+      createGraph.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+
+      const response = await request(context.app.getHttpServer())
+        .post('/api/ontologies')
+        .set(authHeader(contributor.accessToken))
+        .send({ name: row.name, semanticModelId })
+        .expect(201);
+
+      expect(response.body.data).toHaveProperty('status', 'creating');
+      expect(context.prismaMock.ontology.update).not.toHaveBeenCalled();
+
+      release({ nodeCount: 1, relationshipCount: 0 });
+      await waitForCreationBuild(context);
+      expect(context.prismaMock.ontology.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: 'ready' }) }),
       );
     });
 

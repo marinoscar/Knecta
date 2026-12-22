@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { load } from 'js-yaml';
@@ -284,6 +285,222 @@ describe('BusinessProjectionService', () => {
     });
     await Promise.all([service.refresh(ONTOLOGY_ID, ['Department']), service.refresh(ONTOLOGY_ID, ['Employee'])]);
     expect(order).toEqual(['start', 'end', 'start', 'end']);
+  });
+});
+
+/**
+ * A layer large enough for several embedding batches: `count` concepts with one
+ * attribute each, so `2 * count` texts, concepts first. With 150 the batches
+ * are 100 concepts, then 50 concepts and 50 relationships, then 100
+ * relationships. Every description carries a marker that must never be logged.
+ */
+function largeLayer(count = 150, stale = false): BusinessLayer {
+  const concepts = Array.from({ length: count }, (_, i) => ({
+    name: `Concept${i}`,
+    type: 'EntityType',
+    description: `SECRET-DESCRIPTION ${i}, kept by Lucía Hernández.`,
+    relationships: [
+      {
+        name: 'label',
+        roles: [{ concept: 'String' }],
+        verbalizes: [`{Concept${i}} is labelled {String}`],
+        description: `SECRET-SENTENCE ${i}, written by José Ramírez.`,
+      },
+    ],
+  }));
+  return {
+    ontology: { id: ONTOLOGY_ID, name: 'large', description: null, semanticModelName: 'large', semanticModel: null },
+    model: { projectionStale: stale } as BusinessLayer['model'],
+    document: { name: 'large', concepts } as unknown as OntologyDocument,
+    concepts: [],
+    mappings: [],
+  };
+}
+
+/** Make the embedding write transactions with these 1-based numbers fail before anything is stored. */
+function failEmbeddingWrites(neo: ReturnType<typeof fakeNeo>, numbers: number[], error = new Error('write failed')) {
+  const commit = neo.neoGraph.writeTransaction.getMockImplementation()!;
+  let seen = 0;
+  neo.neoGraph.writeTransaction.mockImplementation(async (work: (t: any) => Promise<unknown>) => {
+    const sent: string[] = [];
+    await work({ run: async (cypher: string) => (sent.push(cypher), { records: [] }) });
+    if (sent.length > 0 && sent.every((c) => EMBEDDING_STATEMENTS.includes(c)) && numbers.includes(++seen)) throw error;
+    return commit(work);
+  });
+}
+
+const vectorRows = (runs: Run[]) => runs.flatMap((r) => r.params.rows as Array<{ name?: string; key?: string }>);
+const staleFlags = (prisma: { $executeRaw: jest.Mock }) => prisma.$executeRaw.mock.calls.map((c) => c[1]);
+
+describe('BusinessProjectionService embedding batches (#535)', () => {
+  let logged: string[];
+
+  beforeEach(() => {
+    logged = [];
+    for (const level of ['log', 'warn', 'error', 'debug', 'verbose'] as const) {
+      jest.spyOn(Logger.prototype, level).mockImplementation((...args: unknown[]) => {
+        logged.push(args.map((a) => (a instanceof Error ? `${a.message} ${a.stack}` : JSON.stringify(a))).join(' '));
+      });
+    }
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('stores more than 100 vectors in several transactions of at most 100 rows, none in the main write', async () => {
+    const { service, neo, generateEmbeddings } = setup({ layer: largeLayer() });
+
+    const result = await service.refresh(ONTOLOGY_ID);
+
+    expect(result!.embedded).toBe(300);
+    expect(generateEmbeddings.mock.calls.map((c) => c[0].length)).toEqual([100, 100, 100]);
+    expect(embeddingWrites(neo.writes).map((w) => vectorRows(w).length)).toEqual([100, 100, 100]);
+    const main = dataRuns(neo.writes);
+    const mainRows = [
+      ...rowsOf(main, PROJECTION_CYPHER.upsertConcepts),
+      ...rowsOf(main, PROJECTION_CYPHER.upsertRelationships),
+    ] as any[];
+    expect(mainRows).toHaveLength(300);
+    for (const row of mainRows) {
+      expect(row).not.toHaveProperty('embedding');
+      expect(row.props.embedding).toBeNull();
+      expect(row.props.embeddingHash).toBeNull();
+    }
+  });
+
+  it('uses both statements for a batch of concepts and relationships', async () => {
+    const { service, neo } = setup({ layer: largeLayer() });
+
+    await service.refresh(ONTOLOGY_ID);
+
+    const batches = embeddingWrites(neo.writes);
+    expect(batches.map((w) => w.map((r) => r.cypher))).toEqual([
+      [PROJECTION_CYPHER.setConceptEmbeddings],
+      [PROJECTION_CYPHER.setConceptEmbeddings, PROJECTION_CYPHER.setRelationshipEmbeddings],
+      [PROJECTION_CYPHER.setRelationshipEmbeddings],
+    ]);
+    const mixedConcepts = rowsOf(batches[1], PROJECTION_CYPHER.setConceptEmbeddings) as any[];
+    const mixedRelationships = rowsOf(batches[1], PROJECTION_CYPHER.setRelationshipEmbeddings) as any[];
+    expect(mixedConcepts).toHaveLength(50);
+    expect(mixedRelationships).toHaveLength(50);
+    expect(mixedConcepts.every((r) => /^Concept\d+$/.test(r.name))).toBe(true);
+    expect(mixedRelationships.every((r) => /^Concept\d+\.label$/.test(r.key))).toBe(true);
+  });
+
+  it.each([
+    ['its write', (t: ReturnType<typeof setup>) => failEmbeddingWrites(t.neo, [2])],
+    [
+      'the provider call',
+      (t: ReturnType<typeof setup>) =>
+        t.generateEmbeddings
+          .mockImplementationOnce(async (texts) => texts.map(() => [1, 0, 0]))
+          .mockRejectedValueOnce(new Error('rate limited')),
+    ],
+    [
+      'a short answer',
+      (t: ReturnType<typeof setup>) =>
+        t.generateEmbeddings
+          .mockImplementationOnce(async (texts) => texts.map(() => [1, 0, 0]))
+          .mockImplementationOnce(async () => [[1, 0, 0]]),
+    ],
+  ])('skips a batch that fails in %s and stores the later ones', async (_label, fail) => {
+    const t = setup({ layer: largeLayer() });
+    fail(t);
+
+    const result = await t.service.refresh(ONTOLOGY_ID);
+
+    expect(result!.embedded).toBe(200);
+    expect(t.generateEmbeddings).toHaveBeenCalledTimes(3);
+    expect(embeddingWrites(t.neo.writes).map((w) => vectorRows(w).length)).toEqual([100, 100]);
+    expect(t.neo.hashes.size).toBe(200);
+    expect(staleFlags(t.prisma)).toEqual([true, false]);
+  });
+
+  it('marks the projection stale before the main write and clears it after the last batch', async () => {
+    const { service, neo, prisma, generateEmbeddings } = setup({ layer: largeLayer() });
+
+    await service.refresh(ONTOLOGY_ID);
+
+    expect(staleFlags(prisma)).toEqual([true, false]);
+    const [marked, cleared] = prisma.$executeRaw.mock.invocationCallOrder;
+    const transactions = neo.neoGraph.writeTransaction.mock.invocationCallOrder;
+    const main = transactions[neo.writes.indexOf(dataRuns(neo.writes))];
+    expect(marked).toBeLessThan(main);
+    expect(marked).toBeLessThan(generateEmbeddings.mock.invocationCallOrder[0]);
+    expect(cleared).toBeGreaterThan(transactions.at(-1)!);
+    expect(cleared).toBeGreaterThan(generateEmbeddings.mock.invocationCallOrder.at(-1)!);
+  });
+
+  it('leaves the projection stale when the main write fails, and embeds nothing', async () => {
+    const neo = fakeNeo({ failWrite: true });
+    const { service, prisma, generateEmbeddings } = setup({ layer: largeLayer(), neo });
+
+    await expect(service.refresh(ONTOLOGY_ID)).rejects.toThrow('neo4j down');
+
+    expect(staleFlags(prisma)).toEqual([true]);
+    expect(generateEmbeddings).not.toHaveBeenCalled();
+  });
+
+  it('retryIfStale queues nothing while a refresh is running', async () => {
+    const { service, prisma, loadLayer } = setup({ layer: largeLayer(2) });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    loadLayer.mockImplementationOnce(async () => {
+      await gate;
+      return largeLayer(2);
+    });
+
+    const running = service.refresh(ONTOLOGY_ID);
+    expect(service.isRefreshing(ONTOLOGY_ID)).toBe(true);
+    await expect(service.retryIfStale(ONTOLOGY_ID, true)).resolves.toBe(false);
+    await expect(service.retryIfStale(ONTOLOGY_ID)).resolves.toBe(false);
+    expect(prisma.ontologyBusinessModel.findUnique).not.toHaveBeenCalled();
+
+    release();
+    await running;
+    expect(loadLayer).toHaveBeenCalledTimes(1);
+    expect(service.isRefreshing(ONTOLOGY_ID)).toBe(false);
+  });
+
+  it('after an interrupted embedding phase, a full refresh embeds only the nodes without a matching hash', async () => {
+    const neo = fakeNeo();
+    const first = setup({ layer: largeLayer(), neo });
+    // Only the first batch is stored: the state a killed process leaves behind.
+    failEmbeddingWrites(neo, [2, 3]);
+    expect((await first.service.refresh(ONTOLOGY_ID))!.embedded).toBe(100);
+    const stored = new Set(neo.hashes.keys());
+    expect(stored.size).toBe(100);
+    const missing = first.generateEmbeddings.mock.calls.slice(1).flatMap((c) => c[0]);
+
+    neo.writes.length = 0;
+    const again = setup({ layer: largeLayer(150, true), neo });
+    const result = await again.service.refresh(ONTOLOGY_ID, ['Concept0']);
+
+    expect(result).toMatchObject({ full: true, embedded: 200 });
+    expect(again.generateEmbeddings.mock.calls.flatMap((c) => c[0])).toEqual(missing);
+    const rows = rowsOf(dataRuns(neo.writes), PROJECTION_CYPHER.upsertConcepts) as any[];
+    expect(rows.filter((r) => r.action === 'keep').map((r) => `c:${r.name}`)).toEqual([...stored]);
+    expect(neo.hashes.size).toBe(300);
+    expect(staleFlags(again.prisma)).toEqual([false]);
+  });
+
+  it('logs no embedding text or description when a batch fails', async () => {
+    const t = setup({ layer: largeLayer() });
+    // Both kinds of failure repeat the text in the message, as a provider or the database may.
+    const echo = 'SECRET-DESCRIPTION 0 SECRET-SENTENCE 0 Lucía Hernández';
+    t.generateEmbeddings.mockImplementationOnce(async (texts) => {
+      throw Object.assign(new Error(`bad input: ${texts.join(' | ')}`), { code: 'context_length_exceeded' });
+    });
+    failEmbeddingWrites(t.neo, [1], new Error(echo));
+
+    const result = await t.service.refresh(ONTOLOGY_ID);
+
+    expect(result!.embedded).toBe(100);
+    const output = logged.join('\n');
+    expect(output).toContain('context_length_exceeded');
+    expect(output).toContain('2 embedding batches failed, 200 of 300');
+    expect(output).not.toMatch(/SECRET-|Lucía|José|is labelled|bad input/);
   });
 });
 
