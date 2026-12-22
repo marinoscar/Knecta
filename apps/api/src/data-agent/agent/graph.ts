@@ -213,7 +213,8 @@ export function createDataPathNodes(deps: DataAgentGraphDeps, options: DataPathN
     planner: deps.research
       ? createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.requirementsCheck.enabled, guards.information.enabled, deps.research.sqlOnly)
       : createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.requirementsCheck.enabled, guards.information.enabled),
-    grounding: createGroundingNode(joinPathResolver, neoOntologyService, ontologyId, emit),
+    grounding: createGroundingNode(joinPathResolver, neoOntologyService, ontologyId, emit, (phase, kind, detail) =>
+      typeof tracer?.emitActivity === 'function' ? tracer.emitActivity(phase, kind, detail) : undefined),
     sql_builder: deps.research?.dependencyContext
       ? createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool, guards.requirementsCheck.enabled, deps.research.dependencyContext)
       : createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool, guards.requirementsCheck.enabled),

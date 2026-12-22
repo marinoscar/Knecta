@@ -811,6 +811,9 @@ const systemSettings = {
   // Deep research card (DRD.1, #447): switched on, a few limits changed from the defaults.
   dataAgent: {
     research: { enabled: true, maxSubQuestions: 6, maxQueries: 24, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 420, maxParallel: 3, budgetUsd: 1.5, intermediateRowCap: 10000 },
+    // DA5.1/DA5.2 (#471, #472): live activity and the model call time limit
+    activity: { enabled: true, slowCallSeconds: 30, reasoningSummary: { enabled: false } },
+    llm: { callTimeoutSeconds: 120 },
   },
   mcp: { enabled: true, allowDynamicRegistration: true, acceptClientMetadataDocuments: true, redirectHostAllowlist: ['chatgpt.com', 'claude.ai'], sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 120 },
   updatedAt: ago(60 * 24), updatedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, version: 7,
@@ -919,9 +922,79 @@ const RESEARCH_STREAM = [
   { wait: 0, e: { type: 'phase_start', subQuestionId: 'sq3', phase: 'sql_builder' } },
 ];
 
+// DA5.2 (#472): the activity line. The `activity` events of DA5.1 say what the
+// agent does inside each phase; without `atMs` the server below stamps the time
+// since the stream started. Model names and texts are invented.
+const ACT = (kind, detail = {}, phase = 'router', extra = {}) => ({ type: 'activity', kind, phase, detail, ...extra });
+const ACTIVITY_HEAD = [
+  { wait: 0, e: { type: 'message_start' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'router', description: 'Reading the question' } },
+  { wait: 100, e: ACT('context_read', { followUp: false }) },
+  { wait: 200, e: ACT('datasets_found', { count: 12, names: ['work_orders', 'assets', 'regions', 'crews'], more: 8 }, 'grounding') },
+  { wait: 200, e: ACT('joins_resolved', { count: 3 }, 'grounding') },
+  { wait: 100, e: ACT('llm_sent', { callIndex: 0, model: 'reasoning-large', effort: 'medium', promptTokens: 8400 }) },
+  { wait: 700, e: ACT('llm_first_token', { callIndex: 0, waitedMs: 700 }) },
+  { wait: 600, e: ACT('llm_thinking', { callIndex: 0, text: 'Overdue means open past its due date; region comes from the asset of each work order' }) },
+  { wait: 700, e: ACT('llm_field', { callIndex: 0, field: 'route', summary: 'simple' }) },
+  { wait: 300, e: ACT('llm_field', { callIndex: 0, field: 'datasets', summary: { count: 2, names: ['work_orders', 'assets'], more: 0 } }) },
+  { wait: 0, e: { type: 'phase_complete', phase: 'router' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'sql_builder', description: 'Writing SQL' } },
+  { wait: 100, e: ACT('llm_sent', { callIndex: 1, model: 'reasoning-large', effort: 'low', promptTokens: 5200 }, 'sql_builder') },
+  { wait: 400, e: ACT('llm_first_token', { callIndex: 1, waitedMs: 400 }, 'sql_builder') },
+  { wait: 300, e: ACT('llm_field', { callIndex: 1, field: 'sql', summary: { lines: 5 } }, 'sql_builder') },
+  { wait: 300, e: ACT('llm_field', { callIndex: 1, field: 'sql', summary: { lines: 11 } }, 'sql_builder') },
+  { wait: 300, e: ACT('llm_field', { callIndex: 1, field: 'sql', summary: { lines: 14 } }, 'sql_builder') },
+];
+const ACTIVITY_DONE = [
+  ...ACTIVITY_HEAD,
+  { wait: 200, e: { type: 'phase_complete', phase: 'sql_builder' } },
+  ...STREAM_HEAD.slice(STREAM_HEAD.findIndex((x) => x.e.type === 'phase_start' && x.e.phase === 'executor')),
+  { wait: 600, e: { type: 'text', content: ANSWERED_TEXT } },
+  { wait: 0, e: { type: 'phase_complete', phase: 'explainer' } },
+  { wait: 0, e: { type: 'message_complete', content: ANSWERED_TEXT, status: 'complete', metadata: { ...insightsChatDetail.messages[1].metadata, durationMs: 12_000 } } },
+];
+// A model call that sends nothing: slow notices, then a second attempt (times are the server's).
+const ACTIVITY_SLOW = [
+  { wait: 0, e: { type: 'message_start' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'router', description: 'Reading the question' } },
+  { wait: 50, e: ACT('context_read', { followUp: true }, 'router', { atMs: 100 }) },
+  { wait: 50, e: ACT('datasets_found', { count: 12, names: ['work_orders', 'assets', 'regions', 'crews'], more: 8 }, 'grounding', { atMs: 300 }) },
+  { wait: 50, e: ACT('llm_sent', { callIndex: 0, model: 'reasoning-large', effort: 'medium', promptTokens: 8400 }, 'router', { atMs: 600 }) },
+  { wait: 50, e: ACT('llm_slow', { callIndex: 0, waitedMs: 30_000 }, 'router', { atMs: 30_600 }) },
+  { wait: 50, e: ACT('llm_slow', { callIndex: 0, waitedMs: 60_000 }, 'router', { atMs: 60_600 }) },
+  { wait: 50, e: ACT('llm_retry', { callIndex: 0, attempt: 2, maxAttempts: 2, reason: 'timeout' }, 'router', { atMs: 60_700 }) },
+];
+// Deep research on the same line (mock 09): two sub-questions run at once.
+const rbSpent = (sq, used, costUsd) => ({ ...rb(sq, used), costUsd, costKnown: true, budgetUsd: 2 });
+const RESEARCH_ACTIVITY = [
+  { wait: 0, e: { type: 'message_start' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'research_scope' } },
+  { wait: 200, e: ACT('concept_lookup', { tool: 'search_concepts', concept: 'Maintenance cost', used: 2, limit: 15 }, 'research_scope') },
+  { wait: 200, e: ACT('concept_lookup', { tool: 'get_concept', concept: 'Work order', used: 4, limit: 15 }, 'research_scope') },
+  { wait: 200, e: ACT('concept_lookup', { tool: 'concept_neighbourhood', concept: 'Asset', used: 6, limit: 15 }, 'research_scope') },
+  { wait: 300, e: { type: 'phase_complete', phase: 'research_scope' } },
+  { wait: 0, e: { type: 'research_brief', brief: researchBrief } },
+  { wait: 200, e: ACT('data_located', { datasets: 5, concepts: 3, unmapped: 1 }, 'research_locate') },
+  { wait: 100, e: { type: 'sub_question_start', subQuestionId: 'sq1', text: researchBrief.subQuestions[0].text, purpose: 'Size of the rise', dependsOn: [], index: 1, total: 4 } },
+  { wait: 100, e: ACT('llm_sent', { callIndex: 0, model: 'reasoning-large', effort: 'low' }, 'router', { subQuestionId: 'sq1' }) },
+  { wait: 300, e: ACT('llm_field', { callIndex: 1, field: 'sql', summary: { lines: 9 } }, 'sql_builder', { subQuestionId: 'sq1' }) },
+  { wait: 300, e: { type: 'tool_end', subQuestionId: 'sq1', stepId: 1, name: 'query_database', queryId: 'q1', result: '2 rows returned' } },
+  { wait: 200, e: { type: 'sub_question_complete', subQuestionId: 'sq1', findingId: 'f1', status: 'confirmed', durationMs: 21000, queries: 2, budget: rbSpent(1, 6, 0.31) } },
+  { wait: 0, e: { type: 'sub_question_start', subQuestionId: 'sq2', text: researchBrief.subQuestions[1].text, purpose: 'Where', dependsOn: ['sq1'], index: 2, total: 4 } },
+  { wait: 0, e: { type: 'sub_question_start', subQuestionId: 'sq4', text: researchBrief.subQuestions[3].text, purpose: 'Who', dependsOn: [], index: 4, total: 4 } },
+  { wait: 200, e: ACT('llm_sent', { callIndex: 0, model: 'reasoning-large', effort: 'low' }, 'router', { subQuestionId: 'sq2' }) },
+  { wait: 100, e: ACT('llm_sent', { callIndex: 0, model: 'reasoning-large', effort: 'low' }, 'router', { subQuestionId: 'sq4' }) },
+  { wait: 400, e: ACT('llm_field', { callIndex: 1, field: 'sql', summary: { lines: 22 } }, 'sql_builder', { subQuestionId: 'sq2' }) },
+  { wait: 300, e: { type: 'phase_start', subQuestionId: 'sq4', phase: 'executor' } },
+];
+
 const STREAMS = {
   live: STREAM_HEAD,
   research: RESEARCH_STREAM,
+  activity: ACTIVITY_HEAD,
+  'activity-done': ACTIVITY_DONE,
+  'activity-slow': ACTIVITY_SLOW,
+  'research-activity': RESEARCH_ACTIVITY,
   done: [
     ...STREAM_HEAD,
     { wait: 1200, e: { type: 'text', content: ANSWERED_TEXT } },
@@ -935,13 +1008,19 @@ const streamServer = createServer(async (req, res) => {
   const name = (req.url ?? '').split('/').pop();
   const stream = STREAMS[name] ?? STREAMS.live;
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'Access-Control-Allow-Origin': '*' });
+  const t0 = Date.now();
   for (const { wait, e } of stream) {
     if (wait) await new Promise((r) => setTimeout(r, wait));
     if (res.destroyed) return;
-    const event = e.type === 'message_start' ? { ...e, startedAt: Date.now() } : e;
+    const event =
+      e.type === 'message_start'
+        ? { ...e, startedAt: Date.now() }
+        : e.type === 'activity' && e.atMs === undefined
+          ? { ...e, atMs: Date.now() - t0 }
+          : e;
     res.write(`data: ${JSON.stringify(event)}\n\n`);
   }
-  if (name === 'done') res.end();
+  if (name === 'done' || name === 'activity-done') res.end();
   // `live` stays open: the page shows a running step until the shot is taken
 });
 const STREAM_PORT = PORT + 1;
@@ -957,6 +1036,32 @@ const askStreamingQuestion = async (p) => {
   // The feed is the subject: bring it to the top of the thread (a phone would show only the table)
   await p.getByTestId('agent-progress-feed').evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await p.waitForTimeout(400);
+};
+
+// DA5.2 (#472): the activity line. Sends the question and waits until the line
+// names `text`; `open` presses the line to open its log. The line is brought to the top.
+const askForActivity = (text, { open = false } = {}) => async (p) => {
+  const input = p.getByPlaceholder(/^Ask a /);
+  await input.fill(STREAMING_QUESTION);
+  await input.press('Enter');
+  await p.getByTestId('activity-line-text').filter({ hasText: text }).waitFor({ timeout: 20_000 });
+  if (open) await p.getByRole('button', { name: /Activity log$/ }).click();
+  await p.waitForTimeout(700);
+  await p.getByTestId('agent-progress-feed').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(300);
+};
+// DA5.2: a Deep research run on the same line, two sub-questions running, its log open.
+const askResearchActivity = async (p) => {
+  await pickDeepResearch(p);
+  const input = p.getByLabel('Your question');
+  await input.fill(RESEARCH_QUESTION);
+  await input.press('Enter');
+  await p.getByTestId('activity-line-text').filter({ hasText: '2 sub-questions running' }).waitFor({ timeout: 20_000 });
+  await p.waitForTimeout(500);
+  await p.getByRole('button', { name: /Activity log$/ }).click();
+  await p.waitForTimeout(700);
+  await p.getByTestId('agent-progress-feed').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(300);
 };
 
 // Asks the question and waits for the answer to end: the feed folds to one line.
@@ -1486,6 +1591,13 @@ const SHOTS = [
   { name: 'ontology-review', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500 },
   { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'w900', 'w1024', 'desktop'], modes: ['light'], action: askStreamingQuestion },
   { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['dark'], action: askStreamingQuestion },
+  // DA5.2 (#472): the activity line while the agent works, its log open, a slow model call
+  // with Stop, the summary after the answer, and a Deep research run on the same line.
+  { name: 'agent-activity-line', path: '/agent/ch-1', stream: 'activity', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askForActivity('14 lines so far') },
+  { name: 'agent-activity-log', path: '/agent/ch-1', stream: 'activity', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askForActivity('14 lines so far', { open: true }) },
+  { name: 'agent-activity-slow', path: '/agent/ch-1', stream: 'activity-slow', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askForActivity('attempt 2 of 2', { open: true }) },
+  { name: 'agent-activity-done', path: '/agent/ch-1', stream: 'activity-done', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askForActivity('Answered in') },
+  { name: 'agent-activity-research', path: '/agent/ch-8', research: true, stream: 'research-activity', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askResearchActivity },
   // DA4.23 (#357): the answered message with its folded progress feed, and a result table that scrolls in its own box.
   { name: 'agent-answered', path: '/agent/ch-1', stream: 'done', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['light', 'dark'], action: askAndWaitForAnswer },
   // The Insights panel as a full-height sheet on a phone.
@@ -1516,6 +1628,8 @@ const SHOTS = [
   { name: 'admin-llm-providers', path: '/admin/settings/llm-providers', viewports: ['desktop'], modes: ['light'] },
   // Deep research card and the research phases in Agent configuration (DRD.1, #447).
   { name: 'admin-deep-research', path: '/admin/settings/deep-research', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  // DA5.2 (#472): the Live activity section of the Agent configuration page.
+  { name: 'admin-agents-live-activity', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Live activity' }).evaluate((el) => el.scrollIntoView({ block: 'start' })); await p.waitForTimeout(400); } },
   { name: 'admin-agents-research-phases', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { const phases = p.getByRole('button', { name: /Advanced: per phase/ }).first(); await phases.click(); await p.waitForTimeout(500); await p.getByText('Research scope', { exact: true }).first().scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'settings-connected-apps', path: '/settings/connected-apps', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },

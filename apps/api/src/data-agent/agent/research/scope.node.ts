@@ -1,4 +1,6 @@
 import { Logger } from '@nestjs/common';
+import { traceStructured } from '../utils/data-agent-tracer';
+import { isLlmTimeoutError } from '../utils/activity';
 import { AIMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import type { StructuredToolInterface } from '@langchain/core/tools';
 import { z } from 'zod';
@@ -560,6 +562,16 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
         records.push(record);
         pending.push(record);
         for (const name of record.concepts) returned.add(name);
+        // DA5.1: the tool, the concept looked at (never a search text), counts; no definition, sentence, dataset or SQL
+        if (typeof tracer?.emitActivity === 'function') {
+          tracer.emitActivity('research_scope', 'concept_lookup', {
+            tool: record.tool,
+            ...(record.tool !== 'search_concepts' && record.concepts[0] ? { concept: record.concepts[0] } : {}),
+            results: record.concepts.length,
+            used: record.used,
+            limit: record.max,
+          });
+        }
       },
     });
     const toolsByName = new Map(tools.map((t) => [t.name, t]));
@@ -592,6 +604,8 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
           turnTrace = traced.trace;
         } catch (error) {
           llmCalls += 1;
+          // A model call past its time limit fails the run (DA5.1)
+          if (isLlmTimeoutError(error)) throw error;
           caveats.push('Concept exploration stopped after a model error; the brief was written with what was found.');
           logger.warn(`Research scope tool loop call failed for ontology ${ontologyId} (${error instanceof Error ? error.constructor.name : 'error'})`);
           break;
@@ -662,10 +676,10 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
     let lastFailure = 'structured output produced no brief';
     for (let attempt = 1; attempt <= MAX_BRIEF_ATTEMPTS && !raw; attempt++) {
       try {
-        const { response } = await tracer.trace<any>(
+        const { response } = await traceStructured<any>(tracer, 
           { phase: 'research_scope', purpose: attempt === 1 ? 'research_brief' : 'research_brief_retry', structuredOutput: true },
           briefMessages,
-          () => structured.invoke(briefMessages),
+          structured,
         );
         llmCalls += 1;
         tokensUsed = mergeTokenUsage(tokensUsed, extractTokenUsage(response?.raw));
@@ -674,6 +688,8 @@ export function createResearchScopeNode(deps: ResearchScopeDeps) {
         else lastFailure = 'structured output produced no valid brief';
       } catch (error) {
         llmCalls += 1;
+        // A model call past its time limit fails the run (DA5.1)
+        if (isLlmTimeoutError(error)) throw error;
         lastFailure = error instanceof Error ? error.constructor.name : 'error';
       }
     }

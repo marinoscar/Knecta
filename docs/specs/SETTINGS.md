@@ -166,6 +166,8 @@ export class UserSettingsDto extends createZodDto(userSettingsSchema) {}
 | `profile.useProviderImage` | Boolean | `true` | Use OAuth provider profile image (Google avatar) |
 | `profile.customImageUrl` | String | `undefined` | Custom profile image URL (overrides provider image) |
 | `defaultProvider` | String | `undefined` | User's preferred LLM provider for Data Agent ('openai', 'anthropic', 'azure') |
+| `notifications.browser` / `.email` / `.sms` | Boolean | `undefined` | Notification channels |
+| `dataAgent.activityLogOpen` | Boolean | `undefined` (closed) | The activity log under the Data Agent's activity line is open (DA5.2, #472); PATCH merges `dataAgent` key by key |
 
 ### Default Values
 
@@ -504,6 +506,17 @@ The **Deep research** card in Administration (`/admin/settings/deep-research`; D
 | `research.intermediateRowCap` | `10000` | 100-50000 | Rows of a result that feeds another step (the warehouse aggregates first; it bounds what enters API memory). Over it the dependent step is refused with `input_truncated` and never combined (#345) |
 
 PATCH merges the block key by key: `{ "dataAgent": { "research": { "maxConceptToolCalls": 5 } } }` changes that cap and keeps the others. Every cap is read once at the start of a research run (`research/budget.ts`, #348) and recorded at `metadata.research.limits`; `maxConceptToolCalls` also bounds the concept tools of the scope stage (#341). Defaults, as decided in #352: **every switch stays at its current default because its effect on answers is unmeasured** (`research.enabled` `false`, `guards.metricConformance.repair` `false`, `evidence.inPrompt` `false`; `metricConformance.enabled` and `suggestions.enabled` `true` because neither changes a prompt or the SQL), and the caps are the design values above, not tuned. No paid benchmark has run ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#defaults-decided-in-352)).
+
+### Activity and model call time limit (`dataAgent.activity`, `dataAgent.llm`, DA5.1, #471)
+
+What the Data Agent shows while it works, and how long one model call may take. Every key has a default, so stored settings without these blocks keep working; PATCH merges key by key (`reasoningSummary` too). Behaviour: [DATA_AGENT.md](DATA_AGENT.md) section 11.
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `activity.enabled` | `true` | | `activity` events, streamed structured calls and `metadata.activity`. Off: no event, no streaming, calls made exactly as before |
+| `activity.slowCallSeconds` | `30` | 5-600 | Silence of a model call after which `llm_slow` is sent (then again every period) |
+| `activity.reasoningSummary.enabled` | `false` | | Ask the provider for a reasoning summary where it offers one ([LLM-PROVIDERS.md](LLM-PROVIDERS.md#reasoning-summaries-and-the-call-time-limit-da51)): `llm_thinking` events and the trace's `reasoningSummary`. Off until its cost and latency are measured |
+| `llm.callTimeoutSeconds` | `120` | 0, or 10-1800 | Time limit of one Data Agent model call, passed to the provider client and enforced between streamed fragments; 0 means none. The last attempt past it fails the step (`llm_timeout`) |
 
 ### Benchmarks settings (`benchmarks`, epic #237)
 

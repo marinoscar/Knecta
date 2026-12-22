@@ -58,6 +58,26 @@ export interface LlmModelConfig {
   phases?: Partial<Record<string, AgentPhaseConfig>>;
 }
 
+/**
+ * Request options of the provider clients built for one caller (DA5.1).
+ * Absent: the client is built as before (`llm.maxRetries`, no time limit, no
+ * reasoning summary).
+ */
+export interface ChatClientOptions {
+  /** Retries of the provider client; the Data Agent sets 0 and retries in its tracer (visible retries). */
+  maxRetries?: number;
+  /** Request time limit in ms (`dataAgent.llm.callTimeoutSeconds`); 0 or absent = none. */
+  timeoutMs?: number;
+  /**
+   * `dataAgent.activity.reasoningSummary.enabled`: ask for the provider's
+   * reasoning summary where the model offers one (OpenAI reasoning models:
+   * `reasoning.summary: "auto"`, which uses the Responses API; Anthropic with
+   * thinking on: `thinking.display: "summarized"`). Azure OpenAI, Snowflake
+   * Cortex and Databricks: not requested.
+   */
+  reasoningSummary?: boolean;
+}
+
 /** What a phase's model actually sends; recorded on each LLM trace. */
 export interface PhaseModelInfo {
   model: string;
@@ -119,24 +139,31 @@ export class LlmService {
   async getChatModel(
     provider?: string,
     config?: LlmModelConfig,
+    client?: ChatClientOptions,
   ): Promise<BaseChatModel> {
     // Resolve type alias (e.g., 'azure' → 'azure_openai')
     const resolvedType = TYPE_ALIASES[provider ?? ''] || provider;
     const targetProvider =
       resolvedType || (await this.getDefaultProvider()) || 'openai';
-    const maxRetries = this.configService.get<number>('llm.maxRetries') ?? 3;
+    const maxRetries = client?.maxRetries ?? this.getMaxRetries();
 
     // Try DB provider first
     const dbConfig =
       await this.llmProviderService.getDecryptedConfig(targetProvider);
     if (dbConfig) {
-      return this.createModelFromDbConfig(targetProvider, dbConfig, config, maxRetries);
+      return this.createModelFromDbConfig(targetProvider, dbConfig, config, maxRetries, client);
     }
 
     // Fall back to env vars — map 'azure_openai' back to 'azure' for the legacy env path
     const envProvider =
       targetProvider === 'azure_openai' ? 'azure' : targetProvider;
-    return this.createModelFromEnv(envProvider, config, maxRetries);
+    return this.createModelFromEnv(envProvider, config, maxRetries, client);
+  }
+
+  /** `llm.maxRetries` (`LLM_MAX_RETRIES`, default 3): retries of a model request. */
+  getMaxRetries(): number {
+    const value = this.configService.get<number>('llm.maxRetries');
+    return typeof value === 'number' && value >= 0 ? value : 3;
   }
 
   /**
@@ -344,9 +371,11 @@ export class LlmService {
   async getPhaseModels(
     provider: string | undefined,
     config: LlmModelConfig | undefined,
+    /** DA5.1: time limit, client retries and reasoning summaries of the Data Agent's clients. Absent: as before. */
+    client?: ChatClientOptions,
   ): Promise<PhaseModels> {
     const keys: PhaseModelKey[] = ['default', ...DATA_AGENT_PHASES];
-    return this.buildPhaseModels(provider, config, keys, DATA_AGENT_PHASE_RULES);
+    return this.buildPhaseModels(provider, config, keys, DATA_AGENT_PHASE_RULES, client);
   }
 
   /**
@@ -367,6 +396,7 @@ export class LlmService {
     config: LlmModelConfig | undefined,
     keys: K[],
     rules: PhaseRules,
+    client?: ChatClientOptions,
   ): Promise<{ models: Record<K, BaseChatModel>; info: Record<K, PhaseModelInfo> }> {
     const models = {} as Record<K, BaseChatModel>;
     const info = {} as Record<K, PhaseModelInfo>;
@@ -377,7 +407,7 @@ export class LlmService {
       const cacheKey = JSON.stringify(resolved.config);
       let model = cache.get(cacheKey);
       if (!model) {
-        model = await this.getChatModel(provider, resolved.config);
+        model = client ? await this.getChatModel(provider, resolved.config, client) : await this.getChatModel(provider, resolved.config);
         cache.set(cacheKey, model);
       }
       models[key] = model;
@@ -430,8 +460,11 @@ export class LlmService {
     dbConfig: any,
     runtimeConfig: LlmModelConfig | undefined,
     maxRetries: number,
+    client?: ChatClientOptions,
   ): BaseChatModel {
     const resolvedType = (TYPE_ALIASES[type] || type) as ProviderType;
+    // DA5.1: the request time limit, passed to each provider client
+    const timeout = client?.timeoutMs && client.timeoutMs > 0 ? client.timeoutMs : undefined;
 
     switch (resolvedType) {
       case 'openai': {
@@ -441,11 +474,12 @@ export class LlmService {
         const model =
           runtimeConfig?.model || defaultModel || DEFAULT_MODELS.openai;
         return createOpenAiChatModel({
-          fields: { openAIApiKey: apiKey, modelName: model, maxRetries },
+          fields: { openAIApiKey: apiKey, modelName: model, maxRetries, ...(timeout ? { timeout } : {}) },
           capabilityModel: model,
           reasoningLevel: runtimeConfig?.reasoningLevel,
           temperature: runtimeConfig?.temperature,
           effortIsDefault: runtimeConfig?.effortIsDefault,
+          reasoningSummary: client?.reasoningSummary === true,
         }).model;
       }
 
@@ -473,12 +507,13 @@ export class LlmService {
           anthropicApiKey: apiKey,
           modelName: model,
           maxRetries,
+          ...(timeout ? { clientOptions: { timeout } } : {}),
         };
         // Only set temperature if thinking is NOT enabled
         if (!thinkingEnabled) opts.temperature = temperature;
         if (thinkingEnabled) {
           if (runtimeConfig?.reasoningLevel === 'adaptive') {
-            opts.thinking = { type: 'adaptive' };
+            opts.thinking = { type: 'adaptive', ...summarizedThinking(client) };
           } else {
             opts.thinking = {
               type: 'enabled',
@@ -486,6 +521,7 @@ export class LlmService {
                 runtimeConfig?.reasoningLevel ?? '',
                 10,
               ),
+              ...summarizedThinking(client),
             };
           }
         }
@@ -512,6 +548,7 @@ export class LlmService {
           fields: {
             openAIApiKey: apiKey,
             maxRetries,
+            ...(timeout ? { timeout } : {}),
             configuration: {
               baseURL: `${endpoint}/openai/deployments/${deployment}`,
               defaultQuery: { 'api-version': version },
@@ -547,6 +584,7 @@ export class LlmService {
           openAIApiKey: pat,
           modelName: model,
           maxRetries,
+          ...(timeout ? { timeout } : {}),
           temperature,
           configuration: {
             baseURL: `https://${account}.snowflakecomputing.com/api/v2/cortex/v1`,
@@ -572,6 +610,7 @@ export class LlmService {
           // A per-phase or agent-level model names another serving endpoint
           modelName: runtimeConfig?.model || endpoint,
           maxRetries,
+          ...(timeout ? { timeout } : {}),
           temperature,
           configuration: {
             baseURL: `https://${host}/serving-endpoints`,
@@ -593,7 +632,10 @@ export class LlmService {
     provider: string,
     config: LlmModelConfig | undefined,
     maxRetries: number,
+    client?: ChatClientOptions,
   ): BaseChatModel {
+    // DA5.1: the request time limit, passed to each provider client
+    const timeout = client?.timeoutMs && client.timeoutMs > 0 ? client.timeoutMs : undefined;
     switch (provider) {
       case 'openai': {
         const apiKey = this.configService.get<string>('llm.openai.apiKey');
@@ -604,11 +646,12 @@ export class LlmService {
           this.configService.get<string>('llm.openai.model') ||
           'gpt-4o';
         return createOpenAiChatModel({
-          fields: { openAIApiKey: apiKey, modelName: model, maxRetries },
+          fields: { openAIApiKey: apiKey, modelName: model, maxRetries, ...(timeout ? { timeout } : {}) },
           capabilityModel: model,
           reasoningLevel: config?.reasoningLevel,
           temperature: config?.temperature,
           effortIsDefault: config?.effortIsDefault,
+          reasoningSummary: client?.reasoningSummary === true,
         }).model;
       }
 
@@ -638,15 +681,17 @@ export class LlmService {
           anthropicApiKey: apiKey,
           modelName: model,
           maxRetries,
+          ...(timeout ? { clientOptions: { timeout } } : {}),
         };
         if (!thinkingEnabled) opts.temperature = temperature;
         if (thinkingEnabled) {
           if (config?.reasoningLevel === 'adaptive') {
-            opts.thinking = { type: 'adaptive' };
+            opts.thinking = { type: 'adaptive', ...summarizedThinking(client) };
           } else {
             opts.thinking = {
               type: 'enabled',
               budget_tokens: parseInt(config?.reasoningLevel ?? '', 10),
+              ...summarizedThinking(client),
             };
           }
         }
@@ -673,6 +718,7 @@ export class LlmService {
           fields: {
             openAIApiKey: apiKey,
             maxRetries,
+            ...(timeout ? { timeout } : {}),
             configuration: {
               baseURL: `${endpoint}/openai/deployments/${deployment}`,
               defaultQuery: { 'api-version': apiVersion },
@@ -745,4 +791,15 @@ export class LlmService {
 
     return providers;
   }
+}
+
+/**
+ * `thinking.display: "summarized"` when reasoning summaries are asked for
+ * (DA5.1). Anthropic's thinking documentation: thinking blocks hold no text
+ * unless `display` is `"summarized"`; the summary costs nothing extra.
+ * Structured-output phases keep thinking off (forced tool calls), so they
+ * never get one.
+ */
+function summarizedThinking(client?: ChatClientOptions): { display?: 'summarized' } {
+  return client?.reasoningSummary ? { display: 'summarized' } : {};
 }

@@ -1310,7 +1310,7 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 </tr>
 </table>
 
-**While an answer is written** (DA2.10): the phase strip stays under the message, the narrative appears as it streams in, and the first result table (up to 50 rows, with the full row count) shows under the phases until the answer is complete. The thread follows the text unless the person scrolled up. While streaming, the composer's send button becomes **Stop**; a stopped answer keeps its text and says "Stopped. This answer is incomplete." Screenshots at every width of §1: `docs/ux/screenshots/web-agent-streaming-{w360,phone,tablet,w900,w1024,desktop}-light.png`, plus desktop and phone in dark.
+**While an answer is written** (DA2.10): the activity line stays under the message, the narrative appears as it streams in, and the first result table (up to 50 rows, with the full row count) shows under the phases until the answer is complete. The thread follows the text unless the person scrolled up. While streaming, the composer's send button becomes **Stop**; a stopped answer keeps its text and says "Stopped. This answer is incomplete." Screenshots at every width of §1: `docs/ux/screenshots/web-agent-streaming-{w360,phone,tablet,w900,w1024,desktop}-light.png`, plus desktop and phone in dark.
 
 <table>
 <tr>
@@ -1318,6 +1318,30 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 <td align="center"><b>Streaming, 360 px</b><br><img src="ux/screenshots/web-agent-streaming-w360-light.png" width="180" alt="Data Agent writing an answer, 360 px"></td>
 </tr>
 </table>
+
+**The activity line** (DA5.2, #472; `AgentProgressFeed`, `docs/specs/DATA_AGENT.md` §13 "The activity line"): what the agent is doing is one line under the question, never a stack of cards. It is a 44 px button: a spinner (still under reduced motion), the current action in `fontWeight 500`, a `·`, a short detail in `text.secondary`, the elapsed time and a chevron. Pressing it (click, Enter or Space; `aria-expanded`) opens the **log**: one row per action, time since the start in a fixed column, a dot (ring while running, filled when done), the action and its detail. The log is at most 240 px high, scrolls inside its own box and keeps the newest row in view unless the person scrolled up. Open or closed is remembered for the person (`dataAgent.activityLogOpen`, closed by default).
+
+- **Tones.** Normal: `divider` border. A model call slow to reply (`llm_slow`, `llm_retry`) turns the line and its rows `warning.main` and adds **Stop** (the composer's Stop, on the line); a timeout or an error turns it `error.main`. Colour never carries the meaning alone: the text says it.
+- **After the answer** the line becomes the summary: "Answered in 12 s · 14 steps · 2 model calls" with a check; for Deep research "Researched in 1 min 5 s · 4 sub-questions · 9 queries · $0.42". The log can still be opened, also after a reload (rebuilt from `metadata.activity`).
+- **Deep research** uses the same line: "2 sub-questions running · 1 of 4 done · 6 of 20 queries · $0.31 of $2.00", with **Answer now** on its right. The log groups each sub-question's rows under its own row. The brief, the findings and the report keep their own cards.
+- **Phone.** The detail truncates first, then the action; log rows wrap to at most two lines; nothing scrolls sideways at 390 px. Screen readers hear the line through a polite live region at most every 5 s.
+
+<table>
+<tr>
+<td align="center"><b>Line, desktop, dark</b><br><img src="ux/screenshots/web-agent-activity-line-desktop-dark.png" width="420" alt="The activity line while the model writes the query"></td>
+<td align="center"><b>Log open, desktop, dark</b><br><img src="ux/screenshots/web-agent-activity-log-desktop-dark.png" width="420" alt="The activity log open under the line"></td>
+</tr>
+<tr>
+<td align="center"><b>Slow model call, phone, light</b><br><img src="ux/screenshots/web-agent-activity-slow-phone-light.png" width="200" alt="A slow model call in the warning tone with Stop"></td>
+<td align="center"><b>Deep research, phone, dark</b><br><img src="ux/screenshots/web-agent-activity-research-phone-dark.png" width="200" alt="Two sub-questions running, Answer now, log grouped by sub-question"></td>
+</tr>
+<tr>
+<td align="center"><b>After the answer, desktop, dark</b><br><img src="ux/screenshots/web-agent-activity-done-desktop-dark.png" width="420" alt="Answered in 12 s, 14 steps, 2 model calls"></td>
+<td align="center"><b>Deep research, desktop, dark</b><br><img src="ux/screenshots/web-agent-activity-research-desktop-dark.png" width="420" alt="Deep research on the activity line with its log open"></td>
+</tr>
+</table>
+
+Screenshots: `docs/ux/screenshots/web-agent-activity-{line,log,slow,done,research}-{desktop,phone}-{light,dark}.png`. The switches and limits are in Administration > Agent configuration, **Live activity** (`web-admin-agents-live-activity-{desktop,phone}-{light,dark}.png`).
 
 **A data answer as a card** (DA4.21, #355; `docs/specs/DATA_AGENT.md`, "Frontend"): an outlined card the width of the thread, in this order: headline (`h6` size) and the rest of the narrative; "How I read your question" (measure, grouping, period, filters, data, from the evidence receipt; open from `sm`, collapsed on a phone; the full receipt behind **Details**); the chart with its type switch (only valid types), **Table** and **Download PNG**; the result table (business labels, sortable, first column fixed, scrolling inside its own box) with **Copy** and **Download CSV**; the limitations; the status row (verification, datasets, verified-query badge, **View SQL**, **Mark as verified**, then answer actions on the right). Buttons are 44 px high. Conversational answers and messages stored before the card keep the bubble.
 

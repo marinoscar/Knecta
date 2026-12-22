@@ -8,7 +8,7 @@ import type { GroundingOptions } from '../../../ontologies/grounding/grounding.t
 import type { BusinessOntologyReadService } from '../../../ontologies/business/business-ontology-read.service';
 import type { BusinessSlicesService } from '../../../ontologies/business/business-slices.service';
 import type { BusinessSearchService } from '../../../ontologies/business/business-search.service';
-import { ResearchBudget } from './budget';
+import { ResearchBudget, emitResearchActivity } from './budget';
 import { corroborateFindings, type ResearchCorroborateResult } from './corroborate';
 import {
   createResearchInvestigateNode,
@@ -398,6 +398,10 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
         emit,
         onQuery: (q) => corroborationQueries.push(corroborationEntry(q, `q${queryIds.next++}`)),
       });
+      // DA5.1: one activity event per finding, with its status decided in code
+      for (const f of corroborated.findings) {
+        emitResearchActivity(g.tracer, f.subQuestionId, 'research_corroborate', 'corroboration_checked', { findingId: f.id, status: f.status });
+      }
 
       // ── 5 Report: always written (one attempt, outside the caps) ──
       const report = await reportFn({

@@ -333,6 +333,10 @@ The pack is passed to the Planner. The `discovery_complete` event and `metadata.
 | `dataAgent.verifiedQueries.maxExamples` | 3 | Examples per prompt; 0 turns them off |
 | `dataAgent.valueIndex.*` | see [ONTOLOGY.md](ONTOLOGY.md) | Value index |
 | `dataAgent.fastPath.enabled` | true | Start at the Router (section 2); off starts at the Planner |
+| `dataAgent.activity.enabled` | true | `activity` events, streamed structured calls and `metadata.activity` (DA5.1, section 11); off behaves as before |
+| `dataAgent.activity.slowCallSeconds` | 30 (5-600) | Silence after which `llm_slow` is emitted, then again every period |
+| `dataAgent.activity.reasoningSummary.enabled` | false | Ask the provider for its reasoning summary: `llm_thinking` events and the trace's `reasoningSummary` ([LLM-PROVIDERS.md](LLM-PROVIDERS.md)) |
+| `dataAgent.llm.callTimeoutSeconds` | 120 (0 = none, else 10-1800) | Time limit of one model call; the last attempt past it fails the step (section 11) |
 | `dataAgent.businessOntology.enabled` | **false** | Business concepts in grounding, the Business terms prompt block, `no_data_yet` and concept definitions on the information route (BO.13). Stays off until the benchmark has run with it |
 
 ---
@@ -699,7 +703,47 @@ Deleting an ontology deletes its preferences (cascade). The endpoints are listed
 | `preference_suggested` | `suggestions[]` (`key`, `value`, `source`, `question`) | kept |
 | `preference_auto_saved` | `preferences[]` (`key`, `value`, `source`) | changed |
 | `message_complete` | `content`, `metadata` (with `evidence` and `guards` on a data answer, DA4.4), optional `status` (`clarification_needed`) | kept |
-| `message_error` | `message`, optional `code` (`planning_failed`) | kept |
+| `message_error` | `message`, optional `code` (`planning_failed`, `llm_timeout`) and, with `llm_timeout`, `phase` | changed (DA5.1) |
+| `activity` | `phase`, `kind`, `detail`, `atMs`, `subQuestionId` (research sub-runs): what the agent is doing (below) | new (DA5.1) |
+
+### Activity events (DA5.1, #471)
+
+One event, `activity`, says what the agent is doing at every moment, so a long model call is never a silent spinner. It is `{ type: 'activity', phase, kind, detail, atMs, subQuestionId? }`; `atMs` counts from the start of the run. `kind` is a closed list (`ACTIVITY_KINDS`, `utils/activity.ts`) and `detail` holds names, counts, enum values and timings only, built in code:
+
+| `kind` | `detail` | Emitted by |
+|---|---|---|
+| `context_read` | `followUp`, `turns` | agent service, after the conversation context |
+| `datasets_found` | `count`, `names` (at most 4), `more` | agent service, after the context pack |
+| `joins_resolved` | `count` (and `steps` from the grounding node) | agent service (pack relationships); grounding node (join tree edges of the plan's steps) |
+| `examples_matched` | `count` | agent service (verified examples in the pack) |
+| `llm_sent` | `callIndex`, `model`, `effort`, `promptTokens` (an estimate, characters / 4) | tracer, every model call |
+| `llm_first_token` | `callIndex`, `waitedMs` | tracer, first streamed fragment |
+| `llm_thinking` | `callIndex`, `text` (the latest 280 characters of the provider's reasoning summary) | tracer; only with `dataAgent.activity.reasoningSummary.enabled`; at most one per 500 ms per call |
+| `llm_field` | `callIndex`, `field`, `summary` | tracer, once per completed top-level field of a structured reply |
+| `llm_slow` | `callIndex`, `waitedMs` | tracer watchdog, after `slowCallSeconds` without a fragment, then again every period |
+| `llm_retry` | `callIndex`, `attempt`, `maxAttempts`, `reason` (`timeout`, `error`, `invalid_output`) | tracer (`timeout`, `error`); Router (`invalid_output`, before its second attempt) |
+| `llm_timeout` | `callIndex`, `limitMs` | tracer, when the last attempt passed the time limit |
+
+Deep research adds `concept_lookup`, `data_located`, `combine_started` and `corroboration_checked` ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md) section 5).
+
+`llm_field.summary` is never a fragment of the reply: an enum value (`route`, `complexity`, `confidenceLevel`, `followUpOf`, `decision`, `shouldClarify`), dataset names (at most 4) with a count, a count for other lists, and SQL only as `{ lines }` (`summarizeField`). Free-text fields (`intent`, `reason`, descriptions) are not reported.
+
+**Streamed structured calls.** `DataAgentTracer.traceStructuredStream` (used by the Router, Planner, SQL Builder, Validate repair, research scope brief and reflection) runs the same `withStructuredOutput(..., { includeRaw: true })` runnable with a callback that asks the chat model to stream inside `invoke`; the chunks are aggregated into the same final message, so `{ raw, parsed }` is what a plain `invoke` returns. A model that cannot stream answers through its normal call (trace `streamFallback: not_streamed`); a stream refused before its first fragment with a client error is replaced by one plain `invoke` (`stream_error`). The fallback is on the `llm_call_end` event and in the stored trace's `purpose` (`route [stream_fallback=not_streamed]`). No prompt, routing, grounding or verification changed.
+
+**Switch.** `dataAgent.activity.enabled` (default on). Off: no `activity` event, no streamed structured call, no `metadata.activity`; the calls are made exactly as before.
+
+**Stored.** A finished message stores the events in `metadata.activity` (at most 200, `llm_thinking` reduced to the last text per call). Benchmark trial chats store none. The share view and the MCP `ask_question` result never include it.
+
+**Never logged.** Thinking text, reasoning summaries and field values are never logged or audited; log lines hold ids, phase, kind, counts and timings.
+
+### Model call time limit (DA5.1)
+
+Every Data Agent model call has a time limit, `dataAgent.llm.callTimeoutSeconds` (120; 0 = none; otherwise 10-1800), passed to the provider clients and enforced by the tracer between fragments (a streamed call that keeps sending is not cut). The provider clients of the Data Agent are built with no retries of their own; the tracer retries instead, with the same total attempts (`1 + LLM_MAX_RETRIES`) and the same rule of what is worth a retry, and announces each with `llm_retry` (`timeout` or `error`). When the last attempt times out the tracer emits `llm_timeout`, and:
+
+- **Standard:** the message fails with "The model did not reply within 120 s while understanding the question." (the step named after the phase), `message_error` with `code: 'llm_timeout'` and `phase`, and metadata `error: 'llm_timeout'`, `reason: 'llm_timeout'`, `failedPhase`, `limitSeconds`.
+- **Deep research sub-question:** that sub-question ends `not_answerable` with reason `llm_timeout` and a caveat; the run goes on. A time-out in the scope, reflection or report fails the message as in Standard.
+
+A call made after a time-out in the same scope (the run, or the sub-question) fails at once, so a node's own error handling cannot hide it.
 
 Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executor`, `verifier`, `explainer`. **`navigator`** is a phase name the web UI and stored traces still understand so that messages written before Data Agent v2 display; the agent never emits it. The MCP `ask_question` tool consumes the same events: it sends a progress notification on each `phase_start` and maps `message_error` with `code: 'planning_failed'` to an error.
 
@@ -732,7 +776,9 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `verifiedQueryUsed`, `verifiedExamples` | verified query shown in the answer; ids and scores offered | new |
 | `turnSummary` | structured summary for follow-ups (section 9) | new |
 | `clarificationQuestions` | on a `clarification_needed` message | kept |
-| `error` | `no_datasets`, `planning_failed` on failed messages | kept |
+| `error` | `no_datasets`, `planning_failed`, `llm_timeout` on failed messages | changed |
+| `reason`, `failedPhase`, `limitSeconds` | on an `llm_timeout` message: `llm_timeout`, the phase of the call and the limit (DA5.1) | new |
+| `activity` | the answer's `activity` events (at most 200, `llm_thinking` reduced to the last text per call); not on benchmark trials, never in a share or MCP answer (DA5.1) | new |
 
 The public share view strips ids, tool calls, token usage and discovery internals and keeps `plan`, `stepResults`, `verificationReport`, `dataLineage`, a reduced `joinPlan` (dataset names and descriptions and `joinPaths`), `cannotAnswer`, `caveats`, `durationMs`, `revisionsUsed`, `evidence` without ids, timings or names (`shareEvidence`: no `queries[].queryId` or `executedAt`, and `verifiedQuery` reduced to `question` and `verifiedAt`) and `executedQueries` reduced to `sql`, `kind`, `origin`, `rowCount`, plus `runnableOnSource` and `standaloneSql` so a combine statement can still be copied (`shareExecutedQueries`: no ids, step or finding links, timings, dialect or error).
 
@@ -793,7 +839,7 @@ Each phase calls its own model with its own reasoning effort, set under `agentCo
 
 ### Tracing
 
-Every LLM call goes through `DataAgentTracer` (`utils/data-agent-tracer.ts`): `trace` for ordinary and structured calls and `traceStream` for the streamed Explainer call. Each call emits `llm_call_start` and `llm_call_end` events and is collected in memory. When the run ends, the traces are written to `llm_traces` (`DataAgentService.persistTraces`, not on the response's critical path). The table keeps, per call: `phase`, `callIndex`, `stepId`, `purpose`, `provider`, `model`, `temperature`, `reasoningEffort`, `structuredOutput`, the full prompt messages, the response, tool calls, token counts, `startedAt`, `completedAt`, `durationMs`, `timeToFirstTokenMs` (streamed calls) and `error`. Rows cascade with their message. `GET /api/data-agent/chats/:chatId/messages/:messageId/traces` returns them to the chat's owner ([API.md](../API.md#data-agent)).
+Every LLM call goes through `DataAgentTracer` (`utils/data-agent-tracer.ts`): `trace` for ordinary calls, `traceStructuredStream` for structured calls (DA5.1, section 11) and `traceStream` for the streamed Explainer call. Each call emits `llm_call_start` and `llm_call_end` events and is collected in memory. When the run ends, the traces are written to `llm_traces` (`DataAgentService.persistTraces`, not on the response's critical path). The table keeps, per call: `phase`, `callIndex`, `stepId`, `purpose`, `provider`, `model`, `temperature`, `reasoningEffort`, `structuredOutput`, the full prompt messages, the response, tool calls, token counts, `startedAt`, `completedAt`, `durationMs`, `timeToFirstTokenMs` (streamed calls), `error` and `reasoningSummary` (DA5.1: the provider's reasoning summary, only with `dataAgent.activity.reasoningSummary.enabled`; never logged, not in a share). A streaming fallback and a call that needed more than one request are noted in `purpose` (`[stream_fallback=…]`, `[attempts=N]`). Rows cascade with their message. `GET /api/data-agent/chats/:chatId/messages/:messageId/traces` returns them to the chat's owner ([API.md](../API.md#data-agent)).
 
 Purposes in use: `plan_generation`, `plan_generation_retry`, `query_generation`, `query_generation_retry`, `query_generation_join_check_retry`, `sql_repair_step_N`, `python_gen_step_N`, `verification_code`, `narrative`, `conversational_narrative`.
 
@@ -836,7 +882,23 @@ A live `step_result` shows in `StepResultPreview` before the answer arrives.
 | `research_corroborate` | Cross-checking the findings |
 | `research_report` | Writing the report |
 
-Phase events of a research sub-run (they carry `subQuestionId`) are not steps; each `sub_question_start` is a step named by its text ("Question 2 of 5"), finished by its `sub_question_complete` (its `durationMs`, provisional status and query count), and `research_stopped` adds its message under the list ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md) §9). The stream carries no times: `useDataChat` stamps each event with its arrival time (`receivedAt`) and the answer it belongs to (`clientMessageId`), both client-only. Each finished step shows its duration, the running one its elapsed seconds. When the answer ends the feed folds to one line ("Answered in 6.9 s, 5 steps", from `metadata.durationMs`, else the events' span) that opens it again. The feed is one column at every width. The research progress view (#349) reuses it.
+Phase events of a research sub-run (they carry `subQuestionId`) are not steps; each `sub_question_start` is a step named by its text ("Question 2 of 5"), finished by its `sub_question_complete` (its `durationMs`, provisional status and query count), and `research_stopped` adds its message under the list ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md) §9). The stream carries no times: `useDataChat` stamps each event with its arrival time (`receivedAt`) and the answer it belongs to (`clientMessageId`), both client-only. Each finished step shows its duration, the running one its elapsed seconds. When the answer ends the feed folds to one line ("Answered in 6.9 s · 5 steps", from `metadata.durationMs`, else the events' span) that opens it again (see "The activity line"). The feed is one column at every width. The research progress view (#349) reuses it.
+
+### The activity line
+
+`AgentProgressFeed` (DA5.2, #472) shows the feed as **one line with an optional log**; the old multi-row card no longer renders. `buildProgressFeed` (`progressFeed.ts`) also returns `activity` (ordered entries), `current` (the latest running entry) and `line` (step and model-call counts, slow and error state, research counts). Its input is the `activity` events of DA5.1 (#471; `kind`, `phase`, `detail`, `atMs`, optional `subQuestionId`), plus the phase and research events above:
+
+- **One label map** turns each `kind` into "action · detail" ("Searching the ontology · 12 datasets match", "Model is writing the query · 14 lines so far", "The model is slow to reply · no reply for 60 s", "Asking the model again · attempt 2 of 2"). Between `llm_sent` and `llm_first_token` the line reads "Sent to the model · waiting for the first reply".
+- **In place.** Repeated `llm_thinking` of one call, and repeated `llm_field` of one call and field (the SQL line count), update one entry rather than adding rows. A phase's placeholder row is replaced by that phase's first activity event.
+- **Fallback.** A stream without `activity` events (an older API) shows one entry per phase step, as before.
+- **Times.** `atMs` (from the server) dates each row; without it the client's arrival time is used. Rows show the time since the run started ("0.4 s", "1 min 5 s").
+- **Tones.** `llm_slow` and `llm_retry` set the warning tone and offer **Stop** (`cancelStream`); `llm_timeout` and `message_error` set the error tone.
+- **After the answer** the line is the summary ("Answered in N s · N steps · N model calls"; research "Researched in N min N s · N sub-questions · N queries · $spent"), from `metadata.durationMs`, else the events' span. A reloaded message rebuilds the log from `metadata.activity`.
+- **Deep research.** Entries with a `subQuestionId` group under their sub-question's row; the line reads "N sub-questions running · X of Y done · Q of M queries · $spent of $budget" (the budget only when the snapshot carries `budgetUsd`) and carries **Answer now**, which moved there from the findings card.
+- **Open or closed** is saved per person in user settings (`dataAgent.activityLogOpen`, default closed) through `useActivityLogPreference`, with a browser copy (`localStorage` `knecta.dataAgent.activityLogOpen`) when the save fails.
+- The Insights trace row shows a trace's `reasoningSummary` when the provider returned one.
+- **Administration.** Administration > Agent configuration has a **Live activity** section: "Show what the agent is doing" (`dataAgent.activity.enabled`), "Warn when a model call is slow after (s)" (`activity.slowCallSeconds`, 5-600), "Ask the model for a reasoning summary" (`activity.reasoningSummary.enabled`, default off) and "Model call time limit (s)" (`dataAgent.llm.callTimeoutSeconds`, 0 or 10-1800). It saves only `dataAgent.activity` and `dataAgent.llm`, which the API merges key by key.
+- **`llm_field` summaries** follow `summarizeField` (API, `utils/activity.ts`): SQL fields and `query` give the query row (`{ lines }`), `queries` gives "2 queries · 31 lines", `steps` gives "Model planned the steps · 3 steps · names" from its nested `datasets`, dataset fields give "Model picked the data". `reconcileSql` has its own row. Decisions (`route`, `complexity`, `decision`, `shouldClarify: true`) and list counts (`{ count }`) fold into one row per model call ("Model decided · investigate further · +2 new sub-questions", "3 metrics · 2 filters"); a zero count, `shouldClarify: false`, `confidenceLevel` and `followUpOf` add nothing, so no row is empty.
 
 The **SQL Queries** section (DA4.20) reads `metadata.executedQueries` (section 11), and live the `executedQuery` of each `query_database` `tool_end`; a message stored before DA4.20 falls back to the trace parser (`extractSqlQueriesFromTraces`), unchanged. One entry per query with its label (step or sub-question), a chip for `kind` and for `origin` ("Compiled", "Repaired"), row count and duration, and a **Copy** button (copies `standaloneSql` when present, else `sql`); **Copy all** copies the `answer` and `combine` queries in order, each after a comment line naming it. In a research message the queries are grouped by finding; `probe`, `corroboration` and `reconcile` queries are collapsed under "Supporting queries".
 
@@ -1001,7 +1063,7 @@ Components in `apps/web/src/components/data-agent/`:
 | `pages/ChatsPage.tsx` | The history of chats at `/agent`. A chat is started from home's `AskComposer`, not here |
 | `PhaseIndicator` | Phase progress (still knows `navigator` for old messages) |
 | `FollowUpSuggestions` | Follow-up questions under a data answer in the chat (section 8). Starter questions are on home (`components/home/StarterQuestions.tsx`) |
-| `AgentProgressFeed`, `progressFeed.ts` | The progress feed: steps that ran, timed, folded once answered (section 13) |
+| `AgentProgressFeed`, `progressFeed.ts` | The activity line and its log: what the agent does, timed, the summary once answered (section 13) |
 | `StepResultPreview` | Live table from `step_result` |
 | `DataTable`, `ChartRenderer` | Result table and chart from `chartSpec` |
 | `AgentInsightsPanel`, `insightsPrefs.ts`, `GroundingSection`, `JoinGraphDialog`, `LlmTracesSection`, `LlmTraceDialog` | Insights (section 13) |

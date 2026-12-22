@@ -1,0 +1,132 @@
+// Live activity settings (DA5.2, #472) on the Agent configuration page: the
+// switches and limits of `dataAgent.activity` and `dataAgent.llm`, their
+// ranges, the PATCH body (only those two blocks) and the read-only view.
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { render, mockAdminUser } from '../../utils/test-utils';
+import AgentConfigPage from '../../../pages/admin/AgentConfigPage';
+import { callTimeoutError, slowCallError } from '../../../components/admin/LiveActivitySettingsForm';
+import type { SystemSettings } from '../../../types';
+
+vi.mock('../../../hooks/useSystemSettings', () => ({ useSystemSettings: vi.fn() }));
+vi.mock('../../../hooks/usePermissions', () => ({ usePermissions: vi.fn() }));
+vi.mock('../../../services/api', async (orig) => ({
+  ...(await orig<typeof import('../../../services/api')>()),
+  getLlmProviders: vi.fn().mockResolvedValue({ providers: [] }),
+}));
+
+import { useSystemSettings } from '../../../hooks/useSystemSettings';
+import { usePermissions } from '../../../hooks/usePermissions';
+
+function setup(permissions: string[], dataAgent: Record<string, unknown> = {}) {
+  const updateSettings = vi.fn().mockResolvedValue(undefined);
+  vi.mocked(useSystemSettings).mockReturnValue({
+    settings: {
+      ui: { allowUserThemeOverride: true },
+      features: {},
+      dataAgent,
+      updatedAt: new Date('2026-12-20T10:30:00Z').toISOString(),
+      updatedBy: null,
+      version: 4,
+    } as SystemSettings,
+    isLoading: false,
+    error: null,
+    isSaving: false,
+    updateSettings,
+    replaceSettings: vi.fn(),
+    refresh: vi.fn(),
+  });
+  vi.mocked(usePermissions).mockReturnValue({
+    permissions: new Set(permissions),
+    roles: new Set(['admin']),
+    hasPermission: (perm: string) => permissions.includes(perm),
+    hasAnyPermission: vi.fn(),
+    hasAllPermissions: vi.fn(),
+    hasRole: vi.fn(),
+    hasAnyRole: vi.fn(),
+    isAdmin: true,
+  });
+  render(<AgentConfigPage />, { wrapperOptions: { user: mockAdminUser } });
+  return updateSettings;
+}
+
+const WRITE = ['system_settings:read', 'system_settings:write'];
+const saveButton = () => {
+  const section = screen.getByRole('region', { name: 'Live activity' });
+  return Array.from(section.querySelectorAll('button')).find((b) => b.textContent === 'Save Changes')!;
+};
+
+describe('Live activity settings', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('shows the defaults when the settings have no activity block', () => {
+    setup(WRITE);
+    expect(screen.getByRole('heading', { name: 'Live activity' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Show what the agent is doing')).toBeChecked();
+    expect(screen.getByLabelText('Ask the model for a reasoning summary')).not.toBeChecked();
+    expect(screen.getByLabelText('Warn when a model call is slow after (s)')).toHaveValue(30);
+    expect(screen.getByLabelText('Model call time limit (s)')).toHaveValue(120);
+    expect(screen.getByText(/costs more tokens/)).toBeInTheDocument();
+    expect(saveButton()).toBeDisabled();
+  });
+
+  it('saves only the activity and llm blocks of the Data Agent settings', async () => {
+    const user = userEvent.setup();
+    const updateSettings = setup(WRITE, {
+      activity: { enabled: true, slowCallSeconds: 45, reasoningSummary: { enabled: false } },
+      llm: { callTimeoutSeconds: 120 },
+      research: { enabled: true },
+    });
+    await user.click(screen.getByLabelText('Ask the model for a reasoning summary'));
+    const limit = screen.getByLabelText('Model call time limit (s)');
+    await user.clear(limit);
+    await user.type(limit, '0');
+    await user.click(saveButton());
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(1));
+    expect(updateSettings).toHaveBeenCalledWith({
+      dataAgent: {
+        activity: { enabled: true, slowCallSeconds: 45, reasoningSummary: { enabled: true } },
+        llm: { callTimeoutSeconds: 0 },
+      },
+    });
+  });
+
+  it('switching the activity off disables the slow-call field', async () => {
+    const user = userEvent.setup();
+    setup(WRITE);
+    await user.click(screen.getByLabelText('Show what the agent is doing'));
+    expect(screen.getByLabelText('Warn when a model call is slow after (s)')).toBeDisabled();
+    expect(saveButton()).toBeEnabled();
+  });
+
+  it('refuses values out of range', async () => {
+    const user = userEvent.setup();
+    setup(WRITE);
+    const slow = screen.getByLabelText('Warn when a model call is slow after (s)');
+    await user.clear(slow);
+    await user.type(slow, '4');
+    expect(screen.getByText('A whole number from 5 to 600')).toBeInTheDocument();
+    expect(saveButton()).toBeDisabled();
+  });
+
+  it('checks the ranges of the API', () => {
+    expect(slowCallError('5')).toBeNull();
+    expect(slowCallError('600')).toBeNull();
+    expect(slowCallError('601')).not.toBeNull();
+    expect(slowCallError('7.5')).not.toBeNull();
+    expect(callTimeoutError('0')).toBeNull();
+    expect(callTimeoutError('10')).toBeNull();
+    expect(callTimeoutError('1800')).toBeNull();
+    expect(callTimeoutError('5')).not.toBeNull();
+    expect(callTimeoutError('1801')).not.toBeNull();
+    expect(callTimeoutError('')).not.toBeNull();
+  });
+
+  it('is read-only without system_settings:write', () => {
+    setup(['system_settings:read']);
+    expect(screen.getByLabelText('Show what the agent is doing')).toBeDisabled();
+    expect(screen.getByLabelText('Model call time limit (s)')).toBeDisabled();
+    expect(saveButton()).toBeDisabled();
+  });
+});

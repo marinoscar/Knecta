@@ -21,6 +21,10 @@ export interface UserSettingsValue {
     email?: boolean;
     sms?: boolean;
   };
+  /** Data Agent display choices (DA5.2, #472). */
+  dataAgent?: {
+    activityLogOpen?: boolean;
+  };
 }
 
 /**

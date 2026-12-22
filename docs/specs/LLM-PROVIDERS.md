@@ -581,6 +581,23 @@ Rules:
 - **No default model**: Endpoint name is required and serves as the model identifier
 - **Model override**: an agent-level or per-phase `model` names another serving endpoint. No effort control is sent; `reasoningLevel` is ignored.
 
+### Reasoning summaries and the call time limit (DA5.1)
+
+The Data Agent passes a third argument to `getChatModel` / `getPhaseModels`, `ChatClientOptions { maxRetries?, timeoutMs?, reasoningSummary? }`. Without it the clients are built exactly as before.
+
+- **`maxRetries: 0`.** The Data Agent's tracer retries instead of the client, with the same total attempts (`1 + LLM_MAX_RETRIES`) and the same rule of what is retried (429, 5xx, network and time-outs), so each retry can be announced (`llm_retry`).
+- **`timeoutMs`** (`dataAgent.llm.callTimeoutSeconds`): OpenAI `timeout`, Anthropic `clientOptions.timeout`, Azure OpenAI `timeout`, Snowflake Cortex and Databricks `timeout`. The tracer also aborts a call that sends nothing for that long.
+- **`reasoningSummary`** (`dataAgent.activity.reasoningSummary.enabled`, default off):
+
+| Provider | Request | Notes |
+|---|---|---|
+| OpenAI | `reasoning: { effort, summary: 'auto' }` (Responses API), only when an effort is sent | Summaries stream as reasoning content; the organisation may need to be verified to receive them |
+| Anthropic | `thinking.display: 'summarized'`, only where thinking is already on | Structured-output phases keep thinking off as before (a forced tool call does not take thinking). Summarized thinking is billed as the full thinking tokens, as without it |
+| Azure OpenAI | not requested | Summaries are offered only through the Responses API; the client uses the deployments chat path |
+| Snowflake Cortex, Databricks | not requested | No reasoning summary parameter |
+
+The summary is shown as `llm_thinking` activity (throttled, latest 280 characters) and stored on the trace row (`llm_traces.reasoning_summary`). It is never logged or audited and never in a share. Its cost and latency effect has not been measured, which is why the switch defaults to off.
+
 ### Type Aliases
 
 The `TYPE_ALIASES` map provides backward compatibility for existing data that references legacy type strings:
