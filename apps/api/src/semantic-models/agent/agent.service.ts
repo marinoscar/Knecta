@@ -90,6 +90,9 @@ export class AgentService {
       // SMQ.9: verify_model reviewer and its single repair pass
       verifierEnabled: semanticModelSettings.verifier.enabled,
       verifierTokenBudget: semanticModelSettings.verifier.tokenBudget,
+      // SMQ.19: suggest_domains switch and the most domains it may suggest
+      domainsEnabled: semanticModelSettings.domains.enabled,
+      domainsMax: semanticModelSettings.domains.max,
     };
 
     // Fetch OSI spec text before building graph

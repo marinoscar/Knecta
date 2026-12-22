@@ -79,7 +79,7 @@ describe('SemanticModelTracer (SMQ.3)', () => {
   it('gives each node its phase model, and one model to every node when given one', () => {
     const a = new StubChatModel('a');
     const b = new StubChatModel('b');
-    expect(resolveGenerationModels(a)).toEqual({ describe: a, relationships: a, verifier: a, metrics: a, repair: a });
+    expect(resolveGenerationModels(a)).toEqual({ describe: a, relationships: a, verifier: a, metrics: a, repair: a, domains: a });
     const m = resolveGenerationModels({ default: a, relationships: b });
     expect(m.describe).toBe(a);
     expect(m.relationships).toBe(b);

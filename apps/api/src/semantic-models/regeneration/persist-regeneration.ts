@@ -156,7 +156,8 @@ export function createRegenerationPersistNode(prisma: PrismaService) {
             select: { id: true, kind: true, key: true, origin: true, reviewStatus: true, editedByUser: true, inModel: true, evidence: true },
           });
           const merge = mergeRegeneration({
-            current: inlineKnectaDocument(model.model),
+            // SMQ.19: the domains stay on the document that is merged and stored again
+            current: inlineKnectaDocument(model.model, { keepDisplayOnly: true }),
             rows: rows as unknown as MergeRow[],
             generated,
             scope: { datasets: ctx.datasets, includeMetrics: ctx.includeMetrics },

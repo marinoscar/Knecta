@@ -29,7 +29,7 @@ describe('LlmService semantic model phases', () => {
   it('builds the default model and one per phase', async () => {
     const { models, info } = await service.getSemanticModelPhaseModels('openai', undefined);
     expect(Object.keys(models).sort()).toEqual(
-      ['default', 'describe', 'metrics', 'relationships', 'repair', 'verifier'].sort(),
+      ['default', 'describe', 'metrics', 'relationships', 'repair', 'verifier', 'domains'].sort(),
     );
     expect(info.describe.model).toBe('gpt-5.2');
   });

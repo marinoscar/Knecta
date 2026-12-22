@@ -7,6 +7,7 @@ import { createGenerateRelationshipsNode } from './nodes/generate-relationships'
 import { createProveRelationshipsNode } from './nodes/prove-relationships';
 import { createAssembleModelNode } from './nodes/assemble-model';
 import { createProposeMetricsNode } from './nodes/propose-metrics';
+import { createSuggestDomainsNode } from './nodes/suggest-domains';
 import { createCheckMetricsNode } from './nodes/check-metrics';
 import { createVerifyModelNode } from './nodes/verify-model';
 import { createRepairModelNode, routeAfterRepair } from './nodes/repair-model';
@@ -41,6 +42,10 @@ export interface GenerationSettings {
   verifierEnabled: boolean;
   /** SMQ.9: `semanticModel.verifier.tokenBudget` */
   verifierTokenBudget: number;
+  /** SMQ.19: `semanticModel.domains.enabled` */
+  domainsEnabled: boolean;
+  /** SMQ.19: `semanticModel.domains.max` */
+  domainsMax: number;
 }
 
 export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
@@ -53,6 +58,8 @@ export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
   metricsDryRunEnabled: semanticModelSettingsSchema.parse({}).metrics.dryRun.enabled,
   verifierEnabled: semanticModelSettingsSchema.parse({}).verifier.enabled,
   verifierTokenBudget: semanticModelSettingsSchema.parse({}).verifier.tokenBudget,
+  domainsEnabled: semanticModelSettingsSchema.parse({}).domains.enabled,
+  domainsMax: semanticModelSettingsSchema.parse({}).domains.max,
 };
 
 type NodeFn = (state: AgentStateType) => Promise<Partial<AgentStateType> & Record<string, unknown>>;
@@ -83,6 +90,13 @@ export function phaseStatus(name: string, state: AgentStateType, out: Record<str
       return (out.relationshipOutcomes ?? []).some((o: any) => ['timeout', 'permission_denied', 'unsupported_engine', 'query_failed'].includes(o.reasonCode))
         ? 'partial'
         : 'done';
+    case 'suggest_domains': {
+      // SMQ.19: a fallback to the schema domains is partial; nothing usable is failed
+      const answer = out.domainProposal?.report?.answer;
+      if (answer === 'failed') return 'failed';
+      if (answer === 'schema_only') return 'partial';
+      return answer === 'skipped' ? 'skipped' : 'done';
+    }
     case 'propose_metrics': {
       const answer = out.metricsProposal?.answer;
       if (answer === 'failed') return 'failed';
@@ -153,7 +167,7 @@ export function buildAgentGraph(
   // SMQ.2: per-phase model calls, tokens, warehouse queries and time
   const tracker = new PhaseTracker();
   const models = resolveGenerationModels(llm);
-  for (const model of new Set([models.describe, models.relationships, models.metrics, models.verifier, models.repair])) tracker.attachTo(model);
+  for (const model of new Set([models.describe, models.relationships, models.metrics, models.verifier, models.repair, models.domains])) tracker.attachTo(model);
   const discovery = tracker.countingProxy(discoveryService);
 
   // SMQ.16: a regeneration limits each node to the tables in scope (no-op for a new model)
@@ -191,6 +205,11 @@ export function buildAgentGraph(
       discovery, semanticModelsService, connectionId, databaseName, runId, emitProgress,
       { enabled: settings.proveRelationships },
     ) as NodeFn))
+    // SMQ.19: a business domain per dataset (schemas, then one model call)
+    .addNode('suggest_domains', phase('suggest_domains', createSuggestDomainsNode(
+      models.domains, semanticModelsService, runId, emitProgress,
+      { enabled: settings.domainsEnabled, max: settings.domainsMax },
+    ) as NodeFn))
     // SMQ.8: one metrics call per model, then deterministic checks and a dry run
     .addNode('propose_metrics', phase('propose_metrics', createProposeMetricsNode(
       models.metrics, semanticModelsService, runId, emitProgress,
@@ -220,8 +239,9 @@ export function buildAgentGraph(
     .addEdge('describe_datasets', 'discover_relationships')
     .addEdge('discover_relationships', 'generate_relationships')
     .addEdge('generate_relationships', 'prove_relationships')
-    // SMQ.8 runs after the proof: metrics see only the relationships that were kept
-    .addEdge('prove_relationships', 'propose_metrics')
+    // SMQ.19 and SMQ.8 run after the proof: both see only the relationships that were kept
+    .addEdge('prove_relationships', 'suggest_domains')
+    .addEdge('suggest_domains', 'propose_metrics')
     .addEdge('propose_metrics', 'check_metrics')
     .addEdge('check_metrics', 'assemble_model')
     .addEdge('assemble_model', 'verify_model')

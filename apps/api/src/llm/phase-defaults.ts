@@ -59,13 +59,15 @@ export const SEMANTIC_MODEL_PHASE_EFFORT_DEFAULTS: Record<SemanticModelPhase, Se
   metrics: 'inherit',
   verifier: 'inherit',
   repair: 'inherit',
+  domains: 'inherit',
 };
 
 /**
  * Semantic model phases whose calls use `withStructuredOutput` (the
- * relationships call). Thinking stays off for them on Anthropic, as for the
- * Data Agent's structured phases.
+ * relationships call, and the domains call of SMQ.19). Thinking stays off for
+ * them on Anthropic, as for the Data Agent's structured phases.
  */
 export const SEMANTIC_MODEL_STRUCTURED_OUTPUT_PHASES: ReadonlySet<SemanticModelPhase> = new Set<SemanticModelPhase>([
   'relationships',
+  'domains',
 ]);

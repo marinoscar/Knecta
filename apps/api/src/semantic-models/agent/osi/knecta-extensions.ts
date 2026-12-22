@@ -33,6 +33,34 @@ export const KNECTA_RELATIONSHIP_KEYS = ['column_types', 'source', 'confidence',
 /** Knecta keys written at the top of a dataset (not allowed by the 0.1.1 schema). */
 export const KNECTA_DATASET_KEYS = ['label'] as const;
 
+/**
+ * Display-only Knecta keys (SMQ.19, #482): the business domains of a model
+ * (`domains` on `semantic_model[0]`) and the domain of a dataset (`domain`,
+ * `domain_reason`). They group datasets on screen and say nothing about the
+ * data, so they are left out of the inline shape (`withKnectaInline`,
+ * `inlineKnectaDocument`). That keeps them out of:
+ * - `hashSemanticModel`: moving a dataset to another domain does not make an
+ *   ontology "out of date";
+ * - the element content compare: a domain change does not mark a dataset
+ *   element as edited by a person;
+ * - `ai_context`, the Neo4j dataset nodes and every Data Agent prompt.
+ * Read and write them with `domains/domain-document.ts` only.
+ */
+export const KNECTA_DISPLAY_ONLY_KEYS = {
+  model: ['domains'],
+  dataset: ['domain', 'domain_reason'],
+} as const;
+
+export interface KnectaInlineOptions {
+  /**
+   * Keep the display-only keys, in a Knecta extension that holds nothing
+   * else. For a document that is edited and stored again (the base of a
+   * regeneration), so the domains survive the round trip. Never for a hash,
+   * a content compare or a prompt.
+   */
+  keepDisplayOnly?: boolean;
+}
+
 type Obj = Record<string, unknown>;
 
 function isObject(v: unknown): v is Obj {
@@ -93,14 +121,75 @@ export function setKnectaValues(element: Obj, values: Obj): void {
   writeKnectaExtension(element, values);
 }
 
+/**
+ * Merge `values` into the Knecta extension. A key whose value is `undefined`
+ * is removed; an extension left without a key is removed too (and
+ * `custom_extensions` with it when it was the only entry).
+ */
 function writeKnectaExtension(element: Obj, values: Obj): void {
   const list: unknown[] = Array.isArray(element.custom_extensions) ? [...element.custom_extensions] : [];
   const i = list.findIndex((e) => parseKnectaData(e) !== null);
-  const merged = { ...(i >= 0 ? (parseKnectaData(list[i]) as Obj) : {}), ...values };
+  const merged: Obj = { ...(i >= 0 ? (parseKnectaData(list[i]) as Obj) : {}), ...values };
+  for (const k of Object.keys(merged)) if (merged[k] === undefined) delete merged[k];
+  if (Object.keys(merged).length === 0) {
+    if (i >= 0) list.splice(i, 1);
+    if (list.length > 0) element.custom_extensions = list;
+    else delete element.custom_extensions;
+    return;
+  }
   const entry = { vendor_name: KNECTA_EXTENSION_VENDOR, data: JSON.stringify({ [KNECTA_EXTENSION_KEY]: merged }) };
   if (i >= 0) list[i] = entry;
   else list.push(entry);
   element.custom_extensions = list;
+}
+
+/** The display-only Knecta values of a dataset or of the model object (empty when none). */
+export function readKnectaDisplayOnly(element: unknown, kind: 'model' | 'dataset'): Obj {
+  const ext = readKnectaExtension(element);
+  const out: Obj = {};
+  for (const k of KNECTA_DISPLAY_ONLY_KEYS[kind]) if (ext[k] !== undefined) out[k] = ext[k];
+  return out;
+}
+
+/**
+ * Give `to` exactly the display-only values of `from` (mutates `to`; a value
+ * `from` lacks is removed from `to`). Used when a dataset is replaced by
+ * another version of itself: its domain is not part of the version, so the
+ * one it had stays.
+ */
+export function copyKnectaDisplayOnly(from: unknown, to: Obj, kind: 'model' | 'dataset'): void {
+  const theirs = readKnectaDisplayOnly(from, kind);
+  const values: Obj = {};
+  for (const k of KNECTA_DISPLAY_ONLY_KEYS[kind]) values[k] = theirs[k];
+  if (knectaEntryIndex(to) < 0 && Object.keys(theirs).length === 0) return;
+  writeKnectaExtension(to, values);
+}
+
+/** Split extension values into the display-only ones and the rest. */
+function splitDisplayOnly(ext: Obj, kind: 'model' | 'dataset'): { display: Obj; rest: Obj } {
+  const display: Obj = {};
+  const rest: Obj = {};
+  const keys = KNECTA_DISPLAY_ONLY_KEYS[kind] as readonly string[];
+  for (const [k, v] of Object.entries(ext)) (keys.includes(k) ? display : rest)[k] = v;
+  return { display, rest };
+}
+
+/** A copy of the model object without its display-only Knecta values (same object when it has none). */
+function withoutModelDisplayOnly(def: Obj): Obj {
+  const i = knectaEntryIndex(def);
+  if (i < 0) return def;
+  const { display, rest } = splitDisplayOnly(parseKnectaData((def.custom_extensions as unknown[])[i]) as Obj, 'model');
+  if (Object.keys(display).length === 0) return def;
+  const list = [...(def.custom_extensions as unknown[])];
+  if (Object.keys(rest).length > 0) {
+    list[i] = { vendor_name: KNECTA_EXTENSION_VENDOR, data: JSON.stringify({ [KNECTA_EXTENSION_KEY]: rest }) };
+  } else {
+    list.splice(i, 1);
+  }
+  const copy: Obj = { ...def };
+  if (list.length > 0) copy.custom_extensions = list;
+  else delete copy.custom_extensions;
+  return copy;
 }
 
 /** Move the given `ai_context` keys of one element into its Knecta extension. Returns the keys moved. */
@@ -171,8 +260,14 @@ export function moveKnectaDataToExtensions(document: unknown): KnectaMoveSummary
  * this shape, so every reader of the graph (grounding, the Data Agent guards,
  * the value index, MCP) and every prompt see what they saw before SMQ.4.
  * An element without a Knecta extension is returned unchanged (same object).
+ * A dataset's display-only values (`KNECTA_DISPLAY_ONLY_KEYS`) are left out,
+ * unless `keepDisplayOnly` asks to keep them in an extension of their own.
  */
-export function withKnectaInline<T>(element: T, kind: 'dataset' | 'field' | 'relationship'): T {
+export function withKnectaInline<T>(
+  element: T,
+  kind: 'dataset' | 'field' | 'relationship',
+  options: KnectaInlineOptions = {},
+): T {
   if (!isObject(element)) return element;
   let out: Obj = element;
   if (kind === 'dataset' && Array.isArray(element.fields)) {
@@ -181,8 +276,13 @@ export function withKnectaInline<T>(element: T, kind: 'dataset' | 'field' | 'rel
   }
   const i = knectaEntryIndex(element);
   if (i < 0) return out as T;
-  const ext = parseKnectaData((element.custom_extensions as unknown[])[i]) as Obj;
+  const all = parseKnectaData((element.custom_extensions as unknown[])[i]) as Obj;
+  const split = kind === 'dataset' ? splitDisplayOnly(all, 'dataset') : { display: {}, rest: all };
+  const ext = split.rest;
   const rest = (element.custom_extensions as unknown[]).filter((_, j) => j !== i);
+  if (options.keepDisplayOnly && Object.keys(split.display).length > 0) {
+    rest.push({ vendor_name: KNECTA_EXTENSION_VENDOR, data: JSON.stringify({ [KNECTA_EXTENSION_KEY]: split.display }) });
+  }
   const copy: Obj = { ...out };
   if (rest.length > 0) copy.custom_extensions = rest;
   else delete copy.custom_extensions;
@@ -223,16 +323,20 @@ export function withKnectaInline<T>(element: T, kind: 'dataset' | 'field' | 'rel
  * (`hashSemanticModel`) does not change when the backfill or a save moves its
  * Knecta values: an ontology built from it is not reported out of date, and a
  * benchmark suite's gold copy stays "factory". Never stored.
+ *
+ * The display-only values (domains, SMQ.19) are left out, so they never
+ * change the hash. `keepDisplayOnly` keeps them, for the one caller that
+ * stores the result again after a merge (a regeneration).
  */
-export function inlineKnectaDocument(document: unknown): unknown {
+export function inlineKnectaDocument(document: unknown, options: KnectaInlineOptions = {}): unknown {
   if (!isObject(document) || !Array.isArray(document.semantic_model)) return document;
   const { version: _version, ...rest } = document;
   return {
     ...rest,
     semantic_model: document.semantic_model.map((def) => {
       if (!isObject(def)) return def;
-      const out: Obj = { ...def };
-      if (Array.isArray(def.datasets)) out.datasets = def.datasets.map((d) => withKnectaInline(d, 'dataset'));
+      const out: Obj = { ...(options.keepDisplayOnly ? def : withoutModelDisplayOnly(def)) };
+      if (Array.isArray(def.datasets)) out.datasets = def.datasets.map((d) => withKnectaInline(d, 'dataset', options));
       if (Array.isArray(def.relationships)) out.relationships = def.relationships.map((r) => withKnectaInline(r, 'relationship'));
       return out;
     }),

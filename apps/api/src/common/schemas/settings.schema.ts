@@ -230,6 +230,9 @@ export function resolvePasswordSettings(systemSettings: unknown): PasswordSettin
  *   the structural and Ossie schema checks run (the review is recorded as
  *   skipped). `tokenBudget`: the estimated prompt size above which the
  *   reviewer sees one connected group of datasets per call.
+ * - `domains` (SMQ.19, #482): `suggest_domains` suggests a business domain
+ *   per dataset (schemas first, then one model call). Off, a run suggests
+ *   none. `max`: the most domains a suggestion may hold.
  */
 export const semanticModelProfilingSettingsSchema = z.object({
   sampleRows: z.number().int().min(10).max(100000).default(1000),
@@ -256,12 +259,19 @@ export const semanticModelVerifierSettingsSchema = z.object({
   tokenBudget: z.number().int().min(1000).max(500000).default(30000),
 });
 
+/** SMQ.19 (#482): suggested business domains. */
+export const semanticModelDomainsSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  max: z.number().int().min(2).max(30).default(12),
+});
+
 export const semanticModelSettingsSchema = z.object({
   profiling: semanticModelProfilingSettingsSchema.default({}),
   describe: semanticModelDescribeSettingsSchema.default({}),
   proveRelationships: semanticModelProveRelationshipsSettingsSchema.default({}),
   metrics: semanticModelMetricsSettingsSchema.default({}),
   verifier: semanticModelVerifierSettingsSchema.default({}),
+  domains: semanticModelDomainsSettingsSchema.default({}),
 });
 
 export type SemanticModelSettings = z.infer<typeof semanticModelSettingsSchema>;
@@ -281,6 +291,12 @@ export const semanticModelSettingsPatchSchema = z.object({
     .object({
       enabled: z.boolean().optional(),
       tokenBudget: semanticModelVerifierSettingsSchema.shape.tokenBudget.removeDefault().optional(),
+    })
+    .optional(),
+  domains: z
+    .object({
+      enabled: z.boolean().optional(),
+      max: semanticModelDomainsSettingsSchema.shape.max.removeDefault().optional(),
     })
     .optional(),
 });

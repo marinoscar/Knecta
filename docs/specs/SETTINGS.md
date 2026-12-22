@@ -381,15 +381,15 @@ phases?: Partial<Record<
 
 ```typescript
 phases?: Partial<Record<
-  'describe' | 'relationships' | 'metrics' | 'verifier' | 'repair',
+  'describe' | 'relationships' | 'metrics' | 'verifier' | 'repair' | 'domains',
   { model?: string; reasoningLevel?: string; temperature?: number }
 >>
 ```
 
 - A phase override wins over the provider-level `model`, `reasoningLevel` and `temperature`; a field left out falls back to the provider-level value. There is no default effort: with none set, the provider default is inherited.
 - The provider is the one of the run; when none is passed the default provider is used (`azure` and `azure_openai` are the same key).
-- Graph nodes map to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `verify_model` to `verifier`, `repair_model` to `repair` (SMQ.9, #317). `metrics` is used by `propose_metrics`.
-- On Anthropic, extended thinking is off for `relationships` (structured output).
+- Graph nodes map to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `verify_model` to `verifier`, `repair_model` to `repair` (SMQ.9, #317). `metrics` is used by `propose_metrics`, and `domains` by `suggest_domains` (SMQ.19, #482).
+- On Anthropic, extended thinking is off for `relationships` and `domains` (structured output).
 - PATCH replaces `phases` as a whole for the provider it is sent for, as for the Data Agent.
 
 ```json
@@ -423,6 +423,8 @@ The optional `semanticModel` block of system settings (`semanticModelSettingsSch
 | `semanticModel.metrics.maxPerModel` | Integer 0-50 | `15` | Most metrics `propose_metrics` may propose per model (SMQ.8); 0 proposes none; extra entries are counted as truncated in the run report |
 | `semanticModel.metrics.dryRun.enabled` | Boolean | `true` | `check_metrics` runs each metric once on the warehouse (read-only, one row). Off: every kept metric is `inconclusive` and needs review |
 | `semanticModel.verifier.enabled` | Boolean | `true` | SMQ.9 (#317): `verify_model` runs deterministic consistency checks and one reviewer call (phase `verifier`), and `repair_model` may make one repair pass (phase `repair`). Off: only the structural and Ossie schema checks run, the review is recorded as `verifier_disabled`, both phases are `skipped` and the run outcome is not lowered |
+| `semanticModel.domains.enabled` | Boolean | `true` | SMQ.19 (#482): `suggest_domains` suggests a business domain per dataset (database schemas first, then one model call in phase `domains`). Off: a run suggests none, the step is recorded as `domains_disabled` and `POST /semantic-models/:id/domains/suggest` answers `skipped`. Domains already stored are kept |
+| `semanticModel.domains.max` | Integer 2-30 | `12` | Most domains a suggestion may hold; the smallest are dissolved into unassigned above it |
 | `semanticModel.verifier.tokenBudget` | Integer 1000-500000 | `30000` | Estimated prompt tokens above which the reviewer sees one connected group of datasets per call; a group still over budget is skipped (`model_too_large`, outcome `completed_with_warnings`) |
 
 ```json
