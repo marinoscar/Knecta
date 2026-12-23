@@ -364,4 +364,81 @@ describeIfDb('A dataset from a query: create, check, replace (PostgreSQL integra
     expect(t.prisma.audits.at(-1)).toMatchObject({ action: 'semantic_model.field_remapped', meta: { toColumn: 'contact_email', sourceKind: 'query' } });
     expect((await t.check(t.dataset('customer_orders'), t.row('dataset', 'customer_orders').id)).check).toMatchObject({ status: 'passed' });
   });
+
+  // The query text holds none of the name (`SELECT *`), so the name reaches the key statements from the database alone
+  it.each([
+    ['a quote and a second statement', `id"; DROP TABLE ${SCHEMA}.orders; --`],
+    ['a single quote and a comment', `o'brien --`],
+    ['a parenthesis and an OR', 'x) OR 1=1 --'],
+    ['the longest name PostgreSQL keeps, of quotes', '"'.repeat(63)],
+  ])('quotes a key column named with %s: the proof runs, and nothing else does', async (_name, column) => {
+    const t = await setup('owner');
+    const quoted = `"${column.replace(/"/g, '""')}"`;
+    await admin(`DROP TABLE IF EXISTS ${SCHEMA}.hostile;
+      CREATE TABLE ${SCHEMA}.hostile (${quoted} int, total int);
+      INSERT INTO ${SCHEMA}.hostile VALUES (1, 1), (2, 1), (3, 2)`);
+    const sql = `SELECT * FROM ${SCHEMA}.hostile h`;
+
+    const r = await t.fromQuery({ sql, name: 'hostile', primaryKey: [column] });
+    expect(r.check).toMatchObject({ status: 'passed', evidence: { primaryKey: [column] } });
+    expect(t.dataset('hostile').primary_key).toEqual([column]);
+    const stored = t.dataset('hostile');
+    const elementId = t.row('dataset', 'hostile').id;
+    expect((await t.check({ ...stored, primary_key: ['total'] }, elementId)).check).toMatchObject({ status: 'failed', reasonCode: 'KEY_NOT_UNIQUE' });
+    expect((await admin<{ n: string }>(`SELECT count(*) AS n FROM ${SCHEMA}.orders`))[0].n).toBe('4');
+  });
+
+  it('refuses a key that is an injection or an expression, and no result column, without changing anything', async () => {
+    const t = await setup('owner');
+    const before = t.snapshot();
+    for (const key of [`order_id"; DROP TABLE ${SCHEMA}.orders; --`, 'order_id || 1', `${SCHEMA}.leave_a_trace()`, 'k'.repeat(500)]) {
+      expect(await refusal(t.fromQuery({ sql: JOIN_SQL, name: 'q', primaryKey: [key] }))).toMatchObject({ status: 422, code: 'PRIMARY_KEY_REQUIRED' });
+      const checked = await t.check({ name: 'q', source: JOIN_SQL, primary_key: [key], fields: [{ name: 'order_id', expression: expression('order_id') }] });
+      expect(checked.check?.status).not.toBe('passed');
+    }
+    expect(t.snapshot()).toBe(before);
+    expect(await traces()).toBe(0);
+    expect((await admin<{ n: string }>(`SELECT count(*) AS n FROM ${SCHEMA}.orders`))[0].n).toBe('4');
+  });
+
+  it.each([
+    ['a write', `DELETE FROM ${SCHEMA}.orders`],
+    ['two statements', `SELECT o.order_id FROM ${SCHEMA}.orders o; DROP TABLE ${SCHEMA}.orders`],
+    ['a locking clause', `SELECT o.order_id, o.customer_id, o.total FROM ${SCHEMA}.orders o FOR UPDATE`],
+    ['a quoted denied function', `SELECT "pg_advisory_lock"(1) AS order_id FROM ${SCHEMA}.orders o`],
+  ])('a stored query with %s (as if stored before the rule): check, field check, remap and PUT refuse and run nothing', async (_name, sql) => {
+    const t = await setup('owner');
+    await t.fromQuery({ sql: JOIN_SQL, name: 'customer_orders', primaryKey: ['order_id'] });
+    t.prisma.models[0].model.semantic_model[0].datasets.find((d: any) => d.name === 'customer_orders').source = sql;
+    const stored = t.dataset('customer_orders');
+    const elementId = t.row('dataset', 'customer_orders').id;
+    const before = t.snapshot();
+    const opened = jest.spyOn(DiscoveryService.prototype, 'openReadOnlySession');
+    const catalog = jest.spyOn(DiscoveryService.prototype, 'listTableAccess');
+
+    expect((await t.check(stored, elementId)).check).toMatchObject({ status: 'failed', reasonCode: 'QUERY_NOT_READ_ONLY' });
+    expect(await refusal(t.remap('customer_orders.email', 'joined'))).toMatchObject({ status: 503, code: 'CATALOG_UNAVAILABLE' });
+    expect(await refusal(t.put('customer_orders', { ...stored, description: 'd' }))).toMatchObject({ status: 422, code: 'QUERY_NOT_READ_ONLY' });
+
+    expect(opened).not.toHaveBeenCalled();
+    expect(catalog).not.toHaveBeenCalled();
+    expect(t.snapshot()).toBe(before);
+    expect((await admin<{ n: string }>(`SELECT count(*) AS n FROM ${SCHEMA}.orders`))[0].n).toBe('4');
+    expect(JSON.stringify([logged, t.prisma.audits])).not.toContain(QUERY_MARKER);
+  });
+
+  it('a query that fails on a value of a row: the value of the database message is in no answer, log or audit row', async () => {
+    const t = await setup();
+    // PostgreSQL answers: invalid input syntax for type integer: "row_marker_670e"
+    const sql = `SELECT c.customer_id, CAST(c.segment AS integer) AS n FROM ${SCHEMA}.customers c WHERE c.segment <> '${QUERY_MARKER}'`;
+    const before = t.snapshot();
+    const refused = await refusal(t.fromQuery({ sql, name: 'q', primaryKey: ['customer_id'] }));
+    expect(refused).toMatchObject({ status: 422, code: 'QUERY_FAILS' });
+    const fields = [{ name: 'customer_id', expression: expression('customer_id') }];
+    const checked = await t.check({ name: 'q', source: sql, primary_key: ['customer_id'], fields });
+    expect(checked.check?.status).toBe('passed'); // zero rows and the key never read the failing column
+    expect(t.snapshot()).toBe(before);
+    expect(JSON.stringify([refused, checked, logged, t.prisma.audits])).not.toContain(ROW_MARKER);
+    expect(JSON.stringify([logged, t.prisma.audits])).not.toContain(QUERY_MARKER);
+  });
 });
