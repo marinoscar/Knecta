@@ -33,10 +33,12 @@ export interface RegenerationLinkOptions {
   canGenerate: boolean;
   start: (target: RegenerationTarget) => void;
   openChanges: () => void;
+  /** The link asks for a generation the reader may not start. */
+  onRefused: (message: string) => void;
 }
 
 /** Opens the dialog the address asks for, once. */
-export function useRegenerationLink({ ready, canGenerate, start, openChanges }: RegenerationLinkOptions): void {
+export function useRegenerationLink({ ready, canGenerate, start, openChanges, onRefused }: RegenerationLinkOptions): void {
   const [params, setParams] = useSearchParams();
   useEffect(() => {
     if (!ready) return;
@@ -47,6 +49,7 @@ export function useRegenerationLink({ ready, canGenerate, start, openChanges }: 
     if (canGenerate && datasets.length > 0) start({ scope: 'datasets', datasets });
     else if (canGenerate && tables.length > 0) start({ scope: 'new_tables', tables });
     else if (changes) openChanges();
+    else onRefused('Regenerating datasets or adding tables needs someone who may generate semantic models.');
     setParams(
       (cur) => {
         const next = new URLSearchParams(cur);
@@ -55,5 +58,5 @@ export function useRegenerationLink({ ready, canGenerate, start, openChanges }: 
       },
       { replace: true },
     );
-  }, [ready, canGenerate, params, setParams, start, openChanges]);
+  }, [ready, canGenerate, params, setParams, start, openChanges, onRefused]);
 }

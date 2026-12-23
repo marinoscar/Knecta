@@ -424,6 +424,16 @@ export default function OntologyDetailPage() {
           reloadKey={verifiedReloadKey}
           linkedId={searchParams.get('query')}
           editLinked={searchParams.get('edit') === '1'}
+          onLinkRead={() =>
+            setSearchParams(
+              (cur) => {
+                const next = new URLSearchParams(cur);
+                next.delete('edit');
+                return next;
+              },
+              { replace: true },
+            )
+          }
           onNotify={(message, severity) => setSnackbar({ open: true, message, severity })}
         />
       )}

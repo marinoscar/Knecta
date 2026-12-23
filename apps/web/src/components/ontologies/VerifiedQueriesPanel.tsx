@@ -40,6 +40,8 @@ export interface VerifiedQueriesPanelProps {
   linkedId?: string | null;
   /** `&edit=1`: also opens the linked query's edit dialog, once (`ontologies:write`). */
   editLinked?: boolean;
+  /** The link was read: the page drops `edit` from the address, so a reload does not open the dialog again. */
+  onLinkRead?: () => void;
   /** A short message for the page's snackbar. */
   onNotify?: (message: string, severity: 'success' | 'error') => void;
 }
@@ -58,7 +60,7 @@ function VerifiedStatus({ status }: { status: VerifiedQuery['status'] }) {
  * pairs the Data Agent uses as examples. Everyone with `ontologies:read`
  * sees the list; changes need `ontologies:write`.
  */
-export function VerifiedQueriesPanel({ ontologyId, canWrite, reloadKey = 0, linkedId = null, editLinked = false, onNotify }: VerifiedQueriesPanelProps) {
+export function VerifiedQueriesPanel({ ontologyId, canWrite, reloadKey = 0, linkedId = null, editLinked = false, onLinkRead, onNotify }: VerifiedQueriesPanelProps) {
   const confirm = useConfirm();
   const [items, setItems] = useState<VerifiedQuery[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -90,7 +92,8 @@ export function VerifiedQueriesPanel({ ontologyId, canWrite, reloadKey = 0, link
     const item = items.find((i) => i.id === linkedId);
     if (!item) onNotify?.('That verified query no longer exists', 'error');
     else if (editLinked && canWrite) setDialog({ mode: 'edit', item });
-  }, [loaded, error, linkedId, items, editLinked, canWrite, onNotify]);
+    if (editLinked) onLinkRead?.();
+  }, [loaded, error, linkedId, items, editLinked, canWrite, onLinkRead, onNotify]);
 
   const shown = useMemo(() => (linkedId ? [...items].sort((a, b) => Number(b.id === linkedId) - Number(a.id === linkedId)) : items), [items, linkedId]);
   /** The linked query stands out in the list. */

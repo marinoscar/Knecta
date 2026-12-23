@@ -263,8 +263,9 @@ export default function SemanticModelDetailPage() {
   });
 
   const openChanges = useCallback(() => setDriftOpen(true), []);
+  const onLinkRefused = useCallback((message: string) => setSnackbar({ open: true, message, severity: 'warning' }), []);
   // A link can open the regenerate or the Schema changes dialog (the Ontology Doctor's treatments).
-  useRegenerationLink({ ready: !!model?.model, canGenerate, start: regeneration.start, openChanges });
+  useRegenerationLink({ ready: !!model?.model, canGenerate, start: regeneration.start, openChanges, onRefused: onLinkRefused });
 
   useEffect(() => {
     if (!id || tab !== 'yaml' || yaml) return;
