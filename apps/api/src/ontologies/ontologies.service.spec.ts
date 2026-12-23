@@ -287,7 +287,7 @@ describe('OntologiesService.createInBackground (#535)', () => {
 
     expect(result).toMatchObject({ id: t.ontologyId, status: 'creating', name: t.dto.name });
     expect(result).not.toHaveProperty('businessSeed');
-    expect(t.neo.createGraph).toHaveBeenCalledWith(t.ontologyId, t.model);
+    expect(t.neo.createGraph).toHaveBeenCalledWith(t.ontologyId, t.model, []);
     expect(t.prisma.ontology.update).not.toHaveBeenCalled();
     expect(t.seed).not.toHaveBeenCalled();
     expect(t.prisma.auditEvent.create).not.toHaveBeenCalled();
