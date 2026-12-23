@@ -6,6 +6,7 @@ import { priceOverridesSchema, type PriceOverride } from '../../llm/pricing';
 import { buildBundle, type BundleFeedbackInput, type BundleQuestionInput, type BundleTraceInput } from './build-bundle';
 import { redactBundle } from './redact';
 import type { DiagnosticBundle, DiagnosticBundleLevel } from './bundle.types';
+import { modelNamesOfDocument, NO_MODEL_NAMES, type ModelNames } from './error-info';
 
 /**
  * Who the caller already authorised the read for. The service checks nothing:
@@ -55,6 +56,13 @@ interface ChatRow {
   ontologyId: string;
   ownerId: string;
   benchmarkId: string | null;
+}
+
+/** What every bundle of an ontology's chats needs. */
+interface BundleContext {
+  prices: PriceOverride[];
+  sensitiveValues: string[] | null;
+  modelNames: ModelNames;
 }
 
 interface MessageRow {
@@ -220,11 +228,11 @@ export class DiagnosticsService {
     return chat;
   }
 
-  /** What every bundle of an ontology's chats needs: the price overrides and, for `shareable`, the values to remove. */
+  /** The price overrides, the names of the semantic model and, for `shareable`, the values to remove. */
   private async loadContext(
     ontologyId: string,
     level: DiagnosticBundleLevel,
-  ): Promise<{ prices: PriceOverride[]; sensitiveValues: string[] | null }> {
+  ): Promise<BundleContext> {
     let settings: any = null;
     try {
       settings = this.systemSettings ? await this.systemSettings.getSettings() : null;
@@ -233,8 +241,27 @@ export class DiagnosticsService {
     }
     const parsedPrices = priceOverridesSchema.safeParse(settings?.benchmarks?.prices ?? []);
     const prices = parsedPrices.success ? parsedPrices.data : [];
-    if (level !== 'shareable') return { prices, sensitiveValues: [] };
-    return { prices, sensitiveValues: await this.loadSensitiveValues(ontologyId, settings) };
+    const modelNames = await this.loadModelNames(ontologyId);
+    if (level !== 'shareable') return { prices, sensitiveValues: [], modelNames };
+    return { prices, sensitiveValues: await this.loadSensitiveValues(ontologyId, settings), modelNames };
+  }
+
+  /**
+   * Dataset, table and field names of the ontology's semantic model, for the
+   * identifiers of an error (#544). None when the model cannot be read: an
+   * error then has its category and code only.
+   */
+  private async loadModelNames(ontologyId: string): Promise<ModelNames> {
+    try {
+      const row = await this.prisma.ontology.findUnique({
+        where: { id: ontologyId },
+        select: { semanticModel: { select: { model: true } } },
+      });
+      return modelNamesOfDocument(row?.semanticModel?.model);
+    } catch {
+      this.logger.warn(`Diagnostics: the semantic model of ontology=${ontologyId} could not be read; errors will name no identifier`);
+      return NO_MODEL_NAMES;
+    }
   }
 
   /**
@@ -268,7 +295,7 @@ export class DiagnosticsService {
     chat: ChatRow,
     message: MessageRow,
     question: BundleQuestionInput | null,
-    context: { prices: PriceOverride[]; sensitiveValues: string[] | null },
+    context: BundleContext,
     level: DiagnosticBundleLevel,
     /** The message's traces (call order) and feedback when the caller loaded them for a batch. */
     loaded?: { traces: readonly BundleTraceInput[]; feedback: readonly BundleFeedbackInput[] },
@@ -279,7 +306,7 @@ export class DiagnosticsService {
           this.prisma.llmTrace.findMany({ where: { messageId: message.id }, orderBy: { callIndex: 'asc' } }),
           this.prisma.dataAgentAnswerFeedback.findMany({ where: { messageId: message.id }, orderBy: { createdAt: 'asc' } }),
         ]);
-    const full = buildBundle({ message, chat, question, traces, feedback, prices: context.prices, now: new Date() });
+    const full = buildBundle({ message, chat, question, traces, feedback, prices: context.prices, modelNames: context.modelNames, now: new Date() });
     if (level === 'full') return full;
     return redactBundle(full, {
       sensitiveValues:

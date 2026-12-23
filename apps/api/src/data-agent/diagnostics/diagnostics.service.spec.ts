@@ -78,6 +78,26 @@ describe('DiagnosticsService (#516)', () => {
     expect(logged.length).toBeGreaterThan(0);
   });
 
+  it('names the fields of the semantic model in an error, and names none when the model cannot be read (#544)', async () => {
+    const failed = { ...standardMetadata(), stepResults: [{ stepId: 1, error: 'SQL Error: column "AMOUNT" does not exist' }] };
+    const messages = [{ id: 'msg-1', chatId: 'chat-1', role: 'assistant', content: '', metadata: failed, status: 'complete', createdAt: AT }];
+    const read = setup({ messages });
+    const findUnique = jest.fn().mockResolvedValue({
+      semanticModel: { model: { semantic_model: [{ datasets: [{ name: 'orders', source: 'sales.orders', fields: [{ name: 'Amount' }] }] }] } },
+    });
+    (read.prisma as any).ontology = { findUnique };
+    for (const level of ['full', 'shareable'] as const) {
+      const b = await read.service.getMessageBundle(request(level));
+      expect(b.steps[0].errorInfo).toEqual({ category: 'unknown_column', engineCode: null, identifiers: ['Amount'] });
+    }
+    expect(findUnique.mock.calls[0][0].where).toEqual({ id: 'onto-1' });
+
+    const unreadable = setup({ messages });
+    (unreadable.prisma as any).ontology = { findUnique: jest.fn().mockRejectedValue(new Error(PLANTED.city)) };
+    const b = await unreadable.service.getMessageBundle(request('shareable'));
+    expect(b.steps[0].errorInfo).toEqual({ category: 'unknown_column', engineCode: null, identifiers: [] });
+  });
+
   it('asks for one value more than the cap the settings allow', async () => {
     const { service, prisma } = setup({ settings: { dataAgent: { valueIndex: { maxFieldsPerOntology: 2, maxValuesPerField: 10 } } } });
     await service.getMessageBundle(request('shareable'));

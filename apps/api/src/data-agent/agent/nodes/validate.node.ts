@@ -10,6 +10,8 @@ import { checkSimpleQuery, SimpleCheckDataset, SimpleCheckResult } from '../util
 import { buildDatasetNameResolver, GroundingDatasetSource, GroundingJoinResolver, joinPathsFromSteps } from './grounding.node';
 import { normalizeRouterQuery, planFromRouterQuery, QUERY_ASSUMPTION, RouterQuerySchema } from './router.node';
 import { formatNameSuggestions, suggestRepairNames } from '../utils/name-suggestions';
+import { errorCodeOf } from '../utils/validated-query';
+import type { SqlErrorLog, SqlFailure } from '../../diagnostics/sql-error-log';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
 import { buildRequirementsReport, checkRequirements, unmetRequirementViolations } from '../utils/question-requirements';
 
@@ -62,6 +64,8 @@ export function createValidateNode(
   tracer: DataAgentTracer,
   /** `dataAgent.guards.requirementsCheck.enabled` (DA3.3); off keeps the checks as before. */
   requirementsCheck = false,
+  /** DIAG2.2: categories of the dry run errors; never changes the run. */
+  sqlErrors: SqlErrorLog | null = null,
 ) {
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
     const started = Date.now();
@@ -128,7 +132,17 @@ export function createValidateNode(
         return new Map([...known.values()].map((d) => [d.name, { name: d.name, source: d.source, yaml: d.yaml }]));
       };
 
+      /** Error of the last dry run, until it is known whether a repair replaced the query. */
+      let dryRunFailure: Pick<SqlFailure, 'message' | 'code'> | null = null;
+      const recordFailure = (attemptName: SqlFailure['attempt']) => {
+        if (!dryRunFailure) return;
+        sqlErrors?.record({ kind: 'simple_query', engine: state.databaseType, stepId: 1, datasets: packDetails }, [
+          { attempt: attemptName, stage: 'validate', ...dryRunFailure },
+        ]);
+      };
+
       const attempt = async (q: RouterQuery): Promise<AttemptOutcome> => {
+        dryRunFailure = null;
         const check = await checkSimpleQuery(q, {
           topology,
           resolveName,
@@ -139,6 +153,7 @@ export function createValidateNode(
         try {
           const { data } = await discoveryService.validateQuery(connectionId, q.sql, databaseName);
           if (data.ok) return { check, violations: [], dryRunPassed: true };
+          dryRunFailure = { message: data.error, code: errorCodeOf(data) };
           return {
             check,
             violations: [`The warehouse dry run failed: ${data.error}`],
@@ -147,6 +162,7 @@ export function createValidateNode(
           };
         } catch (err) {
           if ((err as { code?: string })?.code === 'READ_ONLY_VIOLATION') {
+            dryRunFailure = { message: messageOf(err) };
             return { check, violations: [`The query is not read-only: ${messageOf(err)}`], dryRunPassed: false };
           }
           // Connection failure: the SQL is not at fault. The Executor runs its own dry run and reports the error.
@@ -214,10 +230,14 @@ export function createValidateNode(
           repaired = response.parsed?.sql ? normalizeRouterQuery(response.parsed as RouterQuery) : null;
         } catch (err) {
           // A model call past its time limit ends the answer (DA5.1)
-          if (isLlmTimeoutError(err)) throw err;
+          if (isLlmTimeoutError(err)) {
+            recordFailure('final');
+            throw err;
+          }
           repairError = messageOf(err);
         }
         repairs = 1;
+        recordFailure(repaired ? 'first' : 'final');
         if (!repaired) {
           return escalate(
             `the query failed its checks and the repair ${repairError ? `call failed (${repairError})` : 'returned no query'}: ${sentViolations.join(' ')}`,
@@ -228,6 +248,7 @@ export function createValidateNode(
         outcome = await attempt(query);
         // Still unmet after the repair: accepted, recorded, stated as a caveat (no third call)
         checkQueryRequirements(query, requirementViolations.length > 0);
+        recordFailure('final');
         if (outcome.violations.length > 0) {
           emit({ type: 'simple_check_failed', phase: 'validate', attempt: 2, violations: outcome.violations });
           return escalate(`the query failed its checks twice: ${outcome.violations.join(' ')}`, {

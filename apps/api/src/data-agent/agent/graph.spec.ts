@@ -248,6 +248,9 @@ describe('buildDataAgentGraph', () => {
         { ...DEFAULT_GUARD_SETTINGS.emptyResultProbe, denyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS },
         // DA4.4: the metric conformance repair is off by default
         false,
+        undefined, // row cap: the node's own default
+        undefined, // shared query ids: research runs only (DA4.15)
+        null, // error log (DIAG2.2): none was given
       );
     });
 

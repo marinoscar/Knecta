@@ -395,6 +395,7 @@ export function buildResearchGraph(deps: ResearchGraphDeps) {
         databaseType: g.databaseType,
         budget,
         emit,
+        sqlErrors: g.sqlErrors ?? null,
         onQuery: (q) => corroborationQueries.push(corroborationEntry(q, `q${queryIds.next++}`)),
       });
       // DA5.1: one activity event per finding, with its status decided in code

@@ -575,7 +575,17 @@ describe('Chat Share Endpoints (Integration)', () => {
         metadata: {
           mode: 'deep_research',
           discovery: { packDatasets: [], decisions },
-          diagnostics: { context: { schemaVersion: 1, versions }, signals: [] },
+          stepResults: [{ stepId: 1, description: 'Total', strategy: 'sql', repaired: true, queryId: 'q1' }],
+          diagnostics: {
+            context: { schemaVersion: 1, versions },
+            signals: [],
+            sqlErrors: [
+              {
+                kind: 'answer', stepId: 1, subQuestionId: null, queryId: 'q1', attempt: 'first', stage: 'validate',
+                engine: 'postgresql', category: 'unknown_column', engineCode: '42703', identifiers: ['SECRET_FIELD'],
+              },
+            ],
+          },
           research: { report: { answer: 'Done.', findings: [] }, located: [{ subQuestionId: 'sq1', decisions }] },
         },
       });
@@ -589,7 +599,7 @@ describe('Chat Share Endpoints (Integration)', () => {
 
       const text = JSON.stringify(response.body);
       expect(text).toContain('Done.');
-      expect(text).not.toMatch(/SECRET|decisions|versions|located/);
+      expect(text).not.toMatch(/SECRET|decisions|versions|located|sqlErrors|unknown_column|42703|engineCode/);
     });
 
     describe('traces of a shared message', () => {

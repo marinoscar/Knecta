@@ -45,7 +45,9 @@ import {
   deriveSignals,
   summarizeTraces,
   type AnswerVersions,
+  type DiagnosticSqlError,
   type MessageDiagnostics,
+  SqlErrorLog,
 } from '../diagnostics';
 import type { CollectedTrace } from './types';
 import type { PhaseModelInfoMap } from './phase-models';
@@ -266,6 +268,8 @@ export class DataAgentAgentService {
       phaseInfo: null,
       versions: null,
     };
+    // DIAG2.2 (#544): safe descriptions of the SQL errors of the run, stored with its diagnostics only
+    const sqlErrors = new SqlErrorLog();
     const withDiagnostics: WithDiagnostics = (metadata, status, traces) =>
       this.attachDiagnostics(metadata, status, {
         messageId,
@@ -277,6 +281,7 @@ export class DataAgentAgentService {
         agentSettings,
         activity: activityLog.list(),
         traces: traces ?? [],
+        sqlErrors: sqlErrors.list(),
         callTimeoutMs: activityOptions.callTimeoutMs,
       });
     const conversation = buildConversationContext(
@@ -414,6 +419,7 @@ export class DataAgentAgentService {
         activityOptions,
         withActivity,
         withDiagnostics,
+        sqlErrors,
       });
       return;
     }
@@ -441,6 +447,7 @@ export class DataAgentAgentService {
       valueIndexDenyPatterns: agentSettings.valueIndexDenyPatterns,
       // "Definitions used" block in the Explainer prompt (DA4.4)
       evidenceInPrompt: agentSettings.evidenceInPrompt,
+      sqlErrors,
     });
 
     // A failed run's metadata: its activity, then its diagnostics
@@ -783,6 +790,8 @@ export class DataAgentAgentService {
     withActivity?: <M extends object>(metadata: M) => M;
     /** DIAG.1: adds `diagnostics` to stored metadata. */
     withDiagnostics?: WithDiagnostics;
+    /** DIAG2.2: collects safe descriptions of the run's SQL errors. */
+    sqlErrors?: SqlErrorLog;
   }): Promise<void> {
     const { chatId, messageId, userQuestion, userId, onEvent, startedAt, agentSettings } = ctx;
     const withActivity = ctx.withActivity ?? (<M extends object>(m: M) => m);
@@ -844,6 +853,7 @@ export class DataAgentAgentService {
           guards: agentSettings.guards,
           valueIndexDenyPatterns: agentSettings.valueIndexDenyPatterns,
           evidenceInPrompt: agentSettings.evidenceInPrompt,
+          sqlErrors: ctx.sqlErrors,
         },
         limits,
         business: {
@@ -991,6 +1001,7 @@ export class DataAgentAgentService {
       agentSettings: Awaited<ReturnType<DataAgentAgentService['agentSettings']>>;
       activity: ReadonlyArray<{ phase: string; kind: string; detail: Record<string, unknown> }>;
       traces: CollectedTrace[];
+      sqlErrors: DiagnosticSqlError[];
       callTimeoutMs: number;
     },
   ): M & { diagnostics?: MessageDiagnostics } {
@@ -1014,6 +1025,7 @@ export class DataAgentAgentService {
           }),
           slowCallSeconds: run.agentSettings.activity.slowCallSeconds,
         }),
+        ...(run.sqlErrors.length > 0 ? { sqlErrors: run.sqlErrors } : {}),
       };
       return { ...metadata, diagnostics };
     } catch {

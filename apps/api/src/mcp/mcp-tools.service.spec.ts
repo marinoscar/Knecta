@@ -323,6 +323,7 @@ describe('McpToolsService', () => {
       const diagnostics = {
         context: { schemaVersion: 1, commit: 'PRIVATE_COMMIT', settings: {} },
         signals: [{ code: 'repair_used' }],
+        sqlErrors: [{ kind: 'answer', attempt: 'first', category: 'unknown_column', engineCode: '42703', identifiers: ['PRIVATE_FIELD'] }],
       };
       for (const metadata of [
         { diagnostics, dataLineage: { datasets: ['orders'], joins: [], timeWindow: null, filters: [], grain: '', rowCount: 1 } },
@@ -335,7 +336,7 @@ describe('McpToolsService', () => {
         });
         const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Ten?' }, {});
         expect(result.isError).toBeUndefined();
-        expect(JSON.stringify(result)).not.toMatch(/diagnostics|PRIVATE_COMMIT|repair_used/);
+        expect(JSON.stringify(result)).not.toMatch(/diagnostics|PRIVATE_COMMIT|repair_used|sqlErrors|unknown_column|42703|PRIVATE_FIELD/);
       }
     });
 

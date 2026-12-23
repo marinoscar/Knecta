@@ -251,6 +251,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
             emit: (event) => emit(event.subQuestionId === undefined ? { ...event, subQuestionId: sq.id } : event),
             budget,
             counter,
+            sqlErrors: deps.graph.sqlErrors ?? null,
             ...(deps.openCombineSession ? { openSession: deps.openCombineSession } : {}),
             warehouse: {
               discoveryService: budget.wrapDiscovery(deps.graph.discoveryService, counter),
