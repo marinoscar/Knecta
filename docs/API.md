@@ -3003,9 +3003,11 @@ At both levels a bundle also says why grounding chose what it did, in `grounding
 | `GET /data-agent/chats/:chatId/messages/:messageId/diagnostics` | the bundle of one assistant message | `json` (default), `md` |
 | `GET /data-agent/chats/:chatId/diagnostics` | the bundles of every assistant message of the chat that is not still `generating`, oldest first | `json` (default), `jsonl`, `md` |
 
+A bundle also describes its errors: `errorInfo` (`category`, `engineCode`, `identifiers`) next to each error (`outcome.errorInfo`, `escalationErrorInfo`, `routingViolationsErrorInfo`, `cannotAnswer.detailErrorInfo`; `steps[].errorInfo`, `steps[].firstErrorInfo`, `steps[].reconcile.errorInfo`; `queries[].errorInfo`; `llmCalls[].errorInfo`) and a top-level `sqlErrors[]`. At level `shareable`, `llmCalls[].structure` describes a removed prompt or reply. Error categories are derived at download time, so older messages have them; `sqlErrors` and `firstErrorInfo` are filled only for answers given after #544 shipped. See [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md#error-categories-and-call-structure-544).
+
 **Permission:** `data_agent:read`, and the chat must be the caller's own. A personal access token works.
 
-**Query Parameters:** `format` (above) and `level`: `shareable` (default) or `full`. `shareable` is redacted: SQL literals and data values are removed, and text written from result rows (the answer among them) is replaced by a marker. It does not prove that no value is left. `full` is the stored record unchanged and can hold data values: treat it as sensitive.
+**Query Parameters:** `format` (above) and `level`: `shareable` (default) or `full`. `shareable` is redacted: SQL literals and data values are removed, and text written from result rows (the answer among them) is replaced by a marker. Error texts are removed too; `errorInfo` and `structure` (above) stay. It does not prove that no value is left. `full` is the stored record unchanged and can hold data values: treat it as sensitive.
 
 **Response (200):** the file itself, not the `{ data }` envelope.
 
