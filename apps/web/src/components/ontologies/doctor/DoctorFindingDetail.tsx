@@ -15,6 +15,8 @@ import { ApiError } from '../../../services/api';
 import {
   getDoctorFinding,
   listDoctorFindings,
+  type DoctorFinding,
+  type DoctorFindingCode,
   type DoctorFindingDetailResponse,
   type DoctorLayer,
   type DoctorRunSummary,
@@ -27,6 +29,7 @@ import { DoctorTreatmentPlan } from './DoctorTreatmentPlan';
 import { formatDay, formatWhen } from './doctorTime';
 import { impactOf, sourceChanges } from './findingImpact';
 import { LAYER_LABEL, domainText, findingText, joinNames } from './findingText';
+import { goneText, retestOf } from './retested';
 
 export interface DoctorFindingDetailProps extends DoctorTreatmentHandlers {
   ontologyId: string;
@@ -40,25 +43,22 @@ export interface DoctorFindingDetailProps extends DoctorTreatmentHandlers {
 interface Known {
   runId: string;
   fingerprint: string;
+  code: DoctorFindingCode;
   layer: DoctorLayer;
 }
 
 const LOOKUP_PAGE_SIZE = 100;
 
-/** The id of a finding in another check-up; null when that check-up does not list it. */
-async function findByFingerprint(ontologyId: string, runId: string, fingerprint: string): Promise<string | null> {
+/** The id of a finding in another check-up; null when that check-up does not list it, with the inconclusive findings it does list. */
+async function findByFingerprint(ontologyId: string, runId: string, fingerprint: string): Promise<{ id: string | null; unread: DoctorFinding[] }> {
+  const unread: DoctorFinding[] = [];
   for (let page = 1; ; page += 1) {
     const { items, total } = await listDoctorFindings(ontologyId, runId, { page, pageSize: LOOKUP_PAGE_SIZE });
     const same = items.find((f) => f.fingerprint === fingerprint);
-    if (same) return same.id;
-    if (items.length === 0 || page * LOOKUP_PAGE_SIZE >= total) return null;
+    if (same) return { id: same.id, unread };
+    unread.push(...items.filter((f) => f.severity === 'inconclusive'));
+    if (items.length === 0 || page * LOOKUP_PAGE_SIZE >= total) return { id: null, unread };
   }
-}
-
-/** The layer was examined as far as the check-up can tell. */
-function wasExamined(run: DoctorRunSummary, layer: DoctorLayer): boolean {
-  const summary = run.layers.find((l) => l.layer === layer);
-  return !!summary && (summary.status === 'ok' || summary.status === 'issues') && !summary.openFindings?.inconclusive;
 }
 
 function Header({ finding, title }: { finding: DoctorFindingDetailResponse; title: string }) {
@@ -108,7 +108,7 @@ export function DoctorFindingDetail({ ontologyId, runId, latest, findingId, back
   const [, setParams] = useSearchParams();
   const [finding, setFinding] = useState<DoctorFindingDetailResponse | null>(null);
   /** `gone`: a newer check-up no longer lists the finding that was on screen. */
-  const [missing, setMissing] = useState<'unknown' | 'gone' | null>(null);
+  const [missing, setMissing] = useState<'unknown' | { gone: Known; unread: DoctorFinding[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [stillThere, setStillThere] = useState<string | null>(null);
   const known = useRef<Known | null>(null);
@@ -123,7 +123,7 @@ export function DoctorFindingDetail({ ontologyId, runId, latest, findingId, back
     try {
       const result = await getDoctorFinding(ontologyId, runId, findingId);
       if (id !== request.current) return;
-      known.current = { runId, fingerprint: result.fingerprint, layer: result.layer };
+      known.current = { runId, fingerprint: result.fingerprint, code: result.code, layer: result.layer };
       setFinding(result);
     } catch (err) {
       if (id !== request.current) return;
@@ -139,10 +139,10 @@ export function DoctorFindingDetail({ ontologyId, runId, latest, findingId, back
         return;
       }
       try {
-        const next = await findByFingerprint(ontologyId, runId, before.fingerprint);
+        const { id: next, unread } = await findByFingerprint(ontologyId, runId, before.fingerprint);
         if (id !== request.current) return;
         if (!next) {
-          setMissing('gone');
+          setMissing({ gone: before, unread });
           return;
         }
         setStillThere(next);
@@ -187,15 +187,11 @@ export function DoctorFindingDetail({ ontologyId, runId, latest, findingId, back
         </Box>
       )}
       <ErrorBanner error={error} onRetry={() => void load()} />
-      {missing === 'gone' && (
+      {missing && missing !== 'unknown' && (
         <EmptyState
           Icon={GoneIcon}
           title="The latest check-up no longer lists this finding"
-          body={
-            known.current && wasExamined(latest, known.current.layer)
-              ? 'The treatment worked, or another finding explains it now.'
-              : 'It is not confirmed as treated: that check-up could not examine everything in this layer.'
-          }
+          body={goneText(retestOf(latest, missing.gone, missing.unread), missing.gone.code)}
           action={back}
         />
       )}
