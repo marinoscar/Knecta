@@ -52,6 +52,7 @@ import { RelationshipPanel, RelationshipStatusChip, relationshipTitle } from './
 import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
 import { RelationshipEditDialog } from './RelationshipEditDialog';
 import { cardinalityLabel, joinText, originLabel, proofSentence } from './relationshipEvidence';
+import { useElementLink } from './useElementLink';
 
 export type RelationshipFilter = 'all' | 'declared' | 'inferred' | 'not_proven';
 
@@ -113,6 +114,8 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
   const [toast, setToast] = useState<{ text: string; severity: 'success' | 'info' } | null>(null);
   const [editing, setEditing] = useState(false);
   const request = useRef(0);
+
+  useElementLink({ modelId, kind: 'relationship', onFound: setSelected, onMissing: (text) => setToast({ text, severity: 'info' }) });
 
   useEffect(() => {
     const t = setTimeout(() => {
