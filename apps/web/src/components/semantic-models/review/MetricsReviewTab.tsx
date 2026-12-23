@@ -58,6 +58,7 @@ import { MetricPanel, metricScope } from './MetricPanel';
 import { MetricEditDialog } from './MetricEditDialog';
 import { metricEvidenceText, recheckMessage } from './metricEvidence';
 import { findMetric } from './metricDocument';
+import { useElementLink } from './useElementLink';
 
 export type MetricFilter = 'all' | 'needs_review' | 'rejected_by_checks' | 'accepted';
 
@@ -111,6 +112,8 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
   const [editing, setEditing] = useState(false);
   const [yamlOpen, setYamlOpen] = useState(false);
   const request = useRef(0);
+
+  useElementLink({ modelId, kind: 'metric', onFound: setSelected, onMissing: (text) => setToast({ text, severity: 'info' }) });
 
   // Search after a pause; a new search starts at page 1
   useEffect(() => {
