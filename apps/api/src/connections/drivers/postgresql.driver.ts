@@ -40,10 +40,14 @@ export interface TableListingRow {
   type: 'TABLE' | 'VIEW';
   /** bigint as text; negative or null when unknown. */
   estimate: string | null;
+  /** Columns the login has a privilege on, as `information_schema.columns` lists them. */
+  columnCount?: number | null;
+  comment?: string | null;
 }
 
 /**
- * Tables and views of a schema with their row estimates, in one query.
+ * Tables and views of a schema with their row estimates, column counts and
+ * comments, in one query.
  * `information_schema.tables` decides what is listed (what the login has a
  * privilege on); `pg_class` gives the estimate. Autovacuum never analyses a
  * partitioned table itself, so its estimate is the sum of its leaf partitions:
@@ -75,7 +79,12 @@ export function buildListTablesQuery(schema: string): { text: string; values: st
                 CASE WHEN t.table_type = 'BASE TABLE' THEN 'TABLE' ELSE 'VIEW' END AS type,
                 CASE WHEN c.relkind = 'p' THEN COALESCE(pt.estimate, NULLIF(c.reltuples, 0))
                      WHEN c.relkind = 'r' THEN c.reltuples
-                END::bigint AS estimate
+                END::bigint AS estimate,
+                (SELECT count(*)::int FROM pg_attribute a
+                 WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+                   AND (pg_has_role(c.relowner, 'USAGE')
+                        OR has_column_privilege(c.oid, a.attnum, 'SELECT, INSERT, UPDATE, REFERENCES'))) AS "columnCount",
+                obj_description(c.oid, 'pg_class') AS comment
          FROM information_schema.tables t
          JOIN pg_namespace n ON n.nspname = t.table_schema
          JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = t.table_name
@@ -95,6 +104,8 @@ export function toTableInfo(row: TableListingRow, database: string): TableInfo {
     database,
     type: row.type,
     ...(estimate >= 0 ? { rowCountEstimate: estimate } : {}),
+    ...(typeof row.columnCount === 'number' ? { columnCount: row.columnCount } : {}),
+    ...(row.comment?.trim() ? { comment: row.comment } : {}),
   };
 }
 

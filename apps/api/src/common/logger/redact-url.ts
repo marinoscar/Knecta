@@ -6,6 +6,8 @@ const SENSITIVE_QUERY_PARAMS: ReadonlyArray<{ path: RegExp; params: readonly str
   { path: /\/ontologies\/[^/]+\/business\/search\/?$/, params: ['q'] },
   // HOME.8 (#405): the chat list search text is never logged.
   { path: /\/data-agent\/chats\/?$/, params: ['search'] },
+  // #640: the text typed to find a connection or a table.
+  { path: /\/catalog\/(?:connections|tables)\/?$/, params: ['q'] },
 ];
 
 export const REDACTED = '[redacted]';

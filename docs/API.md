@@ -1920,6 +1920,180 @@ A successful PostgreSQL test also returns `database`, the database it opened. Wi
 
 ---
 
+### Catalog
+
+Browse and search the tables of every connection. Read-only: names, types, row estimates, column counts and comments, never a data value.
+
+Common to all five routes:
+
+- **Requires** `connections:read` (403 without it). Not audited.
+- **Rate limit:** 120 requests per user per minute, over all catalog routes. Over it: 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds`.
+- **Logs** hold ids, counts, reason codes and timings. The `q` of `/catalog/connections` and `/catalog/tables` is redacted from logged URLs.
+- Database, schema and table listings are kept in memory for 5 minutes ([cache](specs/DATABASE-CONNECTIONS.md#catalog)).
+- A query or body that does not pass validation is a 400.
+
+| Status and code | When |
+|---|---|
+| 404 | A named connection does not exist |
+| 422 `SOURCE_NOT_DISCOVERABLE` | A named connection's type cannot list tables (`details`: `connectionId`, `reason: "no_discovery"`) |
+| 503 `CATALOG_UNAVAILABLE` | Tree or columns: the source could not be read (`details.reason`: `permission_denied`, `discovery_failed` or `timeout`) |
+
+#### GET /catalog/connections
+
+The connections tables can be picked from, by name. Reads no data source.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `q` | string (max 200) | - | Text in the connection name, ignoring case |
+| `kind` | enum | - | `warehouse` or `files` (`files`: `s3` and `azure_blob`) |
+
+**Response:** all matching connections, not paged.
+
+```json
+{
+  "data": [
+    {
+      "id": "uuid",
+      "name": "Sales warehouse",
+      "dbType": "postgresql",
+      "kind": "warehouse",
+      "databaseName": null,
+      "capabilities": { "discovery": true },
+      "lastTestedAt": "2026-01-01T12:00:00.000Z",
+      "tableCountEstimate": 1240
+    }
+  ]
+}
+```
+
+`tableCountEstimate` is present only when every listing of the connection (its databases when none is set, their schemas and tables) is in memory. It counts tables, views and file datasets.
+
+#### GET /catalog/connections/:id/tree
+
+One level of a connection.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `database` | string | - | List the schemas of this database |
+| `refresh` | `true` \| `false` | `false` | Read again what is in memory |
+
+**Without `database`:** `{ "databases": [{ "name": "sales" }] }`. A connection with a database set answers only that one. Otherwise it is every database the login may read.
+
+**With `database`:** the name matches exactly, or else ignoring case. The response has the stored letter case.
+
+```json
+{
+  "data": {
+    "database": "sales",
+    "schemas": [
+      { "name": "public", "tableCount": 42 },
+      { "name": "archive", "tableCount": null, "reason": "timeout" }
+    ]
+  }
+}
+```
+
+`tableCount` is the number of tables and views. It is `null`, with `reason` (`timeout`, `permission_denied` or `discovery_failed`), for a schema that could not be listed. The counts have 8 seconds together. Listing the databases and schemas has 30 seconds.
+
+**Errors:** the common ones, and 404 `DATABASE_NOT_FOUND` (the connection has no such database, or its login may not read it).
+
+#### GET /catalog/tables
+
+One sorted, paged list of the tables of one or more connections.
+
+| Parameter | Type | Default | Max | Description |
+|-----------|------|---------|-----|-------------|
+| `connectionIds` | UUID, repeated | required | 20 | `?connectionIds=a&connectionIds=b`. Repeats of an id count once |
+| `database` | string | - | 500 chars | Only this database (exact, or else ignoring case) |
+| `schema` | string | - | 500 chars | Only this schema (same matching) |
+| `q` | string | - | 200 chars | Text in the table name, ignoring case |
+| `type` | enum | - | - | `table`, `view` or `files` |
+| `sort` | enum | `name` | - | `name` ascending; `rows` descending, unknown last, then by name |
+| `page` | number | 1 | - | 1-indexed |
+| `pageSize` | number | 50 | 100 | |
+| `refresh` | `true` \| `false` | `false` | - | Read again what is in memory |
+
+At least one of `q`, `database` and `schema` is required (400). There is no unbounded listing. A database or schema that a connection does not have gives no tables from it, and is no error.
+
+**Response:**
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "connectionId": "uuid",
+        "connectionName": "Sales warehouse",
+        "dbType": "postgresql",
+        "database": "sales",
+        "schema": "public",
+        "name": "orders",
+        "type": "table",
+        "rowCountEstimate": 120000,
+        "columnCount": 14,
+        "comment": "One row per order"
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "pageSize": 50,
+    "partial": [{ "connectionId": "uuid", "reason": "timeout" }]
+  }
+}
+```
+
+- `rowCountEstimate`, `columnCount` and `comment` are left out when the engine's table listing does not give them ([by engine](specs/DATABASE-CONNECTIONS.md#catalog)). A comment is cut at 300 characters.
+- `type` is `files` for every table of an `s3` or `azure_blob` connection.
+- Each connection has 8 seconds. One that fails or runs out of time is in `partial`, and `items` and `total` hold what was read of it. The request still answers 200. Each connection has one reason: `timeout` first, then `permission_denied`, then `discovery_failed`.
+
+#### POST /catalog/tables/resolve
+
+Every table a filter matches, for "Select all". Writes nothing and answers 200.
+
+**Request body:** the filter of `GET /catalog/tables`, with no other field.
+
+```json
+{ "filter": { "connectionIds": ["uuid"], "database": "sales", "schema": "public", "q": "order", "type": "table" } }
+```
+
+`connectionIds` is required (1-20), and at least one of `q`, `database` and `schema`.
+
+**Response:** the matches by name, at most 2,000. The time limit and `partial` are those of `GET /catalog/tables`, so check `partial` before treating the list as complete.
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "connectionId": "uuid",
+        "database": "sales",
+        "schema": "public",
+        "table": "orders",
+        "type": "table",
+        "rowCountEstimate": 120000,
+        "columnCount": 14
+      }
+    ],
+    "total": 1,
+    "partial": []
+  }
+}
+```
+
+**Errors:** the common ones, and 422 `SELECTION_TOO_LARGE` when more than 2,000 tables match (`details`: `total`, `max`).
+
+#### GET /catalog/tables/columns
+
+The columns of one table. All four parameters are required: `connectionId`, `database`, `schema`, `table`. Names are passed to the source as given, so use the letter case the listings return.
+
+**Response:** an array, as `GET /connections/:id/databases/:database/schemas/:schema/tables/:table/columns` gives it: `name`, `dataType`, `nativeType`, `isNullable`, `isPrimaryKey`, and where known `defaultValue`, `maxLength`, `numericPrecision`, `numericScale`, `comment`. Columns are not kept in memory. The request has 30 seconds.
+
+#### Schema discovery: table listing
+
+`GET /connections/:id/databases/:database/schemas/:schema/tables` returns, per table, `name`, `schema`, `database`, `type` (`TABLE` or `VIEW`) and optionally `rowCountEstimate`, `columnCount` (PostgreSQL) and `comment` (PostgreSQL and Snowflake, not cut).
+
+---
+
 ### LLM Providers
 
 The LLM providers API allows administrators to configure and manage AI model providers backed by the database. Credentials are encrypted at rest using AES-256-GCM encryption. DB-backed providers take precedence over environment variable fallbacks.
