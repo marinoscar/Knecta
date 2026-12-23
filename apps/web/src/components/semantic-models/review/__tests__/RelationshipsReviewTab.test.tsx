@@ -441,3 +441,45 @@ describe('relationship words', () => {
     expect(proofSentence({ checkStatus: 'inconclusive', reasonCode: 'timeout', evidence: {} })).toBe('Not proven: the warehouse did not answer in time');
   });
 });
+
+describe('RelationshipsReviewTab: Add relationship (#624)', () => {
+  beforeEach(() => serveList());
+
+  it('is offered to writers only', async () => {
+    renderTab({ canWrite: false });
+    await screen.findByText('orders.store_code → stores.code');
+    expect(screen.queryByRole('button', { name: 'Add relationship' })).not.toBeInTheDocument();
+  });
+
+  it('adds one by hand, and keeps a warning when its check could not be stored', async () => {
+    const user = userEvent.setup();
+    let body: any = null;
+    server.use(
+      http.post('*/api/semantic-models/:id/elements', async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ data: { modelVersion: VERSION + 1, element: rel({ id: 'r-9', name: 'customers_to_stores_2', checkStatus: 'not_checked' }) } });
+      }),
+      http.post('*/api/semantic-models/:id/elements/:elementId/recheck', () =>
+        HttpResponse.json({ code: 'MODEL_VERSION_STALE', message: 'stale' }, { status: 409 }),
+      ),
+    );
+    const { onChanged } = renderTab();
+    await screen.findByText('orders.store_code → stores.code');
+    await user.click(screen.getByRole('button', { name: 'Add relationship' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New relationship' });
+    for (const [box, option] of [
+      [/From dataset/, 'customers'],
+      [/To dataset/, 'stores'],
+      [/Column of customers/, 'region_id'],
+      [/Column of stores/, 'region_id'],
+    ] as const) {
+      await user.click(within(dialog).getByRole('combobox', { name: box }));
+      await user.click(within(await screen.findByRole('listbox')).getByRole('option', { name: option }));
+    }
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/was saved\. The check result of customers_to_stores_2 could not be stored/)).toBeInTheDocument();
+    expect(body).toMatchObject({ kind: 'relationship', fragment: { from: 'customers', to: 'stores' } });
+    expect(onChanged).toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'New relationship' })).not.toBeInTheDocument();
+  });
+});

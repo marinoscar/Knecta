@@ -141,3 +141,32 @@ describe('ProposalNotice and compare', () => {
     expect(within(dialog).queryByRole('button', { name: 'Apply new version' })).not.toBeInTheDocument();
   });
 });
+
+describe('ProposalCompare and an unproven relationship (#624)', () => {
+  it('says the data does not support the join, so it cannot be applied', async () => {
+    serve(() => HttpResponse.json({ message: 'no', code: 'RELATIONSHIP_NOT_PROVEN', details: { keys: ['a_to_b'] } }, { status: 409 }));
+    const user = userEvent.setup();
+    const { onResolved } = renderNotice();
+    await user.click(screen.getByRole('button', { name: 'Compare' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(await within(dialog).findByRole('button', { name: 'Apply new version' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('the data does not support it, so it cannot be applied. Keep the current version');
+    expect(onResolved).not.toHaveBeenCalled();
+  });
+
+  it('does not list a structural problem twice', async () => {
+    serve(() =>
+      HttpResponse.json(
+        { message: 'invalid', code: 'MODEL_INVALID', details: { problems: [{ pointer: '/a', message: 'dup', code: 'structural' }], fatalIssues: ['dup'] } },
+        { status: 422 },
+      ),
+    );
+    const user = userEvent.setup();
+    renderNotice();
+    await user.click(screen.getByRole('button', { name: 'Compare' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(await within(dialog).findByRole('button', { name: 'Apply new version' }));
+    const alert = await within(dialog).findByRole('alert');
+    expect(within(alert).getAllByText(/dup/)).toHaveLength(1);
+  });
+});
