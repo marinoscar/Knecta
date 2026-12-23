@@ -278,7 +278,7 @@ function nameOfElement(e: Pick<BreakingSubject, 'kind' | 'name' | 'dataset' | 'f
   return e.name;
 }
 
-/** What happened to the subject of a finding. */
+/** What happened to the subject of a finding. Only the warehouse codes say that the source changed. */
 const WHAT_CHANGED: Partial<Record<string, string>> = {
   table_removed: 'changed in the source (the table was removed)',
   column_removed: 'changed in the source (the column was removed)',
@@ -286,6 +286,9 @@ const WHAT_CHANGED: Partial<Record<string, string>> = {
   metric_unresolved: 'cannot be used (its formula names something the semantic model does not have)',
   computed_field_unresolved: 'cannot be used (its formula names something that does not exist)',
   model_rule_broken: 'cannot be used (its definition in the semantic model is not valid)',
+  // Full examination: nothing says that the source changed, the element may never have worked
+  relationship_proof_failed: 'cannot be used (its last check found no matching rows)',
+  metric_dry_run_failed: 'cannot be used (its formula did not run in its last check)',
 };
 const CANNOT_BE_USED = 'cannot be used (its last check failed)';
 
@@ -311,7 +314,7 @@ function describe(e: BreakingSubject): string {
 
 /** "I cannot answer this now: amount on orders changed in the source (the column was removed). ..." One clause per cause. */
 export function sourceChangedText(matched: readonly BreakingSubject[]): string {
-  if (matched.length === 0) return 'I cannot answer this now: data it needs changed in the source. An administrator can see it in the Ontology Doctor.';
+  if (matched.length === 0) return 'I cannot answer this now: data it needs changed in the source or no longer works. An administrator can see it in the Ontology Doctor.';
   const byCause = new Map<string, BreakingSubject>();
   for (const e of matched) {
     const key = `${e.cause.kind}\u0000${e.cause.name}`;

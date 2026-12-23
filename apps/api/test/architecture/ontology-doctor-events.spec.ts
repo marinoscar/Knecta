@@ -5,7 +5,8 @@ import { join, relative } from 'path';
  * OD.13 (#581): the code that changes a semantic model or an ontology does not
  * know the Doctor. It announces the change as an event, so nothing under
  * semantic-models/ or ontologies/ (outside ontologies/doctor/) imports
- * ontologies/doctor. No module imports it either: AppModule registers it.
+ * ontologies/doctor. Outside it, only AppModule, which registers it, and the
+ * files of `OUTSIDE` import it.
  */
 const SRC = join(__dirname, '..', '..', 'src');
 const DOCTOR = 'ontologies/doctor/';
@@ -38,13 +39,45 @@ function importsDoctor({ path, text }: SourceFile): boolean {
 const findOffenders = (list: SourceFile[]) =>
   list.filter((f) => /^(semantic-models|ontologies)\//.test(f.path) && !f.path.startsWith(DOCTOR) && importsDoctor(f)).map((f) => f.path);
 
+/**
+ * Who may import the Doctor from outside it. The Data Agent (OD.17, #585) reads
+ * the open breaking findings for its source changes guard: it announces no
+ * change, so the rule above does not concern it, and the Doctor does not import
+ * its module back. What each of its files may import is checked in
+ * data-agent-doctor-imports.spec.ts.
+ */
+const OUTSIDE: readonly string[] = [
+  'app.module.ts',
+  // Calls DoctorReadService.openBreakingSubjects
+  'data-agent/agent/agent.service.ts',
+  // Its result types
+  'data-agent/agent/utils/source-changes.ts',
+  // Imports the module that provides DoctorReadService
+  'data-agent/data-agent.module.ts',
+];
+
+const outsideImporters = (list: SourceFile[]) => list.filter((f) => !f.path.startsWith(DOCTOR) && importsDoctor(f)).map((f) => f.path).sort();
+
 describe('a change reaches the Doctor as an event only (architecture)', () => {
   it('nothing under semantic-models/ or ontologies/ imports ontologies/doctor', () => {
     expect(findOffenders(files)).toEqual([]);
   });
 
-  it('only AppModule imports the Doctor from outside it', () => {
-    expect(files.filter((f) => !f.path.startsWith(DOCTOR) && importsDoctor(f)).map((f) => f.path)).toEqual(['app.module.ts']);
+  it('only AppModule and the source changes guard of the Data Agent import the Doctor from outside it', () => {
+    // Exact: a new importer fails, and so does an entry that is no longer needed
+    expect(outsideImporters(files)).toEqual(OUTSIDE);
+  });
+
+  it('the Doctor does not import the module of the Data Agent', () => {
+    const back = files.filter((f) => f.path.startsWith(DOCTOR) && /from\s+['"][^'"]*\/data-agent\/data-agent\.module['"]/.test(f.text));
+    expect(back.map((f) => f.path)).toEqual([]);
+  });
+
+  it('the outside rule finds any other importer, one of the Data Agent included (self-test)', () => {
+    const text = "import { DoctorReadService } from '@/ontologies/doctor/doctor-read.service';";
+    const planted = ['data-agent/agent/nodes/planner.node.ts', 'mcp/mcp-tools.service.ts', 'ontologies/doctor/x.ts'].map((path) => ({ path, text }));
+    expect(outsideImporters(planted)).toEqual(['data-agent/agent/nodes/planner.node.ts', 'mcp/mcp-tools.service.ts']);
+    expect(outsideImporters([...files, ...planted])).not.toEqual(OUTSIDE);
   });
 
   it('the rule finds an import of the Doctor (self-test)', () => {

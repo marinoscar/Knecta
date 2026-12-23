@@ -3,6 +3,7 @@
  * the words of the refusal and the guard object. Pure: no model, no database.
  */
 import type { BreakingSubject, OpenBreakingSubjects } from '../../../../ontologies/doctor/doctor-read.service';
+import { sourceChangesCaveats } from '../result-caveats';
 import { mappedObjects, matchBreakingSubjects, SourceChangeGuard, sourceChangedText, type NeededElements } from '../source-changes';
 
 const yamlOf = (name: string, fields: string[]) => `name: ${name}\nfields:\n${fields.map((f) => `  - name: ${f}`).join('\n')}\n`;
@@ -184,6 +185,27 @@ describe('sourceChangedText', () => {
     expect(sourceChangedText([RELATIONSHIP])).toBe(
       'I cannot answer this now: the relationship customers_to_regions depends on region_code on customers, which changed in the source (the column was removed). An administrator can see it in the Ontology Doctor.',
     );
+  });
+
+  it.each([
+    [
+      'relationship_proof_failed',
+      'relationship',
+      'orders_to_customers',
+      'I cannot answer this now: the relationship orders_to_customers cannot be used (its last check found no matching rows). An administrator can see it in the Ontology Doctor.',
+    ],
+    [
+      'metric_dry_run_failed',
+      'metric',
+      'Revenue',
+      'I cannot answer this now: the metric Revenue cannot be used (its formula did not run in its last check). An administrator can see it in the Ontology Doctor.',
+    ],
+  ] as const)('%s of the full examination does not say that the source changed', (findingCode, kind, name, text) => {
+    const subject: BreakingSubject = { kind, name, findingCode, cause: { kind, name } };
+    expect(sourceChangedText([subject])).toBe(text);
+    const outcome = { checked: true, matched: [name], findingCodes: [findingCode], runId: 'run-1', ageHours: 1 };
+    const [caveat] = sourceChangesCaveats(outcome);
+    expect(caveat).toBe(`The Ontology Doctor reports a breaking problem on data this question needs, so it was not used: ${name} (${findingCode}).`);
   });
 
   it('describes three causes and counts the rest', () => {

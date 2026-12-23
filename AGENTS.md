@@ -804,7 +804,7 @@ Read `docs/specs/ONTOLOGY.md` ("Business layer") before changing anything under 
 
 Read `docs/specs/ONTOLOGY-DOCTOR.md` before changing anything under `apps/api/src/ontologies/doctor/`. Epic #565 rests on these rules. Do not break them.
 
-- **The Doctor reads only.** It writes its runs, findings and audit rows, never a semantic model, ontology, concept, mapping or verified query, and it never disables a verified query. No MCP tool reaches it.
+- **The Doctor reads only.** It writes its runs, findings and audit rows, never a semantic model, ontology, concept, mapping or verified query, and it never disables a verified query. No MCP tool reaches it. The Data Agent's source changes guard reads it through `DoctorReadService.openBreakingSubjects` only; no other code outside `ontologies/doctor/` than that guard and `AppModule` imports it (`apps/api/test/architecture/ontology-doctor-events.spec.ts`).
 - **A check that cannot run is `inconclusive`, never healthy.**
 - **No model (LLM) call.**
 - **No values.** Findings, logs, audit rows and exports hold ids, names, codes, counts and timings only: never a data value, question text, SQL, description or expression.

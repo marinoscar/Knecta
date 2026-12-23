@@ -96,6 +96,12 @@ describeDoctorPg('The full examination end to end (OD.10, #578)', () => {
 
   const provider = <T = any>(path: string, name: string): T => real.module.get(require(path)[name]);
 
+  /** What the Data Agent's source changes guard reads of the latest completed run (OD.17), as `code element`. */
+  const guardReads = async () => {
+    const open = await provider('../src/ontologies/doctor/doctor-read.service', 'DoctorReadService').openBreakingSubjects(ontologyId);
+    return { runId: open.runId, elements: open.subjects.map((s: any) => `${s.findingCode} ${s.kind} ${s.name}`).sort() };
+  };
+
   const spy = <T extends object>(target: T, method: string) => {
     const s = jest.spyOn(target as any, method);
     spies.push(s);
@@ -386,9 +392,13 @@ describeDoctorPg('The full examination end to end (OD.10, #578)', () => {
     expect(first.find('relationship_check_failed')).toHaveLength(2);
 
     const full = await examine('full');
+    // The empty join and the metric that does not run: no degraded proof, no verified query
+    const broken = [`metric_dry_run_failed metric ${BROKEN_METRIC}`, 'relationship_proof_failed relationship orders_to_customers'];
+    expect(await guardReads()).toEqual({ runId: full.id, elements: broken });
     const before = await untouched();
     await sleep(20);
     const quick = await examine('quick');
+    expect(await guardReads()).toEqual({ runId: quick.id, elements: broken });
 
     const carried = quick.rows.filter((f) => f.carriedFromRunId);
     expect(quick.lines(FULL_CODES)).toEqual(full.lines(FULL_CODES));
@@ -429,6 +439,7 @@ describeDoctorPg('The full examination end to end (OD.10, #578)', () => {
     const stale = await examine('quick');
     expect(stale.rows.filter((f) => f.carriedFromRunId || FULL_CODES.test(f.code))).toEqual([]);
     expect(stale.layer('semantic_model').notes).toContain('full_results_stale');
+    expect(await guardReads()).toEqual({ runId: stale.id, elements: [] });
     expect(stale.find('relationship_check_failed')).toHaveLength(2);
     await expectNoLeak();
   });

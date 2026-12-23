@@ -181,7 +181,18 @@ function causeRank(row: BreakingFindingRow): number {
   return (row.causedBy ? 10 : 0) + (at === -1 ? SOURCE_CHANGES.length : at);
 }
 
-/** The elements that breaking findings name, each once. Concepts, verified queries and the ontology itself are not elements a query needs. */
+/**
+ * What a query can need. A finding about anything else gives nothing: a concept,
+ * a verified query (its dry run says nothing of a new query), or the ontology,
+ * which is also the subject of the graph check and of what could not be examined.
+ */
+const NEEDED_KINDS: ReadonlySet<DoctorSubject['kind']> = new Set(['table', 'column', 'dataset', 'field', 'relationship', 'metric']);
+
+/**
+ * The elements that breaking findings name, each once. Of the full examination
+ * these are a relationship whose proof joined no row and a metric whose formula
+ * does not run, also when a quick check-up kept the finding.
+ */
 function breakingSubjects(rows: readonly BreakingFindingRow[]): BreakingSubject[] {
   const out = new Map<string, BreakingSubject>();
   const ordered = [...rows].sort((a, b) => causeRank(a) - causeRank(b));
@@ -191,6 +202,7 @@ function breakingSubjects(rows: readonly BreakingFindingRow[]): BreakingSubject[
     const evidence = (row.evidence ?? {}) as DoctorEvidence;
     const findingCode = row.code as DoctorFindingCode;
     const { kind, dataset, field } = subject;
+    if (!NEEDED_KINDS.has(kind)) continue;
     const cause: BreakingSubject['cause'] = { kind, name: subject.key, ...(dataset ? { dataset } : {}), ...(field ? { field } : {}) };
     const add = (element: Pick<BreakingSubject, 'kind' | 'name' | 'dataset' | 'field'>) => {
       const key = `${element.kind}\u0000${element.name.toLowerCase()}\u0000${element.kind === 'metric' ? (element.dataset ?? '').toLowerCase() : ''}`;
@@ -261,7 +273,9 @@ export class DoctorReadService {
   /**
    * The elements that the open breaking findings of the latest completed run
    * name (OD.17, #585), acknowledged or not: a snoozed problem is still a
-   * problem. Null when no run has completed. For the Data Agent: two narrow
+   * problem. Findings a quick check-up kept from the last full examination
+   * count too. A degraded or inconclusive one never does. Null when no run has
+   * completed. For the Data Agent: two narrow
    * reads, no access check (the caller has checked the ontology).
    */
   async openBreakingSubjects(ontologyId: string): Promise<OpenBreakingSubjects | null> {
