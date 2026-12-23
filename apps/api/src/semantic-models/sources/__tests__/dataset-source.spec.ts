@@ -8,7 +8,7 @@ import {
   datasetNameFor,
   datasetsNotRead,
   formatDatasetSource,
-  parseDatasetSource,
+  datasetTable,
   sameSourceText,
   sameTable,
   setSourceKey,
@@ -75,16 +75,16 @@ describe('reading `source`', () => {
     ['four parts, one quoted', 'a."b".c.d'],
   ])('%s names no table', (_case, text) => {
     expect(sourceNames(text, ['other'])).toBeNull();
-    expect(parseDatasetSource(ds('x', text))).toBeNull();
+    expect(datasetTable(ds('x', text))).toBeNull();
   });
 
   it.each([undefined, null, 5, {}])('a source that is not text (%p) names no table', (source) => {
     expect(sourceNames(source)).toBeNull();
-    expect(parseDatasetSource({ source })).toBeNull();
+    expect(datasetTable({ source })).toBeNull();
   });
 
   it('one part names no table of a dataset', () => {
-    expect(parseDatasetSource(ds('x', 'orders'))).toBeNull();
+    expect(datasetTable(ds('x', 'orders'))).toBeNull();
   });
 
   describe('old unquoted names with dots', () => {
@@ -104,7 +104,7 @@ describe('reading `source`', () => {
     });
 
     it('give the source of a dataset its schema and table', () => {
-      expect(parseDatasetSource(ds('x', 'erp.public.order.items'), [VENTAS])).toEqual({
+      expect(datasetTable(ds('x', 'erp.public.order.items'), [VENTAS])).toEqual({
         sourceKey: 'ventas',
         connectionId: 'conn-ventas',
         database: 'erp',
@@ -187,8 +187,8 @@ describe('the source of a dataset', () => {
     expect(sourceCovering(null, [any])).toBeNull();
   });
 
-  it('parseDatasetSource takes the database of the source when `source` has none', () => {
-    expect(parseDatasetSource(ds('a', 'public.t', 'ops'), [VENTAS, OPS])).toEqual({
+  it('datasetTable takes the database of the source when `source` has none', () => {
+    expect(datasetTable(ds('a', 'public.t', 'ops'), [VENTAS, OPS])).toEqual({
       sourceKey: 'ops',
       connectionId: 'conn-ops',
       database: 'ops',
@@ -197,19 +197,19 @@ describe('the source of a dataset', () => {
     });
   });
 
-  it('parseDatasetSource without sources knows only what the document says', () => {
-    expect(parseDatasetSource(ds('a', 'x.public.t', 'ops'))).toEqual({
+  it('datasetTable without sources knows only what the document says', () => {
+    expect(datasetTable(ds('a', 'x.public.t', 'ops'))).toEqual({
       sourceKey: 'ops',
       connectionId: null,
       database: 'x',
       schema: 'public',
       table: 't',
     });
-    expect(parseDatasetSource(ds('a', 'public.t'))).toMatchObject({ sourceKey: null, database: null });
+    expect(datasetTable(ds('a', 'public.t'))).toMatchObject({ sourceKey: null, database: null });
   });
 
   it('an unknown source gives a table with no source and no connection', () => {
-    expect(parseDatasetSource(ds('a', 'crm.public.t'), [VENTAS, OPS])).toEqual({
+    expect(datasetTable(ds('a', 'crm.public.t'), [VENTAS, OPS])).toEqual({
       sourceKey: null,
       connectionId: null,
       database: 'crm',
@@ -385,7 +385,7 @@ describe('a database whose name looks like a query', () => {
     expect(sourceNames(source, [db])).toEqual([db, 'dbo', 't']);
     expect(sourceNames(source, [db.toUpperCase()])).toEqual([db, 'dbo', 't']);
     expect(sourceNames(source)).toBeNull();
-    expect(parseDatasetSource({ source }, [{ key: 'a', connectionId: 'c', databaseName: db }])).toMatchObject({ database: db });
+    expect(datasetTable({ source }, [{ key: 'a', connectionId: 'c', databaseName: db }])).toMatchObject({ database: db });
   });
 
   it('a query over a database of the model stays a query', () => {

@@ -27,7 +27,7 @@ import {
 } from '../catalog/catalog-listing';
 import type { AvailableTablesQuery } from '../dto/authoring-tables.dto';
 import { definitionOf } from '../elements/element-document';
-import { datasetNameFor, datasetsNotRead, parseDatasetSource, tableKey } from '../sources/dataset-source';
+import { datasetNameFor, datasetsNotRead, datasetTable, tableKey } from '../sources/dataset-source';
 import { MODEL_SOURCES_INCLUDE, toModelSources } from '../sources/source-rows';
 import type { CatalogRead } from '../regeneration/schema-drift';
 import { datasetFromCatalog, relationshipsFromForeignKeys } from './table-dataset';
@@ -282,5 +282,5 @@ const datasetsRead = (model: LoadedModel): OSIDataset[] => model.datasets.filter
 
 /** `schema.table` in lower case of every dataset of the source that is read. */
 function modelTableKeys(model: LoadedModel): Set<string> {
-  return new Set(datasetsRead(model).flatMap((d) => parseDatasetSource(d) ?? []).map(tableKey));
+  return new Set(datasetsRead(model).flatMap((d) => datasetTable(d) ?? []).map(tableKey));
 }

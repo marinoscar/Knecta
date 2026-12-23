@@ -9,7 +9,7 @@ import type { ColumnInfo, TableInfo } from '../../connections/drivers/driver.int
 import { definitionOf } from '../elements/element-document';
 import { knectaValue } from '../agent/osi/knecta-extensions';
 import { fieldColumn } from './merge-regeneration';
-import { parseDatasetSource, tableKey } from '../sources/dataset-source';
+import { datasetTable, tableKey } from '../sources/dataset-source';
 
 type Obj = Record<string, any>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -61,7 +61,7 @@ export function modelTables(doc: unknown, notRead?: ReadonlySet<string>): ModelT
   return (Array.isArray(def?.datasets) ? def!.datasets : [])
     .filter((ds: unknown): ds is Obj => isObj(ds) && typeof ds.name === 'string' && !notRead?.has(ds.name))
     .flatMap((ds: Obj) => {
-      const ref = parseDatasetSource(ds);
+      const ref = datasetTable(ds);
       const fields = Array.isArray(ds.fields) ? ds.fields.filter(isObj) : [];
       return ref ? [{ dataset: ds.name, table: tableKey(ref), schema: ref.schema.toLowerCase(), fields }] : [];
     });

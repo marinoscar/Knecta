@@ -9,7 +9,7 @@ import { TypeChange, classifyTypeChange, columnTypeLabel, isSameType } from '../
 import { definitionOf } from '../../../semantic-models/elements/element-document';
 import { knectaValue } from '../../../semantic-models/agent/osi/knecta-extensions';
 import { fieldColumn } from '../../../semantic-models/regeneration/merge-regeneration';
-import { parseDatasetSource, tableKey } from '../../../semantic-models/sources/dataset-source';
+import { datasetTable, tableKey } from '../../../semantic-models/sources/dataset-source';
 import { computeSchemaDrift, modelTables } from '../../../semantic-models/regeneration/schema-drift';
 import { CatalogResult, isHiddenColumn } from '../catalog-reader.service';
 import type { DependencyIndex } from '../dependency-index';
@@ -51,7 +51,7 @@ function tablesOfModel(doc: unknown, notRead?: ReadonlySet<string>): Map<string,
   const out = new Map<string, ModelTable>();
   const datasets: unknown = definitionOf(doc)?.datasets;
   for (const ds of Array.isArray(datasets) ? datasets : []) {
-    const ref = parseDatasetSource(ds);
+    const ref = datasetTable(ds);
     if (typeof ds?.name !== 'string' || !ref || notRead?.has(ds.name)) continue;
     const key = tableKey(ref);
     const table = out.get(key);

@@ -10,7 +10,7 @@
  */
 import { columnKind } from '../../../discovery/table-profile-sql';
 import { extractElements } from '../../elements/element-document';
-import { parseDatasetSource } from '../../sources/dataset-source';
+import { datasetTable } from '../../sources/dataset-source';
 import { knectaValue } from '../osi/knecta-extensions';
 import { resolveTimeFlag, timeFlagEvidence } from './time-flag';
 
@@ -76,7 +76,7 @@ function isFlagged(field: unknown): boolean {
 
 /** Schema, table and column (original case) of a field that is a plain column; null for a computed one. */
 function probeTarget(dataset: unknown, field: Obj): TimeFlagProbeTarget | null {
-  const table = parseDatasetSource(dataset);
+  const table = datasetTable(dataset);
   if (!table) return null;
   const dialects: unknown[] = Array.isArray(field.expression?.dialects) ? field.expression.dialects : [];
   const chosen = dialects.find((d) => isObj(d) && d.dialect === 'ANSI_SQL') ?? dialects[0];

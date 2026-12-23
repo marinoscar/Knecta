@@ -2,7 +2,7 @@
 import { field, shopModel } from '../../elements/__tests__/fixtures';
 import { computeSchemaDrift, DriftCatalog, modelSchemas } from '../schema-drift';
 import { isRegenerationPlan, outstandingFailedTables } from '../regeneration-types';
-import { parseDatasetSource, tableKey } from '../../sources/dataset-source';
+import { datasetTable, tableKey } from '../../sources/dataset-source';
 import { limitFindingsToRun, limitOutputToScope, scopedNode, METRICS_NOT_IN_SCOPE } from '../regeneration-graph';
 
 const col = (name: string, dataType = 'text') => ({ name, dataType, nativeType: dataType, isNullable: true, isPrimaryKey: false });
@@ -81,9 +81,9 @@ describe('computeSchemaDrift', () => {
 
 describe('regeneration types', () => {
   it('reads table names from sources', () => {
-    expect(tableKey(parseDatasetSource({ source: 'DB."Public"."Orders"' })!)).toBe('public.orders');
-    expect(parseDatasetSource({ source: 'db.Sales.Orders' })).toMatchObject({ schema: 'Sales', table: 'Orders' });
-    expect(parseDatasetSource({ source: 'orders' })).toBeNull();
+    expect(tableKey(datasetTable({ source: 'DB."Public"."Orders"' })!)).toBe('public.orders');
+    expect(datasetTable({ source: 'db.Sales.Orders' })).toMatchObject({ schema: 'Sales', table: 'Orders' });
+    expect(datasetTable({ source: 'orders' })).toBeNull();
     expect(isRegenerationPlan({ kind: 'regeneration', scope: 'datasets', tables: [] })).toBe(true);
     expect(isRegenerationPlan(null)).toBe(false);
   });

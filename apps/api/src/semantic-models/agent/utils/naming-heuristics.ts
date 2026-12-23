@@ -5,7 +5,7 @@
 import { OSIDataset, OSIField } from '../osi/types';
 import { ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
 import { RelationshipCandidate } from '../types/relationship-candidate';
-import { SourceScope, TableKeys, parseDatasetSource } from '../../sources/dataset-source';
+import { SourceScope, TableKeys, datasetTable } from '../../sources/dataset-source';
 import { knectaValue } from '../osi/knecta-extensions';
 
 // ==========================================
@@ -270,7 +270,7 @@ function buildLookupIndices(datasets: OSIDataset[], keys: TableKeys): Map<string
   const lookup = new Map<string, TableLookupInfo>();
 
   for (const dataset of datasets) {
-    const ref = parseDatasetSource(dataset);
+    const ref = datasetTable(dataset);
     if (!ref) continue;
     const { schema, table } = ref;
     const lowerTableName = table.toLowerCase();
@@ -434,7 +434,7 @@ export function generateFKCandidates(
   const keys = new TableKeys(datasets);
   const bySource = new Map<string, OSIDataset[]>();
   for (const dataset of datasets) {
-    const ref = parseDatasetSource(dataset);
+    const ref = datasetTable(dataset);
     const scope = ref && keys.scopeOf(ref);
     if (scope !== null) bySource.set(scope, [...(bySource.get(scope) ?? []), dataset]);
   }
@@ -453,7 +453,7 @@ function candidatesWithin(datasets: OSIDataset[], explicitFKs: ForeignKeyInfo[],
 
   // Step 2: For each column in each dataset
   for (const dataset of datasets) {
-    const { schema: fromSchema, table: fromTable } = parseDatasetSource(dataset)!;
+    const { schema: fromSchema, table: fromTable } = datasetTable(dataset)!;
     const fromSource = keys.labelOf(dataset);
     const lowerFromTable = fromTable.toLowerCase();
     const fromTableInfo = tableLookup.get(lowerFromTable);

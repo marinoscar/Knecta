@@ -10,7 +10,7 @@ import { checkMetric, createValidatedMetricDryRunner } from '../agent/metrics/me
 import { proveRelationship } from '../agent/relationships/prove-relationship';
 import { isTableMissing, readSchemaTables, readTableColumns } from '../catalog/catalog-listing';
 import type { CheckElementBody } from '../dto/elements.dto';
-import { inFirstSource, parseDatasetSource } from '../sources/dataset-source';
+import { inFirstSource, datasetTable } from '../sources/dataset-source';
 import { MODEL_SOURCES_INCLUDE, ModelSource, toModelSources } from '../sources/source-rows';
 import { Candidate, ElementProblem, candidateKey, checkCandidate, normalizeFragment } from './candidate-fragment';
 import { assertDatasetExists } from './element-authoring.service';
@@ -195,7 +195,7 @@ export class ElementCheckService {
 
   /** The table behind a dataset, and its columns. Whatever cannot be told is `inconclusive`. */
   private async catalogTable(target: CheckTarget, dataset: unknown): Promise<CatalogTable> {
-    const table = parseDatasetSource(dataset, target.sources);
+    const table = datasetTable(dataset, target.sources);
     if (!table) return { status: 'inconclusive', reasonCode: 'no_table' };
     if (!inFirstSource(dataset, target.sources)) return { status: 'inconclusive', reasonCode: 'other_source' };
     if (!(await this.discovery.supportsCatalog(target.connectionId))) return { status: 'inconclusive', reasonCode: 'unsupported_engine' };

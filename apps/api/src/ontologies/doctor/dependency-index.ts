@@ -27,7 +27,7 @@ import { childrenOf, columnsOf, tryParseMetricExpression, type MetricAst } from 
 import type { OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import { definitionOf, metricKey } from '../../semantic-models/elements/element-document';
 import { fieldColumn } from '../../semantic-models/regeneration/merge-regeneration';
-import { parseDatasetSource, sameSourceText, sourceNames, tableKey as catalogKeyOf } from '../../semantic-models/sources/dataset-source';
+import { datasetTable, sameSourceText, sourceNames, tableKey as catalogKeyOf } from '../../semantic-models/sources/dataset-source';
 import { emptyAffects, type Affects, type DoctorSubject, type Ref } from './doctor.types';
 
 export interface DependencyConceptMapping {
@@ -1007,7 +1007,7 @@ function readVerifiedQuery(
   const all = [...byKey.entries()]
     .sort((a, b) => byText(a[0], b[0]))
     .map(([key, t]) => {
-      const at = t.schema ? { schema: t.schema, table: t.table } : parseDatasetSource(t.datasets[0]?.fragment);
+      const at = t.schema ? { schema: t.schema, table: t.table } : datasetTable(t.datasets[0]?.fragment);
       const reference: VerifiedQueryTable = {
         catalogKey: at && catalogKeyOf(at),
         schema: t.schema,

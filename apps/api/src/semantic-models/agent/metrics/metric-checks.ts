@@ -39,7 +39,7 @@ import type { TableProfile, ColumnProfile } from '../profile/table-profile';
 import type { ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
 import { buildMetricSql } from '../../../benchmarks/generated/semantic-model-score';
 import { runValidatedQuery } from '../../../data-agent/agent/utils/validated-query';
-import { SourceScope, TableKeys, byDataset, parseDatasetSource, sourceNames } from '../../sources/dataset-source';
+import { SourceScope, TableKeys, byDataset, datasetTable, sourceNames } from '../../sources/dataset-source';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
 import {
   MetricAst,
@@ -212,7 +212,7 @@ class ModelIndex {
     for (const d of ctx.datasets) this.byName.set(lc(d.name), d);
     this.keys = new TableKeys(ctx.datasets);
     this.profileOf = byDataset(ctx.datasets, ctx.profiles ?? [], this.keys);
-    const scopeOf = (d: OSIDataset) => this.keys.scopeOf(parseDatasetSource(d) ?? {});
+    const scopeOf = (d: OSIDataset) => this.keys.scopeOf(datasetTable(d) ?? {});
     for (const d of ctx.datasets) {
       const first = this.byTable.get(tableOf(d));
       if (first === undefined) this.byTable.set(tableOf(d), d);

@@ -19,7 +19,7 @@ import { knectaValue } from '../agent/osi/knecta-extensions';
 import { readTableColumns } from '../catalog/catalog-listing';
 import { TypeChange, classifyTypeChange } from '../catalog/type-compatibility';
 import type { RemapFieldBody } from '../dto/elements.dto';
-import { inFirstSource, parseDatasetSource } from '../sources/dataset-source';
+import { inFirstSource, datasetTable } from '../sources/dataset-source';
 import { MODEL_SOURCES_INCLUDE, ModelSource, toModelSources } from '../sources/source-rows';
 import { announceModelChange } from '../semantic-model-events';
 import { computeModelStats } from '../utils/compute-model-stats';
@@ -229,7 +229,7 @@ export class FieldRemapService {
 
   /** The live columns of the field's table; 503 when they cannot be told. */
   private async liveColumns(model: { id: string; connectionId: string; databaseName: string }, dataset: unknown, sources: ModelSource[]): Promise<ColumnInfo[]> {
-    const table = parseDatasetSource(dataset, sources);
+    const table = datasetTable(dataset, sources);
     if (!table) this.unavailable('no_table');
     if (!inFirstSource(dataset, sources)) this.unavailable('other_source');
     if (!(await this.discovery.supportsCatalog(model.connectionId))) this.unavailable('unsupported_engine');

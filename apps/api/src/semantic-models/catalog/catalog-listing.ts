@@ -13,7 +13,7 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import type { ColumnInfo, DatabaseInfo, SchemaInfo, TableInfo } from '../../connections/drivers/driver.interface';
 import { definitionOf } from '../elements/element-document';
-import { parseDatasetSource, tableKey } from '../sources/dataset-source';
+import { datasetTable, tableKey } from '../sources/dataset-source';
 import type { CatalogRead } from '../regeneration/schema-drift';
 import { createConcurrencyLimiter } from '../agent/utils/concurrency';
 
@@ -70,7 +70,7 @@ export function catalogSchemas(
     if (!schemas.has(schema.toLowerCase())) schemas.set(schema.toLowerCase(), schema);
   };
   for (const ds of datasetsOf(doc)) {
-    const s = notRead?.has(ds.name) ? null : parseDatasetSource(ds);
+    const s = notRead?.has(ds.name) ? null : datasetTable(ds);
     if (s) add(s.schema);
   }
   for (const s of selectedSchemas) add(s);
@@ -81,7 +81,7 @@ export function catalogSchemas(
 export function modelSources(doc: unknown, notRead?: ReadonlySet<string>): Map<string, { schema: string; table: string }> {
   const sources = new Map<string, { schema: string; table: string }>();
   for (const ds of datasetsOf(doc)) {
-    const s = notRead?.has(ds.name) ? null : parseDatasetSource(ds);
+    const s = notRead?.has(ds.name) ? null : datasetTable(ds);
     if (s) sources.set(tableKey(s), { schema: s.schema, table: s.table });
   }
   return sources;
