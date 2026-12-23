@@ -279,6 +279,12 @@ npm run test:scripts
 # Measure the business-ontology slice endpoints on the generated 3,000-concept ontology against the epic #202 targets (needs a running API, Neo4j and a PAT; exit 1 on a miss)
 KNECTA_PAT=pat_... KNECTA_ONTOLOGY_ID=<id> node scripts/ontology-scale-check.mjs --seed
 
+# Ontology Doctor from the CLI (after `app auth login`; the API routes accept a personal access token, the CLI does not take one; `tools/app/README.md`, "Ontology Doctor")
+app doctor run --ontology <id> --wait --fail-on breaking   # exit 0 passed, 1 open findings or run not completed, 2 error, 130 stopped waiting; --full for a full examination
+app doctor status --ontology <id>
+app doctor history --ontology <id> --limit 20
+app doctor report --ontology <id> --format md --out report.md
+
 # Setup: copy environment template
 cp infra/compose/.env.example infra/compose/.env
 
@@ -472,6 +478,7 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `POST /api/semantic-models/:id/runs` - Regenerate part of a model: `{ scope: datasets|failed_tables|new_tables, datasets?, tables?, instructions?, includeMetrics?, contextMode?: model|override, context?, saveContext? }` (`semantic_models:generate`; reads the saved generation context unless `override`, `saveContext` also saves the override; run bound to the model, executed by the stream route; accepted or edited elements are kept and the new version offered as a proposal; 409 `RUN_IN_PROGRESS`, `MODEL_VERSION_STALE` with `If-Match`)
 - `GET /api/semantic-models/:id/drift` - Schema drift against the live catalog: new tables, new and removed columns, changed types, failed tables (`semantic_models:read`; read-only, no model call)
 - `POST /api/semantic-models/:id/elements/:elementId/recheck` - Check one relationship (proof) or metric (checks and dry run; stores the portable formula that passed) again, read-only (`semantic_models:write`; `If-Match`; never the review decision; 400 `NOT_A_RELATIONSHIP` for datasets and fields; audited `semantic_model.relationship_rechecked` or `metric_rechecked`, no formulas or values)
+- `POST /api/semantic-models/:id/elements/:elementId/remap` - Point a field at another column of its table: `{ toColumn, dryRun? }` → `{ modelVersion, field, from, to, typeFrom, typeTo, typeChange, dependents }` (`semantic_models:write`; `If-Match`, optional on `dryRun` but 409 when stale; reads the live columns first; metric formulas are rewritten in the same write, or listed with `needsEdit: true` when unsure; dependent relationships and metrics go back to `not_checked`; computed fields and verified queries are listed, never changed; rejected elements and waiting regenerated versions keep the old column; 400 `NOT_A_FIELD`, `COMPUTED_FIELD`, `COLUMN_UNCHANGED`; 409 `ELEMENT_NOT_IN_MODEL`, `COLUMN_NOT_FOUND`, `COLUMN_IN_USE`; 422 `TYPE_INCOMPATIBLE`; 503 `CATALOG_UNAVAILABLE`, nothing written; audited `semantic_model.field_remapped`, ids and names only)
 - `GET /api/semantic-models/:id/domains` - Business domains and the domain of each dataset (`semantic_models:read`; display-only Knecta extension data: never in the model hash, an element's content, the ontology graph or a prompt)
 - `PUT /api/semantic-models/:id/domains` - Replace the domains and assignments in one validated write: `{ domains: [{ name, description?, status?, previousName? }], assignments: [{ dataset, domain|null }] }` (`semantic_models:write`; `If-Match` required; 422 `DOMAINS_INVALID`; audited `semantic_model.domains_changed`)
 - `POST /api/semantic-models/:id/domains/suggest` - Suggest domains with the `domains` model, writes nothing (`semantic_models:generate`; 10 per user per minute; 409 `LLM_NOT_CONFIGURED`; audited `semantic_model.domains_suggested`)
@@ -527,6 +534,19 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `GET /api/ontologies/:id/business/search?q=&types=concept,relationship,kpi,rule&limit=` - Search by meaning over concepts, relationship sentences, KPIs and rules (`ontologies:read`; one embedding call, no chat model; `mode: "lexical"` when meaning search is unavailable; `q` 2-200, `limit` ≤ 50, 60 per user per minute; the query text is never logged: request URLs carry `q=[redacted]`)
 
 A verified query is created or changed only by a signed-in user with `ontologies:write` through the verified-query endpoints. No agent node or tool, MCP tool, model output or job creates or changes one (`apps/api/test/architecture/verified-queries.spec.ts`). Likewise a concept, a relationship or a mapping is written only through the business endpoints (and `BusinessSeedService`, the deterministic seed of BO.5); `apps/api/test/architecture/business-ontology.spec.ts` enforces it.
+
+### Ontology Doctor
+Check-up of an ontology against its warehouse, semantic model, business ontology and verified queries; spec `docs/specs/ONTOLOGY-DOCTOR.md`.
+- `GET /api/ontologies/:id/doctor` - `{ enabled, latest, previousFailure, live, nextRunAt }` (`ontologies:read`; counts of the latest completed run leave out acknowledged findings, and its verdict ignores an acknowledged `breaking` or `degraded` one, here and in the run routes)
+- `GET|PUT /api/ontologies/:id/doctor/schedule` - The four check-up switches (`quickEnabled`, `fullEnabled`, `onChangeEnabled`, `emailEnabled`), the times (system settings, UTC), the next check-ups and `emailAvailable` (whether the email channel is enabled) (`ontologies:read`; `PUT` takes all four switches, `ontologies:write`, audited `ontology.doctor_schedule_changed`)
+- `POST /api/ontologies/:id/doctor/runs` - Start a check-up in the background: `{ tier?: quick|full }`, default `quick` (`ontologies:write`; 202; `full` also proves relationships and dry-runs metrics and active verified queries on the warehouse, read-only; a later quick check-up keeps its findings while the model is the same; 403 `DOCTOR_DISABLED`, 409 `DOCTOR_RUNNING`, `ONTOLOGY_BUILDING`; audited `ontology.doctor_run_started` and `_completed`, ids, codes and counts)
+- `GET /api/ontologies/:id/doctor/runs` and `.../runs/:runId` - Runs, newest first, and one run with progress (`ontologies:read`)
+- `POST /api/ontologies/:id/doctor/runs/:runId/cancel` - Cancel a live run (`ontologies:write`; 409 `DOCTOR_NOT_LIVE`)
+- `GET /api/ontologies/:id/doctor/runs/:runId/findings?severity=&layer=&concept=&acknowledged=&page=&pageSize=` - Findings not explained by another, worst first, with counts, concept groups, `acknowledged` and `isNew` (not in the previous completed run) (`ontologies:read`)
+- `GET /api/ontologies/:id/doctor/runs/:runId/findings/:findingId` - One finding with the findings folded under it and resolved names (`ontologies:read`)
+- `GET /api/ontologies/:id/doctor/runs/:runId/export?format=json|md` - Download a completed run as `knecta.doctor.report/v1` JSON (schema `docs/specs/schemas/doctor-report-v1.schema.json`) or Markdown (`ontologies:read`; attachment; 409 `DOCTOR_NOT_COMPLETED`; 20 per user per minute, 429; audited `ontology.doctor_exported`, run id, format and finding count)
+- `PUT /api/ontologies/:id/doctor/acknowledgements/:fingerprint` - Acknowledge a finding of the latest completed run `{ days }` (1-30; replaces an earlier one) (`ontologies:write`; 404 when that run lacks it; audited `ontology.doctor_finding_acknowledged`, fingerprint, code and days only)
+- `DELETE /api/ontologies/:id/doctor/acknowledgements/:fingerprint` - Remove it (`ontologies:write`; 204)
 
 ### Schema Discovery
 - `GET /api/connections/:id/databases` - List databases
@@ -607,7 +627,7 @@ OAuth server:
 - `GET/POST /api/oauth/clients`, `PATCH /api/oauth/clients/:id`, `POST /api/oauth/clients/:id/rotate-secret` - OAuth clients (`oauth_clients:read/write`, Admin)
 
 MCP (MCP access token only, not a web JWT):
-- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology` (with `conceptCount` and `domains`), `get_dataset_schema`, `list_concepts`, `get_concept` (read-only business concepts; no concept write tool exists), `ask_question`, which returns up to 3 `followUps` built in code (DA4.22) and takes an optional `mode` (`deep_research` returns a `report` with findings, status and evidence; DA4.15); it can also answer `status: "clarification_needed"` with `clarificationQuestions`, or `status: "cannot_answer"` with `reason` (e.g. `no_matching_data`, `no_data_yet`) and optional `missingConcepts`)
+- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology` (with `conceptCount` and `domains`), `get_dataset_schema`, `list_concepts`, `get_concept` (read-only business concepts; no concept write tool exists), `ask_question`, which returns up to 3 `followUps` built in code (DA4.22) and takes an optional `mode` (`deep_research` returns a `report` with findings, status and evidence; DA4.15); it can also answer `status: "clarification_needed"` with `clarificationQuestions`, or `status: "cannot_answer"` with `reason` (e.g. `no_matching_data`, `no_data_yet`, `source_changed`) and optional `missingConcepts`)
 - `GET /api/data-agent/mcp` - 405 (no standalone SSE stream)
 - `DELETE /api/data-agent/mcp` - Close a session (200 `{ ok: true }`)
 
@@ -649,7 +669,7 @@ No MCP tool reaches a benchmark (`apps/api/test/architecture/mcp-no-benchmarks.s
 Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 
 ### Home
-- `GET /api/home/summary` - Everything home shows in one call, any signed-in user: `state` (new|setup|ready), `defaultOntologyId`, `ontologies` (ready and available in the Data Agent, at most 20), `recentChats` (own, at most 5, last-answer outcome, never benchmark chats), `attention` (at most 5, each kind only with the permission that can fix it), `counts`, `setup`. A section without its permission is `null`; one that fails is `null` and named in `sectionErrors` (still 200). Never returns a question, SQL, value or description
+- `GET /api/home/summary` - Everything home shows in one call, any signed-in user: `state` (new|setup|ready), `defaultOntologyId`, `ontologies` (ready and available in the Data Agent, at most 20), `recentChats` (own, at most 5, last-answer outcome, never benchmark chats), `attention` (at most 5: `no_llm_provider`, `semantic_model_run_failed`, `ontology_failed`, `ontology_needs_treatment`, `ontology_out_of_date`, `draft_concepts`; each kind only with the permission that can fix it, but `ontology_needs_treatment`, from the Ontology Doctor, with `ontologies:read`; it replaces `ontology_out_of_date` for the same ontology), `counts`, `setup`. A section without its permission is `null`; one that fails is `null` and named in `sectionErrors` (still 200). Never returns a question, SQL, value or description
 
 ### System
 - `GET /api/admin/about` - Deployed source commit (the git commit is the version), API start time and uptime, Node version, environment, latest database migration, repository links (`system_settings:read`). Shown at `/admin/settings/about`.
@@ -677,7 +697,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `storage:read_any/write_any/delete_any` - Storage object access (all objects, Admin only)
 - `connections:read/write/delete/test` - Database connection management
 - `semantic_models:read/write/delete/generate` - Semantic model management
-- `ontologies:read/write/delete` - Ontology management
+- `ontologies:read/write/delete` - Ontology management (the Ontology Doctor uses `read` and `write`)
 - `data_agent:read/write/delete` - Data Agent chat management
 - `data_agent:diagnostics` - Read and export every user's Data Agent diagnostics (Admin only)
 - `data_imports:read/write/delete` - Data import management
@@ -712,6 +732,10 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `ontology_concepts` - Business concepts (entity or value type, extends, identifiers, rules, iri, annotations; read copies of `knecta:domain`/`display_name`/`synonyms`; origin, review status; unique name per ontology)
 - `ontology_concept_relationships` - Relationships grouped under the concept that plays the first role (roles, multiplicity, verbalizations; cascade with the concept)
 - `ontology_concept_mappings` - One Ossie concept mapping per concept (object and link mappings over `dataset.field` of the semantic model)
+- `ontology_doctor_runs` - Ontology Doctor check-ups of an ontology (tier `quick|full`, trigger, status, verdict, counts, layers, progress, error code, model version and hash, who started it; at most one `queued` or `running` run per ontology, by a partial unique index added by hand in the migration; cascade with the ontology)
+- `ontology_doctor_findings` - Findings of a run (fingerprint, code, severity, layer, subject, concepts, `caused_by`, affects, evidence, treatment, `first_seen_at`, the full run a finding was carried from; ids, names, codes, counts and timings only, never a data value, question text, SQL, description or expression; cascade with the run and the ontology)
+- `ontology_doctor_acknowledgements` - A finding snoozed by a person, by ontology and fingerprint, with its end time (cascade with the ontology)
+- `ontology_doctor_schedules` - Per-ontology check-up switches: quick, full, on change, email (a missing row means the defaults: quick and on change on, full and email off; cascade with the ontology)
 - `data_chats` - Data Agent chat conversations (owner, ontology, LLM provider; `benchmark_id` marks a benchmark trial chat, never listed)
 - `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification)
 - `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)
@@ -784,6 +808,33 @@ Read `docs/specs/ONTOLOGY.md` ("Business layer") before changing anything under 
 - **No screen reads the whole layer.** The web app uses the slice endpoints (`summary`, `overview`, `concepts`, `neighbourhood`, `hierarchy`, `attributes`, `search`), capped at 150 concepts and 300 KB. Run `node scripts/ontology-scale-check.mjs` (see `docs/TESTING.md`) after a change to the projection or a slice.
 - **Never log or audit a description, an expression or search text.** Audit meta holds ids, names and counts.
 - A web screen for the layer works on a phone (below `sm`), keeps touch targets at 44 px, and is added to `scripts/ux-screens/web.mjs`.
+
+## Ontology Doctor rules
+
+Read `docs/specs/ONTOLOGY-DOCTOR.md` before changing anything under `apps/api/src/ontologies/doctor/`. Epic #565 rests on these rules. Do not break them.
+
+- **The Doctor reads only.** It writes its runs, findings, acknowledgements and audit rows, never a semantic model, ontology, concept, mapping or verified query, and it never disables a verified query. No MCP tool reaches it. The Data Agent's source changes guard reads it through `DoctorReadService.openBreakingSubjects` only; `home/` reads which ontologies need treatment through `needingTreatment`; no other code outside `ontologies/doctor/` than those two, `AppModule` and `field-dependents.ts` (the dependency index, a pure function) imports it (`apps/api/test/architecture/ontology-doctor-events.spec.ts`).
+- **A check that cannot run is `inconclusive`, never healthy.** While any finding of a run, open, folded or acknowledged, is `inconclusive`, or a layer has a gap, the verdict is `needs_attention` at best (`judgeRun`, `verdict.ts`).
+- **A stored run is never rewritten.** An acknowledgement applies when the latest completed run is read, while it is in force.
+- **No model (LLM) call**; treatments are built in code.
+- **The full examination's SQL is read-only**: it goes through the read-only validator of the drivers.
+- **No values.** Findings, logs, audit rows and exports hold ids, names, codes, counts and timings only: never a data value, question text, SQL, description or expression.
+- **Automatic check-ups** start only in `doctor-schedule.task.ts` (every 15 minutes, one run per slot, one retry after a failure) and `DoctorTriggerService` (after a rebuild or a model change; in 5 minutes at most one after a rebuild, and none after a model change that follows either). Ontologies of a benchmark suite get none.
+- **An email** is sent only by `DoctorAlertService`, once per active administrator, after a scheduled or triggered run with a breaking finding that the previous completed run lacks and nobody acknowledged. It holds the ontology name, a count and codes, goes through `NotificationsService`, and never blocks or fails a run.
+- **A write that raises a semantic model's `modelVersion`** calls `announceModelChange` (`apps/api/src/semantic-models/semantic-model-events.ts`) after its transaction. `semantic-models/` and `ontologies/` never import the Doctor: they emit events, and it listens.
+- **A new finding code** goes into `FINDING_CATALOGUE` and into the catalogue of the spec, with its severity, evidence and treatment.
+- **The export is an allow-list** (`doctor-export.ts`): a new finding field, evidence key, reason or treatment parameter is left out until it is added there and to the schema. Within `v1` fields may be added; removing or renaming one needs `v2`. Finding sentences live in `finding-text.ts` and the web's `findingText.ts`: change both together.
+
+`apps/api/test/architecture/ontology-doctor.spec.ts` enforces the read-only rule and the import boundaries.
+
+From the CLI (`tools/app/README.md`, "Ontology Doctor"; after `app auth login`, the CLI takes no personal access token):
+
+```bash
+app doctor run --ontology <id> --wait --fail-on breaking   # exit 0 passed, 1 open findings or run not completed, 2 error, 130 stopped waiting; --full for a full examination
+app doctor status --ontology <id>
+app doctor history --ontology <id> --limit 20
+app doctor report --ontology <id> --format md --out report.md
+```
 
 ## Data Agent rules
 
@@ -964,7 +1015,7 @@ Both are set when a session opens, before its configuration is locked, and passe
 - `semanticModel.profiling.sampleRows` (1000, 10-100000), `profiling.maxSampleValues` (5, 0-20) and `semanticModel.describe.columnsPerCall` (40, 5-200) - Semantic model generation: rows profiled per table, sample values sent to the model, columns per describe call (SMQ.6); `semanticModel.proveRelationships.enabled` (true) proves each relationship in SQL before it enters the model (SMQ.7); `semanticModel.metrics.maxPerModel` (15, 0-50) and `metrics.dryRun.enabled` (true) - most metrics proposed per model, and whether each is dry-run on the warehouse (SMQ.8); `semanticModel.verifier.enabled` (true) and `verifier.tokenBudget` (30000, 1000-500000) - the verifier with one repair pass, and the prompt size above which it reviews one connected group per call (SMQ.9); `semanticModel.domains.enabled` (true) and `domains.max` (12, 2-30) - suggest a business domain per dataset during generation, and the most domains a suggestion may hold (SMQ.19; both editable at Administration > Semantic models)
 - `dataAgent.valueIndex.enabled` (true), `maxValuesPerField` (1000), `maxFieldsPerOntology` (200), `denyPatterns` - Value index; turning `enabled` off deletes all stored values
 - `dataAgent.verifiedQueries.threshold` (0.75) and `maxExamples` (3) - Verified examples in prompts
-- `dataAgent.guards.*` (answer-time guards, epic #166; defaults in `settings.schema.ts`): `conceptCoverage.enabled` (true), `ambiguousDate.enabled` (true), `emptyResultProbe.enabled` (true) and `.maxFilters` (4, 1-10), `requirementsCheck.enabled` (false), `answerNumbers.enabled` (false), `information.enabled` (true); the last two stay off until benchmarked
+- `dataAgent.guards.*` (answer-time guards, epic #166; defaults in `settings.schema.ts`): `conceptCoverage.enabled` (true), `ambiguousDate.enabled` (true), `emptyResultProbe.enabled` (true) and `.maxFilters` (4, 1-10), `requirementsCheck.enabled` (false), `answerNumbers.enabled` (false), `information.enabled` (true), `sourceChanges.enabled` (false) and `.maxAgeHours` (48, 1-720; OD.17: refuse with reason `source_changed` a question that needs an element an open breaking Ontology Doctor finding names; read only through `DoctorReadService.openBreakingSubjects`); `requirementsCheck`, `answerNumbers` and `sourceChanges` stay off until benchmarked
 - `dataAgent.suggestions.enabled` (true) - Starter questions and up to 3 `metadata.followUps` (`drill`, `compare`, `detail`) under a data answer, built in code with no model call or prompt change (DA4.22); off, the endpoint returns an empty list and no `followUps` is stored
 - `dataAgent.diagnostics.enabled` (true) - Diagnostics downloads for the chat owner (DIAG.3); off, both routes answer 404; recording `metadata.diagnostics` is not affected
 - `dataAgent.diagnostics.retentionDays` (90; 0 keeps everything, else 7-3650) - A daily job deletes Data Agent message traces older than this, with `metadata.activity`; runs whether or not `diagnostics.enabled` is on (DIAG.5); an answer whose review has `keep_traces` is exempt (DIAG2.3)
@@ -982,6 +1033,13 @@ Both are set when a session opens, before its configuration is locked, and passe
 **Auth system settings** (block `auth`; defaults in `settings.schema.ts`; Google and Microsoft are environment variables, not settings):
 - `auth.password.enabled` (false) - Email and password sign-in; changed only by the super administrator through `PUT /api/admin/auth/password-sign-in` (the generic routes answer 400 `USE_SIGN_IN_METHOD_ROUTE`)
 - `auth.password.minLength` (12, 8-128), `blockCommon` (true), `lockoutThreshold` (5, 3-20), `lockoutMinutes` (15, 1-1440) - Password policy and lockout; read through `PasswordSettingsService` (`apps/api/src/auth/password/`)
+
+**Ontology Doctor system settings** (block `ontologyDoctor`, epic #565; defaults in `settings.schema.ts`; meaning of each key in `docs/specs/SETTINGS.md`):
+- `ontologyDoctor.enabled` (true) and `renameSuggestion.enabled` (true) - The Doctor as a whole, and the rename suggestion for a missing column
+- `ontologyDoctor.schedule.enabled` (true), `schedule.quickTimeUtc` ("06:00"), `fullWeekday` (0 = Sunday, 0-6), `fullTimeUtc` ("02:00") - Scheduled check-ups, UTC, `HH:mm`; `enabled` off does not stop check-ups after a change
+- `ontologyDoctor.quick.timeoutSeconds` (120, 30-900), `full.timeoutSeconds` (900, 60-7200) - Time limit of a run
+- `ontologyDoctor.full.maxRelationships`, `maxMetrics`, `maxVerifiedQueries` (200 each, 1-2000), `concurrency` (2, 1-8), `orphanWarnPercent` (1, 0.1-50) - Full examination limits
+- `ontologyDoctor.retention.runsPerOntology` (200, 10-5000) - Check-ups kept per ontology
 
 **Build info (build args, not runtime env):**
 - `GIT_SHA` / `GIT_REF` / `BUILD_TIME` - Docker build args set by `infra/deploy/update.sh` and CI; the API image exposes them as `KNECTA_GIT_SHA` / `KNECTA_GIT_REF` / `KNECTA_BUILD_TIME`, the web build as `VITE_GIT_SHA` / `VITE_GIT_REF` / `VITE_BUILD_TIME`. They feed the About page and the user menu commit line; unset shows "Not recorded".

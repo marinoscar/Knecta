@@ -4,7 +4,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { LlmService } from '../llm/llm.service';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
-import { hashSemanticModel } from '../semantic-models/utils/semantic-model-hash';
+import { isOutOfDate } from '../semantic-models/utils/semantic-model-hash';
+import { DoctorReadService } from '../ontologies/doctor/doctor-read.service';
 import { deriveLastAnswer } from '../data-agent/utils/derive-last-answer';
 import { PERMISSIONS, PermissionName } from '../common/constants/roles.constants';
 import { RequestUser } from '../auth/interfaces/authenticated-user.interface';
@@ -62,6 +63,7 @@ export class HomeService {
     private readonly prisma: PrismaService,
     private readonly llmService: LlmService,
     private readonly systemSettingsService: SystemSettingsService,
+    private readonly doctor: DoctorReadService,
   ) {}
 
   async getSummary(user: RequestUser): Promise<HomeSummary> {
@@ -249,11 +251,15 @@ export class HomeService {
     }));
   }
 
-  /** Items the caller can fix, each kind only with its permission; at most 5. */
+  /**
+   * Items the caller can fix, each kind only with its permission; at most 5.
+   * An ontology that needs treatment is shown to everyone who may open it.
+   */
   private async computeAttention(can: (p: PermissionName) => boolean, span?: Span): Promise<HomeAttentionItem[]> {
     const canLlm = can(PERMISSIONS.LLM_PROVIDERS_WRITE);
     const canRuns = can(PERMISSIONS.SEMANTIC_MODELS_GENERATE);
     const canOntologies = can(PERMISSIONS.ONTOLOGIES_WRITE);
+    const canDoctor = can(PERMISSIONS.ONTOLOGIES_READ);
 
     const [providers, latestRuns, ontologies, drafts] = await Promise.all([
       canLlm ? this.llmService.getEnabledProviders() : Promise.resolve(null),
@@ -272,7 +278,7 @@ export class HomeService {
             },
           })
         : Promise.resolve(null),
-      canOntologies
+      canOntologies || canDoctor
         ? this.prisma.ontology.findMany({
             select: { id: true, name: true, status: true, sourceModelHash: true, semanticModelId: true, updatedAt: true },
           })
@@ -305,16 +311,31 @@ export class HomeService {
       });
     }
 
-    if (ontologies) {
-      const nameById = new Map(ontologies.map((o) => [o.id, o.name]));
+    const nameById = new Map((ontologies ?? []).map((o) => [o.id, o.name]));
+    const readyIds = (ontologies ?? []).filter((o) => o.status === 'ready').map((o) => o.id);
+    const needTreatment = canDoctor ? await this.doctor.needingTreatment(readyIds) : [];
+    for (const { ontologyId, breaking, checkedAt } of needTreatment) {
+      items.push({
+        kind: 'ontology_needs_treatment',
+        severity: 'error',
+        entityId: ontologyId,
+        entityName: nameById.get(ontologyId) ?? null,
+        at: iso(checkedAt),
+        count: breaking,
+      });
+    }
+
+    if (ontologies && canOntologies) {
       for (const o of ontologies) {
         if (o.status === 'failed') {
           items.push({ kind: 'ontology_failed', severity: 'error', entityId: o.id, entityName: o.name, at: iso(o.updatedAt), count: null });
         }
       }
 
-      // Out of date: one query for the models of the ready ontologies that recorded a hash
-      const hashed = ontologies.filter((o) => o.status === 'ready' && !!o.sourceModelHash);
+      // Out of date: one query for the models of the ready ontologies that recorded a hash.
+      // Treating an ontology comes first, so one that needs it is shown once
+      const shown = new Set(needTreatment.map((t) => t.ontologyId));
+      const hashed = ontologies.filter((o) => o.status === 'ready' && !!o.sourceModelHash && !shown.has(o.id));
       if (hashed.length > 0) {
         const models = await this.prisma.semanticModel.findMany({
           where: { id: { in: [...new Set(hashed.map((o) => o.semanticModelId))] } },
@@ -467,10 +488,7 @@ function iso(value: Date | string | null | undefined): string | null {
   return value ? new Date(value).toISOString() : null;
 }
 
-/** Same rule as the benchmarks' "ontology out of date": no recorded hash is never out of date. */
-export function isOutOfDate(sourceModelHash: string | null, model: unknown): boolean {
-  return !!sourceModelHash && sourceModelHash !== hashSemanticModel(model ?? null);
-}
+export { isOutOfDate };
 
 /**
  * Counts of a semantic model run's stored progress (`completedTables`,

@@ -342,6 +342,14 @@ The document is checked as it is typed. A mistake is marked on its line with a p
 
 The picture is made in the browser: nothing is sent to the server except the request for attributes that are not yet loaded. It has not been tried in Safari or on a real phone.
 
+### 4.17 Doctor tab
+
+**Built (epic #565).** A tab of the ontology page, after Graph, Glossary, Verified queries and Review, answers "the source changed: what broke and how do I fix it?". Its badge counts the breaking findings of the last check-up. The diagnosis gives one verdict (Healthy, Needs attention, Needs treatment), what was examined in four layers, and the findings grouped by business concept, so the owner reads "Customer" before a column name. A finding's page shows the change, what it affects and the treatment as steps. The tab also has History, Schedule and Export. It changes nothing by itself. For owners: [the guide](guides/ONTOLOGY-DOCTOR.md); how it behaves: [the specification](specs/ONTOLOGY-DOCTOR.md#web).
+
+<table>
+<tr><td align="center"><b>Diagnosis, dark</b><br><img src="ux/screenshots/web-ontology-doctor-desktop-dark.png" width="420" alt="Ontology Doctor diagnosis, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-phone-dark.png" width="200" alt="Ontology Doctor diagnosis on a phone, dark"></td></tr>
+</table>
+
 ## 5. Vocabulary
 
 | Term | Meaning | In Apache Ossie |

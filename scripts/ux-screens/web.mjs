@@ -25,6 +25,7 @@ import { scaleRespond, scaleWrite } from './scaleFixture.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 import { benchmarkFixtures } from './benchmark-fixtures.mjs';
+import { doctorFixtures } from './doctor-fixtures.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const webDir = join(root, 'apps/web');
@@ -261,6 +262,72 @@ const smElementDetail = (elementId) => {
   const row = [...SM12_FIELD_ROWS, ...SM12_DATASET_ROWS].find((r) => r.id === elementId) ?? SM12_FIELD_ROWS[0];
   const fragment = SM12_ORDER_FIELDS.find((f) => `orders.${f.name}` === row.key) ?? null;
   return { ...row, fragment, regeneratedProposal: row.key === 'orders.status' ? { runId: 'r-2', fragment: SM16_STATUS_PROPOSAL } : null, modelVersion: 7 };
+};
+// OD.16 (#584): orders.status was renamed to order_status in the warehouse. The live columns, and the dry run and the
+// apply of the remap (the same shape; the request body is not seen here).
+const OD16_COLUMNS = [
+  ['order_id', 'integer'], ['order_date', 'date'], ['customer_id', 'integer'], ['order_status', 'character varying'], ['payment_status', 'character varying'],
+  ['tax_amount', 'numeric'], ['legacy_flag', 'character varying'], ['shipped_at', 'timestamp without time zone'],
+].map(([name, dataType]) => ({ name, dataType, nativeType: dataType, isNullable: name !== 'order_id', isPrimaryKey: name === 'order_id' }));
+const OD16_REMAP = {
+  modelVersion: 8, field: { elementId: 'fd-3', key: 'orders.status', dataset: 'orders', name: 'status' },
+  from: 'status', to: 'order_status', typeFrom: 'varchar', typeTo: 'character varying', typeChange: 'compatible',
+  dependents: {
+    relationships: [{ elementId: 'rel-9', key: 'orders_to_order_statuses' }],
+    metrics: [
+      { elementId: 'me-21', key: 'delivered_orders', rewritten: true, needsEdit: false },
+      { elementId: 'me-22', key: 'return_rate', rewritten: true, needsEdit: false },
+      { elementId: 'me-23', key: 'late_order_share', rewritten: false, needsEdit: true },
+    ],
+    fields: [{ elementId: 'fd-7', key: 'orders.is_open', needsEdit: true }],
+    concepts: [{ id: 'co-1', ontologyId: 'o-1', name: 'Order' }], conceptCount: 1,
+    verifiedQueries: [
+      { id: 'vq-1', ontologyId: 'o-1', question: 'How many orders were returned last month?' },
+      { id: 'vq-2', ontologyId: 'o-1', question: 'Delivered orders by store', unread: true },
+    ],
+    verifiedQueryCount: 2,
+  },
+};
+const od16Respond = (method, path) => {
+  const p = path.split('?')[0];
+  if (method === 'GET' && /\/tables\/[^/]+\/columns$/.test(p)) return OD16_COLUMNS;
+  return method === 'POST' && /\/elements\/[^/]+\/remap$/.test(p) ? OD16_REMAP : undefined;
+};
+const od16Choose = async (p) => {
+  await p.getByRole('button', { name: 'Change source column of status' }).click();
+  await p.getByRole('combobox', { name: 'New column' }).click();
+  await p.getByRole('option', { name: /^order_status/ }).click();
+};
+const od16Open = async (p) => {
+  await od16Choose(p);
+  await p.getByRole('region', { name: 'Still to edit by hand' }).waitFor();
+  await p.waitForTimeout(500);
+};
+// The same dialog from the Doctor's finding f-1 (customers.region_code, likely renamed to sales_region).
+const OD16_DOCTOR_MODEL = { semantic_model: [{ name: 'sales', datasets: [{ name: 'customers', source: 'retail.sales.customers', fields: [
+  { name: 'region', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'region_code' }] } },
+] }] }] };
+const OD16_DOCTOR_FIELD = { ...SM12_FIELD_ROWS[0], id: 'fc-9', key: 'customers.region', name: 'region', dataset: 'customers', editedByUser: false, regeneratedProposal: null };
+const od16DoctorRespond = (method, path) => {
+  const p = path.split('?')[0];
+  if (method === 'POST' && /\/elements\/fc-9\/remap$/.test(p)) {
+    return {
+      ...OD16_REMAP, field: { elementId: 'fc-9', key: 'customers.region', dataset: 'customers', name: 'region' }, from: 'region_code', to: 'sales_region', typeFrom: 'varchar(20)',
+      dependents: {
+        relationships: [{ elementId: 'rel-3', key: 'customers_to_regions' }],
+        metrics: ['Revenue by region', 'Active customers'].map((key, i) => ({ elementId: `me-3${i}`, key, rewritten: true, needsEdit: false })),
+        fields: [{ elementId: 'fc-10', key: 'customers.region_label', needsEdit: true }],
+        concepts: [{ id: 'co-2', ontologyId: 'o-1', name: 'Customer' }], conceptCount: 1,
+        verifiedQueries: [{ id: 'vq-1', ontologyId: 'o-1', question: 'Revenue by region last quarter' }, { id: 'vq-2', ontologyId: 'o-1', question: 'Top 10 customers by region' }],
+        verifiedQueryCount: 2,
+      },
+    };
+  }
+  if (method !== 'GET') return undefined;
+  if (/\/tables\/customers\/columns$/.test(p)) return [['customer_id', 'integer'], ['full_name', 'character varying'], ['sales_region', 'character varying']].map(([name, dataType]) => ({ name, dataType, nativeType: dataType, isNullable: true, isPrimaryKey: name === 'customer_id' }));
+  if (/\/semantic-models\/m-1\/elements$/.test(p)) return { items: [OD16_DOCTOR_FIELD], total: 1, page: 1, pageSize: 100, totalPages: 1, modelVersion: 7 };
+  if (/\/elements\/fc-9$/.test(p)) return { ...OD16_DOCTOR_FIELD, fragment: null, modelVersion: 7 };
+  return /\/semantic-models\/m-1$/.test(p) ? { ...smModel(models[0]), model: OD16_DOCTOR_MODEL } : undefined;
 };
 // SMQ.16: schema drift of the model against the live catalog (names and types only, never a value).
 const SM16_DRIFT = {
@@ -591,6 +658,7 @@ const HOME_SUMMARY = {
   ],
   attention: [
     { kind: 'semantic_model_run_failed', severity: 'error', entityId: 'm-4', entityName: 'Inventory snapshot', at: ago(40), count: null },
+    { kind: 'ontology_needs_treatment', severity: 'error', entityId: 'o-2', entityName: 'Field operations', at: ago(60 * 6), count: 2 },
     { kind: 'ontology_out_of_date', severity: 'warning', entityId: 'o-4', entityName: 'Ledger', at: ago(60 * 20), count: null },
     { kind: 'draft_concepts', severity: 'info', entityId: 'o-1', entityName: 'Sales', at: ago(90), count: 14 },
   ],
@@ -970,6 +1038,12 @@ const systemSettings = {
   agents: {},
   // Semantic models card (SMQ.21, #484): the domain suggestion, as the API defaults it.
   semanticModel: { domains: { enabled: true, max: 12 } },
+  // Ontology Doctor card (OD.13, #581), as the API defaults it.
+  ontologyDoctor: {
+    enabled: true, schedule: { enabled: true, quickTimeUtc: '06:00', fullWeekday: 0, fullTimeUtc: '02:00' }, quick: { timeoutSeconds: 120 },
+    full: { timeoutSeconds: 900, maxRelationships: 200, maxMetrics: 200, maxVerifiedQueries: 200, concurrency: 2, orphanWarnPercent: 1 },
+    retention: { runsPerOntology: 200 }, renameSuggestion: { enabled: true },
+  },
   // Deep research card (DRD.1, #447): a few limits changed from the defaults.
   dataAgent: {
     research: { maxSubQuestions: 6, maxQueries: 24, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 420, maxParallel: 3, budgetUsd: 1.5, intermediateRowCap: 10000 },
@@ -978,6 +1052,8 @@ const systemSettings = {
     llm: { callTimeoutSeconds: 120 },
     // DIAG.3/DIAG.5 (#517, #519): diagnostics downloads and how long model traces are kept
     diagnostics: { enabled: true, retentionDays: 90 },
+    // "Answers of the Data Agent" on the Ontology Doctor card (OD.17, #585), as the API defaults it.
+    guards: { sourceChanges: { enabled: false, maxAgeHours: 48 } },
   },
   mcp: { enabled: true, allowDynamicRegistration: true, acceptClientMetadataDocuments: true, redirectHostAllowlist: ['chatgpt.com', 'claude.ai'], sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 120 },
   updatedAt: ago(60 * 24), updatedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, version: 7,
@@ -1293,6 +1369,7 @@ const openInsights = async (p) => {
 
 // Benchmarks (epic #237): sample figures, computed from seeded sample trials.
 const BENCH = benchmarkFixtures({ root, ago, now });
+const DOCTOR = doctorFixtures({ ago });
 const BENCH_TRIAL = `/admin/settings/benchmarks/${BENCH.ids.release}/trials/${BENCH.ids.trial}`;
 // BO.9: the business layer of o-1 (shapes of services/businessOntology.ts).
 const concept = (name, displayName, summary, status, sources, extra = {}) => ({
@@ -1595,6 +1672,8 @@ const openDiagnosticsMenu = async (p) => {
 function respond(method, path) {
   const bench = BENCH.respond(method, path);
   if (bench !== undefined) return bench;
+  const doctor = DOCTOR.respondNever(method, path);
+  if (doctor !== undefined) return doctor;
   const p = path.replace(/^\/api/, '').split('?')[0];
   const q = new URLSearchParams(path.split('?')[1] ?? '');
   if (method !== 'GET') {
@@ -1807,6 +1886,15 @@ const SHOTS = [
     },
   },
   { name: 'semantic-model-proposal', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.status', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Compare' }).click(); await p.waitForTimeout(800); } },
+  // OD.16 (#584): change the source column of a field from its row: the row action, the preview, then what is left after Apply
+  { name: 'semantic-model-remap-row', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  { name: 'semantic-model-remap', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: od16Respond, action: od16Open },
+  { name: 'semantic-model-remap-applied', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: od16Respond, action: async (p) => { await od16Open(p); await p.getByRole('button', { name: 'Apply', exact: true }).click(); await p.getByText('Source column changed').waitFor(); await p.waitForTimeout(500); } },
+  {
+    name: 'semantic-model-remap-stale', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: od16Respond,
+    mock: (method, p) => (method === 'POST' && /\/remap$/.test(p) ? { status: 409, json: { code: 'MODEL_VERSION_STALE', message: 'The semantic model changed since you loaded it; reload and try again' } } : undefined),
+    action: async (p) => { await od16Choose(p); await p.getByRole('button', { name: 'Reload' }).waitFor(); await p.waitForTimeout(500); },
+  },
   // #466 (mocks 08-10 of docs/ux/mocks/semantic-model-suggestions/): Accept all, for every dataset and for one
   { name: 'semantic-model-accept-all', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smAcceptAll(SM466_ALL), action: async (p) => { await p.getByRole('button', { name: /^Accept all \(/ }).click(); await p.waitForTimeout(800); } },
   { name: 'semantic-model-accept-all-dataset', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smAcceptAll(SM466_ORDERS), action: async (p) => { await p.getByRole('button', { name: /^Accept all in this dataset/ }).click(); await p.waitForTimeout(800); } },
@@ -1964,6 +2052,41 @@ const SHOTS = [
   { name: 'ontology-review-form', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: reviewRespond(answerReview), action: (p) => openReviewForm(p) },
   { name: 'ontology-review-form-end', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: reviewRespond(answerReview), action: async (p) => { await openReviewForm(p); await p.getByLabel('Keep the AI traces of this answer').evaluate((el) => el.closest('.MuiDialogContent-root').scrollTo({ top: 99999 })); await p.waitForTimeout(400); } },
   { name: 'ontology-review-causes', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: reviewRespond(answerReview), action: async (p) => { await openReviewForm(p); await p.getByRole('combobox', { name: /what went wrong/i }).click(); await p.waitForTimeout(500); } },
+  // OD.8 (#576, mocks 01 and 04 of docs/ux/mocks/ontology-doctor/): the Doctor tab with findings and in its other
+  // states.
+  { name: 'ontology-doctor', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
+  // OD.9 (#577, mock 02): one finding with its impact and treatment steps: a rename, a removed table with a long list
+  // of fields, a table that could not be read, and an address whose finding is gone.
+  { name: 'ontology-doctor-finding', path: '/ontologies/o-1?section=doctor&finding=f-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
+  // OD.16 (#584): step 1 of that finding opens the remap dialog on the suggested column.
+  { name: 'ontology-doctor-remap', path: '/ontologies/o-1?section=doctor&finding=f-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: (m, p) => od16DoctorRespond(m, p) ?? DOCTOR.diagnosis(m, p), action: async (p) => { await p.getByRole('button', { name: 'Review and apply remap' }).click(); await p.getByRole('region', { name: 'Still to edit by hand' }).waitFor(); await p.waitForTimeout(500); } },
+  { name: 'ontology-doctor-finding-table', path: '/ontologies/o-1?section=doctor&finding=f-3', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
+  { name: 'ontology-doctor-finding-unreadable', path: '/ontologies/o-1?section=doctor&finding=f-6', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
+  { name: 'ontology-doctor-finding-missing', path: '/ontologies/o-1?section=doctor&finding=f-99', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.diagnosis, mock: (m, p) => (/\/findings\/f-99$/.test(p) ? { status: 404, json: { message: 'Finding not found' } } : undefined) },
+  // OD.12 (#580): the export menu of the diagnosis, and the Export section with its sample open.
+  { name: 'ontology-doctor-export-menu', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.diagnosis, action: async (p) => { const b = p.getByRole('button', { name: 'Export report' }); await b.evaluate((el) => el.scrollIntoView({ block: 'center' })); await b.click(); await p.waitForTimeout(400); } },
+  { name: 'ontology-doctor-export', path: '/ontologies/o-1?section=doctor&view=export', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis, action: async (p) => { await p.getByRole('button', { name: 'Sample of the JSON' }).click(); await p.waitForTimeout(400); } },
+  { name: 'ontology-doctor-healthy', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.healthy },
+  { name: 'ontology-doctor-partial', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.partial },
+  { name: 'ontology-doctor-first-run', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.respondNever },
+  { name: 'ontology-doctor-running', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.running },
+  // OD.10 (#578): the full examination under way, and the question before it starts.
+  { name: 'ontology-doctor-running-full', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.runningFull },
+  { name: 'ontology-doctor-full-confirm', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.diagnosis, action: async (p) => { await p.getByRole('button', { name: 'Full examination' }).click(); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(500); } },
+  { name: 'ontology-doctor-failed', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.failed },
+  // OD.11 (#579, mock 3): the check-ups kept, one of them opened, and acknowledged findings.
+  { name: 'ontology-doctor-history', path: '/ontologies/o-1?section=doctor&view=history', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
+  { name: 'ontology-doctor-past-run', path: '/ontologies/o-1?section=doctor&run=dr-past', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
+  { name: 'ontology-doctor-acknowledged', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.acknowledged, action: async (p) => { await p.getByRole('button', { name: /^Acknowledged/ }).click(); await p.waitForTimeout(500); } },
+  { name: 'ontology-doctor-acknowledge', path: '/ontologies/o-1?section=doctor&finding=f-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: DOCTOR.diagnosis, action: async (p) => { await p.getByRole('button', { name: 'Acknowledge and snooze' }).click(); await p.waitForTimeout(500); } },
+  { name: 'ontology-doctor-finding-acknowledged', path: '/ontologies/o-1?section=doctor&finding=f-2', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.acknowledged },
+  { name: 'ontology-doctor-disabled', path: '/ontologies/o-1?section=doctor', viewports: ['desktop'], modes: ['dark'], settle: 1200, respond: DOCTOR.disabled },
+  // OD.13 (#581, mock 03): the schedule in a time zone behind UTC; read-only for a reader; the Doctor switched off.
+  { name: 'ontology-doctor-schedule', path: '/ontologies/o-1?section=doctor&view=schedule', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, timezoneId: 'America/Costa_Rica', respond: DOCTOR.diagnosis },
+  {
+    name: 'ontology-doctor-schedule-readonly', path: '/ontologies/o-1?section=doctor&view=schedule', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, timezoneId: 'America/Costa_Rica',
+    respond: (m, p) => (/\/auth\/me$/.test(p) ? { ...me, id: 'u-8', email: 'lucia.fernandez@example.com', displayName: 'Lucía Fernández', roles: [{ name: 'viewer' }], permissions: ['ontologies:read', 'user_settings:read'], isSuperAdmin: false } : DOCTOR.disabled(m, p)),
+  },
   { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'w900', 'w1024', 'desktop'], modes: ['light'], action: askStreamingQuestion },
   { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['dark'], action: askStreamingQuestion },
   // DA5.2 (#472): the activity line while the agent works, its log open, a slow model call
@@ -2003,6 +2126,7 @@ const SHOTS = [
   { name: 'admin-llm-providers', path: '/admin/settings/llm-providers', viewports: ['desktop'], modes: ['light'] },
   // Deep research card and the research phases in Agent configuration (DRD.1, #447).
   { name: 'admin-semantic-models', path: '/admin/settings/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  { name: 'admin-ontology-doctor', path: '/admin/settings/ontology-doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, timezoneId: 'America/Costa_Rica' },
   { name: 'admin-deep-research', path: '/admin/settings/deep-research', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   // DA5.2 (#472): the Live activity section of the Agent configuration page.
   { name: 'admin-agents-live-activity', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Live activity' }).evaluate((el) => el.scrollIntoView({ block: 'start' })); await p.waitForTimeout(400); } },
@@ -2080,7 +2204,7 @@ try {
   for (const shot of SHOTS.filter((s) => only.length === 0 || only.includes(s.name))) {
     for (const vp of shot.viewports) {
       for (const mode of shot.modes) {
-        const context = await browser.newContext({ viewport: VIEWPORTS[vp], deviceScaleFactor: 2, colorScheme: mode, isMobile: vp === 'phone', hasTouch: vp === 'phone' });
+        const context = await browser.newContext({ viewport: VIEWPORTS[vp], deviceScaleFactor: 2, colorScheme: mode, isMobile: vp === 'phone', hasTouch: vp === 'phone', timezoneId: shot.timezoneId });
         // Each shot has its own context, so what is seeded here never reaches another shot.
         await context.addInitScript(([m, chatListHidden]) => {
           localStorage.setItem('theme_mode', m);

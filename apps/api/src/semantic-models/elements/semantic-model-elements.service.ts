@@ -5,14 +5,17 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma, SemanticModelElement } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { validateAndFixModel } from '../agent/validation/structural-validator';
 import { computeModelStats } from '../utils/compute-model-stats';
 import { checkOssieDocument, CheckedOssieDocument, ossieSpecColumns } from '../agent/osi/ossie-document';
 import { BulkElementsBody, ElementQuery } from '../dto/elements.dto';
+import { announceModelChange } from '../semantic-model-events';
 import {
   ElementDocumentError,
   ElementKind,
@@ -184,7 +187,10 @@ interface RowChange {
 export class SemanticModelElementsService {
   private readonly logger = new Logger(SemanticModelElementsService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly events?: EventEmitter2,
+  ) {}
 
   // ---------------------------------------------------------------- reads
 
@@ -427,6 +433,7 @@ export class SemanticModelElementsService {
       if (checked) await syncElements(tx, semanticModelId, model.model, stored, { origin: 'user' });
       return version + 1;
     });
+    announceModelChange(this.events, semanticModelId, userId);
     await this.audit(userId, semanticModelId, {
       action: action === 'apply' ? 'apply_proposal' : 'dismiss_proposal',
       count: 1,
@@ -685,6 +692,7 @@ export class SemanticModelElementsService {
       }
       return version + 1;
     });
+    announceModelChange(this.events, semanticModelId, userId);
 
     const keys = changing.map((r) => r.key);
     await this.audit(userId, semanticModelId, {
@@ -758,6 +766,7 @@ export class SemanticModelElementsService {
       }
       return version + 1;
     });
+    announceModelChange(this.events, semanticModelId, userId);
     const keys = rejected.map((r) => r.key);
     await this.audit(userId, semanticModelId, {
       action: 'delete_rejected',
@@ -897,6 +906,7 @@ export class SemanticModelElementsService {
       }
       return version + 1;
     });
+    announceModelChange(this.events, semanticModelId, userId);
 
     const keys = changed.map((c) => c.key);
     await this.audit(userId, semanticModelId, {
@@ -975,6 +985,7 @@ export class SemanticModelElementsService {
         },
       });
     });
+    announceModelChange(this.events, semanticModelId, null);
     this.logger.log(`Model ${semanticModelId}: ${cleared.length} time flag(s) cleared (version ${newVersion})`);
     return { cleared: cleared.length, modelVersion: newVersion };
   }
@@ -1003,7 +1014,7 @@ export class SemanticModelElementsService {
    * it is stored (422 MODEL_INVALID or OSSIE_SCHEMA_INVALID); returns the
    * normalized copy to store.
    */
-  private checkForStore(semanticModelId: string, doc: unknown, what: string): CheckedOssieDocument {
+  checkForStore(semanticModelId: string, doc: unknown, what: string): CheckedOssieDocument {
     const copy = JSON.parse(JSON.stringify(doc));
     const validation = validateAndFixModel(copy);
     if (!validation.isValid) {

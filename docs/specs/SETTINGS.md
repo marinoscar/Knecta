@@ -449,6 +449,8 @@ The `dataAgent` block of system settings (`dataAgentSettingsSchema` in `apps/api
 | `guards.information.enabled` | `true` | DA3.6, #173 | Answer metadata questions from the context pack |
 | `guards.metricConformance.enabled` | `true` | DA4.4, #337 | Detect a pack metric the query names but does not apply as defined (no model call, no change to the SQL) |
 | `guards.metricConformance.repair` | `false` | DA4.4, #337 | Send such a query back once with the definition, through the single repair of `runValidatedQuery` |
+| `guards.sourceChanges.enabled` | `false` | OD.17, #585 | Refuse, with the reason, a question that needs an element the Ontology Doctor reports as broken |
+| `guards.sourceChanges.maxAgeHours` | `48` (1-720) | OD.17, #585 | Oldest check-up the guard uses |
 
 What each key does:
 
@@ -463,8 +465,10 @@ What each key does:
 | `information.enabled` | A question about what the data holds or means is answered from the context pack, with no query. | The route does not exist; today's routes, schema and prompts. |
 | `metricConformance.enabled` | On a data answer, each pack metric the SQL names but computes differently from its definition adds the caveat "<metric> was not applied as defined" and the outcome `metadata.guards.metricConformance` (`{ checked, verbatim, adapted }`). An unparsed statement is `checked: false`, never a pass. Detection only: no model call, the SQL is unchanged, the prompt is unchanged. | Nothing recorded, no caveat. `metadata.evidence.metrics` still lists the metrics and their usage. |
 | `metricConformance.repair` | Needs `enabled` too. A statement whose dry run passed but that names a metric without applying it is sent back once with the definitions, using the query's one repair; the original runs when the repair is unusable. Adds at most one LLM call per query and a caveat. | No repair. |
+| `sourceChanges.enabled` | The latest completed Ontology Doctor check-up is read once per answer. A question whose plan or SQL needs an element of an open breaking finding (a source change, a broken model definition, or a relationship or metric that failed the full examination) ends in a code-written "cannot answer" with reason `source_changed`. Records `metadata.guards.sourceChanges`; no check-up, one that is too old, or a failed read is `checked: false` with a caveat, never a refusal. No LLM call, no prompt change. | Nothing read, nothing recorded. |
+| `sourceChanges.maxAgeHours` | A check-up older than this is not used (`diagnosis_too_old`). The age is that of the check-up, also for results it kept from an earlier full examination. Set it above the time between check-ups (`ontologyDoctor.schedule`, daily by default). | n/a |
 
-`requirementsCheck`, `answerNumbers` and `metricConformance.repair` are **off** and stay off until the benchmark has measured them (false alarms, rewrites and fallbacks; `answerNumbers` also needs a manual review of 20 answers; `metricConformance.repair` changes answers). `metricConformance.enabled` is on: it only detects and states. No run has been made yet (see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)), so the defaults of the other guards are proposals, not measured choices. A guard's behaviour is described in [DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166). PATCH merges `guards` one guard at a time (`mergeGuardSettings`): `{ "dataAgent": { "guards": { "emptyResultProbe": { "maxFilters": 3 } } } }` changes `maxFilters` and keeps the stored `enabled` and every other guard.
+`requirementsCheck`, `answerNumbers`, `metricConformance.repair` and `sourceChanges` are **off** and stay off until the benchmark has measured them (false alarms, rewrites and fallbacks; `answerNumbers` also needs a manual review of 20 answers; `metricConformance.repair` changes answers). `metricConformance.enabled` is on: it only detects and states. No run has been made yet (see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)), so the defaults of the other guards are proposals, not measured choices. A guard's behaviour is described in [DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166). PATCH merges `guards` one guard at a time (`mergeGuardSettings`): `{ "dataAgent": { "guards": { "emptyResultProbe": { "maxFilters": 3 } } } }` changes `maxFilters` and keeps the stored `enabled` and every other guard.
 
 ### Evidence in the Explainer prompt (`dataAgent.evidence`, DA4.4)
 
@@ -568,6 +572,37 @@ The optional `auth` block of system settings (`authSettingsSchema` and `password
 The password policy and the lockout read the block through `PasswordSettingsService.get()` (`apps/api/src/auth/password/password-settings.service.ts`), on every call, so a change applies at once. There is no composition rule and no email setting: Knecta sends no email. Google and Microsoft are switched on by environment variables because they need secrets.
 
 `password.enabled` is the exception to the generic routes: `PUT` and `PATCH /api/system-settings` refuse a value that differs from the stored one with 400 `USE_SIGN_IN_METHOD_ROUTE`, and keep the stored value when it is absent or equal. It is written by the sign-in method route and by the first-administrator bootstrap, and audited as `auth.password_sign_in_switched` (`{ enabled, previous }`). See [SECURITY-ARCHITECTURE.md](../SECURITY-ARCHITECTURE.md), "The password switch".
+
+### Ontology Doctor (`ontologyDoctor`, epic #565)
+
+The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds the switches and limits of the Ontology Doctor, which checks an ontology against its warehouse, semantic model, business ontology and verified queries ([design record](../research/ontology-doctor.md), section 6.11). The quick check-up uses `enabled`, `quick.timeoutSeconds`, `retention.runsPerOntology` and `renameSuggestion.enabled`; the scheduler uses the `schedule` keys ([specification](ONTOLOGY-DOCTOR.md), section 11.1); a full examination uses the `full` keys. An administrator edits the block in Administration > Ontology Doctor (`/admin/settings/ontology-doctor`).
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `enabled` | `true` | boolean | The Doctor as a whole; off, no check-up can be started, by a person, the schedule or a change |
+| `schedule.enabled` | `true` | boolean | Scheduled check-ups; off, check-ups after a change still run |
+| `schedule.quickTimeUtc` | `"06:00"` | `HH:mm`, 00:00-23:59 (UTC) | Time of the daily quick check-up |
+| `schedule.fullWeekday` | `0` | integer 0-6, 0 is Sunday | Day of the weekly full examination |
+| `schedule.fullTimeUtc` | `"02:00"` | `HH:mm` (UTC) | Time of the full examination on that day |
+| `quick.timeoutSeconds` | `120` | integer 30-900 | Time limit of one quick check-up |
+| `full.timeoutSeconds` | `900` | integer 60-7200 | Time limit of one full examination |
+| `full.maxRelationships` | `200` | integer 1-2000 | Most relationships one full examination proves |
+| `full.maxMetrics` | `200` | integer 1-2000 | Most metrics one full examination dry-runs |
+| `full.maxVerifiedQueries` | `200` | integer 1-2000 | Most verified queries one full examination dry-runs |
+| `full.concurrency` | `2` | integer 1-8 | Warehouse checks run at once in a full examination |
+| `full.orphanWarnPercent` | `1` | 0.1-50 (percent) | Share of from-side rows with no match at or above which a relationship is reported |
+| `retention.runsPerOntology` | `200` | integer 10-5000 | Check-ups kept per ontology; the latest completed full examination is always kept |
+| `renameSuggestion.enabled` | `true` | boolean | Suggest the likely new name of a missing column |
+
+- Every key has a default, so stored settings without the block keep working. `GET /api/system-settings` always returns the block filled with defaults; an invalid stored block is read as all defaults (`resolveOntologyDoctorSettings`).
+- PATCH merges per sub-block (`mergeOntologyDoctorSettings`): a patch of one key keeps the other keys. A value outside its range is refused (400). As with the other optional blocks, a PUT that omits `ontologyDoctor` returns it to the defaults.
+- The switches of one ontology (quick, full, on change, email) are not system settings: they are stored in the `ontology_doctor_schedules` table and changed with `PUT /api/ontologies/{id}/doctor/schedule`.
+- A changed schedule applies at the next tick, at most 15 minutes later. When the new time has already passed today and no quick check-up has run since, one starts at that tick.
+- No new permission: the Doctor uses `ontologies:read` and `ontologies:write`.
+
+```json
+{ "ontologyDoctor": { "schedule": { "quickTimeUtc": "05:30" }, "full": { "concurrency": 4 } } }
+```
 
 ### Audit Trail
 

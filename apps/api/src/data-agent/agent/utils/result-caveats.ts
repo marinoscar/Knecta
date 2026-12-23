@@ -1,5 +1,5 @@
 import { AnswerCheckMetadata, CannotAnswerArtifact, JoinPlanArtifact, CannotAnswerConcept, RequirementsReport, RoutingInfo, StepResult, VerificationReport, VerificationStatus } from '../types';
-import type { MetricConformanceOutcome } from '../evidence/types';
+import type { MetricConformanceOutcome, SourceChangesOutcome } from '../evidence/types';
 import { requirementCaveats } from './question-requirements';
 import { emptyResultProbeCaveat } from './empty-result-caveat';
 import { ambiguousDateCaveats } from './ambiguous-date';
@@ -188,6 +188,32 @@ export function joinCheckCaveats(joinPlan: Pick<JoinPlanArtifact, 'steps'> | nul
       (s) =>
         `Step ${s.stepId}: the joins were checked against the relationships the query declared, not against the SQL itself: ${sqlAnalysisReasonText(s.joinCheckReason)}.`,
     );
+}
+
+const SOURCE_CHECK_NOT_RUN: Record<NonNullable<SourceChangesOutcome['reason']>, string> = {
+  no_diagnosis: 'the Ontology Doctor has not checked this ontology yet',
+  diagnosis_too_old: 'the last check-up of the Ontology Doctor is too old',
+  diagnosis_unavailable: 'the last check-up of the Ontology Doctor could not be read',
+};
+/** Broken elements a caveat names; the rest are counted. */
+const MAX_CHANGED_NAMES = 5;
+
+/**
+ * Caveats of the source changes guard (OD.17): the broken elements that
+ * stopped the answer or a part of it, or that the check did not run. Never
+ * part of a prompt. None when the guard is off or found nothing.
+ */
+export function sourceChangesCaveats(outcome: SourceChangesOutcome | null | undefined): string[] {
+  if (!outcome) return [];
+  if (!outcome.checked) {
+    return [
+      `It was not checked whether the data this question needs changed in the source: ${SOURCE_CHECK_NOT_RUN[outcome.reason ?? 'diagnosis_unavailable']}.`,
+    ];
+  }
+  if (outcome.matched.length === 0) return [];
+  const more = outcome.matched.length - MAX_CHANGED_NAMES;
+  const names = `${outcome.matched.slice(0, MAX_CHANGED_NAMES).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+  return [`The Ontology Doctor reports a breaking problem on data this question needs, so it was not used: ${names} (${outcome.findingCodes.join(', ')}).`];
 }
 
 /** "<metric> was not applied as defined" (DA4.4, metric conformance guard). */

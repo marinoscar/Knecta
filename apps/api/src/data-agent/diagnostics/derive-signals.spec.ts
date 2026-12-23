@@ -62,6 +62,7 @@ const CASES: Record<DiagnosticSignalCode, [string, DeriveSignalsInput, Record<st
     ['answer numbers rewrite', { metadata: { answerCheck: { outcome: 'rewritten' } } }, { code: 'guard_fired', phase: 'explainer', name: 'answerNumbers' }],
     ['report answer numbers', { metadata: { research: { report: { answerCheck: { outcome: 'rewritten' } } } } }, { code: 'guard_fired', phase: 'research_report', name: 'answerNumbers' }],
     ['metric adapted', { metadata: { guards: { metricConformance: { checked: true, adapted: ['m'] } } } }, { code: 'guard_fired', name: 'metricConformance' }],
+    ['source changes matched', { metadata: { guards: { sourceChanges: { checked: true, matched: ['orders.amount'] } } } }, { code: 'guard_fired', name: 'sourceChanges' }],
     ['fan-out', { metadata: { fanOut: [{ stepId: 2, classification: 'multi_fact' }] } }, { code: 'guard_fired', stepId: 2, name: 'fanOut' }],
   ],
   check_inconclusive: [
@@ -70,6 +71,7 @@ const CASES: Record<DiagnosticSignalCode, [string, DeriveSignalsInput, Record<st
     ['evidence checks', { metadata: { evidence: { checks: [{ outcome: 'inconclusive' }, { outcome: 'not_checked' }, { outcome: 'passed' }] } } }, { code: 'check_inconclusive', name: 'evidence_check', count: 2 }],
     ['finding evidence', { metadata: { research: { report: { findings: [{ evidence: { checks: [{ outcome: 'inconclusive' }] } }] } } } }, { code: 'check_inconclusive', name: 'evidence_check' }],
     ['metric conformance unchecked', { metadata: { guards: { metricConformance: { checked: false } } } }, { code: 'check_inconclusive', name: 'metricConformance' }],
+    ['source changes unchecked', { metadata: { guards: { sourceChanges: { checked: false, matched: [] } } } }, { code: 'check_inconclusive', name: 'sourceChanges' }],
     ['coverage unchecked', { metadata: { routing: { conceptCoverage: { checked: false } } } }, { code: 'check_inconclusive', name: 'conceptCoverage' }],
     ['requirements inconclusive', { metadata: { requirements: { checked: [{ outcome: 'inconclusive' }] } } }, { code: 'check_inconclusive', name: 'requirementsCheck' }],
     ['probe inconclusive', { metadata: { stepResults: [{ stepId: 1, emptyResultProbe: { outcome: 'inconclusive' } }] } }, { code: 'check_inconclusive', phase: 'executor', stepId: 1, name: 'emptyResultProbe' }],
@@ -186,5 +188,14 @@ describe('deriveSignals', () => {
     );
     expect(result.length).toBeGreaterThan(0);
     expect(JSON.stringify(result)).not.toContain(PLANTED);
+  });
+});
+
+describe('deriveSignals and the source changes guard (OD.17, #585)', () => {
+  it('a check that matched nothing is no signal, and the refusal is a cannot_answer with its code', () => {
+    expect(signals({ guards: { sourceChanges: { checked: true, matched: [] } } }).filter((s) => s.name === 'sourceChanges')).toEqual([]);
+    expect(signals({ cannotAnswer: { reason: 'source_changed' } })).toContainEqual(
+      expect.objectContaining({ code: 'cannot_answer', name: 'source_changed' }),
+    );
   });
 });

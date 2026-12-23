@@ -4,6 +4,7 @@ import { LlmModule } from '../llm/llm.module';
 import { EmbeddingModule } from '../embedding/embedding.module';
 import { NeoGraphModule } from '../neo-graph/neo-graph.module';
 import { OntologiesModule } from '../ontologies/ontologies.module';
+import { OntologyDoctorModule } from '../ontologies/doctor/ontology-doctor.module';
 import { DiscoveryModule } from '../discovery/discovery.module';
 import { SandboxModule } from '../sandbox/sandbox.module';
 import { SettingsModule } from '../settings/settings.module';
@@ -35,6 +36,8 @@ import {
     EmbeddingModule,
     NeoGraphModule,
     OntologiesModule,
+    // DoctorReadService only (OD.17, #585): the source changes guard
+    OntologyDoctorModule,
     DiscoveryModule,
     SandboxModule,
     SettingsModule,

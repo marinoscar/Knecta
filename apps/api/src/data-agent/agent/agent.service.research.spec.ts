@@ -356,6 +356,30 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(registry.size).toBe(0);
   });
 
+  it('source changes guard (OD.17): one guard for the run; stores the outcome, the caveat and the broken elements of a refusal', async () => {
+    storedSettings = { dataAgent: { guards: { sourceChanges: { enabled: true } } } };
+    invoke.mockImplementationOnce(async () => {
+      // As a sub-question does: without a DoctorReadService the read fails and nothing is refused
+      expect(await researchDeps.graph.sourceChanges.check({ datasets: ['orders'] })).toBeNull();
+      return runResult();
+    });
+    await run('deep_research');
+    const [, , metadata] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
+    expect(metadata.guards).toEqual({
+      sourceChanges: { checked: false, matched: [], findingCodes: [], runId: null, ageHours: null, reason: 'diagnosis_unavailable' },
+    });
+    expect(metadata.caveats).toEqual([
+      'Corroboration inconclusive',
+      'It was not checked whether the data this question needs changed in the source: the last check-up of the Ontology Doctor could not be read.',
+    ]);
+  });
+
+  it('source changes guard off (the default): the research graph gets no guard and nothing is stored', async () => {
+    await run('deep_research');
+    expect(researchDeps.graph).not.toHaveProperty('sourceChanges');
+    expect(dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2]).not.toHaveProperty('guards');
+  });
+
   it('leaves Standard unchanged: no research graph, no mode in the metadata', async () => {
     await run();
     expect(buildResearchGraph).not.toHaveBeenCalled();

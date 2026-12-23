@@ -805,6 +805,7 @@ Administrators set the `research` block without editing JSON on the **Deep resea
 | `dataAgent.guards.metricConformance.enabled` | boolean | `true` | | Detection only: no model call, no change to the SQL. An `adapted` metric adds the caveat "<metric> was not applied as defined" and the outcome is recorded at `metadata.guards.metricConformance` (`{ checked, verbatim, adapted }`). An unparsed statement is `checked: false`, never a pass |
 | `dataAgent.guards.metricConformance.repair` | boolean | `false` | | On an `adapted` metric, sends the query back once through the existing single-repair path. Off because it changes answers and is unmeasured |
 | `dataAgent.evidence.inPrompt` | boolean | `false` | | Adds a "Definitions used" block (metric names and expressions from `evidence.metrics`) to the Standard Explainer prompt. Off keeps the prompt byte-identical; a snapshot test proves it |
+| `dataAgent.guards.sourceChanges.enabled`, `.maxAgeHours` | boolean, integer | `false`, 48 | 1 to 720 | A sub-question that needs an element the Ontology Doctor reports as broken ends `not_answerable` with reason `source_changed` ([DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166)); the diagnosis is read once per run and the outcome is at `metadata.guards.sourceChanges` |
 
 Environment variables (not settings): `DUCKDB_MEMORY_LIMIT` (default `1GB`) and `DUCKDB_THREADS` (default 2), applied to every DuckDB session (data lake and combine) when it opens, before configuration is locked (#345); an invalid value falls back to the default. `base.compose.yml` passes both; `docs/specs/CLOUD-STORAGE-CONNECTIONS.md` ("Limits and quoting").
 
@@ -854,7 +855,7 @@ A report written after a cap, "Answer now" or a partly failed run is complete in
 1. **A stopped-by line first**, in plain words: which cap, its limit and the value reached, or "stopped at your request". Also in `ResearchReport.stoppedBy`.
 2. **The direct answer to the extent the evidence supports it**, or a statement that the evidence so far does not answer the question. Never an answer that fills a gap with a guess.
 3. **Every finding that exists**, each with its status. A finding with no result is `not_answerable`; one whose checks did not all run is `inconclusive` with the check named.
-4. **"What we could not answer"**: each sub-question that was not run, abandoned or `not_answerable`, with its reason (`budget`, `user`, `no_data_yet`, `no_join_path`, `input_truncated`, or the cap's name); each `noData` concept; the part of the question those leave open.
+4. **"What we could not answer"**: each sub-question that was not run, abandoned or `not_answerable`, with its reason (`budget`, `user`, `no_data_yet`, `no_join_path`, `input_truncated`, `source_changed`, or the cap's name); each `noData` concept; the part of the question those leave open.
 5. **Assumptions** from the brief and from the sub-runs.
 6. **Caveats** of every finding, as the Standard caveat list.
 7. **Totals**: sub-questions run of planned, queries, model calls, duration and cost (`costKnown` false says the cost is partial).

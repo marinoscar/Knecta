@@ -127,6 +127,14 @@ export interface FilteredCall {
   end: number;
 }
 
+/** One column reference in the text: its parts unquoted, and where its last part (the column) stands. */
+export interface ColumnSpan {
+  parts: string[];
+  start: number;
+  /** Exclusive. */
+  end: number;
+}
+
 function tokenize(text: string): Token[] {
   const out: Token[] = [];
   let i = 0;
@@ -212,6 +220,8 @@ class Parser {
   private i = 0;
   /** Every call with a FILTER clause, in the order they end. */
   readonly filtered: FilteredCall[] = [];
+  /** Every column reference, in the order it stands in the text. */
+  readonly columns: ColumnSpan[] = [];
   constructor(private readonly toks: Token[]) {}
 
   private peek(offset = 0): Token | undefined {
@@ -400,6 +410,8 @@ class Parser {
       if (parts.length > 1) throw new MetricParseError('qualified_function_not_allowed');
       return this.call(parts[0].toLowerCase());
     }
+    const last = this.toks[this.i - 1];
+    this.columns.push({ parts, start: last.start, end: last.end });
     return { t: 'col', parts };
   }
   private call(name: string): MetricAst {
@@ -527,6 +539,13 @@ export function parseMetricWithFilters(text: string): { ast: MetricAst; filtered
   if (aggregatesOf(ast).length === 0) throw new MetricParseError('no_aggregate');
   checkStructure(ast, false);
   return { ast, filtered: parser.filtered };
+}
+
+/** Where each column reference of a metric expression stands (#584). Throws as `parseMetricExpression` does. */
+export function metricColumnSpans(text: string): ColumnSpan[] {
+  const parser = new Parser(tokenize(String(text ?? '')));
+  checkStructure(parser.parse(), false);
+  return parser.columns;
 }
 
 /** Parse without throwing. */

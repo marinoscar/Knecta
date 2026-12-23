@@ -321,6 +321,13 @@ export function buildBundle(input: BuildBundleInput): DiagnosticBundle {
             missingJoins: strings(cannot.missingJoins),
             missingConcepts: strings(cannot.missingConcepts),
             concepts: recs(cannot.concepts).map((c) => str(c.name)).filter((n): n is string => !!n),
+            ...(Array.isArray(cannot.changedElements)
+              ? {
+                  changedElements: recs(cannot.changedElements)
+                    .filter((e) => typeof e.name === 'string')
+                    .map((e) => ({ kind: str(e.kind), name: e.name as string, findingCode: str(e.findingCode) })),
+                }
+              : {}),
           }
         : null,
       clarificationQuestions: recs(meta.clarificationQuestions)
@@ -813,6 +820,7 @@ function buildChecks(meta: Rec, routing: Rec | null): DiagnosticBundle['checks']
   const requirements = rec(meta.requirements);
   const answerCheck = rec(meta.answerCheck);
   const conformance = rec(rec(meta.guards)?.metricConformance);
+  const sourceChanges = rec(rec(meta.guards)?.sourceChanges);
   const lineage = rec(meta.dataLineage);
   return {
     verification: v
@@ -872,6 +880,18 @@ function buildChecks(meta: Rec, routing: Rec | null): DiagnosticBundle['checks']
             repairRequested: strings(conformance.repairRequested),
           }
         : null,
+      ...(sourceChanges
+        ? {
+            sourceChanges: {
+              checked: bool(sourceChanges.checked),
+              matched: strings(sourceChanges.matched),
+              findingCodes: strings(sourceChanges.findingCodes),
+              runId: str(sourceChanges.runId),
+              ageHours: num(sourceChanges.ageHours),
+              reason: str(sourceChanges.reason),
+            },
+          }
+        : {}),
       fanOut: recs(meta.fanOut).map((f) => ({
         stepId: num(f.stepId),
         classification: str(f.classification),

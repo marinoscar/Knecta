@@ -361,7 +361,7 @@ import { NotificationsService } from './notifications.service';
 export class NotificationsModule {}
 ```
 
-**Integration**: Module is imported wherever notifications are needed (currently not used, reserved for future server-side notification triggers).
+**Integration**: Module is imported wherever notifications are needed. The Ontology Doctor uses it ([ONTOLOGY-DOCTOR.md](ONTOLOGY-DOCTOR.md), section 11.3).
 
 ### NotificationsService
 
@@ -402,7 +402,7 @@ async notify(payload: NotificationPayload): Promise<void> {
     const result = results[i];
     if (result.status === 'rejected') {
       this.logger.warn(
-        `Notification channel '${enabledChannels[i].name}' failed: ${result.reason?.message || result.reason}`,
+        `Notification channel '${enabledChannels[i].name}' failed (module=${payload.module}, user=${payload.userId}): ${result.reason?.message || result.reason}`,
       );
     }
   }

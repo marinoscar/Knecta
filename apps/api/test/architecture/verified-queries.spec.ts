@@ -26,6 +26,8 @@ const files = sourceFiles(SRC).map((path) => ({ path: relative(SRC, path).replac
 const SERVICE = 'ontologies/verified-queries/verified-queries.service.ts';
 const CONTROLLER = 'ontologies/verified-queries/verified-queries.controller.ts';
 const WRITE_METHODS = ['create', 'update', 'delete', 'validate'];
+const DEPENDENTS = 'ontologies/field-dependents.ts';
+const REMAP_SERVICE = 'semantic-models/elements/field-remap.service.ts';
 
 describe('verified queries: only a user action writes them (architecture)', () => {
   it('only the controller, the grounding service, the ontology rebuild and the module import the service', () => {
@@ -95,6 +97,31 @@ describe('verified queries: only a user action writes them (architecture)', () =
       .filter((f) => /VerifiedQueriesService|dataAgentVerifiedQuery/.test(f.text))
       .map((f) => f.path);
     expect(offending).toEqual([]);
+  });
+
+  // OD.16 (#584): the field remap lists the verified queries that need editing. It reads them beside the service.
+  it('the field dependents only read, and reach verified queries only as a relation of the ontology read', () => {
+    const text = files.find((f) => f.path === DEPENDENTS)!.text;
+    const calls = [...text.matchAll(/\bprisma\??\.(\w+)\??\.(\w+)\(/g)].map((m) => `${m[1]}.${m[2]}`);
+    expect(calls).toEqual(['ontology.findMany']);
+    // No other way to the client: no raw SQL, transaction, delegate passed on or nested write
+    expect(text).toContain("prisma: Pick<PrismaService, 'ontology'>");
+    // The client is named twice: that parameter and the read above
+    expect(text.match(/\bprisma\b(?!\/|\.service)/g)).toHaveLength(2);
+    expect(text).not.toMatch(/\$(queryRaw|executeRaw|queryRawUnsafe|executeRawUnsafe|transaction)/);
+    expect(text).not.toMatch(/\.(create|createMany|update|updateMany|upsert|deleteMany)\(|dataAgentVerifiedQuery/);
+  });
+
+  it('only the field remap service imports the field dependents, and only its controller and module import that', () => {
+    const importersOf = (pattern: RegExp) => files.filter((f) => pattern.test(f.text)).map((f) => f.path).sort();
+    expect(importersOf(/\/field-dependents['"]/)).toEqual([REMAP_SERVICE]);
+    expect(importersOf(/\/field-remap\.service['"]/)).toEqual([
+      'semantic-models/elements/field-remap.controller.ts',
+      'semantic-models/semantic-models.module.ts',
+    ]);
+    // So no agent, MCP tool or job can reach it: the module does not export it either
+    const mod = files.find((f) => f.path === 'semantic-models/semantic-models.module.ts')!.text;
+    expect(mod.slice(mod.indexOf('exports:'))).not.toContain('FieldRemapService');
   });
 
   it('OntologiesModule does not export the service', () => {

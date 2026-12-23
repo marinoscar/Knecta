@@ -1,0 +1,101 @@
+import type {
+  DoctorAffects,
+  DoctorFinding,
+  DoctorFindingCode,
+  DoctorFindingDetailResponse,
+  DoctorLayer,
+  DoctorOverview,
+  DoctorRunSummary,
+} from '../../../../services/ontologyDoctor';
+
+export const noAffects = (): DoctorAffects => ({ fields: [], relationships: [], metrics: [], concepts: [], verifiedQueries: [], valueIndexFields: [] });
+
+export function finding(over: Partial<DoctorFinding> = {}): DoctorFinding {
+  return {
+    id: 'f-1',
+    fingerprint: 'fp-1',
+    code: 'table_removed',
+    severity: 'breaking',
+    layer: 'warehouse',
+    subject: { kind: 'table', key: 'public.orders', source: 'public.orders', dataset: 'orders' },
+    concepts: [],
+    affects: noAffects(),
+    evidence: {},
+    causedBy: null,
+    carriedFromRunId: null,
+    carriedFromCheckedAt: null,
+    treatment: { action: 'none', params: {}, alternatives: [] },
+    firstSeenAt: '2026-12-20T10:00:00Z',
+    acknowledged: null,
+    foldedCount: 0,
+    ...over,
+  };
+}
+
+export function run(over: Partial<DoctorRunSummary> = {}): DoctorRunSummary {
+  return {
+    id: 'run-1',
+    tier: 'quick',
+    trigger: 'manual',
+    status: 'completed',
+    verdict: 'needs_treatment',
+    counts: { breaking: 2, degraded: 1, inconclusive: 1, info: 0 },
+    layers: [
+      { layer: 'warehouse', status: 'issues', checked: 12 },
+      { layer: 'semantic_model', status: 'ok', checked: 40 },
+      { layer: 'business_ontology', status: 'inconclusive', checked: 5, notes: ['graph_check_skipped'] },
+      { layer: 'verified_queries', status: 'skipped', checked: 0 },
+    ],
+    errorCode: null,
+    startedBy: { id: 'u-1', name: 'María López' },
+    createdAt: '2026-12-20T06:00:00Z',
+    startedAt: '2026-12-20T06:00:00Z',
+    finishedAt: '2026-12-20T06:00:41Z',
+    durationMs: 41_000,
+    affectedConcepts: 2,
+    ...over,
+  };
+}
+
+export function overview(over: Partial<DoctorOverview> = {}): DoctorOverview {
+  return { enabled: true, latest: run(), previousFailure: null, live: null, ...over };
+}
+
+export function detail(over: Partial<DoctorFindingDetailResponse> = {}): DoctorFindingDetailResponse {
+  return { ...finding(over), folded: [], domain: null, resolved: { verifiedQueries: [], concepts: [] }, ...over };
+}
+
+/** The layer of each code, as the catalogue of the API has it. findingImpact.test.ts checks that no code is missing. */
+export const LAYER_OF: Record<DoctorFindingCode, DoctorLayer> = {
+  table_removed: 'warehouse',
+  column_removed: 'warehouse',
+  column_type_changed: 'warehouse',
+  table_unreadable: 'warehouse',
+  catalog_unsupported_engine: 'warehouse',
+  connection_unavailable: 'warehouse',
+  new_table: 'warehouse',
+  new_column: 'warehouse',
+  model_schema_invalid: 'semantic_model',
+  model_rule_broken: 'semantic_model',
+  metric_unresolved: 'semantic_model',
+  computed_field_unresolved: 'semantic_model',
+  relationship_check_failed: 'semantic_model',
+  metric_check_failed: 'semantic_model',
+  ontology_not_ready: 'business_ontology',
+  ontology_out_of_date: 'business_ontology',
+  concept_mapping_broken: 'business_ontology',
+  projection_stale: 'business_ontology',
+  value_index_field_failed: 'business_ontology',
+  graph_out_of_sync: 'business_ontology',
+  graph_unreachable: 'business_ontology',
+  verified_query_will_fail: 'verified_queries',
+  verified_query_disabled: 'verified_queries',
+  relationship_proof_failed: 'semantic_model',
+  relationship_orphan_rows: 'semantic_model',
+  relationship_proof_inconclusive: 'semantic_model',
+  metric_dry_run_failed: 'semantic_model',
+  metric_dry_run_inconclusive: 'semantic_model',
+  verified_query_dry_run_failed: 'verified_queries',
+  verified_query_dry_run_inconclusive: 'verified_queries',
+  examination_incomplete: 'semantic_model',
+};

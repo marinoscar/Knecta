@@ -3,7 +3,9 @@ import BlockIcon from '@mui/icons-material/Block';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutlined';
 import EditNoteIcon from '@mui/icons-material/EditNote';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutlined';
+import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
 import HourglassEmptyIcon from '@mui/icons-material/HourglassEmpty';
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import { Chip } from '@mui/material';
 import type { ElementType } from 'react';
@@ -15,6 +17,8 @@ export type StatusColor = 'default' | 'info' | 'warning' | 'success' | 'error';
  * ontologies, data imports and their runs), in one table, so the same word
  * looks the same on every page. The in-progress phases of a run ("parsing",
  * "uploading") read as running. Access tokens report active, expired and revoked.
+ * The Ontology Doctor's severities are breaking, degraded, inconclusive and info,
+ * and its verdicts healthy, needs_attention and needs_treatment.
  */
 export type KnownStatus =
   | 'draft'
@@ -41,9 +45,16 @@ export type KnownStatus =
   | 'cancelled'
   | 'active'
   | 'expired'
-  | 'revoked';
+  | 'revoked'
+  | 'breaking'
+  | 'degraded'
+  | 'inconclusive'
+  | 'info'
+  | 'healthy'
+  | 'needs_attention'
+  | 'needs_treatment';
 
-type Tone = 'waiting' | 'live' | 'done' | 'partial' | 'failed' | 'stopped' | 'draft';
+type Tone = 'waiting' | 'live' | 'done' | 'partial' | 'failed' | 'stopped' | 'draft' | 'unknown' | 'note';
 
 const TONE: Record<KnownStatus, Tone> = {
   draft: 'draft',
@@ -71,6 +82,13 @@ const TONE: Record<KnownStatus, Tone> = {
   active: 'done',
   expired: 'stopped',
   revoked: 'failed',
+  breaking: 'failed',
+  degraded: 'partial',
+  inconclusive: 'unknown',
+  info: 'note',
+  healthy: 'done',
+  needs_attention: 'partial',
+  needs_treatment: 'failed',
 };
 
 const TONE_COLOR: Record<Tone, StatusColor> = {
@@ -81,6 +99,8 @@ const TONE_COLOR: Record<Tone, StatusColor> = {
   partial: 'warning',
   failed: 'error',
   stopped: 'default',
+  unknown: 'default',
+  note: 'info',
 };
 
 /** The icon of each tone, so colour is never the only signal. */
@@ -92,6 +112,8 @@ const TONE_ICON: Record<Tone, ElementType> = {
   partial: WarningAmberIcon,
   failed: ErrorOutlineIcon,
   stopped: BlockIcon,
+  unknown: HelpOutlineIcon,
+  note: InfoOutlinedIcon,
 };
 
 function isKnown(status: string): status is KnownStatus {

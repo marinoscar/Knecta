@@ -37,6 +37,7 @@
 import { definitionOf, ElementKind, ElementProposal, elementId, stableJson } from '../elements/element-document';
 import { copyKnectaDisplayOnly, withKnectaInline } from '../agent/osi/knecta-extensions';
 import { DomainAssignments, readDomains, writeDomains } from '../domains/domain-document';
+import { sourceColumnOf } from '../elements/source-columns';
 import { MergeRow, schemaTableOf } from './regeneration-types';
 
 type Obj = Record<string, any>;
@@ -87,18 +88,9 @@ const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 const norm = (s: unknown) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
 const list = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
 
-function firstExpression(expr: unknown): string {
-  if (!isObj(expr) || !Array.isArray(expr.dialects)) return '';
-  const ansi = expr.dialects.find((d: Obj) => isObj(d) && d.dialect === 'ANSI_SQL') ?? expr.dialects[0];
-  return isObj(ansi) && typeof ansi.expression === 'string' ? ansi.expression : '';
-}
-
-/** The column a field reads, or null for a computed expression. */
+/** The column a field reads, in lower case, or null for a computed expression. The same reading as the SQL builders (`sourceColumnOf`). */
 export function fieldColumn(field: Obj): string | null {
-  const expression = firstExpression(field.expression).trim();
-  if (expression === '') return norm(field.name) || null;
-  const m = /^"?([A-Za-z_][A-Za-z0-9_$]*)"?$/.exec(expression);
-  return m ? m[1].toLowerCase() : null;
+  return norm(sourceColumnOf(typeof field.name === 'string' ? field : { ...field, name: '' })) || null;
 }
 
 function ownOf(ds: Obj): Obj {

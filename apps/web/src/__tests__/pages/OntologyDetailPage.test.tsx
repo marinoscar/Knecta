@@ -124,13 +124,13 @@ describe('OntologyDetailPage — Rebuild', () => {
 
     // The dataset graph is the Physical view (BO.9); the Business view is the default
     renderPage('/ontologies/onto-1?view=physical');
-    // The graph loads lazily, then draws the metric card
-    await waitFor(() => expect(cyInstances.length).toBeGreaterThan(0));
+    // The graph loads lazily, then draws the metric card. A cold import on a loaded machine takes more than a second.
+    await waitFor(() => expect(cyInstances.length).toBeGreaterThan(0), { timeout: 10_000 });
     await waitFor(() => expect(lastCy().nodeIds()).toContain('9'));
     await user.click(screen.getByLabelText('Show Metrics'));
     await waitFor(() => expect(lastCy().nodeIds()).not.toContain('9'));
     expect(lastCy().nodeIds()).toContain('1');
-  });
+  }, 20_000);
 
   it('selects and centres a dataset from "Related datasets" in the inspector (BO.17)', async () => {
     const user = userEvent.setup();

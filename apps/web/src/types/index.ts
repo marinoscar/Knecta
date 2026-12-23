@@ -95,6 +95,8 @@ export interface SystemSettings {
   semanticModel?: SemanticModelSystemSettings;
   /** Password sign-in settings (AUTH.8, epic #381); the API fills defaults. */
   auth?: AuthSystemSettings;
+  /** Ontology Doctor (epic #565); the API fills defaults. */
+  ontologyDoctor?: OntologyDoctorSystemSettings;
   updatedAt: string;
   updatedBy: { id: string; email: string } | null;
   version: number;
@@ -139,6 +141,28 @@ export interface PasswordSystemSettings {
 
 export interface AuthSystemSettings {
   password: PasswordSystemSettings;
+}
+
+/**
+ * `ontologyDoctor` in the system settings (epic #565). Ranges and defaults
+ * follow `ontologyDoctorSettingsSchema` in
+ * apps/api/src/common/schemas/settings.schema.ts.
+ */
+export interface OntologyDoctorSystemSettings {
+  enabled: boolean;
+  /** Times are `HH:mm` in UTC; `fullWeekday` 0 is Sunday. */
+  schedule: { enabled: boolean; quickTimeUtc: string; fullWeekday: number; fullTimeUtc: string };
+  quick: { timeoutSeconds: number };
+  full: {
+    timeoutSeconds: number;
+    maxRelationships: number;
+    maxMetrics: number;
+    maxVerifiedQueries: number;
+    concurrency: number;
+    orphanWarnPercent: number;
+  };
+  retention: { runsPerOntology: number };
+  renameSuggestion: { enabled: boolean };
 }
 
 export interface BenchmarksSystemSettings {
@@ -205,7 +229,15 @@ export interface DataAgentSystemSettings {
   activity?: ActivitySettings;
   llm?: DataAgentLlmSettings;
   diagnostics?: DiagnosticsSettings;
+  /** Answer-time guards; only the one the web edits is typed. */
+  guards?: { sourceChanges?: SourceChangesGuardSettings; [key: string]: unknown };
   [key: string]: unknown;
+}
+
+/** `dataAgent.guards.sourceChanges` (OD.17): default off; a check-up older than `maxAgeHours` (1 to 720) is not used. */
+export interface SourceChangesGuardSettings {
+  enabled: boolean;
+  maxAgeHours: number;
 }
 
 /**
@@ -925,6 +957,16 @@ export interface MetricConformanceOutcome {
   repairRequested?: string[];
 }
 
+/** `metadata.guards.sourceChanges` (OD.17): `checked: false` is never a pass. */
+export interface SourceChangesOutcome {
+  checked: boolean;
+  matched: string[];
+  findingCodes: string[];
+  runId: string | null;
+  ageHours: number | null;
+  reason?: 'no_diagnosis' | 'diagnosis_too_old' | 'diagnosis_unavailable';
+}
+
 // ─── Suggested questions (DA4.22, #356): built in code, never by a model ───
 
 /** A starter question of an ontology: `GET /api/data-agent/ontologies/:id/starter-questions`. */
@@ -1228,7 +1270,7 @@ export interface DataChatMessage {
     /** Every statement that ran for the answer, in run order (DA4.20); absent on older messages. */
     executedQueries?: ExecutedQuery[];
     /** Guard outcomes (DA4.4); absent when no such guard ran. */
-    guards?: { metricConformance?: MetricConformanceOutcome };
+    guards?: { metricConformance?: MetricConformanceOutcome; sourceChanges?: SourceChangesOutcome };
     /** Next questions built in code from the evidence and the context pack (DA4.22); absent when none or the setting is off. */
     followUps?: FollowUp[];
     /**
@@ -1250,6 +1292,8 @@ export interface DataChatMessage {
       missingDatasets?: string[];
       missingJoins?: string[];
       availableDatasets?: string[];
+      /** Elements the Ontology Doctor reports as broken (reason 'source_changed'). */
+      changedElements?: Array<{ kind: string; name: string; findingCode: string }>;
     };
     discovery?: {
       embeddingDurationMs: number;
@@ -1921,6 +1965,7 @@ export interface HomeRecentChat {
 export type HomeAttentionKind =
   | 'no_llm_provider'
   | 'semantic_model_run_failed'
+  | 'ontology_needs_treatment'
   | 'ontology_failed'
   | 'ontology_out_of_date'
   | 'draft_concepts';

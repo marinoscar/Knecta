@@ -15,6 +15,7 @@ import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { FULL_QUERY_ROW_CAP } from '../utils/result-caveats';
 import { ResearchBudget, tagSubQuestionEvents } from './budget';
 import { createResearchInvestigateNode, type ResearchInvestigateDeps } from './investigate.node';
+import { SourceChangeGuard } from '../utils/source-changes';
 import { buildSubRunGraph } from './sub-run';
 import type { LocateResult, LocateSubQuestionInput } from './locate';
 import type { ResearchBrief, ResearchBriefConcept, ResearchLimits, ResearchSubQuestion } from './types';
@@ -291,6 +292,8 @@ function setup(opts: {
   activity?: Partial<ActivityOptions>;
   /** DA5.1: the Router never replies for the sub-question with this text. */
   hangOn?: string;
+  /** OD.17 (#585): the source changes guard of the run. */
+  sourceChanges?: SourceChangeGuard;
 } = {}) {
   const events: any[] = [];
   const emit = (e: any) => events.push(e);
@@ -335,6 +338,7 @@ function setup(opts: {
       emit,
       tracer,
       webSearchTool: null,
+      ...(opts.sourceChanges ? { sourceChanges: opts.sourceChanges } : {}),
     },
     budget,
     locate,
@@ -725,5 +729,34 @@ describe('sub-run graph (DA4.11)', () => {
     );
     const nodes = Object.keys((graph as any).nodes).filter((n) => !n.startsWith('__'));
     expect(nodes.sort()).toEqual(['executor', 'grounding', 'planner', 'router', 'sql_builder', 'validate', 'verifier']);
+  });
+});
+
+describe('research investigate loop and the source changes guard (OD.17, #585)', () => {
+  const STATUS = {
+    kind: 'column' as const,
+    name: 'orders.status',
+    dataset: 'orders',
+    field: 'status',
+    findingCode: 'column_removed' as const,
+    cause: { kind: 'column' as const, name: 'orders.status', dataset: 'orders', field: 'status' },
+  };
+
+  it('a sub-question that needs a broken element is not_answerable; the others are answered and the diagnosis is read once', async () => {
+    const read = jest.fn(async () => ({ runId: 'run-1', checkedAt: new Date().toISOString(), subjects: [STATUS] }));
+    const guard = new SourceChangeGuard({ ontologyId: 'ont-fixture', maxAgeHours: 48, read });
+    const { run, discovery } = setup({ sourceChanges: guard });
+    const result = await run(brief([sub('sq1', 'total'), sub('sq2', 'typo')]));
+
+    const [answered, refused] = ['sq1', 'sq2'].map((id) => result.research.findingsRaw.find((f) => f.subQuestionId === id)!);
+    expect(answered).toMatchObject({ subQuestionId: 'sq1', outcome: 'answered' });
+    expect(refused).toMatchObject({ subQuestionId: 'sq2', outcome: 'not_answerable', reason: 'source_changed', resultData: {}, truncated: false });
+    expect(refused.cannotAnswer).toMatchObject({ reason: 'source_changed' });
+    // The statement that reads the removed column reached the warehouse in no form
+    const sent = [...discovery.validateQuery.mock.calls, ...discovery.executeQuery.mock.calls].map((c) => String(c[1]));
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.filter((q) => q.includes('status'))).toEqual([]);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(guard.outcome()).toMatchObject({ checked: true, matched: ['orders.status'] });
   });
 });

@@ -37,6 +37,7 @@
  * Evidence holds counts, ratios and outcomes: never a warehouse value (the
  * integer check returns a span, kept only as a density ratio).
  */
+import { withSourceColumns } from '../../elements/source-columns';
 import type { OSIDataset } from '../osi/types';
 import type { TableProfile } from '../profile/table-profile';
 import type {
@@ -179,6 +180,11 @@ function datasetOf(ctx: ProveContext, name: string): OSIDataset | undefined {
   return ctx.datasets.find((d) => d.name === name);
 }
 
+function sourceDatasetOf(ctx: ProveContext, name: string): OSIDataset | undefined {
+  const dataset = datasetOf(ctx, name);
+  return dataset && withSourceColumns(dataset);
+}
+
 /** The `to` columns are a declared primary key or unique constraint in the profile. */
 export function declaredUnique(profile: TableProfile | undefined, columns: string[], dataset?: OSIDataset): boolean {
   const want = new Set(columns.map(norm));
@@ -259,8 +265,9 @@ export async function proveRelationship(r: ProposedRelationship, ctx: ProveConte
     }
   };
 
-  const fromDs = datasetOf(ctx, r.from);
-  const toDs = datasetOf(ctx, r.to);
+  // The proof compares and queries source columns, not field names (#584)
+  const fromDs = sourceDatasetOf(ctx, r.from);
+  const toDs = sourceDatasetOf(ctx, r.to);
   const fromProfile = profileOf(ctx, r.fromSchema, r.fromTable);
   const toProfile = profileOf(ctx, r.toSchema, r.toTable);
   const hasField = (ds: OSIDataset | undefined, c: string) => (ds?.fields ?? []).some((f) => norm(f.name) === norm(c));

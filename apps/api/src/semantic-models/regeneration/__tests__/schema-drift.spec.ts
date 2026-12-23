@@ -39,6 +39,24 @@ describe('computeSchemaDrift', () => {
     expect(drift.uncheckedFields).toBe(1);
   });
 
+  it('reads a name with a space, a hyphen or a leading digit as a column, stored raw or quoted (#614)', () => {
+    const doc = shopModel();
+    const quoted = { name: 'remapped', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: '"Ship To"' }] } };
+    doc.semantic_model[0].datasets[0].fields.push(field('Customer Name'), field('unit-price'), field('2024_total'), quoted);
+    const c = catalog();
+    const read = c.columns.get('public.customers') as any;
+    read.items.push(col('Customer Name'), col('unit-price'), col('2024_total'), col('Ship To'));
+    const drift = computeSchemaDrift(doc, c);
+    expect(drift.removedColumns).toEqual([]);
+    expect(drift.newColumns.map((x) => x.column)).toEqual(['email']);
+    expect(drift.uncheckedFields).toBe(0);
+
+    read.items = read.items.filter((x: any) => x.name !== 'unit-price');
+    expect(computeSchemaDrift(doc, c).removedColumns).toEqual([
+      { dataset: 'customers', table: 'public.customers', field: 'customers.unit-price', column: 'unit-price' },
+    ]);
+  });
+
   it('is inconclusive, never "no drift", when the catalog cannot be read', () => {
     const drift = computeSchemaDrift(shopModel(), {
       schemas: new Map([['public', { status: 'inconclusive', reasonCode: 'discovery_failed' }]]),

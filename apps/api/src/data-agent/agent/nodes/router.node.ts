@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { DataAgentStateType } from '../state';
 import { PlanArtifact, RouterOutput, RouterQuery, RoutingInfo } from '../types';
 import { EmitFn } from '../graph';
+import { mappedObjects, neededByStatements, type SourceChangeGuard } from '../utils/source-changes';
 import { buildRouterPrompt, buildRouterRequiredConceptsSection } from '../prompts/router.prompt';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer, traceStructured } from '../utils/data-agent-tracer';
@@ -241,6 +242,8 @@ export function createRouterNode(
   requirementsCheck = false,
   /** `dataAgent.guards.information.enabled` (DA3.6); off keeps the four routes as before. */
   information = false,
+  /** Source changes guard (OD.17); null when it is off. */
+  sourceChanges: SourceChangeGuard | null = null,
 ) {
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
     emit({ type: 'phase_start', phase: 'router', description: 'Routing the question' });
@@ -473,10 +476,25 @@ export function createRouterNode(
     else if (route === 'simple') plan = planFromRouterQuery(output, query!);
     else if (route === 'information') plan = planFromRouter(output, 'information');
 
+    // Source changes guard (OD.17): the query is refused before any check or dry run of it
+    const sourceChanged =
+      sourceChanges && route === 'simple'
+        ? await sourceChanges.check({
+            ...neededByStatements(state, [query!]),
+            objects: mappedObjects(output.requiredConcepts, state.contextPack, state.userQuestion),
+          })
+        : null;
+
     emit({
       type: 'phase_artifact',
       phase: 'router',
-      artifact: { routing, intent: output.intent, ...(plan ? { plan } : {}), ...(route === 'simple' ? { query } : {}) },
+      artifact: {
+        routing,
+        intent: output.intent,
+        ...(plan ? { plan } : {}),
+        ...(route === 'simple' ? { query } : {}),
+        ...(sourceChanged ? { cannotAnswer: sourceChanged } : {}),
+      },
     });
     if (escalationReason) emit({ type: 'route_escalated', phase: 'router', reason: escalationReason });
     emit({ type: 'token_update', phase: 'router', tokensUsed: tokens });
@@ -486,6 +504,7 @@ export function createRouterNode(
       routing,
       plan,
       routerQuery: route === 'simple' ? query : null,
+      ...(sourceChanged ? { cannotAnswer: sourceChanged } : {}),
       ...(conceptCoverageResult ? { conceptCoverage: conceptCoverageResult } : {}),
       ...(questionRequirements ? { questionRequirements } : {}),
       currentPhase: 'router',

@@ -457,6 +457,9 @@ export const fastPathSettingsSchema = z.object({
  * - `information` (DA3.6, #173): metadata questions answered from the context pack.
  * - `metricConformance` (DA4.4, #337): a pack metric the query uses is applied
  *   as defined (detection only); `repair` sends the query back once.
+ * - `sourceChanges` (OD.17, #585): refuse, with the reason, a question that
+ *   needs an element an open breaking finding of the Ontology Doctor names. A
+ *   diagnosis older than `maxAgeHours` is not used.
  */
 export const guardsSettingsSchema = z.object({
   conceptCoverage: z.object({ enabled: z.boolean().default(true) }).default({}),
@@ -476,6 +479,12 @@ export const guardsSettingsSchema = z.object({
       repair: z.boolean().default(false),
     })
     .default({}),
+  sourceChanges: z
+    .object({
+      enabled: z.boolean().default(false),
+      maxAgeHours: z.number().int().min(1).max(720).default(48),
+    })
+    .default({}),
 });
 
 export type GuardSettings = z.infer<typeof guardsSettingsSchema>;
@@ -492,6 +501,7 @@ export const guardsSettingsPatchSchema = z.object({
   answerNumbers: guardsSettingsSchema.shape.answerNumbers.removeDefault().partial().optional(),
   information: guardsSettingsSchema.shape.information.removeDefault().partial().optional(),
   metricConformance: guardsSettingsSchema.shape.metricConformance.removeDefault().partial().optional(),
+  sourceChanges: guardsSettingsSchema.shape.sourceChanges.removeDefault().partial().optional(),
 });
 
 export type GuardSettingsPatch = z.infer<typeof guardsSettingsPatchSchema>;
@@ -656,6 +666,93 @@ export function resolveDataAgentSettings(raw: unknown): DataAgentSettings {
   return parsed.success ? parsed.data : dataAgentSettingsSchema.parse({});
 }
 
+/**
+ * Ontology Doctor (epic #565; docs/research/ontology-doctor.md section 6.11).
+ * Optional block with defaults so settings rows written before it existed
+ * still parse.
+ * - `enabled`: the Doctor as a whole.
+ * - `schedule`: when the scheduled check-ups run, in UTC: the quick one daily,
+ *   the full one on `fullWeekday` (0 = Sunday).
+ * - `quick` / `full`: time limit of a run; a full run also caps the
+ *   relationships, metrics and verified queries it checks, how many checks run
+ *   at once, and the share of orphan rows (percent) that raises a warning.
+ * - `retention.runsPerOntology`: check-ups kept per ontology.
+ * - `renameSuggestion.enabled`: suggest a rename for a missing column.
+ */
+const utcTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Time is HH:mm (UTC)');
+
+export const ontologyDoctorSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  schedule: z
+    .object({
+      enabled: z.boolean().default(true),
+      quickTimeUtc: utcTimeSchema.default('06:00'),
+      fullWeekday: z.number().int().min(0).max(6).default(0),
+      fullTimeUtc: utcTimeSchema.default('02:00'),
+    })
+    .default({}),
+  quick: z
+    .object({
+      timeoutSeconds: z.number().int().min(30).max(900).default(120),
+    })
+    .default({}),
+  full: z
+    .object({
+      timeoutSeconds: z.number().int().min(60).max(7200).default(900),
+      maxRelationships: z.number().int().min(1).max(2000).default(200),
+      maxMetrics: z.number().int().min(1).max(2000).default(200),
+      maxVerifiedQueries: z.number().int().min(1).max(2000).default(200),
+      concurrency: z.number().int().min(1).max(8).default(2),
+      orphanWarnPercent: z.number().min(0.1).max(50).default(1),
+    })
+    .default({}),
+  retention: z
+    .object({
+      runsPerOntology: z.number().int().min(10).max(5000).default(200),
+    })
+    .default({}),
+  renameSuggestion: z.object({ enabled: z.boolean().default(true) }).default({}),
+});
+
+export type OntologyDoctorSettings = z.infer<typeof ontologyDoctorSettingsSchema>;
+
+/** Every Ontology Doctor setting at its default. */
+export const DEFAULT_ONTOLOGY_DOCTOR_SETTINGS: OntologyDoctorSettings = ontologyDoctorSettingsSchema.parse({});
+
+/** Partial form of the block: each sub-block and each of its keys optional, ranges still enforced. */
+export const ontologyDoctorSettingsPatchSchema = z.object({
+  enabled: z.boolean().optional(),
+  schedule: ontologyDoctorSettingsSchema.shape.schedule.removeDefault().partial().optional(),
+  quick: ontologyDoctorSettingsSchema.shape.quick.removeDefault().partial().optional(),
+  full: ontologyDoctorSettingsSchema.shape.full.removeDefault().partial().optional(),
+  retention: ontologyDoctorSettingsSchema.shape.retention.removeDefault().partial().optional(),
+  renameSuggestion: ontologyDoctorSettingsSchema.shape.renameSuggestion.removeDefault().partial().optional(),
+});
+
+export type OntologyDoctorSettingsPatch = z.infer<typeof ontologyDoctorSettingsPatchSchema>;
+
+/** Resolve a stored (possibly missing or partial) `ontologyDoctor` block to full settings. */
+export function resolveOntologyDoctorSettings(raw: unknown): OntologyDoctorSettings {
+  const parsed = ontologyDoctorSettingsSchema.safeParse(raw ?? {});
+  return parsed.success ? parsed.data : ontologyDoctorSettingsSchema.parse({});
+}
+
+/** Merge an `ontologyDoctor` patch over the current block, one sub-block at a time. */
+export function mergeOntologyDoctorSettings(
+  current: OntologyDoctorSettings,
+  patch?: OntologyDoctorSettingsPatch | null,
+): OntologyDoctorSettings {
+  const merged = { ...current } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(patch ?? {})) {
+    if (value === undefined) continue;
+    merged[key] =
+      typeof value === 'object'
+        ? { ...(current as unknown as Record<string, object>)[key], ...value }
+        : value;
+  }
+  return merged as OntologyDoctorSettings;
+}
+
 export const systemSettingsSchema = z.object({
   ui: z.object({
     allowUserThemeOverride: z.boolean(),
@@ -678,6 +775,7 @@ export const systemSettingsSchema = z.object({
   benchmarks: benchmarksSettingsSchema.optional(),
   auth: authSettingsSchema.optional(),
   semanticModel: semanticModelSettingsSchema.optional(),
+  ontologyDoctor: ontologyDoctorSettingsSchema.optional(),
 });
 
 export type SystemSettingsDto = z.infer<typeof systemSettingsSchema>;

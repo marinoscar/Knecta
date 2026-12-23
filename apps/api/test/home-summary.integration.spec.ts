@@ -140,6 +140,8 @@ describe('Home summary (Integration)', () => {
     p.semanticModel.count.mockResolvedValue(4);
     p.semanticModelRun.findMany.mockResolvedValue([]);
     p.semanticModelRun.findFirst.mockResolvedValue(null);
+    // The latest check-ups of the Ontology Doctor: none
+    p.$queryRaw.mockResolvedValue([]);
     return ontologies;
   }
 

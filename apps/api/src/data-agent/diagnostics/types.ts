@@ -74,6 +74,7 @@ export const DIAGNOSTIC_GUARD_NAMES = [
   'requirementsCheck',
   'answerNumbers',
   'metricConformance',
+  'sourceChanges',
   'fanOut',
 ] as const;
 

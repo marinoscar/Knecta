@@ -120,6 +120,7 @@ const REASON_WORDS: Record<string, string> = {
   user: 'the research was stopped at your request',
   no_data_yet: 'the business model defines it, but no data is mapped to it yet',
   no_matching_data: 'the ontology has nothing that matches it',
+  source_changed: 'a data element it needs changed in the source or no longer works',
   no_join_path: 'no declared relationship connects the data it needs',
   input_truncated: 'an earlier result it needs was cut at the row cap',
   cannot_combine: 'the earlier results could not be combined',

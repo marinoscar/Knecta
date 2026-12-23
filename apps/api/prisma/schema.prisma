@@ -73,6 +73,9 @@ model User {
   answerReviewsKeptTraces     DataAgentAnswerReview[]       @relation("UserAnswerReviewsKeptTraces")
   credential                  UserCredential?               @relation("UserCredentialOwner")
   credentialsSet              UserCredential[]              @relation("UserCredentialSetBy")
+  doctorRunsStarted           OntologyDoctorRun[]             @relation("UserDoctorRuns")
+  doctorAcknowledgements      OntologyDoctorAcknowledgement[] @relation("UserDoctorAcknowledgements")
+  doctorSchedulesUpdated      OntologyDoctorSchedule[]        @relation("UserDoctorSchedules")
 
   @@map("users")
 }
@@ -786,11 +789,152 @@ model Ontology {
   conceptMappings      OntologyConceptMapping[]      @relation("OntologyConceptMappings")
   answerFeedback       DataAgentAnswerFeedback[]     @relation("OntologyAnswerFeedback")
   answerReviews        DataAgentAnswerReview[]       @relation("OntologyAnswerReviews")
+  doctorRuns             OntologyDoctorRun[]             @relation("OntologyDoctorRuns")
+  doctorFindings         OntologyDoctorFinding[]         @relation("OntologyDoctorFindings")
+  doctorAcknowledgements OntologyDoctorAcknowledgement[] @relation("OntologyDoctorAcknowledgements")
+  doctorSchedule         OntologyDoctorSchedule?         @relation("OntologyDoctorSchedule")
 
   @@index([createdByUserId])
   @@index([semanticModelId])
   @@index([status])
   @@map("ontologies")
+}
+
+// =============================================================================
+// Ontology Doctor (OD.2): check-ups of an ontology, their findings,
+// acknowledgements and schedules (docs/research/ontology-doctor.md, 6.9)
+// =============================================================================
+// Every check-up is kept (up to retention.runsPerOntology). Findings hold ids,
+// names, codes, counts and timings only: never a data value, question text,
+// SQL, description or expression. All four tables are deleted with the
+// ontology (cascade).
+
+enum OntologyDoctorTier {
+  quick
+  full
+}
+
+enum OntologyDoctorTrigger {
+  manual
+  schedule
+  model_change
+  rebuild
+}
+
+enum OntologyDoctorRunStatus {
+  queued
+  running
+  completed
+  failed
+  cancelled
+}
+
+enum OntologyDoctorVerdict {
+  healthy
+  needs_attention
+  needs_treatment
+}
+
+// One live run per ontology: the migration adds, by hand (Prisma cannot declare
+// a partial index), the unique index ontology_doctor_runs_one_live on
+// (ontology_id) WHERE status IN ('queued','running').
+model OntologyDoctorRun {
+  id              String                  @id @default(uuid()) @db.Uuid
+  ontologyId      String                  @map("ontology_id") @db.Uuid
+  tier            OntologyDoctorTier
+  trigger         OntologyDoctorTrigger
+  status          OntologyDoctorRunStatus @default(queued)
+  // Null until the run completes
+  verdict         OntologyDoctorVerdict?
+  counts          Json                    @default("{}") @db.JsonB
+  layers          Json                    @default("[]") @db.JsonB
+  progress        Json?                   @db.JsonB
+  errorCode       String?                 @map("error_code") @db.VarChar(60)
+  // The semantic model the run checked
+  modelVersion    Int?                    @map("model_version")
+  modelHash       String?                 @map("model_hash") @db.VarChar(100)
+  startedByUserId String?                 @map("started_by_user_id") @db.Uuid
+  createdAt       DateTime                @default(now()) @map("created_at") @db.Timestamptz
+  startedAt       DateTime?               @map("started_at") @db.Timestamptz
+  finishedAt      DateTime?               @map("finished_at") @db.Timestamptz
+  durationMs      Int?                    @map("duration_ms")
+
+  // Relations
+  ontology        Ontology                @relation("OntologyDoctorRuns", fields: [ontologyId], references: [id], onDelete: Cascade)
+  startedByUser   User?                   @relation("UserDoctorRuns", fields: [startedByUserId], references: [id], onDelete: SetNull)
+  findings        OntologyDoctorFinding[] @relation("DoctorRunFindings")
+  carriedFindings OntologyDoctorFinding[] @relation("DoctorRunCarriedFindings")
+
+  @@index([ontologyId, createdAt(sort: Desc)])
+  @@map("ontology_doctor_runs")
+}
+
+model OntologyDoctorFinding {
+  id          String   @id @default(uuid()) @db.Uuid
+  runId       String   @map("run_id") @db.Uuid
+  ontologyId  String   @map("ontology_id") @db.Uuid
+  // Stable identity of a finding across runs
+  fingerprint String   @db.VarChar(64)
+  code        String   @db.VarChar(60)
+  severity    String   @db.VarChar(20)
+  layer       String   @db.VarChar(30)
+  subject     Json     @db.JsonB
+  concepts    String[] @default([])
+  // Fingerprint of the finding that causes this one
+  causedBy    String?  @map("caused_by") @db.VarChar(64)
+  affects     Json     @db.JsonB
+  evidence    Json     @db.JsonB
+  treatment   Json     @db.JsonB
+  firstSeenAt DateTime @map("first_seen_at") @db.Timestamptz
+  // A finding copied from an earlier full run: the run (null once pruned) and
+  // the date it was checked, which is kept
+  carriedFromRunId     String?   @map("carried_from_run_id") @db.Uuid
+  carriedFromCheckedAt DateTime? @map("carried_from_checked_at") @db.Timestamptz
+
+  // Relations
+  run            OntologyDoctorRun  @relation("DoctorRunFindings", fields: [runId], references: [id], onDelete: Cascade)
+  ontology       Ontology           @relation("OntologyDoctorFindings", fields: [ontologyId], references: [id], onDelete: Cascade)
+  carriedFromRun OntologyDoctorRun? @relation("DoctorRunCarriedFindings", fields: [carriedFromRunId], references: [id], onDelete: SetNull)
+
+  @@index([runId, severity])
+  @@index([ontologyId, fingerprint])
+  // Pruning a run clears the references to it
+  @@index([carriedFromRunId])
+  @@map("ontology_doctor_findings")
+}
+
+// A finding a person snoozed; matched to later runs by fingerprint
+model OntologyDoctorAcknowledgement {
+  id                   String   @id @default(uuid()) @db.Uuid
+  ontologyId           String   @map("ontology_id") @db.Uuid
+  fingerprint          String   @db.VarChar(64)
+  snoozedUntil         DateTime @map("snoozed_until") @db.Timestamptz
+  acknowledgedByUserId String?  @map("acknowledged_by_user_id") @db.Uuid
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  // Relations
+  ontology           Ontology @relation("OntologyDoctorAcknowledgements", fields: [ontologyId], references: [id], onDelete: Cascade)
+  acknowledgedByUser User?    @relation("UserDoctorAcknowledgements", fields: [acknowledgedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([ontologyId, fingerprint])
+  @@map("ontology_doctor_acknowledgements")
+}
+
+// Per-ontology check-up switches; a missing row means these defaults
+model OntologyDoctorSchedule {
+  ontologyId      String   @id @map("ontology_id") @db.Uuid
+  quickEnabled    Boolean  @default(true) @map("quick_enabled")
+  fullEnabled     Boolean  @default(false) @map("full_enabled")
+  onChangeEnabled Boolean  @default(true) @map("on_change_enabled")
+  emailEnabled    Boolean  @default(false) @map("email_enabled")
+  updatedByUserId String?  @map("updated_by_user_id") @db.Uuid
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  ontology      Ontology @relation("OntologyDoctorSchedule", fields: [ontologyId], references: [id], onDelete: Cascade)
+  updatedByUser User?    @relation("UserDoctorSchedules", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+
+  @@map("ontology_doctor_schedules")
 }
 
 // =============================================================================
