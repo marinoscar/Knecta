@@ -506,6 +506,8 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     const updated = await this.prisma.benchmarkSuiteInstall.update({
       where: { id: row.id },
       data: {
+        // A restore reloads the current pack, so it records that pack's version
+        suiteVersion: String(manifest.version),
         status: 'ready',
         dataFingerprint,
         factoryModelHash: hashSemanticModel(gold),
