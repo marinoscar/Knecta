@@ -80,11 +80,11 @@ import {
   type ElementPage,
   type ModelElement,
 } from '../../../services/semanticModelElements';
-import type { SemanticModelLastRun } from '../../../types';
+import type { SemanticModelLastRun, SemanticModelSource } from '../../../types';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useBreakpoint, useConfirm, type Column } from '../../../ui';
 import { CodeText, ReviewStatusChip, decisionMessage } from './ReviewParts';
 import { DatasetDetail, type FailedTable } from './DatasetDetail';
-import { DatasetEditor, FieldEditor, type ModelSource } from '../authoring/dataset';
+import { DatasetEditor, FieldEditor, modelSourceOfDataset, type ModelSource } from '../authoring/dataset';
 import { fieldNames } from '../authoring/dataset/datasetDraft';
 import type { SaveOutcome } from '../authoring';
 import type { StoredElement } from '../authoring/storedElement';
@@ -99,6 +99,7 @@ import { MAX_BULK_SYNONYM_FIELDS } from '../../../services/semanticModelBulkSyno
 import { FieldPanel } from './FieldPanel';
 import { datasetDomain, fieldSourceColumn, findDataset, findField, isKeyField } from './datasetDocument';
 import { RemapFieldDialog } from '../RemapFieldDialog';
+import { datasetOfTable, datasetSourceLabel, scopeLabel, severalSources, tableId, tableRequest } from '../modelSources';
 import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
 import type { RegenerationTarget } from '../regeneration/RegenerateDialog';
 
@@ -129,6 +130,8 @@ export interface DatasetsReviewTabProps {
   waitingCount?: number | null;
   /** #623: where the model's tables are; null when its connection is gone. */
   source?: ModelSource | null;
+  /** #647: every source of the model; with several, a dataset says which connection it is on. */
+  sources?: readonly SemanticModelSource[];
   /** #623: opens "Add dataset"; the page owns that dialog. */
   onAddDataset?: () => void;
 }
@@ -161,6 +164,15 @@ function Pager({ page, label, onChange, large }: { page: ElementPage; label: str
   );
 }
 
+/** The connection of a dataset under its name in the list. */
+function ListSource({ label }: { label: string }) {
+  return (
+    <Typography component="span" variant="caption" color="text.secondary" noWrap title={`Connection: ${label}`} sx={{ display: 'block' }}>
+      {label}
+    </Typography>
+  );
+}
+
 export function DatasetsReviewTab({
   modelId,
   document,
@@ -174,6 +186,7 @@ export function DatasetsReviewTab({
   onReload,
   waitingCount = null,
   source = null,
+  sources,
   onAddDataset,
 }: DatasetsReviewTabProps) {
   const theme = useTheme();
@@ -224,7 +237,14 @@ export function DatasetsReviewTab({
   const coverage = useMemo(() => synonymCoverage(document), [document]);
 
   const failedTables: FailedTable[] = useMemo(() => outstanding ?? lastRun?.failedTables ?? [], [outstanding, lastRun]);
-  const failedByName = useMemo(() => new Map(failedTables.map((t) => [tableName(t.table), t])), [failedTables]);
+  const several = severalSources(sources);
+  /** Failed tables by the dataset they are of. Two connections can have a table of the same name. */
+  const failedByName = useMemo(
+    () => new Map(failedTables.map((t) => [several ? (datasetOfTable(document, t, sources) ?? tableId(t)) : tableName(t.table), t])),
+    [failedTables, several, sources, document],
+  );
+  /** What opens a failed table that has no dataset. */
+  const failedKey = useCallback((t: FailedTable) => (several ? tableId(t) : tableName(t.table)), [several]);
 
   const setDirty = useCallback((d: boolean) => {
     dirty.current = d;
@@ -299,12 +319,12 @@ export function DatasetsReviewTab({
 
   // Failed tables the model has no dataset for, listed under the datasets (first page, no search)
   const failedOnly = useMemo(
-    () => (q || dsPage !== 1 ? [] : failedTables.filter((t) => !findDataset(document, tableName(t.table)))),
-    [q, dsPage, failedTables, document],
+    () => (q || dsPage !== 1 ? [] : failedTables.filter((t) => (several ? !datasetOfTable(document, t, sources) : !findDataset(document, tableName(t.table))))),
+    [q, dsPage, failedTables, document, several, sources],
   );
 
   // The open dataset: the address, else the first of the list (not on a phone, where the list is a screen of its own)
-  const datasetKey = datasetParam ?? (isPhone ? null : datasets?.items[0]?.key ?? failedOnly[0]?.table ?? null);
+  const datasetKey = datasetParam ?? (isPhone ? null : datasets?.items[0]?.key ?? (failedOnly[0] && (several ? tableId(failedOnly[0]) : failedOnly[0].table)) ?? null);
   const failedSelected = datasetKey ? failedByName.get(datasetKey) ?? failedTables.find((t) => t.table === datasetKey) ?? null : null;
 
   // Its review row: from the page, else asked for on its own
@@ -425,6 +445,9 @@ export function DatasetsReviewTab({
   };
 
   const datasetFragment = datasetKey ? findDataset(document, datasetKey) : null;
+  /** The connection of a dataset in words; null with one source. */
+  const sourceOf = (key: string) => datasetSourceLabel(findDataset(document, key), sources);
+  const editorSource = several && editingDataset ? modelSourceOfDataset(editingDataset.fragment, sources) : source;
   const fieldColumns: Column<ModelElement>[] = [
     {
       key: 'field',
@@ -676,15 +699,20 @@ export function DatasetsReviewTab({
                   sx={{ minWidth: 0 }}
                   primaryTypographyProps={{ noWrap: true, sx: { fontFamily: 'monospace' }, color: d.key === datasetKey ? 'primary' : undefined }}
                   secondary={
-                    datasetDomain(document, d.key) ? (
-                      <Chip
-                        component="span"
-                        size="small"
-                        variant="outlined"
-                        label={datasetDomain(document, d.key)}
-                        title={`Domain: ${datasetDomain(document, d.key)}`}
-                        sx={{ height: 20, maxWidth: '100%', mt: 0.25 }}
-                      />
+                    datasetDomain(document, d.key) || sourceOf(d.key) ? (
+                      <>
+                        {sourceOf(d.key) && <ListSource label={sourceOf(d.key)!} />}
+                        {datasetDomain(document, d.key) && (
+                          <Chip
+                            component="span"
+                            size="small"
+                            variant="outlined"
+                            label={datasetDomain(document, d.key)}
+                            title={`Domain: ${datasetDomain(document, d.key)}`}
+                            sx={{ height: 20, maxWidth: '100%', mt: 0.25 }}
+                          />
+                        )}
+                      </>
                     ) : undefined
                   }
                   secondaryTypographyProps={{ component: 'span', sx: { display: 'block', minWidth: 0 } }}
@@ -696,12 +724,19 @@ export function DatasetsReviewTab({
             ))}
             {failedOnly.map((t) => (
               <ListItemButton
-                key={`failed:${t.table}`}
-                selected={t.table === datasetKey || tableName(t.table) === datasetKey}
-                onClick={() => void openDataset(tableName(t.table))}
+                key={`failed:${tableId(t)}`}
+                selected={t.table === datasetKey || failedKey(t) === datasetKey}
+                onClick={() => void openDataset(failedKey(t))}
                 sx={{ minHeight: 44, borderRadius: 1, gap: 1 }}
               >
-                <ListItemText primary={tableName(t.table)} title={t.table} sx={{ minWidth: 0 }} primaryTypographyProps={{ noWrap: true, sx: { fontFamily: 'monospace' } }} />
+                <ListItemText
+                  primary={tableName(t.table)}
+                  title={t.table}
+                  sx={{ minWidth: 0 }}
+                  primaryTypographyProps={{ noWrap: true, sx: { fontFamily: 'monospace' } }}
+                  secondary={several && scopeLabel(t, sources) ? <ListSource label={scopeLabel(t, sources)!} /> : undefined}
+                  secondaryTypographyProps={{ component: 'span', sx: { display: 'block', minWidth: 0 } }}
+                />
                 <Box sx={{ flexShrink: 0 }}>
                   <DatasetChip element={null} failed />
                 </Box>
@@ -773,11 +808,12 @@ export function DatasetsReviewTab({
         modelId={modelId}
         element={selectedRow}
         failed={failedSelected}
+        connection={failedSelected && !datasetFragment ? scopeLabel(failedSelected, sources) : sourceOf(datasetKey)}
         canWrite={canWrite}
         onEdit={() => void openEditor(() => void editDataset(datasetKey))}
         canGenerate={canGenerate && !!onRegenerate}
         onRegenerate={() => onRegenerate?.({ scope: 'datasets', datasets: [datasetKey] })}
-        onRetry={failedSelected ? () => onRegenerate?.({ scope: 'failed_tables', tables: [failedSelected.table] }) : undefined}
+        onRetry={failedSelected ? () => onRegenerate?.({ scope: 'failed_tables', tables: [tableRequest(failedSelected, sources)] }) : undefined}
         onAcceptAll={datasetInModel ? () => void openAcceptAll('dataset') : undefined}
         acceptAllCount={selectedRow?.reviewCounts?.needs_review ?? null}
         onReopen={selectedRow && selectedRow.key === datasetKey ? () => void reopenDataset(selectedRow) : undefined}
@@ -884,7 +920,7 @@ export function DatasetsReviewTab({
           modelId={modelId}
           modelVersion={modelVersion}
           document={document}
-          source={source}
+          source={editorSource}
           opened={editingDataset}
           canWrite={canWrite}
           onSaved={(outcome) => {

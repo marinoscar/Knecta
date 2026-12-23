@@ -580,3 +580,27 @@ describe('DatasetsReviewTab', () => {
     expect(within(table).getAllByRole('row')[3]).toHaveTextContent('New version available');
   });
 });
+
+/** #647: a dataset says which connection it is on, only when there are several. */
+describe('connection of a dataset', () => {
+  const sales = { key: 'sales', connectionId: 'c-1', connectionName: 'Sales Postgres', dbType: 'postgresql', databaseName: 'retail' };
+  const ops = { key: 'ops', connectionId: 'c-2', connectionName: 'Operations Snowflake', dbType: 'snowflake', databaseName: 'OPS' };
+
+  it('names it with several connections', async () => {
+    mockViewportWidth(1440);
+    serve();
+    renderTab({ sources: [sales, ops] }, `/semantic-models/${MODEL}/datasets?dataset=orders`);
+    const detail = await screen.findByRole('region', { name: 'orders' });
+    expect(within(detail).getByText('Connection')).toBeInTheDocument();
+    expect(within(detail).getByText('Sales Postgres')).toBeInTheDocument();
+  });
+
+  it('shows nothing about it with one', async () => {
+    mockViewportWidth(1440);
+    serve();
+    renderTab({ sources: [sales] }, `/semantic-models/${MODEL}/datasets?dataset=orders`);
+    const detail = await screen.findByRole('region', { name: 'orders' });
+    expect(within(detail).queryByText('Connection')).not.toBeInTheDocument();
+    expect(within(detail).queryByText('Sales Postgres')).not.toBeInTheDocument();
+  });
+});
