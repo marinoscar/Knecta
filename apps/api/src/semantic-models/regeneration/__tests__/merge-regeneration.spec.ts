@@ -227,7 +227,7 @@ describe('alignGeneratedNames and fieldColumn', () => {
 
   it('reads the column of a plain field and none of a computed one', () => {
     expect(fieldColumn(field('Amount'))).toBe('amount');
-    expect(fieldColumn({ name: 'x', expression: expr('"Order Id"') })).toBeNull();
+    expect(fieldColumn({ name: 'x', expression: expr('"Order Id"') })).toBe('order id');
     expect(fieldColumn({ name: 'total', expression: expr('price * qty') })).toBeNull();
     expect(fieldColumn({ name: 'bare' })).toBe('bare');
   });
