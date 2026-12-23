@@ -675,7 +675,8 @@ describe('NewBenchmarkPage', () => {
       expect(screen.getByText(/Needs at least 5 active verified queries/)).toBeInTheDocument();
 
       await user.click(screen.getByRole('radio', { name: /Sales ontology/ }));
-      expect(await screen.findByRole('checkbox', { name: /verified/ }, WAIT)).toBeChecked();
+      const verified = await screen.findByRole('checkbox', { name: /verified/ }, WAIT);
+      await waitFor(() => expect(verified).toBeChecked(), WAIT);
       expect(screen.getByText('12 of 12 questions')).toBeInTheDocument();
       await waitFor(() => expect(lastEstimateBody()).toMatchObject({ suite: `ontology:${ONTOLOGY_ID}`, arms: [{ semantics: 'gold' }] }), WAIT);
       // No detail route for an ontology suite.
@@ -696,7 +697,9 @@ describe('NewBenchmarkPage', () => {
     it('preselects an ontology suite from ?suite=', async () => {
       vi.mocked(getOntologyBenchmarkSuites).mockResolvedValue([ontologySuite()]);
       visit({ route: `/admin/settings/benchmarks/new?suite=${encodeURIComponent(`ontology:${ONTOLOGY_ID}`)}` });
-      expect(await screen.findByRole('checkbox', { name: /verified/ }, WAIT)).toBeChecked();
+      // The category box renders before the page's effect ticks it: wait for the checked state.
+      const verified = await screen.findByRole('checkbox', { name: /verified/ }, WAIT);
+      await waitFor(() => expect(verified).toBeChecked(), WAIT);
       expect(screen.getByRole('radio', { name: /Sales ontology/ })).toBeChecked();
     });
   });
