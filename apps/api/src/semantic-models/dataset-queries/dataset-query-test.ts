@@ -151,14 +151,46 @@ export function columnNameProblems(names: readonly string[]): DatasetQueryTestPr
 
 // ─── Rows ────────────────────────────────────────────────────────────────────
 
-/** A value as JSON can carry it. Binary data is not returned. */
-function jsonValue(value: unknown): unknown {
+export const BINARY_VALUE = '[binary]';
+/** In place of a value nested deeper than `MAX_VALUE_DEPTH`, or one that holds itself. */
+export const NESTED_VALUE = '[nested]';
+const MAX_VALUE_DEPTH = 32;
+
+/**
+ * A value as JSON can carry it, at any depth: a list or a struct of a file
+ * connection can hold a bigint, a date or bytes like a plain column does.
+ * Binary data is not returned.
+ */
+function jsonValue(value: unknown, ancestors: object[] = []): unknown {
   if (value === null || value === undefined) return null;
   if (typeof value === 'bigint') return value.toString();
   if (typeof value === 'number') return Number.isFinite(value) ? value : String(value);
+  if (typeof value === 'function' || typeof value === 'symbol') return null;
+  if (typeof value !== 'object') return value;
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString();
-  if (value instanceof Uint8Array) return '[binary]';
-  return value;
+  if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return BINARY_VALUE;
+  if (ancestors.length >= MAX_VALUE_DEPTH || ancestors.includes(value)) return NESTED_VALUE;
+  const inside = [...ancestors, value];
+  if (Array.isArray(value)) return value.map((item) => jsonValue(item, inside));
+  if (value instanceof Map) {
+    return [...value.entries()].map(([key, item]) => ({ key: jsonValue(key, inside), value: jsonValue(item, inside) }));
+  }
+  if (value instanceof Set) return [...value].map((item) => jsonValue(item, inside));
+  const toJSON = (value as { toJSON?: unknown }).toJSON;
+  if (typeof toJSON === 'function') {
+    // What the value says it is in JSON (a decimal, an interval), converted like any other
+    try {
+      return jsonValue(toJSON.call(value), inside);
+    } catch {
+      return null;
+    }
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    // Defined, not assigned: a key of the data named `__proto__` stays a key
+    Object.defineProperty(out, key, { value: jsonValue(item, inside), enumerable: true, writable: true, configurable: true });
+  }
+  return out;
 }
 
 /**
@@ -209,36 +241,86 @@ function lastName(reference: string): string {
   return /[^.]*$/.exec(reference)?.[0] ?? reference;
 }
 
+/** PostgreSQL's SQLSTATE codes the test tells apart. */
+const UNDEFINED_COLUMN = '42703';
+const UNDEFINED_TABLE = '42P01';
+const READ_ONLY_TRANSACTION = '25006';
+/** Snowflake's error number of "invalid identifier" (`000904`). */
+const SNOWFLAKE_INVALID_IDENTIFIER = 904;
+
+/** Whether the engine's own code says the statement names a column it does not know. */
+function isUndefinedColumnCode(engineCode: string | undefined): boolean {
+  if (!engineCode) return false;
+  return engineCode === UNDEFINED_COLUMN || (/^\d{1,6}$/.test(engineCode) && Number(engineCode) === SNOWFLAKE_INVALID_IDENTIFIER);
+}
+
+// PostgreSQL: column "emial" does not exist / column c.emial does not exist
+const PG_UNKNOWN_COLUMN = /column (?:"((?:[^"]|"")+)"|([^\s"]+)) does not exist/;
+// Snowflake: invalid identifier 'C.EMIAL'
+const SNOWFLAKE_UNKNOWN_COLUMN = /invalid identifier '([^']+)'/i;
 /**
- * The column a database says it does not know, read out of its message. Only
- * a name the query itself holds is returned: the message is the database's
- * text and is not trusted to hold nothing else.
+ * Without an engine code only the message is left, and a message can quote a
+ * row value (a cast failure does). It is believed only where the database
+ * itself speaks: at its start, in the engine's own form of this one error.
  */
-function unknownColumnIn(message: string, sql: string): string | undefined {
-  const found =
-    // PostgreSQL: column "emial" does not exist / column c.emial does not exist
-    /column (?:"((?:[^"]|"")+)"|([^\s"]+)) does not exist/.exec(message) ??
-    // Snowflake: invalid identifier 'C.EMIAL'
-    /invalid identifier '([^']+)'/i.exec(message) ??
-    // DuckDB: Referenced column "emial" not found in FROM clause
-    /Referenced column "([^"]+)" not found/.exec(message);
+const UNCODED_UNKNOWN_COLUMN = [
+  /^(?:ERROR:\s*)?column (?:"((?:[^"]|"")+)"|([^\s"]+)) does not exist/,
+  /^SQL compilation error:[^'"]*\binvalid identifier '([^']+)'/i,
+  // DuckDB: Binder Error: Referenced column "emial" not found in FROM clause
+  /^Binder Error: Referenced column "([^"]+)" not found/,
+];
+
+/**
+ * The column a database says it does not know, read out of its message, and
+ * whether the database said so at all. The engine's code decides where it
+ * gives one (PostgreSQL's SQLSTATE 42703, Snowflake's 000904): under any
+ * other code the message is about something else and may quote a row value,
+ * so it is not read. Only a name the query itself holds is returned: the
+ * message is the database's text and is not trusted to hold nothing else.
+ */
+function unknownColumnIn(message: string, sql: string, engineCode: string | undefined): { unknown: boolean; name?: string } {
+  let found: RegExpExecArray | null = null;
+  if (engineCode) {
+    if (!isUndefinedColumnCode(engineCode)) return { unknown: false };
+    found = (engineCode === UNDEFINED_COLUMN ? PG_UNKNOWN_COLUMN : SNOWFLAKE_UNKNOWN_COLUMN).exec(message);
+  } else {
+    for (const pattern of UNCODED_UNKNOWN_COLUMN) {
+      found = pattern.exec(message);
+      if (found) break;
+    }
+    if (!found) return { unknown: false };
+  }
   const raw = found?.[1] ?? found?.[2];
-  if (!raw) return undefined;
+  if (!raw) return { unknown: true };
   const name = lastName(raw.split('"').join(''));
-  if (!IDENTIFIER.test(name)) return undefined;
+  if (!IDENTIFIER.test(name)) return { unknown: true };
   const at = sql.toLowerCase().indexOf(name.toLowerCase());
   // As the query writes it, so a name the engine folded to upper case reads as typed
-  return at < 0 ? undefined : sql.slice(at, at + name.length);
+  return at < 0 ? { unknown: true } : { unknown: true, name: sql.slice(at, at + name.length) };
+}
+
+/**
+ * The offset in UTF-16 units, as JavaScript and the editor count, of an
+ * offset in characters (code points), as PostgreSQL counts: a character
+ * outside the basic plane (an emoji) is one character and two units.
+ */
+function utf16Offset(text: string, codePoints: number): number {
+  let units = 0;
+  for (let seen = 0; seen < codePoints && units < text.length; seen += 1) {
+    units += text.codePointAt(units)! > 0xffff ? 2 : 1;
+  }
+  return units;
 }
 
 /**
  * Where in the statement that was sent the database places the error, as an
- * offset from 0: PostgreSQL's `position` (from 1), or Snowflake's "error line
+ * offset from 0 in UTF-16 units: PostgreSQL's `position` (from 1, in
+ * characters), or Snowflake's "error line
  * L at position P" (line from 1, position from 0).
  */
 function sentOffsetOf(error: unknown, sent: string): number | null {
   const position = Number((error as { position?: unknown } | null)?.position);
-  if (Number.isInteger(position) && position > 0) return position - 1;
+  if (Number.isInteger(position) && position > 0) return utf16Offset(sent, position - 1);
   const message = (error as { message?: unknown } | null)?.message;
   const found = typeof message === 'string' ? /error line (\d+) at position (\d+)/i.exec(message) : null;
   return found ? offsetOfLine(sent, Number(found[1]), Number(found[2])) : null;
@@ -254,11 +336,6 @@ export interface SentStatement {
   bodyLength: number;
 }
 
-/** PostgreSQL's SQLSTATE codes the test tells apart. */
-const UNDEFINED_COLUMN = '42703';
-const UNDEFINED_TABLE = '42P01';
-const READ_ONLY_TRANSACTION = '25006';
-
 /**
  * The problem of a statement the database refused (`failure.class` is `sql`):
  * a code, the position in the person's query when the database gave one, and
@@ -272,9 +349,9 @@ export function problemOfSqlError(error: unknown, failure: WarehouseFailure, sql
   const place = at ? { line: at.line, column: at.column } : {};
 
   if (failure.engineCode === READ_ONLY_TRANSACTION) return { code: TEST_PROBLEM_CODES.writeRefused, ...place };
-  const columnName = unknownColumnIn(message, sql);
-  if (failure.engineCode === UNDEFINED_COLUMN || columnName) {
-    return { code: TEST_PROBLEM_CODES.unknownColumn, ...place, ...(columnName ? { columnName } : {}) };
+  const column = unknownColumnIn(message, sql, failure.engineCode);
+  if (column.unknown) {
+    return { code: TEST_PROBLEM_CODES.unknownColumn, ...place, ...(column.name ? { columnName: column.name } : {}) };
   }
   if (failure.engineCode === UNDEFINED_TABLE) return { code: TEST_PROBLEM_CODES.unknownTable, ...place };
   return { code: TEST_PROBLEM_CODES.queryFailed, ...place, ...(failure.engineCode ? { engineCode: failure.engineCode } : {}) };
