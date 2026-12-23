@@ -6,6 +6,7 @@ import {
   guardsSettingsSchema,
   mergeGuardSettings,
   dataAgentSettingsSchema,
+  DIAGNOSTICS_RETENTION_DAYS_DEFAULT,
   dataAgentSettingsPatchSchema,
   mcpSettingsSchema,
   benchmarksSettingsSchema,
@@ -80,7 +81,6 @@ const guards = {
 };
 
 const research = {
-  enabled: false,
   maxSubQuestions: 8,
   maxQueries: 20,
   maxLlmCalls: 40,
@@ -92,7 +92,7 @@ const research = {
 };
 
 describe('dataAgent research settings (epic #333, DA4.8)', () => {
-  it('defaults every key, off by default', () => {
+  it('defaults every key; there is no on/off switch (#540)', () => {
     expect(researchSettingsSchema.parse({})).toEqual(research);
     expect(DEFAULT_RESEARCH_SETTINGS).toEqual(research);
     expect(resolveDataAgentSettings(undefined).research).toEqual(research);
@@ -120,11 +120,23 @@ describe('dataAgent research settings (epic #333, DA4.8)', () => {
   it('accepts the range ends; integers stay integers', () => {
     expect(researchSettingsSchema.safeParse({ maxSubQuestions: 1, maxLlmCalls: 200, budgetUsd: 0.05, intermediateRowCap: 50000 }).success).toBe(true);
     expect(researchSettingsSchema.safeParse({ maxQueries: 2.5 }).success).toBe(false);
-    expect(researchSettingsSchema.safeParse({ enabled: 'yes' }).success).toBe(false);
   });
 
   it('the patch schema accepts one key without filling defaults', () => {
-    expect(dataAgentSettingsPatchSchema.parse({ research: { enabled: true } }).research).toEqual({ enabled: true });
+    expect(dataAgentSettingsPatchSchema.parse({ research: { maxQueries: 5 } }).research).toEqual({ maxQueries: 5 });
+  });
+
+  it('accepts and strips a leftover enabled key, in the full and patch schemas (#540)', () => {
+    for (const leftover of [false, true, 'yes', null]) {
+      const stored = { research: { enabled: leftover, maxQueries: 5 }, fastPath: { enabled: false } };
+
+      expect(researchSettingsSchema.parse({ enabled: leftover })).toEqual(research);
+      const resolved = resolveDataAgentSettings(stored);
+      expect(resolved.research).toEqual({ ...research, maxQueries: 5 });
+      // The rest of the block is read, not replaced by the defaults
+      expect(resolved.fastPath.enabled).toBe(false);
+      expect(dataAgentSettingsPatchSchema.parse(stored).research).toEqual({ maxQueries: 5 });
+    }
   });
 });
 
@@ -145,11 +157,12 @@ describe('dataAgent settings schema (DA2.6)', () => {
     suggestions: { enabled: true },
     fastPath: { enabled: true },
     guards,
-    businessOntology: { enabled: false },
     research,
     // DA5.1 (#471)
     activity,
     llm: { callTimeoutSeconds: 120 },
+    // DIAG.3 (#517), DIAG.5 (#519)
+    diagnostics: { enabled: true, retentionDays: 90 },
   };
 
   it('fills defaults, and old settings rows without dataAgent still parse', () => {
@@ -163,10 +176,10 @@ describe('dataAgent settings schema (DA2.6)', () => {
       suggestions: { enabled: true },
       fastPath: { enabled: true },
       guards,
-      businessOntology: { enabled: false },
       research,
       activity,
       llm: { callTimeoutSeconds: 120 },
+      diagnostics: { enabled: true, retentionDays: 90 },
     });
     expect(systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {} }).dataAgent).toBeUndefined();
   });
@@ -191,19 +204,29 @@ describe('dataAgent settings schema (DA2.6)', () => {
       suggestions: { enabled: true },
       fastPath: { enabled: true },
       guards,
-      businessOntology: { enabled: false },
       research,
       activity,
       llm: { callTimeoutSeconds: 120 },
+      diagnostics: { enabled: true, retentionDays: 90 },
     });
     expect(() => dataAgentSettingsSchema.parse({ grounding: { maxDatasets: 51 } })).toThrow();
     expect(() => dataAgentSettingsSchema.parse({ verifiedQueries: { threshold: 1.5 } })).toThrow();
   });
 
-  it('holds the business ontology switch, off by default (BO.13)', () => {
-    expect(resolveDataAgentSettings(undefined).businessOntology.enabled).toBe(false);
-    expect(resolveDataAgentSettings({ businessOntology: { enabled: true } }).businessOntology.enabled).toBe(true);
-    expect(() => dataAgentSettingsSchema.parse({ businessOntology: { enabled: 'yes' } })).toThrow();
+  it('accepts and strips a leftover businessOntology key, in the full and patch schemas (#538)', () => {
+    for (const leftover of [{ enabled: false }, { enabled: true }, { enabled: 'yes' }]) {
+      const dataAgent = { fastPath: { enabled: false }, businessOntology: leftover };
+
+      const full = dataAgentSettingsSchema.parse(dataAgent);
+      const patch = dataAgentSettingsPatchSchema.parse(dataAgent);
+      const system = systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {}, dataAgent });
+
+      expect(full).not.toHaveProperty('businessOntology');
+      expect(patch).toEqual({ fastPath: { enabled: false } });
+      expect(system.dataAgent).not.toHaveProperty('businessOntology');
+      // The rest of a stored row is kept, not replaced by the defaults
+      expect(resolveDataAgentSettings(dataAgent)).toEqual({ ...defaults, fastPath: { enabled: false } });
+    }
   });
 
   it('holds the fast path switch, on by default (DA2.13)', () => {
@@ -453,5 +476,62 @@ describe('dataAgent activity and model call time limit settings (DA5.1, #471)', 
       reasoningSummary: { enabled: true },
     });
     expect(dataAgentSettingsPatchSchema.parse({ llm: { callTimeoutSeconds: 0 } }).llm).toEqual({ callTimeoutSeconds: 0 });
+  });
+});
+
+describe('dataAgent.diagnostics settings (DIAG.3, #517)', () => {
+  it('is on by default, also for a stored block that predates the key', () => {
+    expect(resolveDataAgentSettings(undefined).diagnostics).toEqual({ enabled: true, retentionDays: 90 });
+    expect(resolveDataAgentSettings({ grounding: { maxDatasets: 5 } }).diagnostics).toEqual({ enabled: true, retentionDays: 90 });
+  });
+
+  it('keeps a stored switch-off', () => {
+    expect(resolveDataAgentSettings({ diagnostics: { enabled: false } }).diagnostics).toEqual({ enabled: false, retentionDays: 90 });
+    expect(dataAgentSettingsSchema.parse({ diagnostics: { enabled: false } }).diagnostics).toEqual({
+      enabled: false,
+      retentionDays: 90,
+    });
+  });
+
+  it('PATCH accepts the block, adds no default to an empty one and rejects a non-boolean', () => {
+    expect(dataAgentSettingsPatchSchema.parse({ diagnostics: { enabled: false } })).toEqual({
+      diagnostics: { enabled: false },
+    });
+    expect(dataAgentSettingsPatchSchema.parse({ diagnostics: {} })).toEqual({ diagnostics: {} });
+    expect(dataAgentSettingsPatchSchema.safeParse({ diagnostics: { enabled: 'no' } }).success).toBe(false);
+  });
+});
+
+describe('dataAgent.diagnostics.retentionDays (DIAG.5, #519)', () => {
+  const stored = (retentionDays: unknown) => dataAgentSettingsSchema.safeParse({ diagnostics: { retentionDays } });
+  const patch = (retentionDays: unknown) => dataAgentSettingsPatchSchema.safeParse({ diagnostics: { retentionDays } });
+
+  it('defaults to 90, also for a stored block that only has the switch', () => {
+    expect(resolveDataAgentSettings(undefined).diagnostics.retentionDays).toBe(90);
+    expect(dataAgentSettingsSchema.parse({ diagnostics: { enabled: false } }).diagnostics.retentionDays).toBe(90);
+    expect(DIAGNOSTICS_RETENTION_DAYS_DEFAULT).toBe(90);
+  });
+
+  it.each([0, 7, 90, 3650])('accepts %s in the stored and the patch schema', (days) => {
+    expect(stored(days).success).toBe(true);
+    expect(patch(days).success).toBe(true);
+    expect(resolveDataAgentSettings({ diagnostics: { retentionDays: days } }).diagnostics.retentionDays).toBe(days);
+  });
+
+  it.each([1, 6, 3651, -1, -90, 7.5, 90.1, '90', null, Number.NaN, Number.POSITIVE_INFINITY])(
+    'rejects %s in the stored and the patch schema',
+    (days) => {
+      expect(stored(days).success).toBe(false);
+      expect(patch(days).success).toBe(false);
+    },
+  );
+
+  it('PATCH keeps only what was sent: no default is added', () => {
+    expect(dataAgentSettingsPatchSchema.parse({ diagnostics: { retentionDays: 0 } })).toEqual({
+      diagnostics: { retentionDays: 0 },
+    });
+    expect(dataAgentSettingsPatchSchema.parse({ diagnostics: { enabled: true } })).toEqual({
+      diagnostics: { enabled: true },
+    });
   });
 });

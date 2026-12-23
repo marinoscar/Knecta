@@ -438,4 +438,117 @@ describe('useOntologies', () => {
       expect(result.current.ontologies).toBeDefined();
     });
   });
+
+  describe('Silent refresh', () => {
+    const row = (name: string, status: Ontology['status'] = 'ready') => ({ id: name, name, status });
+    const listBody = (...items: ReturnType<typeof row>[]) => ({
+      data: { items, total: items.length, page: 1, pageSize: 20, totalPages: 1 },
+    });
+
+    /** A response the test releases when it chooses. */
+    const gate = () => {
+      let release: () => void = () => undefined;
+      const wait = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return { wait, release };
+    };
+
+    /** Each GET of the list takes the next answer. */
+    const answers = (...queue: (() => Response | Promise<Response>)[]) => {
+      server.use(http.get('*/api/ontologies', () => queue.shift()!()));
+    };
+
+    const ok = (...items: ReturnType<typeof row>[]) => () => HttpResponse.json(listBody(...items));
+    const fail = () => new HttpResponse(null, { status: 500 });
+    const after = (wait: Promise<void>, answer: () => Response) => async () => {
+      await wait;
+      return answer();
+    };
+
+    const names = (items: Ontology[]) => items.map((o) => o.name);
+
+    it('keeps isLoading false and replaces the rows', async () => {
+      const second = gate();
+      answers(ok(row('Ventas de Lucía', 'creating')), after(second.wait, ok(row('Ventas de Lucía'))));
+      const { result } = renderHook(() => useOntologies());
+      await act(() => result.current.fetchOntologies());
+
+      let pending: Promise<void>;
+      act(() => {
+        pending = result.current.fetchOntologies(undefined, { silent: true });
+      });
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.ontologies[0].status).toBe('creating');
+
+      await act(async () => {
+        second.release();
+        await pending;
+      });
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.ontologies[0].status).toBe('ready');
+    });
+
+    it('keeps the rows and sets no error when it fails', async () => {
+      answers(ok(row('Compras de Javier', 'creating')), fail);
+      const { result } = renderHook(() => useOntologies());
+      await act(() => result.current.fetchOntologies());
+
+      await act(() => result.current.fetchOntologies(undefined, { silent: true }));
+
+      expect(names(result.current.ontologies)).toEqual(['Compras de Javier']);
+      expect(result.current.error).toBeNull();
+      expect(result.current.isLoading).toBe(false);
+    });
+
+    it('keeps the current error when it fails', async () => {
+      answers(fail, fail);
+      const { result } = renderHook(() => useOntologies());
+      await act(() => result.current.fetchOntologies());
+      const error = result.current.error;
+      expect(error).toBeTruthy();
+
+      await act(() => result.current.fetchOntologies(undefined, { silent: true }));
+
+      expect(result.current.error).toBe(error);
+    });
+
+    it('drops an earlier answer that arrives after a later one', async () => {
+      const first = gate();
+      answers(after(first.wait, ok(row('Respuesta antigua', 'creating'))), ok(row('Respuesta nueva')));
+      const { result } = renderHook(() => useOntologies());
+
+      let earlier: Promise<void>;
+      act(() => {
+        earlier = result.current.fetchOntologies(undefined, { silent: true });
+      });
+      await act(() => result.current.fetchOntologies(undefined, { silent: true }));
+      expect(names(result.current.ontologies)).toEqual(['Respuesta nueva']);
+
+      await act(async () => {
+        first.release();
+        await earlier;
+      });
+      expect(names(result.current.ontologies)).toEqual(['Respuesta nueva']);
+    });
+
+    it('ends the loading state when a silent refresh overtakes a visible fetch', async () => {
+      const first = gate();
+      answers(after(first.wait, ok(row('Respuesta antigua'))), ok(row('Respuesta nueva')));
+      const { result } = renderHook(() => useOntologies());
+
+      let visible: Promise<void>;
+      act(() => {
+        visible = result.current.fetchOntologies();
+      });
+      await act(() => result.current.fetchOntologies(undefined, { silent: true }));
+      await act(async () => {
+        first.release();
+        await visible;
+      });
+
+      expect(result.current.isLoading).toBe(false);
+      expect(names(result.current.ontologies)).toEqual(['Respuesta nueva']);
+    });
+  });
 });

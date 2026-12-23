@@ -20,7 +20,7 @@ function makeService(opts: { benchmarks?: any[]; trialsByBenchmark?: Record<stri
   const registry = { load: jest.fn().mockReturnValue({ manifest: { key: 'knecta-fixture' }, questions: QUESTIONS }) };
   const settings = {
     getSettings: jest.fn().mockResolvedValue({
-      dataAgent: { research: { enabled: true, maxLlmCalls: 50, maxDurationSeconds: 400, budgetUsd: 3, ...(opts.research ?? {}) } },
+      dataAgent: { research: { maxLlmCalls: 50, maxDurationSeconds: 400, budgetUsd: 3, ...(opts.research ?? {}) } },
       agentConfigs: {},
       benchmarks: { defaultTrials: 1, defaultBudgetUsd: 20, prices: [] },
     }),

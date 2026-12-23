@@ -289,11 +289,12 @@ The suite page (`/admin/settings/benchmarks/suites/:key`) shows the four layers 
 
 1. Refuses with 409 while a benchmark on the suite is queued or running.
 2. Replaces the semantic model with the pack's gold model, replaces the verified examples, reloads the data, rebuilds the ontology and the value index.
-3. Keeps the ontology id, so existing benchmark results stay linked. Keeps every past benchmark, with the semantics it ran on.
-4. Leaves the **Available in the Data Agent** switch as the owner set it.
-5. Touches nothing outside the suite: no other connection, model, ontology or setting.
-6. Keeps the generated variant (§4.3) unless the body says `{ "removeGenerated": true }`.
-7. Writes an audit event `benchmark.suite_restored`.
+3. Records the pack's version on the install, so a suite installed at an older pack version can start a benchmark again (409 `SUITE_VERSION_MISMATCH` until then).
+4. Keeps the ontology id, so existing benchmark results stay linked. Keeps every past benchmark, with the semantics it ran on.
+5. Leaves the **Available in the Data Agent** switch as the owner set it.
+6. Touches nothing outside the suite: no other connection, model, ontology or setting.
+7. Keeps the generated variant (§4.3) unless the body says `{ "removeGenerated": true }`.
+8. Writes an audit event `benchmark.suite_restored`.
 
 Uninstall (`DELETE /api/benchmarks/suites/:key`) removes the database, connection, model and ontology, and the generated variant's model and ontology; benchmark results are kept and show "suite not installed".
 
@@ -393,7 +394,7 @@ A public pack replaces the `rows` comparison with its publisher's rule (`bird_ex
 
 Result rows of a customer suite are compared in memory and never stored; the trial keeps row counts and the kind of mismatch only. No value is logged or audited.
 
-**Deep research arms (DA4.15, #348).** An arm with `agentMode: deep_research` (stored in `benchmarks.config.arms[]`, absent for standard) answers every trial with the research graph. It is refused on a `schema_only` arm (400 `INVALID_BENCHMARK`, also in the config schema) and, while `dataAgent.research.enabled` is off, at start with 409 `RESEARCH_DISABLED`. A research run takes minutes and many model calls, so (DRD.2, #448) a trial of a research arm gets `max(trialTimeoutSeconds, dataAgent.research.maxDurationSeconds + 60)` seconds (`runner/trial-timeout.ts`): the research run's own wall-time cap plus a minute for the report. The value is computed at start and recorded on the arm as `config.arms[].trialTimeoutSeconds` (absent on standard and schema-only arms, which keep `config.trialTimeoutSeconds`); the benchmark detail's `arms[]` show it. A benchmark started before it was recorded falls back to the research cap in its settings snapshot. Give the benchmark a `budgetUsd` that covers `research.budgetUsd` per research trial; the estimate prices research trials on their own (§13, estimate). No paid research benchmark has run (no key provided).
+**Deep research arms (DA4.15, #348).** An arm with `agentMode: deep_research` (stored in `benchmarks.config.arms[]`, absent for standard) answers every trial with the research graph. It is refused on a `schema_only` arm (400 `INVALID_BENCHMARK`, also in the config schema). A research run takes minutes and many model calls, so (DRD.2, #448) a trial of a research arm gets `max(trialTimeoutSeconds, dataAgent.research.maxDurationSeconds + 60)` seconds (`runner/trial-timeout.ts`): the research run's own wall-time cap plus a minute for the report. The value is computed at start and recorded on the arm as `config.arms[].trialTimeoutSeconds` (absent on standard and schema-only arms, which keep `config.trialTimeoutSeconds`); the benchmark detail's `arms[]` show it. A benchmark started before it was recorded falls back to the research cap in its settings snapshot. Give the benchmark a `budgetUsd` that covers `research.budgetUsd` per research trial; the estimate prices research trials on their own (§13, estimate). No paid research benchmark has run (no key provided).
 
 **Research questions (DA4.17).** A Deep research answer is graded on its report (`metadata.research.report`, `docs/specs/DATA_AGENT_RESEARCH.md`), never on its prose. `rows` compares the reference rows with the result of the **primary finding**: its last statement is re-run on the suite database as the final SQL, and `declared_joins` checks the joins recorded by that finding's sub-question. A report with no primary finding fails `rows` (mismatch kind `no_primary_finding`); a primary finding computed in DuckDB, over earlier findings, cannot be re-run on the suite database and is an `error` (`grader_error`), never a pass. `findings` then counts the answered findings. `expect: partial` expects the outcome `answer` plus the `unanswered` check; answering as if the question were whole fails as `wrong_outcome`. The `research` `cannot_answer` question is graded like any other (`outcome` and `no_sql`).
 
@@ -503,6 +504,8 @@ Top to bottom: status, suite, commit, semantics state; trials, run health, spend
 
 The named checks, reference SQL beside generated SQL with row counts, the context pack and the join path the resolver returned, guard outcomes, the model calls, and the same question across arms and attempts. "Open full trace" opens the trace in a dialog (the Data Agent's traces panel) and needs `data_agent:read` as well, because prompts can hold indexed values. It calls `GET /api/benchmarks/:id/trials/:trialId/traces` (#281), not the Data Agent's owner-only route; each view is audited as `benchmark.trace_viewed` (ids only). A trial whose chat was deleted says "Chat removed" and still renders from the trial row.
 
+**Retention.** Trial traces follow the Data Agent's period, `dataAgent.diagnostics.retentionDays` (default 90 days; `0` keeps them; [DATA_AGENT.md](DATA_AGENT.md#retention)). After it, the trace of a trial is unavailable. The trial traces route says so: an empty list with `meta.purged: true`, `meta.purgedAt` and `meta.retentionDays` (the list can still hold the newest rows of the answer until a later run deletes them). `traceAvailable` and `trace` on the trial detail only say that a chat and message were recorded, so they do not change. Scorecards, trial rows and their copied metrics are not affected.
+
 The trial detail's `grounding` (BM.27, #293) feeds the context pack and join path sections. It is read only from what the trial already stored, the assistant message metadata the agent wrote; the API makes no LLM call and no warehouse query for it, and it carries dataset and relationship names only, never a value:
 
 ```ts
@@ -559,7 +562,7 @@ Permissions: `benchmarks:read` and `benchmarks:run`, Admin only by default. They
 | `GET /api/benchmarks`, `POST /api/benchmarks` | read, run (+ `ontologies:read` for `ontology:<id>`) | List; start (201, status `queued`; 409 `BENCHMARK_RUNNING` when one is live) |
 | `GET /api/benchmarks/:id` | read | Settings, status, progress, spend |
 | `GET /api/benchmarks/:id/trials`, `GET /api/benchmarks/:id/trials/:trialId` | read | Filters: status, verdict, arm, category, question (the web's grid cell sets question and arm). The detail carries `grounding` (§11.5) and `trace` (chat and message ids) only when the caller also has `data_agent:read` |
-| `GET /api/benchmarks/:id/trials/:trialId/traces` | read and `data_agent:read` | The trial's full LLM trace, same shape as the Data Agent traces route (which stays owner-only); 404 when the trial has no chat or its chat's `benchmark_id` is not `:id`; audit event (#281) |
+| `GET /api/benchmarks/:id/trials/:trialId/traces` | read and `data_agent:read` | The trial's full LLM trace, same shape as the Data Agent traces route (which stays owner-only); after the retention period (§11.5), an empty list with `meta.purged`; 404 when the trial has no chat or its chat's `benchmark_id` is not `:id`; audit event (#281) |
 | `GET /api/benchmarks/:id/scorecard` | read | Live or cached |
 | `GET /api/benchmarks/:id/compare?baseline=` | read | §10; 400 `NO_BASELINE`, `INVALID_BASELINE`; 409 `BENCHMARK_SUITE_MISMATCH` |
 | `PATCH /api/benchmarks/:id` | run | `{ baselineId }` (or null): remember a baseline of the same suite and version (§10) |

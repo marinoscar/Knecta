@@ -1,9 +1,11 @@
 /**
- * BO.13 (#215): with `dataAgent.businessOntology.enabled` off (the default),
- * the context pack and every prompt built from it are byte-identical to
- * before the business layer existed, and no business query runs.
+ * BO.13 (#215), #538: grounding always reads the business layer. When it has
+ * nothing to add (an ontology with no concepts and no relationships) or cannot
+ * be read, the context pack and every prompt built from it carry no business
+ * block and are byte-identical to before the business layer existed. Only the
+ * failed read is a warning.
  *
- * The snapshots in `__snapshots__/business-terms-off.spec.ts.snap` were
+ * The snapshots in `__snapshots__/business-terms-absent.spec.ts.snap` were
  * recorded on the code before BO.13 (epic branch at BO.6) and must not change.
  */
 import * as yaml from 'js-yaml';
@@ -20,6 +22,22 @@ import { buildInformationPrompt } from '../utils/information';
 import type { JoinPlanArtifact, PlanArtifact } from '../types';
 
 const ONTOLOGY = 'onto-off';
+const EMPTY_LAYER = { concepts: [], relationships: [] };
+const CLIENT_LAYER = {
+  concepts: [
+    {
+      name: 'Client',
+      type: 'entity',
+      displayName: 'Client',
+      description: 'Someone who buys from the shop.',
+      synonyms: [],
+      status: 'mapped',
+      mapsTo: ['customers'],
+    },
+  ],
+  relationships: [],
+};
+const QUESTION = 'What is revenue by region name for clients?';
 
 const ds = (name: string, fields: string[], synonyms: string[] = []): GroundingCatalogDataset => ({
   name,
@@ -69,15 +87,19 @@ function datasetYaml(name: string): string {
   });
 }
 
-/** Timings vary run to run; everything else must match byte for byte. */
+/**
+ * Timings vary run to run; everything else must match byte for byte. The
+ * diagnostics-only `decisions` (DIAG2.1, #543) are newer than the snapshots
+ * and asserted on their own.
+ */
 function stable(pack: ContextPack): ContextPack {
-  return { ...pack, timings: { embeddingMs: 0, retrievalMs: 0, resolveMs: 0, yamlFetchMs: 0, totalMs: 0 } };
+  const { decisions: _decisions, ...rest } = pack;
+  return { ...rest, timings: { embeddingMs: 0, retrievalMs: 0, resolveMs: 0, yamlFetchMs: 0, totalMs: 0 } };
 }
 
-describe('business layer switched off (BO.13): no change to the pack or any prompt', () => {
+describe('business layer absent (BO.13, #538): no business block in the pack or any prompt', () => {
   let service: GroundingService;
   let businessTerms: any;
-  let settings: any;
 
   beforeEach(() => {
     const neoOntology: any = {
@@ -96,11 +118,11 @@ describe('business layer switched off (BO.13): no change to the pack or any prom
     const embedding: any = { getProvider: () => ({ generateEmbedding: jest.fn().mockResolvedValue([0.1, 0.2]) }) };
     const resolver = new JoinPathResolverService({} as any);
     jest.spyOn(resolver, 'getTopology').mockResolvedValue(TOPOLOGY);
-    settings = { getSettings: jest.fn().mockResolvedValue({ dataAgent: {} }) };
+    const settings: any = { getSettings: jest.fn().mockResolvedValue({}) };
     businessTerms = {
-      loadCatalog: jest.fn(),
-      searchVector: jest.fn(),
-      loadRules: jest.fn(),
+      loadCatalog: jest.fn().mockResolvedValue(EMPTY_LAYER),
+      searchVector: jest.fn().mockResolvedValue(EMPTY_LAYER),
+      loadRules: jest.fn().mockResolvedValue(new Map()),
     };
     service = new (GroundingService as any)(neoOntology, neoVector, embedding, resolver, settings, undefined, undefined, businessTerms);
   });
@@ -143,8 +165,18 @@ describe('business layer switched off (BO.13): no change to the pack or any prom
     return { pack, semanticContext, router, planner, sql, information };
   }
 
-  it('builds the same context pack and prompts as before, without any business query', async () => {
-    const out = await buildAll('What is revenue by region name for clients?');
+  const PROMPTS = ['router', 'planner', 'sql', 'information'] as const;
+
+  function expectNoBusinessBlock(out: Awaited<ReturnType<typeof buildAll>>) {
+    expect(out.pack).not.toHaveProperty('concepts');
+    expect(out.pack).not.toHaveProperty('conceptRelationships');
+    expect(out.pack.timings).not.toHaveProperty('conceptsMs');
+    expect(out.semanticContext).not.toHaveProperty('businessTerms');
+    for (const key of PROMPTS) expect(out[key]).not.toContain('Business terms');
+  }
+
+  it('an ontology with no concepts gives the same context pack and prompts as before, with no warning', async () => {
+    const out = await buildAll(QUESTION);
     expect(stable(out.pack)).toMatchSnapshot('context pack');
     expect(out.semanticContext).toMatchSnapshot('semantic context');
     expect(out.router).toMatchSnapshot('router prompt');
@@ -152,43 +184,53 @@ describe('business layer switched off (BO.13): no change to the pack or any prom
     expect(out.sql).toMatchSnapshot('sql builder prompt');
     expect(out.information).toMatchSnapshot('information prompt');
 
-    expect(out.pack).not.toHaveProperty('concepts');
-    expect(out.pack).not.toHaveProperty('conceptRelationships');
-    expect(businessTerms.loadCatalog).not.toHaveBeenCalled();
+    expectNoBusinessBlock(out);
+    expect(out.pack.decisions).toMatchObject({ concepts: [], matchedConceptCount: 0 });
+    expect(out.pack.warnings).toEqual([]);
+    expect(businessTerms.loadCatalog).toHaveBeenCalledWith(ONTOLOGY);
     expect(businessTerms.searchVector).not.toHaveBeenCalled();
     expect(businessTerms.loadRules).not.toHaveBeenCalled();
   });
 
-  it('switched on, the prompts gain only the Business terms block (the diff of the snapshots)', async () => {
-    const off = await buildAll('What is revenue by region name for clients?');
-    settings.getSettings.mockResolvedValue({ dataAgent: { businessOntology: { enabled: true } } });
-    businessTerms.loadCatalog.mockResolvedValue({
-      concepts: [
-        {
-          name: 'Client',
-          type: 'entity',
-          displayName: 'Client',
-          description: 'Someone who buys from the shop.',
-          synonyms: [],
-          status: 'mapped',
-          mapsTo: ['customers'],
-        },
-      ],
-      relationships: [],
-    });
-    businessTerms.searchVector.mockResolvedValue({ concepts: [], relationships: [] });
-    businessTerms.loadRules.mockResolvedValue(new Map());
-    const on = await buildAll('What is revenue by region name for clients?');
+  it('a failed business read gives the same pack and prompts, plus only the warning', async () => {
+    const empty = await buildAll(QUESTION);
+    businessTerms.loadCatalog.mockRejectedValue(new Error('neo4j down'));
+    const failed = await buildAll(QUESTION);
+
+    expectNoBusinessBlock(failed);
+    expect(empty.pack.warnings).toEqual([]);
+    expect(failed.pack.warnings).toEqual(['business_terms_failed']);
+    expect(stable({ ...failed.pack, warnings: [] })).toEqual(stable(empty.pack));
+    expect(failed.semanticContext).toEqual(empty.semanticContext);
+    for (const key of PROMPTS) expect(failed[key]).toBe(empty[key]);
+  });
+
+  it('a layer with no match gives empty arrays and the same prompts', async () => {
+    const question = 'What is revenue by region name?';
+    const empty = await buildAll(question);
+    businessTerms.loadCatalog.mockResolvedValue(CLIENT_LAYER);
+    const unmatched = await buildAll(question);
+
+    expect(unmatched.pack.concepts).toEqual([]);
+    expect(unmatched.pack.conceptRelationships).toEqual([]);
+    expect(unmatched.pack.warnings).toEqual([]);
+    for (const key of PROMPTS) expect(unmatched[key]).toBe(empty[key]);
+  });
+
+  it('with a matching concept, the prompts gain only the Business terms block', async () => {
+    const without = await buildAll(QUESTION);
+    businessTerms.loadCatalog.mockResolvedValue(CLIENT_LAYER);
+    const withTerms = await buildAll(QUESTION);
 
     const block =
       '## Business terms\n\nThese describe meaning. Use only the datasets, fields and joins listed above to write SQL.\n\n' +
       '- **Client**: Someone who buys from the shop. Data: customers.';
-    expect(on.pack.concepts?.map((c) => c.name)).toEqual(['Client']);
-    expect(on.pack.datasets.map((d) => d.name)).toEqual(off.pack.datasets.map((d) => d.name));
+    expect(withTerms.pack.concepts?.map((c) => c.name)).toEqual(['Client']);
+    expect(withTerms.pack.datasets.map((d) => d.name)).toEqual(without.pack.datasets.map((d) => d.name));
     for (const key of ['router', 'planner', 'sql'] as const) {
-      expect(on[key]).toContain(block);
-      expect(on[key].replace(`\n\n${block}`, '')).toBe(off[key]);
+      expect(withTerms[key]).toContain(block);
+      expect(withTerms[key].replace(`\n\n${block}`, '')).toBe(without[key]);
     }
-    expect(on.information).toContain('Source: business model, concept Client');
+    expect(withTerms.information).toContain('Source: business model, concept Client');
   });
 });

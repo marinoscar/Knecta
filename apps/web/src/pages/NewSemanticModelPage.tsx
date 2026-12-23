@@ -39,7 +39,7 @@ import { useConnections } from '../hooks/useConnections';
 import { useDiscovery } from '../hooks/useDiscovery';
 import { useDataImports } from '../hooks/useDataImports';
 import { usePermissions } from '../hooks/usePermissions';
-import { PageContainer, PageHeader, useBreakpoint } from '../ui';
+import { EmptyState, PageContainer, PageHeader, useBreakpoint } from '../ui';
 import { createSemanticModelRun } from '../services/api';
 import type { RetryRun } from '../services/semanticModelRuns';
 import type { DataConnection, DataImport, TableInfo } from '../types';
@@ -56,6 +56,17 @@ function getDatabaseLabel(dbType: string | undefined): string {
 function getSchemaLabel(dbType: string | undefined): string {
   if (dbType === 's3' || dbType === 'azure_blob') return 'Folder';
   return 'Schema';
+}
+
+function isFileStore(dbType: string | undefined): boolean {
+  return dbType === 's3' || dbType === 'azure_blob';
+}
+
+/** "PUBLIC, SALES, HR and 4 more": the first few names of a list, then how many are left. */
+function firstNames(names: string[], max = 3): string {
+  const shown = names.slice(0, max).join(', ');
+  const rest = names.length - max;
+  return rest > 0 ? `${shown} and ${rest} more` : shown;
 }
 
 
@@ -96,6 +107,8 @@ export default function NewSemanticModelPage() {
     fetchTables,
     reset,
     error: discoveryError,
+    schemasLoaded,
+    tablesLoaded,
   } = useDiscovery();
   const { imports, isLoading: importsLoading, fetchImports } = useDataImports();
 
@@ -137,14 +150,17 @@ export default function NewSemanticModelPage() {
     }
   }, [selectedConnection, selectedDatabase, fetchSchemas]);
 
-  // When schemas load, fetch tables for each schema
+  // When schemas load, fetch tables for each schema. Only schemas answered for the selected
+  // database count: right after the database changes, `schemas` still holds the previous one's.
   useEffect(() => {
-    if (selectedConnection && selectedDatabase && schemas.length > 0) {
-      schemas.forEach((schema) => {
-        fetchTables(selectedConnection.id, selectedDatabase, schema.name);
-      });
+    if (selectedConnection && selectedDatabase && schemasLoaded) {
+      schemas
+        .filter((schema) => schema.database === selectedDatabase)
+        .forEach((schema) => {
+          fetchTables(selectedConnection.id, selectedDatabase, schema.name);
+        });
     }
-  }, [selectedConnection, selectedDatabase, schemas, fetchTables]);
+  }, [selectedConnection, selectedDatabase, schemas, schemasLoaded, fetchTables]);
 
   // Handle retry state from location: same source and tables, and the run's name and instructions
   useEffect(() => {
@@ -169,6 +185,31 @@ export default function NewSemanticModelPage() {
     }
     return ['Select Source', `Select ${dbLabel}`, 'Select Tables', 'Generate Model'];
   }, [sourceType, dbLabel]);
+
+  // The table step of a connection is loading until the schemas, then the tables of every schema,
+  // have answered. After an error nothing more is awaited: the alert says what happened.
+  const tablesStepLoading =
+    sourceType === 'connection' &&
+    (discoveryLoading || (!discoveryError && (!schemasLoaded || (schemas.length > 0 && !tablesLoaded))));
+
+  const handleRetryDiscovery = () => {
+    if (selectedConnection && selectedDatabase) {
+      fetchSchemas(selectedConnection.id, selectedDatabase);
+    }
+  };
+  const retryDiscoveryAction = { key: 'retry-discovery', label: 'Try again', onClick: handleRetryDiscovery };
+
+  // Why the table step of a connection has nothing to select (#527)
+  const dbTerm = dbLabel.toLowerCase();
+  const schemaTerm = schemaLabel.toLowerCase();
+  const fileStore = isFileStore(selectedConnection?.dbType);
+  const noSchemasBody = fileStore
+    ? `The connection cannot see any ${schemaTerm} in this ${dbTerm}. Check that its credentials can list the ${dbTerm}, then try again.`
+    : `The connection's role cannot see any ${schemaTerm} in this ${dbTerm}. Grant it USAGE on the ${schemaTerm}s and SELECT on their tables, then try again.`;
+  const schemasFound = `${schemas.length} ${schemaTerm}${schemas.length === 1 ? '' : 's'} (${firstNames(schemas.map((s) => s.name))})`;
+  const noTablesBody = fileStore
+    ? `The connection found ${schemasFound} but no file it can read as a table. Check that its credentials can read the files, then try again.`
+    : `The connection found ${schemasFound} but no table or view it can read. Grant the connection's role SELECT on the tables and views, then try again.`;
 
   // Step index helpers
   const isSelectSourceStep = activeStep === 0;
@@ -436,6 +477,12 @@ export default function NewSemanticModelPage() {
                           value={selectedConnection?.id || ''}
                           onChange={(e) => {
                             const conn = testedConnections.find((c) => c.id === e.target.value);
+                            if (conn?.id !== selectedConnection?.id) {
+                              // The selected database belongs to the previous connection: clear it
+                              // with the connection, so nothing is asked of the new one with it.
+                              setSelectedDatabase('');
+                              setSelectedTables([]);
+                            }
                             setSelectedConnection(conn || null);
                           }}
                           label="Connection"
@@ -549,16 +596,37 @@ export default function NewSemanticModelPage() {
                   Choose which tables to include in the semantic model
                 </Typography>
 
-                {sourceType === 'connection' && discoveryLoading ? (
+                {tablesStepLoading ? (
                   <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}>
-                    <CircularProgress />
+                    <CircularProgress aria-label="Loading tables" />
                   </Box>
                 ) : activeTablesBySchema.size === 0 ? (
-                  <Alert severity="info">
-                    {sourceType === 'import'
-                      ? 'No tables found in the selected import.'
-                      : `No tables found in the selected ${dbLabel.toLowerCase()}.`}
-                  </Alert>
+                  sourceType === 'import' ? (
+                    <Alert severity="info">No tables found in the selected import.</Alert>
+                  ) : discoveryError ? (
+                    // The error alert above says what happened; no empty state on top of it.
+                    <Box sx={{ display: 'flex', justifyContent: { xs: 'stretch', sm: 'flex-start' } }}>
+                      <Button
+                        variant="outlined"
+                        onClick={handleRetryDiscovery}
+                        sx={{ minHeight: { xs: 44, sm: 'auto' }, width: { xs: '100%', sm: 'auto' } }}
+                      >
+                        Try again
+                      </Button>
+                    </Box>
+                  ) : schemas.length === 0 ? (
+                    <EmptyState
+                      title={`No ${schemaTerm}s visible in ${selectedDatabase}`}
+                      body={noSchemasBody}
+                      action={retryDiscoveryAction}
+                    />
+                  ) : (
+                    <EmptyState
+                      title={`No ${fileStore ? 'tables' : 'tables or views'} in ${selectedDatabase}`}
+                      body={noTablesBody}
+                      action={retryDiscoveryAction}
+                    />
+                  )
                 ) : (
                   <Box>
                     <Box sx={{ mb: 2, p: 2, bgcolor: 'background.default', borderRadius: 1 }}>

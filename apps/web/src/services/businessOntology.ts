@@ -178,6 +178,34 @@ export function overviewStatus(code: number): MappingStatus | null {
   return OVERVIEW_STATUSES[code] ?? null;
 }
 
+// --- GET /business/attributes (#512) --------------------------------------------
+
+/** Most concept names one `attributes` request may carry. */
+export const ATTRIBUTES_MAX_CONCEPTS = 100;
+
+/** One attribute as a card of the "every concept" view shows it. */
+export interface ConceptAttribute {
+  name: string;
+  /** The value type (or built-in) of the attribute; null when it has none. */
+  valueType: string | null;
+  /** The concept is identified by this attribute. */
+  identifier: boolean;
+}
+
+export interface ConceptAttributes {
+  concept: string;
+  /** Attributes the concept owns. */
+  total: number;
+  /** At most 8: identifiers first, then the rest by name. */
+  attributes: ConceptAttribute[];
+}
+
+export interface ConceptAttributesResponse {
+  /** In the order asked; a name that is not a concept is left out. */
+  items: ConceptAttributes[];
+  layerVersion: number;
+}
+
 // --- GET /business/concepts (BO.7) ---------------------------------------------
 
 export interface ConceptListRow {
@@ -399,6 +427,16 @@ export function getBusinessSummary(ontologyId: string): Promise<BusinessSummary>
 
 export function getBusinessOverview(ontologyId: string): Promise<BusinessOverview> {
   return api.get<BusinessOverview>(`${base(ontologyId)}/overview`);
+}
+
+/**
+ * The first attributes of the named concepts (#512): 1 to 100 names, the
+ * `concept` parameter once per name (a name can hold a comma).
+ */
+export function getConceptAttributes(ontologyId: string, names: string[]): Promise<ConceptAttributesResponse> {
+  const search = new URLSearchParams();
+  for (const name of [...new Set(names)].slice(0, ATTRIBUTES_MAX_CONCEPTS)) search.append('concept', name);
+  return api.get<ConceptAttributesResponse>(`${base(ontologyId)}/attributes?${search.toString()}`);
 }
 
 export function listConcepts(ontologyId: string, query: ConceptListQuery = {}): Promise<ConceptListPage> {

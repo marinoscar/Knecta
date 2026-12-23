@@ -107,6 +107,21 @@ export class SystemSettingsService {
   }
 
   /**
+   * `dataAgent.diagnostics.retentionDays` as stored, before any resolving
+   * (DIAG.5, #519). `getSettings()` turns an invalid stored `dataAgent` block
+   * into all defaults, which would read a stored 0 (keep everything) as 90;
+   * the retention job deletes rows, so it validates the stored value itself.
+   * Undefined when nothing is stored.
+   */
+  async getStoredRetentionDays(): Promise<unknown> {
+    const settings = await this.prisma.systemSettings.findUnique({
+      where: { key: SETTINGS_KEY },
+      select: { value: true },
+    });
+    return (settings?.value as any)?.dataAgent?.diagnostics?.retentionDays;
+  }
+
+  /**
    * Replace system settings (PUT)
    */
   async replaceSettings(dto: UpdateSystemSettingsDto, userId: string) {
@@ -261,8 +276,6 @@ export class SystemSettingsService {
         fastPath: { ...current.dataAgent.fastPath, ...(dto.dataAgent.fastPath ?? {}) },
         // Guards (epic #166): merged per guard, so a patch of one key keeps the others
         guards: mergeGuardSettings(current.dataAgent.guards, dto.dataAgent.guards),
-        // Business ontology in the Data Agent (BO.13)
-        businessOntology: { ...current.dataAgent.businessOntology, ...(dto.dataAgent.businessOntology ?? {}) },
         // Deep research (epic #333, DA4.8): a patch of one cap keeps the others
         research: { ...current.dataAgent.research, ...(dto.dataAgent.research ?? {}) },
         // Live activity and the model call time limit (DA5.1): a patch of one key keeps the others
@@ -275,6 +288,8 @@ export class SystemSettingsService {
           },
         },
         llm: { ...current.dataAgent.llm, ...(dto.dataAgent.llm ?? {}) },
+        // Diagnostics downloads (DIAG.3, #517)
+        diagnostics: { ...current.dataAgent.diagnostics, ...(dto.dataAgent.diagnostics ?? {}) },
       };
     } else if (current.dataAgent) {
       merged.dataAgent = current.dataAgent;

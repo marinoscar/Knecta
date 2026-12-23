@@ -73,17 +73,17 @@ function StatusLine({ status, label }: { status: MappingStatus | null; label: st
   }
   const color = colors[status];
   return (
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: '6px', mt: `${CARD.gap + 2}px`, height: CARD.status.size * CARD.status.lineHeight }}>
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: `${CARD.status.gap}px`, mt: `${CARD.gap + 2}px`, height: CARD.status.size * CARD.status.lineHeight }}>
       <Box
         component="span"
         aria-hidden
         sx={{
-          width: 9,
-          height: 9,
+          width: CARD.status.dot,
+          height: CARD.status.dot,
           borderRadius: '50%',
           flex: 'none',
           bgcolor: status === 'none' ? 'transparent' : color,
-          border: `1.5px solid ${color}`,
+          border: `${CARD.status.dotBorder}px solid ${color}`,
         }}
       />
       <Typography component="span" sx={{ fontSize: CARD.status.size, fontWeight: CARD.status.weight, lineHeight: CARD.status.lineHeight, color: 'text.primary' }}>
@@ -104,7 +104,7 @@ export function ConceptCardText({ data }: { data: Record<string, unknown> }) {
   const lineBody = card.bodyIsSource ? CARD.source : CARD.body;
   return (
     <Box sx={{ px: `${CARD.paddingX}px`, py: `${CARD.paddingY}px`, width: card.width, height: card.height, overflow: 'hidden' }}>
-      <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
+      <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: `${CARD.calculated.gap}px` }}>
         <Typography
           component="p"
           data-part="title"
@@ -126,18 +126,18 @@ export function ConceptCardText({ data }: { data: Record<string, unknown> }) {
             sx={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '2px',
-              px: 0.75,
+              gap: `${CARD.calculated.iconGap}px`,
+              px: `${CARD.calculated.paddingX}px`,
               borderRadius: 999,
               border: 1,
               borderColor: 'secondary.main',
               color: 'secondary.main',
-              fontSize: 11,
-              lineHeight: '18px',
+              fontSize: CARD.calculated.size,
+              lineHeight: `${CARD.calculated.lineHeight}px`,
               whiteSpace: 'nowrap',
             }}
           >
-            <CalculatedIcon sx={{ fontSize: 12 }} aria-hidden />
+            <CalculatedIcon sx={{ fontSize: CARD.calculated.iconSize }} aria-hidden />
             Calculated
           </Box>
         )}
@@ -167,24 +167,24 @@ export function ConceptCardText({ data }: { data: Record<string, unknown> }) {
               sx={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '3px',
-                px: 1,
+                gap: `${CARD.chips.iconGap}px`,
+                px: `${CARD.chips.paddingX}px`,
                 borderRadius: 999,
-                fontSize: 11.5,
-                bgcolor: alpha(theme.palette.primary.main, 0.14),
+                fontSize: CARD.chips.size,
+                bgcolor: alpha(theme.palette.primary.main, CARD.chips.tint),
                 color: 'text.primary',
                 whiteSpace: 'nowrap',
-                maxWidth: 140,
+                maxWidth: CARD.chips.maxWidth,
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
               }}
             >
-              <CheckIcon sx={{ fontSize: 12 }} aria-hidden />
+              <CheckIcon sx={{ fontSize: CARD.chips.iconSize }} aria-hidden />
               {flag}
             </Box>
           ))}
           {moreFlags > 0 && (
-            <Box component="span" sx={{ fontSize: 11.5, color: 'text.secondary', alignSelf: 'center' }}>
+            <Box component="span" sx={{ fontSize: CARD.chips.size, color: 'text.secondary', alignSelf: 'center' }}>
               +{moreFlags}
             </Box>
           )}

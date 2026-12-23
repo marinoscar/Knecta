@@ -5,6 +5,7 @@ import {
   BadRequestException,
   ConflictException,
   Optional,
+  type OnApplicationBootstrap,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NeoOntologyService } from './neo-ontology.service';
@@ -24,6 +25,17 @@ import { UpdateOntologyDto } from './dto/update-ontology.dto';
 import { exportGraphToTurtle } from './utils/rdf-exporter.util';
 import { hashSemanticModel } from '../semantic-models/utils/semantic-model-hash';
 import { BusinessProjectionService } from './business/business-projection.service';
+
+/** Error message of an ontology whose creation was cut short by an API restart (#535). */
+export const CREATION_INTERRUPTED_MESSAGE =
+  'Creation was interrupted by an API restart. Delete this ontology and create it again.';
+
+/** Body code of the 409 that refuses to delete an ontology whose graph is being built (#535). */
+export const ONTOLOGY_BUILDING = 'ONTOLOGY_BUILDING';
+
+/** Message of that 409. */
+export const ONTOLOGY_BUILDING_MESSAGE =
+  'The ontology is still being built. Wait until it is ready or failed, then delete it.';
 
 /**
  * What the list, get and availability routes load with an ontology: its
@@ -50,8 +62,10 @@ export function benchmarkSuiteKeyOf(ontology: {
 }
 
 @Injectable()
-export class OntologiesService {
+export class OntologiesService implements OnApplicationBootstrap {
   private readonly logger = new Logger(OntologiesService.name);
+  /** Ontologies whose creation build is running in this process (#535). */
+  private readonly runningBuilds = new Set<string>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -63,6 +77,37 @@ export class OntologiesService {
     @Optional() private readonly businessSeedService?: BusinessSeedService,
     @Optional() private readonly businessProjection?: BusinessProjectionService,
   ) {}
+
+  /**
+   * Start-up sweep (#535). A creation build lives in the API process, so an
+   * ontology still `creating` when the API starts was cut short by a restart:
+   * nothing will finish it. Mark it failed so the person can delete it and
+   * create it again. Never throws: a failure here is logged, not fatal.
+   */
+  async onApplicationBootstrap(): Promise<void> {
+    try {
+      const rows =
+        (await this.prisma.ontology.findMany({
+          where: { status: 'creating' },
+          select: { id: true },
+        })) ?? [];
+      const ids = rows.map((row) => row.id).filter((id) => !this.runningBuilds.has(id));
+      if (ids.length === 0) return;
+      const { count } = await this.prisma.ontology.updateMany({
+        where: { id: { in: ids }, status: 'creating' },
+        data: { status: 'failed', errorMessage: CREATION_INTERRUPTED_MESSAGE },
+      });
+      this.logger.warn(
+        `Marked ${count} ontologies failed: their creation was interrupted by an API restart (${ids.join(', ')})`,
+      );
+    } catch (error) {
+      this.logger.error(
+        `Could not check for interrupted ontology creations at start-up: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
 
   /**
    * List ontologies with pagination and filtering
@@ -128,9 +173,53 @@ export class OntologiesService {
   }
 
   /**
-   * Create a new ontology from semantic model
+   * Create a new ontology from semantic model and wait for the whole build
+   * (graph, business seed, audit). Used where the caller needs the finished
+   * ontology (benchmark suite installs); the HTTP route uses
+   * `createInBackground`.
    */
   async create(dto: CreateOntologyDto, userId: string) {
+    const { ontology, model } = await this.createRecord(dto, userId);
+    return this.build(ontology, model, userId);
+  }
+
+  /**
+   * Create the ontology row and build it in the background (#535): on a large
+   * semantic model the build outlasts the proxy timeout of a request. Checks
+   * the semantic model first (same 404 and 400 as `create`), then answers
+   * with the ontology in `creating`; `GET /ontologies/:id` shows `ready` or
+   * `failed` when the build ends. The build never rejects unhandled, and a
+   * build that throws does not leave the row in `creating`.
+   */
+  async createInBackground(dto: CreateOntologyDto, userId: string) {
+    const { ontology, model } = await this.createRecord(dto, userId);
+    const id: string = ontology.id;
+    this.runningBuilds.add(id);
+    void this.build(ontology, model, userId)
+      .catch(async (error) => {
+        const reason = error instanceof Error ? error.message : String(error);
+        this.logger.error(`Background creation of ontology ${id} failed: ${reason}`);
+        try {
+          // Only a row still `creating`: a build that failed after the graph
+          // was built (the audit write, say) keeps its `ready` graph.
+          await this.prisma.ontology.updateMany({
+            where: { id, status: 'creating' },
+            data: { status: 'failed', errorMessage: reason },
+          });
+        } catch (markError) {
+          this.logger.error(
+            `Could not mark ontology ${id} failed: ${
+              markError instanceof Error ? markError.message : String(markError)
+            }`,
+          );
+        }
+      })
+      .finally(() => this.runningBuilds.delete(id));
+    return this.mapOntology(ontology);
+  }
+
+  /** Check the semantic model and create the PG record with status 'creating'. */
+  private async createRecord(dto: CreateOntologyDto, userId: string) {
     // Find the semantic model by ID and verify it exists
     const semanticModel = await this.prisma.semanticModel.findUnique({
       where: { id: dto.semanticModelId },
@@ -152,8 +241,7 @@ export class OntologiesService {
       throw new BadRequestException('Semantic model has no data');
     }
 
-    // Create PG record with status 'creating'
-    let ontology = await this.prisma.ontology.create({
+    const ontology = await this.prisma.ontology.create({
       data: {
         name: dto.name,
         description: dto.description,
@@ -171,12 +259,23 @@ export class OntologiesService {
       },
     });
 
+    return { ontology, model: semanticModel.model };
+  }
+
+  /**
+   * Build a `creating` ontology: the Neo4j graph, then `ready` (with counts
+   * and the model hash) or `failed`, the business seed, the audit event and
+   * the value index schedule.
+   */
+  private async build(created: any, model: any, userId: string) {
+    let ontology = created;
+
     try {
       // Create graph in Neo4j
       const { nodeCount, relationshipCount } =
         await this.neoOntologyService.createGraph(
           ontology.id,
-          semanticModel.model,
+          model,
         );
 
       // Update PG record with success. The model hash marks what the graph
@@ -187,7 +286,7 @@ export class OntologiesService {
           status: 'ready',
           nodeCount,
           relationshipCount,
-          sourceModelHash: hashSemanticModel(semanticModel.model),
+          sourceModelHash: hashSemanticModel(model),
         },
         include: {
           semanticModel: {
@@ -245,7 +344,7 @@ export class OntologiesService {
       ontology.id,
       {
         name: ontology.name,
-        semanticModelId: dto.semanticModelId,
+        semanticModelId: ontology.semanticModelId,
         status: ontology.status,
         ...(businessSeed
           ? { businessSeed: businessSeed.status, businessSeedConcepts: businessSeed.conceptCount }
@@ -300,7 +399,13 @@ export class OntologiesService {
   }
 
   /**
-   * Delete ontology (from both PostgreSQL and Neo4j)
+   * Delete ontology (from both PostgreSQL and Neo4j).
+   *
+   * Refused with 409 `ONTOLOGY_BUILDING` while the status is `creating`
+   * (a create or a rebuild in progress): the build keeps writing nodes after
+   * `deleteGraph`, which would leave them behind with no ontology (#535). An
+   * ontology left `creating` by a restart is marked `failed` at start-up, so
+   * it never stays undeletable.
    */
   async delete(id: string, userId: string) {
     // Verify ontology exists
@@ -310,6 +415,13 @@ export class OntologiesService {
 
     if (!ontology) {
       throw new NotFoundException(`Ontology with ID ${id} not found`);
+    }
+
+    if (ontology.status === 'creating') {
+      throw new ConflictException({
+        code: ONTOLOGY_BUILDING,
+        message: ONTOLOGY_BUILDING_MESSAGE,
+      });
     }
 
     // Try to delete from Neo4j (log warning if it fails, but still delete PG record)

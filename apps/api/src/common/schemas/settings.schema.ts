@@ -507,24 +507,15 @@ export function mergeGuardSettings(current: GuardSettings, patch?: GuardSettings
 }
 
 /**
- * Business ontology in the Data Agent (BO.13, #215): concept retrieval in
- * grounding, the "Business terms" prompt block, the `no_data_yet` refusal and
- * concept definitions on the information route. Off by default until the
- * benchmark has run with it; off, nothing changes and no extra query runs.
- */
-export const businessOntologySettingsSchema = z.object({
-  enabled: z.boolean().default(false),
-});
-
-/**
  * Deep research mode (epic #333; docs/specs/DATA_AGENT_RESEARCH.md section 6).
- * Off by default. The caps are read once at the start of a run and bound it:
+ * Always available, not a setting (#540): a leftover `enabled` key in stored
+ * settings or a request is ignored and dropped on the next write. The caps are
+ * read once at the start of a run and bound it:
  * sub-questions, warehouse and DuckDB statements, model calls, concept tool
  * calls of the scope stage (DA4.8, #341), wall time, parallel sub-runs, spend
  * and the rows of an intermediate result.
  */
 export const researchSettingsSchema = z.object({
-  enabled: z.boolean().default(false),
   maxSubQuestions: z.number().int().min(1).max(20).default(8),
   maxQueries: z.number().int().min(1).max(100).default(20),
   maxLlmCalls: z.number().int().min(5).max(200).default(40),
@@ -586,6 +577,38 @@ export const dataAgentLlmSettingsSchema = z.object({
 
 export type DataAgentLlmSettings = z.infer<typeof dataAgentLlmSettingsSchema>;
 
+/**
+ * Diagnostics (epic #514, DIAG.3 #517): the owner of a chat can download the
+ * diagnostics of an answer or of the whole chat. Off: both download routes
+ * answer 404 and `GET /api/data-agent/features` reports `diagnostics: { enabled: false }`.
+ * Recording `metadata.diagnostics` does not depend on this switch.
+ *
+ * `retentionDays` (DIAG.5, #519): the LLM traces of Data Agent answers
+ * (`llm_traces` rows with a `message_id`) are deleted once older than this
+ * many days, with `metadata.activity` of the same messages. 0 keeps
+ * everything; otherwise 7-3650. Retention does not depend on `enabled`:
+ * it is about storage, not about the downloads.
+ */
+export const DIAGNOSTICS_RETENTION_DAYS_DEFAULT = 90;
+export const DIAGNOSTICS_RETENTION_DAYS_MIN = 7;
+export const DIAGNOSTICS_RETENTION_DAYS_MAX = 3650;
+
+export const diagnosticsRetentionDaysSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(DIAGNOSTICS_RETENTION_DAYS_MAX)
+  .refine((v) => v === 0 || v >= DIAGNOSTICS_RETENTION_DAYS_MIN, {
+    message: `retentionDays is 0 (keep everything) or ${DIAGNOSTICS_RETENTION_DAYS_MIN}-${DIAGNOSTICS_RETENTION_DAYS_MAX}`,
+  });
+
+export const diagnosticsSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  retentionDays: diagnosticsRetentionDaysSchema.default(DIAGNOSTICS_RETENTION_DAYS_DEFAULT),
+});
+
+export type DiagnosticsSettings = z.infer<typeof diagnosticsSettingsSchema>;
+
 export const dataAgentSettingsSchema = z.object({
   grounding: groundingSettingsSchema.default({}),
   conversation: conversationSettingsSchema.default({}),
@@ -595,10 +618,10 @@ export const dataAgentSettingsSchema = z.object({
   suggestions: suggestionsSettingsSchema.default({}),
   fastPath: fastPathSettingsSchema.default({}),
   guards: guardsSettingsSchema.default({}),
-  businessOntology: businessOntologySettingsSchema.default({}),
   research: researchSettingsSchema.default({}),
   activity: activitySettingsSchema.default({}),
   llm: dataAgentLlmSettingsSchema.default({}),
+  diagnostics: diagnosticsSettingsSchema.default({}),
 });
 
 export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
@@ -613,10 +636,15 @@ export const dataAgentSettingsPatchSchema = z.object({
   suggestions: suggestionsSettingsSchema.partial().optional(),
   fastPath: fastPathSettingsSchema.partial().optional(),
   guards: guardsSettingsPatchSchema.optional(),
-  businessOntology: businessOntologySettingsSchema.partial().optional(),
   research: researchSettingsPatchSchema.optional(),
   activity: activitySettingsPatchSchema.optional(),
   llm: z.object({ callTimeoutSeconds: dataAgentLlmSettingsSchema.shape.callTimeoutSeconds.optional() }).optional(),
+  diagnostics: z
+    .object({
+      enabled: z.boolean().optional(),
+      retentionDays: diagnosticsRetentionDaysSchema.optional(),
+    })
+    .optional(),
 });
 
 /**

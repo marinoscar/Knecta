@@ -30,6 +30,7 @@ import {
 } from './element-document';
 import { MAX_SYNONYMS, MAX_SYNONYM_LENGTH, synonymKey } from '../agent/describe/describe-output';
 import { syncElements } from './element-sync';
+import { chunked, groupByData, runBulkTransaction } from './element-batch';
 import { datasetLabel } from '../agent/osi/knecta-extensions';
 
 type ReviewStatus = 'needs_review' | 'accepted' | 'rejected';
@@ -129,9 +130,15 @@ interface Conflict {
   keys: string[];
 }
 
+/**
+ * #533: one row's change. `data` holds what many rows share, so rows with the
+ * same `data` are written in one statement; `proposal` is the fragment only
+ * this row keeps (a rejected element's).
+ */
 interface RowChange {
   id: string;
-  data: Prisma.SemanticModelElementUpdateInput;
+  data: Prisma.SemanticModelElementUncheckedUpdateManyInput;
+  proposal?: Prisma.InputJsonValue;
 }
 
 /**
@@ -350,7 +357,7 @@ export class SemanticModelElementsService {
       checked = this.checkForStore(semanticModelId, doc, 'applying the regenerated version');
       stored = checked.document;
     }
-    const newVersion = await this.prisma.$transaction(async (tx) => {
+    const newVersion = await runBulkTransaction(this.prisma, async (tx) => {
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: version },
         data: {
@@ -512,7 +519,7 @@ export class SemanticModelElementsService {
     let doc: unknown = model.model;
     const changes: RowChange[] = [];
     const conflicts: Conflict[] = [];
-    const decided = { decidedAt: new Date(), decidedByUser: { connect: { id: userId } } };
+    const decided = { decidedAt: new Date(), decidedByUserId: userId };
     const allRows =
       status === 'rejected'
         ? await this.prisma.semanticModelElement.findMany({
@@ -524,6 +531,7 @@ export class SemanticModelElementsService {
 
     if (status === 'rejected') {
       const batchDatasets = new Set(changing.filter((r) => r.kind === 'dataset').map((r) => r.key));
+      const changingIds = new Set(changing.map((r) => r.id));
       const ordered = [...changing].sort((a, b) => REJECT_ORDER[a.kind as ElementKind] - REJECT_ORDER[b.kind as ElementKind]);
       for (const row of ordered) {
         const kind = row.kind as ElementKind;
@@ -543,17 +551,13 @@ export class SemanticModelElementsService {
           doc = removed.document;
           changes.push({
             id: row.id,
-            data: {
-              reviewStatus: 'rejected',
-              inModel: false,
-              proposal: removed.proposal as unknown as Prisma.InputJsonValue,
-              ...decided,
-            },
+            data: { reviewStatus: 'rejected', inModel: false, ...decided },
+            proposal: removed.proposal as unknown as Prisma.InputJsonValue,
           });
           // Fields and metrics of a rejected dataset leave with it; their rows stay, out of the model
           for (const c of children) {
             const id = rowIdByKey.get(`${c.kind}:${c.key}`);
-            if (id && !changing.some((r) => r.id === id)) changes.push({ id, data: { inModel: false } });
+            if (id && !changingIds.has(id)) changes.push({ id, data: { inModel: false } });
           }
         } catch (e) {
           this.collectDocumentError(e, row, conflicts);
@@ -605,7 +609,7 @@ export class SemanticModelElementsService {
       stored = checked.document;
     }
 
-    const newVersion = await this.prisma.$transaction(async (tx) => {
+    const newVersion = await runBulkTransaction(this.prisma, async (tx) => {
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: version },
         data: {
@@ -620,8 +624,16 @@ export class SemanticModelElementsService {
         },
       });
       if (bumped.count === 0) this.stale();
+      // #533: rows that take the same data are one statement, however many they are
+      for (const group of groupByData(changes)) {
+        for (const ids of chunked(group.ids)) {
+          await tx.semanticModelElement.updateMany({ where: { semanticModelId, id: { in: ids } }, data: group.data });
+        }
+      }
+      // The fragment a rejected element keeps is its own: one write per row
       for (const c of changes) {
-        await tx.semanticModelElement.update({ where: { id: c.id }, data: c.data });
+        if (c.proposal === undefined) continue;
+        await tx.semanticModelElement.update({ where: { id: c.id }, data: { proposal: c.proposal } });
       }
       if (docChanged) {
         await syncElements(tx, semanticModelId, before, stored, { origin: 'user' });
@@ -689,14 +701,16 @@ export class SemanticModelElementsService {
     const ids = [...rejected, ...orphans].map((r) => r.id);
     if (ids.length === 0) return { deleted: 0, modelVersion: model.modelVersion, keys: [] as string[] };
 
-    const newVersion = await this.prisma.$transaction(async (tx) => {
+    const newVersion = await runBulkTransaction(this.prisma, async (tx) => {
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: version },
         data: { modelVersion: { increment: 1 } },
       });
       if (bumped.count === 0) this.stale();
       // inModel false again in the filter: never a row of an element in the document
-      await tx.semanticModelElement.deleteMany({ where: { semanticModelId, id: { in: ids }, inModel: false } });
+      for (const part of chunked(ids)) {
+        await tx.semanticModelElement.deleteMany({ where: { semanticModelId, id: { in: part }, inModel: false } });
+      }
       return version + 1;
     });
     const keys = rejected.map((r) => r.key);
@@ -829,7 +843,7 @@ export class SemanticModelElementsService {
     const checked = this.checkForStore(semanticModelId, doc, 'adding synonyms');
     const stored = checked.document;
     const changedIds = changed.map((c) => c.id);
-    const newVersion = await this.prisma.$transaction(async (tx) => {
+    const newVersion = await runBulkTransaction(this.prisma, async (tx) => {
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: version },
         data: {
@@ -842,7 +856,9 @@ export class SemanticModelElementsService {
       if (bumped.count === 0) this.stale();
       // As a PATCH edit: rows follow the document and changed elements read edited
       await syncElements(tx, semanticModelId, before, stored, { origin: 'user', markEdits: true });
-      await tx.semanticModelElement.updateMany({ where: { semanticModelId, id: { in: changedIds } }, data: { editedByUser: true } });
+      for (const part of chunked(changedIds)) {
+        await tx.semanticModelElement.updateMany({ where: { semanticModelId, id: { in: part } }, data: { editedByUser: true } });
+      }
       return version + 1;
     });
 

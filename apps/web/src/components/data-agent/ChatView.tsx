@@ -14,7 +14,7 @@ import type { AgentMode, DataChat, DataChatMessage, DataAgentStreamEvent } from 
 import { usePermissions } from '../../hooks/usePermissions';
 import { createVerifiedQuery } from '../../services/api';
 import { VerifiedQueryDialog, type VerifiedQueryFormValues } from '../ontologies/VerifiedQueryDialog';
-import { executedSqlOf, questionFor } from './verifiedQuery';
+import { savableSqlOf, questionFor } from './verifiedQuery';
 
 interface ChatViewProps {
   chat: DataChat | null;
@@ -52,6 +52,8 @@ interface ChatViewProps {
   /** The activity log's open state while an answer runs, remembered per user (DA5.2). */
   activityLogOpen?: boolean;
   onActivityLogOpenChange?: (open: boolean) => void;
+  /** `features.diagnostics.enabled` (DIAG.6): the header offers "Download chat diagnostics", except on a benchmark trial chat. */
+  diagnosticsEnabled?: boolean;
 }
 
 /** Sub-question texts of a stored research brief, for its rebuilt activity log. */
@@ -88,6 +90,7 @@ export function ChatView({
   onStop,
   activityLogOpen,
   onActivityLogOpenChange,
+  diagnosticsEnabled = false,
 }: ChatViewProps) {
   const theme = useTheme();
   const { hasPermission } = usePermissions();
@@ -167,6 +170,7 @@ export function ChatView({
         chatListCollapsed={chatListCollapsed}
         onShowChatList={onShowChatList}
         showChatListButtonRef={showChatListButtonRef}
+        diagnosticsEnabled={diagnosticsEnabled && !isBenchmarkChat}
       />
 
       {/* Messages */}
@@ -310,8 +314,8 @@ export function ChatView({
                       onViewSql={onViewSql && message.role === 'assistant' ? () => onViewSql(message.id) : undefined}
                       feedbackChatId={feedbackChatId}
                       onMarkVerified={(() => {
-                        if (!canVerify || !chat || message.role !== 'assistant' || message.status !== 'complete') return undefined;
-                        const sql = executedSqlOf(message);
+                        if (!canVerify || !chat) return undefined;
+                        const sql = savableSqlOf(message);
                         if (!sql) return undefined;
                         return () =>
                           setVerifyTarget({
@@ -418,7 +422,7 @@ export function ChatView({
       {chat && (
         <VerifiedQueryDialog
           open={verifyTarget !== null}
-          title="Mark as verified"
+          title="Save as verified query"
           submitLabel="Save as verified"
           initial={verifyTarget?.initial ?? { question: '', sql: '', notes: '' }}
           onClose={() => setVerifyTarget(null)}

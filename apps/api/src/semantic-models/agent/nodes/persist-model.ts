@@ -5,6 +5,7 @@ import { computeModelStats } from '../../utils/compute-model-stats';
 import { buildRunReport, mergeRunReport, SemanticModelRunReport } from '../report/run-report';
 import { buildGenerationRows, writeGenerationRows } from '../../elements/generation-elements';
 import { withMetricOutcomes } from '../../elements/metric-elements';
+import { BULK_TRANSACTION_OPTIONS } from '../../elements/element-batch';
 import { RunCancelledError } from '../run-cancellation';
 import { withReviewFindings } from '../../elements/review-elements';
 import { GENERATION_CONTEXT_MAX_LENGTH, normalizeGenerationContext } from '../../context/generation-context';
@@ -109,7 +110,7 @@ export function createPersistNode(prisma: PrismaService) {
           });
         }
         return { semanticModel: created, elements: written };
-      });
+      }, BULK_TRANSACTION_OPTIONS);
     } catch (err) {
       if (err instanceof RunCancelledError) {
         logger.warn(`Run ${state.runId} was cancelled: no model saved`);

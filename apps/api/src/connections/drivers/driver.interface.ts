@@ -100,11 +100,12 @@ export interface QueryResult {
  * Result of a dry run: the warehouse parsed and planned the statement
  * without running it. `error` is the warehouse's message. `skipped` is true
  * when the statement cannot be dry-run (EXPLAIN, SHOW, DESCRIBE) and was
- * accepted without one.
+ * accepted without one. `code` is the engine's own error code when the client
+ * library reports one (SQLSTATE, Snowflake error number).
  */
 export type QueryValidationResult =
   | { ok: true; skipped?: boolean }
-  | { ok: false; error: string };
+  | { ok: false; error: string; code?: string };
 
 /**
  * A live warehouse session that the connection pool can keep and reuse

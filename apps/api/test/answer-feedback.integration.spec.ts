@@ -313,6 +313,32 @@ describe('Answer feedback (Integration)', () => {
       expect(where).toEqual({ ontologyId, chat: { benchmarkId: null }, reviewStatus: 'open', rating: 'down' });
     });
 
+    it('each item carries the review of its answer and whether its traces were purged (#545)', async () => {
+      const reviewer = await createMockContributorUser(context);
+      const otherId = '12121212-1212-4212-8212-121212121212';
+      const purged = { ...assistantMessage.metadata, diagnostics: { tracesPurgedAt: '2026-12-02T00:00:00.000Z' } };
+      context.prismaMock.ontology.findUnique.mockResolvedValue({ id: ontologyId });
+      context.prismaMock.dataAgentAnswerFeedback.findMany.mockResolvedValue([
+        queueRow(),
+        { ...queueRow({ id: 'other', messageId: otherId }), message: { id: otherId, status: 'complete', metadata: purged, createdAt: answerCreatedAt } },
+      ]);
+      context.prismaMock.dataAgentAnswerFeedback.count.mockResolvedValue(2);
+      context.prismaMock.dataChatMessage.findMany.mockResolvedValue([]);
+      context.prismaMock.dataAgentAnswerReview.findMany.mockResolvedValue([
+        {
+          id: 'review-1', messageId, chatId, ontologyId, rootCause: 'wrong_join', expectedOutcome: null, expectedDatasets: ['orders'], expectedConcepts: [],
+          correctedSql: null, correctedSqlCheckedAt: null, note: 'n', keepTraces: true, keepTracesSetAt: new Date(), createdBy: null,
+          updatedBy: { id: 'u', displayName: 'Lucia Mora' }, createdAt: new Date(), updatedAt: new Date(),
+        },
+      ]);
+
+      const res = await request(server()).get(queueUrl).set(authHeader(reviewer.accessToken)).expect(200);
+      const [first, second] = res.body.data.items;
+      expect(first).toMatchObject({ tracesPurged: false, review: { messageId, rootCause: 'wrong_join', keepTraces: true, updatedBy: { id: 'u', displayName: 'Lucia Mora' } } });
+      expect(second).toMatchObject({ tracesPurged: true, review: null });
+      expect(context.prismaMock.dataAgentAnswerReview.findMany.mock.calls[0][0].where).toEqual({ messageId: { in: [messageId, otherId] } });
+    });
+
     it('accepts review_status as an alias and answers 404 for an unknown ontology', async () => {
       const reviewer = await createMockContributorUser(context);
       context.prismaMock.ontology.findUnique.mockResolvedValue({ id: ontologyId });

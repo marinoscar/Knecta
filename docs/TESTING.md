@@ -682,7 +682,7 @@ BENCHMARK_E2E_IT=1 POSTGRES_HOST=127.0.0.1 POSTGRES_DB=appdb_e2e BENCHMARK_DB_NA
 
 CI runs it as the job "Benchmarks End to End (fake model)" (PostgreSQL 16 and Neo4j 5 service containers). Live run: not run, no provider key was provided by the owner.
 
-`apps/api/test/research-e2e.pg.integration.spec.ts` (DRD.4, #450) proves a Deep research answer the same way, with the same gate and the same job: 409 `RESEARCH_DISABLED` while off, the switch on through system settings, a streamed run on the fixture warehouse (report, findings, evidence, executed queries with rows, budget, caveats), `GET /chats/:id`, the `data_agent.answer_completed` audit with the mode, "Answer now" (202, report still written), MCP `ask_question` with `mode: deep_research`, and no question or SQL text in any log line. Run it with `research-e2e.pg` in place of `benchmarks-e2e.pg` in the command above.
+`apps/api/test/research-e2e.pg.integration.spec.ts` (DRD.4, #450) proves a Deep research answer the same way, with the same gate and the same job: a streamed run on the fixture warehouse (report, findings, evidence, executed queries with rows, budget, caveats), `GET /chats/:id`, the `data_agent.answer_completed` audit with the mode, "Answer now" (202, report still written), MCP `ask_question` with `mode: deep_research`, and no question or SQL text in any log line. Run it with `research-e2e.pg` in place of `benchmarks-e2e.pg` in the command above.
 
 ### Generation replay (semantic model quality)
 
@@ -832,9 +832,9 @@ The benchmark tests (`npm test -- benchmark`: `test/benchmark/` and `src/benchma
 
 Deep research (epic #333) is measured in three steps, cheapest first. Only the third spends tokens.
 
-1. **Offline specs, no spend, no running API.** From `apps/api`: `npx jest --config ./test/jest.config.js test/benchmark/__tests__ src/data-agent src/benchmarks --silent` covers the research questions and business layer of the pack, the research graph and each stage with a stub model, the budget and stopping rules, the research grading and the research block of the scorecard. A full run of the API suite (`--testPathIgnorePatterns='e2e'`) also runs the architecture specs (`test/architecture/research-concept-tools.spec.ts`, `mcp-no-benchmarks.spec.ts`) and the byte-identical snapshot of Standard mode with research off.
+1. **Offline specs, no spend, no running API.** From `apps/api`: `npx jest --config ./test/jest.config.js test/benchmark/__tests__ src/data-agent src/benchmarks --silent` covers the research questions and business layer of the pack, the research graph and each stage with a stub model, the budget and stopping rules, the research grading and the research block of the scorecard. A full run of the API suite (`--testPathIgnorePatterns='e2e'`) also runs the architecture specs (`test/architecture/research-concept-tools.spec.ts`, `mcp-no-benchmarks.spec.ts`) and the byte-identical snapshot of Standard mode.
 2. **Component checks and estimate, no chat-model call, need a running API.** `app benchmarks checks --wait`, then `app benchmarks run --arm <provider> --category research --estimate` (and the same for `cannot_answer` and `ambiguous_join`, the weakest categories of the Data Agent v2 run). The estimate's pack defaults are the profile of the pre-v2 baseline run, so it overstates Standard trials; read it as an upper bound for Standard. Add `--agent-mode deep_research` to price research arms: with no completed research benchmark on the suite the estimate uses the research caps (`basis.research.source: research_caps`), a ceiling rather than a measurement.
-3. **Answer benchmark, spends tokens, needs an LLM key and a budget.** Turn `dataAgent.research.enabled` on in system settings (a research arm is refused with 409 `RESEARCH_DISABLED` otherwise), then run two arms of the same provider and model, one Standard and one research:
+3. **Answer benchmark, spends tokens, needs an LLM key and a budget.** Run two arms of the same provider and model, one Standard and one research:
 
 Start the research arms with `app benchmarks run --arm <provider:model> --agent-mode deep_research` (one benchmark), and the Standard arms of the same provider and model with a second run, or start both kinds in one benchmark from `POST /api/benchmarks` (`arms[].agentMode: "deep_research"` beside a Standard arm; [specs/BENCHMARKS.md](specs/BENCHMARKS.md), "Deep research arms"). A research trial gets `max(trialTimeoutSeconds, research.maxDurationSeconds + 60)` seconds by itself; give the benchmark a `budgetUsd` that covers `research.budgetUsd` per research trial.
 
@@ -1003,7 +1003,7 @@ docker rm -f neo4j-bo
 
 ### The scale script
 
-`scripts/ontology-scale-check.mjs` measures the real endpoints on the large fixture and exits 1 on a miss. It calls `summary`, `overview`, `concepts` (a page and a filtered page), `neighbourhood` (depth 1, a group expanded to the 150-concept cap, depth 3) and `search`, over HTTP to a running API, and prints response size, the first (cold) time and the median of `--runs` repeats per call against the targets of epic 4.9: under 500 ms, under 300 KB per response, at most 150 concepts on the canvas, pages of 50.
+`scripts/ontology-scale-check.mjs` measures the real endpoints on the large fixture and exits 1 on a miss. It calls `summary`, `overview`, `concepts` (a page and a filtered page), `neighbourhood` (depth 1, a group expanded to the 150-concept cap, depth 3) and `search`, over HTTP to a running API, and prints response size, the first (cold) time and the median of `--runs` repeats per call against the targets of epic 4.9: under 500 ms, under 300 KB per response, at most 150 concepts on the canvas, pages of 50. It does not call the `attributes` or `hierarchy` slices.
 
 ```bash
 # a running API with Neo4j, and a personal access token (Settings -> Access tokens) of a user with ontologies:read/write
@@ -1016,7 +1016,7 @@ KNECTA_API_URL=http://localhost:8319/api KNECTA_PAT=pat_... KNECTA_ONTOLOGY_ID=<
 
 ### Screenshots of the business screens
 
-`scripts/ux-screens/web.mjs` renders every screen of the epic (Business, Mapping, Physical, Domains, overview, Explore with results, Browse, Glossary, details, YAML, edit with a problem, the unconnected case) in a headful Chromium under `xvfb-run -a`, desktop and phone, light and dark, into `docs/ux/screenshots/web-ontology-<shot>-<desktop|phone>-<light|dark>.png`.
+`scripts/ux-screens/web.mjs` renders every screen of the epic (Business, Mapping, Physical, Domains, overview (with its Show and Arrange states), Explore with results, Browse, Glossary, details, YAML, edit with a problem, the unconnected case) in a headful Chromium under `xvfb-run -a`, desktop and phone, light and dark, into `docs/ux/screenshots/web-ontology-<shot>-<desktop|phone>-<light|dark>.png`.
 
 ## Test Configuration
 

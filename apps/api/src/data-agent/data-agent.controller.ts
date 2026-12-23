@@ -54,10 +54,10 @@ export class DataAgentController {
     summary: 'Which Data Agent features are on',
     description:
       'For any user who can use the Data Agent (system settings need system_settings:read): web search ' +
-      '(features.webSearchEnabled), Deep research (dataAgent.research.enabled) and suggestions (dataAgent.suggestions.enabled). ' +
-      'The web app hides the Deep research control when research.enabled is false.',
+      '(features.webSearchEnabled), suggestions (dataAgent.suggestions.enabled) ' +
+      'and the diagnostics downloads (dataAgent.diagnostics.enabled).',
   })
-  @ApiResponse({ status: 200, description: '{ webSearch: { enabled }, research: { enabled }, suggestions: { enabled } }' })
+  @ApiResponse({ status: 200, description: '{ webSearch: { enabled }, suggestions: { enabled }, diagnostics: { enabled } }' })
   async getFeatures() {
     return this.dataAgentService.getFeatures();
   }
@@ -278,9 +278,7 @@ export class DataAgentController {
   @ApiResponse({ status: 404, description: 'Chat not found' })
   @ApiResponse({
     status: 409,
-    description:
-      "The chat's ontology is switched off for the Data Agent (code ONTOLOGY_NOT_AVAILABLE), " +
-      'or mode is deep_research while dataAgent.research.enabled is off (code RESEARCH_DISABLED)',
+    description: "The chat's ontology is switched off for the Data Agent (code ONTOLOGY_NOT_AVAILABLE)",
   })
   async sendMessage(
     @Param('id', ParseUUIDPipe) id: string,

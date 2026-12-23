@@ -121,6 +121,7 @@ export function JoinGraphDialog({ joinPlan, open, onClose }: JoinGraphDialogProp
                 <OntologyGraphComponent
                   graph={graphData}
                   showFields={false}
+                  downloadable={false}
                   onNodeClick={setSelectedNode}
                 />
               </Suspense>

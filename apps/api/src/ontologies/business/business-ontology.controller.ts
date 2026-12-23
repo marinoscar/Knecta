@@ -15,7 +15,7 @@ import {
   Query,
   Res,
 } from '@nestjs/common';
-import { ApiBody, ApiHeader, ApiOperation, ApiParam, ApiProduces, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiHeader, ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -24,7 +24,7 @@ import { BusinessOntologyService, parseIfMatch } from './business-ontology.servi
 import { BusinessOntologyReadService, fileStem, serializeDocument } from './business-ontology-read.service';
 import { BusinessSeedService } from './business-seed.service';
 import { BusinessSlicesService } from './business-slices.service';
-import { HierarchyQueryDto, ListConceptsQueryDto, NeighbourhoodQueryDto } from './dto/business-slices.dto';
+import { ConceptAttributesQueryDto, HierarchyQueryDto, ListConceptsQueryDto, NeighbourhoodQueryDto } from './dto/business-slices.dto';
 import { BusinessSearchService } from './business-search.service';
 import { BusinessSearchQueryDto } from './dto/business-search.dto';
 import { DomainSuggestionService } from './domain-suggestion.service';
@@ -478,6 +478,23 @@ export class BusinessOntologyController {
   @ApiResponse({ status: 503, description: 'The graph could not be read' })
   async listConcepts(@Param('id', ParseUUIDPipe) id: string, @Query() query: ListConceptsQueryDto) {
     return this.slices.list(id, query);
+  }
+
+  @Get('attributes')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @ApiOperation({
+    summary: 'The first attributes of up to 100 concepts (ontologies:read)',
+    description:
+      'concept repeated 1 to 100 times (duplicates collapse; names are never split on commas). { items: [{ concept, total (attributes the concept owns, the list\'s attributeCount), attributes: [{ name, valueType (value type or built-in, or null), identifier (the concept\'s identify_by names it) }] (at most 8: identifiers first, then the rest, each by name) }], layerVersion }. items follow the order asked; a name that is not a concept of the ontology is left out. Index cached per layer version.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiQuery({ name: 'concept', type: String, isArray: true, required: true, description: 'A concept name; repeat for several (at most 100)' })
+  @ApiResponse({ status: 200, description: 'The attributes per concept' })
+  @ApiResponse({ status: 400, description: 'No concept, or more than 100' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse({ status: 503, description: 'The graph could not be read' })
+  async getAttributes(@Param('id', ParseUUIDPipe) id: string, @Query() query: ConceptAttributesQueryDto) {
+    return this.slices.attributes(id, query.concept);
   }
 
   @Get('concepts/:name/neighbourhood')

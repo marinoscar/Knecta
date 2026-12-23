@@ -310,7 +310,7 @@ export function createExplainerNode(
         // Join check on the declaration alone (DA4.3): the statement could not be analysed
         ...joinCheckCaveats(joinPlan),
         ...conceptCoverageCaveats(state.conceptCoverage),
-        // Business layer failures (BO.13; only while dataAgent.businessOntology.enabled is on)
+        // Business layer failures (BO.13): the layer could not be read or was trimmed
         ...businessTermsCaveats(state.contextPack?.warnings),
       ];
 

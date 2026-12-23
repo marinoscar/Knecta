@@ -71,19 +71,12 @@ async function until(cond: () => boolean | Promise<boolean>, ms = 2000) {
   }
 }
 
-function deps(opts: { outOfDate?: string | null; maxArms?: number; research?: boolean; researchMaxDurationSeconds?: number } = {}) {
+function deps(opts: { outOfDate?: string | null; maxArms?: number; research?: Record<string, unknown> } = {}) {
   const settings = {
     getSettings: jest.fn().mockResolvedValue({
       dataAgent: {
         fastPath: { enabled: true },
-        ...(opts.research !== undefined
-          ? {
-              research: {
-                enabled: opts.research,
-                ...(opts.researchMaxDurationSeconds !== undefined ? { maxDurationSeconds: opts.researchMaxDurationSeconds } : {}),
-              },
-            }
-          : {}),
+        ...(opts.research ? { research: opts.research } : {}),
       },
       agentConfigs: { dataAgent: { openai: { model: 'gpt-5' } } },
       benchmarks: {
@@ -228,19 +221,10 @@ describe('BenchmarksService.start', () => {
     expect(prisma.benchmark.rows).toHaveLength(0);
   });
 
-  it('refuses a deep_research arm while research is switched off, and on a schema_only arm (DA4.15)', async () => {
+  it('refuses deep_research on a schema_only arm with 400 (DA4.15)', async () => {
     const prisma = new FakePrisma();
-    const ex = new FakeExecutor(prisma);
-    const research = [{ label: 'GPT research', provider: 'openai', agentMode: 'deep_research' as const }];
-    await expect(makeService(prisma, ex).start(input({ arms: research }), USER)).rejects.toMatchObject({
-      status: 409,
-      response: { code: 'RESEARCH_DISABLED' },
-    });
-    await expect(makeService(prisma, ex, deps({ research: false })).start(input({ arms: research }), USER)).rejects.toMatchObject({
-      response: { code: 'RESEARCH_DISABLED' },
-    });
     await expect(
-      makeService(prisma, ex, deps({ research: true })).start(
+      makeService(prisma, new FakeExecutor(prisma)).start(
         input({ arms: [{ label: 'Control', provider: 'openai', mode: 'schema_only', agentMode: 'deep_research' }] }),
         USER,
       ),
@@ -248,9 +232,12 @@ describe('BenchmarksService.start', () => {
     expect(prisma.benchmark.rows).toHaveLength(0);
   });
 
-  it('stores a deep_research arm when research is on (DA4.15)', async () => {
+  it.each([
+    ['default settings', undefined],
+    ['a stored research.enabled: false (#540)', { enabled: false }],
+  ])('stores a deep_research arm with %s; an arm with no agentMode stays standard (DA4.15)', async (_name, research) => {
     const prisma = new FakePrisma();
-    const service = makeService(prisma, new FakeExecutor(prisma), deps({ research: true }));
+    const service = makeService(prisma, new FakeExecutor(prisma), deps({ research }));
     const b = await service.start(
       input({ arms: [{ label: 'GPT', provider: 'openai' }, { label: 'GPT research', provider: 'openai', agentMode: 'deep_research' }] }),
       USER,
@@ -270,7 +257,7 @@ describe('BenchmarksService.start', () => {
     it('a deep_research arm records and gets max(trialTimeoutSeconds, maxDurationSeconds + 60); a standard arm keeps trialTimeoutSeconds', async () => {
       const prisma = new FakePrisma();
       const executor = new FakeExecutor(prisma);
-      const service = makeService(prisma, executor, deps({ research: true, researchMaxDurationSeconds: 300 }));
+      const service = makeService(prisma, executor, deps({ research: { maxDurationSeconds: 300 } }));
       const b = await service.start(input({ arms, trialTimeoutSeconds: 180 }), USER);
       const config = prisma.benchmark.rows[0].config;
       expect(config.trialTimeoutSeconds).toBe(180);
@@ -285,7 +272,7 @@ describe('BenchmarksService.start', () => {
     it('keeps a longer trialTimeoutSeconds for a deep_research arm', async () => {
       const prisma = new FakePrisma();
       const executor = new FakeExecutor(prisma);
-      const service = makeService(prisma, executor, deps({ research: true, researchMaxDurationSeconds: 60 }));
+      const service = makeService(prisma, executor, deps({ research: { maxDurationSeconds: 60 } }));
       const b = await service.start(input({ arms, trialTimeoutSeconds: 600 }), USER);
       expect(prisma.benchmark.rows[0].config.arms[1].trialTimeoutSeconds).toBe(600);
       await service.waitForIdle(b.id);

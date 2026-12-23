@@ -121,7 +121,7 @@ describe('the app registries', () => {
   it('declare the admin groups and cards, every one under /admin/settings', () => {
     expect(titles(ADMIN_SECTIONS)).toEqual([
       ['People & access', ['Users', 'Allowlist', 'Authentication']],
-      ['AI', ['LLM providers', 'Agent configuration', 'Semantic models', 'Value index', 'Deep research', 'AI clients (MCP)', 'Benchmarks']],
+      ['AI', ['LLM providers', 'Agent configuration', 'Semantic models', 'Value index', 'Deep research', 'AI clients (MCP)', 'Benchmarks', 'Diagnostics']],
       ['Platform', ['Interface', 'Feature flags', 'Advanced (JSON)', 'About']],
     ]);
     expect(ADMIN_SECTIONS.flatMap((s) => s.cards).every((c) => c.path?.startsWith('/admin/settings/'))).toBe(true);
@@ -141,6 +141,7 @@ describe('the app registries', () => {
     expect(byTitle('Value index')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/value-index' });
     expect(byTitle('Deep research')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/deep-research' });
     expect(byTitle('Benchmarks')).toMatchObject({ permission: 'benchmarks:read', path: '/admin/settings/benchmarks' });
+    expect(byTitle('Diagnostics')).toMatchObject({ permission: 'data_agent:diagnostics', path: '/admin/settings/diagnostics' });
     // GET /api/oauth/clients enforces oauth_clients:read (MCP hosted clients, #101).
     expect(byTitle('AI clients (MCP)')).toMatchObject({ permission: 'oauth_clients:read', path: '/admin/settings/ai-clients' });
     // GET /api/admin/auth-status and the password rules read system settings (issue #391).
@@ -201,5 +202,19 @@ describe('the Access tokens card (#153)', () => {
     expect(viewer()(card)).toBe(true);
     expect(settingsCardForPath(USER_SETTINGS_SECTIONS, '/settings/tokens')).toBe(card);
     expect(settingsPageTitle(USER_SETTINGS_SECTIONS, '/settings', 'Settings', '/settings/tokens')).toBe('Access tokens');
+  });
+});
+
+describe('the Diagnostics card (#520)', () => {
+  const card = () => ADMIN_SECTIONS.flatMap((s) => s.cards).find((c) => c.title === 'Diagnostics')!;
+
+  it('shows only with data_agent:diagnostics, the admin role alone or system settings not being enough', () => {
+    expect(viewer(['data_agent:diagnostics'])(card())).toBe(true);
+    expect(viewer(['system_settings:read', 'benchmarks:read', 'data_agent:read'], true)(card())).toBe(false);
+  });
+
+  it('is the only card someone with just that permission sees, and titles its page', () => {
+    expect(titles(visibleSettingsSections(ADMIN_SECTIONS, viewer(['data_agent:diagnostics'])))).toEqual([['AI', ['Diagnostics']]]);
+    expect(settingsPageTitle(ADMIN_SECTIONS, '/admin/settings', 'Administration', '/admin/settings/diagnostics')).toBe('Diagnostics');
   });
 });

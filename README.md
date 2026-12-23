@@ -21,7 +21,7 @@
 - **Understand** the schema. An agent builds a semantic model, proves its relationships against the data and leaves the decision to you.
 - **Model** the business as an ontology: datasets and joins, plus concepts and relationships in plain sentences.
 - **Ask** in plain English. Answers stream with charts, evidence and caveats.
-- **Research** bigger questions as a report with findings and evidence (off by default).
+- **Research** bigger questions as a report with findings and evidence.
 - **Trace** every answer to its datasets, joins, filters and time windows.
 - **Measure** accuracy, cost and speed with benchmarks inside the product.
 
@@ -88,7 +88,7 @@ For questions one query cannot answer, such as why a number changed.
 - The answer is a report. Each finding is marked **confirmed** or **inconclusive**, with its evidence and queries, and the report says what it could not answer.
 - **Answer now** stops a run and writes the report from what it has.
 - Budgets cap queries, model calls, time and spend.
-- **Off by default.** An administrator switches it on in Administration (setting `dataAgent.research.enabled`).
+- **Chosen per question.** Standard is the default; pick Deep research in the question box.
 
 Details: [docs/specs/DATA_AGENT_RESEARCH.md](docs/specs/DATA_AGENT_RESEARCH.md).
 
@@ -107,7 +107,7 @@ Details: [docs/specs/DATA_AGENT_RESEARCH.md](docs/specs/DATA_AGENT_RESEARCH.md).
 - **Import and export** [Apache Ossie](https://github.com/apache/ossie) documents as YAML or JSON.
 - **Built for large models**: screens load slices, so an ontology can hold thousands of concepts.
 - A draft model is seeded from the semantic model. Only people with write access change it.
-- Using business concepts in the Data Agent's grounding is **off by default** (`dataAgent.businessOntology.enabled`).
+- The Data Agent always uses the business concepts that match a question.
 
 Details: [docs/specs/ONTOLOGY.md](docs/specs/ONTOLOGY.md) and [docs/ONTOLOGY-EXPERIENCE.md](docs/ONTOLOGY-EXPERIENCE.md).
 

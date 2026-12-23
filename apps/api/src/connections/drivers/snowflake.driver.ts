@@ -17,7 +17,7 @@ import {
   WarehouseSession,
 } from './driver.interface';
 import { validateReadOnly } from './read-only-sql';
-import { errorMessage, isDryRunnable } from './query-helpers';
+import { validationFailure, isDryRunnable } from './query-helpers';
 
 export type SnowflakeConnection = {
   connect(callback: (err: Error | null, conn: SnowflakeConnection) => void): void;
@@ -186,6 +186,11 @@ export class SnowflakeDriver implements DiscoveryDriver {
     return identifier.replace(/[^a-zA-Z0-9_.]/g, '');
   }
 
+  /** Quotes an identifier exactly as given: wrapped in double quotes, embedded quotes doubled. */
+  private quoteIdentifier(identifier: string): string {
+    return `"${identifier.replace(/"/g, '""')}"`;
+  }
+
   // ==========================================
   // testConnection (existing — unchanged)
   // ==========================================
@@ -270,10 +275,9 @@ export class SnowflakeDriver implements DiscoveryDriver {
   }
 
   async listSchemas(params: ConnectionParams, database: string): Promise<SchemaInfo[]> {
-    const sanitizedDb = this.sanitizeIdentifier(database);
     const connection = await this.createConnection(params, database);
     try {
-      const { rows } = await this.exec(connection, `SHOW SCHEMAS IN DATABASE "${sanitizedDb}"`);
+      const { rows } = await this.exec(connection, `SHOW SCHEMAS IN DATABASE ${this.quoteIdentifier(database)}`);
       // SHOW SCHEMAS returns rows with lowercase 'name' property
       return rows
         .filter((row) => row['name'] !== 'INFORMATION_SCHEMA')
@@ -286,24 +290,34 @@ export class SnowflakeDriver implements DiscoveryDriver {
   async listTables(params: ConnectionParams, database: string, schema: string): Promise<TableInfo[]> {
     const connection = await this.createConnection(params, database);
     try {
-      const { rows } = await this.exec(
-        connection,
-        `SELECT TABLE_NAME, TABLE_SCHEMA, TABLE_TYPE, ROW_COUNT
-         FROM INFORMATION_SCHEMA.TABLES
-         WHERE TABLE_SCHEMA = ?
-           AND TABLE_TYPE IN ('BASE TABLE', 'VIEW')
-         ORDER BY TABLE_NAME`,
-        [schema],
-      );
+      // SHOW is used instead of INFORMATION_SCHEMA.TABLES: it needs no running
+      // warehouse, does not depend on the session's current database (the
+      // schema is fully qualified), and lists every kind of table and view
+      // (transient, external, dynamic, materialized, ...), not only
+      // BASE TABLE and VIEW.
+      const target = `${this.quoteIdentifier(database)}.${this.quoteIdentifier(schema)}`;
+      const { rows: tableRows } = await this.exec(connection, `SHOW TABLES IN SCHEMA ${target}`);
+      const { rows: viewRows } = await this.exec(connection, `SHOW VIEWS IN SCHEMA ${target}`);
 
-      return rows.map((row) => ({
-        name: row['TABLE_NAME'] as string,
-        schema: row['TABLE_SCHEMA'] as string,
+      // SHOW output columns are lower-case: name, schema_name, rows (tables only)
+      const tables: TableInfo[] = tableRows.map((row) => ({
+        name: row['name'] as string,
+        schema: (row['schema_name'] as string | null | undefined) ?? schema,
         database,
-        type: row['TABLE_TYPE'] === 'BASE TABLE' ? 'TABLE' : 'VIEW',
-        rowCountEstimate:
-          row['ROW_COUNT'] != null ? Number(row['ROW_COUNT']) : undefined,
+        type: 'TABLE',
+        rowCountEstimate: row['rows'] != null ? Number(row['rows']) : undefined,
       }));
+      const views: TableInfo[] = viewRows.map((row) => ({
+        name: row['name'] as string,
+        schema: (row['schema_name'] as string | null | undefined) ?? schema,
+        database,
+        type: 'VIEW',
+        rowCountEstimate: undefined,
+      }));
+
+      // Plain comparison, not locale-aware. The sort is stable, so a table
+      // comes before a view of the same name.
+      return [...tables, ...views].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     } finally {
       this.destroyConnection(connection);
     }
@@ -676,7 +690,7 @@ export class SnowflakeSession implements WarehouseSession {
       return { ok: true };
     } catch (error) {
       if (this.closed) throw error;
-      return { ok: false, error: errorMessage(error) };
+      return validationFailure(error);
     }
   }
 

@@ -7,6 +7,7 @@ import { ResearchBudget } from './budget';
 import { compareTotals, corroborateFindings, decideFindingStatus, numericCell, pickPrimaryFinding, type StatusInput } from './corroborate';
 import { buildSecondRoute, buildTotalCheck, findSecondRoute, restoreQuoting, tableRefOfSource } from './corroboration-sql';
 import type { ResearchFindingRaw, ResearchLimits } from './types';
+import { SqlErrorLog } from '../../diagnostics/sql-error-log';
 
 const passed = { status: 'passed' as const, passed: true, checks: [], diagnosis: '', recommendedTarget: null };
 const step = (over: Record<string, unknown> = {}) => ({
@@ -342,6 +343,20 @@ describe('corroborateFindings (DA4.13)', () => {
     expect(discovery.executeQuery).not.toHaveBeenCalled();
     expect(out.queries).toHaveLength(0);
     expect(budget.queries).toBe(0);
+  });
+
+  it('records the category of a statement that failed its dry run, and the outcome stays the same (DIAG2.2, #544)', async () => {
+    const log = new SqlErrorLog();
+    const deps = { connectionId: 'c', databaseType: 'postgresql' as const, now: () => new Date(0) };
+    const make = () => stubDiscovery({}, { dryRunError: 'relation "public.orders" does not exist' });
+    const plain = await corroborateFindings([rawFinding()], { ...deps, discoveryService: make(), budget: new ResearchBudget(LIMITS) });
+    const out = await corroborateFindings([rawFinding()], { ...deps, discoveryService: make(), budget: new ResearchBudget(LIMITS), sqlErrors: log });
+    // Everything but the measured times
+    const untimed = (v: unknown) => JSON.parse(JSON.stringify(v), (key, value) => (key === 'durationMs' ? undefined : value));
+    expect(untimed(out)).toEqual(untimed(plain));
+    expect(log.list()[0]).toMatchObject({
+      kind: 'corroboration', subQuestionId: 'sq1', attempt: 'final', stage: 'validate', category: 'unknown_table', identifiers: ['orders'],
+    });
   });
 
   it('runs no query when maxQueries has no room: both checks are inconclusive with reason budget', async () => {

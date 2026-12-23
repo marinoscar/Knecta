@@ -1,3 +1,4 @@
+import { SqlErrorLog } from '../../../diagnostics/sql-error-log';
 import { createExecutorNode } from '../executor.node';
 import { createValidateNode } from '../validate.node';
 
@@ -128,7 +129,7 @@ function routerQuery(sql: string) {
   };
 }
 
-function validate(validateQuery: jest.Mock, repairs: any[]) {
+function validate(validateQuery: jest.Mock, repairs: any[], sqlErrors: SqlErrorLog | null = null) {
   const queue = [...repairs];
   const structuredInvoke = jest.fn(async () => ({ parsed: queue.shift() ?? null, raw: { usage_metadata: {} } }));
   const repairLlm = { withStructuredOutput: jest.fn(() => ({ invoke: structuredInvoke })) };
@@ -149,6 +150,8 @@ function validate(validateQuery: jest.Mock, repairs: any[]) {
     'db',
     jest.fn(),
     tracer as any,
+    false,
+    sqlErrors,
   );
   const repairPrompt = () => (structuredInvoke.mock.calls[0] as any)[0].map((m: any) => m.content).join('\n') as string;
   return { node, structuredInvoke, repairPrompt };
@@ -205,5 +208,27 @@ describe('validate (simple_query_repair): name suggestions', () => {
 
     expect(repairPrompt()).not.toContain('Unknown name');
     expect(out.routing?.repairSuggestions).toBeUndefined();
+  });
+});
+
+describe('validate: recorded dry run errors (DIAG2.2, #544)', () => {
+  const failed = { data: { ok: false, error: "SQL compilation error: error line 1 at position 7\ninvalid identifier 'CUSTOMER_NAME'", code: '904' }, timings };
+  const entry = { kind: 'simple_query', stepId: 1, stage: 'validate', engine: 'snowflake', category: 'unknown_column', engineCode: '000904', identifiers: ['customer_name'] };
+  const SQL = 'SELECT customer_name FROM shop.customers';
+
+  it('records the error a repair replaced as the first attempt', async () => {
+    const log = new SqlErrorLog();
+    const validateQuery = jest.fn().mockResolvedValueOnce(failed).mockResolvedValue({ data: { ok: true }, timings });
+    await validate(validateQuery, [routerQuery(SQL)], log).node(validateState(SQL));
+    expect(log.list()).toEqual([expect.objectContaining({ ...entry, attempt: 'first' })]);
+  });
+
+  it('records both errors when the repair fails too, and one final error when no repair came back', async () => {
+    const both = new SqlErrorLog();
+    await validate(jest.fn().mockResolvedValue(failed), [routerQuery(SQL)], both).node(validateState(SQL));
+    expect(both.list().map((e) => e.attempt)).toEqual(['first', 'final']);
+    const none = new SqlErrorLog();
+    await validate(jest.fn().mockResolvedValue(failed), [], none).node(validateState(SQL));
+    expect(none.list().map((e) => e.attempt)).toEqual(['final']);
   });
 });

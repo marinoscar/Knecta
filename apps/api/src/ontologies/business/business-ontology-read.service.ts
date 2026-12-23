@@ -330,6 +330,16 @@ export class BusinessOntologyReadService {
     return { layerVersion: model?.version ?? 0, ...list };
   }
 
+  /** Which of these names are concepts of the ontology, by exact name. Reads names only, never the layer. */
+  async existingConceptNames(ontologyId: string, names: readonly string[]): Promise<string[]> {
+    if (names.length === 0) return [];
+    const rows = await this.prisma.ontologyConcept.findMany({
+      where: { ontologyId, name: { in: [...names] } },
+      select: { name: true },
+    });
+    return rows.map((r) => r.name);
+  }
+
   /** `GET /concepts/:name`: one concept with its relationships, rules and hierarchy. */
   async getConcept(ontologyId: string, name: string): Promise<ConceptDetail> {
     const layer = await this.loadLayer(ontologyId, { withSemanticModel: true });
@@ -361,6 +371,12 @@ export class BusinessOntologyReadService {
   /** The whole Ossie mapping document (concept mappings in concept order). */
   async exportMapping(ontologyId: string): Promise<MappingDocument> {
     return mappingDocumentOf(await this.loadLayer(ontologyId));
+  }
+
+  /** The layer version alone (one indexed read); 0 before the first write. */
+  async getLayerVersion(ontologyId: string): Promise<number> {
+    const model = await this.prisma.ontologyBusinessModel.findUnique({ where: { ontologyId }, select: { version: true } });
+    return model?.version ?? 0;
   }
 
   /** One concept in the Ossie shape, with its version. */

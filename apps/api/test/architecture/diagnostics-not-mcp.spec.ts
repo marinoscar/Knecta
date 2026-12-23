@@ -1,0 +1,41 @@
+import { readdirSync, readFileSync, statSync } from 'fs';
+import { join, relative } from 'path';
+
+/**
+ * #516 (epic #514): diagnostic bundles hold questions, SQL and prompts, and
+ * are read through the web API only. Nothing under `src/mcp/` imports the
+ * diagnostics code.
+ */
+const SRC = join(__dirname, '..', '..', 'src');
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return sourceFiles(path);
+    return path.endsWith('.ts') ? [path] : [];
+  });
+}
+
+const mcpFiles = sourceFiles(join(SRC, 'mcp')).map((path) => ({
+  path: relative(SRC, path).replace(/\\/g, '/'),
+  text: readFileSync(path, 'utf8'),
+}));
+
+const IMPORT = /(?:from\s+|import\s*\(\s*|require\s*\(\s*|import\s+)['"]([^'"]+)['"]/g;
+
+describe('MCP never reaches diagnostics (architecture)', () => {
+  it('finds the MCP sources', () => {
+    expect(mcpFiles.length).toBeGreaterThan(0);
+  });
+
+  it('no file under src/mcp/ imports from data-agent/diagnostics', () => {
+    const offenders = mcpFiles.flatMap((f) =>
+      [...f.text.matchAll(IMPORT)].filter((m) => /(^|\/)diagnostics(\/|$)/.test(m[1])).map((m) => `${f.path} -> ${m[1]}`),
+    );
+    expect(offenders).toEqual([]);
+  });
+
+  it('no MCP file names the diagnostics service', () => {
+    expect(mcpFiles.filter((f) => /\b(DiagnosticsService|buildBundle|redactBundle)\b/.test(f.text)).map((f) => f.path)).toEqual([]);
+  });
+});

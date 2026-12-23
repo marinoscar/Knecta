@@ -149,14 +149,25 @@ An ontology with more than a few dozen concepts opens here. Each bubble is a dom
 
 ### 4.6 Scale: the whole ontology, zoomed out
 
-**Built.** Every concept is a dot clustered by domain, the domain name over each cluster, names on the most connected only. Design intent: [07-scale-overview.png](ux/mocks/ontology/07-scale-overview.png).
+**Changed (#512).** Every entity concept at once, reached with "Show every concept", with a choice of what is drawn and how it is arranged. Design intent: [07-scale-overview.png](ux/mocks/ontology/07-scale-overview.png).
 
 <table>
 <tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-overview-desktop-light.png" width="420" alt="Overview, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-overview-desktop-dark.png" width="420" alt="Overview, desktop, dark"></td></tr>
 <tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-overview-phone-light.png" width="200" alt="Overview, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-overview-phone-dark.png" width="200" alt="Overview, phone, dark"></td></tr>
 </table>
 
-Zooming out turns cards into dots. Names appear only on the most connected concepts. Because twelve colours cannot be told apart reliably, each cluster also carries its domain name.
+| Control | Choices |
+|---|---|
+| **Show** | **Dots** (sized by links), **Names** (one pill per concept) or **Attributes** (one card per concept: identifiers first, up to 4 attributes with value type, then "+N more attributes"). Opens on Names up to 200 concepts, on Dots above |
+| **Arrange** | **Domain** (one block per domain, the most connected in the middle), **Flow** (columns left to right along the links; concepts without a link in a "Not connected" block) or **Grid** (one block per domain, in name order) |
+| **Auto arrange** | Concepts can be dragged; this puts them back and fits the view. Dragged positions are not saved |
+
+- **Readable at any size.** The layout never overlaps concepts. Domain titles and the names drawn over dots or zoomed-out blocks keep a fixed size and never overlap each other; only the names that fit are drawn (at most 60), most connected first, inside their domain block; a pill or card at least 48 px wide on screen carries its name itself, cut with an ellipsis. A name is never drawn twice. Fit never zooms in past 100%.
+- **Attributes need room.** They are fetched and shown only while 60 or fewer concepts are in view and the zoom is high enough to read them. Otherwise a notice says, for example, "Attributes appear at 60 concepts or fewer in view." and offers **Zoom in**.
+- **On a portrait canvas (a phone).** With Names or Attributes and at most 60 concepts, Domain and Grid put one pill or card per row, one block under another, and Flow becomes an indented outline. The view opens on its width at a readable zoom; the rest is reached by panning.
+- **Marks.** A concept without a link has a dashed border; the most connected concept of each domain a thicker one. Because twelve colours cannot be told apart reliably, Domain and Grid also write each domain's name over its block.
+- **Address.** `?arrange=domain|flow|grid` and `?show=dots|names|attributes`, each left out at its default.
+- **Click** a concept to open Explore on it. On a phone, Show, Arrange and Auto arrange are in the toolbar's menu.
 
 ### 4.7 Scale: search by meaning, then explore
 
@@ -183,7 +194,7 @@ Zooming out turns cards into dots. Names appear only on the most connected conce
 
 The hierarchy on the left follows "is a kind of". A concept with two parents appears under both. The table on the right filters by domain, by "Calculated" and by "Not connected".
 
-In the app (BO.12, #214), each way in keeps its state in the address, so a view can be shared and the Back button works: `?entry=domains|explore|browse|overview`; Explore adds `centre`, `depth` (1 to 3 hops), `limit`, `domain`, `q` (the search) and `rel` (a relationship hit, highlighted around its concept); Browse adds `bdomain`, `filter` (`calculated`, `unconnected`, `attention`), `bq`, `kind` and `page`. An ontology with more than 60 concepts opens at Domains. Explore never draws more than 150 concept cards; "Show more" widens the neighbourhood in steps of 60. When meaning search is unavailable the results say so and show name matches only. Real screenshots: `docs/ux/screenshots/web-ontology-{domains,overview,explore-search,browse,glossary}-*.png`.
+In the app (BO.12, #214), each way in keeps its state in the address, so a view can be shared and the Back button works: `?entry=domains|explore|browse|overview`; the overview adds `arrange` and `show` (4.6); Explore adds `centre`, `depth` (1 to 3 hops), `limit`, `domain`, `q` (the search) and `rel` (a relationship hit, highlighted around its concept); Browse adds `bdomain`, `filter` (`calculated`, `unconnected`, `attention`), `bq`, `kind` and `page`. An ontology with more than 60 concepts opens at Domains. Explore never draws more than 150 concept cards; "Show more" widens the neighbourhood in steps of 60. When meaning search is unavailable the results say so and show name matches only. Real screenshots: `docs/ux/screenshots/web-ontology-{domains,overview,explore-search,browse,glossary}-*.png`.
 
 ### 4.8b Editing domains
 
@@ -292,13 +303,44 @@ The document is checked as it is typed. A mistake is marked on its line with a p
 
 **Built (#467).** The last button of the graph toolbar, "Full screen (F)", shows only the canvas and its tools: no top bar, navigation, page header or tabs. F toggles it on the Graph tab when focus is not in a text field. Design intent: [ontology-fullscreen mocks](ux/mocks/ontology-fullscreen/README.md); screenshots `web-ontology-fullscreen-*` in `docs/ux/screenshots/`.
 
-- **Layout.** One floating toolbar on top: ontology name, Domains / Explore / Browse, search, Business / Mapping / Physical, the view's own tools ("Show every concept", "Centre here"; Physical keeps dataset search, focus and join labels), a "More" menu and "Exit full screen (Esc)". Zoom, fit and re-arrange sit at the bottom right; the legend at the bottom left folds to one line. The depth switch, the domain chip and "Show more" stay just under the toolbar.
+- **Layout.** One floating toolbar on top: ontology name, Domains / Explore / Browse, search, Business / Mapping / Physical, the view's own tools ("Show every concept", "Centre here"; in the overview, Show, Arrange and "Auto arrange"; Physical keeps dataset search, focus and join labels), a "More" menu and "Exit full screen (Esc)". Zoom, fit and re-arrange sit at the bottom right; the legend at the bottom left folds to one line. The depth switch, the domain chip and "Show more" stay just under the toolbar.
 - **Drawer and search.** The concept drawer covers the right edge from top to bottom and the floating tools move clear of it. Search results open as a popover under the toolbar instead of a side panel.
 - **State.** Full screen is not in the URL and the panel never remounts: switching view, entry or concept keeps it, and leaving returns to the same view, concept and query.
 - **Esc.** Where the browser supports Keyboard Lock, Escape is locked: a tap closes a popup and holding it (600 ms) leaves. Elsewhere the browser's Esc leaves and the page follows `fullscreenchange`. Where there is no Fullscreen API (iPhone Safari), the mode hides the app shell only and Esc leaves.
 - **Auto-hide.** Off by default. "Fold the tools when idle" in the toolbar's menu folds the toolbar to a pill after 3 seconds without pointer, touch or key, and fades the zoom group and legend; never while search, a menu or the drawer is open. The choice is kept in the browser (`localStorage`, `knecta.ontology.fullscreenAutoHide`): user settings are validated by a strict schema on the API.
 - **Phone.** One row: a view menu (start from, view, the view's tools, auto-hide), a search button that opens the field in the row, and exit. Zoom at the bottom right, the legend folded, the concept drawer as a bottom sheet, every target 44 px. The "Not connected" shelf is left out below `md`; those concepts stay in Browse and search.
 - **Built from.** `apps/web/src/components/ontologies/business/graphFullscreen.tsx` (the hook, Esc and F, auto-hide), `GraphFullscreenFrame.tsx` (the wrapper), `FullscreenToolbar.tsx`, and `useShellImmersive` (`apps/web/src/components/shell/immersive.ts`). The browser's full screen is requested on the document, not on the wrapper, so menus, tooltips and dialogs (portalled to the body) still show. No new endpoint: the same slice calls as outside full screen.
+
+### 4.16 Download PNG
+
+**Built (#537).** **Download PNG**, in the graph toolbar, saves the diagram as a high definition picture for a deck or a document. It works in the Physical, Domains, Business and Mapping views and in the overview, in the normal toolbar, in full screen and, on a phone, in the toolbar's menu. It is off while the graph is empty or being laid out. Lists have no picture: Browse, Glossary and the list of domains on a phone. Neither has the join graph dialog of the Data Agent.
+
+<table>
+<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-download-png-desktop-light.png" width="420" alt="Download PNG dialog, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-download-png-desktop-dark.png" width="420" alt="Download PNG dialog, desktop, dark"></td></tr>
+<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-download-png-phone-light.png" width="200" alt="Download PNG dialog, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-download-png-phone-dark.png" width="200" alt="Download PNG dialog, phone, dark"></td></tr>
+</table>
+
+| Option | Choices |
+|---|---|
+| **What** | **Whole diagram** (default), everything the graph holds, also what is off screen; or **Current view only**, the area on screen now |
+| **Size** | **4K** (3840 px) or **8K** (7680 px, default), measured on the long edge |
+| **Include title and legend** | On by default: the ontology, view and date above the diagram, the legend below it. Neither covers a concept |
+
+- **What the file shows.** The diagram as arranged now (dragged concepts, expanded groups, Focus, Show, Arrange), in the theme on screen, on its background. Card descriptions or data sources, flags, mapping status, domain titles, names and attributes are all in it, drawn sharp at the file's size. Selection, highlight and fading are left out.
+- **In the overview**, the names over dots are placed again for the size of the file, so more of them fit than on screen (no limit of 60).
+- **File name.** `<ontology>_<view>_<yyyy-mm-dd>_<4k|8k>.png`, where the view is `physical`, `domains`, `business`, `mapping` or `overview`.
+
+<table>
+<tr><td align="center"><b>Large ontology, light</b><br><img src="ux/screenshots/web-ontology-download-png-large-desktop-light.png" width="420" alt="Download PNG notices on a large ontology, desktop, light"></td><td align="center"><b>Large ontology, dark</b><br><img src="ux/screenshots/web-ontology-download-png-large-desktop-dark.png" width="420" alt="Download PNG notices on a large ontology, desktop, dark"></td></tr>
+</table>
+
+| Limit | What happens |
+|---|---|
+| **Small text** | When the whole diagram would draw a concept's smallest text under 9 px, the dialog says so before the download and suggests **Current view only**. The names of dots are not measured |
+| **Attributes** | Drawn for at most 150 concepts in the picture. Above that the dialog says so and the cards carry names only. If attributes cannot be loaded, the file is saved, those cards carry names only and the dialog says so |
+| **8K not possible** | Some browsers, phones most of all, cannot draw a picture that large. The file is then made in 4K and the dialog says so. If 4K fails too, the dialog shows an error and nothing is saved |
+
+The picture is made in the browser: nothing is sent to the server except the request for attributes that are not yet loaded. It has not been tried in Safari or on a real phone.
 
 ## 5. Vocabulary
 
@@ -458,14 +500,14 @@ All under `/api/ontologies/:id/business`. Reads need `ontologies:read`, writes `
 |---|---|
 | Read and edit | `GET /`, `POST /concepts`, `GET` / `PUT` / `DELETE /concepts/:name`, `GET` / `PUT /concepts/:name/mapping` |
 | Check, import, export, seed | `POST /validate`, `POST /import` (with a dry run), `GET /export`, `GET /concepts/:name/export` (YAML or JSON), `POST /seed` (a draft from the semantic model) |
-| Slices for scale | `GET /summary`, `GET /overview`, `GET /concepts` (paged, filtered), `GET /concepts/:name/neighbourhood`, `GET /hierarchy` |
+| Slices for scale | `GET /summary`, `GET /overview`, `GET /concepts` (paged, filtered), `GET /concepts/:name/neighbourhood`, `GET /hierarchy`, `GET /attributes` |
 | Search | `GET /search` |
 
 ### 8.5 Scale
 
 - Attributes and value types never become cards. In the 2,800-element example, 412 concepts are drawn, not 2,800 nodes.
 - Every graph request is a slice with a cap (60 concepts by default, 150 at most). Large fan-outs come back as a group.
-- The zoomed-out view uses a compact payload: a name, a domain, a size and a status per concept.
+- The zoomed-out view uses a compact payload: a name, a domain, a size and a status per concept. Attributes are asked separately, only for the concepts in view and only when 60 or fewer are (at most 100 names a request).
 - Search is one embedding call plus keyword matching. No chat-model call.
 - Targets, measured on a generated ontology of 3,000 concepts: slice and search responses under 500 ms and under 300 KB. Measured by `scripts/ontology-scale-check.mjs` (see [`TESTING.md`](TESTING.md#the-scale-script)).
 
@@ -492,7 +534,7 @@ What the product had before this work, and what it has now.
 | Node details | A read-only drawer per dataset, field or metric | Concept drawer with six tabs (#212). **Built** |
 | YAML | The semantic model only; an ontology exported as RDF Turtle only | Concept, ontology, mapping and semantic model as YAML or JSON; editor with live checks (#213). **Built** |
 | Semantic model format | Ossie 0.1.1 | Unchanged |
-| Data Agent | Keyed on dataset, field and relationship names | Reads concepts for meaning, answers "no data yet" (#215). **Built, behind `dataAgent.businessOntology.enabled`, off by default**: the benchmark was not run with it (no LLM key) |
+| Data Agent | Keyed on dataset, field and relationship names | Reads concepts for meaning, answers "no data yet" (#215). **Built, always on** (#538); not measured by a benchmark (no LLM key) |
 | MCP | Listed datasets and relationships | Read-only `list_concepts` and `get_concept` (#216). **Built** |
 | Phone layout | Required by the design system | Every screen captured on a phone with no sideways scroll (#217). **Built** |
 | Scale | Not measured | Measured on a generated 3,000-concept ontology by `scripts/ontology-scale-check.mjs` (#217; results in the pull request). **Built** |
@@ -519,7 +561,7 @@ Reused as it is: the CodeMirror YAML editor, the embedding service, the lexical 
 | BO.10 | #212 | Concept details drawer | BO.9 | Built |
 | BO.11 | #213 | YAML view, editor and downloads | BO.10 | Built |
 | BO.12 | #214 | Domains, overview, Explore with search, Browse, Glossary | BO.8, BO.9 | Built |
-| BO.13 | #215 | Data Agent reads concepts; "no data yet" | BO.6 | Built, switch off by default |
+| BO.13 | #215 | Data Agent reads concepts; "no data yet" | BO.6 | Built |
 | BO.14 | #216 | Read-only MCP tools for concepts | BO.4 | Built |
 | BO.15 | #217 | Phone layouts, real screenshots, scale measurement, documentation | BO.9 to BO.12 | Built |
 | BO.18 | #235 | A fast full projection refresh at 3,000 concepts (added during the build) | BO.6 | Built |

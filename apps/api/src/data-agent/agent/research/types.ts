@@ -8,7 +8,7 @@
  * types here (`Finding`, `ResearchReport`, ...).
  */
 
-import type { ContextPack } from '../../../ontologies/grounding/grounding.types';
+import type { ContextPack, GroundingDecisions } from '../../../ontologies/grounding/grounding.types';
 import type { Evidence, EvidenceCheckOutcome } from '../evidence/types';
 import type { ExecutedQuery } from '../executed-queries/types';
 import type {
@@ -29,9 +29,6 @@ export type AgentMode = 'standard' | 'deep_research';
 
 /** The values of `AgentMode` (send-message `mode`, MCP `ask_question` `mode`, a benchmark arm's `agentMode`). */
 export const AGENT_MODES = ['standard', 'deep_research'] as const;
-
-/** Code of the refusal of a Deep research request while `dataAgent.research.enabled` is off (409; an MCP tool error). */
-export const RESEARCH_DISABLED = 'RESEARCH_DISABLED';
 
 /**
  * Whether data backs a concept. Set in code from the business read service
@@ -135,6 +132,12 @@ export interface LocatedSubQuestion {
   /** Pack warnings and Locate's own (e.g. `concept_without_own_mapping:<name>`). */
   warnings: string[];
   notAnswerable?: { reason: NotAnswerableReason; detail: string };
+  /**
+   * Why the pack holds its datasets and what it left out (DIAG2.1, #543):
+   * names, scores and codes. For diagnostics only: no prompt, event or share
+   * view carries it. Absent when no pack was built, and on older messages.
+   */
+  decisions?: GroundingDecisions;
 }
 
 // ─── Investigate (DA4.11, #344) ───

@@ -18,8 +18,8 @@ export interface SemanticContext {
   values?: ValueContext;
   /**
    * Business concepts and relationships that matched the question (BO.13);
-   * absent while `dataAgent.businessOntology.enabled` is off, so the prompts
-   * are unchanged.
+   * absent when the pack carries none (the ontology has no business layer, or
+   * nothing matched), so those prompts have no "Business terms" block.
    */
   businessTerms?: BusinessTermsContext;
 }

@@ -6,8 +6,10 @@ vi.mock('../../services/api', () => ({
 
 import { api } from '../../services/api';
 import {
+  ATTRIBUTES_MAX_CONCEPTS,
   getBusinessModel,
   getConcept,
+  getConceptAttributes,
   getHierarchy,
   getMostConnectedConcept,
   getNeighbourhood,
@@ -40,6 +42,23 @@ describe('businessOntology client', () => {
   it('lists concepts with filters, leaving out empty ones', async () => {
     await listConcepts('o1', { connected: false, type: 'entity', pageSize: 5, q: '' });
     expect(api.get).toHaveBeenCalledWith('/ontologies/o1/business/concepts?connected=false&type=entity&pageSize=5');
+  });
+
+  it('asks for attributes with one concept parameter per name, never joined', async () => {
+    await getConceptAttributes('o 1', ['Sales Rep', 'Profit, net', 'R&D', 'Sales Rep']);
+    expect(api.get).toHaveBeenCalledTimes(1);
+    const url = vi.mocked(api.get).mock.calls[0][0];
+    expect(url).toBe('/ontologies/o%201/business/attributes?concept=Sales+Rep&concept=Profit%2C+net&concept=R%26D');
+    expect(new URLSearchParams(url.split('?')[1]).getAll('concept')).toEqual(['Sales Rep', 'Profit, net', 'R&D']);
+  });
+
+  it('never asks for more than the most concepts a request may name', async () => {
+    const names = Array.from({ length: ATTRIBUTES_MAX_CONCEPTS + 30 }, (_, i) => `C${i}`);
+    await getConceptAttributes('o1', names);
+    // One request with the first 100; the rest is the caller's to ask.
+    expect(api.get).toHaveBeenCalledTimes(1);
+    const sent = new URLSearchParams(vi.mocked(api.get).mock.calls[0][0].split('?')[1]).getAll('concept');
+    expect(sent).toEqual(names.slice(0, ATTRIBUTES_MAX_CONCEPTS));
   });
 
   it('sends several statuses comma-separated', async () => {

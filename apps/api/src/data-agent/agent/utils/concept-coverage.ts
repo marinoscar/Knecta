@@ -36,8 +36,8 @@ export const NO_MATCHING_DATA = 'no_matching_data';
 
 /**
  * Reason code of a question whose measure or entity is a business concept
- * with no data mapped to it yet (status `none`; BO.13, #215). Only with
- * `dataAgent.businessOntology.enabled`, which puts concepts in the pack.
+ * with no data mapped to it yet (status `none`; BO.13, #215). Needs the concept in the pack: grounding
+ * puts matching concepts there whenever the ontology has a business layer.
  */
 export const NO_DATA_YET = 'no_data_yet';
 
@@ -286,7 +286,7 @@ export function checkConceptCoverage(
   const index = buildPackIndex(p);
   const lexicalHits = (p.retrieval ?? []).filter((h) => h.source === 'lexical' || h.source === 'both');
   const questionTokens = question !== undefined ? new Set(tokenize(question)) : null;
-  // Business concepts (BO.13): only in the pack while dataAgent.businessOntology.enabled is on
+  // Business concepts (BO.13): in the pack whenever the ontology has a business layer
   const packConcepts = p.concepts ?? [];
   const packDatasets = new Set((p.datasets ?? []).map((d) => d.name));
 

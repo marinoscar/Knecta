@@ -18,6 +18,7 @@ import {
   type CombineSession,
 } from './combine';
 import type { ResearchLimits, ResearchSubQuestion } from './types';
+import { SqlErrorLog } from '../../diagnostics/sql-error-log';
 
 const LIMITS: ResearchLimits = {
   maxSubQuestions: 8,
@@ -288,5 +289,32 @@ describe('combineFindings over real DuckDB (DA4.12)', () => {
     const out = await combineFindings({ subQuestion: SQ, dependencies: [SQ1, SQ2], rowCap: 500, reason: 'push_down_failed_validation' }, deps);
     expect(out.stoppedBy?.cap).toBe('maxQueries');
     expect(writeLlm.invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe('combineFindings: recorded SQL errors (DIAG2.2, #544)', () => {
+  const input = { subQuestion: SQ, dependencies: [SQ1], rowCap: 500, reason: 'push_down_failed_validation' as const };
+
+  it('records the error a repair replaced', async () => {
+    const { deps } = setup({
+      write: ['SELECT segment, orders_2025 FROM finding_sq1'],
+      repair: ['```sql\nSELECT segment, orders_2023 FROM finding_sq1\n```'],
+    });
+    const log = new SqlErrorLog();
+    await combineFindings(input, { ...deps, sqlErrors: log });
+    expect(log.list()).toEqual([
+      {
+        kind: 'combine', stepId: null, subQuestionId: 'sq3', queryId: null, attempt: 'first', stage: 'validate',
+        engine: 'duckdb', category: 'unknown_column', engineCode: null, identifiers: [],
+      },
+    ]);
+  });
+
+  it('records both errors when the repaired statement is refused too', async () => {
+    const { deps } = setup({ write: ['SELECT * FROM orders'], repair: ['SELECT FROM WHERE'] });
+    const log = new SqlErrorLog();
+    await combineFindings(input, { ...deps, sqlErrors: log });
+    expect(log.list().map((e) => [e.attempt, e.stage])).toEqual([['first', 'validate'], ['final', 'validate']]);
+    expect(log.list()[0].category).toBe('unknown_table');
   });
 });

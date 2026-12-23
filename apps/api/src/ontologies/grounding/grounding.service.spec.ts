@@ -73,6 +73,15 @@ function datasetYaml(name: string): string {
   });
 }
 
+/** An ontology with no business layer. */
+function emptyBusinessReader(): any {
+  return {
+    loadCatalog: jest.fn().mockResolvedValue({ concepts: [], relationships: [] }),
+    searchVector: jest.fn().mockResolvedValue({ concepts: [], relationships: [] }),
+    loadRules: jest.fn().mockResolvedValue(new Map()),
+  };
+}
+
 type Hits = Partial<Record<'Dataset' | 'Field' | 'Metric', Array<{ name: string; datasetName?: string; score?: number }>>>;
 
 describe('GroundingService', () => {
@@ -104,7 +113,7 @@ describe('GroundingService', () => {
     resolver = new JoinPathResolverService({} as any);
     jest.spyOn(resolver, 'getTopology').mockResolvedValue(TOPOLOGY);
     settings = { getSettings: jest.fn().mockResolvedValue({ dataAgent: { grounding: { maxDatasets: 12, schemaTokenBudget: 30000 } } }) };
-    service = new GroundingService(neoOntology, neoVector, embedding, resolver, settings);
+    service = new GroundingService(neoOntology, neoVector, embedding, resolver, settings, undefined, undefined, emptyBusinessReader());
   });
 
   it('searches Field, Metric and Dataset nodes of the ontology only (graph v2) and fuses with lexical matches', async () => {
@@ -141,6 +150,18 @@ describe('GroundingService', () => {
       expect.objectContaining({ embeddingMs: expect.any(Number), retrievalMs: expect.any(Number), resolveMs: expect.any(Number) }),
     );
     expect(pack.warnings).toEqual([]);
+  });
+
+  it('warns business_terms_unavailable and builds the pack without concepts when no business reader is wired', async () => {
+    service = new GroundingService(neoOntology, neoVector, embedding, resolver, settings);
+
+    const pack = await service.buildContextPack(ONTOLOGY, 'revenue by region');
+
+    expect(pack.warnings).toEqual(['business_terms_unavailable']);
+    expect(pack).not.toHaveProperty('concepts');
+    expect(pack).not.toHaveProperty('conceptRelationships');
+    expect(pack.timings).not.toHaveProperty('conceptsMs');
+    expect(pack.datasets.length).toBeGreaterThan(0);
   });
 
   it('adds bridge datasets from the resolver with their YAML, and every declared edge among pack datasets', async () => {
@@ -374,7 +395,7 @@ describe('GroundingService with the value index (DA2.14)', () => {
       matchQuestion: jest.fn().mockResolvedValue([]),
       fieldValueLists: jest.fn().mockResolvedValue([]),
     };
-    service = new GroundingService(neoOntology, neoVector as any, embedding as any, resolver, settings as any, valueIndex);
+    service = new GroundingService(neoOntology, neoVector as any, embedding as any, resolver, settings as any, valueIndex, undefined, emptyBusinessReader());
   });
 
   it('lists every value of small fields of pack datasets with the pack', async () => {
@@ -423,6 +444,103 @@ describe('GroundingService with the value index (DA2.14)', () => {
     expect(pack.datasets.map((d) => d.name)).toEqual(['orders']);
     expect(pack.warnings).toEqual(['value_match_failed']);
     expect(pack.valueMatches).toEqual([]);
+  });
+});
+
+describe('GroundingService decisions (DIAG2.1, #543)', () => {
+  /** One concept per dataset, plus `extra` concepts that map to nothing; every one has a definition and a rule. */
+  const layer = (extra = 0) => ({
+    concepts: [
+      ...CATALOG.map((d, i) => ({ name: `Thing${i}`, mapsTo: [d.name], status: 'mapped' })),
+      ...Array.from({ length: extra }, (_, i) => ({ name: `Extra${i}`, mapsTo: [], status: 'none' })),
+    ].map((c) => ({ ...c, type: 'entity', displayName: c.name, description: 'SECRET_DEFINITION', synonyms: ['thing'] })),
+    relationships: [],
+  });
+
+  function build(opts: { business?: any; valueMatches?: any[]; hits?: string[] } = {}) {
+    const neoOntology: any = {
+      getGroundingCatalog: jest.fn().mockResolvedValue({ datasets: CATALOG, fieldCount: 16, embeddedFieldCount: 16 }),
+      getModelContext: jest.fn().mockResolvedValue(MODEL_V2),
+      listMetrics: jest.fn().mockResolvedValue(METRICS),
+      getDatasetsByNames: jest.fn(async (_id: string, names: string[]) =>
+        names.map((n) => ({ name: n, description: `${n} table`, source: `shop.${n}`, yaml: datasetYaml(n) })),
+      ),
+    };
+    const neoVector: any = {
+      searchScoped: jest.fn(async (_id: string, label: string) =>
+        label === 'Dataset' ? (opts.hits ?? ['orders', 'customers', 'products']).map((name) => ({ name, datasetName: null, score: 0.9 })) : [],
+      ),
+    };
+    const generateEmbedding = jest.fn().mockResolvedValue([0.1]);
+    const resolver = new JoinPathResolverService({} as any);
+    jest.spyOn(resolver, 'getTopology').mockResolvedValue(TOPOLOGY);
+    const valueIndex: any = {
+      getSettings: jest.fn().mockResolvedValue({ enabled: true }),
+      matchQuestion: jest.fn().mockResolvedValue(opts.valueMatches ?? []),
+      fieldValueLists: jest.fn().mockResolvedValue([]),
+    };
+    const reader = emptyBusinessReader();
+    if (opts.business) {
+      reader.loadCatalog.mockResolvedValue(opts.business);
+      reader.loadRules.mockResolvedValue(new Map(opts.business.concepts.map((c: any) => [c.name, ['SECRET_RULE']])));
+    }
+    return new GroundingService(
+      neoOntology,
+      neoVector,
+      { getProvider: () => ({ generateEmbedding }) } as any,
+      resolver,
+      { getSettings: jest.fn().mockResolvedValue({ dataAgent: {} }) } as any,
+      valueIndex,
+      undefined,
+      reader,
+    );
+  }
+
+  it('explains each dataset and lists the ones over the dataset cap; an ontology with no business layer has no concepts', async () => {
+    const pack = await build().buildContextPack(ONTOLOGY, 'zzz', [], [], { maxDatasets: 2 });
+    const d = pack.decisions!;
+    expect(d.datasets).toEqual(
+      pack.datasets.map(({ name, role, score, reasons, matchedFields }) => ({ name, role, score, reasons, matchedFields })),
+    );
+    expect(d.datasets.map((x) => [x.name, x.reasons])).toEqual([
+      ['orders', ['retrieved']],
+      ['customers', ['retrieved']],
+    ]);
+    expect(d.omittedDatasets).toEqual([{ name: 'products', score: expect.any(Number), rank: 3, reason: 'over_dataset_cap' }]);
+    expect(d.concepts).toEqual([]);
+    expect(d.matchedConceptCount).toBe(0);
+    expect(d.caps).toEqual({ maxDatasets: 2, maxConcepts: 8, maxConceptDatasets: 4 });
+    expect(d.trimming).toEqual(pack.trimming);
+  });
+
+  it('records a matched metric', async () => {
+    const pack = await build().buildContextPack(ONTOLOGY, 'total sales', [], [], { maxDatasets: 1 });
+    expect(pack.decisions!.metrics).toEqual([{ name: 'gross_revenue', score: expect.any(Number), source: 'lexical' }]);
+    expect(pack.decisions!.datasets.find((x) => x.name === 'order_items')!.reasons).toEqual(['metric']);
+  });
+
+  it('records the concepts the pack limit cut and the datasets over the concept cap, never a definition or a rule', async () => {
+    const pack = await build({ business: layer(6), hits: [] }).buildContextPack(ONTOLOGY, 'thing', [], [], { maxDatasets: 0 });
+    const d = pack.decisions!;
+    expect(d.matchedConceptCount).toBe(12);
+    expect(d.concepts).toHaveLength(12);
+    expect(d.concepts.filter((c) => c.inPack).map((c) => c.name)).toEqual(pack.concepts!.map((c) => c.name));
+    expect(d.concepts.filter((c) => !c.inPack)).toHaveLength(12 - 8);
+    expect(d.datasets.filter((x) => x.reasons.some((r) => r.startsWith('concept:')))).toHaveLength(4);
+    expect(d.omittedDatasets.length).toBeGreaterThan(0);
+    expect(new Set(d.omittedDatasets.map((x) => x.reason))).toEqual(new Set(['over_concept_cap']));
+    expect(JSON.stringify(pack.concepts)).toContain('SECRET_RULE');
+    expect(JSON.stringify(d)).not.toMatch(/SECRET/);
+  });
+
+  it('a dataset added for a value match records only the reason, never the value or the phrase', async () => {
+    const pack = await build({
+      hits: ['orders'],
+      valueMatches: [{ phrase: 'californy', dataset: 'regions', field: 'region_name', value: 'California', matchType: 'exact' }],
+    }).buildContextPack(ONTOLOGY, 'zzz in californy', [], [], { maxDatasets: 1 });
+    expect(pack.decisions!.datasets.find((x) => x.name === 'regions')!.reasons).toEqual(['value']);
+    expect(JSON.stringify(pack.valueMatches)).toContain('California');
+    expect(JSON.stringify(pack.decisions)).not.toMatch(/californ/i);
   });
 });
 

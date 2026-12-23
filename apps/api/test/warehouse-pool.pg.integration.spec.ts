@@ -86,9 +86,9 @@ describeIfDb('WarehouseConnectionPool on PostgreSQL (integration)', () => {
       value: { ok: true },
     });
     const bad = await pool.withSession(target, (s) => s.validate(`SELECT nope FROM ${TABLE}`));
-    expect(bad.value).toEqual({ ok: false, error: 'column "nope" does not exist' });
+    expect(bad.value).toEqual({ ok: false, error: 'column "nope" does not exist', code: '42703' });
     const syntax = await pool.withSession(target, (s) => s.validate(`SELECT id FROM ${TABLE} WHERE`));
-    expect(syntax.value).toEqual({ ok: false, error: 'syntax error at end of input' });
+    expect(syntax.value).toEqual({ ok: false, error: 'syntax error at end of input', code: '42601' });
   });
 
   it('runs every statement read-only', async () => {

@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
+import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { BrowserRouter, MemoryRouter } from 'react-router-dom';
 import OntologyDetailPage from '../OntologyDetailPage';
+import { ONTOLOGY_BUILD_POLL_MS } from '../../hooks/useOntologyBuildPolling';
 import { ConfirmProvider } from '../../ui';
 import { getOntology, getOntologyGraph, exportOntologyRdf, deleteOntology } from '../../services/api';
 import type { Ontology, OntologyGraph } from '../../types';
@@ -599,6 +600,93 @@ describe('OntologyDetailPage - RDF Export', () => {
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       });
       expect(deleteOntology).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Background build (#535)', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const advance = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+
+    const renderPage = () =>
+      render(
+        <MemoryRouter initialEntries={['/']}>
+          <ConfirmProvider>
+            <OntologyDetailPage />
+          </ConfirmProvider>
+        </MemoryRouter>,
+      );
+
+    const building = /the ontology is being built/i;
+
+    it('shows the ready ontology without a reload once the build ends', async () => {
+      vi.mocked(getOntology)
+        .mockResolvedValueOnce(mockCreatingOntology)
+        .mockResolvedValue(mockReadyOntology);
+      vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+      renderPage();
+
+      expect(await screen.findByText(building)).toBeInTheDocument();
+      expect(screen.queryByRole('tab', { name: 'Graph' })).not.toBeInTheDocument();
+      expect(getOntologyGraph).not.toHaveBeenCalled();
+
+      await advance(ONTOLOGY_BUILD_POLL_MS);
+
+      expect(await screen.findByTestId('mock-business-graph')).toBeInTheDocument();
+      expect(screen.queryByText(building)).not.toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: 'Graph' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /export to rdf/i })).toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
+      expect(getOntologyGraph).toHaveBeenCalledWith('test-ontology-id');
+
+      await advance(ONTOLOGY_BUILD_POLL_MS * 3);
+      expect(getOntology).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows the error message once the build fails', async () => {
+      vi.mocked(getOntology)
+        .mockResolvedValueOnce(mockCreatingOntology)
+        .mockResolvedValue(mockFailedOntology);
+      renderPage();
+
+      expect(await screen.findByText(building)).toBeInTheDocument();
+      expect(screen.queryByText('Graph creation failed')).not.toBeInTheDocument();
+
+      await advance(ONTOLOGY_BUILD_POLL_MS);
+
+      expect(await screen.findByText('Graph creation failed')).toBeInTheDocument();
+      expect(screen.getByText('Failed')).toBeInTheDocument();
+      expect(screen.queryByText(building)).not.toBeInTheDocument();
+      expect(getOntologyGraph).not.toHaveBeenCalled();
+
+      await advance(ONTOLOGY_BUILD_POLL_MS * 3);
+      expect(getOntology).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps polling after a failed refresh, without showing its error', async () => {
+      vi.mocked(getOntology)
+        .mockResolvedValueOnce(mockCreatingOntology)
+        .mockRejectedValueOnce(new Error('Network error'))
+        .mockResolvedValue(mockReadyOntology);
+      vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+      renderPage();
+      await screen.findByText(building);
+
+      await advance(ONTOLOGY_BUILD_POLL_MS);
+      expect(screen.getByText(building)).toBeInTheDocument();
+      expect(screen.queryByText('Network error')).not.toBeInTheDocument();
+
+      await advance(ONTOLOGY_BUILD_POLL_MS);
+      expect(await screen.findByTestId('mock-business-graph')).toBeInTheDocument();
     });
   });
 });

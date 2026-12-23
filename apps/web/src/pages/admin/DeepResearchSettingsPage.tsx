@@ -1,7 +1,7 @@
 import { DeepResearchSettingsForm } from '../../components/admin/DeepResearchSettingsForm';
 import { SystemSettingsFrame } from './SystemSettingsFrame';
 
-/** `/admin/settings/deep-research`: the Data Agent's Deep research switch and limits (DRD.1, #447). */
+/** `/admin/settings/deep-research`: the limits of the Data Agent's Deep research runs (DRD.1, #447). */
 export default function DeepResearchSettingsPage() {
   return (
     <SystemSettingsFrame path="/admin/settings/deep-research" width="default">

@@ -1,6 +1,6 @@
 // Jest Snapshot v1, https://goo.gl/fbAQLP
 
-exports[`business layer switched off (BO.13): no change to the pack or any prompt builds the same context pack and prompts as before, without any business query: context pack 1`] = `
+exports[`business layer absent (BO.13, #538): no business block in the pack or any prompt an ontology with no concepts gives the same context pack and prompts as before, with no warning: context pack 1`] = `
 {
   "datasets": [
     {
@@ -238,7 +238,7 @@ USD.",
 }
 `;
 
-exports[`business layer switched off (BO.13): no change to the pack or any prompt builds the same context pack and prompts as before, without any business query: information prompt 1`] = `
+exports[`business layer absent (BO.13, #538): no business block in the pack or any prompt an ontology with no concepts gives the same context pack and prompts as before, with no warning: information prompt 1`] = `
 "You answer questions about what a dataset collection contains, what its terms and metrics mean, and how its datasets relate. You answer ONLY from the ontology definitions below. No data was queried and none will be.
 
 ## User's Question
@@ -292,7 +292,7 @@ Other fields: order_id, order_date, customer_id, amount
 This is the start of the conversation."
 `;
 
-exports[`business layer switched off (BO.13): no change to the pack or any prompt builds the same context pack and prompts as before, without any business query: planner prompt 1`] = `
+exports[`business layer absent (BO.13, #538): no business block in the pack or any prompt an ontology with no concepts gives the same context pack and prompts as before, with no warning: planner prompt 1`] = `
 "You are a data analysis planner. Your job is to decompose the user's question into a structured execution plan.
 
 ## Your Task
@@ -477,7 +477,7 @@ Datasets: orders
 This is the start of the conversation."
 `;
 
-exports[`business layer switched off (BO.13): no change to the pack or any prompt builds the same context pack and prompts as before, without any business query: router prompt 1`] = `
+exports[`business layer absent (BO.13, #538): no business block in the pack or any prompt an ontology with no concepts gives the same context pack and prompts as before, with no warning: router prompt 1`] = `
 "You are the router and query writer of a data analysis agent. In ONE response you choose how the question is answered and, when one SQL statement can answer it, you write that statement.
 
 ## Routes
@@ -647,7 +647,7 @@ Datasets: orders
 This is the start of the conversation."
 `;
 
-exports[`business layer switched off (BO.13): no change to the pack or any prompt builds the same context pack and prompts as before, without any business query: semantic context 1`] = `
+exports[`business layer absent (BO.13, #538): no business block in the pack or any prompt an ontology with no concepts gives the same context pack and prompts as before, with no warning: semantic context 1`] = `
 {
   "metrics": [
     {
@@ -677,7 +677,7 @@ exports[`business layer switched off (BO.13): no change to the pack or any promp
 }
 `;
 
-exports[`business layer switched off (BO.13): no change to the pack or any prompt builds the same context pack and prompts as before, without any business query: sql builder prompt 1`] = `
+exports[`business layer absent (BO.13, #538): no business block in the pack or any prompt an ontology with no concepts gives the same context pack and prompts as before, with no warning: sql builder prompt 1`] = `
 "You are a SQL query builder. Generate precise SQL queries for each step in the execution plan.
 
 ## Database Type

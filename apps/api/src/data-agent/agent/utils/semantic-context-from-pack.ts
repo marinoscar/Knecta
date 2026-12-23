@@ -14,7 +14,7 @@ export function semanticContextFromPack(pack: ContextPack): SemanticContext | nu
     pack.valueMatches.length > 0 || (pack.fieldValues?.length ?? 0) > 0
       ? { matches: pack.valueMatches, fieldValues: pack.fieldValues ?? [] }
       : undefined;
-  // Business terms (BO.13): only in the pack while dataAgent.businessOntology.enabled is on
+  // Business terms (BO.13): in the pack whenever the ontology has concepts that match the question
   const businessTerms =
     (pack.concepts?.length ?? 0) > 0 || (pack.conceptRelationships?.length ?? 0) > 0
       ? { concepts: pack.concepts ?? [], relationships: pack.conceptRelationships ?? [] }
