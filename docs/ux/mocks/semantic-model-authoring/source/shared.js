@@ -123,11 +123,11 @@ const aiBtn = (label, on = false) => `<span class="btn sm ${on ? 'cu' : 'o'}" st
 const edHead = (title, sub, review, check) => `<div class="edhead"><div><div class="ttl">${title}</div><div class="sub">${sub}</div></div>
   <div class="row" style="gap:6px">${review}${check}<span class="iconbtn">${ic('close')}</span></div></div>`;
 const edTabs = (on, ai = '') => `<div class="edtabs"><div class="ptabs"><div class="${on==='Form'?'on':''}">Form</div><div class="${on==='YAML'?'on':''}">YAML</div></div>${ai}</div>`;
-// accept: true enables "Save and accept"; save: false disables "Save".
+// accept: true enables "Save and accept"; save: false disables "Save"; saveLabel replaces the label of "Save".
 const edFoot = (hint, o = {}) => `<div class="edfoot"><div class="hint">${hint}</div>
   <span class="btn lg ghost">Cancel</span>
   <span class="btn o lg">${ic('validate')}Check</span>
-  <span class="btn lg ${o.save === false ? 'dis' : 'o'}">Save</span>
+  <span class="btn lg ${o.save === false ? 'dis' : 'o'}">${o.saveLabel || 'Save'}</span>
   <span class="btn lg ${o.accept ? 'p' : 'pdis'}">${ic('done')}Save and accept</span></div>`;
 const NEEDS = stChip('wa', 'Needs review');
 const NOT_CHECKED = stChip('ne', 'Not checked');

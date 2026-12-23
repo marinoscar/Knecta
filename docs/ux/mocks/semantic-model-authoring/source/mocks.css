@@ -341,3 +341,23 @@ body{padding:0}
 .g2,.g3{align-items:start}
 .split+.edfoot{margin-top:0}
 .split>.edbody{padding-bottom:22px}
+/* relationships inside the dataset editor (mock 09) */
+.collapsed{display:flex;align-items:center;gap:10px;border:1px solid #3a475f;border-radius:10px;padding:0 6px 0 14px;min-height:48px;background:rgba(11,18,32,.22)}
+.collapsed h3{font-family:Inter;font-size:15px;font-weight:600;letter-spacing:0}
+.collapsed .sum{flex:1;min-width:0;font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rels{border:1px solid #3a475f;border-radius:10px;overflow:hidden}
+.rl{display:grid;grid-template-columns:44px minmax(0,1fr) auto 88px;gap:6px;align-items:center;padding:10px 6px 10px 6px;min-height:64px}
+.rl+.rl{border-top:1px solid #384560}
+.rl.bad{background:rgba(248,113,113,.06);box-shadow:inset 3px 0 0 var(--error)}
+.rl .cb{margin:0;width:44px;height:44px}
+.rl .t{font-family:"JetBrains Mono";font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rl .t svg.i{width:16px;height:16px;fill:var(--muted)}
+.rl .t .chip{font-family:Inter,Arial,sans-serif;font-weight:400}
+.rl .d{font-size:12.5px;color:var(--muted);margin-top:4px}
+.rl .d code{color:#cbd5e3}
+.rl .why{margin-top:3px;display:flex;gap:6px;align-items:flex-start}
+.rl .why svg{width:14px;height:14px;fill:var(--accent);flex:none;margin-top:2px}
+.rl .st{display:flex;flex-direction:column;align-items:flex-end;gap:4px;padding-left:8px}
+.rl .st .cnt{font-size:12.5px;color:#fca5a5;white-space:nowrap}
+.rl .act{display:flex;justify-content:flex-end}
+.chip.ai{background:rgba(251,146,60,.12);border:1px solid rgba(251,146,60,.55);color:var(--accent)}
