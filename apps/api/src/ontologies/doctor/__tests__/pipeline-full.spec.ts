@@ -130,6 +130,19 @@ describe('DoctorPipeline: takeOverFullResults', () => {
     expect(codes(ctx)).toEqual(['relationship_proof_failed']);
   });
 
+  it('leaves the graph check to the run itself: its old findings are not copied, its layer and note stay', async () => {
+    const outOfSync = raw('graph_out_of_sync', { kind: 'ontology', key: 'graph:physical' }, 'degraded', 'business_ontology');
+    const unreachable = raw('graph_unreachable', { kind: 'ontology', key: 'graph' }, 'inconclusive', 'business_ontology');
+    const { pipeline, ctx } = setup('quick', { findings: [outOfSync] }, [unreachable]);
+    const layer = { layer: 'business_ontology' as const, status: 'inconclusive' as const, checked: 4, notes: ['graph_check_skipped'] };
+    ctx.layers.set('business_ontology', layer);
+
+    await pipeline.takeOverFullResults(ctx);
+
+    expect(codes(ctx)).toEqual(['graph_unreachable']);
+    expect(ctx.layers.get('business_ontology')).toEqual(layer);
+  });
+
   it('copies nothing when the model changed, keeps the stored check and notes that the results are old', async () => {
     const orphans = raw('relationship_orphan_rows', doctorSubject.relationship(RELATIONSHIP));
     const { pipeline, ctx } = setup('quick', { findings: [orphans], modelHash: 'hash-0' }, [storedCheck]);

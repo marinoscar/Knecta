@@ -2,7 +2,7 @@
  * OD.18 (#586) on a real PostgreSQL and Neo4j: the counts the graph really
  * holds (GraphCountReader) against the counts PostgreSQL says it should
  * (graph-checks), for the graph that NeoOntologyService and the business
- * projection write; and the check inside a quick check-up of the real
+ * projection write; and the check inside the check-ups of the real
  * application.
  *
  * Opt-in: runs only when ONTOLOGY_DOCTOR_IT=1 (PostgreSQL: see
@@ -297,7 +297,7 @@ describeDoctorPg('Ontology Doctor graph check on PostgreSQL and Neo4j', () => {
     }
   });
 
-  describe('in a quick check-up of the application', () => {
+  describe('in a check-up of the application', () => {
     let real: RealApp;
     let runs: { startRun(id: string, input: object): Promise<{ runId: string }>; waitForIdle(runId: string): Promise<void> };
     /** The graph the application reads; bootRealApp itself has none. */
@@ -321,8 +321,8 @@ describeDoctorPg('Ontology Doctor graph check on PostgreSQL and Neo4j', () => {
       await real?.close();
     });
 
-    async function checkUp(ontologyId: string) {
-      const { runId } = await runs.startRun(ontologyId, { tier: 'quick', trigger: 'manual', userId: null });
+    async function checkUp(ontologyId: string, tier: 'quick' | 'full' = 'quick') {
+      const { runId } = await runs.startRun(ontologyId, { tier, trigger: 'manual', userId: null });
       await runs.waitForIdle(runId);
       const run = await prisma.ontologyDoctorRun.findUniqueOrThrow({ where: { id: runId }, include: { findings: true } });
       expect(run).toMatchObject({ status: 'completed', errorCode: null });
@@ -374,6 +374,23 @@ describeDoctorPg('Ontology Doctor graph check on PostgreSQL and Neo4j', () => {
         layer: expect.objectContaining({ status: 'issues', checked: 0, notes: ['graph_check_skipped'] }),
         findings: [['ontology_out_of_date', 'ontology']],
       });
+    });
+
+    it('is part of a full examination too, and a later quick check-up looks again', async () => {
+      const id = await builtOntology();
+      const removed = "MATCH (c:Concept {ontologyId: $ontologyId, name: 'Customer'}) DETACH DELETE c";
+      await cypher(removed, id);
+      expect(await checkUp(id, 'full')).toEqual({
+        layer: expect.objectContaining({ status: 'issues', checked: 2 }),
+        findings: [['graph_out_of_sync', 'graph:business']],
+      });
+
+      await cypher("CREATE (:Concept {ontologyId: $ontologyId, name: 'Customer'})", id);
+      expect(await checkUp(id)).toEqual({ layer: expect.objectContaining({ status: 'ok', checked: 2 }), findings: [] });
+
+      // The note is still there after the warehouse stages
+      await prisma.ontologyBusinessModel.update({ where: { ontologyId: id }, data: { projectionStale: true } });
+      expect((await checkUp(id, 'full')).layer).toMatchObject({ checked: 1, notes: ['graph_check_skipped'] });
     });
 
     it('completes with an inconclusive layer when the graph cannot be read', async () => {
