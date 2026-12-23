@@ -115,6 +115,12 @@ export function catalogModelOf(model: { id: string; model: unknown }, part: Cata
 export const partOfDataset = (catalog: Pick<DoctorCatalog, 'parts'>, dataset: string): ReadPart | undefined =>
   catalog.parts.find((p) => p.scope === null || p.datasets.includes(dataset));
 
+/** The keys of the sources that a join of these datasets connects; none when one statement reads them all. */
+export function joinedSources(catalog: Pick<DoctorCatalog, 'parts'>, datasets: readonly string[]): string[] {
+  const parts = new Set(datasets.map((d) => partOfDataset(catalog, d)));
+  return parts.size > 1 && !parts.has(undefined) ? [...new Set([...parts].map((p) => p!.sourceKey))] : [];
+}
+
 /** Tables that datasets of several parts write the same way: their name alone does not tell them apart. */
 export function sharedTableNames(doc: unknown, { parts }: Pick<CatalogParts, 'parts'>): Set<string> {
   const scopes = new Map<string, Set<string>>();

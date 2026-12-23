@@ -43,7 +43,7 @@ function setup(tier: DoctorTier, last: { findings: RawFinding[]; modelHash?: str
       findings: last.findings.map(fromFullRun),
     },
   );
-  const pipeline = new DoctorPipeline({ loadLastFullRun } as never, {} as never, {} as never, {} as never);
+  const pipeline = new DoctorPipeline({ loadLastFullRun } as never, {} as never, {} as never, {} as never, {} as never);
   const ctx: DoctorRunContext = pipeline.createContext({
     run: { id: 'run-1', ontologyId: 'ontology-1', tier, trigger: 'manual' },
     settings: DEFAULT_ONTOLOGY_DOCTOR_SETTINGS,
@@ -75,7 +75,7 @@ function setup(tier: DoctorTier, last: { findings: RawFinding[]; modelHash?: str
 const codes = (ctx: DoctorRunContext) => ctx.findings.map((f) => f.code);
 
 describe('DoctorPipeline: the tiers', () => {
-  const pipeline = new DoctorPipeline({} as never, {} as never, {} as never, {} as never);
+  const pipeline = new DoctorPipeline({} as never, {} as never, {} as never, {} as never, {} as never);
   const names = (tier: DoctorTier) => pipeline.stagesOf(tier).map((s) => s.name);
 
   it('runs the whole quick check-up first, then the three warehouse checks, which count their items', () => {
@@ -171,7 +171,7 @@ describe('DoctorPipeline: stored checks without a result (#627)', () => {
     /** Runs the stages that test relationships and metrics; `client` answers for the warehouse. */
     async function examine(client: ReturnType<typeof fakeClient>, { full = {}, notes = [NOT_RUN], connectionAvailable = true } = {}) {
       const { ctx } = setup('full', null, [unproved, untested], notes);
-      const pipeline = new DoctorPipeline({} as never, {} as never, client as never, {} as never);
+      const pipeline = new DoctorPipeline({} as never, {} as never, client as never, {} as never, {} as never);
       const input = doctorFixture((i) => {
         i.model.semantic_model[0].relationships = i.model.semantic_model[0].relationships!.filter((r) => r.name === RELATIONSHIP);
         i.model.semantic_model[0].metrics = i.model.semantic_model[0].metrics!.filter((m) => m.name === METRIC);

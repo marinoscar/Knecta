@@ -158,19 +158,38 @@ const REASONS: Record<string, string> = {
   parse_error: 'Its expression cannot be read.',
   source_unavailable: 'Its connection could not be opened.',
   source_unresolved: 'The model has several connections and does not say which one it is on.',
-  cross_source_not_available: 'It joins two connections, and that is not tested yet.',
   cross_source_metric: 'It uses datasets of several connections, and no single query can run it.',
   verified_query_cross_source: 'Its SQL reads tables of several connections, and a verified query runs on one.',
+  verified_query_source_invalid: 'The connection chosen for it is no longer in the model, or does not hold its tables.',
   source_ambiguous: 'Its SQL does not tell which connection of the model it runs on.',
+  sample_too_small: 'The source table has fewer than 20 different keys, too few to tell a match from chance.',
+  unsupported_type: 'The type of a joined column cannot be compared between two connections.',
+  duckdb_failed: 'Knecta could not compare the keys it read from the two connections.',
+  unknown_source: 'The model does not say which connection a joined dataset is on.',
 };
 
+/** Reasons that mean something else for a relationship between two connections, where a sample of keys is compared. */
+const REASONS_BETWEEN: Record<string, string> = {
+  join_empty: 'None of the sampled keys is found on the other side.',
+  low_containment: 'Fewer than half of the sampled keys are found on the other side.',
+  no_decoy_columns: 'The target has no other column that could tell the match from chance, or the join uses several columns.',
+  dense_integer_keys: 'The target key is a run of whole numbers with few gaps. The serial numbers of any other system match it too, so a match proves nothing.',
+};
+
+/** The finding is about a relationship whose ends are on two connections (or two databases). */
+const isBetweenSources = ({ code, evidence }: Pick<FindingTextInput, 'code' | 'evidence'>) =>
+  code.startsWith('relationship_') && evidenceNames(evidence, 'sourceKeys').length > 0;
+
 /** The reason code of the evidence as a sentence, with a leading space; '' without one. */
-function reason(e: DoctorEvidence): string {
+function reason(e: DoctorEvidence, texts: Record<string, string> = REASONS): string {
   // `parse_error: <detail>`: the detail can quote the formula, so only the code is read.
   const code = evidenceText(e, 'reason', 'reasonCode', 'errorCode')?.split(':')[0].trim();
   if (!isCode(code)) return '';
-  return ` ${REASONS[code] ?? `Reason: ${words(code).toLowerCase()}.`}`;
+  return ` ${texts[code] ?? REASONS[code] ?? `Reason: ${words(code).toLowerCase()}.`}`;
 }
+
+/** `reason` of a relationship. */
+const proofReason = (f: FindingTextInput) => reason(f.evidence, isBetweenSources(f) ? REASONS_BETWEEN : REASONS);
 
 // ---------------------------------------------------------------- what another examination would only repeat
 
@@ -187,7 +206,8 @@ export const SAME_RESULT: Partial<Record<DoctorFindingCode, Readonly<Record<stri
     dense_integer_keys: `Another examination gives the same result while both sides are small runs of whole numbers. ${CHECK_JOIN}`,
     unsupported_engine: `Another examination gives the same result on this type of database. ${CHECK_JOIN}`,
     no_rows: 'Another examination gives the same result until the source table has rows with a value in the joined columns.',
-    cross_source_not_available: `Another examination gives the same result while joins between connections are not tested. ${CHECK_JOIN}`,
+    sample_too_small: `Another examination gives the same result until the source table has at least 20 different keys. ${CHECK_JOIN}`,
+    unsupported_type: `Another examination gives the same result while the joined columns have these types. ${CHECK_JOIN}`,
     source_unresolved: 'Another examination gives the same result until the semantic model says which connection each dataset is on.',
     column_missing: 'Another examination gives the same result until the relationship names columns that its datasets have. Correct it in the semantic model.',
   },
@@ -201,6 +221,7 @@ export const SAME_RESULT: Partial<Record<DoctorFindingCode, Readonly<Record<stri
   },
   verified_query_dry_run_inconclusive: {
     verified_query_cross_source: 'Another examination gives the same result until the SQL reads tables of one connection only.',
+    verified_query_source_invalid: 'Another examination gives the same result until the connection of the query is chosen again, or its SQL names tables of the model.',
     source_ambiguous: 'Another examination gives the same result until the SQL names the schema or the database of its tables, so that they are on one connection only.',
     dry_run_skipped: 'Another examination skips it again: this kind of statement has no dry run. Check by hand that the query runs.',
     unsupported_engine: 'Another examination gives the same result on this type of database. Check by hand that the query runs.',
@@ -210,10 +231,18 @@ export const SAME_RESULT: Partial<Record<DoctorFindingCode, Readonly<Record<stri
   },
 };
 
+/** The same for a `relationship_proof_inconclusive` between two connections, where the reason means something else. */
+export const SAME_RESULT_BETWEEN: Readonly<Record<string, string>> = {
+  dense_integer_keys: `Another examination gives the same result while the target key is a run of whole numbers with few gaps. ${CHECK_JOIN}`,
+};
+
 /** What to do about a finding that another examination would only repeat; null when running it again can help. */
-export function sameResultText({ code, evidence }: Pick<FindingTextInput, 'code' | 'evidence'>): string | null {
-  const texts = SAME_RESULT[code];
-  const reason = String(evidence.reason);
+export function sameResultText(f: Pick<FindingTextInput, 'code' | 'evidence'>): string | null {
+  const texts = SAME_RESULT[f.code];
+  const reason = String(f.evidence.reason);
+  if (f.code === 'relationship_proof_inconclusive' && isBetweenSources(f) && Object.prototype.hasOwnProperty.call(SAME_RESULT_BETWEEN, reason)) {
+    return SAME_RESULT_BETWEEN[reason];
+  }
   return texts && Object.prototype.hasOwnProperty.call(texts, reason) ? texts[reason] : null;
 }
 
@@ -250,6 +279,15 @@ const onSource = (e: DoctorEvidence) => {
   const count = evidenceNumber(e, 'count') ?? datasets.length;
   return count > 0 ? ` It holds ${plural(count, 'dataset')} of the model${datasets.length > 0 ? `: ${joinNames(datasets, count)}` : ''}.` : '';
 };
+
+/** A share of 1. */
+const percentText = (share: number) => `${(share * 100).toLocaleString('en-US', { maximumFractionDigits: 1 })}%`;
+
+/** The hint that a key is padded with zeros on one side; '' when leaving them out matches no more keys. */
+function withoutZeros(e: DoctorEvidence): string {
+  const rate = evidenceNumber(e, 'zeroPaddingMatchRate');
+  return rate !== null && rate > (evidenceNumber(e, 'matchRate') ?? 0) ? ` Without leading zeros, ${percentText(rate)} of them are found.` : '';
+}
 
 /** One entry per code of `FINDING_CATALOGUE`: a missing one fails typecheck. */
 export const FINDING_TEXT: Readonly<Record<DoctorFindingCode, (f: FindingTextInput) => FindingText>> = {
@@ -363,7 +401,7 @@ export const FINDING_TEXT: Readonly<Record<DoctorFindingCode, (f: FindingTextInp
         },
   relationship_check_failed: (f) => ({
     title: `Relationship ${f.subject.key} failed its last proof`,
-    sentence: `Answers that join these datasets may be wrong or miss rows.${reason(f.evidence)}`,
+    sentence: `Answers that join these datasets may be wrong or miss rows.${proofReason(f)}`,
   }),
   metric_check_failed: (f) => ({
     title: `Metric ${subjectName(f.subject)} failed its last check`,
@@ -371,7 +409,7 @@ export const FINDING_TEXT: Readonly<Record<DoctorFindingCode, (f: FindingTextInp
   }),
   relationship_check_inconclusive: (f) => ({
     title: `Relationship ${f.subject.key} could not be proved`,
-    sentence: `Its last check ended without a result, so it is not reported as healthy.${reason(f.evidence)}`,
+    sentence: `Its last check ended without a result, so it is not reported as healthy.${proofReason(f)}`,
   }),
   metric_check_inconclusive: (f) => ({
     title: `Metric ${subjectName(f.subject)} could not be checked`,
@@ -418,11 +456,19 @@ export const FINDING_TEXT: Readonly<Record<DoctorFindingCode, (f: FindingTextInp
   }),
   relationship_proof_failed: (f) => ({
     title: `Relationship ${f.subject.key} no longer proves`,
-    sentence: `${reason(f.evidence).trim() || 'The proof on the warehouse failed.'} ${
+    sentence: `${proofReason(f).trim() || 'The proof on the warehouse failed.'}${withoutZeros(f.evidence)} ${
       f.severity === 'breaking' ? 'Answers that join these datasets come back empty.' : 'Answers that join these datasets may be wrong.'
     }`,
   }),
   relationship_orphan_rows: (f) => {
+    const sampled = evidenceNumber(f.evidence, 'sampledKeys');
+    const matched = evidenceNumber(f.evidence, 'matchedKeys');
+    if (sampled && matched !== null) {
+      return {
+        title: `Relationship ${f.subject.key} leaves keys out`,
+        sentence: `${percentText(1 - matched / sampled)} of the sampled keys (${num(sampled - matched)} of ${num(sampled)}) have no match on the other side, so answers that join these datasets may miss what belongs to them.`,
+      };
+    }
     const percent = evidenceNumber(f.evidence, 'percentage', 'percent', 'orphanPercent');
     const rows = evidenceNumber(f.evidence, 'orphanRows', 'orphanCount', 'orphans');
     const share =
@@ -435,7 +481,7 @@ export const FINDING_TEXT: Readonly<Record<DoctorFindingCode, (f: FindingTextInp
   },
   relationship_proof_inconclusive: (f) => ({
     title: `Relationship ${f.subject.key} could not be proved`,
-    sentence: `The proof ${sameResultText(f) ? 'could not decide' : 'did not finish'}, so the relationship is not reported as healthy.${reason(f.evidence)}`,
+    sentence: `The proof ${sameResultText(f) ? 'could not decide' : 'did not finish'}, so the relationship is not reported as healthy.${proofReason(f)}`,
   }),
   metric_dry_run_failed: (f) =>
     evidenceText(f.evidence, 'reason') === 'returns_null'

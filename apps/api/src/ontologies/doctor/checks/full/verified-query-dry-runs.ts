@@ -11,7 +11,7 @@ import { connectionOfDecision } from '../../../verified-queries/verified-query-s
 import { examineElements, testedOn, type ExaminationWarehouse, type FullCheckContext, type FullCheckResult } from './examination';
 
 export interface VerifiedQueryDryRunInput {
-  /** The ontology's verified queries; only the active ones are run. `decision`: where, for a model with several sources. */
+  /** The ontology's verified queries; only the active ones are run. `decision`: where, for a model with several sources; or why nowhere. */
   queries: readonly { id: string; sql: string; status: string; decision?: QuerySourceDecision }[];
   index: DependencyIndex;
   /** Ids of queries whose failure is known (`knownFailures`): not run, and not counted as unchecked. */
@@ -24,7 +24,7 @@ export interface VerifiedQueryDryRunInput {
 const NOT_RUN: Record<QuerySourceRefusal, string> = {
   cross_source: 'verified_query_cross_source',
   ambiguous: 'source_ambiguous',
-  invalid_source: 'source_ambiguous',
+  invalid_source: 'verified_query_source_invalid',
 };
 
 export function runVerifiedQueryDryRuns(ctx: FullCheckContext, input: VerifiedQueryDryRunInput): Promise<FullCheckResult> {

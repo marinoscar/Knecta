@@ -9,7 +9,7 @@ import { definitionOf, extractElements, metricKey } from '../../../semantic-mode
 import { fieldColumn } from '../../../semantic-models/regeneration/merge-regeneration';
 import { modelTables } from '../../../semantic-models/regeneration/schema-drift';
 import { isHiddenColumn } from '../catalog-reader.service';
-import { partOfDataset, type DoctorCatalog } from '../catalog-parts';
+import { joinedSources, partOfDataset, type DoctorCatalog } from '../catalog-parts';
 import type { DependencyIndex } from '../dependency-index';
 import {
   Affects,
@@ -167,9 +167,11 @@ export function runModelChecks({ model, catalog, index, elements }: ModelCheckIn
 
   // Checks that ran before and did not pass; their result is stored on the element
   const reported = new Set(findings.map((f) => `${f.subject.kind}:${f.subject.key}`));
+  const endsOf = new Map(named(def?.relationships).map((r) => [r.name, [String(r.from), String(r.to)]]));
   for (const e of elements) {
     if (!e.inModel || e.reviewStatus === 'rejected') continue;
-    const evidence: DoctorEvidence = e.reasonCode ? { reason: e.reasonCode } : {};
+    const sourceKeys = catalog && e.kind === 'relationship' ? joinedSources(catalog, endsOf.get(e.key) ?? []) : [];
+    const evidence: DoctorEvidence = { ...(e.reasonCode ? { reason: e.reasonCode } : {}), ...(sourceKeys.length > 0 ? { sourceKeys } : {}) };
     if (e.checkStatus === 'inconclusive') {
       // A finding above says more about the element than a check without a result
       if (reported.has(`${e.kind}:${e.key}`)) continue;

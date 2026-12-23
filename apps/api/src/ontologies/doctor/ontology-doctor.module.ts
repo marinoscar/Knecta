@@ -18,7 +18,7 @@ import { DoctorScheduleService } from './doctor-schedule.service';
 import { DoctorScheduleTask } from './doctor-schedule.task';
 import { DoctorTriggerService } from './doctor-trigger.service';
 import { GraphCountReader } from './graph-count-reader.service';
-import { CrossSourceProverUnavailable, CrossSourceRelationshipProver } from './checks/full/cross-source-prover';
+import { CrossSourceProver } from './checks/full/cross-source-prover';
 
 /**
  * The Ontology Doctor (epic #565). It reads an ontology, its semantic model,
@@ -44,8 +44,7 @@ import { CrossSourceProverUnavailable, CrossSourceRelationshipProver } from './c
     DoctorExportService,
     DoctorAcknowledgementService,
     DoctorAlertService,
-    // #645: provide the proof across connections here
-    { provide: CrossSourceRelationshipProver, useClass: CrossSourceProverUnavailable },
+    CrossSourceProver,
     doctorClockProvider,
   ],
   exports: [DoctorReadService],

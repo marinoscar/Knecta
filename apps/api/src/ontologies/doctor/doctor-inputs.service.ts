@@ -42,7 +42,7 @@ export interface DoctorInputs {
   dependencyConcepts: DependencyConceptMapping[];
   projectionStale: boolean;
   valueIndexStats: ValueIndexFieldStat[];
-  /** `decision`: the source each runs on; absent for a model with one. */
+  /** `decision`: the source each runs on, or why none; absent when the model has one and nothing speaks against it. */
   verifiedQueries: (VerifiedQueryRow & { sql: string; updatedAt: Date; decision?: QuerySourceDecision })[];
   /** In-model relationships and metrics that are not rejected; [] when the model has no element rows yet. */
   elements: DoctorElementRow[];
@@ -56,6 +56,11 @@ export interface DoctorGraphState {
   projectionStale: boolean;
   /** Rows of `ontology_concepts` and `ontology_concept_relationships`, by the label of their nodes. */
   business: { Concept: number; ConceptRelationship: number };
+}
+
+function decisionOf(model: unknown, sources: readonly ModelSource[], { sql, sourceKey }: { sql: string; sourceKey: string | null }) {
+  const decision = decideQuerySource(model, sources, sql, sourceKey);
+  return sources.length > 1 || decision.status !== 'source' ? { decision } : {};
 }
 
 /** The input of `buildDependencyIndex`. */
@@ -152,7 +157,7 @@ export class DoctorInputsService {
       }),
       this.prisma.dataAgentVerifiedQuery.findMany({
         where: { ontologyId },
-        select: { id: true, sql: true, status: true, lastValidationError: true, updatedAt: true },
+        select: { id: true, sql: true, sourceKey: true, status: true, lastValidationError: true, updatedAt: true },
         orderBy: { id: 'asc' },
       }),
       this.prisma.semanticModelElement.findMany({
@@ -186,7 +191,7 @@ export class DoctorInputsService {
         status: q.status,
         hasValidationError: !!q.lastValidationError,
         updatedAt: q.updatedAt,
-        ...(sources.length > 1 ? { decision: decideQuerySource(model, sources, q.sql) } : {}),
+        ...decisionOf(model, sources, q),
       })),
       elements,
     };

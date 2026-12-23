@@ -25,7 +25,7 @@ import {
   type FullCheckResult,
   type NotChecked,
 } from './checks/full/examination';
-import { CrossSourceProverUnavailable, CrossSourceRelationshipProver } from './checks/full/cross-source-prover';
+import { CrossSourceProver } from './checks/full/cross-source-prover';
 import { runMetricDryRuns } from './checks/full/metric-dry-runs';
 import { runRelationshipProofs } from './checks/full/relationship-proofs';
 import { runVerifiedQueryDryRuns } from './checks/full/verified-query-dry-runs';
@@ -103,8 +103,8 @@ export class DoctorPipeline {
     private readonly catalogReader: CatalogReader,
     private readonly discovery: DiscoveryService,
     private readonly graphReader: GraphCountReader,
+    private readonly crossSource: CrossSourceProver,
     @Optional() private readonly acknowledgements?: DoctorAcknowledgementService,
-    @Optional() private readonly crossSource: CrossSourceRelationshipProver = new CrossSourceProverUnavailable(),
   ) {}
 
   private readonly quickStages: readonly DoctorStage[] = [

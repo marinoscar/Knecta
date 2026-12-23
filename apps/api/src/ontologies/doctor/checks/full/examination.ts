@@ -177,6 +177,8 @@ export interface WatchedWarehouse {
   /** Where the element is tested. */
   warehouse: ExaminationWarehouse;
   client: ExaminationClient;
+  /** Runs a read of this warehouse that `client` does not have, watched in the same way. */
+  watch<T>(statement: () => Promise<T>): Promise<T>;
   /** Failure of the last statement; null when it succeeded, or none was sent. */
   lastFailure(): WarehouseFailure | null;
 }
@@ -189,13 +191,15 @@ export interface ElementOutcome {
   connectionFailed?: boolean;
 }
 
-type Examined = ElementOutcome | { notChecked: NotCheckedReason };
+/** `failedOn`: the source whose connection failed. */
+type Examined = (ElementOutcome & { failedOn?: string }) | { notChecked: NotCheckedReason };
 
-async function examineElement(gate: ExaminationGate, warehouse: ExaminationWarehouse, examine: (watched: WatchedWarehouse) => Promise<ElementOutcome>): Promise<Examined> {
-  const signal = gate.signalOf(warehouse);
+/** One warehouse, or the two that a relationship between sources joins. */
+type Warehouses = readonly [ExaminationWarehouse, ...ExaminationWarehouse[]];
+type WatchedWarehouses = [WatchedWarehouse, ...WatchedWarehouse[]];
+
+function watchWarehouse(gate: ExaminationGate, warehouse: ExaminationWarehouse, signal: AbortSignal, onCutShort: () => void): WatchedWarehouse {
   let failure: WarehouseFailure | null = null;
-  let cutShort = false;
-
   const watch = async <T>(
     statement: () => Promise<T>,
     classify: (error: unknown) => WarehouseFailure = classifyWarehouseError,
@@ -209,7 +213,7 @@ async function examineElement(gate: ExaminationGate, warehouse: ExaminationWareh
       return value;
     } catch (error) {
       // The helpers take any error for an inconclusive statement; this one says the element was not checked
-      if (signal.aborted) cutShort = true;
+      if (signal.aborted) onCutShort();
       else {
         failure = classify(error);
         gate.observe(failure, warehouse.sourceKey);
@@ -228,14 +232,32 @@ async function examineElement(gate: ExaminationGate, warehouse: ExaminationWareh
         ({ data }) => (data.ok ? null : classifyWarehouseError({ code: data.code, message: data.error })),
       ),
   };
+  return { warehouse, client, watch: (statement) => watch(statement), lastFailure: () => failure };
+}
+
+/** An element on two warehouses is examined only while both are reachable. */
+async function examineElement(gate: ExaminationGate, warehouses: Warehouses, examine: (...watched: WatchedWarehouses) => Promise<ElementOutcome>): Promise<Examined> {
+  const signal = AbortSignal.any(warehouses.map((w) => gate.signalOf(w)));
+  const stopped = () => warehouses.map((w) => gate.stoppedByAt(w)).find((reason) => reason !== null) ?? null;
+  let cutShort = false;
+  const watched = warehouses.map((w) => watchWarehouse(gate, w, signal, () => (cutShort = true))) as WatchedWarehouses;
 
   gate.throwIfEnded();
-  const before = gate.stoppedByAt(warehouse);
+  const before = stopped();
   if (before) return { notChecked: before };
-  const outcome = await examine({ warehouse, client, lastFailure: () => failure });
+  let outcome: ElementOutcome = { finding: null };
+  try {
+    outcome = await examine(...watched);
+  } catch (error) {
+    // A check that takes the signal rejects with its reason
+    if (!signal.aborted) throw error;
+    cutShort = true;
+  }
   gate.throwIfEnded();
-  const stoppedBy = gate.stoppedByAt(warehouse);
-  return cutShort && stoppedBy ? { notChecked: stoppedBy } : outcome;
+  const stoppedBy = stopped();
+  if (cutShort && stoppedBy) return { notChecked: stoppedBy };
+  const failed = watched.find((w) => w.lastFailure()?.class === 'connection') ?? watched[0];
+  return { ...outcome, failedOn: failed.warehouse.sourceKey };
 }
 
 export interface ExamineElementsInput<T> {
@@ -244,11 +266,12 @@ export interface ExamineElementsInput<T> {
   elements: readonly T[];
   /** Most elements examined; the rest is `over_limit`. */
   max: number;
-  /** Where an element is tested, or why it is not on one source. Absent: on `ctx.warehouse`. */
-  place?: (element: T) => ExaminationWarehouse | NoWarehouse;
-  examine: (element: T, watched: WatchedWarehouse) => Promise<ElementOutcome>;
+  /** Where an element is tested (in two places: a relationship between sources), or why it cannot be. Absent: on `ctx.warehouse`. */
+  place?: (element: T) => ExaminationWarehouse | Warehouses | NoWarehouse;
+  /** Takes one watched warehouse for each that `place` gave. */
+  examine: (element: T, ...watched: WatchedWarehouses) => Promise<ElementOutcome>;
   /** The outcome of an element that `place` puts on no source. */
-  unplaced?: (element: T, why: NoWarehouse) => ElementOutcome | Promise<ElementOutcome>;
+  unplaced?: (element: T, why: NoWarehouse) => ElementOutcome;
 }
 
 /**
@@ -272,7 +295,7 @@ export async function examineElements<T>(
   const places = selected.map((element) => input.place?.(element) ?? ctx.warehouse);
   const outcomeOf = async (element: T, i: number): Promise<Examined> => {
     const place = places[i];
-    if (typeof place !== 'string') return examineElement(gate, place, (watched) => input.examine(element, watched));
+    if (typeof place !== 'string') return examineElement(gate, 'discovery' in place ? [place] : place, (...watched) => input.examine(element, ...watched));
     gate.throwIfEnded();
     if (gate.stoppedBy) return { notChecked: gate.stoppedBy };
     return input.unplaced!(element, place);
@@ -298,20 +321,17 @@ export async function examineElements<T>(
   gate.throwIfEnded();
 
   // With the warehouse down one finding shows how it failed; the others would repeat it
-  const connectionLost = (place: ExaminationWarehouse | NoWarehouse) => typeof place !== 'string' && gate.stoppedByAt(place) === 'connection_lost';
   const shown = new Set<string | undefined>();
   const findings: RawFinding[] = [];
   const judged: number[] = [];
   const examined: number[] = [];
   for (const [i, outcome] of outcomes.entries()) {
-    const place = places[i];
-    const sourceKey = typeof place === 'string' ? undefined : place.sourceKey;
     if ('notChecked' in outcome) {
       skip(outcome.notChecked);
-    } else if (connectionLost(place) && outcome.connectionFailed && shown.has(sourceKey)) {
+    } else if (outcome.connectionFailed && shown.has(outcome.failedOn) && gate.stoppedByAt({ sourceKey: outcome.failedOn }) === 'connection_lost') {
       skip('connection_lost');
     } else {
-      if (outcome.connectionFailed) shown.add(sourceKey);
+      if (outcome.connectionFailed) shown.add(outcome.failedOn);
       if (outcome.finding) findings.push(outcome.finding);
       examined.push(i);
       if (outcome.finding?.severity !== 'inconclusive') judged.push(i);

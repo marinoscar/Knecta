@@ -1,44 +1,56 @@
 /**
  * The proof of a relationship between two sources of the model, as the full
- * examination calls it (#648). Nothing proves one yet: the comparison across
- * connections is built in #645, and `OntologyDoctorModule` then provides it
- * here in place of `CrossSourceProverUnavailable`.
+ * examination runs it (#648): that of generation and of the recheck (#645),
+ * with the `sampleKeys` of their settings. Nothing is stored here.
  */
 import { Injectable } from '@nestjs/common';
+import { resolveSemanticModelSettings } from '../../../../common/schemas/settings.schema';
+import { DiscoveryService } from '../../../../discovery/discovery.service';
 import type { OSIDataset } from '../../../../semantic-models/agent/osi/types';
+import { proveAcrossSources, type CrossSourceProof } from '../../../../semantic-models/agent/relationships/cross-source/prove-across-sources';
 import type { ProposedRelationship } from '../../../../semantic-models/agent/relationships/relationship-proposals';
-import type { DoctorEvidence, DoctorSeverity } from '../../doctor.types';
-import type { ExaminationWarehouse } from './examination';
-
-/** One end of the relationship, and where its table is. */
-export interface CrossSourceEnd {
-  dataset: OSIDataset;
-  warehouse: ExaminationWarehouse;
-}
+import type { RunConnection } from '../../../../semantic-models/sources/run-sources';
+import { SystemSettingsService } from '../../../../settings/system-settings/system-settings.service';
+import type { WatchedWarehouse } from './examination';
 
 export interface CrossSourceProofRequest {
   relationship: ProposedRelationship;
-  from: CrossSourceEnd;
-  to: CrossSourceEnd;
-  /** Aborted when the examination has to stop. */
+  datasets: OSIDataset[];
+  /** Where the table of each end is. */
+  from: WatchedWarehouse;
+  to: WatchedWarehouse;
+  /** Aborted when the examination has to stop: the proof then rejects with its reason. */
   signal: AbortSignal;
 }
 
-/** `reason` is a code of `doctor-export.ts`; `evidence` holds counts and codes only, never a value. */
-export type CrossSourceVerdict =
-  | { status: 'passed' }
-  /** It ran and speaks against the join. */
-  | { status: 'failed'; severity: DoctorSeverity; reason: string; evidence?: DoctorEvidence }
-  | { status: 'inconclusive'; reason: string; evidence?: DoctorEvidence };
-
-/** Also the injection token. An implementation reads only, and never throws for what a warehouse answers. */
-export abstract class CrossSourceRelationshipProver {
-  abstract prove(request: CrossSourceProofRequest): Promise<CrossSourceVerdict>;
-}
+const connectionOf = ({ warehouse }: WatchedWarehouse): RunConnection => ({
+  sourceKey: warehouse.sourceKey ?? '',
+  connectionId: warehouse.connectionId,
+  database: warehouse.databaseName,
+});
 
 @Injectable()
-export class CrossSourceProverUnavailable extends CrossSourceRelationshipProver {
-  async prove(): Promise<CrossSourceVerdict> {
-    return { status: 'inconclusive', reason: 'cross_source_not_available' };
+export class CrossSourceProver {
+  constructor(
+    private readonly discovery: DiscoveryService,
+    private readonly systemSettings: SystemSettingsService,
+  ) {}
+
+  async prove({ relationship, datasets, from, to, signal }: CrossSourceProofRequest): Promise<CrossSourceProof> {
+    const { crossSource } = resolveSemanticModelSettings((await this.systemSettings.getSettings())?.semanticModel);
+    const at = { from: connectionOf(from), to: connectionOf(to) };
+    return proveAcrossSources(
+      relationship,
+      at,
+      {
+        datasets,
+        profiles: [],
+        sampleKeys: crossSource.sampleKeys,
+        signal,
+        // Each statement counts for the breaker of its own source
+        schedule: (where, read) => (where === at.from ? from : to).watch(read),
+      },
+      this.discovery,
+    );
   }
 }
