@@ -84,6 +84,8 @@ const narrow = run(['scripts/demo-output.mjs'], 40);
 const help = run(['bin/app.js', '--help'], 80);
 // The Data Agent diagnostics screens (list and export), from the demo's sample data.
 const diagnostics = run(['scripts/demo-output.mjs', '--screen', 'diagnostics'], 160);
+// The Ontology Doctor screens (run --wait, status and history), from the demo's faked API answers.
+const doctor = run(['scripts/demo-output.mjs', '--screen', 'doctor'], 160);
 
 const shots = [
   { name: 'cli-help', title: 'app --help', text: help.split('\n').slice(0, 26).join('\n') },
@@ -92,6 +94,9 @@ const shots = [
   { name: 'cli-connection-box', title: 'app prisma info', text: slice(demo, 'Database Connection').split('\n').slice(-14).join('\n') },
   { name: 'cli-diagnostics-list', title: 'app data-agent diagnostics list --ontology <id>', text: slice(diagnostics, 'Diagnostics', 'Export').replace(/\n+$/, '') },
   { name: 'cli-diagnostics-export', title: 'app data-agent diagnostics export --ontology <id>', text: slice(diagnostics, 'Wrote') },
+  { name: 'cli-doctor-run', title: 'app doctor run --ontology <id> --wait', text: slice(doctor, 'Check-up ·', 'Ontology Doctor') },
+  { name: 'cli-doctor-status', title: 'app doctor status --ontology <id>', text: slice(doctor, 'Ontology Doctor', 'Check-ups') },
+  { name: 'cli-doctor-history', title: 'app doctor history --ontology <id>', text: slice(doctor, 'Check-ups') },
   { name: 'cli-menu-narrow', title: 'app (40 columns)', text: slice(narrow, 'Knecta v', 'Current user'), width: 420 },
 ];
 
