@@ -114,7 +114,8 @@ describe('judging a run with acknowledgements (OD.11)', () => {
     expect(judged.verdict).toBe('needs_attention');
   });
 
-  it.each(['full_results_stale', 'full_results_stale:3'])('reads the note %s as informative', (note) => {
+  it('reads the note full_results_stale as informative', () => {
+    const note = 'full_results_stale';
     expect(hasGap([layer('warehouse', 'issues', [note])], [])).toBe(false);
     expect(judgeRun([layer('warehouse', 'issues', [note])], [finding('break', 'breaking')], acked('break')).verdict).toBe('healthy');
   });
@@ -133,6 +134,7 @@ describe('judging a run with acknowledgements (OD.11)', () => {
     'queries_not_compared',
     'a_note_added_later',
     'full_results_stale_too',
+    'full_results_stale:3',
   ])('reads the note %s as a gap, with and without a count', (note) => {
     expect(hasGap([layer('warehouse', 'ok', [note])], [])).toBe(true);
     expect(hasGap([layer('warehouse', 'ok', [`${note}:1`])], [])).toBe(true);

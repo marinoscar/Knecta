@@ -66,9 +66,9 @@ describe('carryForward', () => {
     expect(carryForward(input({ fullRun: null }))).toEqual({ carried: [], staleNote: null });
   });
 
-  it.each([['hash-2'], [null]])('carries nothing and says stale when the full run hash is %s', (modelHash) => {
+  it.each([['hash-2'], [null]])('carries nothing and counts the known failures when the full run hash is %s', (modelHash) => {
     const result = carryForward(input({ fullRun: { ...fullRun, modelHash } }));
-    expect(result).toEqual({ carried: [], staleNote: FULL_RESULTS_STALE });
+    expect(result).toEqual({ carried: [], staleNote: `${FULL_RESULTS_STALE}:${all.length}` });
     expect(FULL_RESULTS_STALE).toBe('full_results_stale');
   });
 

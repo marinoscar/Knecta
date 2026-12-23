@@ -150,6 +150,6 @@ describe('DoctorPipeline: takeOverFullResults', () => {
     await pipeline.takeOverFullResults(ctx);
 
     expect(codes(ctx)).toEqual(['relationship_check_failed']);
-    expect(ctx.layers.get('semantic_model')).toEqual({ layer: 'semantic_model', status: 'issues', checked: 4, notes: ['full_results_stale'] });
+    expect(ctx.layers.get('semantic_model')).toEqual({ layer: 'semantic_model', status: 'issues', checked: 4, notes: ['full_results_stale:1'] });
   });
 });

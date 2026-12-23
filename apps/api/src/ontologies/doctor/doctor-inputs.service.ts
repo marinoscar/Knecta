@@ -183,7 +183,7 @@ export class DoctorInputsService {
     if (!run) return null;
     const rows = await this.prisma.ontologyDoctorFinding.findMany({
       where: { runId: run.id },
-      select: { code: true, severity: true, layer: true, subject: true, concepts: true, affects: true, evidence: true, fingerprint: true, firstSeenAt: true },
+      select: { code: true, severity: true, layer: true, subject: true, concepts: true, affects: true, evidence: true, fingerprint: true, firstSeenAt: true, causedBy: true },
       orderBy: { fingerprint: 'asc' },
     });
     const startedAt = run.startedAt ?? run.createdAt;
