@@ -722,3 +722,33 @@ describe('Doctor tab: accessibility', () => {
     }, 0);
   });
 });
+
+describe('a check-up over several connections (#648)', () => {
+  const treatment = { action: 'test_connection' as const, params: {}, alternatives: [] };
+  const lost = (over: Partial<DoctorFinding> = {}) =>
+    finding({ id: 'x', fingerprint: 'x', code: 'connection_unavailable', severity: 'inconclusive', subject: { kind: 'ontology', key: 'ontology' }, treatment, ...over });
+  let modelReads = 0;
+  beforeEach(() => {
+    modelReads = 0;
+    server.use(
+      http.get('*/api/semantic-models/:id', () => {
+        modelReads += 1;
+        return HttpResponse.json({ data: { id: 'sm-1', sources: [{ key: 'billing', connectionId: 'c-2', connectionName: 'Billing lake', dbType: 's3', databaseName: null }] } });
+      }),
+    );
+  });
+
+  it('opens the connection that the finding names', async () => {
+    serveFindings([lost({ evidence: { sourceKey: 'billing', datasets: ['invoices'], count: 1 } })]);
+    renderTab();
+    expect(await screen.findByRole('heading', { name: 'The connection billing could not be opened' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Open connection Billing lake' })).toHaveAttribute('href', '/connections?connection=c-2');
+  });
+
+  it('with one connection opens the list, and reads no model', async () => {
+    serveFindings([lost()]);
+    renderTab();
+    expect(await screen.findByRole('link', { name: 'Open connections' })).toHaveAttribute('href', '/connections');
+    expect(modelReads).toBe(0);
+  });
+});

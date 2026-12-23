@@ -7,7 +7,7 @@
  */
 import type { DoctorFinding, TreatmentAction, TreatmentOption } from '../../../services/ontologyDoctor';
 import { needsFullExamination, sameResultText } from './doctorFeatures';
-import { joinNames, metricName, paramList, paramText, plural, treatmentText } from './findingText';
+import { evidenceText, joinNames, metricName, paramList, paramText, plural, treatmentText } from './findingText';
 
 export interface TreatmentStep {
   id: 'treat' | 'prove' | 'rebuild' | 'confirm';
@@ -46,7 +46,7 @@ const dependents = (o: TreatmentOption) => Number(paramText(o, 'dependents') ?? 
  * A stored check that ended without a result: checking again helps after a lost
  * connection, a timeout or a denied permission, and not for the reasons here.
  */
-const PROOF_REPEATS: ReadonlySet<string> = new Set(['no_rows', 'target_not_unique', 'dense_integer_keys', 'no_decoy_columns', 'unsupported_engine', 'column_missing']);
+const PROOF_REPEATS: ReadonlySet<string> = new Set(['no_rows', 'target_not_unique', 'dense_integer_keys', 'no_decoy_columns', 'unsupported_engine', 'column_missing', 'sample_too_small', 'unsupported_type', 'unknown_source']);
 const FORMULA_REPEATS: ReadonlySet<string> = new Set(['dry_run_not_built', 'no_expression', 'parse_error']);
 
 function storedProofBody(f: DoctorFinding): string {
@@ -59,6 +59,7 @@ function storedProofBody(f: DoctorFinding): string {
 function storedMetricBody(f: DoctorFinding): string {
   const reason = String(f.evidence.reason);
   if (reason === 'dry_run_disabled') return 'Checking it again helps only after an administrator switches the dry run on. A full examination tests it either way.';
+  if (reason === 'cross_source_metric') return 'It uses datasets of several connections, so its check gives the same result every time. Check by hand that its formula is right.';
   if (FORMULA_REPEATS.has(reason)) return 'Its check gives the same result until its formula, or a relationship it needs, is corrected. Then check it again on the same screen.';
   return 'Check it again on its screen, or correct its formula.';
 }
@@ -67,6 +68,7 @@ function storedMetricBody(f: DoctorFinding): string {
 function actionText(o: TreatmentOption, f: DoctorFinding): Pick<TreatmentStep, 'title' | 'body'> {
   const field = named(o, 'field', 'fields', f.affects.fields[0]?.name ?? (f.subject.kind === 'field' ? f.subject.field : null));
   const dataset = named(o, 'dataset', 'datasets', f.subject.dataset);
+  const source = evidenceText(f.evidence, 'sourceKey');
   switch (o.action) {
     case 'remap_field':
       return {
@@ -90,6 +92,9 @@ function actionText(o: TreatmentOption, f: DoctorFinding): Pick<TreatmentStep, '
       return { title: key ? `Correct the metric ${metricName(key)}` : 'Correct the metric', body: 'Change its formula, then check it again on the same screen.' };
     }
     case 'edit_model':
+      if (f.code === 'table_unreadable') {
+        return { title: `State the connection of ${dataset}`, body: 'The semantic model reads several connections and does not say which one holds this table.' };
+      }
       return { title: 'Correct the semantic model', body: 'A relationship or key names something that does not exist.' };
     case 'regenerate_datasets':
       return {
@@ -128,7 +133,7 @@ function actionText(o: TreatmentOption, f: DoctorFinding): Pick<TreatmentStep, '
       };
     }
     case 'test_connection':
-      return { title: 'Test the connection', body: 'Correct its settings if the test fails.' };
+      return { title: `Test the connection${source ? ` ${source}` : ''}`, body: 'Correct its settings if the test fails.' };
     case 'open_model_validation':
       return { title: 'Validate the semantic model', body: 'Choose “Validate against Ossie” to see each problem, and correct it.' };
     default:

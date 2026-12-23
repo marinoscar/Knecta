@@ -45,6 +45,8 @@ export interface TreatmentContext {
   runId?: string | null;
   /** On the finding's own page: a link back to it would go nowhere. */
   onFindingPage?: boolean;
+  /** The connection the finding names, in a model with several (#648); null or absent when it names none or it is not known. */
+  connection?: { id: string; name: string } | null;
 }
 
 const PERMISSION_WORDS: Record<string, string> = {
@@ -168,7 +170,11 @@ export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding,
       return free(text ? { kind: 'copy', label: /^\s*grant\s/i.test(text) ? 'Copy the grant statement' : 'Copy the request', text } : null);
     }
     case 'test_connection':
-      return needs('connections:test', { kind: 'link', label: 'Open connections', to: '/connections' });
+      return needs('connections:test', {
+        kind: 'link',
+        label: ctx.connection ? `Open connection ${ctx.connection.name}` : 'Open connections',
+        to: ctx.connection ? `/connections?${new URLSearchParams({ connection: ctx.connection.id }).toString()}` : '/connections',
+      });
     case 'open_model_validation':
       return needs('semantic_models:write', { kind: 'link', label: 'Open the semantic model', to: `/semantic-models/${modelId}` });
     case 'rerun_checkup':

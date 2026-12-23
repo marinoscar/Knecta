@@ -158,3 +158,16 @@ describe('treatmentTarget: rerun_checkup by the tier that tests the finding', ()
   });
 });
 
+describe('a finding that names a connection (#648)', () => {
+  const f = finding({ code: 'connection_unavailable', subject: { kind: 'ontology', key: 'ontology' }, evidence: { sourceKey: 'billing' } });
+  const test = { action: 'test_connection' as const, params: {} };
+
+  it('opens that connection, and the list while it is not known', () => {
+    expect(treatmentTarget(test, f, ctx({ connection: { id: 'c 2', name: 'Billing lake' } })).button).toEqual({
+      kind: 'link',
+      label: 'Open connection Billing lake',
+      to: '/connections?connection=c+2',
+    });
+    expect(treatmentTarget(test, f, ctx({ connection: null })).button).toEqual({ kind: 'link', label: 'Open connections', to: '/connections' });
+  });
+});

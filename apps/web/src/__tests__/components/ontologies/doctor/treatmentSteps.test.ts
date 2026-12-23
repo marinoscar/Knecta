@@ -190,3 +190,23 @@ describe('treatmentSteps after a full examination', () => {
     expect(treatmentText(rerun, f)).toBe('Run the check-up again.');
   });
 });
+
+describe('a model with several connections (#648)', () => {
+  it('names the connection to test, and the dataset whose connection is missing', () => {
+    const test = { action: 'test_connection' as const, params: {}, alternatives: [] };
+    expect(treatmentSteps(finding({ code: 'connection_unavailable', treatment: test }))[0].title).toBe('Test the connection');
+    expect(treatmentSteps(finding({ code: 'connection_unavailable', treatment: test, evidence: { sourceKey: 'billing' } }))[0].title).toBe('Test the connection billing');
+    const [state] = treatmentSteps(
+      finding({ code: 'table_unreadable', evidence: { reason: 'source_unresolved' }, treatment: { action: 'edit_model', params: { dataset: 'invoices' }, alternatives: [] } }),
+    );
+    expect(state.title).toBe('State the connection of the dataset invoices');
+    expect(state.body).not.toMatch(/relationship/);
+  });
+
+  it('does not send a reader to check a metric over several connections again', () => {
+    const [step] = treatmentSteps(
+      finding({ code: 'metric_check_inconclusive', evidence: { reason: 'cross_source_metric' }, treatment: { action: 'edit_metric', params: { metric: 'net' }, alternatives: [] } }),
+    );
+    expect(step.body).toMatch(/gives the same result every time/);
+  });
+});
