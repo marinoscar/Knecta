@@ -458,7 +458,7 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `POST /api/connections/:id/test` - Test existing connection
 
 ### Semantic Models
-- `GET /api/semantic-models` - List semantic models (paginated)
+- `GET /api/semantic-models` - List semantic models (paginated; each with `sources`; `?connectionId=` matches any source)
 - `GET /api/semantic-models/:id` - Get semantic model by ID
 - `PATCH /api/semantic-models/:id` - Update semantic model (a `model` body is checked against the Ossie 0.1.1 schema: 422 `OSSIE_SCHEMA_INVALID` with `details.problems`)
 - `DELETE /api/semantic-models/:id` - Delete semantic model
@@ -491,10 +491,12 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `POST /api/semantic-models/:id/elements/:elementId/suggestions` - AI synonym or description suggestions for one dataset, field or metric, or a relationship's description: `{ target: synonyms|description, mode?: grounded|creative, context?, count? }` → `{ suggestions: [{ text, kind, reason, conflict? }], contextUsed, traceId }` (`semantic_models:write`; up to 8 synonyms or 3 descriptions; creative adds to grounded; code dedupes and flags a synonym another field already uses; `context` overrides the saved one for this request only; never writes the model, never queries the warehouse; phase `suggest`; 400 `SUGGESTIONS_NOT_SUPPORTED` for synonyms of a relationship; 30 per user per minute; audited `semantic_model.suggestions_requested`, ids and counts only)
 - `POST /api/semantic-models/:id/elements/draft` - AI draft of a dataset's texts, a relationship or a metric `{ kind, fragment?, elementId?, request?, from?, to?, dataset?, datasetFragment?, exclude?, mode?, context? }` → `{ drafts, dropped, contextUsed, traceId }` (`semantic_models:write`; writes nothing, no warehouse statement, the client then calls `elements/check`; phases `describe|relationships|metrics`; at most 400 fields or 5 relationship candidates; 400 `ELEMENT_KIND_MISMATCH`, 404 `DATASET_NOT_FOUND`, 409 `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`, `LLM_NOT_CONFIGURED`, 502 `DRAFT_FAILED`, `DRAFT_INVALID_RESPONSE`; 20 per user per minute; audited `semantic_model.draft_requested`, ids and counts only)
 - `POST /api/semantic-models/:id/suggestions/synonyms` - Synonym suggestions for many fields: `{ elementIds?, datasets?, mode?, context?, countPerField? }` → `{ items: [{ elementId, dataset, field, suggestions }], skipped, contextUsed, traceIds, truncated, batches, fieldCount }` (`semantic_models:write`; default every in-model, non-rejected field with no synonym, at most 200; batches per dataset of min(40, `semanticModel.describe.columnsPerCall`), two at a time; a failed batch goes to `skipped` (`llm_error`, `invalid_response`), 502 only when all fail; never writes; 5 per user per minute; one audit `semantic_model.suggestions_requested` with `bulk: true`, counts only; save with `elements/bulk` `add_synonyms`)
-- `POST /api/semantic-models/runs` - Create agent run (context: at most one of `contextParts`, `context`, `instructions`; no length limit)
+- `POST /api/semantic-models/runs` - Create agent run `{ name, description?, selection: [{ connectionId, database, schema, table }], contextParts? | context? | instructions?, dataImportId? }`; at most one of the three context fields, with no length limit; the old `{ connectionId, databaseName, selectedSchemas, selectedTables }` body is deprecated and converted (`semantic_models:generate` and `connections:read`; at most 2,000 tables and 20 connections: 422 `SELECTION_TOO_LARGE`; each connection discovery-capable and tested, a data import one need not be: 422 `SOURCE_NOT_DISCOVERABLE`; a run over several sources is stored and its stream answers 422 `MULTI_SOURCE_NOT_SUPPORTED`)
 - `GET /api/semantic-models/runs/:runId` - Get run status
 - `POST /api/semantic-models/runs/:runId/cancel` - Cancel run
 - `GET /api/semantic-models/runs/:runId/traces` - LLM traces of a generation run, one per call in call order (`semantic_models:read`; prompts can hold warehouse samples: sensitive, never logged)
+
+**Sources of a model** (`docs/specs/SEMANTIC-MODELS.md`, "Sources of a model"): new code reads them through `SemanticModelSourcesService`, never the deprecated `connectionId` and `databaseName` of a model or run (`apps/api/test/architecture/semantic-model-sources.spec.ts`).
 
 ### Ontologies
 - `GET /api/ontologies` - List ontologies (paginated; `?dataAgentEnabled=true|false`)
@@ -560,6 +562,14 @@ Check-up of an ontology against its warehouse, semantic model, business ontology
 - `GET /api/connections/:id/databases/:db/schemas` - List schemas
 - `GET /api/connections/:id/databases/:db/schemas/:schema/tables` - List tables
 - `GET /api/connections/:id/databases/:db/schemas/:schema/tables/:table/columns` - List columns
+
+### Catalog
+Browse and search the tables of all connections (`connections:read`; read-only, never a data value; 120 per user per minute, 429; not audited; listings in memory 5 minutes). A type without discovery is 422 `SOURCE_NOT_DISCOVERABLE`. Spec: `docs/specs/DATABASE-CONNECTIONS.md`, "Catalog".
+- `GET /api/catalog/connections?q=&kind=warehouse|files` - Connections, with `capabilities.discovery`; reads no data source
+- `GET /api/catalog/connections/:id/tree?database=&refresh=` - Databases, or the schemas of one with `tableCount` (404 `DATABASE_NOT_FOUND`; 503 `CATALOG_UNAVAILABLE`)
+- `GET /api/catalog/tables?connectionIds=&database=&schema=&q=&type=&sort=name|rows&page=&pageSize=&refresh=` - One paged list over at most 20 connections; needs `q`, `database` or `schema`; 50 per page, at most 100; 8 s per connection, the rest in `partial`
+- `POST /api/catalog/tables/resolve` - Every table `{ filter }` matches, at most 2,000 (422 `SELECTION_TOO_LARGE`); writes nothing
+- `GET /api/catalog/tables/columns?connectionId=&database=&schema=&table=` - Columns of one table (503 `CATALOG_UNAVAILABLE`)
 
 ### LLM Providers
 - `GET /api/llm/providers` - List enabled LLM providers
@@ -730,7 +740,8 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `storage_object_chunks` - Multipart upload chunk tracking
 - `data_connections` - Database connection configurations (system-level, encrypted credentials)
 - `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level; `spec_version`, `spec_valid`, `spec_problems`, `spec_validated_at`: result of the Ossie 0.1.1 schema check, SMQ.4; `generation_context` with its author, editor and time: text every AI run on the model reads, SMS.1, never logged)
-- `semantic_model_runs` - Agent execution tracking (status, plan, progress; prompt and completion tokens, LLM calls, provider and model of the run; `cached_tokens`; `context_parts` of a run whose model does not exist yet; `report` JSONB: outcome, failed tables with reason codes, validation, review, phases)
+- `semantic_model_sources` - The connections and databases a semantic model reads (stable `key`, `position`; cascade with the model, restrict on the connection)
+- `semantic_model_runs` - Agent execution tracking (status, plan, progress; `selection` JSONB: the tables of the run with their connection and database; prompt and completion tokens, LLM calls, provider and model of the run; `cached_tokens`; `context_parts` of a run whose model does not exist yet; `report` JSONB: outcome, failed tables with reason codes, validation, review, phases)
 - `semantic_model_context_parts` - Generation context of a semantic model as ordered parts (kind `text|file`, title, text with no limit, who added it and when; cascade with the model; `semantic_models.generation_context` keeps the joined text; never logged or audited)
 - `semantic_model_elements` - Review state per dataset, field, relationship and metric of a semantic model (kind, key, origin, review and check status, reason code, evidence counts only, `in_model`, `proposal` of a rejected element, edited flag, decision; unique per model, kind and key; cascade with the model)
 - `ontologies` - Graph ontology metadata (status, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from)

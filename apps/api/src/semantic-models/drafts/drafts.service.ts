@@ -56,6 +56,7 @@ import {
   relationshipPromptDatasets,
   type RelationshipScope,
 } from './relationship-draft';
+import { withFirstSource } from '../sources/legacy-source';
 
 /** Phase of `agentConfigs.semanticModel` each kind runs on. */
 const PHASE_OF = { dataset: 'describe', relationship: 'relationships', metric: 'metrics' } as const;
@@ -375,7 +376,7 @@ export class DraftsService {
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
     if (!definitionOf(model.model)) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
-    return model;
+    return withFirstSource(model);
   }
 
   private async loadElement(model: LoadedModel, kind: DraftKind, elementId: string): Promise<StoredElement> {

@@ -12,7 +12,7 @@ function setup() {
   const create = jest.fn(async ({ data }: any) => ({ id: 'run-1', ...data }));
   const audit = jest.fn(async (_args: any) => ({}));
   const prisma = {
-    dataConnection: { findUnique: jest.fn(async () => ({ id: CONNECTION })) },
+    dataConnection: { findUnique: jest.fn(async () => ({ id: CONNECTION, dbType: 'postgresql', lastTestResult: true })) },
     semanticModelRun: { create },
     auditEvent: { create: audit },
   };

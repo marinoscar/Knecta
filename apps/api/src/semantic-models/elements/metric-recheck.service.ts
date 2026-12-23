@@ -11,6 +11,7 @@ import { ElementProposal, extractElements, replaceElementFragment, splitChildKey
 import { fragmentAfterMetricCheck, metricCheckContext, metricProposalFromFragment, otherFormulas, rowAfterMetricCheck } from './metric-recheck';
 import { recheckedElement } from './recheck-response';
 import { requireModelVersion, throwStaleModelVersion } from './semantic-model-elements.service';
+import { withFirstSource } from '../sources/legacy-source';
 
 type Obj = Record<string, any>;
 
@@ -64,7 +65,8 @@ export class MetricRecheckService {
       throw new ConflictException({ code: 'ELEMENT_NOT_FOUND_IN_MODEL', message: 'The metric is not in the model document' });
     }
 
-    const connection = await this.prisma.dataConnection.findUnique({ where: { id: model.connectionId }, select: { dbType: true } });
+    const source = withFirstSource(model);
+    const connection = await this.prisma.dataConnection.findUnique({ where: { id: source.connectionId }, select: { dbType: true } });
     const databaseType = connection?.dbType ?? null;
     const { dryRun } = resolveSemanticModelSettings((await this.systemSettings.getSettings())?.semanticModel).metrics;
     const { dataset: owner, name } = splitChildKey('metric', row.key);
@@ -75,7 +77,7 @@ export class MetricRecheckService {
       metricCheckContext(model.model, dataset),
       {
         dryRunEnabled: dryRun.enabled,
-        dryRun: createValidatedMetricDryRunner(this.discovery, model.connectionId, model.databaseName),
+        dryRun: createValidatedMetricDryRunner(this.discovery, source.connectionId, source.databaseName),
         // #620: a person may want a plain aggregate as a metric; only a generated one fails for it
         plainAggregate: row.origin === 'user' || row.editedByUser ? 'warn' : 'fail',
       },

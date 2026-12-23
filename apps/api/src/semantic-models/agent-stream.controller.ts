@@ -11,6 +11,8 @@ import { RunUsageCounter } from './utils/run-usage';
 import { SemanticModelRegenerationService } from './regeneration/regeneration.service';
 import { CANCEL_POLL_MS } from './agent/run-cancellation';
 import { ContextExceedsModelWindowError } from './context/context-window';
+import { withFirstSource } from './sources/legacy-source';
+import { multiSourceRefusal } from './sources/run-selection';
 
 /**
  * Step labels for UI display
@@ -218,11 +220,19 @@ export class AgentStreamController {
       const run = await this.semanticModelsService.getRun(runId);
       // SMQ.16: a run that regenerates part of a model carries its scope in `plan`
       const regeneration = await this.regenerationService.loadContext(run);
+      const source = withFirstSource(run);
 
       // Atomically claim the run
       const claimed = await this.semanticModelsService.claimRun(runId);
       if (!claimed) {
         throw { status: 409, code: 'RUN_ALREADY_EXECUTING', message: 'This run is already being executed' };
+      }
+
+      // #638: a run over several sources ends here until the agent reads them (#644)
+      const refusal = multiSourceRefusal(run);
+      if (refusal) {
+        await this.semanticModelsService.updateRunStatus(runId, 'failed', `${refusal.code}: ${refusal.message}`);
+        throw { status: 422, ...refusal };
       }
 
       // 2. Hijack response for SSE streaming
@@ -275,9 +285,9 @@ export class AgentStreamController {
       try {
         // 5. Create agent graph — pass semanticModelsService and emit for per-table progress
         const { graph, initialState } = await this.agentService.createAgentGraph(
-          run.connectionId,
+          source.connectionId,
           userId,
-          run.databaseName,
+          source.databaseName,
           run.selectedSchemas as string[],
           run.selectedTables as string[],
           runId,

@@ -614,6 +614,7 @@ model DataConnection {
   createdByUser     User?              @relation("UserDataConnections", fields: [createdByUserId], references: [id], onDelete: SetNull)
   semanticModels    SemanticModel[]    @relation("ConnectionSemanticModels")
   semanticModelRuns SemanticModelRun[] @relation("ConnectionSemanticModelRuns")
+  semanticModelSources SemanticModelSource[] @relation("ConnectionSemanticModelSources")
   dataImports       DataImport[]       @relation("ImportConnection")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallConnection")
 
@@ -630,8 +631,12 @@ model SemanticModel {
   id                String              @id @default(uuid()) @db.Uuid
   name              String
   description       String?
-  connectionId      String              @map("connection_id") @db.Uuid
-  databaseName      String              @map("database_name")
+  /// DEPRECATED (#638): the first source of semantic_model_sources, kept filled for
+  /// one release for legacy readers. Read the sources instead.
+  connectionId      String?             @map("connection_id") @db.Uuid
+  /// DEPRECATED (#638): the first source of semantic_model_sources, kept filled for
+  /// one release for legacy readers. Read the sources instead.
+  databaseName      String?             @map("database_name")
   status            SemanticModelStatus @default(draft)
   model             Json?               // The full OSI semantic model as structured JSON
   modelVersion      Int                 @default(1) @map("model_version")
@@ -656,11 +661,12 @@ model SemanticModel {
 
   // Relations
   createdByUser User?            @relation("UserSemanticModels", fields: [createdByUserId], references: [id], onDelete: SetNull)
-  connection    DataConnection   @relation("ConnectionSemanticModels", fields: [connectionId], references: [id], onDelete: Restrict)
+  connection    DataConnection?  @relation("ConnectionSemanticModels", fields: [connectionId], references: [id], onDelete: Restrict)
   generationContextCreatedBy User? @relation("UserSemanticModelContextCreated", fields: [generationContextCreatedById], references: [id], onDelete: SetNull)
   generationContextUpdatedBy User? @relation("UserSemanticModelContextUpdated", fields: [generationContextUpdatedById], references: [id], onDelete: SetNull)
   runs          SemanticModelRun[]
   elements      SemanticModelElement[]
+  sources       SemanticModelSource[]
   llmTraces     LlmTrace[]       @relation("SemanticModelTraces")
   contextParts  SemanticModelContextPart[]
   ontologies    Ontology[]       @relation("SemanticModelOntologies")
@@ -693,6 +699,30 @@ model SemanticModelContextPart {
   @@unique([semanticModelId, position])
   @@index([addedById])
   @@map("semantic_model_context_parts")
+}
+
+// #638: the sources (connection and database) a semantic model reads.
+model SemanticModelSource {
+  id              String   @id @default(uuid()) @db.Uuid
+  semanticModelId String   @map("semantic_model_id") @db.Uuid
+  connectionId    String   @map("connection_id") @db.Uuid
+  // Null: whatever database the dataset's source names (every database of the connection)
+  databaseName    String?  @map("database_name")
+  // Stable slug, [a-z0-9-], unique per model; never changes when the connection is renamed
+  key             String   @db.VarChar(40)
+  position        Int      // 0 is the first source
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  semanticModel SemanticModel  @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  connection    DataConnection @relation("ConnectionSemanticModelSources", fields: [connectionId], references: [id], onDelete: Restrict)
+
+  // PostgreSQL treats nulls as distinct: the migration also adds by hand a partial
+  // unique index on (semantic_model_id, connection_id) WHERE database_name IS NULL.
+  @@unique([semanticModelId, connectionId, databaseName])
+  @@unique([semanticModelId, key])
+  @@index([connectionId])
+  @@map("semantic_model_sources")
 }
 
 // SMQ.5: review state and evidence of one dataset, field, relationship or metric.
@@ -734,10 +764,17 @@ model SemanticModelElement {
 model SemanticModelRun {
   id              String     @id @default(uuid()) @db.Uuid
   semanticModelId String?    @map("semantic_model_id") @db.Uuid
-  connectionId    String     @map("connection_id") @db.Uuid
-  databaseName    String     @map("database_name")
+  /// DEPRECATED (#638): the first source of the run, kept filled for one release
+  /// for legacy readers. Read `selection` instead.
+  connectionId    String?    @map("connection_id") @db.Uuid
+  /// DEPRECATED (#638): the first source of the run, kept filled for one release
+  /// for legacy readers. Read `selection` instead.
+  databaseName    String?    @map("database_name")
   selectedSchemas String[]   @map("selected_schemas")
   selectedTables  String[]   @map("selected_tables")
+  // #638: [{ connectionId, database, schema, table }]. Null on runs recorded before
+  // the column existed (they keep selected_tables).
+  selection       Json?
   name            String?
   instructions    String?    @db.Text
   status          RunStatus  @default(pending)
@@ -770,7 +807,7 @@ model SemanticModelRun {
   // Relations
   createdByUser User?          @relation("UserSemanticModelRuns", fields: [createdByUserId], references: [id], onDelete: SetNull)
   semanticModel SemanticModel? @relation(fields: [semanticModelId], references: [id], onDelete: SetNull)
-  connection    DataConnection @relation("ConnectionSemanticModelRuns", fields: [connectionId], references: [id], onDelete: Restrict)
+  connection    DataConnection? @relation("ConnectionSemanticModelRuns", fields: [connectionId], references: [id], onDelete: Restrict)
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedRun")
   elements      SemanticModelElement[]
   llmTraces     LlmTrace[]     @relation("SemanticModelRunTraces")

@@ -23,6 +23,7 @@ function capturePrisma() {
     created: null as any,
     runUpdates: [] as any[],
     elements: [] as any[],
+    dataConnection: { findMany: async ({ where }: any) => where.id.in.map((id: string) => ({ id, name: 'Shop' })) },
     semanticModel: { create: async (args: any) => (self.created = { id: 'replay-model', ...args.data }) },
     semanticModelRun: {
       update: async (args: any) => {

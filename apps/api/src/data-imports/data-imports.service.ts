@@ -19,6 +19,7 @@ import {
   StorageProvider,
 } from '../storage/providers/storage-provider.interface';
 import { removeConnection } from '../connections/connection-removal';
+import { modelsOnConnection } from '../semantic-models/sources/source-rows';
 import { encrypt, getEncryptionKey } from '../common/utils/encryption.util';
 import { writeParquet } from '../common/utils/duckdb-writer';
 import { DataImportsParser } from './data-imports.parser';
@@ -291,7 +292,7 @@ export class DataImportsService {
     const importConnectionId = (item as any).connectionId as string | null | undefined;
     if (importConnectionId) {
       const smCount = await this.prisma.semanticModel.count({
-        where: { connectionId: importConnectionId },
+        where: modelsOnConnection(importConnectionId),
       });
       if (smCount === 0) {
         try {
@@ -835,7 +836,7 @@ export class DataImportsService {
     // 2. Delete import-level connection (if not referenced by semantic models)
     if (dataImport.connectionId) {
       const smCount = await this.prisma.semanticModel.count({
-        where: { connectionId: dataImport.connectionId },
+        where: modelsOnConnection(dataImport.connectionId),
       });
       if (smCount > 0) {
         this.logger.log(

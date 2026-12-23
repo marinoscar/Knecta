@@ -1810,7 +1810,7 @@ Each connection, here and in `GET /connections/:id`, also has `capabilities: { "
 
 **Error Cases:**
 - 404 Not Found - Connection not found or belongs to another user
-- 409 Conflict `CONNECTION_IN_USE` - A semantic model uses the connection, or a generation run without a model is still live (counted in `details.activeRuns`); nothing is deleted:
+- 409 Conflict `CONNECTION_IN_USE` - A semantic model uses the connection (through any of its sources, or a run on it), or a generation run without a model is still live and names it in its `selection` (counted in `details.activeRuns`); nothing is deleted:
 
 ```json
 {
@@ -1917,6 +1917,180 @@ A successful PostgreSQL test also returns `database`, the database it opened. Wi
 - 403 Forbidden - Insufficient permissions
 
 **Use Case:** Verify that stored connection still works or troubleshoot connection issues.
+
+---
+
+### Catalog
+
+Browse and search the tables of every connection. Read-only: names, types, row estimates, column counts and comments, never a data value.
+
+Common to all five routes:
+
+- **Requires** `connections:read` (403 without it). Not audited.
+- **Rate limit:** 120 requests per user per minute, over all catalog routes. Over it: 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds`.
+- **Logs** hold ids, counts, reason codes and timings. The `q` of `/catalog/connections` and `/catalog/tables` is redacted from logged URLs.
+- Database, schema and table listings are kept in memory for 5 minutes ([cache](specs/DATABASE-CONNECTIONS.md#catalog)).
+- A query or body that does not pass validation is a 400.
+
+| Status and code | When |
+|---|---|
+| 404 | A named connection does not exist |
+| 422 `SOURCE_NOT_DISCOVERABLE` | A named connection's type cannot list tables (`details`: `connectionId`, `reason: "no_discovery"`) |
+| 503 `CATALOG_UNAVAILABLE` | Tree or columns: the source could not be read (`details.reason`: `permission_denied`, `discovery_failed` or `timeout`) |
+
+#### GET /catalog/connections
+
+The connections tables can be picked from, by name. Reads no data source.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `q` | string (max 200) | - | Text in the connection name, ignoring case |
+| `kind` | enum | - | `warehouse` or `files` (`files`: `s3` and `azure_blob`) |
+
+**Response:** all matching connections, not paged.
+
+```json
+{
+  "data": [
+    {
+      "id": "uuid",
+      "name": "Sales warehouse",
+      "dbType": "postgresql",
+      "kind": "warehouse",
+      "databaseName": null,
+      "capabilities": { "discovery": true },
+      "lastTestedAt": "2026-01-01T12:00:00.000Z",
+      "tableCountEstimate": 1240
+    }
+  ]
+}
+```
+
+`tableCountEstimate` is present only when every listing of the connection (its databases when none is set, their schemas and tables) is in memory. It counts tables, views and file datasets.
+
+#### GET /catalog/connections/:id/tree
+
+One level of a connection.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `database` | string | - | List the schemas of this database |
+| `refresh` | `true` \| `false` | `false` | Read again what is in memory |
+
+**Without `database`:** `{ "databases": [{ "name": "sales" }] }`. A connection with a database set answers only that one. Otherwise it is every database the login may read.
+
+**With `database`:** the name matches exactly, or else ignoring case. The response has the stored letter case.
+
+```json
+{
+  "data": {
+    "database": "sales",
+    "schemas": [
+      { "name": "public", "tableCount": 42 },
+      { "name": "archive", "tableCount": null, "reason": "timeout" }
+    ]
+  }
+}
+```
+
+`tableCount` is the number of tables and views. It is `null`, with `reason` (`timeout`, `permission_denied` or `discovery_failed`), for a schema that could not be listed. The counts have 8 seconds together. Listing the databases and schemas has 30 seconds.
+
+**Errors:** the common ones, and 404 `DATABASE_NOT_FOUND` (the connection has no such database, or its login may not read it).
+
+#### GET /catalog/tables
+
+One sorted, paged list of the tables of one or more connections.
+
+| Parameter | Type | Default | Max | Description |
+|-----------|------|---------|-----|-------------|
+| `connectionIds` | UUID, repeated | required | 20 | `?connectionIds=a&connectionIds=b`. Repeats of an id count once |
+| `database` | string | - | 500 chars | Only this database (exact, or else ignoring case) |
+| `schema` | string | - | 500 chars | Only this schema (same matching) |
+| `q` | string | - | 200 chars | Text in the table name, ignoring case |
+| `type` | enum | - | - | `table`, `view` or `files` |
+| `sort` | enum | `name` | - | `name` ascending; `rows` descending, unknown last, then by name |
+| `page` | number | 1 | - | 1-indexed |
+| `pageSize` | number | 50 | 100 | |
+| `refresh` | `true` \| `false` | `false` | - | Read again what is in memory |
+
+At least one of `q`, `database` and `schema` is required (400). There is no unbounded listing. A database or schema that a connection does not have gives no tables from it, and is no error.
+
+**Response:**
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "connectionId": "uuid",
+        "connectionName": "Sales warehouse",
+        "dbType": "postgresql",
+        "database": "sales",
+        "schema": "public",
+        "name": "orders",
+        "type": "table",
+        "rowCountEstimate": 120000,
+        "columnCount": 14,
+        "comment": "One row per order"
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "pageSize": 50,
+    "partial": [{ "connectionId": "uuid", "reason": "timeout" }]
+  }
+}
+```
+
+- `rowCountEstimate`, `columnCount` and `comment` are left out when the engine's table listing does not give them ([by engine](specs/DATABASE-CONNECTIONS.md#catalog)). A comment is cut at 300 characters.
+- `type` is `files` for every table of an `s3` or `azure_blob` connection.
+- Each connection has 8 seconds. One that fails or runs out of time is in `partial`, and `items` and `total` hold what was read of it. The request still answers 200. Each connection has one reason: `timeout` first, then `permission_denied`, then `discovery_failed`.
+
+#### POST /catalog/tables/resolve
+
+Every table a filter matches, for "Select all". Writes nothing and answers 200.
+
+**Request body:** the filter of `GET /catalog/tables`, with no other field.
+
+```json
+{ "filter": { "connectionIds": ["uuid"], "database": "sales", "schema": "public", "q": "order", "type": "table" } }
+```
+
+`connectionIds` is required (1-20), and at least one of `q`, `database` and `schema`.
+
+**Response:** the matches by name, at most 2,000. The time limit and `partial` are those of `GET /catalog/tables`, so check `partial` before treating the list as complete.
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "connectionId": "uuid",
+        "database": "sales",
+        "schema": "public",
+        "table": "orders",
+        "type": "table",
+        "rowCountEstimate": 120000,
+        "columnCount": 14
+      }
+    ],
+    "total": 1,
+    "partial": []
+  }
+}
+```
+
+**Errors:** the common ones, and 422 `SELECTION_TOO_LARGE` when more than 2,000 tables match (`details`: `total`, `max`).
+
+#### GET /catalog/tables/columns
+
+The columns of one table. All four parameters are required: `connectionId`, `database`, `schema`, `table`. Names are passed to the source as given, so use the letter case the listings return.
+
+**Response:** an array, as `GET /connections/:id/databases/:database/schemas/:schema/tables/:table/columns` gives it: `name`, `dataType`, `nativeType`, `isNullable`, `isPrimaryKey`, and where known `defaultValue`, `maxLength`, `numericPrecision`, `numericScale`, `comment`. Columns are not kept in memory. The request has 30 seconds.
+
+#### Schema discovery: table listing
+
+`GET /connections/:id/databases/:database/schemas/:schema/tables` returns, per table, `name`, `schema`, `database`, `type` (`TABLE` or `VIEW`) and optionally `rowCountEstimate`, `columnCount` (PostgreSQL) and `comment` (PostgreSQL and Snowflake, not cut).
 
 ---
 
@@ -2210,11 +2384,11 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 
 | Method | Path | Permission | Notes |
 |--------|------|------------|-------|
-| GET | `/semantic-models`, `/semantic-models/:id` | `semantic_models:read` | Each model carries `specVersion`, `specValid`, `specProblems` (`[{ pointer, message }]`) and `specValidatedAt`; all `null` before the first validation. `GET /semantic-models/:id` also returns `lastRun: { id, outcome, failedTables } \| null` and `failedTables: [{ table, reasonCode, message, runId }]` (outstanding failed tables of all completed runs, SMQ.16). Both carry `hasGenerationContext` (SMS.1), never the context text |
+| GET | `/semantic-models`, `/semantic-models/:id` | `semantic_models:read` | Each model carries `sources` (see "Sources and runs" below); list filter `?connectionId=` matches any source. Each model carries `specVersion`, `specValid`, `specProblems` (`[{ pointer, message }]`) and `specValidatedAt`; all `null` before the first validation. `GET /semantic-models/:id` also returns `lastRun: { id, outcome, failedTables } \| null` and `failedTables: [{ table, reasonCode, message, runId }]` (outstanding failed tables of all completed runs, SMQ.16). Both carry `hasGenerationContext` (SMS.1), never the context text |
 | GET | `/semantic-models/:id/context` | `semantic_models:read` | 200 `{ semanticModelId, context (joined text, or null), parts: [{ id, kind: text\|file, title, text, addedBy: { id, name } \| null, addedAt }], length, createdBy: { id, name } \| null, updatedBy: { id, name } \| null, updatedAt, modelVersion }`; 404 unknown model. `context` is what every AI step on the model reads: the parts separated by a blank line, a file preceded by `### File: <title>` |
 | PUT | `/semantic-models/:id/context` | `semantic_models:write` | Body `{ parts: [{ id?, kind: text\|file, title (≤ 500), text }] }` (the whole list, in order) or `{ context }` (one text part), not both; `[]` or `""` clears. No length limit (20 MB [transport limit](#generation-context-size)); text is stored as sent and a part with only white space is left out. A part sent with its `id` keeps `addedBy` and `addedAt`. `If-Match` model version required: 428 absent, 409 `MODEL_VERSION_STALE`; 400 invalid body or text that cannot be stored; 413 `PAYLOAD_TOO_LARGE`. 200 the GET shape plus `changed`; a change raises `modelVersion`, the same context changes nothing. Audited `semantic_model.context_updated` (`semanticModelId`, `source`, `parts`, `length`, `previousLength`, `cleared`, `modelVersion`); the text is never logged or audited |
 | POST | `/semantic-models/context/measure` | `semantic_models:read` | Size of a context. Body `{ parts }` or `{ text }`, `provider?`, `tables?`, `columns?`. 200 `{ characters, tokensEstimate, estimateMethod: "characters_per_4", modelWindowTokens, share, fitsOneCall, perRunCalls, perRunTokensEstimate }`; the window fields are null when unknown, the per-run fields without `tables` and `columns`. Stores nothing, calls no model, not audited. 400, 413. See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#measure) |
-| POST | `/semantic-models/runs` | `semantic_models:generate` | Create a generation run (body in [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#api-endpoints)). The context is at most one of `contextParts: [{ kind: text\|file, title, text }]`, `context` and `instructions` (older name); no length limit (20 MB transport limit). 400 invalid body, more than one of the three, or text that cannot be stored; 413 `PAYLOAD_TOO_LARGE`. It becomes the context of the new model |
+| POST | `/semantic-models/runs` | `semantic_models:generate` and `connections:read` | Create a generation run (see "Sources and runs" below and [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#api-endpoints)). The context is at most one of `contextParts: [{ kind: text\|file, title, text }]`, `context` and `instructions` (older name); no length limit (20 MB transport limit). 400 invalid body, more than one of the three, or text that cannot be stored; 413 `PAYLOAD_TOO_LARGE`. It becomes the context of the new model |
 | PATCH | `/semantic-models/:id` | `semantic_models:write` | A `model` body runs the structural checks first: 422 `{ message: "Semantic model validation failed", details: { fatalIssues, warnings } }`. Then it is normalized and validated: 422 `OSSIE_SCHEMA_INVALID` with `details: { specVersion, problems: [{ pointer, message }], truncated }`. Nothing is saved on either. With a `model`, 503 `BULK_TIMEOUT` when the write takes too long: nothing is changed. A success response adds `validation.normalization` |
 | POST | `/semantic-models/validate` | `semantic_models:write` | 200 `{ isValid, fatalIssues, fixedIssues, warnings, specVersion, specValid, problems, truncated, normalization }`; saves nothing |
 | GET | `/semantic-models/:id/yaml` | `semantic_models:read` | 200 `{ yaml, name, specVersion, specValid, problems }`; the YAML editor's read. Delegates to the export code (stored 0.1.1 shape) and is not refused when the document does not conform. Not audited |
@@ -2229,6 +2403,40 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 - `POST /semantic-models/runs/:runId/cancel` (`semantic_models:generate`; 400 unless the run is `pending`, `planning` or `executing`) sets the run to `cancelled` and stops it (SMQ.14): the stream reads the status every 2 seconds, aborts the graph, sends `run_cancelled` `{ message }` and ends. No model is saved, the run stays `cancelled` (never turned into `completed` or `failed`) and has no report. A person can reopen a running run by polling `GET /semantic-models/runs/:runId` (its `progress` holds the current step, percent, tables done and tokens); the stream is not called again, since calling it starts the run.
 
 `pointer` is a JSON Pointer into the document; `message` never contains a value from it. Models stored before SMQ.4 are converted once with `node scripts/backfill-semantic-model-extensions.mjs [--dry-run]`.
+
+#### Sources and runs (#638)
+
+Spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#sources-of-a-model-638).
+
+Models carry `sources: [{ key, connectionId, connectionName, dbType, databaseName }]`, first source first (`databaseName` may be null). `connectionId` and `databaseName` on a model or a run are **deprecated**: they hold the first source and are kept for one release. `GET /semantic-models?connectionId=` matches a model with any source on that connection.
+
+**POST /semantic-models/runs** creates a generation run. **Permissions:** `semantic_models:generate` and `connections:read`.
+
+```json
+{
+  "name": "Sales",
+  "description": "Orders and customers",
+  "selection": [{ "connectionId": "uuid", "database": "shop", "schema": "public", "table": "orders" }],
+  "instructions": "optional, no length limit (or contextParts, or context)",
+  "dataImportId": "optional uuid"
+}
+```
+
+`name` is required (at most 255 characters); `description` is optional (at most 1,000). The older body is deprecated and still accepted: `{ name, connectionId, databaseName, selectedSchemas, selectedTables: ["schema.table"], ... }`. Send `selection` or these four fields, not both.
+
+201 returns the run with `selection` (`[{ connectionId, database, schema, table }]`) and `description` (null when none was given). The other run routes return both fields too.
+
+| Status and code | When |
+|---|---|
+| 400 | Invalid body; `selection` together with the older fields; data import not `ready` or its connection not selected |
+| 403 | Missing `semantic_models:generate` or `connections:read` |
+| 404 | A connection or the data import does not exist |
+| 422 `SELECTION_TOO_LARGE` | Over 2,000 tables or 20 connections (`details: { limit: tables\|connections, max }`) |
+| 422 `SOURCE_NOT_DISCOVERABLE` | A connection cannot list tables, or was never tested successfully (`details: { connectionId, reason: no_discovery\|not_tested }`). A data import connection needs no test |
+
+A run over more than one source (connection and database) is stored. `POST /semantic-models/runs/:runId/stream` then marks it `failed` and answers 422 `MULTI_SOURCE_NOT_SUPPORTED` as JSON, before any warehouse or model call.
+
+A route that needs the connection of a model (rechecks, remap, drafts, drift, regeneration, verified queries and the like) answers 409 `MODEL_SOURCE_MISSING` when the model has none.
 
 #### GET /semantic-models/:id/export
 

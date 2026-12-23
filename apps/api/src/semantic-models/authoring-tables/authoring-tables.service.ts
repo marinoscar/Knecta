@@ -6,7 +6,6 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  ServiceUnavailableException,
 } from '@nestjs/common';
 import type { ForeignKeyInfo, TableInfo } from '../../connections/drivers/driver.interface';
 import { DiscoveryService } from '../../discovery/discovery.service';
@@ -14,12 +13,24 @@ import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { OSIDataset, OSIRelationship } from '../agent/osi/types';
 import { createConcurrencyLimiter } from '../agent/utils/concurrency';
-import { CATALOG_CONCURRENCY, CatalogReadOptions, catalogSchemas, readCatalog, readTableColumns } from '../catalog/catalog-listing';
+import {
+  CATALOG_CONCURRENCY,
+  CatalogReadOptions,
+  catalogSchemas,
+  catalogUnavailable,
+  matchName,
+  readCatalog,
+  readSchemas,
+  readTableColumns,
+  readTables,
+  rowEstimateOf,
+} from '../catalog/catalog-listing';
 import type { AvailableTablesQuery } from '../dto/authoring-tables.dto';
 import { definitionOf } from '../elements/element-document';
 import { schemaTableOf } from '../regeneration/regeneration-types';
 import type { CatalogRead } from '../regeneration/schema-drift';
 import { datasetFromCatalog, datasetNameFor, relationshipsFromForeignKeys } from './table-dataset';
+import { firstSourceType, withFirstSource } from '../sources/legacy-source';
 
 /** Requests per user and minute, for each of the two routes. */
 export const AUTHORING_TABLES_RATE_LIMIT = 60;
@@ -105,8 +116,7 @@ export class AuthoringTablesService {
         schema,
         table: t.name,
         type: t.type,
-        // PostgreSQL says -1 for a table that was never analysed: not an estimate
-        ...(typeof t.rowCountEstimate === 'number' && t.rowCountEstimate >= 0 ? { rowCountEstimate: t.rowCountEstimate } : {}),
+        ...rowEstimateOf(t),
       })),
       total: tables.length,
     };
@@ -170,14 +180,15 @@ export class AuthoringTablesService {
     if (!model) throw new NotFoundException(`Semantic model with ID ${id} not found`);
     const def = definitionOf(model.model);
     if (!def) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
-    if (!(await this.discovery.supportsCatalog(model.connectionId))) {
-      throw new BadRequestException(`Schema discovery not yet implemented for ${model.connection?.dbType}`);
+    const { connectionId, databaseName } = withFirstSource(model);
+    if (!(await this.discovery.supportsCatalog(connectionId))) {
+      throw new BadRequestException(`Schema discovery not yet implemented for ${firstSourceType(model)}`);
     }
     const named = (list: unknown): any[] => (Array.isArray(list) ? list.filter((x) => typeof x?.name === 'string') : []);
     return {
       id,
-      connectionId: model.connectionId,
-      databaseName: model.databaseName,
+      connectionId,
+      databaseName,
       model: model.model,
       datasets: named(def.datasets),
       relationshipNames: named(def.relationships).map((r) => r.name),
@@ -205,11 +216,11 @@ export class AuthoringTablesService {
   }
 
   private readSchemas(model: LoadedModel) {
-    return readCatalog(() => this.discovery.listSchemas(model.connectionId, model.databaseName), this.readOptions(model.id));
+    return readSchemas(this.discovery, model, this.readOptions(model.id));
   }
 
   private readTables(model: LoadedModel, schema: string) {
-    return readCatalog(() => this.discovery.listTables(model.connectionId, model.databaseName, schema), this.readOptions(model.id));
+    return readTables(this.discovery, model, schema, this.readOptions(model.id));
   }
 
   /**
@@ -245,11 +256,7 @@ export class AuthoringTablesService {
   }
 
   private unavailable(reason: string): never {
-    throw new ServiceUnavailableException({
-      code: 'CATALOG_UNAVAILABLE',
-      message: 'The catalog of the data source could not be read',
-      details: { reason },
-    });
+    throw catalogUnavailable(reason);
   }
 
   private schemaNotFound(): never {
@@ -259,11 +266,6 @@ export class AuthoringTablesService {
   private tableNotFound(): never {
     throw new NotFoundException({ code: 'TABLE_NOT_FOUND', message: 'The database has no such table, or the connection may not see it' });
   }
-}
-
-/** The name as asked for, else the first one equal to it without letter case. */
-function matchName(names: readonly string[], asked: string): string | undefined {
-  return names.find((n) => n === asked) ?? names.find((n) => n.toLowerCase() === asked.toLowerCase());
 }
 
 /** `schema.table` in lower case of every dataset, as regeneration decides which tables are in the model. */

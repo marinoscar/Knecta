@@ -18,6 +18,7 @@ import { metricCheckContext, metricProposalFromFragment, otherFormulas, rowAfter
 import { documentDatasets, proposalFromFragment, rowAfterProof } from './relationship-recheck';
 import { throwStaleModelVersion } from './semantic-model-elements.service';
 import { sourceColumnOf } from './source-columns';
+import { firstSourceType, withFirstSource } from '../sources/legacy-source';
 
 type Obj = Record<string, any>;
 
@@ -82,7 +83,7 @@ export class ElementCheckService {
     if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
     if (expectedVersion !== undefined && model.modelVersion !== expectedVersion) throwStaleModelVersion(model.modelVersion);
     if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
-    const target: CheckTarget = { ...model, databaseType: model.connection?.dbType ?? null };
+    const target: CheckTarget = { ...withFirstSource(model), databaseType: firstSourceType(model) };
 
     const stored = body.elementId ? await this.storedElement(semanticModelId, body, model.model) : null;
     const candidate: Candidate = {

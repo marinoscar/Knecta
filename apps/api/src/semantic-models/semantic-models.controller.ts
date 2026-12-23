@@ -40,6 +40,31 @@ import { ExportModelQueryDto } from './dto/export-model-query.dto';
 import { ImportModelDto, ValidateStoredModelDto, validateStoredModelSchema } from './dto/import-model.dto';
 import { SemanticModelInterchangeService } from './interchange/semantic-model-interchange.service';
 
+/** The part of a model that says where it reads from; the pair is the first source. */
+const MODEL_SOURCES_SCHEMA = {
+  type: 'object',
+  properties: {
+    id: { type: 'string', format: 'uuid' },
+    name: { type: 'string' },
+    sources: {
+      type: 'array',
+      description: 'The connections and databases the model reads, first source first',
+      items: {
+        type: 'object',
+        properties: {
+          key: { type: 'string', description: 'Stable slug, unique in the model' },
+          connectionId: { type: 'string', format: 'uuid' },
+          connectionName: { type: 'string' },
+          dbType: { type: 'string' },
+          databaseName: { type: 'string', nullable: true },
+        },
+      },
+    },
+    connectionId: { type: 'string', format: 'uuid', nullable: true, deprecated: true, description: 'Deprecated: the first of `sources`' },
+    databaseName: { type: 'string', nullable: true, deprecated: true, description: 'Deprecated: the first of `sources`' },
+  },
+};
+
 @ApiTags('Semantic Models')
 @Controller('semantic-models')
 export class SemanticModelsController {
@@ -58,7 +83,20 @@ export class SemanticModelsController {
   @ApiQuery({ name: 'connectionId', required: false, type: String })
   @ApiQuery({ name: 'sortBy', required: false, enum: ['name', 'status', 'createdAt', 'updatedAt'] })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'] })
-  @ApiResponse({ status: 200, description: 'Paginated list of semantic models' })
+  @ApiResponse({
+    status: 200,
+    description: 'Paginated list of semantic models; `connectionId` keeps the models with any source on that connection',
+    schema: {
+      type: 'object',
+      properties: {
+        items: { type: 'array', items: MODEL_SOURCES_SCHEMA },
+        total: { type: 'integer' },
+        page: { type: 'integer' },
+        pageSize: { type: 'integer' },
+        totalPages: { type: 'integer' },
+      },
+    },
+  })
   async list(
     @Query() query: ModelQueryDto,
   ) {
@@ -66,18 +104,30 @@ export class SemanticModelsController {
   }
 
   @Post('runs')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE, PERMISSIONS.CONNECTIONS_READ] })
   @AcceptsLargeBody()
   @ApiOperation({
-    summary: 'Create a new semantic model run',
+    summary: 'Create a new semantic model run (semantic_models:generate and connections:read)',
     description:
+      'Name the tables in `selection`: 1 to 2,000 references from at most 20 connections. The older fields connectionId, ' +
+      'databaseName, selectedSchemas and selectedTables (`schema.table`) are deprecated and converted; send one form only. ' +
+      'Every connection must have been tested successfully (one made by a data import need not) and be able to list its tables. ' +
+      'A run over more than one source (a connection and database) is stored, but its execution still fails with MULTI_SOURCE_NOT_SUPPORTED. ' +
       'The generation context is given as `contextParts` ([{ kind: text|file, title, text }], read in order), or as one text in `context` or ' +
       '`instructions` (the older name): at most one of the three. Every AI step reads all of it, first in its prompt, and it becomes the ' +
       `generation context of the model. ${LARGE_BODY_DESCRIPTION}`,
   })
-  @ApiResponse({ status: 201, description: 'Run created' })
-  @ApiResponse({ status: 400, description: 'Invalid request data, or more than one of contextParts, context and instructions' })
+  @ApiResponse({ status: 201, description: 'Run created, with its `selection`' })
+  @ApiResponse({ status: 400, description: 'Invalid request data, both `selection` and the older fields, or more than one of contextParts, context and instructions' })
+  @ApiResponse({ status: 403, description: 'Missing semantic_models:generate or connections:read' })
+  @ApiResponse({ status: 404, description: 'A connection or the data import does not exist' })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
+  @ApiResponse({
+    status: 422,
+    description:
+      'SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason: not_tested|no_discovery }) or ' +
+      'SELECTION_TOO_LARGE (details: { limit: tables|connections, max })',
+  })
   async createRun(
     @Body() dto: CreateRunDto,
     @CurrentUser('id') userId: string,
@@ -190,7 +240,8 @@ export class SemanticModelsController {
   @ApiResponse({
     status: 200,
     description:
-      'Model found, with specVersion, specValid, specProblems and specValidatedAt (the Ossie schema result of the last validation; null before the first)',
+      'Model found, with its sources, and specVersion, specValid, specProblems and specValidatedAt (the Ossie schema result of the last validation; null before the first)',
+    schema: MODEL_SOURCES_SCHEMA,
   })
   @ApiResponse({ status: 404, description: 'Model not found' })
   async getById(

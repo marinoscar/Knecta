@@ -75,8 +75,14 @@ function mockUsers(users: UserListItem[], over: Partial<ReturnType<typeof useUse
 const renderList = () => render(<UserList />, { wrapperOptions: { user: { ...mockAdminUser, id: 'u-1' } } });
 const row = (email: string) => screen.getByText(email).closest('tr')!;
 
+// Until the sign-in methods load, password is off and no method is named, so
+// wait for what depends on them: "Add user" (users:write and any method on).
+// Call it before a menu opens: an open menu hides the button from queries.
+const methodsLoaded = () => screen.findByRole('button', { name: 'Add user' });
+
 async function openMenu(email: string) {
   const user = userEvent.setup();
+  await methodsLoaded();
   await user.click(await screen.findByRole('button', { name: `Actions for ${email}` }));
   return { user, menu: await screen.findByRole('menu') };
 }
@@ -118,7 +124,7 @@ describe('UserList', () => {
       expect(chip('tomas.guerrero@example.com')).toHaveTextContent('Disabled');
       expect(chip('lucas.herrera@example.com')).toHaveTextContent('Invited');
       expect(within(row('lucas.herrera@example.com')).getByText('Has not signed in yet')).toBeInTheDocument();
-      expect(within(row('lucas.herrera@example.com')).getByText('Google or Microsoft, at first sign-in')).toBeInTheDocument();
+      expect(await within(row('lucas.herrera@example.com')).findByText('Google or Microsoft, at first sign-in')).toBeInTheDocument();
     });
 
     it('derives the state in a fixed order', () => {
@@ -257,6 +263,8 @@ describe('UserList', () => {
     render(<UserList />, { wrapperOptions: { user: { ...mockAdminUser, permissions: ['users:read'] } } });
     await screen.findByRole('table', { name: 'Users' });
     await waitFor(() => expect(getSignInMethods).toHaveBeenCalled());
+    // No "Add user" to wait for here; the invited row names the methods once they load.
+    expect(await screen.findByText('Google or Microsoft, at first sign-in')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add user' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Actions for/ })).not.toBeInTheDocument();
   });
