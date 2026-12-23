@@ -3,8 +3,8 @@
  * kind of finding, its states, permissions, and what happens when a new
  * check-up ends while the page is open.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
+import { configure, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { useLocation } from 'react-router-dom';
@@ -24,6 +24,12 @@ vi.mock('react-router-dom', async () => {
 vi.mock('../../../../hooks/usePermissions', () => ({
   usePermissions: () => ({ hasPermission: (perm: string) => !denied.includes(perm) }),
 }));
+/** The real polling, every 25 ms: no test waits for the two seconds of a live check-up. */
+vi.mock('../../../../hooks/useOntologyBuildPolling', async (original) => {
+  const actual = await original<typeof import('../../../../hooks/useOntologyBuildPolling')>();
+  const useOntologyBuildPolling: typeof actual.useOntologyBuildPolling = (active, refresh) => actual.useOntologyBuildPolling(active, refresh, 25);
+  return { ...actual, useOntologyBuildPolling };
+});
 vi.mock('cytoscape', () => import('../../../helpers/cytoscapeMock').then((m) => m.cytoscapeModule()));
 vi.mock('cytoscape-dagre', () => import('../../../helpers/cytoscapeMock').then((m) => m.dagreModule()));
 
@@ -59,7 +65,7 @@ let detailReads: string[];
 let listReads: { runId: string; page: number; pageSize: number }[];
 let posted: unknown[];
 
-beforeEach(() => {
+function prepare() {
   denied = [];
   state = overview();
   runs = { 'run-1': [column(['amount'])] };
@@ -86,7 +92,8 @@ beforeEach(() => {
       return HttpResponse.json({ data: { items: items.slice((page - 1) * pageSize, page * pageSize), total: items.length, page, pageSize, counts: run().counts, groups: [] } });
     }),
   );
-});
+}
+beforeEach(prepare);
 
 function Address() {
   return <output data-testid="address">{useLocation().search}</output>;
@@ -113,6 +120,18 @@ function show(f: DoctorFindingDetailResponse) {
 const article = () => screen.findByRole('article');
 const region = (name: string) => screen.getByRole('region', { name });
 const steps = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('li[data-step]')];
+
+// These tests render the whole ontology page. A wait ends as soon as its element is there.
+configure({ asyncUtilTimeout: 5000 });
+
+// The first render of the page in a file costs seconds on a busy machine. It is
+// paid here, so that it does not fall into the wait of whichever test is first.
+beforeAll(async () => {
+  prepare();
+  const { unmount } = open();
+  await screen.findByRole('article', {}, { timeout: 30_000 });
+  unmount();
+}, 40_000);
 
 describe('One finding: per kind', () => {
   it('a removed column with one candidate: change, impact and the rename as numbered steps', async () => {
@@ -257,8 +276,23 @@ describe('One finding: per kind', () => {
     await article();
     const list = screen.getByRole('list', { name: 'Semantic model: 21 fields' });
     expect(within(list).getAllByRole('listitem')).toHaveLength(20);
-    await user.click(screen.getByRole('button', { name: 'Show all 21 fields' }));
+    await user.click(screen.getByRole('button', { name: 'Show all 21 fields (Semantic model: 21 fields)' }));
     expect(within(list).getAllByRole('listitem')).toHaveLength(21);
+  });
+
+  it('names two "Show all" buttons of the same count apart', async () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => ref('field', `orders.f${i}`));
+    show(detail({ affects: affects({ fields: many(25), valueIndexFields: many(25) }) }));
+    await article();
+    const names = screen.getAllByRole('button', { name: /^Show all 25/ }).map((b) => b.getAttribute('aria-label'));
+    expect(names).toHaveLength(2);
+    expect(new Set(names).size).toBe(2);
+  });
+
+  it('a removed column whose rename was not looked for keeps its sentence', async () => {
+    show(column(null));
+    await article();
+    expect(region('What changed in the source')).toHaveTextContent('The model uses it and the warehouse no longer has it.');
   });
 });
 
@@ -450,19 +484,45 @@ describe('One finding: a new check-up ends while it is open', () => {
     expect(await screen.findByText('The latest check-up still sees this finding.')).toBeInTheDocument();
   });
 
-  // DEFECT (OD.9): a quick check-up does not carry a full-examination finding after the model changed
-  // (design record 6.4.1); the layer is then `ok` with the note `full_results_stale`, and the page says
-  // "The treatment worked". Turn `it.fails` into `it` once `wasExamined` takes this into account.
-  it.fails('never says treated for a full-examination finding that a quick check-up could not re-test', async () => {
-    runs['run-1'] = [detail({ code: 'relationship_proof_failed', layer: 'semantic_model', subject: { kind: 'relationship', key: 'o_to_c' } })];
+  it('never says treated for a full-examination finding that a quick check-up could not test again', async () => {
+    runs['run-1'] = [detail({ code: 'relationship_proof_failed', layer: 'semantic_model', subject: { kind: 'relationship', key: 'o_to_c' }, treatment: { action: 'rerun_checkup', params: {}, alternatives: [] } })];
     runs['run-2'] = [];
+    // This page offers no quick check-up; one that a model change started ends while it is open.
     state = overview({ live: { runId: 'run-2', tier: 'quick', trigger: 'model_change', status: 'running', progress: null, startedAt: null } });
     open();
     await article();
     state = overview({ latest: run({ id: 'run-2', layers: [{ layer: 'semantic_model', status: 'ok', checked: 40, notes: ['full_results_stale'] }] }) });
-    await screen.findByText('The latest check-up no longer lists this finding', {}, { timeout: 5000 });
+    expect(await screen.findByText(/It is not confirmed as treated.*Only a full examination confirms it/)).toBeInTheDocument();
     expect(screen.queryByText(/The treatment worked/)).not.toBeInTheDocument();
-  }, 15_000);
+  });
+
+  it('never says treated for a type change when types were not compared', async () => {
+    runs['run-1'] = [
+      detail({
+        code: 'column_type_changed',
+        subject: { kind: 'column', key: 'orders.amt', dataset: 'orders', field: 'amt', source: 'public.orders' },
+        evidence: { storedType: 'numeric', liveType: 'text' },
+        treatment: { action: 'edit_field', params: { field: 'amount' }, alternatives: [] },
+      }),
+    ];
+    runs['run-2'] = [];
+    await rerun(run({ id: 'run-2', layers: layers({ status: 'issues', notes: ['types_not_compared:3'] }) }));
+    expect(await screen.findByText(/It is not confirmed as treated.*A check-up that examines the whole layer confirms it/)).toBeInTheDocument();
+    expect(screen.queryByText(/The treatment worked/)).not.toBeInTheDocument();
+  });
+
+  it('never says treated when the layer was read in part', async () => {
+    runs['run-2'] = [];
+    await rerun(run({ id: 'run-2', layers: layers({ status: 'issues', notes: ['schemas_not_listed:1'] }) }));
+    expect(await screen.findByText(/It is not confirmed as treated/)).toBeInTheDocument();
+    expect(screen.queryByText(/The treatment worked/)).not.toBeInTheDocument();
+  });
+
+  it('never says treated when the check-up lists something it could not read in that layer', async () => {
+    runs['run-2'] = [detail({ id: 'u', fingerprint: 'u', code: 'table_unreadable', severity: 'inconclusive' })];
+    await rerun(run({ id: 'run-2', layers: layers({ status: 'issues' }) }));
+    expect(await screen.findByText(/It is not confirmed as treated/)).toBeInTheDocument();
+  });
 });
 
 describe('One finding: accessibility', () => {

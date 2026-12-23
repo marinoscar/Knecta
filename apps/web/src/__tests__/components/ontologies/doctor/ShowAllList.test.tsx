@@ -22,11 +22,11 @@ describe('ShowAllList', () => {
     render(list(21));
     expect(entries()).toHaveLength(20);
     expect(screen.queryByText('f20')).not.toBeInTheDocument();
-    const button = screen.getByRole('button', { name: 'Show all 21 fields' });
+    const button = screen.getByRole('button', { name: 'Show all 21 fields (Fields)' });
     expect(button).toHaveAttribute('aria-expanded', 'false');
     await user.click(button);
     expect(entries()).toHaveLength(21);
-    expect(button).toHaveAccessibleName('Show the first 20');
+    expect(button).toHaveAccessibleName('Show the first 20 (Fields)');
     expect(button).toHaveAttribute('aria-expanded', 'true');
     await user.click(button);
     expect(entries()).toHaveLength(20);

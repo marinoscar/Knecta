@@ -64,9 +64,9 @@ describe('sourceChanges', () => {
     expect(r.note).not.toContain('likely');
   });
 
-  it('says it does not look like a rename with no candidate, and says nothing when none were looked for', () => {
+  it('says it does not look like a rename with no candidate, and keeps the sentence of the finding when none were looked for', () => {
     expect(column({ renameCandidates: [] }).note).toContain('does not look like a rename');
-    expect(column({}).note).toBeNull();
+    expect(column({}).note).toBe('The model uses it and the warehouse no longer has it.');
     expect(column({}).changes).toHaveLength(1);
   });
 
