@@ -2,6 +2,7 @@ import { HttpException, Logger } from '@nestjs/common';
 import { knectaValue } from '../../agent/osi/knecta-extensions';
 import { inMemoryProofRunner, Rows } from '../../agent/__tests__/helpers/in-memory-proof-runner';
 import { checkElementSchema } from '../../dto/elements.dto';
+import { SourceChoiceService } from '../../sources/source-choice';
 import { ElementCheckService } from '../element-check.service';
 import { SemanticModelElementsService } from '../semantic-model-elements.service';
 import { createFakePrisma } from './fake-prisma';
@@ -57,7 +58,7 @@ async function setup(opts: { dryRun?: boolean } = {}) {
   await new SemanticModelElementsService(prisma).ensureRows(model.id);
   const discovery = warehouse();
   const settings: any = { getSettings: async () => ({ semanticModel: { metrics: { dryRun: { enabled: opts.dryRun ?? true } } } }) };
-  const service = new ElementCheckService(prisma, discovery as any, settings);
+  const service = new ElementCheckService(prisma, discovery as any, settings, new SourceChoiceService(prisma, {} as never));
   const id = model.id as string;
   const row = (kind: string, key: string) => prisma.elements.find((e: any) => e.kind === kind && e.key === key);
   const def = () => prisma.models[0].model.semantic_model[0];

@@ -1,5 +1,6 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { sourceChoiceSchema } from '../sources/source-choice.dto';
 import { MAX_SYNONYMS, MAX_SYNONYM_LENGTH } from '../agent/describe/describe-output';
 
 export const ELEMENT_KIND_VALUES = ['dataset', 'field', 'relationship', 'metric'] as const;
@@ -118,8 +119,11 @@ export const createElementSchema = z
     dataset: z.string().min(1).max(500).nullish(),
     fragment: fragmentSchema,
     relationships: z.array(fragmentSchema).max(MAX_DATASET_RELATIONSHIPS).optional(),
+    /** #647: where the table of a dataset is; a connection the model does not have becomes a source of it. */
+    datasetSource: sourceChoiceSchema.optional(),
   })
   .strict()
+  .refine((b) => b.kind === 'dataset' || !b.datasetSource, { message: 'datasetSource applies to a dataset only', path: ['datasetSource'] })
   .refine((b) => b.kind !== 'field' || !!b.dataset, { message: 'dataset is required for a field', path: ['dataset'] })
   .refine((b) => b.kind === 'dataset' || !b.relationships?.length, { message: 'relationships applies to a dataset only', path: ['relationships'] });
 export class CreateElementDto extends createZodDto(createElementSchema) {}
@@ -139,8 +143,14 @@ export const checkElementSchema = z
     /** A dataset that is not stored yet, used as one side of a relationship. */
     datasetFragment: fragmentSchema.nullish(),
     run: z.boolean().default(true),
+    /** #647: where the table of a new dataset is, as in the create body. */
+    datasetSource: sourceChoiceSchema.optional(),
   })
   .strict()
+  .refine((b) => (b.kind === 'dataset' && !b.elementId) || !b.datasetSource, {
+    message: 'datasetSource applies to a new dataset only',
+    path: ['datasetSource'],
+  })
   .refine((b) => b.kind !== 'field' || !!b.dataset || !!b.elementId, { message: 'dataset is required for a new field', path: ['dataset'] })
   .refine((b) => b.kind === 'relationship' || !b.datasetFragment, { message: 'datasetFragment applies to a relationship only', path: ['datasetFragment'] });
 export class CheckElementDto extends createZodDto(checkElementSchema) {}

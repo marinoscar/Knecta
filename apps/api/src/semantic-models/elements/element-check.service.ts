@@ -6,20 +6,22 @@ import type { ColumnInfo } from '../../connections/drivers/driver.interface';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
-import { checkMetric, createValidatedMetricDryRunner } from '../agent/metrics/metric-checks';
+import { checkMetric } from '../agent/metrics/metric-checks';
 import { isCrossSourceProof, proveBetween } from '../agent/relationships/cross-source/prove-between';
-import { isTableMissing, readSchemaTables, readTableColumns } from '../catalog/catalog-listing';
+import { CatalogTarget, isTableMissing, readSchemaTables, readTableColumns } from '../catalog/catalog-listing';
 import type { CheckElementBody } from '../dto/elements.dto';
-import { inFirstSource, parseDatasetSource } from '../sources/dataset-source';
-import { MODEL_SOURCES_INCLUDE, ModelSource, toModelSources } from '../sources/source-rows';
+import { parseDatasetSource } from '../sources/dataset-source';
+import { RunSource, connectionOfDataset, engineOfDataset } from '../sources/run-sources';
+import { SourceChoiceService, assertKnownSource, placeDataset } from '../sources/source-choice';
+import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../sources/source-rows';
 import { Candidate, ElementProblem, candidateKey, checkCandidate, normalizeFragment } from './candidate-fragment';
 import { assertDatasetExists } from './element-authoring.service';
 import { DocElement, extractElements, splitChildKey } from './element-document';
-import { metricCheckContext, metricProposalFromFragment, otherFormulas, rowAfterMetricCheck } from './metric-recheck';
+import { metricProposalFromFragment, otherFormulas, rowAfterMetricCheck } from './metric-recheck';
+import { metricSource } from './metric-source';
 import { documentDatasets, proposalFromFragment, rowAfterProof } from './relationship-recheck';
 import { throwStaleModelVersion } from './semantic-model-elements.service';
 import { sourceColumnOf } from './source-columns';
-import { firstSourceType, withFirstSource } from '../sources/legacy-source';
 
 type Obj = Record<string, any>;
 
@@ -49,10 +51,7 @@ export interface ElementCheckResult {
 
 interface CheckTarget {
   id: string;
-  connectionId: string;
-  databaseName: string;
-  databaseType: string | null;
-  sources: ModelSource[];
+  sources: readonly RunSource[];
 }
 
 type CatalogTable = { status: 'found'; columns: ColumnInfo[] } | { status: 'missing' | 'inconclusive'; reasonCode: string };
@@ -74,18 +73,19 @@ export class ElementCheckService {
     private readonly prisma: PrismaService,
     private readonly discovery: DiscoveryService,
     private readonly systemSettings: SystemSettingsService,
+    private readonly sourceChoice: SourceChoiceService,
   ) {}
 
   async check(semanticModelId: string, body: CheckElementBody, expectedVersion: number | undefined, userId: string): Promise<ElementCheckResult> {
     this.checkRateLimit(userId);
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
-      select: { id: true, model: true, modelVersion: true, connectionId: true, databaseName: true, connection: { select: { dbType: true } }, sources: MODEL_SOURCES_INCLUDE },
+      select: { id: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
     if (expectedVersion !== undefined && model.modelVersion !== expectedVersion) throwStaleModelVersion(model.modelVersion);
     if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
-    const target: CheckTarget = { ...withFirstSource(model), databaseType: firstSourceType(model), sources: toModelSources(model.sources) };
+    const modelSources = sourcesToRead(model);
 
     const stored = body.elementId ? await this.storedElement(semanticModelId, body, model.model) : null;
     const candidate: Candidate = {
@@ -94,15 +94,25 @@ export class ElementCheckService {
       ...(stored ? { replaceKey: stored.element.key } : body.kind === 'field' ? { dataset: body.dataset! } : {}),
       ...(body.datasetFragment ? { datasetFragment: normalizeFragment('dataset', body.datasetFragment) } : {}),
     };
-    assertDatasetExists(model.model, candidate);
+    let base: unknown = model.model;
+    let sources: readonly RunSource[] = modelSources;
+    if (stored) {
+      if (candidate.kind === 'dataset') assertKnownSource(candidate.fragment, sources, stored.element.fragment);
+    } else if (candidate.kind === 'dataset') {
+      const choice = body.datasetSource ? await this.sourceChoice.choose(sources, body.datasetSource) : null;
+      ({ document: base, fragment: candidate.fragment, sources } = placeDataset(base, candidate.fragment, modelSources, choice));
+    }
+    candidate.sources = sources;
+    const target: CheckTarget = { id: model.id, sources };
+    assertDatasetExists(base, candidate);
 
-    const result = checkCandidate(model.model, candidate, target.databaseType);
+    const result = checkCandidate(base, candidate, this.engineOf(base, stored?.element, sources));
     const warnings: CandidateWarning[] = [];
     let check: CandidateCheck | null = null;
     const started = Date.now();
     if (result.checked && body.run) {
       const document = result.checked.document;
-      const key = candidateKey(candidate, model.model);
+      const key = candidateKey(candidate, base);
       const element = extractElements(document).find((e) => e.kind === body.kind && e.key === key)!;
       check = await this.run(target, document, element, candidate, stored?.origin ?? 'user', warnings);
     }
@@ -127,6 +137,11 @@ export class ElementCheckService {
         `${check?.reasonCode ? ` ${check.reasonCode}` : ''} (${Date.now() - started} ms)`,
     );
     return { valid: result.valid, problems: result.problems, documentProblems: result.documentProblems, warnings, check };
+  }
+
+  /** The engine a replaced dataset or field is on: its formulas are rewritten in that dialect. */
+  private engineOf(document: unknown, stored: DocElement | undefined, sources: readonly RunSource[]): string | null {
+    return engineOfDataset(documentDatasets(document).find((d) => d.name === stored?.dataset), sources);
   }
 
   private checkRateLimit(userId: string): void {
@@ -197,18 +212,20 @@ export class ElementCheckService {
   private async catalogTable(target: CheckTarget, dataset: unknown): Promise<CatalogTable> {
     const table = parseDatasetSource(dataset, target.sources);
     if (!table) return { status: 'inconclusive', reasonCode: 'no_table' };
-    if (!inFirstSource(dataset, target.sources)) return { status: 'inconclusive', reasonCode: 'other_source' };
-    if (!(await this.discovery.supportsCatalog(target.connectionId))) return { status: 'inconclusive', reasonCode: 'unsupported_engine' };
+    const own = connectionOfDataset(dataset, target.sources);
+    if (!own) return { status: 'inconclusive', reasonCode: 'source_unknown' };
+    const at = { connectionId: own.connectionId, databaseName: own.database };
+    if (!(await this.discovery.supportsCatalog(at.connectionId))) return { status: 'inconclusive', reasonCode: 'unsupported_engine' };
     const options = {
       onReadFailed: (errorName: string, reason: string) => this.logger.warn(`Catalog read failed for model ${target.id} (${errorName}, ${reason})`),
     };
-    const schemas = await readSchemaTables(this.discovery, target, new Map([[table.schema.toLowerCase(), table.schema]]), options);
+    const schemas = await readSchemaTables(this.discovery, at, new Map([[table.schema.toLowerCase(), table.schema]]), options);
     const listed = schemas.get(table.schema.toLowerCase())!;
     if (listed.status !== 'checked') return { status: 'inconclusive', reasonCode: listed.reasonCode };
-    if (isTableMissing(schemas, table)) return this.missingTable(target, table);
+    if (isTableMissing(schemas, table)) return this.missingTable(target.id, at, table);
     // The catalog needs the stored letter case
     const name = listed.items.find((t) => t.name === table.table)?.name ?? listed.items.find((t) => t.name.toLowerCase() === table.table.toLowerCase())!.name;
-    const read = await readTableColumns(this.discovery, target, { schema: table.schema, table: name }, options);
+    const read = await readTableColumns(this.discovery, at, { schema: table.schema, table: name }, options);
     if (read.status !== 'checked') return { status: 'inconclusive', reasonCode: read.reasonCode };
     // A table always has columns: an empty listing means this login may not see them
     if (read.items.length === 0) return { status: 'inconclusive', reasonCode: 'permission_denied' };
@@ -216,13 +233,13 @@ export class ElementCheckService {
   }
 
   /** A table that is not listed may exist and be hidden from this login, where the engine can tell. */
-  private async missingTable(target: CheckTarget, table: { schema: string; table: string }): Promise<CatalogTable> {
+  private async missingTable(semanticModelId: string, at: CatalogTarget, table: { schema: string; table: string }): Promise<CatalogTable> {
     try {
-      const access = await this.discovery.listTableAccess(target.connectionId, target.databaseName, [table]);
+      const access = await this.discovery.listTableAccess(at.connectionId, at.databaseName, [table]);
       if (access && access.length > 0) return { status: 'inconclusive', reasonCode: 'permission_denied' };
       return { status: 'missing', reasonCode: 'SOURCE_NOT_FOUND' };
     } catch (error) {
-      this.logger.warn(`Table access could not be read for model ${target.id} (${(error as Error)?.name ?? 'Error'})`);
+      this.logger.warn(`Table access could not be read for model ${semanticModelId} (${(error as Error)?.name ?? 'Error'})`);
       return { status: 'inconclusive', reasonCode: 'discovery_failed' };
     }
   }
@@ -265,15 +282,16 @@ export class ElementCheckService {
   private async checkMetric(target: CheckTarget, document: Obj, metric: DocElement, warnings: CandidateWarning[]): Promise<CandidateCheck> {
     const { dryRun } = resolveSemanticModelSettings((await this.systemSettings.getSettings())?.semanticModel).metrics;
     const { dataset, name } = splitChildKey('metric', metric.key);
+    const source = metricSource(this.discovery, document, { name, fragment: metric.fragment, dataset: dataset || undefined }, target.sources);
     const outcome = await checkMetric(
-      metricProposalFromFragment(name, metric.fragment, target.databaseType),
-      metricCheckContext(document, dataset || undefined),
+      metricProposalFromFragment(name, metric.fragment, source.databaseType),
+      source.context,
       {
         dryRunEnabled: dryRun.enabled,
-        dryRun: createValidatedMetricDryRunner(this.discovery, target.connectionId, target.databaseName),
+        dryRun: source.dryRun,
         plainAggregate: 'warn',
       },
-      otherFormulas(document, metric.key, target.databaseType),
+      otherFormulas(document, metric.key, source.databaseType),
     );
     if (outcome.evidence.warnings?.includes('plain_aggregate')) {
       warnings.push({ code: 'plain_aggregate', message: 'This is a plain aggregate of one column. Knecta can answer it without a metric' });
