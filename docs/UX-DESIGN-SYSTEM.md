@@ -1248,6 +1248,28 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 </tr>
 </table>
 
+**Doctor tab** (ontology detail, OD.8; `components/ontologies/doctor/`; see `docs/specs/ONTOLOGY-DOCTOR.md`, "Web"). A fifth tab after Graph, Glossary, Verified queries and Review, for `ontologies:read`; its badge counts the breaking findings of the last check-up and is absent at 0. Top to bottom: a pill bar (Diagnosis, History, Schedule, Export), the verdict card with the run buttons (`ontologies:write`), four cards "What was examined", severity filters, and the findings grouped by business concept ("Whole ontology" last). A finding card puts the recommended treatment, with one button, beside the finding from `md` and under it below. A severity is a `StatusChip`, so it always has its word.
+
+<table>
+<tr>
+<td align="center"><b>Doctor tab, dark</b><br><img src="ux/screenshots/web-ontology-doctor-desktop-dark.png" width="420" alt="Ontology Doctor diagnosis, dark"></td>
+<td align="center"><b>Doctor tab, phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-phone-dark.png" width="200" alt="Ontology Doctor diagnosis on a phone, dark"></td>
+</tr>
+</table>
+
+**Links that open a screen ready to act.** The Doctor's treatments use these addresses. A link never runs or changes anything: the target keeps its own confirmation and permission.
+
+| Address | Opens |
+|---|---|
+| `/ontologies/:id?section=doctor` | The Doctor tab; `&view=history\|schedule\|export`, `&severity=breaking\|degraded\|inconclusive\|info`, `&finding=<id>` |
+| `/ontologies/:id?section=verified&query=<id>` | Verified queries with that query first and marked; `&edit=1` also opens its edit dialog (`ontologies:write`) |
+| `/semantic-models/:id/datasets?regenerate=<dataset>` (repeated) | The regenerate dialog for those datasets (`semantic_models:generate`) |
+| `/semantic-models/:id?addTables=<schema.table>` (repeated) | The dialog that adds tables (`semantic_models:generate`) |
+| `/semantic-models/:id?changes=1` | The "Schema changes" dialog (used instead of `addTables` for more than 20 tables) |
+| `/semantic-models/:id/metrics?element=<key>`, `.../relationships?element=<key>` | That element's detail panel |
+
+`regenerate`, `addTables`, `changes` and `element` are removed from the address once read, so a reload or Back does not open the dialog again.
+
 **Graph canvas (ontology detail, Data Agent join graph).** The graph is drawn with Cytoscape in `apps/web/src/components/ontologies/graph/` (the canvas, layout, card text, the dataset view) and `apps/web/src/components/ontologies/business/` (the business view), each loaded as its own chunk (`React.lazy`; the fallback is a centred `CircularProgress`). `GraphCanvas` knows nothing about what it draws; each view supplies elements, stylesheet, layout, legend, toolbar and an optional overlay.
 
 - **Three views, one switch.** The Graph tab opens on **Business** (concepts), with **Mapping** (the same graph tinted by data status) and **Physical** (datasets) one click away. The view and the selected concept live in the URL (`?view=mapping&concept=Order`; Business is the default and is left out), so a view can be shared. The entry switch (Domains, Explore, Browse, Overview) chooses where the Business and Mapping views start (`?entry=`); an ontology of more than 60 concepts opens at Domains, a small one at Explore. On a phone the tab opens on Browse (the list), with a **Show graph** action.
@@ -1722,10 +1744,12 @@ Contract:
 | Draft | `draft` | default | `EditNote` |
 | Waiting | `pending`, `queued` | default | `HourglassEmpty` |
 | Live (in progress) | `planning`, `running`, `in_progress`, `generating`, `executing`, `creating`, `importing`, `parsing`, `converting`, `uploading`, `connecting` | **info** | `Autorenew` |
-| Done | `completed`, `complete`, `succeeded`, `ready` | **success** | `CheckCircleOutlined` |
-| Partial | `partial` | **warning** | `WarningAmber` |
-| Failed | `failed`, `error` | **error** | `ErrorOutlined` |
-| Stopped | `cancelled` | default | `Block` |
+| Done | `completed`, `complete`, `succeeded`, `ready`, `active` | **success** | `CheckCircleOutlined` |
+| Partial | `partial`, `degraded` | **warning** | `WarningAmber` |
+| Failed | `failed`, `error`, `revoked`, `breaking` | **error** | `ErrorOutlined` |
+| Stopped | `cancelled`, `expired` | default | `Block` |
+| Unresolved | `inconclusive` | default | `HelpOutline` |
+| Note | `info` | **info** | `InfoOutlined` |
 | Unknown | anything else | default, raw text | none |
 
 Domain mapping, as seen in the app:
@@ -1737,6 +1761,8 @@ Domain mapping, as seen in the app:
 | Ontology | `creating`, `ready`, `failed` |
 | Data import | `pending`, `parsing`, `importing`, `completed`, `failed` |
 | Connection test | rendered as "Connected" / "Failed" chips (success / error) |
+| Access token | `active`, `expired`, `revoked` |
+| Ontology Doctor finding severity | `breaking`, `degraded`, `inconclusive`, `info` |
 
 The chip is `size="small"`, `maxWidth: 100%`, `flexShrink: 0`, carries `data-status` and an icon (`aria-hidden`), so colour is never the only signal.
 
@@ -2075,6 +2101,14 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `ontology-review-form` | `/ontologies/o-2?section=review` (the recorded review open in the form) | desktop, phone | dark |
 | `ontology-review-form-end` | `/ontologies/o-2?section=review` (the end of the form) | desktop, phone | dark |
 | `ontology-review-causes` | `/ontologies/o-2?section=review` (the list of causes) | desktop, phone | dark |
+| `ontology-doctor` | `/ontologies/o-1?section=doctor` (findings, full height) | desktop, phone | light, dark |
+| `ontology-doctor-finding` | `/ontologies/o-1?section=doctor&finding=f-1` (one finding and its other options) | desktop, phone | dark |
+| `ontology-doctor-healthy` | `/ontologies/o-1?section=doctor` (a healthy verdict) | desktop, phone | light, dark |
+| `ontology-doctor-partial` | `/ontologies/o-1?section=doctor` (nothing found, one layer partly examined) | desktop, phone | dark |
+| `ontology-doctor-first-run` | `/ontologies/o-1?section=doctor` (no check-up yet) | desktop, phone | dark |
+| `ontology-doctor-running` | `/ontologies/o-1?section=doctor` (a check-up under way) | desktop, phone | dark |
+| `ontology-doctor-failed` | `/ontologies/o-1?section=doctor` (the last check-up failed) | desktop, phone | dark |
+| `ontology-doctor-disabled` | `/ontologies/o-1?section=doctor` (the Doctor switched off) | desktop | dark |
 | `agent-streaming` | `/agent/ch-1` (while an answer is written) | 360 px (`w360`), phone, tablet, 900 px, 1024 px, desktop | light, dark |
 | `agent-answered` | `/agent/ch-1` (answered, progress folded) | 360 px (`w360`), phone, tablet, desktop | light, dark |
 | `agent-insights-sheet` | `/agent/ch-6` (Insights as a sheet) | 360 px (`w360`) | light, dark |
