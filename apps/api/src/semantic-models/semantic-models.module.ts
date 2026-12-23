@@ -36,6 +36,8 @@ import { AuthoringTablesController } from './authoring-tables/authoring-tables.c
 import { AuthoringTablesService } from './authoring-tables/authoring-tables.service';
 import { SemanticModelSourcesService } from './sources/semantic-model-sources.service';
 import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
+import { DatasetQueryDraftController } from './dataset-queries/dataset-query-draft.controller';
+import { DatasetQueryDraftService } from './dataset-queries/dataset-query-draft.service';
 
 @Module({
   imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule, LargeBodyModule],
@@ -53,6 +55,7 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     SuggestionsController,
     DraftsController,
     AuthoringTablesController,
+    DatasetQueryDraftController,
   ],
   providers: [
     SemanticModelsService,
@@ -74,6 +77,7 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     AuthoringTablesService,
     TimeFlagFixService,
     SemanticModelSourcesService,
+    DatasetQueryDraftService,
   ],
   exports: [SemanticModelsService, AgentService, SemanticModelElementsService, SemanticModelSourcesService],
 })
