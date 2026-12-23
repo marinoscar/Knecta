@@ -16,6 +16,10 @@ import { DocElement, ElementKind, elementId, extractElements, stableJson } from 
  *   row keeps its id, state and evidence and only its key changes (`rename`).
  *   Without a previous document no rename can be told apart from a delete and
  *   an add.
+ * - A rename the caller knows about (`renames`, #620) needs no such pairing:
+ *   the row is kept even when the source, expression or join changed in the
+ *   same write, and it is marked as a change under the same key would be. An
+ *   out-of-model row that holds the new key is dropped.
  * - An out-of-model row whose key is in the document again (someone put the
  *   element back by editing the document) is back in the model (`reinstate`).
  * - With `markEdits`, a row whose element changed content (or name) is
@@ -55,14 +59,21 @@ function joinOf(e: DocElement): string {
 /** The formula of a metric in every dialect. */
 const formulaOf = (e: DocElement): string => stableJson(e.fragment.expression ?? null);
 
+/** #620: this row's element has a new key in the next document. */
+export interface RenameHint {
+  elementId: string;
+  newKey: string;
+}
+
 export interface ReconcileInput {
   previous: unknown | null;
   next: unknown;
   rows: ReconcileRow[];
   markEdits?: boolean;
+  renames?: readonly RenameHint[];
 }
 
-export function planReconcile({ previous, next, rows, markEdits = false }: ReconcileInput): ReconcilePlan {
+export function planReconcile({ previous, next, rows, markEdits = false, renames = [] }: ReconcileInput): ReconcilePlan {
   const plan: ReconcilePlan = { create: [], remove: [], rename: [], reinstate: [], edited: [], joinEdited: [], formulaEdited: [] };
   const nextEls = extractElements(next);
   const prevEls = previous ? extractElements(previous) : [];
@@ -70,13 +81,35 @@ export function planReconcile({ previous, next, rows, markEdits = false }: Recon
   const prevById = new Map(prevEls.map((e) => [elementId(e.kind, e.key), e]));
   const rowById = new Map(rows.map((r) => [elementId(r.kind, r.key), r]));
 
-  // Keys that left the document and keys that are new to it.
-  const gone = rows.filter((r) => r.inModel && !nextById.has(elementId(r.kind, r.key)));
-  const added = nextEls.filter((e) => !rowById.has(elementId(e.kind, e.key)));
-
-  // Pair renames by identity, one to one, within a kind.
   const renamedRows = new Set<string>();
   const renamedTo = new Set<string>();
+  /** Out-of-model rows whose key a hinted rename takes. */
+  const displaced = new Set<string>();
+  const byRowId = new Map(rows.map((r) => [r.id, r]));
+  for (const hint of renames) {
+    const row = byRowId.get(hint.elementId);
+    const now = row && nextById.get(elementId(row.kind, hint.newKey));
+    if (!row || !now || !row.inModel || row.key === hint.newKey) continue;
+    plan.rename.push({ id: row.id, from: row.key, to: hint.newKey });
+    renamedRows.add(row.id);
+    renamedTo.add(elementId(row.kind, hint.newKey));
+    const holder = rowById.get(elementId(row.kind, hint.newKey));
+    if (holder && !holder.inModel) {
+      displaced.add(holder.id);
+      plan.remove.push(holder.id);
+    }
+    if (!markEdits) continue;
+    plan.edited.push(row.id);
+    const before = prevById.get(elementId(row.kind, row.key));
+    if (before && row.kind === 'relationship' && joinOf(before) !== joinOf(now)) plan.joinEdited.push(row.id);
+    if (before && row.kind === 'metric' && formulaOf(before) !== formulaOf(now)) plan.formulaEdited.push(row.id);
+  }
+
+  // Keys that left the document and keys that are new to it.
+  const gone = rows.filter((r) => r.inModel && !renamedRows.has(r.id) && !nextById.has(elementId(r.kind, r.key)));
+  const added = nextEls.filter((e) => !rowById.has(elementId(e.kind, e.key)) && !renamedTo.has(elementId(e.kind, e.key)));
+
+  // Pair the other renames by identity, one to one, within a kind.
   if (previous) {
     const bySig = (els: DocElement[]) => {
       const m = new Map<string, DocElement[]>();
@@ -111,6 +144,7 @@ export function planReconcile({ previous, next, rows, markEdits = false }: Recon
   for (const e of added) if (!renamedTo.has(elementId(e.kind, e.key))) plan.create.push({ kind: e.kind, key: e.key });
 
   for (const r of rows) {
+    if (displaced.has(r.id) || renamedRows.has(r.id)) continue;
     const id = elementId(r.kind, r.key);
     const now = nextById.get(id);
     if (!now) continue;
