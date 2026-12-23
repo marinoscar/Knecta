@@ -8,7 +8,8 @@
  * names, counts and timings: never a warehouse value.
  *
  *   evidence.checks            { parses | columns_exist | join_path | not_key | not_code |
- *                                not_plain_aggregate | not_duplicate | dry_run: passed | failed | inconclusive | not_run }
+ *                                not_plain_aggregate | not_duplicate | dry_run: passed | failed | inconclusive | not_run | warning }
+ *                              `warning` (#620): a plain aggregate a person wrote; it counts as passed and is said
  *   evidence.dryRun            { outcome, reason?, stage?, rows?, ms? }
  *   evidence.missingColumns    names a column_missing failure found
  *   evidence.disconnected      datasets no relationship joins (no_join_path)
@@ -25,12 +26,12 @@
  * the evidence does not say passed.
  */
 import type { CheckStatus, ModelElement } from '../../../services/semanticModelElements';
-import { reasonSentence, type ReasonParams } from './reasonSentences';
+import { reasonSentence, type CheckOutcomeStatus, type ReasonParams } from './reasonSentences';
 
 export interface MetricCheck {
   id: string;
   label: string;
-  status: CheckStatus;
+  status: CheckOutcomeStatus;
   reasonCode: string | null;
 }
 
@@ -46,14 +47,14 @@ export interface DryRun {
 
 /** The checks of a metric, in the order a reader goes through them. */
 export const METRIC_CHECK_LABELS: Record<string, string> = {
-  parses: 'SQL parses',
-  columns_exist: 'Every column exists',
-  join_path: 'The datasets are joined by relationships of the model',
+  parses: 'Formula parses',
+  columns_exist: 'Columns exist',
+  join_path: 'Join path declared',
   not_key: 'Not a sum or average of a key',
   not_code: 'Not a sum or average of a code',
   not_plain_aggregate: 'Not a plain aggregate of one column',
   not_duplicate: 'Not a duplicate',
-  dry_run: 'Dry run returns one value',
+  dry_run: 'Dry run on the warehouse',
 };
 const ORDER = Object.keys(METRIC_CHECK_LABELS);
 
@@ -75,6 +76,11 @@ function asStatus(v: unknown): CheckStatus {
   return typeof v === 'string' && (STATUSES as string[]).includes(v) ? (v as CheckStatus) : 'not_checked';
 }
 
+/** The outcome of one check: as `asStatus`, plus `warning`. */
+function asOutcome(v: unknown): CheckOutcomeStatus {
+  return v === 'warning' ? 'warning' : asStatus(v);
+}
+
 function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
@@ -87,6 +93,11 @@ function label(id: string): string {
 
 function str(v: unknown): string | null {
   return typeof v === 'string' && v !== '' ? v : null;
+}
+
+/** "a, b and c". */
+function joinNames(names: string[]): string {
+  return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
 function num(v: unknown): number | null {
@@ -122,7 +133,8 @@ export function metricDryRun(evidence: ModelElement['evidence']): DryRun | null 
 export function metricChecks(evidence: ModelElement['evidence']): MetricCheck[] {
   const raw = isObj(evidence) ? evidence.checks : undefined;
   const out: MetricCheck[] = [];
-  const reasonOf = (id: string, status: CheckStatus, given: string | null): string | null => {
+  const reasonOf = (id: string, status: CheckOutcomeStatus, given: string | null): string | null => {
+    if (status === 'warning') return `${given ?? CHECK_REASON[id] ?? id}_warning`;
     if (status !== 'failed' && status !== 'inconclusive') return null;
     if (given) return given;
     if (id === 'dry_run') return metricDryRun(evidence)?.reasonCode ?? (status === 'failed' ? 'dry_run_failed' : null);
@@ -133,17 +145,60 @@ export function metricChecks(evidence: ModelElement['evidence']): MetricCheck[] 
       if (!isObj(c)) continue;
       const id = str(c.check) ?? str(c.name) ?? str(c.id);
       if (!id) continue;
-      const status = asStatus(c.status ?? c.outcome);
+      const status = asOutcome(c.status ?? c.outcome);
       out.push({ id, label: label(id), status, reasonCode: reasonOf(id, status, str(c.reasonCode)) });
     }
   } else if (isObj(raw)) {
     for (const [id, v] of Object.entries(raw)) {
-      const status = isObj(v) ? asStatus(v.status ?? v.outcome) : asStatus(v);
+      const status = isObj(v) ? asOutcome(v.status ?? v.outcome) : asOutcome(v);
       out.push({ id, label: label(id), status, reasonCode: reasonOf(id, status, isObj(v) ? str(v.reasonCode) : null) });
     }
   }
   const rank = (id: string) => (ORDER.includes(id) ? ORDER.indexOf(id) : ORDER.length);
   return out.sort((a, b) => rank(a.id) - rank(b.id));
+}
+
+/** Every check by name, in order: one the evidence does not hold is "not checked" (#625). */
+export function allMetricChecks(evidence: ModelElement['evidence']): MetricCheck[] {
+  const recorded = metricChecks(evidence);
+  const known = ORDER.map((id): MetricCheck => recorded.find((c) => c.id === id) ?? { id, label: label(id), status: 'not_checked', reasonCode: null });
+  return [...known, ...recorded.filter((c) => !ORDER.includes(c.id))];
+}
+
+/** How many checks passed; a warning does not fail a metric, so it counts. */
+export function passedChecks(checks: MetricCheck[]): number {
+  return checks.filter((c) => c.status === 'passed' || c.status === 'warning').length;
+}
+
+/** What a check of the list found, in a sentence: names, counts and timings, never a value. Null when nothing ran. */
+export function metricCheckDetail(check: MetricCheck, evidence: ModelElement['evidence']): string | null {
+  if (check.status === 'not_checked') return null;
+  if (check.status !== 'passed') return reasonSentence(check.reasonCode, metricReasonParams({ evidence }));
+  const used = strings(isObj(evidence) ? evidence.datasetsUsed : undefined);
+  switch (check.id) {
+    case 'parses':
+      return 'Read as ANSI SQL.';
+    case 'columns_exist':
+      return used.length > 0 ? `Every column is a field of ${joinNames(used)}.` : 'Every column is a field of the model.';
+    case 'join_path':
+      if (used.length === 0) return null;
+      return used.length > 1 ? `Relationships of the model join ${joinNames(used)}.` : 'One dataset, so no join is needed.';
+    case 'not_key':
+      return 'No key is summed or averaged.';
+    case 'not_code':
+      return 'No code is summed or averaged.';
+    case 'not_plain_aggregate':
+      return 'More than an aggregate of one column.';
+    case 'not_duplicate':
+      return 'No other metric has this formula.';
+    case 'dry_run': {
+      const ms = metricDryRun(evidence)?.ms ?? null;
+      const time = ms === null ? '' : ms < 1000 ? ` in ${ms.toLocaleString('en-US')} ms` : ` in ${(ms / 1000).toLocaleString('en-US', { maximumFractionDigits: 1 })} s`;
+      return `Ran read-only${time}. The result is not shown.`;
+    }
+    default:
+      return null;
+  }
 }
 
 /** Values the reason sentence of a metric can name. */
@@ -240,8 +295,8 @@ export function metricEvidenceText(element: Pick<ModelElement, 'reasonCode' | 'e
   const returned = dry && dry.status === 'passed' ? ' Dry run returned one value.' : '';
   const repaired = element.checkStatus === 'passed' && metricRepaired(element.evidence) ? ` ${REPAIRED_TEXT}.` : '';
   if (checks.length > 0) {
-    const passed = checks.filter((c) => c.status === 'passed').length;
-    return `Passed ${passed} of ${checks.length} checks.${returned}${repaired}`;
+    const warnings = checks.filter((c) => c.status === 'warning').map((c) => ` ${reasonSentence(c.reasonCode, metricReasonParams(element))}`);
+    return `Passed ${passedChecks(checks)} of ${checks.length} checks.${returned}${repaired}${warnings.join('')}`;
   }
   if (element.checkStatus === 'passed') return `Passed its checks.${returned}${repaired}`;
   return 'Not checked yet.';

@@ -14,6 +14,9 @@ import { SemanticModelInterchangeService } from './interchange/semantic-model-in
 import { RelationshipRecheckController } from './elements/relationship-recheck.controller';
 import { RelationshipRecheckService } from './elements/relationship-recheck.service';
 import { MetricRecheckService } from './elements/metric-recheck.service';
+import { ElementAuthoringController } from './elements/element-authoring.controller';
+import { ElementAuthoringService } from './elements/element-authoring.service';
+import { ElementCheckService } from './elements/element-check.service';
 import { FieldRemapController } from './elements/field-remap.controller';
 import { FieldRemapService } from './elements/field-remap.service';
 import { SemanticModelRegenerationController } from './regeneration/regeneration.controller';
@@ -24,6 +27,10 @@ import { GenerationContextController } from './context/generation-context.contro
 import { GenerationContextService } from './context/generation-context.service';
 import { SuggestionsController } from './suggestions/suggestions.controller';
 import { SuggestionsService } from './suggestions/suggestions.service';
+import { DraftsController } from './drafts/drafts.controller';
+import { DraftsService } from './drafts/drafts.service';
+import { AuthoringTablesController } from './authoring-tables/authoring-tables.controller';
+import { AuthoringTablesService } from './authoring-tables/authoring-tables.service';
 import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
 
 @Module({
@@ -33,11 +40,14 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     AgentStreamController,
     SemanticModelElementsController,
     RelationshipRecheckController,
+    ElementAuthoringController,
     FieldRemapController,
     SemanticModelRegenerationController,
     SemanticModelDomainsController,
     GenerationContextController,
     SuggestionsController,
+    DraftsController,
+    AuthoringTablesController,
   ],
   providers: [
     SemanticModelsService,
@@ -47,11 +57,15 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     SemanticModelInterchangeService,
     RelationshipRecheckService,
     MetricRecheckService,
+    ElementAuthoringService,
+    ElementCheckService,
     FieldRemapService,
     SemanticModelRegenerationService,
     SemanticModelDomainsService,
     GenerationContextService,
     SuggestionsService,
+    DraftsService,
+    AuthoringTablesService,
     TimeFlagFixService,
   ],
   exports: [SemanticModelsService, AgentService, SemanticModelElementsService],

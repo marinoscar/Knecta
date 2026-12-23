@@ -12,12 +12,14 @@ import {
   HourglassEmpty as WaitingIcon,
   Block as RejectedIcon,
   Undo as ReopenIcon,
+  WarningAmber as WarningIcon,
 } from '@mui/icons-material';
 import type { CheckStatus, ReviewStatus } from '../../../services/semanticModelElements';
-import { CHECK_STATUS_COLOR, CHECK_STATUS_LABEL, reviewChip } from './reasonSentences';
+import { CHECK_STATUS_COLOR, CHECK_STATUS_LABEL, reviewChip, type CheckOutcomeStatus } from './reasonSentences';
 
-const CHECK_ICON: Record<CheckStatus, typeof PassedIcon> = {
+const CHECK_ICON: Record<CheckOutcomeStatus, typeof PassedIcon> = {
   passed: PassedIcon,
+  warning: WarningIcon,
   failed: FailedIcon,
   inconclusive: InconclusiveIcon,
   not_checked: NotCheckedIcon,
@@ -31,7 +33,7 @@ export function ReviewStatusChip({ reviewStatus, checkStatus }: { reviewStatus: 
 }
 
 /** A check outcome in words with its icon, coloured from the theme. */
-export function CheckOutcome({ status }: { status: CheckStatus }) {
+export function CheckOutcome({ status }: { status: CheckOutcomeStatus }) {
   const Icon = CHECK_ICON[status];
   const color = CHECK_STATUS_COLOR[status];
   return (

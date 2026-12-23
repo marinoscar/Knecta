@@ -2109,6 +2109,14 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `semantic-model-remap` | `/semantic-models/m-1/datasets?dataset=orders` (the remap dialog with its preview) | desktop, phone | light, dark |
 | `semantic-model-remap-applied` | `/semantic-models/m-1/datasets?dataset=orders` (the dialog after the change, with what is left to do) | desktop, phone | light, dark |
 | `semantic-model-remap-stale` | `/semantic-models/m-1/datasets?dataset=orders` (the model changed meanwhile: Reload) | desktop, phone | light, dark |
+| `semantic-model-add-dataset-choice` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (from a table or by hand) | desktop, phone | dark |
+| `semantic-model-add-dataset-tables` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (the tables that are not in the model) | desktop, phone | dark |
+| `semantic-model-add-dataset-form` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (the dataset editor, full height) | desktop, phone | dark |
+| `semantic-model-add-dataset-yaml` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (its YAML with a problem on its line) | desktop, phone | dark |
+| `semantic-model-add-dataset-relationships` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (its relationships after a check) | desktop, phone | dark |
+| `semantic-model-edit-dataset` | `/semantic-models/m-1/datasets?dataset=orders` (a stored dataset in the editor, full height) | desktop, phone | dark |
+| `semantic-model-edit-dataset-field` | `/semantic-models/m-1/datasets?dataset=orders` (one of its fields with a new name) | desktop, phone | dark |
+| `semantic-model-edit-dataset-rename` | `/semantic-models/m-1/datasets?dataset=orders` (what the rename changes in the model) | desktop, phone | dark |
 | `semantic-model-regenerate` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
 | `semantic-model-drift` | `/semantic-models/m-1` | desktop, phone | light, dark |
 | `semantic-model-proposal` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.status` | desktop, phone | light, dark |

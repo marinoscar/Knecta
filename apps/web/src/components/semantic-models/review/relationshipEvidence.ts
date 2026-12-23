@@ -17,7 +17,7 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 
 /** The proof evidence of SMQ.7, as far as it was recorded. */
 export interface RelationshipEvidence {
-  uniqueness?: { status?: 'declared' | 'unique' | 'not_unique' | 'not_run' };
+  uniqueness?: { status?: 'declared' | 'unique' | 'not_unique' | 'not_run'; keyRows?: number; keyDistinct?: number };
   probe?: { status?: 'hit' | 'empty' | 'not_run'; castToText?: boolean };
   containment?: { ratio: number; fromRows: number; fromDistinct: number; matchedDistinct: number } | null;
   orphanRows?: number | null;
@@ -229,8 +229,8 @@ export function relationshipVerdict(el: Pick<ModelElement, 'origin' | 'checkStat
   const why = reasonSentence(el.reasonCode) ?? (el.checkStatus === 'failed' ? 'The proof failed.' : 'The proof could not finish.');
   if (el.checkStatus === 'inconclusive') return `${why} The data neither proves nor disproves the join; check it before you accept it.`;
   return el.inModel
-    ? `${why} It is still in the model; reject it unless you know the join is right.`
-    : `${why} It was kept out of the model. Accept it to put it back.`;
+    ? `${why} It cannot be accepted. Change its columns and check it again, or reject it.`
+    : `${why} It was kept out of the model. To use it, reopen it, change its columns and check it again.`;
 }
 
 /**

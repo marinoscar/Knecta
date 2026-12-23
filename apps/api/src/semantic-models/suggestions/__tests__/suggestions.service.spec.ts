@@ -233,14 +233,11 @@ describe('SuggestionsService (SMS.2)', () => {
     expect(fake.prompts[0]).toContain('Fields: ord_dt, ship_dt, sts_cd');
   });
 
-  it('400 SUGGESTIONS_NOT_SUPPORTED for a relationship or metric, 404 for an unknown element or model', async () => {
+  it('400 SUGGESTIONS_NOT_SUPPORTED for synonyms of a relationship, 404 for an unknown element or model', async () => {
     await setup(() => ({ suggestions: [] }));
-    for (const key of ['orders_to_customers', 'order_count']) {
-      await expect(service.suggestForElement(MODEL_ID, ids[key], { target: 'synonyms', mode: 'grounded' }, 'u')).rejects.toMatchObject({
-        status: 400,
-        response: { code: 'SUGGESTIONS_NOT_SUPPORTED' },
-      });
-    }
+    await expect(
+      service.suggestForElement(MODEL_ID, ids['orders_to_customers'], { target: 'synonyms', mode: 'grounded' }, 'u'),
+    ).rejects.toMatchObject({ status: 400, response: { code: 'SUGGESTIONS_NOT_SUPPORTED' } });
     await expect(service.suggestForElement(MODEL_ID, 'nope', { target: 'synonyms', mode: 'grounded' }, 'u')).rejects.toMatchObject({ status: 404 });
     await expect(service.suggestForElement('other', ids['orders'], { target: 'synonyms', mode: 'grounded' }, 'u')).rejects.toMatchObject({ status: 404 });
     expect(fake.prompts).toHaveLength(0);

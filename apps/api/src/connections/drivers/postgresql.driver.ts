@@ -240,17 +240,14 @@ export class PostgreSQLDriver implements DiscoveryDriver {
                 c.numeric_precision AS "numericPrecision",
                 c.numeric_scale AS "numericScale",
                 col_description(pgc.oid, c.ordinal_position) AS comment,
-                CASE WHEN pk.column_name IS NOT NULL THEN true ELSE false END AS "isPrimaryKey"
+                COALESCE(c.ordinal_position = ANY(pk.conkey), false) AS "isPrimaryKey"
          FROM information_schema.columns c
-         LEFT JOIN pg_class pgc ON pgc.relname = c.table_name
-           LEFT JOIN pg_namespace pgn ON pgn.oid = pgc.relnamespace AND pgn.nspname = c.table_schema
-         LEFT JOIN (
-           SELECT kcu.column_name, kcu.table_schema, kcu.table_name
-           FROM information_schema.table_constraints tc
-           JOIN information_schema.key_column_usage kcu
-             ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
-           WHERE tc.constraint_type = 'PRIMARY KEY'
-         ) pk ON pk.table_schema = c.table_schema AND pk.table_name = c.table_name AND pk.column_name = c.column_name
+         -- Joined as one: a table of the same name in another schema must not repeat the columns
+         LEFT JOIN (pg_class pgc JOIN pg_namespace pgn ON pgn.oid = pgc.relnamespace)
+           ON pgc.relname = c.table_name AND pgn.nspname = c.table_schema
+         -- Not information_schema.table_constraints: it hides the key from a login with only SELECT.
+         -- A table has at most one primary key, and ordinal_position is the attnum conkey holds
+         LEFT JOIN pg_constraint pk ON pk.conrelid = pgc.oid AND pk.contype = 'p'
          WHERE c.table_schema = $1 AND c.table_name = $2
          ORDER BY c.ordinal_position`,
         [schema, table]

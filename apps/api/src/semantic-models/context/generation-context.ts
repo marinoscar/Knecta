@@ -30,3 +30,19 @@ export function effectiveRunInstructions(context: string | null | undefined, ins
   const extra = typeof instructions === 'string' ? instructions.trim() : '';
   return extra.length > 0 ? `${ctx}\n\n${extra}` : ctx;
 }
+
+/** Where the context of a suggestion or draft request came from. */
+export type RequestContextSource = 'model' | 'override' | 'none';
+
+/** The context one AI request reads: the override when one is given (empty means none), else the saved context. */
+export function resolveRequestContext(
+  saved: string | null | undefined,
+  override: string | null | undefined,
+): { context: string | null; contextUsed: RequestContextSource } {
+  if (typeof override === 'string') {
+    const ctx = normalizeGenerationContext(override);
+    return { context: ctx, contextUsed: ctx ? 'override' : 'none' };
+  }
+  const ctx = normalizeGenerationContext(saved);
+  return { context: ctx, contextUsed: ctx ? 'model' : 'none' };
+}

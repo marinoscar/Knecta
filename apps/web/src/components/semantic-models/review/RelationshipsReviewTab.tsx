@@ -9,9 +9,10 @@
  *
  * Writes (`semantic_models:write` only) send `If-Match` with the model
  * version: Accept and Reject one relationship, "Accept all proven" (behind
- * `useConfirm` with the count), Edit (columns and cardinality) and "Run the
- * proof again" (`POST /elements/:id/recheck`), which updates the evidence and
- * the status in place.
+ * `useConfirm` with the count), "Add relationship" and Edit (both in
+ * `authoring/RelationshipEditor`, #624) and "Run the proof again"
+ * (`POST /elements/:id/recheck`), which updates the evidence and the status in
+ * place.
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
@@ -31,7 +32,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from '@mui/material';
-import { Search as SearchIcon, Hub as RelationshipIcon } from '@mui/icons-material';
+import { Add as AddIcon, Search as SearchIcon, Hub as RelationshipIcon } from '@mui/icons-material';
 import {
   bulkElements,
   isStaleVersion,
@@ -46,11 +47,13 @@ import {
   type ModelElement,
   type ReviewStatus,
 } from '../../../services/semanticModelElements';
+import type { Fragment } from '../../../services/semanticModelAuthoring';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useBreakpoint, useConfirm, type Column } from '../../../ui';
 import { CodeText, decisionMessage } from './ReviewParts';
 import { RelationshipPanel, RelationshipStatusChip, relationshipTitle } from './RelationshipPanel';
 import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
-import { RelationshipEditDialog } from './RelationshipEditDialog';
+import { RelationshipEditor, type SaveOutcome } from '../authoring';
+import { findRelationship } from './relationshipDocument';
 import { cardinalityLabel, joinText, originLabel, proofSentence } from './relationshipEvidence';
 import { useElementLink } from './useElementLink';
 
@@ -111,8 +114,9 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
   const [busy, setBusy] = useState(false);
   const [rechecking, setRechecking] = useState(false);
   const [writeError, setWriteError] = useState<{ message: string; stale: boolean } | null>(null);
-  const [toast, setToast] = useState<{ text: string; severity: 'success' | 'info' } | null>(null);
-  const [editing, setEditing] = useState(false);
+  const [toast, setToast] = useState<{ text: string; severity: 'success' | 'info' | 'warning' } | null>(null);
+  /** The open editor: a stored relationship with its fragment, or a new one. */
+  const [editing, setEditing] = useState<{ element: ModelElement | null; fragment?: Fragment } | null>(null);
   const request = useRef(0);
 
   useElementLink({ modelId, kind: 'relationship', onFound: setSelected, onMissing: (text) => setToast({ text, severity: 'info' }) });
@@ -171,6 +175,20 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
     },
     [onChanged],
   );
+
+  const afterEditor = (outcome: SaveOutcome) => {
+    setEditing(null);
+    setSelected(outcome.element);
+    afterWrite(outcome.message);
+    // Stored, but the check or the acceptance after it was not done: say so
+    if (!outcome.complete) setToast({ text: outcome.message, severity: 'warning' });
+  };
+
+  const openEditor = (element: ModelElement) => {
+    const fragment = findRelationship(document, element.key);
+    if (fragment) setEditing({ element, fragment });
+    else setWriteError({ message: STALE_VERSION_MESSAGE, stale: true });
+  };
 
   const failWrite = (err: unknown) => setWriteError({ message: writeErrorMessage(err), stale: isStaleVersion(err) });
 
@@ -307,7 +325,7 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
       onAccept={() => void decide(selected, 'accepted')}
       onReject={() => void decide(selected, 'rejected')}
       onReopen={() => void decide(selected, 'needs_review')}
-      onEdit={() => setEditing(true)}
+      onEdit={() => openEditor(selected)}
       onRecheck={() => void recheck(selected)}
       onClose={() => setSelected(null)}
       proposalSlot={
@@ -359,9 +377,14 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
           })}
         </ToggleButtonGroup>
         {canWrite && (
-          <Button variant="contained" onClick={() => void acceptAllProven()} disabled={busy || rechecking} sx={{ minHeight: 44 }}>
-            Accept all proven
-          </Button>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, '& .MuiButton-root': { minHeight: 44 } }}>
+            <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setEditing({ element: null })} disabled={busy || rechecking || !document}>
+              Add relationship
+            </Button>
+            <Button variant="contained" onClick={() => void acceptAllProven()} disabled={busy || rechecking}>
+              Accept all proven
+            </Button>
+          </Box>
         )}
       </Box>
 
@@ -461,28 +484,28 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
         </Drawer>
       )}
 
-      {editing && selected && (
-        <RelationshipEditDialog
-          open={editing}
+      {editing && (
+        <RelationshipEditor
+          key={editing.element?.id ?? 'new'}
           modelId={modelId}
-          document={document}
           modelVersion={modelVersion}
-          relationshipKey={selected.key}
-          from={selected.summary.from ?? ''}
-          to={selected.summary.to ?? ''}
-          onClose={() => setEditing(false)}
-          onSaved={() => {
-            setEditing(false);
-            afterWrite(`${selected.name} saved. Run the proof again to check the new join.`);
-          }}
-          onReload={() => {
-            setEditing(false);
-            onReload();
-          }}
+          document={document}
+          element={editing.element}
+          initialFragment={editing.fragment}
+          canWrite={canWrite}
+          onClose={() => setEditing(null)}
+          onSaved={afterEditor}
+          onReload={onReload}
         />
       )}
 
-      <Snackbar open={toast !== null} autoHideDuration={5000} onClose={() => setToast(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
+      <Snackbar
+        open={toast !== null}
+        autoHideDuration={toast?.severity === 'warning' ? null : 5000}
+        // A warning says what was not done: it stays until it is closed
+        onClose={(_e, reason) => (toast?.severity === 'warning' && reason === 'clickaway' ? undefined : setToast(null))}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      >
         <Alert severity={toast?.severity ?? 'success'} onClose={() => setToast(null)} sx={{ width: '100%' }}>
           {toast?.text}
         </Alert>

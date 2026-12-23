@@ -76,6 +76,8 @@ export class MetricRecheckService {
       {
         dryRunEnabled: dryRun.enabled,
         dryRun: createValidatedMetricDryRunner(this.discovery, model.connectionId, model.databaseName),
+        // #620: a person may want a plain aggregate as a metric; only a generated one fails for it
+        plainAggregate: row.origin === 'user' || row.editedByUser ? 'warn' : 'fail',
       },
       otherFormulas(model.model, row.key, databaseType),
     );

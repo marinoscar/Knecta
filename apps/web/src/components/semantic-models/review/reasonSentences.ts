@@ -82,6 +82,11 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
     if (p.field) return `A plain aggregate of one column (${p.field}). Not kept as a metric.`;
     return 'A plain aggregate of one column. Kept as the column’s default aggregation instead of a metric.';
   },
+  // The same finding on a metric a person wrote: it stays a metric, so it is only said (#625)
+  plain_aggregate_warning: (p) => {
+    const word = p.aggregation === 'sum' ? 'total' : (p.aggregation && AGGREGATION_WORD[p.aggregation]) || 'aggregate';
+    return `This is a plain ${word} of one column${p.field ? ` (${p.field})` : ''}. Knecta can work it out without a metric.`;
+  },
   duplicate: (p) => (p.other ? `Same expression as ${p.other}.` : 'Same expression as another metric.'),
   dry_run_failed: 'The dry run on the warehouse failed.',
   returns_null: 'The dry run returned no value.',
@@ -100,6 +105,9 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   low_containment: 'Fewer than half of the source values are found in the target.',
   no_decoy_columns: 'The target has no other column of the same type to compare against, and neither a declared key nor the column names support the join.',
   unsupported_engine: 'The proof cannot run on this type of database.',
+  // A draft relationship of a dataset that is not stored yet (#624)
+  no_table: 'The source of the new dataset does not name a table.',
+  SOURCE_NOT_FOUND: 'The table of the new dataset was not found on the data source.',
   // Profiling and failed tables (SMQ.2, SMQ.6)
   no_rows: 'The table has no rows, so nothing could be checked.',
   query_failed: 'A query on the warehouse failed, so the check could not run.',
@@ -137,17 +145,22 @@ export function reasonSentence(code: string | null | undefined, params: ReasonPa
   return typeof s === 'function' ? s(params) : s;
 }
 
+/** The outcome of one check inside a metric's evidence. `warning` counts as passed and is said (#620). */
+export type CheckOutcomeStatus = CheckStatus | 'warning';
+
 /** Words of a check outcome. */
-export const CHECK_STATUS_LABEL: Record<CheckStatus, string> = {
+export const CHECK_STATUS_LABEL: Record<CheckOutcomeStatus, string> = {
   passed: 'Passed',
+  warning: 'Warning',
   failed: 'Failed',
   inconclusive: 'Inconclusive',
   not_checked: 'Not checked',
 };
 
 /** Theme colour of a check outcome (always shown with its words, never alone). */
-export const CHECK_STATUS_COLOR: Record<CheckStatus, 'success' | 'error' | 'warning' | 'default'> = {
+export const CHECK_STATUS_COLOR: Record<CheckOutcomeStatus, 'success' | 'error' | 'warning' | 'default'> = {
   passed: 'success',
+  warning: 'warning',
   failed: 'error',
   inconclusive: 'warning',
   not_checked: 'default',

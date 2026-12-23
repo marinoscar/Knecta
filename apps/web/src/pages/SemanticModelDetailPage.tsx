@@ -61,6 +61,7 @@ import { useRegenerationFlow } from '../components/semantic-models/regeneration/
 import { ModelContextButton } from '../components/semantic-models/context/ModelContextButton';
 import { ModelContextInfoProvider, type ModelContextInfo } from '../components/semantic-models/context/modelContextInfo';
 import type { GenerationContext } from '../services/semanticModelSuggestions';
+import { AddDatasetFlow, type ModelSource } from '../components/semantic-models/authoring/dataset';
 import { useRegenerationLink } from '../components/semantic-models/regeneration/regenerationLinks';
 import { SchemaDriftDialog } from '../components/semantic-models/regeneration/SchemaDriftDialog';
 import { KeepUpToDateCard } from '../components/semantic-models/regeneration/KeepUpToDateCard';
@@ -88,6 +89,13 @@ function asTab(segment: string | undefined): ModelTab {
 }
 
 /** The address of a tab of a model. */
+/** The connection the model's tables are on; null when it was deleted. */
+function modelSource(model: SemanticModel): ModelSource | null {
+  return model.connectionId && model.connection
+    ? { connectionId: model.connectionId, connectionName: model.connection.name, databaseName: model.databaseName }
+    : null;
+}
+
 export function modelTabPath(id: string, tab: ModelTab): string {
   return tab === 'overview' ? `/semantic-models/${id}` : `/semantic-models/${id}/${tab}`;
 }
@@ -198,6 +206,9 @@ export default function SemanticModelDetailPage() {
   const canWrite = hasPermission('semantic_models:write');
   const canGenerate = hasPermission('semantic_models:generate');
   const [driftOpen, setDriftOpen] = useState(false);
+  /** #623: "Add dataset"; with a table, straight to its draft. */
+  const [addDataset, setAddDataset] = useState<{ table?: string } | null>(null);
+  const openAddDataset = useCallback((table?: string) => setAddDataset(table ? { table } : {}), []);
 
   const loadSummary = useCallback(async (modelId: string) => {
     try {
@@ -265,7 +276,7 @@ export default function SemanticModelDetailPage() {
   const openChanges = useCallback(() => setDriftOpen(true), []);
   const onLinkRefused = useCallback((message: string) => setSnackbar({ open: true, message, severity: 'warning' }), []);
   // A link can open the regenerate or the Schema changes dialog (the Ontology Doctor's treatments).
-  useRegenerationLink({ ready: !!model?.model, canGenerate, start: regeneration.start, openChanges, onRefused: onLinkRefused });
+  useRegenerationLink({ ready: !!model?.model, canGenerate, canWrite, start: regeneration.start, openChanges, openAddDataset, onRefused: onLinkRefused });
 
   useEffect(() => {
     if (!id || tab !== 'yaml' || yaml) return;
@@ -474,6 +485,8 @@ export default function SemanticModelDetailPage() {
             onRegenerate={regeneration.start}
             onChanged={() => void refresh()}
             onReload={() => void refresh()}
+            source={modelSource(model)}
+            onAddDataset={openAddDataset}
             waitingCount={summary ? summary.byKind.dataset.needs_review + summary.byKind.field.needs_review : null}
           />
         )}
@@ -552,7 +565,25 @@ export default function SemanticModelDetailPage() {
           onReload={() => void refresh()}
         />
       )}
-      <SchemaDriftDialog open={driftOpen} modelId={model.id} canGenerate={canGenerate} onClose={() => setDriftOpen(false)} onRegenerate={regeneration.start} />
+      <SchemaDriftDialog open={driftOpen} modelId={model.id} canGenerate={canGenerate} onClose={() => setDriftOpen(false)} onRegenerate={regeneration.start} onAddDataset={canWrite ? openAddDataset : undefined} />
+      {addDataset && canWrite && (
+        <AddDatasetFlow
+          modelId={model.id}
+          modelVersion={model.modelVersion}
+          document={model.model}
+          modelName={model.name}
+          source={modelSource(model)}
+          table={addDataset.table}
+          onSaved={(outcome) => {
+            setAddDataset(null);
+            setSnackbar({ open: true, message: outcome.message, severity: outcome.complete ? 'success' : 'warning' });
+            navigate(`${modelTabPath(model.id, 'datasets')}?dataset=${encodeURIComponent(outcome.element.key)}`);
+            void refresh();
+          }}
+          onClose={() => setAddDataset(null)}
+          onReload={() => void refresh()}
+        />
+      )}
       {regeneration.dialogs}
 
       <Snackbar

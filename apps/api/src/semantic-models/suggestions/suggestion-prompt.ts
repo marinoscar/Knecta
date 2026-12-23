@@ -10,7 +10,7 @@
  * also asks for plausible business terms, tagged `creative`, and the reason
  * says that they are not shown by the evidence.
  */
-import type { DatasetFacts, FieldFacts, SuggestionMode, SuggestionTarget } from './suggestion-types';
+import type { DatasetFacts, FieldFacts, MetricFacts, RelationshipFacts, SuggestionMode, SuggestionTarget } from './suggestion-types';
 
 function pct(share: number | null | undefined): string | undefined {
   return typeof share === 'number' ? `${Math.round(share * 1000) / 10}%` : undefined;
@@ -111,6 +111,69 @@ ${p.target === 'synonyms' ? `- Never give the raw name itself, a synonym already
 
 ## Output
 A JSON object: {"suggestions": [{"text", "kind" ("grounded" or "creative"), "reason" (one short sentence)}]}`;
+}
+
+const DESCRIPTION_RULE = `- Each alternative is one or two plain sentences, at most 300 characters, and differs from the others.`;
+const NO_INVENTED_FACTS = `- Never invent facts about the data (ranges, units, codes) that the evidence does not show, except in a creative item whose reason says so.`;
+const SUGGESTION_OUTPUT = `## Output
+A JSON object: {"suggestions": [{"text", "kind" ("grounded" or "creative"), "reason" (one short sentence)}]}`;
+
+interface JoinOrMetricPromptParams {
+  target: SuggestionTarget;
+  mode: SuggestionMode;
+  count: number;
+  context: string | null;
+}
+
+/** Prompt of the description suggestions of one relationship (SMA.4). Pure. */
+export function buildRelationshipSuggestionPrompt(p: JoinOrMetricPromptParams & { relationship: RelationshipFacts }): string {
+  const r = p.relationship;
+  const end = (side: string, e: RelationshipFacts['from']) => `${side}: ${e.name}${e.label ? ` (${e.label})` : ''}${e.description ? ` - ${e.description}` : ''}`;
+  const type = (t?: string) => (t ? ` (${t})` : '');
+  return `You suggest descriptions for the relationship "${r.name}" of a semantic model. A reviewer chooses which to keep; nothing is saved without them.
+
+## Relationship
+${end('From', r.from)}
+${end('To', r.to)}
+Joined on: ${r.columns.map((c) => `${r.from.name}.${c.from}${type(c.fromType)} = ${r.to.name}.${c.to}${type(c.toType)}`).join(' and ')}
+${r.cardinality ? `Cardinality: ${r.cardinality}\n` : ''}
+Current description (give different alternatives): ${r.description ?? '(none)'}
+${contextBlock(p.context)}
+## Rules
+${modeRules(p.mode, 'descriptions', p.count)}
+- Say in business words how a row of ${r.from.name} relates to a row of ${r.to.name} (for example "Each return belongs to one order."), and when to use the join if the evidence shows it.
+${DESCRIPTION_RULE}
+${NO_INVENTED_FACTS}
+
+${SUGGESTION_OUTPUT}`;
+}
+
+/** Prompt of the description or synonym suggestions of one metric (SMA.4). Pure. */
+export function buildMetricSuggestionPrompt(p: JoinOrMetricPromptParams & { metric: MetricFacts }): string {
+  const m = p.metric;
+  const what = p.target === 'synonyms' ? 'synonyms' : 'descriptions';
+  return `You suggest ${what} for the metric "${m.name}" of a semantic model. A reviewer chooses which to keep; nothing is saved without them.
+
+## Metric
+Name: ${m.name}
+${m.label ? `Display name: ${m.label}\n` : ''}Formula: ${m.expression || '(none)'}
+${m.question ? `Business question: ${m.question}\n` : ''}${p.target === 'synonyms' && m.description ? `Description: ${m.description}\n` : ''}
+${
+  p.target === 'synonyms'
+    ? `Existing synonyms (do not repeat them): ${m.synonyms.length > 0 ? m.synonyms.join(', ') : '(none)'}`
+    : `Current description (give different alternatives): ${m.description ?? '(none)'}`
+}
+${contextBlock(p.context)}
+## Rules
+${modeRules(p.mode, what, p.count)}
+${
+  p.target === 'synonyms'
+    ? `- Never give the raw name itself, a synonym already listed, or a term that means another measure than the formula computes.`
+    : `- Say what the formula measures; for a ratio, state the numerator and the denominator.\n${DESCRIPTION_RULE}`
+}
+${NO_INVENTED_FACTS}
+
+${SUGGESTION_OUTPUT}`;
 }
 
 export interface BulkSynonymPromptParams {

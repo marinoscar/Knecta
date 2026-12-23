@@ -17,14 +17,23 @@ import { SUGGEST_CREATIVE_TEMPERATURE_BOOST } from '../../llm/phase-defaults';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
-import { extractTextContent } from '../../data-agent/agent/utils/content-extractor';
 import { AgentService } from '../agent/agent.service';
-import { invokeStructured } from '../agent/nodes/verify-model';
-import { extractTokenUsage } from '../agent/utils';
 import { splitChildKey } from '../elements/element-document';
-import { normalizeGenerationContext } from '../context/generation-context';
-import { buildDatasetFacts, buildFieldFacts, datasetsOf, fieldsOf, findDataset, ModelTermIndex, FieldFactsOptions, synonymsOf } from './suggestion-input';
-import { buildBulkSynonymPrompt, buildElementSuggestionPrompt } from './suggestion-prompt';
+import { resolveRequestContext } from '../context/generation-context';
+import { StructuredCallResult, tracedStructuredCall } from '../utils/traced-structured-call';
+import {
+  buildDatasetFacts,
+  buildFieldFacts,
+  buildMetricFacts,
+  buildRelationshipFacts,
+  datasetsOf,
+  fieldsOf,
+  findDataset,
+  FieldFactsOptions,
+  ModelTermIndex,
+  synonymsOf,
+} from './suggestion-input';
+import { buildBulkSynonymPrompt, buildElementSuggestionPrompt, buildMetricSuggestionPrompt, buildRelationshipSuggestionPrompt } from './suggestion-prompt';
 import {
   BulkSynonymOutputSchema,
   SuggestionOutputSchema,
@@ -62,6 +71,16 @@ export interface ElementSuggestionRequest {
   count?: number;
 }
 
+type SubjectRequest = { target: SuggestionTarget; mode: SuggestionMode; count: number; context: string | null };
+
+/** What the suggestions are for: its prompt, and the texts that are never suggested again. */
+interface SuggestionSubject {
+  prompt: string;
+  name: string;
+  synonyms: string[];
+  description?: string;
+}
+
 export interface BulkSynonymRequest {
   mode: SuggestionMode;
   /** Field names of the dataset (at most `MAX_BULK_FIELDS`). */
@@ -77,11 +96,7 @@ interface LoadedModel {
   generationContext: string | null;
 }
 
-interface CallResult {
-  candidate: unknown;
-  traceId: string | null;
-  error?: string;
-}
+type CallResult = StructuredCallResult;
 
 /** `POST /api/semantic-models/:id/suggestions/synonyms` (SMS.4). */
 export interface BulkSynonymsRequest {
@@ -108,7 +123,8 @@ type BatchRun =
 /**
  * SMS.2 (#461): AI suggestions of synonyms and descriptions for a dataset or
  * a field of a semantic model, and (SMS.4, #463) of synonyms for many fields
- * of one dataset in one call.
+ * of one dataset in one call. SMA.4 (#622): also of a relationship's
+ * description and a metric's description and synonyms.
  *
  * Never writes the model or an element, never queries the warehouse: the
  * prompt holds what the model already stores (document and element
@@ -154,46 +170,23 @@ export class SuggestionsService {
       select: { id: true, kind: true, key: true, evidence: true },
     });
     if (!row) throw new NotFoundException(`Element ${elementId} not found in semantic model ${modelId}`);
-    if (row.kind !== 'dataset' && row.kind !== 'field') {
+    // SMA.4 (#622): the 0.1.1 relationship has no synonyms worth asking for; its description is `ai_context.instructions`
+    if (row.kind === 'relationship' && req.target !== 'description') {
       throw new BadRequestException({
         code: 'SUGGESTIONS_NOT_SUPPORTED',
-        message: 'Suggestions are available for datasets and fields only',
+        message: 'Only a description can be suggested for a relationship',
       });
     }
 
-    const datasetName = row.kind === 'dataset' ? row.key : splitChildKey('field', row.key).dataset;
-    const fieldName = row.kind === 'field' ? splitChildKey('field', row.key).name : undefined;
-    const dataset = findDataset(model.model, datasetName);
-    const field = dataset && fieldName ? fieldsOf(dataset).find((f) => f.name === fieldName) : undefined;
-    if (!dataset || (row.kind === 'field' && !field)) {
-      throw new ConflictException({ code: 'ELEMENT_NOT_IN_MODEL', message: 'The element is not in the model document (rejected or removed)' });
-    }
-
-    const datasetEvidence =
-      row.kind === 'dataset'
-        ? row.evidence
-        : (await this.prisma.semanticModelElement.findFirst({
-            where: { semanticModelId: modelId, kind: 'dataset', key: datasetName },
-            select: { evidence: true },
-          }))?.evidence;
-    const factsOpts = await this.factsOptions();
-    const datasetFacts = buildDatasetFacts(dataset, datasetEvidence);
-    const fieldFacts = field ? buildFieldFacts(datasetName, field, row.evidence, factsOpts) : undefined;
-    const { context, contextUsed } = this.resolveContext(model, req.context);
-
+    const { context, contextUsed } = resolveRequestContext(model.generationContext, req.context);
     const max = req.target === 'synonyms' ? MAX_SYNONYM_SUGGESTIONS : MAX_DESCRIPTION_SUGGESTIONS;
     const count = Math.min(max, Math.max(1, Math.floor(req.count ?? max)));
-    const prompt = buildElementSuggestionPrompt({
-      target: req.target,
-      mode: req.mode,
-      count,
-      dataset: datasetFacts,
-      field: fieldFacts,
-      neighbours: datasetFacts.fieldNames.filter((n) => n !== fieldName),
-      context,
-    });
+    const subject =
+      row.kind === 'relationship' || row.kind === 'metric'
+        ? this.joinOrMetricSubject(model.model, row.kind, row.key, { ...req, count, context })
+        : await this.datasetOrFieldSubject(modelId, model.model, { ...row, kind: row.kind }, { ...req, count, context });
     const purpose = `suggest_${req.target}`;
-    const call = await this.callModel(modelId, req.mode, SuggestionOutputSchema, purpose, prompt);
+    const call = await this.callModel(modelId, req.mode, SuggestionOutputSchema, purpose, subject.prompt);
     const auditBase = {
       semanticModelId: modelId,
       elementId: row.id,
@@ -215,15 +208,16 @@ export class SuggestionsService {
         ? finalizeSynonymSuggestions(items, {
             mode: req.mode,
             count,
-            rawName: fieldFacts ? fieldFacts.name : datasetFacts.name,
-            existing: fieldFacts ? fieldFacts.synonyms : datasetFacts.synonyms,
+            rawName: subject.name,
+            existing: subject.synonyms,
             index: new ModelTermIndex(model.model),
-            own: { kind: row.kind, key: row.key },
+            // Synonyms are never suggested for a relationship (400 above)
+            own: { kind: row.kind as Exclude<typeof row.kind, 'relationship'>, key: row.key },
           })
         : finalizeDescriptionSuggestions(items, {
             mode: req.mode,
             count,
-            existing: fieldFacts ? fieldFacts.description : datasetFacts.description,
+            existing: subject.description,
           });
 
     const conflicts = suggestions.filter((s) => s.conflict).length;
@@ -233,6 +227,60 @@ export class SuggestionsService {
         `(${items.length} proposed, ${conflicts} conflicting), context ${contextUsed}, by user ${userId}`,
     );
     return { suggestions, contextUsed, traceId: call.traceId };
+  }
+
+  /** Prompt and current texts of a dataset or a field. */
+  private async datasetOrFieldSubject(
+    modelId: string,
+    doc: unknown,
+    row: { kind: 'dataset' | 'field'; key: string; evidence: unknown },
+    ask: SubjectRequest,
+  ): Promise<SuggestionSubject> {
+    const datasetName = row.kind === 'dataset' ? row.key : splitChildKey('field', row.key).dataset;
+    const fieldName = row.kind === 'field' ? splitChildKey('field', row.key).name : undefined;
+    const dataset = findDataset(doc, datasetName);
+    const field = dataset && fieldName ? fieldsOf(dataset).find((f) => f.name === fieldName) : undefined;
+    if (!dataset || (row.kind === 'field' && !field)) this.notInModel();
+
+    const datasetEvidence =
+      row.kind === 'dataset'
+        ? row.evidence
+        : (await this.prisma.semanticModelElement.findFirst({
+            where: { semanticModelId: modelId, kind: 'dataset', key: datasetName },
+            select: { evidence: true },
+          }))?.evidence;
+    const datasetFacts = buildDatasetFacts(dataset!, datasetEvidence);
+    const fieldFacts = field ? buildFieldFacts(datasetName, field, row.evidence, await this.factsOptions()) : undefined;
+    const own = fieldFacts ?? datasetFacts;
+    return {
+      name: own.name,
+      synonyms: own.synonyms,
+      description: own.description,
+      prompt: buildElementSuggestionPrompt({
+        target: ask.target,
+        mode: ask.mode,
+        count: ask.count,
+        dataset: datasetFacts,
+        field: fieldFacts,
+        neighbours: datasetFacts.fieldNames.filter((n) => n !== fieldName),
+        context: ask.context,
+      }),
+    };
+  }
+
+  /** Prompt and current texts of a relationship or a metric (SMA.4, #622). */
+  private joinOrMetricSubject(doc: unknown, kind: 'relationship' | 'metric', key: string, ask: SubjectRequest): SuggestionSubject {
+    const params = { target: ask.target, mode: ask.mode, count: ask.count, context: ask.context };
+    if (kind === 'relationship') {
+      const facts = buildRelationshipFacts(doc, key) ?? this.notInModel();
+      return { name: facts.name, synonyms: [], description: facts.description, prompt: buildRelationshipSuggestionPrompt({ ...params, relationship: facts }) };
+    }
+    const facts = buildMetricFacts(doc, key) ?? this.notInModel();
+    return { name: facts.name, synonyms: facts.synonyms, description: facts.description, prompt: buildMetricSuggestionPrompt({ ...params, metric: facts }) };
+  }
+
+  private notInModel(): never {
+    throw new ConflictException({ code: 'ELEMENT_NOT_IN_MODEL', message: 'The element is not in the model document (rejected or removed)' });
   }
 
   /**
@@ -295,7 +343,7 @@ export class SuggestionsService {
    */
   async suggestSynonymsBulk(modelId: string, req: BulkSynonymsRequest, userId: string): Promise<BulkSynonymsResponse> {
     const model = await this.loadModel(modelId);
-    const { contextUsed } = this.resolveContext(model, req.context);
+    const { contextUsed } = resolveRequestContext(model.generationContext, req.context);
     const skipped: BulkSynonymSkipped[] = [];
     const targets = await this.bulkTargets(modelId, model.model, req, skipped);
     const truncated = targets.length > MAX_BULK_SYNONYM_TARGETS;
@@ -471,7 +519,7 @@ export class SuggestionsService {
     const evidenceOf = (kind: string, key: string) => rows.find((r) => r.kind === kind && r.key === key)?.evidence;
     const datasetFacts = buildDatasetFacts(dataset, evidenceOf('dataset', datasetName));
     const fields = wanted.map((n) => buildFieldFacts(datasetName, byName.get(n)!, evidenceOf('field', `${datasetName}.${n}`), factsOpts));
-    const { context, contextUsed } = this.resolveContext(model, req.context);
+    const { context, contextUsed } = resolveRequestContext(model.generationContext, req.context);
     const count = Math.min(MAX_SYNONYM_SUGGESTIONS, Math.max(1, Math.floor(req.countPerField ?? DEFAULT_BULK_SYNONYMS_PER_FIELD)));
 
     const prompt = buildBulkSynonymPrompt({ mode: req.mode, count, dataset: datasetFacts, fields, context });
@@ -521,16 +569,6 @@ export class SuggestionsService {
     return model;
   }
 
-  /** The override when one is given (empty means none), else the saved context. */
-  private resolveContext(model: LoadedModel, override: string | undefined): { context: string | null; contextUsed: ContextUsed } {
-    if (override !== undefined) {
-      const ctx = normalizeGenerationContext(override);
-      return { context: ctx, contextUsed: ctx ? 'override' : 'none' };
-    }
-    const saved = normalizeGenerationContext(model.generationContext);
-    return { context: saved, contextUsed: saved ? 'model' : 'none' };
-  }
-
   private async factsOptions(): Promise<FieldFactsOptions> {
     const settings = await this.systemSettingsService.getSettings();
     return {
@@ -556,50 +594,7 @@ export class SuggestionsService {
   /** One structured call, traced in one `llm_traces` row linked to the model. */
   private async callModel(modelId: string, mode: SuggestionMode, schema: ZodTypeAny, purpose: string, prompt: string): Promise<CallResult> {
     const { llm, provider, info } = await this.phaseModel(mode);
-    const startedAt = Date.now();
-    let candidate: unknown = null;
-    let raw: any = null;
-    let error: string | undefined;
-    try {
-      ({ candidate, raw } = await invokeStructured(llm, schema, purpose, prompt));
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
-    }
-    const completedAt = Date.now();
-    const usage = extractTokenUsage(raw ?? {});
-    const toolCalls =
-      Array.isArray(raw?.tool_calls) && raw.tool_calls.length > 0
-        ? raw.tool_calls.map((tc: any) => ({ name: tc.name, args: tc.args }))
-        : undefined;
-    const data: Prisma.LlmTraceUncheckedCreateInput = {
-      semanticModelId: modelId,
-      phase: 'suggest',
-      callIndex: 0,
-      purpose,
-      provider: provider.slice(0, 30),
-      model: (info.model ?? '').slice(0, 100),
-      temperature: info.temperature ?? null,
-      reasoningEffort: info.reasoningEffort,
-      structuredOutput: true,
-      promptMessages: [{ role: 'human', content: prompt }],
-      responseContent: raw ? extractTextContent(raw.content) || '' : '',
-      toolCalls: toolCalls as Prisma.InputJsonValue | undefined,
-      promptTokens: usage.prompt,
-      completionTokens: usage.completion,
-      totalTokens: usage.total || usage.prompt + usage.completion,
-      startedAt: new Date(startedAt),
-      completedAt: new Date(completedAt),
-      durationMs: completedAt - startedAt,
-      error: error ?? null,
-    };
-    let traceId: string | null = null;
-    try {
-      traceId = (await this.prisma.llmTrace.create({ data, select: { id: true } }))?.id ?? null;
-    } catch (err: any) {
-      // Ids only: the row holds the prompt
-      this.logger.warn(`Could not store the LLM trace of a suggestion call on model ${modelId}: ${err?.code ?? err?.name ?? 'error'}`);
-    }
-    return { candidate, traceId, ...(error ? { error } : {}) };
+    return tracedStructuredCall(this.prisma, this.logger, { modelId, llm, provider, info, phase: 'suggest', purpose, schema, prompt, what: 'suggestion' });
   }
 
   private fail(call: CallResult, modelId: string, purpose: string, log = true): never {

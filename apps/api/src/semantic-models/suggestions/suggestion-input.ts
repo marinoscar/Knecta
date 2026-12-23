@@ -9,8 +9,8 @@
 import { compileDenyPatterns } from '../../ontologies/value-index/field-selection';
 import { datasetLabel, knectaValue } from '../agent/osi/knecta-extensions';
 import { synonymKey } from '../agent/describe/describe-output';
-import { definitionOf } from '../elements/element-document';
-import type { DatasetFacts, FieldFacts, FieldProfileFacts, SuggestionConflict } from './suggestion-types';
+import { definitionOf, extractElements, metricContext, summarizeFragment } from '../elements/element-document';
+import type { DatasetFacts, FieldFacts, FieldProfileFacts, MetricFacts, RelationshipFacts, SuggestionConflict } from './suggestion-types';
 
 type Obj = Record<string, any>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -107,14 +107,64 @@ export function buildDatasetFacts(dataset: Obj, evidence: unknown): DatasetFacts
   };
 }
 
+/** Facts of a relationship of the document; undefined when it is not in it. Pure. */
+export function buildRelationshipFacts(doc: unknown, key: string): RelationshipFacts | undefined {
+  const rel = extractElements(doc).find((e) => e.kind === 'relationship' && e.key === key)?.fragment as Obj | undefined;
+  if (!rel) return undefined;
+  const end = (name: unknown) => {
+    const ds = findDataset(doc, String(name ?? ''));
+    const label = text(datasetLabel(ds));
+    return {
+      name: String(name ?? ''),
+      ...(label ? { label } : {}),
+      ...(text(ds?.description) ? { description: text(ds?.description) } : {}),
+    };
+  };
+  const typeOf = (dataset: unknown, column: string) => {
+    const ds = findDataset(doc, String(dataset ?? ''));
+    return text(knectaValue(ds ? fieldsOf(ds).find((f) => f.name === column) : undefined, 'data_type'));
+  };
+  const summary = summarizeFragment('relationship', rel);
+  const to = summary.toColumns as unknown[];
+  return {
+    name: key,
+    from: end(rel.from),
+    to: end(rel.to),
+    columns: (summary.fromColumns as unknown[]).map((c, i) => {
+      const [f, t] = [String(c), String(to[i] ?? '')];
+      const [fromType, toType] = [typeOf(rel.from, f), typeOf(rel.to, t)];
+      return { from: f, ...(fromType ? { fromType } : {}), to: t, ...(toType ? { toType } : {}) };
+    }),
+    ...(text(summary.cardinality) ? { cardinality: text(summary.cardinality) } : {}),
+    ...(text(summary.note) ? { description: text(summary.note) } : {}),
+  };
+}
+
+/** Facts of a metric of the document; undefined when it is not in it. Pure. */
+export function buildMetricFacts(doc: unknown, key: string): MetricFacts | undefined {
+  const metric = extractElements(doc).find((e) => e.kind === 'metric' && e.key === key);
+  if (!metric) return undefined;
+  const label = text(knectaValue(metric.fragment, 'label'));
+  const { question } = metricContext(metric.fragment);
+  return {
+    name: metric.name,
+    ...(label ? { label } : {}),
+    expression: String(summarizeFragment('metric', metric.fragment).expression ?? ''),
+    ...(text(metric.fragment.description) ? { description: text(metric.fragment.description) } : {}),
+    ...(question ? { question } : {}),
+    synonyms: synonymsOf(metric.fragment),
+  };
+}
+
 /** One use of a term by an element of the model. */
 interface TermUse extends SuggestionConflict {}
 
 /**
- * Every name, label and synonym of the model's datasets and fields, by
+ * Every name, label and synonym of the model's datasets, fields and metrics, by
  * `synonymKey`, for conflict flags. A suggested synonym conflicts with any
  * element other than the one it is for: for a field, any other field (in
- * any dataset); for a dataset, any other dataset.
+ * any dataset); for a dataset, any other dataset; for a metric, any other
+ * metric.
  */
 export class ModelTermIndex {
   private readonly uses = new Map<string, TermUse[]>();
@@ -132,9 +182,16 @@ export class ModelTermIndex {
         for (const s of synonymsOf(f)) this.add('field', key, s, 'synonym');
       }
     }
+    for (const m of extractElements(doc)) {
+      if (m.kind !== 'metric') continue;
+      this.add('metric', m.key, m.name, 'name');
+      const label = knectaValue(m.fragment, 'label');
+      if (typeof label === 'string') this.add('metric', m.key, label, 'label');
+      for (const s of synonymsOf(m.fragment)) this.add('metric', m.key, s, 'synonym');
+    }
   }
 
-  private add(kind: 'dataset' | 'field', name: string, term: string, matchedOn: TermUse['matchedOn']) {
+  private add(kind: SuggestionConflict['kind'], name: string, term: string, matchedOn: TermUse['matchedOn']) {
     const k = synonymKey(term);
     if (!k) return;
     const list = this.uses.get(k) ?? [];
@@ -143,7 +200,7 @@ export class ModelTermIndex {
   }
 
   /** The first other element of the same kind that uses `term` (name before label before synonym). */
-  conflictFor(term: string, own: { kind: 'dataset' | 'field'; key: string }): SuggestionConflict | undefined {
+  conflictFor(term: string, own: { kind: SuggestionConflict['kind']; key: string }): SuggestionConflict | undefined {
     const list = this.uses.get(synonymKey(term)) ?? [];
     const order = { name: 0, label: 1, synonym: 2 } as const;
     const hit = list
