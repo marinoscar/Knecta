@@ -17,7 +17,7 @@
  */
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import { hashSemanticModel, hashVerifiedExamples } from '../../semantic-models/utils/semantic-model-hash';
+import { hashSemanticModel, hashVerifiedExamples, isOutOfDate } from '../../semantic-models/utils/semantic-model-hash';
 import { computeSemanticsFingerprint } from '../suites/semantics-fingerprint';
 import type { BenchmarkQuestion } from '../suites/questions';
 import { selectBenchmarkQuestions } from '../runner/select-questions';
@@ -258,13 +258,4 @@ export class OwnOntologySuiteService {
       select: { id: true, question: true, sql: true },
     });
   }
-}
-
-/**
- * Out of date when the build recorded a model hash that differs from the
- * model now. An ontology built before hashes were recorded is accepted
- * (its verified queries were re-validated on that build).
- */
-function isOutOfDate(sourceModelHash: string | null, model: unknown): boolean {
-  return !!sourceModelHash && sourceModelHash !== hashSemanticModel(model ?? null);
 }
