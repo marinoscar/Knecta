@@ -32,14 +32,25 @@ export function countAffectedConcepts(open: readonly Pick<RawFinding, 'concepts'
 }
 
 /**
+ * Layer notes that leave the layer examined. Any other note is a gap that no
+ * finding reports, so a note that is missing here never makes a layer healthy.
+ */
+const INFORMATIVE_NOTES: ReadonlySet<string> = new Set(['full_results_stale']);
+
+const hasGapNote = ({ notes = [] }: DoctorLayerSummary): boolean => notes.some((note) => !INFORMATIVE_NOTES.has(note.split(':', 1)[0]));
+
+/**
  * True when a layer was not fully examined and no finding of it says so. Pass
  * every finding, folded and acknowledged ones included: a gap that a finding
- * reports is judged by that finding.
+ * reports is judged by that finding. The notes are read too, because the
+ * status alone does not tell: a layer with issues can also have a gap, and it
+ * must still show once the issues are acknowledged.
  */
 export function hasUnreportedGap(layers: readonly DoctorLayerSummary[], findings: readonly Pick<RawFinding, 'layer' | 'severity'>[]): boolean {
   return layers.some(
     (l) =>
-      (l.status === 'inconclusive' || l.status === 'skipped') && !findings.some((f) => f.layer === l.layer && f.severity === 'inconclusive'),
+      hasGapNote(l) ||
+      ((l.status === 'inconclusive' || l.status === 'skipped') && !findings.some((f) => f.layer === l.layer && f.severity === 'inconclusive')),
   );
 }
 
@@ -47,4 +58,27 @@ export function hasUnreportedGap(layers: readonly DoctorLayerSummary[], findings
 export function verdictOf(counts: DoctorCounts, unreportedGap = false): DoctorVerdict {
   if (counts.breaking > 0) return 'needs_treatment';
   return counts.degraded > 0 || counts.inconclusive > 0 || unreportedGap ? 'needs_attention' : 'healthy';
+}
+
+export interface DoctorJudgement {
+  verdict: DoctorVerdict;
+  counts: DoctorCounts;
+  affectedConcepts: number;
+  layers: DoctorLayerResult[];
+}
+
+/** The result of a run. Pass every finding; folded and acknowledged ones do not count. */
+export function judgeRun(
+  layers: readonly DoctorLayerSummary[],
+  findings: readonly (Pick<RawFinding, 'severity' | 'layer' | 'concepts'> & { fingerprint: string; causedBy: string | null })[],
+  isAcknowledged: (fingerprint: string) => boolean = () => false,
+): DoctorJudgement {
+  const open = findings.filter((f) => f.causedBy === null && !isAcknowledged(f.fingerprint));
+  const counts = countFindings(open);
+  return {
+    verdict: verdictOf(counts, hasUnreportedGap(layers, findings)),
+    counts,
+    affectedConcepts: countAffectedConcepts(open),
+    layers: layerResults(layers, open),
+  };
 }

@@ -4,6 +4,8 @@ import { PrismaModule } from '../../prisma/prisma.module';
 import { SettingsModule } from '../../settings/settings.module';
 import { OntologiesModule } from '../ontologies.module';
 import { CatalogReader } from './catalog-reader.service';
+import { DoctorAcknowledgementService } from './doctor-acknowledgement.service';
+import { doctorClockProvider } from './doctor-clock';
 import { DoctorController } from './doctor.controller';
 import { DoctorInputsService } from './doctor-inputs.service';
 import { DoctorPipeline } from './doctor-pipeline.service';
@@ -18,6 +20,6 @@ import { DoctorRunService } from './doctor-run.service';
 @Module({
   imports: [PrismaModule, SettingsModule, DiscoveryModule, OntologiesModule],
   controllers: [DoctorController],
-  providers: [CatalogReader, DoctorInputsService, DoctorPipeline, DoctorRunService, DoctorReadService],
+  providers: [CatalogReader, DoctorInputsService, DoctorPipeline, DoctorRunService, DoctorReadService, DoctorAcknowledgementService, doctorClockProvider],
 })
 export class OntologyDoctorModule {}
