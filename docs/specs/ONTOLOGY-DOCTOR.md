@@ -296,13 +296,13 @@ The tab is shown with `ontologies:read`, and no tabs are shown while the ontolog
 | `severity` | `breaking`, `degraded`, `inconclusive`, `info` | Severity filter. Absent or unknown: all |
 | `finding` | finding id | One finding of the latest completed run |
 
-The pill bar reads Diagnosis, History, Schedule, Export. The last three show "not available yet" and name the issue that brings them (OD.11, OD.13, OD.12).
+The pill bar reads Diagnosis, History, Schedule, Export. Schedule is described under [Schedule on the tab](#schedule-on-the-tab). History and Export show "not available yet" and name the issue that brings them (OD.11, OD.12).
 
 ### Diagnosis
 
 From top to bottom:
 
-1. **Verdict card**: Healthy, Needs attention or Needs treatment; a headline and sentence built from the counts and the number of affected concepts; the last check-up (when, what started it, tier, duration); the next check-up when the API gives `nextRunAt`. With `ontologies:write` and the Doctor on: **Run check-up**, and **Full examination**, which is disabled with a tooltip until the full examination exists (`doctorFeatures.ts`).
+1. **Verdict card**: Healthy, Needs attention or Needs treatment; a headline and sentence built from the counts and the number of affected concepts; the last check-up (when, what started it, tier, duration); the next check-up when the API gives `nextRunAt` (see [Schedule on the tab](#schedule-on-the-tab)). With `ontologies:write` and the Doctor on: **Run check-up**, and **Full examination**, which is disabled with a tooltip until the full examination exists (`doctorFeatures.ts`).
 2. **What was examined**: four cards in order (Source warehouse, Semantic model, Business ontology, Verified queries), each with its status, the number checked and any notes (`code` or `code:<count>`, written as sentences). A layer the run says nothing about reads "Not examined". The counts per severity are the layer's `openFindings`: open findings that no other finding explains. A layer with problems and none of those reads "Affected", "Explained by another layer, or acknowledged." For a run without `openFindings` the counts are tallied from the findings once all are loaded without a filter; until then such a layer reads "Findings".
 3. **Findings**, with the filters All, Breaking, Degraded, Inconclusive and Info, each with its count.
 4. A closing note that the Doctor diagnoses and recommends and changes nothing.
@@ -359,9 +359,43 @@ The verified query link keeps `query` and `edit` in the address; the semantic mo
 
 A reader without the permission sees "This needs someone who may ..." in place of the button. The targets of these links are listed in `docs/UX-DESIGN-SYSTEM.md` §9.2.
 
+### Schedule on the tab
+
+`?section=doctor&view=schedule` (`DoctorScheduleSection.tsx`, `hooks/useDoctorSchedule.ts`). One card with four switches:
+
+| Switch | Note under it |
+|---|---|
+| Quick check-up, every day at the set time | The next time |
+| Full examination, every week at the set day and time | The next time. While the tier is not available: that the choice is kept and applies later |
+| Quick check-up after a model edit, an import or a rebuild | none |
+| Email administrators when a breaking finding appears | While `emailAvailable` is `false`: "Email is not configured on this deployment", and the switch is disabled |
+
+A switch saves when it is changed, sending all four, and goes back if the save fails. The times cannot be changed here.
+
+**Next time.** "Next: tomorrow at 00:00 (06:00 UTC)." There is none while the switch or the Doctor is off. When the switch is on and the API gives no time, the row says that scheduled check-ups are off in Administration, the ontology is not ready, or it belongs to a benchmark.
+
+**Times.** A time is written in the reader's time zone with the UTC time in brackets, and a weekly day follows the reader's time zone ("every Saturday at 20:00 (Sunday 02:00 UTC)"). When the reader's clock is at UTC, only the UTC time is written.
+
+**Who may.** Reading needs `ontologies:read`. Without `ontologies:write` the switches are disabled and a line says so. While the Doctor is off, a notice says no check-up starts and the choices are kept. A link "Open the settings" is shown with `system_settings:read`.
+
+**Next check-up on the verdict.** The verdict card shows "Next check-up <when>" in the reader's time zone as a link to this section, and nothing when `nextRunAt` is `null`.
+
+### Administration page
+
+Administration → **Ontology Doctor** (`/admin/settings/ontology-doctor`, `OntologyDoctorSettingsForm.tsx`). Opening it needs `system_settings:read`, saving `system_settings:write`. It edits the `ontologyDoctor` block of system settings, one **Save Changes** button for all of it:
+
+- **Ontology Doctor:** allow check-ups, suggest a rename for a missing column.
+- **Schedule:** scheduled check-ups, the quick check-up time, the full examination day and time. All are entered in UTC, with "For you: ..." in local time under each time field.
+- **Limits and history:** the quick check-up time limit and the check-ups kept per ontology.
+- **Full examination:** its time limit, warehouse checks at once, most relationships, metrics and verified queries, and the share of rows without a match to report. While the tier is not available the section says so.
+
+A number out of range is marked and blocks saving.
+
+**Screenshots** added to `scripts/ux-screens/web.mjs`: `ontology-doctor-schedule`, `ontology-doctor-schedule-readonly`, `admin-ontology-doctor`.
+
 ### Permissions
 
-Reading the tab needs `ontologies:read`; running and cancelling need `ontologies:write`. A reader without it sees the whole diagnosis and no run button.
+Reading the tab needs `ontologies:read`; running, cancelling and changing the schedule need `ontologies:write`. A reader without it sees the whole diagnosis and no run button.
 
 ### Phone
 
