@@ -13,6 +13,7 @@ import { CreateChatDto } from './dto/create-chat.dto';
 import { UpdateChatDto } from './dto/update-chat.dto';
 import { ChatQueryDto } from './dto/chat-query.dto';
 import { deriveLastAnswer } from './utils/derive-last-answer';
+import { MESSAGES_OLDEST_FIRST } from './message-order';
 import { CreatePreferenceDto } from './dto/create-preference.dto';
 import { UpdatePreferenceDto } from './dto/update-preference.dto';
 import {
@@ -258,9 +259,7 @@ export class DataAgentService {
       },
       include: {
         messages: {
-          orderBy: {
-            createdAt: 'asc',
-          },
+          orderBy: MESSAGES_OLDEST_FIRST,
         },
         ontology: {
           select: {
@@ -557,7 +556,7 @@ export class DataAgentService {
   async getChatMessages(chatId: string): Promise<DataChatMessage[]> {
     return this.prisma.dataChatMessage.findMany({
       where: { chatId },
-      orderBy: { createdAt: 'asc' },
+      orderBy: MESSAGES_OLDEST_FIRST,
     });
   }
 
@@ -927,7 +926,7 @@ export class DataAgentService {
       select: {
         name: true,
         messages: {
-          orderBy: { createdAt: 'asc' },
+          orderBy: MESSAGES_OLDEST_FIRST,
           select: {
             role: true,
             content: true,
