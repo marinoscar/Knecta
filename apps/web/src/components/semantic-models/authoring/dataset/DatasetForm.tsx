@@ -100,36 +100,36 @@ export function DatasetForm(p: DatasetFormProps) {
     );
   }
 
-  const suggestible = (target: SuggestionTarget, input: ReactNode) =>
-    p.elementId && !readOnly ? (
-      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
-        {input}
+  // The box is there in every case: the AI providers answer after the form opened, and an input that changes its parent is mounted again and loses what is being typed
+  const suggestible = (target: SuggestionTarget, input: ReactNode) => (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+      {input}
+      {p.elementId && !readOnly && (
         <Box sx={{ alignSelf: 'flex-end' }}>
           <SuggestButton target={target} active={suggest === target} onClick={() => setSuggest((c) => (c === target ? null : target))} />
         </Box>
-        {suggest === target && (
-          <SuggestionPanel
-            modelId={p.modelId}
-            elementId={p.elementId}
-            elementKey={name}
-            target={target}
-            formSynonyms={v.synonyms}
-            currentDescription={v.description}
-            onAddSynonyms={(list) =>
-              onChange((f) => {
-                const cur = datasetView(f, '').synonyms;
-                const fresh = list.filter((s) => !cur.some((x) => x.toLowerCase() === s.toLowerCase()));
-                return withContext(f, 'synonyms', [...cur, ...fresh]);
-              })
-            }
-            onUseDescription={(text) => onChange((f) => withText(f, 'description', text))}
-            onClose={() => setSuggest(null)}
-          />
-        )}
-      </Box>
-    ) : (
-      input
-    );
+      )}
+      {p.elementId && !readOnly && suggest === target && (
+        <SuggestionPanel
+          modelId={p.modelId}
+          elementId={p.elementId}
+          elementKey={name}
+          target={target}
+          formSynonyms={v.synonyms}
+          currentDescription={v.description}
+          onAddSynonyms={(list) =>
+            onChange((f) => {
+              const cur = datasetView(f, '').synonyms;
+              const fresh = list.filter((s) => !cur.some((x) => x.toLowerCase() === s.toLowerCase()));
+              return withContext(f, 'synonyms', [...cur, ...fresh]);
+            })
+          }
+          onUseDescription={(text) => onChange((f) => withText(f, 'description', text))}
+          onClose={() => setSuggest(null)}
+        />
+      )}
+    </Box>
+  );
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, pt: 0.5 }}>
