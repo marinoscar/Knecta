@@ -11,7 +11,7 @@
  *   dismisses it with `If-Match`.
  */
 import { api, ApiError } from './api';
-import type { SemanticModelRun } from '../types';
+import type { SemanticModelRun, TableRequest } from '../types';
 import type { RegenerationReport, RegenerationScope, SemanticModelRunReport } from './semanticModelRuns';
 import type { ModelElement } from './semanticModelElements';
 import { contextSizeMessage } from './semanticModelSuggestions';
@@ -22,8 +22,8 @@ export interface RegenerationRequest {
   scope: RegenerationScope;
   /** Dataset names of the model (scope `datasets`). */
   datasets?: string[];
-  /** `schema.table` (scope `new_tables`, optional for `failed_tables`). */
-  tables?: string[];
+  /** Scope `new_tables`, optional for `failed_tables`. A model with several sources names the source of each. */
+  tables?: TableRequest[];
   instructions?: string;
   includeMetrics?: boolean;
   /** SMS.1: `model` (default) reads the saved generation context; `override` reads `context` for this run. */
@@ -35,7 +35,13 @@ export interface RegenerationRequest {
 }
 
 /** A failed table that no later run recovered (`GET /semantic-models/:id`). */
-export interface OutstandingFailedTable {
+/** Where an entry is; only with several sources, and the database only when the source has several. */
+export interface EntryScope {
+  sourceKey?: string;
+  database?: string;
+}
+
+export interface OutstandingFailedTable extends EntryScope {
   table: string;
   reasonCode: string;
   message: string;
@@ -54,21 +60,32 @@ export function createRegenerationRun(modelId: string, body: RegenerationRequest
 
 export type DriftStatus = 'checked' | 'partial' | 'inconclusive';
 
+/** What could be read of one source of the model. */
+export interface SourceDrift {
+  key: string;
+  /** `partial`: part of it was not read. `unavailable`: nothing was, so its changes are unknown. */
+  status: 'checked' | 'partial' | 'unavailable';
+  reasonCode?: string;
+}
+
 export interface SchemaDrift {
   semanticModelId: string;
   modelVersion: number;
   checkedAt: string;
   status: DriftStatus;
-  schemas: { schema: string; status: 'checked' | 'inconclusive'; reasonCode?: string }[];
-  newTables: { table: string; type: string; previouslyFailed: boolean }[];
-  removedTables: { dataset: string; table: string }[];
-  newColumns: { dataset: string; table: string; column: string; dataType: string }[];
-  removedColumns: { dataset: string; table: string; field: string; column: string }[];
-  changedTypes: { dataset: string; table: string; field: string; column: string; modelType: string; liveType: string }[];
-  inconclusiveTables: { dataset: string; table: string; reasonCode: string }[];
+  schemas: ({ schema: string; status: 'checked' | 'inconclusive'; reasonCode?: string } & EntryScope)[];
+  newTables: ({ table: string; type: string; previouslyFailed: boolean } & EntryScope)[];
+  removedTables: ({ dataset: string; table: string } & EntryScope)[];
+  newColumns: ({ dataset: string; table: string; column: string; dataType: string } & EntryScope)[];
+  removedColumns: ({ dataset: string; table: string; field: string; column: string } & EntryScope)[];
+  changedTypes: ({ dataset: string; table: string; field: string; column: string; modelType: string; liveType: string } & EntryScope)[];
+  /** Without a source key for a dataset whose source is not known (`source_unknown`). */
+  inconclusiveTables: ({ dataset: string; table: string; reasonCode: string } & EntryScope)[];
   uncheckedFields: number;
   counts: { newTables: number; removedTables: number; newColumns: number; removedColumns: number; changedTypes: number };
   failedTables?: OutstandingFailedTable[];
+  /** Only for a model with several sources. */
+  sources?: SourceDrift[];
 }
 
 export function getSchemaDrift(modelId: string): Promise<SchemaDrift> {
@@ -141,6 +158,10 @@ export function regenerationErrorMessage(err: unknown): string {
       return `These datasets do not name a schema.table source, so they cannot be regenerated: ${keys || 'unknown'}.`;
     case 'NOT_FAILED_TABLES':
       return `These tables are not on the failed list: ${keys || 'unknown'}.`;
+    case 'UNKNOWN_SOURCE':
+      return 'The model no longer has one of these connections. Reload to see its connections, then try again.';
+    case 'SOURCE_NOT_DISCOVERABLE':
+      return 'Knecta cannot list the tables of one of these connections. Test the connection first, then try again.';
     default:
       return err.message;
   }

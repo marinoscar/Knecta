@@ -16,6 +16,8 @@ import type { RunWithReport, SemanticModelRunReport } from '../../../services/se
 import { listElements, type ModelElement } from '../../../services/semanticModelElements';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { EmptyState, StatusChip } from '../../../ui';
+import type { SemanticModelSource } from '../../../types';
+import { scopeLabel, tableId, type TableScope } from '../modelSources';
 import { reasonSentence } from '../review/reasonSentences';
 import { CodeText } from '../review/ReviewParts';
 import { RejectedByChecks } from './RejectedByChecks';
@@ -50,9 +52,11 @@ export interface RunReportViewProps {
    * Retry one failed table through the model page's regeneration flow (SMQ.16).
    * The button shows only with this, `semantic_models:generate` and a model.
    */
-  onRetryTable?: (table: string) => void;
+  onRetryTable?: (table: string, scope?: { sourceKey?: string; database?: string }) => void;
   /** Tables still on the model's failed list; a table a later run recovered offers no retry. Omitted: every failed table of the run. */
   retryableTables?: readonly string[];
+  /** The sources of the model: with several, a failed table says which connection it is on. */
+  sources?: readonly SemanticModelSource[];
 }
 
 function tabPath(modelId: string, tab: string, query = ''): string {
@@ -186,11 +190,11 @@ function relName(e: ModelElement): string {
   return e.name;
 }
 
-export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, onRetryTable, retryableTables }: RunReportViewProps) {
+export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, onRetryTable, retryableTables, sources }: RunReportViewProps) {
   const { hasPermission } = usePermissions();
   const canReadTraces = hasPermission('semantic_models:read');
   const canRetry = Boolean(onRetryTable && modelId && hasPermission('semantic_models:generate'));
-  const retryable = (table: string) => canRetry && (!retryableTables || retryableTables.includes(table));
+  const retryable = (entry: TableScope) => canRetry && (!retryableTables || retryableTables.includes(tableId(entry)));
   const [tracesOpen, setTracesOpen] = useState(false);
   const report = run.report ?? null;
   const unproven = report?.relationships.checks?.inconclusive ?? 0;
@@ -236,16 +240,17 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
   for (const t of failed) {
     reviewRows.push(
       <ReviewRow
-        key={`table:${t.table}`}
+        key={`table:${tableId(t)}`}
         title={
           <>
-            <CodeText>{t.table}</CodeText> was not generated
+            <CodeText>{t.table}</CodeText>
+            {scopeLabel(t, sources) && ` of ${scopeLabel(t, sources)}`} was not generated
           </>
         }
         body={`${reasonSentence(t.reasonCode) ?? ''}${report.outcome === 'failed' ? '' : ' The model is saved without this table.'}`.trim()}
         action={
-          retryable(t.table) ? (
-            <Button variant="outlined" startIcon={<RetryIcon aria-hidden />} onClick={() => onRetryTable?.(t.table)}>
+          retryable(t) ? (
+            <Button variant="outlined" startIcon={<RetryIcon aria-hidden />} onClick={() => (t.sourceKey || t.database ? onRetryTable?.(t.table, { sourceKey: t.sourceKey, database: t.database }) : onRetryTable?.(t.table))}>
               Retry this table
             </Button>
           ) : undefined
