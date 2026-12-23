@@ -6,6 +6,8 @@ import {
   systemSettingsSchema,
 } from './settings.schema';
 
+const QUERY_DATASETS_DEFAULTS = { enabled: true, maxQueryLength: 20000, testRowLimit: 50, testTimeoutSeconds: 30, ai: { enabled: true } };
+
 describe('semanticModel settings block (SMQ.6)', () => {
   it('defaults profiling and describe settings', () => {
     expect(resolveSemanticModelSettings(undefined)).toEqual({
@@ -15,6 +17,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       metrics: { maxPerModel: 15, dryRun: { enabled: true } },
       verifier: { enabled: true, tokenBudget: 30000 },
       domains: { enabled: true, max: 12 },
+      queryDatasets: QUERY_DATASETS_DEFAULTS,
     });
     expect(resolveSemanticModelSettings({ profiling: { sampleRows: 200 } }).profiling).toEqual({ sampleRows: 200, maxSampleValues: 5 });
   });
@@ -40,6 +43,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       metrics: { maxPerModel: 15, dryRun: { enabled: true } },
       verifier: { enabled: true, tokenBudget: 30000 },
       domains: { enabled: true, max: 12 },
+      queryDatasets: QUERY_DATASETS_DEFAULTS,
     });
   });
 
@@ -54,6 +58,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       metrics: { maxPerModel: 15, dryRun: { enabled: true } },
       verifier: { enabled: true, tokenBudget: 30000 },
       domains: { enabled: true, max: 12 },
+      queryDatasets: QUERY_DATASETS_DEFAULTS,
     });
   });
 
@@ -88,5 +93,28 @@ describe('semanticModel settings block (SMQ.6)', () => {
     expect(mergeSemanticModelSettings(current, budget).verifier).toEqual({ enabled: true, tokenBudget: 8000 });
     expect(semanticModelSettingsSchema.safeParse({ verifier: { tokenBudget: 999 } }).success).toBe(false);
     expect(semanticModelSettingsSchema.safeParse({ verifier: { enabled: 'yes' } }).success).toBe(false);
+  });
+
+  it('defaults, bounds and merges the query datasets block (QDS.2, #668)', () => {
+    const current = resolveSemanticModelSettings(undefined);
+    expect(current.queryDatasets).toEqual(QUERY_DATASETS_DEFAULTS);
+    for (const [key, low, high] of [
+      ['maxQueryLength', 1000, 100000],
+      ['testRowLimit', 1, 200],
+      ['testTimeoutSeconds', 5, 300],
+    ] as const) {
+      for (const [value, valid] of [[low - 1, false], [low, true], [high, true], [high + 1, false], [low + 0.5, false]] as const) {
+        expect(semanticModelSettingsSchema.safeParse({ queryDatasets: { [key]: value } }).success).toBe(valid);
+        expect(semanticModelSettingsPatchSchema.safeParse({ queryDatasets: { [key]: value } }).success).toBe(valid);
+      }
+    }
+    expect(semanticModelSettingsSchema.safeParse({ queryDatasets: { enabled: 'yes' } }).success).toBe(false);
+    const off = semanticModelSettingsPatchSchema.parse({ queryDatasets: { enabled: false } });
+    expect(mergeSemanticModelSettings(current, off).queryDatasets).toEqual({ ...QUERY_DATASETS_DEFAULTS, enabled: false });
+    const ai = semanticModelSettingsPatchSchema.parse({ queryDatasets: { ai: { enabled: false }, testRowLimit: 10 } });
+    expect(mergeSemanticModelSettings(current, ai).queryDatasets).toEqual({ ...QUERY_DATASETS_DEFAULTS, testRowLimit: 10, ai: { enabled: false } });
+    // A patch leaves the other blocks alone, and a row stored before the block reads with the defaults
+    expect(mergeSemanticModelSettings(current, off).domains).toEqual({ enabled: true, max: 12 });
+    expect(resolveSemanticModelSettings({ domains: { max: 5 } }).queryDatasets).toEqual(QUERY_DATASETS_DEFAULTS);
   });
 });
