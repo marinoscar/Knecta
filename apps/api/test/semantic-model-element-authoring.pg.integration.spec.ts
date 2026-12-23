@@ -20,6 +20,8 @@ import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-docum
 import { setKnectaValues } from '../src/semantic-models/agent/osi/knecta-extensions';
 import { validateAndFixModel } from '../src/semantic-models/agent/validation/structural-validator';
 import { SemanticModelElementsService } from '../src/semantic-models/elements/semantic-model-elements.service';
+import { SemanticModelSourcesService } from '../src/semantic-models/sources/semantic-model-sources.service';
+import { SourceChoiceService } from '../src/semantic-models/sources/source-choice';
 import { ElementAuthoringService } from '../src/semantic-models/elements/element-authoring.service';
 import { ElementCheckService } from '../src/semantic-models/elements/element-check.service';
 import { RelationshipRecheckService } from '../src/semantic-models/elements/relationship-recheck.service';
@@ -112,7 +114,7 @@ describeIf('Element authoring on PostgreSQL (#620)', () => {
     });
     discovery = new DiscoveryService(service());
     elements = new SemanticModelElementsService(service());
-    authoring = new ElementAuthoringService(service(), elements);
+    authoring = new ElementAuthoringService(service(), elements, new SemanticModelSourcesService(service()), new SourceChoiceService(service(), {} as never));
   }, 180_000);
 
   afterAll(async () => {
@@ -123,7 +125,7 @@ describeIf('Element authoring on PostgreSQL (#620)', () => {
 
   beforeEach(async () => {
     // A new service each time, so the rate limit of one test does not count in the next
-    checks = new ElementCheckService(service(), discovery, settings);
+    checks = new ElementCheckService(service(), discovery, settings, new SourceChoiceService(service(), {} as never));
     userId = randomUUID();
     modelId = randomUUID();
     await prisma.user.create({ data: { id: userId, email: `${userId}@example.test` } as any });
@@ -143,7 +145,7 @@ describeIf('Element authoring on PostgreSQL (#620)', () => {
     const checked = checkOssieDocument(raw);
     expect(checked.schema.problems).toEqual([]);
     await prisma.semanticModel.create({
-      data: { id: modelId, name: 'authoring', connectionId: connection.id, databaseName: WH, sources: { create: { connectionId: connection.id, databaseName: WH, key: 'main', position: 0 } }, status: 'ready', model: checked.document as any },
+      data: { id: modelId, name: 'authoring', connectionId: connection.id, databaseName: WH, status: 'ready', sources: { create: { connectionId: connection.id, databaseName: WH, key: 'shop', position: 0 } }, model: checked.document as any },
     });
     await elements.ensureRows(modelId);
     await prisma.semanticModelElement.updateMany({ where: { semanticModelId: modelId }, data: { checkStatus: 'passed', reviewStatus: 'accepted' } });

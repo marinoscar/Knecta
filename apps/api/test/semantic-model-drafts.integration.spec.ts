@@ -122,7 +122,7 @@ describe('Semantic model drafts (Integration, SMA.4)', () => {
     await store.semanticModel.create({
       data: { id: MODEL_ID, name: 'shop', connectionId: 'c0a80101-0000-4000-8000-000000000001', databaseName: 'db', model: doc, modelVersion: 4, generationContext: SAVED },
     });
-    for (const t of ['semanticModel', 'semanticModelElement', 'semanticModelRun', 'auditEvent'] as const) {
+    for (const t of ['semanticModel', 'semanticModelSource', 'semanticModelElement', 'semanticModelRun', 'auditEvent'] as const) {
       for (const op of ['findUnique', 'findFirst', 'findMany', 'count', 'create', 'createMany', 'update', 'updateMany', 'deleteMany', 'groupBy']) {
         if (context.prismaMock[t][op] && store[t][op]) {
           const impl = store[t][op];
