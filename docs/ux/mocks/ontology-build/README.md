@@ -1,6 +1,6 @@
 # Ontology build progress
 
-Design mocks (dark theme) with invented content, captured at 2x in a headful browser under `xvfb-run`. Source HTML is in `source/`. The contract is the epic "[EPIC OB] Ontology builds: visible progress and large semantic models" on GitHub; where a mock and the epic differ, the epic wins.
+Design mocks (dark theme) with invented content, captured at 2x in a headful browser under `xvfb-run`. Source HTML is in `source/`. The contract is the epic [#690](https://github.com/marinoscar/knecta/issues/690) "Ontology builds: visible progress and large semantic models"; where a mock and the epic differ, the epic wins.
 
 | Folder or file | Content |
 |---|---|
