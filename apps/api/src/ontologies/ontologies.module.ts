@@ -22,6 +22,7 @@ import { BusinessSearchService } from './business/business-search.service';
 import { DomainSuggestionService } from './business/domain-suggestion.service';
 import { StarterQuestionsService } from './suggestions/starter-questions.service';
 import { CatalogReader } from './doctor/catalog-reader.service';
+import { GraphCountReader } from './doctor/graph-count-reader.service';
 
 // VerifiedQueriesService is deliberately not exported (DA2.15): only its
 // controller writes verified queries. Likewise BusinessOntologyService (BO.4):
@@ -52,6 +53,8 @@ import { CatalogReader } from './doctor/catalog-reader.service';
     DomainSuggestionService,
     // The live catalog of a model's tables, for the Ontology Doctor (OD.4, #572)
     CatalogReader,
+    // The node and relationship counts in Neo4j, for its graph check (OD.18, #586)
+    GraphCountReader,
   ],
   exports: [
     OntologiesService,
