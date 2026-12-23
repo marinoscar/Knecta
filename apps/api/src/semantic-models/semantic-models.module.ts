@@ -21,6 +21,7 @@ import { GenerationContextController } from './context/generation-context.contro
 import { GenerationContextService } from './context/generation-context.service';
 import { SuggestionsController } from './suggestions/suggestions.controller';
 import { SuggestionsService } from './suggestions/suggestions.service';
+import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
 
 @Module({
   imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule],
@@ -45,6 +46,7 @@ import { SuggestionsService } from './suggestions/suggestions.service';
     SemanticModelDomainsService,
     GenerationContextService,
     SuggestionsService,
+    TimeFlagFixService,
   ],
   exports: [SemanticModelsService, AgentService, SemanticModelElementsService],
 })

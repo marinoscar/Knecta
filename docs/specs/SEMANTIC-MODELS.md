@@ -1641,6 +1641,18 @@ Evidence on the fixture: all 18 gold relationships passed and the planted wrong 
 
 **Time flag** (`agent/utils/time-flag.ts`, #511): describe and repair share one rule (`resolveTimeFlag`). A repair applies `is_time` only when it agrees with the column: `true` needs a date or time data type, or a text column with a detected date format; `false` is refused on a date-typed column. Without a profile of the table, only the recorded data type counts. A refused `is_time` does not stop the other properties of the same edit: the item is `applied`, with `notAppliedFields: ['is_time']` and reason `not_supported_by_evidence`. An edit with only an unsupported `is_time` is `not_applied` with that reason, and its finding stays open. The repair prompt says `is_time` stays null unless the finding is about the time flag.
 
+**Fixing stored flags (#561):** a model generated before #511 can hold `is_time` on a number or on plain text. A one-off command fixes the stored models (`semantic-models/time-flags/`, `agent/utils/time-flag-plan.ts`); it is not a migration and calls no LLM.
+
+- Run it as `node scripts/fix-time-flags.mjs [--model <id>] [--dry-run]` from the repository root, as `npm run semantic-models:fix-time-flags` in `apps/api`, or as `node dist/cli/fix-time-flags.js` in the production image.
+- A date or time data type keeps the flag. Any other type that is not text loses it.
+- A text column is read through its connection, read-only. It keeps the flag only when its values follow a date format. The flag is cleared when they do not, or when the column is empty.
+- Some fields are left unchanged, with a reason: `unknown_type` (no recorded data type), `deny_pattern` (the column is never read) and `probe_failed` (the query failed, or the field is not a plain column).
+- Each changed model gets one write and a new version. Review status does not change, and the fields are not marked edited. The audit event `semantic_model.time_flags_cleared` holds ids and counts only.
+- The command prints field names and reason codes, never a value. It exits 1 when a model failed.
+- It also clears a flag that a person set on a non-date field (for example an integer year), so run `--dry-run` first. A dry run writes nothing, but still reads the flagged text columns.
+- Waiting or rejected proposals are not touched.
+- Ontologies built from a changed model show as out of date. Rebuild them for the Data Agent to use the change.
+
 **Refusal codes:** `forbidden_property`, `not_applicable`, `invalid_value`, `not_supported_by_evidence`, `no_finding`, `no_change`, `no_edit`, `repair_limit` (more than 40 elements in one pass), `repair_error` (provider error), `schema_invalid`, `structure_changed`.
 
 **Routing** (`routeAfterRepair`): when at least one edit was applied, a second `verify_model` pass runs; when nothing was applied, straight to `persist_model`. The second pass never triggers a second repair. Findings repaired in pass one are `repaired` in the report; the rest stay `open`.

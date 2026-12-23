@@ -1,0 +1,57 @@
+/**
+ * Does a text column hold dates? (#561)
+ *
+ * The question the profile step answers during generation
+ * (`agent/profile/table-profile.ts`), for one column: the same read-only
+ * query (`getTopColumnValues`), the same number of values, the same detection
+ * (`detectDateFormat`) and the same deny patterns. The values stay in this
+ * function: the result is a decision and a reason code.
+ */
+import { DATE_FORMAT_PROBE_VALUES, type ProfileDiscovery, type ProfileSettings, detectDateFormat } from '../agent/profile/table-profile';
+import { compileDenyPatterns } from '../../ontologies/value-index/field-selection';
+import { resolveTimeFlag } from '../agent/utils/time-flag';
+import type { PlannedTimeFlag, TimeFlagDecision, TimeFlagReason } from '../agent/utils/time-flag-plan';
+
+export interface TimeFlagProbeResult {
+  decision: TimeFlagDecision;
+  reason: TimeFlagReason;
+  /** Class name of the error when the query failed; never its message, which can quote a value. */
+  error?: string;
+}
+
+export async function probeTimeFlag(
+  discovery: Pick<ProfileDiscovery, 'getTopColumnValues'>,
+  connection: { connectionId: string; databaseName: string },
+  planned: Pick<PlannedTimeFlag, 'field' | 'target'>,
+  settings: ProfileSettings,
+): Promise<TimeFlagProbeResult> {
+  const { field, target } = planned;
+  // No value of a deny-pattern column is read at all, whatever the field is called
+  const names = [field, ...(target ? [target.column] : [])];
+  if (compileDenyPatterns(settings.denyPatterns).some((re) => names.some((n) => re.test(n)))) {
+    return { decision: 'left', reason: 'deny_pattern' };
+  }
+  if (!target) return { decision: 'left', reason: 'probe_failed', error: 'NotAPlainColumn' };
+
+  let values: string[];
+  try {
+    const limit = Math.max(settings.maxSampleValues, DATE_FORMAT_PROBE_VALUES);
+    values = (
+      await discovery.getTopColumnValues(
+        connection.connectionId,
+        connection.databaseName,
+        target.schema,
+        target.table,
+        target.column,
+        settings.sampleRows,
+        limit,
+      )
+    ).data;
+  } catch (err) {
+    return { decision: 'left', reason: 'probe_failed', error: err instanceof Error ? err.constructor.name : 'Error' };
+  }
+  if (values.length === 0) return { decision: 'clear', reason: 'empty_column' };
+  return resolveTimeFlag(true, { temporalType: false, dateFormat: detectDateFormat(values) !== null })
+    ? { decision: 'keep', reason: 'date_format' }
+    : { decision: 'clear', reason: 'no_date_format' };
+}
