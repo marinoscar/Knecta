@@ -449,6 +449,8 @@ The `dataAgent` block of system settings (`dataAgentSettingsSchema` in `apps/api
 | `guards.information.enabled` | `true` | DA3.6, #173 | Answer metadata questions from the context pack |
 | `guards.metricConformance.enabled` | `true` | DA4.4, #337 | Detect a pack metric the query names but does not apply as defined (no model call, no change to the SQL) |
 | `guards.metricConformance.repair` | `false` | DA4.4, #337 | Send such a query back once with the definition, through the single repair of `runValidatedQuery` |
+| `guards.sourceChanges.enabled` | `false` | OD.17, #585 | Refuse, with the reason, a question that needs an element the Ontology Doctor reports as broken |
+| `guards.sourceChanges.maxAgeHours` | `48` (1-720) | OD.17, #585 | Oldest check-up the guard uses |
 
 What each key does:
 
@@ -463,8 +465,10 @@ What each key does:
 | `information.enabled` | A question about what the data holds or means is answered from the context pack, with no query. | The route does not exist; today's routes, schema and prompts. |
 | `metricConformance.enabled` | On a data answer, each pack metric the SQL names but computes differently from its definition adds the caveat "<metric> was not applied as defined" and the outcome `metadata.guards.metricConformance` (`{ checked, verbatim, adapted }`). An unparsed statement is `checked: false`, never a pass. Detection only: no model call, the SQL is unchanged, the prompt is unchanged. | Nothing recorded, no caveat. `metadata.evidence.metrics` still lists the metrics and their usage. |
 | `metricConformance.repair` | Needs `enabled` too. A statement whose dry run passed but that names a metric without applying it is sent back once with the definitions, using the query's one repair; the original runs when the repair is unusable. Adds at most one LLM call per query and a caveat. | No repair. |
+| `sourceChanges.enabled` | The latest completed Ontology Doctor check-up is read once per answer. A question whose plan or SQL needs an element of an open breaking finding ends in a code-written "cannot answer" with reason `source_changed`. Records `metadata.guards.sourceChanges`; no check-up, one that is too old, or a failed read is `checked: false` with a caveat, never a refusal. No LLM call, no prompt change. | Nothing read, nothing recorded. |
+| `sourceChanges.maxAgeHours` | A check-up older than this is not used (`diagnosis_too_old`). Set it above the time between check-ups. | n/a |
 
-`requirementsCheck`, `answerNumbers` and `metricConformance.repair` are **off** and stay off until the benchmark has measured them (false alarms, rewrites and fallbacks; `answerNumbers` also needs a manual review of 20 answers; `metricConformance.repair` changes answers). `metricConformance.enabled` is on: it only detects and states. No run has been made yet (see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)), so the defaults of the other guards are proposals, not measured choices. A guard's behaviour is described in [DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166). PATCH merges `guards` one guard at a time (`mergeGuardSettings`): `{ "dataAgent": { "guards": { "emptyResultProbe": { "maxFilters": 3 } } } }` changes `maxFilters` and keeps the stored `enabled` and every other guard.
+`requirementsCheck`, `answerNumbers`, `metricConformance.repair` and `sourceChanges` are **off** and stay off until the benchmark has measured them (false alarms, rewrites and fallbacks; `answerNumbers` also needs a manual review of 20 answers; `metricConformance.repair` changes answers). `metricConformance.enabled` is on: it only detects and states. No run has been made yet (see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)), so the defaults of the other guards are proposals, not measured choices. A guard's behaviour is described in [DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166). PATCH merges `guards` one guard at a time (`mergeGuardSettings`): `{ "dataAgent": { "guards": { "emptyResultProbe": { "maxFilters": 3 } } } }` changes `maxFilters` and keeps the stored `enabled` and every other guard.
 
 ### Evidence in the Explainer prompt (`dataAgent.evidence`, DA4.4)
 

@@ -210,6 +210,8 @@ All under `/api/ontologies/:id/doctor`. No new permission: reads need `ontologie
 | `DOCTOR_RUNNING` | 409 | Start while a run is live |
 | `DOCTOR_NOT_LIVE` | 409 | Cancel of an ended run |
 
+**The Data Agent** reads the diagnosis in code, not through a route: `DoctorReadService.openBreakingSubjects(ontologyId)` returns the datasets, fields, source columns, relationships and metrics that the breaking findings of the latest completed run name, as subject or as affected, acknowledged or not, with the finding code, the run and its end time. The source changes guard uses it ([DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166), `dataAgent.guards.sourceChanges`, off by default). Findings about concepts, verified queries or the ontology itself are not in it. No MCP tool reads the diagnosis.
+
 ## 12. Audit and observability
 
 | Action | Meta |
@@ -228,3 +230,4 @@ A run has a span `ontology.doctor.run` and one `ontology.doctor.<stage>` span pe
 - `types_not_compared` does not mark the warehouse layer incomplete, so a run with fields of unknown stored type can be `healthy` although their type changes were not checked.
 - On engines other than PostgreSQL a table the login may not read can be reported as removed (`existenceConfirmed: false`).
 - A stage that does not watch the abort signal is left behind after a cancel or timeout; it can no longer write.
+- The Data Agent's source changes guard follows the latest completed run, so it keeps refusing an element that was fixed until the next check-up.
