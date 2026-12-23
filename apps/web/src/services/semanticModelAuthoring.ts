@@ -172,8 +172,10 @@ export function listAvailableTables(modelId: string, query: AvailableTablesQuery
   return api.get<AvailableTables>(`/semantic-models/${modelId}/tables/available?${params.toString()}`);
 }
 
-/** A warning in words, or with a code; the API may send either. */
-export type FromTableWarning = string | { code?: string; message: string };
+export interface FromTableWarning {
+  code: string;
+  message: string;
+}
 
 export interface DatasetFromTable {
   fragment: Fragment;
