@@ -1073,6 +1073,7 @@ The `audit_events` table provides a comprehensive audit trail for compliance and
 - Allowlist entry claims (when user first logs in)
 - Authentication events (login, logout, token refresh)
 - Data Agent answers (`data_agent.answer_completed`) and answer feedback (`data_agent.feedback_recorded`, `.feedback_removed`, `.feedback_reviewed`), with ids, outcomes and ratings only (see "Answer feedback and the review queue")
+- Answer reviews (`data_agent.answer_reviewed`, `.answer_review_removed`) and keeping traces (`data_agent.traces_kept`, `.traces_keep_removed`), with ids, codes, counts and booleans only (see "Answer reviews")
 - Data Agent diagnostics downloads (`data_agent.diagnostics_exported`, and `data_agent.diagnostics_viewed` when an administrator downloads one answer), with ids, enumerated filter values, times, level, format, counts and scope only (see "Diagnostics downloads")
 - Trace retention (`data_agent.traces_purged`): system actor (no user), with counts, the cut-off, the period, the batch count and whether the run was complete (see "Trace retention")
 
@@ -1509,6 +1510,17 @@ Users can rate a Data Agent answer (DA4.18, `apps/api/src/data-agent/feedback/`)
 - **No automatic change.** Feedback is a signal. Nothing creates a verified query from it: "Save as verified query" opens the existing verified-query dialog prefilled, and the reviewer saves it through `POST /api/ontologies/:id/verified-queries` with the same validation as any other. `apps/api/test/architecture/verified-queries.spec.ts` is unchanged, and `apps/api/test/architecture/answer-feedback.spec.ts` checks that only the feedback service writes the table, that the feedback code never touches verified queries, and that no MCP, OAuth or job code reaches it. No MCP tool reads or writes feedback.
 - **Audited with ids only.** `data_agent.feedback_recorded` (ids, the rating, whether a review was asked), `data_agent.feedback_removed` (ids) and `data_agent.feedback_reviewed` (ids, old and new review status). Never the comment, the question, SQL or a value.
 
+### Answer reviews
+
+A reviewer can record the cause of a failed answer and what was right (DIAG2.3, `apps/api/src/data-agent/feedback/answer-review.*`), one row per message in `data_agent_answer_reviews`, deleted with the message, chat or ontology.
+
+- **Who writes and reads it.** A signed-in user with `ontologies:write` (web session or personal access token), through `GET`, `PUT` and `DELETE /api/ontologies/:id/answer-reviews/:messageId`. No agent node or tool, MCP tool, OAuth code or job writes one (`apps/api/test/architecture/answer-review.spec.ts`). It never creates or changes a verified query.
+- **Access is not widened.** Only an answer that has feedback (it is already in the review queue) or a review can be reviewed; any other answer is 404. Benchmark trial chats take none (409). The review routes return no chat content, and the review is not in the share view, `GET /chats/:id` or any MCP result.
+- **Corrected SQL** is checked read-only and dry-run on the warehouse and never executed in full; no row is stored. A check message can quote the SQL: it goes to the reviewer only.
+- **Retention exemption.** `keepTraces` keeps the answer's traces, which can hold data values, past `retentionDays`. It is off by default, set per answer, audited when it changes, and reversible (turn it off or remove the review). Deleting the chat still removes everything.
+- **In diagnostics.** A bundle has a `review` section with no person. `full` holds the SQL and note as written, so the owner of the chat can read them in their own download. `shareable` keeps the cause, the outcome, dataset and concept names, `tracesKept` and `reviewedAt`, replaces the SQL's literals and omits the note.
+- **Never logged or audited:** the note, the SQL, a name, the question or a check message. Audit meta holds ids, the cause and outcome codes, counts and booleans.
+
 ### Answer audit
 
 Every assistant message that ends writes `data_agent.answer_completed` to `audit_events`, from the web chat and from the MCP `ask_question` tool alike (it is written where the message is finalised, `DataAgentService.updateAssistantMessage`). Meta: `chatId`, `messageId`, `ontologyId`, `mode`, `outcome` (`answer`, `clarification`, `cannot_answer`, `error`), routing `tier`, `llmCalls` and `durationMs`. Never the question, the answer, SQL or a value. Benchmark trial chats are not audited, and a failed audit write never fails the answer.
@@ -1549,6 +1561,7 @@ The owner of a chat can download the diagnostics of one answer or of the whole c
 
 LLM traces hold prompts, which can hold value-index values and result rows. The traces of Data Agent answers are not kept for ever: a daily job deletes them after `dataAgent.diagnostics.retentionDays` (default 90; `0` keeps everything; otherwise 7-3650), with `metadata.activity` of the same messages (DIAG.5, #519).
 
+- **Exemption.** A reviewer can keep the traces of one answer (off by default, audited, reversible; see "Answer reviews"). That answer keeps its traces and `metadata.activity` until then.
 - **What stays.** The answer text and the rest of the message metadata (including SQL and filter values) stay until the chat is deleted. Traces of semantic model runs and suggestions are not deleted by this job. Retention does not reach files that were already downloaded, or database backups.
 - **Audit.** A run that deleted rows writes `data_agent.traces_purged` with no actor and counts, the cut-off, the period, the batch count and `complete` only. Logs hold the same kind of figures, never a prompt, a response, a question or a message id.
 
