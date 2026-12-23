@@ -11,7 +11,7 @@ import type { OntologyDoctorSettings } from '../../common/schemas/settings.schem
 import { definitionOf } from '../../semantic-models/elements/element-document';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { hashSemanticModel, isOutOfDate } from '../../semantic-models/utils/semantic-model-hash';
-import { FULL_RESULTS_STALE, carryForward, relationshipsJudgedByFullRun } from './carry-forward';
+import { FULL_RESULTS_STALE, carryForward, inconclusiveChecksReplaced, relationshipsJudgedByFullRun } from './carry-forward';
 import { CatalogReader, type CatalogResult } from './catalog-reader.service';
 import { layerStatus, mergeCheckResults } from './checks/check-helpers';
 import {
@@ -27,7 +27,7 @@ import { runMetricDryRuns } from './checks/full/metric-dry-runs';
 import { runRelationshipProofs } from './checks/full/relationship-proofs';
 import { runVerifiedQueryDryRuns } from './checks/full/verified-query-dry-runs';
 import { expectedPhysicalCounts, graphLayerResult } from './checks/graph-checks';
-import { runModelChecks } from './checks/model-checks';
+import { STORED_CHECKS_NOT_RUN, runModelChecks } from './checks/model-checks';
 import { runOntologyChecks } from './checks/ontology-checks';
 import { runVerifiedQueryChecks } from './checks/verified-query-checks';
 import { runWarehouseChecks } from './checks/warehouse-checks';
@@ -35,9 +35,10 @@ import { buildDependencyIndex, type DependencyIndex } from './dependency-index';
 import { DoctorAcknowledgementService } from './doctor-acknowledgement.service';
 import { DoctorInputsService, dependencyInputOf, type DoctorInputs } from './doctor-inputs.service';
 import { DoctorRunStop, type DoctorProgress, type DoctorStageName, type DoctorTrigger } from './doctor-run.types';
-import type { DoctorCheckResult, DoctorLayer, DoctorLayerSummary, DoctorTier } from './doctor.types';
+import type { DoctorCheckResult, DoctorFindingCode, DoctorLayer, DoctorLayerSummary, DoctorTier } from './doctor.types';
 import type { RunFinding } from './prepare-findings';
 import { GraphCountReader } from './graph-count-reader.service';
+import { hasGapNote } from './verdict';
 
 /** What the `loading` stage read; the same for the whole run. */
 export interface DoctorRunSource {
@@ -238,7 +239,11 @@ export class DoctorPipeline {
       orphanWarnPercent,
     });
     ctx.relationshipsNotChecked = result.notChecked;
-    this.dropStoredChecks(ctx, new Set(result.judged));
+    this.dropNotRunNote(ctx);
+    this.dropStoredChecks(ctx, {
+      relationship_check_failed: new Set(result.judged),
+      relationship_check_inconclusive: new Set(result.examined),
+    });
     this.addResult(ctx, 'semantic_model', result);
   }
 
@@ -251,6 +256,7 @@ export class DoctorPipeline {
       known: knownFailures(ctx.findings).metrics,
       max: ctx.settings.full.maxMetrics,
     });
+    this.dropStoredChecks(ctx, { metric_check_inconclusive: new Set(result.examined) });
     this.addResult(ctx, 'semantic_model', result);
     ctx.findings.push(...examinationIncomplete('semantic_model', [ctx.relationshipsNotChecked, result.notChecked]));
   }
@@ -293,14 +299,22 @@ export class DoctorPipeline {
     return required(ctx.layers.get(layer) ?? null, `layer ${layer}`);
   }
 
-  /** Drops the stored failed checks of these relationships: a proof on the warehouse replaces them. */
-  private dropStoredChecks(ctx: DoctorRunContext, relationships: ReadonlySet<string>): void {
-    const kept = ctx.findings.filter((f) => f.code !== 'relationship_check_failed' || !relationships.has(f.subject.key));
+  /** The full examination tests what was never checked, and counts itself what it leaves out. */
+  private dropNotRunNote(ctx: DoctorRunContext): void {
+    const { notes = [], ...layer } = this.layerOf(ctx, 'semantic_model');
+    const kept = notes.filter((note) => !note.startsWith(`${STORED_CHECKS_NOT_RUN}:`));
+    ctx.layers.set('semantic_model', { ...layer, ...(kept.length > 0 ? { notes: kept } : {}) });
+  }
+
+  /** Drops the stored checks of these elements, by finding code: a test on the warehouse replaces them. */
+  private dropStoredChecks(ctx: DoctorRunContext, replaced: Partial<Record<DoctorFindingCode, ReadonlySet<string>>>): void {
+    const kept = ctx.findings.filter((f) => !replaced[f.code]?.has(f.subject.key));
     if (kept.length === ctx.findings.length) return;
     ctx.findings.splice(0, ctx.findings.length, ...kept);
     const layer = this.layerOf(ctx, 'semantic_model');
-    // Every note the semantic model checks set marks the layer incomplete
-    const status = layerStatus(kept.filter((f) => f.layer === 'semantic_model'), (layer.notes ?? []).length > 0);
+    // What the proofs left out has no finding until the metrics are done
+    const incomplete = hasGapNote(layer) || Object.keys(ctx.relationshipsNotChecked).length > 0;
+    const status = layerStatus(kept.filter((f) => f.layer === 'semantic_model'), incomplete);
     ctx.layers.set('semantic_model', { ...layer, status });
   }
 
@@ -323,7 +337,12 @@ export class DoctorPipeline {
       current: { model: inputs.semanticModel.model, verifiedQueries: inputs.verifiedQueries },
       isAcknowledged: (fingerprint) => acknowledged?.has(fingerprint) ?? false,
     });
-    this.dropStoredChecks(ctx, relationshipsJudgedByFullRun({ fullRun, findings, modelHash, elements: inputs.elements }));
+    if (!staleNote) this.dropNotRunNote(ctx);
+    const superseded = { fullRun, findings, modelHash, elements: inputs.elements };
+    this.dropStoredChecks(ctx, {
+      relationship_check_failed: relationshipsJudgedByFullRun(superseded),
+      ...inconclusiveChecksReplaced(superseded),
+    });
     ctx.findings.push(...carried);
     for (const layer of ['semantic_model', 'verified_queries'] as const) {
       const summary = this.layerOf(ctx, layer);

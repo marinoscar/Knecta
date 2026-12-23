@@ -170,6 +170,8 @@ const TREATMENTS: Readonly<Record<DoctorFindingCode, TreatmentRule>> = {
   computed_field_unresolved: onSubject('edit_field'),
   relationship_check_failed: onSubject('review_relationship'),
   metric_check_failed: onSubject('edit_metric'),
+  relationship_check_inconclusive: onSubject('review_relationship'),
+  metric_check_inconclusive: onSubject('edit_metric'),
 
   ontology_not_ready: always('rebuild_ontology'),
   ontology_out_of_date: always('rebuild_ontology'),

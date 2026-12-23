@@ -125,6 +125,31 @@ describe('treatmentSteps: per code', () => {
   });
 });
 
+describe('treatmentSteps: a stored check without a result', () => {
+  const first = (code: DoctorFindingCode, reason: string) => {
+    const metric = code === 'metric_check_inconclusive';
+    const f = finding({
+      code,
+      severity: 'inconclusive',
+      subject: metric ? { kind: 'metric', key: 'orders::net' } : { kind: 'relationship', key: 'o_to_c' },
+      evidence: { reason },
+      treatment: { action: metric ? 'edit_metric' : 'review_relationship', params: {}, alternatives: [] },
+    });
+    expect(ids(f)).toEqual(metric ? ['treat', 'rebuild', 'confirm'] : ['treat', 'confirm']);
+    return treatmentSteps(f)[0];
+  };
+
+  it('offers another check only when it can end differently', () => {
+    expect(first('relationship_check_inconclusive', 'timeout')).toMatchObject({ title: 'Review the relationship o_to_c', body: expect.stringMatching(/^Run its proof again/) });
+    for (const reason of ['no_rows', 'target_not_unique', 'no_decoy_columns']) {
+      expect(first('relationship_check_inconclusive', reason).body).toMatch(/^Its proof gives the same result until/);
+    }
+    expect(first('metric_check_inconclusive', 'dry_run_error')).toMatchObject({ title: 'Check the metric net again', body: 'Check it again on its screen, or correct its formula.' });
+    expect(first('metric_check_inconclusive', 'dry_run_not_built').body).toMatch(/gives the same result until its formula/);
+    expect(first('metric_check_inconclusive', 'dry_run_disabled').body).toMatch(/switches the dry run on\. A full examination tests it either way/);
+  });
+});
+
 describe('afterOptionsText', () => {
   const options = (...actions: TreatmentAction[]) =>
     finding({ treatment: { action: 'open_concept_mapping', params: {}, alternatives: actions.map((action) => ({ action, params: {} })) } });

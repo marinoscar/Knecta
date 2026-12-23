@@ -35,6 +35,15 @@ describe('retestOf', () => {
     expect(retestOf({ ...run, tier: 'full' }, proof)).toBe('layer_incomplete');
   });
 
+  it('does not call a stored check treated while some elements have none', () => {
+    const run = checkup({ layer: 'semantic_model', notes: ['stored_checks_not_run:2'] });
+    for (const code of ['relationship_check_failed', 'metric_check_failed', 'relationship_check_inconclusive', 'metric_check_inconclusive'] as const) {
+      expect(retestOf(run, { code, layer: 'semantic_model' })).toBe('not_checked');
+      expect(retestOf(checkup({ layer: 'semantic_model' }), { code, layer: 'semantic_model' })).toBe('tested');
+    }
+    expect(retestOf(run, { code: 'metric_unresolved', layer: 'semantic_model' })).toBe('tested');
+  });
+
   it('needs a full examination that finished for a full-examination finding', () => {
     expect(retestOf(checkup({ layer: 'semantic_model' }), proof)).toBe('needs_full');
     expect(retestOf(checkup({ layer: 'semantic_model' }, 'full'), proof)).toBe('tested');
@@ -47,6 +56,7 @@ describe('goneText', () => {
   it('names the check-up that confirms it', () => {
     expect(goneText('tested', 'column_removed')).toContain('The treatment worked');
     expect(goneText('needs_full', 'relationship_proof_failed')).toContain('Only a full examination confirms it.');
+    expect(goneText('not_checked', 'metric_check_failed')).toMatch(/not confirmed as treated.*A full examination tests them/);
     expect(goneText('layer_incomplete', 'relationship_proof_failed')).toContain('A full examination that examines the whole layer');
     expect(goneText('layer_incomplete', 'column_removed')).toContain('A check-up that examines the whole layer');
   });

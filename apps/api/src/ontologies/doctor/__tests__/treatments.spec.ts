@@ -80,6 +80,11 @@ const CASES: Record<DoctorFindingCode, [RawFinding, Treatment]> = {
     of('review_relationship', { relationship: 'orders_to_customers' }),
   ],
   metric_check_failed: [finding('metric_check_failed', metric), of('edit_metric', { metric: 'Revenue by region' })],
+  relationship_check_inconclusive: [
+    finding('relationship_check_inconclusive', relationship),
+    of('review_relationship', { relationship: 'orders_to_customers' }),
+  ],
+  metric_check_inconclusive: [finding('metric_check_inconclusive', metric), of('edit_metric', { metric: 'Revenue by region' })],
   ontology_not_ready: [finding('ontology_not_ready', doctorSubject.ontology()), of('rebuild_ontology')],
   ontology_out_of_date: [finding('ontology_out_of_date', doctorSubject.ontology()), of('rebuild_ontology')],
   concept_mapping_broken: [

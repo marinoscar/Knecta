@@ -203,9 +203,13 @@ export interface ExamineElementsInput<T> {
 /**
  * Examines the elements within the limits of the run. Rejects only when the run
  * itself ends. `judged` holds the positions of the elements the warehouse gave a
- * result for: positions, because an element can hold SQL.
+ * result for, and `examined` also those whose test ended inconclusive, which is
+ * every one that is not in `notChecked`. Positions, because an element can hold SQL.
  */
-export async function examineElements<T>(ctx: FullCheckContext, input: ExamineElementsInput<T>): Promise<FullCheckResult & { judged: number[] }> {
+export async function examineElements<T>(
+  ctx: FullCheckContext,
+  input: ExamineElementsInput<T>,
+): Promise<FullCheckResult & { judged: number[]; examined: number[] }> {
   const { gate } = ctx;
   const selected = input.elements.slice(0, Math.max(0, input.max));
   const notChecked: NotChecked = {};
@@ -215,7 +219,7 @@ export async function examineElements<T>(ctx: FullCheckContext, input: ExamineEl
   skip('over_limit', input.elements.length - selected.length);
 
   let done = 0;
-  const examined = await Promise.all(
+  const outcomes = await Promise.all(
     selected.map((element) =>
       gate.limit(async () => {
         try {
@@ -238,7 +242,8 @@ export async function examineElements<T>(ctx: FullCheckContext, input: ExamineEl
   let shown = false;
   const findings: RawFinding[] = [];
   const judged: number[] = [];
-  for (const [i, outcome] of examined.entries()) {
+  const examined: number[] = [];
+  for (const [i, outcome] of outcomes.entries()) {
     if ('notChecked' in outcome) {
       skip(outcome.notChecked);
     } else if (connectionLost && outcome.connectionFailed && shown) {
@@ -246,6 +251,7 @@ export async function examineElements<T>(ctx: FullCheckContext, input: ExamineEl
     } else {
       if (outcome.connectionFailed) shown = true;
       if (outcome.finding) findings.push(outcome.finding);
+      examined.push(i);
       if (outcome.finding?.severity !== 'inconclusive') judged.push(i);
     }
   }
@@ -253,6 +259,7 @@ export async function examineElements<T>(ctx: FullCheckContext, input: ExamineEl
     ...checkResult(input.layer, findings, { checked: judged.length, incomplete: Object.keys(notChecked).length > 0, notes: [] }),
     notChecked,
     judged,
+    examined,
   };
 }
 

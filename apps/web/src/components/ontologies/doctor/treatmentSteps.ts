@@ -42,6 +42,27 @@ function named(o: TreatmentOption, one: string, many: string, fallback: string |
 
 const dependents = (o: TreatmentOption) => Number(paramText(o, 'dependents') ?? 0) || 0;
 
+/**
+ * A stored check that ended without a result: checking again helps after a lost
+ * connection, a timeout or a denied permission, and not for the reasons here.
+ */
+const PROOF_REPEATS: ReadonlySet<string> = new Set(['no_rows', 'target_not_unique', 'dense_integer_keys', 'no_decoy_columns', 'unsupported_engine', 'column_missing']);
+const FORMULA_REPEATS: ReadonlySet<string> = new Set(['dry_run_not_built', 'no_expression', 'parse_error']);
+
+function storedProofBody(f: DoctorFinding): string {
+  const again = PROOF_REPEATS.has(String(f.evidence.reason))
+    ? 'Its proof gives the same result until the data or its columns change. Correct its columns, or keep it if you know the join is right.'
+    : 'Run its proof again, or keep it if you know the join is right.';
+  return `${again} If you keep it, the finding stays open; you can acknowledge it. After a correction, rebuild the ontology.`;
+}
+
+function storedMetricBody(f: DoctorFinding): string {
+  const reason = String(f.evidence.reason);
+  if (reason === 'dry_run_disabled') return 'Checking it again helps only after an administrator switches the dry run on. A full examination tests it either way.';
+  if (FORMULA_REPEATS.has(reason)) return 'Its check gives the same result until its formula, or a relationship it needs, is corrected. Then check it again on the same screen.';
+  return 'Check it again on its screen, or correct its formula.';
+}
+
 /** Title and explanation of an action as a step; the button follows them. */
 function actionText(o: TreatmentOption, f: DoctorFinding): Pick<TreatmentStep, 'title' | 'body'> {
   const field = named(o, 'field', 'fields', f.affects.fields[0]?.name ?? (f.subject.kind === 'field' ? f.subject.field : null));
@@ -65,6 +86,7 @@ function actionText(o: TreatmentOption, f: DoctorFinding): Pick<TreatmentStep, '
       return { title: `Correct ${field}`, body: 'Its formula has to name columns that exist.' };
     case 'edit_metric': {
       const key = paramText(o, 'metric') ?? (f.subject.kind === 'metric' ? f.subject.key : null);
+      if (f.code === 'metric_check_inconclusive') return { title: key ? `Check the metric ${metricName(key)} again` : 'Check the metric again', body: storedMetricBody(f) };
       return { title: key ? `Correct the metric ${metricName(key)}` : 'Correct the metric', body: 'Change its formula, then check it again on the same screen.' };
     }
     case 'edit_model':
@@ -78,7 +100,13 @@ function actionText(o: TreatmentOption, f: DoctorFinding): Pick<TreatmentStep, '
       return { title: paramList(o, 'tables').length === 1 ? 'Add the new table' : 'Add the new tables', body: 'Do this if the business needs questions about it.' };
     case 'review_relationship': {
       const key = paramText(o, 'relationship') ?? (f.subject.kind === 'relationship' ? f.subject.key : null);
-      return { title: key ? `Review the relationship ${key}` : 'Review the relationship', body: 'Keep it and accept the caveat, correct its columns, or ask the data owner about the rows. After a correction, rebuild the ontology.' };
+      return {
+        title: key ? `Review the relationship ${key}` : 'Review the relationship',
+        body:
+          f.code === 'relationship_check_inconclusive'
+            ? storedProofBody(f)
+            : 'Keep it and accept the caveat, correct its columns, or ask the data owner about the rows. After a correction, rebuild the ontology.',
+      };
     }
     case 'rebuild_ontology':
       return { title: 'Rebuild the ontology', body: 'It is built again from the semantic model. Chats, preferences and business concepts are kept.' };

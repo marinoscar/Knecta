@@ -139,3 +139,33 @@ export function relationshipsJudgedByFullRun({ fullRun, findings, modelHash, ele
       .map((e) => e.key),
   );
 }
+
+/** Codes of a stored check without a result, by the kind of element it is on. */
+const INCONCLUSIVE_CHECK = { relationship: 'relationship_check_inconclusive', metric: 'metric_check_inconclusive' } as const;
+
+export type InconclusiveChecks = Record<(typeof INCONCLUSIVE_CHECK)[keyof typeof INCONCLUSIVE_CHECK], Set<string>>;
+
+/**
+ * Elements whose stored check without a result (#627) the last full examination
+ * replaced. It repeats that finding for every element it did not reach, so one
+ * it does not list was tested:
+ *
+ * - It reported the element, whatever it found: one finding is enough, and a
+ *   later check without a result adds nothing to it.
+ * - The element passed: that counts only when the row did not change since.
+ */
+export function inconclusiveChecksReplaced({ fullRun, findings, modelHash, elements }: SupersededInput): InconclusiveChecks {
+  const replaced = (kind: keyof typeof INCONCLUSIVE_CHECK): Set<string> => {
+    if (!fullRun || fullRun.modelHash !== modelHash) return new Set();
+    const ofKind = findings.filter((f) => f.subject.kind === kind);
+    const notReached = new Set(ofKind.filter((f) => f.code === INCONCLUSIVE_CHECK[kind]).map((f) => f.subject.key));
+    const reported = new Set(ofKind.filter((f) => FINDING_CATALOGUE[f.code]?.tier === 'full').map((f) => f.subject.key));
+    const seenUntil = (fullRun.startedAt ?? fullRun.finishedAt).getTime();
+    return new Set(
+      elements
+        .filter((e) => e.kind === kind && !notReached.has(e.key) && (reported.has(e.key) || e.updatedAt.getTime() <= seenUntil))
+        .map((e) => e.key),
+    );
+  };
+  return { relationship_check_inconclusive: replaced('relationship'), metric_check_inconclusive: replaced('metric') };
+}

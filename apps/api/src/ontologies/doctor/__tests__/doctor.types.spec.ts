@@ -22,6 +22,8 @@ const EXPECTED: Record<string, [FindingCatalogueEntry['layer'], FindingCatalogue
   computed_field_unresolved: ['semantic_model', 'breaking', 'quick'],
   relationship_check_failed: ['semantic_model', 'degraded', 'quick'],
   metric_check_failed: ['semantic_model', 'degraded', 'quick'],
+  relationship_check_inconclusive: ['semantic_model', 'inconclusive', 'quick'],
+  metric_check_inconclusive: ['semantic_model', 'inconclusive', 'quick'],
   ontology_not_ready: ['business_ontology', 'breaking', 'quick'],
   ontology_out_of_date: ['business_ontology', 'degraded', 'quick'],
   concept_mapping_broken: ['business_ontology', 'breaking', 'quick'],

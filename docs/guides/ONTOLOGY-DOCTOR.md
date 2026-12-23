@@ -36,7 +36,7 @@ A check-up looks at four layers:
 | Layer | What it checks |
 |---|---|
 | **Source warehouse** | Do the tables and columns of the model still exist, with a compatible type, and can Knecta read them? Are there new ones? |
-| **Semantic model** | Is the model valid? Do formulas and computed fields name things that exist? Did a relationship or metric fail its last check? |
+| **Semantic model** | Is the model valid? Do formulas and computed fields name things that exist? Did a relationship or metric fail its last check, or did that check end without a result? |
 | **Business ontology** | Is the graph built and current with the model, and do concept mappings still point at fields that exist? |
 | **Verified queries** | Do active queries use tables and columns that exist? |
 
@@ -53,6 +53,8 @@ There are two kinds:
 A quick check-up keeps the results of the last full examination while the semantic model has not changed. Such a finding says "Found by the full examination on" and the date.
 
 A check-up runs in the background. You can leave the page, or **Cancel** it. One runs at a time for each ontology.
+
+The **Semantic model** card of a quick check-up may say that some relationships and metrics have never been checked. That does not change the verdict; a full examination tests them.
 
 ## Read the diagnosis
 
@@ -97,6 +99,7 @@ The Doctor recommends a treatment for each finding. Its button takes you to the 
 | New tables or columns | Add the tables, or regenerate the dataset. Nothing is added by itself |
 | A relationship fails or has rows without a match | Review the relationship |
 | A metric or computed field does not run | Edit its formula |
+| The last check of a relationship or metric ended without a result | Check it again on its screen, or run a full examination. Keep the relationship if you know the join is right |
 | The model is not valid | Open the semantic model and correct it |
 | A concept mapping points at something gone | Open the concept mapping |
 | A verified query will fail or is disabled | Edit or validate the verified query |

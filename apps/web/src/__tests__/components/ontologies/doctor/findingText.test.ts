@@ -46,6 +46,8 @@ const EXPECTED: Record<DoctorFindingCode, { subject: DoctorSubject; title: strin
   computed_field_unresolved: { subject: field, title: 'Calculated field orders.total uses something that does not exist' },
   relationship_check_failed: { subject: relationship, title: 'Relationship orders_to_customers failed its last proof' },
   metric_check_failed: { subject: metric, title: 'Metric net_revenue failed its last check' },
+  relationship_check_inconclusive: { subject: relationship, title: 'Relationship orders_to_customers could not be proved' },
+  metric_check_inconclusive: { subject: metric, title: 'Metric net_revenue could not be checked' },
   ontology_not_ready: { subject: ontology, title: 'The ontology was not built' },
   ontology_out_of_date: { subject: ontology, title: 'The ontology is older than its semantic model' },
   concept_mapping_broken: { subject: concept, title: 'Concept Customer points to data that is not there' },
@@ -191,6 +193,17 @@ describe('treatmentText', () => {
     expect(treatmentText({ action: 'grant_read_access', params: { statement: 'GRANT SELECT ON t TO knecta;' } }, f)).not.toContain('<role>');
   });
 
+  it('asks for another check of what ended without a result', () => {
+    const f = finding({ code: 'relationship_check_inconclusive', severity: 'inconclusive', subject: relationship, evidence: { reason: 'no_rows' } });
+    expect(findingText(f).sentence).toBe(
+      'Its last check ended without a result, so it is not reported as healthy. No row of the source table has a value in the joined columns.',
+    );
+    expect(treatmentText({ action: 'review_relationship', params: {} }, f)).toBe('Review the relationship: run its proof again, or keep it if you know the join is right.');
+    expect(treatmentText({ action: 'edit_metric', params: {} }, { ...f, code: 'metric_check_inconclusive', subject: metric })).toBe(
+      'Open the metric and check it again, or correct its formula.',
+    );
+  });
+
   it('does not say that no treatment is needed for a problem', () => {
     expect(treatmentText({ action: 'none', params: {} }, finding({ severity: 'breaking' }))).toBe('No treatment is recommended yet.');
     expect(treatmentText({ action: 'none', params: {} }, finding({ code: 'catalog_unsupported_engine', severity: 'inconclusive' }))).toContain('by hand');
@@ -242,7 +255,7 @@ describe('other words', () => {
     const codes = [
       'schemas_not_listed', 'dataset_without_table', 'types_not_compared', 'computed_fields_not_compared', 'ontology_building',
       'build_state_unknown', 'mappings_not_checked', 'graph_check_skipped', 'queries_catalog_unread', 'queries_sql_unread',
-      'queries_not_compared', 'full_results_stale', 'some_new_note',
+      'queries_not_compared', 'full_results_stale', 'stored_checks_not_run', 'some_new_note',
     ];
     for (const code of codes) {
       for (const note of [code, `${code}:1`, `${code}:3`]) {
@@ -252,6 +265,8 @@ describe('other words', () => {
     }
     expect(layerNoteText('dataset_without_table:1')).toBe('1 dataset was not compared: the source is not a single table.');
     expect(layerNoteText('queries_sql_unread:3')).toBe('3 verified queries were not checked: the SQL could not be read.');
+    expect(layerNoteText('stored_checks_not_run:1')).toBe('1 relationship or metric has never been checked. A full examination tests it.');
+    expect(layerNoteText('stored_checks_not_run:12')).toBe('12 relationships and metrics have never been checked. A full examination tests them.');
     expect(layerNoteText('some_new_note:2')).toBe('Some new note: 2.');
     expect(layerNoteText('Fields with no stored type: 2')).toBe('Fields with no stored type: 2.');
     for (const code of ['timeout', 'interrupted', 'internal_error', 'model_unreadable']) {
@@ -282,6 +297,9 @@ describe('reason codes of the full examination', () => {
     ['metric_dry_run_failed', 'column_missing', 'A column it names does not exist.'],
     ['metric_dry_run_failed', 'no_join_path', 'The datasets it uses are not joined by relationships of the model.'],
     ['metric_dry_run_failed', 'dry_run_failed', 'The dry run on the warehouse failed.'],
+    ['relationship_check_inconclusive', 'target_not_unique', 'The target columns are not unique, so the join can repeat rows.'],
+    ['metric_check_inconclusive', 'dry_run_disabled', 'The dry run is switched off in the settings.'],
+    ['metric_check_inconclusive', 'dry_run_unavailable', 'No warehouse connection was available for the dry run.'],
     ['metric_dry_run_inconclusive', 'no_expression', 'It has no formula to run.'],
     ['metric_dry_run_inconclusive', 'parse_error', 'Its expression cannot be read.'],
     ['metric_dry_run_inconclusive', 'dry_run_error', 'The dry run did not finish.'],

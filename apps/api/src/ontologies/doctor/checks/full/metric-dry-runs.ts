@@ -50,12 +50,14 @@ type Inconclusive = Extract<DryRunVerdict, { status: 'inconclusive' }>;
 
 const inconclusive = (evidence: DoctorEvidence, connectionFailed = false): Inconclusive => ({ status: 'inconclusive', connectionFailed, evidence });
 
-export function runMetricDryRuns(ctx: FullCheckContext, input: MetricDryRunInput): Promise<FullCheckResult> {
+/** `examined`: keys of the metrics whose test ran, also without a result. */
+export async function runMetricDryRuns(ctx: FullCheckContext, input: MetricDryRunInput): Promise<FullCheckResult & { examined: string[] }> {
   const { connectionId, databaseName, databaseType } = ctx.warehouse;
+  const elements = elementsToExamine(input.model, input.elements, 'metric', input.known);
 
-  return examineElements(ctx, {
+  const result = await examineElements(ctx, {
     layer: 'semantic_model',
-    elements: elementsToExamine(input.model, input.elements, 'metric', input.known),
+    elements,
     max: input.max,
     examine: async ({ element }, watched): Promise<ElementOutcome> => {
       const verdict = await judge(element.name, element.fragment, element.dataset, watched);
@@ -70,6 +72,7 @@ export function runMetricDryRuns(ctx: FullCheckContext, input: MetricDryRunInput
       return { finding: { ...base, code: 'metric_dry_run_failed', severity } };
     },
   });
+  return { ...result, examined: result.examined.map((i) => elements[i].element.key) };
 
   async function judge(name: string, fragment: Record<string, unknown>, dataset: string | undefined, watched: WatchedWarehouse): Promise<DryRunVerdict> {
     const proposal = metricProposalFromFragment(name, fragment, databaseType);

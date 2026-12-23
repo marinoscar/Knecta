@@ -81,6 +81,8 @@ export const LAYER_OF: Record<DoctorFindingCode, DoctorLayer> = {
   computed_field_unresolved: 'semantic_model',
   relationship_check_failed: 'semantic_model',
   metric_check_failed: 'semantic_model',
+  relationship_check_inconclusive: 'semantic_model',
+  metric_check_inconclusive: 'semantic_model',
   ontology_not_ready: 'business_ontology',
   ontology_out_of_date: 'business_ontology',
   concept_mapping_broken: 'business_ontology',
