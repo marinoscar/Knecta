@@ -3011,21 +3011,21 @@ All routes are under `/ontologies/{id}/doctor`. Responses use the usual `{ data 
   "affectedConcepts": 1
 }
 ```
-`status` is `queued`, `running`, `completed`, `failed` or `cancelled`. `verdict` is `healthy`, `needs_attention`, `needs_treatment`, or `null` for a run without a result. `errorCode` of a failed run is `timeout`, `interrupted`, `model_unreadable` or `internal_error`. A layer may carry `notes` (codes such as `types_not_compared:3`).
+`status` is `queued`, `running`, `completed`, `failed` or `cancelled`. `verdict` is `healthy`, `needs_attention`, `needs_treatment`, or `null` for a run without a result. `errorCode` of a failed run is `timeout`, `interrupted`, `model_unreadable` or `internal_error`. A layer may carry `notes` (codes such as `types_not_compared:3`, or `full_results_stale` when the model changed since the last full examination).
 
 #### GET /ontologies/{id}/doctor
 **Permission:** `ontologies:read`
 
-**Response (200):** `{ enabled, latest, previousFailure, live }`. `latest` is the latest completed run or `null`. `previousFailure` is `{ runId, errorCode, finishedAt }` when the newest ended run failed, else `null`. `live` is `{ runId, tier, trigger, status, progress, startedAt }` for the queued or running run, else `null`. `progress` is `{ stage, done, total }` or `null` before the first stage.
+**Response (200):** `{ enabled, latest, previousFailure, live }`. `latest` is the latest completed run or `null`. `previousFailure` is `{ runId, errorCode, finishedAt }` when the newest ended run failed, else `null`. `live` is `{ runId, tier, trigger, status, progress, startedAt }` for the queued or running run, else `null`. `progress` is `{ stage, done, total }` or `null` before the first stage; in the warehouse stages of a full examination `done` counts their elements, and `total` is 0 until it is known.
 
 #### POST /ontologies/{id}/doctor/runs
 Start a check-up in the background. **Permission:** `ontologies:write`
 
-**Request Body (optional):** `{ "tier": "quick" }` (default `quick`).
+**Request Body (optional):** `{ "tier": "quick" }` or `{ "tier": "full" }` (default `quick`). The quick check-up runs no query on warehouse data. The full examination also proves the relationships and dry-runs the metrics and active verified queries, with read-only queries that use the warehouse's compute.
 
 **Response (202):** `{ "runId": "uuid", "status": "queued" }`. Poll the run until it is `completed`, `failed` or `cancelled`.
 
-**Error Cases:** 400 `TIER_NOT_AVAILABLE` (`tier: "full"`), 403 `DOCTOR_DISABLED` or missing permission, 404 ontology not found, 409 `DOCTOR_RUNNING` or `ONTOLOGY_BUILDING`.
+**Error Cases:** 400 unknown tier, 403 `DOCTOR_DISABLED` or missing permission, 404 ontology not found, 409 `DOCTOR_RUNNING` or `ONTOLOGY_BUILDING`.
 
 #### GET /ontologies/{id}/doctor/runs
 **Permission:** `ontologies:read`. Query: `page` (default 1), `pageSize` (default 50, at most 100).
@@ -3071,6 +3071,8 @@ Start a check-up in the background. **Permission:** `ontologies:write`
   "foldedCount": 2
 }
 ```
+
+`carriedFromRunId` and `carriedFromCheckedAt` are set on a finding that a quick check-up kept from the last full examination: that run and its date. `carriedFromRunId` is `null` once that run is deleted; the date stays.
 
 404 run not found.
 
@@ -4306,7 +4308,6 @@ Audit: `auth.password_sign_in_switched` (`enabled`, `previous`), when the value 
 | `DOMAIN_UNCHANGED` | 400 | `domains/rename` with the same name twice |
 | `LLM_NOT_CONFIGURED` | 409 | `domains/suggest` needs a model call and no LLM provider is configured |
 | `RATE_LIMITED` | 429 | More than 10 domain suggestions a minute by one user; `details.retryAfterSeconds` |
-| `TIER_NOT_AVAILABLE` | 400 | Ontology Doctor: the full examination is not available |
 | `DOCTOR_DISABLED` | 403 | `ontologyDoctor.enabled` is off in the system settings |
 | `ONTOLOGY_BUILDING` | 409 | The ontology is being built (check-up start, ontology delete) |
 | `DOCTOR_RUNNING` | 409 | A check-up of the ontology is already queued or running |
