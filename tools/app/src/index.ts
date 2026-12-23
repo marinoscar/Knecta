@@ -14,6 +14,7 @@ import { registerStorageCommands } from './commands/storage.js';
 import { registerSyncCommands } from './commands/sync.js';
 import { registerBenchmarkCommands } from './commands/benchmarks.js';
 import { registerDataAgentCommands } from './commands/data-agent.js';
+import { registerDoctorCommands } from './commands/doctor.js';
 import { showMainMenu } from './interactive/main-menu.js';
 import { helpBanner, isColorEnabled, isTopLevelHelp } from './utils/brand.js';
 import { cliVersion } from './utils/output.js';
@@ -53,6 +54,7 @@ registerStorageCommands(program);
 registerSyncCommands(program);
 registerBenchmarkCommands(program);
 registerDataAgentCommands(program);
+registerDoctorCommands(program);
 
 // Add help examples
 program.addHelpText(
@@ -118,6 +120,13 @@ Examples:
     $ app data-agent diagnostics chat <chatId> --out chat.jsonl
     $ app data-agent diagnostics list --ontology <id> --outcome error
     $ app data-agent diagnostics export --ontology <id> --from 2026-01-01
+
+  Ontology Doctor:
+    $ app doctor run --ontology <id> --wait  # Check-up; exit 1 on a breaking finding
+    $ app doctor run --ontology <id> --full --wait --fail-on degraded
+    $ app doctor status --ontology <id>      # Latest verdict, next check-up
+    $ app doctor history --ontology <id>
+    $ app doctor report --ontology <id> --format md --out report.md
 
   Interactive:
     $ app                    # Launch interactive menu
