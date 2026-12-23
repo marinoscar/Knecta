@@ -1,4 +1,11 @@
-import type { AuthSettings, BenchmarksSettings, DataAgentSettings, McpSettings, SemanticModelSettings } from '../schemas/settings.schema';
+import type {
+  AuthSettings,
+  BenchmarksSettings,
+  DataAgentSettings,
+  McpSettings,
+  OntologyDoctorSettings,
+  SemanticModelSettings,
+} from '../schemas/settings.schema';
 import { AgentPhasesConfig, SemanticModelPhasesConfig } from './agent-phases';
 
 // =============================================================================
@@ -72,6 +79,7 @@ export interface SystemSettingsValue {
   benchmarks?: BenchmarksSettings;
   auth?: AuthSettings;
   semanticModel?: SemanticModelSettings;
+  ontologyDoctor?: OntologyDoctorSettings;
 }
 
 /**

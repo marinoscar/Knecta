@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { LlmService } from '../llm/llm.service';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
-import { hashSemanticModel } from '../semantic-models/utils/semantic-model-hash';
+import { isOutOfDate } from '../semantic-models/utils/semantic-model-hash';
 import { deriveLastAnswer } from '../data-agent/utils/derive-last-answer';
 import { PERMISSIONS, PermissionName } from '../common/constants/roles.constants';
 import { RequestUser } from '../auth/interfaces/authenticated-user.interface';
@@ -467,10 +467,7 @@ function iso(value: Date | string | null | undefined): string | null {
   return value ? new Date(value).toISOString() : null;
 }
 
-/** Same rule as the benchmarks' "ontology out of date": no recorded hash is never out of date. */
-export function isOutOfDate(sourceModelHash: string | null, model: unknown): boolean {
-  return !!sourceModelHash && sourceModelHash !== hashSemanticModel(model ?? null);
-}
+export { isOutOfDate };
 
 /**
  * Counts of a semantic model run's stored progress (`completedTables`,

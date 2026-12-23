@@ -23,7 +23,7 @@ export interface DoctorLayerSummary {
   status: DoctorLayerStatus;
   /** How many things were really checked (tables, elements, concepts, queries). */
   checked: number;
-  /** Codes or short sentences for the reader; never a data value, SQL or question text. */
+  /** Codes, `code` or `code:<count>`; never a name, a data value, SQL or question text. */
   notes?: string[];
 }
 
@@ -239,7 +239,7 @@ export interface DoctorCheckResult {
 /** A finding as it is stored and returned. */
 export interface DoctorFinding extends RawFinding {
   id: string;
-  /** sha256(code + '|' + subject.key), stable across runs. */
+  /** sha256(code + '|' + subject.kind + ':' + subject.key), stable across runs. */
   fingerprint: string;
   /** Fingerprint of the root finding that explains this one (folded). */
   causedBy: string | null;

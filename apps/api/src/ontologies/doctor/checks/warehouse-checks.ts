@@ -1,0 +1,252 @@
+/**
+ * OD.4 (#572): the source warehouse layer of a check-up, from the live catalog
+ * and the stored model. Pure: `CatalogReader` did the reading. Names, types,
+ * counts and codes only. Design record: docs/research/ontology-doctor.md, 6.3,
+ * 6.5 and 6.6.
+ */
+import type { ColumnInfo } from '../../../connections/drivers/driver.interface';
+import { TypeChange, classifyTypeChange, columnTypeLabel, isSameType } from '../../../semantic-models/catalog/type-compatibility';
+import { definitionOf } from '../../../semantic-models/elements/element-document';
+import { knectaValue } from '../../../semantic-models/agent/osi/knecta-extensions';
+import { fieldColumn } from '../../../semantic-models/regeneration/merge-regeneration';
+import { schemaTableOf } from '../../../semantic-models/regeneration/regeneration-types';
+import { computeSchemaDrift, modelTables } from '../../../semantic-models/regeneration/schema-drift';
+import { CatalogResult, isHiddenColumn } from '../catalog-reader.service';
+import type { DependencyIndex } from '../dependency-index';
+import {
+  DoctorCheckResult,
+  DoctorEvidence,
+  DoctorFindingCode,
+  DoctorSeverity,
+  DoctorSubject,
+  Affects,
+  RawFinding,
+  doctorSubject,
+  emptyAffects,
+} from '../doctor.types';
+import { modelColumnsByTable, renameCandidates } from '../rename-candidates';
+import { checkResult, firstNames, mergeAffects, sortedNames } from './check-helpers';
+
+export interface WarehouseCheckInput {
+  /** The stored document; never changed. */
+  model: unknown;
+  catalog: CatalogResult;
+  index: DependencyIndex;
+  /** The setting `ontologyDoctor.renameSuggestion.enabled`. */
+  renameSuggestion: boolean;
+}
+
+interface ModelTable {
+  /** The source as the model writes it. */
+  source: string;
+  datasets: string[];
+}
+
+const SEVERITY_OF_CHANGE: Record<TypeChange, DoctorSeverity> = { breaking: 'breaking', unknown: 'degraded', compatible: 'info' };
+/** The worst first, for a column that several fields read. */
+const CHANGES: readonly TypeChange[] = ['breaking', 'unknown', 'compatible'];
+
+/** The model's tables by `schema.table` in lower case. */
+function tablesOfModel(doc: unknown): Map<string, ModelTable> {
+  const out = new Map<string, ModelTable>();
+  const datasets: unknown = definitionOf(doc)?.datasets;
+  for (const ds of Array.isArray(datasets) ? datasets : []) {
+    const key = schemaTableOf(ds?.source);
+    if (typeof ds?.name !== 'string' || !key.includes('.')) continue;
+    const table = out.get(key);
+    if (table) table.datasets.push(ds.name);
+    else out.set(key, { source: ds.source, datasets: [ds.name] });
+  }
+  return out;
+}
+
+/** A source column that a computed field's expression names. */
+interface ComputedReference {
+  /** The dataset and table the column belongs to; the field may stand in another dataset. */
+  dataset: string;
+  table: string;
+  /** Lower case. */
+  column: string;
+  /** Key of the computed field. */
+  field: string;
+}
+
+function computedReferences(doc: unknown, index: DependencyIndex): ComputedReference[] {
+  const tables = modelTables(doc);
+  const tableOf = new Map(tables.map((t) => [t.dataset, t.table]));
+  const out: ComputedReference[] = [];
+  for (const t of tables) {
+    for (const f of t.fields) {
+      if (fieldColumn(f)) continue;
+      for (const c of index.referencesOfComputedField(t.dataset, String(f.name))?.columns ?? []) {
+        const table = tableOf.get(c.dataset);
+        if (table) out.push({ dataset: c.dataset, table, column: c.column.toLowerCase(), field: `${t.dataset}.${f.name}` });
+      }
+    }
+  }
+  return out;
+}
+
+export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: WarehouseCheckInput): DoctorCheckResult {
+  const findings: RawFinding[] = [];
+  const add = (
+    code: DoctorFindingCode,
+    severity: DoctorSeverity,
+    subject: DoctorSubject,
+    evidence: DoctorEvidence,
+    affects: Affects = emptyAffects(),
+    concepts: string[] = index.conceptsOf(subject),
+  ) => findings.push({ code, severity, layer: 'warehouse', subject, concepts, affects, evidence });
+
+  if (!catalog.engineSupported) {
+    add('catalog_unsupported_engine', 'inconclusive', doctorSubject.ontology(), {});
+    return checkResult('warehouse', findings, { checked: 0, incomplete: true, notes: [] });
+  }
+  if (!catalog.connectionAvailable) {
+    add('connection_unavailable', 'inconclusive', doctorSubject.ontology(), { reason: catalog.connectionReason ?? 'connection_failed' });
+    return checkResult('warehouse', findings, { checked: 0, incomplete: true, notes: [] });
+  }
+
+  const tables = tablesOfModel(model);
+  const usedColumns = modelColumnsByTable(model);
+  const computed = computedReferences(model, index);
+  const computedColumns = new Map<string, Set<string>>();
+  for (const c of computed) computedColumns.set(c.table, (computedColumns.get(c.table) ?? new Set<string>()).add(c.column));
+  const drift = computeSchemaDrift(model, catalog.drift);
+
+  // Tables: one finding per table, also when several datasets read it
+  const addTable = (code: DoctorFindingCode, severity: DoctorSeverity, key: string, evidence: DoctorEvidence, affects?: Affects) => {
+    const table = tables.get(key);
+    if (!table) return;
+    add(
+      code,
+      severity,
+      doctorSubject.table(table.source, table.datasets[0]),
+      { ...evidence, datasets: sortedNames(table.datasets) },
+      affects ?? mergeAffects(table.datasets.map((d) => index.impactOfDataset(d))),
+      sortedNames(table.datasets.flatMap((d) => index.conceptsOf(doctorSubject.dataset(d)))),
+    );
+  };
+  for (const key of catalog.missingTables) addTable('table_removed', 'breaking', key, { existenceConfirmed: catalog.missingIsCertain });
+  for (const { source, reason } of catalog.unreadable) addTable('table_unreadable', 'inconclusive', source, { reason });
+
+  // Columns that exist and the login may not read: not removed, not checked
+  for (const [key, hidden] of catalog.hiddenColumns) {
+    const used = hidden.filter((c) => usedColumns.get(key)?.has(c.toLowerCase()) || computedColumns.get(key)?.has(c.toLowerCase()));
+    if (used.length === 0) continue;
+    const datasets = tables.get(key)?.datasets ?? [];
+    addTable(
+      'table_unreadable',
+      'inconclusive',
+      key,
+      { reason: 'permission_denied', partial: true, count: used.length, hiddenColumns: firstNames(used) },
+      mergeAffects(datasets.flatMap((d) => used.map((c) => index.impactOfColumn(d, c)))),
+    );
+  }
+
+  // Columns: one finding per dataset and column, also when several fields read it
+  const sourceOf = (table: string) => tables.get(table)?.source ?? table;
+  const candidatesOfTable = new Map<string, Set<string>>();
+
+  const storedTypes = new Map<string, string | null>();
+  let untyped = 0;
+  for (const t of modelTables(model)) {
+    const live = catalog.tables.get(t.table);
+    if (!live) continue;
+    const names = new Set(live.map((c) => c.name.toLowerCase()));
+    for (const f of t.fields) {
+      const column = fieldColumn(f);
+      if (!column) continue;
+      const stored = knectaValue(f, 'data_type');
+      const type = typeof stored === 'string' && stored.trim() !== '' ? stored : null;
+      const key = `${t.dataset}\u0000${column}`;
+      storedTypes.set(key, storedTypes.get(key) ?? type);
+      if (!type && names.has(column)) untyped += 1;
+    }
+  }
+
+  const removed = new Map<string, { dataset: string; table: string; column: string; fields: string[] }>();
+  // The drift compares plain fields only; a column that just a computed field reads is a root cause too
+  const liveNames = new Map([...catalog.tables].map(([table, columns]) => [table, new Set(columns.map((c) => c.name.toLowerCase()))]));
+  const goneComputed = computed.filter((c) => liveNames.get(c.table)?.has(c.column) === false);
+  for (const r of [...drift.removedColumns, ...goneComputed]) {
+    if (isHiddenColumn(catalog, r.table, r.column)) continue;
+    const key = `${r.dataset}\u0000${r.column}`;
+    const at = removed.get(key);
+    if (at) at.fields.push(r.field);
+    else removed.set(key, { dataset: r.dataset, table: r.table, column: r.column, fields: [r.field] });
+  }
+  for (const [key, r] of removed) {
+    const evidence: DoctorEvidence = { fields: sortedNames(r.fields) };
+    const type = storedTypes.get(key);
+    if (type) evidence.storedType = type.trim().toLowerCase();
+    if (renameSuggestion) {
+      const candidates = renameCandidates({ column: r.column, dataType: type }, catalog.tables.get(r.table) ?? [], usedColumns.get(r.table) ?? new Set());
+      evidence.renameCandidates = candidates;
+      const names = candidatesOfTable.get(r.table) ?? new Set<string>();
+      candidates.forEach((c) => names.add(c));
+      candidatesOfTable.set(r.table, names);
+    }
+    add('column_removed', 'breaking', doctorSubject.column(r.dataset, r.column, sourceOf(r.table)), evidence, index.impactOfColumn(r.dataset, r.column));
+  }
+
+  const changed = new Map<string, { dataset: string; table: string; column: string; live: ColumnInfo; change: TypeChange; from: string; fields: string[] }>();
+  for (const c of drift.changedTypes) {
+    const live = catalog.tables.get(c.table)?.find((x) => x.name.toLowerCase() === c.column);
+    if (!live) continue;
+    const change = classifyTypeChange(c.modelType, live);
+    if (isSameType(c.modelType, live)) continue;
+    const key = `${c.dataset}\u0000${c.column}`;
+    const at = changed.get(key);
+    if (!at) {
+      changed.set(key, { dataset: c.dataset, table: c.table, column: c.column, live, change, from: c.modelType, fields: [c.field] });
+      continue;
+    }
+    at.fields.push(c.field);
+    if (CHANGES.indexOf(change) < CHANGES.indexOf(at.change)) Object.assign(at, { change, from: c.modelType });
+  }
+  for (const c of changed.values()) {
+    add(
+      'column_type_changed',
+      SEVERITY_OF_CHANGE[c.change],
+      doctorSubject.column(c.dataset, c.column, sourceOf(c.table)),
+      { fields: sortedNames(c.fields), storedType: c.from, liveType: columnTypeLabel(c.live), change: c.change },
+      index.impactOfColumn(c.dataset, c.column),
+    );
+  }
+
+  // New tables per schema and new columns per dataset: one finding each, with a count
+  const newTables = new Map<string, string[]>();
+  for (const t of drift.newTables) {
+    const schema = t.table.split('.')[0];
+    const names = newTables.get(schema);
+    if (names) names.push(t.table);
+    else newTables.set(schema, [t.table]);
+  }
+  for (const [schema, names] of newTables) {
+    add('new_table', 'info', doctorSubject.table(`${schema}.*`), { count: names.length, tables: firstNames(names) }, emptyAffects(), []);
+  }
+  const newColumns = new Map<string, string[]>();
+  for (const c of drift.newColumns) {
+    const name = c.column.toLowerCase();
+    // Known through another dataset or a computed field, or the likely new name of a removed column
+    if (usedColumns.get(c.table)?.has(name) || computedColumns.get(c.table)?.has(name) || candidatesOfTable.get(c.table)?.has(c.column)) continue;
+    const names = newColumns.get(c.dataset);
+    if (names) names.push(c.column);
+    else newColumns.set(c.dataset, [c.column]);
+  }
+  for (const [dataset, names] of newColumns) {
+    add('new_column', 'info', doctorSubject.dataset(dataset), { count: names.length, columns: firstNames(names) });
+  }
+
+  const notes: string[] = [];
+  const { unreadableSchemas, datasetsWithoutTable } = catalog;
+  if (unreadableSchemas.length > 0) notes.push(`schemas_not_listed:${unreadableSchemas.length}`);
+  if (datasetsWithoutTable.length > 0) notes.push(`dataset_without_table:${datasetsWithoutTable.length}`);
+  if (untyped > 0) notes.push(`types_not_compared:${untyped}`);
+  return checkResult('warehouse', findings, {
+    checked: catalog.tables.size + (catalog.missingIsCertain ? catalog.missingTables.length : 0),
+    incomplete: unreadableSchemas.length > 0 || datasetsWithoutTable.length > 0,
+    notes,
+  });
+}

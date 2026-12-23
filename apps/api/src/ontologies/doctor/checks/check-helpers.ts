@@ -1,0 +1,62 @@
+/** Shared by the Ontology Doctor's check modules (OD.4, #572). Pure. */
+import { DoctorCheckResult, DoctorSeverity, DoctorLayer, DoctorLayerStatus, RawFinding, Affects, Ref, emptyAffects } from '../doctor.types';
+
+/** Names an evidence list holds at most; the count beside it is always the full one. */
+export const MAX_EVIDENCE_NAMES = 50;
+
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+export const sortedNames = (names: Iterable<string>): string[] => [...new Set(names)].sort(byText);
+
+export const firstNames = (names: Iterable<string>): string[] => sortedNames(names).slice(0, MAX_EVIDENCE_NAMES);
+
+/** The union of several impacts, deduplicated and sorted by key. */
+export function mergeAffects(all: readonly Affects[]): Affects {
+  if (all.length === 1) return all[0];
+  const out = emptyAffects();
+  for (const list of Object.keys(out) as (keyof Affects)[]) {
+    const refs = new Map<string, Ref>();
+    for (const affects of all) for (const ref of affects[list]) refs.set(ref.key, ref);
+    out[list] = [...refs.values()].sort((a, b) => byText(a.key, b.key));
+  }
+  return out;
+}
+
+/**
+ * A layer has `issues` with a breaking or degraded finding; it is
+ * `inconclusive` when something in it could not be checked (`incomplete`, or an
+ * inconclusive finding); `info` findings alone leave it `ok`.
+ */
+function layerStatus(findings: readonly RawFinding[], incomplete: boolean): DoctorLayerStatus {
+  if (findings.some((f) => f.severity === 'breaking' || f.severity === 'degraded')) return 'issues';
+  return incomplete || findings.some((f) => f.severity === 'inconclusive') ? 'inconclusive' : 'ok';
+}
+
+const SEVERITIES: readonly DoctorSeverity[] = ['breaking', 'degraded', 'inconclusive', 'info'];
+
+/**
+ * Findings in a stable order (code, then subject) with their layer summary. A
+ * code and a subject key make one finding: where a malformed model has two
+ * elements of one name, the worst is kept.
+ */
+export function checkResult(
+  layer: DoctorLayer,
+  findings: RawFinding[],
+  summary: { checked: number; incomplete: boolean; notes: string[] },
+): DoctorCheckResult {
+  const sorted = [...findings].sort(
+    (a, b) =>
+      byText(a.code, b.code) ||
+      byText(a.subject.key, b.subject.key) ||
+      SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity),
+  );
+  return {
+    findings: sorted.filter((f, i) => i === 0 || f.code !== sorted[i - 1].code || f.subject.key !== sorted[i - 1].subject.key),
+    layer: {
+      layer,
+      status: layerStatus(sorted, summary.incomplete),
+      checked: summary.checked,
+      ...(summary.notes.length > 0 ? { notes: summary.notes } : {}),
+    },
+  };
+}
