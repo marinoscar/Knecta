@@ -156,7 +156,7 @@ describe('One finding: per kind', () => {
     expect(plan).toHaveTextContent('Treat it as a rename');
     expect(steps(container).map((s) => s.dataset.step)).toEqual(['treat', 'prove', 'rebuild', 'confirm']);
     expect(steps(container)[0]).toHaveTextContent('1 · Point the field amount at amount');
-    expect(within(steps(container)[0]).getByRole('link', { name: 'Open the field' })).toBeInTheDocument();
+    expect(within(steps(container)[0]).getByRole('button', { name: 'Review and apply remap' })).toBeInTheDocument();
     expect(within(steps(container)[1]).getByRole('link', { name: 'Review relationship' })).toBeInTheDocument();
     expect(within(steps(container)[2]).getByRole('button', { name: 'Rebuild ontology' })).toBeInTheDocument();
     expect(within(steps(container)[3]).getByRole('button', { name: 'Run check-up' })).toBeInTheDocument();
@@ -171,7 +171,7 @@ describe('One finding: per kind', () => {
     expect(source).toHaveTextContent('One of them may be the new name; you decide.');
     expect(source).not.toHaveTextContent('likely a rename');
     expect(region('Recommended treatment')).not.toHaveTextContent('Treat it as a rename');
-    expect(within(region('Other options')).getAllByRole('link', { name: 'Open the field' })).toHaveLength(2);
+    expect(within(region('Other options')).getAllByRole('button', { name: 'Review and apply remap' })).toHaveLength(2);
   });
 
   it('a removed column with no candidate says it does not look like a rename', async () => {
@@ -366,7 +366,10 @@ describe('One finding: permissions', () => {
     await article();
     expect(screen.queryByRole('button', { name: /rebuild|run check-up/i })).not.toBeInTheDocument();
     expect(screen.getAllByText('This needs someone who may edit ontologies.')).toHaveLength(2);
-    expect(within(region('Recommended treatment')).getAllByRole('link', { name: 'Open the field' })).toHaveLength(2);
+    const plan = within(region('Recommended treatment'));
+    // The remap edits the semantic model, so it stays; so does the field link of the other option.
+    expect(plan.getByRole('button', { name: 'Review and apply remap' })).toBeEnabled();
+    expect(plan.getByRole('link', { name: 'Open the field' })).toBeInTheDocument();
   });
 
   it('without semantic_models:write: no edit link, the impact links stay', async () => {
