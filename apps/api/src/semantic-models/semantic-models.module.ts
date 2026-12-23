@@ -38,6 +38,8 @@ import { SemanticModelSourcesService } from './sources/semantic-model-sources.se
 import { DatasetQueryTestController } from './dataset-queries/dataset-query-test.controller';
 import { DatasetQueryTestService } from './dataset-queries/dataset-query-test.service';
 import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
+import { DatasetQueryDraftController } from './dataset-queries/dataset-query-draft.controller';
+import { DatasetQueryDraftService } from './dataset-queries/dataset-query-draft.service';
 
 @Module({
   imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule, LargeBodyModule],
@@ -55,6 +57,7 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     SuggestionsController,
     DraftsController,
     AuthoringTablesController,
+    DatasetQueryDraftController,
     DatasetQueryTestController,
   ],
   providers: [
@@ -78,6 +81,7 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     DatasetQueryTestService,
     TimeFlagFixService,
     SemanticModelSourcesService,
+    DatasetQueryDraftService,
   ],
   exports: [SemanticModelsService, AgentService, SemanticModelElementsService, SemanticModelSourcesService],
 })

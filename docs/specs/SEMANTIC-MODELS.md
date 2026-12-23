@@ -411,7 +411,7 @@ Schema drift and the Doctor also leave out a dataset whose `schema.table` is in 
 
 Ossie allows a dataset `source` to be a query. The design is in [datasets-from-a-query.md](../research/datasets-from-a-query.md) (sections 6, 7, 9, 10 and 11); it is binding and has the detail.
 
-**Built by #668:** recognising a query, the extension values, the read-only check, the list of tables read, the relation helper and the settings. **Built by #669:** the test of a query ([below](#testing-a-dataset-query-669)), the only step that runs one on a warehouse. There is no web screen yet. Drafting and creating, the editor, the other readers of the model, the Data Agent, the Ontology Doctor and queries over several connections come in #670 to #677. Until then, do not assume that any of them handles a query dataset.
+**Built by #668:** recognising a query, the extension values, the read-only check, the list of tables read, the relation helper and the settings. **Built by #669:** the test of a query ([below](#testing-a-dataset-query-669)), the only step that runs one on a warehouse. **Built by #671:** the [AI draft](#drafting-a-dataset-query-with-ai-671). There is no web screen yet. Creating, the editor, the other readers of the model, the Data Agent, the Ontology Doctor and queries over several connections come in #670 and #672 to #677. Until then, do not assume that any of them handles a query dataset.
 
 **How a query is recognised.** `parseDatasetSource(dataset, sources?)` returns `ParsedSource`, with `kind: 'table'`, `'query'` or `'none'`; `datasetTable` gives the table of a table dataset (else null) and `isQueryDataset` answers the question alone. The text is classified before it is split at dots:
 
@@ -522,6 +522,60 @@ Not verified on a real engine: Snowflake's column types, time limit and error po
 **Privacy.** The rows go into the response and nowhere else: never stored, logged, audited, traced or sent to a model. No log line, audit row or error holds the query text, a row value or a database message; a failure is a code, a position and a name of the query. The log line holds the model id, status, check codes, counts and duration. The audit event `semantic_model.dataset_query_tested` holds the source key, status, column count, row count and duration. A request refused with a 4xx writes no audit event.
 
 **Limits.** 20 tests per user per minute, in the API process (429 `RATE_LIMITED`).
+
+### Drafting a dataset query with AI (#671)
+
+`POST /api/semantic-models/:id/dataset-queries/draft` (`semantic_models:write`; request, response and errors in [API.md](../API.md#draft-a-dataset-query-with-ai-qds5)). A person describes a dataset in plain language, and may send the query in the editor to refine it. The answer is a proposed query. No element is created or changed, and no query runs on a warehouse. Code: `apps/api/src/semantic-models/dataset-queries/dataset-query-draft.*.ts` (`catalog` and `prompt` are pure).
+
+It needs `semanticModel.queryDatasets.enabled` and `ai.enabled`, and reads one source (`sourceKeys` may be left out when the model has exactly one).
+
+**What the model sees.**
+
+- The request, the current query and the history, as the person typed them. The client sends the history with each request; it is not stored as a conversation.
+- The saved generation context, whole and first.
+- The engine, the database name and the rules of a dataset query.
+- The catalog as names only: tables and views, columns, data types, not null, primary, unique and foreign keys, and table and column comments (cut at 300 characters).
+
+**What it never sees:** a data value, a sample, a row, a statistic, a column default, a row estimate or a test result. The draft code calls no query, sample or statistics method (`apps/api/test/architecture/dataset-query-draft.spec.ts`). Comments and the context are free text and are sent as written.
+
+**How tables are chosen**, in code, in this order:
+
+1. The tables the current query reads (read from the text when the query does not pass the check).
+2. Tables whose name, comment or column names match words of the request and of the person's earlier turns, best first.
+3. Tables one foreign key away from those.
+4. The model's own tables, then the others, while there is room.
+
+| Limit | Value |
+|-------|-------|
+| Schemas listed | 20, those of the current query's and the model's tables first |
+| Tables whose columns are read | 80, in the order above |
+| Tables in the prompt | 40 |
+| Size of the catalog | About 12,000 tokens (characters ÷ 4). A table of the current query enters even over it |
+| Columns of one table | 150; the rest are counted |
+
+A table whose columns were not read, or whose read failed, is left out and counted. When no table fits whole, tables are listed shortened: names, keys, column names and types, and "(N more columns not listed)".
+
+**The cut note.** When tables or schemas are left out, or tables are shortened, the prompt says so, and `explanation` of a draft (or of an answer with no query) ends with "The catalog was cut to fit: 40 of 300 tables were considered (...)", the schemas that were not read, and the shortening. The count covers every table of the schemas that were listed.
+
+**The check, in code.** The answer passes `analyzeDatasetQuery` (the [read-only rules](#query-as-a-dataset-source-668) above, for the one source), then every table it reads is looked up in the catalog listings, comparing names as the engine reads them (`datasetQueryNameMatch`): `"Customers"` is not `customers` on PostgreSQL. A missing one is `unknown_table` with the nearest name. A table of a schema that was not listed is not called missing. **Column names are not checked**; the [test](#testing-a-dataset-query-669) runs the query and finds them.
+
+**Retry.** A refused draft is asked for once more with its problems (the refused query cut at 4,000 characters, at most 20 problems). If it is refused again, the response is `sql: null` with `problems`.
+
+**Other outcomes.**
+
+- A request to change data: `sql: null` and the problem `write_requested`, from the model's flag. Any query beside the flag is dropped.
+- The model writes no query (for example the catalog does not hold what is asked): `sql: null`, empty `problems`, the reason in `explanation`, no retry.
+- `changed` lists the lines of the new query that are new or differ from `currentSql`. Removed lines are not listed.
+
+**What is stored.** One `llm_traces` row per call (`semantic_model_id`, phase `queryDraft`, purpose `draft_dataset_query`). It holds the prompt, so the request, history, query and catalog names, and the answer. Traces are sensitive and never logged. Nothing else is stored.
+
+**Audit.** `semantic_model.dataset_query_drafted`, one entry per request: `semanticModelId`, `sourceKeys`, `tableCount` (in the prompt), `catalogTables`, `refine`, `historyTurns`, `outcome`, `calls`, `problemCodes`, `traceId`. `outcome` is `drafted`, `no_query`, `refused`, `write_requested`, `llm_error`, `invalid_response`, or an error code in lower case (`error` without one); an error ending holds only the fields known by then. No entry for a 400, a 429, a switched-off 403 or a 404 model. Never the request or a query. Column reads write no log line; table listing and foreign key reads log schema names.
+
+**Model.** Phase `queryDraft` of `agentConfigs.semanticModel` ([SETTINGS.md](SETTINGS.md)). The agent configuration page does not list it yet (#672).
+
+**Limits.** 20 drafts per user per minute, in the API process (429 `RATE_LIMITED`).
+
+**Tests.** No LLM key is provided, so no live model call was made: the tests answer for the model. How good the drafts are has not been measured.
 
 ---
 

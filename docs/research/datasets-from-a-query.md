@@ -186,7 +186,7 @@ Also new: `ontologyDoctor.quick.maxQueryDatasets` (50; 1 to 500), and the phase 
 
 ## 8. Routes
 
-All under `/api/semantic-models/:id`, `semantic_models:write` unless said otherwise. The test route (8.1) is built; the others are planned.
+All under `/api/semantic-models/:id`, `semantic_models:write` unless said otherwise. The test route (8.1) and the draft route (8.2) are built; the others are planned.
 
 ### 8.1 Test (#669)
 
@@ -249,19 +249,29 @@ Audit `semantic_model.dataset_query_tested`: model id, source keys, status, colu
 
 ### 8.2 Draft (#671)
 
-`POST /dataset-queries/draft`. Body `{ request, currentSql?, sourceKeys?, history?: [{ role: "user"|"assistant", text }] }`.
+Built. `POST /dataset-queries/draft`. The code is `semantic-models/dataset-queries/dataset-query-draft.*.ts`; the spec is [SEMANTIC-MODELS.md](../specs/SEMANTIC-MODELS.md), "Drafting a dataset query with AI".
 
-Response `{ sql, explanation, reads, changed: [{ line }], problems, traceId }`. `sql` is null when no acceptable query was produced. A request to change data gives `sql: null` and the problem `write_requested`.
+Body, no other key: `{ request (1 to 2,000 characters), currentSql?, sourceKeys?, history?: [{ role: "user"|"assistant", text }] }`. History is at most 10 turns of at most 4,000 characters each.
+
+Response `{ sql, explanation, reads, changed: [{ line }], problems: [{ code, line, column, table?, suggestion? }], traceId }`. `sql` is null when no acceptable query was produced. A request to change data gives `sql: null` and the problem `write_requested`. `problems` is empty when the model wrote no query and did not say the request was a write.
+
+Order of work: rate limit, switches, model, `currentSql` length, source, chat model (before any catalog read), catalog, model call, check, one retry.
 
 | Status and code | When |
 |---|---|
+| 400 | Invalid body |
 | 403 `QUERY_DATASETS_DISABLED`, `QUERY_DRAFT_DISABLED` | Switched off |
-| 409 `LLM_NOT_CONFIGURED` | No LLM provider |
-| 422 `SOURCE_REQUIRED`, `MULTI_SOURCE_NOT_SUPPORTED` | As the test |
+| 404 | Unknown model |
+| 409 `MODEL_SOURCE_MISSING` | The model has no source |
+| 409 `LLM_NOT_CONFIGURED` | No chat model can be built |
+| 422 `QUERY_TOO_LONG` | `currentSql` over `maxQueryLength` |
+| 422 `SOURCE_REQUIRED`, `MULTI_SOURCE_NOT_SUPPORTED`, `SOURCE_NOT_FOUND` | As the test |
+| 422 `CONTEXT_EXCEEDS_MODEL_WINDOW` | The context does not fit the model |
 | 429 `RATE_LIMITED` | Over 20 per minute |
-| 503 `CATALOG_UNAVAILABLE` | The catalog cannot be read |
+| 502 `DRAFT_FAILED`, `DRAFT_INVALID_RESPONSE` | The model call failed, or its answer could not be read |
+| 503 `CATALOG_UNAVAILABLE` | The catalog cannot be read, or the source's type or engine is not supported (`details.reason`) |
 
-Audit `semantic_model.dataset_query_drafted`: model id, source keys, outcome, table count.
+Audit `semantic_model.dataset_query_drafted`: model id, source keys, table counts, refine, history turns, outcome, calls, problem codes, trace id. Never the request or a query.
 
 ### 8.3 Create (#670)
 
@@ -443,14 +453,16 @@ Known limit, awaiting the owner's decision (asked 2026-12-23): where a default p
 
 ## 13. The AI assistant (#671)
 
-- **Sees:** the request; the current query; the history; the saved generation context, whole; and, for the chosen sources, table names, column names, data types, declared keys and foreign keys, table and column comments. Knecta never adds a data value, a sample, a row or a test result. What a person types into the request or the query is sent as typed.
-- **Tables sent**, chosen in code: every table the current query reads, every table whose name or column names match words of the request, then tables one foreign key away, up to 40 tables and about 12,000 tokens. When cut, `explanation` names the tables considered. A context that does not fit the model's window fails as `CONTEXT_EXCEEDS_MODEL_WINDOW` (#642).
-- **One structured call** per request, phase `queryDraft` under `agentConfigs.semanticModel.<provider>.phases`.
-- **Checked in code** before return: `checkDatasetQuery` and `datasetQueryReads`. A failing draft is retried once with the problem named; then `sql: null` with `problems`. The route never runs a query.
-- **Traces:** the call is stored in `llm_traces` with `semantic_model_id`, as every model call is. The trace holds the prompt, so the request, history and query text are in it; "not stored" means there is no conversation store and nothing enters the model. Traces are read only by `semantic_models:read` routes and are sensitive.
-- No MCP tool and no Data Agent code reaches the route (architecture spec).
+Built in #671, except what the web does (#672).
 
-The web states under the input what AI sees. A draft marks "Drafted by AI" until the person edits or tests; each answer offers Undo.
+- **Sees:** the request; the current query; the history; the saved generation context, whole; and, for the one chosen source, schema and table names, column names, data types, not null, declared primary, unique and foreign keys, and table and column comments. Knecta never adds a data value, a sample, a row or a test result. What a person types into the request, the query or the context is sent as typed, and a catalog comment is sent as written (cut at 300 characters).
+- **Tables sent**, chosen in code, in this order: the tables the current query reads; tables whose name, comment or column names match words of the request and of the person's earlier turns; tables one foreign key away from those; the model's own tables; then others while there is room. At most 40 tables and about 12,000 tokens. When the catalog is cut, `explanation` says how many tables were considered and names them.
+- **One structured call** per request, phase `queryDraft` under `agentConfigs.semanticModel.<provider>.phases`, and one retry when the draft is refused.
+- **Checked in code** before return: `analyzeDatasetQuery` (the decider of #668), then each table read against the catalog listings. Column names are not checked. A failing draft is retried once with the problems named; then `sql: null` with `problems`. The route never runs a query.
+- **Traces:** each call is stored in `llm_traces` with `semantic_model_id`, as every model call is. The trace holds the prompt, so the request, history and query text are in it; "not stored" means there is no conversation store and nothing enters the model. Traces of semantic model calls are not deleted by the retention job, and they are sensitive.
+- No MCP tool and no Data Agent code reaches the route (`apps/api/test/architecture/dataset-query-draft.spec.ts`).
+
+The web (#672) states under the input what AI sees. A draft marks "Drafted by AI" until the person edits or tests; each answer offers Undo.
 
 ## 14. Readers of the model, ontology and Data Agent
 
@@ -646,3 +658,22 @@ Where this section and an earlier point differ, this section says what was built
 54. **The database's message is trusted for an unknown column only** under an undefined-column code (PostgreSQL `42703`, Snowflake `000904`) or, without codes, when it starts in the engine's own form; otherwise `query_failed` with `engineCode`.
 55. **PostgreSQL error positions are converted from code points to UTF-16 units.** Accepted limit: on a `SQL_ASCII` database the column after a non-ASCII character can still be off. Snowflake's unit is not verified.
 56. **The default deny patterns miss multi-word names written with a space or hyphen** (`E-Mail`, `Full Name`). Known limit, shared with the value index, awaiting the owner's decision (asked 2026-12-23).
+
+### Found while building #671 (2026-12-23)
+
+57. **The model's own tables, then the rest of the catalog, fill the room left** after the current query's tables, the request matches and their foreign key neighbours.
+58. **The catalog reads are capped:** 20 schemas (those of the current query's and the model's tables first) and the columns of 80 tables, 150 columns of one table in the prompt. A table the current query reads is listed even over the token budget, never over 40 tables.
+59. **Every table of the listed schemas is counted** in the cut note ("40 of 300"). A table whose columns were not read, or whose column read failed, is not listed and is counted among those left out.
+60. **Schemas beyond the 20th, or whose listing failed, are counted** and the prompt and the explanation say how many. A table of such a schema is not called missing.
+61. **When no table fits whole, tables are shown shortened** (names, keys, column names and types, "(N more columns not listed)"), and the note says so.
+62. **Table names are compared as the engine reads them** (`datasetQueryNameMatch` in `sources/dataset-query.ts`): on PostgreSQL and Snowflake a quoted name must match letter for letter.
+63. **Tables of a `currentSql` that does not pass the check still come first:** they are read from the text without a grammar (`tableNamesIn`).
+64. **Status codes beyond the first design:** 409 `MODEL_SOURCE_MISSING`, 422 `SOURCE_NOT_FOUND`, `QUERY_TOO_LONG` and `CONTEXT_EXCEEDS_MODEL_WINDOW`, 502 `DRAFT_FAILED` and `DRAFT_INVALID_RESPONSE`. A source without a catalog is 503 `CATALOG_UNAVAILABLE`, not the test's `SOURCE_NOT_DISCOVERABLE`.
+65. **`changed` lists only the changed and added lines of the new query.** Removed lines are not reported.
+66. **The cut note is appended to `explanation` in code.** It is not added when the draft is refused or is a write request.
+67. **No query and no write flag is a 200** with `sql: null`, empty `problems` and no retry. An `unknown_table` position comes from a text search, else line 1, column 1.
+68. **The retry prompt is bounded:** the refused query is cut at 4,000 characters and at most 20 problems are named.
+69. **Audit:** one entry per request that passes the rate limit, the body check, the switches and the model lookup, error endings included, with `outcome` the error code in lower case or `error`. Those earlier refusals write none.
+70. **Column reads are quiet in the logs** (`listColumns` with `{ quiet: true }`). `listTables` and `getForeignKeys` still log schema names.
+71. **The agent configuration page does not list `queryDraft` yet** (#672).
+72. **No live model call was made in the tests:** no LLM key is provided.

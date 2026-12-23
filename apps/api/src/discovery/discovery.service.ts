@@ -228,19 +228,21 @@ export class DiscoveryService {
   }
 
   /**
-   * List columns for a table
+   * List columns for a table. `quiet` writes no log line: for a caller that
+   * reads many tables in one request and must not log their names.
    */
   async listColumns(
     connectionId: string,
     database: string,
     schema: string,
     table: string,
+    options: { quiet?: boolean } = {},
   ) {
     const { params, dbType } = await this.getConnectionParams(connectionId);
     const driver = getDiscoveryDriver(dbType);
     const columns = await driver.listColumns(params, database, schema, table);
 
-    this.logger.log(`Listed ${columns.length} columns for table ${table} in connection ${connectionId}`);
+    if (!options.quiet) this.logger.log(`Listed ${columns.length} columns for table ${table} in connection ${connectionId}`);
 
     return { data: columns };
   }
