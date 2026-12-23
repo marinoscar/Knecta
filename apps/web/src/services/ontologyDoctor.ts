@@ -28,7 +28,10 @@ export interface DoctorLayerSummary {
   status: DoctorLayerStatus;
   /** Tables, elements, concepts or queries really checked. */
   checked: number;
+  /** `code` or `code:<count>`. */
   notes?: string[];
+  /** Its open findings that no other finding explains. */
+  openFindings?: DoctorCounts;
 }
 
 export const DOCTOR_FINDING_CODES = [

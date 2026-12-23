@@ -27,6 +27,8 @@ export interface TreatmentContext {
   ontologyId: string;
   semanticModelId: string;
   hasPermission: (permission: string) => boolean;
+  /** The severity filter of the list, kept in the address so that Back returns to it. */
+  severity?: string | null;
   /** On the finding's own page: a link back to it would go nowhere. */
   onFindingPage?: boolean;
 }
@@ -74,7 +76,7 @@ export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding,
       // Until the remap dialog exists (OD.16) the finding's page explains it, and links to the field.
       return ctx.onFindingPage
         ? needs('semantic_models:write', { kind: 'link', label: 'Open the field', to: datasetPath(modelId, dataset, field) })
-        : free({ kind: 'link', label: 'See impact and treatment', to: doctorPath(ontologyId, { finding: finding.id }) });
+        : free({ kind: 'link', label: 'See impact and treatment', to: doctorPath(ontologyId, { severity: ctx.severity, finding: finding.id }) });
     case 'remove_field':
     case 'edit_field':
       return needs('semantic_models:write', { kind: 'link', label: 'Open the field', to: datasetPath(modelId, dataset, field) });

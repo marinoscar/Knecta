@@ -108,7 +108,7 @@ function Diagnosis({
           <EmptyState
             Icon={DoctorIcon}
             title={severity ? 'No findings of this severity' : 'No findings'}
-            body={severity ? 'Choose another severity, or show all findings.' : 'The last check-up found nothing to report.'}
+            body={severity ? 'Choose another severity, or show all findings.' : run.verdict === 'healthy' ? 'The last check-up found nothing to report.' : 'The last check-up found no problem, but it could not check everything. “What was examined” says what is missing.'}
             action={severity ? { key: 'all', label: 'Show all', onClick: () => setSeverity(null) } : undefined}
           />
         )}
@@ -164,7 +164,7 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
     else run('quick');
   };
   const handlers: DoctorTreatmentHandlers = {
-    context: { ontologyId, semanticModelId, hasPermission },
+    context: { ontologyId, semanticModelId, hasPermission, severity: parseSeverity(params.get('severity')) },
     onAction,
     actionsDisabled: running || rebuilding || refreshingValues,
     onNotify,

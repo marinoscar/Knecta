@@ -473,6 +473,10 @@ export function verdictText(run: Pick<DoctorRunSummary, 'verdict' | 'counts' | '
     };
   }
   if (run.verdict === 'needs_attention') {
+    // The API also gives this verdict when a layer was only partly examined and has no finding.
+    if (degraded === 0 && inconclusive === 0) {
+      return { title: 'Some things could not be checked', sentence: 'No problem was found in what was examined. The rest is unknown, so the ontology is not reported as healthy.' };
+    }
     const unknown = `${plural(inconclusive, 'check')} could not finish`;
     if (degraded === 0) return { title: `${unknown}${affected}`, sentence: 'What was not checked is unknown, so the ontology is not reported as healthy.' };
     return {
@@ -502,17 +506,35 @@ const CHECKED_UNIT: Record<DoctorLayer, [string, string]> = {
 
 export const checkedText = (layer: DoctorLayer, checked: number) => `${plural(checked, ...CHECKED_UNIT[layer])} checked.`;
 
-const NOTES: Record<string, string> = {
-  full_results_stale: 'The results of the full examination are older than the model. Run a full examination.',
-  graph_check_skipped: 'The graph was not compared with the ontology.',
-  types_not_compared: 'Some column types could not be compared.',
-  dataset_without_table: 'A dataset that names no single table was not compared.',
+/** Each note with its count, or without one (null). */
+const NOTES: Record<string, (n: number | null) => string> = {
+  schemas_not_listed: (n) =>
+    n === null ? 'Some schemas could not be listed, so new tables in them are unknown.' : `${plural(n, 'schema')} could not be listed, so new tables in ${n === 1 ? 'it' : 'them'} are unknown.`,
+  dataset_without_table: (n) => `${some(n, 'dataset')} not compared: the source is not a single table.`,
+  types_not_compared: (n) => `${some(n, 'column type')} not compared.`,
+  computed_fields_not_compared: (n) => `${some(n, 'calculated field')} not compared with the source.`,
+  ontology_building: () => 'The ontology was being built, so it was not examined.',
+  build_state_unknown: () => 'Knecta has no record of the model this ontology was built from, so it cannot tell whether it is out of date.',
+  mappings_not_checked: (n) => `${some(n, 'concept mapping')} not checked.`,
+  graph_check_skipped: () => 'The graph was not compared with the ontology.',
+  queries_catalog_unread: (n) => `${some(n, 'verified query', 'verified queries')} not checked: the tables could not be read.`,
+  queries_sql_unread: (n) => `${some(n, 'verified query', 'verified queries')} not checked: the SQL could not be read.`,
+  queries_not_compared: (n) => `${some(n, 'verified query', 'verified queries')} not compared with the source.`,
+  full_results_stale: () => 'The results of the full examination are older than the model. Run a full examination.',
 };
 
-/** A layer note: a code in words, or the sentence as it is. */
+/** "3 datasets were", "1 dataset was", "Some datasets were". */
+function some(n: number | null, one: string, many = `${one}s`): string {
+  return n === null ? `Some ${many} were` : `${plural(n, one, many)} ${n === 1 ? 'was' : 'were'}`;
+}
+
+/** A layer note, `code` or `code:<count>`, as a sentence. An unknown code is shown in words, with its count. */
 export function layerNoteText(note: string): string {
-  if (NOTES[note]) return NOTES[note];
-  return isCode(note) ? `${words(note)}.` : /[.!?]$/.test(note) ? note : `${note}.`;
+  const m = /^([a-z][a-z0-9_]*)(?::(\d+))?$/.exec(note.trim());
+  if (!m) return /[.!?]$/.test(note) ? note : `${note}.`;
+  const n = m[2] === undefined ? null : Number(m[2]);
+  if (Object.prototype.hasOwnProperty.call(NOTES, m[1])) return NOTES[m[1]](n);
+  return `${words(m[1])}${n === null ? '' : `: ${num(n)}`}.`;
 }
 
 const STAGES: Record<string, string> = {

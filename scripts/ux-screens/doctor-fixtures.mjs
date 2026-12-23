@@ -80,12 +80,18 @@ export function doctorFixtures({ ago }) {
       { layer: 'semantic_model', status: 'issues', checked: 212 },
       { layer: 'business_ontology', status: 'issues', checked: 38 },
       { layer: 'verified_queries', status: 'issues', checked: 24 },
-    ],
+    ].map((l) => ({ ...l, openFindings: countsOf(findings.filter((f) => f.layer === l.layer)) })),
     errorCode: null, startedBy: null, createdAt: ago(181), startedAt: ago(181), finishedAt: ago(180), durationMs: 41_000, affectedConcepts: 3,
   };
   const healthyRun = {
     ...run, id: 'dr-2', trigger: 'manual', verdict: 'healthy', counts: countsOf([]), affectedConcepts: 0, startedBy: { id: 'u-1', name: 'María López' },
-    layers: run.layers.map((l) => ({ ...l, status: 'ok' })),
+    layers: run.layers.map((l) => ({ ...l, status: 'ok', openFindings: countsOf([]) })),
+  };
+
+  // Nothing found, and one layer only partly examined.
+  const partialRun = {
+    ...healthyRun, id: 'dr-4', verdict: 'needs_attention',
+    layers: healthyRun.layers.map((l) => (l.layer === 'warehouse' ? { ...l, status: 'inconclusive', notes: ['schemas_not_listed:1', 'types_not_compared:12'] } : l)),
   };
 
   const overview = (o = {}) => ({ enabled: true, latest: null, previousFailure: null, live: null, nextRunAt: null, ...o });
@@ -97,7 +103,7 @@ export function doctorFixtures({ ago }) {
     const m = /\/ontologies\/[^/]+\/doctor(\/[^?]*)?(?:\?(.*))?$/.exec(path);
     if (method !== 'GET' || !m) return undefined;
     if (!m[1]) return state;
-    const list = state.latest?.verdict === 'healthy' ? [] : findings;
+    const list = state.latest?.id !== run.id ? [] : findings;
     const one = /\/findings\/([^/]+)$/.exec(m[1]);
     if (one) {
       const f = list.find((x) => x.id === one[1]);
@@ -117,6 +123,7 @@ export function doctorFixtures({ ago }) {
     /** For every other ontology shot: never examined, so the tab has no badge. */
     respondNever: respond(never),
     diagnosis: respond(overview({ latest: run, nextRunAt: ago(-60 * 24) })),
+    partial: respond(overview({ latest: partialRun })),
     healthy: respond(overview({ latest: healthyRun })),
     running: respond(overview({ latest: run, live })),
     failed: respond(overview({ previousFailure: { runId: 'dr-0', errorCode: 'timeout', finishedAt: ago(20) } })),

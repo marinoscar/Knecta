@@ -15,7 +15,7 @@ import {
 } from '../../../services/ontologyDoctor';
 import { LAYER_LABEL, checkedText, countsText, layerNoteText, plural } from './findingText';
 
-/** Findings per layer and severity, known only while every finding of the run is loaded. */
+/** Findings per layer and severity, from the loaded findings: only for a run without `openFindings`, and only while every finding is loaded. */
 export type LayerTally = Partial<Record<DoctorLayer, Partial<Record<DoctorSeverity, number>>>>;
 
 export function tallyLayers(findings: Pick<DoctorFinding, 'layer' | 'severity'>[]): LayerTally {
@@ -34,11 +34,11 @@ const STATUS: Record<DoctorLayerStatus, { label: string; color: string; Icon: ty
   skipped: { label: 'Not examined', color: 'text.secondary', Icon: SkippedIcon },
 };
 
-function headline(status: DoctorLayerStatus, tally: Partial<Record<DoctorSeverity, number>> | undefined, allKnown: boolean) {
+function headline(status: DoctorLayerStatus, tally: Partial<Record<DoctorSeverity, number>> | undefined) {
   const base = STATUS[status];
   const total = Object.values(tally ?? {}).reduce((a, b) => a + b, 0);
   if (status !== 'issues') return base;
-  if (total === 0) return { ...base, label: allKnown ? 'Affected' : base.label };
+  if (total === 0) return { ...base, label: tally ? 'Affected' : base.label };
   const color = tally?.breaking ? 'error.main' : tally?.degraded ? 'warning.main' : 'text.primary';
   return { ...base, label: plural(total, 'finding'), color };
 }
@@ -63,11 +63,13 @@ export function DoctorLayerCards({ layers, tally }: DoctorLayerCardsProps) {
       <Box component="ol" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gap: 2, gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
         {DOCTOR_LAYERS.map((layer, i) => {
           // A layer the run says nothing about was not examined: never shown as healthy.
-          const summary = layers.find((l) => l.layer === layer) ?? { layer, status: 'skipped' as const, checked: 0 };
-          const { label, color, Icon } = headline(summary.status, tally?.[layer], !!tally);
-          const counts = tally?.[layer] ? countsText(tally[layer]) : '';
-          // Its problems all follow from a finding of another layer, which lists them.
-          const explained = !!tally && !tally[layer] && summary.status === 'issues';
+          const summary: DoctorLayerSummary = layers.find((l) => l.layer === layer) ?? { layer, status: 'skipped', checked: 0 };
+          const known = summary.openFindings ?? (tally ? (tally[layer] ?? {}) : undefined);
+          const { label, color, Icon } = headline(summary.status, known);
+          const counts = known ? countsText(known) : '';
+          // It has problems, and none of them is listed as an open finding of its own.
+          const explained = !!known && !counts && summary.status === 'issues';
+          const notes = (summary.notes ?? []).map(layerNoteText);
           return (
             <Card key={layer} component="li" variant="outlined" sx={{ p: 2, minWidth: 0 }} data-layer={layer} data-status={summary.status}>
               <Typography variant="body2" component="h3" color="text.secondary" sx={{ fontWeight: 400 }}>
@@ -82,11 +84,15 @@ export function DoctorLayerCards({ layers, tally }: DoctorLayerCardsProps) {
               <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
                 {[
                   ...(counts ? [`${counts}.`] : []),
-                  ...(explained ? ['Explained by the findings of another layer.'] : []),
+                  ...(explained ? ['Explained by another layer, or acknowledged.'] : []),
                   ...(summary.status === 'skipped' && summary.checked === 0 ? [] : [checkedText(layer, summary.checked)]),
-                  ...('notes' in summary && summary.notes ? summary.notes.map(layerNoteText) : []),
                 ].join(' ')}
               </Typography>
+              {notes.map((note) => (
+                <Typography key={note} variant="body2" sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>
+                  {note}
+                </Typography>
+              ))}
             </Card>
           );
         })}
