@@ -220,6 +220,59 @@ const sma5Model = () => {
   model.model.semantic_model[0].datasets.find((d) => d.name === 'order_items').fields = [smField('order_item_id', 'Order item id', 'integer', 'Identifier of the order line.', { pk: true })];
   return model;
 };
+// #647: the same model on three connections. `public.gift_cards` is new on two of them; one connection does not answer.
+const SM647_SOURCES = [
+  { key: 'operaciones', connectionId: 'w-2', connectionName: 'Operaciones', dbType: 'postgresql', databaseName: 'retail' },
+  { key: 'ventas', connectionId: 'w-1', connectionName: 'Ventas Warehouse', dbType: 'snowflake', databaseName: 'ANALYTICS' },
+  { key: 'finanzas', connectionId: 'w-4', connectionName: 'Finanzas', dbType: 'sqlserver', databaseName: 'gl' },
+];
+const sm647Drift = () => ({
+  ...SM16_DRIFT,
+  schemas: [{ sourceKey: 'operaciones', schema: 'public', status: 'checked' }, { sourceKey: 'ventas', schema: 'PUBLIC', status: 'checked' }],
+  sources: [{ key: 'operaciones', status: 'partial', reasonCode: 'permission_denied' }, { key: 'ventas', status: 'checked' }, { key: 'finanzas', status: 'unavailable', reasonCode: 'timeout' }],
+  newTables: [
+    { sourceKey: 'operaciones', table: 'public.gift_cards', type: 'TABLE', previouslyFailed: false },
+    { sourceKey: 'ventas', table: 'public.gift_cards', type: 'TABLE', previouslyFailed: true },
+  ],
+  newColumns: SM16_DRIFT.newColumns.map((c) => ({ sourceKey: 'operaciones', ...c })),
+  removedColumns: SM16_DRIFT.removedColumns.map((c) => ({ sourceKey: 'operaciones', ...c })),
+  changedTypes: SM16_DRIFT.changedTypes.map((c) => ({ sourceKey: 'ventas', ...c })),
+  inconclusiveTables: SM16_DRIFT.inconclusiveTables.map((t) => ({ sourceKey: 'operaciones', ...t })),
+});
+const sm647Respond = (method, path) => {
+  const p = path.split('?')[0];
+  if (method === 'GET' && /\/semantic-models\/m-1$/.test(p)) return { ...sma5Model(), sources: SM647_SOURCES };
+  if (/\/drift$/.test(p)) return sm647Drift();
+  if (/\/semantic-models\/m-1\/import$/.test(p)) return {
+    ...SM_IMPORT_DRY_RUN,
+    warnings: [],
+    sourceMapping: ['orders', 'promotions', 'ledger_entries'].map((dataset, i) => ({ dataset, sourceKey: i < 2 ? 'ventas' : 'finanzas' })),
+    sources: { ...SM_IMPORT_DRY_RUN.sources, status: 'partial', unchecked: [{ dataset: 'ledger_entries', source: 'contabilidad.dbo.ledger_entries', pointer: '/semantic_model/0/datasets/2/source', reason: 'listing_failed' }] },
+  };
+  return sma5Respond(() => SMA5_CHECKS[0])(method, path);
+};
+/** A document from another deployment: its databases are not those of the model. */
+const SM647_IMPORT_TEXT = ['version: 0.1.1', 'semantic_model:', '  - name: Sales and customers', '    datasets:', ...[['orders', 'dwh_ventas.SALES.ORDERS'], ['promotions', 'dwh_ventas.SALES.PROMOTIONS'], ['ledger_entries', 'contabilidad.dbo.ledger_entries']].flatMap(([name, source]) => [`      - name: ${name}`, `        source: ${source}`])].join('\n');
+let sm647Imports = 0;
+/** The first dry run is refused; the one with the answers passes. */
+const sm647Unmapped = (method, p) => (method === 'POST' && /\/import$/.test(p) && sm647Imports++ % 2 === 0
+  ? { status: 422, json: { code: 'IMPORT_SOURCE_UNMAPPED', message: 'The document names sources the model does not have', details: { unmapped: [{ dataset: 'orders', source: 'dwh_ventas.SALES.ORDERS' }, { dataset: 'promotions', source: 'dwh_ventas.SALES.PROMOTIONS' }, { dataset: 'ledger_entries', source: 'contabilidad.dbo.ledger_entries' }] } } }
+  : undefined);
+const sm647Map = async (p, vp) => {
+  sm647Imports = 0;
+  await headerAction(p, vp, 'Import');
+  await p.getByRole('button', { name: 'Paste text' }).click();
+  await p.getByRole('textbox', { name: 'Ossie document text' }).fill(SM647_IMPORT_TEXT);
+  await p.getByRole('button', { name: 'Dry run' }).click();
+  const step = p.getByRole('region', { name: 'Which connection is each source?' });
+  await step.waitFor();
+  for (const [name, option] of [['dwh_ventas', /Ventas Warehouse/], ['contabilidad', /Finanzas/]]) {
+    await step.getByRole('combobox', { name: new RegExp(name) }).click();
+    await p.getByRole('option', { name: option }).click();
+  }
+  await step.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(500);
+};
 /** A stored dataset or field: what the dry run of a rename answers, and the relationships of orders. */
 const SMA5_DEPENDENTS = [
   { kind: 'relationship', key: 'orders_to_customers', change: 'check_reset' },
@@ -2243,6 +2296,34 @@ const SHOTS = [
       if (vp === 'phone') { await p.getByRole('button', { name: 'More', exact: true }).click(); await p.getByRole('menuitem', { name: 'Schema changes', exact: true }).click(); }
       else await p.getByRole('button', { name: 'Schema changes', exact: true }).click();
       await p.waitForTimeout(800);
+    },
+  },
+  // #647: a model on several connections: its schema changes per connection, the connection of a dataset, of a table to add, and of an imported document
+  {
+    name: 'semantic-model-drift-connections', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: sm647Respond,
+    action: async (p, vp) => { await headerAction(p, vp, 'Schema changes'); await p.getByRole('region', { name: 'Finanzas' }).waitFor(); await p.waitForTimeout(500); },
+  },
+  { name: 'semantic-model-dataset-connection', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, maxHeight: { desktop: 1400 }, settle: 1200, respond: sm647Respond },
+  {
+    name: 'semantic-model-add-dataset-connection', path: '/semantic-models/m-1/datasets?dataset=orders&addDataset=1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: sm647Respond,
+    action: async (p) => {
+      await p.getByRole('button', { name: 'Continue' }).click();
+      await p.getByRole('radio', { name: /Another connection/ }).check();
+      await sma6Pick(p, 'Connection', /Lago de datos/);
+      await p.getByRole('combobox', { name: 'Database' }).waitFor();
+      await p.waitForTimeout(500);
+    },
+  },
+  { name: 'semantic-model-import-connections', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: sm647Respond, mock: sm647Unmapped, action: sm647Map },
+  {
+    name: 'semantic-model-import-connections-checked', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: sm647Respond, mock: sm647Unmapped,
+    action: async (p, vp) => {
+      await sm647Map(p, vp);
+      await p.getByRole('button', { name: 'Dry run' }).click();
+      await p.getByTestId('import-preview').waitFor();
+      // The lookup per connection is under the diff
+      await p.getByTestId('import-source-check').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await p.waitForTimeout(400);
     },
   },
   { name: 'semantic-model-proposal', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.status', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Compare' }).click(); await p.waitForTimeout(800); } },
