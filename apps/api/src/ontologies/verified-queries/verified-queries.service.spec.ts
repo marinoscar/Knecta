@@ -16,7 +16,10 @@ function makePrisma() {
         name: 'O',
         semanticModelId: 'sm-1',
         status: 'ready',
-        semanticModel: { connectionId: 'conn-1', databaseName: 'shop', connection: { dbType: 'postgresql' } },
+        semanticModel: {
+          model: {},
+          sources: [{ key: 'shop', connectionId: 'conn-1', databaseName: 'shop', connection: { name: 'Shop', dbType: 'postgresql' } }],
+        },
       }),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       update: jest.fn().mockImplementation(async ({ data }: any) => ({ id: ONTOLOGY, name: 'O', ...data })),

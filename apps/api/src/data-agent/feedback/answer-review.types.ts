@@ -51,7 +51,7 @@ export interface AnswerReviewView {
   expectedDatasets: string[];
   expectedConcepts: string[];
   correctedSql: string | null;
-  /** When the warehouse accepted the SQL in a dry run; null without SQL, or when the statement cannot be dry-run. */
+  /** When the warehouse accepted the SQL in a dry run; null without SQL, or when the statement cannot be dry-run or does not tell which connection of the model it reads. */
   correctedSqlCheckedAt: Date | null;
   note: string | null;
   keepTraces: boolean;
@@ -71,7 +71,7 @@ export type AnswerReviewProblem =
   | { field: 'expectedDatasets'; code: 'UNKNOWN_DATASET'; value: string }
   | { field: 'expectedConcepts'; code: 'UNKNOWN_CONCEPT'; value: string }
   /** `message` is for the reviewer only: it can quote the SQL. */
-  | { field: 'correctedSql'; code: 'SQL_NOT_READ_ONLY' | 'SQL_CHECK_FAILED'; message: string };
+  | { field: 'correctedSql'; code: 'SQL_NOT_READ_ONLY' | 'SQL_CHECK_FAILED' | 'SQL_CROSS_SOURCE'; message: string };
 
 /** Dataset names of a stored semantic model document (`semantic_models.model`); none when it has another shape. */
 export function datasetNamesOf(model: unknown): Set<string> {

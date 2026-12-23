@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -11,7 +12,7 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
@@ -19,8 +20,20 @@ import { VerifiedQueriesService } from './verified-queries.service';
 import {
   CreateVerifiedQueryDto,
   UpdateVerifiedQueryDto,
+  ValidateVerifiedQueryDto,
   VerifiedQueryListQueryDto,
+  validateVerifiedQuerySchema,
 } from './dto/verified-query.dto';
+
+const SOURCE_REFUSED = {
+  status: 422,
+  description:
+    'The model has several connections and the SQL cannot run on one of them: VERIFIED_QUERY_CROSS_SOURCE (it reads tables of more than one), ' +
+    'VERIFIED_QUERY_SOURCE_AMBIGUOUS (it does not tell which one it reads: send sourceKey) or VERIFIED_QUERY_SOURCE_INVALID ' +
+    '(sourceKey is not in the model, or does not hold the tables); details.sourceKeys',
+};
+const SOURCE_RULE =
+  ' It runs on the connection its tables are in; with several connections in the model, sourceKey says which when the SQL does not (never stored).';
 
 /**
  * Verified question and SQL pairs of an ontology (DA2.15).
@@ -50,13 +63,14 @@ export class VerifiedQueriesController {
   @ApiOperation({
     summary: 'Create a verified query (ontologies:write)',
     description:
-      'Saves a question and its SQL as verified for the ontology. An active verified query must pass the read-only validator and a warehouse dry run (400 otherwise). The question is embedded for retrieval. Audited as verified_query.created (ids only).',
+      'Saves a question and its SQL as verified for the ontology. An active verified query must pass the read-only validator and a warehouse dry run (400 otherwise). The question is embedded for retrieval. Audited as verified_query.created (ids only).' + SOURCE_RULE,
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 201, description: 'Verified query created' })
   @ApiResponse({ status: 400, description: 'Invalid body, or the SQL failed the read-only validator or the dry run' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse(SOURCE_REFUSED)
   async create(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: CreateVerifiedQueryDto,
@@ -70,7 +84,7 @@ export class VerifiedQueriesController {
   @ApiOperation({
     summary: 'Update a verified query (ontologies:write)',
     description:
-      'Edit the question, SQL or notes, or enable/disable it. Changed SQL, or enabling, runs the validator and dry run again. Audited as verified_query.updated (ids and field names only).',
+      'Edit the question, SQL or notes, or enable/disable it. Changed SQL, or enabling, runs the validator and dry run again. Audited as verified_query.updated (ids and field names only).' + SOURCE_RULE,
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'queryId', type: String, format: 'uuid' })
@@ -78,6 +92,7 @@ export class VerifiedQueriesController {
   @ApiResponse({ status: 400, description: 'Invalid body, or the SQL failed the read-only validator or the dry run' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology or verified query not found' })
+  @ApiResponse(SOURCE_REFUSED)
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('queryId', ParseUUIDPipe) queryId: string,
@@ -109,18 +124,29 @@ export class VerifiedQueriesController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Dry-run a verified query now and store the result (ontologies:write)',
-    description: 'A failing active verified query is disabled with the error.',
+    description:
+      'A failing active verified query is disabled with the error; so is one across connections, and the answer is then 422. Nothing is stored for the other two 422 codes.' +
+      SOURCE_RULE,
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'queryId', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: '{ validation, item }' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Verified query not found' })
+  @ApiBody({ type: ValidateVerifiedQueryDto, required: false })
+  @ApiResponse({ status: 400, description: 'Invalid request body' })
+  @ApiResponse(SOURCE_REFUSED)
   async validate(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('queryId', ParseUUIDPipe) queryId: string,
     @CurrentUser('id') userId: string,
+    // The body is optional, so it is parsed here
+    @Body() body?: unknown,
   ) {
-    return this.service.validate(id, queryId, userId);
+    const parsed = validateVerifiedQuerySchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({ message: 'Invalid request body', details: { issues: parsed.error.issues } });
+    }
+    return this.service.validate(id, queryId, userId, parsed.data.sourceKey);
   }
 }
