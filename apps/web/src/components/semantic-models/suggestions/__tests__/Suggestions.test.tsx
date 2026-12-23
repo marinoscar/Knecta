@@ -311,8 +311,10 @@ describe('field suggestions (SMS.3)', () => {
         modelVersion={VERSION}
         document={makeDocument()}
         source={null}
-        element={{ id: 'el-orders', kind: 'dataset', key: 'orders', name: 'orders', reviewStatus: 'needs_review', checkStatus: 'not_checked', inModel: true } as ModelElement}
-        initialFragment={makeDocument().semantic_model[0].datasets[0]}
+        opened={{
+          element: { id: 'el-orders', kind: 'dataset', key: 'orders', name: 'orders', reviewStatus: 'needs_review', checkStatus: 'not_checked', inModel: true } as ModelElement,
+          fragment: makeDocument().semantic_model[0].datasets[0],
+        }}
         canWrite
         onClose={vi.fn()}
         onSaved={vi.fn()}

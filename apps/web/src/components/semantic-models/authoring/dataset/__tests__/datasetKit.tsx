@@ -50,6 +50,12 @@ export function row(kind: ElementKind, key: string, over: Partial<ModelElement> 
   } as ModelElement;
 }
 
+/** `GET elements/<id>`: the row, its fragment and the version they belong to. */
+export const detail = (element: ModelElement, fragment: object, modelVersion = VERSION + 1): Route => () => {
+  const { name: _name, dataset: _dataset, summary: _summary, ...stored } = element;
+  return ok({ ...stored, fragment, regeneratedProposal: null, modelVersion });
+};
+
 export const checked = (status: 'passed' | 'failed' | 'inconclusive', reasonCode: string | null = null, evidence: object = {}) => ({
   valid: true,
   problems: [],

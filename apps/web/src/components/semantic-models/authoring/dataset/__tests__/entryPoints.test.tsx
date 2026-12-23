@@ -45,6 +45,29 @@ describe('Datasets tab', () => {
     expect(screen.getByLabelText(/^Source/)).toHaveValue('retail.public.orders');
   }, 20000);
 
+  it.each([
+    ['renamed elsewhere, so it is not listed any more', 'orders', 'sales_orders'],
+    ['listed, but not in the loaded document', 'sales_orders', 'sales_orders'],
+  ])('Edit on a dataset that is %s offers Reload and opens nothing', async (_case, open, listedAs) => {
+    const api = serve({
+      'GET elements': ({ query }) => {
+        const items = query.get('kind') === 'dataset' && (query.get('dataset') ?? listedAs) === listedAs ? [row('dataset', listedAs)] : [];
+        return ok({ items, total: items.length, page: 1, pageSize: 50, totalPages: 1, modelVersion: VERSION + 1 });
+      },
+    });
+    const user = setup();
+    const onReload = vi.fn();
+    render(<DatasetsReviewTab modelId={MODEL} document={makeDocument()} modelVersion={VERSION} lastRun={null} canWrite onChanged={vi.fn()} onReload={onReload} />, {
+      wrapperOptions: { route: `/semantic-models/m?dataset=${open}` },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    expect(await screen.findByText(/Someone changed this model since you opened it/)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await user.click(button('Reload'));
+    expect(onReload).toHaveBeenCalledTimes(1);
+    expect(api.writes()).toEqual([]);
+  }, 20000);
+
   it('adds a field to the stored dataset on its own', async () => {
     const api = serve({
       'GET elements': ({ query }) => {

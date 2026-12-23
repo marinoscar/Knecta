@@ -288,6 +288,22 @@ describe('a dataset from a table', () => {
     expect(button('Save and accept')).toBeDisabled();
   });
 
+  it('says to load the latest version after a stale 409, not what a failed check allows', async () => {
+    serve({
+      'POST elements/from-table': fromTable(),
+      'POST elements/check': (c) => ok(c.body.kind === 'relationship' ? checked('failed', 'low_containment', { containment: { ratio: 0.31 } }) : PASSED),
+      'POST elements': () => fail(409, 'MODEL_VERSION_STALE'),
+    });
+    const user = setup();
+    open({ table: 'public.returns' });
+    await waitForEditor();
+    await user.click(button('Check'));
+    expect(await screen.findByText(/The failed one can be saved, not accepted/)).toBeInTheDocument();
+    await user.click(button('Save dataset and 1 relationship'));
+    expect(await screen.findByText('Load the latest version to save.')).toBeInTheDocument();
+    expect(screen.queryByText(/The failed one can be saved/)).not.toBeInTheDocument();
+  }, 20000);
+
   it('ticks the first 20 of more database keys, and saves at most 20', async () => {
     serve({ 'POST elements/from-table': fromTable(Array.from({ length: 22 }, (_, i) => keyFragment(`r${i}`))) });
     open({ table: 'public.returns' });
@@ -298,6 +314,9 @@ describe('a dataset from a table', () => {
     expect(screen.getByText(/The database declares 22 keys/)).toBeInTheDocument();
     expect(button('Save dataset and 20 relationships')).toBeEnabled();
     fireEvent.click(boxes[20]);
+    fireEvent.click(boxes[21]);
+    expect(screen.getByText(/relationships are ticked/)).toHaveTextContent('Untick 2 of them to save.');
+    fireEvent.click(boxes[21]);
     expect(screen.getByText(/21 relationships are ticked and one save takes at most 20/)).toBeInTheDocument();
     expect(button('Save dataset and 21 relationships')).toBeDisabled();
     expect(screen.getByText(/One save takes at most 20 relationships/)).toBeInTheDocument();
@@ -308,7 +327,6 @@ describe('a dataset from a table', () => {
     open({ table: 'public.returns' });
     await waitForEditor();
     fireEvent.click(within(relationshipsList()).getAllByRole('checkbox')[20]);
-    // Today: "Untick 1 one to save."
     expect(screen.getByText(/relationships are ticked/)).toHaveTextContent('Untick one of them to save.');
   }, 20000);
 
