@@ -78,6 +78,13 @@ describe('context draft', () => {
     expect(draft.added()).toHaveLength(2);
   });
 
+  it('adds a file with another name and the same text', () => {
+    const draft = createContextDraft();
+    draft.addFile('glossary.md', 'one');
+    for (const name of ['glossary (old).md', 'glossary.txt', 'glossary']) expect(draft.addFile(name, 'one')).toBe(name);
+    expect(draft.added()).toHaveLength(4);
+  });
+
   it.each([
     ['nothing', []],
     ['one text', [text({ text: '  padded  ' })]],

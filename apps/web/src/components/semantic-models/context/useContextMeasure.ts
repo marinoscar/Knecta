@@ -90,9 +90,11 @@ export function useContextMeasure(draft: ContextDraft, scope?: MeasureScope): Co
       .catch((err: unknown) => {
         inFlight.current = null;
         settle({ status: 'failed', measure: null, error: measureErrorMessage(err) });
-        if (alive.current && err instanceof ApiError && err.status === 429) {
+        if (err instanceof ApiError && err.status === 429) {
+          const wait = (retryAfterSeconds(err) ?? DEFAULT_RETRY_SECONDS) * 1000;
+          d.quietUntil = Date.now() + wait;
           clearTimeout(timer.current);
-          timer.current = setTimeout(() => void measureNow(), (retryAfterSeconds(err) ?? DEFAULT_RETRY_SECONDS) * 1000);
+          if (alive.current) timer.current = setTimeout(() => void measureNow(), wait);
         }
       });
     return inFlight.current;
@@ -108,8 +110,19 @@ export function useContextMeasure(draft: ContextDraft, scope?: MeasureScope): Co
     alive.current = true;
     const measureRested = (): void => {
       if (!alive.current || settled.current?.key === keyNow()) return;
-      if (inFlight.current) void inFlight.current.then(measureRested);
-      else void measureNow();
+      if (inFlight.current) {
+        void inFlight.current.then(measureRested);
+        return;
+      }
+      // An empty context sends nothing, so it need not wait
+      const quiet = (draft.quietUntil ?? 0) - Date.now();
+      if (quiet > 0 && draft.parts().length > 0) {
+        setSize((v) => (v.status === 'empty' ? { ...v, status: 'measuring' } : v));
+        clearTimeout(timer.current);
+        timer.current = setTimeout(measureRested, quiet);
+        return;
+      }
+      void measureNow();
     };
     const schedule = () => {
       clearTimeout(timer.current);

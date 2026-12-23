@@ -38,6 +38,8 @@ export interface ContextDraft {
   subscribe: (listener: () => void) => () => void;
   /** The last size asked for, so that going back and forth asks once. */
   measured?: { key: string; measure: ContextMeasure };
+  /** After a 429: no size is asked for by itself before this time (ms). */
+  quietUntil?: number;
 }
 
 const isBlank = (text: string) => !/\S/.test(text);
@@ -50,11 +52,23 @@ export function countWords(text: string): number {
   return count;
 }
 
+function splitName(name: string): [stem: string, extension: string] {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+}
+
+/** Whether `title` is `name`, or `name` with a number as `freeName` gives it. */
+function isNameOrNumbered(title: string, name: string): boolean {
+  if (title === name) return true;
+  const [stem, extension] = splitName(name);
+  const [before, after] = [`${stem} (`, `)${extension}`];
+  return title.startsWith(before) && title.endsWith(after) && /^\d+$/.test(title.slice(before.length, -after.length));
+}
+
 /** `glossary.md`, then `glossary (2).md`. */
 function freeName(name: string, taken: ReadonlySet<string>): string {
   if (!taken.has(name)) return name;
-  const dot = name.lastIndexOf('.');
-  const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+  const [stem, extension] = splitName(name);
   let i = 2;
   while (taken.has(`${stem} (${i})${extension}`)) i += 1;
   return `${stem} (${i})${extension}`;
@@ -90,8 +104,7 @@ export function createContextDraft(source: readonly DraftSource[] = []): Context
     },
     added: () => added,
     addFile: (name, content) => {
-      const sameName = added.filter((p) => p.kind === 'file' && p.title === name);
-      if (sameName.some((p) => p.text === content)) return null;
+      if (added.some((p) => p.kind === 'file' && isNameOrNumbered(p.title, name) && p.text === content)) return null;
       const title = freeName(name, new Set(added.map((p) => p.title)));
       added = [...added, { kind: 'file', title, text: content, key: `p${nextKey++}`, words: countWords(content), addedBy: 'you' }];
       changed();

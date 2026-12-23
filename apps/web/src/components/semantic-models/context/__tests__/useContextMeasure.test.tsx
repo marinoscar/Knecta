@@ -151,6 +151,77 @@ describe('measuring a context', () => {
     expect(result.current.status).toBe('measured');
   });
 
+  describe('before Retry-After has passed', () => {
+    const slowDown = () => new ApiError('slow down', 429, undefined, { retryAfterSeconds: 10 });
+
+    it('asks nothing by itself when the text changes, then asks once about the newest text', async () => {
+      const draft = draftOfText('first');
+      const { result } = hook(draft);
+      await refuse(0, slowDown());
+      await type(draft, 'second');
+      await wait(5000);
+      await type(draft, 'third');
+      await wait(4999);
+      expect(post).toHaveBeenCalledTimes(1);
+      await wait(1);
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(open[1].body.parts[0].text).toBe('third');
+      await reply(1);
+      expect(result.current.status).toBe('measured');
+      await wait(60_000);
+      expect(post).toHaveBeenCalledTimes(2);
+    });
+
+    it('asks nothing by itself for a text that rested while the refused request was open', async () => {
+      const draft = draftOfText('first');
+      hook(draft);
+      await type(draft, 'second');
+      await wait(MEASURE_DELAY_MS);
+      await refuse(0, slowDown());
+      await wait(9999);
+      expect(post).toHaveBeenCalledTimes(1);
+      await wait(1);
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(open[1].body.parts[0].text).toBe('second');
+    });
+
+    it('asks nothing by itself after a remount', async () => {
+      const draft = draftOfText('text');
+      const first = hook(draft);
+      await refuse(0, slowDown());
+      first.unmount();
+      const again = hook(draft);
+      expect(again.result.current.status).toBe('measuring');
+      await wait(9999);
+      expect(post).toHaveBeenCalledTimes(1);
+      await wait(1);
+      expect(post).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows an emptied context as empty without waiting', async () => {
+      const draft = draftOfText('text');
+      const { result } = hook(draft);
+      await refuse(0, slowDown());
+      await type(draft, '');
+      await wait(MEASURE_DELAY_MS);
+      expect(result.current.status).toBe('empty');
+      expect(post).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['retry', 'settle'] as const)('%s, asked for by the person, still asks at once', async (ask) => {
+      const draft = draftOfText('first');
+      const { result } = hook(draft);
+      await refuse(0, slowDown());
+      await type(draft, 'second');
+      await act(async () => void result.current[ask]());
+      expect(post).toHaveBeenCalledTimes(2);
+      await reply(1);
+      expect(result.current.status).toBe('measured');
+      await wait(60_000);
+      expect(post).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it('stops asking once it is gone', async () => {
     const { unmount } = hook(draftOfText('text'));
     await refuse(0, new ApiError('slow down', 429, undefined, { retryAfterSeconds: 1 }));
