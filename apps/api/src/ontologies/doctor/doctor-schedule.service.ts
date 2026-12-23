@@ -7,7 +7,8 @@ import { Inject, Injectable, NotFoundException, Optional } from '@nestjs/common'
 import type { OntologyDoctorSettings } from '../../common/schemas/settings.schema';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
-import { DOCTOR_CLOCK, NOT_A_BENCHMARK_ONTOLOGY } from './automatic-start';
+import { NOT_A_BENCHMARK_ONTOLOGY } from './automatic-start';
+import { DOCTOR_CLOCK, type DoctorClock } from './doctor-clock';
 import { isDue, nextTick, slotOf } from './doctor-schedule';
 import type { DoctorTier } from './doctor.types';
 import type { DoctorScheduleSwitches } from './dto/doctor.dto';
@@ -40,7 +41,7 @@ export class DoctorScheduleService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly systemSettings: SystemSettingsService,
-    @Optional() @Inject(DOCTOR_CLOCK) private readonly clock: () => Date = () => new Date(),
+    @Optional() @Inject(DOCTOR_CLOCK) private readonly clock: DoctorClock = () => new Date(),
   ) {}
 
   async getSchedule(ontologyId: string): Promise<DoctorScheduleView> {

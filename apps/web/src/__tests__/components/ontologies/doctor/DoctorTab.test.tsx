@@ -87,6 +87,7 @@ function prepare() {
       return HttpResponse.json({ data: { runId: 'run-2', status: 'queued' } }, { status: 202 });
     }),
   );
+  server.use(http.get('*/api/ontologies/:id/doctor/runs', () => HttpResponse.json({ data: { items: [run()], total: 1, page: 1, pageSize: 50 } })));
   serveFindings();
 }
 beforeEach(prepare);
@@ -543,18 +544,16 @@ describe('Doctor tab: the tab, its badge and its addresses', () => {
     expect(tab.textContent).not.toMatch(/[1-9]/);
   });
 
-  it('keeps the section of the Doctor in the address, with "Coming with" notices for the others', async () => {
+  it('keeps the section of the Doctor in the address', async () => {
     const { user } = renderTab();
     await verdict();
     const nav = screen.getByRole('navigation', { name: 'Doctor sections' });
     expect(within(nav).getByRole('link', { name: 'Diagnosis' })).toHaveAttribute('aria-current', 'page');
-    for (const [name, view, issue] of [['History', 'history', 'OD.11']] as const) {
-      await user.click(within(nav).getByRole('link', { name }));
-      expect(address().get('view')).toBe(view);
-      expect(address().get('section')).toBe('doctor');
-      expect(screen.getByText(new RegExp(`Coming with ${issue}`))).toBeInTheDocument();
-      expect(screen.queryByRole('region', { name: 'Verdict' })).not.toBeInTheDocument();
-    }
+    await user.click(within(nav).getByRole('link', { name: 'History' }));
+    expect(address().get('view')).toBe('history');
+    expect(address().get('section')).toBe('doctor');
+    expect(screen.getByRole('heading', { level: 2, name: 'Check-ups' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Verdict' })).not.toBeInTheDocument();
     await user.click(within(nav).getByRole('link', { name: 'Diagnosis' }));
     expect(address().has('view')).toBe(false);
     expect(await verdict()).toBeInTheDocument();

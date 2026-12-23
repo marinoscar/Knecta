@@ -32,13 +32,15 @@ export function groupByConcept(findings: DoctorFinding[], groups: DoctorFindingG
 
 export interface DoctorFindingListProps extends DoctorTreatmentHandlers {
   findings: DoctorFinding[];
+  /** Findings read so far, when some of them are listed elsewhere (the acknowledged ones). */
+  loaded?: number;
   groups: DoctorFindingGroup[];
   total: number;
   loadingMore: boolean;
   onShowMore: () => void;
 }
 
-export function DoctorFindingList({ findings, groups, total, loadingMore, onShowMore, ...handlers }: DoctorFindingListProps) {
+export function DoctorFindingList({ findings, loaded = findings.length, groups, total, loadingMore, onShowMore, ...handlers }: DoctorFindingListProps) {
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
       {groupByConcept(findings, groups).map((g) => (
@@ -58,10 +60,10 @@ export function DoctorFindingList({ findings, groups, total, loadingMore, onShow
           </Box>
         </Box>
       ))}
-      {findings.length < total && (
+      {loaded < total && (
         <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
           <Typography variant="body2" color="text.secondary">
-            {num(findings.length)} of {num(total)} findings
+            {num(loaded)} of {num(total)} findings{loaded > findings.length ? ', acknowledged ones included' : ''}
           </Typography>
           <Button variant="outlined" onClick={onShowMore} disabled={loadingMore} sx={{ minHeight: 44 }}>
             {loadingMore ? 'Loading…' : 'Show more'}

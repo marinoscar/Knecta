@@ -4,6 +4,8 @@ import { PrismaModule } from '../../prisma/prisma.module';
 import { SettingsModule } from '../../settings/settings.module';
 import { OntologiesModule } from '../ontologies.module';
 import { CatalogReader } from './catalog-reader.service';
+import { DoctorAcknowledgementService } from './doctor-acknowledgement.service';
+import { doctorClockProvider } from './doctor-clock';
 import { DoctorExportService } from './doctor-export.service';
 import { DoctorController } from './doctor.controller';
 import { DoctorInputsService } from './doctor-inputs.service';
@@ -35,6 +37,8 @@ import { GraphCountReader } from './graph-count-reader.service';
     DoctorScheduleTask,
     DoctorTriggerService,
     DoctorExportService,
+    DoctorAcknowledgementService,
+    doctorClockProvider,
   ],
 })
 export class OntologyDoctorModule {}

@@ -2993,7 +2993,7 @@ Read slices for screens that must never load the whole layer, served from the Ne
 
 ### Ontology Doctor
 
-Check-ups of an ontology against its warehouse, semantic model, business ontology and verified queries. Specification: [`docs/specs/ONTOLOGY-DOCTOR.md`](specs/ONTOLOGY-DOCTOR.md) (finding codes, verdict, run lifecycle). A check-up changes nothing but its own report and makes no model call. Findings hold ids, names, codes and counts, never a data value, question text or SQL.
+Check-ups of an ontology against its warehouse, semantic model, business ontology and verified queries. Specification: [`docs/specs/ONTOLOGY-DOCTOR.md`](specs/ONTOLOGY-DOCTOR.md) (finding codes, verdict, run lifecycle). A check-up changes nothing but its own report and makes no model call. A finding can be acknowledged for some days: `counts`, `affectedConcepts` and `openFindings` of the latest completed run leave such findings out in every route below, and its `verdict` no longer counts an acknowledged `breaking` or `degraded` one. It stays `needs_attention` at best while any finding of the run, acknowledged ones included, is `inconclusive`, or a layer has a gap. Older runs are returned as recorded. Findings hold ids, names, codes and counts, never a data value, question text or SQL.
 
 All routes are under `/ontologies/{id}/doctor`. Responses use the usual `{ data }` envelope; dates are ISO strings.
 
@@ -3011,7 +3011,7 @@ All routes are under `/ontologies/{id}/doctor`. Responses use the usual `{ data 
   "affectedConcepts": 1
 }
 ```
-`status` is `queued`, `running`, `completed`, `failed` or `cancelled`. `verdict` is `healthy`, `needs_attention`, `needs_treatment`, or `null` for a run without a result. `errorCode` of a failed run is `timeout`, `interrupted`, `model_unreadable` or `internal_error`. A layer may carry `notes` (codes such as `types_not_compared:3`, or `full_results_stale` when the model changed since the last full examination).
+`status` is `queued`, `running`, `completed`, `failed` or `cancelled`. `verdict` is `healthy`, `needs_attention`, `needs_treatment`, or `null` for a run without a result. `errorCode` of a failed run is `timeout`, `interrupted`, `model_unreadable` or `internal_error`. A layer may carry `notes` (codes such as `types_not_compared:3`, or `full_results_stale` when the model changed since the last full examination). `startedBy` is `{ "id": null, "name": "Schedule" }` for a scheduled run, and `null` for another automatic run or when the person was deleted.
 
 #### GET /ontologies/{id}/doctor
 **Permission:** `ontologies:read`
@@ -3073,9 +3073,10 @@ Start a check-up in the background. **Permission:** `ontologies:write`
 | `severity` | `breaking`, `degraded`, `inconclusive`, `info`; repeated or comma-separated |
 | `layer` | `warehouse`, `semantic_model`, `business_ontology`, `verified_queries` |
 | `concept` | A business concept name, or `~whole` for findings of no concept |
+| `acknowledged` | `true`: only the findings acknowledged now; `false`: only the others |
 | `page`, `pageSize` | Default 1 and 50, `pageSize` at most 100 |
 
-**Response (200):** `{ items, total, page, pageSize, counts, groups }`. `items` are the findings that no other finding explains, ordered by severity, first concept (none last) and subject key, each with `foldedCount`. `counts` is for the whole run, whatever the filters. `groups` is `[{ concept, domain, count }]` under the `severity` and `layer` filters (`concept: null` is the whole ontology; a finding of two concepts counts in both).
+**Response (200):** `{ items, total, page, pageSize, counts, groups }`. `items` are the findings that no other finding explains, ordered by severity, first concept (none last) and subject key, each with `foldedCount`. `counts` is for the whole run, whatever the filters. `acknowledged` is `{ until, byUserId }` while an acknowledgement is in force, else `null` (always `null` in an older run; `byUserId` is `null` once the user was deleted). `isNew` is `true` when the previous completed run does not have the finding; it is `false` without a previous run and for a finding carried from a full examination. `groups` is `[{ concept, domain, count }]` under the `severity`, `layer` and `acknowledged` filters (`concept: null` is the whole ontology; a finding of two concepts counts in both).
 
 ```json
 {
@@ -3092,7 +3093,7 @@ Start a check-up in the background. **Permission:** `ontologies:write`
   "firstSeenAt": "2026-12-22T06:00:04.000Z",
   "acknowledged": null,
   "carriedFromRunId": null, "carriedFromCheckedAt": null,
-  "foldedCount": 2
+  "foldedCount": 2, "isNew": true
 }
 ```
 
@@ -3100,7 +3101,7 @@ Start a check-up in the background. **Permission:** `ontologies:write`
 
 `treatment` is the recommended action; Knecta does not apply it. The grant statement of `grant_read_access` names the connection's user or role only for a caller with `connections:read`; others get the placeholder `<role>` ([specification](specs/ONTOLOGY-DOCTOR.md#4-finding-catalogue)).
 
-404 run not found.
+**Error Cases:** 400 invalid query, 404 run not found.
 
 #### GET /ontologies/{id}/doctor/runs/{runId}/findings/{findingId}
 **Permission:** `ontologies:read`
@@ -3113,6 +3114,8 @@ Download a completed check-up. **Permission:** `ontologies:read`. 20 exports per
 **Query:** `format` = `json` (default) or `md`.
 
 **Response (200):** an attachment, `ontology-doctor-<ontology-slug>-<date>.json` or `.md`, not in the `{ data }` envelope. The JSON is the versioned document `knecta.doctor.report/v1` ([JSON Schema](specs/schemas/doctor-report-v1.schema.json)) with every finding of the run, folded ones included. The Markdown is the same report as text, by business concept.
+
+For the latest completed run, `verdict`, `counts` and `openFindings` are the ones the run routes return at the time of the download: judged with the acknowledgements in force. An acknowledged finding stays in the file with `acknowledged: { "until": "..." }`, never with the person; the Markdown lists it under "Acknowledged findings". An older run is exported as it was recorded, with `acknowledged: null`.
 
 ```json
 {
@@ -3139,6 +3142,20 @@ Download a completed check-up. **Permission:** `ontologies:read`. 20 exports per
 It holds ids, names, codes and counts only: a verified query by its id, a grant template with its `<role>` placeholder, never a data value or question text. Within v1 fields and codes may be added; ignore what you do not know. Audited `ontology.doctor_exported` (run id, format, finding count).
 
 **Error Cases:** 400 unknown format, 404 run not found, 409 `DOCTOR_NOT_COMPLETED` (the run is live, failed or was cancelled), 429 `TOO_MANY_REQUESTS` with `Retry-After`.
+
+#### PUT /ontologies/{id}/doctor/acknowledgements/{fingerprint}
+Acknowledge a finding for a number of days. **Permission:** `ontologies:write`
+
+**Request Body:** `{ "days": 7 }` (whole number, 1-30).
+
+**Response (200):** `{ "fingerprint": "<64 hex>", "until": "2026-12-29T09:15:00.000Z" }`. Replaces the acknowledgement the finding has. Audited `ontology.doctor_finding_acknowledged` (`fingerprint`, `code`, `days`).
+
+**Error Cases:** 400 invalid `days`, 404 ontology not found or no finding with this fingerprint in its latest completed run.
+
+#### DELETE /ontologies/{id}/doctor/acknowledgements/{fingerprint}
+The finding counts again. **Permission:** `ontologies:write`
+
+**Response:** 204, also when the finding has no acknowledgement. 404 ontology not found.
 
 ---
 

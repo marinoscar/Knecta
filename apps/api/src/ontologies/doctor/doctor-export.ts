@@ -583,7 +583,16 @@ export function toReportMarkdown(run: DoctorReportRun, findings: readonly Doctor
   // A finding whose cause was left out stands on its own rather than disappear
   const isFolded = (f: DoctorReportFinding) => f.causedBy !== null && fingerprints.has(f.causedBy);
   const listed = report.findings.filter((f) => !isFolded(f));
+  const open = listed.filter((f) => !f.acknowledged);
+  const acknowledged = listed.filter((f) => f.acknowledged);
   const foldedUnder = (root: DoctorReportFinding) => report.findings.filter((f) => f.causedBy === root.fingerprint);
+
+  const sections = (group: readonly DoctorReportFinding[]) =>
+    groupByConcept(group).flatMap(([concept, findingsOf]) => [
+      `### ${concept === null ? 'Whole ontology' : text(concept)}`,
+      '',
+      ...findingsOf.flatMap((f) => findingSection(f, foldedUnder(f))),
+    ]);
 
   const { checkedAt, durationMs } = report.run;
   const details = [TIER_LABEL[report.run.tier], TRIGGER_LABEL[report.run.trigger], ...(durationMs !== null ? [durationText(durationMs)] : [])];
@@ -595,7 +604,8 @@ export function toReportMarkdown(run: DoctorReportRun, findings: readonly Doctor
     text(verdict.sentence),
     '',
     `- Checked: ${dayOf(checkedAt)} ${checkedAt.slice(11, 16)} UTC (${details.join(', ')})`,
-    `- Findings: ${countsText(report.counts) || 'none'}`,
+    `- Findings: ${countsText(report.counts) || (acknowledged.length > 0 ? 'none open' : 'none')}`,
+    ...(acknowledged.length > 0 ? [`- Acknowledged: ${plural(acknowledged.length, 'finding')}, not in the counts above`] : []),
     `- Ontology: \`${report.ontology.id}\``,
     `- Check-up: \`${report.run.id}\``,
     '',
@@ -607,13 +617,10 @@ export function toReportMarkdown(run: DoctorReportRun, findings: readonly Doctor
     '',
     '## Findings',
     '',
-    ...(listed.length === 0 && !report.omittedFindings ? ['No findings.', ''] : []),
-    ...groupByConcept(listed).flatMap(([concept, group]) => [
-      `### ${concept === null ? 'Whole ontology' : text(concept)}`,
-      '',
-      ...group.flatMap((f) => findingSection(f, foldedUnder(f))),
-    ]),
+    ...(open.length === 0 && !report.omittedFindings ? [acknowledged.length > 0 ? 'No open findings.' : 'No findings.', ''] : []),
+    ...sections(open),
     ...(report.omittedFindings ? [`${plural(report.omittedFindings, 'finding')} left out: this version of Knecta does not know ${report.omittedFindings === 1 ? 'its' : 'their'} code.`, ''] : []),
+    ...(acknowledged.length > 0 ? ['## Acknowledged findings', '', 'They are still there. They do not count until their date.', '', ...sections(acknowledged)] : []),
     '---',
     '',
     'This report holds names, codes and counts only. It holds no data values and no question text.',
