@@ -537,6 +537,7 @@ Check-up of an ontology against its warehouse, semantic model, business ontology
 - `POST /api/ontologies/:id/doctor/runs/:runId/cancel` - Cancel a live run (`ontologies:write`; 409 `DOCTOR_NOT_LIVE`)
 - `GET /api/ontologies/:id/doctor/runs/:runId/findings?severity=&layer=&concept=&page=&pageSize=` - Findings not explained by another, worst first, with counts and concept groups (`ontologies:read`)
 - `GET /api/ontologies/:id/doctor/runs/:runId/findings/:findingId` - One finding with the findings folded under it and resolved names (`ontologies:read`)
+- `GET /api/ontologies/:id/doctor/runs/:runId/export?format=json|md` - Download a completed run as `knecta.doctor.report/v1` JSON (schema `docs/specs/schemas/doctor-report-v1.schema.json`) or Markdown (`ontologies:read`; attachment; 409 `DOCTOR_NOT_COMPLETED`; 20 per user per minute, 429; audited `ontology.doctor_exported`, run id, format and finding count)
 
 ### Schema Discovery
 - `GET /api/connections/:id/databases` - List databases
@@ -810,6 +811,7 @@ Read `docs/specs/ONTOLOGY-DOCTOR.md` before changing anything under `apps/api/sr
 - **Automatic check-ups** start only in `doctor-schedule.task.ts` (every 15 minutes, one run per slot, one retry after a failure) and `DoctorTriggerService` (after a rebuild or a model change; at most one per ontology in 5 minutes). Ontologies of a benchmark suite get none.
 - **A write that raises a semantic model's `modelVersion`** calls `announceModelChange` (`apps/api/src/semantic-models/semantic-model-events.ts`) after its transaction. `semantic-models/` and `ontologies/` never import the Doctor: they emit events, and it listens.
 - **A new finding code** goes into `FINDING_CATALOGUE` and into the catalogue of the spec, with its severity, evidence and treatment.
+- **The export is an allow-list** (`doctor-export.ts`): a new finding field, evidence key, reason or treatment parameter is left out until it is added there and to the schema. Within `v1` fields may be added; removing or renaming one needs `v2`. Finding sentences live in `finding-text.ts` and the web's `findingText.ts`: change both together.
 
 `apps/api/test/architecture/ontology-doctor.spec.ts` enforces the import boundaries.
 

@@ -1,13 +1,27 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, HttpCode, HttpException, HttpStatus, Param, ParseUUIDPipe, Post, Put, Query, Res } from '@nestjs/common';
+import { ApiBody, ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import type { FastifyReply } from 'fastify';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { DoctorExportService } from './doctor-export.service';
 import { DoctorReadService } from './doctor-read.service';
 import { DoctorRunService } from './doctor-run.service';
 import { DoctorScheduleService } from './doctor-schedule.service';
-import { DoctorFindingsQueryDto, DoctorRunsQueryDto, DoctorScheduleDto, StartDoctorRunDto } from './dto/doctor.dto';
+import {
+  DOCTOR_EXPORT_FORMATS,
+  DoctorExportQueryDto,
+  DoctorFindingsQueryDto,
+  DoctorRunsQueryDto,
+  DoctorScheduleDto,
+  StartDoctorRunDto,
+} from './dto/doctor.dto';
+
+/** Exports per user per window (in memory, per process). */
+export const DOCTOR_EXPORT_RATE_LIMIT = 20;
+export const DOCTOR_EXPORT_RATE_WINDOW_MS = 60 * 1000;
 
 /**
  * The Ontology Doctor (OD.6, #574): start a check-up, follow it and read its
@@ -17,10 +31,14 @@ import { DoctorFindingsQueryDto, DoctorRunsQueryDto, DoctorScheduleDto, StartDoc
 @ApiTags('Ontology Doctor')
 @Controller('ontologies/:id/doctor')
 export class DoctorController {
+  /** 20 exports per user per minute. */
+  readonly exportLimiter = new InMemoryRateLimiter(DOCTOR_EXPORT_RATE_LIMIT, DOCTOR_EXPORT_RATE_WINDOW_MS);
+
   constructor(
     private readonly runs: DoctorRunService,
     private readonly read: DoctorReadService,
     private readonly schedule: DoctorScheduleService,
+    private readonly exports: DoctorExportService,
   ) {}
 
   @Get()
@@ -177,5 +195,43 @@ export class DoctorController {
     @CurrentUser() user: RequestUser,
   ) {
     return this.read.getFinding(id, runId, findingId, user);
+  }
+
+  @Get('runs/:runId/export')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @ApiOperation({
+    summary: 'Download a completed check-up as JSON or Markdown',
+    description:
+      'json: the versioned document `knecta.doctor.report/v1` (docs/specs/schemas/doctor-report-v1.schema.json) with every finding, folded ones included. md: the same report as text, by business concept. Sent as an attachment, not in the { data } envelope. It holds names, codes and counts only: no data value, question text or expression; a verified query is named by its id and a grant template keeps its `<role>` placeholder. 20 exports per user per minute. Requires ontologies:read. Audited as ontology.doctor_exported (run id, format, finding count).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'runId', type: String, format: 'uuid' })
+  @ApiQuery({ name: 'format', required: false, enum: DOCTOR_EXPORT_FORMATS, description: 'Default json' })
+  @ApiProduces('application/json', 'text/markdown')
+  @ApiResponse({ status: 200, description: 'The file' })
+  @ApiResponse({ status: 400, description: 'Unknown format' })
+  @ApiResponse({ status: 403, description: 'Missing ontologies:read' })
+  @ApiResponse({ status: 404, description: 'Run not found' })
+  @ApiResponse({ status: 409, description: 'DOCTOR_NOT_COMPLETED: the run is live, failed or was cancelled, so it has no result' })
+  @ApiResponse({ status: 429, description: 'Too many exports (TOO_MANY_REQUESTS); Retry-After says when to try again' })
+  async exportRun(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('runId', ParseUUIDPipe) runId: string,
+    @Query() query: DoctorExportQueryDto,
+    @CurrentUser('id') userId: string,
+    @Res() res: FastifyReply,
+  ) {
+    const limit = this.exportLimiter.hit(userId);
+    if (!limit.allowed) {
+      res.header('Retry-After', String(limit.retryAfterSeconds));
+      throw new HttpException({ code: 'TOO_MANY_REQUESTS', message: 'Too many exports; try again later' }, HttpStatus.TOO_MANY_REQUESTS);
+    }
+    const file = await this.exports.exportRun(id, runId, query.format, userId);
+    return res
+      .status(200)
+      .header('Content-Type', file.contentType)
+      .header('Content-Disposition', `attachment; filename="${file.filename}"`)
+      .header('Cache-Control', 'no-store')
+      .send(file.body);
   }
 }
