@@ -84,10 +84,21 @@ export function CodeText({ children, block = false }: { children: React.ReactNod
  * document. Nothing for an element still waiting for review. The caller
  * shows it to writers only.
  */
-export function ReopenButton({ reviewStatus, onClick, disabled = false }: { reviewStatus: ReviewStatus; onClick: () => void; disabled?: boolean }) {
+export function ReopenButton({
+  reviewStatus,
+  onClick,
+  disabled = false,
+  'aria-describedby': describedBy,
+}: {
+  reviewStatus: ReviewStatus;
+  onClick: () => void;
+  disabled?: boolean;
+  /** The id of the text that says why it is disabled. */
+  'aria-describedby'?: string;
+}) {
   if (reviewStatus === 'needs_review') return null;
   return (
-    <Button variant="outlined" startIcon={<ReopenIcon aria-hidden />} onClick={onClick} disabled={disabled} sx={{ minHeight: 44 }}>
+    <Button variant="outlined" startIcon={<ReopenIcon aria-hidden />} onClick={onClick} disabled={disabled} aria-describedby={describedBy} sx={{ minHeight: 44 }}>
       Reopen
     </Button>
   );

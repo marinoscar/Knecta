@@ -34,6 +34,7 @@ import { ApiError } from '../../../services/api';
 import {
   isStaleVersion,
   STALE_VERSION_MESSAGE,
+  writeErrorMessage,
   type ModelElement,
 } from '../../../services/semanticModelElements';
 import {
@@ -311,7 +312,7 @@ export function ProposalCompareDialog({
         setWriteError({
           message: `${err.message}. The element can no longer be replaced; edit it by hand instead.`,
         });
-      else setWriteError({ message: err instanceof Error ? err.message : 'The change failed' });
+      else setWriteError({ message: writeErrorMessage(err) });
       setBusy(null);
     }
   };

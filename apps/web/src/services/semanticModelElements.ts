@@ -151,6 +151,21 @@ export function bulkElements(modelId: string, body: BulkBody, modelVersion: numb
   return api.post<WriteResult>(`/semantic-models/${modelId}/elements/bulk`, body, ifMatch(modelVersion));
 }
 
+export interface RecheckResult {
+  element: ModelElement;
+  modelVersion: number;
+}
+
+/**
+ * Runs the checks of one element on the data source again: the proof of a
+ * relationship (SMQ.13), or the checks and dry run of a metric (#563). It
+ * updates the check status, reason and evidence (and a metric's formula when
+ * a corrected one passed), never the review decision.
+ */
+export function recheckElement(modelId: string, elementId: string, modelVersion: number): Promise<RecheckResult> {
+  return api.post<RecheckResult>(`/semantic-models/${modelId}/elements/${elementId}/recheck`, {}, ifMatch(modelVersion));
+}
+
 /** #466: the scope of "Accept all" on the Datasets tab (datasets and fields only). */
 export interface AcceptAllScope {
   /** One dataset and its fields; all datasets when absent. */
@@ -197,7 +212,8 @@ export const STALE_VERSION_MESSAGE = 'Someone changed this model since you opene
 
 /**
  * Words for a failed write: the stale-version sentence, the keys that use an
- * element (409 `ELEMENT_REFERENCED`), or the API's message.
+ * element (409 `ELEMENT_REFERENCED`), the metrics whose formula does not run
+ * on the data source (409 `METRIC_DOES_NOT_RUN`), or the API's message.
  */
 export function writeErrorMessage(err: unknown): string {
   if (isStaleVersion(err)) return STALE_VERSION_MESSAGE;
@@ -207,6 +223,11 @@ export function writeErrorMessage(err: unknown): string {
       .map((c) => `${c.key} (${c.reason === 'parent_missing' ? 'needs' : c.reason === 'exists' ? 'already in the model as' : 'used by'} ${c.keys.join(', ')})`)
       .join('; ');
     return named ? `${err.message}: ${named}` : err.message;
+  }
+  if (err instanceof ApiError && err.status === 409 && err.code === 'METRIC_DOES_NOT_RUN') {
+    const keys = (err.details as { keys?: string[] } | undefined)?.keys ?? [];
+    if (keys.length > 1) return `The formulas of ${keys.join(', ')} do not run on the data source, so they cannot be used. Check them again, or regenerate their datasets.`;
+    return `The formula of ${keys[0] ?? 'this metric'} does not run on the data source, so it cannot be used. Check it again, or regenerate its dataset.`;
   }
   return err instanceof Error ? err.message : 'The change failed';
 }

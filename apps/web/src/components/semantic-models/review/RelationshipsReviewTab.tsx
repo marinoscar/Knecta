@@ -36,6 +36,7 @@ import {
   bulkElements,
   isStaleVersion,
   listElements,
+  recheckElement,
   reviewElement,
   writeErrorMessage,
   STALE_VERSION_MESSAGE,
@@ -45,7 +46,6 @@ import {
   type ModelElement,
   type ReviewStatus,
 } from '../../../services/semanticModelElements';
-import { recheckRelationship } from '../../../services/semanticModelRelationships';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useBreakpoint, useConfirm, type Column } from '../../../ui';
 import { CodeText, decisionMessage } from './ReviewParts';
 import { RelationshipPanel, RelationshipStatusChip, relationshipTitle } from './RelationshipPanel';
@@ -187,7 +187,7 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
   const recheck = async (r: ModelElement) => {
     setRechecking(true);
     try {
-      const { element } = await recheckRelationship(modelId, r.id, modelVersion);
+      const { element } = await recheckElement(modelId, r.id, modelVersion);
       // Evidence and status in place; the list and counts follow the new model version
       setSelected((s) => (s && s.id === element.id ? element : s));
       setData((d) => (d ? { ...d, items: d.items.map((i) => (i.id === element.id ? element : i)) } : d));

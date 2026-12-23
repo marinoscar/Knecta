@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { reasonSentence, reviewChip, REASON_SENTENCES } from '../reasonSentences';
-import { dryRunText, metricChecks, metricDryRun, metricEvidenceText, metricReasonParams, metricVerdictSentence } from '../metricEvidence';
+import { dryRunText, metricChecks, metricDoesNotRun, metricDryRun, metricEvidenceText, metricReasonParams, metricVerdictSentence } from '../metricEvidence';
 import { applyMetricEdit, findMetric, metricEditValues } from '../metricDocument';
 
 describe('reason sentences (one map for every review tab)', () => {
@@ -107,6 +107,22 @@ describe('metric evidence (the shape check_metrics writes)', () => {
     expect(metricEvidenceText({ reasonCode: null, checkStatus: 'not_checked', evidence: {} })).toBe('Not checked yet.');
     expect(metricEvidenceText({ reasonCode: null, checkStatus: 'not_checked', evidence: null })).toBe('Not checked yet.');
     expect(metricEvidenceText({ reasonCode: null, checkStatus: 'not_checked', evidence: { checks: { parses: 'not_run' } } })).toBe('Passed 0 of 1 checks.');
+  });
+});
+
+describe('metrics that do not run on the data source (#563)', () => {
+  it('only a failed dry run counts, also when the code is read from the evidence', () => {
+    expect(metricDoesNotRun({ reasonCode: 'dry_run_failed', checkStatus: 'failed', evidence: {} })).toBe(true);
+    expect(metricDoesNotRun({ reasonCode: null, checkStatus: 'failed', evidence: { dryRun: { outcome: 'failed', reason: 'query_failed' } } })).toBe(true);
+    expect(metricDoesNotRun({ reasonCode: 'aggregates_key', checkStatus: 'failed', evidence: {} })).toBe(false);
+    expect(metricDoesNotRun({ reasonCode: 'returns_null', checkStatus: 'failed', evidence: {} })).toBe(false);
+    expect(metricDoesNotRun({ reasonCode: 'dry_run_error', checkStatus: 'inconclusive', evidence: {} })).toBe(false);
+  });
+
+  it('says a passed formula was corrected, only when the evidence says so', () => {
+    const e = { checks: { parses: 'passed' } };
+    expect(metricEvidenceText({ reasonCode: null, checkStatus: 'passed', evidence: { ...e, repaired: true } })).toBe('Passed 1 of 1 checks. Formula corrected for the data source.');
+    expect(metricEvidenceText({ reasonCode: null, checkStatus: 'passed', evidence: e })).toBe('Passed 1 of 1 checks.');
   });
 });
 

@@ -1,15 +1,17 @@
 /**
  * The side panel of one metric (SMQ.11, mock 1): expression, question, dry
  * run (its outcome and timing: the API stores no warehouse value), each check with its outcome, the plain reason sentence, synonyms, and
- * Accept, Reject, Reopen (SMS.7), Edit and View YAML. Write buttons only with
- * `semantic_models:write`. The page puts it beside the list from `md` up and
+ * Accept, Reject, Reopen (SMS.7), Check again (#563), Edit and View YAML.
+ * Write buttons only with `semantic_models:write`. A metric whose formula does
+ * not run on the data source cannot be accepted or restored: the panel says why. The page puts it beside the list from `md` up and
  * in a full-screen drawer on a phone.
  */
-import { Box, Button, Chip, IconButton, Stack, Tooltip, Typography } from '@mui/material';
+import { useId } from 'react';
+import { Alert, Box, Button, Chip, CircularProgress, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import { Close as CloseIcon } from '@mui/icons-material';
 import type { ModelElement } from '../../../services/semanticModelElements';
 import { CheckOutcome, CodeText, PanelField, ReopenButton, ReviewStatusChip } from './ReviewParts';
-import { dryRunText, metricChecks, metricDryRun, metricReasonCode, metricReasonParams, metricVerdictSentence } from './metricEvidence';
+import { dryRunText, metricChecks, metricDoesNotRun, metricDryRun, metricReasonCode, metricReasonParams, metricRepaired, metricVerdictSentence, REPAIRED_TEXT } from './metricEvidence';
 import { reasonSentence } from './reasonSentences';
 
 export interface MetricPanelProps {
@@ -17,11 +19,15 @@ export interface MetricPanelProps {
   canWrite: boolean;
   /** A write is in flight: the buttons wait. */
   busy?: boolean;
+  /** The checks of this metric are running again. */
+  rechecking?: boolean;
   onAccept: () => void;
   onReject: () => void;
   /** SMS.7: back to "needs review"; shown for an accepted or rejected metric. */
   onReopen?: () => void;
   onEdit: () => void;
+  /** #563: run the checks and the dry run again. */
+  onRecheck: () => void;
   onViewYaml: () => void;
   onClose: () => void;
   /** The heading's id, for the drawer's accessible name. */
@@ -29,6 +35,11 @@ export interface MetricPanelProps {
   /** SMQ.16: the "New version available" notice, when a regenerated version waits. */
   proposalSlot?: React.ReactNode;
 }
+
+/** Why Accept, and Reopen of a rejected metric, are disabled. */
+const DOES_NOT_RUN = 'This formula does not run on the data source, so it cannot be used. Check it again, or regenerate its dataset.';
+const DOES_NOT_RUN_IN_MODEL = 'This formula does not run on the data source, but it is in the model, so answers that use it can fail.';
+const CHECK_AGAIN_CONVERTS = 'Check again also converts syntax the data source does not support, when it can.';
 
 /** Where a metric is declared. */
 export function metricScope(metric: Pick<ModelElement, 'dataset'>): string {
@@ -55,14 +66,27 @@ function DryRunText({ metric }: { metric: ModelElement }) {
   );
 }
 
-export function MetricPanel({ metric, canWrite, busy = false, onAccept, onReject, onReopen, onEdit, onViewYaml, onClose, headingId, proposalSlot }: MetricPanelProps) {
+export function MetricPanel({ metric, canWrite, busy = false, rechecking = false, onAccept, onReject, onReopen, onEdit, onRecheck, onViewYaml, onClose, headingId, proposalSlot }: MetricPanelProps) {
   const checks = metricChecks(metric.evidence);
   const verdict = metricVerdictSentence(metric);
   const synonyms = metric.summary.synonyms ?? [];
   const notInModel = !metric.inModel;
+  const reasonId = useId();
+  const doesNotRun = metricDoesNotRun(metric);
+  const wait = busy || rechecking;
+  const describedBy = doesNotRun ? reasonId : undefined;
+  // A reader sees the warning only while the metric is in the model; a writer also sees why Accept is disabled
+  const warning = [
+    metric.inModel ? DOES_NOT_RUN_IN_MODEL : null,
+    canWrite && !metric.inModel ? DOES_NOT_RUN : null,
+    canWrite && metric.inModel ? `${metric.reviewStatus === 'accepted' ? '' : 'It cannot be accepted like this. '}Edit it and check it again, or reject it.` : null,
+    canWrite ? CHECK_AGAIN_CONVERTS : null,
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
-    <Stack spacing={2} sx={{ p: { xs: 2, sm: 2.5 }, minWidth: 0 }}>
+    <Stack spacing={2} sx={{ p: { xs: 2, sm: 2.5 }, minWidth: 0 }} aria-busy={rechecking}>
       <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
         <Box sx={{ flexGrow: 1, minWidth: 0 }}>
           <Typography id={headingId} variant="h6" component="h2" sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
@@ -81,6 +105,11 @@ export function MetricPanel({ metric, canWrite, busy = false, onAccept, onReject
 
       <PanelField label={<>Expression (Ossie <code>expression</code>)</>}>
         {metric.summary.expression ? <CodeText block>{metric.summary.expression}</CodeText> : <Typography variant="body2" color="text.secondary">No expression</Typography>}
+        {metricRepaired(metric.evidence) && (
+          <Typography variant="caption" component="p" color="text.secondary" sx={{ mt: 0.5 }}>
+            {REPAIRED_TEXT}
+          </Typography>
+        )}
       </PanelField>
 
       <PanelField label="Question it answers">
@@ -102,7 +131,7 @@ export function MetricPanel({ metric, canWrite, busy = false, onAccept, onReject
       <PanelField label="Checks">
         {checks.length === 0 ? (
           <Typography variant="body2" color="text.secondary">
-            {metric.checkStatus === 'not_checked' ? 'Not checked yet. The checks run when the model is generated.' : 'No check details were recorded.'}
+            {metric.checkStatus === 'not_checked' ? 'Not checked yet. The checks run when the model is generated, and with Check again.' : 'No check details were recorded.'}
           </Typography>
         ) : (
           <Box component="ul" aria-label="Checks" sx={{ listStyle: 'none', p: 0, m: 0, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
@@ -141,28 +170,47 @@ export function MetricPanel({ metric, canWrite, busy = false, onAccept, onReject
         )}
       </PanelField>
 
+      {doesNotRun && warning && (
+        <Alert severity="warning" role="note" id={reasonId} aria-label="This metric does not run">
+          {warning}
+        </Alert>
+      )}
+
       <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, '& .MuiButton-root': { minHeight: 44 } }}>
         {canWrite && metric.reviewStatus !== 'accepted' && (
-          <Button variant="contained" onClick={onAccept} disabled={busy}>
+          <Button variant="contained" onClick={onAccept} disabled={wait || doesNotRun} aria-describedby={describedBy}>
             Accept
           </Button>
         )}
         {canWrite && metric.reviewStatus !== 'rejected' && (
-          <Button variant="outlined" color="error" onClick={onReject} disabled={busy}>
+          <Button variant="outlined" color="error" onClick={onReject} disabled={wait}>
             Reject
           </Button>
         )}
-        {canWrite && onReopen && <ReopenButton reviewStatus={metric.reviewStatus} onClick={onReopen} disabled={busy} />}
+        {canWrite && onReopen && (
+          <ReopenButton
+            reviewStatus={metric.reviewStatus}
+            onClick={onReopen}
+            // Reopening a rejected metric puts it back into the model
+            disabled={wait || (doesNotRun && metric.reviewStatus === 'rejected')}
+            aria-describedby={metric.reviewStatus === 'rejected' ? describedBy : undefined}
+          />
+        )}
         {canWrite && (
-          <Tooltip title={notInModel ? 'A rejected metric is not in the model. Accept it before editing.' : ''}>
+          <Button variant="outlined" onClick={onRecheck} disabled={wait} startIcon={rechecking ? <CircularProgress size={16} aria-hidden /> : undefined}>
+            {rechecking ? 'Checking…' : 'Check again'}
+          </Button>
+        )}
+        {canWrite && (
+          <Tooltip title={notInModel ? `A rejected metric is not in the model.${doesNotRun ? '' : ' Accept it before editing.'}` : ''}>
             <span>
-              <Button variant="outlined" onClick={onEdit} disabled={busy || notInModel}>
+              <Button variant="outlined" onClick={onEdit} disabled={wait || notInModel}>
                 Edit
               </Button>
             </span>
           </Tooltip>
         )}
-        <Tooltip title={notInModel ? 'A rejected metric is not in the model YAML. Accept it to see it there.' : ''}>
+        <Tooltip title={notInModel ? `A rejected metric is not in the model YAML.${doesNotRun ? '' : ' Accept it to see it there.'}` : ''}>
           <span>
             <Button variant="outlined" onClick={onViewYaml} disabled={notInModel}>
               View YAML

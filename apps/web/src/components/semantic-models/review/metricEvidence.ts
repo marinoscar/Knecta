@@ -16,6 +16,8 @@
  *   evidence.duplicateOf       the kept metric with the same expression
  *   evidence.defaultAggregation { field, aggregation }  (plain_aggregate)
  *   evidence.parseReason       the parser's short reason
+ *   evidence.earlierDryRunFailed  true when a recheck could not run its dry run, so the earlier failure stands (#563)
+ *   evidence.repaired          true when the formula was corrected for the data source (#563)
  *
  * Reading is tolerant: an older list form (`[{ check, status, reasonCode }]`)
  * and a dry run with `status`/`reasonCode` are read too. Anything missing,
@@ -177,9 +179,53 @@ export function metricReasonCode(element: Pick<ModelElement, 'reasonCode' | 'evi
   return dry && dry.status === want ? dry.reasonCode : null;
 }
 
+/**
+ * #563: the formula failed its dry run on the data source. The API refuses to
+ * accept or restore such a metric (409 `METRIC_DOES_NOT_RUN`).
+ */
+export function metricDoesNotRun(element: Pick<ModelElement, 'reasonCode' | 'evidence' | 'checkStatus'>): boolean {
+  return element.checkStatus === 'failed' && metricReasonCode(element) === 'dry_run_failed';
+}
+
+/** A recheck did not reach a dry run: the metric stays failed because of the earlier one. */
+function earlierDryRunFailed(element: Pick<ModelElement, 'reasonCode' | 'evidence' | 'checkStatus'>): boolean {
+  return metricDoesNotRun(element) && isObj(element.evidence) && element.evidence.earlierDryRunFailed === true;
+}
+
+/** The formula was corrected so that it runs on the data source. */
+export function metricRepaired(evidence: ModelElement['evidence']): boolean {
+  return isObj(evidence) && evidence.repaired === true;
+}
+
+export const REPAIRED_TEXT = 'Formula corrected for the data source';
+
+/** What "Check again" found, for the toast. `before` is the metric as it was. */
+export function recheckMessage(before: ModelElement, after: ModelElement): { text: string; severity: 'success' | 'warning' | 'info' } {
+  const { name } = after;
+  if (after.checkStatus === 'passed') {
+    const corrected = after.summary.expression !== before.summary.expression ? ` ${REPAIRED_TEXT}.` : '';
+    return { text: `${name} passed its checks and runs on the data source.${corrected}`, severity: 'success' };
+  }
+  if (earlierDryRunFailed(after)) {
+    const stands = 'Its earlier dry run failed, so it still cannot be used.';
+    const failed = metricChecks(after.evidence).find((c) => c.id !== 'dry_run' && c.status === 'failed');
+    if (failed) {
+      const why = reasonSentence(failed.reasonCode, metricReasonParams(after)) ?? `This check failed: ${failed.label}.`;
+      return { text: `${name} did not pass. ${why} ${stands}`, severity: 'warning' };
+    }
+    const why = reasonSentence(metricDryRun(after.evidence)?.reasonCode ?? metricChecks(after.evidence).find((c) => c.status === 'inconclusive')?.reasonCode);
+    return { text: `The check of ${name} could not run now.${why ? ` ${why}` : ''} ${stands}`, severity: 'warning' };
+  }
+  if (metricDoesNotRun(after)) return { text: `${name} still does not run on the data source.`, severity: 'warning' };
+  if (after.checkStatus === 'failed') return { text: `${name} did not pass. ${metricVerdictSentence(after)}`, severity: 'warning' };
+  const why = reasonSentence(metricReasonCode(after), metricReasonParams(after));
+  return { text: `The check of ${name} could not run.${why ? ` ${why}` : ''}`, severity: 'info' };
+}
+
 /** The plain sentence of a metric's verdict, or null when it passed or was not checked. */
 export function metricVerdictSentence(element: Pick<ModelElement, 'reasonCode' | 'evidence' | 'checkStatus'>): string | null {
   if (element.checkStatus !== 'failed' && element.checkStatus !== 'inconclusive') return null;
+  if (earlierDryRunFailed(element)) return 'An earlier dry run on the warehouse failed, and no dry run has passed since.';
   const sentence = reasonSentence(metricReasonCode(element), metricReasonParams(element));
   if (element.checkStatus === 'inconclusive') return sentence ? `A check could not run. ${sentence}` : 'A check could not run.';
   return sentence ?? 'A check failed.';
@@ -192,10 +238,11 @@ export function metricEvidenceText(element: Pick<ModelElement, 'reasonCode' | 'e
   const checks = metricChecks(element.evidence);
   const dry = metricDryRun(element.evidence);
   const returned = dry && dry.status === 'passed' ? ' Dry run returned one value.' : '';
+  const repaired = element.checkStatus === 'passed' && metricRepaired(element.evidence) ? ` ${REPAIRED_TEXT}.` : '';
   if (checks.length > 0) {
     const passed = checks.filter((c) => c.status === 'passed').length;
-    return `Passed ${passed} of ${checks.length} checks.${returned}`;
+    return `Passed ${passed} of ${checks.length} checks.${returned}${repaired}`;
   }
-  if (element.checkStatus === 'passed') return `Passed its checks.${returned}`;
+  if (element.checkStatus === 'passed') return `Passed its checks.${returned}${repaired}`;
   return 'Not checked yet.';
 }
