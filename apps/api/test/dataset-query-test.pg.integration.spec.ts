@@ -57,6 +57,20 @@ const SETUP = `
   CREATE TABLE ${SCHEMA}.audit_trail (note text);
   CREATE FUNCTION ${SCHEMA}.leave_a_trace() RETURNS int LANGUAGE plpgsql AS
     $f$ BEGIN INSERT INTO ${SCHEMA}.audit_trail VALUES ('written'); RETURN 1; END $f$;
+  CREATE SEQUENCE ${SCHEMA}.ticket;
+  CREATE FUNCTION ${SCHEMA}.take_a_ticket() RETURNS bigint LANGUAGE sql AS $f$ SELECT nextval('${SCHEMA}.ticket') $f$;
+  CREATE FUNCTION ${SCHEMA}.make_a_table() RETURNS int LANGUAGE plpgsql AS
+    $f$ BEGIN CREATE TABLE ${SCHEMA}.made (id int); RETURN 1; END $f$;
+  CREATE FUNCTION ${SCHEMA}.unlock_and_write() RETURNS int LANGUAGE plpgsql AS
+    $f$ BEGIN
+      PERFORM set_config('transaction_read_only', 'off', true);
+      INSERT INTO ${SCHEMA}.audit_trail VALUES ('written');
+      RETURN 1;
+    END $f$;
+  CREATE FUNCTION ${SCHEMA}.unlock_the_session() RETURNS int LANGUAGE plpgsql AS
+    $f$ BEGIN PERFORM set_config('default_transaction_read_only', 'off', false); RETURN 1; END $f$;
+  CREATE TABLE ${SCHEMA}.notes (note_id int PRIMARY KEY, body text);
+  INSERT INTO ${SCHEMA}.notes VALUES (1, 'column note_id does not exist');
   CREATE ROLE ${ROLE} LOGIN PASSWORD '${ROLE_PASSWORD}';
   GRANT USAGE ON SCHEMA ${SCHEMA} TO ${ROLE};
   GRANT SELECT ON ${SCHEMA}.customers, ${SCHEMA}.orders TO ${ROLE};
@@ -294,5 +308,91 @@ ORDER BY c.customer_id, o.order_id;`;
     expect(response.status).toBe('inconclusive');
     expect(response.checks[2]).toEqual({ name: 'runs', outcome: 'inconclusive', code: 'timeout' });
     expect(Date.now() - started).toBeLessThan(20_000);
+  });
+
+  describe('the read-only session, past what the rules can see', () => {
+    const ticket = async () => (await admin<{ is_called: boolean }>(`SELECT is_called FROM ${SCHEMA}.ticket`))[0].is_called;
+
+    it.each([
+      ['takes a number from a sequence', 'take_a_ticket'],
+      ['creates a table', 'make_a_table'],
+    ])('refuses a function that %s', async (_name, fn) => {
+      const { service } = serviceFor('owner');
+      const response = await service.test(MODEL, { sql: `SELECT ${SCHEMA}.${fn}() AS n` + ` FROM ${SCHEMA}.customers` }, USER);
+
+      expect(response.status).toBe('blocked');
+      expect(response.problems.map((p) => p.code)).toEqual(['write_refused']);
+      expect(response.rows).toEqual([]);
+      expect(await ticket()).toBe(false);
+      expect((await admin<{ t: string | null }>(`SELECT to_regclass('${SCHEMA}.made')::text AS t`))[0].t).toBeNull();
+    });
+
+    it.each(['nextval', 'setval'])('blocks a direct %s by rule, with no connection', async (fn) => {
+      const { service, discovery } = serviceFor('owner');
+      const opened = jest.spyOn(discovery, 'openReadOnlySession');
+      const catalog = jest.spyOn(discovery, 'listTableAccess');
+      const call = fn === 'nextval' ? `nextval('${SCHEMA}.ticket')` : `setval('${SCHEMA}.ticket', 5)`;
+      const response = await service.test(MODEL, { sql: `SELECT ${call} AS n FROM ${SCHEMA}.customers` }, USER);
+
+      expect(response.status).toBe('blocked');
+      expect(opened).not.toHaveBeenCalled();
+      expect(catalog).not.toHaveBeenCalled();
+      expect(await ticket()).toBe(false);
+    });
+
+    it('writes nothing through a function that switches its transaction back to read-write', async () => {
+      const { service } = serviceFor('owner');
+      const before = await traces();
+      const response = await service.test(MODEL, { sql: `SELECT ${SCHEMA}.unlock_and_write() AS n FROM ${SCHEMA}.customers` }, USER);
+
+      expect(response.status).not.toBe('passed');
+      expect(response.rows).toEqual([]);
+      expect(await traces()).toBe(before);
+    });
+
+    it('stays read-only in the count after a function switched the session default off', async () => {
+      const { service } = serviceFor('owner');
+      const before = await traces();
+      // The function runs with the rows and again with the count, each in a READ ONLY transaction of its own
+      const response = await service.test(
+        MODEL,
+        { sql: `SELECT ${SCHEMA}.unlock_the_session() AS a, ${SCHEMA}.leave_a_trace() AS b FROM ${SCHEMA}.customers` },
+        USER,
+      );
+
+      expect(response.status).toBe('blocked');
+      expect(await traces()).toBe(before);
+    });
+  });
+
+  it('returns the rows without a count when only the count passes the time limit', async () => {
+    const { service } = serviceFor('reader', { testTimeoutSeconds: 5, testRowLimit: 5 });
+    const c = `${SCHEMA}.customers`;
+    const response = await service.test(
+      MODEL,
+      { sql: `SELECT a.customer_id FROM ${c} a, ${c} b, ${c} c, ${c} d, ${c} e` },
+      USER,
+    );
+
+    expect(response.status).toBe('passed');
+    expect(response.rows).toHaveLength(5);
+    expect(response.rowCount).toBeNull();
+    expect(response.rowCountReason).toBe('timeout');
+    expect(response.truncated).toBe(true);
+  });
+
+  it('DEFECT: a cast failure on a stored value that reads like "column x does not exist" stays query_failed', async () => {
+    const { service } = serviceFor('owner');
+    const response = await service.test(MODEL, { sql: `SELECT note_id, body::int AS n FROM ${SCHEMA}.notes` }, USER);
+
+    expect(response.problems).toEqual([{ code: 'query_failed', engineCode: '22P02' }]);
+  });
+
+  it('DEFECT: places an unknown column as the editor counts it after an emoji', async () => {
+    const { service } = serviceFor('reader');
+    const sql = `SELECT '\u{1F600}' AS mood, c.emial FROM ${SCHEMA}.customers c`;
+    const response = await service.test(MODEL, { sql }, USER);
+
+    expect(response.problems[0]).toMatchObject({ code: 'unknown_column', line: 1, column: sql.indexOf('c.emial') + 1 });
   });
 });
