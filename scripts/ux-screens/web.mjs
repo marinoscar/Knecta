@@ -1744,13 +1744,61 @@ async function wizardToTables(p, vp, { tick = ['CUSTOMERS', 'CUSTOMER_SEGMENTS',
   await p.waitForTimeout(500);
 }
 
-/** #641: step 2, filled in. */
-async function wizardToContext(p, vp) {
+/** #643: a text of so many words, as a glossary file would hold. */
+const contextWords = (count) => Array.from({ length: Math.ceil(count / 8) }, (_, i) => `- Termino ${i + 1}: lo que significa en ventas`).join('\n').split(/(?<=\s)/).slice(0, count).join('');
+const CONTEXT_FILES = [
+  { name: 'Glosario de ventas.md', mimeType: 'text/markdown', buffer: Buffer.from(contextWords(18_400)) },
+  { name: 'Diccionario ERP.txt', mimeType: 'text/plain', buffer: Buffer.from(contextWords(41_900)) },
+];
+// docs/ux/mocks/semantic-model-connections/02-name-and-context.png
+const CONTEXT_TEXT = `# Business
+We sell industrial parts to distributors in Costa Rica, Panamá and Colombia.
+An "order" is a customer order. A "purchase order" is what we send a supplier.
+
+# How the connections relate
+ORDER_LINES.PRODUCT_SKU in Ventas Warehouse is the same code as
+purchase_orders.item_code in Operaciones. Customer ids do not match: the
+warehouse uses CUSTOMER_KEY, the ERP uses the tax id (cedula_juridica).
+
+# Rules
+Net sales exclude returns and orders with STATUS = 'TEST'.
+Fiscal year starts on October 1. Amounts are in USD unless the column ends in _CRC.
+
+# Ignore
+Columns that start with ETL_ and every table in the audit schema.
+`;
+/** #643: what `context/measure` answers for a request, against a window of `window` tokens (null: not known). */
+function measureAnswer({ parts = [], tables, columns }, window = 1_000_000) {
+  const characters = parts.map((x) => (x.kind === 'file' ? `### File: ${x.title}\n${x.text}` : x.text)).join('\n\n').length;
+  const tokensEstimate = Math.ceil(characters / 4);
+  const perRunCalls = tables === undefined ? null : tables * Math.max(1, Math.ceil(columns / tables / 40)) + 4;
+  return {
+    characters, tokensEstimate, estimateMethod: 'characters_per_4', modelWindowTokens: window,
+    share: window && tokensEstimate / window, fitsOneCall: window && tokensEstimate <= window,
+    perRunCalls, perRunTokensEstimate: perRunCalls && perRunCalls * tokensEstimate,
+  };
+}
+
+/** #643: step 2 as it opens. */
+async function wizardToNameStep(p, vp) {
   await wizardToTables(p, vp);
   await p.getByRole('button', { name: /^Next(:|$)/ }).click();
-  await p.getByRole('textbox', { name: /Model Name/ }).fill('Ventas y operaciones');
-  await p.getByRole('textbox', { name: /Generation context/ }).fill('Retail sales in Central America, for the commercial team. An order counts as a sale once it is confirmed. Amounts are in US dollars.');
+  await p.getByRole('textbox', { name: /Model name/ }).waitFor();
   await p.waitForTimeout(400);
+}
+
+/** #643: step 2, filled in, with two files. */
+async function wizardToContext(p, vp) {
+  await wizardToNameStep(p, vp);
+  await p.getByRole('textbox', { name: /Model name/ }).fill('Ventas y operaciones');
+  await p.getByRole('textbox', { name: /Short description/ }).fill('Orders, returns and supplier purchases across the sales warehouse and the ERP');
+  await p.getByRole('textbox', { name: 'Generation context' }).fill(CONTEXT_TEXT);
+  await p.locator('input[type=file]').setInputFiles(CONTEXT_FILES);
+  await p.getByText('Diccionario ERP.txt').waitFor();
+  await p.waitForTimeout(2800);
+  // The box may take 70% of the window's height, which "tall" changes after it measured the page
+  await p.getByRole('textbox', { name: 'Generation context' }).evaluate((box) => { box.style.maxHeight = 'none'; });
+  await p.evaluate(() => window.scrollTo(0, 0));
 }
 
 /** Start a run from the wizard; the stream stays open mid-run, so the run view shows Cancel. */
@@ -2168,7 +2216,10 @@ const SHOTS = [
       await p.waitForTimeout(600);
     },
   },
-  { name: 'semantic-model-wizard-context', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, action: wizardToContext },
+  // #643: step 2 as it opens, filled in with two files (mock 02), and with a context the model cannot read at once
+  { name: 'semantic-model-wizard-context-empty', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: wizardToNameStep },
+  { name: 'semantic-model-wizard-context', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: wizardToContext },
+  { name: 'semantic-model-wizard-context-over', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, contextWindow: 65_000, action: wizardToContext },
   { name: 'semantic-model-run-view', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: startWizardRun },
   { name: 'semantic-model-datasets', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', phonePath: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
   // #626: on a phone the list of datasets, with Add dataset, is a screen of its own
@@ -2300,6 +2351,22 @@ const SHOTS = [
   { name: 'semantic-model-suggest-description', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, respond: smsSuggest(SMS_DESCRIPTIONS), action: (p) => smsOpenField(p, 'description') },
   { name: 'semantic-model-context', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Context', exact: true }).first().click(); await p.waitForTimeout(800); } },
   {
+    // #643: the model's context in the shared editor, with a file a colleague added
+    name: 'semantic-model-context-editor', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
+    respond: (_method, path) => (/\/semantic-models\/m-1\/context$/.test(path) ? {
+      ...SMS_CONTEXT,
+      parts: [
+        { id: 'cp-1', kind: 'text', title: '', text: SMS_CONTEXT.context, addedBy: SMS_CONTEXT.createdBy, addedAt: ago(60 * 24 * 9) },
+        { id: 'cp-2', kind: 'file', title: 'Glosario de ventas.md', text: contextWords(18_400), addedBy: SMS_CONTEXT.updatedBy, addedAt: ago(60 * 24 * 3) },
+      ],
+    } : undefined),
+    action: async (p) => {
+      await p.getByRole('button', { name: 'Context', exact: true }).first().click();
+      await p.getByRole('dialog', { name: /Generation context/ }).getByRole('button', { name: 'Edit' }).click();
+      await p.waitForTimeout(900);
+    },
+  },
+  {
     name: 'semantic-model-context-edit', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smsSuggest(SMS_SYNONYMS),
     action: async (p) => {
       await smsOpenField(p, 'synonyms');
@@ -2308,7 +2375,7 @@ const SHOTS = [
       await p.getByRole('dialog', { name: /Generation context/ }).getByRole('button', { name: 'Edit' }).click();
       await p.getByRole('textbox', { name: 'Context' }).press('Control+End');
       await p.getByRole('textbox', { name: 'Context' }).pressSequentially('\nUK stores say turnover for revenue.');
-      await p.waitForTimeout(300);
+      await p.waitForTimeout(1500);
     },
   },
   { name: 'semantic-model-regenerate-context', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Regenerate this dataset' }).click(); await p.waitForTimeout(800); } },
@@ -2604,6 +2671,7 @@ try {
           }
           const own = shot.mock?.(req.method(), new URL(req.url()).pathname);
           if (own) return route.fulfill(own);
+          if (/\/semantic-models\/context\/measure$/.test(path)) return route.fulfill({ status: 200, json: { data: measureAnswer(req.postDataJSON(), shot.contextWindow) } });
           if (/\/semantic-models\/runs\/[^/]+\/stream$/.test(path)) {
             return route.fulfill({ status: 200, contentType: 'text/event-stream', body: RUN_STREAM_EVENTS.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') });
           }
