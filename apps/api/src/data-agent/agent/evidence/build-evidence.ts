@@ -6,6 +6,8 @@ import type { JoinPlanArtifact, PlanArtifact, QuerySpec, StepResult, Verificatio
 import { analyzeSql, datasetOfTable, sqlDialectOf, tableKey } from '../sql/sql-analysis';
 import type { DatasetTableRef, SqlAnalysis, SqlAnalysisResult } from '../sql/sql-analysis';
 import { matchingEdges } from '../utils/join-check';
+import { METRIC_CONFORMANCE_CHECK } from '../verification/metric-conformance-check';
+import { canonicalMetricSql } from './metric-equivalence';
 import type { Evidence, EvidenceMetric, MetricConformanceOutcome } from './types';
 
 /**
@@ -53,8 +55,8 @@ export function metricFingerprint(expression: string): string {
 
 /**
  * The pack metrics a set of statements uses (DA4.4):
- * - `verbatim`: the expression, normalized with `normalizeSql`, is in a
- *   statement (also compared with table qualifiers dropped on both sides, so
+ * - `verbatim`: the expression, in one spelling (`canonicalMetricSql`) and
+ *   normalized with `normalizeSql`, is in a statement (also compared with table qualifiers dropped on both sides, so
  *   `SUM(orders.amount)` matches `SUM(o.amount)`);
  * - `adapted`: no statement holds the expression, but one names the metric
  *   (an output column `AS <metric name>`).
@@ -64,14 +66,14 @@ export function metricUsage(
   statements: ReadonlyArray<string>,
   metrics: ReadonlyArray<{ name: string; expression: string }> | null | undefined,
 ): EvidenceMetric[] {
-  const norms = statements.map((s) => ` ${normalizeSql(s)} `).filter((s) => s.trim().length > 0);
+  const norms = statements.map((s) => ` ${normalizeSql(canonicalMetricSql(s))} `).filter((s) => s.trim().length > 0);
   if (norms.length === 0) return [];
   const unqualified = norms.map(unqualify);
   const out: EvidenceMetric[] = [];
   const seen = new Set<string>();
   for (const m of metrics ?? []) {
     if (!m?.name || !m.expression || seen.has(m.name)) continue;
-    const expr = normalizeSql(m.expression);
+    const expr = normalizeSql(canonicalMetricSql(m.expression));
     if (!expr) continue;
     const verbatim =
       norms.some((n) => n.includes(` ${expr} `)) || unqualified.some((n) => n.includes(` ${unqualify(` ${expr} `).trim()} `));
@@ -115,6 +117,15 @@ export function metricConformanceOutcome(evidence: Pick<Evidence, 'source' | 'me
     verbatim: evidence.metrics.filter((m) => m.usage === 'verbatim').length,
     adapted: evidence.metrics.filter((m) => m.usage === 'adapted').map((m) => m.name),
     ...extra,
+  };
+}
+
+/** The conformance outcome as a check of the evidence receipt: `inconclusive` when it could not be decided. */
+export function conformanceEvidenceCheck(outcome: MetricConformanceOutcome): Evidence['checks'][number] {
+  return {
+    name: METRIC_CONFORMANCE_CHECK,
+    outcome: !outcome.checked ? 'inconclusive' : outcome.adapted.length > 0 ? 'finding' : 'ok',
+    ...(outcome.reason ? { detail: reasonText(outcome.reason) } : {}),
   };
 }
 
@@ -337,6 +348,10 @@ function buildChecks(input: BuildEvidenceInput, source: Evidence['source'], unpa
   const checks: Evidence['checks'] = [];
   const report = input.verificationReport;
   for (const c of report?.checks ?? []) {
+    if (c.name === METRIC_CONFORMANCE_CHECK && report?.metricConformance) {
+      checks.push(conformanceEvidenceCheck(report.metricConformance));
+      continue;
+    }
     const outcome = c.outcome ?? (report?.status === 'inconclusive' ? 'inconclusive' : c.passed ? 'ok' : 'failed');
     checks.push({ name: c.stepId !== undefined ? `${c.name} (step ${c.stepId})` : c.name, outcome, ...(c.message ? { detail: c.message } : {}) });
   }
