@@ -133,7 +133,8 @@ export class SemanticModelElementsController {
     description:
       '`{ action: apply | dismiss }`. Apply puts the version a regeneration produced in place of the element (a dataset keeps ' +
       'its fields and metrics) and marks it accepted by you; dismiss keeps the element as it is. 409 NO_PROPOSAL when the ' +
-      'element holds none. Requires `semantic_models:write`; audited `semantic_model.element_reviewed`.',
+      'element holds none. Applying a relationship with the same join as one whose check failed is 409 RELATIONSHIP_NOT_PROVEN ' +
+      '(`details.keys`); with another join its check goes back to `not_checked`. Requires `semantic_models:write`; audited `semantic_model.element_reviewed`.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'elementId', type: String, format: 'uuid' })
