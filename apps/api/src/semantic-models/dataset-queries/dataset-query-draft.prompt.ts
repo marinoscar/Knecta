@@ -22,6 +22,10 @@ export interface QueryDraftPromptParams {
   catalog: string;
   /** Tables of the catalog that are not in the block. */
   omittedTables: number;
+  /** Schemas of the source whose tables could not be listed for the draft. */
+  omittedSchemas?: number;
+  /** Tables of the block that are shown without all their columns. */
+  shortenedTables?: number;
   request: string;
   currentSql: string | null;
   history: readonly DraftTurn[];
@@ -29,6 +33,17 @@ export interface QueryDraftPromptParams {
 }
 
 const fenced = (sql: string) => `\`\`\`sql\n${sql}\n\`\`\``;
+
+/** What the catalog block leaves out, said after it; empty when it holds the whole catalog. */
+function notListed(p: QueryDraftPromptParams): string {
+  const schemas = p.omittedSchemas ?? 0;
+  const lines = [
+    p.omittedTables > 0 ? `${p.omittedTables} more tables of the source are not listed here. Use only the tables listed.` : null,
+    schemas > 0 ? `The tables of ${schemas} more ${schemas === 1 ? 'schema' : 'schemas'} of the source are not listed here. Use only the tables listed.` : null,
+    (p.shortenedTables ?? 0) > 0 ? 'The tables above are too wide to show whole: some of their columns are not listed here. Use only the columns listed.' : null,
+  ].filter((line) => line !== null);
+  return lines.length > 0 ? `\n\n${lines.join('\n')}` : '';
+}
 
 export function buildQueryDraftPrompt(p: QueryDraftPromptParams): string {
   const refine = p.currentSql !== null;
@@ -52,7 +67,7 @@ export function buildQueryDraftPrompt(p: QueryDraftPromptParams): string {
         : ''
     }`,
     `## Catalog${p.database ? ` of database ${p.database}` : ''} (names only; you see no data)
-${p.catalog || '(no table could be listed)'}${p.omittedTables > 0 ? `\n\n${p.omittedTables} more tables of the source are not listed here. Use only the tables listed.` : ''}`,
+${p.catalog || '(no table could be listed)'}${notListed(p)}`,
   ];
   if (p.history.length > 0) {
     parts.push(`## Earlier turns\n${p.history.map((t) => `${t.role === 'user' ? 'Person' : 'Assistant'}: ${t.text}`).join('\n')}`);
@@ -73,13 +88,22 @@ export interface RefusedDraft {
   problems: readonly string[];
 }
 
-/** The prompt of the one retry: the same prompt, the refused query and what was wrong with it. */
+/** Characters of the refused query the retry prompt carries: a longer one is cut, so a huge answer cannot fill the model's window. */
+export const MAX_REFUSED_SQL_IN_RETRY = 4000;
+/** Problems named in the retry prompt; the rest are counted. */
+export const MAX_PROBLEMS_IN_RETRY = 20;
+
+/** The prompt of the one retry: the same prompt, the refused query (its start, when long) and what was wrong with it. */
 export function buildQueryDraftRetryPrompt(prompt: string, refused: RefusedDraft): string {
+  const cut = refused.sql.length - MAX_REFUSED_SQL_IN_RETRY;
+  const sql = cut > 0 ? refused.sql.slice(0, MAX_REFUSED_SQL_IN_RETRY) : refused.sql;
+  const problems = refused.problems.slice(0, MAX_PROBLEMS_IN_RETRY);
+  const more = refused.problems.length - problems.length;
   return `${prompt}
 
 ## Your previous answer was refused
-${fenced(refused.sql)}
+${fenced(sql)}${cut > 0 ? `\n(The refused query is cut here: ${cut} more characters are not shown.)` : ''}
 The check in code found:
-${refused.problems.map((line) => `- ${line}`).join('\n')}
+${problems.map((line) => `- ${line}`).join('\n')}${more > 0 ? `\n- and ${more} more problems` : ''}
 Write the query again so that it passes every rule. When that is not possible, set "sql" to null and say why in "explanation".`;
 }

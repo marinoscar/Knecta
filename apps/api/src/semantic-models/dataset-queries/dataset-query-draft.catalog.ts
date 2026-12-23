@@ -11,7 +11,7 @@
  * `DRAFT_CATALOG_TOKEN_BUDGET`: the tables the current query reads, the
  * tables whose name or column names match words of the request, the tables
  * one foreign key away from those, then the rest of the catalog while there
- * is room.
+ * is room. When no table fits whole, tables are shown shortened.
  */
 import type { ColumnInfo, ForeignKeyInfo } from '../../connections/drivers/driver.interface';
 
@@ -214,6 +214,38 @@ export function tableBlock(table: DraftCatalogTable, foreignKeys: readonly Forei
     .join('\n');
 }
 
+/** The fewest columns a shortened table shows: with less it is left out. */
+const MIN_SHORT_COLUMNS = 3;
+
+/**
+ * One table in at most `maxLength` characters: its name, keys and foreign
+ * keys, then as many columns as fit, by name and type only, and how many are
+ * left out. Null when the header and `MIN_SHORT_COLUMNS` columns do not fit.
+ */
+export function shortTableBlock(table: DraftCatalogTable, foreignKeys: readonly ForeignKeyInfo[], maxLength: number): string | null {
+  const columns = table.columns ?? [];
+  const primaryKey = columns.filter((c) => c.isPrimaryKey).map((c) => c.name);
+  const head = [
+    `${table.schema}.${table.table} (${table.type === 'VIEW' ? 'view' : 'table'})`,
+    primaryKey.length > 0 ? `  primary key: ${columnList(primaryKey)}` : null,
+    ...foreignKeyLines(table, foreignKeys),
+    '  columns (names and types only):',
+  ].filter((line) => line !== null);
+  const more = (left: number) => `    (${left} more columns not listed)`;
+  const lines: string[] = [];
+  let length = head.join('\n').length;
+  for (const c of columns.slice(0, MAX_COLUMNS_PER_TABLE)) {
+    const line = `    ${c.name} ${c.dataType}`;
+    const left = columns.length - lines.length - 1;
+    if (length + 1 + line.length + (left > 0 ? 1 + more(left).length : 0) > maxLength) break;
+    lines.push(line);
+    length += 1 + line.length;
+  }
+  if (lines.length < Math.min(MIN_SHORT_COLUMNS, columns.length)) return null;
+  if (columns.length > lines.length) lines.push(more(columns.length - lines.length));
+  return [...head, ...lines].join('\n');
+}
+
 export interface DraftCatalogText {
   /** The catalog block of the prompt; empty when no table fits. */
   text: string;
@@ -221,13 +253,20 @@ export interface DraftCatalogText {
   considered: string[];
   /** Tables of the catalog that are not in the block. */
   omitted: number;
+  /** Tables of the block that are shown by column name and type only, some without all their columns. */
+  shortened: number;
 }
 
 /**
- * The catalog block within the limits. A table whose columns were not read
- * cannot be shown and counts as omitted; a table that does not fit is left
- * out and smaller ones after it may still enter. A table the current query
- * reads enters even when it goes over the size (never over the table count).
+ * The catalog block within the limits. Every table of `ranked` counts: one
+ * whose columns were not read (beyond the read limit, or a failed read)
+ * cannot be shown and is omitted; a table that does not fit is left out and
+ * smaller ones after it may still enter. A table the current query reads
+ * enters even when it goes over the size (never over the table count).
+ *
+ * When no table fits whole, the first ones are shown shortened
+ * (`shortTableBlock`), each in at most half of the room that is left, so the
+ * model never gets an empty catalog while there are columns to show.
  */
 export function catalogText(
   ranked: readonly RankedTable[],
@@ -239,16 +278,53 @@ export function catalogText(
   const blocks: string[] = [];
   const considered: string[] = [];
   let used = 0;
-  for (const { table, reason } of ranked) {
-    if (considered.length >= maxTables) break;
-    if (!table.columns || table.columns.length === 0) continue;
-    const block = tableBlock(table, foreignKeys);
-    if (used + block.length > budget && reason !== 'current_query') continue;
+  let shortened = 0;
+  const add = (table: DraftCatalogTable, block: string) => {
     blocks.push(block);
     considered.push(`${table.schema}.${table.table}`);
     used += block.length + 2;
+  };
+  const readable = ranked.filter(({ table }) => (table.columns?.length ?? 0) > 0);
+  for (const { table, reason } of readable) {
+    if (considered.length >= maxTables) break;
+    const block = tableBlock(table, foreignKeys);
+    if (used + block.length > budget && reason !== 'current_query') continue;
+    add(table, block);
   }
-  return { text: blocks.join('\n\n'), considered, omitted: ranked.length - considered.length };
+  if (considered.length === 0) {
+    for (const { table } of readable) {
+      if (considered.length >= maxTables) break;
+      const room = budget - used;
+      const block = shortTableBlock(table, foreignKeys, Math.floor(room / 2));
+      if (!block) continue;
+      add(table, block);
+      shortened += 1;
+    }
+  }
+  return { text: blocks.join('\n\n'), considered, omitted: ranked.length - considered.length, shortened };
+}
+
+// ─── Tables of a text that does not parse ────────────────────────────────────
+
+/**
+ * Every `schema.table` pair a text may name, read without a grammar: for a
+ * current query that does not parse, so that its tables still come first.
+ * Quotes are ignored and each neighbouring pair of a dotted name counts, so
+ * `alias.column` is in the list too: the caller keeps the pairs that are
+ * tables of the catalog.
+ */
+export function tableNamesIn(sql: string): { schema: string; table: string }[] {
+  const out = new Map<string, { schema: string; table: string }>();
+  const text = sql.slice(0, 200_000).replace(/["`[\]]/g, '');
+  for (const [dotted] of text.matchAll(/[\p{L}\p{N}_$]+(?:\s*\.\s*[\p{L}\p{N}_$]+)+/gu)) {
+    // The names of the dotted name, not a dataset source: SQL text as a person typed it
+    const parts = dotted.match(/[\p{L}\p{N}_$]+/gu) ?? [];
+    for (let i = 0; i + 1 < parts.length; i += 1) {
+      const pair = { schema: parts[i], table: parts[i + 1] };
+      out.set(draftTableKey(pair), pair);
+    }
+  }
+  return [...out.values()];
 }
 
 // ─── Names for a suggestion ──────────────────────────────────────────────────

@@ -27,7 +27,6 @@ import {
   catalogUnavailable,
   readCatalog,
   readSchemas,
-  readTableColumns,
   readTables,
   type CatalogReadOptions,
   type CatalogTarget,
@@ -35,7 +34,13 @@ import {
 import { normalizeGenerationContext } from '../context/generation-context';
 import { definitionOf } from '../elements/element-document';
 import type { CatalogRead } from '../regeneration/schema-drift';
-import { analyzeDatasetQuery, type DatasetQueryOptions, type DatasetQueryRead } from '../sources/dataset-query';
+import {
+  analyzeDatasetQuery,
+  datasetQueryNameMatch,
+  type DatasetQueryNameMatch,
+  type DatasetQueryOptions,
+  type DatasetQueryRead,
+} from '../sources/dataset-query';
 import { datasetTable } from '../sources/dataset-source';
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
 import type { ModelSource } from '../sources/source-rows';
@@ -48,6 +53,7 @@ import {
   nearestTable,
   rankTables,
   requestWords,
+  tableNamesIn,
   type DraftCatalogTable,
   type DraftCatalogText,
 } from './dataset-query-draft.catalog';
@@ -75,8 +81,28 @@ export interface QueryDraftRequest {
   history?: DraftTurn[] | null;
 }
 
-/** How a draft request ended, for the audit entry. */
+/**
+ * How a draft request ended, for the audit entry. A request that ends in an
+ * error of its own (`CONTEXT_EXCEEDS_MODEL_WINDOW`, `CATALOG_UNAVAILABLE`,
+ * `LLM_NOT_CONFIGURED`, a refused body) has the error's code in lower case,
+ * and `error` when it has none.
+ */
 type Outcome = 'drafted' | 'no_query' | 'refused' | 'write_requested' | 'llm_error' | 'invalid_response';
+
+/** What is known of a request so far, for its audit entry whichever way it ends. */
+interface DraftProgress {
+  meta: Record<string, unknown>;
+  calls: number;
+  traceId: string | null;
+  audited: boolean;
+}
+
+/** The audit outcome of an error that left the draft: its code in lower case; never its message. */
+function outcomeOfError(error: unknown): string {
+  const response = error instanceof HttpException ? error.getResponse() : null;
+  const code = typeof response === 'object' && response !== null ? (response as { code?: unknown }).code : null;
+  return typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,60}$/.test(code) ? code.toLowerCase() : 'error';
+}
 
 /** The catalog of one source as far as it was read. */
 interface DraftCatalog {
@@ -87,6 +113,8 @@ interface DraftCatalog {
   tables: DraftCatalogTable[];
   foreignKeys: ForeignKeyInfo[];
   text: DraftCatalogText;
+  /** Schemas whose tables are unknown: beyond the schema limit, or their listing failed. */
+  schemasNotListed: number;
 }
 
 /**
@@ -104,7 +132,9 @@ interface DraftCatalog {
  * once with the problems named; after that the answer holds no query.
  *
  * Nothing is stored but the LLM trace of each call. The audit entry and the
- * logs hold ids, the outcome and counts: never the request or a query.
+ * logs hold ids, the outcome and counts: never the request or a query. Every
+ * request on a model that exists is audited once, also one that ends in an
+ * error.
  */
 @Injectable()
 export class DatasetQueryDraftService {
@@ -151,6 +181,23 @@ export class DatasetQueryDraftService {
     });
     if (!stored) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
 
+    const progress: DraftProgress = { meta: { semanticModelId: modelId }, calls: 0, traceId: null, audited: false };
+    try {
+      return await this.draftOf(stored, req, userId, queryDatasets, progress);
+    } catch (error) {
+      if (!progress.audited) await this.auditFailure(userId, modelId, progress, outcomeOfError(error));
+      throw error;
+    }
+  }
+
+  private async draftOf(
+    stored: { id: string; model: unknown; generationContext: string | null },
+    req: QueryDraftRequest,
+    userId: string,
+    queryDatasets: { maxQueryLength: number },
+    progress: DraftProgress,
+  ): Promise<QueryDraftResponse> {
+    const modelId = stored.id;
     const currentSql = typeof req.currentSql === 'string' && req.currentSql.trim() ? req.currentSql : null;
     if (currentSql && currentSql.length > queryDatasets.maxQueryLength) {
       throw new UnprocessableEntityException({
@@ -162,6 +209,7 @@ export class DatasetQueryDraftService {
 
     const sources = await this.sources.sourcesOf(modelId);
     const source = this.sourceOf(sources, req.sourceKeys ?? null);
+    progress.meta = { ...progress.meta, sourceKeys: [source.key], refine: currentSql !== null };
     const dialect = sqlDialectOf(source.dbType);
     // An engine no grammar reads: its queries could not be checked
     if (!dialect) throw catalogUnavailable('engine_not_supported');
@@ -172,7 +220,9 @@ export class DatasetQueryDraftService {
     const chat = await this.chatModel();
 
     const history = (req.history ?? []).filter((t) => t.text.trim());
-    const queryReads = currentSql ? analyzeDatasetQuery(currentSql, dialect, rules).reads : [];
+    const queryAnalysis = currentSql ? analyzeDatasetQuery(currentSql, dialect, rules) : null;
+    // A current query that does not pass the check gives no reads: its tables are then found by name alone
+    const queryReads = queryAnalysis ? (queryAnalysis.ok ? queryAnalysis.reads : [...queryAnalysis.reads, ...tableNamesIn(currentSql!)]) : [];
     const catalog = await this.readCatalog(modelId, source, {
       queryReads,
       words: requestWords(req.request, ...history.filter((t) => t.role === 'user').map((t) => t.text)),
@@ -188,6 +238,8 @@ export class DatasetQueryDraftService {
       database: source.databaseName,
       catalog: catalog.text.text,
       omittedTables: catalog.text.omitted,
+      omittedSchemas: catalog.schemasNotListed,
+      shortenedTables: catalog.text.shortened,
       request: req.request,
       currentSql,
       history,
@@ -202,7 +254,9 @@ export class DatasetQueryDraftService {
       refine: currentSql !== null,
       historyTurns: history.length,
     };
+    progress.meta = auditBase;
     const finish = async (outcome: Outcome, calls: number, traceId: string | null, problems: QueryDraftProblem[]) => {
+      progress.audited = true;
       await this.audit(userId, modelId, { ...auditBase, outcome, calls, problemCodes: [...new Set(problems.map((p) => p.code))], traceId });
       this.logger.log(
         `Query draft on model ${modelId}: ${outcome}, ${calls} call(s), ${auditBase.tableCount} of ${auditBase.catalogTables} table(s) in the prompt`,
@@ -214,6 +268,7 @@ export class DatasetQueryDraftService {
     let explanation = '';
     let problems: QueryDraftProblem[] = [];
     for (let attempt = 0; attempt < MAX_QUERY_DRAFT_CALLS; attempt += 1) {
+      progress.calls = attempt + 1;
       const call = await tracedStructuredCall(this.prisma, this.logger, {
         modelId,
         llm: chat.llm,
@@ -228,6 +283,7 @@ export class DatasetQueryDraftService {
         what: 'query draft',
       });
       traceId = call.traceId ?? traceId;
+      progress.traceId = traceId;
       const answer = call.error ? null : readQueryDraftAnswer(call.candidate);
       if (!answer) {
         const outcome: Outcome = call.error ? 'llm_error' : 'invalid_response';
@@ -255,16 +311,16 @@ export class DatasetQueryDraftService {
       }
       if (!answer.sql) {
         await finish('no_query', attempt + 1, traceId, []);
-        return { sql: null, explanation: this.withTables(explanation, catalog.text), reads: [], changed: [], problems: [], traceId };
+        return { sql: null, explanation: this.withTables(explanation, catalog), reads: [], changed: [], problems: [], traceId };
       }
 
       const analysis = analyzeDatasetQuery(answer.sql, dialect, rules);
-      problems = analysis.ok ? missingTables(answer.sql, analysis.reads, catalog) : analysis.problems;
+      problems = analysis.ok ? missingTables(answer.sql, analysis.reads, catalog, datasetQueryNameMatch(answer.sql, dialect)) : analysis.problems;
       if (problems.length === 0) {
         await finish('drafted', attempt + 1, traceId, []);
         return {
           sql: answer.sql,
-          explanation: this.withTables(explanation, catalog.text),
+          explanation: this.withTables(explanation, catalog),
           reads: analysis.reads,
           changed: currentSql ? changedLines(currentSql, answer.sql) : [],
           problems: [],
@@ -321,12 +377,12 @@ export class DatasetQueryDraftService {
    * tables most likely to matter, the foreign keys, and the unique keys of the
    * tables that enter the prompt. Catalog reads only. 503 when the schemas or
    * every table listing cannot be read; a single failed read leaves its table
-   * or keys out.
+   * or keys out, and the table counts among those the prompt does not list.
    */
   private async readCatalog(
     modelId: string,
     source: ModelSource,
-    want: { queryReads: DatasetQueryRead[]; words: string[]; modelTables: { schema: string; table: string }[] },
+    want: { queryReads: { schema: string; table: string }[]; words: string[]; modelTables: { schema: string; table: string }[] },
   ): Promise<DraftCatalog> {
     if (!(await this.discovery.supportsCatalog(source.connectionId))) throw catalogUnavailable('catalog_not_supported');
     const target: CatalogTarget = { connectionId: source.connectionId, databaseName: source.databaseName ?? '' };
@@ -374,14 +430,22 @@ export class DatasetQueryDraftService {
         .slice(0, MAX_QUERY_DRAFT_COLUMN_READS)
         .map(({ table }) =>
           limit(async () => {
-            const columns = await readTableColumns(this.discovery, target, table, options);
+            // Quiet: the discovery service would log the name of each table
+            const columns = await readCatalog(
+              () => this.discovery.listColumns(target.connectionId, target.databaseName, table.schema, table.table, { quiet: true }),
+              options,
+            );
             if (columns.status === 'checked') table.columns = columns.items;
           }),
         ),
     );
-    const ranked = rank().filter(({ table }) => (table.columns?.length ?? 0) > 0);
+    // Every table of the source is ranked and counted; one without columns (not read, or the read failed) cannot be listed
+    const ranked = rank();
     await Promise.all(
-      ranked.slice(0, MAX_DRAFT_TABLES).map(({ table }) =>
+      ranked
+        .filter(({ table }) => (table.columns?.length ?? 0) > 0)
+        .slice(0, MAX_DRAFT_TABLES)
+        .map(({ table }) =>
         limit(async () => {
           const unique = await readCatalog(
             () => this.discovery.listUniqueConstraints(target.connectionId, target.databaseName, table.schema, table.table),
@@ -391,14 +455,33 @@ export class DatasetQueryDraftService {
         }),
       ),
     );
-    return { schemaNames, listed, tables, foreignKeys, text: catalogText(ranked, foreignKeys) };
+    const schemasNotListed = schemaNames.length - reads.filter((r) => r.status === 'checked').length;
+    return { schemaNames, listed, tables, foreignKeys, text: catalogText(ranked, foreignKeys), schemasNotListed };
   }
 
   /** The explanation, with the tables considered when the catalog was cut to fit. */
-  private withTables(explanation: string, text: DraftCatalogText): string {
-    if (text.omitted === 0) return explanation;
-    const note = `The catalog was cut to fit: ${text.considered.length} of ${text.considered.length + text.omitted} tables were considered (${text.considered.join(', ')}).`;
+  private withTables(explanation: string, catalog: DraftCatalog): string {
+    const { text, schemasNotListed } = catalog;
+    if (text.omitted === 0 && schemasNotListed === 0 && text.shortened === 0) return explanation;
+    const note = [
+      `The catalog was cut to fit: ${text.considered.length} of ${text.considered.length + text.omitted} tables were considered (${text.considered.join(', ')}).`,
+      schemasNotListed > 0 ? `The tables of ${schemasNotListed} more ${schemasNotListed === 1 ? 'schema' : 'schemas'} were not read.` : null,
+      text.shortened > 0 ? 'No table fits whole: the tables are listed without some of their columns.' : null,
+    ]
+      .filter((line) => line !== null)
+      .join(' ');
     return explanation ? `${explanation}\n\n${note}` : note;
+  }
+
+  /** The audit entry of a request that ends in an error. A failed write is logged and never hides the error. */
+  private async auditFailure(userId: string, modelId: string, progress: DraftProgress, outcome: string): Promise<void> {
+    progress.audited = true;
+    try {
+      await this.audit(userId, modelId, { ...progress.meta, outcome, calls: progress.calls, problemCodes: [], traceId: progress.traceId });
+      this.logger.log(`Query draft on model ${modelId}: ${outcome}, ${progress.calls} call(s)`);
+    } catch (error) {
+      this.logger.warn(`Could not audit a query draft on model ${modelId} (${(error as Error)?.name ?? 'Error'})`);
+    }
   }
 
   /** The chat model of the phase; 409 `LLM_NOT_CONFIGURED` when none can be built. */
@@ -439,16 +522,21 @@ function datasetsOf(doc: unknown): unknown[] {
  * The tables a draft reads that the catalog says are not there. A table is
  * missing only when its schema was listed and does not hold it, or when the
  * database has no such schema; a schema that was not listed, or whose listing
- * failed, proves nothing and gives no problem.
+ * failed, proves nothing and gives no problem. Names are compared as the
+ * engine reads them (`same`, of the decider): `"Customers"` is not
+ * `customers` in PostgreSQL.
  */
-function missingTables(sql: string, reads: readonly DatasetQueryRead[], catalog: DraftCatalog): QueryDraftProblem[] {
-  const schemas = new Set(catalog.schemaNames.map((s) => s.toLowerCase()));
+function missingTables(sql: string, reads: readonly DatasetQueryRead[], catalog: DraftCatalog, same: DatasetQueryNameMatch): QueryDraftProblem[] {
   const problems: QueryDraftProblem[] = [];
   for (const read of reads) {
-    const listing = catalog.listed.get(read.schema.toLowerCase());
-    const missing = schemas.has(read.schema.toLowerCase())
-      ? listing?.status === 'checked' && !listing.items.some((t) => t.name.toLowerCase() === read.table.toLowerCase())
-      : true;
+    const schemas = catalog.schemaNames.filter((s) => same(read.schema, s));
+    // No schema of that name; or every one it can mean was listed and none holds the table
+    const missing =
+      schemas.length === 0 ||
+      schemas.every((schema) => {
+        const listing = catalog.listed.get(schema.toLowerCase());
+        return listing?.status === 'checked' && !listing.items.some((t) => same(read.table, t.name));
+      });
     if (!missing) continue;
     const suggestion = nearestTable(read, catalog.tables);
     problems.push({ code: 'unknown_table', ...placeOf(sql, read), table: `${read.schema}.${read.table}`, ...(suggestion ? { suggestion } : {}) });

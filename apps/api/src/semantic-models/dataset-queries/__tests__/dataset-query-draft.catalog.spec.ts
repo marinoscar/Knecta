@@ -6,7 +6,9 @@ import {
   nearestTable,
   rankTables,
   requestWords,
+  shortTableBlock,
   tableBlock,
+  tableNamesIn,
   type DraftCatalogTable,
 } from '../dataset-query-draft.catalog';
 
@@ -162,6 +164,51 @@ describe('dataset query draft catalog (QDS.5)', () => {
       const big = table('big', Array.from({ length: 100 }, (_, i) => `a_long_column_name_${i}`));
       const input = rankTables({ tables: [big, ...TABLES], queryTables: new Set(['public.big']), words: [], foreignKeys: [] });
       expect(catalogText(input, [], { tokenBudget: 200 }).considered).toEqual(['public.big']);
+    });
+  });
+
+  describe('catalogText when no table fits whole', () => {
+    const wide = (name: string) => table(name, Array.from({ length: 100 }, (_, i) => `a_long_column_name_${i}`));
+
+    it('shows the first tables by column name and type, with the rest of their columns counted', () => {
+      const input = rankTables({ tables: [wide('big'), wide('bigger')], queryTables: new Set(), words: [], foreignKeys: [] });
+      const text = catalogText(input, [], { tokenBudget: 200 });
+      expect(text.considered[0]).toBe('public.big');
+      expect(text.shortened).toBe(text.considered.length);
+      expect(text.omitted).toBe(input.length - text.considered.length);
+      expect(text.text.length).toBeLessThanOrEqual(200 * 4);
+      expect(text.text).toContain('columns (names and types only):');
+      expect(text.text).toMatch(/\(\d+ more columns not listed\)/);
+    });
+
+    it('shortens nothing while one table fits whole', () => {
+      const input = rankTables({ tables: [wide('big'), ...TABLES], queryTables: new Set(), words: [], foreignKeys: [] });
+      expect(catalogText(input, [], { tokenBudget: 200 }).shortened).toBe(0);
+    });
+
+    it('a shortened block leaves comments and nullability out, and is null when three columns do not fit', () => {
+      const t: DraftCatalogTable = {
+        schema: 'public',
+        table: 'notes',
+        type: 'VIEW',
+        comment: 'A comment',
+        columns: [col('id', 'integer', { isPrimaryKey: true, isNullable: false, comment: 'The key' }), col('body'), col('author'), col('created'), col('updated')],
+      };
+      expect(shortTableBlock(t, [], 1000)).toBe(
+        ['public.notes (view)', '  primary key: (id)', '  columns (names and types only):', '    id integer', '    body text', '    author text', '    created text', '    updated text'].join('\n'),
+      );
+      const cut = shortTableBlock(t, [], 150)!;
+      expect(cut.length).toBeLessThanOrEqual(150);
+      expect(cut.endsWith('    author text\n    (2 more columns not listed)')).toBe(true);
+      expect(shortTableBlock(t, [], 149)).toBeNull();
+    });
+  });
+
+  describe('tableNamesIn', () => {
+    it('finds dotted names in a text no grammar reads, quoted or not', () => {
+      const names = tableNamesIn('SELEC a.id FROM "public"."Orders" a JOIN shop.sales.[order items] x ON ((').map((n) => `${n.schema}.${n.table}`);
+      expect(names).toEqual(expect.arrayContaining(['public.Orders', 'shop.sales', 'a.id']));
+      expect(tableNamesIn('SELECT 1')).toEqual([]);
     });
   });
 
