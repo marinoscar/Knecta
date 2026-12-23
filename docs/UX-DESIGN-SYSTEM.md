@@ -1146,7 +1146,7 @@ interface ConfirmOptions {
 type Confirm = (options: ConfirmOptions) => Promise<boolean>; // true on confirm; false on Cancel, Escape, backdrop; never rejects
 
 const confirm = useConfirm();
-if (await confirm({ title: 'Delete this connection?', body: 'Models built on it stop syncing.',
+if (await confirm({ title: 'Delete this connection?', body: 'A connection that a semantic model uses cannot be deleted.',
                     confirmLabel: 'Delete', destructive: true })) await remove(id);
 ```
 

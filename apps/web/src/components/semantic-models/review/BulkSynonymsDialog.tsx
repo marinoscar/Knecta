@@ -68,6 +68,7 @@ import {
   type BulkSynonymsResult,
   type SuggestionMode,
 } from '../../../services/semanticModelBulkSynonyms';
+import { contextSizeMessage } from '../../../services/semanticModelSuggestions';
 import { ApiError } from '../../../services/api';
 import { fieldValues, findField } from './datasetDocument';
 import { CodeText } from './ReviewParts';
@@ -206,7 +207,7 @@ export function BulkSynonymsDialog({
           });
         } else {
           setLoadError({
-            message: err instanceof Error ? err.message : 'Suggestions could not be loaded',
+            message: contextSizeMessage(err) ?? (err instanceof Error ? err.message : 'Suggestions could not be loaded'),
             retry: true,
           });
         }

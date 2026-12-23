@@ -1,3 +1,5 @@
+import type { SourceScope, TableRef } from '../../sources/dataset-source';
+
 // ==========================================
 // Relationship Candidate Types
 // ==========================================
@@ -39,6 +41,10 @@ export interface OverlapEvidence {
  * then validated with value overlap queries.
  */
 export interface RelationshipCandidate {
+  /** Where the child table is, when `schema.table` alone does not tell (`TableKeys`, #639) */
+  fromSource?: SourceScope;
+  /** Where the parent table is, likewise */
+  toSource?: SourceScope;
   /** Schema of the child table (many side) */
   fromSchema: string;
   /** Name of the child table */
@@ -69,4 +75,12 @@ export interface RelationshipCandidate {
   isJunctionRelationship?: boolean;
   /** Fully qualified junction table name (schema.table) for M:N relationships */
   junctionTable?: string;
+}
+
+/** The child and the parent table of a candidate. */
+export function candidateEnds(c: RelationshipCandidate): [TableRef, TableRef] {
+  return [
+    { ...c.fromSource, schema: c.fromSchema, table: c.fromTable },
+    { ...c.toSource, schema: c.toSchema, table: c.toTable },
+  ];
 }

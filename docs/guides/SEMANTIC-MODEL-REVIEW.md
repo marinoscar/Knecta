@@ -75,11 +75,13 @@ You can ask for bulk suggestions 5 times a minute.
 
 The generation context is text about your business that the AI reads when it works on this model: what the data is, who uses it, what words mean, how columns are named, what to ignore.
 
-It is used by generation runs, regeneration runs and suggestions. **It is never sent to the Data Agent.** Synonyms and descriptions that you save are part of the model, and the Data Agent does use those.
+Every AI step of generation runs, regeneration runs, suggestions and drafts reads all of it. **It is never sent to the Data Agent.** Synonyms and descriptions that you save are part of the model, and the Data Agent does use those.
 
 ### Write it when you create the model
 
-The last step of the new model wizard has **Generation context (optional)**, up to 2,000 characters. Knecta saves it as the model's context.
+The last step of the new model wizard has **Generation context (optional)**. Knecta saves it as the model's context.
+
+There is no length limit, and Knecta never cuts the text. A very large text costs more on every AI call. If it does not fit the AI model, the request or the run fails and says so: shorten the text, or ask an administrator for a model that reads more.
 
 ### Read and edit it
 
@@ -87,7 +89,9 @@ Press **Context** in the model header.
 
 <img src="../ux/screenshots/web-semantic-model-context-desktop-dark.png" alt="Generation context dialog showing the saved text, who saved and edited it, and a character count" width="100%">
 
-The dialog shows the text, who saved it, who last edited it and when. **Edit** lets you change it, up to 8,000 characters. If someone else changed the model in the meantime, press **Reload** and try again.
+The dialog shows the text, who saved it, who last edited it and when. **Edit** lets you change it. If someone else changed the model in the meantime, press **Reload** and try again.
+
+A context saved through the API can have several parts or file names. The dialog shows it but cannot edit the saved copy, because saving one text would replace the parts. Adding files in the app is not possible yet.
 
 ### Change it for one request only
 

@@ -3,7 +3,7 @@ import type { ColumnInfo, TableAccess } from '../../../connections/drivers/drive
 import type { ConnectionProbe } from '../../../discovery/discovery.service';
 import { knectaValue } from '../../../semantic-models/agent/osi/knecta-extensions';
 import { fieldColumn } from '../../../semantic-models/regeneration/merge-regeneration';
-import { schemaTableOf } from '../../../semantic-models/regeneration/regeneration-types';
+import { parseDatasetSource, tableKey } from '../../../semantic-models/sources/dataset-source';
 import { CatalogModel, CatalogReader } from '../catalog-reader.service';
 import { buildDependencyIndex, DependencyInput } from '../dependency-index';
 
@@ -43,7 +43,8 @@ export function warehouseOf(input: DependencyInput, vary?: (w: Warehouse) => voi
       const name = fieldColumn(f as unknown as Record<string, unknown>);
       if (name) columns.push(column(name, String(knectaValue(f, 'data_type') ?? 'text')));
     }
-    w.tables.set(schemaTableOf(ds.source), columns);
+    const ref = parseDatasetSource(ds);
+    if (ref) w.tables.set(tableKey(ref), columns);
   }
   vary?.(w);
   return w;

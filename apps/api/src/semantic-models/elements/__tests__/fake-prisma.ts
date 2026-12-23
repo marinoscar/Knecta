@@ -4,7 +4,8 @@ import { Prisma } from '@prisma/client';
 /**
  * In-memory stand-in for the Prisma calls of the SMQ.5 element service:
  * semanticModel, semanticModelElement, semanticModelRun, auditEvent and an
- * interactive $transaction (rolled back on a throw). Supports the where
+ * interactive $transaction (rolled back on a throw). The context parts of a
+ * model (SMC.7) are a table too, joined by `select.contextParts`. Supports the where
  * operators the service uses: equality, in, not, startsWith, contains
  * (insensitive), AND, OR and a JSON path equals.
  */
@@ -143,12 +144,34 @@ export function createFakePrisma() {
   const elements: Row[] = [];
   const runs: Row[] = [];
   const audits: Row[] = [];
+  const contextParts: Row[] = [];
+  const modelTable = table(models, () => ({ modelVersion: 1 }));
+  /** The `contextParts` relation of a selected model, in position order. */
+  const withParts =
+    (find: (args: any) => Promise<Row | null>) =>
+    async (args: any) => {
+      const row = await find(args);
+      if (!row || !args.select?.contextParts) return row;
+      const { select } = args.select.contextParts;
+      const id = models.find((m) => matches(m, args.where))?.id;
+      const parts = contextParts
+        .filter((p) => p.semanticModelId === id)
+        .sort((a, b) => a.position - b.position)
+        .map((p) => pick(p, select));
+      return { ...row, contextParts: parts };
+    };
   const fake: any = {
     models,
     elements,
     runs,
     audits,
-    semanticModel: table(models, () => ({ modelVersion: 1 })),
+    contextParts,
+    semanticModel: { ...modelTable, findUnique: withParts(modelTable.findUnique), findFirst: withParts(modelTable.findFirst) },
+    semanticModelContextPart: table(
+      contextParts,
+      () => ({ title: '', addedById: null, addedAt: new Date() }),
+      (a, b) => a.id === b.id || (a.semanticModelId === b.semanticModelId && a.position === b.position),
+    ),
     semanticModelElement: table(
       elements,
       () => ({
@@ -169,11 +192,11 @@ export function createFakePrisma() {
     semanticModelRun: table(runs, () => ({})),
     auditEvent: table(audits, () => ({})),
     $transaction: async (fn: (tx: any) => Promise<unknown>) => {
-      const snapshot = [models, elements, runs, audits].map((t) => t.map((r) => ({ ...r })));
+      const snapshot = [models, elements, runs, audits, contextParts].map((t) => t.map((r) => ({ ...r })));
       try {
         return await fn(fake);
       } catch (e) {
-        [models, elements, runs, audits].forEach((t, i) => t.splice(0, t.length, ...snapshot[i]));
+        [models, elements, runs, audits, contextParts].forEach((t, i) => t.splice(0, t.length, ...snapshot[i]));
         throw e;
       }
     },

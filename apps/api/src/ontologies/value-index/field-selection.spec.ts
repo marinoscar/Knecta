@@ -2,7 +2,6 @@ import {
   applyCardinality,
   isMarkedSensitive,
   looksNonText,
-  parseSource,
   selectFieldCandidates,
 } from './field-selection';
 import { DEFAULT_VALUE_INDEX_DENY_PATTERNS } from '../../common/schemas/settings.schema';
@@ -130,10 +129,15 @@ describe('value index field selection', () => {
   });
 
   it('parses one-, two- and three-part sources', () => {
-    expect(parseSource('"db"."s"."t"', 'x')).toEqual({ database: 'db', schema: 's', table: 't' });
-    expect(parseSource('s.t', 'x')).toEqual({ database: 'x', schema: 's', table: 't' });
-    expect(parseSource('t', 'x')).toEqual({ database: 'x', schema: '', table: 't' });
-    expect(parseSource('', 'x')).toBeNull();
+    const located = (source: string) => {
+      const model = { semantic_model: [{ name: 'm', datasets: [{ name: 'd', source, fields: [text('status')] }] }] };
+      const [c] = selectFieldCandidates(model as any, 'x', { denyPatterns: [] }).candidates;
+      return c && { database: c.database, schema: c.schema, table: c.table };
+    };
+    expect(located('"db"."s"."t"')).toEqual({ database: 'db', schema: 's', table: 't' });
+    expect(located('s.t')).toEqual({ database: 'x', schema: 's', table: 't' });
+    expect(located('t')).toEqual({ database: 'x', schema: '', table: 't' });
+    expect(located('')).toBeUndefined();
   });
 
   describe('cardinality', () => {

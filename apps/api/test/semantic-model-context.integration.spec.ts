@@ -1,6 +1,6 @@
 /**
  * SMS.1 (#460): HTTP contract of the generation context of a semantic model:
- * RBAC, If-Match (428/409), the 8,000 character limit, clearing, audit and
+ * RBAC, If-Match (428/409), no length limit (SMC.7), clearing, audit and
  * logs without the text, the list without the text, and a regeneration run
  * that reads the saved context or an override. Prisma is mocked; the model,
  * run and audit tables are served by an in-memory store.
@@ -51,7 +51,7 @@ describe('Semantic model generation context (Integration, SMS.1)', () => {
     await store.semanticModel.create({
       data: { id: MODEL_ID, name: 'shop', connectionId: 'c0a80101-0000-4000-8000-000000000001', databaseName: 'db', model: doc, modelVersion: 1 },
     });
-    for (const t of ['semanticModel', 'semanticModelElement', 'semanticModelRun', 'auditEvent'] as const) {
+    for (const t of ['semanticModel', 'semanticModelContextPart', 'semanticModelElement', 'semanticModelRun', 'auditEvent'] as const) {
       for (const op of ['findUnique', 'findFirst', 'findMany', 'count', 'create', 'createMany', 'update', 'updateMany', 'deleteMany', 'groupBy']) {
         if (context.prismaMock[t][op] && store[t][op]) {
           const impl = store[t][op];
@@ -96,7 +96,7 @@ describe('Semantic model generation context (Integration, SMS.1)', () => {
     const user = await createMockContributorUser(context);
     const res = await request(server()).get(url).set(authHeader(user.accessToken)).expect(200);
     expect(res.body.data).toEqual({
-      semanticModelId: MODEL_ID, context: null, length: 0, createdBy: null, updatedBy: null, updatedAt: null, modelVersion: 1,
+      semanticModelId: MODEL_ID, context: null, parts: [], length: 0, createdBy: null, updatedBy: null, updatedAt: null, modelVersion: 1,
     });
     await request(server())
       .get('/api/semantic-models/00000000-0000-4000-8000-000000000000/context')
@@ -146,12 +146,14 @@ describe('Semantic model generation context (Integration, SMS.1)', () => {
     expect(contextAudits()).toHaveLength(0);
   });
 
-  it('400 over 8,000 characters or without a context string', async () => {
+  it('400 without a context or with one that is not a string; no length limit', async () => {
     const user = await createMockContributorUser(context);
-    await request(server()).put(url).set(authHeader(user.accessToken)).set('If-Match', '1').send({ context: 'x'.repeat(8001) }).expect(400);
     await request(server()).put(url).set(authHeader(user.accessToken)).set('If-Match', '1').send({}).expect(400);
     await request(server()).put(url).set(authHeader(user.accessToken)).set('If-Match', '1').send({ context: 3 }).expect(400);
-    await request(server()).put(url).set(authHeader(user.accessToken)).set('If-Match', '1').send({ context: 'x'.repeat(8000) }).expect(200);
+    const long = 'x'.repeat(8001);
+    const res = await request(server()).put(url).set(authHeader(user.accessToken)).set('If-Match', '1').send({ context: long }).expect(200);
+    expect(res.body.data.length).toBe(8001);
+    expect(model().generationContext).toBe(long);
   });
 
   it('an empty string clears the context', async () => {
@@ -219,15 +221,17 @@ describe('Semantic model generation context (Integration, SMS.1)', () => {
       expect(JSON.stringify(contextAudits())).not.toContain('cents');
     });
 
-    it('400 for override without context, context without override, and over 8,000 characters', async () => {
+    it('400 for override without context and context without override; a long override is kept whole', async () => {
       const user = await createMockContributorUser(context);
       const post = (body: Record<string, unknown>) =>
         request(server()).post(runs).set(authHeader(user.accessToken)).send({ scope: 'datasets', datasets: ['orders'], ...body });
       await post({ contextMode: 'override' }).expect(400);
       await post({ context: 'x' }).expect(400);
       await post({ saveContext: true }).expect(400);
-      await post({ contextMode: 'override', context: 'x'.repeat(8001) }).expect(400);
       expect(store.semanticModelRun.rows).toHaveLength(0);
+      const long = 'x'.repeat(8001);
+      await post({ contextMode: 'override', context: long }).expect(201);
+      expect(run().instructions).toBe(long);
     });
   });
 });

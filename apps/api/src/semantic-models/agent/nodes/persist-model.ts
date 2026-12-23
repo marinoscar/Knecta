@@ -7,10 +7,18 @@ import { buildGenerationRows, writeGenerationRows } from '../../elements/generat
 import { withMetricOutcomes } from '../../elements/metric-elements';
 import { BULK_TRANSACTION_OPTIONS } from '../../elements/element-batch';
 import { RunCancelledError } from '../run-cancellation';
+import { newModelSources } from '../../sources/source-rows';
+import { plannedDescription } from '../../sources/generation-plan';
 import { withReviewFindings } from '../../elements/review-elements';
-import { GENERATION_CONTEXT_MAX_LENGTH, normalizeGenerationContext } from '../../context/generation-context';
+import { joinContextParts, readableParts, storedRunParts, textAsParts } from '../../context/context-parts';
 
 const logger = new Logger('PersistModel');
+
+/** The context the run was started with, as parts; a run stored before the parts existed holds one text. */
+async function runContextParts(prisma: PrismaService, runId: string | null | undefined, instructions: string | null) {
+  const run = runId ? await prisma.semanticModelRun.findUnique({ where: { id: runId }, select: { contextParts: true } }) : null;
+  return readableParts(storedRunParts(run?.contextParts) ?? textAsParts(instructions));
+}
 
 /**
  * Store the run report on the run row, keeping fields of a stored report that
@@ -53,24 +61,29 @@ export function createPersistNode(prisma: PrismaService) {
       state.repairs ?? null,
     );
     const report: SemanticModelRunReport | null = state.runId ? buildRunReport(state) : null;
-    // SMS.1: the wizard's instructions become the model's generation context
-    const generationContext = normalizeGenerationContext(state.instructions)?.slice(0, GENERATION_CONTEXT_MAX_LENGTH) ?? null;
+    // SMS.1, SMC.7: the context of the run becomes the model's, part by part and whole
+    const contextParts = await runContextParts(prisma, state.runId, state.instructions);
+    const generationContext = joinContextParts(contextParts);
     const stored = state.runId ? await readStoredReport(prisma, state.runId) : null;
 
     let persisted: { semanticModel: { id: string }; elements: { created: number } };
     try {
       persisted = await prisma.$transaction(async (tx) => {
         // SMQ.14: a run cancelled meanwhile stores nothing and stays cancelled
+        let givenDescription: string | null = null;
         if (state.runId) {
-          const current = await tx.semanticModelRun.findUnique({ where: { id: state.runId }, select: { status: true } });
+          const current = await tx.semanticModelRun.findUnique({ where: { id: state.runId }, select: { status: true, plan: true } });
           if (current?.status === 'cancelled') throw new RunCancelledError(state.runId);
+          givenDescription = plannedDescription(current?.plan);
         }
         const created = await tx.semanticModel.create({
           data: {
             name,
-            description,
+            description: givenDescription ?? description,
             connectionId: state.connectionId,
             databaseName: state.databaseName,
+            // #638: one source until the agent reads several (#644)
+            sources: await newModelSources(tx, [{ connectionId: state.connectionId, databaseName: state.databaseName }]),
             status: 'ready',
             model: state.semanticModel as any,
             tableCount: stats.tableCount,
@@ -96,6 +109,11 @@ export function createPersistNode(prisma: PrismaService) {
               : {}),
           },
         });
+        if (contextParts.length > 0) {
+          await tx.semanticModelContextPart.createMany({
+            data: contextParts.map((p, position) => ({ ...p, semanticModelId: created.id, position, addedById: state.userId || null })),
+          });
+        }
         const written = await writeGenerationRows(tx, created.id, state.runId ?? null, elementRows);
 
         if (state.runId && report) {

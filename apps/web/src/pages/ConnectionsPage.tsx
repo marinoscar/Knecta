@@ -27,8 +27,9 @@ import {
 } from '@mui/icons-material';
 import { useConnections } from '../hooks/useConnections';
 import { usePermissions } from '../hooks/usePermissions';
-import type { DataConnection, DatabaseType, CreateConnectionPayload } from '../types';
+import type { ConnectionInUseDetails, DataConnection, DatabaseType, CreateConnectionPayload } from '../types';
 import { ConnectionDialog } from '../components/connections/ConnectionDialog';
+import { ConnectionInUseDialog, connectionInUseDetails } from '../components/connections/ConnectionInUseDialog';
 import {
   EmptyState,
   ErrorBanner,
@@ -82,6 +83,13 @@ export default function ConnectionsPage() {
   const [testingId, setTestingId] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingConnection, setEditingConnection] = useState<DataConnection | null>(null);
+  // Kept after closing, so the dialog's text does not blank mid-transition.
+  const [inUse, setInUse] = useState<{ open: boolean; name: string } & ConnectionInUseDetails>({
+    open: false,
+    name: '',
+    semanticModels: [],
+    activeRuns: 0,
+  });
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
@@ -133,7 +141,7 @@ export default function ConnectionsPage() {
   const handleDelete = async (id: string, name: string) => {
     const ok = await confirm({
       title: 'Delete this connection?',
-      body: `“${name}” will be deleted. Semantic models built on it stop working.`,
+      body: `“${name}” will be deleted. A connection that a semantic model uses cannot be deleted.`,
       confirmLabel: 'Delete',
       destructive: true,
     });
@@ -142,6 +150,11 @@ export default function ConnectionsPage() {
       await deleteConnection(id);
       setSnackbar({ open: true, message: 'Connection deleted successfully', severity: 'success' });
     } catch (err) {
+      const use = connectionInUseDetails(err);
+      if (use) {
+        setInUse({ open: true, name, ...use });
+        return;
+      }
       setSnackbar({
         open: true,
         message: err instanceof Error ? err.message : 'Failed to delete connection',
@@ -392,6 +405,15 @@ export default function ConnectionsPage() {
           {snackbar.message}
         </Alert>
       </Snackbar>
+
+      <ConnectionInUseDialog
+        open={inUse.open}
+        connectionName={inUse.name}
+        semanticModels={inUse.semanticModels}
+        activeRuns={inUse.activeRuns}
+        canOpenModels={hasPermission('semantic_models:read')}
+        onClose={() => setInUse((s) => ({ ...s, open: false }))}
+      />
 
       <ConnectionDialog
         open={dialogOpen}

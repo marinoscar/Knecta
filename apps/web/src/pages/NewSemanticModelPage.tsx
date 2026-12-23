@@ -41,6 +41,7 @@ import { useDataImports } from '../hooks/useDataImports';
 import { usePermissions } from '../hooks/usePermissions';
 import { EmptyState, PageContainer, PageHeader, useBreakpoint } from '../ui';
 import { createSemanticModelRun } from '../services/api';
+import { contextSizeMessage } from '../services/semanticModelSuggestions';
 import type { RetryRun } from '../services/semanticModelRuns';
 import type { DataConnection, DataImport, TableInfo } from '../types';
 import { AgentLog } from '../components/semantic-models/AgentLog';
@@ -69,6 +70,9 @@ function firstNames(names: string[], max = 3): string {
   return rest > 0 ? `${shown} and ${rest} more` : shown;
 }
 
+
+/** Only a stated `false` blocks a connection: an answer without capabilities keeps it selectable. */
+const canListTables = (conn: DataConnection) => conn.capabilities?.discovery !== false;
 
 const BACK = { to: '/semantic-models', label: 'Semantic models' };
 
@@ -167,7 +171,7 @@ export default function NewSemanticModelPage() {
     const retryRun = retryRef.current;
     if (!retryRun || retryApplied.current || connections.length === 0) return;
     const conn = connections.find((c) => c.id === retryRun.connectionId);
-    if (!conn) return;
+    if (!conn || !canListTables(conn)) return;
     retryApplied.current = true;
     setModelName(retryRun.name ?? '');
     setModelInstructions(retryRun.instructions ?? '');
@@ -350,7 +354,7 @@ export default function NewSemanticModelPage() {
         });
         setRunId(run.id);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to start agent');
+        setError(contextSizeMessage(err) ?? (err instanceof Error ? err.message : 'Failed to start agent'));
       } finally {
         setIsStarting(false);
       }
@@ -373,7 +377,7 @@ export default function NewSemanticModelPage() {
         });
         setRunId(run.id);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to start agent');
+        setError(contextSizeMessage(err) ?? (err instanceof Error ? err.message : 'Failed to start agent'));
       } finally {
         setIsStarting(false);
       }
@@ -488,11 +492,24 @@ export default function NewSemanticModelPage() {
                           label="Connection"
                         >
                           {testedConnections.map((conn) => (
-                            <MenuItem key={conn.id} value={conn.id}>
-                              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                {conn.name}
-                                <Chip label={conn.dbType} size="small" />
-                                <Chip label="Connected" color="success" size="small" />
+                            <MenuItem
+                              key={conn.id}
+                              value={conn.id}
+                              disabled={!canListTables(conn)}
+                              // The reason has to stay readable, so the row is greyed by colour, not by opacity
+                              sx={{ whiteSpace: 'normal', '&.Mui-disabled': { opacity: 1, color: 'text.secondary' } }}
+                            >
+                              <Box sx={{ minWidth: 0 }}>
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                  {conn.name}
+                                  <Chip label={conn.dbType} size="small" />
+                                  <Chip label="Connected" color="success" size="small" />
+                                </Box>
+                                {!canListTables(conn) && (
+                                  <Typography variant="caption" component="div">
+                                    Knecta cannot list tables for this type yet
+                                  </Typography>
+                                )}
                               </Box>
                             </MenuItem>
                           ))}
@@ -834,9 +851,8 @@ export default function NewSemanticModelPage() {
                       value={modelInstructions}
                       onChange={(e) => setModelInstructions(e.target.value)}
                       placeholder="Business domain, audience, glossary, naming conventions, what to ignore"
-                      helperText={`Saved as the model's generation context: every AI run and suggestion on this model reads it. You can read and edit it later with the model's Context button. ${modelInstructions.length.toLocaleString('en-US')} / 2,000`}
+                      helperText="Saved as the model's generation context: every AI run and suggestion on this model reads it. You can read and edit it later with the model's Context button."
                       sx={{ mb: 3 }}
-                      inputProps={{ maxLength: 2000 }}
                     />
 
                     <Button

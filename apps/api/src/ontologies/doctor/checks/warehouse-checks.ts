@@ -9,7 +9,7 @@ import { TypeChange, classifyTypeChange, columnTypeLabel, isSameType } from '../
 import { definitionOf } from '../../../semantic-models/elements/element-document';
 import { knectaValue } from '../../../semantic-models/agent/osi/knecta-extensions';
 import { fieldColumn } from '../../../semantic-models/regeneration/merge-regeneration';
-import { schemaTableOf } from '../../../semantic-models/regeneration/regeneration-types';
+import { parseDatasetSource, tableKey } from '../../../semantic-models/sources/dataset-source';
 import { computeSchemaDrift, modelTables } from '../../../semantic-models/regeneration/schema-drift';
 import { CatalogResult, isHiddenColumn } from '../catalog-reader.service';
 import type { DependencyIndex } from '../dependency-index';
@@ -46,13 +46,14 @@ const SEVERITY_OF_CHANGE: Record<TypeChange, DoctorSeverity> = { breaking: 'brea
 /** The worst first, for a column that several fields read. */
 const CHANGES: readonly TypeChange[] = ['breaking', 'unknown', 'compatible'];
 
-/** The model's tables by `schema.table` in lower case. */
-function tablesOfModel(doc: unknown): Map<string, ModelTable> {
+/** The tables of the datasets that were read, by `schema.table` in lower case. */
+function tablesOfModel(doc: unknown, notRead?: ReadonlySet<string>): Map<string, ModelTable> {
   const out = new Map<string, ModelTable>();
   const datasets: unknown = definitionOf(doc)?.datasets;
   for (const ds of Array.isArray(datasets) ? datasets : []) {
-    const key = schemaTableOf(ds?.source);
-    if (typeof ds?.name !== 'string' || !key.includes('.')) continue;
+    const ref = parseDatasetSource(ds);
+    if (typeof ds?.name !== 'string' || !ref || notRead?.has(ds.name)) continue;
+    const key = tableKey(ref);
     const table = out.get(key);
     if (table) table.datasets.push(ds.name);
     else out.set(key, { source: ds.source, datasets: [ds.name] });
@@ -71,8 +72,8 @@ interface ComputedReference {
   field: string;
 }
 
-function computedReferences(doc: unknown, index: DependencyIndex): ComputedReference[] {
-  const tables = modelTables(doc);
+function computedReferences(doc: unknown, index: DependencyIndex, notRead?: ReadonlySet<string>): ComputedReference[] {
+  const tables = modelTables(doc, notRead);
   const tableOf = new Map(tables.map((t) => [t.dataset, t.table]));
   const out: ComputedReference[] = [];
   for (const t of tables) {
@@ -107,9 +108,10 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: 
     return checkResult('warehouse', findings, { checked: 0, incomplete: true, notes: [] });
   }
 
-  const tables = tablesOfModel(model);
-  const usedColumns = modelColumnsByTable(model);
-  const computed = computedReferences(model, index);
+  const { notRead } = catalog.drift;
+  const tables = tablesOfModel(model, notRead);
+  const usedColumns = modelColumnsByTable(model, notRead);
+  const computed = computedReferences(model, index, notRead);
   const computedColumns = new Map<string, Set<string>>();
   for (const c of computed) computedColumns.set(c.table, (computedColumns.get(c.table) ?? new Set<string>()).add(c.column));
   const drift = computeSchemaDrift(model, catalog.drift);
@@ -150,7 +152,7 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: 
 
   const storedTypes = new Map<string, string | null>();
   let untyped = 0;
-  for (const t of modelTables(model)) {
+  for (const t of modelTables(model, notRead)) {
     const live = catalog.tables.get(t.table);
     if (!live) continue;
     const names = new Set(live.map((c) => c.name.toLowerCase()));
@@ -216,9 +218,11 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: 
   }
 
   // New tables per schema and new columns per dataset: one finding each, with a count
+  // The longest first: a schema name may hold a dot
+  const schemas = [...catalog.drift.schemas.keys()].sort((a, b) => b.length - a.length);
   const newTables = new Map<string, string[]>();
   for (const t of drift.newTables) {
-    const schema = t.table.split('.')[0];
+    const schema = schemas.find((name) => t.table.startsWith(`${name}.`)) ?? '';
     const names = newTables.get(schema);
     if (names) names.push(t.table);
     else newTables.set(schema, [t.table]);
@@ -241,12 +245,14 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: 
 
   const notes: string[] = [];
   const { unreadableSchemas, datasetsWithoutTable } = catalog;
+  const elsewhere = notRead?.size ?? 0;
   if (unreadableSchemas.length > 0) notes.push(`schemas_not_listed:${unreadableSchemas.length}`);
   if (datasetsWithoutTable.length > 0) notes.push(`dataset_without_table:${datasetsWithoutTable.length}`);
+  if (elsewhere > 0) notes.push(`datasets_in_other_source:${elsewhere}`);
   if (untyped > 0) notes.push(`types_not_compared:${untyped}`);
   return checkResult('warehouse', findings, {
     checked: catalog.tables.size + (catalog.missingIsCertain ? catalog.missingTables.length : 0),
-    incomplete: unreadableSchemas.length > 0 || datasetsWithoutTable.length > 0 || untyped > 0,
+    incomplete: unreadableSchemas.length > 0 || datasetsWithoutTable.length > 0 || elsewhere > 0 || untyped > 0,
     notes,
   });
 }

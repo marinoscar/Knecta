@@ -1,0 +1,327 @@
+/**
+ * #638: creating a generation run from a `selection` of tables or from the
+ * older one-connection body, and running it. The application runs with a
+ * mocked Prisma; no warehouse and no model call.
+ */
+import request from 'supertest';
+import { randomBytes, randomUUID } from 'crypto';
+import { TestContext, createTestApp, closeTestApp } from '../helpers/test-app.helper';
+import { resetPrismaMock } from '../mocks/prisma.mock';
+import { setupBaseMocks } from '../fixtures/mock-setup.helper';
+import { createMockContributorUser, authHeader } from '../helpers/auth-mock.helper';
+import { createMockUserWithRelations } from '../fixtures/test-data.factory';
+import { AgentService } from '../../src/semantic-models/agent/agent.service';
+
+interface FakeConnection {
+  id: string;
+  dbType: string;
+  lastTestResult: boolean | null;
+}
+
+describe('Semantic model runs over sources (#638)', () => {
+  let context: TestContext;
+  let token: string;
+  let userId: string;
+  let connections: Map<string, FakeConnection>;
+  let runs: Map<string, any>;
+
+  const connection = (over: Partial<FakeConnection> = {}): string => {
+    const value = { id: randomUUID(), dbType: 'postgresql', lastTestResult: true, ...over };
+    connections.set(value.id, value);
+    return value.id;
+  };
+  const ref = (connectionId: string, database: string, table = 'orders', schema = 'public') => ({ connectionId, database, schema, table });
+  const legacy = (connectionId: string, selectedTables = ['public.orders', 'public.customers']) => ({
+    connectionId,
+    databaseName: 'ventas',
+    selectedSchemas: ['public'],
+    selectedTables,
+    name: 'Ventas',
+  });
+  const post = (body: object) =>
+    request(context.app.getHttpServer()).post('/api/semantic-models/runs').set(authHeader(token)).send(body);
+  const stream = (id: string) =>
+    request(context.app.getHttpServer()).post(`/api/semantic-models/runs/${id}/stream`).set(authHeader(token));
+  const storedRows = () => context.prismaMock.semanticModelRun.create.mock.calls.map((c: any[]) => c[0].data);
+
+  beforeAll(async () => {
+    process.env.ENCRYPTION_KEY = randomBytes(32).toString('base64');
+    context = await createTestApp({ useMockDatabase: true });
+  });
+
+  afterAll(async () => {
+    await closeTestApp(context);
+  });
+
+  beforeEach(async () => {
+    resetPrismaMock();
+    setupBaseMocks();
+    connections = new Map();
+    runs = new Map();
+    const user = await createMockContributorUser(context);
+    token = user.accessToken;
+    userId = user.id;
+    const prisma = context.prismaMock;
+    prisma.dataConnection.findUnique.mockImplementation(async ({ where }: any) => connections.get(where.id) ?? null);
+    prisma.dataImport.findFirst.mockResolvedValue(null);
+    prisma.auditEvent.create.mockResolvedValue({});
+    prisma.semanticModelRun.create.mockImplementation(async ({ data }: any) => {
+      const run = { id: randomUUID(), semanticModelId: null, createdAt: new Date(), updatedAt: new Date(), ...data };
+      runs.set(run.id, run);
+      return run;
+    });
+    prisma.semanticModelRun.findUnique.mockImplementation(async ({ where }: any) => runs.get(where.id) ?? null);
+    prisma.semanticModelRun.updateMany.mockImplementation(async ({ where, data }: any) => {
+      const run = runs.get(where.id);
+      if (!run || run.status !== where.status) return { count: 0 };
+      Object.assign(run, data);
+      return { count: 1 };
+    });
+    prisma.semanticModelRun.update.mockImplementation(async ({ where, data }: any) => Object.assign(runs.get(where.id), data));
+  });
+
+  describe('POST /api/semantic-models/runs', () => {
+    it('stores the same row for the old body and for a selection naming one connection', async () => {
+      const id = connection();
+      await post(legacy(id)).expect(201);
+      const response = await post({
+        name: 'Ventas',
+        selection: [ref(id, 'ventas'), ref(id, 'ventas', 'customers')],
+      }).expect(201);
+
+      const [fromOld, fromSelection] = storedRows();
+      const { selection: oldSelection, ...oldRow } = fromOld;
+      const { selection, ...row } = fromSelection;
+      expect(row).toEqual(oldRow);
+      expect(selection).toEqual(oldSelection);
+      expect(row).toEqual({
+        connectionId: id,
+        databaseName: 'ventas',
+        selectedSchemas: ['public'],
+        selectedTables: ['public.orders', 'public.customers'],
+        name: 'Ventas',
+        instructions: null,
+        status: 'pending',
+        createdByUserId: userId,
+      });
+      expect(response.body.data).toMatchObject({ connectionId: id, databaseName: 'ventas', selection, description: null });
+    });
+
+    it('splits a table name with dots at the first one, and keeps each table once', async () => {
+      const id = connection();
+      await post(legacy(id, ['main.sales.2026.csv', 'main.sales.2026.csv'])).expect(201);
+      expect(storedRows()[0].selection).toEqual([ref(id, 'ventas', 'sales.2026.csv', 'main')]);
+      expect(storedRows()[0].selectedTables).toEqual(['main.sales.2026.csv']);
+      expect(storedRows()[0].selectedSchemas).toEqual(['main']);
+    });
+
+    it('stores an upper-case connection id in lower case, once', async () => {
+      const id = connection();
+      await post({ name: 'n', selection: [ref(id.toUpperCase(), 'ventas'), ref(id, 'ventas')] }).expect(201);
+      expect(storedRows()[0].selection).toEqual([ref(id, 'ventas')]);
+      expect(storedRows()[0].connectionId).toBe(id);
+    });
+
+    it('stores a given description in the plan', async () => {
+      const id = connection();
+      const response = await post({ name: 'n', description: '  Sales of the group  ', selection: [ref(id, 'ventas')] }).expect(201);
+      expect(storedRows()[0].plan).toEqual({ kind: 'generation', description: 'Sales of the group' });
+      expect(response.body.data.description).toBe('Sales of the group');
+    });
+
+    it('takes two databases of one connection as two sources', async () => {
+      const id = connection();
+      await post({ name: 'n', selection: [ref(id, 'one'), ref(id, 'two')] }).expect(201);
+      expect(context.prismaMock.auditEvent.create.mock.calls[0][0].data.meta).toEqual({
+        connectionId: id,
+        databaseName: 'one',
+        sources: [
+          { connectionId: id, databaseName: 'one' },
+          { connectionId: id, databaseName: 'two' },
+        ],
+        contextParts: 0,
+        contextLength: 0,
+      });
+    });
+
+    it.each([
+      ['two connections', () => [ref(connection(), 'a'), ref(connection(), 'b')]],
+      ['two databases', () => {
+        const id = connection();
+        return [ref(id, 'one'), ref(id, 'two')];
+      }],
+    ])('stores a selection over %s together with its context parts, both whole', async (_label, tables) => {
+      const selection = tables();
+      const contextParts = [
+        { kind: 'file', title: 'glossary.md', text: `  # Glossary\n${'x'.repeat(200_000)} \n` },
+        { kind: 'text', title: '', text: 'Ventas netas excluyen devoluciones.' },
+      ];
+      await post({ name: 'n', selection, contextParts }).expect(201);
+
+      const [row] = storedRows();
+      expect(row.selection).toEqual(selection);
+      expect(row.contextParts).toEqual(contextParts);
+      expect(row.instructions).toBe(`### File: glossary.md\n${contextParts[0].text}\n\n${contextParts[1].text}`);
+    });
+
+    it.each([
+      ['contextParts and context', { contextParts: [{ kind: 'text', title: '', text: 'a' }], context: 'b' }],
+      ['contextParts and instructions', { contextParts: [{ kind: 'text', title: '', text: 'a' }], instructions: 'b' }],
+      ['context and instructions', { context: 'a', instructions: 'b' }],
+    ])('answers 400 for a selection with %s', async (_label, forms) => {
+      await post({ name: 'n', selection: [ref(connection(), 'a')], ...forms }).expect(400);
+      expect(context.prismaMock.semanticModelRun.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['both forms', (id: string) => ({ ...legacy(id), selection: [ref(id, 'ventas')] })],
+      ['a selection and one old field', (id: string) => ({ name: 'n', selection: [ref(id, 'ventas')], connectionId: id })],
+      ['neither form', () => ({ name: 'n' })],
+      ['half of the old form', (id: string) => ({ name: 'n', connectionId: id, databaseName: 'ventas' })],
+      ['an empty selection', () => ({ name: 'n', selection: [] })],
+      ['an empty list of tables', (id: string) => legacy(id, [])],
+      ['a table without a dot', (id: string) => legacy(id, ['orders'])],
+      ['a reference without a schema', (id: string) => ({ name: 'n', selection: [ref(id, 'ventas', 't', '')] })],
+      ['a connection id that is no UUID', () => ({ name: 'n', selection: [ref('nope', 'ventas')] })],
+    ])('answers 400 for %s', async (_label, body) => {
+      await post(body(connection())).expect(400);
+      expect(context.prismaMock.semanticModelRun.create).not.toHaveBeenCalled();
+    });
+
+    it('answers 403 without connections:read', async () => {
+      const id = connection();
+      const user = createMockUserWithRelations({ roleName: 'contributor' });
+      user.id = userId;
+      const role: any = user.userRoles![0].role;
+      expect(role.rolePermissions.some((p: any) => p.permission.name === 'connections:read')).toBe(true);
+      role.rolePermissions = role.rolePermissions.filter((p: any) => p.permission.name !== 'connections:read');
+      context.prismaMock.user.findUnique.mockResolvedValue(user);
+
+      await post({ name: 'n', selection: [ref(id, 'ventas')] }).expect(403);
+      expect(context.prismaMock.semanticModelRun.create).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 when the second connection is unknown, and creates nothing', async () => {
+      const unknown = randomUUID();
+      const response = await post({ name: 'n', selection: [ref(connection(), 'a'), ref(unknown, 'b')] }).expect(404);
+      expect(response.body.message).toContain(unknown);
+      expect(context.prismaMock.semanticModelRun.create).not.toHaveBeenCalled();
+    });
+
+    it('takes 2,000 tables and refuses 2,001', async () => {
+      const id = connection();
+      const tables = (n: number) => Array.from({ length: n }, (_, i) => ref(id, 'ventas', `t${i}`));
+      await post({ name: 'n', selection: tables(2000) }).expect(201);
+      expect(storedRows()[0].selection).toHaveLength(2000);
+
+      const response = await post({ name: 'n', selection: tables(2001) }).expect(422);
+      expect(response.body.code).toBe('SELECTION_TOO_LARGE');
+      expect(response.body.details).toEqual({ limit: 'tables', max: 2000 });
+      expect(storedRows()).toHaveLength(1);
+    });
+
+    it('takes 20 connections and refuses 21', async () => {
+      const ids = Array.from({ length: 21 }, () => connection());
+      await post({ name: 'n', selection: ids.slice(0, 20).map((id) => ref(id, 'ventas')) }).expect(201);
+
+      const response = await post({ name: 'n', selection: ids.map((id) => ref(id, 'ventas')) }).expect(422);
+      expect(response.body.code).toBe('SELECTION_TOO_LARGE');
+      expect(response.body.details).toEqual({ limit: 'connections', max: 20 });
+      expect(storedRows()).toHaveLength(1);
+    });
+
+    it.each([null, false])('answers 422 not_tested when the last test result is %s, naming the connection', async (lastTestResult) => {
+      const untested = connection({ lastTestResult });
+      const response = await post({ name: 'n', selection: [ref(connection(), 'a'), ref(untested, 'b')] }).expect(422);
+      expect(response.body.code).toBe('SOURCE_NOT_DISCOVERABLE');
+      expect(response.body.details).toEqual({ connectionId: untested, reason: 'not_tested' });
+      expect(context.prismaMock.semanticModelRun.create).not.toHaveBeenCalled();
+    });
+
+    it('answers 422 no_discovery for an engine whose tables cannot be listed', async () => {
+      const id = connection({ dbType: 'mysql' });
+      const response = await post(legacy(id)).expect(422);
+      expect(response.body.code).toBe('SOURCE_NOT_DISCOVERABLE');
+      expect(response.body.details).toEqual({ connectionId: id, reason: 'no_discovery' });
+      expect(context.prismaMock.semanticModelRun.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('data import connections', () => {
+    const importOf = (connectionId: string) => ({ id: randomUUID(), status: 'ready', connectionId });
+
+    it('accepts the untested connection of an import without dataImportId', async () => {
+      const id = connection({ lastTestResult: null });
+      context.prismaMock.dataImport.findFirst.mockImplementation(async ({ where }: any) =>
+        where.connectionId === id ? { id: randomUUID() } : null,
+      );
+      await post(legacy(id)).expect(201);
+    });
+
+    it('accepts it with dataImportId, also as a second source', async () => {
+      const first = connection();
+      const id = connection({ lastTestResult: null });
+      const dataImport = importOf(id);
+      context.prismaMock.dataImport.findUnique.mockResolvedValue(dataImport);
+      await post({ name: 'n', dataImportId: dataImport.id, selection: [ref(first, 'a'), ref(id, 'b')] }).expect(201);
+    });
+
+    it('answers 400 when the selection lacks the connection of dataImportId', async () => {
+      const dataImport = importOf(connection());
+      context.prismaMock.dataImport.findUnique.mockResolvedValue(dataImport);
+      await post({ name: 'n', dataImportId: dataImport.id, selection: [ref(connection(), 'a')] }).expect(400);
+      expect(context.prismaMock.semanticModelRun.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('POST /api/semantic-models/runs/:runId/stream', () => {
+    let createAgentGraph: jest.SpyInstance;
+
+    beforeEach(() => {
+      createAgentGraph = jest.spyOn(AgentService.prototype, 'createAgentGraph').mockRejectedValue(new Error('stop here'));
+      jest.spyOn(AgentService.prototype, 'describeLlm').mockResolvedValue({ provider: 'anthropic', model: 'test-model' } as any);
+    });
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('refuses a run over two sources with 422 JSON, fails it, and reads no warehouse or model', async () => {
+      const created = await post({ name: 'n', selection: [ref(connection(), 'a'), ref(connection(), 'b')] }).expect(201);
+      const id = created.body.data.id;
+
+      const response = await stream(id).expect(422);
+
+      expect(response.headers['content-type']).toContain('application/json');
+      expect(response.body.code).toBe('MULTI_SOURCE_NOT_SUPPORTED');
+      expect(runs.get(id).status).toBe('failed');
+      expect(runs.get(id).errorMessage).toMatch(/^MULTI_SOURCE_NOT_SUPPORTED: The run reads 2 sources/);
+      expect(createAgentGraph).not.toHaveBeenCalled();
+
+      const again = await stream(id).expect(409);
+      expect(again.body.code).toBe('RUN_ALREADY_EXECUTING');
+      expect(createAgentGraph).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a new run', false],
+      ['a run stored without a selection', true],
+    ])('runs %s over one source from its connection and database', async (_label, older) => {
+      const id = connection();
+      const created = await post(legacy(id)).expect(201);
+      const runId = created.body.data.id;
+      if (older) runs.get(runId).selection = null;
+
+      const response = await stream(runId).expect(200);
+
+      expect(response.headers['content-type']).toContain('text/event-stream');
+      expect(createAgentGraph).toHaveBeenCalledTimes(1);
+      expect(createAgentGraph.mock.calls[0].slice(0, 6)).toEqual([
+        id,
+        userId,
+        'ventas',
+        ['public'],
+        ['public.orders', 'public.customers'],
+        runId,
+      ]);
+    });
+  });
+});

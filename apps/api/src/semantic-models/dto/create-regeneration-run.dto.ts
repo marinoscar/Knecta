@@ -1,7 +1,8 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 import { REGENERATION_SCOPES } from '../regeneration/regeneration-types';
-import { CONTEXT_MODES, GENERATION_CONTEXT_MAX_LENGTH } from '../context/generation-context';
+import { CONTEXT_MODES } from '../context/generation-context';
+import { contextTextSchema } from '../context/context-parts';
 
 /** `schema.table`: two non-empty parts. */
 const tableName = z
@@ -19,7 +20,8 @@ export const createRegenerationRunSchema = z
     datasets: z.array(z.string().min(1).max(500)).min(1).max(200).optional(),
     /** Scope `new_tables` (required) or `failed_tables` (optional, default all failed tables): `schema.table`. */
     tables: z.array(tableName).min(1).max(200).optional(),
-    instructions: z.string().max(2000).optional(),
+    /** One-off instructions of this run, read after the context. No length limit (20 MB transport limit). */
+    instructions: contextTextSchema.optional(),
     /** Propose metrics again for the datasets in scope (default false). */
     includeMetrics: z.boolean().optional().default(false),
     /**
@@ -28,7 +30,7 @@ export const createRegenerationRunSchema = z
      */
     contextMode: z.enum(CONTEXT_MODES).optional().default('model'),
     /** Scope `override`: the context of this run (an empty string runs without one). */
-    context: z.string().max(GENERATION_CONTEXT_MAX_LENGTH).optional(),
+    context: contextTextSchema.optional(),
     /** With `override`: also save `context` as the model's generation context. */
     saveContext: z.boolean().optional().default(false),
   })

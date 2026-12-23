@@ -8,6 +8,7 @@ import { redactBundle } from './redact';
 import { sqlDialectForDatabaseType } from '../../ontologies/verified-queries/verified-query-match';
 import type { DiagnosticBundle, DiagnosticBundleLevel } from './bundle.types';
 import { modelNamesOfDocument, NO_MODEL_NAMES, type ModelNames } from './error-info';
+import { firstSourceType } from '../../semantic-models/sources/legacy-source';
 
 /**
  * Who the caller already authorised the read for. The service checks nothing:
@@ -264,7 +265,7 @@ export class DiagnosticsService {
         where: { id: ontologyId },
         select: { semanticModel: { select: { model: true, connection: { select: { dbType: true } } } } },
       });
-      const dialect = sqlDialectForDatabaseType(row?.semanticModel?.connection?.dbType);
+      const dialect = sqlDialectForDatabaseType(firstSourceType(row?.semanticModel));
       return {
         modelNames: modelNamesOfDocument(row?.semanticModel?.model),
         connectionDialect: dialect === 'generic' ? null : dialect,

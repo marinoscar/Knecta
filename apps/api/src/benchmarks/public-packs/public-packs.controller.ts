@@ -84,7 +84,7 @@ export class PublicPacksController {
   })
   @ApiParam({ name: 'key', type: String, example: 'bird-minidev' })
   @ApiQuery({ name: 'deleteFiles', required: false, type: Boolean })
-  @ApiResponse({ status: 409, description: 'SUITE_BUSY, BENCHMARK_RUNNING' })
+  @ApiResponse({ status: 409, description: 'SUITE_BUSY, BENCHMARK_RUNNING, CONNECTION_IN_USE (another semantic model uses its connection; nothing is removed)' })
   async uninstall(@Param() params: SuiteKeyParamDto, @Query('deleteFiles') deleteFiles: string | undefined, @CurrentUser() user: RequestUser) {
     return this.service.uninstall(params.key, user, { deleteFiles: deleteFiles === 'true' });
   }

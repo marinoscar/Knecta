@@ -23,6 +23,9 @@ import { SemanticModelRegenerationController } from './regeneration/regeneration
 import { SemanticModelRegenerationService } from './regeneration/regeneration.service';
 import { SemanticModelDomainsController } from './domains/semantic-model-domains.controller';
 import { SemanticModelDomainsService } from './domains/semantic-model-domains.service';
+import { ContextMeasureController } from './context/context-measure.controller';
+import { ContextMeasureService } from './context/context-measure.service';
+import { LargeBodyModule } from '../common/body-limit/large-body.module';
 import { GenerationContextController } from './context/generation-context.controller';
 import { GenerationContextService } from './context/generation-context.service';
 import { SuggestionsController } from './suggestions/suggestions.controller';
@@ -31,10 +34,11 @@ import { DraftsController } from './drafts/drafts.controller';
 import { DraftsService } from './drafts/drafts.service';
 import { AuthoringTablesController } from './authoring-tables/authoring-tables.controller';
 import { AuthoringTablesService } from './authoring-tables/authoring-tables.service';
+import { SemanticModelSourcesService } from './sources/semantic-model-sources.service';
 import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
 
 @Module({
-  imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule],
+  imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule, LargeBodyModule],
   controllers: [
     SemanticModelsController,
     AgentStreamController,
@@ -44,6 +48,7 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     FieldRemapController,
     SemanticModelRegenerationController,
     SemanticModelDomainsController,
+    ContextMeasureController,
     GenerationContextController,
     SuggestionsController,
     DraftsController,
@@ -63,11 +68,13 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     SemanticModelRegenerationService,
     SemanticModelDomainsService,
     GenerationContextService,
+    ContextMeasureService,
     SuggestionsService,
     DraftsService,
     AuthoringTablesService,
     TimeFlagFixService,
+    SemanticModelSourcesService,
   ],
-  exports: [SemanticModelsService, AgentService, SemanticModelElementsService],
+  exports: [SemanticModelsService, AgentService, SemanticModelElementsService, SemanticModelSourcesService],
 })
 export class SemanticModelsModule {}

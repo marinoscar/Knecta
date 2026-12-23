@@ -1,7 +1,8 @@
+import { TableKeys } from '../../sources/dataset-source';
+import { candidateEnds } from '../types/relationship-candidate';
 import { z } from 'zod';
 import { AgentStateType } from '../state';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
-import { HumanMessage } from '@langchain/core/messages';
 import { SemanticModelsService } from '../../semantic-models.service';
 import { OSIAIContext } from '../osi/types';
 import { buildGenerateRelationshipsPrompt } from '../prompts/generate-relationships-prompt';
@@ -11,6 +12,7 @@ import {
   sanitiseSelection,
 } from '../relationships/relationship-proposals';
 import { extractJson, extractTokenUsage } from '../utils';
+import { ContextCall, ContextExceedsModelWindowError, PhaseWindow, runWithContext } from '../../context/context-window';
 import { extractTextContent } from '../../../data-agent/agent/utils/content-extractor';
 import { Logger } from '@nestjs/common';
 
@@ -29,21 +31,26 @@ export function createGenerateRelationshipsNode(
   semanticModelsService: SemanticModelsService,
   runId: string,
   emitProgress: (event: object) => void,
+  /** The model of the `relationships` phase and its context window. */
+  window?: PhaseWindow,
 ) {
   async function invokeAndParse(
     llmInstance: BaseChatModel,
     prompt: string,
+    call: ContextCall,
   ): Promise<{ parsed: z.infer<typeof RelationshipOutputSchema> | null; rawResponse: any }> {
     try {
       const structured = llmInstance.withStructuredOutput(RelationshipOutputSchema, {
         name: 'generate_relationships',
         includeRaw: true,
       });
-      const result = await structured.invoke([new HumanMessage(prompt)]);
+      const result = await runWithContext(llmInstance, prompt, call, (message) => structured.invoke([message]));
       return { parsed: parseSelection(result.parsed as Record<string, any>), rawResponse: result.raw };
     } catch (err) {
-      logger.warn(`withStructuredOutput failed, falling back to plain invoke: ${(err as Error).message}`);
-      const response = await llmInstance.invoke([new HumanMessage(prompt)]);
+      if (err instanceof ContextExceedsModelWindowError) throw err;
+      // The name only: the message can quote the prompt or the answer
+      logger.warn(`withStructuredOutput failed, falling back to plain invoke (${(err as Error)?.name ?? 'error'})`);
+      const response = await runWithContext(llmInstance, prompt, call, (message) => llmInstance.invoke([message]));
       const content = extractTextContent(response.content);
       const parsed = parseSelection(extractJson(content));
       return { parsed, rawResponse: response };
@@ -72,12 +79,13 @@ export function createGenerateRelationshipsNode(
     // or propose a pair by exact names. Junction tables are flagged, never a
     // many-to-many relationship.
     const junctionKeys = new Set((state.junctionTables ?? []).map((t) => t.toLowerCase()));
+    const keys = new TableKeys(state.datasets);
     for (const c of state.relationshipCandidates) {
-      if (junctionKeys.has(`${c.fromSchema}.${c.fromTable}`.toLowerCase())) c.fromJunction = true;
+      if (junctionKeys.has(keys.of(candidateEnds(c)[0]))) c.fromJunction = true;
     }
     const numbered = numberCandidates(state.relationshipCandidates, state.datasets);
     const junctionDatasets = state.datasets
-      .filter((d) => [...junctionKeys].some((k) => d.source.toLowerCase().endsWith(k)))
+      .filter((d) => junctionKeys.has(keys.ofDataset(d)))
       .map((d) => d.name);
 
     const prompt = buildGenerateRelationshipsPrompt({
@@ -90,12 +98,14 @@ export function createGenerateRelationshipsNode(
       osiSpecText: state.osiSpecText || undefined,
     });
 
+    const call: ContextCall = { phase: 'relationships', ...window, context: state.instructions };
     let selectionFailed = false;
     let parsed: z.infer<typeof RelationshipOutputSchema> | null = null;
     let rawResponse: any = null;
     try {
-      ({ parsed, rawResponse } = await invokeAndParse(llm, prompt));
+      ({ parsed, rawResponse } = await invokeAndParse(llm, prompt, call));
     } catch (err) {
+      if (err instanceof ContextExceedsModelWindowError) throw err;
       logger.warn(`Relationship selection call failed (${(err as Error)?.name ?? 'error'})`);
     }
 
@@ -124,13 +134,14 @@ export function createGenerateRelationshipsNode(
 
       try {
         const retryLlm = (llm as any).bind({ temperature: 0.2 });
-        const retryResult = await invokeAndParse(retryLlm, prompt);
+        const retryResult = await invokeAndParse(retryLlm, prompt, call);
         const retryTokens = extractTokenUsage(retryResult.rawResponse);
         tokensUsed.prompt += retryTokens.prompt;
         tokensUsed.completion += retryTokens.completion;
         tokensUsed.total += retryTokens.total;
         if (retryResult.parsed) parsed = retryResult.parsed;
       } catch (err) {
+        if (err instanceof ContextExceedsModelWindowError) throw err;
         logger.warn(`Relationship selection retry failed (${(err as Error)?.name ?? 'error'})`);
       }
       emitProgress({ type: 'token_update', tokensUsed });

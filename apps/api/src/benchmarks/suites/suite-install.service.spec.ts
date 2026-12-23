@@ -76,6 +76,32 @@ describe('SuiteInstallService', () => {
     });
   });
 
+  it('uninstall is refused before anything is deleted when someone else built a model on the suite connection (#637)', async () => {
+    const row = { id: 'r', suiteKey: 'knecta-fixture', status: 'ready', ontologyId: 'o', semanticModelId: 's', generatedSemanticModelId: 'g', connectionId: 'c' };
+    const prisma = {
+      benchmarkSuiteInstall: { findUnique: jest.fn().mockResolvedValue(row), update: jest.fn(), delete: jest.fn() },
+      benchmark: { count: jest.fn().mockResolvedValue(0) },
+      ontology: { findUnique: jest.fn() },
+      semanticModel: { deleteMany: jest.fn() },
+    };
+    const refusal = new ConflictException({ code: 'CONNECTION_IN_USE', message: 'in use' });
+    const connections = { assertNotInUse: jest.fn().mockRejectedValue(refusal), delete: jest.fn() };
+    const ontologies = { delete: jest.fn() };
+    const service = new SuiteInstallService(prisma as any, { get: jest.fn() } as any, new SuiteRegistry(), {} as any, {} as any, {} as any, {} as any, {} as any, {} as any);
+    Object.assign(service, { connections, ontologies });
+    const removeGenerated = jest.spyOn(service, 'removeGeneratedVariant');
+
+    await expect(service.uninstall('knecta-fixture', admin)).rejects.toBe(refusal);
+
+    // The suite's own models do not count against it
+    expect(connections.assertNotInUse).toHaveBeenCalledWith('c', ['s', 'g']);
+    expect(removeGenerated).not.toHaveBeenCalled();
+    expect(ontologies.delete).not.toHaveBeenCalled();
+    expect(prisma.semanticModel.deleteMany).not.toHaveBeenCalled();
+    expect(connections.delete).not.toHaveBeenCalled();
+    expect(prisma.benchmarkSuiteInstall.delete).not.toHaveBeenCalled();
+  });
+
   it('imports the pack business layer through the business import controller, and skips a pack without one (DA4.17)', async () => {
     const importer = { import: jest.fn().mockResolvedValue({ added: [], changed: [], removed: [] }) };
     const moduleRef = { get: jest.fn().mockReturnValue(importer) };

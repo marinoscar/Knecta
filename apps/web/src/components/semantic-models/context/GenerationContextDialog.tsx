@@ -2,8 +2,13 @@
  * The generation context of a model (SMS.3, mocks 03 and 04).
  *
  * It opens in read mode: the text, who saved it and who edited it, its
- * length, and Close and Edit. Edit shows the text box with a counter
- * (8,000 characters).
+ * length, and Close and Edit. Edit shows the text box. There is no length
+ * limit.
+ *
+ * A context of several parts, or of a file (#642), is shown joined. Saving
+ * the text box would replace the parts with one text, so for such a context
+ * the model's context is read only here, and a request can change it for that
+ * request but not save it.
  *
  * - `purpose="model"` (the model header): Save writes it with
  *   `PUT /semantic-models/:id/context` and `If-Match`; a stale version shows
@@ -37,10 +42,10 @@ import {
 import { Close as CloseIcon, Edit as EditIcon, Undo as ResetIcon } from '@mui/icons-material';
 import { useBreakpoint } from '../../../ui';
 import {
-  MAX_CONTEXT,
   contextAuthorLines,
   contextErrorMessage,
   getGenerationContext,
+  isPlainContext,
   saveGenerationContext,
   type GenerationContext,
 } from '../../../services/semanticModelSuggestions';
@@ -74,7 +79,7 @@ export interface GenerationContextDialogProps {
   onReload?: () => void;
 }
 
-const n = (x: number) => x.toLocaleString('en-US');
+const characters = (x: number) => `${x.toLocaleString('en-US')} ${x === 1 ? 'character' : 'characters'}`;
 
 export function GenerationContextDialog({
   open,
@@ -125,7 +130,9 @@ export function GenerationContextDialog({
 
   const saved = ctx?.context ?? '';
   const shown = purpose === 'request' && override !== null ? override : saved;
-  const tooLong = text.length > MAX_CONTEXT;
+  // One text box can hold it without losing a part, a file name or who added it
+  const plain = !ctx || isPlainContext(ctx);
+  const editable = canEdit && (purpose === 'request' || plain);
 
   const startEdit = () => {
     setText(shown);
@@ -149,7 +156,7 @@ export function GenerationContextDialog({
   };
 
   const submit = async () => {
-    if (tooLong || busy) return;
+    if (busy) return;
     setError(null);
     setStale(false);
     if (purpose === 'model') {
@@ -234,9 +241,15 @@ export function GenerationContextDialog({
                 ))}
               </Box>
               <Typography variant="caption" color="text.secondary">
-                {n(shown.length)} / {n(MAX_CONTEXT)}
+                {characters(shown.length)}
               </Typography>
             </Box>
+            {purpose === 'model' && canEdit && !plain && (
+              <Alert severity="info">
+                This context has {ctx.parts.length === 1 ? 'a named part or a file' : `${ctx.parts.length} parts`}, so it cannot be edited here: saving it as one text would lose{' '}
+                {ctx.parts.length === 1 ? 'its name' : 'them'}.
+              </Alert>
+            )}
           </>
         )}
 
@@ -265,7 +278,6 @@ export function GenerationContextDialog({
               autoFocus
               value={text}
               onChange={(e) => setText(e.target.value)}
-              error={tooLong}
               placeholder="Business domain, audience, glossary, naming conventions, what to ignore."
               inputProps={{ 'aria-describedby': 'context-counter' }}
             />
@@ -275,9 +287,8 @@ export function GenerationContextDialog({
                   <ResetIcon sx={{ fontSize: 16 }} aria-hidden /> Reset to the saved context
                 </Link>
               )}
-              <Typography id="context-counter" variant="caption" color={tooLong ? 'error' : 'text.secondary'} sx={{ ml: 'auto' }}>
-                {tooLong ? `At most ${n(MAX_CONTEXT)} characters: ` : ''}
-                {n(text.length)} / {n(MAX_CONTEXT)}
+              <Typography id="context-counter" variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>
+                {characters(text.length)}
               </Typography>
             </Box>
             {purpose === 'request' && (
@@ -297,13 +308,16 @@ export function GenerationContextDialog({
                 />
                 <FormControlLabel
                   value="save"
+                  disabled={!plain}
                   control={<Radio sx={{ width: 44, height: 44 }} />}
                   sx={{ alignItems: 'flex-start', mr: 0 }}
                   label={
                     <Box sx={{ pt: 1.25 }}>
                       <Typography variant="body2">Save as the model&apos;s context</Typography>
                       <Typography variant="caption" color="text.secondary">
-                        Replaces it for everyone who uses this model. Recorded as edited by you.
+                        {plain
+                          ? 'Replaces it for everyone who uses this model. Recorded as edited by you.'
+                          : 'Not offered here: the saved context has parts or files, and saving one text would replace them.'}
                       </Typography>
                     </Box>
                   }
@@ -322,7 +336,7 @@ export function GenerationContextDialog({
         {!editing ? (
           <>
             <Button onClick={onClose}>Close</Button>
-            {canEdit && ctx && (
+            {editable && ctx && (
               <Button variant="outlined" startIcon={<EditIcon />} onClick={startEdit}>
                 Edit
               </Button>
@@ -333,7 +347,7 @@ export function GenerationContextDialog({
             <Button onClick={() => setEditing(false)} disabled={busy}>
               Cancel
             </Button>
-            <Button variant="contained" onClick={() => void submit()} disabled={busy || tooLong} startIcon={busy ? <CircularProgress size={16} color="inherit" /> : undefined}>
+            <Button variant="contained" onClick={() => void submit()} disabled={busy} startIcon={busy ? <CircularProgress size={16} color="inherit" /> : undefined}>
               {confirmLabel}
             </Button>
           </>

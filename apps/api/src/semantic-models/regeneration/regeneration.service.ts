@@ -6,7 +6,7 @@ import { SemanticModelsService } from '../semantic-models.service';
 import { definitionOf } from '../elements/element-document';
 import { inlineKnectaDocument } from '../agent/osi/knecta-extensions';
 import type { CreateRegenerationRunBody } from '../dto/create-regeneration-run.dto';
-import { effectiveRunInstructions } from '../context/generation-context';
+import { effectiveRunInstructions, normalizeGenerationContext } from '../context/generation-context';
 import { GenerationContextService } from '../context/generation-context.service';
 import {
   MergeRow,
@@ -15,11 +15,13 @@ import {
   RegenerationPlan,
   isRegenerationPlan,
   outstandingFailedTables,
-  schemaTableOf,
-  splitSource,
+  tableNameKey,
 } from './regeneration-types';
 import { DriftCatalog, computeSchemaDrift, modelTables } from './schema-drift';
 import { CatalogReadOptions, catalogSchemas, readModelColumns, readSchemaTables } from '../catalog/catalog-listing';
+import { withFirstSource } from '../sources/legacy-source';
+import { TableKeys, datasetsNotRead, parseDatasetSource } from '../sources/dataset-source';
+import { MODEL_SOURCES_INCLUDE, toModelSources } from '../sources/source-rows';
 
 /** Statuses of a run that is not over. */
 const LIVE_RUN_STATUSES = ['pending', 'planning', 'executing'] as const;
@@ -93,11 +95,12 @@ export class SemanticModelRegenerationService {
       includeMetrics: body.includeMetrics ?? false,
       baseModelVersion,
     };
+    const source = withFirstSource(model);
     const run = await this.prisma.semanticModelRun.create({
       data: {
         semanticModelId: modelId,
-        connectionId: model.connectionId,
-        databaseName: model.databaseName,
+        connectionId: source.connectionId,
+        databaseName: source.databaseName,
         selectedSchemas: [...new Set(tables.map((t) => t.split('.')[0]))],
         selectedTables: tables,
         name: model.name,
@@ -121,7 +124,7 @@ export class SemanticModelRegenerationService {
           includeMetrics: plan.includeMetrics,
           baseModelVersion: plan.baseModelVersion,
           contextMode,
-          contextLength: runContext?.trim().length ?? 0,
+          contextLength: normalizeGenerationContext(runContext)?.length ?? 0,
           contextSaved: contextMode === 'override' && !!body.saveContext,
         },
       },
@@ -145,7 +148,7 @@ export class SemanticModelRegenerationService {
       const tables: string[] = [];
       const noSource: string[] = [];
       for (const n of names) {
-        const s = splitSource(modelDatasets.find((d) => d.name === n)!.source);
+        const s = parseDatasetSource(modelDatasets.find((d) => d.name === n));
         if (s) tables.push(`${s.schema}.${s.table}`);
         else noSource.push(n);
       }
@@ -159,17 +162,18 @@ export class SemanticModelRegenerationService {
       if (outstanding.length === 0) {
         throw new ConflictException({ code: 'NO_FAILED_TABLES', message: 'The model has no failed table to retry' });
       }
-      const byKey = new Map(outstanding.map((f) => [schemaTableOf(f.table), f.table]));
+      const byKey = new Map(outstanding.map((f) => [tableNameKey(f.table), f.table]));
       const asked = body.tables ? [...new Set(body.tables)] : outstanding.map((f) => f.table);
-      const notFailed = asked.filter((t) => !byKey.has(schemaTableOf(t)));
+      const notFailed = asked.filter((t) => !byKey.has(tableNameKey(t)));
       if (notFailed.length > 0) {
         throw new BadRequestException({ code: 'NOT_FAILED_TABLES', message: 'These tables are not failed tables of the model', details: { keys: notFailed } });
       }
-      return { datasets: [], tables: asked.map((t) => byKey.get(schemaTableOf(t))!) };
+      return { datasets: [], tables: asked.map((t) => byKey.get(tableNameKey(t))!) };
     }
-    const present = new Set(modelDatasets.map((d) => schemaTableOf(d.source)));
+    const keys = new TableKeys(modelDatasets);
+    const present = new Set(modelDatasets.map((d) => keys.ofDataset(d)).filter(Boolean));
     const asked = [...new Set(body.tables ?? [])];
-    const already = asked.filter((t) => present.has(schemaTableOf(t)));
+    const already = asked.filter((t) => present.has(tableNameKey(t)));
     if (already.length > 0) {
       throw new ConflictException({ code: 'TABLES_IN_MODEL', message: 'These tables are already in the model', details: { keys: already } });
     }
@@ -221,22 +225,25 @@ export class SemanticModelRegenerationService {
   async drift(modelId: string) {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: modelId },
-      select: { id: true, connectionId: true, databaseName: true, model: true, modelVersion: true },
+      select: { id: true, connectionId: true, databaseName: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
     if (!model.model || !definitionOf(model.model)) {
       throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     }
 
+    const source = withFirstSource(model);
     const runs = await this.prisma.semanticModelRun.findMany({ where: { semanticModelId: modelId }, select: { selectedSchemas: true }, take: 50 });
-    const schemas = catalogSchemas(model.model, runs.flatMap((r) => r.selectedSchemas ?? []));
+    const notRead = datasetsNotRead(definitionOf(model.model)!.datasets ?? [], toModelSources(model.sources));
+    const schemas = catalogSchemas(model.model, runs.flatMap((r) => r.selectedSchemas ?? []), notRead);
     const options: CatalogReadOptions = {
       onReadFailed: (errorName, reason) => this.logger.warn(`Drift catalog read failed (${errorName}, ${reason})`),
     };
-    const schemaReads = await readSchemaTables(this.discovery, model, schemas, options);
+    const schemaReads = await readSchemaTables(this.discovery, source, schemas, options);
     const catalog: DriftCatalog = {
       schemas: schemaReads,
-      columns: await readModelColumns(this.discovery, model, model.model, schemaReads, options),
+      columns: await readModelColumns(this.discovery, source, model.model, schemaReads, options, notRead),
+      notRead,
     };
 
     const failed = await this.failedTables(modelId, model.model);

@@ -38,7 +38,8 @@ import { definitionOf, ElementKind, ElementProposal, elementId, stableJson } fro
 import { copyKnectaDisplayOnly, withKnectaInline } from '../agent/osi/knecta-extensions';
 import { DomainAssignments, readDomains, writeDomains } from '../domains/domain-document';
 import { sourceColumnOf } from '../elements/source-columns';
-import { MergeRow, schemaTableOf } from './regeneration-types';
+import { MergeRow } from './regeneration-types';
+import { TableKeys, parseDatasetSource, setSourceKey, statedSourceKey } from '../sources/dataset-source';
 
 type Obj = Record<string, any>;
 
@@ -55,7 +56,7 @@ export interface MergeInput {
   generated: unknown;
   scope: MergeScope;
   /**
-   * Live column names (lower case) per `schema.table`, from the run's profile.
+   * Live column names (lower case) per `schema.table` (the key of `TableKeys`), from the run's profile.
    * A table missing here (or null) is unknown: no field is flagged
    * `column_missing` for it.
    */
@@ -98,7 +99,7 @@ function ownOf(ds: Obj): Obj {
   return own;
 }
 
-const datasetContent = (ds: Obj) => stableJson(ownOf(withKnectaInline(ds, 'dataset')));
+const datasetContent = (ds: Obj) => stableJson(ownOf(withKnectaInline(ds, 'dataset', { keepIdentity: true })));
 const fieldContent = (f: Obj) => stableJson(withKnectaInline(f, 'field'));
 const relationshipContent = (r: Obj) => stableJson(withKnectaInline(r, 'relationship'));
 const metricContent = (m: Obj) => stableJson(m);
@@ -124,7 +125,7 @@ function metricTouches(metric: Obj, datasets: Set<string>): boolean {
  * Generated dataset names that fit the model: a generated dataset over a
  * table the model already holds takes the model's dataset name (a person may
  * have renamed it); a new table whose name clashes with another table's
- * dataset gets `<schema>_<name>` (then `_2`, `_3`). Relationship ends follow.
+ * dataset gets `<schema>_<name>` (then `<source key>_<name>`, then a number). Relationship ends follow.
  * Pure; returns a copy.
  */
 export function alignGeneratedNames(current: unknown, generated: unknown): { document: Obj; renamed: { from: string; to: string }[] } {
@@ -133,27 +134,30 @@ export function alignGeneratedNames(current: unknown, generated: unknown): { doc
   const renamed: { from: string; to: string }[] = [];
   if (!gdef) return { document: doc, renamed };
   const cdef = definitionOf(current);
+  const keys = new TableKeys([...list(cdef?.datasets), ...list(gdef.datasets)]);
   const bySource = new Map<string, string>();
   const taken = new Set<string>();
   for (const ds of list(cdef?.datasets)) {
     if (typeof ds.name !== 'string') continue;
     taken.add(ds.name);
-    const st = schemaTableOf(ds.source);
+    const st = keys.ofDataset(ds);
     if (st && !bySource.has(st)) bySource.set(st, ds.name);
   }
   const mapping = new Map<string, string>();
   const generatedNames = new Set(list(gdef.datasets).map((d) => d.name));
   for (const ds of list(gdef.datasets)) {
     if (typeof ds.name !== 'string') continue;
-    const st = schemaTableOf(ds.source);
+    const st = keys.ofDataset(ds);
     const target = st ? bySource.get(st) : undefined;
     let name = ds.name;
     if (target) name = target;
     else if (taken.has(ds.name)) {
-      const schema = st.includes('.') ? st.split('.')[0] : 'new';
-      const base = `${schema}_${ds.name}`.replace(/[^A-Za-z0-9_]/g, '_');
-      name = base;
-      for (let i = 2; taken.has(name) || (generatedNames.has(name) && name !== ds.name); i++) name = `${base}_${i}`;
+      const inFront = (prefix: string) => `${prefix}_${ds.name}`.replace(/[^A-Za-z0-9_]/g, '_');
+      const isTaken = (n: string) => taken.has(n) || (generatedNames.has(n) && n !== ds.name);
+      const base = inFront(parseDatasetSource(ds)?.schema.toLowerCase() ?? 'new');
+      const source = statedSourceKey(ds);
+      name = isTaken(base) && source ? inFront(source) : base;
+      for (let i = 2; isTaken(name); i++) name = `${base}_${i}`;
     }
     taken.add(name);
     if (name !== ds.name) {
@@ -229,6 +233,8 @@ export function mergeRegeneration(input: MergeInput): MergeResult {
   for (const g of generatedDatasets) scopeNames.add(g.name);
   const rejectedDatasets = new Set<string>();
 
+  const tableKeys = new TableKeys([...list(def.datasets), ...generatedDatasets]);
+
   // --- Datasets and their fields
   for (const g of generatedDatasets) {
     const name: string = g.name;
@@ -256,6 +262,8 @@ export function mergeRegeneration(input: MergeInput): MergeResult {
     }
 
     const cur: Obj = def.datasets[index];
+    // The same table: a run that does not say its source leaves the one it has
+    if (statedSourceKey(g) === null) setSourceKey(g, statedSourceKey(cur));
     const curFields: Obj[] = Array.isArray(cur.fields) ? cur.fields : (cur.fields = []);
     const changed = datasetContent(cur) !== datasetContent(g);
     if (isProtected('dataset', name)) {
@@ -297,7 +305,7 @@ export function mergeRegeneration(input: MergeInput): MergeResult {
     ds.fields = curFields;
 
     // Fields of the model the run did not produce
-    const live = input.liveColumns?.[schemaTableOf(ds.source)] ?? null;
+    const live = input.liveColumns?.[tableKeys.ofDataset(ds)] ?? null;
     const liveSet = live ? new Set(live.map(norm)) : null;
     for (const f of curFields) {
       if (!isObj(f) || typeof f.name !== 'string' || generatedFieldNames.has(f.name)) continue;
@@ -317,7 +325,7 @@ export function mergeRegeneration(input: MergeInput): MergeResult {
   }
 
   // --- Relationships that touch a dataset in scope
-  const sourceOf = new Map<string, string>(list(def.datasets).map((d) => [d.name, schemaTableOf(d.source) || `name:${d.name}`]));
+  const sourceOf = new Map<string, string>(list(def.datasets).map((d) => [d.name, tableKeys.ofDataset(d) || `name:${d.name}`]));
   const signature = (r: Obj) =>
     `${sourceOf.get(r.from) ?? `name:${r.from}`}|${(r.from_columns ?? []).map(norm).join(',')}|${sourceOf.get(r.to) ?? `name:${r.to}`}|${(r.to_columns ?? []).map(norm).join(',')}`;
   const touches = (r: Obj) => scopeNames.has(r.from) || scopeNames.has(r.to);

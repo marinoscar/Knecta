@@ -10,7 +10,7 @@
 import type { OSIDataset } from '../agent/osi/types';
 import { knectaValue, setKnectaValues } from '../agent/osi/knecta-extensions';
 import type { RelationshipProof } from '../agent/relationships/prove-relationship';
-import { hasNameEvidence, ProposedRelationship, RelationshipOrigin, splitSource } from '../agent/relationships/relationship-proposals';
+import { hasNameEvidence, ProposedRelationship, RelationshipOrigin, tableOfDataset } from '../agent/relationships/relationship-proposals';
 import type { CandidateSource } from '../agent/types/relationship-candidate';
 import { sourceColumnsOf } from './source-columns';
 
@@ -49,8 +49,8 @@ export function proposalFromFragment(key: string, rowOrigin: string, fragment: O
   const toDataset = datasets.find((d) => d.name === to);
   const fromColumns = sourceColumnsOf(fromDataset, strings(fragment.from_columns));
   const toColumns = sourceColumnsOf(toDataset, strings(fragment.to_columns));
-  const fromSource = splitSource(fromDataset?.source ?? from);
-  const toSource = splitSource(toDataset?.source ?? to);
+  const fromSource = tableOfDataset(fromDataset, from);
+  const toSource = tableOfDataset(toDataset, to);
   const { origin, candidateSource } = proofOrigin(rowOrigin, fragment);
   return {
     id: 'recheck',

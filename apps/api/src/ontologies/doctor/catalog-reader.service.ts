@@ -13,6 +13,7 @@ import {
   readSchemaTables,
 } from '../../semantic-models/catalog/catalog-listing';
 import { definitionOf } from '../../semantic-models/elements/element-document';
+import { SourceRef, datasetsNotRead } from '../../semantic-models/sources/dataset-source';
 import { DriftCatalog, modelTables } from '../../semantic-models/regeneration/schema-drift';
 
 /** Runs of the model whose selected schemas are listed too, as in the drift route. */
@@ -25,6 +26,8 @@ export interface CatalogModel {
   databaseName: string;
   /** The stored Ossie document; never changed. */
   model: unknown;
+  /** The sources of the model, the one that is read first. Absent or one: every dataset is read. */
+  sources?: readonly SourceRef[];
 }
 
 /**
@@ -60,6 +63,8 @@ export interface CatalogResult {
   unreadableSchemas: { schema: string; reason: CatalogReadReason }[];
   /** Datasets whose source is not a `schema.table` name, so there is no table to look up. */
   datasetsWithoutTable: string[];
+  /** Datasets of another source of the model, or whose source cannot be told: nothing was read for them. */
+  datasetsNotRead: string[];
   /** Tables of the model's schemas that are not in the model. */
   otherTables: TableInfo[];
   /** The same reads as `computeSchemaDrift` takes them; an unreadable table is `inconclusive` here too. */
@@ -83,6 +88,7 @@ const notRead = (over: Partial<CatalogResult>): CatalogResult => ({
   hiddenColumns: new Map(),
   unreadableSchemas: [],
   datasetsWithoutTable: [],
+  datasetsNotRead: [],
   otherTables: [],
   drift: { schemas: new Map(), columns: new Map() },
   ...over,
@@ -116,6 +122,7 @@ export class CatalogReader {
       select: { selectedSchemas: true },
       take: RUNS_READ,
     });
+    const elsewhere = datasetsNotRead(definitionOf(model.model)?.datasets ?? [], model.sources);
     const readOptions: CatalogReadOptions = {
       signal,
       onReadFailed: (errorName, reason) => this.logger.warn(`Catalog read failed for model ${model.id} (${errorName}, ${reason})`),
@@ -123,7 +130,7 @@ export class CatalogReader {
     const schemas = await readSchemaTables(
       this.discovery,
       model,
-      catalogSchemas(model.model, runs.flatMap((r) => r.selectedSchemas ?? [])),
+      catalogSchemas(model.model, runs.flatMap((r) => r.selectedSchemas ?? []), elsewhere),
       readOptions,
     );
 
@@ -134,21 +141,21 @@ export class CatalogReader {
       if (!probe.available) return notRead({ connectionAvailable: false, connectionReason: probe.reasonCode });
     }
 
-    const columns = await readModelColumns(this.discovery, model, model.model, schemas, readOptions);
-    const access = await this.readAccess(model, readOptions);
+    const columns = await readModelColumns(this.discovery, model, model.model, schemas, readOptions, elsewhere);
+    const access = await this.readAccess(model, elsewhere, readOptions);
     const hiddenColumns = this.applyAccess(model, access, schemas, columns);
     // A table of the model always has columns. An empty listing means the catalog hides them
     // from this login, or the table is gone since; it is not proof that each column was removed.
     for (const [table, read] of columns) {
       if (read.status === 'checked' && read.items.length === 0) columns.set(table, { status: 'inconclusive', reasonCode: 'discovery_failed' });
     }
-    return { ...this.toResult(model.model, { schemas, columns }), hiddenColumns, missingIsCertain: access !== null };
+    return { ...this.toResult(model.model, { schemas, columns, ...(elsewhere.size > 0 ? { notRead: elsewhere } : {}) }), hiddenColumns, missingIsCertain: access !== null };
   }
 
   /** By `schema.table` in lower case; null when existence cannot be told. */
-  private async readAccess(model: CatalogModel, options: CatalogReadOptions): Promise<Map<string, TableAccess> | null> {
+  private async readAccess(model: CatalogModel, elsewhere: ReadonlySet<string>, options: CatalogReadOptions): Promise<Map<string, TableAccess> | null> {
     const { signal } = options;
-    const sources = modelSources(model.model);
+    const sources = modelSources(model.model, elsewhere);
     signal?.throwIfAborted();
     try {
       const rows = await orAborted(this.discovery.listTableAccess(model.connectionId, model.databaseName, [...sources.values()]), signal);
@@ -181,8 +188,8 @@ export class CatalogReader {
   ): Map<string, string[]> {
     const hidden = new Map<string, string[]>();
     for (const [table, row] of access ?? []) {
-      if (isTableMissing(schemas, table)) {
-        const listing = schemas.get(table.split('.')[0]);
+      if (isTableMissing(schemas, row)) {
+        const listing = schemas.get(row.schema.toLowerCase());
         if (listing?.status === 'checked') listing.items.push({ name: row.table, schema: row.schema, database: model.databaseName, type: 'TABLE' });
         // Readable but not listed: a kind of table the listing does not cover
         columns.set(table, { status: 'inconclusive', reasonCode: row.readable ? 'discovery_failed' : 'permission_denied' });
@@ -197,11 +204,11 @@ export class CatalogReader {
 
   private toResult(doc: unknown, drift: DriftCatalog): CatalogResult {
     const result = notRead({ drift });
-    const inModel = new Set(modelTables(doc).map((t) => t.table));
-    for (const table of [...inModel].sort()) {
+    const inModel = modelSources(doc, drift.notRead);
+    for (const table of [...inModel.keys()].sort()) {
       const read = drift.columns.get(table);
       if (read?.status === 'checked') result.tables.set(table, read.items);
-      else if (isTableMissing(drift.schemas, table)) result.missingTables.push(table);
+      else if (isTableMissing(drift.schemas, inModel.get(table)!)) result.missingTables.push(table);
       else result.unreadable.push({ source: table, reason: (read?.reasonCode as CatalogReadReason) ?? 'discovery_failed' });
     }
     for (const [schema, read] of [...drift.schemas].sort(([a], [b]) => (a < b ? -1 : 1))) {
@@ -214,7 +221,8 @@ export class CatalogReader {
     const withTable = new Set(modelTables(doc).map((t) => t.dataset));
     const datasets: unknown = definitionOf(doc)?.datasets;
     for (const ds of Array.isArray(datasets) ? datasets : []) {
-      if (typeof ds?.name === 'string' && !withTable.has(ds.name)) result.datasetsWithoutTable.push(ds.name);
+      if (typeof ds?.name === 'string' && drift.notRead?.has(ds.name)) result.datasetsNotRead.push(ds.name);
+      else if (typeof ds?.name === 'string' && !withTable.has(ds.name)) result.datasetsWithoutTable.push(ds.name);
     }
     return result;
   }

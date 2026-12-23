@@ -37,6 +37,7 @@ import { ValueIndexService } from '../../ontologies/value-index/value-index.serv
 import { EmbeddingService } from '../../embedding/embedding.service';
 import { VerifiedQueriesController } from '../../ontologies/verified-queries/verified-queries.controller';
 import { BusinessOntologyController } from '../../ontologies/business/business-ontology.controller';
+import { newModelSources, setFirstSource } from '../../semantic-models/sources/source-rows';
 import { syncElements } from '../../semantic-models/elements/element-sync';
 import { computeModelStats } from '../../semantic-models/utils/compute-model-stats';
 import { hashSemanticModel, hashVerifiedExamples } from '../../semantic-models/utils/semantic-model-hash';
@@ -315,6 +316,11 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       throw new ConflictException({ code: 'SUITE_BUSY', message: `Benchmark suite "${key}" is busy (${row.status})` });
     }
     this.assertNotGenerating(row);
+    // Before anything is removed: a model someone else built on this connection stops the uninstall
+    if (row.connectionId) {
+      const own = [row.semanticModelId, row.generatedSemanticModelId].filter((id): id is string => !!id);
+      await this.connections.assertNotInUse(row.connectionId, own);
+    }
     const db = this.database(row.databaseName ?? undefined);
 
     const generated = await this.removeGeneratedVariant(row, user.id);
@@ -593,12 +599,16 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     if (row?.semanticModelId) {
       const existing = await this.prisma.semanticModel.findUnique({ where: { id: row.semanticModelId }, select: { id: true, model: true } });
       if (existing) {
-        await this.prisma.semanticModel.update({ where: { id: existing.id }, data });
+        await this.prisma.$transaction(async (tx) => {
+          await tx.semanticModel.update({ where: { id: existing.id }, data });
+          await setFirstSource(tx, existing.id, { connectionId, databaseName });
+        });
         await syncElements(this.prisma, existing.id, existing.model, checked.document, { origin: 'imported' });
         return existing.id;
       }
     }
-    const created = await this.prisma.semanticModel.create({ data: { ...data, createdByUserId: benchmarkUserId } });
+    const sources = await newModelSources(this.prisma, [{ connectionId, databaseName }]);
+    const created = await this.prisma.semanticModel.create({ data: { ...data, sources, createdByUserId: benchmarkUserId } });
     await syncElements(this.prisma, created.id, null, checked.document, { origin: 'imported' });
     return created.id;
   }

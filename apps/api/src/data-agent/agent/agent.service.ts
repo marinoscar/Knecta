@@ -55,6 +55,7 @@ import {
 } from '../diagnostics';
 import type { CollectedTrace } from './types';
 import type { PhaseModelInfoMap } from './phase-models';
+import { firstSourceConnection, withFirstSource } from '../../semantic-models/sources/legacy-source';
 
 /** Adds `diagnostics` to the metadata a run stores (DIAG.1, #515); returns the metadata unchanged when it cannot be built. */
 type WithDiagnostics = <M extends object>(metadata: M, status: 'complete' | 'failed' | 'clarification_needed', traces?: CollectedTrace[]) => M;
@@ -232,10 +233,8 @@ export class DataAgentAgentService {
     const semanticModel = ontology.semanticModel;
     if (!semanticModel) throw new NotFoundException('Semantic model not found');
 
-    const connectionId = semanticModel.connectionId;
-    const databaseName = semanticModel.databaseName;
-    const databaseType = semanticModel.connection.dbType;
-    if (!connectionId) throw new Error('No connection associated with this semantic model');
+    const { connectionId, databaseName } = withFirstSource(semanticModel);
+    const databaseType = firstSourceConnection(semanticModel).dbType;
 
     const startedAt = Date.now();
     onEvent({ type: 'message_start', startedAt });

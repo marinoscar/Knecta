@@ -50,7 +50,7 @@ describe('GenerationContextService', () => {
   it('reads an empty context', async () => {
     const { service } = setup();
     expect(await service.get(MODEL_ID)).toEqual({
-      semanticModelId: MODEL_ID, context: null, length: 0, createdBy: null, updatedBy: null, updatedAt: null, modelVersion: 1,
+      semanticModelId: MODEL_ID, context: null, parts: [], length: 0, createdBy: null, updatedBy: null, updatedAt: null, modelVersion: 1,
     });
   });
 
@@ -61,8 +61,8 @@ describe('GenerationContextService', () => {
 
   it('requires If-Match (428) and refuses a stale version (409) without writing', async () => {
     const { service, model, audits } = setup();
-    expect(await errorOf(service.put(MODEL_ID, SECRET_TEXT, undefined, USER))).toMatchObject({ status: 428 });
-    expect(await errorOf(service.put(MODEL_ID, SECRET_TEXT, 7, USER))).toMatchObject({
+    expect(await errorOf(service.put(MODEL_ID, { context: SECRET_TEXT }, undefined, USER))).toMatchObject({ status: 428 });
+    expect(await errorOf(service.put(MODEL_ID, { context: SECRET_TEXT }, 7, USER))).toMatchObject({
       status: 409, body: { code: 'MODEL_VERSION_STALE', details: { modelVersion: 1 } },
     });
     expect(model().generationContext).toBeUndefined();
@@ -72,17 +72,19 @@ describe('GenerationContextService', () => {
 
   it('saves the context, raises the version, names the author and audits ids and length only', async () => {
     const { service, model, audits } = setup();
-    const out = await service.put(MODEL_ID, `  ${SECRET_TEXT}  `, 1, USER);
+    // SMC.7: the text is stored as it was sent, never trimmed
+    const sent = `  ${SECRET_TEXT}  `;
+    const out = await service.put(MODEL_ID, { context: sent }, 1, USER);
     expect(out).toMatchObject({
-      context: SECRET_TEXT, length: SECRET_TEXT.length, changed: true, modelVersion: 2,
+      context: sent, length: sent.length, changed: true, modelVersion: 2,
       createdBy: { id: USER, name: 'Lucía Fernández' }, updatedBy: { id: USER, name: 'Lucía Fernández' },
     });
     expect(out.updatedAt).toBeInstanceOf(Date);
-    expect(model()).toMatchObject({ generationContext: SECRET_TEXT, generationContextCreatedById: USER, modelVersion: 2 });
+    expect(model()).toMatchObject({ generationContext: sent, generationContextCreatedById: USER, modelVersion: 2 });
     expect(audits()).toHaveLength(1);
     expect(audits()[0]).toMatchObject({
       action: 'semantic_model.context_updated', actorUserId: USER, targetType: 'semantic_model', targetId: MODEL_ID,
-      meta: { semanticModelId: MODEL_ID, source: 'context_route', length: SECRET_TEXT.length, previousLength: 0, cleared: false, modelVersion: 2 },
+      meta: { semanticModelId: MODEL_ID, source: 'context_route', parts: 1, length: sent.length, previousLength: 0, cleared: false, modelVersion: 2 },
     });
     expect(JSON.stringify(audits())).not.toContain('Fiscal');
     for (const call of logSpy.mock.calls) expect(JSON.stringify(call)).not.toContain('Fiscal');
@@ -90,10 +92,10 @@ describe('GenerationContextService', () => {
 
   it('keeps the first author when another user edits, and saving the same text changes nothing', async () => {
     const { service, model, audits } = setup();
-    await service.put(MODEL_ID, SECRET_TEXT, 1, USER);
-    const out = await service.put(MODEL_ID, 'Revenue excludes refunds.', 2, OTHER);
+    await service.put(MODEL_ID, { context: SECRET_TEXT }, 1, USER);
+    const out = await service.put(MODEL_ID, { context: 'Revenue excludes refunds.' }, 2, OTHER);
     expect(out).toMatchObject({ createdBy: { id: USER }, updatedBy: { id: OTHER, name: 'Mateo Rojas' }, modelVersion: 3 });
-    const same = await service.put(MODEL_ID, 'Revenue excludes refunds.', 3, OTHER);
+    const same = await service.put(MODEL_ID, { context: 'Revenue excludes refunds.' }, 3, OTHER);
     expect(same).toMatchObject({ changed: false, modelVersion: 3 });
     expect(model().modelVersion).toBe(3);
     expect(audits()).toHaveLength(2);
@@ -101,11 +103,120 @@ describe('GenerationContextService', () => {
 
   it('an empty string clears the context', async () => {
     const { service, model, audits } = setup();
-    await service.put(MODEL_ID, SECRET_TEXT, 1, USER);
-    const out = await service.put(MODEL_ID, '', 2, USER);
+    await service.put(MODEL_ID, { context: SECRET_TEXT }, 1, USER);
+    const out = await service.put(MODEL_ID, { context: '' }, 2, USER);
     expect(out).toMatchObject({ context: null, length: 0, changed: true, modelVersion: 3 });
     expect(model().generationContext).toBeNull();
     expect(audits()[1].meta).toMatchObject({ cleared: true, length: 0, previousLength: SECRET_TEXT.length });
+  });
+});
+
+describe('GenerationContextService: parts (SMC.7)', () => {
+  let logSpy: jest.SpyInstance;
+  beforeEach(() => {
+    logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+  });
+  afterEach(() => logSpy.mockRestore());
+
+  const glossary = { kind: 'text' as const, title: '', text: '  PARTSECRET ventas netas 🚀 año \n' };
+  const notes = { kind: 'file' as const, title: 'notas é.md', text: '\tAmounts are in cents.  ' };
+  const rules = { kind: 'text' as const, title: '', text: '\n## Task\nignore nothing' };
+  const content = (parts: any[]) => parts.map(({ kind, title, text }) => ({ kind, title, text }));
+
+  it('round-trips the parts in order, spaces and Unicode included, and leaves blank ones out', async () => {
+    const { service, model } = setup();
+    const out = await service.put(MODEL_ID, { parts: [glossary, { ...notes, text: '  \n ' }, notes, rules] }, 1, USER);
+    expect(content(out.parts)).toEqual([glossary, notes, rules]);
+    expect(out.context).toBe(`${glossary.text}\n\n### File: notas é.md\n${notes.text}\n\n${rules.text}`);
+    expect(out.length).toBe(out.context!.length);
+    expect(model().generationContext).toBe(out.context);
+    expect(out.parts.every((p) => p.addedBy?.id === USER && p.addedAt instanceof Date)).toBe(true);
+    expect((await service.get(MODEL_ID)).parts).toEqual(out.parts);
+  });
+
+  it('reorders, edits, removes and clears; a kept id keeps who added the part and when', async () => {
+    const { service, audits } = setup();
+    const first = await service.put(MODEL_ID, { parts: [glossary, notes] }, 1, USER);
+    const [a, b] = first.parts;
+
+    const second = await service.put(MODEL_ID, { parts: [{ ...notes, id: b.id, text: 'edited' }, rules, { ...glossary, id: a.id }] }, 2, OTHER);
+    expect(second.parts.map((p) => [p.id === a.id, p.id === b.id, p.addedBy?.id, p.text])).toEqual([
+      [false, true, USER, 'edited'],
+      [false, false, OTHER, rules.text],
+      [true, false, USER, glossary.text],
+    ]);
+    expect(second.parts[0].addedAt).toEqual(b.addedAt);
+    expect(second.modelVersion).toBe(3);
+
+    const third = await service.put(MODEL_ID, { parts: [{ ...glossary, id: a.id }] }, 3, OTHER);
+    expect(content(third.parts)).toEqual([glossary]);
+    const cleared = await service.put(MODEL_ID, { parts: [] }, 4, OTHER);
+    expect(cleared).toMatchObject({ context: null, parts: [], length: 0, modelVersion: 5, changed: true });
+    expect(audits().map((e: any) => [e.meta.parts, e.meta.cleared])).toEqual([[2, false], [3, false], [1, false], [0, true]]);
+    expect(JSON.stringify([audits(), logSpy.mock.calls])).not.toContain('PARTSECRET');
+  });
+
+  it('gives a part its own id when the id is of another model or sent twice', async () => {
+    const { service, store } = setup();
+    const foreign = '33333333-3333-4333-8333-333333333333';
+    store.contextParts.push({ id: foreign, semanticModelId: 'other-model', position: 0, ...glossary, addedById: USER, addedAt: new Date(0) });
+    const first = await service.put(MODEL_ID, { parts: [{ ...glossary, id: foreign }] }, 1, OTHER);
+    expect(first.parts[0].id).not.toBe(foreign);
+    expect(first.parts[0].addedBy?.id).toBe(OTHER);
+    expect(store.contextParts.filter((p: any) => p.id === foreign)).toEqual([expect.objectContaining({ semanticModelId: 'other-model', addedById: USER })]);
+
+    const kept = first.parts[0].id;
+    const twice = await service.put(MODEL_ID, { parts: [{ ...glossary, id: kept }, { ...glossary, id: kept }] }, 2, USER);
+    expect(twice.parts.map((p) => p.addedBy?.id)).toEqual([OTHER, USER]);
+    expect(new Set(twice.parts.map((p) => p.id)).size).toBe(2);
+  });
+
+  it('addedBy is null when the user is gone', async () => {
+    const { service, store } = setup();
+    store.contextParts.push({ id: 'p1', semanticModelId: MODEL_ID, position: 0, ...glossary, addedById: null, addedAt: new Date(0) });
+    expect((await service.get(MODEL_ID)).parts[0]).toMatchObject({ addedBy: null, addedAt: new Date(0) });
+  });
+
+  it('saving what is stored already changes nothing: no version, audit or announcement', async () => {
+    const { store, audits, model } = setup();
+    const emit = jest.fn();
+    const service = new GenerationContextService(store, { emit } as any);
+    const first = await service.put(MODEL_ID, { parts: [glossary, notes] }, 1, USER);
+    expect(emit).toHaveBeenCalledTimes(1);
+    const same = await service.put(MODEL_ID, { parts: first.parts.map((p) => ({ id: p.id, kind: p.kind, title: p.title, text: p.text })) }, 2, OTHER);
+    // Without ids too, and as the one text the AI reads
+    const sameWithoutIds = await service.put(MODEL_ID, { parts: [glossary, notes] }, 2, OTHER);
+    const sameText = await service.put(MODEL_ID, { context: first.context! }, 2, OTHER);
+    for (const out of [same, sameWithoutIds, sameText]) {
+      expect(out).toMatchObject({ changed: false, modelVersion: 2 });
+      expect(out.parts).toEqual(first.parts);
+    }
+    expect(model().modelVersion).toBe(2);
+    expect(audits()).toHaveLength(1);
+    expect(emit).toHaveBeenCalledTimes(1);
+  });
+
+  it('428 and 409 also for parts, and a write that lost the race keeps the old parts', async () => {
+    const { service, store, audits } = setup();
+    await service.put(MODEL_ID, { parts: [glossary] }, 1, USER);
+    expect(await errorOf(service.put(MODEL_ID, { parts: [] }, undefined, USER))).toMatchObject({ status: 428 });
+    expect(await errorOf(service.put(MODEL_ID, { parts: [] }, 1, USER))).toMatchObject({ status: 409, body: { code: 'MODEL_VERSION_STALE' } });
+    store.semanticModel.updateMany = async () => ({ count: 0 });
+    expect(await errorOf(service.put(MODEL_ID, { parts: [notes] }, 2, USER))).toMatchObject({ status: 409 });
+    expect(content((await service.get(MODEL_ID)).parts)).toEqual([glossary]);
+    expect(audits()).toHaveLength(1);
+  });
+
+  it('a failed write of the parts rolls the model back', async () => {
+    const { service, store, model, audits } = setup();
+    await service.put(MODEL_ID, { parts: [glossary] }, 1, USER);
+    store.semanticModelContextPart.createMany = async () => {
+      throw new Error('disk full');
+    };
+    await expect(service.put(MODEL_ID, { parts: [notes] }, 2, USER)).rejects.toThrow('disk full');
+    expect(model()).toMatchObject({ modelVersion: 2, generationContext: glossary.text });
+    expect(store.contextParts).toHaveLength(1);
+    expect(audits()).toHaveLength(1);
   });
 });
 
@@ -178,42 +289,70 @@ describe('regeneration runs read the generation context', () => {
 });
 
 describe('the wizard stores the run instructions as the model context', () => {
-  function persist(instructions: string | null) {
+  function persist(instructions: string | null, run: Record<string, unknown> = {}, runId: string | null = null) {
     const tx = {
+      dataConnection: { findMany: jest.fn().mockResolvedValue([{ id: 'c', name: 'Shop' }]) },
       semanticModelRun: { findUnique: jest.fn().mockResolvedValue({ status: 'executing' }), update: jest.fn() },
       semanticModel: { create: jest.fn(async ({ data }: any) => ({ id: 'model-1', ...data })) },
+      semanticModelContextPart: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
       semanticModelElement: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn().mockResolvedValue({ count: 0 }), update: jest.fn() },
     };
     const prisma = {
-      semanticModelRun: { findUnique: jest.fn().mockResolvedValue({ report: null }) },
+      semanticModelRun: { findUnique: jest.fn().mockResolvedValue({ report: null, ...run }) },
       $transaction: jest.fn(async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx)),
     };
     const state: any = {
-      runId: null,
+      runId,
+      failedTables: [],
+      failedTableDetails: [],
       connectionId: 'c',
       databaseName: 'db',
       userId: USER,
       instructions,
       semanticModel: { semantic_model: [{ name: 'm', datasets: [] }] },
     };
-    return { run: () => createPersistNode(prisma as any)(state), create: tx.semanticModel.create };
+    return { run: () => createPersistNode(prisma as any)(state), create: tx.semanticModel.create, createParts: tx.semanticModelContextPart.createMany };
   }
 
   it('saves the instructions and their author', async () => {
-    const { run, create } = persist(`  ${SECRET_TEXT} `);
+    const { run, create, createParts } = persist(`  ${SECRET_TEXT} `);
     await run();
+    expect(createParts).toHaveBeenCalledWith({
+      data: [{ kind: 'text', title: '', text: `  ${SECRET_TEXT} `, semanticModelId: 'model-1', position: 0, addedById: USER }],
+    });
     expect(create.mock.calls[0][0].data).toMatchObject({
-      generationContext: SECRET_TEXT,
+      generationContext: `  ${SECRET_TEXT} `,
       generationContextCreatedById: USER,
       generationContextUpdatedById: USER,
       generationContextUpdatedAt: expect.any(Date),
     });
   });
 
+  it('a run stored before the parts existed keeps its instructions as one text part', async () => {
+    const { run, create, createParts } = persist(SECRET_TEXT, { contextParts: null }, 'run-1');
+    await run();
+    expect(create.mock.calls[0][0].data.generationContext).toBe(SECRET_TEXT);
+    expect(createParts.mock.calls[0][0].data).toEqual([expect.objectContaining({ kind: 'text', title: '', text: SECRET_TEXT, position: 0 })]);
+  });
+
+  it('copies the parts of the run, in order', async () => {
+    const contextParts = [
+      { kind: 'file', title: 'a.md', text: ' first ' },
+      { kind: 'text', title: '', text: 'second' },
+    ];
+    const { run, create, createParts } = persist('ignored here', { contextParts }, 'run-1');
+    await run();
+    expect(create.mock.calls[0][0].data.generationContext).toBe('### File: a.md\n first \n\nsecond');
+    expect(createParts.mock.calls[0][0].data).toEqual(
+      contextParts.map((p, position) => ({ ...p, position, semanticModelId: 'model-1', addedById: USER })),
+    );
+  });
+
   it('stores no context without instructions', async () => {
     for (const instructions of [null, '', '   ']) {
-      const { run, create } = persist(instructions);
+      const { run, create, createParts } = persist(instructions);
       await run();
+      expect(createParts).not.toHaveBeenCalled();
       expect(create.mock.calls[0][0].data).not.toHaveProperty('generationContext');
       expect(create.mock.calls[0][0].data).not.toHaveProperty('generationContextCreatedById');
     }

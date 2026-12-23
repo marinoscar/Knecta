@@ -13,7 +13,7 @@ import {
   createTestApp,
   closeTestApp,
 } from '../helpers/test-app.helper';
-import { resetPrismaMock } from '../mocks/prisma.mock';
+import { resetPrismaMock, mockPrismaTransaction } from '../mocks/prisma.mock';
 import { setupBaseMocks } from '../fixtures/mock-setup.helper';
 import {
   createMockAdminUser,
@@ -113,6 +113,10 @@ describe('Data Imports — Controller Integration', () => {
   beforeEach(() => {
     resetPrismaMock();
     setupBaseMocks();
+    // Connection cleanup asks what uses the connection before deleting it (#637)
+    context.prismaMock.semanticModel.findMany.mockResolvedValue([]);
+    context.prismaMock.semanticModelRun.count.mockResolvedValue(0);
+    mockPrismaTransaction();
   });
 
   // ── AUTHENTICATION GUARD ────────────────────────────────────────────────────
@@ -525,6 +529,8 @@ describe('Data Imports — Controller Integration', () => {
       });
       context.prismaMock.dataImport.findUnique.mockResolvedValue(mockImport);
       context.prismaMock.dataImport.delete.mockResolvedValue(mockImport);
+      context.prismaMock.semanticModel.findMany.mockResolvedValue([]);
+      context.prismaMock.semanticModelRun.count.mockResolvedValue(0);
       context.prismaMock.dataConnection.delete.mockResolvedValue({ id: connectionId });
 
       await request(context.app.getHttpServer())

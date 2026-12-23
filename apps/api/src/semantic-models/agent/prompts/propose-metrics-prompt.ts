@@ -5,6 +5,8 @@
  * of the model. Zero metrics is a valid answer.
  */
 
+import { contextBlock } from '../../context/context-block';
+
 export interface MetricPromptField {
   name: string;
   label?: string;
@@ -32,6 +34,9 @@ export interface ProposeMetricsPromptParams {
   datasets: MetricPromptDataset[];
   relationships: MetricPromptRelationship[];
   maxMetrics: number;
+  /** The generation context (and run instructions): first in the prompt, whole. */
+  context?: string | null;
+  /** What a draft request asks for. */
   instructions?: string;
   /** #563: the SQL engine of the source in plain words (`Snowflake`), or null when unknown. */
   engine?: string | null;
@@ -56,7 +61,7 @@ export function buildProposeMetricsPrompt(p: ProposeMetricsPromptParams): string
         .join('\n')
     : 'None. Every metric must use a single dataset.';
   const engine = p.engine ?? null;
-  return `You propose business metrics for the semantic model "${p.modelName}".${engine ? ` Its data is in ${engine}.` : ''}
+  return `${contextBlock(p.context)}You propose business metrics for the semantic model "${p.modelName}".${engine ? ` Its data is in ${engine}.` : ''}
 
 A metric is a business measure that someone would ask for by name: revenue, average order value, return rate, active customers. Propose at most ${p.maxMetrics}. Fewer is better than padding: **returning zero metrics is a valid and good answer** when the data holds no clear business measure.
 

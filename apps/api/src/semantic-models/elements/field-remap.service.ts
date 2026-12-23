@@ -19,7 +19,8 @@ import { knectaValue } from '../agent/osi/knecta-extensions';
 import { readTableColumns } from '../catalog/catalog-listing';
 import { TypeChange, classifyTypeChange } from '../catalog/type-compatibility';
 import type { RemapFieldBody } from '../dto/elements.dto';
-import { splitSource } from '../regeneration/regeneration-types';
+import { inFirstSource, parseDatasetSource } from '../sources/dataset-source';
+import { MODEL_SOURCES_INCLUDE, ModelSource, toModelSources } from '../sources/source-rows';
 import { announceModelChange } from '../semantic-model-events';
 import { computeModelStats } from '../utils/compute-model-stats';
 import { chunked, runBulkTransaction } from './element-batch';
@@ -28,6 +29,7 @@ import { syncElements } from './element-sync';
 import { fieldsOnColumn, planFieldRemap } from './field-remap';
 import { SemanticModelElementsService, requireModelVersion, throwStaleModelVersion } from './semantic-model-elements.service';
 import { sourceColumnOf } from './source-columns';
+import { firstSourceType, withFirstSource } from '../sources/legacy-source';
 
 /** A dependent element of the model. `elementId` is null when it has no review row yet. */
 export interface RemapElementRef {
@@ -88,7 +90,7 @@ export class FieldRemapService {
     if (!body.dryRun) requireModelVersion(expectedVersion);
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
-      select: { id: true, model: true, modelVersion: true, connectionId: true, databaseName: true, connection: { select: { dbType: true } } },
+      select: { id: true, model: true, modelVersion: true, connectionId: true, databaseName: true, connection: { select: { dbType: true } }, sources: MODEL_SOURCES_INCLUDE },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
     const row = await this.prisma.semanticModelElement.findFirst({ where: { id: elementId, semanticModelId } });
@@ -110,8 +112,8 @@ export class FieldRemapService {
       throw new BadRequestException({ code: 'COLUMN_UNCHANGED', message: `The field already uses the column ${from}` });
     }
 
-    const databaseType = model.connection?.dbType ?? null;
-    const liveColumns = await this.liveColumns(model, dataset.source);
+    const databaseType = firstSourceType(model);
+    const liveColumns = await this.liveColumns(withFirstSource(model), dataset, toModelSources(model.sources));
     const column =
       liveColumns.find((c) => c.name === body.toColumn) ?? liveColumns.find((c) => c.name.toLowerCase() === body.toColumn.toLowerCase());
     if (!column) {
@@ -226,9 +228,10 @@ export class FieldRemapService {
   }
 
   /** The live columns of the field's table; 503 when they cannot be told. */
-  private async liveColumns(model: { id: string; connectionId: string; databaseName: string }, source: unknown): Promise<ColumnInfo[]> {
-    const table = splitSource(source);
+  private async liveColumns(model: { id: string; connectionId: string; databaseName: string }, dataset: unknown, sources: ModelSource[]): Promise<ColumnInfo[]> {
+    const table = parseDatasetSource(dataset, sources);
     if (!table) this.unavailable('no_table');
+    if (!inFirstSource(dataset, sources)) this.unavailable('other_source');
     if (!(await this.discovery.supportsCatalog(model.connectionId))) this.unavailable('unsupported_engine');
     const read = await readTableColumns(this.discovery, model, table, {
       onReadFailed: (errorName, reason) => this.logger.warn(`Catalog read failed for model ${model.id} (${errorName}, ${reason})`),

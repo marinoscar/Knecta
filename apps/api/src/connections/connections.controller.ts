@@ -42,7 +42,7 @@ export class ConnectionsController {
   @ApiQuery({ name: 'dbType', required: false, enum: ['postgresql', 'mysql', 'sqlserver', 'databricks', 'snowflake', 's3', 'azure_blob'] })
   @ApiQuery({ name: 'sortBy', required: false, enum: ['name', 'dbType', 'createdAt', 'lastTestedAt'] })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'] })
-  @ApiResponse({ status: 200, description: 'Paginated list of connections' })
+  @ApiResponse({ status: 200, description: 'Paginated list of connections. `capabilities.discovery`: whether Knecta can list the databases, schemas and tables of this type' })
   async list(@Query() query: ConnectionQueryDto) {
     return this.connectionsService.list(query);
   }
@@ -51,7 +51,7 @@ export class ConnectionsController {
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
   @ApiOperation({ summary: 'Get connection by ID' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Connection found' })
+  @ApiResponse({ status: 200, description: 'Connection found, with `capabilities.discovery`' })
   @ApiResponse({ status: 404, description: 'Connection not found' })
   async getById(@Param('id', ParseUUIDPipe) id: string) {
     return this.connectionsService.getById(id);
@@ -71,7 +71,10 @@ export class ConnectionsController {
 
   @Patch(':id')
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_WRITE] })
-  @ApiOperation({ summary: 'Update a connection' })
+  @ApiOperation({
+    summary: 'Update a connection',
+    description: 'An absent field keeps its value. `null` or a blank string clears `description`, `databaseName` and `username`.',
+  })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Connection updated' })
   @ApiResponse({ status: 404, description: 'Connection not found' })
@@ -87,10 +90,18 @@ export class ConnectionsController {
   @Delete(':id')
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_DELETE] })
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Delete a connection' })
+  @ApiOperation({
+    summary: 'Delete a connection',
+    description: 'Refused while a semantic model uses the connection. Ended generation runs left by deleted models go with it.',
+  })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 204, description: 'Connection deleted' })
   @ApiResponse({ status: 404, description: 'Connection not found' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'CONNECTION_IN_USE: nothing is deleted. `details.semanticModels` lists the models (`id`, `name`); `details.activeRuns` counts live runs without a model',
+  })
   async delete(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser('id') userId: string,
@@ -101,7 +112,7 @@ export class ConnectionsController {
   @Post('test')
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_TEST] })
   @ApiOperation({ summary: 'Test new connection parameters without saving' })
-  @ApiResponse({ status: 200, description: 'Test result' })
+  @ApiResponse({ status: 200, description: 'Test result: `success`, `message`, `latencyMs` and, for PostgreSQL, the `database` it opened' })
   @ApiResponse({ status: 400, description: 'Invalid request data' })
   async testNew(@Body() dto: TestConnectionDto) {
     return this.connectionsService.testNew(dto);
@@ -111,7 +122,7 @@ export class ConnectionsController {
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_TEST] })
   @ApiOperation({ summary: 'Test an existing connection' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Test result' })
+  @ApiResponse({ status: 200, description: 'Test result: `success`, `message`, `latencyMs` and, for PostgreSQL, the `database` it opened' })
   @ApiResponse({ status: 404, description: 'Connection not found' })
   async testExisting(
     @Param('id', ParseUUIDPipe) id: string,

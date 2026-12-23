@@ -450,25 +450,26 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 
 ### Database Connections
 - `GET /api/connections` - List connections (paginated)
-- `GET /api/connections/:id` - Get connection by ID
+- `GET /api/connections/:id` - Get connection by ID (list and get carry `capabilities.discovery`)
 - `POST /api/connections` - Create new connection
-- `PATCH /api/connections/:id` - Update connection
-- `DELETE /api/connections/:id` - Delete connection
+- `PATCH /api/connections/:id` - Update connection (`null` clears `databaseName`, `description` or `username`)
+- `DELETE /api/connections/:id` - Delete connection (409 `CONNECTION_IN_USE` with `details.semanticModels` while a semantic model or a live run uses it)
 - `POST /api/connections/test` - Test new connection params
 - `POST /api/connections/:id/test` - Test existing connection
 
 ### Semantic Models
-- `GET /api/semantic-models` - List semantic models (paginated)
+- `GET /api/semantic-models` - List semantic models (paginated; each with `sources`; `?connectionId=` matches any source)
 - `GET /api/semantic-models/:id` - Get semantic model by ID
 - `PATCH /api/semantic-models/:id` - Update semantic model (a `model` body is checked against the Ossie 0.1.1 schema: 422 `OSSIE_SCHEMA_INVALID` with `details.problems`)
 - `DELETE /api/semantic-models/:id` - Delete semantic model
 - `GET /api/semantic-models/:id/yaml` - Export as YAML (same code as export, not audited)
-- `GET /api/semantic-models/:id/export?format=yaml|json&spec=0.1.1|0.3` - Export as an Ossie document (`semantic_models:read`; attachment; `spec=0.3` is Ossie `0.3.0.dev0`, development, export only: storage stays 0.1.1; headers `X-Ossie-Spec-Version`, `X-Ossie-Spec-Status`, `X-Ossie-Schema-Valid`, `X-Ossie-Lossy-Mappings`; audited `semantic_model.exported`)
-- `POST /api/semantic-models/:id/import` - Import an Ossie 0.1.1 document (YAML or JSON), `mode` replace|merge (merge never removes), `dryRun` returns problems, diff and counts per kind and a source check (`semantic_models:write`; `If-Match` model version to apply, a stale one is 409 `MODEL_VERSION_STALE` also on a dry run, absent is 428; 422 `IMPORT_UNREADABLE`, `IMPORT_TOO_LARGE`, `OSSIE_VERSION_UNSUPPORTED`, `IMPORT_INVALID`; audited `semantic_model.imported`, applied imports only)
+- `GET /api/semantic-models/:id/export?format=yaml|json&spec=0.1.1|0.3` - Export as an Ossie document (`semantic_models:read`; attachment; `spec=0.3` is Ossie `0.3.0.dev0`, development, export only: storage stays 0.1.1; headers `X-Ossie-Spec-Version`, `X-Ossie-Spec-Status`, `X-Ossie-Schema-Valid`, `X-Ossie-Lossy-Mappings`; in 0.3 a dataset `source` is `{ kind: table, identifier: [database, schema, table] }`, in 0.1.1 the string `database.schema.table`; audited `semantic_model.exported`)
+- `POST /api/semantic-models/:id/import` - Import an Ossie 0.1.1 document (YAML or JSON), `mode` replace|merge (merge never removes), `dryRun` returns problems, diff and counts per kind and a source check (`semantic_models:write`; `If-Match` model version to apply, a stale one is 409 `MODEL_VERSION_STALE` also on a dry run, absent is 428; 422 `IMPORT_UNREADABLE`, `IMPORT_TOO_LARGE`, `OSSIE_VERSION_UNSUPPORTED`, `IMPORT_INVALID`; each dataset goes to a source of the model by `source_key` or database, through `sourceMap` `{ "<database or source_key>": "<source key>" }`, else 422 `IMPORT_SOURCE_UNMAPPED` with `details.unmapped`, dry runs included; a dry run returns `sourceMapping`; audited `semantic_model.imported`, applied imports only)
 - `POST /api/semantic-models/:id/validate` - Check against the Ossie schema and Knecta's rules: no body checks and stores the stored model's result (`spec_*`); `{ document, format? }` checks that text and stores nothing (`semantic_models:write`)
 - `GET /api/semantic-models/:id/runs` - List runs for model
-- `GET /api/semantic-models/:id/context` - Generation context of the model: `{ context, length, createdBy, updatedBy, updatedAt, modelVersion }` (`semantic_models:read`; read by every AI run on the model with the run instructions; the wizard stores the run's instructions; list and detail carry only `hasGenerationContext`)
-- `PUT /api/semantic-models/:id/context` - Replace it `{ context }` (≤ 8,000; `""` clears) (`semantic_models:write`; `If-Match` model version: 428 absent, 409 `MODEL_VERSION_STALE`; a change raises the model version; audited `semantic_model.context_updated`, ids and length only, never the text)
+- `GET /api/semantic-models/:id/context` - Generation context of the model: `{ context (joined text), parts: [{ id, kind: text|file, title, text, addedBy, addedAt }], length, createdBy, updatedBy, updatedAt, modelVersion }` (`semantic_models:read`; read whole by every AI step on the model; the wizard stores the run's context; list and detail carry only `hasGenerationContext`)
+- `PUT /api/semantic-models/:id/context` - Replace it `{ parts }` (the whole list) or `{ context }` (one text part); no length limit (20 MB transport limit); `[]` or `""` clears (`semantic_models:write`; `If-Match` model version: 428 absent, 409 `MODEL_VERSION_STALE`; a change raises the model version; audited `semantic_model.context_updated`, ids, counts and lengths only, never the text)
+- `POST /api/semantic-models/context/measure` - Size of `{ parts | text, provider?, tables?, columns? }`: characters, estimated tokens (characters ÷ 4), model window and share when known, per-run calls (`semantic_models:read`; stores nothing, calls no model)
 - `GET /api/semantic-models/:id/elements?kind=&status=&check=&origin=&q=&dataset=&page=&pageSize=` - Review state of datasets, fields, relationships and metrics (`semantic_models:read`; 50 per page, at most 100; rows created lazily for older models)
 - `GET /api/semantic-models/:id/elements/summary` - Counts per kind, review status and check status (`semantic_models:read`)
 - `PATCH /api/semantic-models/:id/elements/:elementId` - Accept, reject or reopen one element (`semantic_models:write`; `If-Match` model version: 428 absent, 409 `MODEL_VERSION_STALE`; reject removes it from the document into `proposal`, accept restores it; 409 `ELEMENT_REFERENCED` with `details.conflicts`; 409 `METRIC_DOES_NOT_RUN` for accepting or restoring a metric that failed its dry run; 409 `RELATIONSHIP_NOT_PROVEN` for accepting a relationship whose check failed; audited `semantic_model.element_reviewed`)
@@ -490,10 +491,12 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `POST /api/semantic-models/:id/elements/:elementId/suggestions` - AI synonym or description suggestions for one dataset, field or metric, or a relationship's description: `{ target: synonyms|description, mode?: grounded|creative, context?, count? }` → `{ suggestions: [{ text, kind, reason, conflict? }], contextUsed, traceId }` (`semantic_models:write`; up to 8 synonyms or 3 descriptions; creative adds to grounded; code dedupes and flags a synonym another field already uses; `context` overrides the saved one for this request only; never writes the model, never queries the warehouse; phase `suggest`; 400 `SUGGESTIONS_NOT_SUPPORTED` for synonyms of a relationship; 30 per user per minute; audited `semantic_model.suggestions_requested`, ids and counts only)
 - `POST /api/semantic-models/:id/elements/draft` - AI draft of a dataset's texts, a relationship or a metric `{ kind, fragment?, elementId?, request?, from?, to?, dataset?, datasetFragment?, exclude?, mode?, context? }` → `{ drafts, dropped, contextUsed, traceId }` (`semantic_models:write`; writes nothing, no warehouse statement, the client then calls `elements/check`; phases `describe|relationships|metrics`; at most 400 fields or 5 relationship candidates; 400 `ELEMENT_KIND_MISMATCH`, 404 `DATASET_NOT_FOUND`, 409 `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`, `LLM_NOT_CONFIGURED`, 502 `DRAFT_FAILED`, `DRAFT_INVALID_RESPONSE`; 20 per user per minute; audited `semantic_model.draft_requested`, ids and counts only)
 - `POST /api/semantic-models/:id/suggestions/synonyms` - Synonym suggestions for many fields: `{ elementIds?, datasets?, mode?, context?, countPerField? }` → `{ items: [{ elementId, dataset, field, suggestions }], skipped, contextUsed, traceIds, truncated, batches, fieldCount }` (`semantic_models:write`; default every in-model, non-rejected field with no synonym, at most 200; batches per dataset of min(40, `semanticModel.describe.columnsPerCall`), two at a time; a failed batch goes to `skipped` (`llm_error`, `invalid_response`), 502 only when all fail; never writes; 5 per user per minute; one audit `semantic_model.suggestions_requested` with `bulk: true`, counts only; save with `elements/bulk` `add_synonyms`)
-- `POST /api/semantic-models/runs` - Create agent run
+- `POST /api/semantic-models/runs` - Create agent run `{ name, description?, selection: [{ connectionId, database, schema, table }], contextParts? | context? | instructions?, dataImportId? }`; at most one of the three context fields, with no length limit; the old `{ connectionId, databaseName, selectedSchemas, selectedTables }` body is deprecated and converted (`semantic_models:generate` and `connections:read`; at most 2,000 tables and 20 connections: 422 `SELECTION_TOO_LARGE`; each connection discovery-capable and tested, a data import one need not be: 422 `SOURCE_NOT_DISCOVERABLE`; a run over several sources is stored and its stream answers 422 `MULTI_SOURCE_NOT_SUPPORTED`)
 - `GET /api/semantic-models/runs/:runId` - Get run status
 - `POST /api/semantic-models/runs/:runId/cancel` - Cancel run
 - `GET /api/semantic-models/runs/:runId/traces` - LLM traces of a generation run, one per call in call order (`semantic_models:read`; prompts can hold warehouse samples: sensitive, never logged)
+
+**Sources of a model** (`docs/specs/SEMANTIC-MODELS.md`, "Sources of a model"): new code reads them through `SemanticModelSourcesService`, never the deprecated `connectionId` and `databaseName` of a model or run (`apps/api/test/architecture/semantic-model-sources.spec.ts`).
 
 ### Ontologies
 - `GET /api/ontologies` - List ontologies (paginated; `?dataAgentEnabled=true|false`)
@@ -559,6 +562,14 @@ Check-up of an ontology against its warehouse, semantic model, business ontology
 - `GET /api/connections/:id/databases/:db/schemas` - List schemas
 - `GET /api/connections/:id/databases/:db/schemas/:schema/tables` - List tables
 - `GET /api/connections/:id/databases/:db/schemas/:schema/tables/:table/columns` - List columns
+
+### Catalog
+Browse and search the tables of all connections (`connections:read`; read-only, never a data value; 120 per user per minute, 429; not audited; listings in memory 5 minutes). A type without discovery is 422 `SOURCE_NOT_DISCOVERABLE`. Spec: `docs/specs/DATABASE-CONNECTIONS.md`, "Catalog".
+- `GET /api/catalog/connections?q=&kind=warehouse|files` - Connections, with `capabilities.discovery`; reads no data source
+- `GET /api/catalog/connections/:id/tree?database=&refresh=` - Databases, or the schemas of one with `tableCount` (404 `DATABASE_NOT_FOUND`; 503 `CATALOG_UNAVAILABLE`)
+- `GET /api/catalog/tables?connectionIds=&database=&schema=&q=&type=&sort=name|rows&page=&pageSize=&refresh=` - One paged list over at most 20 connections; needs `q`, `database` or `schema`; 50 per page, at most 100; 8 s per connection, the rest in `partial`
+- `POST /api/catalog/tables/resolve` - Every table `{ filter }` matches, at most 2,000 (422 `SELECTION_TOO_LARGE`); writes nothing
+- `GET /api/catalog/tables/columns?connectionId=&database=&schema=&table=` - Columns of one table (503 `CATALOG_UNAVAILABLE`)
 
 ### LLM Providers
 - `GET /api/llm/providers` - List enabled LLM providers
@@ -729,7 +740,9 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `storage_object_chunks` - Multipart upload chunk tracking
 - `data_connections` - Database connection configurations (system-level, encrypted credentials)
 - `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level; `spec_version`, `spec_valid`, `spec_problems`, `spec_validated_at`: result of the Ossie 0.1.1 schema check, SMQ.4; `generation_context` with its author, editor and time: text every AI run on the model reads, SMS.1, never logged)
-- `semantic_model_runs` - Agent execution tracking (status, plan, progress; prompt and completion tokens, LLM calls, provider and model of the run; `report` JSONB: outcome, failed tables with reason codes, validation, review, phases)
+- `semantic_model_sources` - The connections and databases a semantic model reads (stable `key`, `position`; cascade with the model, restrict on the connection)
+- `semantic_model_runs` - Agent execution tracking (status, plan, progress; `selection` JSONB: the tables of the run with their connection and database; prompt and completion tokens, LLM calls, provider and model of the run; `cached_tokens`; `context_parts` of a run whose model does not exist yet; `report` JSONB: outcome, failed tables with reason codes, validation, review, phases)
+- `semantic_model_context_parts` - Generation context of a semantic model as ordered parts (kind `text|file`, title, text with no limit, who added it and when; cascade with the model; `semantic_models.generation_context` keeps the joined text; never logged or audited)
 - `semantic_model_elements` - Review state per dataset, field, relationship and metric of a semantic model (kind, key, origin, review and check status, reason code, evidence counts only, `in_model`, `proposal` of a rejected element, edited flag, decision; unique per model, kind and key; cascade with the model)
 - `ontologies` - Graph ontology metadata (status, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from)
 - `ontology_field_values` - Value index: distinct values of low-cardinality text columns per ontology (warehouse data: never logged; cascade with the ontology; all deleted when `dataAgent.valueIndex.enabled` is turned off)
@@ -769,7 +782,12 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 Read `docs/specs/SEMANTIC-MODELS.md` ("Authoring by hand") before changing `elements/`, `drafts/` or `authoring-tables/` under `apps/api/src/semantic-models/`, or the web editors.
 
 - **Only a person adds or replaces an element.** No MCP tool and no Data Agent code reaches the authoring or check services (`apps/api/test/architecture/semantic-model-authoring.spec.ts`).
+- **Only `semantic-models/sources/dataset-source.ts` parses or writes a dataset `source`** (`apps/api/test/architecture/dataset-source.spec.ts`; `docs/specs/SEMANTIC-MODELS.md`, "Dataset source").
 - **A draft, a suggestion, `from-table` and `check` store no element.** The web never saves an AI draft without the person's click, and a check that cannot run is `inconclusive`.
+
+## Generation context rules
+
+The generation context of a semantic model is never cut and has no length limit (`docs/specs/SEMANTIC-MODELS.md`, "Generation context"). Every AI step reads all of it, first in its prompt; it is never logged or audited. A route that carries one is marked `@AcceptsLargeBody()` and listed in `infra/nginx/nginx.conf`.
 
 ## MCP and OAuth rules
 

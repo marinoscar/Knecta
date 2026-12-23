@@ -1,3 +1,4 @@
+import { sourceNames } from '../../../semantic-models/sources/dataset-source';
 import type { GroundedJoinTree, RouterQuery } from '../types';
 import type {
   JoinResolution,
@@ -71,7 +72,7 @@ export function checkQuotedColumns(sql: string, datasets: SimpleCheckDataset[]):
   const allowed = new Set<string>();
   for (const d of datasets) {
     allowed.add(lower(d.name));
-    for (const part of (d.source ?? '').split('.')) if (part) allowed.add(lower(part.replace(/"/g, '')));
+    for (const part of sourceNames(d.source) ?? []) allowed.add(lower(part));
     for (const w of schemaWords(d.yaml ?? '')) allowed.add(lower(w));
   }
   // Aliases the SQL defines: `AS "x"`, CTEs `"x" AS (`, and `"x"(` column lists.
@@ -99,8 +100,9 @@ export function findUnlistedTables(sql: string, used: Set<string>, datasets: Sim
   const text = lower(stripSqlLiterals(sql).replace(/"/g, ''));
   const found: string[] = [];
   for (const d of datasets) {
-    if (used.has(d.name) || !d.source || !d.source.includes('.')) continue;
-    const source = lower(d.source.replace(/"/g, '')).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const names = sourceNames(d.source) ?? [];
+    if (used.has(d.name) || names.length < 2) continue;
+    const source = lower(names.join('.')).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     if (new RegExp(`(^|[^a-z0-9_.])${source}($|[^a-z0-9_])`).test(text)) found.push(d.name);
   }
   return found;

@@ -3,6 +3,7 @@
  * row when it ends, completed or failed.
  */
 import { AgentStreamController } from './agent-stream.controller';
+import { ContextExceedsModelWindowError } from './context/context-window';
 
 function setup(fail = false) {
   const semanticModelsService = {
@@ -44,6 +45,7 @@ describe('AgentStreamController token usage', () => {
       promptTokens: 150,
       completionTokens: 15,
       totalTokens: 165,
+      cachedTokens: null,
       llmCalls: 2,
       llmProvider: 'anthropic',
       llmModel: 'claude-sonnet-5-5',
@@ -55,6 +57,27 @@ describe('AgentStreamController token usage', () => {
     await controller.streamAgentRun('run-1', 'u1', {} as any, res);
     expect(semanticModelsService.updateRunStatus).toHaveBeenCalledWith('run-1', 'failed', 'model refused');
     expect(semanticModelsService.recordRunUsage).toHaveBeenCalledWith('run-1', expect.objectContaining({ promptTokens: 150, llmCalls: 2 }));
+  });
+});
+
+describe('AgentStreamController context that does not fit (SMC.7)', () => {
+  it('sends run_error with the code and the numbers, and fails the run', async () => {
+    const { controller, semanticModelsService, res } = setup();
+    const details = { phase: 'describe', model: 'gpt-4o', contextTokens: 200_000, promptTokens: 201_000, modelWindowTokens: 128_000, refusedByProvider: false };
+    const agent = (controller as any).agentService;
+    agent.createAgentGraph.mockRejectedValue(new ContextExceedsModelWindowError(details));
+    await controller.streamAgentRun('run-1', 'u1', {} as any, res);
+    const sent = res.raw.write.mock.calls
+      .map((c: any[]) => String(c[0]))
+      .filter((s: string) => s.startsWith('data: '))
+      .map((s: string) => JSON.parse(s.slice(6)));
+    expect(sent.find((e: any) => e.type === 'run_error')).toEqual({
+      type: 'run_error',
+      message: expect.stringContaining('does not fit'),
+      code: 'CONTEXT_EXCEEDS_MODEL_WINDOW',
+      details,
+    });
+    expect(semanticModelsService.updateRunStatus).toHaveBeenCalledWith('run-1', 'failed', expect.stringContaining('does not fit'));
   });
 });
 

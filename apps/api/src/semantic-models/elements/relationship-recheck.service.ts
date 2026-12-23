@@ -8,6 +8,7 @@ import { announceModelChange } from '../semantic-model-events';
 import { ElementProposal, extractElements, definitionOf } from './element-document';
 import { recheckedElement } from './recheck-response';
 import { documentDatasets, fragmentAfterProof, proposalFromFragment, rowAfterProof } from './relationship-recheck';
+import { withFirstSource } from '../sources/legacy-source';
 
 type Obj = Record<string, any>;
 
@@ -71,7 +72,8 @@ export class RelationshipRecheckService {
 
     const datasets = documentDatasets(model.model);
     const proposed = proposalFromFragment(row.key, row.origin, fragment, datasets);
-    const proof = await proveRelationship(proposed, { connectionId: model.connectionId, database: model.databaseName, datasets, profiles: [] }, this.runner());
+    const source = withFirstSource(model);
+    const proof = await proveRelationship(proposed, { connectionId: source.connectionId, database: source.databaseName, datasets, profiles: [] }, this.runner());
     const now = new Date();
     const update = rowAfterProof(proof, now);
     const nextFragment = fragmentAfterProof(fragment, proof);
