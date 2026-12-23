@@ -313,7 +313,7 @@ model SemanticModelRun {
 | `llmProvider` | String | No | Provider type the run used (the default provider unless one was given) |
 | `llmModel` | String | No | Model the run used, so its tokens can be priced (`src/llm/pricing.ts`) |
 | `cachedTokens` | Int | No | Prompt tokens read from the provider's prompt cache, part of `promptTokens`; null when the provider reports none |
-| `contextParts` | JSONB | No | Context parts of a run whose model does not exist yet; `persist_model` copies them to the model. Not returned by the run list or run status |
+| `contextParts` | JSONB | No | Context parts of a run whose model does not exist yet; `persist_model` copies them to the model. Returned by `GET /semantic-models/runs/:runId` only, not by the run lists or the creation answer |
 | `startedAt` | Timestamp | No | When agent execution began |
 | `completedAt` | Timestamp | No | When agent execution finished |
 | `createdByUserId` | UUID | No | Foreign key to users.id (nullable, for audit tracking) |
@@ -760,7 +760,7 @@ POST /api/semantic-models/runs
 ```
 
 **Validation Rules:**
-- `name`: Required, at most 255 characters
+- `name`: Required, at most 255 characters. No semantic model may already have it, compared trimmed and without case (409 `SEMANTIC_MODEL_NAME_TAKEN`). Checked at run creation only, with no database constraint: renames and existing duplicates are not affected, and two runs started at the same time can still end with one name. The benchmark's generated variant is exempt, since it is built next to the one of the same name it replaces
 - `selection`: The tables, see [Sources of a model](#sources-of-a-model-638)
 - `description`: Optional, at most 1,000 characters. It becomes the model's description; without one the generated description is stored
 - The generation context: optional, at most one of `contextParts` (`[{ kind: text|file, title, text }]`), `context` and `instructions` (the older name). No length limit (see [Generation context](#generation-context-sms1))
@@ -770,7 +770,7 @@ The older body (`connectionId`, `databaseName`, `selectedSchemas`, `selectedTabl
 
 **Response (201):** the run, with `selection`, `description` (null when none was given), `status: "pending"` and the deprecated `connectionId` and `databaseName` of its first source.
 
-**Errors:** 400 invalid body; 403 missing permission; 404 connection or data import not found; 413 `PAYLOAD_TOO_LARGE` over 20 MB; 422 `SELECTION_TOO_LARGE` or `SOURCE_NOT_DISCOVERABLE`.
+**Errors:** 400 invalid body; 403 missing permission; 404 connection or data import not found; 409 `SEMANTIC_MODEL_NAME_TAKEN` (no run is created); 413 `PAYLOAD_TOO_LARGE` over 20 MB; 422 `SELECTION_TOO_LARGE` or `SOURCE_NOT_DISCOVERABLE`.
 
 **Side Effects:**
 - Creates `SemanticModelRun` record with status "pending"
@@ -813,6 +813,8 @@ GET /api/semantic-models/runs/:runId
 ```
 
 Every run response carries `selection` (derived for runs that stored none) and `description`.
+
+This route also returns the context, as one text in `instructions` and as `contextParts` (`[{ kind: text|file, title, text }]`, `null` when the run stored none). The run lists and the creation answer leave `contextParts` out.
 
 Once the run has ended it also carries `report` (the run report, `null` on runs recorded before SMQ.2). The same field is returned by the run list of a model (`GET /semantic-models/:id/runs`).
 
@@ -2796,17 +2798,23 @@ Three panels, side by side from `lg`, stacked below it. Below `sm` they are the 
 
 #### Step 2: Name and context
 
-Model name (required) and **Generation context (optional)**, sent as the run's `instructions`.
+`NameContextStep`, two cards and three side panels.
+
+- **Name**: model name (required, at most 255 characters) and short description (optional, at most 1,000; without one the generated description is stored). The name is checked on blur and on **Next** with `GET /semantic-models?search=`; a taken one is marked and blocks **Next**. The check is advisory: the run creation decides.
+- **Generation context**: the shared `GenerationContextEditor` and `ContextSizeMeter` (see [Web: suggestions, context, bulk synonyms and Accept all](#web-suggestions-context-bulk-synonyms-and-accept-all-sms3-sms4-466)), with the tables and columns of the selection for the per-run figures. There is no length limit. **Next** is disabled while the context is larger than the model's known window, with the numbers in a banner. It is not blocked when the window is unknown or the size cannot be checked.
+- **Side panels**: **Your selection** (tables, connections, columns, **Change tables**), **What to write** and **Where it is used**. Below `sm` they are closed accordions under the editor.
+
+Going back and forth keeps the name, description and context.
 
 #### Step 3: Generate
 
-The model name and the number of tables per connection, then **Start Agent**, which creates the run from the `selection` (with `dataImportId` when the whole selection is the connection of one data import) and opens the run view (`AgentLog`). If the run cannot be created, the step says why and offers **Test the connection** or **Change tables** where they help.
+The model name and the number of tables per connection, then **Start Agent**, which creates the run from the `selection`, the name, the description and the context as `contextParts` (with `dataImportId` when the whole selection is the connection of one data import) and opens the run view (`AgentLog`). If the run cannot be created, the step says why and offers **Test the connection**, **Change the name** (409 `SEMANTIC_MODEL_NAME_TAKEN`), **Change the context** (413 or `CONTEXT_EXCEEDS_MODEL_WINDOW`) or **Change tables** where they help.
 
-**Retry (SMQ.14).** Retry on the Runs list or on a run page opens the wizard with router state `retryRun` (`retryRunState` in `services/semanticModelRuns.ts`): the run's `selection` (for an older run, its connection, database and `schema.table` names), **the model name and the instructions**. It opens at step 2, or at step 1 if a connection of the selection is gone or cannot list its tables.
+**Retry (SMQ.14).** Retry on the Runs list or on a run page opens the wizard with router state `retryRun` (`retryRunState` in `services/semanticModelRuns.ts`): the run's `selection` (for an older run, its connection, database and `schema.table` names), the model name, the description and the context. The run page reads the run with `GET /semantic-models/runs/:runId`, so its `contextParts` come back as parts and files stay files. The Runs list carries no parts, so a retry from it brings the context as one text (`instructions`). It opens at step 2, or at step 1 if a connection of the selection is gone or cannot list its tables.
 
 **Shared table parts** (`components/semantic-models/tables/`): `TableList`, `TablePager`, `TableSearchField`, `TableTypeFilter` and `ColumnPreviewDrawer`. The wizard and the dataset editor's table picker (`authoring/dataset/TablePicker.tsx`) use them; the editor's picker chooses one table of the model's connection and has no type filter.
 
-**Screenshots** (dark and light, from `scripts/ux-screens/web.mjs`), `docs/ux/screenshots/web-semantic-model-wizard-*.png`: `tables`, `columns`, `partial` (a connection that could not be read) and `context` on desktop and phone, `browse` and `selected` (phone tabs); `web-semantic-model-run-view-*.png` is the run view.
+**Screenshots** (dark and light, from `scripts/ux-screens/web.mjs`), `docs/ux/screenshots/web-semantic-model-wizard-*.png`: `tables`, `columns`, `partial` (a connection that could not be read), `context`, `context-empty` and `context-over` (step 2) on desktop and phone, `browse` and `selected` (phone tabs); `web-semantic-model-run-view-*.png` is the run view.
 
 **Agent UI** (`AgentLog`):
 - Linear progress bar showing percentage completion
@@ -2980,9 +2988,9 @@ Components in `apps/web/src/components/semantic-models/regeneration/`; API calls
 How a reviewer uses these is in [docs/guides/SEMANTIC-MODEL-REVIEW.md](../guides/SEMANTIC-MODEL-REVIEW.md). Design mocks: [docs/ux/mocks/semantic-model-suggestions/](../ux/mocks/semantic-model-suggestions/README.md). Components are in `apps/web/src/components/semantic-models/` (`suggestions/`, `context/`, `review/`); API calls in `services/semanticModelSuggestions.ts`, `semanticModelBulkSynonyms.ts` and `semanticModelElements.ts`.
 
 - **Suggest** (`SuggestButton`, `SuggestionPanel`): next to Description and Synonyms in the field panel (hidden when read-only), in the dataset editor for a stored dataset and in the metric editor for a stored metric. It asks at once, and again on **Again** or a change of Grounded/Creative or context. Synonyms: one checkbox each, none ticked at first; a conflict or a synonym already in the form is disabled. Descriptions: three cards, the chosen one editable (2,000 characters). The result only fills the form; the form's Save writes the model (`PATCH`, or `PUT elements/:elementId` from the dataset and metric editors; the element is marked edited, its review status unchanged). Bottom sheet on a phone.
-- **Context** (`ContextButton`, `GenerationContextDialog`): in the model header (`ModelContextButton`), the suggestion panel, the regenerate dialog and the bulk dialog. In the header it reads the saved text, its authors and count, and **Edit** saves with `PUT .../context` and `If-Match`. In a request it offers **Use for this request only** or **Save as the model's context**: suggestions save at once, a regeneration sends `contextMode: override`, `context` and `saveContext` with the run. A copper dot marks an override. A context write raises the model version without reloading the document, so unsaved form edits are kept (`modelContextInfo.tsx`).
-- **Wizard**: step 2 has **Generation context (optional)**, with no length limit, sent as the run's `instructions` and stored as the model's context. The web does not add files and does not call `measure`; a 413 or `CONTEXT_EXCEEDS_MODEL_WINDOW` answer is shown in words.
-- **Several parts**: a context with more than one part, a file or a title is shown joined. The model's Context dialog shows it read-only and does not offer **Save as the model's context**; a request can still change the text for that request.
+- **Context editor** (`GenerationContextEditor`, `contextDraft.ts`): one editor for the wizard's step 2 and the Context dialog. A plain text area with **Write** and **Preview** (Markdown; raw HTML stays text and images are not loaded; a long text is shown in pieces). **Insert outline** adds the headings Business, How the connections relate, Rules and Ignore that the text lacks. **Add text file** takes several `.md`, `.txt`, `.csv`, `.yaml`, `.yml` or `.json` files, read in the browser as `file` parts, each listed with its word count and who added it, with **Remove**. A file that is not UTF-8 text, is empty or is over 20 MB is refused with a message; a second file of the same name is renamed, and the same content is not added twice. There is no character counter or limit while editing.
+- **Size meter** (`ContextSizeMeter`, `useContextMeasure`): calls `POST /semantic-models/context/measure` when typing rests, and shows the estimated tokens, the share of the model's window as a bar and, when the tables are known (the wizard), the calls and context tokens of a run. Over the window it shows an error banner with the numbers. An unknown window or a failed check blocks nothing.
+- **Context dialog** (`ContextButton`, `GenerationContextDialog`): in the model header (`ModelContextButton`), the suggestion panel, the regenerate dialog and the bulk dialog. It opens read-only with the text (parts joined), its authors and the character count; **Edit** shows the editor and meter. In the header, **Save** sends `PUT .../context` with `{ parts }` and `If-Match`; a context over the window can still be saved. In a request it offers **Use for this request only** (the parts, files included, are joined into one text) or **Save as the model's context**. Suggestions (single and bulk) save at once with `{ parts }`. A regeneration sends `contextMode: override`, `context` and `saveContext` with the run, which carries one text, so it offers the save only when neither the saved context nor the edit has files or several parts. A copper dot marks an override. A context write raises the model version without reloading the document, so unsaved form edits are kept (`modelContextInfo.tsx`).
 - **Regenerate dialog**: one line names the context the run reads (`contextSummary`), next to the Context button.
 - **Bulk synonyms** (`DatasetsReviewTab` banner, `BulkSynonymsDialog`): with write access, a banner counts the fields with no synonym from the model document (`review/synonymCoverage.ts`; **Hide for now** lasts for the visit). Grounded suggestions start ticked, creative ones unticked; choices are kept when asking again. **Save N synonyms** sends one `add_synonyms` request (at most 10 per field). Full screen on a phone.
 - **Accept all** (`AcceptAllDialog`): **Accept all (N)** above the dataset list and **Accept all in this dataset (N)** on a dataset, both asking for unsaved changes first. The dialog shows the counts of a `dryRun`, with **Include elements whose checks failed** off by default, then applies with `If-Match`. It covers datasets and fields only.

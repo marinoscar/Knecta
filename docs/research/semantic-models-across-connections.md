@@ -261,7 +261,7 @@ In force only until #644: the `MULTI_SOURCE_NOT_SUPPORTED` refusal comes from th
 
 Source rows are written with the model at persist. In force only until #644: a run with more than one source is stored and then fails at execution with `MULTI_SOURCE_NOT_SUPPORTED`, before any warehouse or model call.
 
-**Model names.** #643 asks for a unique name; today names are not unique. `POST /api/semantic-models/runs` answers 409 `SEMANTIC_MODEL_NAME_TAKEN` when a model already has the name (compared without case). The wizard checks on blur with `GET /api/semantic-models?search=`. No database constraint is added, so existing duplicates, renames and regeneration are unaffected.
+**Model names.** #643 asks for a unique name; today names are not unique. `POST /api/semantic-models/runs` answers 409 `SEMANTIC_MODEL_NAME_TAKEN` when a model already has the name (compared trimmed and without case). The benchmark's generated variant is exempt: it is built next to the one of the same name it replaces. The wizard checks on blur with `GET /api/semantic-models?search=`. No database constraint is added, so existing duplicates, renames and regeneration are unaffected.
 
 **Data imports** are connections (their database is the bucket, their schema `_root`). They are chosen in `selection` like any other; `dataImportId` stays optional and is only checked for `ready`.
 
