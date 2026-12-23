@@ -61,7 +61,7 @@ export function scheduleRows(s: DoctorSchedule, doctorEnabled: boolean): Row[] {
       key: 'emailEnabled',
       title: 'Email administrators when a breaking finding appears',
       body: 'Ids and counts only. Never a value, a question or SQL.',
-      note: s.emailAvailable ? null : 'Not available: Knecta cannot send email here yet.',
+      note: s.emailAvailable ? null : 'Email is not configured on this deployment',
       unavailable: !s.emailAvailable,
     },
   ];

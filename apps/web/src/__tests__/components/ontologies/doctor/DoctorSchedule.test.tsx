@@ -208,7 +208,16 @@ describe('the Schedule section', () => {
     renderTab();
     await section();
     expect(email()).toBeDisabled();
-    expect(email()).toHaveAccessibleDescription(/Not available: Knecta cannot send email here yet\./);
+    expect(email()).toHaveAccessibleDescription(/Email is not configured on this deployment/);
+  });
+
+  it('keeps a stored email choice when another switch is saved while email cannot be sent', async () => {
+    stored = schedule({ emailEnabled: true });
+    const { user } = renderTab();
+    await section();
+    expect(email()).toBeDisabled();
+    await user.click(quick());
+    await waitFor(() => expect(puts).toEqual([{ quickEnabled: false, fullEnabled: false, onChangeEnabled: true, emailEnabled: true }]));
   });
 
   it('enables the email switch once email can be sent', async () => {
@@ -216,7 +225,7 @@ describe('the Schedule section', () => {
     const { user } = renderTab();
     await section();
     expect(email()).toBeEnabled();
-    expect(email()).not.toHaveAccessibleDescription(/Not available/);
+    expect(email()).not.toHaveAccessibleDescription(/not configured/);
     await user.click(email());
     await waitFor(() => expect(puts).toEqual([{ quickEnabled: true, fullEnabled: false, onChangeEnabled: true, emailEnabled: true }]));
   });
