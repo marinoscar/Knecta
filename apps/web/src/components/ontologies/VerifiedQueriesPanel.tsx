@@ -27,11 +27,16 @@ import {
   validateVerifiedQuery,
 } from '../../services/api';
 import type { VerifiedQuery } from '../../types';
+import { sourceName, useModelSources } from '../../hooks/useModelSources';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, StatusChip, useConfirm, type Column } from '../../ui';
 import { VerifiedQueryDialog, describeSaveError, type VerifiedQueryFormValues } from './VerifiedQueryDialog';
+import { VerifiedQuerySourceDialog } from './VerifiedQuerySourceDialog';
+import { sourceRefusalOf, sourceRefusalText, type SourceRefusal } from './verifiedQuerySource';
 
 export interface VerifiedQueriesPanelProps {
   ontologyId: string;
+  /** The model of the ontology: gives the connections their names. */
+  semanticModelId?: string | null;
   /** `ontologies:write`: add, edit, validate, disable and delete. */
   canWrite: boolean;
   /** Bumped by the page after a rebuild, so the list reloads. */
@@ -60,13 +65,16 @@ function VerifiedStatus({ status }: { status: VerifiedQuery['status'] }) {
  * pairs the Data Agent uses as examples. Everyone with `ontologies:read`
  * sees the list; changes need `ontologies:write`.
  */
-export function VerifiedQueriesPanel({ ontologyId, canWrite, reloadKey = 0, linkedId = null, editLinked = false, onLinkRead, onNotify }: VerifiedQueriesPanelProps) {
+export function VerifiedQueriesPanel({ ontologyId, semanticModelId, canWrite, reloadKey = 0, linkedId = null, editLinked = false, onLinkRead, onNotify }: VerifiedQueriesPanelProps) {
   const confirm = useConfirm();
   const [items, setItems] = useState<VerifiedQuery[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{ mode: 'add' } | { mode: 'edit'; item: VerifiedQuery } | null>(null);
+  /** An action the API refused because the SQL does not tell its connection: it is tried again on the chosen one. */
+  const [choice, setChoice] = useState<{ item: VerifiedQuery; refusal: SourceRefusal; retry: (sourceKey: string) => Promise<void> } | null>(null);
+  const sources = useModelSources(semanticModelId, choice !== null || items.some((i) => i.sourceKey));
 
   const load = useCallback(async () => {
     setError(null);
@@ -103,7 +111,12 @@ export function VerifiedQueriesPanel({ ontologyId, canWrite, reloadKey = 0, link
 
   const handleSubmit = async (values: VerifiedQueryFormValues) => {
     if (!dialog) return;
-    const payload = { question: values.question, sql: values.sql, notes: values.notes || null };
+    const payload = {
+      question: values.question,
+      sql: values.sql,
+      notes: values.notes || null,
+      ...(values.sourceKey !== undefined ? { sourceKey: values.sourceKey } : {}),
+    };
     if (dialog.mode === 'add') {
       const created = await createVerifiedQuery(ontologyId, payload);
       setItems((list) => [created, ...list]);
@@ -115,11 +128,26 @@ export function VerifiedQueriesPanel({ ontologyId, canWrite, reloadKey = 0, link
     setDialog(null);
   };
 
-  const runAction = async (item: VerifiedQuery, action: () => Promise<void>) => {
+  /** `action` gets the connection a person chose, when the SQL does not tell it. */
+  const runAction = async (item: VerifiedQuery, action: (sourceKey?: string) => Promise<void>, sourceKey?: string) => {
     setBusyId(item.id);
     try {
-      await action();
+      await action(sourceKey);
+      setChoice(null);
     } catch (err) {
+      const refusal = sourceRefusalOf(err);
+      if (refusal && refusal.kind !== 'cross_source') {
+        setChoice({ item, refusal, retry: (key) => runAction(item, action, key) });
+        return;
+      }
+      setChoice(null);
+      if (refusal) {
+        const known = await sources.load();
+        onNotify?.(sourceRefusalText(refusal, (key) => sourceName(known, key)), 'error');
+        // Validating an active one also disabled it
+        await load();
+        return;
+      }
       onNotify?.(describeSaveError(err), 'error');
     } finally {
       setBusyId(null);
@@ -127,8 +155,8 @@ export function VerifiedQueriesPanel({ ontologyId, canWrite, reloadKey = 0, link
   };
 
   const handleValidate = (item: VerifiedQuery) =>
-    runAction(item, async () => {
-      const { validation, item: updated } = await validateVerifiedQuery(ontologyId, item.id);
+    runAction(item, async (sourceKey) => {
+      const { validation, item: updated } = await validateVerifiedQuery(ontologyId, item.id, sourceKey);
       replace(updated);
       onNotify?.(
         validation.ok
@@ -139,8 +167,8 @@ export function VerifiedQueriesPanel({ ontologyId, canWrite, reloadKey = 0, link
     });
 
   const handleToggle = (item: VerifiedQuery) =>
-    runAction(item, async () => {
-      replace(await updateVerifiedQuery(ontologyId, item.id, { status: item.status === 'active' ? 'disabled' : 'active' }));
+    runAction(item, async (sourceKey) => {
+      replace(await updateVerifiedQuery(ontologyId, item.id, { status: item.status === 'active' ? 'disabled' : 'active', ...(sourceKey ? { sourceKey } : {}) }));
     });
 
   const handleDelete = async (item: VerifiedQuery) => {
@@ -201,6 +229,13 @@ export function VerifiedQueriesPanel({ ontologyId, canWrite, reloadKey = 0, link
     </>
   );
 
+  const connectionLine = (item: VerifiedQuery) =>
+    item.sourceKey ? (
+      <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>
+        Connection: {sources.nameOf(item.sourceKey)}
+      </Typography>
+    ) : null;
+
   const sqlPreview = (sql: string) => (
     <Typography
       variant="caption"
@@ -227,6 +262,7 @@ export function VerifiedQueriesPanel({ ontologyId, canWrite, reloadKey = 0, link
               Notes: {i.notes}
             </Typography>
           )}
+          {connectionLine(i)}
           {sqlPreview(i.sql)}
         </Box>
       ),
@@ -249,6 +285,7 @@ export function VerifiedQueriesPanel({ ontologyId, canWrite, reloadKey = 0, link
             Notes: {i.notes}
           </Typography>
         )}
+        {connectionLine(i)}
         {sqlPreview(i.sql)}
         <Box sx={{ mt: 1 }}>{validationLine(i)}</Box>
       </CardContent>
@@ -293,12 +330,24 @@ export function VerifiedQueriesPanel({ ontologyId, canWrite, reloadKey = 0, link
         title={dialog?.mode === 'edit' ? 'Edit verified query' : 'Add verified query'}
         initial={
           dialog?.mode === 'edit'
-            ? { question: dialog.item.question, sql: dialog.item.sql, notes: dialog.item.notes ?? '' }
+            ? { question: dialog.item.question, sql: dialog.item.sql, notes: dialog.item.notes ?? '', sourceKey: dialog.item.sourceKey ?? null }
             : EMPTY_FORM
         }
         onSubmit={handleSubmit}
         onClose={() => setDialog(null)}
+        semanticModelId={semanticModelId}
       />
+      {choice && (
+        <VerifiedQuerySourceDialog
+          key={`${choice.item.id}:${choice.refusal.kind}:${choice.refusal.sourceKeys.join()}`}
+          question={choice.item.question}
+          refusal={choice.refusal}
+          sources={sources}
+          busy={busyId === choice.item.id}
+          onChoose={(sourceKey) => void choice.retry(sourceKey)}
+          onClose={() => setChoice(null)}
+        />
+      )}
     </Box>
   );
 }
