@@ -66,12 +66,18 @@ describe('treatmentTarget', () => {
     }
   });
 
-  it('links to the field from the finding page for a remap, with the write permission', () => {
+  it('opens the remap dialog from the finding page, with the write permission', () => {
     const on = ctx({ onFindingPage: true });
-    expect(treatmentTarget({ action: 'remap_field', params: { field: 'amount' } }, column, on).button).toEqual({
+    expect(treatmentTarget({ action: 'remap_field', params: { dataset: 'orders', field: 'amount', toColumn: 'total' } }, column, on).button).toEqual({
+      kind: 'remap',
+      label: 'Review and apply remap',
+      remap: { fieldKey: 'orders.amount', column: 'amt', toColumn: 'total' },
+    });
+    // Two fields cannot be pointed at the same column.
+    expect(treatmentTarget({ action: 'remap_field', params: { dataset: 'orders', fields: ['amount', 'net'], toColumn: 'total' } }, column, on).button).toEqual({
       kind: 'link',
-      label: 'Open the field',
-      to: '/semantic-models/sm-1/datasets?dataset=orders&field=orders.amount',
+      label: 'Open the dataset',
+      to: '/semantic-models/sm-1/datasets?dataset=orders',
     });
     expect(treatmentTarget({ action: 'remap_field', params: {} }, column, { ...on, hasPermission: () => false }).missing).toBe('edit semantic models');
   });
