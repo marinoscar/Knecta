@@ -109,6 +109,7 @@ describe('ExaminationGate and examineElements', () => {
     expect(ctx.gate.stoppedBy).toBe('connection_lost');
     expect(first.findings.map((f) => f.subject.key)).toEqual(['q1']);
     expect(first.notChecked).toEqual({ connection_lost: 5 });
+    expect(first).toMatchObject({ judged: [], examined: [0] });
     expect(second).toMatchObject({ findings: [], notChecked: { connection_lost: 2 } });
   });
 

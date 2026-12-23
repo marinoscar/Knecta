@@ -57,6 +57,15 @@ describe('verdict and counts (OD.6)', () => {
     expect(verdictOf(emptyCounts(), noted('full_results_stale:1'))).toBe('needs_attention');
   });
 
+  it('takes the count of never checked elements for information (#627)', () => {
+    const noted = (...notes: string[]) => hasGap([{ ...layer('semantic_model', 'ok'), notes }], []);
+
+    expect(noted('stored_checks_not_run:12')).toBe(false);
+    expect(noted('stored_checks_not_run:12', 'full_results_stale')).toBe(false);
+    expect(noted('stored_checks_not_run:12', 'full_results_stale:2')).toBe(true);
+    expect(noted('stored_checks_not_run_too:12')).toBe(true);
+  });
+
   it('gives each layer the counts of its own open findings', () => {
     const results = layerResults(
       [{ ...layer('warehouse', 'issues'), notes: ['types_not_compared:2'] }, layer('semantic_model', 'ok')],

@@ -327,8 +327,8 @@ describeDoctorPg('Ontology Doctor acknowledgements on PostgreSQL (OD.11, #579)',
         const runId = await check();
         const { items } = await findings(runId);
         expect(items.map((f: any) => [f.code, f.severity])).toEqual([['table_unreadable', 'inconclusive']]);
-        // No note: the finding alone says what was not checked
-        expect((await runData(runId)).layers.flatMap((l: any) => l.notes ?? [])).toEqual([]);
+        // No note of a gap: the finding alone says what was not checked. The fixture stores no checks, which is no gap
+        expect((await runData(runId)).layers.flatMap((l: any) => l.notes ?? [])).toEqual([expect.stringMatching(/^stored_checks_not_run:\d+$/)]);
 
         await ack(items[0].fingerprint);
 

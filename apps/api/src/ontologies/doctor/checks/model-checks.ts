@@ -5,7 +5,7 @@
  */
 import { checkOssieDocument } from '../../../semantic-models/agent/osi/ossie-document';
 import { validateAndFixModel } from '../../../semantic-models/agent/validation/structural-validator';
-import { definitionOf, metricKey } from '../../../semantic-models/elements/element-document';
+import { definitionOf, extractElements, metricKey } from '../../../semantic-models/elements/element-document';
 import { fieldColumn } from '../../../semantic-models/regeneration/merge-regeneration';
 import { schemaTableOf } from '../../../semantic-models/regeneration/regeneration-types';
 import { CatalogResult, isHiddenColumn } from '../catalog-reader.service';
@@ -32,6 +32,9 @@ export interface ModelElementRow {
   reviewStatus: string;
   inModel: boolean;
 }
+
+/** Layer note `stored_checks_not_run:<n>`: relationships and metrics of the model that were not checked. Informative (`verdict.ts`). */
+export const STORED_CHECKS_NOT_RUN = 'stored_checks_not_run';
 
 export interface ModelCheckInput {
   /** The stored document; never changed. */
@@ -158,19 +161,38 @@ export function runModelChecks({ model, catalog, index, elements }: ModelCheckIn
     }
   }
 
-  // Checks that ran before and failed; their result is stored on the element
+  // Checks that ran before and did not pass; their result is stored on the element
+  const reported = new Set(findings.map((f) => `${f.subject.kind}:${f.subject.key}`));
   for (const e of elements) {
-    if (e.checkStatus !== 'failed' || !e.inModel || e.reviewStatus === 'rejected') continue;
+    if (!e.inModel || e.reviewStatus === 'rejected') continue;
     const evidence: DoctorEvidence = e.reasonCode ? { reason: e.reasonCode } : {};
+    if (e.checkStatus === 'inconclusive') {
+      // A finding above says more about the element than a check without a result
+      if (reported.has(`${e.kind}:${e.key}`)) continue;
+      if (e.kind === 'relationship') add('relationship_check_inconclusive', 'inconclusive', doctorSubject.relationship(e.key), evidence);
+      if (e.kind === 'metric') add('metric_check_inconclusive', 'inconclusive', doctorSubject.metric(e.key), evidence);
+    }
+    if (e.checkStatus !== 'failed') continue;
     if (e.kind === 'relationship') add('relationship_check_failed', 'degraded', doctorSubject.relationship(e.key), evidence);
     if (e.kind === 'metric') add('metric_check_failed', 'degraded', doctorSubject.metric(e.key), evidence);
   }
+
+  // Never checked: no element row, or one that was not checked since the element changed
+  const rows = new Map(elements.map((e) => [`${e.kind}:${e.key}`, e]));
+  const notRun = extractElements(model).filter(({ kind, key }) => {
+    if (kind !== 'relationship' && kind !== 'metric') return false;
+    const row = rows.get(`${kind}:${key}`);
+    return !row || (row.checkStatus === 'not_checked' && row.inModel && row.reviewStatus !== 'rejected');
+  }).length;
 
   const unread = index.unresolved.filter((u) => u.kind !== 'verified_query').length;
   return checkResult('semantic_model', findings, {
     checked: datasets.length + fields + named(def?.relationships).length + metricKeys.length - unread - notCompared,
     incomplete: notCompared > 0,
-    notes: notCompared > 0 ? [`computed_fields_not_compared:${notCompared}`] : [],
+    notes: [
+      ...(notCompared > 0 ? [`computed_fields_not_compared:${notCompared}`] : []),
+      ...(notRun > 0 ? [`${STORED_CHECKS_NOT_RUN}:${notRun}`] : []),
+    ],
   });
 }
 

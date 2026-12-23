@@ -480,6 +480,64 @@ describeDoctorPg('The full examination end to end (OD.10, #578)', () => {
     await expectNoLeak();
   });
 
+  // ─── Stored checks without a result (#627) ────────────────────────────────
+
+  it('reports a stored check without a result until an examination tested the element, and then only what that found', async () => {
+    const { sound } = await soundOntology();
+    const { relationships, metrics } = sound.semantic_model[0];
+    const [proved, emptied] = ['orders_to_stores', 'orders_to_customers'];
+    const measured = metrics[0].name;
+    expect(relationships.map((r: any) => r.name)).toEqual(expect.arrayContaining([proved, emptied]));
+    const element = (kind: string, key: string, reasonCode: string) => ({
+      semanticModelId: modelId, kind, key, checkStatus: 'inconclusive', reasonCode, inModel: true, origin: 'generated',
+    });
+    await prisma.semanticModelElement.createMany({
+      data: [element('relationship', proved, 'no_rows'), element('relationship', emptied, 'timeout'), element('metric', measured, 'dry_run_error')],
+    });
+    // The run of `soundOntology` tested another model, or this one before the checks were stored
+    await prisma.ontologyDoctorRun.deleteMany({ where: { ontologyId } });
+    const STORED = /_check_inconclusive$/;
+    const about = (r: Awaited<ReturnType<typeof examine>>) => r.lines(/./);
+
+    const first = await examine('quick');
+    expect(about(first)).toEqual([
+      `metric_check_inconclusive inconclusive ${measured}`,
+      `relationship_check_inconclusive inconclusive ${emptied}`,
+      `relationship_check_inconclusive inconclusive ${proved}`,
+    ]);
+    expect(first.find('relationship_check_inconclusive', proved)[0].evidence).toEqual({ reason: 'no_rows' });
+    expect(first.layer('semantic_model')).toMatchObject({
+      status: 'inconclusive',
+      notes: [`stored_checks_not_run:${relationships.length + metrics.length - 3}`],
+    });
+    expect(first.run.verdict).toBe('needs_attention');
+
+    // One relationship has nothing to join now, so its proof has no result either
+    await warehouse('ALTER TABLE knecta_bench.orders ALTER COLUMN customer_id DROP NOT NULL', 'UPDATE knecta_bench.orders SET customer_id = NULL');
+    overrideDoctor({ maxMetrics: 0 });
+    const capped = await examine('full');
+    expect(capped.lines(STORED)).toEqual([`metric_check_inconclusive inconclusive ${measured}`]);
+    expect((await examine('quick')).lines(STORED)).toEqual(capped.lines(STORED));
+
+    spies.pop()!.mockRestore();
+    const before = await untouched();
+    const full = await examine('full');
+    expect(about(full)).toEqual([`relationship_proof_inconclusive inconclusive ${emptied}`]);
+    expect(full.layer('semantic_model').notes).toBeUndefined();
+    const quick = await examine('quick');
+    expect(about(quick)).toEqual(about(full));
+    expect([quick.run.verdict, quick.layer('semantic_model').notes]).toEqual(['needs_attention', undefined]);
+    expect(await untouched()).toEqual(before);
+
+    // Checked again since: the examination passed this one, and has the last word on the other
+    await prisma.semanticModelElement.updateMany({ where: { kind: 'relationship' }, data: { reasonCode: 'query_failed' } });
+    expect(about(await examine('quick'))).toEqual([
+      `relationship_check_inconclusive inconclusive ${proved}`,
+      `relationship_proof_inconclusive inconclusive ${emptied}`,
+    ]);
+    await expectNoLeak();
+  });
+
   // ─── A change after the examination (#614) ────────────────────────────────
 
   /** An edit that concerns no finding, with the ontology built from it again. */
@@ -495,7 +553,8 @@ describeDoctorPg('The full examination end to end (OD.10, #578)', () => {
     await editUnrelated(ontology);
     const quick = await examine('quick');
 
-    expect(quick.layer('semantic_model').notes).toEqual(['full_results_stale']);
+    // No element of the fixture has a stored check
+    expect(quick.layer('semantic_model').notes).toEqual([expect.stringMatching(/^stored_checks_not_run:\d+$/), 'full_results_stale']);
     expect(quick.run.verdict).toBe('healthy');
   });
 
@@ -509,7 +568,10 @@ describeDoctorPg('The full examination end to end (OD.10, #578)', () => {
     const quick = await examine('quick');
 
     expect(quick.rows).toEqual([]);
-    expect(quick.layer('semantic_model')).toMatchObject({ status: 'inconclusive', notes: ['full_results_stale:1'] });
+    expect(quick.layer('semantic_model')).toMatchObject({
+      status: 'inconclusive',
+      notes: [expect.stringMatching(/^stored_checks_not_run:\d+$/), 'full_results_stale:1'],
+    });
     expect(quick.run.verdict).toBe('needs_attention');
   });
 

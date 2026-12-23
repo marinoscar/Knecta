@@ -60,8 +60,11 @@ function hasOrphans({ evidence }: RelationshipProof, warnPercent: number): boole
   return orphans > 0 && orphans * 100 >= warnPercent * fromRows;
 }
 
-/** `judged`: keys of the relationships the proof decided on, whichever way. */
-export async function runRelationshipProofs(ctx: FullCheckContext, input: RelationshipProofInput): Promise<FullCheckResult & { judged: string[] }> {
+/** Keys of relationships. `judged`: the proof decided on them, whichever way; `examined`: it ran, also without deciding. */
+export async function runRelationshipProofs(
+  ctx: FullCheckContext,
+  input: RelationshipProofInput,
+): Promise<FullCheckResult & { judged: string[]; examined: string[] }> {
   // A key that is only declared proves nothing about the rows: without it the proof counts them
   const datasets = documentDatasets(input.model).map((ds): OSIDataset => ({ ...ds, primary_key: undefined }));
   const { connectionId, databaseName } = ctx.warehouse;
@@ -100,5 +103,6 @@ export async function runRelationshipProofs(ctx: FullCheckContext, input: Relati
       return { finding: finding('relationship_proof_inconclusive', 'inconclusive', { reason, ...evidenceOf(proof) }), connectionFailed };
     },
   });
-  return { ...result, judged: result.judged.map((i) => elements[i].element.key) };
+  const keysAt = (positions: number[]) => positions.map((i) => elements[i].element.key);
+  return { ...result, judged: keysAt(result.judged), examined: keysAt(result.examined) };
 }

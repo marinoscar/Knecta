@@ -74,6 +74,25 @@ describe('server finding text', () => {
     }
   });
 
+  it('says that a stored check ended without a result, and what to do (#627)', () => {
+    const proof = { ...bare('relationship_check_inconclusive'), subject: doctorSubject.relationship('orders_to_customers'), evidence: { reason: 'no_rows' } };
+    expect(findingText(proof)).toEqual({
+      title: 'Relationship orders_to_customers could not be proved',
+      sentence: 'Its last check ended without a result, so it is not reported as healthy. No row of the source table has a value in the joined columns.',
+    });
+    expect(treatmentText({ action: 'review_relationship', params: {} }, proof)).toBe(
+      'Review the relationship: run its proof again, or keep it if you know the join is right.',
+    );
+    const metric = { ...bare('metric_check_inconclusive'), subject: doctorSubject.metric('orders::Revenue') };
+    expect(findingText(metric).title).toBe('Metric Revenue could not be checked');
+    expect(treatmentText({ action: 'edit_metric', params: {} }, metric)).toBe('Open the metric and check it again, or correct its formula.');
+  });
+
+  it('says how many elements were never checked (#627)', () => {
+    expect(server.layerNoteText('stored_checks_not_run:12')).toBe('12 relationships and metrics have never been checked. A full examination tests them.');
+    expect(server.layerNoteText('stored_checks_not_run:1')).toBe('1 relationship or metric has never been checked. A full examination tests it.');
+  });
+
   it('reads no layer note from the prototype', () => {
     expect(parseLayerNote('constructor')).toBeNull();
     expect(parseLayerNote('toString:1')).toBeNull();

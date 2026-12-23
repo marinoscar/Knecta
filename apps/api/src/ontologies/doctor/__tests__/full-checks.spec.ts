@@ -117,6 +117,7 @@ describe('runRelationshipProofs', () => {
     expect(lines(result.findings)).toEqual([`relationship_proof_inconclusive inconclusive ${PROVED}`]);
     expect(result.findings[0].evidence).toEqual({ reason });
     expect(result.layer).toEqual({ layer: 'semantic_model', status: 'inconclusive', checked: 0 });
+    expect(result).toMatchObject({ judged: [], examined: [PROVED] });
   });
 
   it('is inconclusive when the from table has no rows', async () => {

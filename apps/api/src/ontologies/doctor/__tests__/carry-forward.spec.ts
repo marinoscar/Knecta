@@ -1,5 +1,5 @@
 /** OD.10 (#578): which findings of the last full examination a quick check-up keeps. */
-import { carryForward, FULL_RESULTS_STALE, relationshipsJudgedByFullRun, type CarryForwardInput, type StoredFinding } from '../carry-forward';
+import { carryForward, FULL_RESULTS_STALE, inconclusiveChecksReplaced, relationshipsJudgedByFullRun, type CarryForwardInput, type StoredFinding } from '../carry-forward';
 import { emptyAffects, type DoctorFindingCode, type DoctorSubject, doctorSubject } from '../doctor.types';
 import { doctorFixture, VERIFIED_QUERY_IDS } from './doctor-fixture';
 
@@ -160,5 +160,41 @@ describe('relationshipsJudgedByFullRun', () => {
 
   it('counts from the end of the run when its start is not known', () => {
     expect(judged([row('a', after), row('b', new Date(finishedAt.getTime() + 1))], [], { fullRun })).toEqual(['a']);
+  });
+});
+
+describe('inconclusiveChecksReplaced (#627)', () => {
+  const startedAt = new Date('2026-12-01T09:50:00Z');
+  const before = new Date(startedAt.getTime() - 1);
+  const after = new Date(startedAt.getTime() + 1);
+
+  describe.each([
+    ['relationship', 'relationship_check_inconclusive', 'relationship_proof_inconclusive', 'relationship_proof_failed'],
+    ['metric', 'metric_check_inconclusive', 'metric_dry_run_inconclusive', 'metric_dry_run_failed'],
+  ] as const)('of a %s', (kind, code, undecided, failed) => {
+    const about = (c: DoctorFindingCode, key: string) => stored(c, doctorSubject[kind](key));
+    const row = (key: string, updatedAt = before) => ({ kind: kind as string, key, updatedAt });
+    const replaced = (elements: ReturnType<typeof row>[], findings: StoredFinding[] = [], over: object = {}) => [
+      ...inconclusiveChecksReplaced({ fullRun: { ...fullRun, startedAt }, findings, modelHash: 'hash-1', elements, ...over })[code],
+    ];
+
+    it('replaces nothing without a full run or when the model changed since', () => {
+      expect(replaced([row('a')], [], { fullRun: null })).toEqual([]);
+      expect(replaced([row('a')], [], { modelHash: 'hash-2' })).toEqual([]);
+    });
+
+    it('replaces the check of every element that was tested, also without a result, and keeps the one that was not reached', () => {
+      expect(replaced([row('passed'), row('undecided'), row('left')], [about(undecided, 'undecided'), about(code, 'left')])).toEqual(['passed', 'undecided']);
+    });
+
+    it('lets a check stored after the run started count again only where the run found nothing', () => {
+      const elements = [row('passed', after), row('undecided', after), row('failed', after)];
+      expect(replaced(elements, [about(undecided, 'undecided'), about(failed, 'failed')])).toEqual(['undecided', 'failed']);
+    });
+
+    it('leaves the other kind alone', () => {
+      const other = kind === 'metric' ? 'relationship' : 'metric';
+      expect(replaced([{ ...row('a'), kind: other }])).toEqual([]);
+    });
   });
 });

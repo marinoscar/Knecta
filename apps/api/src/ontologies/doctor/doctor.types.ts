@@ -44,6 +44,8 @@ export type DoctorFindingCode =
   | 'computed_field_unresolved'
   | 'relationship_check_failed'
   | 'metric_check_failed'
+  | 'relationship_check_inconclusive'
+  | 'metric_check_inconclusive'
   // Quick check-up: business ontology
   | 'ontology_not_ready'
   | 'ontology_out_of_date'
@@ -91,6 +93,8 @@ export const FINDING_CATALOGUE: Readonly<Record<DoctorFindingCode, FindingCatalo
   computed_field_unresolved: { layer: 'semantic_model', defaultSeverity: 'breaking', tier: 'quick' },
   relationship_check_failed: { layer: 'semantic_model', defaultSeverity: 'degraded', tier: 'quick' },
   metric_check_failed: { layer: 'semantic_model', defaultSeverity: 'degraded', tier: 'quick' },
+  relationship_check_inconclusive: { layer: 'semantic_model', defaultSeverity: 'inconclusive', tier: 'quick' },
+  metric_check_inconclusive: { layer: 'semantic_model', defaultSeverity: 'inconclusive', tier: 'quick' },
 
   ontology_not_ready: { layer: 'business_ontology', defaultSeverity: 'breaking', tier: 'quick' },
   ontology_out_of_date: { layer: 'business_ontology', defaultSeverity: 'degraded', tier: 'quick' },

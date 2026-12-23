@@ -38,7 +38,12 @@ export function countAffectedConcepts(open: readonly Pick<RawFinding, 'concepts'
  */
 const INFORMATIVE_NOTES: ReadonlySet<string> = new Set(['full_results_stale']);
 
-const hasGapNote = ({ notes = [] }: DoctorLayerSummary): boolean => notes.some((note) => !INFORMATIVE_NOTES.has(note));
+/** Informative with any count: `stored_checks_not_run:<n>` says what a full examination would add. */
+const INFORMATIVE_COUNT = /^stored_checks_not_run:\d+$/;
+
+/** True when a note of the layer says that something in it was not examined. */
+export const hasGapNote = ({ notes = [] }: Pick<DoctorLayerSummary, 'notes'>): boolean =>
+  notes.some((note) => !INFORMATIVE_NOTES.has(note) && !INFORMATIVE_COUNT.test(note));
 
 /**
  * True when something could not be checked. Pass every finding, folded and

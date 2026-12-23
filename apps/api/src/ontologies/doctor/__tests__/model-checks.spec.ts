@@ -116,7 +116,7 @@ describe('runModelChecks', () => {
     const result = await check(input, options);
     expect(result.findings).toEqual([]);
     expect(result.layer.status).toBe('inconclusive');
-    expect(result.layer.notes).toEqual(['computed_fields_not_compared:1']);
+    expect(result.layer.notes).toEqual(['computed_fields_not_compared:1', 'stored_checks_not_run:6']);
   });
 
   it('keeps only the code of an unresolved reason, never the parser text', async () => {
@@ -147,6 +147,46 @@ describe('runModelChecks', () => {
     ]);
     expect(result.findings[1].evidence).toEqual({ reason: 'join_empty' });
     expect(result.layer.status).toBe('issues');
+  });
+
+  /** A row that passed for every relationship and metric of the fixture; `over` changes some by key. */
+  const allChecked = (over: Record<string, Partial<ModelElementRow>> = {}) =>
+    [
+      ...['customers_to_sales_regions', 'orders_to_customers', 'shipments_to_orders', 'invoices_to_orders'].map((key) => ['relationship', key]),
+      ...['Revenue by region', 'Customers per region'].map((key) => ['metric', key]),
+    ].map(([kind, key]) => element(kind, key, { checkStatus: 'passed', ...over[key] }));
+
+  it('raises the stored checks without a result of in-model, not rejected elements, with the reason code only (#627)', async () => {
+    const inconclusive = { checkStatus: 'inconclusive' };
+    const result = await check(doctorFixture(), {
+      elements: allChecked({
+        orders_to_customers: { ...inconclusive, reasonCode: 'no_rows' },
+        shipments_to_orders: { ...inconclusive, reviewStatus: 'rejected' },
+        invoices_to_orders: { ...inconclusive, inModel: false },
+        'Revenue by region': { ...inconclusive, reviewStatus: 'needs_review' },
+      }),
+    });
+    expect(lines(result.findings)).toEqual([
+      'metric_check_inconclusive inconclusive Revenue by region',
+      'relationship_check_inconclusive inconclusive orders_to_customers',
+    ]);
+    expect(result.findings.map((f) => f.evidence)).toEqual([{}, { reason: 'no_rows' }]);
+    expect(result.layer.status).toBe('inconclusive');
+    expect(result.layer.notes).toBeUndefined();
+  });
+
+  it('adds no stored check without a result to an element that has a finding already', async () => {
+    const input = doctorFixture((i) => i.model.semantic_model[0].metrics!.push(metric('Ghost', 'SUM(orders.vanished)')));
+    const result = await check(input, { elements: [...allChecked(), element('metric', 'Ghost', { checkStatus: 'inconclusive', reasonCode: 'dry_run_error' })] });
+    expect(lines(result.findings)).toEqual(['metric_unresolved breaking Ghost']);
+  });
+
+  it('counts what was never checked in a note and stays ok (#627)', async () => {
+    const all = allChecked({ orders_to_customers: { checkStatus: 'not_checked' } });
+    expect((await check(doctorFixture(), { elements: all })).layer).toMatchObject({ status: 'ok', notes: ['stored_checks_not_run:1'] });
+    // No row counts too: a model from before the checks existed
+    expect((await check(doctorFixture(), { elements: all.slice(0, 4) })).layer).toMatchObject({ status: 'ok', notes: ['stored_checks_not_run:3'] });
+    expect((await check(doctorFixture(), { elements: allChecked() })).layer.notes).toBeUndefined();
   });
 
   it('never changes the stored model, although the validator repairs its copy', async () => {

@@ -282,6 +282,8 @@ const EVIDENCE: Readonly<Record<DoctorFindingCode, Rules>> = {
   computed_field_unresolved: UNRESOLVED,
   relationship_check_failed: { reason },
   metric_check_failed: { reason },
+  relationship_check_inconclusive: { reason },
+  metric_check_inconclusive: { reason },
 
   ontology_not_ready: {},
   ontology_out_of_date: {},
