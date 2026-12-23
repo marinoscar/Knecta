@@ -21,6 +21,7 @@ import { BusinessSlicesService } from './business/business-slices.service';
 import { BusinessSearchService } from './business/business-search.service';
 import { DomainSuggestionService } from './business/domain-suggestion.service';
 import { StarterQuestionsService } from './suggestions/starter-questions.service';
+import { DoctorInputsService } from './doctor/doctor-inputs.service';
 import { CatalogReader } from './doctor/catalog-reader.service';
 
 // VerifiedQueriesService is deliberately not exported (DA2.15): only its
@@ -50,6 +51,8 @@ import { CatalogReader } from './doctor/catalog-reader.service';
     BusinessSlicesService,
     BusinessSearchService,
     DomainSuggestionService,
+    // What the Ontology Doctor's checks read from PostgreSQL (OD.5, #573); reads only
+    DoctorInputsService,
     // The live catalog of a model's tables, for the Ontology Doctor (OD.4, #572)
     CatalogReader,
   ],
