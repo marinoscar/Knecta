@@ -1,0 +1,167 @@
+import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
+import { api, ApiError } from '../../../../services/api';
+import { createContextDraft, draftOfText, type ContextDraft } from '../contextDraft';
+import { MEASURE_DELAY_MS, useContextMeasure, type MeasureScope } from '../useContextMeasure';
+
+const answer = (over: Record<string, unknown> = {}) => ({
+  characters: 5,
+  tokensEstimate: 2,
+  estimateMethod: 'characters_per_4',
+  modelWindowTokens: 1000,
+  share: 0.002,
+  fitsOneCall: true,
+  perRunCalls: null,
+  perRunTokensEstimate: null,
+  ...over,
+});
+
+let post: MockInstance;
+/** Requests that have not been answered yet. */
+let open: { body: { parts: { text: string }[] }; resolve: (v: unknown) => void; reject: (e: unknown) => void }[] = [];
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  open = [];
+  post = vi.spyOn(api, 'post').mockImplementation(((_url: string, body: never) => new Promise((resolve, reject) => open.push({ body, resolve, reject }))) as never);
+});
+afterEach(() => {
+  post.mockRestore();
+  vi.useRealTimers();
+});
+
+const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+const reply = (i: number, over?: Record<string, unknown>) => act(async () => open[i].resolve(answer(over)));
+const refuse = (i: number, err: unknown) => act(async () => open[i].reject(err));
+const type = (draft: ContextDraft, text: string) => act(() => draft.setText(text));
+const hook = (draft: ContextDraft, scope?: MeasureScope) => renderHook(() => useContextMeasure(draft, scope));
+
+describe('measuring a context', () => {
+  it('asks nothing for an empty context', async () => {
+    const { result } = hook(createContextDraft());
+    await wait(5000);
+    expect(post).not.toHaveBeenCalled();
+    expect(result.current).toMatchObject({ status: 'empty', measure: null, over: false });
+  });
+
+  it('asks once when typing rests, never per key stroke', async () => {
+    const draft = createContextDraft();
+    let renders = 0;
+    const { result } = renderHook(() => {
+      renders += 1;
+      return useContextMeasure(draft, { tables: 2, columns: 30 });
+    });
+    for (const text of ['A', 'Am', 'Amo', 'Amou', 'Amoun', 'Amount']) {
+      await type(draft, text);
+      await wait(MEASURE_DELAY_MS - 1);
+    }
+    expect(post).not.toHaveBeenCalled();
+    const rendersWhileTyping = renders;
+    await type(draft, 'Amounts');
+    expect(renders).toBeLessThanOrEqual(rendersWhileTyping + 1);
+    await wait(MEASURE_DELAY_MS);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith('/semantic-models/context/measure', { parts: [{ kind: 'text', title: '', text: 'Amounts' }], tables: 2, columns: 30 });
+    expect(result.current.status).toBe('measuring');
+    await reply(0);
+    expect(result.current).toMatchObject({ status: 'measured', measure: answer(), over: false });
+  });
+
+  it('waits longer before it sends a large text', async () => {
+    const draft = createContextDraft();
+    hook(draft);
+    await type(draft, 'a'.repeat(200_001));
+    await wait(1999);
+    expect(post).not.toHaveBeenCalled();
+    await wait(1);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps one request at a time and then asks about what is written now', async () => {
+    const draft = draftOfText('first');
+    const { result } = hook(draft);
+    expect(post).toHaveBeenCalledTimes(1);
+    await type(draft, 'second');
+    await wait(MEASURE_DELAY_MS);
+    await type(draft, 'third');
+    await wait(MEASURE_DELAY_MS);
+    expect(post).toHaveBeenCalledTimes(1);
+    await reply(0);
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(open[1].body.parts[0].text).toBe('third');
+    expect(result.current.status).toBe('measuring');
+    await reply(1, { tokensEstimate: 9 });
+    expect(result.current).toMatchObject({ status: 'measured', measure: { tokensEstimate: 9 } });
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it('settle answers only for the text as it is written now', async () => {
+    const draft = draftOfText('first');
+    const { result } = hook(draft);
+    await type(draft, 'second');
+    let settled: unknown;
+    await act(async () => void result.current.settle().then((s) => (settled = s)));
+    await reply(0);
+    expect(settled).toBeUndefined();
+    await reply(1, { fitsOneCall: false });
+    expect(settled).toMatchObject({ status: 'measured', measure: { fitsOneCall: false } });
+    expect(result.current.over).toBe(true);
+  });
+
+  it('asks again when the tables change, and not again for the same text after a remount', async () => {
+    const draft = draftOfText('text');
+    const first = renderHook(({ columns }) => useContextMeasure(draft, { tables: 1, columns }), { initialProps: { columns: 3 } });
+    await reply(0);
+    first.rerender({ columns: 4 });
+    expect(post).toHaveBeenCalledTimes(2);
+    await reply(1);
+    first.unmount();
+    const again = hook(draft, { tables: 1, columns: 4 });
+    expect(again.result.current.status).toBe('measured');
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['a server failure', new ApiError('boom', 500), 'The size of the context could not be checked. You can go on: the run checks it before it starts.'],
+    ['a network failure', new TypeError('failed to fetch'), 'The size of the context could not be checked. You can go on: the run checks it before it starts.'],
+    ['400', new ApiError('bad', 400), 'The context holds a character that cannot be stored (a NUL, or half of a character pair). Saving will be refused until it is removed.'],
+  ])('does not block after %s, says so, and can ask again', async (_name, error, words) => {
+    const { result } = hook(draftOfText('text'));
+    await refuse(0, error);
+    expect(result.current).toMatchObject({ status: 'failed', error: words, over: false });
+    await wait(60_000);
+    expect(post).toHaveBeenCalledTimes(1);
+    await act(async () => void result.current.retry());
+    await reply(1);
+    expect(result.current).toMatchObject({ status: 'measured', error: null });
+  });
+
+  it.each([
+    ['as long as the answer says', { retryAfterSeconds: 7 }, 7000],
+    ['30 seconds when it does not say', undefined, 30_000],
+  ])('after a 429 waits %s, then asks again by itself', async (_name, details, ms) => {
+    const { result } = hook(draftOfText('text'));
+    await refuse(0, new ApiError('slow down', 429, 'TOO_MANY_REQUESTS', details));
+    expect(result.current).toMatchObject({ status: 'failed', error: 'Too many size checks in a short time. The size is checked again in a moment.' });
+    await wait(ms - 1);
+    expect(post).toHaveBeenCalledTimes(1);
+    await wait(1);
+    expect(post).toHaveBeenCalledTimes(2);
+    await reply(1);
+    expect(result.current.status).toBe('measured');
+  });
+
+  it('stops asking once it is gone', async () => {
+    const { unmount } = hook(draftOfText('text'));
+    await refuse(0, new ApiError('slow down', 429, undefined, { retryAfterSeconds: 1 }));
+    unmount();
+    await wait(60_000);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not block when the window of the model is not known', async () => {
+    const { result } = hook(draftOfText('text'));
+    await reply(0, { modelWindowTokens: null, share: null, fitsOneCall: null });
+    expect(result.current).toMatchObject({ status: 'measured', over: false });
+  });
+});

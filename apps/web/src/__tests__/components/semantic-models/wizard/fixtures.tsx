@@ -65,6 +65,9 @@ export interface CatalogLog {
   columns: URLSearchParams[];
   runs: unknown[];
   tests: string[];
+  /** Bodies of size checks, and names searched for by the name check. */
+  measures: unknown[];
+  nameChecks: string[];
 }
 
 export const ok = (data: unknown, status = 200) => HttpResponse.json({ data }, { status });
@@ -107,12 +110,28 @@ export interface FakeOptions {
   connections?: FakeConnection[];
   imports?: { id: string; connectionId: string }[];
   columnsPerCall?: number;
+  /** Names of the models that exist. */
+  modelNames?: string[];
+  /** What differs from a small context that fits. */
+  measure?: Record<string, unknown>;
 }
+
+export const measureAnswer = (over: Record<string, unknown> = {}) => ({
+  characters: 40,
+  tokensEstimate: 10,
+  estimateMethod: 'characters_per_4',
+  modelWindowTokens: 200000,
+  share: 0.00005,
+  fitsOneCall: true,
+  perRunCalls: null,
+  perRunTokensEstimate: null,
+  ...over,
+});
 
 /** Installs the catalog (and the other endpoints the wizard asks) and returns what gets asked. */
 export function serveCatalog(options: FakeOptions = {}): CatalogLog {
   const connections = options.connections ?? [WAREHOUSE];
-  const log: CatalogLog = { connections: 0, tree: [], tables: [], resolve: [], columns: [], runs: [], tests: [] };
+  const log: CatalogLog = { connections: 0, tree: [], tables: [], resolve: [], columns: [], runs: [], tests: [], measures: [], nameChecks: [] };
   const handlers: HttpHandler[] = [
     http.get('*/api/catalog/connections', () => {
       log.connections += 1;
@@ -172,6 +191,15 @@ export function serveCatalog(options: FakeOptions = {}): CatalogLog {
     http.post('*/api/connections/:id/test', ({ params }) => {
       log.tests.push(String(params.id));
       return ok({ success: true, message: 'Connection successful', latencyMs: 4 });
+    }),
+    http.get('*/api/semantic-models', ({ request }) => {
+      log.nameChecks.push(new URL(request.url).searchParams.get('search') ?? '');
+      const items = (options.modelNames ?? []).map((name, i) => ({ id: `m-${i}`, name }));
+      return ok({ items, total: items.length, page: 1, pageSize: 100, totalPages: 1 });
+    }),
+    http.post('*/api/semantic-models/context/measure', async ({ request }) => {
+      log.measures.push(await request.json());
+      return ok(measureAnswer(options.measure));
     }),
     http.post('*/api/semantic-models/runs', async ({ request }) => {
       log.runs.push(await request.json());
@@ -259,6 +287,11 @@ export async function openWarehouse() {
 export const selectedCount = () => screen.getByRole('heading', { name: 'Selected' }).parentElement!.textContent!.replace('Selected', '');
 
 export const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+/** From step 2 to the review; Next waits for the name and size checks. */
+export async function goToGenerate() {
+  fireEvent.click(screen.getByRole('button', { name: 'Next: generate' }));
+  await screen.findByRole('heading', { name: 'Review and Generate' });
+}
 export const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 
 /** The newest of what was asked. */
