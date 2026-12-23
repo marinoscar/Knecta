@@ -689,9 +689,49 @@ const SM_LIVE_RUN = smRun('r-live', 3, {
   progress: { currentStep: 'describe_datasets', currentStepLabel: 'Describing Datasets', completedTables: 5, totalTables: 13, percentComplete: 40, failedTables: [], tokensUsed: { prompt: 64200, completion: 11800, total: 76000 } },
 });
 const SM_ALL_RUNS = [SM_LIVE_RUN, ...SM_RUNS, smRun('r-failed', 60 * 30, { semanticModelId: null, name: 'Inventory snapshot', status: 'failed', errorMessage: 'The generated model has 1 fatal issue(s) and was not saved', report: { ...SM_REPORT, outcome: 'failed' } })];
-// The wizard (SMQ.14 search box): databases, schemas and tables of the Snowflake connection.
-const WIZ_TABLES = ['ORDERS', 'ORDER_LINES', 'ORDER_RETURNS', 'CUSTOMERS', 'CUSTOMER_SEGMENTS', 'PRODUCTS', 'STORES', 'REGIONS', 'INVENTORY_SNAPSHOTS', 'PROMOTIONS']
-  .map((name, i) => ({ name, schema: 'SALES', database: 'ANALYTICS', type: 'TABLE', rowCountEstimate: [1_204_331, 4_871_002, 81_220, 92_410, 12, 3_420, 214, 9, 2_660_140, 310][i] }));
+// #641: the catalog of the wizard's table step (docs/ux/mocks/semantic-model-connections/01-choose-tables.png):
+// five connections, their databases and schemas, and the tables of a few of them.
+const catConnection = (id, name, dbType, databaseName, extra = {}) => ({ id, name, dbType, kind: dbType === 's3' ? 'files' : 'warehouse', databaseName, capabilities: { discovery: true }, lastTestedAt: ago(42), ...extra });
+const CAT_CONNECTIONS = [
+  catConnection('w-1', 'Ventas Warehouse', 'snowflake', null),
+  catConnection('w-2', 'Operaciones', 'postgresql', null),
+  catConnection('w-3', 'Lago de datos', 's3', 'ventas-raw'),
+  catConnection('w-4', 'Finanzas', 'sqlserver', null),
+  catConnection('w-5', 'Lakehouse', 'databricks', null, { capabilities: { discovery: false } }),
+];
+const CAT_TREE = {
+  'w-1': { ANALYTICS: { FINANCE: 61, MARKETING: 313, SALES: 38 }, RAW: { LANDING: 655 } },
+  'w-2': { crm: { public: 88 }, erp: { audit: 52, public: 143 }, reporting: { public: 41 } },
+  'w-3': { 'ventas-raw': { _root: 4, pedidos: 9 } },
+  'w-4': { gl: { dbo: 197 } },
+};
+const catTable = (connectionId, database, schema, name, type, rowCountEstimate, columnCount, comment) => ({
+  connectionId, connectionName: CAT_CONNECTIONS.find((c) => c.id === connectionId).name, dbType: CAT_CONNECTIONS.find((c) => c.id === connectionId).dbType,
+  database, schema, name, type, ...(rowCountEstimate === null ? {} : { rowCountEstimate }), ...(columnCount === null ? {} : { columnCount }), ...(comment ? { comment } : {}),
+});
+const CAT_TABLES = [
+  catTable('w-1', 'ANALYTICS', 'SALES', 'ORDERS', 'table', 1_204_331, 24, 'One row per confirmed order, web and stores'),
+  catTable('w-1', 'ANALYTICS', 'SALES', 'ORDER_LINES', 'table', 4_871_002, 18, 'Products and quantities of each order'),
+  catTable('w-1', 'ANALYTICS', 'SALES', 'ORDER_RETURNS', 'table', 81_220, 12, 'Returned lines with the reason and the refund'),
+  catTable('w-1', 'ANALYTICS', 'SALES', 'V_ORDER_SUMMARY', 'view', null, 15, 'Orders with customer, store and totals'),
+  catTable('w-2', 'erp', 'public', 'order_status_history', 'table', 2_140_880, 7),
+  catTable('w-2', 'erp', 'public', 'purchase_orders', 'table', 312_440, 31, 'Orders placed with suppliers'),
+  catTable('w-3', 'ventas-raw', 'pedidos', 'orders_2025', 'files', null, 22),
+  ...['CUSTOMERS', 'CUSTOMER_SEGMENTS', 'PRODUCTS', 'PROMOTIONS', 'REGIONS', 'STORES'].map((name, i) => catTable('w-1', 'ANALYTICS', 'SALES', name, 'table', [92_410, 12, 3_420, 310, 9, 214][i], [28, 6, 21, 11, 5, 14][i])),
+];
+const CAT_COLUMNS = [['ORDER_ID', 'NUMBER(38,0)', 'Order number', true], ['CUSTOMER_ID', 'NUMBER(38,0)', 'Customer who placed the order'], ['STORE_ID', 'NUMBER(38,0)', null], ['ORDERED_AT', 'TIMESTAMP_NTZ', 'When the order was confirmed'], ['STATUS', 'VARCHAR(20)', 'Confirmed, shipped, delivered or cancelled'], ['TOTAL_AMOUNT', 'NUMBER(14,2)', 'Total with tax, in US dollars']]
+  .map(([name, nativeType, comment, isPrimaryKey = false], i) => ({ name, dataType: nativeType, nativeType, isNullable: i > 1, isPrimaryKey, ...(comment ? { comment } : {}) }));
+function catalogTables(q) {
+  const ids = q.getAll('connectionIds');
+  const word = (q.get('q') ?? '').toLowerCase();
+  const items = CAT_TABLES.filter((t) => ids.includes(t.connectionId) && t.name.toLowerCase().includes(word) && ['database', 'schema', 'type'].every((k) => !q.get(k) || t[k] === q.get(k)));
+  return { items, total: items.length, page: 1, pageSize: 50, partial: [] };
+}
+function catalogTree(id, q) {
+  const tree = CAT_TREE[id] ?? {};
+  const database = q.get('database');
+  return database ? { database, schemas: Object.entries(tree[database] ?? {}).map(([name, tableCount]) => ({ name, tableCount })) } : { databases: Object.keys(tree).map((name) => ({ name })) };
+}
 // The run view (AgentLog) of a new run: still going, so Cancel shows.
 const RUN_STREAM_EVENTS = [
   { type: 'run_start' },
@@ -1237,7 +1277,7 @@ const systemSettings = {
   auth: { password: { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 } },
   agents: {},
   // Semantic models card (SMQ.21, #484): the domain suggestion, as the API defaults it.
-  semanticModel: { domains: { enabled: true, max: 12 } },
+  semanticModel: { domains: { enabled: true, max: 12 }, describe: { columnsPerCall: 40 } },
   // Ontology Doctor card (OD.13, #581), as the API defaults it.
   ontologyDoctor: {
     enabled: true, schedule: { enabled: true, quickTimeUtc: '06:00', fullWeekday: 0, fullTimeUtc: '02:00' }, quick: { timeoutSeconds: 120 },
@@ -1683,27 +1723,40 @@ const YAML_PROBLEM = {
 };
 
 /** Misspell the role of Customer.belongs_to in the YAML editor (BO.11 edit shot). */
-/** SMQ.14: the wizard up to its table step (Production warehouse, ANALYTICS), searching the tables. */
-async function wizardToTables(p, search) {
-  await p.getByRole('combobox').first().click();
-  await p.getByRole('option', { name: /Production warehouse/ }).click();
-  await p.getByRole('button', { name: 'Next' }).click();
-  await p.getByRole('combobox').first().click();
-  await p.getByRole('option', { name: 'ANALYTICS' }).click();
-  await p.getByRole('button', { name: 'Next' }).click();
-  await p.getByText('ORDERS', { exact: true }).waitFor();
-  if (search) {
-    await p.getByRole('searchbox', { name: 'Search tables' }).fill(search);
-    await p.waitForTimeout(300);
-  }
+/** #641: the wizard's table step with three connections open, tables of two ticked, and a search over the three. */
+async function wizardToTables(p, vp, { tick = ['CUSTOMERS', 'CUSTOMER_SEGMENTS', 'PRODUCTS', 'PROMOTIONS', 'REGIONS', 'STORES'], tickFound = ['ORDERS', 'ORDER_LINES', 'ORDER_RETURNS', 'purchase_orders', 'order_status_history'] } = {}) {
+  const tab = async (name) => vp === 'phone' && p.getByRole('tab', { name }).click();
+  const node = (name) => p.getByRole('treeitem', { name });
+  const select = (name) => p.getByRole('checkbox', { name: new RegExp(`^Select ${name},`) }).check();
+  await node(/^Operaciones/).click();
+  await node(/^erp/).click();
+  await node(/^Lago de datos/).click();
+  await node(/^Ventas Warehouse/).click();
+  await node(/^ANALYTICS/).click();
+  await node(/^SALES/).click();
+  await tab('Tables');
+  for (const name of tick) await select(name);
+  await p.getByRole('button', { name: /^Searching in/ }).press('Delete');
+  await p.getByRole('textbox', { name: 'Search tables' }).fill('order');
+  await p.getByText('orders_2025').waitFor();
+  await p.waitForTimeout(500);
+  for (const name of tickFound) await select(name);
+  await p.waitForTimeout(500);
 }
 
-/** SMQ.14: start a run from the wizard; the stream stays open mid-run, so the run view shows Cancel. */
-async function startWizardRun(p) {
-  await wizardToTables(p, 'order');
-  await p.getByRole('button', { name: 'Select All' }).click();
-  await p.getByRole('button', { name: 'Next' }).click();
-  await p.getByRole('textbox', { name: /Model Name/ }).fill('Sales orders');
+/** #641: step 2, filled in. */
+async function wizardToContext(p, vp) {
+  await wizardToTables(p, vp);
+  await p.getByRole('button', { name: /^Next(:|$)/ }).click();
+  await p.getByRole('textbox', { name: /Model Name/ }).fill('Ventas y operaciones');
+  await p.getByRole('textbox', { name: /Generation context/ }).fill('Retail sales in Central America, for the commercial team. An order counts as a sale once it is confirmed. Amounts are in US dollars.');
+  await p.waitForTimeout(400);
+}
+
+/** Start a run from the wizard; the stream stays open mid-run, so the run view shows Cancel. */
+async function startWizardRun(p, vp) {
+  await wizardToContext(p, vp);
+  await p.getByRole('button', { name: /^Next(:|$)/ }).click();
   await p.getByRole('button', { name: 'Start Agent' }).click();
   await p.getByRole('button', { name: 'Cancel run' }).waitFor();
   await p.waitForTimeout(600);
@@ -1915,9 +1968,10 @@ function respond(method, path) {
     [/^\/semantic-models\/runs\/([^/]+)\/traces$/, () => ({ data: [] })],
     [/^\/semantic-models\/runs\/([^/]+)$/, (m) => SM_ALL_RUNS.find((r) => r.id === m[1]) ?? SM_LIVE_RUN],
     [/^\/semantic-models\/([^/]+)\/runs$/, (m) => (m[1] === 'm-1' ? SM_RUNS : [])],
-    [/^\/connections\/([^/]+)\/databases$/, () => [{ name: 'ANALYTICS' }, { name: 'MARKETING' }]],
-    [/^\/connections\/([^/]+)\/databases\/([^/]+)\/schemas$/, () => [{ name: 'SALES', database: 'ANALYTICS' }]],
-    [/^\/connections\/([^/]+)\/databases\/([^/]+)\/schemas\/([^/]+)\/tables$/, () => WIZ_TABLES],
+    [/^\/catalog\/connections$/, () => CAT_CONNECTIONS],
+    [/^\/catalog\/connections\/([^/]+)\/tree$/, (m) => catalogTree(m[1], q)],
+    [/^\/catalog\/tables$/, () => catalogTables(q)],
+    [/^\/catalog\/tables\/columns$/, () => CAT_COLUMNS],
     [/^\/semantic-models\/([^/]+)\/yaml$/, () => ({ yaml: 'semantic_model:\n  - name: Sales and customers\n', name: 'sales' })],
     [/^\/semantic-models\/([^/]+)\/elements\/summary$/, () => SM_SUMMARY],
     [/^\/semantic-models\/([^/]+)\/elements$/, () => smElements(q)],
@@ -2095,7 +2149,26 @@ const SHOTS = [
   { name: 'semantic-model-run-report-regeneration', path: '/semantic-models/m-1/run-report?run=r-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'semantic-model-run-live', path: '/semantic-models/runs/r-live', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200 },
   { name: 'semantic-model-runs', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, action: async (p) => { await p.getByRole('tab', { name: 'Runs' }).click(); await p.waitForTimeout(800); } },
-  { name: 'semantic-model-wizard-tables', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: (p) => wizardToTables(p, 'order') },
+  // #641: the wizard. Choose tables (mock 01) over several connections, its tabs on a phone, the columns of a table, then name and context.
+  { name: 'semantic-model-wizard-tables', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: wizardToTables },
+  { name: 'semantic-model-wizard-browse', path: '/semantic-models/new', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: async (p, vp) => { await wizardToTables(p, vp); await p.getByRole('tab', { name: 'Browse' }).click(); await p.waitForTimeout(400); } },
+  { name: 'semantic-model-wizard-selected', path: '/semantic-models/new', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: async (p, vp) => { await wizardToTables(p, vp); await p.getByRole('tab', { name: /^Selected/ }).click(); await p.waitForTimeout(400); } },
+  { name: 'semantic-model-wizard-columns', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, action: async (p, vp) => { await wizardToTables(p, vp); await p.getByRole('button', { name: 'Show the columns of ORDERS', exact: true }).click(); await p.getByText('ORDERED_AT').waitFor(); await p.waitForTimeout(500); } },
+  // One connection answers in part, one was never tested, and a table's columns are not known.
+  {
+    name: 'semantic-model-wizard-partial', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000,
+    mock: (method, pathname) => (pathname.endsWith('/catalog/tables') ? { status: 200, json: { data: { ...catalogTables(new URLSearchParams('q=order&connectionIds=w-1&connectionIds=w-3')), partial: [{ connectionId: 'w-2', reason: 'timeout' }, { connectionId: 'w-3', reason: 'permission_denied' }] } } }
+      : pathname.endsWith('/catalog/connections') ? { status: 200, json: { data: CAT_CONNECTIONS.map((c) => (c.id === 'w-1' ? { ...c, lastTestedAt: null } : c)) } } : undefined),
+    action: async (p, vp) => {
+      if (vp === 'phone') await p.getByRole('tab', { name: 'Tables' }).click();
+      await p.getByRole('switch', { name: 'Search all connections' }).or(p.getByRole('checkbox', { name: 'Search all connections' })).check();
+      await p.getByRole('textbox', { name: 'Search tables' }).fill('order');
+      await p.getByRole('checkbox', { name: /^Select ORDERS,/ }).check();
+      await p.getByRole('checkbox', { name: /^Select ORDER_LINES,/ }).check();
+      await p.waitForTimeout(600);
+    },
+  },
+  { name: 'semantic-model-wizard-context', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, action: wizardToContext },
   { name: 'semantic-model-run-view', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: startWizardRun },
   { name: 'semantic-model-datasets', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', phonePath: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
   // #626: on a phone the list of datasets, with Add dataset, is a screen of its own
