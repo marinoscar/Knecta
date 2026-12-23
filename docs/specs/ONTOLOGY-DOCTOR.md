@@ -310,7 +310,7 @@ The pill bar reads Diagnosis, History, Schedule, Export. The last three show "no
 
 From top to bottom:
 
-1. **Verdict card**: Healthy, Needs attention or Needs treatment; a headline and sentence built from the counts and the number of affected concepts; the last check-up (when, what started it, tier, duration); the next check-up when the API gives `nextRunAt`. With `ontologies:write` and the Doctor on: **Run check-up**, and **Full examination**, which is disabled with a tooltip until the full examination exists (`doctorFeatures.ts`).
+1. **Verdict card**: Healthy, Needs attention or Needs treatment; a headline and sentence built from the counts and the number of affected concepts; the last check-up (when, what started it, tier, duration); the next check-up when the API gives `nextRunAt`. With `ontologies:write` and the Doctor on: **Run check-up**, and **Full examination** (see [Full examination on the tab](#full-examination-on-the-tab)).
 2. **What was examined**: four cards in order (Source warehouse, Semantic model, Business ontology, Verified queries), each with its status, the number checked and any notes (`code` or `code:<count>`, written as sentences). A layer the run says nothing about reads "Not examined". The counts per severity are the layer's `openFindings`: open findings that no other finding explains. A layer with problems and none of those reads "Affected", "Explained by another layer, or acknowledged." For a run without `openFindings` the counts are tallied from the findings once all are loaded without a filter; until then such a layer reads "Findings".
 3. **Findings**, with the filters All, Breaking, Degraded, Inconclusive and Info, each with its count.
 4. A closing note that the Doctor diagnoses and recommends and changes nothing.
@@ -338,6 +338,20 @@ A card shows the severity (`StatusChip`), the layer, a title, one sentence, "Aff
 
 While a run is live the state is read every 2 seconds, each read after the one before has ended, until the run ends or the page is left. A failed poll keeps what is on screen.
 
+### Full examination on the tab
+
+**Button.** The verdict card has **Full examination** under **Run check-up**, with the line "Also tests joins, metrics and verified queries on your warehouse. It uses its compute and can take several minutes." It is shown with `ontologies:write` while the Doctor is on, and is disabled while a run is live or starting. The first-run state offers only **Run check-up**, and **Run again** after a failure starts a quick check-up.
+
+**Confirmation.** Only the full tier is confirmed, from the button or from a treatment: "Run a full examination?", "Runs read-only queries on your warehouse and uses its compute. It can take several minutes, and you can cancel it. Nothing is changed.", with **Run examination**. A quick check-up starts at once.
+
+**Treatments.** A finding whose code only a full examination tests (the codes of the full examination, `doctorFeatures.ts`) offers **Run full examination** where others offer **Run check-up**. On its page the steps say a full examination confirms the treatment.
+
+**Progress.** The card reads "The full examination is running". It shows the stage and a count: relationships, metrics or verified queries in the three warehouse stages, stages otherwise ("12 of 40 relationships"). The bar moves without a value while the total is unknown. **Cancel** is there for `ontologies:write`.
+
+**Carried findings.** A finding copied from a full examination (section 8) has "Found by the full examination on <day>." on its card and on its page. The day is in the reader's time zone, with the year when it is not the current one.
+
+**Screenshots** added to `scripts/ux-screens/web.mjs`: `ontology-doctor-running-full` and `ontology-doctor-full-confirm` (desktop and phone, dark).
+
 ### Treatment actions
 
 `treatmentLinks.ts` turns a treatment into one link, page action or copied text. The Doctor changes nothing: each target keeps its own confirmation and permission.
@@ -358,7 +372,7 @@ While a run is live the state is read every 2 seconds, each read after the one b
 | `revalidate_verified_query` | Open verified query | `?section=verified&query=<id>` | `ontologies:write` |
 | `rebuild_ontology` | Rebuild ontology | the page's rebuild, with its confirmation | `ontologies:write` |
 | `refresh_value_index` | Refresh stored values | starts the value index refresh | `ontologies:write` |
-| `rerun_checkup` | Run check-up | starts a quick check-up | `ontologies:write` |
+| `rerun_checkup` | Run check-up; Run full examination for a finding only that tier tests | starts a quick check-up, or a full examination after its confirmation | `ontologies:write` |
 | `grant_read_access` | Copy the grant statement (or: Copy the request) | the clipboard; the text is shown if the clipboard is unavailable | none |
 | `test_connection` | Open connections | `/connections` | `connections:test` |
 | `none` | no button | | |
