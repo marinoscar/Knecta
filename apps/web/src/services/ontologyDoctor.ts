@@ -280,6 +280,36 @@ export function getDoctorFinding(ontologyId: string, runId: string, findingId: s
   return api.get<DoctorFindingDetailResponse>(`${base(ontologyId)}/runs/${runId}/findings/${findingId}`);
 }
 
+/** The check-ups of one ontology that start by themselves (OD.13). */
+export interface DoctorScheduleSwitches {
+  quickEnabled: boolean;
+  fullEnabled: boolean;
+  onChangeEnabled: boolean;
+  emailEnabled: boolean;
+}
+
+export interface DoctorSchedule extends DoctorScheduleSwitches {
+  /** Whether this deployment can send email. */
+  emailAvailable: boolean;
+  /** `HH:mm` in UTC, a system setting: the same for every ontology. */
+  quickTimeUtc: string;
+  /** 0 is Sunday, in UTC. */
+  fullWeekday: number;
+  fullTimeUtc: string;
+  /** null: none is planned. */
+  nextQuickAt: string | null;
+  nextFullAt: string | null;
+}
+
+export function getDoctorSchedule(ontologyId: string): Promise<DoctorSchedule> {
+  return api.get<DoctorSchedule>(`${base(ontologyId)}/schedule`);
+}
+
+/** Takes all four switches. */
+export function putDoctorSchedule(ontologyId: string, switches: DoctorScheduleSwitches): Promise<DoctorSchedule> {
+  return api.put<DoctorSchedule>(`${base(ontologyId)}/schedule`, switches);
+}
+
 /** Words for a run that could not be started or cancelled, by the API's code. */
 export function doctorErrorMessage(err: unknown): string {
   if (err instanceof ApiError) {

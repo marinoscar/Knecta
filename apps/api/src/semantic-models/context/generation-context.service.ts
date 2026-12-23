@@ -1,6 +1,8 @@
-import { ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { announceModelChange } from '../semantic-model-events';
 import { normalizeGenerationContext } from './generation-context';
 
 /** A user as the context response shows them. */
@@ -54,7 +56,10 @@ type ContextRow = {
 export class GenerationContextService {
   private readonly logger = new Logger(GenerationContextService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly events?: EventEmitter2,
+  ) {}
 
   async get(modelId: string): Promise<GenerationContextView> {
     const row = await this.load(modelId);
@@ -75,6 +80,7 @@ export class GenerationContextService {
     const row = await this.load(modelId);
     if (row.modelVersion !== expectedVersion) this.stale(row.modelVersion);
     const changed = await this.write(row, text, userId, 'context_route', { expectedVersion });
+    if (changed) announceModelChange(this.events, modelId, userId);
     const after = changed ? await this.load(modelId) : row;
     return { ...(await this.view(after)), changed };
   }
@@ -83,6 +89,7 @@ export class GenerationContextService {
    * Save a context from a regeneration run (`saveContext: true`). The caller
    * has already checked an `If-Match` it was given; the write is still guarded
    * by the version it read. Returns the model version after the write.
+   * It announces no model change: the run that follows does, once it has merged.
    */
   async saveFromRun(modelId: string, text: string, userId: string, runId?: string): Promise<number> {
     const row = await this.load(modelId);

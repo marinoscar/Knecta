@@ -342,12 +342,11 @@ export class BusinessSeedService {
       this.logger.error(`Business re-validation after rebuild of ontology ${ontologyId} failed: ${message(error)}`);
       return { checked: false, concepts: 0, mappings: 0, gaps: [], reason: message(error).slice(0, 500) };
     }
-    if (report.concepts > 0) {
-      try {
-        await this.projection.refresh(ontologyId);
-      } catch (error) {
-        this.logger.error(`Business projection refresh after rebuild of ontology ${ontologyId} failed: ${message(error)}`);
-      }
+    // Also without concepts: a full refresh then removes the nodes a lost deletion left behind (#586)
+    try {
+      await this.projection.refresh(ontologyId);
+    } catch (error) {
+      this.logger.error(`Business projection refresh after rebuild of ontology ${ontologyId} failed: ${message(error)}`);
     }
     if (report.gaps.length > 0) {
       this.logger.warn(

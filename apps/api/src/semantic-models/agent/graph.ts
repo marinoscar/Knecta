@@ -165,6 +165,8 @@ export function buildAgentGraph(
   emitProgress: (event: object) => void,
   /** SMQ.6: profiling and describe settings; defaults when omitted */
   generationSettings: Partial<GenerationSettings> = {},
+  /** Called once a regeneration run has merged into its model (OD.13) */
+  onModelMerged?: (semanticModelId: string) => void,
 ) {
   const settings: GenerationSettings = { ...DEFAULT_GENERATION_SETTINGS, ...generationSettings };
   // SMQ.2: per-phase model calls, tokens, warehouse queries and time
@@ -237,7 +239,7 @@ export function buildAgentGraph(
     ) as NodeFn))
     // SMQ.16: a regeneration merges into its model instead of creating one
     .addNode('persist_model', (state: AgentStateType) =>
-      state.regeneration ? createRegenerationPersistNode(prisma)(state) : createPersistNode(prisma)(state))
+      state.regeneration ? createRegenerationPersistNode(prisma, onModelMerged)(state) : createPersistNode(prisma)(state))
     .addNode('fail_run', createFailRunNode(prisma))
     .addEdge(START, 'profile_tables')
     .addEdge('profile_tables', 'describe_datasets')

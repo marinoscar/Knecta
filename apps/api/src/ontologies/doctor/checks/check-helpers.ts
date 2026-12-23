@@ -34,6 +34,22 @@ function layerStatus(findings: readonly RawFinding[], incomplete: boolean): Doct
 
 const SEVERITIES: readonly DoctorSeverity[] = ['breaking', 'degraded', 'inconclusive', 'info'];
 
+const STATUSES: readonly DoctorLayerStatus[] = ['issues', 'inconclusive', 'ok', 'skipped'];
+
+/** Two results of one layer as one: the worse status, and the findings, notes and checked counts of both. */
+export function mergeCheckResults(a: DoctorCheckResult, b: DoctorCheckResult): DoctorCheckResult {
+  const notes = [...(a.layer.notes ?? []), ...(b.layer.notes ?? [])];
+  return {
+    findings: [...a.findings, ...b.findings],
+    layer: {
+      layer: a.layer.layer,
+      status: STATUSES[Math.min(STATUSES.indexOf(a.layer.status), STATUSES.indexOf(b.layer.status))],
+      checked: a.layer.checked + b.layer.checked,
+      ...(notes.length > 0 ? { notes } : {}),
+    },
+  };
+}
+
 /**
  * Findings in a stable order (code, then subject) with their layer summary. A
  * code and a subject key make one finding: where a malformed model has two
