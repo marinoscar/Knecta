@@ -6,6 +6,10 @@
  * A request is dropped, not queued, when a check-up of the ontology is live or
  * a triggered one started less than five minutes ago. The daily check-up sees
  * what a dropped request would have. Never throws: a failure is logged with ids.
+ *
+ * A rebuild answers what the check-up after the edit before it reported ("out
+ * of date"), so only a recent check-up after another rebuild holds it back, and
+ * it waits for a live run of this process to end instead of being dropped.
  */
 import { ConflictException, Inject, Injectable, Logger, Optional, type OnModuleDestroy } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
@@ -20,16 +24,30 @@ import { DoctorRunService, errorLabel } from './doctor-run.service';
 import { LIVE_RUN_STATUSES } from './doctor-run.types';
 import { DEFAULT_DOCTOR_SWITCHES, SWITCH_COLUMNS } from './doctor-schedule.service';
 
-/** At most one triggered check-up per ontology in this time. */
+/** At most one check-up per ontology after a rebuild in this time, and none after a model change when any triggered one started. */
 export const TRIGGER_DEBOUNCE_MS = 5 * 60_000;
 
 export type DoctorChangeTrigger = 'model_change' | 'rebuild';
 
+/** The triggers whose recent run holds a request back. */
+const HELD_BACK_BY: Readonly<Record<DoctorChangeTrigger, DoctorChangeTrigger[]>> = {
+  model_change: ['model_change', 'rebuild'],
+  rebuild: ['rebuild'],
+};
+
+/** `liveRunId`: the run that was in the way. */
+interface Decision {
+  runId?: string;
+  liveRunId?: string;
+}
+
 @Injectable()
 export class DoctorTriggerService implements OnModuleDestroy {
   private readonly logger = new Logger(DoctorTriggerService.name);
-  /** Ontologies whose request is being decided: a burst of edits is one request. */
-  private readonly deciding = new Set<string>();
+  /** Requests being decided, by ontology: a burst of edits is one request. They never reject. */
+  private readonly deciding = new Map<string, Promise<Decision>>();
+  /** Ontologies with a rebuild that waits for a live run to end. */
+  private readonly waiting = new Set<string>();
   private stopping = false;
 
   constructor(
@@ -46,7 +64,16 @@ export class DoctorTriggerService implements OnModuleDestroy {
 
   @OnEvent(ONTOLOGY_REBUILT_EVENT)
   async onOntologyRebuilt({ ontologyId, userId }: OntologyRebuiltEvent): Promise<void> {
-    await this.requestCheckup(ontologyId, 'rebuild', userId);
+    const { liveRunId } = await this.decideRebuild(ontologyId, userId);
+    // A live run may have read the ontology before the rebuild. One more attempt after it, however many rebuilds came meanwhile.
+    if (!liveRunId || this.waiting.has(ontologyId)) return;
+    this.waiting.add(ontologyId);
+    try {
+      await this.runs.waitForIdle(liveRunId);
+    } finally {
+      this.waiting.delete(ontologyId);
+    }
+    await this.decideRebuild(ontologyId, userId);
   }
 
   /** The ontologies built on the model, one after the other: they share its warehouse. */
@@ -68,22 +95,41 @@ export class DoctorTriggerService implements OnModuleDestroy {
    * failed. `userId` is who made the change. Never rejects.
    */
   async requestCheckup(ontologyId: string, trigger: DoctorChangeTrigger, userId: string | null = null): Promise<string | null> {
-    if (this.stopping || !servesRequests(this.host) || this.deciding.has(ontologyId)) return null;
-    this.deciding.add(ontologyId);
+    return (await this.decide(ontologyId, trigger, userId)).runId ?? null;
+  }
+
+  /** The request of an edit at the same moment may start nothing where a rebuild would, so the rebuild decides after it. */
+  private async decideRebuild(ontologyId: string, userId: string | null): Promise<Decision> {
+    await this.deciding.get(ontologyId);
+    return this.decide(ontologyId, 'rebuild', userId);
+  }
+
+  private async decide(ontologyId: string, trigger: DoctorChangeTrigger, userId: string | null): Promise<Decision> {
+    if (this.stopping || !servesRequests(this.host) || this.deciding.has(ontologyId)) return {};
+    const decision = this.startUnlessExamined(ontologyId, trigger, userId);
+    this.deciding.set(ontologyId, decision);
     try {
-      if (!(await this.wanted(ontologyId))) return null;
+      return await decision;
+    } finally {
+      this.deciding.delete(ontologyId);
+    }
+  }
+
+  private async startUnlessExamined(ontologyId: string, trigger: DoctorChangeTrigger, userId: string | null): Promise<Decision> {
+    try {
+      if (!(await this.wanted(ontologyId))) return {};
       return await withStartLock(this.prisma, ontologyId, async () => {
-        if (await this.recentlyExamined(ontologyId)) return null;
-        return (await this.runs.startRun(ontologyId, { tier: 'quick', trigger, userId })).runId;
+        const liveRunId = await this.liveRunId(ontologyId);
+        if (liveRunId) return { liveRunId };
+        if (await this.recentlyExamined(ontologyId, trigger)) return {};
+        return { runId: (await this.runs.startRun(ontologyId, { tier: 'quick', trigger, userId })).runId };
       });
     } catch (error) {
       // A run got there first, or the graph is being built
       if (!(error instanceof ConflictException)) {
         this.logger.warn(`Could not start a doctor run of ontology ${ontologyId} after a change (trigger=${trigger}, ${errorLabel(error)})`);
       }
-      return null;
-    } finally {
-      this.deciding.delete(ontologyId);
+      return {};
     }
   }
 
@@ -96,14 +142,17 @@ export class DoctorTriggerService implements OnModuleDestroy {
     return ontology !== null && (ontology.doctorSchedule ?? DEFAULT_DOCTOR_SWITCHES).onChangeEnabled;
   }
 
-  /** A run is live, or a triggered one started within the debounce time, in any process. */
-  private async recentlyExamined(ontologyId: string): Promise<boolean> {
+  /** The live run of the ontology, of any trigger and in any process. */
+  private async liveRunId(ontologyId: string): Promise<string | null> {
+    const run = await this.prisma.ontologyDoctorRun.findFirst({ where: { ontologyId, status: { in: [...LIVE_RUN_STATUSES] } }, select: { id: true } });
+    return run?.id ?? null;
+  }
+
+  /** A run that answers this request started within the debounce time, in any process. */
+  private async recentlyExamined(ontologyId: string, trigger: DoctorChangeTrigger): Promise<boolean> {
     const after = new Date(this.clock().getTime() - TRIGGER_DEBOUNCE_MS);
     const run = await this.prisma.ontologyDoctorRun.findFirst({
-      where: {
-        ontologyId,
-        OR: [{ status: { in: [...LIVE_RUN_STATUSES] } }, { trigger: { in: ['model_change', 'rebuild'] }, createdAt: { gt: after } }],
-      },
+      where: { ontologyId, trigger: { in: HELD_BACK_BY[trigger] }, createdAt: { gt: after } },
       select: { id: true },
     });
     return run !== null;

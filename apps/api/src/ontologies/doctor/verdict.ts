@@ -31,10 +31,14 @@ export function countAffectedConcepts(open: readonly Pick<RawFinding, 'concepts'
   return new Set(open.flatMap((f) => f.concepts)).size;
 }
 
-/** Layer notes that leave the layer examined. Any other note is a gap, so one that is missing here never makes a layer healthy. */
+/**
+ * Layer notes that leave the layer examined, as they are written. Any other
+ * note is a gap, so one that is missing here never makes a layer healthy.
+ * `full_results_stale:<n>` is a gap: n known failures were not tested again.
+ */
 const INFORMATIVE_NOTES: ReadonlySet<string> = new Set(['full_results_stale']);
 
-const hasGapNote = ({ notes = [] }: DoctorLayerSummary): boolean => notes.some((note) => !INFORMATIVE_NOTES.has(note.split(':', 1)[0]));
+const hasGapNote = ({ notes = [] }: DoctorLayerSummary): boolean => notes.some((note) => !INFORMATIVE_NOTES.has(note));
 
 /**
  * True when something could not be checked. Pass every finding, folded and

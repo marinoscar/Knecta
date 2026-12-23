@@ -148,6 +148,22 @@ describe('mergeRegeneration (SMQ.16)', () => {
     expect(definitionOf(merge.document)!.relationships.map((r: any) => r.name)).toContain('orders_to_customers');
   });
 
+  it('reports column_missing for a gone column with a space, a hyphen or a leading digit only (#614)', () => {
+    const current = shopModel();
+    const quoted = { name: 'ship_to', expression: expr('"Ship To"') };
+    definitionOf(current)!.datasets[1].fields.push(field('Customer Name'), field('unit-price'), field('2024_total'), quoted);
+    const run = (columns: string[]) =>
+      mergeRegeneration({
+        current,
+        rows: rowsFor(current),
+        generated: generatedOrders(),
+        scope,
+        liveColumns: { 'public.orders': ['order_id', 'customer_id', 'amount', 'order_date', 'channel', ...columns] },
+      }).columnMissing;
+    expect(run(['Customer Name', 'unit-price', '2024_total', 'Ship To'])).toEqual([]);
+    expect(run(['unit-price'])).toEqual(['orders.Customer Name', 'orders.2024_total', 'orders.ship_to']);
+  });
+
   it('adds a new table as a new dataset; a clashing name gets the schema prefix', () => {
     const current = shopModel();
     const generated = {
@@ -227,8 +243,15 @@ describe('alignGeneratedNames and fieldColumn', () => {
 
   it('reads the column of a plain field and none of a computed one', () => {
     expect(fieldColumn(field('Amount'))).toBe('amount');
-    expect(fieldColumn({ name: 'x', expression: expr('"Order Id"') })).toBeNull();
+    expect(fieldColumn({ name: 'x', expression: expr('"Order Id"') })).toBe('order id');
     expect(fieldColumn({ name: 'total', expression: expr('price * qty') })).toBeNull();
     expect(fieldColumn({ name: 'bare' })).toBe('bare');
+  });
+
+  it.each(['Customer Name', 'unit-price', '2024_total'])('reads the column %s raw and in every quoting (#614)', (name) => {
+    for (const expression of [name, `"${name}"`, `\`${name}\``, `[${name}]`]) {
+      expect(fieldColumn({ name, expression: expr(expression) })).toBe(name.toLowerCase());
+    }
+    expect(fieldColumn({ name: 'renamed', expression: expr(`"${name}"`) })).toBe(name.toLowerCase());
   });
 });

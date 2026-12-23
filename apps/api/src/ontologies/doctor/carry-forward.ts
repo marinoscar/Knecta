@@ -6,7 +6,12 @@
 import { extractElements } from '../../semantic-models/elements/element-document';
 import { FINDING_CATALOGUE, type RawFinding } from './doctor.types';
 
-/** Layer note: the model changed since the last full examination. */
+/**
+ * Layer note: the model changed since the last full examination, so its results
+ * are not kept. With a count, `full_results_stale:<n>`, they held n open
+ * breaking or degraded findings that nothing has tested since: a gap in the
+ * verdict (`verdict.ts`), so an edit alone never makes a known failure healthy.
+ */
 export const FULL_RESULTS_STALE = 'full_results_stale';
 
 /** The latest completed full run of the ontology. */
@@ -22,13 +27,15 @@ export interface LastFullRun {
 export interface StoredFinding extends RawFinding {
   fingerprint: string;
   firstSeenAt: Date;
+  /** The finding that explained it in that run. */
+  causedBy?: string | null;
 }
 
 /**
  * `causedBy` is not carried: the quick check-up folds again, because the cause
  * the full run found on the warehouse may be gone.
  */
-export interface CarriedFinding extends StoredFinding {
+export interface CarriedFinding extends Omit<StoredFinding, 'causedBy'> {
   carriedFromRunId: string;
   carriedFromCheckedAt: Date;
 }
@@ -48,23 +55,38 @@ export interface CarryForwardInput {
   /** Hash of the model this check-up reads. */
   modelHash: string;
   current: CurrentSubjects;
+  /** By fingerprint, at the time of this check-up. An acknowledged finding does not count, as in the verdict. */
+  isAcknowledged?: (fingerprint: string) => boolean;
 }
 
 export interface CarryForwardResult {
   carried: CarriedFinding[];
   /** For the notes of the semantic model layer. */
-  staleNote: typeof FULL_RESULTS_STALE | null;
+  staleNote: typeof FULL_RESULTS_STALE | `${typeof FULL_RESULTS_STALE}:${number}` | null;
 }
 
-export function carryForward({ fullRun, findings, modelHash, current }: CarryForwardInput): CarryForwardResult {
+export function carryForward({ fullRun, findings, modelHash, current, isAcknowledged = () => false }: CarryForwardInput): CarryForwardResult {
   if (!fullRun) return { carried: [], staleNote: null };
-  if (fullRun.modelHash !== modelHash) return { carried: [], staleNote: FULL_RESULTS_STALE };
 
-  const elements = new Set(extractElements(current.model).map((e) => `${e.kind}:${e.key}`));
   // The model hash says nothing about a verified query: one saved again since then has other SQL or a newer result
   const queries = new Set(
     current.verifiedQueries.filter((q) => q.status === 'active' && q.updatedAt.getTime() <= fullRun.finishedAt.getTime()).map((q) => q.id),
   );
+  const ofFullTier = findings.filter((f) => FINDING_CATALOGUE[f.code]?.tier === 'full');
+
+  if (fullRun.modelHash !== modelHash) {
+    // An element that is gone still counts: under another name it may fail as before
+    const known = ofFullTier.filter(
+      (f) =>
+        (f.severity === 'breaking' || f.severity === 'degraded') &&
+        !f.causedBy &&
+        !isAcknowledged(f.fingerprint) &&
+        (f.subject.kind !== 'verified_query' || queries.has(f.subject.key)),
+    ).length;
+    return { carried: [], staleNote: known > 0 ? `${FULL_RESULTS_STALE}:${known}` : FULL_RESULTS_STALE };
+  }
+
+  const elements = new Set(extractElements(current.model).map((e) => `${e.kind}:${e.key}`));
   const exists = ({ subject }: RawFinding): boolean => {
     if (subject.kind === 'verified_query') return queries.has(subject.key);
     // `examination_incomplete` is about the examination, not about an element
@@ -72,8 +94,8 @@ export function carryForward({ fullRun, findings, modelHash, current }: CarryFor
   };
 
   return {
-    carried: findings
-      .filter((f) => FINDING_CATALOGUE[f.code]?.tier === 'full' && exists(f))
+    carried: ofFullTier
+      .filter(exists)
       .map(({ code, severity, layer, subject, concepts, affects, evidence, fingerprint, firstSeenAt }) => ({
         code,
         severity,

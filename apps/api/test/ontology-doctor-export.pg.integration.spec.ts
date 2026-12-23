@@ -445,7 +445,7 @@ describeDoctorPg('Ontology Doctor export on PostgreSQL (OD.12, #580)', () => {
       const json = await download(quickId, 'json');
 
       expect(fullOnly(json.body.findings)).toEqual([]);
-      expect(json.body.layers.find((l: any) => l.layer === 'semantic_model').notes).toContain('full_results_stale');
+      expect(json.body.layers.find((l: any) => l.layer === 'semantic_model').notes).toContainEqual(expect.stringMatching(/^full_results_stale:\d+$/));
       expect((await download(quickId, 'md')).text).toContain('The results of the full examination are older than the model.');
     });
   });

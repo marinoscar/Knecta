@@ -4,9 +4,11 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
@@ -18,6 +20,7 @@ import { readTableColumns } from '../catalog/catalog-listing';
 import { TypeChange, classifyTypeChange } from '../catalog/type-compatibility';
 import type { RemapFieldBody } from '../dto/elements.dto';
 import { splitSource } from '../regeneration/regeneration-types';
+import { announceModelChange } from '../semantic-model-events';
 import { computeModelStats } from '../utils/compute-model-stats';
 import { chunked, runBulkTransaction } from './element-batch';
 import { extractElements } from './element-document';
@@ -72,6 +75,7 @@ export class FieldRemapService {
     private readonly prisma: PrismaService,
     private readonly discovery: DiscoveryService,
     private readonly elements: SemanticModelElementsService,
+    @Optional() private readonly events?: EventEmitter2,
   ) {}
 
   async remap(
@@ -190,6 +194,7 @@ export class FieldRemapService {
           },
         });
       });
+      announceModelChange(this.events, semanticModelId, user.id);
       this.logger.log(
         `Model ${semanticModelId}: field ${element.key} now reads column ${column.name} (${found.relationships.length} relationships, ` +
           `${metricKeys.length} metrics to check again, version ${modelVersion})`,
