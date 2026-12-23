@@ -16,7 +16,7 @@ const raw = (over: Partial<RawFinding> = {}): RawFinding => ({
   ...over,
 });
 
-const prepare = (findings: RawFinding[], firstSeen = new Map<string, Date>()) => prepareFindings({ findings, firstSeen, now: NOW });
+const prepare = (findings: RawFinding[], firstSeen = new Map<string, Date>()) => prepareFindings({ findings, firstSeen, now: NOW, treatment: null });
 
 describe('prepareFindings (OD.6)', () => {
   it.each<[string, string, string | undefined]>([
