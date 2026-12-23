@@ -20,6 +20,7 @@ import { definitionOf } from '../elements/element-document';
 import { schemaTableOf } from '../regeneration/regeneration-types';
 import type { CatalogRead } from '../regeneration/schema-drift';
 import { datasetFromCatalog, datasetNameFor, relationshipsFromForeignKeys } from './table-dataset';
+import { firstSourceType, withFirstSource } from '../sources/legacy-source';
 
 /** Requests per user and minute, for each of the two routes. */
 export const AUTHORING_TABLES_RATE_LIMIT = 60;
@@ -170,14 +171,15 @@ export class AuthoringTablesService {
     if (!model) throw new NotFoundException(`Semantic model with ID ${id} not found`);
     const def = definitionOf(model.model);
     if (!def) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
-    if (!(await this.discovery.supportsCatalog(model.connectionId))) {
-      throw new BadRequestException(`Schema discovery not yet implemented for ${model.connection?.dbType}`);
+    const { connectionId, databaseName } = withFirstSource(model);
+    if (!(await this.discovery.supportsCatalog(connectionId))) {
+      throw new BadRequestException(`Schema discovery not yet implemented for ${firstSourceType(model)}`);
     }
     const named = (list: unknown): any[] => (Array.isArray(list) ? list.filter((x) => typeof x?.name === 'string') : []);
     return {
       id,
-      connectionId: model.connectionId,
-      databaseName: model.databaseName,
+      connectionId,
+      databaseName,
       model: model.model,
       datasets: named(def.datasets),
       relationshipNames: named(def.relationships).map((r) => r.name),

@@ -1,14 +1,47 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 
-export const createRunSchema = z.object({
+/** The catalog's own name of a database, schema or table: kept as given, spaces and dots included. */
+const catalogName = z.string().min(1).max(255);
+
+/** A table of any connection (#638). */
+const tableReferenceSchema = z.object({
+  connectionId: z.string().uuid(),
+  database: catalogName,
+  schema: catalogName,
+  table: catalogName,
+});
+
+/** The body before #638: one connection and database. Deprecated, still accepted and converted. */
+const legacySelectionShape = {
   connectionId: z.string().uuid(),
   databaseName: z.string().min(1).max(255),
   selectedSchemas: z.array(z.string().min(1)).min(1),
-  selectedTables: z.array(z.string().min(1)).min(1), // format: "schema.table"
+  selectedTables: z.array(z.string().regex(/^[^.]+\.[^]+$/, 'A table is named schema.table')).min(1),
+};
+const LEGACY_FIELDS = Object.keys(legacySelectionShape) as (keyof typeof legacySelectionShape)[];
+
+const createRunShape = z.object({
+  /** Limits (tables, connections) are checked by the service: 422 `SELECTION_TOO_LARGE`. */
+  selection: z.array(tableReferenceSchema).min(1).optional(),
+  ...z.object(legacySelectionShape).partial().shape,
   name: z.string().min(1).max(255),
+  /** The description of the model; without one the generated one is stored. */
+  description: z.string().max(1000).optional(),
   instructions: z.string().max(2000).optional(),
   dataImportId: z.string().uuid().optional(),
+});
+
+export const createRunSchema = createRunShape.superRefine((body, ctx) => {
+  if (body.selection) {
+    for (const field of LEGACY_FIELDS.filter((f) => body[f] !== undefined)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: `${field} is not read with selection; send one of the two forms` });
+    }
+    return;
+  }
+  for (const field of LEGACY_FIELDS.filter((f) => body[f] === undefined)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: 'Required without selection' });
+  }
 });
 
 export class CreateRunDto extends createZodDto(createRunSchema) {}

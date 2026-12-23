@@ -1,6 +1,8 @@
 import { ConflictException } from '@nestjs/common';
 import { Prisma, RunStatus } from '@prisma/client';
 import type { PrismaService } from '../prisma/prisma.service';
+import { modelsOnConnection } from '../semantic-models/sources/source-rows';
+import { selectionNames } from '../semantic-models/sources/run-selection';
 
 /** A run in one of these states still reads the warehouse, or is about to. */
 const LIVE_RUN_STATUSES: RunStatus[] = [RunStatus.pending, RunStatus.planning, RunStatus.executing];
@@ -13,9 +15,11 @@ export interface ConnectionUse {
 }
 
 /**
- * The semantic models on a connection (or with a run on it), and its live runs
- * without a model. `ignoreModelIds` are models the caller deletes first; their
- * live runs count, because a run outlives its model.
+ * The semantic models on a connection (through any of their sources, or with a
+ * run on it), and its live runs without a model. A live run counts for every
+ * connection its `selection` names, not only the first. `ignoreModelIds` are
+ * models the caller deletes first; their live runs count, because a run
+ * outlives its model.
  */
 export async function findConnectionUse(
   prisma: PrismaService,
@@ -24,15 +28,24 @@ export async function findConnectionUse(
 ): Promise<ConnectionUse> {
   const [semanticModels, activeRuns] = await Promise.all([
     prisma.semanticModel.findMany({
-      where: { id: { notIn: ignoreModelIds }, OR: [{ connectionId }, { runs: { some: { connectionId } } }] },
+      where: {
+        id: { notIn: ignoreModelIds },
+        OR: [
+          modelsOnConnection(connectionId),
+          { runs: { some: { connectionId } } },
+          { runs: { some: { ...selectionNames(connectionId), status: { in: LIVE_RUN_STATUSES } } } },
+        ],
+      },
       select: { id: true, name: true },
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
     }),
     prisma.semanticModelRun.count({
       where: {
-        connectionId,
         status: { in: LIVE_RUN_STATUSES },
-        OR: [{ semanticModelId: null }, { semanticModelId: { in: ignoreModelIds } }],
+        AND: [
+          { OR: [{ connectionId }, selectionNames(connectionId)] },
+          { OR: [{ semanticModelId: null }, { semanticModelId: { in: ignoreModelIds } }] },
+        ],
       },
     }),
   ]);
@@ -71,6 +84,8 @@ function isForeignKeyViolation(error: unknown): boolean {
  * while something uses it, else deleted with the ended runs on it that no model
  * names any more (deleting a model leaves its runs). All or nothing; a model or
  * run created in between is caught by the foreign keys and answers the same 409.
+ * An ended run that names it only further down its `selection` stays, and is
+ * still readable: the selection is a record of what was asked.
  */
 export async function removeConnection(prisma: PrismaService, connectionId: string): Promise<void> {
   await assertConnectionNotInUse(prisma, connectionId);

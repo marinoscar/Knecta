@@ -24,6 +24,7 @@ import type {
   ValueMatch,
   ValueMatchType,
 } from './value-index.types';
+import { withFirstSource } from '../../semantic-models/sources/legacy-source';
 
 /** Fields with at most this many values are listed whole in the context pack. */
 export const SMALL_FIELD_MAX_VALUES = 30;
@@ -150,7 +151,7 @@ export class ValueIndexService {
     const settings = await this.getSettings();
     if (!settings.enabled) return { fieldsIndexed: 0, fieldsSkipped: 0, valuesStored: 0 };
 
-    const { connectionId, databaseName, model } = ontology.semanticModel;
+    const { connectionId, databaseName, model } = withFirstSource(ontology.semanticModel);
     const { candidates, skipped } = selectFieldCandidates(model, databaseName, settings);
     progress.fieldsTotal = candidates.length * 2;
 

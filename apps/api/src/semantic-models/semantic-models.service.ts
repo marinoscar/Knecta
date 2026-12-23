@@ -30,6 +30,24 @@ import {
 import type { OssieSchemaProblem } from './agent/osi/ossie-schema-validator';
 import type { ExportModelQuery } from './dto/export-model-query.dto';
 import { outstandingFailedTables } from './regeneration/regeneration-types';
+import { sourceNotDiscoverable, assertCanListTables } from '../connections/source-discoverable';
+import { generationPlan, plannedDescription } from './sources/generation-plan';
+import { MODEL_SOURCES_INCLUDE, modelsOnConnection, toModelSources } from './sources/source-rows';
+import {
+  assertSelectionSize,
+  LegacySelection,
+  normalizeSelection,
+  runSelectionColumns,
+  selectionOfLegacyBody,
+  selectionOfRun,
+  sourcesOfSelection,
+} from './sources/run-selection';
+
+/** What `mapModel` reads besides the columns of the model. */
+const MODEL_INCLUDE = {
+  connection: { select: { name: true, dbType: true } },
+  sources: MODEL_SOURCES_INCLUDE,
+};
 
 /** One semantic model export (`GET /api/semantic-models/:id/export`). */
 export interface SemanticModelExport {
@@ -86,7 +104,7 @@ export class SemanticModelsService {
     }
 
     if (connectionId) {
-      where.connectionId = connectionId;
+      where.AND = [modelsOnConnection(connectionId)];
     }
 
     // Execute query
@@ -96,14 +114,7 @@ export class SemanticModelsService {
         skip,
         take: pageSize,
         orderBy: { [sortBy]: sortOrder },
-        include: {
-          connection: {
-            select: {
-              name: true,
-              dbType: true,
-            },
-          },
-        },
+        include: MODEL_INCLUDE,
       }),
       this.prisma.semanticModel.count({ where }),
     ]);
@@ -123,14 +134,7 @@ export class SemanticModelsService {
   async getById(id: string) {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id },
-      include: {
-        connection: {
-          select: {
-            name: true,
-            dbType: true,
-          },
-        },
-      },
+      include: MODEL_INCLUDE,
     });
 
     if (!model) {
@@ -237,7 +241,7 @@ export class SemanticModelsService {
     // Update model; a new document reconciles the element rows (SMQ.5):
     // new elements get rows (origin user), removed ones lose theirs, renames
     // keep their row, and changed elements are marked edited by a person
-    const include = { connection: { select: { name: true, dbType: true } } };
+    const include = MODEL_INCLUDE;
     const model =
       data.model === undefined
         ? await this.prisma.semanticModel.update({ where: { id }, data, include })
@@ -471,17 +475,30 @@ export class SemanticModelsService {
   }
 
   /**
-   * Create a new semantic model run
+   * Create a new semantic model run from a `selection` of tables, or from the
+   * older body with one connection and database. `trustedConnections` is for
+   * callers inside Knecta that made the connection themselves (a benchmark
+   * suite): it need not have been tested by a person.
    */
-  async createRun(dto: CreateRunDto, userId: string) {
-    // Verify connection exists
-    const connection = await this.prisma.dataConnection.findUnique({
-      where: { id: dto.connectionId },
-    });
+  async createRun(dto: CreateRunDto, userId: string, options: { trustedConnections?: boolean } = {}) {
+    // The DTO holds exactly one of the two forms
+    const selection = normalizeSelection(dto.selection ?? selectionOfLegacyBody(dto as LegacySelection));
+    assertSelectionSize(selection);
+    const connectionIds = [...new Set(selection.map((t) => t.connectionId))];
 
-    if (!connection) {
-      throw new NotFoundException(`Connection with ID ${dto.connectionId} not found`);
-    }
+    const connections = await Promise.all(
+      connectionIds.map(async (id) => {
+        const connection = await this.prisma.dataConnection.findUnique({
+          where: { id },
+          select: { id: true, dbType: true, lastTestResult: true },
+        });
+        if (!connection) throw new NotFoundException(`Connection with ID ${id} not found`);
+        return connection;
+      }),
+    );
+
+    // Knecta makes the connection of a data import itself and never tests it: the import wrote its files
+    let importConnectionId: string | null = null;
 
     // If dataImportId is provided, verify the import exists and is ready
     if (dto.dataImportId) {
@@ -496,22 +513,33 @@ export class SemanticModelsService {
           `Data import '${dto.dataImportId}' is in status '${dataImport.status}', expected 'ready'`,
         );
       }
-      if (dataImport.connectionId !== dto.connectionId) {
+      if (!dataImport.connectionId || !connectionIds.includes(dataImport.connectionId)) {
         throw new BadRequestException(
           'Connection ID does not match the data import connection',
         );
       }
+      importConnectionId = dataImport.connectionId;
+    }
+
+    for (const connection of connections) {
+      assertCanListTables(connection);
+      const trusted =
+        connection.lastTestResult === true ||
+        options.trustedConnections ||
+        connection.id === importConnectionId ||
+        (await this.isImportConnection(connection.id));
+      if (!trusted) throw sourceNotDiscoverable(connection.id, 'not_tested');
     }
 
     // Create run
+    const sources = sourcesOfSelection(selection);
+    const plan = generationPlan(dto.description);
     const run = await this.prisma.semanticModelRun.create({
       data: {
-        connectionId: dto.connectionId,
-        databaseName: dto.databaseName,
-        selectedSchemas: dto.selectedSchemas,
-        selectedTables: dto.selectedTables,
+        ...runSelectionColumns(selection),
         name: dto.name,
         instructions: dto.instructions,
+        ...(plan ? { plan } : {}),
         status: 'pending',
         createdByUserId: userId,
       },
@@ -524,8 +552,8 @@ export class SemanticModelsService {
       'semantic_model_run',
       run.id,
       {
-        connectionId: dto.connectionId,
-        databaseName: dto.databaseName,
+        ...sources[0],
+        ...(sources.length > 1 ? { sources } : {}),
         ...(dto.dataImportId ? { dataImportId: dto.dataImportId } : {}),
       },
     );
@@ -533,6 +561,12 @@ export class SemanticModelsService {
     this.logger.log(`Semantic model run ${run.id} created by user ${userId}`);
 
     return this.mapRun(run);
+  }
+
+  /** Whether a data import made the connection. */
+  private async isImportConnection(connectionId: string): Promise<boolean> {
+    const dataImport = await this.prisma.dataImport.findFirst({ where: { connectionId }, select: { id: true } });
+    return !!dataImport;
   }
 
   /**
@@ -795,6 +829,7 @@ export class SemanticModelsService {
         ? { name: model.connection.name, dbType: model.connection.dbType }
         : null,
       databaseName: model.databaseName,
+      sources: toModelSources(model.sources),
       status: model.status,
       model: model.model,
       modelVersion: model.modelVersion,
@@ -827,7 +862,9 @@ export class SemanticModelsService {
       databaseName: run.databaseName,
       selectedSchemas: run.selectedSchemas,
       selectedTables: run.selectedTables,
+      selection: selectionOfRun(run),
       name: run.name,
+      description: plannedDescription(run.plan),
       instructions: run.instructions,
       status: run.status,
       plan: run.plan,

@@ -33,6 +33,7 @@ import {
   parseImportDocument,
   parseSource,
 } from './import-document';
+import { withFirstSource } from '../sources/legacy-source';
 
 /** Most distinct database and schema pairs listed by one source check. */
 export const MAX_SOURCE_CHECK_SCHEMAS = 20;
@@ -162,7 +163,7 @@ export class SemanticModelInterchangeService {
 
     const next = final && problems.length === 0 ? final.checked.document : null;
     const delta = next ? diffDocuments(existing.model, next) : null;
-    const sources = next ? await this.checkSources(existing.connectionId, existing.databaseName, next) : this.skippedSources();
+    const sources = next ? await this.checkSources(existing, next) : this.skippedSources();
     const warnings = [...(final?.warnings ?? own.warnings), ...this.sourceWarnings(sources)];
 
     const result: ImportResult = {
@@ -295,7 +296,7 @@ export class SemanticModelInterchangeService {
     }
     const check = checkDocument(input);
     const sources = check.structuralValid
-      ? await this.checkSources(existing.connectionId, existing.databaseName, check.checked.document)
+      ? await this.checkSources(existing, check.checked.document)
       : this.skippedSources();
     const at = new Date();
     if (stored) {
@@ -328,11 +329,12 @@ export class SemanticModelInterchangeService {
    * MAX_SOURCE_CHECK_SCHEMAS. A lookup that cannot run leaves its sources
    * unchecked and the check `inconclusive`, never passed.
    */
-  async checkSources(connectionId: string, defaultDatabase: string, doc: unknown): Promise<SourceCheck> {
+  async checkSources(model: { connectionId: string | null; databaseName: string | null }, doc: unknown): Promise<SourceCheck> {
     const all = datasetSources(doc);
     const out: SourceCheck = { status: 'checked', checked: 0, missing: [], unchecked: [] };
     if (all.length === 0) return { ...out, status: 'skipped', reason: 'no_datasets' };
     if (!this.discovery) return { ...out, status: 'skipped', reason: 'discovery_unavailable' };
+    const { connectionId, databaseName: defaultDatabase } = withFirstSource(model);
 
     const bySchema = new Map<string, { database: string; schema: string; items: { entry: (typeof all)[number]; table: string }[] }>();
     for (const entry of all) {

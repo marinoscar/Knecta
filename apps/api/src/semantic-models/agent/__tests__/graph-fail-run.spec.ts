@@ -151,6 +151,7 @@ function fakePrisma() {
         return { count: data.length };
       }),
     },
+    dataConnection: { findMany: async ({ where }: any) => where.id.in.map((id: string) => ({ id, name: 'Shop' })) },
     semanticModel: {
       create: jest.fn(async ({ data }: any) => {
         const row = { id: `model-${models.length + 1}`, ...data };
