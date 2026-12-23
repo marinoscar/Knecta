@@ -177,10 +177,11 @@ export function useTablePicker(initial: readonly TableReference[]) {
       const found = await resolveCatalogTables(filter);
       const refused = selection.add(found.items);
       const count = found.items.length;
+      const matching = `${count.toLocaleString('en-US')} matching ${count === 1 ? 'table is' : 'tables are'} selected`;
       if (refused) setNotice({ severity: 'warning', text: refused });
       else if (found.partial.length > 0)
-        setNotice({ severity: 'warning', text: `${count.toLocaleString('en-US')} matching tables are selected, but not every table could be read: ${partialNames(found.partial)}.` });
-      else setNotice({ severity: 'success', text: `${count.toLocaleString('en-US')} matching ${count === 1 ? 'table is' : 'tables are'} selected.` });
+        setNotice({ severity: 'warning', text: `${matching}, but not every table could be read: ${partialNames(found.partial)}.` });
+      else setNotice({ severity: 'success', text: `${matching}.` });
     } catch (err) {
       setNotice({ severity: 'error', text: catalogErrorMessage(err) });
     } finally {

@@ -42,7 +42,15 @@ export function TablesPanel({ picker }: { picker: TablePicker }) {
   else if (data.items.length === 0)
     list = (
       <EmptyState
-        title={picker.q ? `No table matches “${picker.q}”` : 'No tables here'}
+        title={
+          partial.length > 0
+            ? picker.q
+              ? `No table matching “${picker.q}” found so far`
+              : 'No tables found so far'
+            : picker.q
+              ? `No table matches “${picker.q}”`
+              : 'No tables here'
+        }
         body={
           partial.length > 0
             ? 'Not every connection could be read, so there may be more.'
@@ -50,7 +58,7 @@ export function TablesPanel({ picker }: { picker: TablePicker }) {
               ? 'Try another word, type or place.'
               : "The connection's role can read no table here. Grant it SELECT on the tables and views, then try again."
         }
-        action={{ key: 'again', label: 'Try again', hidden: Boolean(picker.q || picker.type) || partial.length > 0, onClick: search.refresh }}
+        action={{ key: 'again', label: 'Try again', hidden: partial.length === 0 && Boolean(picker.q || picker.type), onClick: search.refresh }}
       />
     );
   else
