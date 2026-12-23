@@ -598,7 +598,8 @@ render(
 | Typecheck | `apps/api/**`, `apps/web/**`, `package.json`, `package-lock.json`, `tsconfig.base.json` | Prisma generate and the API typecheck when the API paths changed; the web typecheck when the web paths changed. No test shard runs a typecheck |
 | API Tests (1/2 and 2/2) | `apps/api/**` and the same root files | Prisma generate, API Jest tests in 2 shards |
 | Benchmarks End to End (fake model) | `apps/api/**` and the same root files | The benchmarks end-to-end test on PostgreSQL 16 and Neo4j 5 service containers (see "End-to-end test (fake model)") |
-| Web Tests (1/4 to 4/4) | `apps/web/**` and the same root files | Vitest in 4 shards |
+| Password Sign-in End to End | `apps/api/**`, `apps/web/**` and the same root files | The password API lifecycle tests on PostgreSQL, then the browser end-to-end test, headful under a virtual display |
+| Web Tests (1/6 to 6/6) | `apps/web/**` and the same root files | Vitest in 6 shards |
 | Docker Build (API) | `apps/api/**` | Builds the API image (`nest build`) |
 | Docker Build (Web) | `apps/web/**` | Builds the web image (`tsc && vite build`) |
 | CI Result | Always | Fails if any job failed or was cancelled |
@@ -608,12 +609,13 @@ render(
 - `node_modules` is cached on the hash of `package-lock.json`. On a miss, npm's download cache (`~/.npm`) is restored and `npm ci --prefer-offline` runs.
 - The Docker layer cache has one scope per image (`api`, `web`). Only pushes to `main` write it; pull requests read it. `deploy.yml` uses the same scopes.
 - A pull-request run is cancelled by a newer push. A run on `main` is never cancelled.
+- The number of web shards is set only by the `shard` list of the `web` job's matrix; the job name and the command read the count from it.
 - "CI Result" is the single check to require in branch protection. A job skipped by the path filter counts as passed.
 
 Run one shard locally:
 
 ```bash
-npm run test:run --workspace=web -- --shard=1/4
+npm run test:run --workspace=web -- --shard=1/6
 npm test --workspace=api -- --shard=1/2
 ```
 
