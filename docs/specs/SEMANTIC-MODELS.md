@@ -43,7 +43,7 @@ The Semantic Models feature enables users to automatically generate semantic mod
 ### Current Limitations
 
 - **Discovery drivers**: schema discovery is implemented for PostgreSQL, Snowflake, S3 and Azure Blob (`getDiscoveryDriver`, `apps/api/src/connections/drivers/index.ts`). Other connection types (MySQL, SQL Server, Databricks) answer 400 "Schema discovery not yet implemented" and are deferred
-- **One source per generation:** a model has a list of [sources](#sources-of-a-model-638), but generation reads one. A run over more than one source is stored and then fails with `MULTI_SOURCE_NOT_SUPPORTED`
+- **Several sources:** generation reads every [source](#sources-of-a-model-638) of a run, but parts of Knecta still read only the first ([Generation over several sources](#generation-over-several-sources-644))
 
 ---
 
@@ -132,7 +132,7 @@ The agent dynamically fetches the latest OSI specification from GitHub before ea
 
 ```
 START → profile_tables → describe_datasets → discover_relationships → generate_relationships → prove_relationships
-      → suggest_domains → propose_metrics → check_metrics → assemble_model → verify_model ─┬→ fail_run (fatal issue or no model) → END
+      → [cross_source_relationships, only with several sources] → suggest_domains → propose_metrics → check_metrics → assemble_model → verify_model ─┬→ fail_run (fatal issue or no model) → END
                                                                          ├→ persist_model → END (nothing repairable, or verifier off)
                                                                          └→ repair_model ─┬→ verify_model (second pass; no second repair) → persist_model | fail_run
                                                                                           └→ persist_model (nothing applied)
@@ -300,7 +300,7 @@ model SemanticModelRun {
 | `databaseName` | String | No | Deprecated: the database of the first source |
 | `selectedSchemas` | String[] | Yes | Schema names of the selected tables, derived from them |
 | `selectedTables` | String[] | Yes | The selected tables as `schema.table` |
-| `selection` | JSONB | No | `[{ connectionId, database, schema, table }]`, the tables of the run. Null on older runs and on regeneration runs; the API then derives it from the columns above |
+| `selection` | JSONB | No | `[{ connectionId, database, schema, table }]`, the tables of the run. Null on older runs; the API then derives it from the columns above |
 | `status` | Enum | Yes | Run status (pending, planning, executing, completed, failed, cancelled) |
 | `plan` | JSONB | No | What the run was asked to do beyond its tables: the scope of a regeneration run, or `{ kind: "generation", description }` when the creator gave a model description. Null otherwise |
 | `progress` | JSONB | No | Per-table progress: `{ completedTables, totalTables, percentComplete, partialModel, tableStatus[], tokensUsed, elapsedMs }` |
@@ -366,7 +366,7 @@ One connection and database appears once per model. With a null database, one co
 
 Two kinds of connection need no test: one made by a data import (Knecta writes its files and never tests it), and the suite connection that a benchmark uses to build its generated variant. Both must still be able to list their tables.
 
-**Runs over several sources.** The run is created and stored. Its stream route marks it `failed` and answers 422 `MULTI_SOURCE_NOT_SUPPORTED` as JSON, not as a stream, before any warehouse or model call. It is never generated from the first source alone.
+**Runs over several sources** produce one model; see [Generation over several sources](#generation-over-several-sources-644).
 
 **Removing a connection.** `DELETE /connections/:id` is refused with 409 `CONNECTION_IN_USE` while a model reads the connection through any source or has a run on it, or while a live run names it anywhere in its `selection`. Ended runs without a model whose first source is the connection are deleted with it. An ended run that names it only further down its `selection` stays. See [DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md).
 
@@ -406,6 +406,41 @@ Names keep their letter case and are compared without it.
 | Ontology Doctor | Warehouse note `datasets_in_other_source:<n>` ([ONTOLOGY-DOCTOR.md](ONTOLOGY-DOCTOR.md)) |
 
 Schema drift and the Doctor also leave out a dataset whose `schema.table` is in two databases of one source when it is not in the database that is read.
+
+---
+
+## Generation over several sources (#644)
+
+One run reads every source of its tables and produces one document. A run over one source behaves and writes as before: nothing below that names a source appears.
+
+**Scope of a run.** `sources/run-sources.ts` turns the run's `selection` into the run's sources (those the model has, then new ones with their keys) and gives each table its source and database.
+
+**Warehouse reads.** Discovery, profiling, relationship overlap and proofs, and metric dry runs use the connection, database and dialect of the table or dataset concerned. `SEMANTIC_MODEL_CONCURRENCY` applies per connection (two databases of one connection share it), and connections run in parallel. Model calls keep their own limit.
+
+**A source that cannot be read** fails its own tables with `discovery_failed`; the run goes on with the rest. When no listing of a database's catalog can be read, its first table is tried, and if that fails too the others are failed without being tried. The source is still stored with the model, so its tables can be retried.
+
+**Names.** Every dataset carries `source_key`. Two tables of one name become two datasets ([Names of new datasets](#dataset-source-639)).
+
+**Relationships.** Candidates, selection and proof stay inside one source; a pair the model proposes across two sources is dropped. After `prove_relationships`, a run with several sources has one more step, `cross_source_relationships`. It finds nothing until #645.
+
+**Metrics.** A metric over datasets of one source is dry-run there. A metric over several sources is never sent to a warehouse: unless another check rejects it, it is kept with check `not_checked`, reason `cross_source_metric`, review status `needs_review`. `no_join_path` is not checked for it.
+
+**Prompts.** Only with several sources, the describe, relationships, metrics, metric repair and verifier prompts name the source key and SQL engine of each dataset or metric.
+
+**Model hash.** A model that gets a second source has `source_key` written on every dataset, which changes the model hash, so its ontologies become out of date.
+
+**Run report and events.** With several sources:
+
+- `report.sources: [{ sourceKey, tables, failedTables, durationMs }]` for the sources the run read. `durationMs` covers profiling, relationship checks and metric dry runs.
+- Failed tables, profiled tables, review findings on datasets and fields, and progress events carry `sourceKey`.
+
+A failed table also carries `database` when its source covers every database of its connection. `report.metrics.notChecked` counts the kept cross-source metrics (absent when none).
+
+**Limits, for now.** An ontology can be built from a model with several sources, but these still read the first source only:
+
+- The Data Agent runs all its SQL on it (#649).
+- Schema drift (#647), the Ontology Doctor, the value index and verified queries (#648).
+- **Check again** and `elements/check` of a relationship or metric run on it, also when the element's datasets are in another source (relationship recheck #645, the others #647). Such a result says nothing about the element. A cross-source metric is not run.
 
 ---
 
@@ -1033,9 +1068,9 @@ POST /api/semantic-models/runs/:runId/stream
 | `run_start` | `{}` | Agent execution started |
 | `step_start` | `{ step, label }` | Node execution started |
 | `step_end` | `{ step }` | Node execution completed |
-| `progress` | `{ currentTable, totalTables, tableName, phase, percentComplete }` | Per-table progress update |
-| `table_complete` | `{ tableName, tableIndex, totalTables, datasetName }` | Table processing completed |
-| `table_error` | `{ tableName, error }` | Table processing failed |
+| `progress` | `{ currentTable, totalTables, tableName, sourceKey?, phase, percentComplete }` | Per-table progress update (`sourceKey` on this and the next two: several sources only) |
+| `table_complete` | `{ tableName, sourceKey?, tableIndex, totalTables, datasetName }` | Table processing completed |
+| `table_error` | `{ tableName, sourceKey?, error }` | Table processing failed |
 | `text` | `{ content }` | Step description or LLM-generated text |
 | `token_update` | `{ tokensUsed: { prompt, completion, total } }` | Cumulative token usage update |
 | `run_complete` | `{ semanticModelId, tokensUsed, failedTables, report, duration }` | Agent execution completed (with or without warnings); `failedTables` lists table names, `report` is the run report |
@@ -1514,6 +1549,7 @@ const graph = new StateGraph<AgentState>()
   .addEdge('describe_datasets', 'discoverRelationships')
   .addEdge('discoverRelationships', 'generateRelationships')
   .addEdge('generateRelationships', 'prove_relationships')
+  // with several sources, cross_source_relationships runs here (#644)
   .addEdge('prove_relationships', 'propose_metrics')
   .addEdge('propose_metrics', 'check_metrics')
   .addEdge('check_metrics', 'assembleModel')
@@ -1576,7 +1612,7 @@ The dry run (last) builds the SQL with `buildMetricSql` and runs it through `run
 - Metrics that fail only because the warehouse refused the formula (not a transient error) then get **one** structured call together (`agent/metrics/repair-metrics.ts`, `agent/prompts/repair-metrics-prompt.ts`; phase `metrics`), each with its warehouse error (at most 500 characters). A repaired formula is taken only when it uses the same columns and passes every check and the dry run again; otherwise the metric stays `dry_run_failed`. A failed call changes nothing and never fails the run. The error text goes into the prompt only (and so the LLM trace), never into evidence, state, the report or a log.
 - `evidence.repaired` is `true` when the formula that passed is not the one written (portable form or repair), `false` when a repair was tried and the metric stays rejected.
 
-**Element rows** (`elements/metric-elements.ts`): a kept metric gets an element with check status `passed` or `inconclusive` and review status `needs_review`. A rejected metric gets an element with its `proposal`, review status `rejected`, check status `failed` and the reason code. Evidence holds names and codes only: never a value, the SQL or a warehouse error text.
+**Element rows** (`elements/metric-elements.ts`): a kept metric gets an element with check status `passed`, `inconclusive` or `not_checked` ([cross-source](#generation-over-several-sources-644)) and review status `needs_review`. A rejected metric gets an element with its `proposal`, review status `rejected`, check status `failed` and the reason code. Evidence holds names and codes only: never a value, the SQL or a warehouse error text.
 
 Note: the gold `knecta-fixture` model has three plain-aggregate metrics (`gross_revenue`, `units_sold`, `units_on_hand`) that these checks reject by design (they become default aggregations). How the benchmark scores that is decided in SMQ.10.
 
@@ -2597,11 +2633,21 @@ A person can regenerate one or more datasets of a stored model, retry the tables
 |---|---|---|
 | `scope` | `datasets` \| `failed_tables` \| `new_tables` | Required |
 | `datasets` | string[] (1-200) | Required for `datasets`: dataset names of the model. Each must name a `schema.table` source |
-| `tables` | string[] (1-200, `schema.table`) | Required for `new_tables` (tables not in the model). Optional for `failed_tables` (default: every outstanding failed table) |
+| `tables` | array (1-200), see below | Required for `new_tables` (tables not in the model). Optional for `failed_tables` (default: every outstanding failed table) |
 | `instructions` | string (any length) | One-off instructions of this run, read after the context |
 | `includeMetrics` | boolean (default `false`) | Propose and check metrics again; off, `propose_metrics` is skipped with `metrics.answerReason: not_in_scope` |
 
-The scope is stored in the run's `plan` column: `{ kind: "regeneration", scope, datasets, tables, includeMetrics, baseModelVersion }`; `selectedTables` holds the tables. An optional `If-Match: <modelVersion>` is checked (409 `MODEL_VERSION_STALE`). Errors: 404 unknown model; 409 `MODEL_EMPTY` (no document), `RUN_IN_PROGRESS` (`details.runId`: a run of this model is `pending`, `planning` or `executing`), `NO_FAILED_TABLES`, `TABLES_IN_MODEL` (`details.keys`); 400 `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES` (`details.keys`), or a body that fails validation. Audited `semantic_models:run:create` with `{ semanticModelId, scope, datasets, tables, includeMetrics, baseModelVersion }` (counts, not names).
+**Tables and sources (#644).** Each entry of `tables` has one of three forms:
+
+| Form | Where the table is |
+|---|---|
+| `"schema.table"` | The first source of the model. For `failed_tables`, a name that did not fail there matches wherever a table of that name did |
+| `{ sourceKey, schema, table }` | That source of the model; 400 `UNKNOWN_SOURCE` (`details.keys`) for a key it does not have |
+| `{ connectionId, database, schema, table }` | Any connection and database. Also needs `connections:read` (403) |
+
+A table of a connection or database the model does not have adds a source. The connection is checked as for a new run: 404 when it does not exist, 422 `SOURCE_NOT_DISCOVERABLE` when it cannot list tables or was never tested. 422 `SELECTION_TOO_LARGE` applies the run limits. The source is stored at merge, not before; if the model's sources changed while the run worked, the merge fails and the model is unchanged. A failed table keeps its source for the retry.
+
+The scope is stored in the run's `plan` column: `{ kind: "regeneration", scope, datasets, tables, includeMetrics, baseModelVersion }`; `selection` says where each table is and `selectedTables` holds their names. An optional `If-Match: <modelVersion>` is checked (409 `MODEL_VERSION_STALE`). Errors: 404 unknown model; 409 `MODEL_EMPTY` (no document), `RUN_IN_PROGRESS` (`details.runId`: a run of this model is `pending`, `planning` or `executing`), `NO_FAILED_TABLES`, `TABLES_IN_MODEL` (`details.keys`); 400 `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES` (`details.keys`), or a body that fails validation, and the source errors below. Audited `semantic_models:run:create` with `{ semanticModelId, scope, datasets, tables, includeMetrics, baseModelVersion }` (counts, not names).
 
 **Generation context (SMS.1).** Three more fields choose the context the run reads:
 
@@ -2613,7 +2659,7 @@ The scope is stored in the run's `plan` column: `{ kind: "regeneration", scope, 
 
 The run's `instructions` column stores what the run reads: the context, a blank line, then the one-off `instructions` (either may be absent). Without a context it holds the one-off instructions unchanged, so every prompt is byte-identical to a run without the feature. The audit meta of `semantic_models:run:create` adds `contextMode`, `contextLength` and `contextSaved` (never the text).
 
-**Failed tables.** A table is an outstanding failed table when a completed run of the model reported it in `report.datasets.failed` and no dataset of the model has it as its source. `GET /api/semantic-models/:id` returns them as `failedTables: [{ table, reasonCode, message, runId }]` (newest first); retrying one that succeeds removes it from the list.
+**Failed tables.** A table is an outstanding failed table when a completed run of the model reported it in `report.datasets.failed` and no dataset of the model has it as its source. `GET /api/semantic-models/:id` returns them as `failedTables: [{ table, sourceKey?, database?, reasonCode, message, runId }]` (newest first); retrying one that succeeds removes it from the list.
 
 ### How the graph runs
 

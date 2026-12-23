@@ -257,9 +257,9 @@ Permissions are those of today unless stated. Naming a connection also needs `co
 
 The run stores `selection`, each table once. A `description` is kept in the run's `plan` (`{ kind: "generation", description }`) until persist writes it to the model. A connection made by a data import, and the suite connection of a benchmark's generated variant, need no successful test.
 
-The `MULTI_SOURCE_NOT_SUPPORTED` refusal comes from the stream route: the run is marked `failed` and the answer is a 422 JSON body, not a stream.
+In force only until #644: the `MULTI_SOURCE_NOT_SUPPORTED` refusal comes from the stream route: the run is marked `failed` and the answer is a 422 JSON body, not a stream.
 
-Source rows are written with the model at persist. Until #644, a run with more than one source is stored and then fails at execution with `MULTI_SOURCE_NOT_SUPPORTED`, before any warehouse or model call.
+Source rows are written with the model at persist. In force only until #644: a run with more than one source is stored and then fails at execution with `MULTI_SOURCE_NOT_SUPPORTED`, before any warehouse or model call.
 
 **Model names.** #643 asks for a unique name; today names are not unique. `POST /api/semantic-models/runs` answers 409 `SEMANTIC_MODEL_NAME_TAKEN` when a model already has the name (compared without case). The wizard checks on blur with `GET /api/semantic-models?search=`. No database constraint is added, so existing duplicates, renames and regeneration are unaffected.
 
