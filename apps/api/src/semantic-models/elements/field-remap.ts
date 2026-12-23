@@ -147,14 +147,14 @@ function updateJoinColumnTypes(relationships: Obj[], dataset: string, field: str
 
 // ─── Metrics ─────────────────────────────────────────────────────────────────
 
-interface MetricRewrite {
+export interface ColumnRewrite {
   datasets: Obj[];
   dataset: Obj;
   field: Obj;
   from: string;
   to: string;
   /** Live columns of the table, lower case. */
-  live: ReadonlySet<string>;
+  live: Pick<ReadonlySet<string>, 'has'>;
   databaseType: string | null;
 }
 
@@ -165,7 +165,7 @@ export function mentions(text: unknown, name: string): boolean {
   return new RegExp(`(^|[^a-z0-9_$])${escaped}($|[^a-z0-9_$])`).test(text.replace(/["`[\]]/g, ' ').toLowerCase());
 }
 
-function rewriteMetrics(metrics: { key: string; own?: string; fragment: Obj }[], ctx: MetricRewrite) {
+function rewriteMetrics(metrics: { key: string; own?: string; fragment: Obj }[], ctx: ColumnRewrite) {
   const rewrittenMetrics: string[] = [];
   const metricsToEdit: string[] = [];
   for (const m of metrics) {
@@ -184,10 +184,10 @@ function rewriteMetrics(metrics: { key: string; own?: string; fragment: Obj }[],
   return { rewrittenMetrics, metricsToEdit };
 }
 
-type Reading = 'ours' | 'other' | 'unsure';
+export type Reading = 'ours' | 'other' | 'unsure';
 
 /** The formula with the field's column replaced (unchanged when it does not name it); null when that cannot be told. */
-function rewriteFormula(text: string, own: Obj | null, dialect: unknown, ctx: MetricRewrite): string | null {
+export function rewriteFormula(text: string, own: Obj | null, dialect: unknown, ctx: ColumnRewrite): string | null {
   let spans: ReturnType<typeof metricColumnSpans>;
   try {
     spans = metricColumnSpans(text);
@@ -215,13 +215,13 @@ function rewriteFormula(text: string, own: Obj | null, dialect: unknown, ctx: Me
 }
 
 /** Whether a reference is to the field that is remapped. */
-function readReference(parts: string[], own: Obj | null, ctx: MetricRewrite): Reading {
+function readReference(parts: string[], own: Obj | null, ctx: ColumnRewrite): Reading {
   const name = lc(parts[parts.length - 1]);
   const field = lc(ctx.field.name);
   const isColumn = name === lc(ctx.from);
   if ((!isColumn && name !== field) || name === lc(ctx.to)) return 'other';
 
-  const dataset = datasetOf(parts, own, ctx);
+  const dataset = referencedDataset(parts, own, ctx);
   if (dataset !== 'ours') return dataset;
   if (isColumn) {
     // Two fields on the old column: only the one that is remapped moves, and the formula does not say which it means
@@ -236,7 +236,7 @@ function readReference(parts: string[], own: Obj | null, ctx: MetricRewrite): Re
 const DATE_WORDS = new Set(['year', 'quarter', 'month', 'week', 'day', 'hour', 'minute', 'second', 'dayofweek', 'dayofyear', 'epoch']);
 
 /** The dataset a reference means: its name first, then its table, as the metric dry run reads it. */
-function datasetOf(parts: string[], own: Obj | null, ctx: MetricRewrite): Reading {
+export function referencedDataset(parts: string[], own: Obj | null, ctx: Pick<ColumnRewrite, 'datasets' | 'dataset'>): Reading {
   if (parts.length === 1) {
     if (own) return own === ctx.dataset ? 'ours' : 'other';
     // A model metric with a bare column: the dataset is a guess

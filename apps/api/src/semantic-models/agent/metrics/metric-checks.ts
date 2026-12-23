@@ -15,6 +15,11 @@
  * | `not_duplicate`      | `duplicate`                         |
  * | `dry_run`            | `dry_run_failed`, `returns_null`    |
  *
+ * For a metric a person wrote or edited, a plain aggregate is a warning
+ * (`plainAggregate: 'warn'`, #620): `SUM(orders.amount)` is a valid metric when
+ * someone asks for it. The outcome reads `warning` and the later checks and
+ * the dry run still run. Generation keeps the rule.
+ *
  * The dry run runs only when every other check passed, through the read-only
  * validated path (`runValidatedQuery`: read-only validator, EXPLAIN, then one
  * row). A dry run that cannot run (switched off, no connection, a timeout or
@@ -81,7 +86,11 @@ export const CHECK_REASON: Record<Exclude<MetricCheckName, 'dry_run'>, MetricRea
   not_duplicate: 'duplicate',
 };
 
-export type CheckOutcome = 'passed' | 'failed' | 'inconclusive' | 'not_run';
+/** `warning` (#620): worth telling, and never a reason to fail the metric. */
+export type CheckOutcome = 'passed' | 'failed' | 'inconclusive' | 'not_run' | 'warning';
+
+/** What a plain single-column aggregate does to a metric: `fail` it (generation) or `warn` (a person's metric, #620). */
+export type PlainAggregateRule = 'fail' | 'warn';
 export type DefaultAggregation = 'sum' | 'avg' | 'count_distinct';
 
 /** One metric as `propose_metrics` returns it, after sanitising. */
@@ -100,6 +109,8 @@ export interface ProposedMetric {
 
 export interface MetricEvidence {
   checks: Record<MetricCheckName, CheckOutcome>;
+  /** Reason codes that do not fail the metric (#620). Absent when there are none. */
+  warnings?: MetricReasonCode[];
   /** Short parser reason (never the text). */
   parseReason?: string;
   /** Datasets the expression uses. */
@@ -174,6 +185,8 @@ export interface CheckMetricsOptions {
    * value, so it never enters an outcome, a log or the run report.
    */
   onQueryFailed?: (metricName: string, error: string) => void;
+  /** Default `fail`. */
+  plainAggregate?: PlainAggregateRule;
 }
 
 // ─── Model lookups ───────────────────────────────────────────────────────────
@@ -369,6 +382,7 @@ export function checkMetricStatic(
   p: ProposedMetric,
   ctx: MetricCheckContext,
   kept: ReadonlyMap<string, string> = new Map(),
+  plainAggregate: PlainAggregateRule = 'fail',
 ): { evidence: MetricEvidence; reasonCode?: MetricReasonCode; normalised?: string } {
   const index = new ModelIndex(ctx);
   const checks = emptyChecks();
@@ -462,7 +476,8 @@ export function checkMetricStatic(
       }
     }
   }
-  checks.not_plain_aggregate = plain ? 'failed' : 'passed';
+  checks.not_plain_aggregate = !plain ? 'passed' : plainAggregate === 'warn' ? 'warning' : 'failed';
+  if (checks.not_plain_aggregate === 'warning') evidence.warnings = ['plain_aggregate'];
 
   // Same normalised expression as a metric already kept
   const normalised = normaliseMetricAst(ast, (parts) => {
@@ -512,7 +527,7 @@ export async function checkMetric(
 ): Promise<MetricOutcome> {
   const p = { ...proposed, expression: portableMetricExpression(proposed.expression) };
   const metric = metricFragment(p);
-  const { evidence, reasonCode, normalised } = checkMetricStatic(p, ctx, kept);
+  const { evidence, reasonCode, normalised } = checkMetricStatic(p, ctx, kept, opts.plainAggregate);
   const failed = (code: MetricReasonCode): MetricOutcome => ({
     name: p.name, kept: false, checkStatus: 'failed', reasonCode: code, evidence, metric, normalised,
   });

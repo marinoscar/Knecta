@@ -180,7 +180,7 @@ function open(props: Partial<MetricEditorProps> = {}) {
       modelId={MODEL}
       document={DOCUMENT}
       modelVersion={VERSION}
-      metric={null}
+      opened={null}
       canWrite
       onSaved={onSaved}
       onClose={onClose}
@@ -189,9 +189,44 @@ function open(props: Partial<MetricEditorProps> = {}) {
     />,
   );
 }
-const edit = (props: Partial<MetricEditorProps> = {}) => open({ metric: element(), ...props });
+const edit = ({ row = element(), ...props }: Partial<MetricEditorProps> & { row?: ModelElement } = {}) => open({ opened: { element: row, fragment: STORED }, ...props });
 
-const editor = () => screen.getByRole('dialog', { name: /^(New metric|Edit total_revenue|total_revenue)$/ });
+/** The stored metric as `GET elements/m-1` answers after someone else changed the model. */
+const detail = (fragment: Record<string, unknown> = STORED, over: Partial<ModelElement> = {}) => {
+  const { name: _n, dataset: _d, summary: _s, ...row } = element({ key: String(fragment.name), ...over });
+  return http.get('*/api/semantic-models/:id/elements/m-1', () => HttpResponse.json({ data: { ...row, inModel: true, fragment, regeneratedProposal: null, modelVersion: 12 } }));
+};
+/** The editor on a page whose reload brings version 12; the first PUT is stale. Returns what each PUT sent. */
+function editStale() {
+  const puts: { ifMatch: string | null; fragment: any }[] = [];
+  server.use(
+    http.put('*/api/semantic-models/:id/elements/m-1', async ({ request }) => {
+      puts.push({ ifMatch: request.headers.get('if-match'), fragment: ((await request.json()) as any).fragment });
+      return puts.length === 1
+        ? HttpResponse.json({ code: 'MODEL_VERSION_STALE', message: 'stale' }, { status: 409 })
+        : HttpResponse.json({ data: { modelVersion: 13, element: element(), dependents: [] } });
+    }),
+  );
+  function Page() {
+    const [version, setVersion] = useState(VERSION);
+    return (
+      <MetricEditor
+        modelId={MODEL}
+        document={DOCUMENT}
+        modelVersion={version}
+        opened={{ element: element(), fragment: STORED }}
+        canWrite
+        onSaved={onSaved}
+        onClose={onClose}
+        onReload={() => setVersion(12)}
+      />
+    );
+  }
+  render(<Page />);
+  return puts;
+}
+
+const editor = () => screen.getByRole('dialog', { name: /^(New metric|Edit total_revenue|Edit gross_revenue|total_revenue)$/ });
 const button = (name: string | RegExp) => within(editor()).getByRole('button', { name });
 const queryButton = (name: string | RegExp) => within(editor()).queryByRole('button', { name });
 const input = (label: string | RegExp) => within(editor()).getByRole('textbox', { name: label });
@@ -410,22 +445,8 @@ describe('MetricEditor: edit a metric', () => {
 
   it('keeps the draft on a stale version (409), and "Keep my draft" saves it over the latest version', async () => {
     const user = userEvent.setup();
-    const matches: (string | null)[] = [];
-    server.use(
-      http.put('*/api/semantic-models/:id/elements/m-1', ({ request }) => {
-        matches.push(request.headers.get('if-match'));
-        return matches.length === 1
-          ? HttpResponse.json({ code: 'MODEL_VERSION_STALE', message: 'stale' }, { status: 409 })
-          : HttpResponse.json({ data: { modelVersion: 13, element: element(), dependents: [] } });
-      }),
-    );
-    function Page() {
-      const [version, setVersion] = useState(VERSION);
-      return (
-        <MetricEditor modelId={MODEL} document={DOCUMENT} modelVersion={version} metric={element()} canWrite onSaved={onSaved} onClose={onClose} onReload={() => setVersion(12)} />
-      );
-    }
-    render(<Page />);
+    server.use(detail());
+    const puts = editStale();
     await user.clear(input('Business question'));
     await user.type(input('Business question'), 'What did we sell?');
     await user.click(button('Save'));
@@ -440,7 +461,60 @@ describe('MetricEditor: edit a metric', () => {
     await waitFor(() => expect(button('Save')).toBeEnabled());
     await user.click(button('Save'));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    expect(matches).toEqual(['"7"', '"12"']);
+    expect(puts.map((p) => p.ifMatch)).toEqual(['"7"', '"12"']);
+  });
+
+  it('keeps the new name of a metric renamed elsewhere after "Keep my draft", and stores the trimmed formula', async () => {
+    const user = userEvent.setup();
+    server.use(detail({ ...STORED, name: 'gross_revenue' }, { reviewStatus: 'accepted' }));
+    const puts = editStale();
+    await user.type(input(FORMULA), ' - 1 ');
+    await user.click(button('Save'));
+    await user.click(within(await within(editor()).findByRole('alert')).getByRole('button', { name: 'Keep my draft' }));
+
+    expect(await within(editor()).findByText(/was renamed from total_revenue to gross_revenue in the meantime. Your draft uses the new name/)).toBeInTheDocument();
+    // The title, the status and the form follow the row that was read
+    expect(screen.getByRole('dialog', { name: 'Edit gross_revenue' })).toBeInTheDocument();
+    expect(within(editor()).getByText('Accepted')).toBeInTheDocument();
+    expect(input(NAME)).toHaveValue('gross_revenue');
+    expect(input(FORMULA)).toHaveValue('SUM(orders.amount) - 1 ');
+    await user.click(button('Save'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(puts[1]).toMatchObject({
+      ifMatch: '"12"',
+      fragment: { name: 'gross_revenue', expression: { dialects: [{ expression: 'SUM(orders.amount) - 1' }, STORED.expression.dialects[1]] } },
+    });
+  });
+
+  it('has nothing to save after "Keep my draft" when only spaces around the formula differ from what is stored now', async () => {
+    const user = userEvent.setup();
+    server.use(detail({ ...STORED, expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'SUM(orders.amount) - 1' }, STORED.expression.dialects[1]] } }));
+    editStale();
+    await user.type(input(FORMULA), ' - 1 ');
+    await user.click(button('Save'));
+    await user.click(within(await within(editor()).findByRole('alert')).getByRole('button', { name: 'Keep my draft' }));
+    await waitFor(() => expect(button('Check')).toBeEnabled());
+    expect(input(FORMULA)).toHaveValue('SUM(orders.amount) - 1 ');
+    expect(button('Save')).toBeDisabled();
+  });
+
+  it.each(['Edit', 'View YAML'])('from the Metrics tab: %s on a metric missing from the loaded document offers Reload, not a blank editor', async (action) => {
+    const user = userEvent.setup();
+    const row = element({ key: 'gross_revenue', name: 'gross_revenue' });
+    server.use(
+      http.get('*/api/semantic-models/:id/elements', () =>
+        HttpResponse.json({ data: { items: [row], total: 1, page: 1, pageSize: 50, totalPages: 1, modelVersion: 12 } }),
+      ),
+    );
+    render(<MetricsReviewTab modelId={MODEL} document={DOCUMENT} modelVersion={VERSION} counts={null} canWrite onChanged={vi.fn()} onReload={onReload} />);
+    await user.click(await screen.findByText('gross_revenue'));
+    await user.click(within(await screen.findByRole('complementary')).getByRole('button', { name: action }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Someone changed this model since you opened it');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await user.click(within(alert).getByRole('button', { name: 'Reload' }));
+    expect(onReload).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual([]);
   });
 });
 
@@ -540,7 +614,7 @@ describe('MetricEditor: the checks', () => {
 
   it('shows the stored checks of an unchanged metric, and drops them once it is edited', async () => {
     const user = userEvent.setup();
-    edit({ metric: element({ checkStatus: 'passed', evidence: { checks: checkMap() } }) });
+    edit({ row: element({ checkStatus: 'passed', evidence: { checks: checkMap() } }) });
     expect(within(editor()).getByRole('region', { name: 'Check result' })).toHaveTextContent('When it was last checked');
     await user.type(input(FORMULA), ' + 1');
     expect(within(editor()).queryByRole('region', { name: 'Check result' })).not.toBeInTheDocument();
@@ -857,7 +931,7 @@ describe('MetricEditor: Suggest', () => {
 describe('MetricEditor: read-only', () => {
   it('shows the metric and offers only Close', async () => {
     const user = userEvent.setup();
-    edit({ canWrite: false, metric: element({ checkStatus: 'passed', evidence: { checks: checkMap() } }) });
+    edit({ canWrite: false, row: element({ checkStatus: 'passed', evidence: { checks: checkMap() } }) });
     expect(editor()).toHaveTextContent('Changing it needs the semantic model write permission.');
     for (const label of [NAME, FORMULA, 'Display name', 'Description', 'Business question']) {
       expect(input(label)).toHaveAttribute('readonly');
@@ -906,6 +980,17 @@ describe('MetricEditor: phone', () => {
     await user.click(await within(editor()).findByRole('button', { name: 'See the checks' }));
     expect(editor()).toHaveTextContent('8 of 8 checks');
     expect(scroll).toHaveBeenCalled();
+  });
+
+  it('says in the footer that the version is old, not the outcome of the check, after a stale save', async () => {
+    const user = userEvent.setup();
+    editStale();
+    await user.type(input(FORMULA), ' - 1');
+    await user.click(button('Check'));
+    await within(editor()).findByRole('button', { name: 'See the checks' });
+    await user.click(button('Save'));
+    expect(await within(editor()).findByText('Load the latest version to save.')).toBeInTheDocument();
+    expect(queryButton('See the checks')).not.toBeInTheDocument();
   });
 
   it('draws the suggestions sheet above the editor dialog, and it can be used there', async () => {

@@ -252,3 +252,51 @@ describe('document edits (SMQ.5)', () => {
     expect(referencesTo(doc, 'field', 'notes.note_idx')).toEqual([]);
   });
 });
+
+describe('planReconcile with rename hints (#620)', () => {
+  const rowsOf = (doc: any): ReconcileRow[] => extractElements(doc).map((e, i) => ({ id: `id${i}`, kind: e.kind, key: e.key, inModel: true }));
+  const idOf = (rows: ReconcileRow[], key: string) => rows.find((r) => r.key === key)!.id;
+  const clone = (v: any) => JSON.parse(JSON.stringify(v));
+
+  it('keeps the row when the join changes with the name, and marks the join edited', () => {
+    const previous = shopModel();
+    const next = clone(previous);
+    Object.assign(next.semantic_model[0].relationships[0], { name: 'o2c', to_columns: ['region'] });
+    const rows = rowsOf(previous);
+    const id = idOf(rows, 'orders_to_customers');
+    const plan = planReconcile({ previous, next, rows, markEdits: true, renames: [{ elementId: id, newKey: 'o2c' }] });
+    expect(plan.rename).toEqual([{ id, from: 'orders_to_customers', to: 'o2c' }]);
+    expect(plan.edited).toEqual([id]);
+    expect(plan.joinEdited).toEqual([id]);
+    expect(plan.create).toEqual([]);
+    expect(plan.remove).toEqual([]);
+  });
+
+  it('a renamed metric with a new formula is formulaEdited; with the same formula it is not', () => {
+    const previous = shopModel();
+    const next = clone(previous);
+    next.semantic_model[0].metrics[0] = { name: 'rev', expression: expr('MAX(orders.amount)') };
+    next.semantic_model[0].metrics[1].name = 'cnt';
+    const rows = rowsOf(previous);
+    const renames = [
+      { elementId: idOf(rows, 'total_revenue'), newKey: 'rev' },
+      { elementId: idOf(rows, 'order_count'), newKey: 'cnt' },
+    ];
+    const plan = planReconcile({ previous, next, rows, markEdits: true, renames });
+    expect(plan.formulaEdited).toEqual([renames[0].elementId]);
+    expect(plan.joinEdited).toEqual([]);
+    expect(plan.rename).toHaveLength(2);
+  });
+
+  it('drops an out-of-model row that holds the new key', () => {
+    const previous = shopModel();
+    const next = clone(previous);
+    next.semantic_model[0].metrics[0].name = 'gone';
+    const rows = [...rowsOf(previous), { id: 'old', kind: 'metric' as const, key: 'gone', inModel: false }];
+    const id = idOf(rows, 'total_revenue');
+    const plan = planReconcile({ previous, next, rows, renames: [{ elementId: id, newKey: 'gone' }] });
+    expect(plan.remove).toEqual(['old']);
+    expect(plan.reinstate).toEqual([]);
+    expect(plan.rename).toEqual([{ id, from: 'total_revenue', to: 'gone' }]);
+  });
+});

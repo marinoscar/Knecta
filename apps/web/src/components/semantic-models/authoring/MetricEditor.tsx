@@ -4,33 +4,34 @@
  * checks by name with what each found. The dry run proves that the formula
  * runs; no value from the data is ever shown.
  *
- * Mount it to open it, with a `key` per metric.
+ * Mount it to open it, with a `key` per metric. A stored metric comes with its
+ * fragment, so one that is not in the document cannot open as a blank draft.
  */
-import { useMemo, useRef, useState, useLayoutEffect } from 'react';
+import { useRef, useState, useLayoutEffect } from 'react';
 import { Box, Button, Typography } from '@mui/material';
-import type { ModelElement } from '../../../services/semanticModelElements';
 import type { Fragment } from '../../../services/semanticModelAuthoring';
 import { useBreakpoint, useConfirm } from '../../../ui';
 import { MetricCheckList } from '../review/MetricCheckList';
 import { metricScope } from '../review/MetricPanel';
 import { CheckOutcome } from '../review/ReviewParts';
-import { NEW_METRIC, datasetNames, findMetric, hasDraftedValues, keepOwnValues, metricValues, prepareMetric } from '../review/metricDocument';
+import { NEW_METRIC, datasetNames, hasDraftedValues, keepOwnValues, metricValues, prepareMetric } from '../review/metricDocument';
 import { allMetricChecks, passedChecks } from '../review/metricEvidence';
 import { CheckResultCard } from './EditorParts';
 import { ElementEditorDialog } from './ElementEditorDialog';
 import { MetricDraftPanel } from './MetricDraftPanel';
 import { MetricForm } from './MetricForm';
 import type { SaveOutcome } from './saveSequence';
+import type { StoredElement } from './storedElement';
 import { useAiAvailable, useAiDraft } from './useAiDraft';
 import { useElementEditor, type EditorTab, type ElementEditor } from './useElementEditor';
 
 export interface MetricEditorProps {
   modelId: string;
-  /** The stored Ossie document and the version it was loaded at. */
+  /** The stored Ossie document (its datasets and fields) and the version it was loaded at. */
   document: Record<string, unknown> | null;
   modelVersion: number;
-  /** The stored metric; null adds one at model level. */
-  metric: ModelElement | null;
+  /** The stored metric and its fragment; null adds one at model level. Read when the editor opens. */
+  opened: StoredElement | null;
   canWrite: boolean;
   /** Default `form`. */
   initialTab?: EditorTab;
@@ -94,24 +95,25 @@ function MetricChecks({ editor: e }: { editor: ElementEditor }) {
   );
 }
 
-export function MetricEditor({ modelId, document, modelVersion, metric, canWrite, initialTab = 'form', onSaved, onClose, onReload }: MetricEditorProps) {
+export function MetricEditor({ modelId, document, modelVersion, opened, canWrite, initialTab = 'form', onSaved, onClose, onReload }: MetricEditorProps) {
   const { isPhone } = useBreakpoint();
   const confirm = useConfirm();
-  const initialFragment = useMemo<Fragment>(() => (metric ? findMetric(document, metric.key) ?? { name: metric.name } : NEW_METRIC), [document, metric]);
   const e = useElementEditor({
     modelId,
     modelVersion,
     kind: 'metric',
-    element: metric,
-    initialFragment,
+    element: opened?.element ?? null,
+    initialFragment: opened?.fragment ?? NEW_METRIC,
     canWrite,
-    fallbackName: metric?.name ?? 'the new metric',
+    fallbackName: opened ? 'this metric' : 'the new metric',
     missing: missingOf,
     prepare: prepareMetric,
     onSaved,
     onClose,
     onReload,
   });
+  // A reload can bring another row: a new name, status or check
+  const { element: metric } = e;
   const openOn = useRef(initialTab);
   const { switchTab } = e;
   useLayoutEffect(() => {
@@ -166,7 +168,7 @@ export function MetricEditor({ modelId, document, modelVersion, metric, canWrite
   return (
     <ElementEditorDialog
       editor={e}
-      title={e.isNew ? 'New metric' : canWrite ? `Edit ${metric!.name}` : metric!.name}
+      title={metric ? (canWrite ? `Edit ${metric.name}` : metric.name) : 'New metric'}
       subtitle={
         metric ? (
           metricScope(metric)
@@ -212,8 +214,8 @@ export function MetricEditor({ modelId, document, modelVersion, metric, canWrite
       }
       notCheckedHint="Check reads the formula and dry-runs it on the warehouse."
       footerHint={
-        // The checks are below the form on a phone: say the outcome where the buttons are
-        isPhone && check && !e.busy && !e.missing ? (
+        // The checks are below the form on a phone: say the outcome where the buttons are, unless something blocks the save
+        isPhone && check && !e.busy && !e.missing && !e.stale && !e.reloading && !e.gone ? (
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
             <CheckOutcome status={check.status} />
             <Typography variant="body2" color="text.secondary" sx={{ flexGrow: 1 }}>

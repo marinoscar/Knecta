@@ -7,7 +7,7 @@
  * unsaved dataset, one end of the join) and `apply` (hand the draft back
  * instead of saving it).
  */
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Box } from '@mui/material';
 import type { ModelElement } from '../../../services/semanticModelElements';
 import type { CheckElementResult, ElementCheck, Fragment } from '../../../services/semanticModelAuthoring';
@@ -32,7 +32,7 @@ export interface RelationshipEditorProps {
   modelVersion: number;
   /** The stored Ossie document: its datasets are the ones to choose from. */
   document: Record<string, unknown> | null;
-  /** The stored relationship to edit; leave out for a new one. */
+  /** The stored relationship to edit; leave out for a new one. Read when the editor opens. */
   element?: ModelElement | null;
   /**
    * What the draft starts from. Editing: the stored fragment. New: a draft
@@ -58,7 +58,7 @@ export function RelationshipEditor({
   modelId,
   modelVersion,
   document,
-  element = null,
+  element: opened = null,
   initialFragment,
   datasetFragment,
   otherDrafts = NO_DRAFTS,
@@ -71,26 +71,30 @@ export function RelationshipEditor({
   const fixed = typeof datasetFragment?.name === 'string' ? datasetFragment.name : undefined;
   const [blank] = useState(() => newRelationshipFragment(fixed ? { from: fixed } : {}));
   const datasets = useMemo(() => relationshipDatasets(document, datasetFragment), [document, datasetFragment]);
-  const takenNames = useMemo(
-    () => [...relationshipNames(document).filter((n) => n !== element?.key), ...otherDrafts.map((d) => relationshipValues(d).name)],
-    [document, element?.key, otherDrafts],
+  /** The names of the others; `own` is the current one of the relationship in the editor. */
+  const namesTaken = useCallback(
+    (own: string | undefined) => [...relationshipNames(document).filter((n) => n !== own), ...otherDrafts.map((d) => relationshipValues(d).name)],
+    [document, otherDrafts],
   );
 
   const editor = useElementEditor({
     modelId,
     modelVersion,
     kind: 'relationship',
-    element,
+    element: opened,
     initialFragment: initialFragment ?? blank,
     canWrite,
     fallbackName: 'the new relationship',
-    missing: (f) => missingInRelationship(f, takenNames, fixed),
+    missing: (f, stored) => missingInRelationship(f, namesTaken(stored?.element.key), fixed),
     ...(datasetFragment ? { datasetFragment } : {}),
     ...(apply ? { apply } : {}),
     onSaved: (outcome) => onSaved?.(outcome),
     onClose,
     onReload,
   });
+  // A reload can bring another row: a new name, status or check
+  const { element } = editor;
+  const takenNames = useMemo(() => namesTaken(element?.key), [namesTaken, element?.key]);
   const v = relationshipValues(editor.fragment);
 
   // ---------------------------------------------------------------- AI
@@ -120,8 +124,9 @@ export function RelationshipEditor({
       // Two ends: one draft on top of the form. One: candidates, each with its own name
       ...(scope.length === 2 ? { from: v.from, to: v.to, fragment: asked } : { dataset: scope[0] }),
     });
-    // One draft for a form without columns goes straight in; what a person filled in is not replaced
-    const empty = relationshipValues(asked).pairs.every((p) => !p.from && !p.to);
+    // One draft for a form without columns, description or a changed cardinality goes straight in; what a person filled in or chose is not replaced
+    const form = relationshipValues(asked);
+    const empty = !form.description && form.cardinality !== 'one_to_one' && form.pairs.every((p) => !p.from && !p.to);
     if (answer && scope.length === 2 && answer.drafts.length === 1 && empty && latest.current === asked) use(answer.drafts[0].fragment);
   };
 

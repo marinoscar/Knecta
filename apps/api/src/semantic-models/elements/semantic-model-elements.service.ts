@@ -74,7 +74,8 @@ export interface BulkCounts {
 export interface BulkExcluded {
   /**
    * Checks failed or inconclusive (relationships and metrics: also not
-   * checked). With `includeFailedChecks`, only metrics that do not run (#563).
+   * checked). With `includeFailedChecks`, only metrics that do not run (#563)
+   * and relationships whose proof failed (#620).
    */
   failedChecks: number;
   /** Rejected, or a field or metric that left the model with a rejected dataset. */
@@ -122,6 +123,30 @@ function assertMetricsRun(changing: { kind: string; key: string; checkStatus: st
       keys.length === 1
         ? `The metric ${keys[0]} does not run on the data source. Check it again after fixing the formula, or leave it out.`
         : `${keys.length} metrics do not run on the data source. Check them again after fixing the formulas, or leave them out.`,
+    details: { keys },
+  });
+}
+
+/** #620: the proof of this relationship failed, so nobody can accept it. */
+function relationshipNotProven(row: { kind: string; checkStatus: string }): boolean {
+  return row.kind === 'relationship' && row.checkStatus === 'failed';
+}
+
+/**
+ * 409 RELATIONSHIP_NOT_PROVEN when a relationship whose proof failed would be
+ * accepted. It may be in the model and wait for review; an inconclusive one
+ * can be accepted.
+ */
+function assertRelationshipsProven(changing: { kind: string; key: string; checkStatus: string }[], status: ReviewStatus): void {
+  if (status !== 'accepted') return;
+  const keys = changing.filter(relationshipNotProven).map((r) => r.key);
+  if (keys.length === 0) return;
+  throw new ConflictException({
+    code: 'RELATIONSHIP_NOT_PROVEN',
+    message:
+      keys.length === 1
+        ? `The check of the relationship ${keys[0]} failed on the data source. Fix its columns and check it again, or leave it out.`
+        : `The checks of ${keys.length} relationships failed on the data source. Fix their columns and check them again, or leave them out.`,
     details: { keys },
   });
 }
@@ -358,7 +383,9 @@ export class SemanticModelElementsService {
    * `POST /elements/:elementId/proposal` (SMQ.16): apply the regenerated
    * version of an accepted or edited element (it replaces the element, which
    * becomes accepted by this person), or dismiss it (the element stays as it
-   * is). Needs `If-Match`; 409 NO_PROPOSAL when the row holds none.
+   * is). Needs `If-Match`; 409 NO_PROPOSAL when the row holds none, and 409
+   * RELATIONSHIP_NOT_PROVEN for a version with the same join as the one whose
+   * proof failed (#620). Another join is not checked yet.
    */
   async resolveProposal(
     semanticModelId: string,
@@ -383,9 +410,9 @@ export class SemanticModelElementsService {
     const evidence = (row.evidence && typeof row.evidence === 'object' && !Array.isArray(row.evidence) ? row.evidence : {}) as Record<string, unknown>;
     // #563: only metrics that passed or were inconclusive become a regenerated
     // version. The row takes that check; an older version without one is not checked.
-    const check =
+    let check: { checkStatus: 'passed' | 'inconclusive' | 'not_checked'; reasonCode: string | null; evidence: Record<string, unknown> } | null =
       action === 'apply' && row.kind === 'metric'
-        ? (proposal.check ?? { checkStatus: 'not_checked' as const, reasonCode: null, evidence: {} })
+        ? (proposal.check ?? { checkStatus: 'not_checked', reasonCode: null, evidence: {} })
         : null;
     let stored: unknown = null;
     let checked: CheckedOssieDocument | undefined;
@@ -401,6 +428,13 @@ export class SemanticModelElementsService {
       }
       checked = this.checkForStore(semanticModelId, doc, 'applying the regenerated version');
       stored = checked.document;
+      if (row.kind === 'relationship') {
+        // #620: the row's check is about the join it has now. The signature is
+        // the join without the cardinality, which no proof depends on.
+        const joinIn = (d: unknown) => extractElements(d).find((e) => e.kind === 'relationship' && e.key === row.key)?.signature;
+        if (joinIn(model.model) === joinIn(stored)) assertRelationshipsProven([row], 'accepted');
+        else check = { checkStatus: 'not_checked', reasonCode: null, evidence: {} };
+      }
     }
     const newVersion = await runBulkTransaction(this.prisma, async (tx) => {
       const bumped = await tx.semanticModel.updateMany({
@@ -470,6 +504,7 @@ export class SemanticModelElementsService {
       if (expectedVersion !== undefined) this.checkVersion(model.modelVersion, expectedVersion);
       // Nor are there counts for a request that would be refused (#563)
       assertMetricsRun(changing, status);
+      assertRelationshipsProven(changing, status);
       return { dryRun: true as const, modelVersion: model.modelVersion, counts, excluded };
     }
     const result = await this.decide(semanticModelId, rows, status, expectedVersion, userId, 'bulk', {
@@ -488,7 +523,8 @@ export class SemanticModelElementsService {
    * `includeFailedChecks` it takes only rows with no failed or inconclusive
    * check (relationships and metrics: passed; datasets and fields, which
    * have no check: passed or not checked). A metric that does not run on the
-   * warehouse is left out either way (#563).
+   * warehouse is left out either way (#563), and so is a relationship whose
+   * proof failed (#620).
    */
   private async bulkTargets(
     semanticModelId: string,
@@ -528,7 +564,7 @@ export class SemanticModelElementsService {
         excluded.rejected += 1;
         continue;
       }
-      if (metricDoesNotRun(r) || (!body.includeFailedChecks && !checksAllowAccept(r))) {
+      if (metricDoesNotRun(r) || relationshipNotProven(r) || (!body.includeFailedChecks && !checksAllowAccept(r))) {
         excluded.failedChecks += 1;
         continue;
       }
@@ -566,6 +602,7 @@ export class SemanticModelElementsService {
       return { changed: 0, modelVersion: model.modelVersion, keys: [] as string[] };
     }
     assertMetricsRun(changing, status);
+    assertRelationshipsProven(changing, status);
 
     const before = model.model;
     let doc: unknown = model.model;
@@ -996,7 +1033,7 @@ export class SemanticModelElementsService {
    * Store a checked document: version bump, stats and spec columns. The
    * version check and the write are one statement; 409 when it matches no row.
    */
-  private async storeDocument(tx: Prisma.TransactionClient, semanticModelId: string, version: number, checked: CheckedOssieDocument) {
+  async storeDocument(tx: Prisma.TransactionClient, semanticModelId: string, version: number, checked: CheckedOssieDocument) {
     const bumped = await tx.semanticModel.updateMany({
       where: { id: semanticModelId, modelVersion: version },
       data: {
@@ -1021,7 +1058,10 @@ export class SemanticModelElementsService {
       throw new UnprocessableEntityException({
         code: 'MODEL_INVALID',
         message: `The semantic model would not be valid after ${what}`,
-        details: { fatalIssues: validation.fatalIssues },
+        details: {
+          problems: validation.fatalProblems.map((p) => ({ ...p, code: 'structural' })),
+          fatalIssues: validation.fatalIssues,
+        },
       });
     }
     // The document must also stay valid against the Ossie schema (SMQ.4):

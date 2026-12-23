@@ -1,11 +1,22 @@
 import { datasetLabel, knectaValue } from '../osi/knecta-extensions';
 
+/** Where a fatal issue is, for an editor that marks it (SMA.2, #620). Names only, never a value. */
+export interface StructuralProblem {
+  /** JSON Pointer (RFC 6901) into the document, '' for the root. */
+  pointer: string;
+  /** The issue without its place in the document. */
+  message: string;
+}
+
 export interface ValidationResult {
   isValid: boolean;
   fatalIssues: string[];    // Issues that can't be auto-fixed
+  fatalProblems: StructuralProblem[]; // The same issues, in the same order, with a pointer
   fixedIssues: string[];    // Issues that were auto-fixed
   warnings: string[];       // Non-blocking quality warnings
 }
+
+const isObject = (v: unknown): boolean => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
  * Validate and auto-fix an OSI semantic model structure.
@@ -15,25 +26,31 @@ export function validateAndFixModel(model: Record<string, unknown>): ValidationR
   const fatalIssues: string[] = [];
   const fixedIssues: string[] = [];
   const warnings: string[] = [];
+  const fatalProblems: StructuralProblem[] = [];
+  /** One fatal issue: `label` says where it is in words, `pointer` where it is in the document. */
+  const fatal = (pointer: string, label: string, message: string) => {
+    fatalIssues.push(label ? `${label}: ${message}` : message);
+    fatalProblems.push({ pointer, message });
+  };
 
   // 1. Root structure
   const semanticModel = model as any;
   if (!semanticModel.semantic_model || !Array.isArray(semanticModel.semantic_model) || semanticModel.semantic_model.length === 0) {
-    fatalIssues.push('Root must have "semantic_model" array with at least one definition');
-    return { isValid: false, fatalIssues, fixedIssues, warnings };
+    fatal('/semantic_model', '', 'Root must have "semantic_model" array with at least one definition');
+    return { isValid: false, fatalIssues, fatalProblems, fixedIssues, warnings };
   }
 
   const definition = semanticModel.semantic_model[0];
 
   // 2. Model name
   if (!definition.name || typeof definition.name !== 'string') {
-    fatalIssues.push('Model definition must have a "name" string');
+    fatal('/semantic_model/0/name', '', 'Model definition must have a "name" string');
   }
 
   // 3. Datasets
   if (!definition.datasets || !Array.isArray(definition.datasets) || definition.datasets.length === 0) {
-    fatalIssues.push('Model definition must have a non-empty "datasets" array');
-    return { isValid: fatalIssues.length === 0, fatalIssues, fixedIssues, warnings };
+    fatal('/semantic_model/0/datasets', '', 'Model definition must have a non-empty "datasets" array');
+    return { isValid: fatalIssues.length === 0, fatalIssues, fatalProblems, fixedIssues, warnings };
   }
 
   // 4. Model-level ai_context
@@ -53,26 +70,31 @@ export function validateAndFixModel(model: Record<string, unknown>): ValidationR
   const datasetFields = new Map<string, string[]>();
   for (let i = 0; i < definition.datasets.length; i++) {
     const ds = definition.datasets[i];
+    const dsPointer = `/semantic_model/0/datasets/${i}`;
+    if (!isObject(ds)) {
+      fatal(dsPointer, `Dataset[${i}]`, 'must be an object');
+      continue;
+    }
     const dsLabel = `Dataset[${i}]${ds.name ? ` "${ds.name}"` : ''}`;
 
     // Name
     if (!ds.name || typeof ds.name !== 'string') {
-      fatalIssues.push(`${dsLabel}: missing "name"`);
+      fatal(`${dsPointer}/name`, dsLabel, `missing "name"`);
       continue;
     }
     if (datasetNames.has(ds.name)) {
-      fatalIssues.push(`${dsLabel}: duplicate dataset name "${ds.name}"`);
+      fatal(`${dsPointer}/name`, dsLabel, `duplicate dataset name "${ds.name}"`);
     }
     datasetNames.add(ds.name);
 
     // Source
     if (!ds.source || typeof ds.source !== 'string') {
-      fatalIssues.push(`${dsLabel}: missing "source"`);
+      fatal(`${dsPointer}/source`, dsLabel, `missing "source"`);
     }
 
     // Fields
     if (!ds.fields || !Array.isArray(ds.fields) || ds.fields.length === 0) {
-      fatalIssues.push(`${dsLabel}: must have a non-empty "fields" array`);
+      fatal(`${dsPointer}/fields`, dsLabel, `must have a non-empty "fields" array`);
       continue;
     }
 
@@ -98,14 +120,19 @@ export function validateAndFixModel(model: Record<string, unknown>): ValidationR
     const seenFieldNames = new Set<string>();
     for (let j = 0; j < ds.fields.length; j++) {
       const field = ds.fields[j];
+      const fieldPointer = `${dsPointer}/fields/${j}`;
+      if (!isObject(field)) {
+        fatal(fieldPointer, `${dsLabel}.fields[${j}]`, 'must be an object');
+        continue;
+      }
       const fieldLabel = `${dsLabel}.fields[${j}]${field.name ? ` "${field.name}"` : ''}`;
 
       if (!field.name || typeof field.name !== 'string') {
-        fatalIssues.push(`${fieldLabel}: missing "name"`);
+        fatal(`${fieldPointer}/name`, fieldLabel, `missing "name"`);
         continue;
       }
       if (seenFieldNames.has(field.name)) {
-        fatalIssues.push(`${fieldLabel}: duplicate field name "${field.name}" in dataset "${ds.name}"`);
+        fatal(`${fieldPointer}/name`, fieldLabel, `duplicate field name "${field.name}" in dataset "${ds.name}"`);
       }
       seenFieldNames.add(field.name);
       fieldNames.push(field.name);
@@ -121,12 +148,16 @@ export function validateAndFixModel(model: Record<string, unknown>): ValidationR
       } else {
         // Validate dialect values
         const validDialects = new Set(['ANSI_SQL', 'SNOWFLAKE', 'MDX', 'TABLEAU', 'DATABRICKS', 'MAQL']);
-        for (const de of field.expression.dialects) {
+        for (const [k, de] of field.expression.dialects.entries()) {
+          if (!isObject(de)) {
+            fatal(`${fieldPointer}/expression/dialects/${k}`, fieldLabel, 'dialect entry must be an object');
+            continue;
+          }
           if (!validDialects.has(de.dialect)) {
             warnings.push(`${fieldLabel}: unrecognized dialect "${de.dialect}"`);
           }
           if (!de.expression || typeof de.expression !== 'string') {
-            fatalIssues.push(`${fieldLabel}: dialect entry missing "expression" string`);
+            fatal(`${fieldPointer}/expression/dialects/${k}/expression`, fieldLabel, 'dialect entry missing "expression" string');
           }
         }
       }
@@ -160,10 +191,10 @@ export function validateAndFixModel(model: Record<string, unknown>): ValidationR
     // Primary key must name fields of the dataset (SMQ.2)
     if (ds.primary_key !== undefined && ds.primary_key !== null) {
       if (!Array.isArray(ds.primary_key) || ds.primary_key.some((c: unknown) => typeof c !== 'string')) {
-        fatalIssues.push(`${dsLabel}: "primary_key" must be an array of field names`);
+        fatal(`${dsPointer}/primary_key`, dsLabel, `"primary_key" must be an array of field names`);
       } else {
-        ds.primary_key = ds.primary_key.map((col: string) =>
-          resolveColumn(col, fieldNames, `${dsLabel}: "primary_key"`, fatalIssues, fixedIssues),
+        ds.primary_key = ds.primary_key.map((col: string, k: number) =>
+          resolveColumn(col, fieldNames, `${dsLabel}: "primary_key"`, (text) => fatal(`${dsPointer}/primary_key/${k}`, dsLabel, `"primary_key": ${text}`), fixedIssues),
         );
       }
     }
@@ -174,50 +205,55 @@ export function validateAndFixModel(model: Record<string, unknown>): ValidationR
     const relationshipNames = new Set<string>();
     for (let i = 0; i < definition.relationships.length; i++) {
       const rel = definition.relationships[i];
+      const relPointer = `/semantic_model/0/relationships/${i}`;
+      if (!isObject(rel)) {
+        fatal(relPointer, `Relationship[${i}]`, 'must be an object');
+        continue;
+      }
       const relLabel = `Relationship[${i}]${rel.name ? ` "${rel.name}"` : ''}`;
 
       if (!rel.name || typeof rel.name !== 'string') {
-        fatalIssues.push(`${relLabel}: missing "name"`);
+        fatal(`${relPointer}/name`, relLabel, `missing "name"`);
       } else {
         if (relationshipNames.has(rel.name)) {
-          fatalIssues.push(`${relLabel}: duplicate relationship name "${rel.name}"`);
+          fatal(`${relPointer}/name`, relLabel, `duplicate relationship name "${rel.name}"`);
         }
         relationshipNames.add(rel.name);
       }
       const fromKnown = typeof rel.from === 'string' && datasetNames.has(rel.from);
       const toKnown = typeof rel.to === 'string' && datasetNames.has(rel.to);
       if (!rel.from || typeof rel.from !== 'string') {
-        fatalIssues.push(`${relLabel}: missing "from" dataset name`);
+        fatal(`${relPointer}/from`, relLabel, `missing "from" dataset name`);
       } else if (!fromKnown) {
-        fatalIssues.push(`${relLabel}: "from" references non-existent dataset "${rel.from}"`);
+        fatal(`${relPointer}/from`, relLabel, `"from" references non-existent dataset "${rel.from}"`);
       }
       if (!rel.to || typeof rel.to !== 'string') {
-        fatalIssues.push(`${relLabel}: missing "to" dataset name`);
+        fatal(`${relPointer}/to`, relLabel, `missing "to" dataset name`);
       } else if (!toKnown) {
-        fatalIssues.push(`${relLabel}: "to" references non-existent dataset "${rel.to}"`);
+        fatal(`${relPointer}/to`, relLabel, `"to" references non-existent dataset "${rel.to}"`);
       }
       const fromColumnsOk = Array.isArray(rel.from_columns) && rel.from_columns.length > 0;
       const toColumnsOk = Array.isArray(rel.to_columns) && rel.to_columns.length > 0;
       if (!fromColumnsOk) {
-        fatalIssues.push(`${relLabel}: missing or empty "from_columns"`);
+        fatal(`${relPointer}/from_columns`, relLabel, `missing or empty "from_columns"`);
       }
       if (!toColumnsOk) {
-        fatalIssues.push(`${relLabel}: missing or empty "to_columns"`);
+        fatal(`${relPointer}/to_columns`, relLabel, `missing or empty "to_columns"`);
       }
       if (Array.isArray(rel.from_columns) && Array.isArray(rel.to_columns) && rel.from_columns.length !== rel.to_columns.length) {
-        fatalIssues.push(`${relLabel}: "from_columns" (${rel.from_columns.length}) and "to_columns" (${rel.to_columns.length}) must have equal length`);
+        fatal(`${relPointer}/to_columns`, relLabel, `"from_columns" (${rel.from_columns.length}) and "to_columns" (${rel.to_columns.length}) must have equal length`);
       }
       // Columns must name fields of the dataset they belong to (SMQ.2)
       if (fromKnown && fromColumnsOk) {
         const fields = datasetFields.get(rel.from) ?? [];
-        rel.from_columns = rel.from_columns.map((col: unknown) =>
-          resolveColumn(col, fields, `${relLabel}: "from_columns" of "${rel.from}"`, fatalIssues, fixedIssues),
+        rel.from_columns = rel.from_columns.map((col: unknown, k: number) =>
+          resolveColumn(col, fields, `${relLabel}: "from_columns" of "${rel.from}"`, (text) => fatal(`${relPointer}/from_columns/${k}`, relLabel, `"from_columns" of "${rel.from}": ${text}`), fixedIssues),
         );
       }
       if (toKnown && toColumnsOk) {
         const fields = datasetFields.get(rel.to) ?? [];
-        rel.to_columns = rel.to_columns.map((col: unknown) =>
-          resolveColumn(col, fields, `${relLabel}: "to_columns" of "${rel.to}"`, fatalIssues, fixedIssues),
+        rel.to_columns = rel.to_columns.map((col: unknown, k: number) =>
+          resolveColumn(col, fields, `${relLabel}: "to_columns" of "${rel.to}"`, (text) => fatal(`${relPointer}/to_columns/${k}`, relLabel, `"to_columns" of "${rel.to}": ${text}`), fixedIssues),
         );
       }
     }
@@ -228,20 +264,25 @@ export function validateAndFixModel(model: Record<string, unknown>): ValidationR
     const metricNames = new Set<string>();
     for (let i = 0; i < definition.metrics.length; i++) {
       const metric = definition.metrics[i];
+      const metricPointer = `/semantic_model/0/metrics/${i}`;
+      if (!isObject(metric)) {
+        fatal(metricPointer, `Metric[${i}]`, 'must be an object');
+        continue;
+      }
       const metricLabel = `Metric[${i}]${metric.name ? ` "${metric.name}"` : ''}`;
 
       if (!metric.name || typeof metric.name !== 'string') {
-        fatalIssues.push(`${metricLabel}: missing "name"`);
+        fatal(`${metricPointer}/name`, metricLabel, `missing "name"`);
       } else {
         if (metricNames.has(metric.name)) {
-          fatalIssues.push(`${metricLabel}: duplicate metric name "${metric.name}"`);
+          fatal(`${metricPointer}/name`, metricLabel, `duplicate metric name "${metric.name}"`);
         }
         metricNames.add(metric.name);
       }
       if (!metric.expression) {
-        fatalIssues.push(`${metricLabel}: missing "expression"`);
+        fatal(`${metricPointer}/expression`, metricLabel, `missing "expression"`);
       } else if (!metric.expression.dialects || !Array.isArray(metric.expression.dialects) || metric.expression.dialects.length === 0) {
-        fatalIssues.push(`${metricLabel}: expression must have non-empty "dialects" array`);
+        fatal(`${metricPointer}/expression/dialects`, metricLabel, `expression must have non-empty "dialects" array`);
       }
     }
   }
@@ -249,6 +290,7 @@ export function validateAndFixModel(model: Record<string, unknown>): ValidationR
   return {
     isValid: fatalIssues.length === 0,
     fatalIssues,
+    fatalProblems,
     fixedIssues,
     warnings,
   };
@@ -264,11 +306,11 @@ function resolveColumn(
   col: unknown,
   fieldNames: string[],
   label: string,
-  fatalIssues: string[],
+  fatal: (text: string) => void,
   fixedIssues: string[],
 ): unknown {
   if (typeof col !== 'string' || col === '') {
-    fatalIssues.push(`${label}: column names must be non-empty strings`);
+    fatal('column names must be non-empty strings');
     return col;
   }
   if (fieldNames.includes(col)) return col;
@@ -278,6 +320,6 @@ function resolveColumn(
     fixedIssues.push(`${label}: column "${col}" renamed to field "${matches[0]}" (letter case)`);
     return matches[0];
   }
-  fatalIssues.push(`${label}: column "${col}" names no field of the dataset`);
+  fatal(`column "${col}" names no field of the dataset`);
   return col;
 }

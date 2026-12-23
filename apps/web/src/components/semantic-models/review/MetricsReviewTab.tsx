@@ -54,7 +54,9 @@ import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
 import { MetricPanel, metricScope } from './MetricPanel';
 import { MetricEditor } from '../authoring/MetricEditor';
 import type { SaveOutcome } from '../authoring/saveSequence';
+import type { StoredElement } from '../authoring/storedElement';
 import type { EditorTab } from '../authoring/useElementEditor';
+import { findMetric } from './metricDocument';
 import { metricEvidenceText, recheckMessage } from './metricEvidence';
 import { useElementLink } from './useElementLink';
 
@@ -107,8 +109,8 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
   const [recheckingId, setRecheckingId] = useState<string | null>(null);
   const [writeError, setWriteError] = useState<{ message: string; stale: boolean } | null>(null);
   const [toast, setToast] = useState<{ text: string; severity: 'success' | 'info' | 'warning' } | null>(null);
-  /** The open editor: on a new metric, or on the selected one. */
-  const [editor, setEditor] = useState<{ isNew: boolean; tab: EditorTab } | null>(null);
+  /** The open editor: a stored metric with its fragment, or a new one. */
+  const [editor, setEditor] = useState<{ opened: StoredElement | null; tab: EditorTab } | null>(null);
   const request = useRef(0);
 
   useElementLink({ modelId, kind: 'metric', onFound: setSelected, onMissing: (text) => setToast({ text, severity: 'info' }) });
@@ -160,6 +162,13 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
     setEditor(null);
     setSelected(outcome.element);
     afterWrite(outcome.message, outcome.complete ? 'success' : 'warning');
+  };
+
+  const openEditor = (element: ModelElement, tab: EditorTab) => {
+    const fragment = findMetric(document, element.key);
+    if (fragment) setEditor({ opened: { element, fragment }, tab });
+    // The list is newer than the loaded document: a blank editor would replace the metric with nothing
+    else setWriteError({ message: STALE_VERSION_MESSAGE, stale: true });
   };
 
   const failWrite = (err: unknown) => setWriteError({ message: writeErrorMessage(err), stale: isStaleVersion(err) });
@@ -329,9 +338,9 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
       onAccept={() => void decide(selected, 'accepted')}
       onReject={() => void decide(selected, 'rejected')}
       onReopen={() => void decide(selected, 'needs_review')}
-      onEdit={() => setEditor({ isNew: false, tab: 'form' })}
+      onEdit={() => openEditor(selected, 'form')}
       onRecheck={() => void recheck(selected)}
-      onViewYaml={() => setEditor({ isNew: false, tab: 'yaml' })}
+      onViewYaml={() => openEditor(selected, 'yaml')}
       onClose={() => setSelected(null)}
       proposalSlot={
         <ProposalNotice modelId={modelId} element={selected} modelVersion={modelVersion} canWrite={canWrite} onResolved={afterWrite} onReload={onReload} />
@@ -341,7 +350,7 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
 
   const items = data?.items ?? [];
   const searching = q.length > 0 || filter !== 'all';
-  const addMetric = () => setEditor({ isNew: true, tab: 'form' });
+  const addMetric = () => setEditor({ opened: null, tab: 'form' });
 
   return (
     <Box>
@@ -490,13 +499,13 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
         </Drawer>
       )}
 
-      {editor && (editor.isNew || selected) && (
+      {editor && (
         <MetricEditor
-          key={editor.isNew ? 'new' : selected!.id}
+          key={editor.opened?.element.id ?? 'new'}
           modelId={modelId}
           document={document}
           modelVersion={modelVersion}
-          metric={editor.isNew ? null : selected}
+          opened={editor.opened}
           canWrite={canWrite}
           initialTab={editor.tab}
           onSaved={editorSaved}
