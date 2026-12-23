@@ -279,6 +279,12 @@ npm run test:scripts
 # Measure the business-ontology slice endpoints on the generated 3,000-concept ontology against the epic #202 targets (needs a running API, Neo4j and a PAT; exit 1 on a miss)
 KNECTA_PAT=pat_... KNECTA_ONTOLOGY_ID=<id> node scripts/ontology-scale-check.mjs --seed
 
+# Ontology Doctor from the CLI (after `app auth login`; the API routes accept a personal access token, the CLI does not take one; `tools/app/README.md`, "Ontology Doctor")
+app doctor run --ontology <id> --wait --fail-on breaking   # exit 0 passed, 1 open findings or run not completed, 2 error, 130 stopped waiting; --full for a full examination
+app doctor status --ontology <id>
+app doctor history --ontology <id> --limit 20
+app doctor report --ontology <id> --format md --out report.md
+
 # Setup: copy environment template
 cp infra/compose/.env.example infra/compose/.env
 
