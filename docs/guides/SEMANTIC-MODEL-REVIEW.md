@@ -79,7 +79,7 @@ It is used by generation runs, regeneration runs and suggestions. **It is never 
 
 ### Write it when you create the model
 
-The last step of the new model wizard has **Generation context (optional)**, up to 2,000 characters. Knecta saves it as the model's context.
+The second step of the new model wizard has **Generation context (optional)**, up to 2,000 characters. Knecta saves it as the model's context.
 
 ### Read and edit it
 

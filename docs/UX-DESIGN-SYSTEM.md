@@ -1399,6 +1399,8 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 
 `PageContainer default`, `PageHeader` with `back`. Stepper horizontal from `sm`, vertical or `alternativeLabel` on a phone. Step buttons: Back (text) + Next (contained). On a phone they stack full width, 44 px high, main action on top.
 
+**New semantic model** differs: `PageContainer wide`, and its first step is three panels (from `lg`), stacked below, and three tabs with a sticky footer on a phone (`docs/specs/SEMANTIC-MODELS.md`). A table picker is built of `components/semantic-models/tables` (`TableList`, `TablePager`, `TableSearchField`, `TableTypeFilter`, `ColumnPreviewDrawer`), used by this wizard and the dataset editor.
+
 ### 9.4 Settings and administration pages
 
 Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user forms, wide for admin tables); outlined section cards use an `h6`-as-`h2` title. Destructive admin actions (remove an allowlist email, delete an LLM provider) confirm through `useConfirm`.
@@ -2103,6 +2105,11 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `semantic-model-run-live` | `/semantic-models/runs/r-live` | desktop, phone | light, dark |
 | `semantic-model-runs` | `/semantic-models` | desktop, phone | light, dark |
 | `semantic-model-wizard-tables` | `/semantic-models/new` | desktop, phone | light, dark |
+| `semantic-model-wizard-browse` | `/semantic-models/new` (the Browse tab) | phone | light, dark |
+| `semantic-model-wizard-selected` | `/semantic-models/new` (the Selected tab) | phone | light, dark |
+| `semantic-model-wizard-columns` | `/semantic-models/new` (the columns of a table) | desktop, phone | light, dark |
+| `semantic-model-wizard-partial` | `/semantic-models/new` (a connection that could not be read) | desktop, phone | light, dark |
+| `semantic-model-wizard-context` | `/semantic-models/new` (Name and context) | desktop, phone | light, dark |
 | `semantic-model-run-view` | `/semantic-models/new` | desktop, phone | light, dark |
 | `semantic-model-datasets` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | light, dark |
 | `semantic-model-remap-row` | `/semantic-models/m-1/datasets?dataset=orders` (full height, with "Change source column" on each field) | desktop, phone | light, dark |
