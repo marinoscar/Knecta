@@ -9,13 +9,16 @@
  * name the validator suggests). Save is disabled while there is an error;
  * warnings do not block. A stale version (409) offers Reload and "Keep my
  * text".
+ *
+ * `embedded` (#618) leaves the buttons and the problem list's source to the
+ * owner: an editor whose Form and YAML tabs share one draft and one footer.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { load } from 'js-yaml';
 import { Alert, AlertTitle, Box, Button, CircularProgress, Typography } from '@mui/material';
 import { ApiError } from '../../../services/api';
 import type { BusinessProblem, ValidateResult } from '../../../services/businessOntology';
-import { YamlCodeEditor, type YamlLineMark } from '../../../ui';
+import { StatusChip, YamlCodeEditor, type YamlLineMark } from '../../../ui';
 import { lineOfPointer, syntaxErrorLine, syntaxErrorMessage } from './yamlPointer';
 
 /** Delay between the last keystroke and the check. */
@@ -30,29 +33,48 @@ export interface ShownProblem {
   elsewhere?: string;
 }
 
-export interface YamlDocumentEditorProps {
+interface YamlEditorBaseProps {
   /** The text to start from (the stored document). */
   initialText: string;
+  /** Validate the parsed document without saving. */
+  validate: (document: Record<string, unknown>) => Promise<ValidateResult>;
+  /** Whether a problem falls in this document (so its `conceptPath` is a path in this text). */
+  isOwnProblem: (problem: BusinessProblem, document: Record<string, unknown> | null) => boolean;
+  onDirtyChange?: (dirty: boolean) => void;
+  'aria-label'?: string;
+}
+
+/** The editor with its own Save, Cancel and stale-version handling. */
+export interface YamlDocumentEditorProps extends YamlEditorBaseProps {
+  embedded?: false;
   /** "Editing YAML" or "Editing the mapping". */
   title: string;
   /** Line under the buttons ("Saving changes the business model only..."). */
   footnote: string;
-  /** Validate the parsed document without saving. */
-  validate: (document: Record<string, unknown>) => Promise<ValidateResult>;
   /** Save the parsed document; resolves with the success message. Throws ApiError (409 stale, 422 problems). */
   save: (document: Record<string, unknown>) => Promise<string>;
-  /** Whether a problem falls in this document (so its `conceptPath` is a path in this text). */
-  isOwnProblem: (problem: BusinessProblem, document: Record<string, unknown> | null) => boolean;
   /** Fetch the stored document again (409 Reload or "Keep my text"); resolves with its text. */
   reload: () => Promise<string>;
   onCancel: () => void;
   onSaved: (message: string) => void;
-  onDirtyChange?: (dirty: boolean) => void;
-  'aria-label'?: string;
   /** What the text is checked against (default: the ontology spec). */
   checkNote?: string;
   /** Title of the stale-version alert (default: "Someone else changed this concept"). */
   staleTitle?: string;
+}
+
+/** The editor as one view of a draft another component owns and saves. */
+export interface EmbeddedYamlEditorProps extends YamlEditorBaseProps {
+  embedded: true;
+  /** Every change of the text; `document` is null while it is not a YAML mapping. */
+  onChange: (text: string, document: Record<string, unknown> | null) => void;
+  /** The owner's problems for the current draft (the result of `validate` included). */
+  problems: BusinessProblem[];
+  readOnly?: boolean;
+  /** Line above the text ("One relationship in Ossie 0.1.1. ..."). */
+  note: string;
+  /** Delay between the last keystroke and `validate` (default `CHECK_DEBOUNCE_MS`). */
+  debounceMs?: number;
 }
 
 function withSuggestion(p: BusinessProblem): string {
@@ -89,21 +111,10 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
 
-export function YamlDocumentEditor({
-  initialText,
-  title,
-  footnote,
-  validate,
-  save,
-  isOwnProblem,
-  reload,
-  onCancel,
-  onSaved,
-  onDirtyChange,
-  'aria-label': ariaLabel,
-  checkNote = 'checked against the ontology spec as you type',
-  staleTitle = 'Someone else changed this concept',
-}: YamlDocumentEditorProps) {
+export function YamlDocumentEditor(props: YamlDocumentEditorProps | EmbeddedYamlEditorProps) {
+  const { initialText, validate, isOwnProblem, onDirtyChange, 'aria-label': ariaLabel } = props;
+  const embedded = props.embedded === true;
+  const debounceMs = (props.embedded ? props.debounceMs : undefined) ?? CHECK_DEBOUNCE_MS;
   const [text, setText] = useState(initialText);
   const [baseline, setBaseline] = useState(initialText);
   const [syntax, setSyntax] = useState<ShownProblem | null>(null);
@@ -115,6 +126,8 @@ export function YamlDocumentEditor({
   const [stale, setStale] = useState(false);
   const [reloading, setReloading] = useState(false);
   const checkId = useRef(0);
+  // Embedded: the draft was edited here, so a text typed back to the start is checked too (its owner waits for the result)
+  const touched = useRef(false);
 
   const dirty = text !== baseline;
   useEffect(() => {
@@ -161,23 +174,48 @@ export function YamlDocumentEditor({
 
   // Check 400 ms after the last change (not the untouched text).
   useEffect(() => {
-    if (text === baseline) {
+    if (embedded ? !touched.current : text === baseline) {
       checkId.current += 1;
       setSyntax(null);
       setProblems([]);
       setChecking(false);
       return undefined;
     }
-    const timer = setTimeout(() => void check(text), CHECK_DEBOUNCE_MS);
+    const timer = setTimeout(() => void check(text), debounceMs);
     return () => clearTimeout(timer);
-  }, [text, baseline, check]);
+  }, [text, baseline, check, embedded, debounceMs]);
 
-  const shown = useMemo(() => (syntax ? [syntax] : problems), [syntax, problems]);
+  const ownerProblems = props.embedded ? props.problems : null;
+  const shown = useMemo(() => {
+    if (syntax) return [syntax];
+    if (!ownerProblems) return problems;
+    let doc: unknown = null;
+    try {
+      doc = load(text);
+    } catch {
+      return []; // flagged as a syntax error after the pause
+    }
+    return showProblems(ownerProblems, text, doc && typeof doc === 'object' ? (doc as Record<string, unknown>) : null, isOwnProblem);
+  }, [syntax, problems, ownerProblems, text, isOwnProblem]);
   const errors = shown.filter((p) => p.severity === 'error').length;
   const warnings = shown.length - errors;
   const marks: YamlLineMark[] = shown.filter((p) => p.line !== null).map((p) => ({ line: p.line!, severity: p.severity, message: p.message }));
 
+  const handleChange = (value: string) => {
+    setText(value);
+    if (!props.embedded) return;
+    touched.current = true;
+    let parsed: unknown = null;
+    try {
+      parsed = load(value);
+    } catch {
+      // Flagged on its line after the pause
+    }
+    props.onChange(value, parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null);
+  };
+
   const handleSave = async () => {
+    if (props.embedded) return;
     let parsed: unknown;
     try {
       parsed = load(text);
@@ -191,10 +229,10 @@ export function YamlDocumentEditor({
     setSaveError(null);
     setStale(false);
     try {
-      const message = await save(doc);
+      const message = await props.save(doc);
       setBaseline(text);
       onDirtyChange?.(false);
-      onSaved(message);
+      props.onSaved(message);
     } catch (error) {
       const fromServer = problemsOf(error);
       if (fromServer) setProblems(showProblems(fromServer, text, doc, isOwnProblem));
@@ -206,9 +244,10 @@ export function YamlDocumentEditor({
   };
 
   const handleReload = async (keepText: boolean) => {
+    if (props.embedded) return;
     setReloading(true);
     try {
-      const fresh = await reload();
+      const fresh = await props.reload();
       setBaseline(fresh);
       if (!keepText) setText(fresh);
       setStale(false);
@@ -221,16 +260,25 @@ export function YamlDocumentEditor({
 
   return (
     <Box>
-      <Alert severity="warning" icon={false} sx={{ mb: 1.5, py: 0.5 }} role="status">
-        <Typography component="span" variant="body2" sx={{ fontWeight: 600, mr: 1 }}>
-          {title}
-        </Typography>
-        <Typography component="span" variant="body2" color="text.secondary">
-          {dirty ? 'Unsaved changes · ' : ''}{checkNote}
-        </Typography>
-      </Alert>
+      {props.embedded ? (
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5, minHeight: 24 }}>
+          <Typography variant="body2" color="text.secondary" sx={{ flex: '1 1 auto', minWidth: 0 }}>
+            {props.note}
+          </Typography>
+          {errors > 0 && <StatusChip status="failed" label={plural(errors, 'problem')} />}
+        </Box>
+      ) : (
+        <Alert severity="warning" icon={false} sx={{ mb: 1.5, py: 0.5 }} role="status">
+          <Typography component="span" variant="body2" sx={{ fontWeight: 600, mr: 1 }}>
+            {props.title}
+          </Typography>
+          <Typography component="span" variant="body2" color="text.secondary">
+            {dirty ? 'Unsaved changes · ' : ''}{props.checkNote ?? 'checked against the ontology spec as you type'}
+          </Typography>
+        </Alert>
+      )}
 
-      <YamlCodeEditor value={text} onChange={setText} readOnly={false} marks={marks} markGutter minHeight="240px" maxHeight="56vh" aria-label={ariaLabel} data-testid="yaml-document-editor" />
+      <YamlCodeEditor value={text} onChange={handleChange} readOnly={props.embedded ? props.readOnly === true : false} marks={marks} markGutter minHeight="240px" maxHeight="56vh" aria-label={ariaLabel} data-testid="yaml-document-editor" />
 
       <Box aria-live="polite" sx={{ mt: 1.5 }}>
         {checking && (
@@ -273,7 +321,7 @@ export function YamlDocumentEditor({
               </Box>
             }
           >
-            <AlertTitle>{staleTitle}</AlertTitle>
+            <AlertTitle>{props.embedded ? null : props.staleTitle ?? 'Someone else changed this concept'}</AlertTitle>
             Reload to see their version, or keep your text and save it over theirs.
           </Alert>
         )}
@@ -284,24 +332,26 @@ export function YamlDocumentEditor({
         )}
       </Box>
 
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mt: 2, flexWrap: { xs: 'wrap', sm: 'nowrap' } }}>
-        <Typography variant="body2" color="text.secondary" sx={{ flex: '1 1 auto', minWidth: 0 }}>
-          {footnote}
-        </Typography>
-        <Box sx={{ display: 'flex', gap: 1, flex: 'none', ml: 'auto' }}>
-          <Button variant="outlined" onClick={onCancel} disabled={saving}>
-            Cancel
-          </Button>
-          <Button
-            variant="contained"
-            onClick={() => void handleSave()}
-            disabled={!dirty || errors > 0 || saving || stale}
-            startIcon={saving ? <CircularProgress size={16} color="inherit" /> : undefined}
-          >
-            Save
-          </Button>
+      {!props.embedded && (
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mt: 2, flexWrap: { xs: 'wrap', sm: 'nowrap' } }}>
+          <Typography variant="body2" color="text.secondary" sx={{ flex: '1 1 auto', minWidth: 0 }}>
+            {props.footnote}
+          </Typography>
+          <Box sx={{ display: 'flex', gap: 1, flex: 'none', ml: 'auto' }}>
+            <Button variant="outlined" onClick={props.onCancel} disabled={saving}>
+              Cancel
+            </Button>
+            <Button
+              variant="contained"
+              onClick={() => void handleSave()}
+              disabled={!dirty || errors > 0 || saving || stale}
+              startIcon={saving ? <CircularProgress size={16} color="inherit" /> : undefined}
+            >
+              Save
+            </Button>
+          </Box>
         </Box>
-      </Box>
+      )}
     </Box>
   );
 }

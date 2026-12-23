@@ -213,7 +213,10 @@ export const STALE_VERSION_MESSAGE = 'Someone changed this model since you opene
 /**
  * Words for a failed write: the stale-version sentence, the keys that use an
  * element (409 `ELEMENT_REFERENCED`), the metrics whose formula does not run
- * on the data source (409 `METRIC_DOES_NOT_RUN`), or the API's message.
+ * on the data source (409 `METRIC_DOES_NOT_RUN`), the relationships whose
+ * proof failed (409 `RELATIONSHIP_NOT_PROVEN`), a name or table already in the
+ * model (409 `ELEMENT_EXISTS`), stored fields an edit left out (422
+ * `FIELDS_REMOVED`), or the API's message.
  */
 export function writeErrorMessage(err: unknown): string {
   if (isStaleVersion(err)) return STALE_VERSION_MESSAGE;
@@ -228,6 +231,18 @@ export function writeErrorMessage(err: unknown): string {
     const keys = (err.details as { keys?: string[] } | undefined)?.keys ?? [];
     if (keys.length > 1) return `The formulas of ${keys.join(', ')} do not run on the data source, so they cannot be used. Check them again, or regenerate their datasets.`;
     return `The formula of ${keys[0] ?? 'this metric'} does not run on the data source, so it cannot be used. Check it again, or regenerate its dataset.`;
+  }
+  if (err instanceof ApiError && err.code === 'RELATIONSHIP_NOT_PROVEN') {
+    const keys = (err.details as { keys?: string[] } | undefined)?.keys ?? [];
+    if (keys.length > 1) return `The data does not support ${keys.join(', ')}, so they cannot be accepted. Change their columns and check them again.`;
+    return `The data does not support ${keys[0] ?? 'this relationship'}, so it cannot be accepted. Change its columns and check it again.`;
+  }
+  if (err instanceof ApiError && err.code === 'ELEMENT_EXISTS') {
+    return 'The model already has an element with this name, or a dataset of this table. Choose another name or table.';
+  }
+  if (err instanceof ApiError && err.code === 'FIELDS_REMOVED') {
+    const fields = (err.details as { fields?: string[] } | undefined)?.fields ?? [];
+    return `${fields.length > 0 ? `The stored ${fields.length === 1 ? 'field' : 'fields'} ${fields.join(', ')}` : 'A stored field'} cannot be removed or renamed here. Reject a field in the review list, or rename it in its own editor.`;
   }
   return err instanceof Error ? err.message : 'The change failed';
 }

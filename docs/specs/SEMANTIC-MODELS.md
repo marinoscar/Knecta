@@ -2604,13 +2604,29 @@ Every Ossie property of a dataset and its fields, visible and editable through f
 
 - **Filters with counts**: All and Not proven (check not `passed`: `inconclusive`, `failed` or `not_checked`) from `elements/summary`; Declared in the database (`origin=declared`) and Inferred (`origin=inferred,model_suggested`) from two one-row list requests. Search by dataset or column (`q`). Paged (50).
 - **Table** (cards on a phone): From and to (`dataset.column → dataset.column`, every column of a composite key), Cardinality, How it was found (`Declared key`, `Inferred from names`, `Suggested by the model`, and words of their own for `generated`, `imported` and `user`), Proof (one sentence from the evidence: "Join returned rows. 98.9% match", "Not proven: target is not unique", "Match no better than chance"), Status (`RelationshipStatusChip`: Accepted, Rejected by checks, Rejected, Needs review, Not proven, Proof failed, Not checked; each with an icon and words, never colour alone). Words live in `relationshipEvidence.ts`; reason sentences in `reasonSentences.ts`.
-- **Rejected proposals** (failed proofs) are listed as "Rejected by checks". While the check reads `failed` the API refuses to accept one (409 `RELATIONSHIP_NOT_PROVEN`).
-- **Panel** (`RelationshipPanel`; beside the list from `md`, full screen on a phone): the join (`from_columns`, `to_columns`), cardinality, how it was found, the proof list (values found in the target, join probe, better than a decoy column, target unique, the dense-integer guard when it applied, rows with no match; a step that did not run says "Not run" or "Not checked"), a plain sentence that explains the verdict, the note for AI (`ai_context`), and **Accept**, **Reject**, **Run the proof again** and **Edit**.
+- **Rejected proposals** (failed proofs) are listed as "Rejected by checks". They are not in the model; **Reopen** puts one back as needing review.
+- **A failed check blocks acceptance.** The panel's **Accept** is off while the check is `failed` (the verdict says why); the API answers 409 `RELATIONSHIP_NOT_PROVEN`. A check that could not be finished (`inconclusive`) does not block it.
+- **Panel** (`RelationshipPanel`; beside the list from `md`, full screen on a phone): the join (`from_columns`, `to_columns`), cardinality, how it was found, the proof list (values found in the target, join probe, better than a decoy column, target unique, the dense-integer guard when it applied, rows with no match; a step that did not run says "Not run" or "Not checked"), a plain sentence that explains the verdict, the note for AI (`ai_context`), and **Accept**, **Reject**, **Reopen**, **Run the proof again** and **Edit** (off for a relationship that is not in the model).
 - **Run the proof again** calls the recheck endpoint and puts the returned element in the panel and the row at once; the list and counts follow the new model version.
-- **Edit** (`RelationshipEditDialog`): column pairs picked from the fields of the relationship's two datasets, and the cardinality (many to one, one to one); saved with `PATCH /semantic-models/:id` and `If-Match`. A changed join reads "Not checked" until the proof runs again.
+- **Add relationship** (above the list, writers only) and **Edit** (in the panel) open the relationship editor below.
 - **Accept all proven**: `bulk` `accept` with `kind: relationship`, `filter: { status: needs_review }` (only `passed` checks are accepted), behind a confirmation with the count.
 
 **Screenshots**: `docs/ux/screenshots/web-semantic-model-relationships-desktop-*.png`, `web-semantic-model-relationships-phone-*.png` (the panel full screen) and `web-semantic-model-relationships-list-phone-*.png`.
+
+#### Relationship editor (`RelationshipEditor`, #624)
+
+A dialog (full screen on a phone) for a new or a stored relationship, in `components/semantic-models/authoring/`. API calls are in `services/semanticModelAuthoring.ts`.
+
+- **Form and YAML** tabs edit one draft, the relationship as an Ossie 0.1.1 fragment. **Form** (`RelationshipForm`): name (proposed from the two datasets on a new one), from and to dataset with a swap button, one or more column pairs picked from the datasets' fields, cardinality (many to one, one to one) and description (`ai_context.instructions`). Typed YAML is checked after a 1.5 s pause against the schema and rules only (no warehouse query). Leaving unreadable YAML, or closing with unsaved changes, asks first.
+- **Check** (`POST elements/check`) stores nothing and shows counts only (`RelationshipCheckView`): distinct values, how many are found on the other side, rows without a match and duplicates on the "one" side. A passed check with rows without a match is a warning. Any change to the draft clears the result.
+- **Save** creates (`POST elements`) or replaces (`PUT elements/:elementId`) the relationship, then runs its check again (`recheck`) so the row holds the result. **Save and accept** needs a passed check of the draft on screen, and accepts only if the check run after the save passes too. A draft with a failed or unfinished check can be saved, but not accepted from the editor. If a step after the write fails, a warning says what was saved and what was not done. Every write sends `If-Match`; after a stale version, **Reload** takes the stored relationship and **Keep my draft** keeps the draft on the new version (a new relationship offers only Reload, and keeps the draft).
+- **After a stale version** both answers read the stored relationship again by its id (`GET elements/:elementId`: row, fragment and model version together), so a rename made elsewhere is not lost. **Keep my draft** takes the new name when the person had not changed it; a name they typed stays, and a notice says that saving renames it again. A relationship that was rejected or is no longer in the model cannot be saved: the editor says so and keeps the draft on the screen. When it cannot be read, saving stays blocked and Reload can be pressed again.
+- **Suggest with AI** (hidden when no AI provider is configured) asks for one relationship between two chosen datasets, or candidates that touch one (`RelationshipCandidates`, each with its reason; what was left out is listed). A candidate only fills the form, marked **Drafted by AI** until edited. With two datasets, a single candidate goes in directly when no column was chosen yet.
+- **Read-only** without `semantic_models:write`: form and YAML take no input, and only **Close** is offered.
+
+**Shared shell.** `ElementEditorDialog` (header chips, Form and YAML tabs, side panel, Check / Save / Save and accept footer), `useElementEditor` (the draft, check and save state), `runSaveSequence` (write, check, accept), `useAiDraft`, `CheckResultCard` and `AiButton` are built for the dataset (#623) and metric (#625) editors too; each kind supplies its own form, check view and side panel. The `element` and `initialFragment` options are read when the editor opens; after that a kind uses `editor.stored` (`{ element, fragment }`), which `missing` and `beforeSave` also receive. The dataset editor can open `RelationshipEditor` on an unsaved dataset (`datasetFragment`) and take the draft back instead of saving it (`apply`).
+
+**Screenshots** (dark and light, desktop and phone): `docs/ux/screenshots/web-semantic-model-relationship-editor-*.png` (passed check), and `-warning-`, `-failed-`, `-ai-` and `-yaml-` variants.
 
 #### Regenerating part of a model: web (SMQ.16, #324)
 
@@ -3290,7 +3306,8 @@ apps/web/
     ├── components/
     │   └── semantic-models/
     │       ├── AgentLog.tsx                    # Log-style SSE progress viewer
-    │       └── review/                         # Review screens: metrics (SMQ.11), datasets and fields (SMQ.12)
+    │       ├── authoring/                      # Editor of one element: shared shell, relationship editor (#624)
+    │       └── review/                         # Review screens: metrics (SMQ.11), datasets and fields (SMQ.12), relationships (SMQ.13)
     ├── hooks/
     │   ├── useSemanticModels.ts                # State + API integration
     │   └── useDiscovery.ts                     # Schema discovery hook

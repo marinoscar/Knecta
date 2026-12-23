@@ -47,7 +47,7 @@ export function knectaValue(element: unknown, key: string): unknown {
 }
 
 /** Set (or remove, with undefined) one Knecta value in the element's extension entry. Mutates `element`. */
-function setKnectaValue(element: Obj, key: string, value: unknown): void {
+export function setKnectaValue(element: Obj, key: string, value: unknown): void {
   const list: unknown[] = Array.isArray(element.custom_extensions) ? element.custom_extensions : [];
   const index = list.findIndex((e) => knectaData(e) !== null);
   const data: Obj = index >= 0 ? { ...knectaData(list[index]) } : {};
