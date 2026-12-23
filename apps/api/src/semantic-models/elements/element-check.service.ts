@@ -1,0 +1,287 @@
+import { ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { DiscoveryService } from '../../discovery/discovery.service';
+import type { ColumnInfo } from '../../connections/drivers/driver.interface';
+import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
+import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import { checkMetric, createValidatedMetricDryRunner } from '../agent/metrics/metric-checks';
+import { proveRelationship } from '../agent/relationships/prove-relationship';
+import { isTableMissing, readSchemaTables, readTableColumns } from '../catalog/catalog-listing';
+import type { CheckElementBody } from '../dto/elements.dto';
+import { schemaTableOf, splitSource } from '../regeneration/regeneration-types';
+import { Candidate, ElementProblem, candidateKey, checkCandidate, normalizeFragment } from './candidate-fragment';
+import { assertDatasetExists } from './element-authoring.service';
+import { DocElement, extractElements, splitChildKey } from './element-document';
+import { metricCheckContext, metricProposalFromFragment, otherFormulas, rowAfterMetricCheck } from './metric-recheck';
+import { documentDatasets, proposalFromFragment, rowAfterProof } from './relationship-recheck';
+import { throwStaleModelVersion } from './semantic-model-elements.service';
+import { sourceColumnOf } from './source-columns';
+
+type Obj = Record<string, any>;
+
+/** Checks per user per minute: each may run statements on the warehouse. */
+const CHECKS_PER_MINUTE = 30;
+
+export interface CandidateCheck {
+  status: 'passed' | 'failed' | 'inconclusive' | 'not_checked';
+  reasonCode: string | null;
+  /** Names, types, counts and codes: never a value. */
+  evidence: Obj;
+}
+
+export interface CandidateWarning {
+  code: 'plain_aggregate' | 'rows_without_match';
+  message: string;
+  count?: number;
+}
+
+export interface ElementCheckResult {
+  valid: boolean;
+  problems: ElementProblem[];
+  documentProblems: ElementProblem[];
+  warnings: CandidateWarning[];
+  check: CandidateCheck | null;
+}
+
+interface CheckTarget {
+  id: string;
+  connectionId: string;
+  databaseName: string;
+  databaseType: string | null;
+}
+
+type CatalogTable = { status: 'found'; columns: ColumnInfo[] } | { status: 'missing' | 'inconclusive'; reasonCode: string };
+
+/**
+ * SMA.2 (#620): check an element before it is saved. The element is put into a
+ * copy of the model; when that is a valid model, the check of its kind runs:
+ * the live catalog for a dataset or a field, the relationship proof, or the
+ * metric checks with their dry run. The proof and the dry run are the ones
+ * generation and "Check again" use, read-only. Nothing is stored but the audit
+ * row, which holds ids, the kind and the outcome.
+ */
+@Injectable()
+export class ElementCheckService {
+  private readonly logger = new Logger(ElementCheckService.name);
+  private readonly limiter = new InMemoryRateLimiter(CHECKS_PER_MINUTE, 60_000);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly discovery: DiscoveryService,
+    private readonly systemSettings: SystemSettingsService,
+  ) {}
+
+  async check(semanticModelId: string, body: CheckElementBody, expectedVersion: number | undefined, userId: string): Promise<ElementCheckResult> {
+    this.checkRateLimit(userId);
+    const model = await this.prisma.semanticModel.findUnique({
+      where: { id: semanticModelId },
+      select: { id: true, model: true, modelVersion: true, connectionId: true, databaseName: true, connection: { select: { dbType: true } } },
+    });
+    if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    if (expectedVersion !== undefined && model.modelVersion !== expectedVersion) throwStaleModelVersion(model.modelVersion);
+    if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
+    const target: CheckTarget = { ...model, databaseType: model.connection?.dbType ?? null };
+
+    const stored = body.elementId ? await this.storedElement(semanticModelId, body, model.model) : null;
+    const candidate: Candidate = {
+      kind: body.kind,
+      fragment: normalizeFragment(body.kind, body.fragment, stored?.element.fragment),
+      ...(stored ? { replaceKey: stored.element.key } : body.kind === 'field' ? { dataset: body.dataset! } : {}),
+      ...(body.datasetFragment ? { datasetFragment: normalizeFragment('dataset', body.datasetFragment) } : {}),
+    };
+    assertDatasetExists(model.model, candidate);
+
+    const result = checkCandidate(model.model, candidate, target.databaseType);
+    const warnings: CandidateWarning[] = [];
+    let check: CandidateCheck | null = null;
+    const started = Date.now();
+    if (result.checked && body.run) {
+      const document = result.checked.document;
+      const key = candidateKey(candidate, model.model);
+      const element = extractElements(document).find((e) => e.kind === body.kind && e.key === key)!;
+      check = await this.run(target, document, element, candidate, stored?.origin ?? 'user', warnings);
+    }
+    await this.prisma.auditEvent.create({
+      data: {
+        actorUserId: userId,
+        action: 'semantic_model.candidate_checked',
+        targetType: 'semantic_model',
+        targetId: semanticModelId,
+        meta: {
+          semanticModelId,
+          elementId: body.elementId ?? null,
+          kind: body.kind,
+          valid: result.valid,
+          checkStatus: check?.status ?? null,
+          reasonCode: check?.reasonCode ?? null,
+        } as Prisma.InputJsonValue,
+      },
+    });
+    this.logger.log(
+      `Model ${semanticModelId}: ${body.kind} candidate ${result.valid ? (check?.status ?? 'valid, not run') : `invalid (${result.problems.length + result.documentProblems.length} problems)`}` +
+        `${check?.reasonCode ? ` ${check.reasonCode}` : ''} (${Date.now() - started} ms)`,
+    );
+    return { valid: result.valid, problems: result.problems, documentProblems: result.documentProblems, warnings, check };
+  }
+
+  private checkRateLimit(userId: string): void {
+    const hit = this.limiter.hit(userId);
+    if (hit.allowed) return;
+    throw new HttpException(
+      { code: 'TOO_MANY_REQUESTS', message: 'Too many checks; try again later', details: { retryAfterSeconds: hit.retryAfterSeconds } },
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
+  }
+
+  private async storedElement(semanticModelId: string, body: CheckElementBody, document: unknown): Promise<{ element: DocElement; origin: string }> {
+    const row = await this.prisma.semanticModelElement.findFirst({ where: { id: body.elementId!, semanticModelId, kind: body.kind } });
+    if (!row) throw new NotFoundException({ code: 'ELEMENT_NOT_FOUND', message: `The semantic model has no such ${body.kind}` });
+    const element = row.inModel ? extractElements(document).find((e) => e.kind === row.kind && e.key === row.key) : undefined;
+    if (!element) throw new ConflictException({ code: 'ELEMENT_NOT_IN_MODEL', message: 'The element is rejected or not in the model document' });
+    return { element, origin: row.origin };
+  }
+
+  private run(
+    target: CheckTarget,
+    document: Obj,
+    element: DocElement,
+    candidate: Candidate,
+    origin: string,
+    warnings: CandidateWarning[],
+  ): Promise<CandidateCheck> {
+    switch (element.kind) {
+      case 'dataset':
+        return this.checkDataset(target, element.fragment);
+      case 'field':
+        return this.checkField(target, document, element);
+      case 'relationship':
+        return this.checkRelationship(target, document, element, candidate, origin, warnings);
+      default:
+        return this.checkMetric(target, document, element, warnings);
+    }
+  }
+
+  // ------------------------------------------------------ dataset and field
+
+  private async checkDataset(target: CheckTarget, dataset: Obj): Promise<CandidateCheck> {
+    const table = await this.catalogTable(target, dataset.source);
+    if (table.status !== 'found') return tableProblem(table);
+    const live = new Set(table.columns.map((c) => c.name.toLowerCase()));
+    const columns = (dataset.fields as Obj[]).map(sourceColumnOf);
+    const missingColumns = [...new Set(columns.filter((c): c is string => c !== null && !live.has(c.toLowerCase())))];
+    const evidence = { fields: columns.length, computedFields: columns.filter((c) => c === null).length, tableColumns: live.size };
+    return missingColumns.length > 0
+      ? { status: 'failed', reasonCode: 'COLUMN_NOT_FOUND', evidence: { ...evidence, missingColumns } }
+      : { status: 'passed', reasonCode: null, evidence };
+  }
+
+  private async checkField(target: CheckTarget, document: Obj, field: DocElement): Promise<CandidateCheck> {
+    const column = sourceColumnOf(field.fragment);
+    // An expression has no column to look for, and nothing here runs it
+    if (column === null) return { status: 'not_checked', reasonCode: 'computed_field', evidence: { computed: true } };
+    const dataset = documentDatasets(document).find((d) => d.name === field.dataset);
+    const table = await this.catalogTable(target, dataset?.source);
+    if (table.status !== 'found') return tableProblem(table);
+    const live = table.columns.find((c) => c.name === column) ?? table.columns.find((c) => c.name.toLowerCase() === column.toLowerCase());
+    return live
+      ? { status: 'passed', reasonCode: null, evidence: { column: live.name, dataType: live.dataType } }
+      : { status: 'failed', reasonCode: 'COLUMN_NOT_FOUND', evidence: { missingColumns: [column] } };
+  }
+
+  /** The table behind a source, and its columns. Whatever cannot be told is `inconclusive`. */
+  private async catalogTable(target: CheckTarget, source: unknown): Promise<CatalogTable> {
+    const table = splitSource(source);
+    if (!table) return { status: 'inconclusive', reasonCode: 'no_table' };
+    if (!(await this.discovery.supportsCatalog(target.connectionId))) return { status: 'inconclusive', reasonCode: 'unsupported_engine' };
+    const options = {
+      onReadFailed: (errorName: string, reason: string) => this.logger.warn(`Catalog read failed for model ${target.id} (${errorName}, ${reason})`),
+    };
+    const schemas = await readSchemaTables(this.discovery, target, new Map([[table.schema.toLowerCase(), table.schema]]), options);
+    const listed = schemas.get(table.schema.toLowerCase())!;
+    if (listed.status !== 'checked') return { status: 'inconclusive', reasonCode: listed.reasonCode };
+    if (isTableMissing(schemas, schemaTableOf(source))) return this.missingTable(target, table);
+    // The catalog needs the stored letter case
+    const name = listed.items.find((t) => t.name === table.table)?.name ?? listed.items.find((t) => t.name.toLowerCase() === table.table.toLowerCase())!.name;
+    const read = await readTableColumns(this.discovery, target, { schema: table.schema, table: name }, options);
+    if (read.status !== 'checked') return { status: 'inconclusive', reasonCode: read.reasonCode };
+    // A table always has columns: an empty listing means this login may not see them
+    if (read.items.length === 0) return { status: 'inconclusive', reasonCode: 'permission_denied' };
+    return { status: 'found', columns: read.items };
+  }
+
+  /** A table that is not listed may exist and be hidden from this login, where the engine can tell. */
+  private async missingTable(target: CheckTarget, table: { schema: string; table: string }): Promise<CatalogTable> {
+    try {
+      const access = await this.discovery.listTableAccess(target.connectionId, target.databaseName, [table]);
+      if (access && access.length > 0) return { status: 'inconclusive', reasonCode: 'permission_denied' };
+      return { status: 'missing', reasonCode: 'SOURCE_NOT_FOUND' };
+    } catch (error) {
+      this.logger.warn(`Table access could not be read for model ${target.id} (${(error as Error)?.name ?? 'Error'})`);
+      return { status: 'inconclusive', reasonCode: 'discovery_failed' };
+    }
+  }
+
+  // ----------------------------------------------------------- relationship
+
+  private async checkRelationship(
+    target: CheckTarget,
+    document: Obj,
+    relationship: DocElement,
+    candidate: Candidate,
+    origin: string,
+    warnings: CandidateWarning[],
+  ): Promise<CandidateCheck> {
+    if (candidate.datasetFragment) {
+      const table = await this.catalogTable(target, candidate.datasetFragment.source);
+      if (table.status !== 'found') return { status: 'inconclusive', reasonCode: table.reasonCode, evidence: { dataset: candidate.datasetFragment.name } };
+    }
+    const datasets = documentDatasets(document);
+    const proof = await proveRelationship(
+      proposalFromFragment(relationship.key, origin, relationship.fragment, datasets),
+      { connectionId: target.connectionId, database: target.databaseName, datasets, profiles: [] },
+      this.discovery,
+    );
+    const { checkStatus, reasonCode, evidence } = withoutTime(rowAfterProof(proof, new Date()));
+    const orphans = proof.evidence.orphanRows ?? 0;
+    if (checkStatus === 'passed' && orphans > 0) {
+      warnings.push({ code: 'rows_without_match', message: `${orphans.toLocaleString('en-US')} rows without a match`, count: orphans });
+    }
+    return { status: checkStatus, reasonCode, evidence };
+  }
+
+  // ----------------------------------------------------------------- metric
+
+  private async checkMetric(target: CheckTarget, document: Obj, metric: DocElement, warnings: CandidateWarning[]): Promise<CandidateCheck> {
+    const { dryRun } = resolveSemanticModelSettings((await this.systemSettings.getSettings())?.semanticModel).metrics;
+    const { dataset, name } = splitChildKey('metric', metric.key);
+    const outcome = await checkMetric(
+      metricProposalFromFragment(name, metric.fragment, target.databaseType),
+      metricCheckContext(document, dataset || undefined),
+      {
+        dryRunEnabled: dryRun.enabled,
+        dryRun: createValidatedMetricDryRunner(this.discovery, target.connectionId, target.databaseName),
+        plainAggregate: 'warn',
+      },
+      otherFormulas(document, metric.key, target.databaseType),
+    );
+    if (outcome.evidence.warnings?.includes('plain_aggregate')) {
+      warnings.push({ code: 'plain_aggregate', message: 'This is a plain aggregate of one column. Knecta can answer it without a metric' });
+    }
+    const { checkStatus, reasonCode, evidence } = withoutTime(
+      rowAfterMetricCheck({ checkStatus: 'not_checked', reasonCode: null, evidence: {} }, outcome, new Date()),
+    );
+    return { status: checkStatus, reasonCode, evidence };
+  }
+}
+
+function tableProblem(table: Exclude<CatalogTable, { status: 'found' }>): CandidateCheck {
+  return { status: table.status === 'missing' ? 'failed' : 'inconclusive', reasonCode: table.reasonCode, evidence: {} };
+}
+
+/** The evidence of a stored check without `recheckedAt`: nothing is stored here. */
+function withoutTime<T extends { evidence: Obj }>(row: T): T {
+  const { recheckedAt: _at, ...evidence } = row.evidence;
+  return { ...row, evidence };
+}

@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { ElementKind } from './element-document';
-import { planReconcile, ReconcilePlan } from './reconcile-elements';
+import { planReconcile, ReconcilePlan, RenameHint } from './reconcile-elements';
 import { CREATE_CHUNK_SIZE, chunked } from './element-batch';
 
 /**
@@ -25,6 +25,8 @@ export interface SyncOptions {
   runId?: string | null;
   /** Mark rows whose element changed content as edited by a person (PATCH). */
   markEdits?: boolean;
+  /** Rows whose element the caller renamed (#620); each keeps its row whatever else changed. */
+  renames?: readonly RenameHint[];
 }
 
 export interface SyncResult {
@@ -48,6 +50,7 @@ export async function syncElements(
     next,
     rows: rows.map((r) => ({ id: r.id, kind: r.kind as ElementKind, key: r.key, inModel: r.inModel })),
     markEdits: opts.markEdits,
+    renames: opts.renames,
   });
   await applyReconcilePlan(db, semanticModelId, plan, opts);
   return {

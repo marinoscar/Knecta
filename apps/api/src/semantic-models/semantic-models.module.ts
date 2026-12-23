@@ -14,6 +14,9 @@ import { SemanticModelInterchangeService } from './interchange/semantic-model-in
 import { RelationshipRecheckController } from './elements/relationship-recheck.controller';
 import { RelationshipRecheckService } from './elements/relationship-recheck.service';
 import { MetricRecheckService } from './elements/metric-recheck.service';
+import { ElementAuthoringController } from './elements/element-authoring.controller';
+import { ElementAuthoringService } from './elements/element-authoring.service';
+import { ElementCheckService } from './elements/element-check.service';
 import { FieldRemapController } from './elements/field-remap.controller';
 import { FieldRemapService } from './elements/field-remap.service';
 import { SemanticModelRegenerationController } from './regeneration/regeneration.controller';
@@ -37,6 +40,7 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     AgentStreamController,
     SemanticModelElementsController,
     RelationshipRecheckController,
+    ElementAuthoringController,
     FieldRemapController,
     SemanticModelRegenerationController,
     SemanticModelDomainsController,
@@ -53,6 +57,8 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     SemanticModelInterchangeService,
     RelationshipRecheckService,
     MetricRecheckService,
+    ElementAuthoringService,
+    ElementCheckService,
     FieldRemapService,
     SemanticModelRegenerationService,
     SemanticModelDomainsService,
