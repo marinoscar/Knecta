@@ -9,7 +9,7 @@ This version has one tier, the **quick check-up** (`quick`). It reads catalogs a
 - **Reads only.** A check-up writes its own run, its findings and two audit rows. It never writes a semantic model, ontology, concept, mapping or verified query, and never disables a verified query. It does not create missing element rows or retry a stale projection.
 - **A check that cannot run is `inconclusive`, never healthy** (section 8).
 - **No model (LLM) call.**
-- **No values.** Findings, logs and audit rows hold ids, names, codes, type names, counts and timings only: never a data value, question text, SQL, description or expression. A stored reason is cut to its code. An error is logged by its class (and Prisma code), not its message. A verified query's question text is read only to answer the finding detail route and is not stored.
+- **No values.** Findings, logs and audit rows hold ids, names, codes, type names, counts and timings only: never a data value, question text, SQL, description or expression. The one exception is the grant template of a treatment, which Knecta builds from names (section 4). A stored reason is cut to its code. An error is logged by its class (and Prisma code), not its message. A verified query's question text is read only to answer the finding detail route and is not stored.
 
 ## 2. Pipeline
 
@@ -75,7 +75,19 @@ A finding is `{ id, fingerprint, code, severity, layer, subject, concepts, affec
 
 Evidence lists of names hold at most 50 entries; `count` is the full number.
 
-The treatment column is what `treatments.ts` (`buildTreatment`) computes for the code. The run does not call it yet: every stored finding has `{ action: "none", params: {}, alternatives: [] }`.
+The treatment is `{ action, params, alternatives }`. `treatments.ts` (`buildTreatment`) computes it in code from the finding, the dependency index and the connection's engine, and it is stored with the finding. The Doctor never applies one. A folded finding has `{ action: "none", params: {}, alternatives: [] }`: treating its cause treats it.
+
+`params` name what the action is about: `dataset`, `field`, `relationship`, `metric`, `concept`, `queryId`, `toColumn`, `datasets`, `tables`. When there are several datasets, fields or concepts, `datasets`, `fields` or `concepts` lists them all beside the first one. `dependents` is how many other elements depend on a removed column, as text; it is absent when there are none.
+
+**Grant statement.** `grant_read_access` has `{ source, statement, hiddenColumns? }`. `statement` is text for a person to run; Knecta never runs it.
+
+| Engine | Statement |
+|--------|-----------|
+| PostgreSQL | `GRANT USAGE ON SCHEMA` and `GRANT SELECT` on the table, one per line; when only some columns are hidden, `GRANT SELECT` on those columns only |
+| Snowflake | `GRANT SELECT ON TABLE`; a view needs `ON VIEW` instead |
+| S3, Azure Blob, or a source that is not a table name | A sentence, no SQL |
+
+The stored statement always has the placeholder `<role>`, never a user or role name. The findings routes replace it only for a caller with `connections:read`, from the connection as it is now: its user name on PostgreSQL, `options.role` on Snowflake, where a user is not a role. The placeholder stays when that name is not set. The result is not stored or logged.
 
 ### Warehouse
 
