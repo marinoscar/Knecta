@@ -271,8 +271,8 @@ export class DoctorReadService {
   }
 
   /**
-   * A run with all of its findings, folded ones included, for the export. The
-   * reader is given no permission: a file is shared, so a treatment stays as
+   * A run with all of its findings, folded ones included, for the export. No
+   * connection is given: a file is shared, so a grant template stays as
    * stored, with the role placeholder, whoever downloads it.
    */
   async getRunWithFindings(ontologyId: string, runId: string): Promise<{ ontology: { id: string; name: string }; run: DoctorRunSummary; findings: DoctorFinding[] }> {
@@ -284,7 +284,7 @@ export class DoctorReadService {
     const { ontology, findings, ...row } = run;
     const foldedCount = new Map<string, number>();
     for (const { causedBy } of findings) if (causedBy) foldedCount.set(causedBy, (foldedCount.get(causedBy) ?? 0) + 1);
-    return { ontology, run: runView(row), findings: findings.map((f) => findingView(f, foldedCount.get(f.fingerprint) ?? 0, { permissions: [] })) };
+    return { ontology, run: runView(row), findings: findings.map((f) => findingView(f, foldedCount.get(f.fingerprint) ?? 0, null)) };
   }
 
   /** In the order of `ids`; an id of another run is left out. */

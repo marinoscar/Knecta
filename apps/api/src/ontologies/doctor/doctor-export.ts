@@ -314,16 +314,18 @@ const EVIDENCE: Readonly<Record<DoctorFindingCode, Rules>> = {
 
 // ---------------------------------------------------------------- allow-list: treatment
 
-/**
- * The grant template as the run stores it. A statement must grant to the
- * `<role>` placeholder on every line, so one that names a real login never
- * leaves; for a data lake it is a sentence without one.
- */
-const grantTemplate: Rule = (v) => {
-  if (typeof v !== 'string') return undefined;
-  const isGrant = v.split('\n').every((line) => /^GRANT .+ TO (?:ROLE )?<role>;$/.test(line));
-  return isGrant || /^Give the connection's (?:access key|identity) permission to .+$|^Give the connection's user read access to .+$/.test(v) ? v : undefined;
-};
+/** The statements of `buildGrantStatement`, whose names are always quoted: one can hold anything and still not end the statement. */
+const GRANT_TEMPLATE = (() => {
+  const quoted = '"(?:[^"]|"")*"';
+  const grant = `GRANT (?:USAGE ON SCHEMA ${quoted}|SELECT (?:\\(${quoted}(?:, ${quoted})*\\) )?ON (?:TABLE )?${quoted}(?:\\.${quoted}){0,2}) TO (?:ROLE )?<role>;`;
+  return new RegExp(`^${grant}(?:\\s${grant})*$`);
+})();
+
+/** For a data lake, or a source that is no table name: a sentence without a login. */
+const GRANT_SENTENCE = /^Give the connection's (?:(?:access key|identity) permission to|user read access to) .+$/;
+
+/** The grant template as the run stores it. Every statement must grant to the `<role>` placeholder, so one that names a real login never leaves. */
+const grantTemplate: Rule = (v) => (typeof v === 'string' && (GRANT_TEMPLATE.test(v) || GRANT_SENTENCE.test(v)) ? v : undefined);
 
 const FIELD_PARAMS: Rules = { dataset: name, field: name, fields: names, dependents: matching(/^\d{1,9}$/) };
 

@@ -8,7 +8,17 @@
  * named here are read, and `doctor-export.ts` passes a finding that its
  * allow-list has already reduced.
  */
-import type { Affects, DoctorEvidence, DoctorFinding, DoctorFindingCode, DoctorLayer, DoctorSubject, TreatmentAction, TreatmentOption } from './doctor.types';
+import {
+  FINDING_CATALOGUE,
+  type Affects,
+  type DoctorEvidence,
+  type DoctorFinding,
+  type DoctorFindingCode,
+  type DoctorLayer,
+  type DoctorSubject,
+  type TreatmentAction,
+  type TreatmentOption,
+} from './doctor.types';
 import { DOCTOR_SEVERITIES, type DoctorCounts, type DoctorVerdict } from './verdict';
 
 export interface FindingText {
@@ -441,7 +451,7 @@ const TREATMENT: Record<TreatmentAction, TreatmentText> = {
     }`,
   test_connection: () => 'Test the connection and correct its settings, then run the check-up again.',
   open_model_validation: () => 'Open the semantic model and choose “Validate against Ossie” to see each problem.',
-  rerun_checkup: () => 'Run the check-up again.',
+  rerun_checkup: (_, f) => (FINDING_CATALOGUE[f.code].tier === 'full' ? 'Run the full examination again.' : 'Run the check-up again.'),
   none: () => 'No treatment is needed.',
 };
 
