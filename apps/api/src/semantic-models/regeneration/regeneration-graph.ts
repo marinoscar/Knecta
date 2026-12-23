@@ -25,7 +25,8 @@ import { candidateEnds } from '../agent/types/relationship-candidate';
 
 type Obj = Record<string, any>;
 type NodeOut = Partial<AgentStateType> & Record<string, unknown>;
-type NodeFn = (state: AgentStateType) => Promise<NodeOut>;
+/** `config` holds the abort signal of the run. */
+type NodeFn = (state: AgentStateType, config?: { signal?: AbortSignal }) => Promise<NodeOut>;
 
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -93,9 +94,9 @@ export function limitOutputToScope(name: string, out: NodeOut, state: AgentState
  * back to the scope. Returns the node unchanged for a new model.
  */
 export function scopedNode(name: string, node: NodeFn): NodeFn {
-  return async (state) => {
+  return async (state, config) => {
     const ctx = state.regeneration;
-    if (!ctx) return node(state);
+    if (!ctx) return node(state, config);
     if (name === 'describe_datasets') {
       const out = await node(state);
       if (!Array.isArray(out.datasets)) return out;
@@ -124,7 +125,7 @@ export function scopedNode(name: string, node: NodeFn): NodeFn {
       datasets: [...state.datasets, ...contextDatasets(state)],
       ...(withMetrics ? { relationships: [...(state.relationships ?? []), ...contextRelationships(state)] } : {}),
     };
-    const out = await node(input);
+    const out = await node(input, config);
     return limitOutputToScope(name, out ?? {}, state);
   };
 }

@@ -105,6 +105,8 @@ export class AgentService {
       // SMQ.19: suggest_domains switch and the most domains it may suggest
       domainsEnabled: semanticModelSettings.domains.enabled,
       domainsMax: semanticModelSettings.domains.max,
+      // SMC.10: relationships between connections
+      crossSource: semanticModelSettings.crossSource,
       // SMC.7: checked before the first model call and at each call
       windows,
     };

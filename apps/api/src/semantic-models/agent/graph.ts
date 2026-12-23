@@ -49,6 +49,8 @@ export interface GenerationSettings {
   domainsEnabled: boolean;
   /** SMQ.19: `semanticModel.domains.max` */
   domainsMax: number;
+  /** SMC.10: `semanticModel.crossSource` */
+  crossSource: { enabled: boolean; sampleKeys: number; maxCandidates: number };
   /** SMC.7: the model of each phase and its context window; an absent or unknown one is not checked */
   windows: PhaseWindows;
 }
@@ -65,10 +67,14 @@ export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
   verifierTokenBudget: semanticModelSettingsSchema.parse({}).verifier.tokenBudget,
   domainsEnabled: semanticModelSettingsSchema.parse({}).domains.enabled,
   domainsMax: semanticModelSettingsSchema.parse({}).domains.max,
+  crossSource: semanticModelSettingsSchema.parse({}).crossSource,
   windows: {},
 };
 
-type NodeFn = (state: AgentStateType) => Promise<Partial<AgentStateType> & Record<string, unknown>>;
+type NodeFn = (state: AgentStateType, config?: { signal?: AbortSignal }) => Promise<Partial<AgentStateType> & Record<string, unknown>>;
+
+/** Reasons of a relationship proof whose statements could not run. */
+const COULD_NOT_RUN = ['timeout', 'permission_denied', 'unsupported_engine', 'query_failed', 'duckdb_failed'];
 
 /**
  * Status of a finished phase for the run report (SMQ.2). Pure.
@@ -93,11 +99,12 @@ export function phaseStatus(name: string, state: AgentStateType, out: Record<str
     case 'prove_relationships':
       // SMQ.7: off, or nothing to prove: skipped; a statement that could not run: partial
       if (!state.relationshipProposals?.length || out.relationshipDetail?.proofEnabled === false) return 'skipped';
-      return (out.relationshipOutcomes ?? []).some((o: any) => ['timeout', 'permission_denied', 'unsupported_engine', 'query_failed'].includes(o.reasonCode))
-        ? 'partial'
-        : 'done';
-    case 'cross_source_relationships':
-      return out.relationshipOutcomes ? 'done' : 'skipped';
+      return (out.relationshipOutcomes ?? []).some((o: any) => COULD_NOT_RUN.includes(o.reasonCode)) ? 'partial' : 'done';
+    case 'cross_source_relationships': {
+      const detail = out.relationshipDetail?.crossSource;
+      if (!detail) return 'skipped';
+      return detail.selectionFailed || Object.keys(detail.reasons).some((r) => COULD_NOT_RUN.includes(r)) ? 'partial' : 'done';
+    }
     case 'suggest_domains': {
       // SMQ.19: a fallback to the schema domains is partial; nothing usable is failed
       const answer = out.domainProposal?.report?.answer;
@@ -187,11 +194,11 @@ export function buildAgentGraph(
   );
 
   // SMQ.16: a regeneration limits each node to the tables in scope (no-op for a new model)
-  const phase = (name: string, node: NodeFn) => async (state: AgentStateType) => {
+  const phase = (name: string, node: NodeFn) => async (state: AgentStateType, config?: { signal?: AbortSignal }) => {
     const started = Date.now();
     tracker.begin(name);
     try {
-      let out = await scopedNode(name, node)(state);
+      let out = await scopedNode(name, node)(state, config);
       if (name === 'verify_model') out = limitFindingsToRun(out ?? {}, state);
       const entry = tracker.end(name, phaseStatus(name, state, out ?? {}), Date.now() - started);
       return { ...out, phases: [entry] };
@@ -222,8 +229,11 @@ export function buildAgentGraph(
       discovery, semanticModelsService, runId, emitProgress,
       { enabled: settings.proveRelationships },
     ) as NodeFn))
-    // #644: only with several sources; #645 fills it in
-    .addNode('cross_source_relationships', phase('cross_source_relationships', createCrossSourceRelationshipsNode() as NodeFn))
+    // SMC.10: only with several sources; keys are compared in DuckDB
+    .addNode('cross_source_relationships', phase('cross_source_relationships', createCrossSourceRelationshipsNode(
+      models.relationships, discovery, semanticModelsService, runId, emitProgress,
+      { ...settings.crossSource, window: windows.relationships },
+    ) as NodeFn))
     // SMQ.19: a business domain per dataset (schemas, then one model call)
     .addNode('suggest_domains', phase('suggest_domains', createSuggestDomainsNode(
       models.domains, semanticModelsService, runId, emitProgress,

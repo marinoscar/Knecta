@@ -10,7 +10,8 @@ import type { SourceScope, TableRef } from '../../sources/dataset-source';
 export type CandidateSource =
   | 'database_constraint'    // explicit FK from database catalog
   | 'naming_pattern'         // column name matches table+PK naming pattern
-  | 'value_overlap';         // type-compatible with PK + confirmed by value overlap
+  | 'value_overlap'          // type-compatible with PK + confirmed by value overlap
+  | 'context_link';          // stated by a person in the generation context (across sources, #645)
 
 /**
  * Confidence level assigned after overlap validation.
