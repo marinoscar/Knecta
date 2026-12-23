@@ -5,6 +5,7 @@ import { renderBundleMarkdown } from './render-markdown';
 import {
   ALL_FIXTURES,
   PLANTED,
+  REVIEW,
   SCHEMA_TEXT,
   SENSITIVE,
   clarificationInput,
@@ -166,6 +167,60 @@ describe('redactBundle (#516)', () => {
     expect(reasons(calls(b)[0].reasoningSummary)).toBe('omitted');
     expect(reasons(b.checks.evidence!.filters[0].value)).toBe('omitted');
     expect(b.timeline.events.find((e) => e.kind === 'llm_thinking')!.detail).toEqual({ callIndex: 1 });
+  });
+
+  describe('review (#545)', () => {
+    const { reviewNote, reviewLiteral, sqlNumber, comment } = PLANTED;
+
+    it('full copies the review without a person', () => {
+      expect(buildBundle(standardInput()).review).toEqual({
+        rootCause: 'wrong_filter_or_date',
+        expectedOutcome: 'answer',
+        expectedDatasets: ['orders', 'customers'],
+        expectedConcepts: ['Customer'],
+        correctedSql: REVIEW.correctedSql,
+        note: reviewNote,
+        tracesKept: true,
+        reviewedAt: '2026-12-20T11:00:06.000Z',
+      });
+      const people = { id: 'r1', createdById: 'user-x', updatedById: 'user-y', keepTracesSetById: 'user-z' };
+      const json = JSON.stringify(buildBundle(inputFor(standardMetadata(), { review: { ...REVIEW, ...people } as any })));
+      for (const id of ['user-x', 'user-y', 'user-z']) expect(json).not.toContain(id);
+    });
+
+    it.each([[SENSITIVE], [null]])('shareable keeps the cause, the names and the masked SQL, and omits the note', (values) => {
+      const b = share(standardInput(), values);
+      expect(b.review).toEqual({
+        rootCause: 'wrong_filter_or_date',
+        expectedOutcome: 'answer',
+        expectedDatasets: ['orders', 'customers'],
+        expectedConcepts: ['Customer'],
+        correctedSql: `SELECT "region", SUM(amount) FROM sales.orders\nWHERE state = '?' AND amount > 0`,
+        note: { redacted: true, reason: 'omitted' },
+        tracesKept: true,
+        reviewedAt: '2026-12-20T11:00:06.000Z',
+      });
+      assertNoneOf(b, [reviewNote, reviewLiteral, sqlNumber, comment]);
+    });
+
+    it('reads the SQL in the dialect of the connection when the answer ran no query', () => {
+      const review = { ...REVIEW, correctedSql: `SELECT "region" FROM t // ${comment}` };
+      const full = buildBundle(inputFor({}, { traces: [], review }));
+      const b = redactBundle(full, { sensitiveValues: [], connectionDialect: 'snowflake' });
+      expect(b.review!.correctedSql).toBe('SELECT "region" FROM t');
+    });
+
+    it('removes corrected SQL whose literals cannot be delimited', () => {
+      const b = share(inputFor(standardMetadata(), { review: { ...REVIEW, correctedSql: `SELECT '${reviewLiteral}` } }));
+      expect(b.review!.correctedSql).toEqual({ redacted: true, reason: 'unparseable' });
+    });
+
+    it('is null when nobody reviewed the answer', () => {
+      const input = inputFor(standardMetadata(), { review: undefined });
+      expect(buildBundle(input).review).toBeNull();
+      expect(share(input).review).toBeNull();
+      expect(buildBundle(input).header.schemaVersion).toBe(1);
+    });
   });
 
   it('keeps the answer text of a clarification, cleaned', () => {

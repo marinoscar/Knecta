@@ -35,6 +35,7 @@ import {
   failedInput,
   PLANTED,
   QUESTION,
+  REVIEW,
   researchInput,
   SENSITIVE,
   standardInput,
@@ -199,6 +200,9 @@ describeIfDb('Administrator diagnostics on PostgreSQL (integration)', () => {
     await feedback('a2', chat1, owner1, 'up');
     await feedback('bench', benchChat, owner1, 'down');
     await feedback('other', chatB, owner1, 'down');
+    await prisma.dataAgentAnswerReview.create({
+      data: { ...(REVIEW as any), messageId: id.a1, chatId: chat1, ontologyId: ontologyA, createdById: admin, updatedById: admin },
+    });
   });
 
   afterAll(async () => {
@@ -358,6 +362,10 @@ describeIfDb('Administrator diagnostics on PostgreSQL (integration)', () => {
     }
     const lines = (await exported()).body.trimEnd().split('\n').map((l) => JSON.parse(l));
     expect(lines.map((b) => nameOf(b.header.ids.messageId))).toEqual(all());
+    const reviews = Object.fromEntries(lines.map((b) => [nameOf(b.header.ids.messageId), b.review]));
+    expect(reviews.a1).toMatchObject({ rootCause: 'wrong_filter_or_date', expectedDatasets: ['orders', 'customers'], tracesKept: true });
+    expect(reviews.a1.correctedSql).toContain("WHERE state = '?' AND amount > 0");
+    expect(reviews.a2).toBeNull();
     for (const bundle of lines) {
       expect(bundle.header).toMatchObject({ level: 'shareable', benchmark: false, ids: { ontologyId: ontologyA } });
       expect(bundle.question.text).toBe('Total revenue per region for [value] and [value]');
@@ -367,7 +375,7 @@ describeIfDb('Administrator diagnostics on PostgreSQL (integration)', () => {
   // Without this the leak check above could pass on an export that never held the strings
   it('a full export does hold them', async () => {
     const { body } = await exported({ level: 'full' });
-    for (const planted of [PLANTED.city, PLANTED.sqlLiteral, PLANTED.resultName, PLANTED.resultNumber]) {
+    for (const planted of [PLANTED.city, PLANTED.sqlLiteral, PLANTED.resultName, PLANTED.resultNumber, PLANTED.reviewNote, PLANTED.reviewLiteral]) {
       expect(body).toContain(planted);
     }
   });

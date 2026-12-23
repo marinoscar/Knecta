@@ -32,6 +32,8 @@ export const PLANTED = {
   /** Value of an earlier answer, in "Recent messages". */
   previousValue: 'Hermosillo Anterior',
   feedbackComment: 'Rosalia Cisneros dice que esta mal',
+  reviewNote: 'Nota de Beatriz Olmedo sobre el cliente',
+  reviewLiteral: 'Colima Corregida',
   reasoning: 'Razonamiento sobre Puebla Secreta',
   thinking: 'Pensando en Merida Oculta',
   pythonCode: 'codigo_oaxaca_secreto',
@@ -234,6 +236,20 @@ export function standardMetadata(): Record<string, any> {
   };
 }
 
+/** A reviewer's diagnosis with a note and literals that must not leave (DIAG2.3). */
+export const REVIEW = {
+  rootCause: 'wrong_filter_or_date',
+  expectedOutcome: 'answer',
+  expectedDatasets: ['orders', 'customers'],
+  expectedConcepts: ['Customer'],
+  correctedSql:
+    `SELECT "region", SUM(amount) FROM sales.orders -- ${PLANTED.comment}\n` +
+    `WHERE state = '${PLANTED.reviewLiteral}' AND amount > ${PLANTED.sqlNumber}`,
+  note: PLANTED.reviewNote,
+  keepTraces: true,
+  updatedAt: at(6000),
+};
+
 export function inputFor(
   metadata: unknown,
   overrides: Partial<BuildBundleInput> & { status?: string; content?: string } = {},
@@ -253,6 +269,7 @@ export function inputFor(
     question: { id: 'msg-0', content: QUESTION, createdAt: at(0) },
     traces: allTraces(),
     feedback: [{ id: 'fb-1', userId: 'user-1', rating: 'down', reason: 'wrong_numbers', comment: PLANTED.feedbackComment, createdAt: at(5000) }],
+    review: REVIEW,
     prices: null,
     now: NOW,
     ...rest,

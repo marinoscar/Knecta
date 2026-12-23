@@ -15,3 +15,17 @@ describe('BusinessOntologyReadService.getLayerVersion (DIAG2.1, #543)', () => {
     await expect(service.getLayerVersion('o1')).resolves.toBe(0);
   });
 });
+
+describe('BusinessOntologyReadService.existingConceptNames (DIAG2.3, #545)', () => {
+  it('returns the names that are concepts of the ontology, reading names only', async () => {
+    const findMany = jest.fn().mockResolvedValue([{ name: 'Customer' }]);
+    const service = new BusinessOntologyReadService({ ontologyConcept: { findMany } } as any);
+    await expect(service.existingConceptNames('o1', ['Customer', 'Ghost'])).resolves.toEqual(['Customer']);
+    expect(findMany).toHaveBeenCalledWith({
+      where: { ontologyId: 'o1', name: { in: ['Customer', 'Ghost'] } },
+      select: { name: true },
+    });
+    await expect(service.existingConceptNames('o1', [])).resolves.toEqual([]);
+    expect(findMany).toHaveBeenCalledTimes(1);
+  });
+});

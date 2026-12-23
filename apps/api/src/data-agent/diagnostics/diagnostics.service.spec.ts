@@ -1,7 +1,7 @@
 import { Logger, NotFoundException } from '@nestjs/common';
 import { DiagnosticsService, SENSITIVE_VALUES_HARD_CAP, literalsOfMessage } from './diagnostics.service';
 import { isRedacted } from './bundle.types';
-import { PLANTED, QUESTION, SENSITIVE, allTraces, standardMetadata } from './__fixtures__/bundle.fixtures';
+import { PLANTED, QUESTION, REVIEW, SENSITIVE, allTraces, standardMetadata } from './__fixtures__/bundle.fixtures';
 
 const AT = new Date('2026-12-20T11:00:00.000Z');
 
@@ -36,6 +36,7 @@ function setup(options: { messages?: any[]; values?: string[] | Error; settings?
     },
     llmTrace: { findMany: jest.fn().mockResolvedValue(allTraces()) },
     dataAgentAnswerFeedback: { findMany: jest.fn().mockResolvedValue([]) },
+    dataAgentAnswerReview: { findUnique: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
   };
   const settings = { getSettings: jest.fn().mockResolvedValue(options.settings ?? {}) };
   const service = new DiagnosticsService(prisma as any, settings as any);
@@ -96,6 +97,31 @@ describe('DiagnosticsService (#516)', () => {
     (unreadable.prisma as any).ontology = { findUnique: jest.fn().mockRejectedValue(new Error(PLANTED.city)) };
     const b = await unreadable.service.getMessageBundle(request('shareable'));
     expect(b.steps[0].errorInfo).toEqual({ category: 'unknown_column', engineCode: null, identifiers: [] });
+  });
+
+  it('carries the review of the message, for the owner and the administrator alike (#545)', async () => {
+    const { service, prisma } = setup();
+    prisma.dataAgentAnswerReview.findUnique.mockResolvedValue({ messageId: 'msg-1', ...REVIEW });
+    for (const authorisedAs of ['chat_owner', 'administrator'] as const) {
+      expect((await service.getMessageBundle({ ...request('full'), authorisedAs })).review!.note).toBe(PLANTED.reviewNote);
+      const b = await service.getMessageBundle({ ...request('shareable'), authorisedAs });
+      expect(b.review).toMatchObject({ rootCause: 'wrong_filter_or_date', note: { redacted: true, reason: 'omitted' } });
+      expect(JSON.stringify(b)).not.toContain(PLANTED.reviewLiteral);
+    }
+    expect(prisma.dataAgentAnswerReview.findUnique.mock.calls[0][0]).toEqual({ where: { messageId: 'msg-1' } });
+  });
+
+  it('pairs each message of an ontology export with its own review (#545)', async () => {
+    const chat = { id: 'chat-1', ontologyId: 'onto-1', ownerId: 'user-1', benchmarkId: null };
+    const answer = (id: string) => ({ id, chatId: 'chat-1', role: 'assistant', content: '', metadata: {}, status: 'complete', createdAt: AT, chat });
+    const { service, prisma } = setup({ messages: [answer('m1'), answer('m2')] });
+    prisma.dataAgentAnswerReview.findMany.mockResolvedValue([{ messageId: 'm2', ...REVIEW }]);
+    const causes: unknown[] = [];
+    for await (const b of service.streamOntologyBundles({ ontologyId: 'onto-1', messageIds: ['m1', 'm2'], level: 'full', authorisedAs: 'administrator' })) {
+      causes.push([b.header.ids.messageId, b.review?.rootCause ?? null]);
+    }
+    expect(causes).toEqual([['m1', null], ['m2', 'wrong_filter_or_date']]);
+    expect(prisma.dataAgentAnswerReview.findUnique).not.toHaveBeenCalled();
   });
 
   it('asks for one value more than the cap the settings allow', async () => {

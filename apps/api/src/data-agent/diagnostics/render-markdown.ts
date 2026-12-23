@@ -15,7 +15,7 @@ import {
  *
  * Order: title and summary, question, signals, timeline, grounding, plan,
  * steps (SQL), executed queries, SQL errors, checks and caveats, research, feedback,
- * tool calls, model calls (prompts and responses collapsed), answer,
+ * review (when there is one), tool calls, model calls (prompts and responses collapsed), answer,
  * redaction notes.
  */
 
@@ -473,6 +473,29 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
   out.push('## Feedback', '');
   if (bundle.feedback.length === 0) out.push('No feedback.', '');
   else out.push(...table(['Rating', 'Reason', 'Comment', 'Review requested', 'Review status', 'At'], bundle.feedback.map((f) => [f.rating, f.reason, f.comment, f.reviewRequested, f.reviewStatus, f.updatedAt ?? f.createdAt])));
+
+  // ── Review ──
+  if (bundle.review) {
+    const review = bundle.review;
+    out.push('## Review', '');
+    out.push(
+      ...table(
+        ['Cause', 'Expected outcome', 'Expected datasets', 'Expected concepts', 'Traces kept', 'At'],
+        [
+          [
+            review.rootCause,
+            review.expectedOutcome,
+            review.expectedDatasets.join(', '),
+            review.expectedConcepts.join(', '),
+            review.tracesKept,
+            review.reviewedAt,
+          ],
+        ],
+      ),
+    );
+    out.push(...sqlBlock('Corrected SQL', review.correctedSql));
+    if (review.note !== null) out.push(...(isRedacted(review.note) ? [`**Note:** ${t(review.note)}`, ''] : ['**Note:**', '', ...fence(review.note)]));
+  }
 
   // ── Tool calls ──
   if (bundle.toolCalls.length > 0) {

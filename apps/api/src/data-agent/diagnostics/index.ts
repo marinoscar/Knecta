@@ -22,6 +22,7 @@ export {
   type BundleFeedbackInput,
   type BundleMessageInput,
   type BundleQuestionInput,
+  type BundleReviewInput,
   type BundleTraceInput,
 } from './build-bundle';
 export { redactBundle, redactSqlLiterals, SensitiveValueMatcher, type RedactBundleOptions, type SqlRedaction } from './redact';

@@ -3,6 +3,7 @@ import { redactBundle } from './redact';
 import { renderBundleMarkdown, renderBundlesJsonl } from './render-markdown';
 import {
   ALL_FIXTURES,
+  PLANTED,
   SENSITIVE,
   inputFor,
   researchInput,
@@ -38,6 +39,7 @@ describe('renderBundleMarkdown', () => {
       'Executed queries',
       'Checks and caveats',
       'Feedback',
+      'Review',
       'Tool calls',
       'Model calls',
       'Answer',
@@ -56,6 +58,17 @@ describe('renderBundleMarkdown', () => {
     expect((md.match(/<details>/g) ?? []).length).toBeGreaterThanOrEqual(12);
     expect((md.match(/<details>/g) ?? []).length).toBe((md.match(/<\/details>/g) ?? []).length);
     expect(md).toContain('### Call 1: router / route');
+  });
+
+  it('writes the review with its SQL and note, and no section without one (#545)', () => {
+    const full = renderBundleMarkdown(buildBundle(standardInput()));
+    expect(full).toContain('| wrong_filter_or_date | answer | orders, customers | Customer | true | 2026-12-20T11:00:06.000Z |');
+    expect(full).toContain('**Corrected SQL:**');
+    expect(full).toContain(PLANTED.reviewNote);
+    const shareable = renderBundleMarkdown(redactBundle(buildBundle(standardInput()), { sensitiveValues: SENSITIVE }));
+    expect(shareable).toContain('| wrong_filter_or_date | answer | orders, customers | Customer | true |');
+    expect(shareable).toContain('**Note:** _[redacted: omitted]_');
+    expect(headings(renderBundleMarkdown(buildBundle(inputFor(standardMetadata(), { review: null }))))).not.toContain('Review');
   });
 
   it('renders redaction markers', () => {
