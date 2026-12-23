@@ -107,18 +107,19 @@ function splitParts(text: string): SourcePart[] | null {
 export function sourceParts(source: unknown, databases: Iterable<string | null> = []): SourcePart[] | null {
   if (typeof source !== 'string') return null;
   const text = source.trim();
-  if (text === '' || QUERY.test(text)) return null;
-  const parts = splitParts(text);
-  if (!parts || parts.length <= 3) return parts;
-  if (parts.some((p) => p.quoted)) return null;
+  if (text === '') return null;
   const database = [...databases]
     .filter((d): d is string => !!d && text.toLowerCase().startsWith(`${d.toLowerCase()}.`))
     .sort((a, b) => b.length - a.length)[0];
-  if (!database) return null;
+  // `Select Sales.dbo.t` is a table when `Select Sales` is a database of the model
+  if (!database && QUERY.test(text)) return null;
+  const parts = splitParts(text);
+  if (!parts || parts.length <= 3) return parts;
+  if (!database || parts.some((p) => p.quoted)) return null;
   const rest = text.slice(database.length + 1);
   const dot = rest.indexOf('.');
   if (dot < 0) return null;
-  return [text.slice(0, database.length), rest.slice(0, dot), rest.slice(dot + 1)].map((name) => ({ name, quoted: needsQuotes(name) }));
+  return [text.slice(0, database.length), rest.slice(0, dot), rest.slice(dot + 1)].map((name, i) => ({ name, quoted: needsQuotes(name, i === 0) }));
 }
 
 /** `sourceParts` without the quoting. */
@@ -126,13 +127,15 @@ export function sourceNames(source: unknown, databases: Iterable<string | null> 
   return sourceParts(source, databases)?.map((p) => p.name) ?? null;
 }
 
-const needsQuotes = (name: string) => /[."]/.test(name) || /^[`[]/.test(name) || name !== name.trim();
+/** The first name is quoted too when the text would read as a query with it bare. */
+const needsQuotes = (name: string, isFirst: boolean) =>
+  /[."]/.test(name) || /^[`[]/.test(name) || name !== name.trim() || (isFirst && QUERY.test(name));
 
 /** The `source` of a table. Without a database it names schema and table only. */
 export function formatDatasetSource(ref: { database?: string | null; schema: string; table: string }): string {
   return [ref.database, ref.schema, ref.table]
     .filter((name): name is string => !!name)
-    .map((name) => (needsQuotes(name) ? `"${name.replace(/"/g, '""')}"` : name))
+    .map((name, i) => (needsQuotes(name, i === 0) ? `"${name.replace(/"/g, '""')}"` : name))
     .join('.');
 }
 
