@@ -358,9 +358,9 @@ All under `/api/catalog`, `connections:read`, read-only, never a data value, 120
 | Route | Request | Response |
 |---|---|---|
 | `GET /connections` | `q?`, `kind=warehouse|files` | `[{ id, name, dbType, kind, databaseName, capabilities, lastTestedAt, tableCountEstimate? }]` |
-| `GET /connections/:id/tree` | `database?` | Without it: the databases (one when the connection has a database set). With it: the schemas with `tableCount` |
+| `GET /connections/:id/tree` | `database?` | Without it: `{ databases: [{ name }] }` (one when the connection has a database set). With it: `{ database, schemas: [{ name, tableCount, reason? }] }`; `tableCount` is null, with `reason`, for a schema that could not be listed |
 | `GET /tables` | `connectionIds` (repeated, at most 20), `database?`, `schema?`, `q?`, `type=table|view|files`, `sort=name|rows`, `page`, `pageSize` (50, at most 100), `refresh?` | `{ items: [{ connectionId, connectionName, dbType, database, schema, name, type, rowCountEstimate?, columnCount?, comment? }], total, page, pageSize, partial: [{ connectionId, reason }] }` |
-| `POST /tables/resolve` | `{ filter: { connectionIds, database?, schema?, q?, type? } }` | Every matching table reference, `total` and `partial`; at most 2,000 |
+| `POST /tables/resolve` | `{ filter: { connectionIds, database?, schema?, q?, type? } }` | `{ items: [{ connectionId, database, schema, table, type, rowCountEstimate?, columnCount? }], total, partial }`; at most 2,000 |
 | `GET /tables/columns` | `connectionId`, `database`, `schema`, `table` | The columns, as the existing columns route gives them |
 
 | Status and code | When |
@@ -368,6 +368,7 @@ All under `/api/catalog`, `connections:read`, read-only, never a data value, 120
 | 400 | Invalid query; `GET /tables` without `q` and without `schema` or `database` (no unbounded listing) |
 | 403 | No `connections:read` |
 | 404 | Unknown connection |
+| 404 `DATABASE_NOT_FOUND` | A tree request names a database the connection does not have, or its login may not read |
 | 422 `SOURCE_NOT_DISCOVERABLE` | A named connection cannot list tables |
 | 422 `SELECTION_TOO_LARGE` | `resolve` matches more than 2,000 |
 | 503 `CATALOG_UNAVAILABLE` | The one connection of a tree or columns request cannot be read |

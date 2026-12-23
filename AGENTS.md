@@ -560,6 +560,14 @@ Check-up of an ontology against its warehouse, semantic model, business ontology
 - `GET /api/connections/:id/databases/:db/schemas/:schema/tables` - List tables
 - `GET /api/connections/:id/databases/:db/schemas/:schema/tables/:table/columns` - List columns
 
+### Catalog
+Browse and search the tables of all connections (`connections:read`; read-only, never a data value; 120 per user per minute, 429; not audited; listings in memory 5 minutes). A type without discovery is 422 `SOURCE_NOT_DISCOVERABLE`. Spec: `docs/specs/DATABASE-CONNECTIONS.md`, "Catalog".
+- `GET /api/catalog/connections?q=&kind=warehouse|files` - Connections, with `capabilities.discovery`; reads no data source
+- `GET /api/catalog/connections/:id/tree?database=&refresh=` - Databases, or the schemas of one with `tableCount` (404 `DATABASE_NOT_FOUND`; 503 `CATALOG_UNAVAILABLE`)
+- `GET /api/catalog/tables?connectionIds=&database=&schema=&q=&type=&sort=name|rows&page=&pageSize=&refresh=` - One paged list over at most 20 connections; needs `q`, `database` or `schema`; 50 per page, at most 100; 8 s per connection, the rest in `partial`
+- `POST /api/catalog/tables/resolve` - Every table `{ filter }` matches, at most 2,000 (422 `SELECTION_TOO_LARGE`); writes nothing
+- `GET /api/catalog/tables/columns?connectionId=&database=&schema=&table=` - Columns of one table (503 `CATALOG_UNAVAILABLE`)
+
 ### LLM Providers
 - `GET /api/llm/providers` - List enabled LLM providers
 - `POST /api/llm/providers` - Create provider (Admin)
