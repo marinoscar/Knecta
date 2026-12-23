@@ -100,6 +100,29 @@ describe('verified queries over several connections', () => {
     const dialog = await fillNew(user);
     expect(await within(dialog).findByText(/several connections: Sales warehouse \(crm\) and Billing lake\. A verified query reads one connection/)).toBeInTheDocument();
     expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/several connections/);
+  });
+
+  it('says the reason once, at the Connection field, which takes the focus', async () => {
+    const { user } = show();
+    answers = [refused(AMBIGUOUS, ['erp', 'lake'])];
+    const dialog = await fillNew(user);
+    const field = await within(dialog).findByRole('combobox', { name: /connection/i });
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(field).toHaveAccessibleDescription(/does not tell which connection/);
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    expect(within(dialog).getAllByText(/does not tell which connection/)).toHaveLength(1);
+    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+
+    // Refused again: the focus comes back
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await waitFor(() => expect(field).toHaveFocus());
+
+    // Answered: the reason goes
+    await choose(user, dialog, /Billing lake/);
+    expect(within(dialog).queryByText(/does not tell which connection/)).not.toBeInTheDocument();
+    expect(field).not.toHaveAttribute('aria-invalid');
   });
 
   it('asks for the connection of ambiguous SQL by name, and sends the answer', async () => {

@@ -61,6 +61,8 @@ export function VerifiedQueryDialog({ open, title, initial, onSubmit, onClose, s
   const stored = initial.sourceKey ?? '';
   const [sourceKey, setSourceKey] = useState(stored);
   const refusal = sourceRefusalOf(error);
+  /** Said at the Connection field, where the person has to act; every other error at the top. */
+  const choiceError = refusal && refusal.kind !== 'cross_source' ? sourceRefusalText(refusal, (key) => key) : null;
   const sources = useModelSources(semanticModelId, open && (stored !== '' || choices !== null || refusal !== null));
 
   useEffect(() => {
@@ -112,8 +114,8 @@ export function VerifiedQueryDialog({ open, title, initial, onSubmit, onClose, s
             similar questions. Saving checks that the SQL is one read-only statement and runs a dry run on the
             warehouse.
           </Typography>
-          {error !== null && (
-            <Alert severity={refusal && refusal.kind !== 'cross_source' ? 'warning' : 'error'} role="alert">
+          {error !== null && choiceError === null && (
+            <Alert severity="error" role="alert">
               {refusal ? sourceRefusalText(refusal, sources.nameOf) : describeSaveError(error)}
             </Alert>
           )}
@@ -141,7 +143,12 @@ export function VerifiedQueryDialog({ open, title, initial, onSubmit, onClose, s
             <ConnectionChoice
               sourceKeys={choices ?? sources.sources?.map((s) => s.key) ?? []}
               value={sourceKey}
-              onChange={setSourceKey}
+              onChange={(key) => {
+                setSourceKey(key);
+                // The reason stands until it is answered
+                if (key && choiceError !== null) setError(null);
+              }}
+              error={choiceError}
               emptyLabel={mustChoose ? 'Choose a connection' : 'Let the SQL tell'}
               helperText="The connection of the semantic model that runs this SQL."
               disabled={saving}
