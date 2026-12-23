@@ -386,7 +386,18 @@ describe('doctor commands', () => {
       expect(printed()).toContain(
         'Warning: 1 check could not be decided; not fully examined: source warehouse, semantic model. This is not a clean result.'
       );
-      expect(printed()).toContain('graph_check_skipped');
+      expect(printed()).toContain('graph check skipped');
+      expect(printed()).not.toContain('graph_check_skipped');
+    });
+
+    it('prints layer notes as words with their count, unknown codes too, and leaves them raw with --json', async () => {
+      const notes = ['types_not_compared:66', 'full_results_stale', 'something_new:3'];
+      started(ok(run({ layers: [{ layer: 'warehouse', status: 'ok', checked: 212, notes }] })));
+      await wait();
+      expect(printed()).toContain('types not compared: 66, full results stale, something new: 3');
+
+      expect(await cli(['run', '--ontology', 'o1', '--wait', '--json'])).toBe(0);
+      expect(printed()).toContain('"types_not_compared:66"');
     });
 
     it('has no warning only when everything was checked', () => {

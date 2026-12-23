@@ -39,6 +39,7 @@ export interface DoctorLayer {
   layer: string;
   status: string;
   checked: number;
+  /** `code` or `code:<count>`. */
   notes?: string[];
 }
 
@@ -182,6 +183,12 @@ function words(code: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** A layer note, `code` or `code:<count>`, as words: `types_not_compared:66` → `types not compared: 66`. */
+export function noteText(note: string): string {
+  const [code, count] = note.split(':');
+  return code.replace(/_/g, ' ') + (count ? `: ${count}` : '');
+}
+
 /** The name of a tier, as the web app writes it. */
 const tierText = (tier: string): string => (tier === 'full' ? 'Full examination' : 'Check-up');
 
@@ -258,7 +265,7 @@ function printLayers(layers: DoctorLayer[]): void {
   const widths = [20, 14, 9, 30];
   output.tableHeader(['LAYER', 'STATUS', 'CHECKED', 'NOTES'], widths);
   for (const l of layers) {
-    output.tableRow([words(l.layer), tone(l.status, words(l.status), widths[1]), String(l.checked), (l.notes ?? []).join(', ')], widths);
+    output.tableRow([words(l.layer), tone(l.status, words(l.status), widths[1]), String(l.checked), (l.notes ?? []).map(noteText).join(', ')], widths);
   }
 }
 

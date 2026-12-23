@@ -90,7 +90,7 @@ if (screenAt !== -1 && argv[screenAt + 1] === 'doctor') {
     counts: { breaking: 3, degraded: 2, inconclusive: 1, info: 1 },
     affectedConcepts: 4,
     layers: [
-      { layer: 'warehouse', status: 'issues', checked: 212 },
+      { layer: 'warehouse', status: 'issues', checked: 212, notes: ['types_not_compared:66'] },
       { layer: 'semantic_model', status: 'issues', checked: 148 },
       { layer: 'business_ontology', status: 'inconclusive', checked: 61, notes: ['graph_check_skipped'] },
       { layer: 'verified_queries', status: 'issues', checked: 24 },
