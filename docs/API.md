@@ -3012,7 +3012,7 @@ All routes are under `/ontologies/{id}/doctor`. Responses use the usual `{ data 
   "affectedConcepts": 1
 }
 ```
-`status` is `queued`, `running`, `completed`, `failed` or `cancelled`. `verdict` is `healthy`, `needs_attention`, `needs_treatment`, or `null` for a run without a result. `errorCode` of a failed run is `timeout`, `interrupted`, `model_unreadable` or `internal_error`. A layer may carry `notes` (codes such as `types_not_compared:3`, or `full_results_stale` when the model changed since the last full examination). `startedBy` is `{ "id": null, "name": "Schedule" }` for a scheduled run, and `null` for another automatic run or when the person was deleted.
+`status` is `queued`, `running`, `completed`, `failed` or `cancelled`. `verdict` is `healthy`, `needs_attention`, `needs_treatment`, or `null` for a run without a result. `errorCode` of a failed run is `timeout`, `interrupted`, `model_unreadable` or `internal_error`. A layer may carry `notes` (codes such as `types_not_compared:3`, or `full_results_stale` when the model changed since the last full examination, with a count when that examination had found failures that were not tested again). `startedBy` is `{ "id": null, "name": "Schedule" }` for a scheduled run, and `null` for another automatic run or when the person was deleted.
 
 #### GET /ontologies/{id}/doctor
 **Permission:** `ontologies:read`

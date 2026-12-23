@@ -6,12 +6,12 @@
  * A stage reads, and adds findings and a layer summary to the context. It
  * writes nothing: no stage has a way to store a finding or to move a run.
  */
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import type { OntologyDoctorSettings } from '../../common/schemas/settings.schema';
 import { definitionOf } from '../../semantic-models/elements/element-document';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { hashSemanticModel, isOutOfDate } from '../../semantic-models/utils/semantic-model-hash';
-import { carryForward, relationshipsJudgedByFullRun } from './carry-forward';
+import { FULL_RESULTS_STALE, carryForward, relationshipsJudgedByFullRun } from './carry-forward';
 import { CatalogReader, type CatalogResult } from './catalog-reader.service';
 import { layerStatus, mergeCheckResults } from './checks/check-helpers';
 import {
@@ -32,6 +32,7 @@ import { runOntologyChecks } from './checks/ontology-checks';
 import { runVerifiedQueryChecks } from './checks/verified-query-checks';
 import { runWarehouseChecks } from './checks/warehouse-checks';
 import { buildDependencyIndex, type DependencyIndex } from './dependency-index';
+import { DoctorAcknowledgementService } from './doctor-acknowledgement.service';
 import { DoctorInputsService, dependencyInputOf, type DoctorInputs } from './doctor-inputs.service';
 import { DoctorRunStop, type DoctorProgress, type DoctorStageName, type DoctorTrigger } from './doctor-run.types';
 import type { DoctorCheckResult, DoctorLayer, DoctorLayerSummary, DoctorTier } from './doctor.types';
@@ -98,6 +99,7 @@ export class DoctorPipeline {
     private readonly catalogReader: CatalogReader,
     private readonly discovery: DiscoveryService,
     private readonly graphReader: GraphCountReader,
+    @Optional() private readonly acknowledgements?: DoctorAcknowledgementService,
   ) {}
 
   private readonly quickStages: readonly DoctorStage[] = [
@@ -313,11 +315,13 @@ export class DoctorPipeline {
     const last = await this.inputs.loadLastFullRun(ctx.run.ontologyId);
     if (!last) return;
     const { run: fullRun, findings } = last;
+    const acknowledged = await this.acknowledgements?.inForce(ctx.run.ontologyId);
     const { carried, staleNote } = carryForward({
       fullRun,
       findings,
       modelHash,
       current: { model: inputs.semanticModel.model, verifiedQueries: inputs.verifiedQueries },
+      isAcknowledged: (fingerprint) => acknowledged?.has(fingerprint) ?? false,
     });
     this.dropStoredChecks(ctx, relationshipsJudgedByFullRun({ fullRun, findings, modelHash, elements: inputs.elements }));
     ctx.findings.push(...carried);
@@ -327,7 +331,10 @@ export class DoctorPipeline {
       ctx.layers.set(layer, withFullChecks(summary, [{ layer: { ...summary, status } }]));
     }
     if (staleNote) {
-      const layer = this.layerOf(ctx, 'semantic_model');
+      const summary = this.layerOf(ctx, 'semantic_model');
+      // With a count, known failures were not tested again: the layer is not examined in full
+      const status = layerStatus([], staleNote !== FULL_RESULTS_STALE);
+      const layer = withFullChecks(summary, [{ layer: { ...summary, status } }]);
       ctx.layers.set('semantic_model', { ...layer, notes: [...(layer.notes ?? []), staleNote] });
     }
   }

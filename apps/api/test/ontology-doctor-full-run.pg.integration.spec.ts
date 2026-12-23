@@ -438,7 +438,7 @@ describeDoctorPg('The full examination end to end (OD.10, #578)', () => {
     await prisma.semanticModel.update({ where: { id: modelId }, data: { model: edited } });
     const stale = await examine('quick');
     expect(stale.rows.filter((f) => f.carriedFromRunId || FULL_CODES.test(f.code))).toEqual([]);
-    expect(stale.layer('semantic_model').notes).toContain('full_results_stale');
+    expect(stale.layer('semantic_model').notes).toContainEqual(expect.stringMatching(/^full_results_stale:\d+$/));
     expect(await guardReads()).toEqual({ runId: stale.id, elements: [] });
     expect(stale.find('relationship_check_failed')).toHaveLength(2);
     await expectNoLeak();

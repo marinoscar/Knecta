@@ -812,7 +812,7 @@ describe('a diagnosis of the fixture, exported (OD.12 redaction)', () => {
       const { out, text } = expectComplete(quick);
 
       expect(fullOnly(out.findings)).toEqual([]);
-      expect(out.layers.find((l) => l.layer === 'semantic_model')!.notes).toContain('full_results_stale');
+      expect(out.layers.find((l) => l.layer === 'semantic_model')!.notes).toContain('full_results_stale:5');
       expect(text).toContain('The results of the full examination are older than the model. Run a full examination.');
     });
   });
