@@ -303,6 +303,32 @@ const od16Open = async (p) => {
   await p.getByRole('region', { name: 'Still to edit by hand' }).waitFor();
   await p.waitForTimeout(500);
 };
+// The same dialog from the Doctor's finding f-1 (customers.region_code, likely renamed to sales_region).
+const OD16_DOCTOR_MODEL = { semantic_model: [{ name: 'sales', datasets: [{ name: 'customers', source: 'retail.sales.customers', fields: [
+  { name: 'region', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'region_code' }] } },
+] }] }] };
+const OD16_DOCTOR_FIELD = { ...SM12_FIELD_ROWS[0], id: 'fc-9', key: 'customers.region', name: 'region', dataset: 'customers', editedByUser: false, regeneratedProposal: null };
+const od16DoctorRespond = (method, path) => {
+  const p = path.split('?')[0];
+  if (method === 'POST' && /\/elements\/fc-9\/remap$/.test(p)) {
+    return {
+      ...OD16_REMAP, field: { elementId: 'fc-9', key: 'customers.region', dataset: 'customers', name: 'region' }, from: 'region_code', to: 'sales_region', typeFrom: 'varchar(20)',
+      dependents: {
+        relationships: [{ elementId: 'rel-3', key: 'customers_to_regions' }],
+        metrics: ['Revenue by region', 'Active customers'].map((key, i) => ({ elementId: `me-3${i}`, key, rewritten: true, needsEdit: false })),
+        fields: [{ elementId: 'fc-10', key: 'customers.region_label', needsEdit: true }],
+        concepts: [{ id: 'co-2', ontologyId: 'o-1', name: 'Customer' }], conceptCount: 1,
+        verifiedQueries: [{ id: 'vq-1', ontologyId: 'o-1', question: 'Revenue by region last quarter' }, { id: 'vq-2', ontologyId: 'o-1', question: 'Top 10 customers by region' }],
+        verifiedQueryCount: 2,
+      },
+    };
+  }
+  if (method !== 'GET') return undefined;
+  if (/\/tables\/customers\/columns$/.test(p)) return [['customer_id', 'integer'], ['full_name', 'character varying'], ['sales_region', 'character varying']].map(([name, dataType]) => ({ name, dataType, nativeType: dataType, isNullable: true, isPrimaryKey: name === 'customer_id' }));
+  if (/\/semantic-models\/m-1\/elements$/.test(p)) return { items: [OD16_DOCTOR_FIELD], total: 1, page: 1, pageSize: 100, totalPages: 1, modelVersion: 7 };
+  if (/\/elements\/fc-9$/.test(p)) return { ...OD16_DOCTOR_FIELD, fragment: null, modelVersion: 7 };
+  return /\/semantic-models\/m-1$/.test(p) ? { ...smModel(models[0]), model: OD16_DOCTOR_MODEL } : undefined;
+};
 // SMQ.16: schema drift of the model against the live catalog (names and types only, never a value).
 const SM16_DRIFT = {
   semanticModelId: 'm-1', modelVersion: 7, checkedAt: ago(1), status: 'partial',
@@ -2023,6 +2049,8 @@ const SHOTS = [
   // OD.9 (#577, mock 02): one finding with its impact and treatment steps: a rename, a removed table with a long list
   // of fields, a table that could not be read, and an address whose finding is gone.
   { name: 'ontology-doctor-finding', path: '/ontologies/o-1?section=doctor&finding=f-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
+  // OD.16 (#584): step 1 of that finding opens the remap dialog on the suggested column.
+  { name: 'ontology-doctor-remap', path: '/ontologies/o-1?section=doctor&finding=f-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: (m, p) => od16DoctorRespond(m, p) ?? DOCTOR.diagnosis(m, p), action: async (p) => { await p.getByRole('button', { name: 'Review and apply remap' }).click(); await p.getByRole('region', { name: 'Still to edit by hand' }).waitFor(); await p.waitForTimeout(500); } },
   { name: 'ontology-doctor-finding-table', path: '/ontologies/o-1?section=doctor&finding=f-3', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
   { name: 'ontology-doctor-finding-unreadable', path: '/ontologies/o-1?section=doctor&finding=f-6', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
   { name: 'ontology-doctor-finding-missing', path: '/ontologies/o-1?section=doctor&finding=f-99', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.diagnosis, mock: (m, p) => (/\/findings\/f-99$/.test(p) ? { status: 404, json: { message: 'Finding not found' } } : undefined) },
