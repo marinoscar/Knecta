@@ -363,6 +363,18 @@ describe('doctor commands', () => {
       expect(api.count('GET', FINDINGS)).toBe(0);
     });
 
+    it('shows a check-up that took under a second as <1s, as real quick ones do', async () => {
+      started(ok(run({ durationMs: 282 })));
+      expect((await wait()).exitCode).toBe(0);
+      expect(printed()).toContain('(check-up, <1s)');
+    });
+
+    it('exits 2 with the reason of the API when the full examination is not available', async () => {
+      api.on('POST', `${BASE}/runs`, refuse(400, 'TIER_NOT_AVAILABLE', 'The full examination is not available yet'));
+      expect(await cli(['run', '--ontology', 'o1', '--full', '--wait'])).toBe(2);
+      expect(complained()).toContain('The full examination is not available yet [TIER_NOT_AVAILABLE]');
+    });
+
     it('exits 1 on a cancelled run', async () => {
       started(ok(run({ tier: 'full', status: 'cancelled', verdict: null })));
       expect(await cli(['run', '--ontology', 'o1', '--wait', '--full'])).toBe(1);
@@ -695,6 +707,14 @@ describe('doctor commands', () => {
       api.on('GET', BASE, ok({ enabled: true, latest: null, previousFailure: null, live: null }));
       expect(await cli(['report', '--ontology', 'o1'])).toBe(2);
       expect(complained()).toContain('No completed check-up yet');
+      expect(stdout).toEqual([]);
+    });
+
+    it('says so in plain words when the API is older than the export', async () => {
+      api.on('GET', `${RUN}/export`, refuse(404, 'NOT_FOUND', 'Cannot GET /api/ontologies/o1/doctor/runs/r1/export?format=json'));
+      expect(await cli(['report', '--ontology', 'o1', '--run', 'r1'])).toBe(2);
+      expect(complained()).toContain('This API cannot export reports yet');
+      expect(complained()).not.toContain('Cannot GET');
       expect(stdout).toEqual([]);
     });
 

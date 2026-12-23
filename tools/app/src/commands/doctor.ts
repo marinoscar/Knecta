@@ -58,7 +58,8 @@ export interface DoctorRunSummary {
   counts: DoctorCounts;
   layers: DoctorLayer[];
   errorCode: string | null;
-  startedBy: { id: string; name: string } | null;
+  /** `id` is null when no person started the run (a schedule). */
+  startedBy: { id: string | null; name: string } | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -134,7 +135,11 @@ export class DoctorApiError extends Error {
   }
 }
 
-async function failure(response: Response, fallback: string): Promise<DoctorApiError> {
+/** An API older than the CLI answers a route it does not have with the framework's own 404. */
+const NO_DOCTOR = 'This API has no Ontology Doctor yet. Update Knecta to use it';
+const NO_EXPORT = 'This API cannot export reports yet. Update Knecta to use it';
+
+async function failure(response: Response, fallback: string, missingRoute = NO_DOCTOR): Promise<DoctorApiError> {
   let body: { code?: string; message?: string | string[] } = {};
   try {
     body = ((await response.json()) as typeof body | null) ?? {};
@@ -142,6 +147,7 @@ async function failure(response: Response, fallback: string): Promise<DoctorApiE
     // not JSON
   }
   const message = Array.isArray(body.message) ? body.message.join('; ') : body.message;
+  if (response.status === 404 && message?.startsWith('Cannot ')) return new DoctorApiError(missingRoute, 404, body.code);
   const text = message || `${fallback} (HTTP ${response.status})`;
   return new DoctorApiError(body.code ? `${text} [${body.code}]` : text, response.status, body.code);
 }
@@ -170,6 +176,7 @@ function when(iso: string | null | undefined): string {
 
 function duration(ms: number | null | undefined): string {
   if (ms == null) return '-';
+  if (ms < 1000) return '<1s';
   const seconds = Math.round(ms / 1000);
   if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
@@ -586,7 +593,7 @@ export async function writeReport(options: ReportOptions): Promise<{ runId: stri
     runId = overview.latest.id;
   }
   const response = await apiRequest(`${runPath(options.ontology, runId)}/export?format=${options.format ?? 'json'}`);
-  if (!response.ok) throw await failure(response, 'Failed to export the report');
+  if (!response.ok) throw await failure(response, 'Failed to export the report', NO_EXPORT);
   const bytes = Buffer.from(await response.arrayBuffer());
   if (options.out === undefined || options.out === '-') {
     process.stdout.write(bytes);
