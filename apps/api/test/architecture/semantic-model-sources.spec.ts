@@ -23,20 +23,9 @@ import * as ts from 'typescript';
 const SRC = join(__dirname, '../../src');
 
 const LEGACY_READERS: Record<string, string> = {
-  'ontologies/doctor/doctor-inputs.service.ts': '#648',
-  'ontologies/doctor/doctor-read.service.ts': '#648',
-  'ontologies/value-index/value-index.service.ts': '#648',
-  'ontologies/verified-queries/verified-queries.service.ts': '#648',
   'data-agent/agent/agent.service.ts': '#649',
   'data-agent/diagnostics/diagnostics.service.ts': '#649',
-  'data-agent/feedback/answer-review.service.ts': '#649',
   'benchmarks/own-ontology/own-ontology-suite.service.ts': '#649',
-};
-
-/** They take the pair from a legacy reader (inside its inputs), not from the database. */
-const LEGACY_DOWNSTREAM: Record<string, string> = {
-  'ontologies/doctor/catalog-reader.service.ts': '#648',
-  'ontologies/doctor/doctor-pipeline.service.ts': '#648',
 };
 
 /** Not readers: the API response, which keeps the pair for one release. */
@@ -166,13 +155,9 @@ const outside = [...files].filter(([path]) => !path.startsWith(SOURCES_FOLDER));
 
 describe('architecture: the sources of a semantic model (#638)', () => {
   it('no code but the named exceptions reads the connection or the database from a model', () => {
-    const allowed = (path: string) => path in LEGACY_READERS || path in LEGACY_DOWNSTREAM || RESPONSE_MAPPERS.includes(path);
+    const allowed = (path: string) => path in LEGACY_READERS || RESPONSE_MAPPERS.includes(path);
     const readers = outside.filter(([path, f]) => f.reads.length > 0 && !allowed(path));
     expect(readers.map(([path, f]) => `${path}: ${f.reads.join(', ')}`)).toEqual([]);
-  });
-
-  it('every exception downstream of a legacy reader still needs to be one', () => {
-    expect(Object.keys(LEGACY_DOWNSTREAM).filter((path) => !files.get(path)?.reads.length)).toEqual([]);
   });
 
   it('only the named legacy readers use the shim, and each of them still does', () => {

@@ -125,10 +125,11 @@ describe('`source_key` reaches no ai_context, graph or prompt', () => {
     }
   });
 
-  it('is not in the graph payload', () => {
+  it('is in the graph payload as the `sourceKey` of a dataset node only (#648)', () => {
     const payload = buildGraphPayload(model);
-    expect(payload.datasetNodes).toHaveLength(4);
-    expect(JSON.stringify(payload)).not.toMatch(SECRET);
+    expect(payload.datasetNodes.map((d) => d.sourceKey)).toEqual(['ventas', 'ventas', 'ops', 'ops']);
+    const rest = { ...payload, datasetNodes: payload.datasetNodes.map(({ sourceKey: _, ...d }) => d) };
+    expect(JSON.stringify(rest)).not.toMatch(SECRET);
   });
 
   it('is not in what the metric and reviewer prompts receive', () => {

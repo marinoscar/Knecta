@@ -104,9 +104,7 @@ describe('Answer review (Integration)', () => {
         ? {
             id: ontologyId,
             semanticModel: {
-              connectionId,
-              databaseName: 'db',
-              connection: { dbType: 'postgresql' },
+              sources: [{ key: 'db', connectionId, databaseName: 'db', connection: { name: 'Main', dbType: 'postgresql' } }],
               model: { semantic_model: [{ datasets: datasets.map((name) => ({ name })) }] },
             },
           }
