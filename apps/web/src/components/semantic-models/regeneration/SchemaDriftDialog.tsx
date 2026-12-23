@@ -173,11 +173,13 @@ export function SchemaDriftDialog({ open, modelId, canGenerate, onClose, onRegen
                   )
                 }
               >
-                <FormGroup>
+                {/* A wrapping column measures a row at its narrowest and leaves a gap under it */}
+                <FormGroup sx={{ flexWrap: 'nowrap' }}>
                   {drift.newTables.map((t) => (
                     <Box key={t.table} sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1 }}>
                       <FormControlLabel
                         disabled={!canGenerate}
+                        slotProps={{ typography: { variant: 'body2' } }}
                         sx={{ minHeight: 44, mr: 0, flex: '1 1 220px', minWidth: 0 }}
                         control={
                           <Checkbox

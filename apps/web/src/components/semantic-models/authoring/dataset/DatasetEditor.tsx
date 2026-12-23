@@ -310,13 +310,14 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
         <Alert
           severity={notice.severity}
           {...(loading
-            ? { action: <Button color="inherit" size="small" onClick={() => editor.reload(false)}>Load again</Button> }
+            ? { action: <Button color="inherit" size="small" sx={{ minHeight: { xs: 44, sm: 32 } }} onClick={() => editor.reload(false)}>Load again</Button> }
             : notice.reload
               ? {
                   action: (
                     <Button
                       color="inherit"
                       size="small"
+                      sx={{ minHeight: { xs: 44, sm: 32 } }}
                       onClick={() => {
                         setNotice(null);
                         editor.reload(false);

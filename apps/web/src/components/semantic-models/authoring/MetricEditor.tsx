@@ -216,10 +216,10 @@ export function MetricEditor({ modelId, document, modelVersion, opened, canWrite
       footerHint={
         // The checks are below the form on a phone: say the outcome where the buttons are, unless something blocks the save
         isPhone && check && !e.busy && !e.missing && !e.stale && !e.reloading && !e.gone ? (
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1 }}>
             <CheckOutcome status={check.status} />
             <Typography variant="body2" color="text.secondary" sx={{ flexGrow: 1 }}>
-              {passedChecks(shownChecks)} of {shownChecks.length} checks
+              {passedChecks(shownChecks)} of {shownChecks.length} checks passed
             </Typography>
             <Button size="small" onClick={() => checksRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
               See the checks

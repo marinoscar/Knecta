@@ -7,7 +7,7 @@
  *
  * Without write permission it shows the element and offers only Close.
  */
-import { useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import {
   Alert,
   AlertTitle,
@@ -133,6 +133,25 @@ export function ElementEditorDialog<R extends CheckElementResult = CheckElementR
   const aiButton = ai && e.canWrite ? <AiButton {...ai} disabled={ai.disabled || saving} short={isPhone} /> : null;
 
   const lines = e.result && !e.result.valid ? problemLines(e.result) : [];
+  // A long form is often scrolled down when Save or Check is pressed: bring what stops them, and its buttons, into view
+  const alertsRef = useRef<HTMLDivElement | null>(null);
+  const blocker = e.gone ?? e.error ?? (e.stale ? 'stale' : e.tab === 'form' && lines.length > 0 ? lines.join('\n') : null);
+  useEffect(() => {
+    if (blocker !== null) alertsRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [blocker]);
+
+  const staleButtons = (
+    <Box sx={{ display: 'flex', gap: 0.5, '& .MuiButton-root': { minHeight: { xs: 44, sm: 32 }, whiteSpace: 'nowrap' } }}>
+      <Button color="inherit" size="small" onClick={() => e.reload(e.isNew)}>
+        Reload
+      </Button>
+      {!e.isNew && e.dirty && (
+        <Button color="inherit" size="small" onClick={() => e.reload(true)}>
+          Keep my draft
+        </Button>
+      )}
+    </Box>
+  );
   const alerts = (
     <>
       {e.gone && (
@@ -149,33 +168,16 @@ export function ElementEditorDialog<R extends CheckElementResult = CheckElementR
         <Alert
           severity="warning"
           role="alert"
-          action={
-            <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
-              {e.isNew ? (
-                <Button color="inherit" size="small" onClick={() => e.reload(true)}>
-                  Reload
-                </Button>
-              ) : (
-                <>
-                  <Button color="inherit" size="small" onClick={() => e.reload(false)}>
-                    Reload
-                  </Button>
-                  {e.dirty && (
-                    <Button color="inherit" size="small" onClick={() => e.reload(true)}>
-                      Keep my draft
-                    </Button>
-                  )}
-                </>
-              )}
-            </Box>
-          }
+          // Beside the text on a phone they would leave it a narrow column
+          action={isPhone ? undefined : staleButtons}
         >
           {e.isNew
             ? 'Someone changed this model since you opened it. Reload to load the latest version; your draft stays.'
             : !e.dirty
               ? // Also after a write of the editor's own (a field of a dataset), so nobody else is named
                 'This is not the latest version of the model. Reload to load it; you have no unsaved changes here.'
-              : `${STALE_VERSION_MESSAGE} Reload replaces your draft with the stored version; "Keep my draft" saves yours over it.`}
+              : `${STALE_VERSION_MESSAGE} Reload replaces your draft with the stored version; "Keep my draft" keeps yours, to save over it.`}
+          {isPhone && staleButtons}
         </Alert>
       )}
       {e.error && (
@@ -213,7 +215,9 @@ export function ElementEditorDialog<R extends CheckElementResult = CheckElementR
 
   const main = (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, ...(isDesktop ? { flex: '1 1 0', p: 3, overflowY: 'auto' } : {}) }}>
-      {alerts}
+      <Box ref={alertsRef} sx={{ display: 'flex', flexDirection: 'column', gap: 2, scrollMargin: '16px', '&:empty': { display: 'none' } }}>
+        {alerts}
+      </Box>
       {!isDesktop && sidePlacement === 'top' && sideBox}
       {panel('form', form)}
       {panel(

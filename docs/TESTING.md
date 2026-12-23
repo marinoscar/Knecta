@@ -15,8 +15,9 @@ This document describes the testing strategy, frameworks, and conventions used i
 9. [Password Sign-In Tests](#password-sign-in-tests-epic-381)
 10. [Business Ontology Tests](#business-ontology-tests-epic-202)
 11. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
-12. [Test Configuration](#test-configuration)
-13. [Best Practices](#best-practices)
+12. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
+13. [Test Configuration](#test-configuration)
+14. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -1044,6 +1045,20 @@ The variables are those of the CI job **Ontology Doctor End to End** (`.github/w
 The other real-database specs of the Doctor are `test/ontology-doctor-*.pg.integration.spec.ts` and run the same way, with `'ontology-doctor.*\.pg'` as the pattern.
 
 **Scale.** To record how the Doctor behaves on a large ontology, seed the 3,000-concept ontology with [the scale script](#the-scale-script) (`--seed`). Create the ontology first and wait for the API's log line `Business seed (initial) of ontology <id>` before you run `--seed`: the seed of a new ontology runs in the background and would otherwise meet the replacement. The targets and the last measured values are in [specs/ONTOLOGY-DOCTOR.md](specs/ONTOLOGY-DOCTOR.md#17-scale).
+
+## Semantic Model Authoring Tests (epic #618)
+
+**End-to-end story** (`apps/api/test/semantic-model-authoring.e2e.spec.ts`): through the HTTP API, a table becomes a dataset with its foreign key, a relationship and a metric are added by hand, each is checked and accepted, the dataset is renamed and the ontology is built. It needs PostgreSQL (application database, and a warehouse read by a login that only reads) and, for the ontology build, Neo4j. No LLM key. It runs only with `SEMANTIC_AUTHORING_IT=1`; the `AUTH_E2E_PG_*` variables are those of the Doctor specs above.
+
+```bash
+cd apps/api
+SEMANTIC_AUTHORING_IT=1 NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=knecta-neo4j \
+  npx jest --config ./test/jest.config.js 'semantic-model-authoring\.e2e' -w 1
+```
+
+Without `NEO4J_HOST` the two ontology steps are reported as skipped and the rest runs. With `CI` set they are never skipped.
+
+The epic's other real-database specs: `ELEMENT_AUTHORING_IT=1` for `semantic-model-element-authoring.pg`, and `SMA_TABLES_IT_DATABASE=<throwaway database>` with `POSTGRES_*` for `semantic-model-authoring-tables.pg`. CI runs all three in the job **Ontology Doctor End to End**.
 
 ## Test Configuration
 

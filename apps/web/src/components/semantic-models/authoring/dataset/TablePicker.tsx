@@ -277,7 +277,7 @@ export function TablePicker({ modelId, source, onUse, onBack, onClose }: TablePi
         </Box>
       </DialogContent>
       <DialogActions sx={{ px: { xs: 2, sm: 3 }, py: 1.5, flexWrap: 'wrap', gap: 1, '& .MuiButton-root': { minHeight: 44 } }}>
-        <Typography variant="body2" color="text.secondary" sx={{ flex: '1 1 240px' }}>
+        <Typography variant="body2" color="text.secondary" sx={{ flex: { xs: '1 1 100%', sm: '1 1 240px' } }}>
           No AI call: the dataset is filled from the database catalog.
         </Typography>
         <Button onClick={onClose}>Cancel</Button>

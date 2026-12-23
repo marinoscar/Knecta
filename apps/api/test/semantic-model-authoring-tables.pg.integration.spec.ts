@@ -8,9 +8,10 @@
  * the server given by POSTGRES_HOST / POSTGRES_PORT / POSTGRES_USER /
  * POSTGRES_PASSWORD. The test drops and recreates the schemas sma_tables_a and
  * sma_tables_b in it.
- *   SMA_TABLES_IT_DATABASE=sma_621 POSTGRES_HOST=127.0.0.1 POSTGRES_PASSWORD=postgres \
+ *   SMA_TABLES_IT_DATABASE=sma_621 POSTGRES_HOST=127.0.0.1 \
  *     npx jest --config ./test/jest.config.js semantic-model-authoring-tables.pg
  */
+import { randomUUID } from 'crypto';
 import { Client } from 'pg';
 import { randomBytes } from 'crypto';
 import { encrypt, getEncryptionKey } from '../src/common/utils/encryption.util';
@@ -84,7 +85,7 @@ describeIfDb('Catalog reads for a dataset from a table (PostgreSQL integration)'
   };
 
   beforeAll(async () => {
-    if (!process.env.ENCRYPTION_KEY) process.env.ENCRYPTION_KEY = 'sma-621-tables-it-key-32-bytes!!';
+    if (!process.env.ENCRYPTION_KEY) process.env.ENCRYPTION_KEY = randomUUID().replace(/-/g, '');
     await run(SETUP);
     const connection = {
       id: 'conn-it', dbType: 'postgresql', host: pg.host, port: pg.port, databaseName: database,

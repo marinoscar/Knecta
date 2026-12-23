@@ -187,7 +187,7 @@ const SMA5_TABLES = [
   ['stock_levels', 'TABLE', 1204418], ['suppliers', 'TABLE', 318], ['monthly_sales', 'VIEW', null], ['customer_overview', 'VIEW', null],
 ].map(([table, type, rowCountEstimate]) => ({ schema: 'public', table, type, ...(rowCountEstimate === null ? {} : { rowCountEstimate }) }));
 const SMA5_DATASET = {
-  name: 'returns', source: 'shop.public.returns', primary_key: ['return_id'], description: 'Items customers sent back, one row per returned order line.', custom_extensions: smExt({ label: 'Returns' }),
+  name: 'returns', source: 'retail.public.returns', primary_key: ['return_id'], description: 'Items customers sent back, one row per returned order line.', custom_extensions: smExt({ label: 'Returns' }),
   fields: [
     smField('return_id', 'Return id', 'integer', 'Identifier of the return.', { pk: true }), smField('order_id', 'Order id', 'integer', 'Order the return belongs to.'),
     smField('order_item_id', 'Order item id', 'integer'), smField('product_id', 'Product id', 'integer'),
@@ -216,7 +216,7 @@ const sma5Respond = (check) => (method, path) => {
 };
 /** The model with a column in order_items, so a relationship to it can be filled in by hand. */
 const sma5Model = () => {
-  const model = structuredClone(smModel(models[0]));
+  const model = { ...structuredClone(smModel(models[0])), databaseName: 'retail' };
   model.model.semantic_model[0].datasets.find((d) => d.name === 'order_items').fields = [smField('order_item_id', 'Order item id', 'integer', 'Identifier of the order line.', { pk: true })];
   return model;
 };
@@ -235,6 +235,9 @@ const sma5Stored = (method, path) => {
   if (method === 'GET' && /\/elements$/.test(p) && /kind=relationship/.test(path)) return { items: SMA5_STORED_JOINS, total: 2, page: 1, pageSize: 50, totalPages: 1, modelVersion: 7 };
   return undefined;
 };
+/** Saving an element (PUT a stored one, POST a new one) while the model moved on: 409. */
+const smaStale = (verb) => (method, path) =>
+  method === verb && /\/elements(\/[^/]+)?$/.test(path) ? { status: 409, json: { code: 'MODEL_VERSION_STALE', message: 'The semantic model changed since you loaded it; reload and try again' } } : undefined;
 const sma5OpenStored = async (p) => {
   await p.getByRole('button', { name: 'Edit', exact: true }).click();
   await p.getByRole('heading', { name: 'Edit orders' }).waitFor();
@@ -295,6 +298,16 @@ const SMS_DESCRIPTIONS = {
   contextUsed: 'model',
   traceId: 'tr-sms-2',
 };
+/** For the metric total_revenue (synonyms sales and turnover are in the form). */
+const SMA7_SYNONYMS = {
+  suggestions: [
+    { text: 'total sales', kind: 'grounded', reason: 'The formula adds up quantity times unit price.' },
+    { text: 'sales amount', kind: 'grounded', reason: 'From the business question "What was revenue last quarter?".' },
+    { text: 'sales revenue', kind: 'grounded', reason: 'From the metric name and the columns quantity and unit_price.' },
+  ],
+  contextUsed: 'model',
+  traceId: 'tr-sma-7',
+};
 const smsSuggest = (answer) => (method, path) =>
   method === 'POST' && /\/api\/semantic-models\/[^/]+\/elements\/[^/]+\/suggestions$/.test(path.split('?')[0]) ? answer : undefined;
 const smsOpenField = async (p, target) => {
@@ -307,11 +320,11 @@ const smsOpenField = async (p, target) => {
 // SMA.7 (#625): the metric editor. The AI draft and the check answer from here; nothing is stored.
 const SMA7_FORMULA = "SUM(CASE WHEN orders.status = 'returned' THEN 1 ELSE 0 END)\n  / NULLIF(COUNT(DISTINCT orders.order_id), 0)";
 const SMA7_FRAGMENT = {
-  name: 'return_rate',
+  name: 'returned_order_share',
   expression: { dialects: [{ dialect: 'ANSI_SQL', expression: SMA7_FORMULA }] },
   description: 'Returned orders divided by all orders, counted once per order.',
   ai_context: { examples: ['What share of our orders comes back?'], synonyms: ['returns rate'] },
-  custom_extensions: [{ vendor_name: 'COMMON', data: JSON.stringify({ knecta: { label: 'Return rate' } }) }],
+  custom_extensions: [{ vendor_name: 'COMMON', data: JSON.stringify({ knecta: { label: 'Returned order share' } }) }],
 };
 const SMA7_CHECKS = { parses: 'passed', columns_exist: 'passed', join_path: 'passed', not_key: 'passed', not_code: 'passed', not_plain_aggregate: 'passed', not_duplicate: 'passed', dry_run: 'passed' };
 const SMA7_PASSED = { status: 'passed', reasonCode: null, evidence: { checks: SMA7_CHECKS, datasetsUsed: ['orders'], dryRun: { outcome: 'passed', rows: 1, ms: 412 } } };
@@ -707,7 +720,7 @@ const SMA6_MODEL = { version: '0.1.1', semantic_model: [{ name: 'sales', relatio
   order_items: ['order_item_id', 'order_id', 'product_id', 'quantity', 'unit_price'],
   products: ['product_id', 'product_name', 'category_code'],
   returns: ['return_id', 'order_id', 'order_item_id', 'product_id', 'returned_at', 'reason_code', 'refund_amount'],
-}).map(([name, fields]) => ({ name, source: `shop.public.${name}`, fields: fields.map(SMA6_FIELD) })) }] };
+}).map(([name, fields]) => ({ name, source: `retail.public.${name}`, fields: fields.map(SMA6_FIELD) })) }] };
 const SMA6_CHECK = (status, reasonCode, { distinct, matched, rows, orphans }) => ({
   valid: true, problems: [], documentProblems: [],
   warnings: status === 'passed' && orphans > 0 ? [{ code: 'rows_without_match', message: `${orphans.toLocaleString('en-US')} rows without a match`, count: orphans }] : [],
@@ -2045,17 +2058,25 @@ const SHOTS = [
   // SMA.7 (#625, mocks 07 and 08): a new metric drafted by the AI and checked; the insert menu; a plain total (a warning); a failed check; Suggest on a stored metric
   { name: 'semantic-model-metric-editor', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: sma7Respond(SMA7_PASSED), action: async (p, vp) => { await sma7Draft(p, vp); await sma7Check(p); } },
   { name: 'semantic-model-metric-editor-checks', path: '/semantic-models/m-1/metrics', viewports: ['phone'], modes: ['dark'], settle: 1200, respond: sma7Respond(SMA7_PASSED), action: async (p, vp) => { await sma7Draft(p, vp); await sma7Check(p); await p.getByRole('button', { name: 'See the checks' }).click(); await p.waitForTimeout(900); } },
-  { name: 'semantic-model-metric-editor-ask', path: '/semantic-models/m-1/metrics', viewports: ['phone'], modes: ['dark'], settle: 1200, action: async (p) => { await sma7New(p); await p.getByRole('dialog').getByRole('button', { name: /AI/ }).first().click(); await p.waitForTimeout(400); } },
+  { name: 'semantic-model-metric-editor-ask', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p, vp) => { await sma7New(p); if (vp === 'phone') await p.getByRole('dialog').getByRole('button', { name: /AI/ }).first().click(); await p.waitForTimeout(400); } },
   { name: 'semantic-model-metric-editor-insert', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await sma7Write(p, 'late_orders', 'COUNT('); await p.getByRole('button', { name: 'Insert a field' }).click(); await p.getByRole('combobox', { name: 'Search fields' }).fill('order'); await p.waitForTimeout(500); } },
   {
     name: 'semantic-model-metric-editor-warning', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200,
     respond: sma7Respond(SMA7_WARNING, [{ code: 'plain_aggregate', message: 'This is a plain total of one column.' }]),
-    action: async (p, vp) => { await sma7Write(p, 'total_tax', 'SUM(orders.tax_amount)'); await sma7Check(p); if (vp === 'phone') { await p.getByRole('button', { name: 'See the checks' }).click(); await p.waitForTimeout(900); } },
+    action: async (p, vp) => { await sma7Write(p, 'tax_charged', 'SUM(orders.tax_amount)'); await sma7Check(p); if (vp === 'phone') { await p.getByRole('button', { name: 'See the checks' }).click(); await p.waitForTimeout(900); } },
   },
-  { name: 'semantic-model-metric-editor-failed', path: '/semantic-models/m-1/metrics', viewports: ['desktop'], modes: ['dark'], settle: 1200, respond: sma7Respond(SMA7_FAILED), action: async (p) => { await sma7Write(p, 'returned_orders', 'COUNT(orders.returned_at)'); await sma7Check(p); } },
+  { name: 'semantic-model-metric-editor-failed', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: sma7Respond(SMA7_FAILED), action: async (p, vp) => { await sma7Write(p, 'returned_orders', 'COUNT(orders.returned_at)'); await sma7Check(p); if (vp === 'phone') { await p.getByRole('button', { name: 'See the checks' }).click(); await p.waitForTimeout(900); } } },
   {
-    name: 'semantic-model-metric-editor-suggest', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: smsSuggest(SMS_SYNONYMS),
-    action: async (p) => { await p.getByText('total_revenue', { exact: true }).first().click(); await p.getByRole('button', { name: 'Edit', exact: true }).click(); await p.getByRole('button', { name: 'Suggest synonyms' }).click(); await p.waitForTimeout(900); },
+    name: 'semantic-model-metric-editor-suggest', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: smsSuggest(SMA7_SYNONYMS),
+    action: async (p, vp) => {
+      await p.getByText('total_revenue', { exact: true }).first().click();
+      await p.getByRole('button', { name: 'Edit', exact: true }).click();
+      await p.getByRole('button', { name: 'Suggest synonyms' }).click();
+      await p.waitForTimeout(900);
+      // A phone has a bottom sheet; a wider screen opens the panel under Synonyms, at the end of the form
+      if (vp !== 'phone') await p.getByText('Suggested synonyms').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await p.waitForTimeout(300);
+    },
   },
   // #624: the relationship editor: a check that passed (mock 05), one with rows without a match, one that failed and the AI candidates (mock 06), and the YAML
   { name: 'semantic-model-relationship-editor', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: sma6Respond(SMA6_PASSED), action: async (p) => { await sma6Fill(p); await sma6Check(p); } },
@@ -2063,6 +2084,11 @@ const SHOTS = [
   { name: 'semantic-model-relationship-editor-failed', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: sma6Respond(SMA6_FAILED), action: async (p) => { await sma6Fill(p); await sma6Check(p); } },
   { name: 'semantic-model-relationship-editor-ai', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: sma6Respond(SMA6_PASSED), action: sma6Candidates },
   { name: 'semantic-model-relationship-editor-yaml', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: sma6Respond({ ...SMA6_PASSED, check: null }), action: async (p) => { await sma6Fill(p); await p.getByRole('tab', { name: 'YAML' }).click(); await p.waitForTimeout(800); } },
+  // #626: a new element refused the same way: its draft always stays, so there is one button
+  {
+    name: 'semantic-model-editor-stale-new', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: sma6Respond(SMA6_PASSED), mock: smaStale('POST'),
+    action: async (p) => { await sma6Fill(p); await p.getByRole('button', { name: 'Save', exact: true }).click(); await p.getByRole('button', { name: 'Reload' }).waitFor(); await p.waitForTimeout(500); },
+  },
   { name: 'semantic-model-metrics-list', path: '/semantic-models/m-1/metrics', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
   // SMQ.14: the run report (mock 4), a run that is still going (reopened, polled), the Runs list, the wizard's table step with its search, and the run view.
   { name: 'semantic-model-run-report', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
@@ -2072,6 +2098,8 @@ const SHOTS = [
   { name: 'semantic-model-wizard-tables', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: (p) => wizardToTables(p, 'order') },
   { name: 'semantic-model-run-view', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: startWizardRun },
   { name: 'semantic-model-datasets', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', phonePath: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  // #626: on a phone the list of datasets, with Add dataset, is a screen of its own
+  { name: 'semantic-model-datasets-list', path: '/semantic-models/m-1/datasets', viewports: ['phone'], modes: ['dark'], tall: true, settle: 1200 },
   // SMQ.21: the Domains tab (mock 5), and the review of an AI suggestion before anything is saved.
   { name: 'semantic-model-domains', path: '/semantic-models/m-1/domains', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
   {
@@ -2149,6 +2177,25 @@ const SHOTS = [
   ...[
     { name: 'edit-dataset', tall: true, action: sma5OpenStored },
     { name: 'edit-dataset-field', action: sma5OpenStoredField },
+    // #626: columns of the table that the dataset lacks, and a save refused because the model changed meanwhile
+    {
+      name: 'edit-dataset-columns', respond: (method, path) => od16Respond(method, path) ?? sma5Stored(method, path),
+      action: async (p) => {
+        await sma5OpenStored(p);
+        await p.getByRole('button', { name: 'Add from columns' }).click();
+        await p.getByRole('checkbox', { name: /^shipped_at/ }).check();
+        await p.waitForTimeout(500);
+      },
+    },
+    {
+      name: 'editor-stale', mock: smaStale('PUT'),
+      action: async (p) => {
+        await sma5OpenStoredField(p);
+        await p.getByRole('button', { name: 'Save', exact: true }).click();
+        await p.getByRole('button', { name: 'Keep my draft' }).waitFor();
+        await p.waitForTimeout(500);
+      },
+    },
     {
       name: 'edit-dataset-rename',
       action: async (p) => {
