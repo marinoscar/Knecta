@@ -1,0 +1,230 @@
+# Ontology Doctor: technical specification
+
+The Ontology Doctor checks one ontology against its source warehouse, its semantic model, its business ontology and its verified queries, and stores the result as a report. The code is in `apps/api/src/ontologies/doctor/`. The reasons for the design are in the [design record](../research/ontology-doctor.md). The routes are also in [API.md](../API.md#ontology-doctor).
+
+This version has one tier, the **quick check-up** (`quick`). It reads catalogs and stored state and runs no query on warehouse data.
+
+## 1. Rules
+
+- **Reads only.** A check-up writes its own run, its findings and two audit rows. It never writes a semantic model, ontology, concept, mapping or verified query, and never disables a verified query. It does not create missing element rows or retry a stale projection.
+- **A check that cannot run is `inconclusive`, never healthy** (section 8; one exception is under Known limits).
+- **No model (LLM) call.**
+- **No values.** Findings, logs and audit rows hold ids, names, codes, type names, counts and timings only: never a data value, question text, SQL, description or expression. A stored reason is cut to its code. An error is logged by its class (and Prisma code), not its message. A verified query's question text is read only to answer the finding detail route and is not stored.
+
+## 2. Pipeline
+
+A run lives in the API process that started it and runs in the background, in these stages:
+
+| Stage | Layer | Does |
+|-------|-------|------|
+| `loading` | | Reads the ontology, semantic model, concept mappings, value-index outcomes, verified queries and element check results; builds the dependency index (section 6) |
+| `catalog` | | Reads the live catalog of the model's tables |
+| `warehouse` | `warehouse` | Compares the model with the catalog |
+| `semantic_model` | `semantic_model` | Checks the stored model |
+| `business_ontology` | `business_ontology` | Checks the ontology's state, mappings and value index |
+| `verified_queries` | `verified_queries` | Compares the tables and columns of active queries with the catalog |
+| `saving` | | Folds, fingerprints, judges and stores |
+
+`progress` is `{ stage, done, total }`, where `done` counts finished stages of `total` (7).
+
+**Catalog read.** The schemas listed are those of the model's datasets and those selected by up to 50 of its generation runs, 4 reads at a time, with the same listing code as the drift route. PostgreSQL, Snowflake, S3 and Azure Blob connections have a catalog read; other engines give `catalog_unsupported_engine`. When nothing could be listed, the connection is probed, and a connection that does not open gives `connection_unavailable`. On PostgreSQL an extra existence lookup tells a table or column the login may not read from one that is gone. Without it (other engines, or a failed lookup) a missing table may only lack a grant (`existenceConfirmed: false`). A table that lists no column is treated as unreadable, not as emptied.
+
+## 3. Layers
+
+Each layer of a run is `{ layer, status, checked, notes?, openFindings }`.
+
+| `status` | Meaning |
+|----------|---------|
+| `issues` | The layer has a `breaking` or `degraded` finding |
+| `inconclusive` | Something in it could not be checked (an `inconclusive` finding, or a note that marks the check incomplete) |
+| `ok` | Neither; `info` findings leave a layer `ok` |
+
+| Layer | `checked` counts |
+|-------|------------------|
+| `warehouse` | Model tables read, plus tables confirmed missing |
+| `semantic_model` | Datasets, fields, relationships and metrics, less those that could not be read or compared |
+| `business_ontology` | Concept mappings compared with the model |
+| `verified_queries` | Active queries compared with the catalog |
+
+`openFindings` is `{ breaking, degraded, inconclusive, info }` over the layer's findings that are not folded (section 7). The status is set before folding, so a layer can be `issues` with no open finding of its own.
+
+### Layer note codes
+
+A note is `code` or `code:<count>`, never a sentence or a name.
+
+| Note | Layer | Meaning | Makes the layer incomplete |
+|------|-------|---------|----------------------------|
+| `schemas_not_listed:<n>` | warehouse | Schemas whose tables could not be listed; new tables there are unknown | yes |
+| `dataset_without_table:<n>` | warehouse | Datasets whose source is not a `schema.table` name | yes |
+| `types_not_compared:<n>` | warehouse | Fields with no stored type; a type change is not checked | no |
+| `computed_fields_not_compared:<n>` | semantic_model | Computed fields whose table or a column could not be read | yes |
+| `ontology_building` | business_ontology | The graph is being built; "out of date" is not judged | yes |
+| `build_state_unknown` | business_ontology | No hash of the built model is recorded | yes |
+| `mappings_not_checked:<n>` | business_ontology | The model's datasets cannot be read, so the mappings were not compared | yes |
+| `queries_catalog_unread:<n>` | verified_queries | No catalog; active queries not compared | yes |
+| `queries_sql_unread:<n>` | verified_queries | Queries whose SQL could not be parsed | yes |
+| `queries_not_compared:<n>` | verified_queries | Queries that could only be compared in part | yes |
+
+## 4. Finding catalogue
+
+A finding is `{ id, fingerprint, code, severity, layer, subject, concepts, affects, evidence, causedBy, treatment, firstSeenAt, ... }`. Severities, worst first: `breaking`, `degraded`, `inconclusive`, `info`.
+
+`subject` is `{ kind, key, dataset?, field?, source? }`. The key is the source string for a table (`<schema>.*` for new tables), `dataset.column` or `dataset.field`, the name of a dataset, relationship or concept, the metric name (`dataset::name` for a dataset metric), the verified query id, or `ontology`.
+
+`concepts` are the business concepts the finding belongs to (empty: the whole ontology). `affects` is `{ fields, relationships, metrics, concepts, verifiedQueries, valueIndexFields }`, each a sorted list of `{ kind, key, name }`; findings of the business ontology and verified query layers have empty lists.
+
+Evidence lists of names hold at most 50 entries; `count` is the full number.
+
+The treatment column is what `treatments.ts` (`buildTreatment`) computes for the code. The run does not call it yet: every stored finding has `{ action: "none", params: {}, alternatives: [] }`.
+
+### Warehouse
+
+| Code | Severity | Subject | Evidence | Treatment |
+|------|----------|---------|----------|-----------|
+| `table_removed` | breaking | table | `datasets`, `existenceConfirmed` | `open_concept_mapping` when a concept is mapped to the dataset (alternative `remove_dataset`), else `remove_dataset` |
+| `column_removed` | breaking | column | `fields`, `storedType?`, `renameCandidates?` | `remap_field` for exactly one rename candidate (alternative `remove_field`); else `remove_field` (one `remap_field` alternative per candidate); `edit_field` when only computed fields read it; `edit_model` when no field does |
+| `column_type_changed` | breaking; `degraded` for an unknown pair of types; `info` for a compatible change | column | `fields`, `storedType`, `liveType`, `change` (`breaking`, `unknown`, `compatible`) | `regenerate_datasets` |
+| `table_unreadable` | inconclusive | table | `datasets`, `reason` (`permission_denied`, `discovery_failed`); for hidden columns also `partial`, `count`, `hiddenColumns` | `grant_read_access` for `permission_denied`, else `rerun_checkup` |
+| `catalog_unsupported_engine` | inconclusive | ontology | none | `none` |
+| `connection_unavailable` | inconclusive | ontology | `reason` (`credentials_unreadable`, `authentication_failed`, `permission_denied`, `timeout`, `unreachable`, `connection_failed`) | `test_connection` |
+| `new_table` | info | one per schema | `count`, `tables` | `add_tables` |
+| `new_column` | info | dataset | `count`, `columns` | `regenerate_datasets` |
+
+A removed column is reported once per dataset and column, also when only a computed field reads it. With `renameSuggestion.enabled`, `renameCandidates` lists the columns of the same table that no field uses and whose type is compatible with the stored type, closest name first; a column listed there, or read by a computed field, is not reported as new.
+
+### Semantic model
+
+| Code | Severity | Subject | Evidence | Treatment |
+|------|----------|---------|----------|-----------|
+| `model_schema_invalid` | degraded | ontology | `count`, `truncated`, `pointers` | `open_model_validation` |
+| `model_rule_broken` | breaking; `inconclusive` when the validator cannot walk the document | the element, or ontology | `count`, `issues` (validator messages); or `reason: check_failed` | `edit_model` |
+| `metric_unresolved` | breaking when a name is missing; `inconclusive` when the expression cannot be read | metric | `count`, `missing`; or `reason` | `edit_metric` |
+| `computed_field_unresolved` | as above | field | `count`, `missing`; or `reason` | `edit_field` |
+| `relationship_check_failed` | degraded | relationship | `reason?` | `review_relationship` |
+| `metric_check_failed` | degraded | metric | `reason?` | `edit_metric` |
+
+The last two come from a stored failed check on an element that is in the model and not rejected. The structural validator runs on a copy of the document.
+
+### Business ontology
+
+| Code | Severity | Subject | Evidence | Treatment |
+|------|----------|---------|----------|-----------|
+| `ontology_not_ready` | breaking | ontology | none | `rebuild_ontology` |
+| `ontology_out_of_date` | degraded | ontology | none | `rebuild_ontology` |
+| `concept_mapping_broken` | breaking | concept | `missingDatasets`, `missingFields` | `open_concept_mapping` |
+| `projection_stale` | degraded | ontology | none | `rebuild_ontology` |
+| `value_index_field_failed` | info | field | `reason` (`stats_failed`, `values_failed`) | `refresh_value_index` |
+
+`ontology_not_ready` is a graph in status `failed`. `ontology_out_of_date` means the model changed since the graph was built from it (the same rule the home page uses); it is not judged while the graph is being built.
+
+### Verified queries
+
+| Code | Severity | Subject | Evidence | Treatment |
+|------|----------|---------|----------|-----------|
+| `verified_query_will_fail` | breaking | verified query | `missingTables`, `missingColumns` | `edit_verified_query` |
+| `verified_query_disabled` | info | verified query | none | `revalidate_verified_query` |
+
+`verified_query_will_fail` is raised for an active query only when a missing name is certain. A table or column that may be hidden from the login, a table of another database, one that is outside the model, an ambiguous name and SQL that cannot be parsed give no finding: the query is counted in a layer note. `verified_query_disabled` is a disabled query with a stored validation error; the error text is not copied.
+
+`doctor.types.ts` also declares codes that no check raises; they are not listed.
+
+## 5. Settings
+
+Block `ontologyDoctor` of system settings ([SETTINGS.md](SETTINGS.md)). A run reads it once, at its start. The keys in use:
+
+| Key | Default | Effect |
+|-----|---------|--------|
+| `enabled` | `true` | Off: starting a run answers 403 `DOCTOR_DISABLED`; stored reports stay readable |
+| `quick.timeoutSeconds` | `120` (30-900) | Time limit of a run |
+| `retention.runsPerOntology` | `200` (10-5000) | Runs kept per ontology (section 9) |
+| `renameSuggestion.enabled` | `true` | `renameCandidates` on `column_removed` |
+
+## 6. Dependency index
+
+`dependency-index.ts` is pure. It answers what depends on a source column, a field or a dataset:
+
+- dataset: its columns, fields and dataset metrics, the concepts mapped to it, the verified queries that read its table
+- column: the fields that read it (plain and computed), the relationships and metrics that name it, the verified queries whose SQL names it
+- field: the relationships, metrics, computed fields and concept mappings that name it, and its value-index field
+
+The impact is everything reachable. Names compare without letter case, an exact match first. A mapping that names no field of a dataset stands on all of its fields. An expression or statement that cannot be read, and a column that cannot be tied to one table, are recorded as `unresolved` with a code (for example `parse_error`, `ambiguous_table`, `unattributed_column`), never as "no dependency".
+
+## 7. Folding, fingerprints, first seen
+
+**Folding.** A finding that a `breaking` finding explains gets `causedBy` = that root's fingerprint. It is explained when the root's `affects` names its subject, or when it is on a dataset of a removed table. A `breaking` warehouse finding is never folded. When several roots explain a finding, `table_removed` is preferred, then `column_removed`, then `column_type_changed`, then other codes, then the subject key. `causedBy` always names a finding that is not folded itself. Folded findings are not listed and not counted; they are returned under their root.
+
+**Fingerprint.** `sha256(code + '|' + subject.kind + ':' + subject.key)` in hex. Severity and evidence do not change it.
+
+**First seen.** When the previous completed run of the ontology has the same fingerprint, its `firstSeenAt` is kept; otherwise it is the time this run is saved.
+
+## 8. Verdict and counts
+
+`counts` and `affectedConcepts` (distinct concepts) cover the findings that are not folded.
+
+1. Any `breaking`: `needs_treatment`.
+2. Otherwise any `degraded` or `inconclusive`: `needs_attention`.
+3. Otherwise, when a layer is `inconclusive` and no finding of it (folded ones included) is `inconclusive`: `needs_attention`. A layer that could not be fully checked is never `healthy`.
+4. Otherwise: `healthy`.
+
+## 9. Run lifecycle
+
+`queued` -> `running` -> `completed`, `failed` or `cancelled`. Every status change is conditional on the run still being live, and the findings are written in the transaction that completes the run, so a run that ends otherwise has no findings.
+
+- **One run at a time.** A partial unique index allows one `queued` or `running` run per ontology across all API processes; a second start is 409 `DOCTOR_RUNNING`. A start is also refused while the ontology is `creating` (409 `ONTOLOGY_BUILDING`).
+- **Cancel.** The request is recorded on the run and aborts it at once when this process holds it; another process reads it between two stages. The run ends `cancelled`.
+- **Time limit.** Past `quick.timeoutSeconds` the run ends `failed` with `timeout`.
+- **Error codes** of a failed run: `timeout`, `interrupted`, `model_unreadable` (the stored model has no dataset list), `internal_error`.
+- **Shutdown and start-up.** Stopping the API ends its runs as `interrupted`; at start-up every run still `queued` or `running` is marked `failed` with `interrupted`.
+- **Abandoned runs.** Before a new start, a live run of the ontology that this process does not hold and that is more than 5 minutes past its time limit is ended as `interrupted`.
+- **Retention.** After a completed run, the newest `runsPerOntology` completed runs are kept, and separately as many `failed` and `cancelled` runs, so failures never push a report out.
+
+## 10. Data
+
+| Table | Holds |
+|-------|-------|
+| `ontology_doctor_runs` | One row per run: tier, trigger, status, verdict, counts, layers, progress, error code, model version and hash, who started it, times |
+| `ontology_doctor_findings` | The findings of completed runs |
+
+Both cascade with the ontology; findings also with their run. The migration also creates `ontology_doctor_acknowledgements` and `ontology_doctor_schedules`, which no code writes; `acknowledged` is `null` on every finding.
+
+## 11. Routes and permissions
+
+All under `/api/ontologies/:id/doctor`. No new permission: reads need `ontologies:read`, starting and cancelling need `ontologies:write`.
+
+| Route | Permission |
+|-------|------------|
+| `GET /doctor` | `ontologies:read` |
+| `POST /doctor/runs` | `ontologies:write` |
+| `GET /doctor/runs` | `ontologies:read` |
+| `GET /doctor/runs/:runId` | `ontologies:read` |
+| `POST /doctor/runs/:runId/cancel` | `ontologies:write` |
+| `GET /doctor/runs/:runId/findings` | `ontologies:read` |
+| `GET /doctor/runs/:runId/findings/:findingId` | `ontologies:read` |
+
+| Error | Status | When |
+|-------|--------|------|
+| `TIER_NOT_AVAILABLE` | 400 | `tier: "full"` |
+| `DOCTOR_DISABLED` | 403 | `ontologyDoctor.enabled` is off |
+| not found | 404 | Unknown ontology, run of that ontology, or finding of that run |
+| `ONTOLOGY_BUILDING` | 409 | Start while the ontology is `creating` |
+| `DOCTOR_RUNNING` | 409 | Start while a run is live |
+| `DOCTOR_NOT_LIVE` | 409 | Cancel of an ended run |
+
+## 12. Audit and observability
+
+| Action | Meta |
+|--------|------|
+| `ontology.doctor_run_started` | `runId`, `tier`, `trigger` |
+| `ontology.doctor_run_completed` | `runId`, `verdict`, `counts`, `durationMs` |
+
+The target is the ontology; the actor is who started the run. A failed or cancelled run has no second audit row.
+
+A run has a span `ontology.doctor.run` and one `ontology.doctor.<stage>` span per stage except `saving` (ids, tier, trigger, layer status, counts, duration). One log line at the start and one at the end.
+
+## 13. Known limits
+
+- A cancel handled by another API process during the `saving` stage, or by the same one after the last check before commit, answers 202 and the run still completes.
+- The start-up sweep marks every live run, so with several API processes a restart of one also ends the runs of the others.
+- `types_not_compared` does not mark the warehouse layer incomplete, so a run with fields of unknown stored type can be `healthy` although their type changes were not checked.
+- On engines other than PostgreSQL a table the login may not read can be reported as removed (`existenceConfirmed: false`).
+- A stage that does not watch the abort signal is left behind after a cancel or timeout; it can no longer write.
