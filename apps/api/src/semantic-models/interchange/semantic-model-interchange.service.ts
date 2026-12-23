@@ -8,9 +8,11 @@ import {
   Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
+import { announceModelChange } from '../semantic-model-events';
 import { computeModelStats } from '../utils/compute-model-stats';
 import { ossieSpecColumns, checkOssieDocument } from '../agent/osi/ossie-document';
 import { MAX_SCHEMA_PROBLEMS } from '../agent/osi/ossie-schema-validator';
@@ -103,6 +105,7 @@ export class SemanticModelInterchangeService {
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly discovery?: DiscoveryService,
+    @Optional() private readonly events?: EventEmitter2,
   ) {}
 
   async importDocument(id: string, request: ImportRequest, expectedVersion: number | undefined, userId: string): Promise<ImportResult> {
@@ -229,6 +232,7 @@ export class SemanticModelInterchangeService {
         }
         return { ...sync.counts, reset };
       });
+      announceModelChange(this.events, id, userId);
       result.modelVersion = newVersion;
       result.elements = {
         created: elements.created,

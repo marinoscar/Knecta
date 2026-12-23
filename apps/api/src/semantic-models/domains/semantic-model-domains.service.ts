@@ -3,8 +3,10 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -18,6 +20,7 @@ import { validateOssieDocument } from '../agent/osi/ossie-schema-validator';
 import type { RunDomainsReport } from '../agent/report/run-report';
 import { stableJson } from '../elements/element-document';
 import { requireModelVersion, throwStaleModelVersion } from '../elements/semantic-model-elements.service';
+import { announceModelChange } from '../semantic-model-events';
 import type { PutDomainsBody, SuggestDomainsBody } from '../dto/domains.dto';
 import {
   DomainAssignments,
@@ -210,6 +213,7 @@ export class SemanticModelDomainsService {
     private readonly llmService: LlmService,
     private readonly systemSettingsService: SystemSettingsService,
     private readonly agentService: AgentService,
+    @Optional() private readonly events?: EventEmitter2,
   ) {}
 
   private async load(semanticModelId: string) {
@@ -280,6 +284,7 @@ export class SemanticModelDomainsService {
         },
       });
     });
+    announceModelChange(this.events, semanticModelId, userId);
     this.logger.log(`Model ${semanticModelId}: domains changed (version ${version + 1}): ${JSON.stringify(change.counts)}`);
     return domainsView(stored, version + 1);
   }

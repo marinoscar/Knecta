@@ -1,9 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { BaseCallbackHandler } from '@langchain/core/callbacks/base';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService } from '../../llm/llm.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import { announceModelChange } from '../semantic-model-events';
 import { SemanticModelsService } from '../semantic-models.service';
 import { buildAgentGraph } from './graph';
 import { OsiSpecService } from './osi/osi-spec.service';
@@ -20,6 +22,7 @@ export class AgentService {
     private readonly llmService: LlmService,
     private readonly systemSettingsService: SystemSettingsService,
     private readonly osiSpecService: OsiSpecService,
+    @Optional() private readonly events?: EventEmitter2,
   ) {}
 
   /**
@@ -111,6 +114,7 @@ export class AgentService {
       runId,
       emitProgress,
       generationSettings,
+      (semanticModelId) => announceModelChange(this.events, semanticModelId, userId),
     );
 
     const initialState = {
