@@ -2,6 +2,7 @@
  * The relationships a run over several connections has checked, as its stream
  * and its `progress` show them (#645). Names, counts and ratios only.
  */
+import type { RelationshipProofEvidence } from './prove-relationship';
 import type { RelationshipOutcome } from './relationship-outcome';
 
 export interface CheckedRelationship {
@@ -14,7 +15,10 @@ export interface CheckedRelationship {
   reasonCode?: string;
   /** Where the values were compared. */
   engine: 'duckdb' | 'warehouse';
+  /** Between two sources only: the distinct keys compared, and those found. */
   sampledKeys?: number;
+  matchedKeys?: number;
+  /** The share of the distinct keys that were found; absent when they were not compared. */
   matchRate?: number;
 }
 
@@ -24,7 +28,9 @@ export const RELATIONSHIP_CHECKED = 'relationship_checked';
 export function checkedRelationship({ fragment, checkStatus, reasonCode, evidence }: RelationshipOutcome): CheckedRelationship | null {
   if (checkStatus === 'not_checked') return null;
   const crossSource = evidence.kind === 'cross_source';
-  const [sampledKeys, matchRate] = crossSource ? [evidence.sampledKeys, evidence.matchRate] : [undefined, evidence.containment];
+  const { sampledKeys, matchedKeys, matchRate } = crossSource
+    ? evidence
+    : { matchRate: (evidence.containment as RelationshipProofEvidence['containment'] | undefined)?.ratio };
   return {
     fromDataset: fragment.from,
     fromColumns: fragment.from_columns,
@@ -35,6 +41,7 @@ export function checkedRelationship({ fragment, checkStatus, reasonCode, evidenc
     ...(reasonCode ? { reasonCode } : {}),
     engine: crossSource ? 'duckdb' : 'warehouse',
     ...(typeof sampledKeys === 'number' ? { sampledKeys } : {}),
+    ...(typeof matchedKeys === 'number' ? { matchedKeys } : {}),
     ...(typeof matchRate === 'number' ? { matchRate } : {}),
   };
 }
