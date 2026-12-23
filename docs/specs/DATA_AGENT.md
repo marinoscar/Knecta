@@ -583,9 +583,11 @@ A check that cannot run is never `passed` (audit finding F11).
    |---|---|---|
    | `row_count` | The query returned no rows. | `finding` |
    | `grain` | Each combination of the declared `groupByColumns` appears once. A declared column missing from the result is a `finding`. | `failed` (names an example) |
-   | `null_keys` | More than 20% null in a group-by column. | `finding` |
+   | `null_keys` | More than 20% null in a group-by column, subtotal rows left out (see below). | `finding` |
    | `fan_out_reconcile` | For `fan_out` and `multi_fact` steps, the total of each additive measure in the result must equal the reconcile query's total within 0.5%. Not applicable for safe steps, without a reconcile total, or when the result was truncated. | `failed` (states the ratio) |
    | `truncated` | The result hit the row cap. | `finding` |
+
+   Subtotal rows in `null_keys` (#616, `verification/subtotal-rows.ts`): the evidence is the SQL that ran, never the rows alone. A group-by column above the threshold is traced through plain column references, CTEs and subqueries to a `UNION [ALL]`. When a branch writes a NULL literal for it, and another column of the same union that is in the result holds a literal in every branch that tells those branches from the others (the level column), the rows of those levels are left out of that column's share. The rows left keep the same threshold, so missing matches at the detail level are still a finding. An `ok` message names the columns whose subtotal rows were left out. Without such a level column, or with `ROLLUP` or `CUBE`, the outcome stays `finding` and the text names both causes (subtotal rows or missing matches). A statement that cannot be parsed (`GROUPING SETS` is not read by the parser) or a column that cannot be traced (an expression, `SELECT *`, an ambiguous name) gives the plain finding.
 
    A sixth check, `empty_result_probe`, is added when the probe ran (section 6): `ok` for a genuinely empty result, `finding` when a filter was repaired or matches nothing, `not_applicable` when inconclusive; it never fails the report.
 
