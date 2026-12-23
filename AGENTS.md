@@ -528,6 +528,15 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 
 A verified query is created or changed only by a signed-in user with `ontologies:write` through the verified-query endpoints. No agent node or tool, MCP tool, model output or job creates or changes one (`apps/api/test/architecture/verified-queries.spec.ts`). Likewise a concept, a relationship or a mapping is written only through the business endpoints (and `BusinessSeedService`, the deterministic seed of BO.5); `apps/api/test/architecture/business-ontology.spec.ts` enforces it.
 
+### Ontology Doctor
+Check-up of an ontology against its warehouse, semantic model, business ontology and verified queries; spec `docs/specs/ONTOLOGY-DOCTOR.md`.
+- `GET /api/ontologies/:id/doctor` - `{ enabled, latest, previousFailure, live }` (`ontologies:read`)
+- `POST /api/ontologies/:id/doctor/runs` - Start a quick check-up in the background (`ontologies:write`; 202; 400 `TIER_NOT_AVAILABLE`, 403 `DOCTOR_DISABLED`, 409 `DOCTOR_RUNNING`, `ONTOLOGY_BUILDING`; audited `ontology.doctor_run_started` and `_completed`, ids, codes and counts)
+- `GET /api/ontologies/:id/doctor/runs` and `.../runs/:runId` - Runs, newest first, and one run with progress (`ontologies:read`)
+- `POST /api/ontologies/:id/doctor/runs/:runId/cancel` - Cancel a live run (`ontologies:write`; 409 `DOCTOR_NOT_LIVE`)
+- `GET /api/ontologies/:id/doctor/runs/:runId/findings?severity=&layer=&concept=&page=&pageSize=` - Findings not explained by another, worst first, with counts and concept groups (`ontologies:read`)
+- `GET /api/ontologies/:id/doctor/runs/:runId/findings/:findingId` - One finding with the findings folded under it and resolved names (`ontologies:read`)
+
 ### Schema Discovery
 - `GET /api/connections/:id/databases` - List databases
 - `GET /api/connections/:id/databases/:db/schemas` - List schemas
@@ -788,6 +797,18 @@ Read `docs/specs/ONTOLOGY.md` ("Business layer") before changing anything under 
 - **No screen reads the whole layer.** The web app uses the slice endpoints (`summary`, `overview`, `concepts`, `neighbourhood`, `hierarchy`, `attributes`, `search`), capped at 150 concepts and 300 KB. Run `node scripts/ontology-scale-check.mjs` (see `docs/TESTING.md`) after a change to the projection or a slice.
 - **Never log or audit a description, an expression or search text.** Audit meta holds ids, names and counts.
 - A web screen for the layer works on a phone (below `sm`), keeps touch targets at 44 px, and is added to `scripts/ux-screens/web.mjs`.
+
+## Ontology Doctor rules
+
+Read `docs/specs/ONTOLOGY-DOCTOR.md` before changing anything under `apps/api/src/ontologies/doctor/`. Epic #565 rests on these rules. Do not break them.
+
+- **The Doctor reads only.** It writes its runs, findings and audit rows, never a semantic model, ontology, concept, mapping or verified query, and it never disables a verified query. No MCP tool reaches it.
+- **A check that cannot run is `inconclusive`, never healthy.**
+- **No model (LLM) call.**
+- **No values.** Findings, logs, audit rows and exports hold ids, names, codes, counts and timings only: never a data value, question text, SQL, description or expression.
+- **A new finding code** goes into `FINDING_CATALOGUE` and into the catalogue of the spec, with its severity, evidence and treatment.
+
+`apps/api/test/architecture/ontology-doctor.spec.ts` enforces the import boundaries.
 
 ## Data Agent rules
 

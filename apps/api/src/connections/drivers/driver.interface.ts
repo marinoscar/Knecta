@@ -124,6 +124,16 @@ export interface WarehouseSession {
   close(): Promise<void>;
 }
 
+/** A table that exists, and what the login may read of it. */
+export interface TableAccess {
+  schema: string;
+  table: string;
+  /** The login may read at least one column of the table. */
+  readable: boolean;
+  /** Existing columns the login may not read. */
+  unreadableColumns: string[];
+}
+
 export interface DiscoveryDriver extends DatabaseDriver {
   listDatabases(params: ConnectionParams): Promise<DatabaseInfo[]>;
   listSchemas(params: ConnectionParams, database: string): Promise<SchemaInfo[]>;
@@ -153,6 +163,13 @@ export interface DiscoveryDriver extends DatabaseDriver {
    * list each, or none when the engine does not expose them (SMQ.6).
    */
   listUniqueConstraints(params: ConnectionParams, database: string, schema: string, table: string): Promise<string[][]>;
+  /**
+   * Which of the tables exist, also those the login has no grant on, which
+   * `listTables` and `listColumns` leave out (OD.4). Names match without letter
+   * case. Implemented only by an engine that can tell "not there" from "not
+   * granted". Read-only catalog query.
+   */
+  listTableAccess?(params: ConnectionParams, database: string, tables: readonly { schema: string; table: string }[]): Promise<TableAccess[]>;
   /** Opens a session, runs one read-only statement with the row cap, closes the session. */
   executeReadOnlyQuery(params: ConnectionParams, sql: string, maxRows?: number): Promise<QueryResult>;
   /** Opens a session, dry-runs the statement, closes the session. */

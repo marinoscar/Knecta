@@ -4,13 +4,16 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import type { DataConnection } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { decrypt, getEncryptionKey } from '../common/utils/encryption.util';
 import {
   getDiscoveryDriver,
+  supportsDiscovery,
   ConnectionParams,
   QueryResult,
   QueryValidationResult,
+  TableAccess,
   WarehouseSession,
 } from '../connections/drivers';
 import { isReadOnlyViolation, SqlDialect, validateReadOnly } from '../connections/drivers/read-only-sql';
@@ -74,6 +77,28 @@ export function sqlDialectFor(dbType: string): SqlDialect {
   }
 }
 
+/** Why a connection could not be opened. A code, never the driver's text. */
+export type ConnectionFailureReason =
+  | 'credentials_unreadable'
+  | 'authentication_failed'
+  | 'permission_denied'
+  | 'timeout'
+  | 'unreachable'
+  | 'connection_failed';
+
+export type ConnectionProbe = { available: true } | { available: false; reasonCode: ConnectionFailureReason };
+
+/** Reads the driver's message to pick a code; an unrecognised message is `connection_failed`. */
+function connectionFailureReason(message: string): ConnectionFailureReason {
+  if (/authentication failed|incorrect username|invalid (?:user|credential|access key)|signature|private key|passphrase|no pg_hba\.conf entry|jwt token/i.test(message)) {
+    return 'authentication_failed';
+  }
+  if (/permission|denied|not authorized|forbidden/i.test(message)) return 'permission_denied';
+  if (/time(?:d)?[\s-]?out/i.test(message)) return 'timeout';
+  if (/ECONN|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|EPIPE|terminated|socket/i.test(message)) return 'unreachable';
+  return 'connection_failed';
+}
+
 @Injectable()
 export class DiscoveryService {
   private readonly logger = new Logger(DiscoveryService.name);
@@ -84,6 +109,53 @@ export class DiscoveryService {
     @Optional() private readonly warehousePool?: WarehouseConnectionPool,
   ) {
     this.encryptionKey = getEncryptionKey();
+  }
+
+  /**
+   * Whether the connection's engine has a catalog Knecta can read. Reads the
+   * engine only: no credential is decrypted and nothing connects.
+   */
+  async supportsCatalog(connectionId: string): Promise<boolean> {
+    const connection = await this.prisma.dataConnection.findUnique({ where: { id: connectionId }, select: { dbType: true } });
+    if (!connection) throw new NotFoundException(`Connection with ID ${connectionId} not found`);
+    return supportsDiscovery(connection.dbType);
+  }
+
+  /**
+   * Whether the connection opens on `database`, with a reason code when it does
+   * not. The driver's own test (no query on data); nothing is stored, and the
+   * driver's error text is neither returned nor logged.
+   */
+  async probeConnection(connectionId: string, database: string): Promise<ConnectionProbe> {
+    const connection = await this.findConnection(connectionId);
+    let params: ConnectionParams;
+    try {
+      params = this.toConnectionParams(connection);
+    } catch {
+      this.logger.warn(`Connection ${connectionId} could not be opened (credentials_unreadable)`);
+      return { available: false, reasonCode: 'credentials_unreadable' };
+    }
+    const result = await getDiscoveryDriver(connection.dbType).testConnection({ ...params, databaseName: database || params.databaseName });
+    if (result.success) return { available: true };
+    const reasonCode = connectionFailureReason(result.message);
+    this.logger.warn(`Connection ${connectionId} could not be opened (${reasonCode})`);
+    return { available: false, reasonCode };
+  }
+
+  /**
+   * Which of the tables exist, whatever the login was granted, and what it may
+   * read of them. Null when the engine cannot tell a table that is gone from
+   * one the login may not see.
+   */
+  async listTableAccess(
+    connectionId: string,
+    database: string,
+    tables: readonly { schema: string; table: string }[],
+  ): Promise<TableAccess[] | null> {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    const driver = getDiscoveryDriver(dbType);
+    if (!driver.listTableAccess) return null;
+    return driver.listTableAccess(params, database, tables);
   }
 
   /**
@@ -620,34 +692,26 @@ LIMIT ${limit}`;
   private async getConnectionParams(
     connectionId: string,
   ): Promise<{ params: ConnectionParams; dbType: string }> {
-    // Find connection
-    const connection = await this.prisma.dataConnection.findUnique({
-      where: {
-        id: connectionId,
-      },
-    });
+    const connection = await this.findConnection(connectionId);
+    return { params: this.toConnectionParams(connection), dbType: connection.dbType };
+  }
 
-    if (!connection) {
-      throw new NotFoundException(`Connection with ID ${connectionId} not found`);
-    }
+  private async findConnection(connectionId: string): Promise<DataConnection> {
+    const connection = await this.prisma.dataConnection.findUnique({ where: { id: connectionId } });
+    if (!connection) throw new NotFoundException(`Connection with ID ${connectionId} not found`);
+    return connection;
+  }
 
-    // Decrypt password if stored
-    let password: string | undefined = undefined;
-    if (connection.encryptedCredential) {
-      password = decrypt(connection.encryptedCredential, this.encryptionKey);
-    }
-
-    // Build connection parameters
-    const params: ConnectionParams = {
+  /** Decrypts the stored credential; throws when it cannot be read. */
+  private toConnectionParams(connection: DataConnection): ConnectionParams {
+    return {
       host: connection.host,
       port: connection.port,
       databaseName: connection.databaseName || undefined,
       username: connection.username || undefined,
-      password,
+      password: connection.encryptedCredential ? decrypt(connection.encryptedCredential, this.encryptionKey) : undefined,
       useSsl: connection.useSsl,
-      options: connection.options as Record<string, unknown> || undefined,
+      options: (connection.options as Record<string, unknown>) || undefined,
     };
-
-    return { params, dbType: connection.dbType };
   }
 }

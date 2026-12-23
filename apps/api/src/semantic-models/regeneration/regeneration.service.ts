@@ -5,7 +5,6 @@ import { DiscoveryService } from '../../discovery/discovery.service';
 import { SemanticModelsService } from '../semantic-models.service';
 import { definitionOf } from '../elements/element-document';
 import { inlineKnectaDocument } from '../agent/osi/knecta-extensions';
-import { createConcurrencyLimiter } from '../agent/utils/concurrency';
 import type { CreateRegenerationRunBody } from '../dto/create-regeneration-run.dto';
 import { effectiveRunInstructions } from '../context/generation-context';
 import { GenerationContextService } from '../context/generation-context.service';
@@ -19,14 +18,11 @@ import {
   schemaTableOf,
   splitSource,
 } from './regeneration-types';
-import { CatalogRead, DriftCatalog, computeSchemaDrift, modelTables } from './schema-drift';
-import type { ColumnInfo, TableInfo } from '../../connections/drivers/driver.interface';
+import { DriftCatalog, computeSchemaDrift, modelTables } from './schema-drift';
+import { CatalogReadOptions, catalogSchemas, readModelColumns, readSchemaTables } from '../catalog/catalog-listing';
 
 /** Statuses of a run that is not over. */
 const LIVE_RUN_STATUSES = ['pending', 'planning', 'executing'] as const;
-
-/** Concurrent catalog reads of a drift check. */
-const DRIFT_CONCURRENCY = 4;
 
 type Obj = Record<string, any>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -232,44 +228,16 @@ export class SemanticModelRegenerationService {
       throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     }
 
-    // Schemas of the datasets, in their stored letter case, and those the model was generated from
-    const schemas = new Map<string, string>();
-    for (const ds of (definitionOf(model.model)!.datasets ?? []) as Obj[]) {
-      const s = isObj(ds) ? splitSource(ds.source) : null;
-      if (s && !schemas.has(s.schema.toLowerCase())) schemas.set(s.schema.toLowerCase(), s.schema);
-    }
     const runs = await this.prisma.semanticModelRun.findMany({ where: { semanticModelId: modelId }, select: { selectedSchemas: true }, take: 50 });
-    for (const r of runs) for (const s of r.selectedSchemas ?? []) if (!schemas.has(s.toLowerCase())) schemas.set(s.toLowerCase(), s);
-
-    const limit = createConcurrencyLimiter(DRIFT_CONCURRENCY);
-    const catalog: DriftCatalog = { schemas: new Map(), columns: new Map() };
-    await Promise.all(
-      [...schemas.entries()].map(([key, schema]) =>
-        limit(async () => {
-          catalog.schemas.set(key, await this.read<TableInfo>(() => this.discovery.listTables(model.connectionId, model.databaseName, schema)));
-        }),
-      ),
-    );
-    const sources = new Map<string, { schema: string; table: string }>();
-    for (const ds of (definitionOf(model.model)!.datasets ?? []) as Obj[]) {
-      const s = isObj(ds) ? splitSource(ds.source) : null;
-      if (s) sources.set(`${s.schema}.${s.table}`.toLowerCase(), s);
-    }
-    await Promise.all(
-      modelTables(model.model).map((t) =>
-        limit(async () => {
-          const s = sources.get(t.table);
-          if (!s) return;
-          const schemaRead = catalog.schemas.get(s.schema.toLowerCase());
-          // A table the listing says is gone is reported removed; its columns are not read
-          if (schemaRead?.status === 'checked' && !schemaRead.items.some((x) => `${s.schema}.${x.name}`.toLowerCase() === t.table)) return;
-          catalog.columns.set(
-            t.table,
-            await this.read<ColumnInfo>(() => this.discovery.listColumns(model.connectionId, model.databaseName, s.schema, s.table)),
-          );
-        }),
-      ),
-    );
+    const schemas = catalogSchemas(model.model, runs.flatMap((r) => r.selectedSchemas ?? []));
+    const options: CatalogReadOptions = {
+      onReadFailed: (errorName, reason) => this.logger.warn(`Drift catalog read failed (${errorName}, ${reason})`),
+    };
+    const schemaReads = await readSchemaTables(this.discovery, model, schemas, options);
+    const catalog: DriftCatalog = {
+      schemas: schemaReads,
+      columns: await readModelColumns(this.discovery, model, model.model, schemaReads, options),
+    };
 
     const failed = await this.failedTables(modelId, model.model);
     const drift = computeSchemaDrift(model.model, catalog, failed.map((f) => f.table));
@@ -281,16 +249,5 @@ export class SemanticModelRegenerationService {
       ...drift,
       failedTables: failed,
     };
-  }
-
-  private async read<T>(fn: () => Promise<{ data: T[] }>): Promise<CatalogRead<T>> {
-    try {
-      const res = await fn();
-      return { status: 'checked', items: res.data ?? [] };
-    } catch (err) {
-      const reasonCode = /permission|denied|not authorized/i.test((err as Error)?.message ?? '') ? 'permission_denied' : 'discovery_failed';
-      this.logger.warn(`Drift catalog read failed (${(err as Error)?.name ?? 'Error'}, ${reasonCode})`);
-      return { status: 'inconclusive', reasonCode };
-    }
   }
 }
