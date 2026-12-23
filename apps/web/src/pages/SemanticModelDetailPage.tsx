@@ -43,7 +43,9 @@ import {
 import * as jsYaml from 'js-yaml';
 import { getSemanticModel, exportSemanticModelYaml, deleteSemanticModel } from '../services/api';
 import { getElementSummary, type ElementSummaryCounts } from '../services/semanticModelElements';
-import type { SemanticModel } from '../types';
+import type { SemanticModel, SemanticModelSource } from '../types';
+import { dbTypeLabel } from '../services/catalog';
+import { ModelSourcesLine, sourcesOfModel } from '../components/semantic-models/ModelSourcesLine';
 import { elementLink, validateSemanticModelDocument, type ImportResult, type ValidateResult } from '../services/semanticModelInterchange';
 import { ImportModelDialog } from '../components/semantic-models/interchange/ImportModelDialog';
 import { OssieValidationDialog } from '../components/semantic-models/interchange/OssieValidationResult';
@@ -62,7 +64,7 @@ import { ModelContextButton } from '../components/semantic-models/context/ModelC
 import { ModelContextInfoProvider, type ModelContextInfo } from '../components/semantic-models/context/modelContextInfo';
 import type { GenerationContext } from '../services/semanticModelSuggestions';
 import { AddDatasetFlow, type ModelSource } from '../components/semantic-models/authoring/dataset';
-import { tableId, tableRequest } from '../components/semantic-models/modelSources';
+import { severalSources, tableId, tableRequest } from '../components/semantic-models/modelSources';
 import { useRegenerationLink } from '../components/semantic-models/regeneration/regenerationLinks';
 import { SchemaDriftDialog } from '../components/semantic-models/regeneration/SchemaDriftDialog';
 import { KeepUpToDateCard } from '../components/semantic-models/regeneration/KeepUpToDateCard';
@@ -119,24 +121,56 @@ function OssieChips({ model, children }: { model: SemanticModel; children?: Reac
   );
 }
 
+/** Every connection of a model with several, with its type and database (#646). */
+function OverviewSources({ sources }: { sources: readonly SemanticModelSource[] }) {
+  return (
+    <>
+      <Typography id="model-sources" variant="subtitle2" color="text.secondary" gutterBottom>
+        Connections
+      </Typography>
+      <Box component="ul" aria-labelledby="model-sources" sx={{ m: 0, mb: 2, p: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+        {sources.map((s) => (
+          <Box component="li" key={s.key}>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
+              <Typography variant="body1" sx={{ overflowWrap: 'anywhere' }}>
+                {s.connectionName}
+              </Typography>
+              <Chip label={dbTypeLabel(s.dbType)} size="small" />
+            </Box>
+            <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+              {s.databaseName ? `Database ${s.databaseName}` : 'All databases'}
+            </Typography>
+          </Box>
+        ))}
+      </Box>
+    </>
+  );
+}
+
 function OverviewTab({ model }: { model: SemanticModel }) {
   const domains = modelDomainCounts(model.model);
   return (
     <Card variant="outlined">
       <CardContent>
-        <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-          Connection
-        </Typography>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
-          <Typography variant="body1">{model.connection?.name || 'Unknown'}</Typography>
-          <Chip label={model.connection?.dbType || 'N/A'} size="small" />
-        </Box>
-        <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-          Database
-        </Typography>
-        <Typography variant="body1" sx={{ mb: 2 }}>
-          {model.databaseName}
-        </Typography>
+        {severalSources(model.sources) ? (
+          <OverviewSources sources={model.sources} />
+        ) : (
+          <>
+            <Typography variant="subtitle2" color="text.secondary" gutterBottom>
+              Connection
+            </Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
+              <Typography variant="body1">{model.connection?.name || 'Unknown'}</Typography>
+              <Chip label={model.connection?.dbType || 'N/A'} size="small" />
+            </Box>
+            <Typography variant="subtitle2" color="text.secondary" gutterBottom>
+              Database
+            </Typography>
+            <Typography variant="body1" sx={{ mb: 2 }}>
+              {model.databaseName}
+            </Typography>
+          </>
+        )}
         <Divider sx={{ my: 2 }} />
         <Typography variant="subtitle2" color="text.secondary" gutterBottom>
           Model Statistics
@@ -446,6 +480,7 @@ export default function SemanticModelDetailPage() {
             onReload={() => void refresh()}
           />
         </OssieChips>
+        <ModelSourcesLine sources={sourcesOfModel(model)} />
       </PageHeader>
 
       <ReviewProgressCard summary={summary} lastRun={model.lastRun} error={summaryError} />
@@ -523,6 +558,7 @@ export default function SemanticModelDetailPage() {
           <RelationshipsReviewTab
             modelId={model.id}
             document={model.model}
+            sources={model.sources}
             modelVersion={model.modelVersion}
             counts={summary?.byKind.relationship ?? null}
             canWrite={canWrite}

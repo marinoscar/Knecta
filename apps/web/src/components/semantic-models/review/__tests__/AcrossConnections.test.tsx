@@ -6,6 +6,8 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../../../../__tests__/mocks/server';
 import { render } from '../../../../__tests__/utils/test-utils';
 import { mockViewportWidth } from '../../../../__tests__/utils/viewport';
+import type { SemanticModelSource } from '../../../../types';
+import { acrossConnectionsOf } from '../acrossConnections';
 import type { ModelElement } from '../../../../services/semanticModelElements';
 import { RelationshipCheckView } from '../../authoring/RelationshipCheckView';
 import { RelationshipsReviewTab } from '../RelationshipsReviewTab';
@@ -47,13 +49,28 @@ function serve(pages: ModelElement[][]) {
   );
   return asked;
 }
-const show = (document: Record<string, unknown>) =>
-  render(<RelationshipsReviewTab modelId="model-1" document={document} modelVersion={7} counts={null} canWrite onChanged={vi.fn()} onReload={vi.fn()} />);
+const SOURCES: SemanticModelSource[] = [
+  { key: 'src_a', connectionId: 'c-1', connectionName: 'Ventas', dbType: 'postgresql', databaseName: 'db' },
+  { key: 'src_b', connectionId: 'c-2', connectionName: 'Operaciones', dbType: 'snowflake', databaseName: 'erp' },
+];
+const show = (document: Record<string, unknown>, sources = SOURCES) =>
+  render(<RelationshipsReviewTab modelId="model-1" document={document} sources={sources} modelVersion={7} counts={null} canWrite onChanged={vi.fn()} onReload={vi.fn()} />);
 
 let restore: (() => void) | null = null;
 afterEach(() => {
   restore?.();
   restore = null;
+});
+
+describe('which relationships are across connections', () => {
+  it('places a dataset without a source key by the database its source names, and guesses nothing', () => {
+    const d = { ...doc([dataset('orders'), { name: 'accounts', source: 'erp.public.accounts', fields: [] }, { name: 'lost', source: 'other.public.lost', fields: [] }]) };
+    const { several, isAcross } = acrossConnectionsOf(d, SOURCES);
+    expect(several).toBe(true);
+    expect(isAcross(rel({ summary: { from: 'accounts', to: 'orders' } }))).toBe(true);
+    expect(isAcross(rel({ summary: { from: 'orders', to: 'orders' } }))).toBe(false);
+    expect(isAcross(rel({ summary: { from: 'lost', to: 'orders' } }))).toBe(false);
+  });
 });
 
 describe('Relationships tab', () => {
@@ -75,7 +92,7 @@ describe('Relationships tab', () => {
 
   it('has no such filter or chip in a model of one connection', async () => {
     serve([[inside]]);
-    show(doc([dataset('orders'), dataset('customers')]));
+    show(doc([dataset('orders'), dataset('customers')]), SOURCES.slice(0, 1));
     await screen.findByText('orders.customer_id → customers.id');
     expect(screen.queryByText(/across connections/i)).not.toBeInTheDocument();
   });

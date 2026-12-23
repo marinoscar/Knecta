@@ -305,6 +305,41 @@ describe('SemanticModelDetailPage', () => {
       expect(within(progress).getByText('1 table failed')).toBeInTheDocument();
     });
 
+    describe('sources of the model (#646)', () => {
+      const ventas = { key: 'ventas', connectionId: 'conn-1', connectionName: 'Ventas', dbType: 'postgresql', databaseName: 'retail' };
+      const ops = { key: 'ops', connectionId: 'conn-2', connectionName: 'Operaciones', dbType: 'snowflake', databaseName: null };
+
+      it('names the one connection in the header; Overview stays as it was', async () => {
+        serveModel({ connection: { name: 'Ventas', dbType: 'postgresql' } });
+        renderPage();
+        expect(await screen.findByText('Source: Ventas (PostgreSQL)')).toBeInTheDocument();
+        expect(screen.getByText('Connection')).toBeInTheDocument();
+        expect(screen.getByText('Database')).toBeInTheDocument();
+        expect(screen.getByText('retail')).toBeInTheDocument();
+      });
+
+      it('lists every source, in the header and on Overview', async () => {
+        serveModel({ connection: { name: 'Ventas', dbType: 'postgresql' }, sources: [ventas, ops] });
+        renderPage();
+        expect(await screen.findByText('Sources: Ventas (PostgreSQL), Operaciones (Snowflake)')).toBeInTheDocument();
+        const rows = within(screen.getByRole('list', { name: 'Connections' })).getAllByRole('listitem');
+        expect(rows.map((r) => r.textContent)).toEqual(['VentasPostgreSQLDatabase retail', 'OperacionesSnowflakeAll databases']);
+      });
+
+      it('adds the database when two sources are of one connection', async () => {
+        serveModel({ sources: [ventas, { ...ventas, key: 'ventas_2', databaseName: 'stock' }] });
+        renderPage();
+        expect(await screen.findByText('Sources: Ventas · retail (PostgreSQL), Ventas · stock (PostgreSQL)')).toBeInTheDocument();
+      });
+
+      it('names none when the connection was deleted', async () => {
+        serveModel({ connectionId: null, connection: null });
+        renderPage();
+        await screen.findByText('Version 7');
+        expect(screen.queryByText(/^Sources?:/)).not.toBeInTheDocument();
+      });
+    });
+
     it('counts the schema problems of an invalid model', async () => {
       serveModel({ specValid: false, specProblems: [{ pointer: '/a', message: 'x' }, { pointer: '/b', message: 'y' }] });
       renderPage();

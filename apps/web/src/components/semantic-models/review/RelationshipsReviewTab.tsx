@@ -49,15 +49,17 @@ import {
   type ModelElement,
   type ReviewStatus,
 } from '../../../services/semanticModelElements';
+import type { SemanticModelSource } from '../../../types';
 import type { Fragment } from '../../../services/semanticModelAuthoring';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useBreakpoint, useConfirm, type Column } from '../../../ui';
-import { CodeText, decisionMessage } from './ReviewParts';
+import { CodeText, breakAtDots, decisionMessage } from './ReviewParts';
 import { RelationshipPanel, RelationshipStatusChip, relationshipTitle } from './RelationshipPanel';
 import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
 import { RelationshipEditor, type SaveOutcome } from '../authoring';
 import { findRelationship } from './relationshipDocument';
 import { AcrossConnectionsChip } from '../AcrossConnectionsChip';
-import { acrossConnectionsOf, listAcrossConnections } from './acrossConnections';
+import { acrossConnectionsOf } from './acrossConnections';
+import { listElementsWhere } from './filterElements';
 import { cardinalityLabel, joinText, originLabel, proofSentence } from './relationshipEvidence';
 import { useElementLink } from './useElementLink';
 
@@ -90,6 +92,8 @@ export interface RelationshipsReviewTabProps {
   modelId: string;
   /** The stored Ossie document (Edit reads the relationship and the dataset fields from it). */
   document: Record<string, unknown> | null;
+  /** The sources of the model: with several, the relationships between two of them are told apart (#646). */
+  sources?: readonly SemanticModelSource[];
   /** The version every write sends as `If-Match`. */
   modelVersion: number;
   /** Relationship counts of `GET /elements/summary`; null while loading. */
@@ -103,7 +107,7 @@ export interface RelationshipsReviewTabProps {
 
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
-export function RelationshipsReviewTab({ modelId, document, modelVersion, counts, canWrite, onChanged, onReload }: RelationshipsReviewTabProps) {
+export function RelationshipsReviewTab({ modelId, document, sources, modelVersion, counts, canWrite, onChanged, onReload }: RelationshipsReviewTabProps) {
   const { isPhone, isDesktop } = useBreakpoint();
   const confirm = useConfirm();
   const panelHeadingId = useId();
@@ -124,7 +128,8 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
   /** The open editor: a stored relationship with its fragment, or a new one. */
   const [editing, setEditing] = useState<{ element: ModelElement | null; fragment?: Fragment } | null>(null);
   const request = useRef(0);
-  const { several, isAcross } = useMemo(() => acrossConnectionsOf(document), [document]);
+  const { several, isAcross } = useMemo(() => acrossConnectionsOf(document, sources), [document, sources]);
+  const joinLabel = (r: ModelElement) => (several ? breakAtDots(joinText(r)) : joinText(r));
   // The list follows the model version, not each new document object
   const isAcrossRef = useRef(isAcross);
   isAcrossRef.current = isAcross;
@@ -151,7 +156,7 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
     const id = ++request.current;
     setLoading(true);
     setLoadError(null);
-    (filter === 'across' ? listAcrossConnections(modelId, isAcrossRef.current, q, page) : listElements(modelId, query))
+    (filter === 'across' ? listElementsWhere(modelId, { kind: 'relationship', ...(q ? { q } : {}) }, isAcrossRef.current, page) : listElements(modelId, query))
       .then((result) => {
         if (id !== request.current) return;
         if (filter === 'across' && q === '') setAcrossCount(result.total);
@@ -268,7 +273,7 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
       render: (r) => (
         <>
           <Typography variant="body2" sx={{ minWidth: 160, fontFamily: 'monospace', fontWeight: 500, color: 'primary.main', overflowWrap: 'anywhere', whiteSpace: 'normal' }}>
-            {joinText(r)}
+            {joinLabel(r)}
           </Typography>
           {isAcross(r) && (
             <Box sx={{ mt: 0.5 }}>
@@ -316,7 +321,7 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
         <CardContent sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, alignItems: 'flex-start' }}>
             <Box sx={{ minWidth: 0 }}>
-              <CodeText>{joinText(r)}</CodeText>
+              <CodeText>{joinLabel(r)}</CodeText>
             </Box>
             <RelationshipStatusChip reviewStatus={r.reviewStatus} checkStatus={r.checkStatus} />
           </Box>
