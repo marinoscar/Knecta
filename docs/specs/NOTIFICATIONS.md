@@ -361,7 +361,7 @@ import { NotificationsService } from './notifications.service';
 export class NotificationsModule {}
 ```
 
-**Integration**: Module is imported wherever notifications are needed. The Ontology Doctor uses it ([ONTOLOGY-DOCTOR.md](ONTOLOGY-DOCTOR.md), section 10.3).
+**Integration**: Module is imported wherever notifications are needed. The Ontology Doctor uses it ([ONTOLOGY-DOCTOR.md](ONTOLOGY-DOCTOR.md), section 11.3).
 
 ### NotificationsService
 

@@ -1,6 +1,6 @@
 # Ontology Doctor: technical specification
 
-The Ontology Doctor checks one ontology against its source warehouse, its semantic model, its business ontology and its verified queries, and stores the result as a report. The code is in `apps/api/src/ontologies/doctor/`. The reasons for the design are in the [design record](../research/ontology-doctor.md). The routes are also in [API.md](../API.md#ontology-doctor).
+The Ontology Doctor checks one ontology against its source warehouse, its semantic model, its business ontology and its verified queries, and stores the result as a report. The code is in `apps/api/src/ontologies/doctor/`. The reasons for the design are in the [design record](../research/ontology-doctor.md), and the owner's guide is [guides/ONTOLOGY-DOCTOR.md](../guides/ONTOLOGY-DOCTOR.md). The routes are also in [API.md](../API.md#ontology-doctor).
 
 There are two tiers:
 
@@ -87,7 +87,7 @@ A note is `code` or `code:<count>`, never a sentence or a name. A new note that 
 | `build_state_unknown` | business_ontology | No hash of the built model is recorded | yes |
 | `mappings_not_checked:<n>` | business_ontology | The model's datasets cannot be read, so the mappings were not compared | yes |
 | `graph_check_skipped` | business_ontology | The graph, or its business part, was not compared (section 2) | yes |
-| `queries_catalog_unread:<n>` | verified_queries | No catalog; active queries not compared | yes |
+| `queries_catalog_unread:<n>` | verified_queries | No catalog; active queries not compared. Absent when there is no active query | yes |
 | `queries_sql_unread:<n>` | verified_queries | Queries whose SQL could not be parsed | yes |
 | `queries_not_compared:<n>` | verified_queries | Queries that could only be compared in part | yes |
 
@@ -172,7 +172,7 @@ The last two come from a stored failed check on an element that is in the model 
 |------|-------|----------|---------|----------|-----------|
 | `relationship_proof_failed` | semantic_model | breaking for `join_empty`; else degraded | relationship | `reason` (`join_empty`, `target_not_unique`, `low_containment`, `no_better_than_chance`), proof counts | `review_relationship` |
 | `relationship_orphan_rows` | semantic_model | degraded | relationship | `orphanRows`, `fromRows`, `orphanPercent`, other proof counts | `review_relationship` |
-| `relationship_proof_inconclusive` | semantic_model | inconclusive | relationship | `reason` (`timeout`, `permission_denied`, `unsupported_engine`, `query_failed`, `connection_failed`, `no_rows`, `no_decoy_columns`, `dense_integer_keys`), proof counts | `rerun_checkup` |
+| `relationship_proof_inconclusive` | semantic_model | inconclusive | relationship | `reason` (`timeout`, `permission_denied`, `unsupported_engine`, `query_failed`, `connection_failed`, `no_rows`, `no_decoy_columns`, `dense_integer_keys`), proof counts | `rerun_checkup`; for `no_decoy_columns` the text asks to check the relationship by hand and no button is offered, because another examination ends the same way |
 | `metric_dry_run_failed` | semantic_model | breaking; degraded when it runs but gives no value, or only the portable form runs | metric | `reason` (`column_missing`, `no_join_path`, `dry_run_failed`, `returns_null`), `engineCode?`, `missing?`, `datasets?`, `portableFormRuns?` | `edit_metric` |
 | `metric_dry_run_inconclusive` | semantic_model | inconclusive | metric | `reason` (such as `parse_error`, `timeout`, `permission_denied`, `connection_failed`, `unsupported_engine`), `engineCode?` | `rerun_checkup` |
 | `verified_query_dry_run_failed` | verified_queries | breaking | verified query | `reason` (such as `query_failed`, `read_only_violation`), `engineCode?` | `edit_verified_query` |
@@ -354,7 +354,7 @@ All under `/api/ontologies/:id/doctor`. No new permission: reads need `ontologie
 
 In the answer of `GET /doctor`, `previousFailure` is `{ runId, tier, errorCode, finishedAt }` when the newest ended run failed, else `null`.
 
-`GET /doctor` returns `nextRunAt`, the earlier of `nextQuickAt` and `nextFullAt` of the schedule. Each is the next time of its schedule, or the next tick when the check-up is due now, or `null` when it is not scheduled (Doctor, schedule or switch off, ontology not `ready`, benchmark ontology). `emailAvailable` says whether the email channel of the deployment is enabled; when it is `false`, `emailEnabled` is stored and has no effect (section 10.3).
+`GET /doctor` returns `nextRunAt`, the earlier of `nextQuickAt` and `nextFullAt` of the schedule. Each is the next time of its schedule, or the next tick when the check-up is due now, or `null` when it is not scheduled (Doctor, schedule or switch off, ontology not `ready`, benchmark ontology). `emailAvailable` says whether the email channel of the deployment is enabled; when it is `false`, `emailEnabled` is stored and has no effect (section 11.3).
 
 `startedBy` of a run is the person who started it (`{ id, name }`), or `{ id: null, name: "Schedule" }` for a scheduled run. It is `null` for another automatic run (`trigger` says which) and once the person was deleted.
 
@@ -418,7 +418,7 @@ A new finding field, evidence key, reason, note or parameter is not exported unt
 - On engines other than PostgreSQL a table the login may not read can be reported as removed (`existenceConfirmed: false`).
 - The full examination does not clear the notes of the quick checks: with a verified query whose SQL the parser cannot read, the layer stays `inconclusive` although the dry run passed.
 - A metric with a stored failed check and a failing dry run has two findings.
-- A date key usually ends as `no_decoy_columns`: the target has no other column to compare with. The relationship is then `inconclusive`, and the ontology is not `healthy`.
+- A date key usually ends as `no_decoy_columns`: the target has no other column to compare with. The relationship is then `inconclusive`, and the ontology is not `healthy`. Another examination cannot change this, so the web page, the Markdown export and the CLI say to check it by hand instead of running again (the stored treatment stays `rerun_checkup`).
 - A statement that is running when a run stops is left behind; its result is not used.
 - A stage that does not watch the abort signal is left behind after a cancel or timeout; it can no longer write.
 - The Data Agent's source changes guard follows the latest completed run, so it keeps refusing an element that was fixed until the next check-up. A finding kept from a full examination counts with the time of the quick check-up that kept it, not with its own: data that was corrected without a model change is refused until the next full examination.
@@ -551,7 +551,7 @@ While a run is live the state is read every 2 seconds, each read after the one b
 | `revalidate_verified_query` | Open verified query | `?section=verified&query=<id>` | `ontologies:write` |
 | `rebuild_ontology` | Rebuild ontology | the page's rebuild, with its confirmation | `ontologies:write` |
 | `refresh_value_index` | Refresh stored values | starts the value index refresh | `ontologies:write` |
-| `rerun_checkup` | Run check-up; Run full examination for a finding only that tier tests | starts a quick check-up, or a full examination after its confirmation | `ontologies:write` |
+| `rerun_checkup` | Run check-up; Run full examination for a finding only that tier tests; no button for `relationship_proof_inconclusive` with `no_decoy_columns` | starts a quick check-up, or a full examination after its confirmation | `ontologies:write` |
 | `grant_read_access` | Copy the grant statement (or: Copy the request) | the clipboard; the text is shown if the clipboard is unavailable | none |
 | `test_connection` | Open connections | `/connections` | `connections:test` |
 | `none` | no button | | |

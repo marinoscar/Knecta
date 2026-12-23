@@ -279,12 +279,6 @@ npm run test:scripts
 # Measure the business-ontology slice endpoints on the generated 3,000-concept ontology against the epic #202 targets (needs a running API, Neo4j and a PAT; exit 1 on a miss)
 KNECTA_PAT=pat_... KNECTA_ONTOLOGY_ID=<id> node scripts/ontology-scale-check.mjs --seed
 
-# Ontology Doctor from the CLI (after `app auth login`; the API routes accept a personal access token, the CLI does not take one; `tools/app/README.md`, "Ontology Doctor")
-app doctor run --ontology <id> --wait --fail-on breaking   # exit 0 passed, 1 open findings or run not completed, 2 error, 130 stopped waiting; --full for a full examination
-app doctor status --ontology <id>
-app doctor history --ontology <id> --limit 20
-app doctor report --ontology <id> --format md --out report.md
-
 # Setup: copy environment template
 cp infra/compose/.env.example infra/compose/.env
 
@@ -697,7 +691,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `storage:read_any/write_any/delete_any` - Storage object access (all objects, Admin only)
 - `connections:read/write/delete/test` - Database connection management
 - `semantic_models:read/write/delete/generate` - Semantic model management
-- `ontologies:read/write/delete` - Ontology management
+- `ontologies:read/write/delete` - Ontology management (the Ontology Doctor uses `read` and `write`)
 - `data_agent:read/write/delete` - Data Agent chat management
 - `data_agent:diagnostics` - Read and export every user's Data Agent diagnostics (Admin only)
 - `data_imports:read/write/delete` - Data import management
@@ -816,7 +810,8 @@ Read `docs/specs/ONTOLOGY-DOCTOR.md` before changing anything under `apps/api/sr
 - **The Doctor reads only.** It writes its runs, findings, acknowledgements and audit rows, never a semantic model, ontology, concept, mapping or verified query, and it never disables a verified query. No MCP tool reaches it. The Data Agent's source changes guard reads it through `DoctorReadService.openBreakingSubjects` only; `home/` reads which ontologies need treatment through `needingTreatment`; no other code outside `ontologies/doctor/` than those two, `AppModule` and `field-dependents.ts` (the dependency index, a pure function) imports it (`apps/api/test/architecture/ontology-doctor-events.spec.ts`).
 - **A check that cannot run is `inconclusive`, never healthy.** While any finding of a run, open, folded or acknowledged, is `inconclusive`, or a layer has a gap, the verdict is `needs_attention` at best (`judgeRun`, `verdict.ts`).
 - **A stored run is never rewritten.** An acknowledgement applies when the latest completed run is read, while it is in force.
-- **No model (LLM) call.**
+- **No model (LLM) call**; treatments are built in code.
+- **The full examination's SQL is read-only**: it goes through the read-only validator of the drivers.
 - **No values.** Findings, logs, audit rows and exports hold ids, names, codes, counts and timings only: never a data value, question text, SQL, description or expression.
 - **Automatic check-ups** start only in `doctor-schedule.task.ts` (every 15 minutes, one run per slot, one retry after a failure) and `DoctorTriggerService` (after a rebuild or a model change; at most one per ontology in 5 minutes). Ontologies of a benchmark suite get none.
 - **An email** is sent only by `DoctorAlertService`, once per active administrator, after a scheduled or triggered run with a breaking finding that the previous completed run lacks and nobody acknowledged. It holds the ontology name, a count and codes, goes through `NotificationsService`, and never blocks or fails a run.
@@ -824,7 +819,16 @@ Read `docs/specs/ONTOLOGY-DOCTOR.md` before changing anything under `apps/api/sr
 - **A new finding code** goes into `FINDING_CATALOGUE` and into the catalogue of the spec, with its severity, evidence and treatment.
 - **The export is an allow-list** (`doctor-export.ts`): a new finding field, evidence key, reason or treatment parameter is left out until it is added there and to the schema. Within `v1` fields may be added; removing or renaming one needs `v2`. Finding sentences live in `finding-text.ts` and the web's `findingText.ts`: change both together.
 
-`apps/api/test/architecture/ontology-doctor.spec.ts` enforces the import boundaries.
+`apps/api/test/architecture/ontology-doctor.spec.ts` enforces the read-only rule and the import boundaries.
+
+From the CLI (`tools/app/README.md`, "Ontology Doctor"; after `app auth login`, the CLI takes no personal access token):
+
+```bash
+app doctor run --ontology <id> --wait --fail-on breaking   # exit 0 passed, 1 open findings or run not completed, 2 error, 130 stopped waiting; --full for a full examination
+app doctor status --ontology <id>
+app doctor history --ontology <id> --limit 20
+app doctor report --ontology <id> --format md --out report.md
+```
 
 ## Data Agent rules
 

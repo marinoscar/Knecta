@@ -1,8 +1,8 @@
 # Ontology Doctor: design record
 
-This is the design record behind Ontology Doctor (epic [#565](https://github.com/marinoscar/knecta/issues/565)). It keeps the reason for the feature, what Knecta has today, the decisions and the target design. It is a record, not a specification. Nothing in it is built. It follows the shape of [data-agent-deep-research.md](data-agent-deep-research.md) and [semantic-model-quality.md](semantic-model-quality.md).
+This is the design record behind Ontology Doctor (epic [#565](https://github.com/marinoscar/knecta/issues/565)). It keeps the reason for the feature, what Knecta has today, the decisions and the target design. It is a record, not a specification: the text describes Knecta before the feature. What was built is in [ONTOLOGY-DOCTOR.md](../specs/ONTOLOGY-DOCTOR.md). It follows the shape of [data-agent-deep-research.md](data-agent-deep-research.md) and [semantic-model-quality.md](semantic-model-quality.md).
 
-**Status:** research and plan. Owner decisions are marked **(owner)**.
+**Status:** built with epic #565. Owner decisions are marked **(owner)**.
 
 **What each date and commit refers to**
 

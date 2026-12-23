@@ -14,8 +14,9 @@ This document describes the testing strategy, frameworks, and conventions used i
 8. [Benchmarks](#benchmarks)
 9. [Password Sign-In Tests](#password-sign-in-tests-epic-381)
 10. [Business Ontology Tests](#business-ontology-tests-epic-202)
-11. [Test Configuration](#test-configuration)
-12. [Best Practices](#best-practices)
+11. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
+12. [Test Configuration](#test-configuration)
+13. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -1017,6 +1018,30 @@ KNECTA_API_URL=http://localhost:8319/api KNECTA_PAT=pat_... KNECTA_ONTOLOGY_ID=<
 ### Screenshots of the business screens
 
 `scripts/ux-screens/web.mjs` renders every screen of the epic (Business, Mapping, Physical, Domains, overview (with its Show and Arrange states), Explore with results, Browse, Glossary, details, YAML, edit with a problem, the unconnected case) in a headful Chromium under `xvfb-run -a`, desktop and phone, light and dark, into `docs/ux/screenshots/web-ontology-<shot>-<desktop|phone>-<light|dark>.png`.
+
+## Ontology Doctor Tests (epic #565)
+
+The unit specs (`apps/api/src/ontologies/doctor/__tests__/`), the architecture specs (`test/architecture/ontology-doctor*.spec.ts`) and the web specs need no database. The specs on a real database are opt-in and skipped unless `ONTOLOGY_DOCTOR_IT=1`.
+
+**End-to-end scenario** (`apps/api/test/ontology-doctor.e2e.spec.ts`): the source of an ontology changes (a column renamed, a type changed, a table dropped, access revoked, a table added) and the check-up must say what broke, what it affects and how to treat it, while changing nothing. It needs PostgreSQL (application database and warehouse) and Neo4j, and no LLM key: the model and ontology come from a fixture.
+
+```bash
+docker run -d --name pg-doctor -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:16
+docker run -d --name neo4j-doctor -p 7687:7687 -e NEO4J_AUTH=neo4j/knecta-neo4j neo4j:5
+cd apps/api
+npm run prisma:generate
+ONTOLOGY_DOCTOR_IT=1 \
+AUTH_E2E_PG_HOST=127.0.0.1 AUTH_E2E_PG_PORT=5432 AUTH_E2E_PG_USER=postgres AUTH_E2E_PG_PASSWORD=postgres \
+NEO4J_HOST=127.0.0.1 NEO4J_PORT=7687 NEO4J_USER=neo4j NEO4J_PASSWORD=knecta-neo4j \
+  npx jest --config ./test/jest.config.js -w 1 test/ontology-doctor.e2e.spec.ts
+docker rm -f pg-doctor neo4j-doctor
+```
+
+The variables are those of the CI job **Ontology Doctor End to End** (`.github/workflows/ci.yml`). The PostgreSQL user needs to create databases and roles; each spec makes, migrates and drops a database of its own. Replace the two containers with your own servers if you have them.
+
+The other real-database specs of the Doctor are `test/ontology-doctor-*.pg.integration.spec.ts` and run the same way, with `'ontology-doctor.*\.pg'` as the pattern.
+
+**Scale.** To record how the Doctor behaves on a large ontology, seed the 3,000-concept ontology with [the scale script](#the-scale-script) (`--seed`). Create the ontology first and wait for the API's log line `Business seed (initial) of ontology <id>` before you run `--seed`: the seed of a new ontology runs in the background and would otherwise meet the replacement.
 
 ## Test Configuration
 
