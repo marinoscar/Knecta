@@ -16,6 +16,8 @@ import { createPersistNode } from './nodes/persist-model';
 import { createFailRunNode } from './nodes/fail-run';
 import { createRegenerationPersistNode } from '../regeneration/persist-regeneration';
 import { limitFindingsToRun, scopedNode } from '../regeneration/regeneration-graph';
+import { createCrossSourceRelationshipsNode } from './nodes/cross-source-relationships';
+import { severalSources } from '../sources/run-sources';
 import { PhaseTracker } from './report/phase-tracker';
 import type { RunPhaseStatus } from './report/run-report';
 import { DiscoveryService } from '../../discovery/discovery.service';
@@ -39,8 +41,6 @@ export interface GenerationSettings {
   metricsMaxPerModel: number;
   /** SMQ.8: `semanticModel.metrics.dryRun.enabled` */
   metricsDryRunEnabled: boolean;
-  /** #563: `dbType` of the connection, named in the metric prompts; null when unknown */
-  databaseType: string | null;
   /** SMQ.9: `semanticModel.verifier.enabled` */
   verifierEnabled: boolean;
   /** SMQ.9: `semanticModel.verifier.tokenBudget` */
@@ -61,7 +61,6 @@ export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
   proveRelationships: semanticModelSettingsSchema.parse({}).proveRelationships.enabled,
   metricsMaxPerModel: semanticModelSettingsSchema.parse({}).metrics.maxPerModel,
   metricsDryRunEnabled: semanticModelSettingsSchema.parse({}).metrics.dryRun.enabled,
-  databaseType: null,
   verifierEnabled: semanticModelSettingsSchema.parse({}).verifier.enabled,
   verifierTokenBudget: semanticModelSettingsSchema.parse({}).verifier.tokenBudget,
   domainsEnabled: semanticModelSettingsSchema.parse({}).domains.enabled,
@@ -97,6 +96,8 @@ export function phaseStatus(name: string, state: AgentStateType, out: Record<str
       return (out.relationshipOutcomes ?? []).some((o: any) => ['timeout', 'permission_denied', 'unsupported_engine', 'query_failed'].includes(o.reasonCode))
         ? 'partial'
         : 'done';
+    case 'cross_source_relationships':
+      return out.relationshipOutcomes ? 'done' : 'skipped';
     case 'suggest_domains': {
       // SMQ.19: a fallback to the schema domains is partial; nothing usable is failed
       const answer = out.domainProposal?.report?.answer;
@@ -154,17 +155,18 @@ export function routeAfterValidation(state: AgentStateType): 'persist_model' | '
   return 'persist_model';
 }
 
+/** Route after the proof inside each source: the step across sources runs only when there are several (#644). */
+export function routeAfterProof(state: AgentStateType): 'cross_source_relationships' | 'suggest_domains' {
+  return severalSources(state.sources ?? []) ? 'cross_source_relationships' : 'suggest_domains';
+}
+
+/** The graph of a run. Its sources and tables are in the state (`runScope`), so one graph serves any number of them. */
 export function buildAgentGraph(
   /** One model for every node, or one per phase (SMQ.3). */
   llm: BaseChatModel | SemanticModelPhaseModelMap,
   discoveryService: DiscoveryService,
   prisma: PrismaService,
   semanticModelsService: SemanticModelsService,
-  connectionId: string,
-  userId: string,
-  databaseName: string,
-  selectedSchemas: string[],
-  selectedTables: string[],
   runId: string,
   emitProgress: (event: object) => void,
   /** SMQ.6: profiling and describe settings; defaults when omitted */
@@ -180,7 +182,7 @@ export function buildAgentGraph(
   const discovery = tracker.countingProxy(discoveryService);
   const { windows } = settings;
   const describeNode = createDescribeDatasetsNode(
-    models.describe, semanticModelsService, databaseName, runId, emitProgress,
+    models.describe, semanticModelsService, runId, emitProgress,
     { columnsPerCall: settings.columnsPerCall, window: windows.describe },
   );
 
@@ -201,7 +203,7 @@ export function buildAgentGraph(
 
   const workflow = new StateGraph(AgentState)
     .addNode('profile_tables', phase('profile_tables', createProfileTablesNode(
-      discovery, semanticModelsService, connectionId, databaseName, runId, emitProgress,
+      discovery, semanticModelsService, runId, emitProgress,
       { sampleRows: settings.sampleRows, maxSampleValues: settings.maxSampleValues, denyPatterns: settings.denyPatterns },
     ) as NodeFn))
     .addNode('describe_datasets', phase('describe_datasets', (async (state) => {
@@ -210,16 +212,18 @@ export function buildAgentGraph(
       return describeNode(state);
     }) as NodeFn))
     .addNode('discover_relationships', phase('discover_relationships', createDiscoverRelationshipsNode(
-      discovery, connectionId, databaseName, semanticModelsService, runId, emitProgress,
+      discovery, semanticModelsService, runId, emitProgress,
       { proveRelationships: settings.proveRelationships },
     ) as NodeFn))
     .addNode('generate_relationships', phase('generate_relationships', createGenerateRelationshipsNode(
       models.relationships, semanticModelsService, runId, emitProgress, windows.relationships,
     ) as NodeFn))
     .addNode('prove_relationships', phase('prove_relationships', createProveRelationshipsNode(
-      discovery, semanticModelsService, connectionId, databaseName, runId, emitProgress,
+      discovery, semanticModelsService, runId, emitProgress,
       { enabled: settings.proveRelationships },
     ) as NodeFn))
+    // #644: only with several sources; #645 fills it in
+    .addNode('cross_source_relationships', phase('cross_source_relationships', createCrossSourceRelationshipsNode() as NodeFn))
     // SMQ.19: a business domain per dataset (schemas, then one model call)
     .addNode('suggest_domains', phase('suggest_domains', createSuggestDomainsNode(
       models.domains, semanticModelsService, runId, emitProgress,
@@ -228,11 +232,11 @@ export function buildAgentGraph(
     // SMQ.8: one metrics call per model, then deterministic checks and a dry run
     .addNode('propose_metrics', phase('propose_metrics', createProposeMetricsNode(
       models.metrics, semanticModelsService, runId, emitProgress,
-      { maxPerModel: settings.metricsMaxPerModel, databaseType: settings.databaseType, window: windows.metrics },
+      { maxPerModel: settings.metricsMaxPerModel, window: windows.metrics },
     ) as NodeFn))
     .addNode('check_metrics', phase('check_metrics', createCheckMetricsNode(
-      discovery, connectionId, databaseName, semanticModelsService, runId,
-      { dryRunEnabled: settings.metricsDryRunEnabled, databaseType: settings.databaseType },
+      discovery, semanticModelsService, runId,
+      { dryRunEnabled: settings.metricsDryRunEnabled },
       // #563: one call for the metrics the warehouse refused
       { llm: models.metrics, emitProgress, window: windows.metrics },
     ) as NodeFn))
@@ -257,7 +261,8 @@ export function buildAgentGraph(
     .addEdge('discover_relationships', 'generate_relationships')
     .addEdge('generate_relationships', 'prove_relationships')
     // SMQ.19 and SMQ.8 run after the proof: both see only the relationships that were kept
-    .addEdge('prove_relationships', 'suggest_domains')
+    .addConditionalEdges('prove_relationships', routeAfterProof, ['cross_source_relationships', 'suggest_domains'])
+    .addEdge('cross_source_relationships', 'suggest_domains')
     .addEdge('suggest_domains', 'propose_metrics')
     .addEdge('propose_metrics', 'check_metrics')
     .addEdge('check_metrics', 'assemble_model')

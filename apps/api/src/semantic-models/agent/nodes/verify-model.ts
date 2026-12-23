@@ -17,6 +17,8 @@
  * Logs hold ids, counts and reason codes only: never a description, a message
  * of the reviewer or a prompt.
  */
+import { fallbackModelName, promptConnection, severalSources } from '../../sources/run-sources';
+import { statedSourceKey } from '../../sources/dataset-source';
 import { AgentStateType } from '../state';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { ZodTypeAny } from 'zod';
@@ -98,6 +100,16 @@ export async function invokeStructured(
   }
   const raw = await runWithContext(llm, prompt, call, (message) => llm.invoke([message]));
   return { candidate: candidateFromRaw(raw), raw };
+}
+
+/** Findings that name the source of their dataset; `doc` is null in a run with one source, which names none. */
+function withSourceOf(findings: VerifyFinding[], doc: unknown): VerifyFinding[] {
+  if (!doc) return findings;
+  const keys = new Map<string, string | null>(((definitionOf(doc) as any)?.datasets ?? []).map((d: any) => [d?.name, statedSourceKey(d)]));
+  return findings.map((f) => {
+    const key = f.elementKind === 'dataset' || f.elementKind === 'field' ? keys.get(f.elementKey.split('.')[0]) : null;
+    return key ? { ...f, sourceKey: key } : f;
+  });
 }
 
 export function createVerifyModelNode(
@@ -206,7 +218,7 @@ export function createVerifyModelNode(
 
     // Step 3: the reviewer, per connected group when the model is over the budget
     const index = buildElementIndex(semanticModel);
-    const modelName = state.modelName || `Model for ${state.databaseName}`;
+    const modelName = state.modelName || fallbackModelName(state.sources);
     const knownFor = (names?: Set<string>) =>
       consistency.findings
         .filter((f) => !f.informational)
@@ -215,7 +227,8 @@ export function createVerifyModelNode(
     const promptFor = (names?: Set<string>) =>
       buildVerifierPrompt({
         modelName,
-        view: compactView(semanticModel, names),
+        view: compactView(semanticModel, names, (d) => promptConnection(statedSourceKey(d), state.sources)),
+        severalConnections: severalSources(state.sources),
         knownIssues: knownFor(names),
         instructions: state.instructions || undefined,
       });
@@ -296,7 +309,7 @@ export function createVerifyModelNode(
     }
     entry.reviewerFindings = reviewerFindings.length;
 
-    const current = [...consistency.findings, ...reviewerFindings];
+    const current = withSourceOf([...consistency.findings, ...reviewerFindings], severalSources(state.sources) ? semanticModel : null);
     const findings = pass > 1 ? combinePasses(state.verifyFindings ?? [], current) : current;
     const passes = [...previousPasses, entry];
     const ran = passes.some((p) => p.reviewer !== 'skipped');

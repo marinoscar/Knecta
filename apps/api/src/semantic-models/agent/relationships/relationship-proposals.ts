@@ -138,7 +138,7 @@ export interface SanitisedSelection {
   relationships: ProposedRelationship[];
   /** Ids the model returned that are not candidates. */
   unknownIds: number;
-  /** Proposed pairs dropped: a dataset or field name that does not exist, or a malformed pair. */
+  /** Proposed pairs dropped: a dataset or field name that does not exist, a malformed pair, or datasets of two sources. */
   droppedNames: number;
   /** Proposed pairs that were already a candidate (taken as picking it). */
   duplicateProposals: number;
@@ -191,7 +191,7 @@ function fromCandidate(n: NumberedCandidate, used: Set<string>): ProposedRelatio
  * Turn the model's answer into relationships to prove. Declared keys always
  * go on (they are proven like the rest); a non-declared candidate only when
  * picked. A proposed pair must name existing datasets and fields exactly
- * (case aside), with the same number of columns on both sides; anything else
+ * (case aside) in one source, with the same number of columns on both sides; anything else
  * is dropped and counted. A `null` selection (the call failed) keeps the
  * declared keys only and leaves the other candidates unreviewed.
  */
@@ -200,6 +200,8 @@ export function sanitiseSelection(
   numbered: NumberedCandidate[],
   datasets: OSIDataset[],
 ): SanitisedSelection {
+  const keys = new TableKeys(datasets);
+  const scopeOf = (d: OSIDataset) => keys.scopeOf(parseDatasetSource(d) ?? {});
   const used = new Set<string>();
   const byId = new Map(numbered.map((n) => [n.id.toLowerCase(), n]));
   const picked = new Set<string>();
@@ -224,6 +226,9 @@ export function sanitiseSelection(
     if (
       !fromDs ||
       !toDs ||
+      // Between two sources, or where that cannot be told: not proposed here (#645)
+      scopeOf(fromDs) === null ||
+      scopeOf(fromDs) !== scopeOf(toDs) ||
       fromCols.length === 0 ||
       fromCols.length !== toCols.length ||
       fromCols.some((c) => !c) ||

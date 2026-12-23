@@ -1,10 +1,11 @@
-import { TableKeys } from '../../sources/dataset-source';
+import { TableKeys, statedSourceKey } from '../../sources/dataset-source';
 import { candidateEnds } from '../types/relationship-candidate';
 import { z } from 'zod';
 import { AgentStateType } from '../state';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { SemanticModelsService } from '../../semantic-models.service';
-import { OSIAIContext } from '../osi/types';
+import { databasesLabel, fallbackModelName, promptConnection } from '../../sources/run-sources';
+import { OSIAIContext, OSIDataset } from '../osi/types';
 import { buildGenerateRelationshipsPrompt } from '../prompts/generate-relationships-prompt';
 import {
   RelationshipSelectionSchema,
@@ -68,9 +69,14 @@ export function createGenerateRelationshipsNode(
     }
 
     // Build dataset summaries for the prompt
+    const connectionOf = (ds: OSIDataset) => {
+      const connection = promptConnection(statedSourceKey(ds), state.sources);
+      return connection ? { connection } : {};
+    };
     const datasetSummaries = state.datasets.map(ds => ({
       name: ds.name,
       source: ds.source,
+      ...connectionOf(ds),
       primaryKey: ds.primary_key || [],
       columns: (ds.fields || []).map(f => f.name),
     }));
@@ -89,8 +95,8 @@ export function createGenerateRelationshipsNode(
       .map((d) => d.name);
 
     const prompt = buildGenerateRelationshipsPrompt({
-      modelName: state.modelName || `Model for ${state.databaseName}`,
-      databaseName: state.databaseName,
+      modelName: state.modelName || fallbackModelName(state.sources),
+      databaseName: databasesLabel(state.sources),
       datasetSummaries,
       candidates: numbered,
       junctionDatasets,

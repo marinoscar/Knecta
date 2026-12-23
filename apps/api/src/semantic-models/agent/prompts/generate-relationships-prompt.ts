@@ -7,6 +7,8 @@ export interface GenerateRelationshipsPromptParams {
   datasetSummaries: Array<{
     name: string;
     source: string;
+    /** The connection and its engine, in a run with several sources. */
+    connection?: string;
     primaryKey: string[];
     columns: string[];
   }>;
@@ -47,6 +49,10 @@ export function buildGenerateRelationshipsPrompt(params: GenerateRelationshipsPr
     ? `\nJunction (bridge) datasets: ${params.junctionDatasets!.join(', ')}. A junction is modelled as its two many-to-one relationships to the datasets it links; never as a many-to-many relationship.\n`
     : '';
 
+  const connections = params.datasetSummaries.some((d) => d.connection)
+    ? '\nThe datasets are in several connections (`connection`). Every relationship here is between two datasets of the same connection; a pair of two connections is dropped.\n'
+    : '';
+
   return `${contextBlock(params.instructions)}You are finalizing an OSI semantic model: choose which relationships between datasets belong in it, and write model-level metadata. Do not propose metrics: a later step does that.
 ${params.osiSpecText ? `
 ## OSI Specification Reference
@@ -60,7 +66,7 @@ Database: ${params.databaseName}
 
 ## Datasets in the model
 ${JSON.stringify(params.datasetSummaries, null, 2)}
-
+${connections}
 ## Relationship candidates
 
 Each candidate was found in code (database foreign keys, column names and types). Every relationship you keep is checked against the data afterwards; one that fails the check is left out of the model.
