@@ -21,6 +21,7 @@ import { BusinessSlicesService } from './business/business-slices.service';
 import { BusinessSearchService } from './business/business-search.service';
 import { DomainSuggestionService } from './business/domain-suggestion.service';
 import { StarterQuestionsService } from './suggestions/starter-questions.service';
+import { CatalogReader } from './doctor/catalog-reader.service';
 
 // VerifiedQueriesService is deliberately not exported (DA2.15): only its
 // controller writes verified queries. Likewise BusinessOntologyService (BO.4):
@@ -49,6 +50,8 @@ import { StarterQuestionsService } from './suggestions/starter-questions.service
     BusinessSlicesService,
     BusinessSearchService,
     DomainSuggestionService,
+    // The live catalog of a model's tables, for the Ontology Doctor (OD.4, #572)
+    CatalogReader,
   ],
   exports: [
     OntologiesService,
