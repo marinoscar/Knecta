@@ -2,7 +2,8 @@
  * OD.18 (#586) on a real PostgreSQL and Neo4j: the counts the graph really
  * holds (GraphCountReader) against the counts PostgreSQL says it should
  * (graph-checks), for the graph that NeoOntologyService and the business
- * projection write.
+ * projection write; and the check inside a quick check-up of the real
+ * application.
  *
  * Opt-in: runs only when ONTOLOGY_DOCTOR_IT=1 (PostgreSQL: see
  * helpers/doctor-pg.helper.ts; Neo4j: NEO4J_HOST, NEO4J_PORT, NEO4J_USER,
@@ -35,6 +36,8 @@ import {
   migrateDatabase,
   pgSettings,
 } from './helpers/doctor-pg.helper';
+import { bootRealApp, RealApp, seedDatabase, useEnvironment } from './helpers/auth-pg.helper';
+import { hashSemanticModel } from '../src/semantic-models/utils/semantic-model-hash';
 
 const DATABASE = 'od_586_graph_it';
 
@@ -292,5 +295,102 @@ describeDoctorPg('Ontology Doctor graph check on PostgreSQL and Neo4j', () => {
       silent.close();
       await hanging.onModuleDestroy();
     }
+  });
+
+  describe('in a quick check-up of the application', () => {
+    let real: RealApp;
+    let runs: { startRun(id: string, input: object): Promise<{ runId: string }>; waitForIdle(runId: string): Promise<void> };
+    /** The graph the application reads; bootRealApp itself has none. */
+    let graphOfApp: NeoGraphService;
+
+    beforeAll(async () => {
+      seedDatabase(DATABASE);
+      useEnvironment(DATABASE, {});
+      real = await bootRealApp();
+      // Loaded after the environment is set, as bootRealApp does
+      /* eslint-disable @typescript-eslint/no-var-requires */
+      const { DoctorRunService } = require('../src/ontologies/doctor/doctor-run.service');
+      const { NeoGraphService: GraphToken } = require('../src/neo-graph/neo-graph.service');
+      /* eslint-enable @typescript-eslint/no-var-requires */
+      runs = real.module.get(DoctorRunService);
+      graphOfApp = neoGraph;
+      real.module.get(GraphToken).getSession = () => graphOfApp.getSession();
+    }, 180_000);
+
+    afterAll(async () => {
+      await real?.close();
+    });
+
+    async function checkUp(ontologyId: string) {
+      const { runId } = await runs.startRun(ontologyId, { tier: 'quick', trigger: 'manual', userId: null });
+      await runs.waitForIdle(runId);
+      const run = await prisma.ontologyDoctorRun.findUniqueOrThrow({ where: { id: runId }, include: { findings: true } });
+      expect(run).toMatchObject({ status: 'completed', errorCode: null });
+      const layers = run.layers as unknown as Array<{ layer: string; status: string; checked: number; notes?: string[] }>;
+      return {
+        layer: layers.find((l) => l.layer === 'business_ontology')!,
+        findings: run.findings.filter((f) => f.layer === 'business_ontology').map((f) => [f.code, (f.subject as { key: string }).key]).sort(),
+      };
+    }
+
+    async function builtOntology(): Promise<string> {
+      const id = await newOntology();
+      await prisma.ontology.update({ where: { id }, data: { sourceModelHash: hashSemanticModel(doctorFixture().model) } });
+      for (const concept of CONCEPTS) await writer.createConcept(id, concept, null as unknown as string);
+      return id;
+    }
+
+    it('merges the check into the business ontology layer', async () => {
+      const id = await builtOntology();
+      expect(await checkUp(id)).toEqual({ layer: expect.objectContaining({ status: 'ok', checked: 2 }), findings: [] });
+
+      await cypher("MATCH (f:Field {ontologyId: $ontologyId, datasetName: 'customers', name: 'email'}) DETACH DELETE f", id);
+      await cypher("MATCH (c:Concept {ontologyId: $ontologyId, name: 'Customer'}) DETACH DELETE c", id);
+      expect(await checkUp(id)).toEqual({
+        layer: expect.objectContaining({ status: 'issues', checked: 2 }),
+        findings: [
+          ['graph_out_of_sync', 'graph:business'],
+          ['graph_out_of_sync', 'graph:physical'],
+        ],
+      });
+    });
+
+    it('skips the business part of a stale projection, and all of an out-of-date graph', async () => {
+      const id = await builtOntology();
+      await cypher('MATCH (n) WHERE n.ontologyId = $ontologyId DETACH DELETE n', id);
+
+      await prisma.ontologyBusinessModel.update({ where: { ontologyId: id }, data: { projectionStale: true } });
+      expect(await checkUp(id)).toEqual({
+        layer: expect.objectContaining({ status: 'issues', checked: 1, notes: ['graph_check_skipped'] }),
+        findings: [
+          ['graph_out_of_sync', 'graph:physical'],
+          ['projection_stale', 'ontology'],
+        ],
+      });
+
+      await prisma.ontologyBusinessModel.update({ where: { ontologyId: id }, data: { projectionStale: false } });
+      await prisma.ontology.update({ where: { id }, data: { sourceModelHash: 'sha256:older' } });
+      expect(await checkUp(id)).toEqual({
+        layer: expect.objectContaining({ status: 'issues', checked: 0, notes: ['graph_check_skipped'] }),
+        findings: [['ontology_out_of_date', 'ontology']],
+      });
+    });
+
+    it('completes with an inconclusive layer when the graph cannot be read', async () => {
+      const id = await builtOntology();
+      const refused = graphService({ 'neo4j.password': 'not-the-password' });
+      jest.spyOn(refused, 'verifyConnectivity').mockResolvedValue(undefined);
+      await refused.onModuleInit();
+      graphOfApp = refused;
+      try {
+        expect(await checkUp(id)).toEqual({
+          layer: expect.objectContaining({ status: 'inconclusive', checked: 0 }),
+          findings: [['graph_unreachable', 'graph']],
+        });
+      } finally {
+        graphOfApp = neoGraph;
+        await refused.onModuleDestroy();
+      }
+    });
   });
 });
