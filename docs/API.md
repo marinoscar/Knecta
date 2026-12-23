@@ -3079,6 +3079,39 @@ Start a check-up in the background. **Permission:** `ontologies:write`
 
 **Response (200):** the finding, plus `folded` (the findings it explains), `domain` (of its first concept) and `resolved`: `{ verifiedQueries: [{ id, question }], concepts: [{ name, domain }] }`, read at request time; what was deleted since is left out. 404 run or finding not found.
 
+#### GET /ontologies/{id}/doctor/runs/{runId}/export
+Download a completed check-up. **Permission:** `ontologies:read`. 20 exports per user per minute.
+
+**Query:** `format` = `json` (default) or `md`.
+
+**Response (200):** an attachment, `ontology-doctor-<ontology-slug>-<date>.json` or `.md`, not in the `{ data }` envelope. The JSON is the versioned document `knecta.doctor.report/v1` ([JSON Schema](specs/schemas/doctor-report-v1.schema.json)) with every finding of the run, folded ones included. The Markdown is the same report as text, by business concept.
+
+```json
+{
+  "schema": "knecta.doctor.report/v1",
+  "ontology": { "id": "uuid", "name": "Commercial operations" },
+  "run": { "id": "uuid", "tier": "quick", "trigger": "manual", "checkedAt": "2026-12-23T06:12:00.000Z", "durationMs": 41000 },
+  "verdict": "needs_treatment",
+  "counts": { "breaking": 1, "degraded": 0, "inconclusive": 0, "info": 0 },
+  "layers": [{ "layer": "warehouse", "status": "issues", "checked": 12, "notes": [], "openFindings": { "breaking": 1, "degraded": 0, "inconclusive": 0, "info": 0 } }],
+  "findings": [
+    {
+      "id": "uuid", "fingerprint": "<64 hex>", "code": "column_removed", "severity": "breaking", "layer": "warehouse",
+      "subject": { "kind": "column", "key": "customers.region_code", "dataset": "customers", "field": "region_code", "source": "public.customers" },
+      "concepts": ["Customer"], "firstSeenAt": "2026-12-23T06:12:00.000Z",
+      "causedBy": null, "carriedFromRunId": null, "carriedFromCheckedAt": null, "acknowledged": null,
+      "affects": { "fields": [{ "key": "customers.region", "name": "region" }], "relationships": [], "metrics": [], "concepts": [], "verifiedQueries": [{ "key": "uuid" }], "valueIndexFields": [] },
+      "evidence": { "fields": ["region"], "storedType": "text", "renameCandidates": ["sales_region"] },
+      "treatment": { "action": "none", "params": {}, "alternatives": [] }
+    }
+  ]
+}
+```
+
+It holds ids, names, codes and counts only: a verified query by its id, a grant template with its `<role>` placeholder, never a data value or question text. Within v1 fields and codes may be added; ignore what you do not know. Audited `ontology.doctor_exported` (run id, format, finding count).
+
+**Error Cases:** 400 unknown format, 404 run not found, 409 `DOCTOR_NOT_COMPLETED` (the run is live, failed or was cancelled), 429 `TOO_MANY_REQUESTS` with `Retry-After`.
+
 ---
 
 ### Data Agent
@@ -4280,7 +4313,7 @@ Audit: `auth.password_sign_in_switched` (`enabled`, `previous`), when the value 
 | `INVALID_BENCHMARK` | 400 | Invalid benchmark body, unknown question or category, duplicate arm label, too many arms |
 | `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |
 | `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
-| `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, password sign-in, diagnostics download); see `Retry-After` |
+| `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, Ontology Doctor export, password sign-in, diagnostics download); see `Retry-After` |
 | `INVALID_CREDENTIALS` | 401 | Password sign-in failed (unknown email, wrong password, disabled user, not on the allowlist, no password set; one answer for all) |
 | `INVALID_CURRENT_PASSWORD` | 401 | The current password in `POST /auth/password/change` is wrong |
 | `REAUTH_REQUIRED` | 401 | A password change without the current password, from a session that signed in more than 10 minutes ago |
@@ -4311,6 +4344,7 @@ Audit: `auth.password_sign_in_switched` (`enabled`, `previous`), when the value 
 | `ONTOLOGY_BUILDING` | 409 | The ontology is being built (check-up start, ontology delete) |
 | `DOCTOR_RUNNING` | 409 | A check-up of the ontology is already queued or running |
 | `DOCTOR_NOT_LIVE` | 409 | The check-up has already ended (cancel) |
+| `DOCTOR_NOT_COMPLETED` | 409 | The check-up is live, failed or was cancelled, so it cannot be exported |
 
 ---
 
