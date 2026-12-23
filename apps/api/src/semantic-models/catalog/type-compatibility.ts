@@ -183,3 +183,18 @@ export function classifyTypeChange(from: ColumnType, to: ColumnType): TypeChange
   if (a.type.family === 'json' && b.type.family === 'json') return a.type.name === b.type.name ? 'compatible' : 'unknown';
   return a.type.family === b.type.family ? 'compatible' : 'breaking';
 }
+
+/**
+ * Whether the live type is the stored one under another name, so that nothing
+ * changed: `varchar(20)` and `character varying` of length 20. A stored type
+ * that states no length has none to compare: a bare `varchar` is any
+ * `character varying`.
+ */
+export function isSameType(stored: ColumnType, live: ColumnType): boolean {
+  if (classifyTypeChange(stored, live) !== 'compatible') return false;
+  if (classifyTypeChange(live, stored) === 'compatible') return true;
+  const a = readSide(stored);
+  const b = readSide(live);
+  if (!a || !b || a.stated) return false;
+  return (VARYING.has(a.name) && VARYING.has(b.name)) || (PADDED.has(a.name) && PADDED.has(b.name));
+}

@@ -571,7 +571,7 @@ The password policy and the lockout read the block through `PasswordSettingsServ
 
 ### Ontology Doctor (`ontologyDoctor`, epic #565)
 
-The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds the switches and limits of the Ontology Doctor, which checks an ontology against its warehouse, semantic model, business ontology and verified queries ([design record](../research/ontology-doctor.md), section 6.11). It was added by OD.2 (#570) together with the Doctor's tables. No check-up runs on it yet: the Meaning column says what each key controls, and the later issues of the epic apply it.
+The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds the switches and limits of the Ontology Doctor, which checks an ontology against its warehouse, semantic model, business ontology and verified queries ([design record](../research/ontology-doctor.md), section 6.11). The quick check-up uses `enabled`, `quick.timeoutSeconds`, `retention.runsPerOntology` and `renameSuggestion.enabled` ([specification](ONTOLOGY-DOCTOR.md)). The `schedule` and `full` keys are accepted and stored, and nothing reads them yet.
 
 | Key | Default | Range | Meaning |
 |-----|---------|-------|---------|
