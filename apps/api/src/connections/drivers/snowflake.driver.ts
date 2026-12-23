@@ -12,8 +12,10 @@ import {
   SampleDataResult,
   ColumnStatsResult,
   ColumnValueOverlapResult,
+  QueryColumn,
   QueryResult,
   QueryValidationResult,
+  SessionOptions,
   WarehouseSession,
 } from './driver.interface';
 import { validateReadOnly } from './read-only-sql';
@@ -34,7 +36,7 @@ export type SnowflakeConnection = {
 };
 
 export type SnowflakeStatement = {
-  getColumns(): Array<{ getName(): string }>;
+  getColumns(): Array<{ getName(): string; getType?(): string }>;
   getNumRows?(): number;
   streamRows?(options?: { start?: number; end?: number }): NodeJS.ReadableStream & {
     destroy?(error?: Error): void;
@@ -623,9 +625,14 @@ export class SnowflakeDriver implements DiscoveryDriver {
     }
   }
 
-  async openSession(params: ConnectionParams): Promise<WarehouseSession> {
+  async openSession(params: ConnectionParams, options: SessionOptions = {}): Promise<WarehouseSession> {
     const connection = await this.createConnection(params);
-    const session = new SnowflakeSession(connection);
+    const asked = options.statementTimeoutMs;
+    const seconds =
+      typeof asked === 'number' && Number.isFinite(asked)
+        ? Math.min(3600, Math.max(1, Math.ceil(asked / 1000)))
+        : SNOWFLAKE_STATEMENT_TIMEOUT_SECONDS;
+    const session = new SnowflakeSession(connection, seconds);
     try {
       await session.setUp();
     } catch (error) {
@@ -652,10 +659,36 @@ export class SnowflakeDriver implements DiscoveryDriver {
 export class SnowflakeSession implements WarehouseSession {
   private closed = false;
 
-  constructor(private readonly connection: SnowflakeConnection) {}
+  constructor(
+    private readonly connection: SnowflakeConnection,
+    private readonly timeoutSeconds: number = SNOWFLAKE_STATEMENT_TIMEOUT_SECONDS,
+  ) {}
 
   async setUp(): Promise<void> {
-    await this.run(`ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = ${SNOWFLAKE_STATEMENT_TIMEOUT_SECONDS}`);
+    await this.run(`ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = ${this.timeoutSeconds}`);
+  }
+
+  /**
+   * The result columns of a statement with Snowflake's column types (`text`,
+   * `fixed`, `timestamp_ntz`), read from the statement's metadata (#669). The
+   * caller passes a statement that returns no row; no row is read. A column
+   * whose type the SDK does not give is `unknown`. Snowflake does not say
+   * which table a column comes from.
+   */
+  async describe(sql: string): Promise<QueryColumn[]> {
+    validateReadOnly(sql, { dialect: 'snowflake' });
+    const stmt = await new Promise<SnowflakeStatement>((resolve, reject) => {
+      this.connection.execute({
+        sqlText: sql,
+        parameters: { MULTI_STATEMENT_COUNT: 1 },
+        streamResult: true,
+        complete: (err, statement) => (err ? reject(err) : resolve(statement)),
+      });
+    });
+    return stmt.getColumns().map((col) => {
+      const type = typeof col.getType === 'function' ? col.getType() : undefined;
+      return { name: col.getName(), dataType: typeof type === 'string' && type ? type.toLowerCase() : 'unknown' };
+    });
   }
 
   async query(sql: string, maxRows: number): Promise<QueryResult> {

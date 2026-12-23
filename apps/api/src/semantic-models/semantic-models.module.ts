@@ -35,6 +35,8 @@ import { DraftsService } from './drafts/drafts.service';
 import { AuthoringTablesController } from './authoring-tables/authoring-tables.controller';
 import { AuthoringTablesService } from './authoring-tables/authoring-tables.service';
 import { SemanticModelSourcesService } from './sources/semantic-model-sources.service';
+import { DatasetQueryTestController } from './dataset-queries/dataset-query-test.controller';
+import { DatasetQueryTestService } from './dataset-queries/dataset-query-test.service';
 import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
 import { DatasetQueryDraftController } from './dataset-queries/dataset-query-draft.controller';
 import { DatasetQueryDraftService } from './dataset-queries/dataset-query-draft.service';
@@ -56,6 +58,7 @@ import { DatasetQueryDraftService } from './dataset-queries/dataset-query-draft.
     DraftsController,
     AuthoringTablesController,
     DatasetQueryDraftController,
+    DatasetQueryTestController,
   ],
   providers: [
     SemanticModelsService,
@@ -75,6 +78,7 @@ import { DatasetQueryDraftService } from './dataset-queries/dataset-query-draft.
     SuggestionsService,
     DraftsService,
     AuthoringTablesService,
+    DatasetQueryTestService,
     TimeFlagFixService,
     SemanticModelSourcesService,
     DatasetQueryDraftService,

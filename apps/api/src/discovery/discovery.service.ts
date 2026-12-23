@@ -13,6 +13,7 @@ import {
   ConnectionParams,
   QueryResult,
   QueryValidationResult,
+  SessionOptions,
   TableAccess,
   WarehouseSession,
 } from '../connections/drivers';
@@ -156,6 +157,35 @@ export class DiscoveryService {
     const driver = getDiscoveryDriver(dbType);
     if (!driver.listTableAccess) return null;
     return driver.listTableAccess(params, database, tables);
+  }
+
+  /**
+   * Whether the connection's login may change any of the tables (#669): true,
+   * false, or null when the engine cannot answer from its catalog. It speaks
+   * of these tables only. Read-only catalog query.
+   */
+  async canWriteTables(
+    connectionId: string,
+    database: string,
+    tables: readonly { schema: string; table: string }[],
+  ): Promise<boolean | null> {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    const driver = getDiscoveryDriver(dbType);
+    if (!driver.canWriteTables) return null;
+    return driver.canWriteTables(params, database, tables);
+  }
+
+  /**
+   * Opens a read-only session of its own, outside the pool, with the caller's
+   * statement time limit (#669: the test of a dataset query, whose limit is a
+   * setting; a pooled session keeps the fixed limit of agent SQL). Every
+   * statement the session takes goes through the read-only validator of the
+   * driver first. The caller closes it. Nothing about a statement is logged.
+   */
+  async openReadOnlySession(connectionId: string, databaseName: string | undefined, options: SessionOptions): Promise<WarehouseSession> {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    if (databaseName) params.databaseName = databaseName;
+    return getDiscoveryDriver(dbType).openSession(params, options);
   }
 
   /**

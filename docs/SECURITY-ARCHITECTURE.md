@@ -1491,6 +1491,20 @@ The row cap (500 rows) is applied at the warehouse by each driver (cursor or str
 
 **Pooled sessions.** `WarehouseConnectionPool` keeps sessions open between agent queries. A pooled session holds decrypted credentials in memory only, as any live connection does. Credentials and SQL are never logged. Updating or deleting a connection evicts its sessions. Details: `docs/specs/DATABASE-CONNECTIONS.md`, "Agent queries: dry run, row cap and connection pool".
 
+### Dataset query test (#669)
+
+A dataset query is SQL a person wrote, or later an AI drafted, that Knecta runs on a customer warehouse. `POST /api/semantic-models/:id/dataset-queries/test` (`semantic_models:write`, 20 per user per minute) is the only route that runs one so far. Its layers:
+
+1. **Rules before any connection.** `checkDatasetQuery` (`apps/api/src/semantic-models/sources/dataset-query.ts`): one `SELECT` or `WITH … SELECT` that parses, no write or lock, only schema-qualified tables of the model's sources, no file and no function in `FROM` other than `generate_series` and `unnest`. A refused query opens no connection. Each statement also passes `validateReadOnly`.
+2. **Read-only session where the engine offers one.** PostgreSQL only. Snowflake and file connections (DuckDB) offer none, and the response says so (`readOnlySession: not_offered`), never "in place". `write_refused` reports a write that the session or the validator stopped after the rules passed it.
+3. **The login.** On PostgreSQL Knecta checks whether the login may insert, update, delete or truncate the tables the query reads (`readOnlyLogin`). It is reported, not enforced, and speaks only of table-level privileges on those tables. Elsewhere `unknown`. Use a read-only role: it is the layer that stops every side effect.
+
+Each of the three statements of a test has a time limit and returns at most `testRowLimit` rows. **On a file connection the limit does not stop the statement** (measured on `duckdb` 1.4.4): the call fails and the session takes no further statement, but the statement runs to its natural end, holding its threads and memory (`DUCKDB_THREADS`, `DUCKDB_MEMORY_LIMIT`) ([#686](https://github.com/marinoscar/knecta/issues/686)). Values of columns whose name matches `dataAgent.valueIndex.denyPatterns` are hidden, at any depth of a nested value with its column; an aliased column is not. **Known limit, awaiting the owner's decision (asked 2026-12-23):** where a default pattern joins words it allows no space or hyphen, so names such as `E-Mail` or `Full Name` are not matched, here or in the value index, which shares the patterns.
+
+A database's error message is read for an unknown column's name only when its error code means undefined column (PostgreSQL `42703`, Snowflake `000904`), or, on an engine without codes, when the message starts in the engine's own form; only a name the query itself holds is returned. Any other failure is `query_failed` with the engine's code.
+
+**Never logged or audited:** the query text, a row or value, and the database's error message. The response holds no database message either. Logs and the audit event `semantic_model.dataset_query_tested` hold ids, codes, counts and duration. Nothing is stored.
+
 ### Verified queries
 
 A verified query is a saved question and SQL pair that the Data Agent shows to the model as an example for later questions on the same ontology. It changes answers for everyone who uses the ontology, so it is a trusted input and is controlled accordingly:
