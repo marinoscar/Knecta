@@ -30,13 +30,11 @@ const OTHER_NAMES: Record<string, string> = {
   'ontologies/business/business-validator.ts': 'a dataset.field reference',
   'ontologies/utils/graph-v2.util.ts': 'a name in a metric expression',
   'ontologies/verified-queries/verified-query-match.ts': 'a name in SQL',
-  'semantic-models/agent/nodes/profile-tables.ts': "a table name of the run's selection",
   'semantic-models/agent/nodes/verify-model.ts': 'an element key',
   'semantic-models/agent/profile/table-profile.ts': "a table name of the run's selection",
   'semantic-models/authoring-tables/authoring-tables.service.ts': 'the table name of the request',
   'semantic-models/elements/element-document.ts': 'an element key',
   'semantic-models/elements/semantic-model-elements.service.ts': 'an element key',
-  'semantic-models/regeneration/regeneration.service.ts': "a table name of the run's selection",
   'semantic-models/sources/run-selection.ts': "a table name of the run's selection",
   'settings/system-settings/system-settings.service.ts': 'the path of a setting',
 };

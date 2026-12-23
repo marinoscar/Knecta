@@ -284,21 +284,19 @@ describe('Semantic model runs over sources (#638)', () => {
 
     afterEach(() => jest.restoreAllMocks());
 
-    it('refuses a run over two sources with 422 JSON, fails it, and reads no warehouse or model', async () => {
-      const created = await post({ name: 'n', selection: [ref(connection(), 'a'), ref(connection(), 'b')] }).expect(201);
+    it('hands a run over two sources to the agent with its whole selection (#644), once', async () => {
+      const selection = [ref(connection(), 'a'), ref(connection(), 'b')];
+      const created = await post({ name: 'n', selection }).expect(201);
       const id = created.body.data.id;
 
-      const response = await stream(id).expect(422);
+      const response = await stream(id).expect(200);
 
-      expect(response.headers['content-type']).toContain('application/json');
-      expect(response.body.code).toBe('MULTI_SOURCE_NOT_SUPPORTED');
-      expect(runs.get(id).status).toBe('failed');
-      expect(runs.get(id).errorMessage).toMatch(/^MULTI_SOURCE_NOT_SUPPORTED: The run reads 2 sources/);
-      expect(createAgentGraph).not.toHaveBeenCalled();
+      expect(response.headers['content-type']).toContain('text/event-stream');
+      expect(createAgentGraph.mock.calls[0].slice(0, 3)).toEqual([selection, userId, id]);
 
       const again = await stream(id).expect(409);
       expect(again.body.code).toBe('RUN_ALREADY_EXECUTING');
-      expect(createAgentGraph).not.toHaveBeenCalled();
+      expect(createAgentGraph).toHaveBeenCalledTimes(1);
     });
 
     it.each([
@@ -314,12 +312,9 @@ describe('Semantic model runs over sources (#638)', () => {
 
       expect(response.headers['content-type']).toContain('text/event-stream');
       expect(createAgentGraph).toHaveBeenCalledTimes(1);
-      expect(createAgentGraph.mock.calls[0].slice(0, 6)).toEqual([
-        id,
+      expect(createAgentGraph.mock.calls[0].slice(0, 3)).toEqual([
+        [ref(id, 'ventas', 'orders'), ref(id, 'ventas', 'customers')],
         userId,
-        'ventas',
-        ['public'],
-        ['public.orders', 'public.customers'],
         runId,
       ]);
     });

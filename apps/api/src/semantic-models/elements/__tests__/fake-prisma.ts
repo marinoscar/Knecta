@@ -144,6 +144,7 @@ export function createFakePrisma() {
   const elements: Row[] = [];
   const runs: Row[] = [];
   const audits: Row[] = [];
+  const sources: Row[] = [];
   const contextParts: Row[] = [];
   const modelTable = table(models, () => ({ modelVersion: 1 }));
   /** The `contextParts` relation of a selected model, in position order. */
@@ -165,6 +166,7 @@ export function createFakePrisma() {
     elements,
     runs,
     audits,
+    sources,
     contextParts,
     semanticModel: { ...modelTable, findUnique: withParts(modelTable.findUnique), findFirst: withParts(modelTable.findFirst) },
     semanticModelContextPart: table(
@@ -189,14 +191,15 @@ export function createFakePrisma() {
       }),
       (a, b) => a.semanticModelId === b.semanticModelId && a.kind === b.kind && a.key === b.key,
     ),
+    semanticModelSource: table(sources, () => ({ databaseName: null, connection: { name: 'Shop', dbType: 'postgresql' } })),
     semanticModelRun: table(runs, () => ({})),
     auditEvent: table(audits, () => ({})),
     $transaction: async (fn: (tx: any) => Promise<unknown>) => {
-      const snapshot = [models, elements, runs, audits, contextParts].map((t) => t.map((r) => ({ ...r })));
+      const snapshot = [models, elements, runs, audits, contextParts, sources].map((t) => t.map((r) => ({ ...r })));
       try {
         return await fn(fake);
       } catch (e) {
-        [models, elements, runs, audits, contextParts].forEach((t, i) => t.splice(0, t.length, ...snapshot[i]));
+        [models, elements, runs, audits, contextParts, sources].forEach((t, i) => t.splice(0, t.length, ...snapshot[i]));
         throw e;
       }
     },

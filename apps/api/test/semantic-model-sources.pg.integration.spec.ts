@@ -14,6 +14,7 @@ import { createFreshDatabase, describeSourcesPg, dropDatabase, migrateDatabase, 
 import { createPersistNode } from '../src/semantic-models/agent/nodes/persist-model';
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
 import { newModelSources } from '../src/semantic-models/sources/source-rows';
+import { loadRunScope } from '../src/semantic-models/sources/run-sources';
 import { runSelectionColumns } from '../src/semantic-models/sources/run-selection';
 import { SemanticModelSourcesService } from '../src/semantic-models/sources/semantic-model-sources.service';
 import { findConnectionUse, removeConnection } from '../src/connections/connection-removal';
@@ -87,10 +88,9 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
   });
 
   describe('storing a generated model', () => {
-    const state = (connectionId: string, runId: string, name: string): any => ({
+    const state = async (connectionId: string, runId: string, name: string): Promise<any> => ({
       runId,
-      connectionId,
-      databaseName: 'ventas',
+      ...(await loadRunScope(prisma, [{ connectionId, database: 'ventas', schema: 'public', table: 'orders' }])),
       userId,
       modelName: name,
       selectedTables: ['public.orders'],
@@ -100,8 +100,8 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
       datasets: [],
       phases: [],
     });
-    const persist = (connectionId: string, runId: string, name: string) =>
-      createPersistNode(asPrisma())(state(connectionId, runId, name));
+    const persist = async (connectionId: string, runId: string, name: string) =>
+      createPersistNode(asPrisma())(await state(connectionId, runId, name));
     const nothingStored = async (name: string, connectionId: string) => {
       expect(await prisma.semanticModel.count({ where: { name } })).toBe(0);
       expect(await prisma.semanticModelSource.count({ where: { connectionId } })).toBe(0);
