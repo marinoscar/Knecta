@@ -154,8 +154,9 @@ export function runVerifiedQueryChecks({ model, databaseName, catalog, index, qu
   if (!catalog?.engineSupported || !catalog.connectionAvailable) {
     return checkResult('verified_queries', findings, {
       checked: 0,
-      incomplete: true,
-      notes: [`queries_catalog_unread:${active.length}`],
+      // Without an active query there is nothing to compare, so nothing is left out
+      incomplete: active.length > 0,
+      notes: active.length > 0 ? [`queries_catalog_unread:${active.length}`] : [],
     });
   }
 

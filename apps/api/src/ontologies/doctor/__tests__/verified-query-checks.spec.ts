@@ -235,6 +235,14 @@ describe('runVerifiedQueryChecks', () => {
         checked: 0,
         notes: ['queries_catalog_unread:2'],
       });
+
+      // Nothing active: nothing was left out
+      const none = checkInput([]);
+      vary(none);
+      expect(runVerifiedQueryChecks(none).layer).toEqual({ layer: 'verified_queries', status: 'ok', checked: 0 });
+      const disabled = checkInput([], { rows: [{ id: 'q3', status: 'disabled', hasValidationError: false }] });
+      vary(disabled);
+      expect(runVerifiedQueryChecks(disabled).layer).toEqual({ layer: 'verified_queries', status: 'ok', checked: 0 });
     });
 
     it('SQL that cannot be read gives no finding: queries_sql_unread', () => {
