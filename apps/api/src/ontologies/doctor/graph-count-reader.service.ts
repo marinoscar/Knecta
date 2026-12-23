@@ -15,7 +15,7 @@ export type GraphCountResult =
   | { reachable: false; reason: GraphUnreachableReason };
 
 /**
- * One row per label. Read-only; every statement starts at a label with its
+ * One row per label that has nodes. Read-only; every statement starts at a label with its
  * `ontologyId`, which has a range index, and counts the relationships from the
  * nodes found: as a pattern of their own they were planned as a scan of the
  * datasets of every ontology. No USING INDEX hint, unlike the projection's
@@ -60,7 +60,11 @@ export class GraphCountReader {
       session = this.neoGraph.getSession();
       const query = session.executeRead((tx) => tx.run(GRAPH_COUNT_CYPHER, { ontologyId }), { timeout: timeoutMs });
       const { records } = await orAborted(query, signal ? AbortSignal.any([signal, deadline]) : deadline);
-      const counts: { physical: GraphCounts; business: GraphCounts } = { physical: {}, business: {} };
+      // A label without nodes gives no row
+      const counts: { physical: GraphCounts; business: GraphCounts } = {
+        physical: { Dataset: 0, Field: 0, Metric: 0, OntologyMeta: 0, HAS_FIELD: 0, RELATES_TO: 0, USES: 0 },
+        business: { Concept: 0, ConceptRelationship: 0 },
+      };
       for (const record of records) {
         const part = counts[record.get('part') as 'physical' | 'business'];
         for (const [name, count] of Object.entries(record.get('counts') as Record<string, Integer>)) part[name] = neo4j.integer.toNumber(count);

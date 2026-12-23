@@ -14,8 +14,13 @@ export interface GraphCheckInput {
   expected: {
     /** From `expectedPhysicalCounts`; null when the stored model cannot be read as a graph. */
     physical: GraphCounts | null;
-    /** From PostgreSQL. Only the labels given here are compared, e.g. `{ Concept: 12 }`; 0 for an ontology without concepts. */
-    business: GraphCounts;
+    /**
+     * Row counts in PostgreSQL: `Concept` = `ontology_concepts`, `ConceptRelationship` =
+     * `ontology_concept_relationships` of its concepts; both 0 for an ontology without
+     * concepts. Read them, with the stale flag, next to the actual counts, so that an
+     * edit during the run is not a difference.
+     */
+    business: { Concept: number; ConceptRelationship: number };
   };
   /** Not looked at when `outOfDate`, so it need not be read then. */
   actual: GraphCountResult | null;
