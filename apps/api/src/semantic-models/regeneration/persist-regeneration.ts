@@ -217,9 +217,14 @@ export function createRegenerationPersistNode(prisma: PrismaService) {
               data: { ...extra, evidence: { ...evidence, regeneration: { status, runId } } as Prisma.InputJsonValue },
             });
           };
+          // #563: a regenerated metric carries its check, for when a person applies it
+          const checkOf = (p: { kind: string; key: string }) => {
+            const o = p.kind === 'metric' ? (state.metricOutcomes ?? []).find((x) => x.kept && x.name === p.key) : undefined;
+            return o ? { check: { checkStatus: o.checkStatus, reasonCode: o.reasonCode ?? null, evidence: o.evidence } } : {};
+          };
           for (const p of merge.proposals) {
             await flag(elementId(p.kind, p.key), 'proposal', {
-              proposal: { ...p, source: 'regeneration', runId } as unknown as Prisma.InputJsonValue,
+              proposal: { ...p, ...checkOf(p), source: 'regeneration', runId } as unknown as Prisma.InputJsonValue,
             });
           }
           // A kept element the run produced unchanged has no open proposal from an earlier run

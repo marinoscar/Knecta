@@ -17,6 +17,7 @@ export type SemanticModelPhaseModelMap = Partial<Record<SemanticModelPhaseKey, B
  * - `verify_model` runs the reviewer call over the assembled model → `verifier` (SMQ.9)
  * - `repair_model` proposes the single repair pass → `repair` (SMQ.9)
  * - `propose_metrics` proposes the model's business metrics → `metrics` (SMQ.8)
+ * - `check_metrics` repairs, in one call, metrics the warehouse refused → `metrics` (#563)
  * - `validate_model` is the node name before SMQ.9 (kept for traces of older runs)
  * - `suggest_domains` groups the datasets into business domains → `domains` (SMQ.19)
  */
@@ -27,6 +28,7 @@ export const NODE_PHASES: Readonly<Record<string, SemanticModelPhaseKey>> = {
   repair_model: 'repair',
   validate_model: 'verifier',
   propose_metrics: 'metrics',
+  check_metrics: 'metrics',
   suggest_domains: 'domains',
 };
 

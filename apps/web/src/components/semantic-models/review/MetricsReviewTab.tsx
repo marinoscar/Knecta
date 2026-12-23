@@ -8,7 +8,9 @@
  *
  * Writes (`semantic_models:write` only) send `If-Match` with the model
  * version: Accept and Reject one metric, "Accept all that passed" and
- * "Delete rejected" (each behind `useConfirm` with the count), and Edit.
+ * "Delete rejected" (each behind `useConfirm` with the count), Edit, and
+ * "Check again" (#563, `POST /elements/:id/recheck`), which updates the
+ * formula, the evidence and the status in place.
  * A 409 for a stale version says so and offers Reload.
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -39,6 +41,7 @@ import {
   bulkElements,
   isStaleVersion,
   listElements,
+  recheckElement,
   reviewElement,
   writeErrorMessage,
   STALE_VERSION_MESSAGE,
@@ -53,7 +56,7 @@ import { CodeText, decisionMessage, ReviewStatusChip } from './ReviewParts';
 import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
 import { MetricPanel, metricScope } from './MetricPanel';
 import { MetricEditDialog } from './MetricEditDialog';
-import { metricEvidenceText } from './metricEvidence';
+import { metricEvidenceText, recheckMessage } from './metricEvidence';
 import { findMetric } from './metricDocument';
 
 export type MetricFilter = 'all' | 'needs_review' | 'rejected_by_checks' | 'accepted';
@@ -101,8 +104,10 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
   const [reloadKey, setReloadKey] = useState(0);
   const [selected, setSelected] = useState<ModelElement | null>(null);
   const [busy, setBusy] = useState(false);
+  /** The id of the metric whose checks are running again. */
+  const [recheckingId, setRecheckingId] = useState<string | null>(null);
   const [writeError, setWriteError] = useState<{ message: string; stale: boolean } | null>(null);
-  const [toast, setToast] = useState<{ text: string; severity: 'success' | 'info' } | null>(null);
+  const [toast, setToast] = useState<{ text: string; severity: 'success' | 'info' | 'warning' } | null>(null);
   const [editing, setEditing] = useState(false);
   const [yamlOpen, setYamlOpen] = useState(false);
   const request = useRef(0);
@@ -162,6 +167,24 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
       failWrite(err);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const recheck = async (metric: ModelElement) => {
+    setRecheckingId(metric.id);
+    try {
+      const { element } = await recheckElement(modelId, metric.id, modelVersion);
+      // In place at once; then the filtered list, the counts and the model version follow
+      setSelected((s) => (s && s.id === element.id ? element : s));
+      setData((d) => (d ? { ...d, items: d.items.map((i) => (i.id === element.id ? element : i)) } : d));
+      setToast(recheckMessage(metric, element));
+      setWriteError(null);
+      setReloadKey((k) => k + 1);
+      onChanged();
+    } catch (err) {
+      failWrite(err);
+    } finally {
+      setRecheckingId(null);
     }
   };
 
@@ -293,12 +316,14 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
     <MetricPanel
       metric={selected}
       canWrite={canWrite}
-      busy={busy}
+      busy={busy || recheckingId !== null}
+      rechecking={recheckingId === selected.id}
       headingId={panelHeadingId}
       onAccept={() => void decide(selected, 'accepted')}
       onReject={() => void decide(selected, 'rejected')}
       onReopen={() => void decide(selected, 'needs_review')}
       onEdit={() => setEditing(true)}
+      onRecheck={() => void recheck(selected)}
       onViewYaml={() => setYamlOpen(true)}
       onClose={() => setSelected(null)}
       proposalSlot={
@@ -354,10 +379,10 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
         </ToggleButtonGroup>
         {canWrite && (
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, '& .MuiButton-root': { minHeight: 44 } }}>
-            <Button variant="contained" onClick={() => void acceptAllPassed()} disabled={busy}>
+            <Button variant="contained" onClick={() => void acceptAllPassed()} disabled={busy || recheckingId !== null}>
               Accept all that passed
             </Button>
-            <Button variant="outlined" color="error" onClick={() => void deleteRejected()} disabled={busy || (counts?.rejected ?? 0) === 0}>
+            <Button variant="outlined" color="error" onClick={() => void deleteRejected()} disabled={busy || recheckingId !== null || (counts?.rejected ?? 0) === 0}>
               Delete rejected
             </Button>
           </Box>

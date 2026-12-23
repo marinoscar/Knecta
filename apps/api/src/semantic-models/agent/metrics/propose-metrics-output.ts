@@ -14,7 +14,7 @@ export const ProposedMetricSchema = z.object({
     .string()
     .min(1)
     .max(MAX_EXPRESSION_LENGTH)
-    .describe('One ANSI SQL aggregate expression using fully qualified dataset.field names'),
+    .describe('One SQL aggregate expression that the source database runs, using fully qualified dataset.field names; no FILTER clause'),
   description: z.string().max(2000).nullable().describe('What the metric measures; for a ratio, the numerator and the denominator'),
   question: z.string().min(1).max(500).describe('The business question this metric answers'),
   datasets: z.array(z.string()).describe('Names of the datasets the expression uses'),

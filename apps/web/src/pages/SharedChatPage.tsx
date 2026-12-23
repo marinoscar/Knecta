@@ -18,7 +18,6 @@ import {
   ChevronRight,
   AccessTime,
   CheckCircle,
-  Cancel,
   RadioButtonUnchecked,
   Loop,
   Error as ErrorIcon,
@@ -26,7 +25,8 @@ import {
 import { ChatMessage } from '../components/data-agent/ChatMessage';
 import { getSharedChat } from '../services/api';
 import type { SharedChatData, DataChatMessage, ChartSpec, SharedLlmTrace, MessageResearchMetadata } from '../types';
-import { VERIFICATION_STATUS_DISPLAY, verificationStatusOf } from '../components/data-agent/verificationStatus';
+import { verificationMessageDisplay } from '../components/data-agent/verificationStatus';
+import { VerificationChecks } from '../components/data-agent/VerificationChecks';
 
 // Helper to format duration in ms
 function formatDuration(ms: number): string {
@@ -553,31 +553,11 @@ function InsightsPanel({ message, traces, onClose }: InsightsPanelProps) {
               </Typography>
               <Chip
                 size="small"
-                label={VERIFICATION_STATUS_DISPLAY[verificationStatusOf(verificationReport)!].panelLabel}
-                color={VERIFICATION_STATUS_DISPLAY[verificationStatusOf(verificationReport)!].color}
+                label={verificationMessageDisplay(verificationReport)!.panelLabel}
+                color={verificationMessageDisplay(verificationReport)!.color}
               />
             </Box>
-            <Box>
-              {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-              {verificationReport.checks?.map((check: any, idx: number) => (
-                <Box
-                  key={idx}
-                  sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, py: 0.5 }}
-                >
-                  {check.passed ? (
-                    <CheckCircle sx={{ fontSize: 16, color: 'success.main', mt: 0.25 }} />
-                  ) : (
-                    <Cancel sx={{ fontSize: 16, color: 'warning.main', mt: 0.25 }} />
-                  )}
-                  <Box sx={{ flex: 1 }}>
-                    <Typography variant="body2">{check.name}</Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      {check.message}
-                    </Typography>
-                  </Box>
-                </Box>
-              ))}
-            </Box>
+            <VerificationChecks checks={verificationReport.checks} />
           </Box>
         </>
       )}

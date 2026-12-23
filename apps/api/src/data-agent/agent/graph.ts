@@ -227,7 +227,7 @@ export function createDataPathNodes(deps: DataAgentGraphDeps, options: DataPathN
       ? createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool, guards.requirementsCheck.enabled, deps.research.dependencyContext)
       : createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool, guards.requirementsCheck.enabled),
     executor: executorNode(),
-    verifier: createVerifierNode(m.verifier, sandboxService, emit, tracer, webSearchTool),
+    verifier: createVerifierNode(m.verifier, sandboxService, emit, tracer, webSearchTool, guards.metricConformance?.enabled ?? true),
     explainer: createExplainerNode(m.explainer, sandboxService, emit, tracer, webSearchTool, {
       answerNumbers: guards.answerNumbers.enabled,
       // Metric conformance guard and the "Definitions used" block (DA4.4)

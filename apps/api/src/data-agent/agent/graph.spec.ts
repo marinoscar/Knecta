@@ -277,6 +277,7 @@ describe('buildDataAgentGraph', () => {
         mockEmit,
         mockTracer,
         null,
+        true, // dataAgent.guards.metricConformance.enabled (default on): reported as a code check (#564)
       );
     });
 

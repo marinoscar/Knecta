@@ -6,7 +6,9 @@
  * failed read is a warning.
  *
  * The snapshots in `__snapshots__/business-terms-absent.spec.ts.snap` were
- * recorded on the code before BO.13 (epic branch at BO.6) and must not change.
+ * recorded on the code before BO.13 (epic branch at BO.6) and must not change
+ * because of the business layer. The planner's rule on acceptance checks was
+ * updated in #564.
  */
 import * as yaml from 'js-yaml';
 import { GroundingService } from '../../../ontologies/grounding/grounding.service';

@@ -1,3 +1,5 @@
+import { buildSemanticContextSection } from '../../data-agent/agent/prompts/metrics.prompt';
+import { exportToOssie03 } from '../../semantic-models/agent/osi/ossie-03/export-0.3';
 import {
   expressionsByDialect,
   extractSynonyms,
@@ -102,5 +104,43 @@ describe('graph-v2.util', () => {
     it('returns [] when nothing matches', () => {
       expect(resolveMetricDatasets(['SUM(unknown_col)', ''], datasets)).toEqual([]);
     });
+  });
+});
+
+describe('a stored FILTER metric when it is read (#563)', () => {
+  const FILTERED = "SUM(orders.amount) FILTER (WHERE orders.status = 'paid')";
+  const PORTABLE = "SUM(CASE WHEN orders.status = 'paid' THEN orders.amount END)";
+
+  it('pickExpression returns the portable form and leaves what is stored', () => {
+    for (const dialect of ['SNOWFLAKE', 'ANSI_SQL', 'DATABRICKS']) {
+      const stored = { ANSI_SQL: FILTERED, SNOWFLAKE: FILTERED };
+      expect(pickExpression(stored, dialect)).toBe(PORTABLE);
+      expect(stored).toEqual({ ANSI_SQL: FILTERED, SNOWFLAKE: FILTERED });
+    }
+  });
+
+  it('the metrics prompt section has no FILTER', () => {
+    const metric = { name: 'paid_revenue', description: '', expressions: { ANSI_SQL: FILTERED }, synonyms: [], aiContext: '', datasets: ['orders'], unresolved: false };
+    for (const mode of ['any', 'all'] as const) {
+      const text = buildSemanticContextSection({ metrics: [metric], modelContext: null }, ['orders'], 'snowflake', mode);
+      expect(text).toContain(PORTABLE);
+      expect(text).not.toMatch(/FILTER \(/);
+    }
+    expect(metric.expressions.ANSI_SQL).toBe(FILTERED);
+  });
+
+  it('an export keeps the stored text', () => {
+    const doc = {
+      semantic_model: [
+        {
+          name: 'shop',
+          datasets: [{ name: 'orders', source: 'db.public.orders', fields: [] }],
+          metrics: [{ name: 'paid_revenue', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: FILTERED }] } }],
+        },
+      ],
+    };
+    const before = JSON.stringify(doc);
+    expect(JSON.stringify(exportToOssie03(doc).document)).toContain(FILTERED);
+    expect(JSON.stringify(doc)).toBe(before);
   });
 });

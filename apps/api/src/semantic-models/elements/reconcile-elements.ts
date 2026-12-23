@@ -1,5 +1,5 @@
 import { knectaValue } from '../agent/osi/knecta-extensions';
-import { DocElement, ElementKind, elementId, extractElements } from './element-document';
+import { DocElement, ElementKind, elementId, extractElements, stableJson } from './element-document';
 
 /**
  * SMQ.5: the one function that keeps the element rows in step with the Ossie
@@ -23,6 +23,9 @@ import { DocElement, ElementKind, elementId, extractElements } from './element-d
  * - With `markEdits`, a relationship whose join changed (datasets, columns or
  *   cardinality) is also `joinEdited` (SMQ.13): its proof no longer applies,
  *   so it reads `not_checked` until the proof is run again.
+ * - With `markEdits`, a metric whose formula changed, or that came back into
+ *   the document by an edit, is also `formulaEdited` (#563): its checks no
+ *   longer apply, so it reads `not_checked` until they run again.
  */
 
 export interface ReconcileRow {
@@ -40,12 +43,17 @@ export interface ReconcilePlan {
   edited: string[];
   /** Relationship rows whose join changed: their proof no longer applies. */
   joinEdited: string[];
+  /** Metric rows whose formula changed or was put back by an edit: their checks no longer apply. */
+  formulaEdited: string[];
 }
 
 /** What a relationship joins: datasets, columns and cardinality. */
 function joinOf(e: DocElement): string {
   return `${e.signature}|${String(knectaValue(e.fragment, 'cardinality') ?? '')}`;
 }
+
+/** The formula of a metric in every dialect. */
+const formulaOf = (e: DocElement): string => stableJson(e.fragment.expression ?? null);
 
 export interface ReconcileInput {
   previous: unknown | null;
@@ -55,7 +63,7 @@ export interface ReconcileInput {
 }
 
 export function planReconcile({ previous, next, rows, markEdits = false }: ReconcileInput): ReconcilePlan {
-  const plan: ReconcilePlan = { create: [], remove: [], rename: [], reinstate: [], edited: [], joinEdited: [] };
+  const plan: ReconcilePlan = { create: [], remove: [], rename: [], reinstate: [], edited: [], joinEdited: [], formulaEdited: [] };
   const nextEls = extractElements(next);
   const prevEls = previous ? extractElements(previous) : [];
   const nextById = new Map(nextEls.map((e) => [elementId(e.kind, e.key), e]));
@@ -93,6 +101,8 @@ export function planReconcile({ previous, next, rows, markEdits = false }: Recon
         renamedRows.add(row.id);
         renamedTo.add(elementId(news[0].kind, news[0].key));
         if (markEdits) plan.edited.push(row.id);
+        // A rename pairs on the formula in lower case: a literal can still differ
+        if (markEdits && kind === 'metric' && formulaOf(olds[0]) !== formulaOf(news[0])) plan.formulaEdited.push(row.id);
       }
     }
   }
@@ -106,17 +116,19 @@ export function planReconcile({ previous, next, rows, markEdits = false }: Recon
     if (!now) continue;
     if (!r.inModel) {
       plan.reinstate.push(r.id);
+      if (markEdits && r.kind === 'metric') plan.formulaEdited.push(r.id);
       continue;
     }
     if (markEdits && previous) {
       const before = prevById.get(id);
       if (before && before.content !== now.content) plan.edited.push(r.id);
       if (before && r.kind === 'relationship' && joinOf(before) !== joinOf(now)) plan.joinEdited.push(r.id);
+      if (before && r.kind === 'metric' && formulaOf(before) !== formulaOf(now)) plan.formulaEdited.push(r.id);
     }
   }
   return plan;
 }
 
 export function isEmptyPlan(p: ReconcilePlan): boolean {
-  return !p.create.length && !p.remove.length && !p.rename.length && !p.reinstate.length && !p.edited.length && !p.joinEdited.length;
+  return !p.create.length && !p.remove.length && !p.rename.length && !p.reinstate.length && !p.edited.length && !p.joinEdited.length && !p.formulaEdited.length;
 }

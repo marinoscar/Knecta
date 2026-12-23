@@ -144,7 +144,7 @@ export function RejectedByChecks({ modelId, isLatest, report }: { modelId: strin
       )}
       {fromElements && count > 0 && (
         <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1 }}>
-          {`${n(count)} in all. They are kept out of the model; accept one on its tab to restore it.`}
+          {`${n(count)} in all. They are kept out of the model; accept one on its tab to restore it. A metric that does not run on the data source must pass a new check first.`}
         </Typography>
       )}
     </Paper>

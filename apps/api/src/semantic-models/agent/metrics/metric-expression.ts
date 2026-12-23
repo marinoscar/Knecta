@@ -107,6 +107,24 @@ export class MetricParseError extends Error {
 interface Token {
   k: 'word' | 'qid' | 'str' | 'num' | 'op';
   v: string;
+  /** Where the token stands in the text (`end` exclusive). */
+  start: number;
+  end: number;
+}
+
+/** Where one `FN(args) FILTER (WHERE condition)` stands in the text (ends exclusive). */
+export interface FilteredCall {
+  name: string;
+  /** Number of arguments; `COUNT(*)` has one, the star. */
+  args: number;
+  star: boolean;
+  /** From the first argument (after DISTINCT or ALL) to the end of the last. */
+  argStart: number;
+  argEnd: number;
+  conditionStart: number;
+  conditionEnd: number;
+  /** After the closing parenthesis of the filter. */
+  end: number;
 }
 
 function tokenize(text: string): Token[] {
@@ -137,7 +155,7 @@ function tokenize(text: string): Token[] {
         v += text[j];
         j += 1;
       }
-      out.push({ k: 'str', v });
+      out.push({ k: 'str', v, start: i, end: j + 1 });
       i = j + 1;
       continue;
     }
@@ -158,30 +176,30 @@ function tokenize(text: string): Token[] {
         j += 1;
       }
       if (!v) throw new MetricParseError('empty_identifier');
-      out.push({ k: 'qid', v });
+      out.push({ k: 'qid', v, start: i, end: j + 1 });
       i = j + 1;
       continue;
     }
     const num = /^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/.exec(text.slice(i));
     if (num) {
-      out.push({ k: 'num', v: num[0] });
+      out.push({ k: 'num', v: num[0], start: i, end: i + num[0].length });
       i += num[0].length;
       continue;
     }
     const word = /^[A-Za-z_][A-Za-z0-9_$]*/.exec(text.slice(i));
     if (word) {
-      out.push({ k: 'word', v: word[0] });
+      out.push({ k: 'word', v: word[0], start: i, end: i + word[0].length });
       i += word[0].length;
       continue;
     }
     const two = text.slice(i, i + 2);
     if (['::', '<=', '>=', '<>', '!=', '||'].includes(two)) {
-      out.push({ k: 'op', v: two });
+      out.push({ k: 'op', v: two, start: i, end: i + 2 });
       i += 2;
       continue;
     }
     if ('(),.+-*/%=<>'.includes(c)) {
-      out.push({ k: 'op', v: c });
+      out.push({ k: 'op', v: c, start: i, end: i + 1 });
       i += 1;
       continue;
     }
@@ -192,6 +210,8 @@ function tokenize(text: string): Token[] {
 
 class Parser {
   private i = 0;
+  /** Every call with a FILTER clause, in the order they end. */
+  readonly filtered: FilteredCall[] = [];
   constructor(private readonly toks: Token[]) {}
 
   private peek(offset = 0): Token | undefined {
@@ -387,22 +407,37 @@ class Parser {
     if (this.isWord('select') || this.isWord('with')) throw new MetricParseError('subquery_not_allowed');
     let distinct = false;
     const args: MetricAst[] = [];
+    let argStart = this.peek()?.start ?? 0;
     if (this.isOp('*') && this.isOp(')', 1)) {
       this.i += 1;
       args.push({ t: 'star' });
     } else if (!this.isOp(')')) {
       distinct = this.eatWord('distinct');
       if (!distinct) this.eatWord('all');
+      argStart = this.peek()?.start ?? argStart;
       args.push(this.or());
       while (this.eatOp(',')) args.push(this.or());
     }
+    const argEnd = this.toks[this.i - 1].end;
     this.expectOp(')');
     let filter: MetricAst | undefined;
     if (this.isWord('filter') && this.isOp('(', 1)) {
       this.i += 2;
       this.expectWord('where');
+      const conditionStart = this.peek()?.start ?? 0;
       filter = this.or();
+      const conditionEnd = this.toks[this.i - 1].end;
       this.expectOp(')');
+      this.filtered.push({
+        name,
+        args: args.length,
+        star: args[0]?.t === 'star',
+        argStart,
+        argEnd,
+        conditionStart,
+        conditionEnd,
+        end: this.toks[this.i - 1].end,
+      });
     }
     if (this.isWord('over')) throw new MetricParseError('window_not_allowed');
     if (this.isWord('within')) throw new MetricParseError('ordered_set_not_allowed');
@@ -482,10 +517,16 @@ function checkStructure(n: MetricAst, insideAggregate: boolean): void {
  * (never the text) when it is not one aggregate expression.
  */
 export function parseMetricExpression(text: string): MetricAst {
-  const ast = new Parser(tokenize(String(text ?? ''))).parse();
+  return parseMetricWithFilters(text).ast;
+}
+
+/** `parseMetricExpression`, with where each FILTER clause stands in the text (#563). */
+export function parseMetricWithFilters(text: string): { ast: MetricAst; filtered: FilteredCall[] } {
+  const parser = new Parser(tokenize(String(text ?? '')));
+  const ast = parser.parse();
   if (aggregatesOf(ast).length === 0) throw new MetricParseError('no_aggregate');
   checkStructure(ast, false);
-  return ast;
+  return { ast, filtered: parser.filtered };
 }
 
 /** Parse without throwing. */

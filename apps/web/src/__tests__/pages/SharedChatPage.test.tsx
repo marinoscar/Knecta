@@ -177,6 +177,33 @@ describe('SharedChatPage', () => {
       expect(receipt).toHaveTextContent('“Total revenue”');
     });
 
+    it('shows a check that could not be decided as "Could not check" (#564)', async () => {
+      vi.mocked(api.getSharedChat).mockResolvedValue({
+        ...mockSharedChat,
+        messages: [
+          mockSharedChat.messages[0],
+          {
+            ...mockSharedChat.messages[1],
+            metadata: {
+              ...mockSharedChat.messages[1].metadata,
+              verificationReport: {
+                status: 'inconclusive',
+                passed: false,
+                checks: [
+                  { name: 'grain', passed: true, message: '', outcome: 'ok' },
+                  { name: 'distinct ids', passed: false, message: 'no ids in the rows', outcome: 'not_checked' },
+                ],
+              },
+            },
+          },
+        ],
+      });
+      render(<SharedChatPage />, { wrapperOptions: { route: '/share/abc123def456' } });
+      expect(await screen.findByText('Could not check')).toBeInTheDocument();
+      // The message chip and the panel chip agree
+      expect(screen.getAllByText('Partly verified')).toHaveLength(2);
+    });
+
     it('shows neither on a shared answer without them', async () => {
       vi.mocked(api.getSharedChat).mockResolvedValue(mockSharedChat);
       render(<SharedChatPage />, { wrapperOptions: { route: '/share/abc123def456' } });

@@ -430,4 +430,154 @@ describe('MetricsReviewTab', () => {
       restore();
     }
   });
+
+  describe('metrics that do not run on the data source (#563)', () => {
+    const REASON = 'This formula does not run on the data source, so it cannot be used. Check it again, or regenerate its dataset.';
+    const BROKEN = 'COUNT(*) FILTER (WHERE orders.amount > 0)';
+    const broken = metric({
+      id: 'm-3',
+      key: 'paid_orders',
+      name: 'paid_orders',
+      summary: { expression: BROKEN },
+      reviewStatus: 'rejected',
+      checkStatus: 'failed',
+      reasonCode: 'dry_run_failed',
+      inModel: false,
+      evidence: { checks: checks({ dry_run: 'failed' }), dryRun: { outcome: 'failed', reason: 'query_failed' } },
+    });
+    const fixed = metric({
+      ...broken,
+      summary: { expression: 'COUNT(CASE WHEN orders.amount > 0 THEN 1 END)' },
+      checkStatus: 'passed',
+      reasonCode: null,
+      evidence: { checks: checks(), dryRun: { outcome: 'passed', rows: 1, ms: 12 }, repaired: true },
+    });
+
+    async function openPanel(user: ReturnType<typeof userEvent.setup>, name = 'paid_orders') {
+      await user.click(await screen.findByText(name));
+      return screen.findByRole('complementary');
+    }
+
+    it('disables Accept and Reopen of a rejected one, with the reason in the panel', async () => {
+      const user = userEvent.setup();
+      serveList([broken]);
+      renderTab();
+      const panel = await openPanel(user);
+      expect(within(panel).getByRole('note', { name: 'This metric does not run' })).toHaveTextContent(REASON);
+      for (const name of ['Accept', 'Reopen']) {
+        const button = within(panel).getByRole('button', { name });
+        expect(button).toBeDisabled();
+        expect(button).toHaveAccessibleDescription(expect.stringContaining(REASON));
+      }
+      expect(within(panel).getByRole('button', { name: 'Check again' })).toBeEnabled();
+    });
+
+    it('warns about an accepted one that is in the model; Reject and Reopen stay available', async () => {
+      const user = userEvent.setup();
+      serveList([{ ...broken, reviewStatus: 'accepted', inModel: true }]);
+      renderTab();
+      const panel = await openPanel(user);
+      const note = within(panel).getByRole('note', { name: 'This metric does not run' });
+      expect(note).toHaveTextContent('it is in the model');
+      expect(note).toHaveTextContent('Edit it and check it again, or reject it.');
+      expect(within(panel).getByRole('button', { name: 'Edit' })).toBeEnabled();
+      expect(note).toHaveTextContent('Check again also converts syntax the data source does not support');
+      for (const name of ['Reject', 'Reopen', 'Check again']) expect(within(panel).getByRole('button', { name })).toBeEnabled();
+    });
+
+    it('checks again with If-Match, shows progress, then updates the panel, the list and the model', async () => {
+      const user = userEvent.setup();
+      serveList([broken]);
+      let ifMatch: string | null = null;
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      server.use(
+        http.post('*/api/semantic-models/:id/elements/:elementId/recheck', async ({ request, params }) => {
+          expect(params.elementId).toBe('m-3');
+          ifMatch = request.headers.get('if-match');
+          await gate;
+          serveList([fixed]);
+          return HttpResponse.json({ data: { element: fixed, modelVersion: VERSION + 1 } });
+        }),
+      );
+      const { onChanged } = renderTab();
+      const panel = await openPanel(user);
+      await user.click(within(panel).getByRole('button', { name: 'Check again' }));
+      expect(await within(panel).findByRole('button', { name: 'Checking…' })).toBeDisabled();
+      expect(onChanged).not.toHaveBeenCalled();
+      release();
+
+      expect(await screen.findByText('paid_orders passed its checks and runs on the data source. Formula corrected for the data source.')).toBeInTheDocument();
+      expect(ifMatch).toBe('"7"');
+      expect(within(panel).getByText('COUNT(CASE WHEN orders.amount > 0 THEN 1 END)')).toBeInTheDocument();
+      expect(within(panel).queryByRole('note')).not.toBeInTheDocument();
+      expect(within(panel).getByRole('button', { name: 'Accept' })).toBeEnabled();
+      expect(within(table()).getByText('Passed 8 of 8 checks. Dry run returned one value. Formula corrected for the data source.')).toBeInTheDocument();
+      expect(onChanged).toHaveBeenCalled();
+    });
+
+    it.each([
+      ['still fails', broken, 'paid_orders still does not run on the data source.'],
+      [
+        'could not run',
+        { ...broken, checkStatus: 'inconclusive' as const, reasonCode: 'dry_run_unavailable', evidence: {} },
+        'The check of paid_orders could not run. No warehouse connection was available for the dry run, so the result was not checked.',
+      ],
+      [
+        'could not run its dry run and the earlier failure stands',
+        { ...broken, evidence: { checks: checks({ dry_run: 'inconclusive' }), dryRun: { outcome: 'inconclusive', reason: 'dry_run_disabled' }, earlierDryRunFailed: true } },
+        'The check of paid_orders could not run now. The dry run is switched off, so the result was not checked. Its earlier dry run failed, so it still cannot be used.',
+      ],
+      [
+        'could not run for a reason that was not recorded',
+        { ...broken, evidence: { earlierDryRunFailed: true } },
+        'The check of paid_orders could not run now. Its earlier dry run failed, so it still cannot be used.',
+      ],
+      [
+        'failed before the dry run and the earlier failure stands',
+        { ...broken, evidence: { checks: checks({ columns_exist: 'failed', dry_run: 'not_run' }), missingColumns: ['orders.amt'], earlierDryRunFailed: true } },
+        'paid_orders did not pass. A column it names does not exist: orders.amt. Its earlier dry run failed, so it still cannot be used.',
+      ],
+    ])('says when the check %s', async (_name, after, text) => {
+      const user = userEvent.setup();
+      serveList([broken]);
+      server.use(http.post('*/api/semantic-models/:id/elements/:elementId/recheck', () => HttpResponse.json({ data: { element: after, modelVersion: VERSION } })));
+      renderTab();
+      const panel = await openPanel(user);
+      await user.click(within(panel).getByRole('button', { name: 'Check again' }));
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      // Blocked while the row still says the formula does not run
+      if (after.reasonCode === 'dry_run_failed') expect(within(panel).getByRole('button', { name: 'Accept' })).toBeDisabled();
+    });
+
+    it('offers no Check again without semantic_models:write', async () => {
+      const user = userEvent.setup();
+      serveList([broken]);
+      renderTab({ canWrite: false });
+      const panel = await openPanel(user);
+      expect(within(panel).queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument();
+      expect(within(panel).queryByRole('note', { name: 'This metric does not run' })).not.toBeInTheDocument();
+    });
+
+    const refuse = (keys: string[]) => () =>
+      HttpResponse.json({ code: 'METRIC_DOES_NOT_RUN', message: 'refused', details: { keys } }, { status: 409 });
+
+    it('says why the API refused to accept one metric', async () => {
+      const user = userEvent.setup();
+      server.use(http.patch('*/api/semantic-models/:id/elements/:elementId', refuse(['total_revenue'])));
+      renderTab();
+      await user.click(within(await openPanel(user, 'total_revenue')).getByRole('button', { name: 'Accept' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('The formula of total_revenue does not run on the data source');
+    });
+
+    it('names the metrics when the API refuses a bulk accept', async () => {
+      const user = userEvent.setup();
+      server.use(http.post('*/api/semantic-models/:id/elements/bulk', refuse(['paid_orders', 'open_orders'])));
+      renderTab();
+      await screen.findByText('total_revenue');
+      await user.click(screen.getByRole('button', { name: 'Accept all that passed' }));
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Accept 1' }));
+      expect(await screen.findByText(/The formulas of paid_orders, open_orders do not run on the data source/)).toBeInTheDocument();
+    });
+  });
 });

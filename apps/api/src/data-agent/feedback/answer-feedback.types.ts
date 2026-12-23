@@ -164,7 +164,7 @@ export function evidenceSummary(metadata: unknown): AnswerEvidenceSummary | null
       grain: typeof ev.grain === 'string' ? ev.grain : null,
       verification,
       findings: (Array.isArray(ev.checks) ? ev.checks : [])
-        .filter((c: any) => c && c.outcome !== 'ok' && c.outcome !== 'not_applicable' && typeof c.name === 'string')
+        .filter((c: any) => c && !['ok', 'passed', 'not_applicable'].includes(c.outcome) && typeof c.name === 'string')
         .map((c: any) => c.name as string),
     };
   }

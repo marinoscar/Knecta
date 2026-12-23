@@ -29,7 +29,7 @@ export interface SyncOptions {
 
 export interface SyncResult {
   plan: ReconcilePlan;
-  counts: { created: number; removed: number; renamed: number; reinstated: number; edited: number; joinEdited: number };
+  counts: { created: number; removed: number; renamed: number; reinstated: number; edited: number; joinEdited: number; formulaEdited: number };
 }
 
 export async function syncElements(
@@ -59,6 +59,7 @@ export async function syncElements(
       reinstated: plan.reinstate.length,
       edited: plan.edited.length,
       joinEdited: plan.joinEdited.length,
+      formulaEdited: plan.formulaEdited.length,
     },
   };
 }
@@ -102,6 +103,13 @@ export async function applyReconcilePlan(
     await db.semanticModelElement.updateMany({
       where: { semanticModelId, id: { in: ids } },
       data: { checkStatus: 'not_checked', reasonCode: null, evidence: { joinEdited: true } },
+    });
+  }
+  for (const ids of chunked(plan.formulaEdited)) {
+    // #563: an edited formula is not checked until "Check again" runs
+    await db.semanticModelElement.updateMany({
+      where: { semanticModelId, id: { in: ids } },
+      data: { checkStatus: 'not_checked', reasonCode: null, evidence: { formulaEdited: true } },
     });
   }
   for (const part of chunked(plan.create, CREATE_CHUNK_SIZE)) {

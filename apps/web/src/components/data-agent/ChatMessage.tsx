@@ -10,7 +10,7 @@ import type { DataChatMessage } from '../../types';
 import { getDataTableComponents } from './DataTable';
 import { ClarificationCard } from './ClarificationCard';
 import { ChartRenderer } from './ChartRenderer';
-import { VERIFICATION_STATUS_DISPLAY, verificationStatusOf } from './verificationStatus';
+import { verificationMessageDisplay } from './verificationStatus';
 import { verifiedQueryLabelOf } from './verifiedQuery';
 import { StatusChip } from '../../ui';
 import { AnswerFeedback } from './AnswerFeedback';
@@ -484,8 +484,8 @@ export function ChatMessage({
             {message.status === 'complete' && message.metadata?.verificationReport && (
               <Box sx={{ mt: 1, pt: 1, borderTop: 1, borderColor: 'divider' }}>
                 <Chip
-                  label={VERIFICATION_STATUS_DISPLAY[verificationStatusOf(message.metadata.verificationReport)!].messageLabel}
-                  color={VERIFICATION_STATUS_DISPLAY[verificationStatusOf(message.metadata.verificationReport)!].color}
+                  label={verificationMessageDisplay(message.metadata.verificationReport)!.label}
+                  color={verificationMessageDisplay(message.metadata.verificationReport)!.color}
                   size="small"
                   variant="outlined"
                   sx={{ mr: 1 }}

@@ -291,6 +291,7 @@ describe('redactBundle (#516)', () => {
     meta.caveats = [
       `Verification found issues: ${llm}`,
       `The results were not verified: verification could not be completed (${llm}).`,
+      `Some checks could not be made from the results, so they do not confirm the answer: ${llm}.`,
     ];
     meta.research = {
       report: {

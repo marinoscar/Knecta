@@ -5,20 +5,26 @@ import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { parseModelVersion } from './semantic-model-elements.service';
 import { RelationshipRecheckService } from './relationship-recheck.service';
+import { MetricRecheckService } from './metric-recheck.service';
 
-/** SMQ.13 (#321): run the proof of one relationship again. */
+/** SMQ.13 (#321): run the proof of one relationship again; #563: or the checks of one metric. */
 @ApiTags('Semantic Models')
 @Controller('semantic-models/:id/elements')
 export class RelationshipRecheckController {
-  constructor(private readonly service: RelationshipRecheckService) {}
+  constructor(
+    private readonly service: RelationshipRecheckService,
+    private readonly metrics: MetricRecheckService,
+  ) {}
 
   @Post(':elementId/recheck')
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
-    summary: 'Run the proof of one relationship again',
+    summary: 'Check one relationship or metric again',
     description:
-      'Runs the relationship proof (target unique, join probe, containment and orphans, better than a decoy column, dense integer guard) on the relationship as it is stored now, read-only against the warehouse. Updates the check status, reason code and evidence (counts and ratios only) and the cardinality in the Knecta extension; never moves the relationship in or out of the model and never changes a review decision. A statement that cannot run gives `inconclusive`. Requires `semantic_models:write`; audited `semantic_model.relationship_rechecked`.',
+      'For a relationship: runs the proof (target unique, join probe, containment and orphans, better than a decoy column, dense integer guard) on the relationship as it is stored now, read-only against the warehouse. Updates the check status, reason code and evidence (counts and ratios only) and the cardinality in the Knecta extension; never moves the relationship in or out of the model and never changes a review decision. A statement that cannot run gives `inconclusive`. ' +
+      'For a metric: rewrites the formula to its portable form (`AGG(x) FILTER (WHERE c)` to `AGG(CASE WHEN c THEN x END)`), runs the checks of generation, then a read-only dry run. Updates the check status, reason code and evidence (outcomes, names, counts and timings only), and stores the portable formula when that is what passed; never moves the metric in or out of the model and never changes a review decision. A recorded `dry_run_failed` is lifted only by a dry run that ran. ' +
+      'Requires `semantic_models:write`; audited `semantic_model.relationship_rechecked` or `semantic_model.metric_rechecked`.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'elementId', type: String, format: 'uuid' })
@@ -28,9 +34,9 @@ export class RelationshipRecheckController {
     description: 'The model version (`modelVersion`) the request is based on. 409 MODEL_VERSION_STALE when it is no longer current, 428 when absent.',
   })
   @ApiResponse({ status: 200, description: 'The element with its new evidence, and the new model version' })
-  @ApiResponse({ status: 400, description: 'NOT_A_RELATIONSHIP' })
+  @ApiResponse({ status: 400, description: 'NOT_A_RELATIONSHIP: the element is a dataset or a field' })
   @ApiResponse({ status: 404, description: 'Model or element not found' })
-  @ApiResponse({ status: 409, description: 'Stale model version, or the relationship is not in the document' })
+  @ApiResponse({ status: 409, description: 'Stale model version, or the element is not in the document' })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
   async recheck(
     @Param('id', ParseUUIDPipe) id: string,
@@ -38,6 +44,8 @@ export class RelationshipRecheckController {
     @Headers('if-match') ifMatch: string | undefined,
     @CurrentUser('id') userId: string,
   ) {
-    return this.service.recheck(id, elementId, parseModelVersion(ifMatch), userId);
+    const version = parseModelVersion(ifMatch);
+    if (await this.metrics.isMetric(id, elementId)) return this.metrics.recheck(id, elementId, version, userId);
+    return this.service.recheck(id, elementId, version, userId);
   }
 }

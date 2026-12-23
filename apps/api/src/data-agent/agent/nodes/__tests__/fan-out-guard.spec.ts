@@ -189,7 +189,7 @@ describe('Executor: structured result and reconcile query', () => {
 describe('Verifier: code checks route to the SQL Builder', () => {
   function verify(opts: { fanOut?: GroundedStep['fanOut']; rows: unknown[][]; reconcileRow?: unknown[]; planOverrides?: Partial<PlanArtifact>; stdout?: string }) {
     const llm = { invoke: jest.fn().mockResolvedValue({ content: 'print(1)' }) };
-    const sandbox = { executeCode: jest.fn().mockResolvedValue({ stdout: opts.stdout ?? '{"passed": true, "checks": []}', stderr: '', returnCode: 0, files: [] }) };
+    const sandbox = { executeCode: jest.fn().mockResolvedValue({ stdout: opts.stdout ?? '{"checks": [{"name": "Shipping totals", "outcome": "passed", "message": "ok"}]}', stderr: '', returnCode: 0, files: [] }) };
     const node = createVerifierNode(llm, sandbox as any, jest.fn(), tracer, null);
     const state = {
       plan: plan(opts.planOverrides),

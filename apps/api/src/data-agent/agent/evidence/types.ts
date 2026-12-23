@@ -25,7 +25,8 @@ export interface EvidenceMetric {
 /** Where a filter literal came from, when not from the model alone. */
 export type EvidenceFilterOrigin = 'value_index' | 'empty_result_repair';
 
-export type EvidenceCheckOutcome = 'ok' | 'finding' | 'failed' | 'inconclusive' | 'not_applicable';
+/** `passed` and `not_checked` come from the checks of the LLM-written Python (#564). */
+export type EvidenceCheckOutcome = 'ok' | 'passed' | 'finding' | 'failed' | 'inconclusive' | 'not_checked' | 'not_applicable';
 
 export interface EvidenceQuery {
   /** Id of the statement in `metadata.executedQueries` (DA4.20); `step-<stepId>` on answers stored before it. */

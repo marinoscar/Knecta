@@ -255,7 +255,7 @@ export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
   if (verification?.status === 'skipped') out.add('check_inconclusive', { phase: 'verifier', name: 'verification_skipped' });
   // Check names can be model text (acceptance checks): only their number is kept
   const inconclusiveChecks = (evidence: unknown) =>
-    list(rec(evidence)?.checks).filter((c) => rec(c)?.outcome === 'inconclusive').length;
+    list(rec(evidence)?.checks).filter((c) => ['inconclusive', 'not_checked'].includes(String(rec(c)?.outcome))).length;
   out.add('check_inconclusive', { name: 'evidence_check' }, inconclusiveChecks(m.evidence));
   out.add(
     'check_inconclusive',

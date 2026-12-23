@@ -19,7 +19,10 @@ describe('AgentService LLM settings (SMQ.3)', () => {
   let settings: any;
   let llmService: LlmService;
   let service: AgentService;
-  const prisma = { llmTrace: { create: jest.fn().mockResolvedValue({ id: 't' }) } };
+  const prisma = {
+    llmTrace: { create: jest.fn().mockResolvedValue({ id: 't' }) },
+    dataConnection: { findUnique: jest.fn().mockResolvedValue({ dbType: 'snowflake' }) },
+  };
 
   beforeEach(() => {
     jest.clearAllMocks();

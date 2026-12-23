@@ -10,7 +10,8 @@ import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
 import { buildResultCaveats, buildAnswerCheckCaveats, businessTermsCaveats, joinCheckCaveats, metricConformanceCaveats, sqlAnalysisReasonText } from '../utils/result-caveats';
 import { buildDataLineage } from '../sql/sql-lineage';
-import { buildEvidence, executedStatements, metricConformanceOutcome, metricUsage } from '../evidence/build-evidence';
+import { buildEvidence, conformanceEvidenceCheck, executedStatements, metricConformanceOutcome, metricUsage } from '../evidence/build-evidence';
+import { METRIC_CONFORMANCE_CHECK } from '../verification/metric-conformance-check';
 import type { MetricConformanceOutcome } from '../evidence/types';
 import { detectVerifiedQueryUsed } from '../utils/verified-query-label';
 import { SQL_GENERATION_FAILED } from './sql-builder.node';
@@ -433,13 +434,12 @@ export function createExplainerNode(
       let metricConformance: MetricConformanceOutcome | undefined;
       if (guardOptions.metricConformance) {
         const repairRequested = stepResults.flatMap((r) => r.metricRepair?.metrics ?? []);
-        metricConformance = metricConformanceOutcome(evidence, [...new Set(repairRequested)]);
+        // The Verifier's evaluation of the same statements when it made one (#564)
+        metricConformance = verificationReport?.metricConformance
+          ? { ...verificationReport.metricConformance, ...(repairRequested.length > 0 ? { repairRequested: [...new Set(repairRequested)] } : {}) }
+          : metricConformanceOutcome(evidence, [...new Set(repairRequested)]);
         caveats.push(...metricConformanceCaveats(metricConformance, stepResults));
-        evidence.checks.push({
-          name: 'metric_conformance',
-          outcome: !metricConformance.checked ? 'inconclusive' : metricConformance.adapted.length > 0 ? 'finding' : 'ok',
-          ...(metricConformance.reason ? { detail: sqlAnalysisReasonText(metricConformance.reason) } : {}),
-        });
+        if (!evidence.checks.some((c) => c.name === METRIC_CONFORMANCE_CHECK)) evidence.checks.push(conformanceEvidenceCheck(metricConformance));
         // Metric names and counts only: never an expression, the SQL or a literal
         logger.log(
           `metric_conformance checked=${metricConformance.checked} verbatim=${metricConformance.verbatim} ` +

@@ -23,6 +23,10 @@
  * Evidence holds check outcomes, `dataset.field` names, counts and timings:
  * never a warehouse value, the metric value, the expression or an error text
  * from the warehouse (it can quote a value).
+ *
+ * Every expression is first rewritten to its portable form (#563,
+ * `portable-expression.ts`), so the checks, the dry run and the stored metric
+ * all use the text that runs on every warehouse.
  */
 import type { OSIDataset, OSIMetric, OSIRelationship } from '../osi/types';
 import { knectaValue, readKnectaExtension, setKnectaValues } from '../osi/knecta-extensions';
@@ -39,6 +43,7 @@ import {
   normaliseMetricAst,
   tryParseMetricExpression,
 } from './metric-expression';
+import { portableMetricExpression } from './portable-expression';
 
 export const METRIC_CHECKS = [
   'parses',
@@ -121,6 +126,12 @@ export interface MetricEvidence {
     ms?: number;
   };
   renamedFrom?: string;
+  /**
+   * #563: `true` when the formula that passed is not the one that was written
+   * (portable form, or the repair); `false` when a repair was tried and the
+   * metric stays rejected.
+   */
+  repaired?: boolean;
 }
 
 export interface MetricOutcome {
@@ -142,12 +153,14 @@ export interface MetricCheckContext {
   relationships: OSIRelationship[];
   profiles: TableProfile[];
   foreignKeys?: ForeignKeyInfo[];
+  /** Dataset that an unqualified column belongs to (a metric declared on a dataset). */
+  defaultDataset?: string;
 }
 
-/** Result of one dry run, without any value. */
+/** Result of one dry run, without any value. `error` is for the repair prompt only: never store or log it. */
 export type MetricDryRunResult =
   | { ok: true; rows: number; firstValueNull: boolean; ms: number }
-  | { ok: false; stage: 'validate' | 'execute'; transient: boolean; ms: number };
+  | { ok: false; stage: 'validate' | 'execute'; transient: boolean; ms: number; error?: string };
 
 export type MetricDryRunner = (sql: string) => Promise<MetricDryRunResult>;
 
@@ -155,6 +168,12 @@ export interface CheckMetricsOptions {
   dryRunEnabled: boolean;
   /** Absent: the dry run is `inconclusive` (`dry_run_unavailable`). */
   dryRun?: MetricDryRunner;
+  /**
+   * Gets the warehouse error of a metric whose formula the warehouse refused
+   * (`query_failed`, not transient). In memory only: the text can quote a
+   * value, so it never enters an outcome, a log or the run report.
+   */
+  onQueryFailed?: (metricName: string, error: string) => void;
 }
 
 // ─── Model lookups ───────────────────────────────────────────────────────────
@@ -194,8 +213,9 @@ class ModelIndex {
 
   /** `[.., qualifier, column]` → dataset and field; null when it names no field. */
   resolve(parts: string[]): Resolved | null {
-    if (parts.length < 2) return null;
-    const ds = this.dataset(parts[parts.length - 2]);
+    const qualifier = parts.length < 2 ? this.ctx.defaultDataset : parts[parts.length - 2];
+    if (!qualifier) return null;
+    const ds = this.dataset(qualifier);
     if (!ds) return null;
     const column = lc(parts[parts.length - 1]);
     const field = (ds.fields ?? []).find((f) => lc(f?.name) === column);
@@ -267,6 +287,13 @@ function unwrap(n: MetricAst): MetricAst {
   if (n.t === 'un' && n.op === '-') return unwrap(n.e);
   if (n.t === 'fn' && !AGGREGATE_FUNCTIONS.has(n.name) && WRAPPERS.has(n.name) && n.args.length > 0) return unwrap(n.args[0]);
   return n;
+}
+
+/** The values an aggregate reads: the branches of a CASE, else the argument itself. */
+function valueNodes(n: MetricAst): MetricAst[] {
+  const u = unwrap(n);
+  if (u.t !== 'case') return [u];
+  return [...u.whens.map((w) => w.then), ...(u.else ? [u.else] : [])].flatMap(valueNodes);
 }
 
 const PLAIN_AGGREGATES = new Set(['sum', 'avg', 'min', 'max', 'count']);
@@ -401,15 +428,16 @@ export function checkMetricStatic(
   let codeFail: { field: string; basis: string } | null = null;
   for (const agg of aggregatesOf(ast)) {
     if (agg.name !== 'sum' && agg.name !== 'avg') continue;
-    const target = agg.args.length === 1 ? unwrap(agg.args[0]) : null;
-    if (target?.t !== 'col') continue;
-    const r = index.resolve(target.parts);
-    if (!r) continue;
-    const label = `${r.dataset.name}.${r.field}`;
-    const kb = index.keyBasis(r);
-    if (kb && !keyFail) keyFail = { field: label, basis: kb };
-    const cb = kb ? null : index.codeBasis(r);
-    if (cb && !codeFail) codeFail = { field: label, basis: cb };
+    for (const target of agg.args.length === 1 ? valueNodes(agg.args[0]) : []) {
+      if (target.t !== 'col') continue;
+      const r = index.resolve(target.parts);
+      if (!r) continue;
+      const label = `${r.dataset.name}.${r.field}`;
+      const kb = index.keyBasis(r);
+      if (kb && !keyFail) keyFail = { field: label, basis: kb };
+      const cb = kb ? null : index.codeBasis(r);
+      if (cb && !codeFail) codeFail = { field: label, basis: cb };
+    }
   }
   checks.not_key = keyFail ? 'failed' : 'passed';
   checks.not_code = codeFail ? 'failed' : 'passed';
@@ -455,6 +483,63 @@ export function checkMetricStatic(
 }
 
 /**
+ * The columns an expression uses, as sorted `dataset.field` (lower case), or
+ * null when it does not parse or names a column that is not in the model.
+ */
+export function resolvedColumns(expression: string, ctx: MetricCheckContext): string[] | null {
+  const parsed = tryParseMetricExpression(expression);
+  if ('error' in parsed) return null;
+  const index = new ModelIndex(ctx);
+  const out = new Set<string>();
+  for (const c of columnsOf(parsed.ast)) {
+    const r = index.resolve(c.parts);
+    if (!r) return null;
+    out.add(`${lc(r.dataset.name)}.${lc(r.field)}`);
+  }
+  return [...out].sort();
+}
+
+/**
+ * Check one metric: the portable form of its expression (#563), the static
+ * checks, then the dry run when they passed. `kept` holds the normalised
+ * expressions it may not repeat. The fragment holds the portable form.
+ */
+export async function checkMetric(
+  proposed: ProposedMetric,
+  ctx: MetricCheckContext,
+  opts: CheckMetricsOptions,
+  kept: ReadonlyMap<string, string> = new Map(),
+): Promise<MetricOutcome> {
+  const p = { ...proposed, expression: portableMetricExpression(proposed.expression) };
+  const metric = metricFragment(p);
+  const { evidence, reasonCode, normalised } = checkMetricStatic(p, ctx, kept);
+  const failed = (code: MetricReasonCode): MetricOutcome => ({
+    name: p.name, kept: false, checkStatus: 'failed', reasonCode: code, evidence, metric, normalised,
+  });
+  if (reasonCode) return failed(reasonCode);
+  const model = {
+    semantic_model: [{ name: 'check', datasets: ctx.datasets, relationships: ctx.relationships ?? [], metrics: [] }],
+  };
+  const dry = await runDryRun(model, metric, opts);
+  evidence.checks.dry_run = dry.outcome;
+  evidence.dryRun = dry;
+  if (dry.outcome === 'failed') {
+    return failed(dry.reason === 'returns_null' || dry.reason === 'no_rows' ? 'returns_null' : 'dry_run_failed');
+  }
+  const inconclusive = dry.outcome !== 'passed';
+  if (!inconclusive && p.expression !== proposed.expression) evidence.repaired = true;
+  return {
+    name: p.name,
+    kept: true,
+    checkStatus: inconclusive ? 'inconclusive' : 'passed',
+    ...(inconclusive ? { reasonCode: (dry.reason as DryRunInconclusiveReason) ?? 'dry_run_error' } : {}),
+    evidence,
+    metric,
+    normalised,
+  };
+}
+
+/**
  * Check every proposal in order. A metric is compared for duplicates with the
  * metrics kept before it. The dry run runs only after every other check passed.
  */
@@ -465,42 +550,10 @@ export async function checkMetrics(
 ): Promise<MetricOutcome[]> {
   const kept = new Map<string, string>();
   const out: MetricOutcome[] = [];
-  const model = {
-    semantic_model: [{ name: 'check', datasets: ctx.datasets, relationships: ctx.relationships ?? [], metrics: [] }],
-  };
   for (const p of proposals) {
-    const metric = metricFragment(p);
-    const { evidence, reasonCode, normalised } = checkMetricStatic(p, ctx, kept);
-    if (reasonCode) {
-      out.push({ name: p.name, kept: false, checkStatus: 'failed', reasonCode, evidence, metric, normalised });
-      continue;
-    }
-    const dry = await runDryRun(model, metric, opts);
-    evidence.checks.dry_run = dry.outcome;
-    evidence.dryRun = dry;
-    if (dry.outcome === 'failed') {
-      out.push({
-        name: p.name,
-        kept: false,
-        checkStatus: 'failed',
-        reasonCode: dry.reason === 'returns_null' || dry.reason === 'no_rows' ? 'returns_null' : 'dry_run_failed',
-        evidence,
-        metric,
-        normalised,
-      });
-      continue;
-    }
-    if (normalised) kept.set(normalised, p.name);
-    const inconclusive = dry.outcome !== 'passed';
-    out.push({
-      name: p.name,
-      kept: true,
-      checkStatus: inconclusive ? 'inconclusive' : 'passed',
-      ...(inconclusive ? { reasonCode: (dry.reason as DryRunInconclusiveReason) ?? 'dry_run_error' } : {}),
-      evidence,
-      metric,
-      normalised,
-    });
+    const outcome = await checkMetric(p, ctx, opts, kept);
+    if (outcome.kept && outcome.normalised) kept.set(outcome.normalised, outcome.name);
+    out.push(outcome);
   }
   return out;
 }
@@ -517,6 +570,7 @@ async function runDryRun(model: unknown, metric: OSIMetric, opts: CheckMetricsOp
     return { outcome: 'inconclusive', reason: 'dry_run_error' };
   }
   if (!res.ok) {
+    if (!res.transient && res.error) opts.onQueryFailed?.(metric.name, res.error);
     return res.transient
       ? { outcome: 'inconclusive', reason: 'dry_run_error', stage: res.stage, ms: res.ms }
       : { outcome: 'failed', reason: 'query_failed', stage: res.stage, ms: res.ms };
@@ -532,8 +586,9 @@ const TRANSIENT_ERROR = /time(d)?\s?out|timeout|canceling statement|cancelled|pe
 /**
  * The dry runner of a generation run: the metric SELECT goes through
  * `runValidatedQuery` (read-only validator, EXPLAIN dry run, then one row
- * pushed to the warehouse) and never around it. No repair: a metric
- * expression is never changed in code. Returns no value and no error text.
+ * pushed to the warehouse) and never around it. No repair here: `check_metrics`
+ * asks for one for all failed metrics together (`repair-metrics.ts`). Returns
+ * no value; the error text goes to the caller's memory only.
  */
 export function createValidatedMetricDryRunner(
   discoveryService: Pick<DiscoveryService, 'validateQuery' | 'executeQuery'>,
@@ -551,7 +606,7 @@ export function createValidatedMetricDryRunner(
       repair: async () => null,
     });
     const ms = Date.now() - started;
-    if (!outcome.ok) return { ok: false, stage: outcome.stage, transient: TRANSIENT_ERROR.test(outcome.error), ms };
+    if (!outcome.ok) return { ok: false, stage: outcome.stage, transient: TRANSIENT_ERROR.test(outcome.error), ms, error: outcome.error };
     const rows = outcome.result.rows ?? [];
     const first = rows[0] as unknown;
     const value = Array.isArray(first) ? first[0] : first && typeof first === 'object' ? Object.values(first as object)[0] : undefined;

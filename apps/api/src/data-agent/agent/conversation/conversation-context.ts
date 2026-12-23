@@ -15,6 +15,7 @@
  * follow-up prompt sections and for grounding.
  */
 import { TurnSummary, turnSummaryFromMetadata } from './turn-summary';
+import { portableMetricExpression } from '../../../semantic-models/agent/metrics/portable-expression';
 
 /** Default total budget of the conversation context, in estimated tokens. */
 export const DEFAULT_CONVERSATION_BUDGET_TOKENS = 6000;
@@ -215,7 +216,7 @@ function renderTurn(t: RenderedTurn, n: number): string {
   lines.push(`Datasets: ${list(s.datasets)}`);
   if (s.relationshipsUsed.length) lines.push(`Relationships used: ${list(s.relationshipsUsed)}`);
   if (s.metrics.length) lines.push(`Metrics: ${list(s.metrics)}`);
-  for (const m of s.metricDefinitions ?? []) lines.push(`Metric definition: ${m.name} = ${m.expression}`);
+  for (const m of s.metricDefinitions ?? []) lines.push(`Metric definition: ${m.name} = ${portableMetricExpression(m.expression)}`);
   lines.push(`Filters: ${list(s.filters)}`);
   lines.push(`Time window: ${s.timeWindow || 'none'}`);
   if (s.grain) lines.push(`Grain: ${s.grain}`);

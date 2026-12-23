@@ -1,3 +1,5 @@
+import type { VerificationCheck } from '../../types';
+
 /**
  * Verification status of a Data Agent answer.
  *
@@ -26,3 +28,24 @@ export const VERIFICATION_STATUS_DISPLAY: Record<
   skipped: { panelLabel: 'Skipped', messageLabel: 'Not verified', color: 'default' },
   inconclusive: { panelLabel: 'Inconclusive', messageLabel: 'Verification inconclusive', color: 'warning' },
 };
+
+/**
+ * The verification label and colour of an answer. An inconclusive report reads
+ * "Partly verified" when some checks passed and others could not be decided
+ * (#564); the colour stays that of inconclusive, never of verified. `label` is
+ * for the message, `panelLabel` for a chip under a "Verification" heading.
+ */
+export function verificationMessageDisplay(
+  report: { status?: VerificationStatus; passed: boolean; checks?: VerificationCheck[] } | null | undefined,
+): { label: string; panelLabel: string; color: ChipColor } | null {
+  const status = verificationStatusOf(report);
+  if (!status) return null;
+  const { messageLabel, panelLabel, color } = VERIFICATION_STATUS_DISPLAY[status];
+  const checks = report?.checks ?? [];
+  const partly =
+    status === 'inconclusive' &&
+    checks.some((c) => c.passed && c.outcome !== 'not_applicable') &&
+    checks.some((c) => c.outcome === 'not_checked');
+  if (partly) return { label: 'Partly verified', panelLabel: 'Partly verified', color };
+  return { label: messageLabel, panelLabel, color };
+}

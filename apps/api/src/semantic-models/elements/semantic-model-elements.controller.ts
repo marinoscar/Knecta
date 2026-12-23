@@ -65,14 +65,14 @@ export class SemanticModelElementsController {
   @ApiOperation({
     summary: 'Accept, reject or delete rejected elements, or add synonyms to fields, in bulk',
     description:
-      '`accept` with a filter and no ids takes elements still to review (`filter.reviewStatus`, default `needs_review`), never a rejected one, and by default only those whose checks passed (datasets and fields, which have no check: not failed); `includeFailedChecks: true` also takes failed and inconclusive ones. `filter.kind` is one kind or several; `filter.dataset` is a dataset with its fields (and metrics and relationships unless `kind` narrows it). `dryRun: true` (accept or reject) returns `counts` per kind and `excluded` without writing; If-Match is then optional, but a stale one is 409. The applied response carries the same `counts`. `reject` removes elements from the document and keeps them as proposals. `delete_rejected` deletes rejected proposals and never touches the document. All or nothing: 409 ELEMENT_REFERENCED lists the keys that use an element. `add_synonyms` (SMS.4) takes `items: [{ elementId, synonyms[] }]` (1-200 field elements, 1-10 synonyms each) and nothing else: it appends the synonyms to each field in one write, dropping any equal (case, spaces, underscores and hyphens ignored) to an existing synonym, the raw field name or an earlier one, and keeping at most 10 per field; changed fields are marked edited and keep their review status; the response adds `synonyms: { requested, added, duplicates, overCap }` and `fields: [{ elementId, key, added, synonyms }]`. 404 ELEMENT_NOT_FOUND, 400 NOT_A_FIELD, 409 ELEMENT_NOT_IN_MODEL (rejected or not in the document). Requires `semantic_models:write`; audited `semantic_model.element_reviewed` (ids, keys and counts; never a synonym).',
+      '`accept` with a filter and no ids takes elements still to review (`filter.reviewStatus`, default `needs_review`), never a rejected one, and by default only those whose checks passed (datasets and fields, which have no check: not failed); `includeFailedChecks: true` also takes failed and inconclusive ones, but never a metric that does not run on the data source (`dry_run_failed`): it is counted in `excluded.failedChecks`, and accepting one by id is 409 METRIC_DOES_NOT_RUN with `details.keys`, also on `dryRun`. `filter.kind` is one kind or several; `filter.dataset` is a dataset with its fields (and metrics and relationships unless `kind` narrows it). `dryRun: true` (accept or reject) returns `counts` per kind and `excluded` without writing; If-Match is then optional, but a stale one is 409. The applied response carries the same `counts`. `reject` removes elements from the document and keeps them as proposals. `delete_rejected` deletes rejected proposals and never touches the document. All or nothing: 409 ELEMENT_REFERENCED lists the keys that use an element. `add_synonyms` (SMS.4) takes `items: [{ elementId, synonyms[] }]` (1-200 field elements, 1-10 synonyms each) and nothing else: it appends the synonyms to each field in one write, dropping any equal (case, spaces, underscores and hyphens ignored) to an existing synonym, the raw field name or an earlier one, and keeping at most 10 per field; changed fields are marked edited and keep their review status; the response adds `synonyms: { requested, added, duplicates, overCap }` and `fields: [{ elementId, key, added, synonyms }]`. 404 ELEMENT_NOT_FOUND, 400 NOT_A_FIELD, 409 ELEMENT_NOT_IN_MODEL (rejected or not in the document). Requires `semantic_models:write`; audited `semantic_model.element_reviewed` (ids, keys and counts; never a synonym).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader(IF_MATCH)
   @ApiResponse({ status: 200, description: 'Changed count, keys, counts per kind, excluded counts and the new model version; with dryRun, the counts only; add_synonyms: changed, keys, counts, synonyms and fields' })
   @ApiResponse({ status: 400, description: 'Invalid body, or NOT_A_FIELD for add_synonyms' })
   @ApiResponse({ status: 404, description: 'Model not found, or ELEMENT_NOT_FOUND for add_synonyms' })
-  @ApiResponse({ status: 409, description: 'Stale model version, or a reference or parent conflict' })
+  @ApiResponse({ status: 409, description: 'Stale model version, a reference or parent conflict, or METRIC_DOES_NOT_RUN' })
   @ApiResponse({ status: 422, description: 'The document would not be valid' })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
   async bulk(
@@ -89,14 +89,14 @@ export class SemanticModelElementsController {
   @ApiOperation({
     summary: 'Accept or reject one element',
     description:
-      'Rejecting an element in the model removes it from the document and keeps its fragment; accepting a rejected proposal puts it back. 409 ELEMENT_REFERENCED with the referencing keys when a rejection would leave a dangling reference. Requires `semantic_models:write`; audited `semantic_model.element_reviewed`.',
+      'Rejecting an element in the model removes it from the document and keeps its fragment; accepting a rejected proposal puts it back. 409 ELEMENT_REFERENCED with the referencing keys when a rejection would leave a dangling reference. 409 METRIC_DOES_NOT_RUN with `details.keys` when a metric whose formula does not run on the data source (`dry_run_failed`) would be accepted, or put back into the model. Requires `semantic_models:write`; audited `semantic_model.element_reviewed`.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'elementId', type: String, format: 'uuid' })
   @ApiHeader(IF_MATCH)
   @ApiResponse({ status: 200, description: 'The element and the new model version' })
   @ApiResponse({ status: 404, description: 'Model or element not found' })
-  @ApiResponse({ status: 409, description: 'Stale model version, or a reference or parent conflict' })
+  @ApiResponse({ status: 409, description: 'Stale model version, a reference or parent conflict, or METRIC_DOES_NOT_RUN' })
   @ApiResponse({ status: 422, description: 'The document would not be valid' })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
   async review(
