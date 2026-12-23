@@ -949,6 +949,16 @@ export interface MetricConformanceOutcome {
   repairRequested?: string[];
 }
 
+/** `metadata.guards.sourceChanges` (OD.17): `checked: false` is never a pass. */
+export interface SourceChangesOutcome {
+  checked: boolean;
+  matched: string[];
+  findingCodes: string[];
+  runId: string | null;
+  ageHours: number | null;
+  reason?: 'no_diagnosis' | 'diagnosis_too_old' | 'diagnosis_unavailable';
+}
+
 // ─── Suggested questions (DA4.22, #356): built in code, never by a model ───
 
 /** A starter question of an ontology: `GET /api/data-agent/ontologies/:id/starter-questions`. */
@@ -1252,7 +1262,7 @@ export interface DataChatMessage {
     /** Every statement that ran for the answer, in run order (DA4.20); absent on older messages. */
     executedQueries?: ExecutedQuery[];
     /** Guard outcomes (DA4.4); absent when no such guard ran. */
-    guards?: { metricConformance?: MetricConformanceOutcome };
+    guards?: { metricConformance?: MetricConformanceOutcome; sourceChanges?: SourceChangesOutcome };
     /** Next questions built in code from the evidence and the context pack (DA4.22); absent when none or the setting is off. */
     followUps?: FollowUp[];
     /**
@@ -1274,6 +1284,8 @@ export interface DataChatMessage {
       missingDatasets?: string[];
       missingJoins?: string[];
       availableDatasets?: string[];
+      /** Elements the Ontology Doctor reports as broken (reason 'source_changed'). */
+      changedElements?: Array<{ kind: string; name: string; findingCode: string }>;
     };
     discovery?: {
       embeddingDurationMs: number;

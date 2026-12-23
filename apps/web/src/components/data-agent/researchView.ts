@@ -89,6 +89,7 @@ export function stoppedByText(stop: ResearchStopReason | null | undefined): stri
 export const UNANSWERED_REASON_TEXT: Record<string, string> = {
   no_data_yet: 'not mapped to data yet',
   no_matching_data: 'nothing in the ontology matches it',
+  source_changed: 'a data element it needs changed in the source or no longer works',
   no_join_path: 'no declared relationship connects the data it needs',
   input_truncated: 'an earlier result it needs was cut at the row limit',
   cannot_combine: 'the earlier results could not be combined',
