@@ -32,6 +32,7 @@ import { MAX_SYNONYMS, MAX_SYNONYM_LENGTH, synonymKey } from '../agent/describe/
 import { syncElements } from './element-sync';
 import { chunked, groupByData, runBulkTransaction } from './element-batch';
 import { datasetLabel } from '../agent/osi/knecta-extensions';
+import { clearTimeFlagsInDocument } from '../agent/utils/time-flag-plan';
 
 type ReviewStatus = 'needs_review' | 'accepted' | 'rejected';
 
@@ -844,16 +845,7 @@ export class SemanticModelElementsService {
     const stored = checked.document;
     const changedIds = changed.map((c) => c.id);
     const newVersion = await runBulkTransaction(this.prisma, async (tx) => {
-      const bumped = await tx.semanticModel.updateMany({
-        where: { id: semanticModelId, modelVersion: version },
-        data: {
-          modelVersion: { increment: 1 },
-          model: stored as Prisma.InputJsonValue,
-          ...computeModelStats(stored as Record<string, unknown>),
-          ...ossieSpecColumns(checked),
-        },
-      });
-      if (bumped.count === 0) this.stale();
+      await this.storeDocument(tx, semanticModelId, version, checked);
       // As a PATCH edit: rows follow the document and changed elements read edited
       await syncElements(tx, semanticModelId, before, stored, { origin: 'user', markEdits: true });
       for (const part of chunked(changedIds)) {
@@ -890,7 +882,77 @@ export class SemanticModelElementsService {
     };
   }
 
+  /**
+   * #561: remove a wrong `dimension.is_time` from the given fields
+   * (`dataset.field`) in one write. Called only by the maintenance command
+   * (`TimeFlagFixService`), which decides the fields; there is no route.
+   *
+   * The same path as any document write: structural and Ossie checks, the
+   * version check in the update itself, stats and spec columns, element rows
+   * in step. Unlike a person's edit it does not mark the fields edited: that
+   * mark would protect them from the next regeneration. Review status and
+   * decision do not change. Writes nothing when no field holds the flag.
+   * The audit entry (no actor) holds ids and counts only.
+   */
+  async clearTimeFlags(
+    semanticModelId: string,
+    keys: readonly string[],
+    expectedVersion: number,
+    counts: { kept: number; left: number },
+  ): Promise<{ cleared: number; modelVersion: number }> {
+    const model = await this.ensureRows(semanticModelId);
+    this.checkVersion(model.modelVersion, expectedVersion);
+    const { document, cleared } = clearTimeFlagsInDocument(model.model, keys);
+    if (cleared.length === 0) return { cleared: 0, modelVersion: model.modelVersion };
+
+    const checked = this.checkForStore(semanticModelId, document, 'clearing time flags');
+    const newVersion = expectedVersion + 1;
+    await runBulkTransaction(this.prisma, async (tx) => {
+      await this.storeDocument(tx, semanticModelId, expectedVersion, checked);
+      await syncElements(tx, semanticModelId, model.model, checked.document, { origin: 'imported' });
+      const rows = await tx.semanticModelElement.findMany({
+        where: { semanticModelId, kind: 'field', key: { in: cleared.slice(0, AUDIT_KEYS) } },
+        select: { id: true },
+      });
+      await tx.auditEvent.create({
+        data: {
+          actorUserId: null,
+          action: 'semantic_model.time_flags_cleared',
+          targetType: 'semantic_model',
+          targetId: semanticModelId,
+          meta: {
+            semanticModelId,
+            elementIds: rows.map((r) => r.id),
+            cleared: cleared.length,
+            kept: counts.kept,
+            left: counts.left,
+            modelVersion: newVersion,
+          } as Prisma.InputJsonValue,
+        },
+      });
+    });
+    this.logger.log(`Model ${semanticModelId}: ${cleared.length} time flag(s) cleared (version ${newVersion})`);
+    return { cleared: cleared.length, modelVersion: newVersion };
+  }
+
   // -------------------------------------------------------------- helpers
+
+  /**
+   * Store a checked document: version bump, stats and spec columns. The
+   * version check and the write are one statement; 409 when it matches no row.
+   */
+  private async storeDocument(tx: Prisma.TransactionClient, semanticModelId: string, version: number, checked: CheckedOssieDocument) {
+    const bumped = await tx.semanticModel.updateMany({
+      where: { id: semanticModelId, modelVersion: version },
+      data: {
+        modelVersion: { increment: 1 },
+        model: checked.document as Prisma.InputJsonValue,
+        ...computeModelStats(checked.document as Record<string, unknown>),
+        ...ossieSpecColumns(checked),
+      },
+    });
+    if (bumped.count === 0) this.stale();
+  }
 
   /**
    * The structural checks and the Ossie schema check a document passes before
