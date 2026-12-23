@@ -15,6 +15,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       metrics: { maxPerModel: 15, dryRun: { enabled: true } },
       verifier: { enabled: true, tokenBudget: 30000 },
       domains: { enabled: true, max: 12 },
+      crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
     });
     expect(resolveSemanticModelSettings({ profiling: { sampleRows: 200 } }).profiling).toEqual({ sampleRows: 200, maxSampleValues: 5 });
   });
@@ -40,6 +41,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       metrics: { maxPerModel: 15, dryRun: { enabled: true } },
       verifier: { enabled: true, tokenBudget: 30000 },
       domains: { enabled: true, max: 12 },
+      crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
     });
   });
 
@@ -54,6 +56,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       metrics: { maxPerModel: 15, dryRun: { enabled: true } },
       verifier: { enabled: true, tokenBudget: 30000 },
       domains: { enabled: true, max: 12 },
+      crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
     });
   });
 

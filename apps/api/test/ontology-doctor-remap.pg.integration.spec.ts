@@ -175,6 +175,7 @@ describeDoctorPg('Remap a field on PostgreSQL (integration, OD.16)', () => {
         name: 'sales',
         connectionId: connection.id,
         databaseName: WAREHOUSE_DB,
+        sources: { create: { connectionId: connection.id, databaseName: WAREHOUSE_DB, key: 'main', position: 0 } },
         status: 'ready',
         model: checked.document as any,
         createdByUserId: userId,
@@ -251,7 +252,7 @@ describeDoctorPg('Remap a field on PostgreSQL (integration, OD.16)', () => {
 
     expect(await removedColumns()).toEqual([]);
     const relationship = await row('relationship', 'customers_to_regions');
-    await new RelationshipRecheckService(prisma as unknown as PrismaService, discovery).recheck(modelId, relationship.id, 2, userId);
+    await new RelationshipRecheckService(prisma as unknown as PrismaService, discovery, { getSettings: async () => ({}) } as any).recheck(modelId, relationship.id, 2, userId);
     expect(await row('relationship', 'customers_to_regions')).toMatchObject({ checkStatus: 'passed' });
     expect(((await stored()).model as any).semantic_model[0].relationships[0].to_columns).toEqual(['region_code']);
   });

@@ -198,10 +198,15 @@ describe('the cross-source step', () => {
     expect(routeAfterProof({ sources: runSources } as any)).toBe('cross_source_relationships');
   });
 
-  it('changes nothing: it finds no relationship yet', async () => {
+  it('changes nothing while it is switched off', async () => {
     const relationships = [{ name: 'kept' }];
     const state = { datasets: [], sources: runSources, relationships, relationshipOutcomes: [] };
-    await expect(createCrossSourceRelationshipsNode()(state as any)).resolves.toEqual({});
+    const node = createCrossSourceRelationshipsNode({} as any, {} as any, {} as any, 'run-1', jest.fn(), {
+      enabled: false,
+      sampleKeys: 5000,
+      maxCandidates: 40,
+    });
+    await expect(node(state as any)).resolves.toEqual({});
     expect(state.relationships).toEqual([{ name: 'kept' }]);
   });
 });

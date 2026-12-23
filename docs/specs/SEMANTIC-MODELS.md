@@ -421,7 +421,7 @@ One run reads every source of its tables and produces one document. A run over o
 
 **Names.** Every dataset carries `source_key`. Two tables of one name become two datasets ([Names of new datasets](#dataset-source-639)).
 
-**Relationships.** Candidates, selection and proof stay inside one source; a pair the model proposes across two sources is dropped. After `prove_relationships`, a run with several sources has one more step, `cross_source_relationships`. It finds nothing until #645.
+**Relationships.** Candidates, selection and proof of `generate_relationships` and `prove_relationships` stay inside one source; a pair the model proposes there across two sources is dropped. After them, a run with several sources has one more step, `cross_source_relationships` ([Relationships between connections](#relationships-between-connections-645)).
 
 **Metrics.** A metric over datasets of one source is dry-run there. A metric over several sources is never sent to a warehouse: unless another check rejects it, it is kept with check `not_checked`, reason `cross_source_metric`, review status `needs_review`. `no_join_path` is not checked for it.
 
@@ -440,7 +440,83 @@ A failed table also carries `database` when its source covers every database of 
 
 - The Data Agent runs all its SQL on it (#649).
 - Schema drift (#647), the Ontology Doctor, the value index and verified queries (#648).
-- **Check again** and `elements/check` of a relationship or metric run on it, also when the element's datasets are in another source (relationship recheck #645, the others #647). Such a result says nothing about the element. A cross-source metric is not run.
+- **Check again** and `elements/check` of a metric run on it, also when the metric's datasets are in another source (#647). Such a result says nothing about the metric. A cross-source metric is not run.
+- `elements/check` of a relationship with a `datasetFragment` outside it is `inconclusive`, `other_source` (#647).
+
+---
+
+## Relationships between connections (#645)
+
+No database holds both sides, so nothing is declared and no join can be run. The step `cross_source_relationships` finds pairs, compares their key values and keeps what holds. A "source" is a connection and a database. Design: [semantic-models-across-connections.md](../research/semantic-models-across-connections.md), section 12. Code: `agent/relationships/cross-source/`, `agent/nodes/cross-source-relationships.ts`, `discovery/key-read-sql.ts`.
+
+The step runs in generation and regeneration with several sources. It is skipped, with no model call and no read, when `semanticModel.crossSource.enabled` is off or `maxCandidates` is 0. `semanticModel.proveRelationships.enabled` does not affect it.
+
+### Candidates
+
+| From | What |
+|------|------|
+| The generation context | Links that a person wrote ("the client code in one system is the account number in the other"). The text must name both sides, by dataset, table or field; otherwise the pair counts as a model proposal |
+| Code | A field and a key of another source whose names, types and value shapes agree (one column each) |
+| The model | Proposals that names, descriptions and types support |
+
+- One model call (phase `relationships`) reads the context for links and exclusions and proposes pairs. Its prompt holds datasets, fields, types and keys, never a value. If it fails, only the candidates of code are proven and `selectionFailed` is set.
+- Code checks every answered pair: both datasets and every field must exist, a field must be a number or text, the sources must differ and the column lists must pair up. Other pairs are dropped and counted.
+- A pair that the context says is not the same key is not proven or added. It is reported with `excluded_by_context`. An exclusion with no columns covers every pair of the two datasets.
+- At most `maxCandidates` pairs are proven: context links first, then candidates of code by score, then model proposals. The rest are counted (`overLimit`).
+
+### Proof
+
+1. A sample of at most `semanticModel.crossSource.sampleKeys` distinct keys of the `from` side, in the order of their MD5, so each read gives the same sample.
+2. The keys of the `to` side that are in that sample, looked up by MD5 (10,000 hashes per statement). No value of one connection is written into a statement of the other.
+3. Both lists go into one in-memory DuckDB session that is locked down, counts the matches and is closed.
+
+Only the key columns are read, and for the decoy check other columns of the target, which return a count only. Every statement is built in code, has a `LIMIT`, passes `validateReadOnly` and takes the driver's read-only path, with 60 s per statement. Key values are never stored, logged or audited.
+
+**Coercions**, listed in the evidence: every key is compared as text (`text_cast`); text is trimmed (`trim`) and lower-cased (`case`), and empty text is no key; a number with an empty fraction is written as an integer (`integral_numbers`); the columns of a composite key are joined (`composite_key`). A float with a fraction is `unsupported_type`. A decimal with a fraction keeps its scale in the key text (`0.50` and `0.5000` do not match).
+
+**Zero-padding hint.** When a proof fails, one side is a number, the other is text and every sampled key is digits, `zeroPaddingMatchRate` gives the match rate with leading zeros removed. It is never applied.
+
+### Outcome
+
+The thresholds are those of the proof inside one source ([Relationship proof](#relationship-proof-smq7-315)); the unit is the distinct sampled key, not the row. The first row that applies decides.
+
+| When | Status | Reason code |
+|------|--------|-------------|
+| A column or dataset does not exist | `failed` | `column_missing` |
+| The source of a dataset cannot be told (check and recheck) | `inconclusive` | `unknown_source` |
+| A column is not a number or text, or a float key has a fraction | `inconclusive` | `unsupported_type` |
+| No sampled key | `inconclusive` | `no_rows` |
+| Fewer than 20 sampled keys | `inconclusive` | `sample_too_small` |
+| No key matches | `failed` | `join_empty` |
+| Less than 0.5 of the sampled keys match | `failed` | `low_containment` |
+| The match rate does not beat the best of up to two other columns of the target by 0.2 | `failed` | `no_better_than_chance` |
+| The target is not unique | `inconclusive` | `target_not_unique` |
+| The target key is one integer column (a decimal with scale 0 counts), the match rate does not beat the density of its range by 0.2, and the context does not link the two keys | `inconclusive` | `dense_integer_keys` |
+| No decoy column, or a composite key, and no name evidence and no link in the context | `inconclusive` | `no_decoy_columns` |
+| A side cannot be read, or DuckDB fails | `inconclusive` | `timeout`, `permission_denied`, `unsupported_engine`, `query_failed`, `duckdb_failed` |
+| Otherwise | `passed` | |
+
+- **Serial numbers.** Two systems number unrelated things 1, 2, 3, so a name is not enough: only a link in the context proves such a pair. The density is the share of the integers between the lowest and highest target key that the column holds.
+- A target column used as a decoy can be a dense run of integers itself, such as a surrogate id. An integer decoy that would fail the proof, and whose share does not beat the density of its own range by 0.2, is left out and counted in `decoys.denseLeftOut`. If none is left, the row for no decoy column applies.
+- The scale of a decimal column is read from the catalog, because recorded types leave it out. This is one more catalog read, which every Snowflake integer key needs (listed as `NUMBER`).
+- Two connections with the same schema give an `id` to `id` candidate for each pair of same-named tables. One that ends `inconclusive` is kept for review.
+- **Limits.** Digits stored as text and `numeric` keys without a stated scale are not recognised as serial numbers. Lower-casing of accented letters follows the collation of the PostgreSQL column or database ("C" lower-cases ASCII only), so such keys can fail to match but never match wrongly.
+
+A `failed` pair is stored `rejected`, outside the model, with its proposal. A `passed` or `inconclusive` one is in the model as `needs_review`; none is accepted automatically. Cardinality is `one_to_one` when the `from` keys are unique, else `many_to_one`.
+
+**Evidence** (counts, ratios and codes, never a key): `kind: "cross_source"`, `engine: "duckdb"`, `origin`, `candidateSource`, `nameEvidence`, `columns`, `sampleLimit`, `sampledKeys`, `matchedKeys`, `matchRate`, `coercions`, `zeroPaddingMatchRate`, `uniqueness`, `fromUnique`, `decoys`, `denseIntegers`, `warehouseQueries`, `ms`, `cardinality`, `fullyMatching`.
+
+**Extension.** The relationship is a normal Ossie relationship. `cross_source: true` in its Knecta extension is for display only: it is not part of the model hash, the element's content or `ai_context`.
+
+### Events, progress and report
+
+- Stream event `relationship_checked` `{ relationship }`, for every checked relationship of a run over several sources, inside a source too: `{ fromDataset, fromColumns, toDataset, toColumns, crossSource, outcome, reasonCode?, engine: "duckdb"|"warehouse", sampledKeys?, matchRate? }`. The run's `progress.relationships` lists the same entries.
+- `report.relationships.crossSource`: `{ candidates, fromCode, fromContext, modelProposed, dropped, overLimit, excluded[], rejected[], selectionFailed, checks, reasons }`. `report.relationships.kept` and `rejected` include these relationships; `checks` and `reasons` beside `crossSource` do not.
+- The phase is `partial` when the model call failed or a statement could not run.
+
+### Check again
+
+`elements/:elementId/recheck` and `elements/check` run this proof when the two datasets are in different sources, also while `crossSource.enabled` is off. They do not read the generation context: a link counts only when generation recorded it on the relationship (`source: "context_link"`). A new statement in the context takes effect on the next regeneration.
 
 ---
 
@@ -1074,6 +1150,7 @@ POST /api/semantic-models/runs/:runId/stream
 | `table_complete` | `{ tableName, sourceKey?, tableIndex, totalTables, datasetName }` | Table processing completed |
 | `table_error` | `{ tableName, sourceKey?, error }` | Table processing failed |
 | `text` | `{ content }` | Step description or LLM-generated text |
+| `relationship_checked` | `{ relationship }` | Several sources only: a relationship was checked ([Relationships between connections](#relationships-between-connections-645)) |
 | `token_update` | `{ tokensUsed: { prompt, completion, total } }` | Cumulative token usage update |
 | `run_complete` | `{ semanticModelId, tokensUsed, failedTables, report, duration }` | Agent execution completed (with or without warnings); `failedTables` lists table names, `report` is the run report |
 | `run_error` | `{ message, report?, code?, details? }` | Agent execution failed; `report` (outcome `failed`) is present when the generated model failed validation and was not saved; `code` `CONTEXT_EXCEEDS_MODEL_WINDOW` with `details` when the context does not fit the model (see [Context size and the model window](#context-size-and-the-model-window)) |
@@ -1733,7 +1810,7 @@ See "profile_tables and describe_datasets" above. The text below describes the n
 
 Declared or name evidence waives the dense-integer guard. When no decoy column exists the step is `inconclusive` (`no_decoy_columns`) unless declared or name evidence exists. Orphans (source values with no target) are counted and reported. A statement that times out, is denied, runs on an engine without support or fails is `inconclusive` (`timeout`, `permission_denied`, `unsupported_engine`, `query_failed`); a failed step outranks an inconclusive one.
 
-Result: `passed` is stored `accepted` only when the relationship is declared, fully matching and has no orphans, otherwise `needs_review`; `inconclusive` is kept as `needs_review`; `failed` is stored `rejected`, outside the model, with its proposal so a person can review it. Cardinality (`one_to_one`, `many_to_one`) is stored in the Knecta extension. A junction table becomes two many-to-one relationships and its dataset is marked `junction: true`. With `semanticModel.proveRelationships.enabled` off, the old overlap path runs, every relationship is `not_checked` and the phase is `skipped`.
+Result: `passed` is stored `accepted` only when the relationship is declared, fully matching and has no orphans, otherwise `needs_review`; `inconclusive` is kept as `needs_review`; `failed` is stored `rejected`, outside the model, with its proposal so a person can review it. Cardinality (`one_to_one`, `many_to_one`) is stored in the Knecta extension. A junction table becomes two many-to-one relationships and its dataset is marked `junction: true`. With `semanticModel.proveRelationships.enabled` off, the old overlap path runs, every relationship inside a source is `not_checked` and the phase is `skipped`. Relationships between connections have [their own proof](#relationships-between-connections-645).
 
 Evidence on the fixture: all 18 gold relationships passed and the planted wrong join failed `no_better_than_chance`; F1 of what enters the model was 0.947.
 
@@ -2209,9 +2286,9 @@ A person can also write elements by hand: see [Authoring by hand](#authoring-by-
 `POST /semantic-models/:id/elements/:elementId/recheck` (`semantic_models:write`, `If-Match`). Code: `elements/relationship-recheck.ts` (pure: the stored fragment as a `ProposedRelationship`, the row and fragment after the proof) and `relationship-recheck.service.ts` / `.controller.ts`.
 
 - The relationship is read as stored now: from the document, or from `proposal.fragment` of a rejected proposal. Schema and table come from the datasets' `source`; the proof origin is the row's origin, or for `generated`, `imported` and `user` rows the Knecta `source` of the fragment (`database_constraint` reads as declared).
-- The SMQ.7 proof runs unchanged (`proveRelationship`, `DiscoveryService.runRelationshipProof`: SQL built in code, `validateReadOnly`, the driver's read-only path, 60 s per statement). No profile is stored after generation, so target uniqueness is declared only through the dataset's `primary_key`, otherwise counted.
+- Inside one source the SMQ.7 proof runs unchanged (`proveRelationship`, `DiscoveryService.runRelationshipProof`: SQL built in code, `validateReadOnly`, the driver's read-only path, 60 s per statement), on that source's connection. Between two sources the [proof across sources](#relationships-between-connections-645) runs (`cross-source/prove-between.ts`). No profile is stored after generation, so target uniqueness is declared only through the dataset's `primary_key`, otherwise counted.
 - It updates the row's `check_status`, `reason_code` and `evidence` (plus `recheckedAt`) and writes the proof's `cardinality` and `check_status` into the relationship's Knecta extension (in the document, or in the proposal). It bumps `modelVersion`. It never moves the relationship in or out of the model and never changes `review_status`: a rejected proposal that now passes is still rejected until a person accepts it, and an accepted join that now fails stays accepted with its failed proof shown.
-- A statement that cannot run gives `inconclusive` with its reason, never `passed`. `semanticModel.proveRelationships.enabled` governs generation only; a person's recheck runs regardless.
+- A statement that cannot run gives `inconclusive` with its reason, never `passed`. `semanticModel.proveRelationships.enabled` and `crossSource.enabled` govern generation only; a person's recheck runs regardless.
 - Audit `semantic_model.relationship_rechecked`: ids, key, outcome, reason code, statement count and ms. Logs hold the same; never a value or SQL.
 
 ### Check a metric again (#563)
@@ -2335,7 +2412,7 @@ A person adds, replaces or checks one element without sending the whole document
 |---|---|
 | dataset | The table exists and every field that is not computed names one of its columns (`SOURCE_NOT_FOUND`, `COLUMN_NOT_FOUND` with `missingColumns`) |
 | field | Its column exists; the evidence holds the column and its catalog type. A computed field is `not_checked` (`computed_field`) |
-| relationship | The SMQ.7 proof. With `datasetFragment`, the unsaved dataset's table is looked up first. A passed proof with rows without a match adds the `rows_without_match` warning |
+| relationship | The SMQ.7 proof, or the [proof across sources](#relationships-between-connections-645). With `datasetFragment`, the unsaved dataset's table is looked up first. A passed proof with rows (across sources: sampled keys) without a match adds the `rows_without_match` warning |
 | metric | The checks of generation and the dry run (`semanticModel.metrics.dryRun.enabled`). A plain single-column aggregate is the `plain_aggregate` warning, not a failure. With `elementId`, the duplicate check leaves out the stored metric |
 
 A check that cannot run (no table in the source, unsupported engine, unreadable catalog, a table hidden from the login) is `inconclusive`, never `passed`.
@@ -2392,7 +2469,7 @@ Body (strict; members that do not apply may be absent or null): `{ kind: dataset
 - **200** `{ drafts: [{ fragment, reason }], dropped: [{ what, reason }], contextUsed, traceId }`. `fragment` is Ossie 0.1.1.
 - **Dataset** (one draft). Drafts the description, display name, synonyms (added to the current ones, at most 10) and instructions of the dataset, and the display name, description and synonyms of its fields. Name, source, keys, expressions, data types, time flags and the list of fields never change, and a text the model does not give keeps the current one. It reuses the describe prompt of generation, with stored profile counts and at most `semanticModel.profiling.maxSampleValues` stored sample values, both only while the fragment reads the source of the stored dataset. A column matching `dataAgent.valueIndex.denyPatterns` (also a renamed or computed field that reads one) sends no sample value.
 - **Batching.** Fields go in batches of `semanticModel.describe.columnsPerCall` (40), two calls at a time, one trace each. At most **400 fields** are described; the rest are listed in `dropped`. A failed batch lists its fields in `dropped` and the others go on.
-- **Relationship.** `from` and `to` give one draft; otherwise up to **5 candidates** that touch `datasetFragment`, `dataset`, `from` or `to`; a stored relationship with none of these keeps its two ends. It has its own prompt builder (`drafts/prompts/relationship-draft.prompt.ts`): fields that are columns, keys, data types and stored profile counts, never a sample value. A draft whose join differs from the one in the form is marked `model_suggested` and loses the earlier proof data.
+- **Relationship.** `from` and `to` give one draft; otherwise up to **5 candidates** that touch `datasetFragment`, `dataset`, `from` or `to`; a stored relationship with none of these keeps its two ends. It has its own prompt builder (`drafts/prompts/relationship-draft.prompt.ts`): fields that are columns, keys, data types and stored profile counts, never a sample value. A draft whose join differs from the one in the form is marked `model_suggested` and loses the earlier proof data. With several sources the prompt names each dataset's connection, and a draft across two is marked `cross_source`.
 - **Metric** (at most one draft). Reuses the metrics prompt of generation for one metric; `dataset` narrows it to that dataset and the ones joined to it. Fills the name (a name in the form is kept), formula, description, display name, business question and synonyms. No sample value is sent.
 - **Token budget.** The datasets of a relationship or metric prompt are kept within an estimated **30,000 tokens**. The datasets asked for are always sent; each dataset left out is listed in `dropped`.
 - **`dropped`** is everything asked for or answered that is in no draft: `what` is an element, field or column name (never a formula or a value) and `reason` a sentence (`DROP_REASONS`, `drafts/draft-types.ts`). Examples: a dataset, field or column the model lacks; columns that do not pair up; a relationship that exists, is in `exclude`, is repeated or is over the limit; a formula that cannot be read; data that does not answer the request. A response can be 200 with `drafts: []`. A taken name gets a suffix (`_2`).

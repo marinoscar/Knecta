@@ -10,6 +10,7 @@ import { SemanticModelsService } from './semantic-models.service';
 import { RunUsageCounter } from './utils/run-usage';
 import { SemanticModelRegenerationService } from './regeneration/regeneration.service';
 import { CANCEL_POLL_MS } from './agent/run-cancellation';
+import { keepCheckedRelationships } from './agent/relationships/relationship-progress';
 import { ContextExceedsModelWindowError } from './context/context-window';
 import { selectionOfRun } from './sources/run-selection';
 
@@ -189,6 +190,7 @@ class SSEStreamHandler extends BaseCallbackHandler {
  * - progress: Per-table progress (currentTable, totalTables, tableName, phase, percentComplete)
  * - table_complete: A table was processed successfully
  * - table_error: A table failed to process
+ * - relationship_checked: A relationship was checked (`relationship`), in a run over several connections
  * - token_update: Cumulative token usage update
  * - run_complete: Agent execution completed (with semanticModelId, tokensUsed, failedTables, report, duration)
  * - run_error: Agent execution failed (with error message; with the run report when the model failed validation; with `code` and `details` when the context does not fit the model)
@@ -240,7 +242,9 @@ export class AgentStreamController {
       });
 
       // 4. Create emit helper
+      const { service: runs, collect } = keepCheckedRelationships(this.semanticModelsService);
       const emit = (event: object) => {
+        collect(event);
         if (!raw.writableEnded) {
           raw.write(`data: ${JSON.stringify(event)}\n\n`);
         }
@@ -280,7 +284,7 @@ export class AgentStreamController {
           selectionOfRun(run),
           userId,
           runId,
-          this.semanticModelsService,
+          runs,
           emit,
           undefined, // llmProvider
           run.name || undefined,
@@ -302,7 +306,7 @@ export class AgentStreamController {
         const sseHandler = new SSEStreamHandler(
           emit,
           STEP_LABELS,
-          this.semanticModelsService,
+          runs,
           runId,
         );
 
@@ -352,7 +356,7 @@ export class AgentStreamController {
         const duration = Date.now() - startTime;
 
         // 11. Final progress update
-        await this.semanticModelsService.updateRunProgress(runId, {
+        await runs.updateRunProgress(runId, {
           currentStep: null,
           currentStepLabel: null,
           percentComplete: 100,

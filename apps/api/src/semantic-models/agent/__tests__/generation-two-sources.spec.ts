@@ -9,6 +9,7 @@ import { runScope, runTableName } from '../../sources/run-sources';
 import { MetricRecheckService } from '../../elements/metric-recheck.service';
 import { createFakePrisma } from '../../elements/__tests__/fake-prisma';
 import { validateOssieDocument } from '../osi/ossie-schema-validator';
+import { readKnectaExtension } from '../osi/knecta-extensions';
 import { buildAgentGraph } from '../graph';
 import { COLUMNS, stubDiscovery, stubLlm, stubPrisma, service } from './helpers/generation-stubs';
 
@@ -144,7 +145,8 @@ describe('generation over two connections', () => {
   it('proves each relationship in the source of its datasets', () => {
     const proofs = result.calls.filter((c) => c.method === 'runRelationshipProof');
     expect(new Set(proofs.map((c) => c.connectionId))).toEqual(new Set(['conn-a', 'conn-b']));
-    const relationships = result.stored.model.semantic_model[0].relationships;
+    // Those between the two connections are proven on sampled keys, not here
+    const relationships = result.stored.model.semantic_model[0].relationships.filter((r: any) => readKnectaExtension(r).cross_source !== true);
     expect(relationships.map((r: any) => [r.from, r.to]).sort()).toEqual([
       ['orders', 'customers'],
       ['public_orders', 'public_customers'],

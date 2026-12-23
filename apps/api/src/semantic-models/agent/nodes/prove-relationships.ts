@@ -2,8 +2,9 @@ import { Logger } from '@nestjs/common';
 import { AgentStateType } from '../state';
 import { SemanticModelsService } from '../../semantic-models.service';
 import { SourceReads } from '../utils/source-reads';
-import { connectionOfDataset, namedSource } from '../../sources/run-sources';
+import { connectionOfDataset, namedSource, severalSources } from '../../sources/run-sources';
 import { ProofRunner, ProveContext, proveRelationship, RelationshipProof } from '../relationships/prove-relationship';
+import { RELATIONSHIP_CHECKED, checkedRelationship } from '../relationships/relationship-progress';
 import { countChecks, markJunctionDatasets, outcomeOf, RelationshipOutcome } from '../relationships/relationship-outcome';
 
 const logger = new Logger('ProveRelationships');
@@ -61,6 +62,10 @@ export function createProveRelationshipsNode(
               content: `Relationship ${r.name}: ${proof.checkStatus}${proof.reasonCode ? ` (${proof.reasonCode})` : ''}`,
               ...namedSource(at.sourceKey, state.sources),
             });
+            // A run over several connections lists what it checked in each and between them (#645)
+            if (severalSources(state.sources)) {
+              emitProgress({ type: RELATIONSHIP_CHECKED, relationship: checkedRelationship(outcomeOf(r, proof)) });
+            }
             return proof;
           });
         }),

@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { AIMessage, HumanMessage, SystemMessage } from '@langchain/core/messages';
-import { DuckDBSession, sqlIdentifier, sqlString, validateReadOnly } from '../../../connections/drivers/duckdb.util';
+import { DuckDBSession, validateReadOnly } from '../../../connections/drivers/duckdb.util';
+import { createTypedTable } from '../../../connections/drivers/duckdb-tables';
 import { extractTableNamesFromSql } from '../../../connections/drivers/datalake-base.driver';
 import { tokenizeSql } from '../../../connections/drivers/read-only-sql';
 import type { EmitFn } from '../graph';
@@ -55,8 +56,6 @@ export function findingTableName(subQuestionId: string): string {
 /** Rows of each table shown to the model as a sample (wrapped as data). */
 const SAMPLE_ROWS = 5;
 const SAMPLE_CELL_CHARS = 80;
-/** Rows per INSERT statement when registering a finding table. */
-const INSERT_CHUNK = 500;
 
 // ─── Dependencies ───
 
@@ -238,27 +237,6 @@ export function inferColumnType(values: unknown[]): string {
   return 'VARCHAR';
 }
 
-function pad(n: number, width = 2): string {
-  return String(n).padStart(width, '0');
-}
-
-/** A SQL literal for one cell; DuckDB casts it to the column type on insert. */
-export function sqlLiteral(v: unknown): string {
-  if (v === null || v === undefined) return 'NULL';
-  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
-  if (typeof v === 'bigint') return v.toString();
-  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : sqlString(String(v));
-  if (v instanceof Date) {
-    const d = v;
-    return sqlString(
-      `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ` +
-        `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}.${pad(d.getUTCMilliseconds(), 3)}`,
-    );
-  }
-  if (typeof v === 'object') return sqlString(JSON.stringify(v));
-  return sqlString(String(v));
-}
-
 /** Unique, non-empty column names (a duplicate gets `_2`, `_3`...). */
 export function uniqueColumnNames(columns: string[]): string[] {
   const seen = new Set<string>();
@@ -288,15 +266,7 @@ export async function registerFindingTable(
 ): Promise<Array<{ name: string; type: string }>> {
   const names = uniqueColumnNames(data.columns);
   const columns = names.map((name, i) => ({ name, type: inferColumnType(data.rows.map((r) => r[i])) }));
-  const table = sqlIdentifier(tableName);
-  const defs = columns.length > 0 ? columns.map((c) => `${sqlIdentifier(c.name)} ${c.type}`).join(', ') : '"empty" VARCHAR';
-  await session.exec(`CREATE TABLE ${table} (${defs});`);
-  if (columns.length === 0) return columns;
-  for (let i = 0; i < data.rows.length; i += INSERT_CHUNK) {
-    const chunk = data.rows.slice(i, i + INSERT_CHUNK);
-    const values = chunk.map((r) => `(${columns.map((_, j) => sqlLiteral(r[j])).join(', ')})`).join(',\n');
-    await session.exec(`INSERT INTO ${table} VALUES ${values};`);
-  }
+  await createTypedTable(session, { name: tableName, columns, rows: data.rows });
   return columns;
 }
 

@@ -428,6 +428,8 @@ New module `semantic-models/agent/relationships/cross-source/`. It is used by ge
 2. **From the context:** the relationships phase reads all of it. A link a person wrote ("X in A is the same code as Y in B") is a candidate. A statement that two keys differ removes the candidate and is recorded as the reason.
 3. **From the model** (phase `relationships`): validated in code. Both fields must exist, or the proposal is dropped and reported.
 
+Two connections with the same schema give an `id` to `id` candidate for each pair of same-named tables. One that ends `inconclusive` is kept for review.
+
 ### 12.2 Sampling
 
 Each side cannot be sampled on its own: two random samples of 5,000 keys from large tables barely overlap, and a true relationship would fail. So the sample is taken from the `from` side, and the `to` side is asked for exactly those keys.
@@ -457,6 +459,10 @@ Compared values are text, made the same way on both sides. These coercions, and 
 | integer, decimal, text (with UUID and enum), in any pairing | yes |
 | date and time, boolean, float with a fraction, binary, JSON, other | no candidate; a recheck is `inconclusive`, `unsupported_type` |
 
+A decimal with a fraction keeps its scale in the key text (`numeric(10,2)` gives `0.50`, `numeric(10,4)` gives `0.5000`), so keys of different scales do not match.
+
+Lower-casing of accented letters follows the collation of the PostgreSQL column or database ("C" lower-cases ASCII only). Such keys can fail to match but never match wrongly.
+
 **Zero padding is a hint, never applied.** When a proof would fail and one side is numeric text and the other numeric, a second lookup with leading zeros removed records `zeroPaddingMatchRate` in the evidence. The outcome stays as it was.
 
 ### 12.4 Measures and outcome
@@ -468,18 +474,20 @@ The thresholds are those of the in-source proof (`agent/relationships/prove-rela
 | Sample size | fewer than 20 distinct `from` keys | `inconclusive`, `sample_too_small` (`no_rows` when there are none) |
 | Join | no key matches | `failed`, `join_empty` |
 | Containment: matched ÷ sampled | below `MIN_CONTAINMENT` 0.5 | `failed`, `low_containment` |
-| Better than chance: the same lookup against up to `MAX_DECOYS` 2 other columns of the target with its type family, returning a count only | the candidate does not beat the best decoy by `DECOY_MARGIN` 0.2 | `failed`, `no_better_than_chance` |
+| Better than chance: the same lookup against up to `MAX_DECOYS` 2 other columns of the target with its type family, returning a count only. A target column that is itself a dense run of integers, whose own range explains its share (it does not beat that density by `DECOY_MARGIN`), is left out as a decoy when it would otherwise fail the candidate: any serial key matches such a column, and it would reject a true relationship. The evidence counts these as `denseLeftOut` | the candidate does not beat the best decoy by `DECOY_MARGIN` 0.2 | `failed`, `no_better_than_chance` |
 | Target uniqueness: declared, else the existing count query in the `to` source | not unique | `inconclusive`, `target_not_unique` |
-| Dense integers: both sides fill at least `DENSE_MIN_DENSITY` 0.9 of a span of at most `DENSE_MAX_SPAN` 100,000 | no name evidence and no link in the context | `inconclusive`, `dense_integer_keys` |
+| Dense integers: the target key is an integer, and the match rate does not beat the density of its range by `DECOY_MARGIN` 0.2. Stricter than in one source, because two systems give the same names to unrelated serial numbers | no link in the context; a name is not enough | `inconclusive`, `dense_integer_keys` |
 | No decoy column, or a composite key | no name evidence and no link in the context | `inconclusive`, `no_decoy_columns` |
 | A side cannot be read, or DuckDB fails | | `inconclusive`: `timeout`, `permission_denied`, `unsupported_engine`, `query_failed`, `duckdb_failed` |
+
+An integer column is an integer type or a decimal with scale 0. The recorded types leave out the scale, so it is read from the catalog: one more catalog read for a decimal target column, which includes every whole number of Snowflake (listed as `NUMBER`). Digits stored as text and `numeric` keys without a stated scale are not recognised as serial numbers.
 
 Otherwise `passed`. A check that cannot run is never `passed`. Unmatched sampled keys are a warning on a passed proof. A `failed` candidate is not added to the model and is reported with its rate; one the context excludes is reported with that reason.
 
 ### 12.5 What is stored
 
 - A normal Ossie relationship. The Knecta extension value `cross_source: true` is informational: the model is valid without it, and it is kept out of `ai_context` and the model hash.
-- Element evidence: `kind: "cross_source"`, `engine: "duckdb"`, `sampledKeys`, `matchedKeys`, `matchRate`, `coercions`, and the check results. Counts and ratios only. Key values are never stored, logged or audited.
+- Element evidence: `kind: "cross_source"`, `engine: "duckdb"`, `sampledKeys`, `matchedKeys`, `matchRate`, `coercions`, and the check results (`decoys.denseLeftOut` counts the decoy columns left out). Counts and ratios only. Key values are never stored, logged or audited.
 - With `semanticModel.crossSource.enabled` off, generation looks for no cross-source relationship. A recheck of an existing one still proves it.
 
 ## 13. Ontology, value index, verified queries and the Doctor (#648)

@@ -3,12 +3,15 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
-import { proveRelationship, type ProofRunner } from '../agent/relationships/prove-relationship';
+import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
+import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import type { CrossSourceProofRunner } from '../agent/relationships/cross-source/prove-across-sources';
+import { proveBetween } from '../agent/relationships/cross-source/prove-between';
 import { announceModelChange } from '../semantic-model-events';
 import { ElementProposal, extractElements, definitionOf } from './element-document';
 import { recheckedElement } from './recheck-response';
 import { documentDatasets, fragmentAfterProof, proposalFromFragment, rowAfterProof } from './relationship-recheck';
-import { withFirstSource } from '../sources/legacy-source';
+import { MODEL_SOURCES_INCLUDE, toModelSources } from '../sources/source-rows';
 
 type Obj = Record<string, any>;
 
@@ -19,6 +22,8 @@ type Obj = Record<string, any>;
  * stored now (in the document, or the fragment of a rejected proposal),
  * through `DiscoveryService.runRelationshipProof`: SQL built in code from
  * table and column names, `validateReadOnly`, the driver's read-only path.
+ * Each dataset is read on its own connection; between two, the proof compares
+ * sampled keys in DuckDB (#645), also while `semanticModel.crossSource` is off.
  *
  * It records the outcome and changes nothing else: the check status, reason
  * code and evidence of the row; the cardinality and check status in the
@@ -35,11 +40,12 @@ export class RelationshipRecheckService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly discovery: DiscoveryService,
+    private readonly systemSettings: SystemSettingsService,
     @Optional() private readonly events?: EventEmitter2,
   ) {}
 
   /** Seam for tests: the proof runner (the discovery service). */
-  protected runner(): ProofRunner {
+  protected runner(): CrossSourceProofRunner {
     return this.discovery;
   }
 
@@ -52,7 +58,7 @@ export class RelationshipRecheckService {
     }
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
-      select: { id: true, model: true, modelVersion: true, connectionId: true, databaseName: true },
+      select: { id: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
     const row = await this.prisma.semanticModelElement.findFirst({ where: { id: elementId, semanticModelId } });
@@ -72,8 +78,12 @@ export class RelationshipRecheckService {
 
     const datasets = documentDatasets(model.model);
     const proposed = proposalFromFragment(row.key, row.origin, fragment, datasets);
-    const source = withFirstSource(model);
-    const proof = await proveRelationship(proposed, { connectionId: source.connectionId, database: source.databaseName, datasets, profiles: [] }, this.runner());
+    const sources = toModelSources(model.sources);
+    if (sources.length === 0) {
+      throw new ConflictException({ code: 'MODEL_SOURCE_MISSING', message: 'The semantic model has no connection to read from' });
+    }
+    const { crossSource } = resolveSemanticModelSettings((await this.systemSettings.getSettings())?.semanticModel);
+    const proof = await proveBetween(proposed, sources, { datasets, profiles: [], sampleKeys: crossSource.sampleKeys }, this.runner());
     const now = new Date();
     const update = rowAfterProof(proof, now);
     const nextFragment = fragmentAfterProof(fragment, proof);

@@ -57,6 +57,7 @@ import {
   type RelationshipScope,
 } from './relationship-draft';
 import { withFirstSource } from '../sources/legacy-source';
+import { MODEL_SOURCES_INCLUDE, type ModelSource, toModelSources } from '../sources/source-rows';
 
 /** Phase of `agentConfigs.semanticModel` each kind runs on. */
 const PHASE_OF = { dataset: 'describe', relationship: 'relationships', metric: 'metrics' } as const;
@@ -68,6 +69,7 @@ interface LoadedModel {
   connectionId: string;
   model: unknown;
   generationContext: string | null;
+  sources: ModelSource[];
 }
 
 /** The stored element a draft is for. `fragment` is null when a rejection took it out of the document. */
@@ -287,6 +289,7 @@ export class DraftsService {
       evidence,
       (name) => !unsaved || name !== unsaved.name || readsStoredSource(model.model, unsaved, name),
       DRAFT_DATASETS_TOKEN_BUDGET,
+      model.sources,
     );
     const existing = otherRelationships(doc, stored?.key ?? null);
     const exclude = (req.exclude ?? []).map(joinOf).filter((j) => j !== null);
@@ -316,6 +319,7 @@ export class DraftsService {
         existing,
         exclude,
         takenNames,
+        sources: model.sources,
       }),
     );
     return { ...result, dropped: [...result.dropped, ...notConsidered(omitted)], traceId: call.traceId };
@@ -372,11 +376,11 @@ export class DraftsService {
   private async loadModel(modelId: string): Promise<LoadedModel> {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: modelId },
-      select: { id: true, name: true, databaseName: true, connectionId: true, model: true, generationContext: true },
+      select: { id: true, name: true, databaseName: true, connectionId: true, model: true, generationContext: true, sources: MODEL_SOURCES_INCLUDE },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
     if (!definitionOf(model.model)) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
-    return withFirstSource(model);
+    return { ...withFirstSource(model), sources: toModelSources(model.sources) };
   }
 
   private async loadElement(model: LoadedModel, kind: DraftKind, elementId: string): Promise<StoredElement> {

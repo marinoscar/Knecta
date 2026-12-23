@@ -289,13 +289,14 @@ export type RelationshipCardinality = 'one_to_one' | 'many_to_one';
  */
 export function relationshipFragment(
   r: ProposedRelationship,
-  knecta: { cardinality?: RelationshipCardinality; checkStatus?: string } = {},
+  knecta: { cardinality?: RelationshipCardinality; checkStatus?: string; crossSource?: boolean } = {},
 ): OSIRelationship {
   const values: Record<string, unknown> = {
     source: r.origin === 'model_suggested' ? 'model_suggested' : r.candidateSource ?? r.origin,
   };
   if (knecta.cardinality) values.cardinality = knecta.cardinality;
   if (knecta.checkStatus) values.check_status = knecta.checkStatus;
+  if (knecta.crossSource) values.cross_source = true;
   return {
     name: r.name,
     from: r.from,
