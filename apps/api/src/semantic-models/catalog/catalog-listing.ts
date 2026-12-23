@@ -89,7 +89,8 @@ export function orAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise
   });
 }
 
-async function readCatalog<T>(fn: () => Promise<{ data: T[] }>, options: CatalogReadOptions): Promise<CatalogRead<T>> {
+/** One catalog read: its items, or `inconclusive` with a reason code when it fails. */
+export async function readCatalog<T>(fn: () => Promise<{ data: T[] }>, options: CatalogReadOptions): Promise<CatalogRead<T>> {
   options.signal?.throwIfAborted();
   try {
     const res = await orAborted(fn(), options.signal);
