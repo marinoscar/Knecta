@@ -24,6 +24,8 @@ import { GenerationContextController } from './context/generation-context.contro
 import { GenerationContextService } from './context/generation-context.service';
 import { SuggestionsController } from './suggestions/suggestions.controller';
 import { SuggestionsService } from './suggestions/suggestions.service';
+import { DraftsController } from './drafts/drafts.controller';
+import { DraftsService } from './drafts/drafts.service';
 import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
 
 @Module({
@@ -38,6 +40,7 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     SemanticModelDomainsController,
     GenerationContextController,
     SuggestionsController,
+    DraftsController,
   ],
   providers: [
     SemanticModelsService,
@@ -52,6 +55,7 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     SemanticModelDomainsService,
     GenerationContextService,
     SuggestionsService,
+    DraftsService,
     TimeFlagFixService,
   ],
   exports: [SemanticModelsService, AgentService, SemanticModelElementsService],
