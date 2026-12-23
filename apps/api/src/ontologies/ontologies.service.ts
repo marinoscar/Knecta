@@ -7,9 +7,11 @@ import {
   Optional,
   type OnApplicationBootstrap,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma/prisma.service';
 import { NeoOntologyService } from './neo-ontology.service';
 import { JoinPathResolverService } from './join-paths/join-path-resolver.service';
+import { announceRebuild } from './ontology-events';
 import { GroundingService } from './grounding/grounding.service';
 import { ValueIndexService } from './value-index/value-index.service';
 import { VerifiedQueriesService } from './verified-queries/verified-queries.service';
@@ -76,6 +78,7 @@ export class OntologiesService implements OnApplicationBootstrap {
     @Optional() private readonly verifiedQueriesService?: VerifiedQueriesService,
     @Optional() private readonly businessSeedService?: BusinessSeedService,
     @Optional() private readonly businessProjection?: BusinessProjectionService,
+    @Optional() private readonly events?: EventEmitter2,
   ) {}
 
   /**
@@ -589,7 +592,10 @@ export class OntologiesService implements OnApplicationBootstrap {
     });
 
     // Value index (DA2.14): rebuilt in the background, never fails the ontology
-    if (ontology.status === 'ready') void this.valueIndexService?.scheduleRefresh(id);
+    if (ontology.status === 'ready') {
+      void this.valueIndexService?.scheduleRefresh(id);
+      announceRebuild(this.events, id, userId);
+    }
 
     return {
       ...this.mapOntology(ontology),

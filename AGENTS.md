@@ -530,12 +530,14 @@ A verified query is created or changed only by a signed-in user with `ontologies
 
 ### Ontology Doctor
 Check-up of an ontology against its warehouse, semantic model, business ontology and verified queries; spec `docs/specs/ONTOLOGY-DOCTOR.md`.
-- `GET /api/ontologies/:id/doctor` - `{ enabled, latest, previousFailure, live }` (`ontologies:read`; counts of the latest completed run leave out acknowledged findings, and its verdict ignores an acknowledged `breaking` or `degraded` one, here and in the run routes)
+- `GET /api/ontologies/:id/doctor` - `{ enabled, latest, previousFailure, live, nextRunAt }` (`ontologies:read`; counts of the latest completed run leave out acknowledged findings, and its verdict ignores an acknowledged `breaking` or `degraded` one, here and in the run routes)
+- `GET|PUT /api/ontologies/:id/doctor/schedule` - The four check-up switches (`quickEnabled`, `fullEnabled`, `onChangeEnabled`, `emailEnabled`), the times (system settings, UTC) and the next check-ups (`ontologies:read`; `PUT` takes all four switches, `ontologies:write`, audited `ontology.doctor_schedule_changed`)
 - `POST /api/ontologies/:id/doctor/runs` - Start a quick check-up in the background (`ontologies:write`; 202; 400 `TIER_NOT_AVAILABLE`, 403 `DOCTOR_DISABLED`, 409 `DOCTOR_RUNNING`, `ONTOLOGY_BUILDING`; audited `ontology.doctor_run_started` and `_completed`, ids, codes and counts)
 - `GET /api/ontologies/:id/doctor/runs` and `.../runs/:runId` - Runs, newest first, and one run with progress (`ontologies:read`)
 - `POST /api/ontologies/:id/doctor/runs/:runId/cancel` - Cancel a live run (`ontologies:write`; 409 `DOCTOR_NOT_LIVE`)
 - `GET /api/ontologies/:id/doctor/runs/:runId/findings?severity=&layer=&concept=&acknowledged=&page=&pageSize=` - Findings not explained by another, worst first, with counts, concept groups, `acknowledged` and `isNew` (not in the previous completed run) (`ontologies:read`)
 - `GET /api/ontologies/:id/doctor/runs/:runId/findings/:findingId` - One finding with the findings folded under it and resolved names (`ontologies:read`)
+- `GET /api/ontologies/:id/doctor/runs/:runId/export?format=json|md` - Download a completed run as `knecta.doctor.report/v1` JSON (schema `docs/specs/schemas/doctor-report-v1.schema.json`) or Markdown (`ontologies:read`; attachment; 409 `DOCTOR_NOT_COMPLETED`; 20 per user per minute, 429; audited `ontology.doctor_exported`, run id, format and finding count)
 - `PUT /api/ontologies/:id/doctor/acknowledgements/:fingerprint` - Acknowledge a finding of the latest completed run `{ days }` (1-30; replaces an earlier one) (`ontologies:write`; 404 when that run lacks it; audited `ontology.doctor_finding_acknowledged`, fingerprint, code and days only)
 - `DELETE /api/ontologies/:id/doctor/acknowledgements/:fingerprint` - Remove it (`ontologies:write`; 204)
 
@@ -809,7 +811,10 @@ Read `docs/specs/ONTOLOGY-DOCTOR.md` before changing anything under `apps/api/sr
 - **A stored run is never rewritten.** An acknowledgement applies when the latest completed run is read, while it is in force.
 - **No model (LLM) call.**
 - **No values.** Findings, logs, audit rows and exports hold ids, names, codes, counts and timings only: never a data value, question text, SQL, description or expression.
+- **Automatic check-ups** start only in `doctor-schedule.task.ts` (every 15 minutes, one run per slot, one retry after a failure) and `DoctorTriggerService` (after a rebuild or a model change; at most one per ontology in 5 minutes). Ontologies of a benchmark suite get none.
+- **A write that raises a semantic model's `modelVersion`** calls `announceModelChange` (`apps/api/src/semantic-models/semantic-model-events.ts`) after its transaction. `semantic-models/` and `ontologies/` never import the Doctor: they emit events, and it listens.
 - **A new finding code** goes into `FINDING_CATALOGUE` and into the catalogue of the spec, with its severity, evidence and treatment.
+- **The export is an allow-list** (`doctor-export.ts`): a new finding field, evidence key, reason or treatment parameter is left out until it is added there and to the schema. Within `v1` fields may be added; removing or renaming one needs `v2`. Finding sentences live in `finding-text.ts` and the web's `findingText.ts`: change both together.
 
 `apps/api/test/architecture/ontology-doctor.spec.ts` enforces the import boundaries.
 
@@ -1013,7 +1018,7 @@ Both are set when a session opens, before its configuration is locked, and passe
 
 **Ontology Doctor system settings** (block `ontologyDoctor`, epic #565; defaults in `settings.schema.ts`; meaning of each key in `docs/specs/SETTINGS.md`):
 - `ontologyDoctor.enabled` (true) and `renameSuggestion.enabled` (true) - The Doctor as a whole, and the rename suggestion for a missing column
-- `ontologyDoctor.schedule.enabled` (true), `schedule.quickTimeUtc` ("06:00"), `fullWeekday` (0 = Sunday, 0-6), `fullTimeUtc` ("02:00") - Scheduled check-ups, UTC, `HH:mm`
+- `ontologyDoctor.schedule.enabled` (true), `schedule.quickTimeUtc` ("06:00"), `fullWeekday` (0 = Sunday, 0-6), `fullTimeUtc` ("02:00") - Scheduled check-ups, UTC, `HH:mm`; `enabled` off does not stop check-ups after a change
 - `ontologyDoctor.quick.timeoutSeconds` (120, 30-900), `full.timeoutSeconds` (900, 60-7200) - Time limit of a run
 - `ontologyDoctor.full.maxRelationships`, `maxMetrics`, `maxVerifiedQueries` (200 each, 1-2000), `concurrency` (2, 1-8), `orphanWarnPercent` (1, 0.1-50) - Full examination limits
 - `ontologyDoctor.retention.runsPerOntology` (200, 10-5000) - Check-ups kept per ontology

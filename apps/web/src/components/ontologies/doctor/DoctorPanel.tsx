@@ -14,11 +14,7 @@
  */
 import { useState } from 'react';
 import { Alert, Box, LinearProgress, Typography } from '@mui/material';
-import {
-  EventRepeatOutlined as ScheduleIcon,
-  FileDownloadOutlined as ExportIcon,
-  MonitorHeartOutlined as DoctorIcon,
-} from '@mui/icons-material';
+import { MonitorHeartOutlined as DoctorIcon } from '@mui/icons-material';
 import { useSearchParams } from 'react-router-dom';
 import { refreshOntologyValueIndex } from '../../../services/api';
 import type { OntologyDoctorState } from '../../../hooks/useOntologyDoctor';
@@ -26,6 +22,8 @@ import { useDoctorFindings } from '../../../hooks/useDoctorFindings';
 import { DOCTOR_SEVERITIES, type DoctorCounts, type DoctorRunSummary, type DoctorTier } from '../../../services/ontologyDoctor';
 import { CardSkeleton, EmptyState, ErrorBanner } from '../../../ui';
 import { DoctorAcknowledgedGroup } from './DoctorAcknowledgedGroup';
+import { DoctorExportButton } from './DoctorExportButton';
+import { DoctorExportSection } from './DoctorExportSection';
 import { DoctorFindingDetail } from './DoctorFindingDetail';
 import { DoctorFindingFilters, parseSeverity } from './DoctorFindingFilters';
 import { DoctorFindingList } from './DoctorFindingList';
@@ -33,7 +31,8 @@ import { DoctorHistory } from './DoctorHistory';
 import { DoctorLayerCards, tallyLayers, type LayerTally } from './DoctorLayerCards';
 import { DoctorPastRun } from './DoctorPastRun';
 import { DoctorProgressCard } from './DoctorProgressCard';
-import { DoctorSectionBar, parseDoctorView, type DoctorView } from './DoctorSectionBar';
+import { DoctorScheduleSection } from './DoctorScheduleSection';
+import { DoctorSectionBar, parseDoctorView } from './DoctorSectionBar';
 import type { DoctorTreatmentHandlers } from './DoctorTreatmentButton';
 import { DoctorVerdictCard } from './DoctorVerdictCard';
 import { runErrorText } from './findingText';
@@ -49,11 +48,6 @@ export interface DoctorPanelProps {
   rebuilding: boolean;
   onNotify: (message: string, severity: 'success' | 'error') => void;
 }
-
-const COMING: Record<Exclude<DoctorView, 'diagnosis' | 'history'>, { Icon: typeof ScheduleIcon; title: string; body: string }> = {
-  schedule: { Icon: ScheduleIcon, title: 'The schedule is not available yet', body: 'Coming with OD.13: check-ups that run by themselves.' },
-  export: { Icon: ExportIcon, title: 'Export is not available yet', body: 'Coming with OD.12: the diagnosis as a file you can share.' },
-};
 
 function Diagnosis({
   ontologyId,
@@ -105,13 +99,22 @@ function Diagnosis({
   const refreshing = findings.loading && !firstLoad;
   return (
     <>
-      <DoctorVerdictCard run={run} canRun={canRun} running={running} onRun={onRun} nextRunAt={nextRunAt} past={past} />
+      <DoctorVerdictCard
+        run={run}
+        canRun={canRun}
+        running={running}
+        onRun={onRun}
+        nextRunAt={nextRunAt}
+        scheduleTo={doctorPath(ontologyId, { view: 'schedule' })}
+        past={past}
+      />
       <DoctorLayerCards layers={run.layers} tally={tally?.runId === run.id ? tally.value : null} />
       <Box component="section" aria-labelledby="doctor-findings">
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, mb: 2 }}>
           <Typography id="doctor-findings" variant="h6" component="h2">
             Diagnosis, by business concept
           </Typography>
+          <DoctorExportButton ontologyId={ontologyId} run={run} onNotify={handlers.onNotify} />
           <DoctorFindingFilters counts={run.counts} value={severity} onChange={setSeverity} />
         </Box>
         <ErrorBanner error={findings.error} onRetry={findings.retry} />
@@ -248,12 +251,14 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3, pt: 1 }}>
       <DoctorSectionBar ontologyId={ontologyId} view={view} />
-      {view === 'diagnosis' ? (
+      {view === 'diagnosis' || view === 'export' ? (
         <>
           <ErrorBanner error={error} onRetry={() => void doctor.reload()} />
           {actionError && <ErrorBanner error={actionError} onClose={doctor.clearActionError} />}
           {!overview && loading && <CardSkeleton rows={3} />}
-          {pastRunId && !findingId ? (
+          {view === 'export' ? (
+            overview && <DoctorExportSection ontologyId={ontologyId} latest={overview.latest} runId={params.get('run')} onNotify={onNotify} />
+          ) : pastRunId && !findingId ? (
             <DoctorPastRun ontologyId={ontologyId} runId={pastRunId} hasLatest={!!latest}>
               {(pastRun) => <Diagnosis ontologyId={ontologyId} run={pastRun} canRun={false} running={running} onRun={run} past handlers={pastHandlers} />}
             </DoctorPastRun>
@@ -263,9 +268,16 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
         </>
       ) : view === 'history' ? (
         <DoctorHistory ontologyId={ontologyId} overview={overview} />
-      ) : (
-        <EmptyState {...COMING[view]} />
-      )}
+      ) : view === 'schedule' ? (
+        <DoctorScheduleSection
+          key={ontologyId}
+          ontologyId={ontologyId}
+          doctorEnabled={overview?.enabled !== false}
+          hasPermission={hasPermission}
+          onSaved={() => void doctor.reload()}
+          onNotify={onNotify}
+        />
+      ) : null}
     </Box>
   );
 }
