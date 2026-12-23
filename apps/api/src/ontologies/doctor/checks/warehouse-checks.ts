@@ -161,7 +161,7 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: 
       const type = typeof stored === 'string' && stored.trim() !== '' ? stored : null;
       const key = `${t.dataset}\u0000${column}`;
       storedTypes.set(key, storedTypes.get(key) ?? type);
-      if (!type && names.has(column)) untyped += 1;
+      if (!type && names.has(column) && !isHiddenColumn(catalog, t.table, column)) untyped += 1;
     }
   }
 
@@ -241,12 +241,12 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: 
 
   const notes: string[] = [];
   const { unreadableSchemas, datasetsWithoutTable } = catalog;
-  if (unreadableSchemas.length > 0) notes.push(`Schemas not listed, so new tables there are unknown: ${firstNames(unreadableSchemas.map((s) => s.schema)).join(', ')}`);
-  if (datasetsWithoutTable.length > 0) notes.push(`Datasets not checked, their source is not a schema and table name: ${datasetsWithoutTable.length}`);
-  if (untyped > 0) notes.push(`Fields with no stored type, so a type change is not checked: ${untyped}`);
+  if (unreadableSchemas.length > 0) notes.push(`schemas_not_listed:${unreadableSchemas.length}`);
+  if (datasetsWithoutTable.length > 0) notes.push(`dataset_without_table:${datasetsWithoutTable.length}`);
+  if (untyped > 0) notes.push(`types_not_compared:${untyped}`);
   return checkResult('warehouse', findings, {
     checked: catalog.tables.size + (catalog.missingIsCertain ? catalog.missingTables.length : 0),
-    incomplete: unreadableSchemas.length > 0 || datasetsWithoutTable.length > 0,
+    incomplete: unreadableSchemas.length > 0 || datasetsWithoutTable.length > 0 || untyped > 0,
     notes,
   });
 }

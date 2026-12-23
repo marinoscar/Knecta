@@ -116,7 +116,18 @@ describe('runModelChecks', () => {
     const result = await check(input, options);
     expect(result.findings).toEqual([]);
     expect(result.layer.status).toBe('inconclusive');
-    expect(result.layer.notes![0]).toMatch(/not compared .*: 1$/);
+    expect(result.layer.notes).toEqual(['computed_fields_not_compared:1']);
+  });
+
+  it('keeps only the code of an unresolved reason, never the parser text', async () => {
+    const input = doctorFixture((i) => datasetIn(i, 'orders').fields!.push(computedField('net', 'amount * 2')));
+    const index = indexOf(input);
+    const reason = 'parse_error: unexpected token in SUM(orders.secret_margin)';
+    index.unresolved.push({ kind: 'metric', key: 'Margin', reason }, { kind: 'computed_field', key: 'orders.net', reason });
+    const result = runModelChecks({ model: input.model, catalog: await readCatalog(input, warehouseOf(input)), index, elements: [] });
+    expect(lines(result.findings).sort()).toEqual(['computed_field_unresolved inconclusive orders.net', 'metric_unresolved inconclusive Margin']);
+    expect(result.findings.map((f) => f.evidence)).toEqual([{ reason: 'parse_error' }, { reason: 'parse_error' }]);
+    expect(JSON.stringify(result)).not.toMatch(/secret_margin|SUM|unexpected/);
   });
 
   it('raises the stored failed checks of in-model, not rejected elements', async () => {
