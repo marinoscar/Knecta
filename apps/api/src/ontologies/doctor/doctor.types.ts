@@ -239,7 +239,7 @@ export interface DoctorCheckResult {
 /** A finding as it is stored and returned. */
 export interface DoctorFinding extends RawFinding {
   id: string;
-  /** sha256(code + '|' + subject.key), stable across runs. */
+  /** sha256(code + '|' + subject.kind + ':' + subject.key), stable across runs. */
   fingerprint: string;
   /** Fingerprint of the root finding that explains this one (folded). */
   causedBy: string | null;
