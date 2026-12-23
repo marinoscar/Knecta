@@ -18,10 +18,11 @@
  * reads are derived here when needed and never stored.
  */
 import {
-  DENIED_FUNCTIONS,
   LOCKING_AFTER_FOR,
   WRITE_KEYWORDS,
   defaultLexicalRules,
+  deniedFunctionAt,
+  writeKeywordAt,
   ruleVariants,
   tokenizeSqlSpans,
   validateReadOnly,
@@ -137,7 +138,7 @@ function mainStatementOfWith(stmt: SqlTokenSpan[], withIdx: number): SqlTokenSpa
 type Found = { code: DatasetQueryProblemCode; offset: number };
 
 /** Every violation of the token rules in one reading of the text. */
-function tokenProblems(tokens: SqlTokenSpan[]): Found[] {
+function tokenProblems(tokens: SqlTokenSpan[], dialect: SqlDialect): Found[] {
   const found: Found[] = [];
   const code = tokens.filter((t) => t.type !== 'comment');
   let end = code.length;
@@ -147,6 +148,11 @@ function tokenProblems(tokens: SqlTokenSpan[]): Found[] {
 
   const second = stmt.find((t) => t.type === 'semicolon');
   if (second) found.push({ code: 'multiple_statements', offset: second.start });
+
+  // SELECT or WITH leads, after parentheses. A discovery word or DuckDB's FROM is not a dataset query.
+  let k = 0;
+  while (stmt[k]?.type === 'open_paren') k += 1;
+  const lead = stmt[k];
 
   /** Tokens up to this index belong to a locking clause already reported (`FOR NO KEY UPDATE`). */
   let lockedUpTo = -1;
@@ -161,11 +167,13 @@ function tokenProblems(tokens: SqlTokenSpan[]): Found[] {
       while (isHint(stmt[j]) && stmt[j + 1]?.type === 'comma') j += 2;
       if (isHint(stmt[j]) && stmt[j + 1]?.type === 'close_paren') found.push({ code: 'locks_rows', offset: next.start });
     }
+    // A denied function, its name written as a word or in quotes
+    if (deniedFunctionAt(stmt, i)) found.push({ code: 'writes_data', offset: t.start });
     if (t.type !== 'word') continue;
     const isCall = next?.type === 'open_paren';
-    const isQualified = prev?.type === 'dot';
-    if (isCall && DENIED_FUNCTIONS.some((re) => re.test(t.value))) found.push({ code: 'writes_data', offset: t.start });
-    if (WRITE_KEYWORDS.has(t.value) && !isCall && !isQualified) found.push({ code: 'writes_data', offset: t.start });
+    // A statement word of the dialect that leads (`SET …`, `USE …`) is `not_a_select`, as on every other dialect
+    const leadsAsStatement = t === lead && !WRITE_KEYWORDS.has(t.value);
+    if (writeKeywordAt(stmt, i, dialect) && !leadsAsStatement) found.push({ code: 'writes_data', offset: t.start });
     if (t.value === 'FOR' && next?.type === 'word' && LOCKING_AFTER_FOR.has(next.value)) {
       found.push({ code: 'locks_rows', offset: t.start });
       lockedUpTo = i;
@@ -186,10 +194,6 @@ function tokenProblems(tokens: SqlTokenSpan[]): Found[] {
     }
   }
 
-  // SELECT or WITH leads, after parentheses. A discovery word or DuckDB's FROM is not a dataset query.
-  let k = 0;
-  while (stmt[k]?.type === 'open_paren') k += 1;
-  const lead = stmt[k];
   const leads = isWord(lead, 'SELECT') || isWord(lead, 'WITH');
   if (!leads && !found.some((f) => f.code === 'writes_data')) found.push({ code: 'not_a_select', offset: lead?.start ?? stmt[0].start });
   return found;
@@ -219,7 +223,7 @@ function readOnlyProblems(sql: string, dialect: SqlDialect): DatasetQueryProblem
       add('not_parsed', START);
       continue;
     }
-    for (const f of tokenProblems(tokens)) add(f.code, positionAt(sql, f.offset));
+    for (const f of tokenProblems(tokens, dialect)) add(f.code, positionAt(sql, f.offset));
   }
   if (problems.size === 0) {
     try {
@@ -250,13 +254,83 @@ interface TableReference {
   notATable?: boolean;
 }
 
+/** Lower case of the ASCII letters only: what an engine folds for certain. */
+const asciiLower = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+const asciiUpper = (s: string) => s.replace(/[a-z]/g, (c) => c.toUpperCase());
+
+/**
+ * How a name reads to the engine, by whether it is written in quotes:
+ * PostgreSQL folds a bare name to lower case and Snowflake to upper case, and
+ * both keep a quoted one; DuckDB and Databricks ignore case; MySQL and SQL
+ * Server may or may not (it is a server setting), so there a name is only
+ * itself.
+ */
+function foldName(name: string, quoted: boolean, dialect: SqlDialect): string {
+  switch (dialect) {
+    case 'postgresql':
+      return quoted ? name : asciiLower(name);
+    case 'snowflake':
+      return quoted ? name : asciiUpper(name);
+    case 'duckdb':
+    case 'databricks':
+      return asciiLower(name);
+    default:
+      return name;
+  }
+}
+
+interface NamesOfText {
+  /**
+   * The name as the engine reads it, for comparing a table reference with a
+   * CTE name. The parser does not keep the quotes of a table name, so they
+   * are read from the tokens: null when the text holds the name both bare and
+   * quoted and the two read differently, or does not hold it at all. A null
+   * name matches no CTE.
+   */
+  canon(name: string): string | null;
+  /** Whether the text holds the name only as a string literal (`FROM 'file'`). */
+  isLiteral(name: string): boolean;
+}
+
+function namesOfText(sql: string, dialect: SqlDialect): NamesOfText {
+  const bare = new Set<string>();
+  const quoted = new Set<string>();
+  const literal = new Set<string>();
+  try {
+    for (const t of tokenizeSqlSpans(sql, defaultLexicalRules(dialect))) {
+      const name = nameOfToken(sql, t);
+      if (name === null) continue;
+      (t.type === 'word' ? bare : t.type === 'quoted_identifier' ? quoted : literal).add(name);
+    }
+  } catch {
+    return { canon: () => null, isLiteral: () => true };
+  }
+  return {
+    canon(name) {
+      const forms = new Set<string>();
+      if (bare.has(name)) forms.add(foldName(name, false, dialect));
+      if (quoted.has(name)) forms.add(foldName(name, true, dialect));
+      return forms.size === 1 ? [...forms][0] : null;
+    },
+    isLiteral: (name) => literal.has(name) && !bare.has(name) && !quoted.has(name),
+  };
+}
+
+/** A name that is a path or an address: DuckDB joins `"s3://bucket/key".parquet` to one file name. */
+const looksLikePath = (name: string) => /[/\\]/.test(name);
+
 /**
  * Every table reference of a statement, by a walk of its own (section 10):
  * CTE names are no tables, in every branch of a set operation and, when
  * recursive, in the CTE's own body; a function in FROM is reported; a node the
  * walk does not know throws.
+ *
+ * A CTE name covers a bare table name only when the engine reads the two as
+ * the same name (`canon`), and only inside the query its WITH belongs to: a
+ * WITH inside brackets ends at its bracket, so it does not reach the next
+ * branch of a set operation.
  */
-function tableReferences(root: any): TableReference[] {
+function tableReferences(root: any, canon: (name: string) => string | null): TableReference[] {
   const out: TableReference[] = [];
 
   const statement = (ast: any, outer: ReadonlySet<string>): void => {
@@ -264,6 +338,7 @@ function tableReferences(root: any): TableReference[] {
     let ctes = outer;
     for (let select = ast; select; select = select._next) {
       if (typeof select !== 'object' || select.type !== 'select') throw new UnknownNode();
+      let own = ctes;
       const withList: any[] = Array.isArray(select.with) ? select.with : select.with ? [select.with].flat() : [];
       if (withList.length > 0) {
         // Each CTE sees those before it, and itself only under WITH RECURSIVE
@@ -273,15 +348,18 @@ function tableReferences(root: any): TableReference[] {
           const name = ident(cte?.name);
           const body = subqueryAst(cte?.stmt);
           if (!name || !body) throw new UnknownNode();
-          statement(body, recursive ? new Set([...scope, lc(name)]) : scope);
-          scope.add(lc(name));
+          const known = canon(name);
+          statement(body, recursive && known !== null ? new Set([...scope, known]) : scope);
+          if (known !== null) scope.add(known);
         }
-        ctes = scope;
+        own = scope;
+        // The WITH of the first branch, written outside brackets, covers the whole set operation
+        if (select === ast && !select.parentheses_symbol) ctes = scope;
       }
       const from: any[] = Array.isArray(select.from) ? select.from : select.from ? [select.from] : [];
-      for (const item of from) fromItem(item, ctes);
+      for (const item of from) fromItem(item, own);
       for (const [key, value] of Object.entries(select)) {
-        if (key !== 'with' && key !== 'from' && key !== '_next') walk(value, ctes);
+        if (key !== 'with' && key !== 'from' && key !== '_next') walk(value, own);
       }
     }
   };
@@ -299,7 +377,8 @@ function tableReferences(root: any): TableReference[] {
       const table = ident(item.table);
       if (!table) throw new UnknownNode();
       const [database, schema] = item.schema ? [ident(item.db), ident(item.schema)] : [null, ident(item.db)];
-      if (!schema && !database && ctes.has(lc(table))) {
+      const known = canon(table);
+      if (!schema && !database && known !== null && ctes.has(known)) {
         walk(item.on, ctes);
         return;
       }
@@ -415,9 +494,10 @@ export function analyzeDatasetQuery(sql: string, dialect: SqlDialect, options: D
     const code = parsed.reason.startsWith('not_a_query') ? 'not_a_select' : parsed.reason.startsWith('multiple_statements') ? 'multiple_statements' : 'not_parsed';
     return refused([{ code, ...START }]);
   }
+  const names = namesOfText(sql, dialect);
   let references: TableReference[];
   try {
-    references = tableReferences(parsed.root);
+    references = tableReferences(parsed.root, names.canon);
   } catch {
     return refused([{ code: 'not_parsed', ...START }]);
   }
@@ -430,7 +510,8 @@ export function analyzeDatasetQuery(sql: string, dialect: SqlDialect, options: D
   for (const ref of references) {
     const unknown = (suggestion?: string) =>
       problems.push({ code: 'unknown_table', ...locate(ref.names, !!ref.notATable), table: ref.names.join('.'), ...(suggestion ? { suggestion } : {}) });
-    if (ref.notATable) {
+    // A function, or a name DuckDB would read as a file: a part that is a path, an address or a string literal
+    if (ref.notATable || ref.names.some((name) => looksLikePath(name) || names.isLiteral(name))) {
       unknown();
       continue;
     }
@@ -497,13 +578,57 @@ function quoteName(name: string, dialect: SqlDialect): string {
   return `${open}${name.split(close).join(close + close)}${close}`;
 }
 
+const words = (text: string): string[] => text.trim().split(/\s+/);
+
+/** Words PostgreSQL and DuckDB do not take as a bare alias or CTE name. */
+const POSTGRES_RESERVED = words(`
+  all analyse analyze and anti any array as asc asof asymmetric authorization binary both case cast check collate collation column
+  concurrently constraint create cross current_catalog current_date current_role current_schema current_time current_timestamp
+  current_user default deferrable desc describe distinct do else end except false fetch for foreign freeze from full grant group
+  having ilike in initially inner intersect into is isnull join lateral leading left like limit localtime localtimestamp natural
+  not notnull null offset on only or order outer overlaps pivot pivot_longer pivot_wider placing positional primary qualify
+  references returning right select semi session_user show similar some summarize symmetric system_user table tablesample then to
+  trailing true union unique unpivot user using variadic verbose when where window with`);
+
+/** Snowflake's reserved words. Only these are quoted there: a quoted alias no longer folds to upper case. */
+const SNOWFLAKE_RESERVED = words(`
+  account all alter and any as between by case cast check column connect connection constraint create cross current current_date
+  current_time current_timestamp current_user database delete distinct drop else exists false following for from full grant group
+  gscluster having ilike in increment inner insert intersect into is issue join lateral left like localtime localtimestamp minus
+  natural not null of on or order organization qualify regexp revoke right rlike row rows sample schema select set some start
+  table tablesample then to trigger true try_cast union unique update using values view when whenever where with`);
+
+/** Further words reserved by MySQL, SQL Server or Databricks, where quoting a name never changes how it reads. */
+const OTHER_RESERVED = words(`
+  add alter backup begin between break browse bulk by cascade change character checkpoint close clustered commit condition
+  continue convert count cube current cursor database databases deallocate declare delete deny div double drop dual each exec
+  execute exists exit explain external file float function goto holdlock identity if index insert int integer interval key keys
+  kill lead lineno load lock long loop match merge minus mod national nocheck nonclustered numeric of off open option out over
+  partition percent plan precision print proc procedure public range rank read reads real recursive regexp release rename
+  repeat replace restore restrict return revert revoke rlike row row_number rowcount rows rule save schema schemas set
+  shutdown smallint ssl statistics table top tran transaction trigger truncate update use values varchar view while write
+  xor`);
+
+const RESERVED_ALIASES: Record<SqlDialect, ReadonlySet<string>> = {
+  postgresql: new Set(POSTGRES_RESERVED),
+  duckdb: new Set(POSTGRES_RESERVED),
+  snowflake: new Set(SNOWFLAKE_RESERVED),
+  mysql: new Set([...POSTGRES_RESERVED, ...SNOWFLAKE_RESERVED, ...OTHER_RESERVED]),
+  sqlserver: new Set([...POSTGRES_RESERVED, ...SNOWFLAKE_RESERVED, ...OTHER_RESERVED]),
+  databricks: new Set([...POSTGRES_RESERVED, ...SNOWFLAKE_RESERVED, ...OTHER_RESERVED]),
+};
+
 /**
  * An alias or CTE name. A plain identifier is written without quotes, so that
  * it folds like the model's own references (Snowflake folds to upper case);
- * any other name is quoted.
+ * any other name is quoted, and so is a reserved word of the dialect (`order`,
+ * `group`, `user`), which SQL cannot read bare. A quoted name is written as
+ * the dataset is named, so on Snowflake and PostgreSQL a reference to it is
+ * quoted the same way.
  */
 export function relationAlias(alias: string, dialect: SqlDialect): string {
-  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(alias) ? alias : quoteName(alias, dialect);
+  const plain = /^[A-Za-z_][A-Za-z0-9_]*$/.test(alias) && !RESERVED_ALIASES[dialect]?.has(alias.toLowerCase());
+  return plain ? alias : quoteName(alias, dialect);
 }
 
 /**
