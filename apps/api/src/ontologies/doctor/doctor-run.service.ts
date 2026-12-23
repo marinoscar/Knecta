@@ -282,7 +282,12 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
   private async save(run: StartedRun, ctx: DoctorRunContext): Promise<DoctorJudgement> {
     const now = new Date();
     const firstSeen = await this.firstSeenOfPreviousRun(run.ontologyId);
-    const findings = prepareFindings({ findings: ctx.findings, firstSeen, now });
+    const findings = prepareFindings({
+      findings: ctx.findings,
+      firstSeen,
+      now,
+      treatment: ctx.source && { index: ctx.source.index, connection: { dbType: ctx.source.inputs.dbType } },
+    });
     const result = judgeRun([...ctx.layers.values()], findings);
     const { verdict, counts, affectedConcepts, layers } = result;
 
