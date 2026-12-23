@@ -22,7 +22,7 @@ export type ProfileDialect = 'postgresql' | 'snowflake' | 'duckdb';
 
 const TEXT_TYPE = /^(character varying|varchar|nvarchar|text|ntext|citext|character|char|nchar|bpchar|string|user-defined|enum|tinytext|mediumtext|longtext|varchar2|nvarchar2|name)\b/i;
 const NUMERIC_TYPE = /^(tinyint|smallint|mediumint|int|integer|bigint|int2|int4|int8|hugeint|ubigint|uinteger|usmallint|utinyint|numeric|decimal|number|float|float4|float8|double|double precision|real|money|smallmoney|serial|bigserial|smallserial|fixed)\b/i;
-const TEMPORAL_TYPE = /^(date|time|timetz|timestamp|timestamptz|datetime|datetime2|smalldatetime|datetimeoffset|timestamp_ntz|timestamp_ltz|timestamp_tz)\b/i;
+const TEMPORAL_TYPE = /^(date|time|timetz|timestamp|timestamptz|datetime|datetime2|smalldatetime|datetimeoffset|timestamp_ntz|timestamp_ltz|timestamp_tz|timestamp_s|timestamp_ms|timestamp_ns)\b/i;
 const BOOLEAN_TYPE = /^(bool|boolean|bit)\b/i;
 
 export function columnKind(dataType: string | undefined | null): ProfileColumnKind {

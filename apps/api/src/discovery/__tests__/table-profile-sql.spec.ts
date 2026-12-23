@@ -18,6 +18,7 @@ describe('table profiling SQL (SMQ.6)', () => {
     expect(columnKind('double precision')).toBe('numeric');
     expect(columnKind('timestamp without time zone')).toBe('temporal');
     expect(columnKind('date')).toBe('temporal');
+    expect(columnKind('timestamp_ns')).toBe('temporal'); // DuckDB, passed through by mapDuckDBType
     expect(columnKind('boolean')).toBe('boolean');
     expect(columnKind('jsonb')).toBe('other');
     expect(columnKind('point')).toBe('other');
