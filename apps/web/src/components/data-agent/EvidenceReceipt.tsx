@@ -27,9 +27,11 @@ export type ReceiptEvidence = Evidence | SharedEvidence;
 /** Label and colour of a check outcome, with the verification status colours of `verificationStatus.ts`. */
 export const EVIDENCE_CHECK_DISPLAY: Record<EvidenceCheckOutcome, { label: string; color: (typeof VERIFICATION_STATUS_DISPLAY)['passed']['color'] }> = {
   ok: { label: 'Passed', color: VERIFICATION_STATUS_DISPLAY.passed.color },
+  passed: { label: 'Passed', color: VERIFICATION_STATUS_DISPLAY.passed.color },
   failed: { label: 'Failed', color: VERIFICATION_STATUS_DISPLAY.failed.color },
   inconclusive: { label: 'Inconclusive', color: VERIFICATION_STATUS_DISPLAY.inconclusive.color },
   finding: { label: 'Finding', color: VERIFICATION_STATUS_DISPLAY.inconclusive.color },
+  not_checked: { label: 'Could not check', color: VERIFICATION_STATUS_DISPLAY.skipped.color },
   not_applicable: { label: 'Not applicable', color: VERIFICATION_STATUS_DISPLAY.skipped.color },
 };
 

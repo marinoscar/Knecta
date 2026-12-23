@@ -834,7 +834,19 @@ export interface RequirementsCheck {
 // ─── Evidence receipt (DA4.4, #337): mirrors apps/api/src/data-agent/agent/evidence/types.ts ───
 
 export type EvidenceMetricUsage = 'verbatim' | 'adapted';
-export type EvidenceCheckOutcome = 'ok' | 'finding' | 'failed' | 'inconclusive' | 'not_applicable';
+/** `passed` and `not_checked` come from the checks of the model-written Python (#564). */
+export type EvidenceCheckOutcome = 'ok' | 'passed' | 'finding' | 'failed' | 'inconclusive' | 'not_checked' | 'not_applicable';
+
+/** One check of `metadata.verificationReport`. */
+export interface VerificationCheck {
+  name: string;
+  /** False for `not_checked` too: read `outcome` before calling it a failure. */
+  passed: boolean;
+  message: string;
+  /** Code checks: ok, finding, failed, not_applicable. Checks of the model's Python: passed, failed, not_checked (#564; absent on older messages). */
+  outcome?: 'ok' | 'passed' | 'finding' | 'failed' | 'not_checked' | 'not_applicable';
+  source?: 'code' | 'llm';
+}
 
 export interface EvidenceQuery {
   queryId: string;
@@ -1169,7 +1181,7 @@ export interface DataChatMessage {
     verificationReport?: {
       status?: 'passed' | 'failed' | 'skipped' | 'inconclusive';
       passed: boolean;
-      checks: Array<{ name: string; passed: boolean; message: string }>;
+      checks: VerificationCheck[];
     };
     dataLineage?: {
       datasets: string[];
@@ -1480,7 +1492,7 @@ export interface SharedChatMessage {
     verificationReport?: {
       status?: 'passed' | 'failed' | 'skipped' | 'inconclusive';
       passed: boolean;
-      checks: Array<{ name: string; passed: boolean; message: string }>;
+      checks: VerificationCheck[];
     };
     dataLineage?: {
       datasets: string[];

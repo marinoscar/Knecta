@@ -343,6 +343,9 @@ describe('EvidenceReceipt', () => {
     expect(EVIDENCE_CHECK_DISPLAY.ok.color).toBe(VERIFICATION_STATUS_DISPLAY.passed.color);
     expect(EVIDENCE_CHECK_DISPLAY.failed.color).toBe(VERIFICATION_STATUS_DISPLAY.failed.color);
     expect(EVIDENCE_CHECK_DISPLAY.inconclusive.color).toBe(VERIFICATION_STATUS_DISPLAY.inconclusive.color);
+    expect(EVIDENCE_CHECK_DISPLAY.passed).toEqual(EVIDENCE_CHECK_DISPLAY.ok);
+    expect(EVIDENCE_CHECK_DISPLAY.not_checked).toEqual({ label: 'Could not check', color: VERIFICATION_STATUS_DISPLAY.skipped.color });
+    expect(EVIDENCE_CHECK_DISPLAY.finding.color).not.toBe(VERIFICATION_STATUS_DISPLAY.failed.color);
     expect(EVIDENCE_CHECK_DISPLAY.not_applicable.color).toBe(VERIFICATION_STATUS_DISPLAY.skipped.color);
   });
 });

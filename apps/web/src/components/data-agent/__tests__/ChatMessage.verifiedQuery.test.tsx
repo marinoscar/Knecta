@@ -215,6 +215,24 @@ describe('ChatView "Save as verified query"', () => {
     });
   });
 
+  it('keeps the save action for a partly verified answer (#564)', () => {
+    renderView(
+      ['ontologies:read', 'ontologies:write'],
+      answer(
+        report({
+          status: 'inconclusive',
+          passed: false,
+          checks: [
+            { name: 'grain', passed: true, message: '', outcome: 'ok' },
+            { name: 'ids', passed: false, message: '', outcome: 'not_checked' },
+          ],
+        }),
+      ),
+    );
+    expect(screen.getByText('Partly verified')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^save as verified query$/i })).toBeInTheDocument();
+  });
+
   it('opens prefilled with the question and executed SQL, lets the user edit, and saves', async () => {
     const user = userEvent.setup();
     let body: any = null;

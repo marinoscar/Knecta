@@ -3,7 +3,7 @@ import { Box, Button, Chip, Tooltip } from '@mui/material';
 import { BookmarkAddOutlined as SaveQueryIcon, Code as CodeIcon } from '@mui/icons-material';
 import type { DataChatMessage } from '../../types';
 import { StatusChip } from '../../ui';
-import { VERIFICATION_STATUS_DISPLAY, verificationStatusOf } from './verificationStatus';
+import { verificationMessageDisplay } from './verificationStatus';
 import { verifiedQueryLabelOf } from './verifiedQuery';
 
 interface AnswerStatusRowProps {
@@ -23,8 +23,7 @@ interface AnswerStatusRowProps {
  */
 export function AnswerStatusRow({ message, onViewSql, onMarkVerified, actions }: AnswerStatusRowProps) {
   const metadata = message.metadata;
-  const status = verificationStatusOf(metadata?.verificationReport);
-  const display = status ? VERIFICATION_STATUS_DISPLAY[status] : null;
+  const display = verificationMessageDisplay(metadata?.verificationReport);
   const datasetCount = metadata?.evidence?.datasets?.length ?? metadata?.datasetsUsed?.length ?? 0;
   const verified = verifiedQueryLabelOf(message);
 
@@ -43,7 +42,7 @@ export function AnswerStatusRow({ message, onViewSql, onMarkVerified, actions }:
         gap: 1,
       }}
     >
-      {display && <Chip label={display.messageLabel} color={display.color} size="small" variant="outlined" />}
+      {display && <Chip label={display.label} color={display.color} size="small" variant="outlined" />}
       {datasetCount > 0 && (
         <Chip size="small" variant="outlined" label={`${datasetCount} ${datasetCount === 1 ? 'dataset' : 'datasets'}`} />
       )}

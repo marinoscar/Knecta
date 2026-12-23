@@ -20,7 +20,6 @@ import {
   Loop,
   CheckCircle,
   Error,
-  Cancel,
   AccountTree,
   TravelExplore,
   SmartToy,
@@ -59,7 +58,8 @@ import { useMessageInsights } from '../../hooks/useMessageInsights';
 import { JoinGraphDialog } from './JoinGraphDialog';
 import { LlmTracesSection } from './LlmTracesSection';
 import type { PhaseDetailWithTiming } from './traceInsightsParser';
-import { VERIFICATION_STATUS_DISPLAY, verificationStatusOf } from './verificationStatus';
+import { verificationMessageDisplay } from './verificationStatus';
+import { VerificationChecks } from './VerificationChecks';
 import { useInsightsSections, type InsightsSectionKey } from './insightsPrefs';
 import { MessageDiagnosticsButton } from '../diagnostics/MessageDiagnosticsButton';
 
@@ -579,30 +579,11 @@ export function AgentInsightsPanel({
                   </Typography>
                   <Chip
                     size="small"
-                    label={VERIFICATION_STATUS_DISPLAY[verificationStatusOf(verificationReport)!].panelLabel}
-                    color={VERIFICATION_STATUS_DISPLAY[verificationStatusOf(verificationReport)!].color}
+                    label={verificationMessageDisplay(verificationReport)!.panelLabel}
+                    color={verificationMessageDisplay(verificationReport)!.color}
                   />
                 </Box>
-                <Box>
-                  {verificationReport.checks.map((check: any, idx: number) => (
-                    <Box
-                      key={idx}
-                      sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, py: 0.5 }}
-                    >
-                      {check.passed ? (
-                        <CheckCircle sx={{ fontSize: 16, color: 'success.main', mt: 0.25 }} />
-                      ) : (
-                        <Cancel sx={{ fontSize: 16, color: 'warning.main', mt: 0.25 }} />
-                      )}
-                      <Box sx={{ flex: 1 }}>
-                        <Typography variant="body2">{check.name}</Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          {check.message}
-                        </Typography>
-                      </Box>
-                    </Box>
-                  ))}
-                </Box>
+                <VerificationChecks checks={verificationReport.checks} />
               </Box>
             </>
           )}

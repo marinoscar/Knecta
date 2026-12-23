@@ -256,6 +256,26 @@ describe('AgentInsightsPanel', () => {
       expect(screen.getByText('Grain mismatch detected')).toBeInTheDocument();
     });
 
+    it.each([
+      ['Partly verified', true],
+      ['Inconclusive', false],
+    ])('shows %s on an inconclusive report, by the rule of the message chip (#564)', (label, onePassed) => {
+      const message = makeAssistantMessage({
+        metadata: {
+          verificationReport: {
+            status: 'inconclusive',
+            passed: false,
+            checks: [
+              { name: 'Grain check', passed: onePassed, message: '', outcome: onePassed ? 'ok' : 'not_checked' },
+              { name: 'Distinct ids', passed: false, message: '', outcome: 'not_checked' },
+            ],
+          },
+        },
+      });
+      render(<AgentInsightsPanel messages={[message]} streamEvents={[]} isStreaming={false} onClose={() => {}} />);
+      expect(screen.getByText(label)).toBeInTheDocument();
+    });
+
     it('shows data lineage datasets', () => {
       const message = makeAssistantMessage({
         metadata: {
