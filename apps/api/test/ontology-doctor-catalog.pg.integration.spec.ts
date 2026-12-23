@@ -16,8 +16,8 @@ import { catalogModel, warehouseOf } from '../src/ontologies/doctor/__tests__/fa
 import { doctorFixture } from '../src/ontologies/doctor/__tests__/doctor-fixture';
 import { createFreshDatabase, describeDoctorPg, dropDatabase, openClient, pgSettings } from './helpers/doctor-pg.helper';
 
-const DB = 'od_572_doctor_catalog';
-const ROLE = 'od_572_catalog_reader';
+const DB = `od_572_doctor_catalog_${process.pid}`;
+const ROLE = `od_572_catalog_reader_${process.pid}`;
 const PASSWORD = 'od-572-reader';
 const VALUE = 'Lucía Hernández';
 

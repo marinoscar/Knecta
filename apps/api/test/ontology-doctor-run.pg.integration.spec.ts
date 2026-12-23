@@ -14,7 +14,7 @@ import type { Client } from 'pg';
 import { bootRealApp, seedDatabase, useEnvironment, type RealApp } from './helpers/auth-pg.helper';
 import { createFreshDatabase, describeDoctorPg, dropDatabase, migrateDatabase, openClient, pgSettings } from './helpers/doctor-pg.helper';
 
-const DB = 'od_574_doctor_run';
+const DB = `od_574_doctor_run_${process.pid}`;
 const WAREHOUSE_SQL = join(__dirname, '../src/benchmarks/packs/knecta-fixture/schema.sql');
 const MISSING_ID = '00000000-0000-4000-8000-000000000000';
 /** Texts that must reach no finding, log, audit row or list response. */

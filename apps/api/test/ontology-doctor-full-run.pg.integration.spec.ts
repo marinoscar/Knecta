@@ -15,7 +15,7 @@ import type { Client } from 'pg';
 import { bootRealApp, seedDatabase, useEnvironment, type RealApp } from './helpers/auth-pg.helper';
 import { createFreshDatabase, describeDoctorPg, dropDatabase, migrateDatabase, openClient, pgSettings } from './helpers/doctor-pg.helper';
 
-const DB = 'od_578_doctor_full_run';
+const DB = `od_578_doctor_full_run_${process.pid}`;
 const WAREHOUSE_SQL = join(__dirname, '../src/benchmarks/packs/knecta-fixture/schema.sql');
 /** Texts that must reach no finding, log, audit row or response. */
 const SECRET = {
