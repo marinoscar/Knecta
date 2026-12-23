@@ -29,7 +29,6 @@ const LEGACY_READERS: Record<string, string> = {
   'semantic-models/elements/element-check.service.ts': '#647',
   'semantic-models/elements/field-remap.service.ts': '#647',
   'semantic-models/elements/metric-recheck.service.ts': '#647',
-  'semantic-models/elements/relationship-recheck.service.ts': '#645',
   'semantic-models/interchange/semantic-model-interchange.service.ts': '#647',
   'semantic-models/regeneration/regeneration.service.ts': '#647',
   'semantic-models/time-flags/time-flag-fix.service.ts': '#647',

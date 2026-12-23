@@ -143,7 +143,7 @@ describeIf('Element authoring on PostgreSQL (#620)', () => {
     const checked = checkOssieDocument(raw);
     expect(checked.schema.problems).toEqual([]);
     await prisma.semanticModel.create({
-      data: { id: modelId, name: 'authoring', connectionId: connection.id, databaseName: WH, status: 'ready', model: checked.document as any },
+      data: { id: modelId, name: 'authoring', connectionId: connection.id, databaseName: WH, sources: { create: { connectionId: connection.id, databaseName: WH, key: 'main', position: 0 } }, status: 'ready', model: checked.document as any },
     });
     await elements.ensureRows(modelId);
     await prisma.semanticModelElement.updateMany({ where: { semanticModelId: modelId }, data: { checkStatus: 'passed', reviewStatus: 'accepted' } });
@@ -229,7 +229,7 @@ describeIf('Element authoring on PostgreSQL (#620)', () => {
     const metric = await create({ kind: 'metric', fragment: { name: 'sum', expression: expr('SUM(orders.amount)') } });
     const bad = (await row('relationship', 'bad'))!;
 
-    await new RelationshipRecheckService(service(), discovery).recheck(modelId, bad.id, await version(), userId);
+    await new RelationshipRecheckService(service(), discovery, settings).recheck(modelId, bad.id, await version(), userId);
     expect((await row('relationship', 'bad'))!.checkStatus).toBe('failed');
     const recheck = await new MetricRecheckService(service(), discovery, settings).recheck(modelId, metric.element.id, await version(), userId);
     expect(recheck.element).toMatchObject({ checkStatus: 'passed', evidence: { warnings: ['plain_aggregate'] } });
