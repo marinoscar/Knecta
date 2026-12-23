@@ -2297,6 +2297,15 @@ Errors on change: 409 `ELEMENT_REFERENCED` with `details.conflicts` (the referen
 
 Limits of `elements/bulk`: `ids` takes at most 1,000. A `filter` with no `ids` has no such cap: **Accept all** in the web app sends a filter. A bulk write has 60 s (and 10 s to start). Past that the answer is 503 `{ code: "BULK_TIMEOUT", message }` and nothing is changed. A bulk reject is the slowest action, because each rejected element in the model is written on its own.
 
+#### Add a dataset from a table (SMA.3)
+
+Catalog reads only: no model call, no row read, nothing written; spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#add-a-dataset-from-a-table-sma3). Neither route is audited; each takes 60 requests per user per minute (429 `TOO_MANY_REQUESTS`, `details.retryAfterSeconds`).
+
+| Method | Path | Permission | Notes |
+|--------|------|------------|-------|
+| GET | `/semantic-models/:id/tables/available?schema=&q=&page=&pageSize=` | `semantic_models:write` | 200 `{ schemas: [{ name, inModel }], schema (string or null), items: [{ schema, table, type: TABLE\|VIEW, rowCountEstimate? }], total }`: the tables of `schema` that are no dataset's source. `schema` defaults to the first schema the model uses; `q` matches the table name; 50 per page, at most 100. 400, 404 (model, or `SCHEMA_NOT_FOUND`), 409 `MODEL_EMPTY`, 503 `CATALOG_UNAVAILABLE` |
+| POST | `/semantic-models/:id/elements/from-table` | `semantic_models:write` | Body `{ table: "schema.table" }`; 200 `{ fragment, warnings: [{ code, message }], relationships: [{ fragment, source: "foreign_key" }] }`. Warning codes `table_comment_unreadable`, `unique_keys_unreadable`, `foreign_keys_unreadable`. `relationships` can hold more than the 20 that `POST elements` takes with a dataset. 400, 404 (model, or `TABLE_NOT_FOUND`), 409 `TABLE_IN_MODEL` or `MODEL_EMPTY`, 503 `CATALOG_UNAVAILABLE` |
+
 #### Regenerating part of a model and schema drift (SMQ.16)
 
 Regenerate datasets, retry failed tables or add new tables of an existing model without losing review work; spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#regenerating-part-of-a-model-smq16).
