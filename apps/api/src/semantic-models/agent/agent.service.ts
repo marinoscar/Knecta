@@ -11,6 +11,8 @@ import { buildAgentGraph } from './graph';
 import { OsiSpecService } from './osi/osi-spec.service';
 import { SemanticModelTracer } from './utils/semantic-model-tracer';
 import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
+import { loadRunScope, runTableName, severalSources, withSourceKeys } from '../sources/run-sources';
+import type { TableReference } from '../sources/run-selection';
 import type { RegenerationContext } from '../regeneration/regeneration-types';
 import { resolveSemanticModelAgentConfig } from '../domains/domains-llm';
 import { modelWindowTokens } from '../../llm/model-windows';
@@ -48,17 +50,13 @@ export class AgentService {
     return resolveSemanticModelAgentConfig(this.llmService, this.systemSettingsService, llmProvider);
   }
 
-  private async databaseTypeOf(connectionId: string): Promise<string | null> {
-    const connection = await this.prisma.dataConnection.findUnique({ where: { id: connectionId }, select: { dbType: true } });
-    return connection?.dbType ?? null;
-  }
-
+  /**
+   * The graph of a run and its first state. `selection` is what the run reads
+   * (`selectionOfRun`), in one source or several.
+   */
   async createAgentGraph(
-    connectionId: string,
+    selection: readonly TableReference[],
     userId: string,
-    databaseName: string,
-    selectedSchemas: string[],
-    selectedTables: string[],
     runId: string,
     semanticModelsService: SemanticModelsService,
     emitProgress: (event: object) => void,
@@ -68,6 +66,14 @@ export class AgentService {
     /** SMQ.16: regenerate part of an existing model (merged into it, never a new model) */
     regeneration?: RegenerationContext | null,
   ) {
+    const { sources, added, tables } = await loadRunScope(this.prisma, selection, regeneration?.semanticModelId);
+    if (regeneration && severalSources(sources)) {
+      // The stored datasets name their source from the start, as they will when the run is merged
+      const modelSources = sources.filter((s) => !added.includes(s));
+      regeneration = { ...regeneration, base: withSourceKeys(regeneration.base, modelSources) };
+    }
+    const selectedTables = tables.map(runTableName);
+
     // agentConfigs.semanticModel of the resolved provider; one model per
     // phase (SMQ.3): the phase entry wins over the provider-level values.
     const { provider, agentConfig } = await this.resolveAgentConfig(llmProvider);
@@ -93,8 +99,6 @@ export class AgentService {
       // SMQ.8: propose_metrics limit and check_metrics dry run
       metricsMaxPerModel: semanticModelSettings.metrics.maxPerModel,
       metricsDryRunEnabled: semanticModelSettings.metrics.dryRun.enabled,
-      // #563: the metric prompts name the engine the formulas must run on
-      databaseType: await this.databaseTypeOf(connectionId),
       // SMQ.9: verify_model reviewer and its single repair pass
       verifierEnabled: semanticModelSettings.verifier.enabled,
       verifierTokenBudget: semanticModelSettings.verifier.tokenBudget,
@@ -119,11 +123,6 @@ export class AgentService {
       this.discoveryService,
       this.prisma,
       semanticModelsService,
-      connectionId,
-      userId,
-      databaseName,
-      selectedSchemas,
-      selectedTables,
       runId,
       emitProgress,
       generationSettings,
@@ -131,10 +130,9 @@ export class AgentService {
     );
 
     const initialState = {
-      connectionId,
       userId,
-      databaseName,
-      selectedSchemas,
+      sources,
+      tables,
       selectedTables,
       runId,
       modelName: modelName || null,

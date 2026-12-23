@@ -167,7 +167,7 @@ export class SemanticModelsService {
       select: { id: true, report: true },
       take: 50,
     });
-    const failedTables = outstandingFailedTables(model.model, completedRuns);
+    const failedTables = outstandingFailedTables(model.model, completedRuns, toModelSources(model.sources));
 
     return { ...this.mapModel(model), lastRun, failedTables };
   }
@@ -496,16 +496,7 @@ export class SemanticModelsService {
     assertSelectionSize(selection);
     const connectionIds = [...new Set(selection.map((t) => t.connectionId))];
 
-    const connections = await Promise.all(
-      connectionIds.map(async (id) => {
-        const connection = await this.prisma.dataConnection.findUnique({
-          where: { id },
-          select: { id: true, dbType: true, lastTestResult: true },
-        });
-        if (!connection) throw new NotFoundException(`Connection with ID ${id} not found`);
-        return connection;
-      }),
-    );
+    const connections = await this.connectionsToRead(connectionIds);
 
     // Knecta makes the connection of a data import itself and never tests it: the import wrote its files
     let importConnectionId: string | null = null;
@@ -531,15 +522,7 @@ export class SemanticModelsService {
       importConnectionId = dataImport.connectionId;
     }
 
-    for (const connection of connections) {
-      assertCanListTables(connection);
-      const trusted =
-        connection.lastTestResult === true ||
-        options.trustedConnections ||
-        connection.id === importConnectionId ||
-        (await this.isImportConnection(connection.id));
-      if (!trusted) throw sourceNotDiscoverable(connection.id, 'not_tested');
-    }
+    await this.assertDiscoverable(connections, (id) => !!options.trustedConnections || id === importConnectionId);
 
     // SMC.7: contextParts, context or instructions, the last two as one text
     const contextParts = dto.contextParts ? readableParts(dto.contextParts) : textAsParts(dto.context ?? dto.instructions);
@@ -578,6 +561,37 @@ export class SemanticModelsService {
     this.logger.log(`Semantic model run ${run.id} created by user ${userId}`);
 
     return this.mapRun(run);
+  }
+
+  /** The connections a run names; 404 for one that does not exist. */
+  private connectionsToRead(ids: readonly string[]) {
+    return Promise.all(
+      ids.map(async (id) => {
+        const connection = await this.prisma.dataConnection.findUnique({
+          where: { id },
+          select: { id: true, dbType: true, lastTestResult: true },
+        });
+        if (!connection) throw new NotFoundException(`Connection with ID ${id} not found`);
+        return connection;
+      }),
+    );
+  }
+
+  /** 422 `SOURCE_NOT_DISCOVERABLE` for a connection that cannot list its tables, or was never tested successfully. */
+  private async assertDiscoverable(
+    connections: Awaited<ReturnType<SemanticModelsService['connectionsToRead']>>,
+    isTrusted: (connectionId: string) => boolean = () => false,
+  ): Promise<void> {
+    for (const connection of connections) {
+      assertCanListTables(connection);
+      const trusted = connection.lastTestResult === true || isTrusted(connection.id) || (await this.isImportConnection(connection.id));
+      if (!trusted) throw sourceNotDiscoverable(connection.id, 'not_tested');
+    }
+  }
+
+  /** What a run on these connections needs, for a model that gets a new source (#644): the checks of `createRun`. */
+  async assertNewSources(connectionIds: readonly string[]): Promise<void> {
+    await this.assertDiscoverable(await this.connectionsToRead([...new Set(connectionIds)]));
   }
 
   /** Whether a data import made the connection. */

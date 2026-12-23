@@ -105,16 +105,3 @@ export function selectionOfRun(run: StoredRun): TableReference[] {
     selectedTables: run.selectedTables ?? [],
   });
 }
-
-/**
- * Until #644 the agent reads one source. A run with more is refused, before
- * any warehouse or model call, rather than answered from its first source.
- */
-export function multiSourceRefusal(run: StoredRun): { code: 'MULTI_SOURCE_NOT_SUPPORTED'; message: string } | null {
-  const sources = sourcesOfSelection(selectionOfRun(run)).length;
-  if (sources <= 1) return null;
-  return {
-    code: 'MULTI_SOURCE_NOT_SUPPORTED',
-    message: `The run reads ${sources} sources (a connection and a database each). Generating a model from more than one is not supported yet.`,
-  };
-}

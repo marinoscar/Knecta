@@ -112,7 +112,7 @@ export class SemanticModelsController {
       'Name the tables in `selection`: 1 to 2,000 references from at most 20 connections. The older fields connectionId, ' +
       'databaseName, selectedSchemas and selectedTables (`schema.table`) are deprecated and converted; send one form only. ' +
       'Every connection must have been tested successfully (one made by a data import need not) and be able to list its tables. ' +
-      'A run over more than one source (a connection and database) is stored, but its execution still fails with MULTI_SOURCE_NOT_SUPPORTED. ' +
+      'Each table is read on its own connection and all of them become one model. A connection that cannot be read fails its own tables only. ' +
       'The generation context is given as `contextParts` ([{ kind: text|file, title, text }], read in order), or as one text in `context` or ' +
       '`instructions` (the older name): at most one of the three. Every AI step reads all of it, first in its prompt, and it becomes the ' +
       `generation context of the model. ${LARGE_BODY_DESCRIPTION}`,

@@ -4,7 +4,7 @@
  */
 import { Logger } from '@nestjs/common';
 import { buildAgentGraph } from '../graph';
-import { service, stubDiscovery, stubLlm, stubPrisma } from './helpers/generation-stubs';
+import { service, stubDiscovery, stubLlm, stubPrisma, oneSource } from './helpers/generation-stubs';
 
 /** Stands for a warehouse value quoted in an error. */
 const SENTINEL = 'SENTINEL_VALUE';
@@ -56,12 +56,10 @@ async function generate(metrics: unknown[], repairAnswer: unknown) {
   });
   const events: unknown[] = [];
   const graph = buildAgentGraph(
-    llm as any, discovery, prisma as any, service as any, 'conn-1', 'user-1', 'shop', ['public'],
-    ['public.orders', 'public.customers'], 'run-1', (e) => void events.push(e), { databaseType: 'snowflake' },
+    llm as any, discovery, prisma as any, service as any, 'run-1', (e) => void events.push(e),
   );
   await graph.invoke({
-    connectionId: 'conn-1', userId: 'user-1', databaseName: 'shop', selectedSchemas: ['public'],
-    selectedTables: ['public.orders', 'public.customers'], runId: 'run-1', modelName: 'Shop',
+    ...oneSource(['public.orders', 'public.customers'], { dbType: 'snowflake' }), userId: 'user-1', runId: 'run-1', modelName: 'Shop',
   });
   const run = prisma.semanticModelRun.update.mock.calls.at(-1)![0].data;
   const def = prisma.semanticModel.create.mock.calls[0][0].data.model.semantic_model[0];

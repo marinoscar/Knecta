@@ -23,7 +23,6 @@ import * as ts from 'typescript';
 const SRC = join(__dirname, '../../src');
 
 const LEGACY_READERS: Record<string, string> = {
-  'semantic-models/agent-stream.controller.ts': '#644',
   'semantic-models/authoring-tables/authoring-tables.service.ts': '#647',
   'semantic-models/drafts/drafts.service.ts': '#647',
   'semantic-models/elements/element-authoring.service.ts': '#647',

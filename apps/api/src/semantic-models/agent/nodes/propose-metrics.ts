@@ -8,6 +8,7 @@
  */
 import { Logger } from '@nestjs/common';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import { fallbackModelName, promptConnection, severalSources } from '../../sources/run-sources';
 import { AgentStateType } from '../state';
 import { SemanticModelsService } from '../../semantic-models.service';
 import { OSIDataset, OSIRelationship } from '../osi/types';
@@ -26,7 +27,7 @@ import { warehouseEngineName } from '../metrics/warehouse-engine';
 import { candidateFromRaw } from '../describe/describe-table';
 import type { MetricsProposalReport } from '../report/run-report';
 import type { TableProfile } from '../profile/table-profile';
-import { byDataset } from '../../sources/dataset-source';
+import { byDataset, statedSourceKey } from '../../sources/dataset-source';
 
 const logger = new Logger('ProposeMetrics');
 
@@ -35,8 +36,6 @@ export const METRICS_PROMPT_TOKEN_BUDGET = 30000;
 
 export interface ProposeMetricsSettings {
   maxPerModel: number;
-  /** #563: `dbType` of the connection, so the prompt names the engine. */
-  databaseType?: string | null;
   /** The model of the `metrics` phase and its context window. */
   window?: PhaseWindow;
 }
@@ -48,6 +47,8 @@ export function metricPromptDatasets(
   datasets: OSIDataset[],
   relationships: OSIRelationship[],
   profiles: TableProfile[],
+  /** The connection of a dataset and its engine, in a model with several sources. */
+  connectionOf: (dataset: unknown) => string | undefined = () => undefined,
 ): MetricPromptDataset[] {
   const profileOf = byDataset(datasets, profiles);
   return datasets.map((ds) => {
@@ -57,8 +58,10 @@ export function metricPromptDatasets(
     );
     for (const fk of profile?.foreignKeys ?? []) fk.fromColumns.forEach((c) => fks.add(lc(c)));
     const pk = new Set((ds.primary_key ?? []).map(lc));
+    const connection = connectionOf(ds);
     return {
       name: ds.name,
+      ...(connection ? { connection } : {}),
       label: typeof knectaValue(ds, 'label') === 'string' ? (knectaValue(ds, 'label') as string) : ds.label,
       description: ds.description,
       fields: (ds.fields ?? []).map((f) => {
@@ -144,18 +147,19 @@ export function createProposeMetricsNode(
       return { proposedMetrics: [], metricsProposal: report };
     }
 
-    const modelName = state.modelName || `Model for ${state.databaseName}`;
+    const modelName = state.modelName || fallbackModelName(state.sources);
     const relationships = state.relationships ?? [];
     const build = (datasets: OSIDataset[]) => {
       const names = new Set(datasets.map((d) => d.name));
       const rels = relationships.filter((r) => names.has(r.from) && names.has(r.to));
       return buildProposeMetricsPrompt({
         modelName,
-        datasets: metricPromptDatasets(datasets, rels, state.tableProfiles ?? []),
+        datasets: metricPromptDatasets(datasets, rels, state.tableProfiles ?? [], (d) => promptConnection(statedSourceKey(d), state.sources)),
         relationships: promptRelationships(rels),
         maxMetrics: settings.maxPerModel,
         context: state.instructions,
-        engine: warehouseEngineName(settings.databaseType),
+        // #563: the engine the formulas must run on; with several sources each dataset names its own
+        engine: severalSources(state.sources) ? null : warehouseEngineName(state.sources[0]?.dbType),
       });
     };
 

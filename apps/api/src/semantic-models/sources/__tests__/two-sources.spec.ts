@@ -119,15 +119,13 @@ describe('declared keys and junctions', () => {
   const run = async (foreignKeys: any[], datasets = twoSourceDatasets()) => {
     const node = createDiscoverRelationshipsNode(
       {} as never,
-      'conn-ventas',
-      'erp',
       { updateRunProgress: jest.fn() } as never,
       'run-1',
       jest.fn(),
       { proveRelationships: true },
     );
     const out: any = await node({
-      connectionId: 'c', databaseName: 'erp', datasets, foreignKeys, tableProfiles: [], runId: 'run-1',
+      sources: SOURCES.map((s) => ({ ...s, dbType: 'postgresql' })), datasets, foreignKeys, tableProfiles: [], runId: 'run-1',
     } as never);
     return out;
   };

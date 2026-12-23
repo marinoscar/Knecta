@@ -115,7 +115,7 @@ describe('suggest_domains node in a regeneration (SMQ.19)', () => {
     selectedTables: [],
     failedTables: [],
     tokensUsed: { prompt: 0, completion: 0, total: 0 },
-    databaseName: 'shop',
+    sources: [{ key: 'shop', connectionId: 'c', databaseName: 'shop', dbType: 'postgresql' }],
     regeneration,
   });
   const ds = (name: string) => ({ name, source: `db.public.${name}`, label: name, fields: [] });

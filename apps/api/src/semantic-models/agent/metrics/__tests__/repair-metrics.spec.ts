@@ -1,3 +1,4 @@
+import { oneSource } from '../../__tests__/helpers/generation-stubs';
 import { Logger } from '@nestjs/common';
 import { createCheckMetricsNode } from '../../nodes/check-metrics';
 import { RETAIL_DATASETS, RETAIL_PROFILES, RETAIL_RELATIONSHIPS } from './mock1-fixture';
@@ -26,12 +27,12 @@ async function check(proposedMetrics: any[], answer: unknown) {
     relationships: RETAIL_RELATIONSHIPS,
     tableProfiles: RETAIL_PROFILES,
     foreignKeys: [],
-    selectedTables: [],
+    ...oneSource([], { database: 'db', dbType: 'snowflake' }),
     failedTables: [],
     tokensUsed: { prompt: 1, completion: 1, total: 2 },
   };
   const service: any = { updateRunProgress: jest.fn().mockResolvedValue(undefined) };
-  const node = createCheckMetricsNode(discovery, 'c', 'db', service, 'run', { dryRunEnabled: true, databaseType: 'snowflake' }, { llm, emitProgress: jest.fn() });
+  const node = createCheckMetricsNode(discovery, service, 'run', { dryRunEnabled: true }, { llm, emitProgress: jest.fn() });
   return { out: (await node(state)) as any, prompts };
 }
 

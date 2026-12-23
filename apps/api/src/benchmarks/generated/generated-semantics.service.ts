@@ -390,11 +390,8 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
       let agentWarning: string | null = null;
       try {
         const { graph, initialState } = await this.agent.createAgentGraph(
-          connectionId,
+          run.selection,
           userId,
-          databaseName,
-          [manifest.schemaName],
-          manifest.tableOrder.map((t) => `${manifest.schemaName}.${t}`),
           run.id,
           this.semanticModels,
           () => undefined,
