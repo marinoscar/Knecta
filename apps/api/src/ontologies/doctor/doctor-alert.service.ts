@@ -1,6 +1,6 @@
 /**
  * Tells administrators about a new breaking finding (OD.14, #582). Rules:
- * docs/specs/ONTOLOGY-DOCTOR.md, section 10.3.
+ * docs/specs/ONTOLOGY-DOCTOR.md, section 11.3.
  *
  * The run engine calls it once, in the process that completed the run and
  * after the result was stored, so a run is announced at most once and nothing
