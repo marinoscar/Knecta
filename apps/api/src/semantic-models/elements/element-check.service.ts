@@ -7,7 +7,7 @@ import { resolveSemanticModelSettings } from '../../common/schemas/settings.sche
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { checkMetric, createValidatedMetricDryRunner } from '../agent/metrics/metric-checks';
-import { proveRelationship } from '../agent/relationships/prove-relationship';
+import { isCrossSourceProof, proveBetween } from '../agent/relationships/cross-source/prove-between';
 import { isTableMissing, readSchemaTables, readTableColumns } from '../catalog/catalog-listing';
 import type { CheckElementBody } from '../dto/elements.dto';
 import { inFirstSource, parseDatasetSource } from '../sources/dataset-source';
@@ -242,15 +242,20 @@ export class ElementCheckService {
       if (table.status !== 'found') return { status: 'inconclusive', reasonCode: table.reasonCode, evidence: { dataset: candidate.datasetFragment.name } };
     }
     const datasets = documentDatasets(document);
-    const proof = await proveRelationship(
+    const { crossSource } = resolveSemanticModelSettings((await this.systemSettings.getSettings())?.semanticModel);
+    const proof = await proveBetween(
       proposalFromFragment(relationship.key, origin, relationship.fragment, datasets),
-      { connectionId: target.connectionId, database: target.databaseName, datasets, profiles: [] },
+      target.sources,
+      { datasets, profiles: [], sampleKeys: crossSource.sampleKeys },
       this.discovery,
     );
     const { checkStatus, reasonCode, evidence } = withoutTime(rowAfterProof(proof, new Date()));
-    const orphans = proof.evidence.orphanRows ?? 0;
-    if (checkStatus === 'passed' && orphans > 0) {
-      warnings.push({ code: 'rows_without_match', message: `${orphans.toLocaleString('en-US')} rows without a match`, count: orphans });
+    // Between two connections the unit is a sampled key, not a row
+    const [unmatched, unit] = isCrossSourceProof(proof)
+      ? [(proof.evidence.sampledKeys ?? 0) - (proof.evidence.matchedKeys ?? 0), 'sampled keys']
+      : [proof.evidence.orphanRows ?? 0, 'rows'];
+    if (checkStatus === 'passed' && unmatched > 0) {
+      warnings.push({ code: 'rows_without_match', message: `${unmatched.toLocaleString('en-US')} ${unit} without a match`, count: unmatched });
     }
     return { status: checkStatus, reasonCode, evidence };
   }

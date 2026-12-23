@@ -68,7 +68,7 @@ async function world(document: any = ossieShop()): Promise<World> {
   prisma.dataConnection = { findUnique: async () => ({ dbType: 'postgresql' }) };
   prisma.ontology = { findMany: async () => [] };
   const model = await prisma.semanticModel.create({
-    data: { name: 'shop', model: document, modelVersion: 1, connectionId: 'conn', databaseName: 'db' },
+    data: { name: 'shop', model: document, modelVersion: 1, connectionId: 'conn', databaseName: 'db', sources: [{ key: 'main', connectionId: 'conn', databaseName: 'db', connection: { name: 'Main', dbType: 'postgresql' } }] },
   });
   const events = new EventEmitter2();
   const announced: Announced[] = [];
@@ -226,10 +226,10 @@ const PATHS: WritePath[] = [
       });
       class Recheck extends RelationshipRecheckService {
         protected runner() {
-          return runner;
+          return runner as any;
         }
       }
-      const service = new Recheck(w.prisma, {} as any, w.events);
+      const service = new Recheck(w.prisma, {} as any, { getSettings: async () => ({}) } as any, w.events);
       return () => service.recheck(w.id, w.row('relationship', 'orders_to_customers').id, 1, USER);
     },
   },

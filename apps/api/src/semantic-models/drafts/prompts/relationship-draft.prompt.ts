@@ -20,6 +20,8 @@ export interface RelationshipPromptField {
 
 export interface RelationshipPromptDataset {
   name: string;
+  /** Its connection and engine, when the model has several. */
+  connection?: string;
   label?: string;
   description?: string;
   primaryKey: string[];
@@ -53,6 +55,7 @@ export interface RelationshipDraftPromptParams {
 export function formatRelationshipDataset(d: RelationshipPromptDataset): string {
   const head = [
     `### ${d.name}${d.label && d.label !== d.name ? ` (${d.label})` : ''}`,
+    d.connection ? `Connection: ${d.connection}` : '',
     d.description ? d.description.slice(0, 400) : '',
     `Primary key: ${d.primaryKey.length > 0 ? d.primaryKey.join(', ') : 'none declared'}`,
     d.uniqueKeys.length > 0 ? `Unique keys: ${d.uniqueKeys.map((k) => k.join(' + ')).join('; ')}` : '',

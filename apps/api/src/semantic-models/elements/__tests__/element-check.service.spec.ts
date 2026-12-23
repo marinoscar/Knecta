@@ -52,7 +52,7 @@ function warehouse() {
 async function setup(opts: { dryRun?: boolean } = {}) {
   const prisma: any = createFakePrisma();
   const model = await prisma.semanticModel.create({
-    data: { name: 'shop', model: authoringDocument(), modelVersion: 1, connectionId: 'conn-1', databaseName: 'db' },
+    data: { name: 'shop', model: authoringDocument(), modelVersion: 1, connectionId: 'conn-1', databaseName: 'db', sources: [{ key: 'main', connectionId: 'conn-1', databaseName: 'db', connection: { name: 'Main', dbType: 'postgresql' } }] },
   });
   await new SemanticModelElementsService(prisma).ensureRows(model.id);
   const discovery = warehouse();
