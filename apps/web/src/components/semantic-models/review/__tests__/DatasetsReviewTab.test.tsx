@@ -172,8 +172,9 @@ describe('DatasetsReviewTab', () => {
     expect(within(detail).getByText('One row per customer order, with its status, store and totals.')).toBeInTheDocument();
     expect(within(detail).getByText('retail.public.orders')).toBeInTheDocument();
     expect(within(detail).getByText('order_id')).toBeInTheDocument();
-    expect(within(detail).getByText('order_number').parentElement).toHaveTextContent('Proven unique');
-    expect(within(detail).getByText('order_ref').parentElement).toHaveTextContent('Unique in sampled rows');
+    // The unique keys come from the review row, which the tab sets in an effect after the detail first renders.
+    await waitFor(() => expect(within(detail).getByText('order_number').parentElement).toHaveTextContent('Proven unique'));
+    await waitFor(() => expect(within(detail).getByText('order_ref').parentElement).toHaveTextContent('Unique in sampled rows'));
     expect(within(detail).getByText('purchases')).toBeInTheDocument();
     expect(within(detail).getByText('sales orders')).toBeInTheDocument();
     expect(within(detail).getByText('Count orders, not lines.')).toBeInTheDocument();
