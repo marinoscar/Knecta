@@ -87,6 +87,13 @@ describe('a run over several connections', () => {
     expect(within(list).getAllByRole('row')).toHaveLength(8);
   });
 
+  it('lets a long name wrap after its dot, not inside a word', () => {
+    show(live(CROSS_STEP));
+    const end = screen.getByText('accounts.owner_id');
+    expect(end.querySelectorAll('wbr')).toHaveLength(1);
+    expect(end.querySelector('wbr')!.previousSibling).toHaveTextContent('accounts.');
+  });
+
   it('explains how they are found', () => {
     show(live({}));
     expect(screen.getByText('None yet. They appear here as each one is checked.')).toBeInTheDocument();
@@ -180,5 +187,31 @@ describe('connections of a run', () => {
     expect(old).toEqual([{ connectionId: 'wh', database: 'retail', tables: 13 }]);
     expect(runSourcesText(old, nameOf)).toBe('Sales warehouse · retail');
     expect(runSourcesText(old, () => null)).toBe('retail');
+  });
+
+  it('takes the names, the databases and the context size from the run, not from a lookup', () => {
+    const named = [
+      { key: null, connectionId: 'wh', connectionName: 'Ventas', dbType: 'postgresql' as const, databaseName: 'sales' },
+      { key: null, connectionId: 'crm', connectionName: null, dbType: null, databaseName: 'crm' },
+    ];
+    render(<RunProgressView run={live({}, { sources: named, contextParts: null, instructions: null, contextSummary: { parts: 3, files: 2, characters: 327_736 } })} onEnded={vi.fn()} />, { wrapperOptions: { user: maria } });
+    const card = screen.getByRole('region', { name: 'Customer 360' });
+    // A connection that no longer exists has no name: its database stands for it
+    expect(within(within(card).getByRole('list', { name: 'Tables by connection' })).getAllByRole('listitem').map((r) => r.textContent)).toEqual(['Ventas2 tables', 'crm1 table']);
+    expect(card).toHaveTextContent('Contextabout 81,900 tokens, 2 files');
+  });
+
+  it('gives no count per connection when the run does not say it', () => {
+    const several = sourcesOfRun(run({ selection: null, sources: [
+      { key: 'a', connectionId: 'wh', connectionName: 'Ventas', dbType: 'postgresql', databaseName: 'sales' },
+      { key: 'b', connectionId: 'crm', connectionName: 'Operaciones', dbType: 'snowflake', databaseName: 'crm' },
+    ] }));
+    expect(several.map((s) => s.tables)).toEqual([null, null]);
+    expect(runSourcesText(several, () => null)).toBe('Ventas, Operaciones');
+    expect(tablesText(several, 13)).toBe('13 tables in 2 connections');
+  });
+
+  it('sizes a context whose files are not known', () => {
+    expect(contextText({ files: null, characters: 4000 })).toBe('about 1,000 tokens');
   });
 });

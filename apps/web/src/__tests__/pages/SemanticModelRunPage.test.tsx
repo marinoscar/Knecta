@@ -67,6 +67,19 @@ describe('SemanticModelRunPage (SMQ.14)', () => {
     expect(screen.getByText('Comparing keys between Sales warehouse and CRM lake')).toBeInTheDocument();
   });
 
+  it('names them without `connections:read` when the run gives the names', async () => {
+    const at = (connectionId: string, database: string, table: string) => ({ connectionId, database, schema: 'public', table });
+    serveRun(run({
+      status: 'executing', report: null, completedAt: null, selection: [at('wh', 'sales', 'orders'), at('crm', 'crm', 'accounts')],
+      sources: [
+        { key: null, connectionId: 'wh', connectionName: 'Ventas', dbType: 'postgresql', databaseName: 'sales' },
+        { key: null, connectionId: 'crm', connectionName: 'Operaciones', dbType: 'snowflake', databaseName: 'crm' },
+      ],
+    }));
+    render(<SemanticModelRunPage />, { wrapperOptions: { user: generator } });
+    expect(await screen.findByText('Ventas, Operaciones · 2 tables in 2 connections')).toBeInTheDocument();
+  });
+
   it('shows a cancelled run as cancelled', async () => {
     serveRun(run({ status: 'cancelled', semanticModelId: null, report: null }));
     render(<SemanticModelRunPage />, { wrapperOptions: { user: generator } });

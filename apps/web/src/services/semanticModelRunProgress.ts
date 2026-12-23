@@ -35,7 +35,9 @@ export interface CheckedRelationship {
   reasonCode?: string;
   /** Where the values were compared. */
   engine: 'duckdb' | 'warehouse';
+  /** Between two sources: the distinct keys compared, and those found. */
   sampledKeys?: number;
+  matchedKeys?: number;
   matchRate?: number;
 }
 

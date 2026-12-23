@@ -31,7 +31,7 @@ import {
 import { useSemanticModels } from '../hooks/useSemanticModels';
 import { usePermissions } from '../hooks/usePermissions';
 import { listAllRuns, deleteSemanticModelRun, getSemanticModelRun } from '../services/api';
-import { runSourcesText, sourcesOfRun, tablesOfSources } from '../components/semantic-models/runs/runSources';
+import { needsNames, runSourcesText, sourcesOfRun, tablesOfRun } from '../components/semantic-models/runs/runSources';
 import { useConnectionNames } from '../components/semantic-models/runs/useConnectionNames';
 import { isRunLive, retryRunState } from '../services/semanticModelRuns';
 import type { SemanticModel, SemanticModelStatus, SemanticModelRun } from '../types';
@@ -88,8 +88,8 @@ export default function SemanticModelsPage() {
   const [runsLoaded, setRunsLoaded] = useState(false);
   const [runsStatusFilter, setRunsStatusFilter] = useState<string>('');
 
-  // A run carries connection ids; their names are read when the Runs tab opens
-  const nameOf = useConnectionNames(activeTab === 1);
+  // Runs name their connections; an older API gave ids only, and the names are looked up
+  const nameOf = useConnectionNames(activeTab === 1 && runs.some(needsNames));
   const connectionsOf = (run: SemanticModelRun) => runSourcesText(sourcesOfRun(run), nameOf);
 
   // The run whose Retry is reading it. The ref blocks a second press before the state renders.
@@ -387,7 +387,7 @@ export default function SemanticModelsPage() {
 
   const runColumns: Column<SemanticModelRun>[] = [
     { key: 'connections', header: 'Connections', render: (r) => <Box sx={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{connectionsOf(r)}</Box> },
-    { key: 'tables', header: 'Tables', align: 'right', render: (r) => tablesOfSources(sourcesOfRun(r)) },
+    { key: 'tables', header: 'Tables', align: 'right', render: (r) => tablesOfRun(r) },
     { key: 'status', header: 'Status', render: (r) => <StatusChip status={r.status} /> },
     { key: 'error', header: 'Error', render: runError },
     { key: 'created', header: 'Created', render: (r) => formatDate(r.createdAt) },
@@ -410,7 +410,7 @@ export default function SemanticModelsPage() {
         )}
         <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
           <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
-            {tablesOfSources(sourcesOfRun(run))} tables · {formatDate(run.createdAt)}
+            {tablesOfRun(run)} tables · {formatDate(run.createdAt)}
           </Typography>
           {runActions(run)}
         </Stack>

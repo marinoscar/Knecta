@@ -3,6 +3,7 @@
  * SMQ.14): the review status chip and a check outcome. Colour is never the
  * only signal: each carries an icon and words.
  */
+import { Fragment } from 'react';
 import { Box, Button, Chip, Typography } from '@mui/material';
 import {
   CheckCircleOutline as PassedIcon,
@@ -59,6 +60,16 @@ export function PanelField({ label, children }: { label: React.ReactNode; childr
       {children}
     </Box>
   );
+}
+
+/** `dataset.column` that wraps after its dot before it breaks inside a name. */
+export function breakAtDots(text: string): React.ReactNode {
+  return text.split(/(?<=\.)/).map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ));
 }
 
 /** Code shown as text (an expression, a key): monospace, wraps, never scrolls the page sideways. */

@@ -11,8 +11,8 @@ import { mergeProgress, type RunProgressState, type RunWithStarter } from '../..
 import { getRun, isRunLive, type RunWithReport } from '../../../services/semanticModelRuns';
 import { StatusChip } from '../../../ui';
 import { CancelRunButton } from './CancelRunButton';
-import { RunOverview } from './RunOverview';
-import { sourcesOfRun, type ConnectionNameOf } from './runSources';
+import { RunOverview, type RunContext } from './RunOverview';
+import { sourcesOfRun, tablesOfRun, type ConnectionNameOf } from './runSources';
 import { useCancelRun } from './useCancelRun';
 
 /** How often the run is read while it runs. */
@@ -28,8 +28,9 @@ export interface RunProgressViewProps {
 
 const NO_NAMES: ConnectionNameOf = () => null;
 
-/** The context of a run as its parts; a run from before the parts has one text. */
-function contextOf(run: RunWithReport) {
+/** The size of the context of a run; from an older API its parts, or the one text of a run before the parts. */
+function contextOf(run: RunWithReport): RunContext {
+  if (run.contextSummary) return run.contextSummary;
   if (run.contextParts?.length) return run.contextParts;
   return run.instructions ? [{ kind: 'text' as const, text: run.instructions }] : [];
 }
@@ -102,6 +103,7 @@ export function RunProgressView({ run: initial, nameOf = NO_NAMES, onEnded }: Ru
       <RunOverview
         name={run.name || 'Generation run'}
         sources={sourcesOfRun(run)}
+        tables={tablesOfRun(run)}
         nameOf={nameOf}
         context={contextOf(run)}
         // The run names who started it by id only (#646)

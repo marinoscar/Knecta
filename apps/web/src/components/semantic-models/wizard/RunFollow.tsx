@@ -28,6 +28,7 @@ export function RunFollow({ runId, name, sources, nameOf, context, onRetry, onEx
     <RunOverview
       name={name}
       sources={sources}
+      tables={sources.reduce((sum, s) => sum + (s.tables ?? 0), 0)}
       nameOf={nameOf}
       context={context}
       startedBy={user ? user.displayName || user.email : null}

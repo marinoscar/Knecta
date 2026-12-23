@@ -85,7 +85,7 @@ export function foundSentence(r: CheckedRelationship): string {
   const said = proofSentence({
     checkStatus: r.outcome,
     reasonCode: r.reasonCode ?? null,
-    evidence: r.crossSource ? { kind: 'cross_source', sampledKeys: r.sampledKeys, matchRate: r.matchRate } : {},
+    evidence: r.crossSource ? { kind: 'cross_source', sampledKeys: r.sampledKeys, matchedKeys: r.matchedKeys, matchRate: r.matchRate } : {},
   });
   if (r.outcome === 'passed') return `Proved in DuckDB: ${said}`;
   return r.outcome === 'failed' ? `Not added: ${said.charAt(0).toLowerCase()}${said.slice(1)}` : said;

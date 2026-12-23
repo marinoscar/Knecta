@@ -13,7 +13,7 @@ import { getRun, isRunLive, retryRunState, type RunWithReport } from '../service
 import { usePermissions } from '../hooks/usePermissions';
 import { CardSkeleton, ErrorBanner, PageContainer, PageHeader } from '../ui';
 import { RunProgressView } from '../components/semantic-models/runs/RunProgressView';
-import { runSourcesText, sourcesOfRun, tablesText } from '../components/semantic-models/runs/runSources';
+import { needsNames, runSourcesText, sourcesOfRun, tablesOfRun, tablesText } from '../components/semantic-models/runs/runSources';
 import { useConnectionNames } from '../components/semantic-models/runs/useConnectionNames';
 import { RunReportView } from '../components/semantic-models/runs/RunReportView';
 
@@ -28,10 +28,10 @@ export default function SemanticModelRunPage() {
   const { runId } = useParams<{ runId: string }>();
   const navigate = useNavigate();
   const { hasPermission } = usePermissions();
-  const nameOf = useConnectionNames();
   const canGenerate = hasPermission('semantic_models:generate');
   const canWrite = hasPermission('semantic_models:write');
   const [run, setRun] = useState<RunWithReport | null>(null);
+  const nameOf = useConnectionNames(run !== null && needsNames(run));
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
 
@@ -76,7 +76,7 @@ export default function SemanticModelRunPage() {
     <PageContainer width="wide">
       <PageHeader
         title={title}
-        subtitle={`${runSourcesText(sources, nameOf)} · ${tablesText(sources)}`}
+        subtitle={`${runSourcesText(sources, nameOf)} · ${tablesText(sources, tablesOfRun(run))}`}
         back={BACK}
         actions={[
           {

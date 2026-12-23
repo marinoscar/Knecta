@@ -14,7 +14,7 @@ import {
 import type { CheckedRelationship } from '../../../services/semanticModelRunProgress';
 import { ResponsiveList, useBreakpoint, type Column } from '../../../ui';
 import { AcrossConnectionsChip } from '../AcrossConnectionsChip';
-import { CodeText } from '../review/ReviewParts';
+import { CodeText, breakAtDots } from '../review/ReviewParts';
 import { endText, foundSentence } from './runPhases';
 
 /** Relationships inside a connection that show before "Show more". */
@@ -45,11 +45,20 @@ function Proof({ r }: { r: CheckedRelationship }) {
 const from = (r: CheckedRelationship) => endText(r.fromDataset, r.fromColumns);
 const to = (r: CheckedRelationship) => endText(r.toDataset, r.toColumns);
 
+/** One end in the table: the dataset above its column when there is no room for both. */
+function End({ text }: { text: string }) {
+  return (
+    <Box sx={{ whiteSpace: 'normal', minWidth: 144 }}>
+      <CodeText>{breakAtDots(text)}</CodeText>
+    </Box>
+  );
+}
+
 const COLUMNS: Column<CheckedRelationship>[] = [
-  { key: 'from', header: 'From', render: (r) => <CodeText>{from(r)}</CodeText> },
-  { key: 'to', header: 'To', render: (r) => <CodeText>{to(r)}</CodeText> },
+  { key: 'from', header: 'From', render: (r) => <End text={from(r)} /> },
+  { key: 'to', header: 'To', render: (r) => <End text={to(r)} /> },
   { key: 'kind', header: 'Kind', render: (r) => <KindChip r={r} /> },
-  { key: 'proof', header: 'Proof', render: (r) => <Proof r={r} /> },
+  { key: 'proof', header: 'Proof', grow: true, render: (r) => <Proof r={r} /> },
 ];
 
 export function RelationshipsFound({ relationships }: { relationships: readonly CheckedRelationship[] }) {
@@ -89,7 +98,7 @@ export function RelationshipsFound({ relationships }: { relationships: readonly 
               renderCard={(r) => (
                 <Card variant="outlined">
                   <CardContent sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 1 }}>
-                    <CodeText>{`${from(r)} → ${to(r)}`}</CodeText>
+                    <CodeText>{breakAtDots(`${from(r)} → ${to(r)}`)}</CodeText>
                     <KindChip r={r} />
                     <Proof r={r} />
                   </CardContent>

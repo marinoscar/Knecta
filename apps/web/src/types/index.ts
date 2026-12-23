@@ -448,6 +448,25 @@ export interface SemanticModelSource {
   databaseName: string | null;
 }
 
+/** One connection and database of a run, by name (#646). */
+export interface RunSourceInfo {
+  /** The model's source; null while the run has no model, or when the model has no such source. */
+  key: string | null;
+  connectionId: string;
+  /** Null, like `dbType`, when the connection no longer exists. */
+  connectionName: string | null;
+  dbType: DatabaseType | null;
+  databaseName: string | null;
+}
+
+/** The size of the context a run read, never its text (#646). */
+export interface RunContextSummary {
+  /** Null, like `files`, when the run did not record how its text was put together. */
+  parts: number | null;
+  files: number | null;
+  characters: number;
+}
+
 /** Where the table of a new dataset is, as the authoring routes take it. */
 export type SourceChoice = { sourceKey: string } | { connectionId: string; database: string };
 
@@ -534,6 +553,9 @@ export interface SemanticModelRun {
   selectedTables: string[];
   /** The tables of the run, over any number of connections (#638); null or absent on an older run and on a regeneration. */
   selection?: TableReference[] | null;
+  /** The connections and databases of the run; absent from an older API. */
+  sources?: RunSourceInfo[] | null;
+  contextSummary?: RunContextSummary | null;
   name: string | null;
   /** What the person wrote for the model, if anything. */
   description?: string | null;

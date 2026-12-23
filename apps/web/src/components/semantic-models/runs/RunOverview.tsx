@@ -7,20 +7,24 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Alert, Box, CircularProgress, LinearProgress, Paper, Typography } from '@mui/material';
 import { Block as StoppedIcon, CheckCircle as DoneIcon, RadioButtonUnchecked as WaitingIcon } from '@mui/icons-material';
 import type { RunProgressState } from '../../../services/semanticModelRunProgress';
+import type { RunContextSummary } from '../../../types';
 import type { ContextPartInput } from '../../../services/semanticModelSuggestions';
 import { HowAcrossIsFound, RelationshipsFound } from './RelationshipsFound';
 import { runPhases, type PhaseState } from './runPhases';
-import { formatDuration, n } from './runReport';
-import { runSourceLabel, tablesOfSources, tablesText, type ConnectionNameOf, type RunSource } from './runSources';
+import { formatDuration, n, plural } from './runReport';
+import { runSourceLabel, tablesText, type ConnectionNameOf, type RunSource } from './runSources';
 
-/** The size and parts of a context. Its text is counted here and never shown. */
-export function contextText(parts: readonly Pick<ContextPartInput, 'kind' | 'text'>[]): string {
-  const characters = parts.reduce((sum, p) => sum + p.text.length, 0);
+/** The context of a run: its size from the API, or its parts. */
+export type RunContext = Pick<RunContextSummary, 'files' | 'characters'> | readonly Pick<ContextPartInput, 'kind' | 'text'>[];
+
+/** The size and files of a context. The text of the parts is counted here and never shown. */
+export function contextText(context: RunContext): string {
+  const { characters, files } =
+    'characters' in context ? context : { characters: context.reduce((sum, p) => sum + p.text.length, 0), files: context.filter((p) => p.kind === 'file').length };
   if (characters === 0) return 'None';
   const tokens = Math.ceil(characters / 4);
-  const files = parts.filter((p) => p.kind === 'file').length;
   const size = `about ${n(tokens < 1000 ? tokens : Number(tokens.toPrecision(3)))} ${tokens === 1 ? 'token' : 'tokens'}`;
-  return files > 0 ? `${size}, ${n(files)} ${files === 1 ? 'file' : 'files'}` : size;
+  return files ? `${size}, ${n(files)} ${files === 1 ? 'file' : 'files'}` : size;
 }
 
 const STATE_WORDS: Record<PhaseState, string> = { done: 'Done', active: 'In progress', waiting: 'Waiting', stopped: 'Stopped' };
@@ -46,9 +50,11 @@ function Elapsed({ since, running }: { since: number; running: boolean }) {
 export interface RunOverviewProps {
   name: string;
   sources: readonly RunSource[];
+  /** The tables of the run. */
+  tables: number;
   nameOf: ConnectionNameOf;
   /** The context of the run; null when it is not known. */
-  context: readonly Pick<ContextPartInput, 'kind' | 'text'>[] | null;
+  context: RunContext | null;
   /** Who started it; null when the name is not known. */
   startedBy: string | null;
   /** When it started (ms). */
@@ -59,14 +65,14 @@ export interface RunOverviewProps {
   children?: ReactNode;
 }
 
-export function RunOverview({ name, sources, nameOf, context, startedBy, startedAt, progress, outcome, children }: RunOverviewProps) {
+export function RunOverview({ name, sources, tables, nameOf, context, startedBy, startedAt, progress, outcome, children }: RunOverviewProps) {
   const several = sources.length > 1;
   const labels = sources.map((s) => runSourceLabel(s, sources, nameOf));
   const contextLine = useMemo(() => (context ? contextText(context) : null), [context]);
   const phases = runPhases(progress, {
     sources: sources.length,
     between: labels.length === 2 ? [labels[0], labels[1]] : null,
-    tables: tablesOfSources(sources),
+    tables,
     outcome,
   });
   const running = outcome === 'running';
@@ -75,7 +81,7 @@ export function RunOverview({ name, sources, nameOf, context, startedBy, started
   const failed = progress.failedTables ?? [];
 
   const facts: [string, ReactNode][] = [
-    ['Tables', tablesText(sources)],
+    ['Tables', tablesText(sources, tables)],
     ...(contextLine ? ([['Context', contextLine]] as [string, ReactNode][]) : []),
     ...(startedBy ? ([['Started by', startedBy]] as [string, ReactNode][]) : []),
     ['Elapsed', <Elapsed key="elapsed" since={startedAt} running={running} />],
@@ -106,9 +112,11 @@ export function RunOverview({ name, sources, nameOf, context, startedBy, started
               <Box component="span" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
                 {labels[i]}
               </Box>
-              <Box component="span" sx={{ flexShrink: 0 }}>
-                {`${n(s.tables)} ${s.tables === 1 ? 'table' : 'tables'}`}
-              </Box>
+              {s.tables !== null && (
+                <Box component="span" sx={{ flexShrink: 0 }}>
+                  {plural(s.tables, 'table', 'tables')}
+                </Box>
+              )}
             </Box>
           ))}
         </Box>

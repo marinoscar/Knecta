@@ -868,6 +868,26 @@ describe('SemanticModelsPage', () => {
         expect(await screen.findByText('retail, crm')).toBeInTheDocument();
       });
 
+      it('takes the names from the runs without reading the connections, when the runs give them', async () => {
+        const sources = [
+          { key: 'a', connectionId: 'conn-1', connectionName: 'Ventas', dbType: 'postgresql', databaseName: 'retail' },
+          { key: 'b', connectionId: 'conn-2', connectionName: 'Operaciones', dbType: 'snowflake', databaseName: 'crm' },
+        ];
+        let read = 0;
+        server.use(
+          http.get('*/api/catalog/connections', () => {
+            read += 1;
+            return HttpResponse.json({ data: [] });
+          }),
+          http.get('*/api/semantic-models/runs', () => HttpResponse.json({ data: { runs: [{ ...several, sources }], total: 1, page: 1, pageSize: 20 } })),
+        );
+        const user = userEvent.setup();
+        render(<SemanticModelsPage />);
+        await user.click(screen.getByRole('tab', { name: 'Runs' }));
+        expect(await screen.findByText('Ventas, Operaciones')).toBeInTheDocument();
+        expect(read).toBe(0);
+      });
+
       it('retries with the tables of every connection', async () => {
         const user = userEvent.setup();
         render(<SemanticModelsPage />);
