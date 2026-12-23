@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Semantic model authoring: table picker (design mock)</title>
+<link rel="stylesheet" href="mocks.css">
+</head>
+<body>
+<div id="root"></div>
+<script src="shared.js"></script>
+<script>
+// Static design mock with invented people and data. Not application code. Captured by capture.mjs.
+const rows = [
+  ['returns','Table','18,240',1],
+  ['return_reasons','Table','12'],
+  ['shipments','Table','96,410'],
+  ['payments','Table','131,877'],
+  ['promo_codes','Table','340'],
+  ['inventory_snapshots','Table','2,104,500'],
+  ['stores','Table','48'],
+  ['daily_sales_v','View','Not known'],
+];
+const dlg = `<div class="dlg" style="width:760px">
+  <div class="edhead" style="padding-bottom:4px"><div><a class="small row" style="gap:4px;margin-bottom:6px">${ic('back','s')}Back</a><div class="ttl">Add dataset from a table</div><div class="sub">Connection Shop warehouse · database <code>shop</code></div></div><span class="iconbtn">${ic('close')}</span></div>
+  <div class="dc" style="gap:14px;padding-top:14px">
+    <div class="row" style="gap:12px">
+      <div style="width:200px">${sel('Schema', '<span class="mono" style="font-size:13.5px">public</span>')}</div>
+      <div class="tf grow row" style="gap:8px;color:var(--faint)"><label>Search tables</label>${ic('search')}Table name…</div>
+    </div>
+    <div class="ft"><table class="pk">
+      <tr><th></th><th>Table</th><th>Type</th><th style="text-align:right">Estimated rows</th></tr>
+      ${rows.map(([t,ty,n,on]) => `<tr class="${on?'sel':''}"><td>${ic(on?'rOn':'rOff')}</td><td><b class="mono" style="font-size:13px">${t}</b></td><td><span class="chip ol sm">${ty}</span></td><td class="num ${n==='Not known'?'faint':''}">${n}</td></tr>`).join('')}
+    </table></div>
+    <div class="row sp">
+      <div class="inote" style="background:none;border:0;padding:0">${ic('info')}<span>Tables already in the model are not listed.</span></div>
+      <div class="pager">1–8 of 23<span class="iconbtn" style="color:#5c6a82">${ic('left')}</span><span class="iconbtn">${ic('right')}</span></div>
+    </div>
+  </div>
+  <div class="edfoot" style="margin-top:6px"><div class="hint">No AI call: the dataset is filled from the database catalog.</div>
+    <span class="btn lg ghost">Cancel</span><span class="btn p lg">Use this table</span></div>
+</div>`;
+render(frame('02', 'Table picker: schema, search, and only the tables that are not in the model',
+  datasetsPage(`<div class="scrim main-c" style="padding-top:70px">${dlg}</div>`), '', 'min-height:1000px'));
+</script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Semantic model authoring: metric editor on a phone (design mock)</title>
+<link rel="stylesheet" href="mocks.css">
+</head>
+<body>
+<div id="root"></div>
+<script src="shared.js"></script>
+<script src="metric.js"></script>
+<script>
+// Static design mock with invented people and data. Not application code. Captured by capture.mjs.
+const body = `<div class="pfull">
+  <div class="pbar" style="border-color:#3a475f"><div class="row" style="gap:2px"><span class="iconbtn" style="width:48px;height:48px;color:var(--text)">${ic('close')}</span><b style="font-size:18px;font-weight:600">New metric</b></div>
+    <span class="btn sm cu" style="height:44px;margin-right:8px">${ic('spark','s')}AI</span></div>
+  <div class="row" style="gap:6px;padding:12px 16px 0">${NEEDS}${PASSED}</div>
+  <div class="ptabs" style="border-color:#3a475f;margin-top:6px"><div class="on" style="flex:1;justify-content:center;height:48px">Form</div><div style="flex:1;justify-content:center;height:48px">YAML</div></div>
+  <div class="body">
+    ${aiNote.replace(' Read it before you save. Nothing is stored until you press Save.', ' Nothing is stored until you press Save.')}
+    ${tf('Name *', 'return_rate', 'mono')}
+    ${tf('Display name', 'Return rate')}
+    <div><div class="code" style="font-size:11.5px;white-space:pre"><label>Formula *</label>${formula}</div>
+      <div class="help"><span>ANSI SQL</span><a class="row" style="gap:4px;font-size:12px;height:24px">${ic('add','s')}Insert a field</a></div></div>
+    ${tf('Description', 'Share of orders with at least one return.')}
+    ${tf('Business question', 'What share of orders were returned?')}
+  </div>
+  <div class="pfoot">
+    <div class="row sp small" style="padding:0 2px 2px"><span class="row" style="gap:6px;color:var(--success);font-weight:500">${ic('ok','s')}Check passed · 5 of 5</span><a>See the checks</a></div>
+    <span class="btn p full">${ic('done')}Save and accept</span>
+    <div class="row" style="gap:8px"><span class="btn o grow">${ic('validate')}Check</span><span class="btn o grow">Save</span></div>
+  </div>
+</div>`;
+render(frame('08', 'Phone (390 px): the editor is full-screen', body, 'phone', 'height:884px'));
+</script>
+</body>
+</html>
