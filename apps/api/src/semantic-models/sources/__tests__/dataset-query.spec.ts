@@ -8,6 +8,7 @@ import {
   checkDatasetQuery,
   datasetCteSql,
   datasetQueryBody,
+  datasetQueryNameMatch,
   datasetQueryReads,
   datasetRelationSql,
   relationAlias,
@@ -719,5 +720,38 @@ describe('relationAlias: reserved words (#668)', () => {
     const dataset = { name: 'order', source: 'SELECT id FROM public.orders' };
     expect(datasetRelationSql(dataset, 'postgresql', 'order')).toBe('(\nSELECT id FROM public.orders\n) AS "order"');
     expect(datasetCteSql(dataset, 'postgresql', 'order')).toBe('"order" AS (\nSELECT id FROM public.orders\n)');
+  });
+});
+
+describe('datasetQueryNameMatch: a name of a query against a name of the catalog (#671)', () => {
+  const same = (sql: string, dialect: SqlDialect, written: string, actual: string) => datasetQueryNameMatch(sql, dialect)(written, actual);
+
+  it('PostgreSQL folds a bare name to lower case and keeps a quoted one', () => {
+    expect(same('SELECT 1 FROM public.Customers', 'postgresql', 'Customers', 'customers')).toBe(true);
+    expect(same('SELECT 1 FROM public.Customers', 'postgresql', 'Customers', 'Customers')).toBe(false);
+    expect(same('SELECT 1 FROM public."Customers"', 'postgresql', 'Customers', 'customers')).toBe(false);
+    expect(same('SELECT 1 FROM public."Customers"', 'postgresql', 'Customers', 'Customers')).toBe(true);
+  });
+
+  it('Snowflake folds a bare name to upper case and keeps a quoted one', () => {
+    expect(same('SELECT 1 FROM public.customers', 'snowflake', 'customers', 'CUSTOMERS')).toBe(true);
+    expect(same('SELECT 1 FROM public."customers"', 'snowflake', 'customers', 'CUSTOMERS')).toBe(false);
+  });
+
+  it('a name written both bare and quoted matches either reading', () => {
+    const sql = 'SELECT 1 FROM public."Orders" a JOIN public.Orders b ON a.id = b.id';
+    expect(same(sql, 'postgresql', 'Orders', 'Orders')).toBe(true);
+    expect(same(sql, 'postgresql', 'Orders', 'orders')).toBe(true);
+    expect(same(sql, 'postgresql', 'Orders', 'ORDERS')).toBe(false);
+  });
+
+  it.each<SqlDialect>(['duckdb', 'databricks', 'mysql', 'sqlserver'])('%s: letter case is ignored', (dialect) => {
+    expect(same('SELECT 1 FROM main.Customers', dialect, 'Customers', 'customers')).toBe(true);
+    expect(same('SELECT 1 FROM main.Customers', dialect, 'Customers', 'clients')).toBe(false);
+  });
+
+  it('a name the text does not hold, or a text with no tokens, is compared without letter case', () => {
+    expect(same('SELECT 1', 'postgresql', 'Customers', 'customers')).toBe(true);
+    expect(same("SELECT 'unclosed", 'postgresql', 'Customers', 'customers')).toBe(true);
   });
 });

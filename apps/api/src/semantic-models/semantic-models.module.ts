@@ -39,6 +39,8 @@ import { DatasetQueryTestController } from './dataset-queries/dataset-query-test
 import { DatasetQueryTestService } from './dataset-queries/dataset-query-test.service';
 import { DatasetQueryCheckService } from './dataset-queries/dataset-query-check.service';
 import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
+import { DatasetQueryDraftController } from './dataset-queries/dataset-query-draft.controller';
+import { DatasetQueryDraftService } from './dataset-queries/dataset-query-draft.service';
 
 @Module({
   imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule, LargeBodyModule],
@@ -56,6 +58,7 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     SuggestionsController,
     DraftsController,
     AuthoringTablesController,
+    DatasetQueryDraftController,
     DatasetQueryTestController,
   ],
   providers: [
@@ -80,6 +83,7 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     DatasetQueryCheckService,
     TimeFlagFixService,
     SemanticModelSourcesService,
+    DatasetQueryDraftService,
   ],
   exports: [SemanticModelsService, AgentService, SemanticModelElementsService, SemanticModelSourcesService],
 })

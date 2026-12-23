@@ -290,6 +290,8 @@ interface NamesOfText {
   canon(name: string): string | null;
   /** Whether the text holds the name only as a string literal (`FROM 'file'`). */
   isLiteral(name: string): boolean;
+  /** Every way the engine reads the name as the text writes it (bare, quoted or both); empty when the text does not hold it. */
+  forms(name: string): string[];
 }
 
 function namesOfText(sql: string, dialect: SqlDialect): NamesOfText {
@@ -303,16 +305,44 @@ function namesOfText(sql: string, dialect: SqlDialect): NamesOfText {
       (t.type === 'word' ? bare : t.type === 'quoted_identifier' ? quoted : literal).add(name);
     }
   } catch {
-    return { canon: () => null, isLiteral: () => true };
+    return { canon: () => null, isLiteral: () => true, forms: () => [] };
   }
+  const forms = (name: string) => {
+    const found = new Set<string>();
+    if (bare.has(name)) found.add(foldName(name, false, dialect));
+    if (quoted.has(name)) found.add(foldName(name, true, dialect));
+    return [...found];
+  };
   return {
     canon(name) {
-      const forms = new Set<string>();
-      if (bare.has(name)) forms.add(foldName(name, false, dialect));
-      if (quoted.has(name)) forms.add(foldName(name, true, dialect));
-      return forms.size === 1 ? [...forms][0] : null;
+      const found = forms(name);
+      return found.length === 1 ? found[0] : null;
     },
     isLiteral: (name) => literal.has(name) && !bare.has(name) && !quoted.has(name),
+    forms,
+  };
+}
+
+/** Whether a name of a query is a name of the catalog, as the engine of the query decides. */
+export type DatasetQueryNameMatch = (written: string, actual: string) => boolean;
+
+/**
+ * Compares the names a query writes (the `schema` and `table` of its reads)
+ * with names of the catalog, by the rules of `foldName`: in PostgreSQL and
+ * Snowflake a quoted name is the catalog's name only letter for letter, and a
+ * bare one after the engine folded it. Where letter case does not count
+ * (DuckDB, Databricks) or is a server setting (MySQL, SQL Server), and for a
+ * name whose spelling in the text cannot be told, letter case is ignored: a
+ * table is called missing only when the engine would say so for certain. A
+ * name written both bare and quoted matches when either reading does.
+ */
+export function datasetQueryNameMatch(sql: string, dialect: SqlDialect): DatasetQueryNameMatch {
+  const lenient: DatasetQueryNameMatch = (written, actual) => lc(written) === lc(actual);
+  if (dialect !== 'postgresql' && dialect !== 'snowflake') return lenient;
+  const names = namesOfText(sql, dialect);
+  return (written, actual) => {
+    const forms = names.forms(written);
+    return forms.length === 0 ? lenient(written, actual) : forms.includes(actual);
   };
 }
 

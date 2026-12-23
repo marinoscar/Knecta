@@ -406,6 +406,20 @@ describe('DiscoveryService', () => {
     });
   });
 
+  describe('listColumns log line', () => {
+    it('names the table by default and writes nothing when quiet', async () => {
+      mockDriver.listColumns.mockResolvedValue([]);
+      const log = jest.spyOn((service as any).logger, 'log').mockImplementation(() => undefined);
+
+      await service.listColumns('conn-1', 'target_db', 'public', 'products');
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(log.mock.calls[0][0]).toContain('products');
+
+      expect(await service.listColumns('conn-1', 'target_db', 'public', 'products', { quiet: true })).toEqual({ data: [] });
+      expect(log).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('executeQuery read-only violations', () => {
     it('logs the reason at warn level without the SQL and rethrows', async () => {
       mockDriver.executeReadOnlyQuery.mockRejectedValue(new ReadOnlyViolationError('MERGE'));
