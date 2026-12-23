@@ -53,7 +53,7 @@ export function sourceChanges(f: DoctorFinding): SourceChanges | null {
             ? 'The same table has several columns of a matching type that the model does not use. One of them may be the new name; you decide.'
             : Array.isArray(evidence.renameCandidates)
               ? 'The same table has no unused column of a matching type, so this does not look like a rename.'
-              : null;
+              : sentence; // no rename was looked for
       return all(
         [
           { tone: 'removed', word: 'Removed', name: subject.key, detail: details(evidenceText(evidence, 'storedType'), inTable) },

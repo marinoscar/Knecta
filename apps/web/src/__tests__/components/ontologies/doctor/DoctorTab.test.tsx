@@ -2,8 +2,8 @@
  * The Doctor tab on the ontology page (OD.8): states, filters, grouping,
  * paging, permissions, the tab's badge and the address of its state.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
+import { configure, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { useLocation } from 'react-router-dom';
@@ -13,6 +13,7 @@ import OntologyDetailPage from '../../../../pages/OntologyDetailPage';
 import { ConfirmProvider } from '../../../../ui';
 import type { DoctorFinding, DoctorOverview } from '../../../../services/ontologyDoctor';
 import { finding, overview, run } from './fixtures';
+import { DOCTOR_POLL_MS } from '../../../../hooks/useOntologyDoctor';
 
 let denied: string[] = [];
 
@@ -23,6 +24,16 @@ vi.mock('react-router-dom', async () => {
 vi.mock('../../../../hooks/usePermissions', () => ({
   usePermissions: () => ({ hasPermission: (perm: string) => !denied.includes(perm) }),
 }));
+/** The real polling, every 25 ms: no test waits for the two seconds of a live check-up. */
+const pollIntervals: (number | undefined)[] = [];
+vi.mock('../../../../hooks/useOntologyBuildPolling', async (original) => {
+  const actual = await original<typeof import('../../../../hooks/useOntologyBuildPolling')>();
+  const useOntologyBuildPolling: typeof actual.useOntologyBuildPolling = (active, refresh, intervalMs) => {
+    if (active) pollIntervals.push(intervalMs);
+    actual.useOntologyBuildPolling(active, refresh, 25);
+  };
+  return { ...actual, useOntologyBuildPolling };
+});
 vi.mock('cytoscape', () => import('../../../helpers/cytoscapeMock').then((m) => m.cytoscapeModule()));
 vi.mock('cytoscape-dagre', () => import('../../../helpers/cytoscapeMock').then((m) => m.dagreModule()));
 
@@ -59,7 +70,7 @@ function serveFindings(items: DoctorFinding[] = FINDINGS) {
   );
 }
 
-beforeEach(() => {
+function prepare() {
   denied = [];
   state = overview();
   requests = [];
@@ -78,7 +89,8 @@ beforeEach(() => {
   );
   server.use(http.get('*/api/ontologies/:id/doctor/runs', () => HttpResponse.json({ data: { items: [run()], total: 1, page: 1, pageSize: 50 } })));
   serveFindings();
-});
+}
+beforeEach(prepare);
 
 function Address() {
   return <output data-testid="address">{useLocation().search}</output>;
@@ -97,7 +109,26 @@ function renderTab(route = '/ontologies/onto-1?section=doctor') {
   return { user, ...view };
 }
 
+/** Nothing polls: at most the read that was already on its way arrives. Polling would add about 20. */
+async function expectNoMoreReads() {
+  const reads = overviewReads;
+  await new Promise((r) => setTimeout(r, 500));
+  expect(overviewReads).toBeLessThanOrEqual(reads + 1);
+}
+
 const verdict = () => screen.findByRole('region', { name: 'Verdict' });
+
+// These tests render the whole ontology page. A wait ends as soon as its element is there.
+configure({ asyncUtilTimeout: 5000 });
+
+// The first render of the page in a file costs seconds on a busy machine. It is
+// paid here, so that it does not fall into the wait of whichever test is first.
+beforeAll(async () => {
+  prepare();
+  const { unmount } = renderTab();
+  await screen.findByRole('region', { name: 'Verdict' }, { timeout: 30_000 });
+  unmount();
+}, 40_000);
 
 describe('Doctor tab: verdict, layers and findings', () => {
   it.each([
@@ -243,21 +274,18 @@ describe('Doctor tab: states', () => {
     const progress = await screen.findByRole('region', { name: 'Check-up in progress' });
     expect(progress).toHaveTextContent('Waiting to start');
     state = overview();
-    expect(await screen.findByRole('region', { name: 'Verdict' }, { timeout: 5000 })).toBeInTheDocument();
-    const reads = overviewReads;
-    await new Promise((r) => setTimeout(r, 2500));
-    expect(overviewReads).toBe(reads);
-  }, 15_000);
+    expect(await verdict()).toBeInTheDocument();
+    expect(pollIntervals.at(-1)).toBe(DOCTOR_POLL_MS);
+    await expectNoMoreReads();
+  });
 
   it('stops polling when the page is left', async () => {
     state = overview({ live: { runId: 'run-2', tier: 'quick', trigger: 'manual', status: 'running', progress: null, startedAt: null } });
     const { unmount } = renderTab();
-    await screen.findByRole('region', { name: 'Check-up in progress' });
+    await waitFor(() => expect(overviewReads).toBeGreaterThan(1));
     unmount();
-    const reads = overviewReads;
-    await new Promise((r) => setTimeout(r, 2500));
-    expect(overviewReads).toBe(reads);
-  }, 10_000);
+    await expectNoMoreReads();
+  });
 
   it('keeps the older diagnosis beside a failed run, with its error code and "Run again"', async () => {
     state = overview({ previousFailure: { runId: 'run-2', errorCode: 'timeout', finishedAt: '2026-12-21T06:00:00Z' } });
