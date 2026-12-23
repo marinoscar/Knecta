@@ -91,6 +91,8 @@ export function FormulaInput({ value, onChange, readOnly, fields, error, helperT
           getOptionKey={(f) => f.reference}
           filterOptions={filterFields}
           openOnFocus
+          // Room for the field's label when the list opens above it (a phone)
+          slotProps={{ popper: { modifiers: [{ name: 'offset', options: { offset: [0, 10] } }] } }}
           onChange={(_e, f) => {
             if (f) insert(f);
           }}

@@ -978,7 +978,7 @@ describe('MetricEditor: phone', () => {
 
     await user.click(button('Check'));
     await user.click(await within(editor()).findByRole('button', { name: 'See the checks' }));
-    expect(editor()).toHaveTextContent('8 of 8 checks');
+    expect(editor()).toHaveTextContent('8 of 8 checks passed');
     expect(scroll).toHaveBeenCalled();
   });
 

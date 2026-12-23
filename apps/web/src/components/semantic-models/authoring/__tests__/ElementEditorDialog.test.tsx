@@ -205,6 +205,40 @@ describe('ElementEditorDialog (shell)', () => {
     await waitFor(() => expect(write).toHaveBeenLastCalledWith({ name: 'total', description: 'old mine' }, 5));
   });
 
+  it('scrolls what blocks a save into view, once, and not for a draft that is fine', async () => {
+    const user = userEvent.setup();
+    const scroll = vi.fn();
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      const write = vi.fn().mockRejectedValue(STALE());
+      render(<Harness element={stored} write={write} initialFragment={{ name: 'total', description: 'old' }} />);
+      await user.type(description(), ' mine');
+      expect(scroll).not.toHaveBeenCalled();
+      await user.click(btn('Save'));
+      const alert = await within(dialog()).findByRole('alert');
+      await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+      expect(scroll.mock.contexts[0]).toContainElement(alert);
+    } finally {
+      Element.prototype.scrollIntoView = before;
+    }
+  });
+
+  it('puts the buttons of a stale version under its text on a phone', async () => {
+    const restore = mockViewportWidth(390);
+    try {
+      const user = userEvent.setup();
+      render(<Harness element={stored} write={vi.fn().mockRejectedValue(STALE())} initialFragment={{ name: 'total', description: 'old' }} />);
+      await user.type(description(), ' mine');
+      await user.click(btn('Save'));
+      const alert = await within(dialog()).findByRole('alert');
+      expect(alert.querySelector('.MuiAlert-action')).toBeNull();
+      expect(within(alert).getAllByRole('button').map((b) => b.textContent)).toEqual(['Reload', 'Keep my draft']);
+    } finally {
+      restore?.();
+    }
+  });
+
   describe('reading the stored element again by its id', () => {
     it('"Reload" takes the fragment the API has, not the one the caller still passes', async () => {
       const user = userEvent.setup();
