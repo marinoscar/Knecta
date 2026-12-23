@@ -1257,11 +1257,35 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 </tr>
 </table>
 
+**Export a diagnosis** (OD.12; `DoctorExportButton`, `DoctorExportSection`). **Export report** above the findings opens a menu with JSON and Markdown and downloads the check-up on the screen. The **Export** pill (`&view=export`, optional `&run=<id>`) has **Download JSON**, **Copy JSON** and **Download Markdown**, says what the file holds and keeps a sample of the JSON collapsed. Only a completed check-up can be exported. One export runs at a time, and a snackbar says how it ended: too many exports, a check-up without a result and a missing clipboard each have their own words.
+
+<table>
+<tr>
+<td align="center"><b>Export, dark</b><br><img src="ux/screenshots/web-ontology-doctor-export-desktop-dark.png" width="420" alt="Export section of the Ontology Doctor, dark"></td>
+<td align="center"><b>Export, phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-export-phone-dark.png" width="200" alt="Export section of the Ontology Doctor on a phone, dark"></td>
+</tr>
+</table>
+
+**One finding** (OD.9; `DoctorFindingDetail`, `?section=doctor&finding=<id>`, optional `&run=<id>` for a check-up other than the latest). Opened from **See details** or **See impact and treatment** on a card; **Back to the diagnosis** keeps the severity filter. Under a header (severity chip, concept, domain, layer, first seen, title) there are two columns from `lg` and one below it:
+
+- **What changed in the source** (warehouse findings only): one box per object with its word, Removed, New, Changed, Not visible or Not readable. A single rename candidate is called "likely a rename", always as a suggestion the person confirms.
+- **What it affects, layer by layer**: one row per kind of element (fields, relationships, metrics, concepts, verified queries, stored values) with its count and state in words. Each name links to its own screen, when the reader may open it. The findings this one explains appear as a sentence under the element they are about. A list shows its first 20 entries, then **Show all**.
+- **Recommended treatment**: numbered steps from `treatmentSteps.ts`. Step 1 is the recommended action, with the only filled button. After it come, as the action needs them, proving the relationship again, rebuilding the ontology and a check-up to confirm. **Other options** stand under the steps. A step whose permission the reader lacks says who can do it instead of showing a button.
+
+A finding has a new id in every check-up. When one ends while the page is open, the page finds the same finding again and says that it is still there, or that the check-up no longer lists it. It calls the finding treated only when that check-up tested it again (`retested.ts`); otherwise it says which check-up confirms it. An unknown id shows an `EmptyState` with a link back. A grant statement is copied, never shown, because it can name the login of the connection.
+
+<table>
+<tr>
+<td align="center"><b>One finding, dark</b><br><img src="ux/screenshots/web-ontology-doctor-finding-desktop-dark.png" width="420" alt="One Doctor finding with its impact and treatment steps, dark"></td>
+<td align="center"><b>One finding, phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-finding-phone-dark.png" width="200" alt="One Doctor finding on a phone, dark"></td>
+</tr>
+</table>
+
 **Links that open a screen ready to act.** The Doctor's treatments use these addresses. A link never runs or changes anything: the target keeps its own confirmation and permission.
 
 | Address | Opens |
 |---|---|
-| `/ontologies/:id?section=doctor` | The Doctor tab; `&view=history\|schedule\|export`, `&severity=breaking\|degraded\|inconclusive\|info`, `&finding=<id>` |
+| `/ontologies/:id?section=doctor` | The Doctor tab; `&view=history\|schedule\|export`, `&severity=breaking\|degraded\|inconclusive\|info`, `&finding=<id>`, `&run=<id>` |
 | `/ontologies/:id?section=verified&query=<id>` | Verified queries with that query first and marked; `&edit=1` also opens its edit dialog (`ontologies:write`) |
 | `/semantic-models/:id/datasets?regenerate=<dataset>` (repeated) | The regenerate dialog for those datasets (`semantic_models:generate`) |
 | `/semantic-models/:id?addTables=<schema.table>` (repeated) | The dialog that adds tables (`semantic_models:generate`) |
@@ -2102,7 +2126,12 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `ontology-review-form-end` | `/ontologies/o-2?section=review` (the end of the form) | desktop, phone | dark |
 | `ontology-review-causes` | `/ontologies/o-2?section=review` (the list of causes) | desktop, phone | dark |
 | `ontology-doctor` | `/ontologies/o-1?section=doctor` (findings, full height) | desktop, phone | light, dark |
-| `ontology-doctor-finding` | `/ontologies/o-1?section=doctor&finding=f-1` (one finding and its other options) | desktop, phone | dark |
+| `ontology-doctor-finding` | `/ontologies/o-1?section=doctor&finding=f-1` (one finding: a likely rename, its impact and treatment) | desktop, phone | light, dark |
+| `ontology-doctor-finding-table` | `/ontologies/o-1?section=doctor&finding=f-3` (a removed table, with a long list of fields) | desktop, phone | dark |
+| `ontology-doctor-finding-unreadable` | `/ontologies/o-1?section=doctor&finding=f-6` (a table that could not be read) | desktop, phone | dark |
+| `ontology-doctor-finding-missing` | `/ontologies/o-1?section=doctor&finding=f-99` (a finding that is not in the check-up) | desktop, phone | dark |
+| `ontology-doctor-export-menu` | `/ontologies/o-1?section=doctor` (the **Export report** menu) | desktop, phone | dark |
+| `ontology-doctor-export` | `/ontologies/o-1?section=doctor&view=export` (the Export section, sample open) | desktop, phone | light, dark |
 | `ontology-doctor-healthy` | `/ontologies/o-1?section=doctor` (a healthy verdict) | desktop, phone | light, dark |
 | `ontology-doctor-partial` | `/ontologies/o-1?section=doctor` (nothing found, one layer partly examined) | desktop, phone | dark |
 | `ontology-doctor-first-run` | `/ontologies/o-1?section=doctor` (no check-up yet) | desktop, phone | dark |

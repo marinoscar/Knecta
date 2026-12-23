@@ -4,6 +4,7 @@ import { PrismaModule } from '../../prisma/prisma.module';
 import { SettingsModule } from '../../settings/settings.module';
 import { OntologiesModule } from '../ontologies.module';
 import { CatalogReader } from './catalog-reader.service';
+import { DoctorExportService } from './doctor-export.service';
 import { DoctorController } from './doctor.controller';
 import { DoctorInputsService } from './doctor-inputs.service';
 import { DoctorPipeline } from './doctor-pipeline.service';
@@ -19,6 +20,6 @@ import { GraphCountReader } from './graph-count-reader.service';
 @Module({
   imports: [PrismaModule, SettingsModule, DiscoveryModule, OntologiesModule],
   controllers: [DoctorController],
-  providers: [CatalogReader, GraphCountReader, DoctorInputsService, DoctorPipeline, DoctorRunService, DoctorReadService],
+  providers: [CatalogReader, GraphCountReader, DoctorInputsService, DoctorPipeline, DoctorRunService, DoctorReadService, DoctorExportService],
 })
 export class OntologyDoctorModule {}

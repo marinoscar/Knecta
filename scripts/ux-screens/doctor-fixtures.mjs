@@ -1,6 +1,6 @@
-// Fixtures of the Ontology Doctor (epic #565, issue #576) for web.mjs.
+// Fixtures of the Ontology Doctor (epic #565, issues #576 and #577) for web.mjs.
 //
-// The findings of mock 1 (docs/ux/mocks/ontology-doctor/) on the sales
+// The findings of mocks 1 and 2 (docs/ux/mocks/ontology-doctor/) on the sales
 // ontology o-1. Shapes follow apps/web/src/services/ontologyDoctor.ts, and the
 // counts and groups are computed from the findings, so the page is consistent
 // with itself. Names, codes and counts only, as the API returns.
@@ -16,6 +16,9 @@ const affects = (a = {}) => ({
   verifiedQueries: refs('verified_query', a.verifiedQueries ?? []),
   valueIndexFields: refs('field', a.valueIndexFields ?? []),
 });
+// The question texts the API resolves for the finding page.
+const QUESTIONS = { 'vq-1': 'Revenue by region last quarter', 'vq-2': 'Top 10 customers by region', 'vq-3': 'Average order value by month' };
+const SHIPMENT_FIELDS = ['id', 'order_id', 'carrier', 'shipped_at', 'delivered_at', 'status', ...Array.from({ length: 28 }, (_, i) => `leg_${i + 1}_location`)];
 const option = (action, params = {}) => ({ action, params });
 const treatment = (action, params = {}, alternatives = []) => ({ ...option(action, params), alternatives });
 
@@ -27,24 +30,24 @@ export function doctorFixtures({ ago }) {
 
   const findings = [
     finding('f-1', {
-      code: 'column_removed', severity: 'breaking', layer: 'warehouse', concepts: ['Customer'], foldedCount: 4,
+      code: 'column_removed', severity: 'breaking', layer: 'warehouse', concepts: ['Customer'],
       subject: { kind: 'column', key: 'customers.region_code', dataset: 'customers', field: 'region_code', source: 'sales.customers' },
       evidence: { fields: ['region'], storedType: 'varchar(20)', renameCandidates: ['sales_region'] },
-      affects: { fields: ['customers.region'], relationships: ['customers_to_regions'], metrics: ['Revenue by region', 'Active customers'], concepts: ['Customer'], verifiedQueries: ['vq-1', 'vq-2'] },
-      treatment: treatment('remap_field', { dataset: 'customers', field: 'region', toColumn: 'sales_region', dependents: '6' }, [option('remove_field', { dataset: 'customers', field: 'region', dependents: '6' })]),
+      affects: { fields: ['customers.region', 'customers.region_label'], relationships: ['customers_to_regions'], metrics: ['Revenue by region', 'Active customers'], concepts: ['Customer'], verifiedQueries: ['vq-1', 'vq-2'] },
+      treatment: treatment('remap_field', { dataset: 'customers', field: 'region', toColumn: 'sales_region', dependents: '7' }, [option('remove_field', { dataset: 'customers', field: 'region', dependents: '7' })]),
     }),
     finding('f-2', {
-      code: 'column_type_changed', severity: 'breaking', layer: 'warehouse', concepts: ['Order'], foldedCount: 1,
+      code: 'column_type_changed', severity: 'breaking', layer: 'warehouse', concepts: ['Order'],
       subject: { kind: 'column', key: 'orders.total_amount', dataset: 'orders', field: 'total_amount', source: 'sales.orders' },
       evidence: { fields: ['total_amount'], storedType: 'numeric', liveType: 'text', change: 'breaking' },
       affects: { fields: ['orders.total_amount'], metrics: ['Revenue', 'Average order value', 'Revenue per customer'], verifiedQueries: ['vq-3'] },
       treatment: treatment('regenerate_datasets', { datasets: ['orders'] }),
     }),
     finding('f-3', {
-      code: 'table_removed', severity: 'breaking', layer: 'warehouse', concepts: ['Shipment'], foldedCount: 1,
+      code: 'table_removed', severity: 'breaking', layer: 'warehouse', concepts: ['Shipment'],
       subject: { kind: 'table', key: 'logistics.shipments_legacy', dataset: 'shipments_legacy', source: 'logistics.shipments_legacy' },
       evidence: { existenceConfirmed: true, datasets: ['shipments_legacy'] },
-      affects: { fields: ['id', 'order_id', 'carrier', 'shipped_at', 'delivered_at', 'status'].map((f) => `shipments_legacy.${f}`), relationships: ['shipments_to_orders'], concepts: ['Shipment'] },
+      affects: { fields: SHIPMENT_FIELDS.map((f) => `shipments_legacy.${f}`), relationships: ['shipments_to_orders'], concepts: ['Shipment'] },
       treatment: treatment('open_concept_mapping', { concept: 'Shipment' }, [option('remove_dataset', { dataset: 'shipments_legacy' })]),
     }),
     finding('f-4', {
@@ -71,6 +74,22 @@ export function doctorFixtures({ ago }) {
       treatment: treatment('add_tables', { tables: ['sales.return_items', 'sales.returns'] }),
     }),
   ];
+
+  // What f-1, f-2 and f-3 explain: shown on their page only, on the row of the element.
+  const folded = {
+    'f-1': [
+      finding('f-1a', { code: 'computed_field_unresolved', severity: 'breaking', layer: 'semantic_model', subject: { kind: 'field', key: 'customers.region_label', dataset: 'customers', field: 'region_label' }, evidence: { missing: ['customers.region_code'], count: 1 }, treatment: treatment('edit_field', { dataset: 'customers', field: 'region_label' }) }),
+      finding('f-1b', { code: 'verified_query_will_fail', severity: 'breaking', layer: 'verified_queries', subject: { kind: 'verified_query', key: 'vq-1' }, evidence: { missingTables: [], missingColumns: ['customers.region_code'] }, treatment: treatment('edit_verified_query', { queryId: 'vq-1' }) }),
+      finding('f-1c', { code: 'verified_query_will_fail', severity: 'breaking', layer: 'verified_queries', subject: { kind: 'verified_query', key: 'vq-2' }, evidence: { missingTables: [], missingColumns: ['customers.region_code'] }, treatment: treatment('edit_verified_query', { queryId: 'vq-2' }) }),
+    ],
+    'f-2': [
+      finding('f-2a', { code: 'metric_check_failed', severity: 'degraded', layer: 'semantic_model', subject: { kind: 'metric', key: 'Revenue' }, evidence: { reason: 'dry_run_failed' }, treatment: treatment('edit_metric', { metric: 'Revenue' }) }),
+    ],
+    'f-3': [
+      finding('f-3a', { code: 'relationship_check_failed', severity: 'degraded', layer: 'semantic_model', subject: { kind: 'relationship', key: 'shipments_to_orders' }, evidence: { reason: 'query_failed' }, treatment: treatment('review_relationship', { relationship: 'shipments_to_orders' }) }),
+    ],
+  };
+  for (const f of findings) f.foldedCount = folded[f.id]?.length ?? 0;
 
   const countsOf = (list) => Object.fromEntries(SEVERITIES.map((s) => [s, list.filter((f) => f.severity === s).length]));
   const run = {
@@ -107,7 +126,13 @@ export function doctorFixtures({ ago }) {
     const one = /\/findings\/([^/]+)$/.exec(m[1]);
     if (one) {
       const f = list.find((x) => x.id === one[1]);
-      return f && { ...f, folded: [], domain: DOMAINS[f.concepts[0]] ?? null, resolved: { verifiedQueries: [], concepts: [] } };
+      return f && {
+        ...f, folded: folded[f.id] ?? [], domain: DOMAINS[f.concepts[0]] ?? null,
+        resolved: {
+          verifiedQueries: f.affects.verifiedQueries.map((r) => ({ id: r.key, question: QUESTIONS[r.key] })),
+          concepts: [...new Set([...f.concepts, ...f.affects.concepts.map((r) => r.key)])].map((name) => ({ name, domain: DOMAINS[name] ?? null })),
+        },
+      };
     }
     if (!/\/findings$/.test(m[1])) return undefined;
     const severity = new URLSearchParams(m[2] ?? '').getAll('severity');

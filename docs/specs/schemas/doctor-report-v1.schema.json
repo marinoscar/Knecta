@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Knecta Ontology Doctor report, version 1",
+  "description": "The JSON export of one completed check-up of an ontology. It holds ids, names, codes, counts and dates only. Within v1 a field, a code, an action, an evidence key or a parameter may be added; a reader must ignore what it does not know. Removing or renaming a field needs v2.",
+  "type": "object",
+  "required": ["schema", "ontology", "run", "verdict", "counts", "layers", "findings"],
+  "properties": {
+    "schema": { "const": "knecta.doctor.report/v1" },
+    "ontology": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": { "id": { "type": "string", "minLength": 1 }, "name": { "type": "string" } }
+    },
+    "run": {
+      "type": "object",
+      "required": ["id", "tier", "trigger", "checkedAt", "durationMs"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "tier": { "description": "quick reads catalogs and stored state; full also tests on the warehouse.", "enum": ["quick", "full"] },
+        "trigger": { "$ref": "#/$defs/code", "examples": ["manual", "schedule", "model_change", "rebuild"] },
+        "checkedAt": { "description": "When the check-up finished.", "$ref": "#/$defs/timestamp" },
+        "durationMs": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "verdict": {
+      "description": "needs_treatment: something is broken. needs_attention: something is degraded or could not be checked. healthy: neither.",
+      "enum": ["healthy", "needs_attention", "needs_treatment"]
+    },
+    "counts": { "description": "Findings that no other finding explains and nobody acknowledged.", "$ref": "#/$defs/counts" },
+    "layers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["layer", "status", "checked", "notes", "openFindings"],
+        "properties": {
+          "layer": { "$ref": "#/$defs/layer" },
+          "status": { "enum": ["ok", "issues", "inconclusive", "skipped"] },
+          "checked": { "description": "How many things were checked.", "type": "integer", "minimum": 0 },
+          "notes": {
+            "description": "What was not checked: a code, or a code and a count.",
+            "type": "array",
+            "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(:[0-9]+)?$" }
+          },
+          "openFindings": { "$ref": "#/$defs/counts" }
+        }
+      }
+    },
+    "findings": {
+      "description": "Every finding, the worst first. One with causedBy is explained by another finding and is not in the counts.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/finding" }
+    },
+    "omittedFindings": {
+      "description": "Findings left out because the version of Knecta that wrote the file does not know their code. Absent when there are none.",
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "$defs": {
+    "code": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "timestamp": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$" },
+    "layer": { "enum": ["warehouse", "semantic_model", "business_ontology", "verified_queries"] },
+    "severity": { "enum": ["breaking", "degraded", "inconclusive", "info"] },
+    "counts": {
+      "type": "object",
+      "required": ["breaking", "degraded", "inconclusive", "info"],
+      "properties": {
+        "breaking": { "type": "integer", "minimum": 0 },
+        "degraded": { "type": "integer", "minimum": 0 },
+        "inconclusive": { "type": "integer", "minimum": 0 },
+        "info": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "names": { "type": "array", "items": { "type": "string" } },
+    "refs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key"],
+        "properties": { "key": { "type": "string", "minLength": 1 }, "name": { "type": "string" } }
+      }
+    },
+    "queryRefs": {
+      "description": "Verified queries, by id only.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key"],
+        "properties": { "key": { "type": "string", "minLength": 1 }, "name": false }
+      }
+    },
+    "treatmentOption": {
+      "type": "object",
+      "required": ["action", "params"],
+      "properties": {
+        "action": { "$ref": "#/$defs/code", "examples": ["remap_field", "regenerate_datasets", "rebuild_ontology", "none"] },
+        "params": {
+          "description": "Names and ids the action needs. statement of grant_read_access is a template with the placeholder <role>.",
+          "type": "object",
+          "additionalProperties": { "anyOf": [{ "type": "string" }, { "$ref": "#/$defs/names" }] }
+        }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "required": [
+        "id", "fingerprint", "code", "severity", "layer", "subject", "concepts", "firstSeenAt", "causedBy",
+        "carriedFromRunId", "carriedFromCheckedAt", "acknowledged", "affects", "evidence", "treatment"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "fingerprint": { "description": "The same for the same problem in every check-up of the ontology.", "type": "string", "minLength": 1 },
+        "code": { "$ref": "#/$defs/code", "examples": ["table_removed", "column_removed", "concept_mapping_broken"] },
+        "severity": { "$ref": "#/$defs/severity" },
+        "layer": { "$ref": "#/$defs/layer" },
+        "subject": {
+          "type": "object",
+          "required": ["kind", "key"],
+          "properties": {
+            "kind": { "enum": ["table", "column", "dataset", "field", "relationship", "metric", "concept", "verified_query", "ontology"] },
+            "key": { "type": "string", "minLength": 1 },
+            "dataset": { "type": "string" },
+            "field": { "type": "string" },
+            "source": { "type": "string" }
+          }
+        },
+        "concepts": { "description": "Business concepts it belongs to; empty: the whole ontology.", "$ref": "#/$defs/names" },
+        "firstSeenAt": { "$ref": "#/$defs/timestamp" },
+        "causedBy": { "description": "Fingerprint of the finding that explains this one.", "type": ["string", "null"] },
+        "carriedFromRunId": { "description": "The full examination that found it, when a quick check-up kept it.", "type": ["string", "null"] },
+        "carriedFromCheckedAt": { "anyOf": [{ "$ref": "#/$defs/timestamp" }, { "type": "null" }] },
+        "acknowledged": {
+          "anyOf": [
+            { "type": "null" },
+            { "type": "object", "required": ["until"], "properties": { "until": { "$ref": "#/$defs/timestamp" } } }
+          ]
+        },
+        "affects": {
+          "type": "object",
+          "required": ["fields", "relationships", "metrics", "concepts", "verifiedQueries", "valueIndexFields"],
+          "properties": {
+            "fields": { "$ref": "#/$defs/refs" },
+            "relationships": { "$ref": "#/$defs/refs" },
+            "metrics": { "$ref": "#/$defs/refs" },
+            "concepts": { "$ref": "#/$defs/refs" },
+            "verifiedQueries": { "$ref": "#/$defs/queryRefs" },
+            "valueIndexFields": { "$ref": "#/$defs/refs" }
+          }
+        },
+        "evidence": {
+          "description": "Counts, names, type names and codes; the keys depend on the code of the finding.",
+          "type": "object",
+          "additionalProperties": { "anyOf": [{ "type": "number" }, { "type": "boolean" }, { "type": "string" }, { "$ref": "#/$defs/names" }] }
+        },
+        "treatment": {
+          "type": "object",
+          "allOf": [{ "$ref": "#/$defs/treatmentOption" }],
+          "required": ["alternatives"],
+          "properties": { "alternatives": { "type": "array", "items": { "$ref": "#/$defs/treatmentOption" } } }
+        }
+      }
+    }
+  }
+}
