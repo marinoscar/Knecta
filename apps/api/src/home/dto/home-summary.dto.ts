@@ -34,6 +34,7 @@ export type HomeAttentionKind =
   | 'no_llm_provider'
   | 'semantic_model_run_failed'
   | 'ontology_failed'
+  | 'ontology_needs_treatment'
   | 'ontology_out_of_date'
   | 'draft_concepts';
 
@@ -46,7 +47,7 @@ export interface HomeAttentionItem {
   entityId: string | null;
   entityName: string | null;
   at: string | null;
-  /** How many (draft concepts); null when the kind has no count. */
+  /** How many (draft concepts, open breaking findings); null when the kind has no count. */
   count: number | null;
 }
 
@@ -142,13 +143,22 @@ export const HOME_SUMMARY_SCHEMA = {
       description:
         'At most 5, most severe first, then newest. Each kind only with the permission that can fix it: ' +
         'no_llm_provider (llm_providers:write), semantic_model_run_failed (semantic_models:generate), ' +
-        'ontology_failed, ontology_out_of_date, draft_concepts (ontologies:write).',
+        'ontology_failed, ontology_out_of_date, draft_concepts (ontologies:write). ' +
+        'ontology_needs_treatment needs ontologies:read only: the latest check-up of a ready ontology has open breaking findings ' +
+        '(count); it replaces ontology_out_of_date for the same ontology.',
       items: {
         type: 'object',
         properties: {
           kind: {
             type: 'string',
-            enum: ['no_llm_provider', 'semantic_model_run_failed', 'ontology_failed', 'ontology_out_of_date', 'draft_concepts'],
+            enum: [
+              'no_llm_provider',
+              'semantic_model_run_failed',
+              'ontology_failed',
+              'ontology_needs_treatment',
+              'ontology_out_of_date',
+              'draft_concepts',
+            ],
           },
           severity: { type: 'string', enum: ['error', 'warning', 'info'] },
           entityId: nullable(uuid),

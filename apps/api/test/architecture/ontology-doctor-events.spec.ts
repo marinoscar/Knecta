@@ -57,6 +57,9 @@ const OUTSIDE: readonly string[] = [
   'data-agent/agent/utils/source-changes.ts',
   // Imports the module that provides DoctorReadService
   'data-agent/data-agent.module.ts',
+  // Home shows which ontologies need treatment (OD.14, #582): DoctorReadService.needingTreatment
+  'home/home.module.ts',
+  'home/home.service.ts',
 ];
 
 const outsideImporters = (list: SourceFile[]) => list.filter((f) => !f.path.startsWith(DOCTOR) && importsDoctor(f)).map((f) => f.path).sort();
@@ -66,7 +69,7 @@ describe('a change reaches the Doctor as an event only (architecture)', () => {
     expect(findOffenders(files)).toEqual([]);
   });
 
-  it('only AppModule and the source changes guard of the Data Agent import the Doctor from outside it', () => {
+  it('only AppModule, home and the source changes guard of the Data Agent import the Doctor from outside it', () => {
     // Exact: a new importer fails, and so does an entry that is no longer needed
     expect(outsideImporters(files)).toEqual(OUTSIDE);
   });
