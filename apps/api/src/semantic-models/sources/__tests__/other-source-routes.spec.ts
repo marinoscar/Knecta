@@ -1,9 +1,8 @@
 /**
- * #639: until the authoring, drift and import routes read every source (#647),
- * they read the first one only. A dataset of another source is never looked up
- * there: not "missing", not "removed", but unknown (`other_source`).
+ * The authoring, drift and import routes read a dataset on its own source
+ * (#647), never on another one that has a table of the same name (#639).
  */
-import { HttpException, Logger } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
 import { AuthoringTablesService } from '../../authoring-tables/authoring-tables.service';
 import { checkElementSchema } from '../../dto/elements.dto';
 import { ElementCheckService } from '../../elements/element-check.service';
@@ -14,6 +13,7 @@ import { createFakePrisma } from '../../elements/__tests__/fake-prisma';
 import { SemanticModelInterchangeService } from '../../interchange/semantic-model-interchange.service';
 import { SemanticModelRegenerationService } from '../../regeneration/regeneration.service';
 import { statedSourceKey } from '../dataset-source';
+import { SourceChoiceService } from '../source-choice';
 import { SemanticModelSourcesService } from '../semantic-model-sources.service';
 import { extension } from './two-sources.fixture';
 
@@ -48,7 +48,7 @@ function warehouse() {
     supportsCatalog: jest.fn(async () => true),
     listSchemas: jest.fn(async () => ({ data: [{ name: 'public' }] })),
     listTables: jest.fn(async () => ({ data: ['customers', 'orders', 'notes', 'returns'].map((name) => ({ name, type: 'TABLE' })) })),
-    listColumns: jest.fn(async () => ({ data: columns('id', 'order_id', 'customer_id', 'amount', 'order_date', 'fresh') })),
+    listColumns: jest.fn(async () => ({ data: [...columns('id', 'order_id', 'customer_id', 'amount', 'order_date'), { ...columns('fresh')[0], dataType: 'numeric', nativeType: 'numeric' }] })),
     listTableAccess: jest.fn(async () => []),
     getTableComment: jest.fn(async () => ({ data: null })),
     listUniqueConstraints: jest.fn(async () => ({ data: [] })),
@@ -70,63 +70,56 @@ async function setup() {
   return { prisma, elements, id: model.id as string, discovery: warehouse() };
 }
 
-async function refusal(p: Promise<unknown>): Promise<any> {
-  const e = await p.then(() => null, (x) => x);
-  if (!(e instanceof HttpException)) throw e ?? new Error('expected an HTTP error');
-  return { status: e.getStatus(), ...(e.getResponse() as object) };
-}
-
 beforeEach(() => {
   jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
   jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
 });
 afterEach(() => jest.restoreAllMocks());
 
-describe('routes that read the first source only', () => {
-  it('element check: a dataset of another source is inconclusive, and nothing is read for it', async () => {
+describe('routes that read each dataset on its own source', () => {
+  it('element check: a dataset of the second source is read there', async () => {
     const { prisma, discovery, id } = await setup();
     const settings: any = { getSettings: async () => ({ semanticModel: { metrics: { dryRun: { enabled: false } } } }) };
-    const service = new ElementCheckService(prisma, discovery as any, settings);
+    const service = new ElementCheckService(prisma, discovery as any, settings, new SourceChoiceService(prisma, {} as never));
     const fragment = prisma.models[0].model.semantic_model[0].datasets.at(-1);
     const stored = prisma.elements.find((e: any) => e.kind === 'dataset' && e.key === 'ops_orders');
     const out: any = await service.check(id, checkElementSchema.parse({ kind: 'dataset', fragment, elementId: stored.id }), undefined, 'u1');
-    expect(out.check).toMatchObject({ status: 'inconclusive', reasonCode: 'other_source' });
-    expect([...connectionsRead(discovery)]).toEqual([]);
+    expect(out.check.reasonCode).not.toBe('other_source');
+    expect([...connectionsRead(discovery)]).toEqual(['conn-2']);
   });
 
-  it('field remap: 503 `other_source`, nothing read and nothing written', async () => {
+  it('field remap: reads the columns of the second source', async () => {
     const { prisma, elements, discovery, id } = await setup();
+    prisma.ontology = { findMany: jest.fn(async () => []) };
     const service = new FieldRemapService(prisma, discovery as any, elements);
     const field = prisma.elements.find((e: any) => e.kind === 'field' && e.key === 'ops_orders.amount');
-    const before = JSON.stringify(prisma.models);
-    const out = await refusal(service.remap(id, field.id, { toColumn: 'fresh' } as any, 1, { id: 'u1', canReadOntologies: false }));
-    expect(out).toMatchObject({ status: 503, code: 'CATALOG_UNAVAILABLE' });
-    expect(JSON.stringify(out)).toContain('other_source');
-    expect([...connectionsRead(discovery)]).toEqual([]);
-    expect(JSON.stringify(prisma.models)).toBe(before);
+    const out = await service.remap(id, field.id, { toColumn: 'fresh', dryRun: true } as any, 1, { id: 'u1', canReadOntologies: false });
+    expect(out).toMatchObject({ from: 'amount', to: 'fresh' });
+    expect([...connectionsRead(discovery)]).toEqual(['conn-2']);
   });
 
-  it('drift: the other source’s dataset is inconclusive, never removed', async () => {
+  it('drift: a table the first source has lost is not reported for the second', async () => {
     const { prisma, discovery, id } = await setup();
     // The first source has lost `orders`
-    discovery.listTables.mockResolvedValue({ data: [{ name: 'customers', type: 'TABLE' }, { name: 'notes', type: 'TABLE' }] });
+    (discovery.listTables as jest.Mock).mockImplementation(async (connectionId: string) => ({
+      data: ['customers', 'notes', ...(connectionId === 'conn-2' ? ['orders'] : [])].map((name) => ({ name, type: 'TABLE' })),
+    }));
     prisma.semanticModelRun = { findMany: jest.fn(async () => []) };
     const service = new SemanticModelRegenerationService(prisma, discovery as any, {} as never, {} as never);
     const drift: any = await service.drift(id);
     expect(drift.removedTables.map((t: any) => t.dataset)).toEqual(['orders']);
-    expect(drift.inconclusiveTables).toContainEqual({ dataset: 'ops_orders', table: 'public.orders', reasonCode: 'other_source' });
-    expect(JSON.stringify([drift.removedColumns, drift.changedTypes, drift.newColumns])).not.toContain('ops_orders');
-    expect([...connectionsRead(discovery)]).toEqual(['conn-1']);
+    expect(drift.removedTables[0].sourceKey).toBe('ventas');
+    expect(drift.inconclusiveTables).toEqual([]);
+    expect(drift.sources).toEqual([{ key: 'ventas', status: 'checked' }, { key: 'ops', status: 'checked' }]);
+    expect([...connectionsRead(discovery)].sort()).toEqual(['conn-1', 'conn-2']);
   });
 
-  it('import source check: unchecked `other_source`, and the check is inconclusive', async () => {
+  it('import source check: every dataset is looked up on its own source', async () => {
     const { prisma, discovery } = await setup();
     const service = new SemanticModelInterchangeService(prisma, discovery as any);
-    const out = await service.checkSources({ connectionId: 'conn-1', databaseName: 'db', sources: SOURCES as any }, document());
-    expect(out.status).toBe('inconclusive');
-    expect(out.unchecked.map((u) => [u.dataset, u.reason])).toEqual([['ops_orders', 'other_source']]);
-    expect(out.missing).toEqual([]);
-    expect([...connectionsRead(discovery)]).toEqual(['conn-1']);
+    const out = await service.checkSources({ sources: SOURCES as any }, document());
+    expect(out).toMatchObject({ status: 'checked', unchecked: [], missing: [] });
+    expect(discovery.listTables.mock.calls).toEqual([['conn-1', 'db', 'public'], ['conn-2', 'opsdb', 'public']]);
   });
 
   it('a table of the other source can still be added from the first, with its own name and source key', async () => {
@@ -136,10 +129,10 @@ describe('routes that read the first source only', () => {
     const notes = model.datasets.find((d: any) => d.name === 'notes');
     notes.source = 'opsdb.public.notes';
     notes.custom_extensions = extension({ source_key: 'ops' });
-    const service = new AuthoringTablesService(prisma, discovery as any);
+    const service = new AuthoringTablesService(prisma, discovery as any, new SourceChoiceService(prisma, {} as never));
     const available = await service.listAvailable(id, { page: 1, pageSize: 50 } as any);
     expect(available.items.map((t) => t.table)).toEqual(['notes', 'returns']);
-    const out = await service.datasetFromTable(id, 'public.notes');
+    const out = await service.datasetFromTable(id, { table: 'public.notes' });
     expect(out.fragment.name).toBe('public_notes');
     expect(out.fragment.source).toBe('db.public.notes');
     expect(statedSourceKey(out.fragment)).toBe('ventas');

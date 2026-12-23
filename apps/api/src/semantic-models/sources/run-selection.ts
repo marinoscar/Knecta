@@ -105,3 +105,16 @@ export function selectionOfRun(run: StoredRun): TableReference[] {
     selectedTables: run.selectedTables ?? [],
   });
 }
+
+/** A schema a run read; `connectionId` is null for an old run whose connection is gone. */
+export interface RunSchema {
+  connectionId: string | null;
+  database: string;
+  schema: string;
+}
+
+/** The schemas a stored run was over; an older run states them beside its connection and database. */
+export function schemasOfRun(run: Omit<StoredRun, 'selectedTables'> & { selectedSchemas: string[] | null }): RunSchema[] {
+  if (Array.isArray(run.selection)) return run.selection as TableReference[];
+  return (run.selectedSchemas ?? []).map((schema) => ({ connectionId: run.connectionId, database: run.databaseName ?? '', schema }));
+}

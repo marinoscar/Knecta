@@ -2,6 +2,7 @@
  * The sources of a semantic model (`semantic_model_sources`, #638). Only the
  * files of this folder read or write that table.
  */
+import { ConflictException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { sourceKeyFor } from './source-key';
 
@@ -40,6 +41,18 @@ export function toModelSources(rows: readonly ModelSourceRow[] | undefined): Mod
     dbType: row.connection.dbType,
     databaseName: row.databaseName,
   }));
+}
+
+/** The sources of a model that is about to be read from, first source first; 409 `MODEL_SOURCE_MISSING` when it has none. */
+export function sourcesToRead(model: { sources: readonly ModelSourceRow[] | undefined }): ModelSource[] {
+  return requireSources(toModelSources(model.sources));
+}
+
+export function requireSources(sources: ModelSource[]): ModelSource[] {
+  if (sources.length === 0) {
+    throw new ConflictException({ code: 'MODEL_SOURCE_MISSING', message: 'The semantic model has no connection to read from' });
+  }
+  return sources;
 }
 
 /** The models that read a connection, through a source or the legacy pair. */

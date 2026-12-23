@@ -192,8 +192,8 @@ export function parseDatasetSource(dataset: unknown, sources: readonly SourceRef
   };
 }
 
-/** Whether a read of the model's first source is about this dataset (#647 reads each dataset from its own). */
-export function inFirstSource(dataset: unknown, sources: readonly SourceRef[]): boolean {
+/** Whether a read of the model's first source is about this dataset. */
+function inFirstSource(dataset: unknown, sources: readonly SourceRef[]): boolean {
   return sources.length <= 1 || sourceOfDataset(dataset, sources)?.key === sources[0].key;
 }
 
@@ -323,8 +323,8 @@ export function byDataset<T extends SourceScope & { table: string }>(
 }
 
 /**
- * Names of the datasets that one catalog read does not cover. Until #647 and
- * #648 a read is of the first source: a dataset of another source, or of one
+ * Names of the datasets that one catalog read does not cover. Until #648 the
+ * Ontology Doctor reads the first source: a dataset of another source, or of one
  * that cannot be told, must not be looked up in it, since "not there" would
  * mean nothing. Nor must one of two datasets with the same `schema.table` in
  * another database than the one read.
