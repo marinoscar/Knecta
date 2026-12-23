@@ -2587,6 +2587,18 @@ const SHOTS = [
   // #648: a model over two connections: the stored one in the list, and the choice when the SQL does not tell.
   { name: 'ontology-verified-queries-sources', path: '/ontologies/o-1?section=verified', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: twoSourcesRespond },
   {
+    name: 'verified-query-source-needed', path: '/ontologies/o-1?section=verified', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: twoSourcesRespond,
+    mock: (m, p) => (m === 'PATCH' && /\/verified-queries\/vq-1$/.test(p)
+      ? { status: 422, json: { code: 'VERIFIED_QUERY_SOURCE_AMBIGUOUS', message: 'Choose the connection', details: { sourceKeys: ['analytics', 'finance'] } } } : undefined),
+    action: async (p) => {
+      await p.getByRole('button', { name: /^edit net revenue/i }).first().click();
+      const dialog = p.getByRole('dialog');
+      await dialog.getByRole('button', { name: 'Save' }).click();
+      await dialog.getByText(/does not tell which connection/).waitFor();
+      await p.waitForTimeout(500);
+    },
+  },
+  {
     name: 'verified-query-source-choice', path: '/ontologies/o-1?section=verified', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: twoSourcesRespond,
     mock: (m, p) => (m === 'PATCH' && /\/verified-queries\/vq-1$/.test(p)
       ? { status: 422, json: { code: 'VERIFIED_QUERY_SOURCE_AMBIGUOUS', message: 'Choose the connection', details: { sourceKeys: ['analytics', 'finance'] } } } : undefined),
