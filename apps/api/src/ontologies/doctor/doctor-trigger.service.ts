@@ -14,7 +14,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { SEMANTIC_MODEL_CHANGED_EVENT, type SemanticModelChangedEvent } from '../../semantic-models/semantic-model-events';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { ONTOLOGY_REBUILT_EVENT, type OntologyRebuiltEvent } from '../ontology-events';
-import { DOCTOR_CLOCK, NOT_A_BENCHMARK_ONTOLOGY, servesRequests, withStartLock } from './automatic-start';
+import { NOT_A_BENCHMARK_ONTOLOGY, servesRequests, withStartLock } from './automatic-start';
+import { DOCTOR_CLOCK, type DoctorClock } from './doctor-clock';
 import { DoctorRunService, errorLabel } from './doctor-run.service';
 import { LIVE_RUN_STATUSES } from './doctor-run.types';
 import { DEFAULT_DOCTOR_SWITCHES, SWITCH_COLUMNS } from './doctor-schedule.service';
@@ -35,7 +36,7 @@ export class DoctorTriggerService implements OnModuleDestroy {
     private readonly prisma: PrismaService,
     private readonly systemSettings: SystemSettingsService,
     private readonly runs: DoctorRunService,
-    @Optional() @Inject(DOCTOR_CLOCK) private readonly clock: () => Date = () => new Date(),
+    @Optional() @Inject(DOCTOR_CLOCK) private readonly clock: DoctorClock = () => new Date(),
     @Optional() private readonly host?: HttpAdapterHost,
   ) {}
 

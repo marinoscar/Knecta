@@ -7,7 +7,7 @@ function overviewWith(ended: object | null) {
   const findFirst = jest.fn(async ({ where }: any) => (where.status?.notIn ? ended : null));
   const prisma = { ontology: { findUnique: jest.fn(async () => ({ id: 'o1' })) }, ontologyDoctorRun: { findFirst } };
   const settings = { getSettings: jest.fn(async () => ({ ontologyDoctor: { enabled: true } })) };
-  return new DoctorReadService(prisma as any, settings as any).getOverview('o1');
+  return new DoctorReadService(prisma as any, settings as any, {} as any).getOverview('o1');
 }
 
 describe('DoctorReadService.getOverview', () => {

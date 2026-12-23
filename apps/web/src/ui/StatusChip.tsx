@@ -17,7 +17,8 @@ export type StatusColor = 'default' | 'info' | 'warning' | 'success' | 'error';
  * ontologies, data imports and their runs), in one table, so the same word
  * looks the same on every page. The in-progress phases of a run ("parsing",
  * "uploading") read as running. Access tokens report active, expired and revoked.
- * The Ontology Doctor's severities are breaking, degraded, inconclusive and info.
+ * The Ontology Doctor's severities are breaking, degraded, inconclusive and info,
+ * and its verdicts healthy, needs_attention and needs_treatment.
  */
 export type KnownStatus =
   | 'draft'
@@ -48,7 +49,10 @@ export type KnownStatus =
   | 'breaking'
   | 'degraded'
   | 'inconclusive'
-  | 'info';
+  | 'info'
+  | 'healthy'
+  | 'needs_attention'
+  | 'needs_treatment';
 
 type Tone = 'waiting' | 'live' | 'done' | 'partial' | 'failed' | 'stopped' | 'draft' | 'unknown' | 'note';
 
@@ -82,6 +86,9 @@ const TONE: Record<KnownStatus, Tone> = {
   degraded: 'partial',
   inconclusive: 'unknown',
   info: 'note',
+  healthy: 'done',
+  needs_attention: 'partial',
+  needs_treatment: 'failed',
 };
 
 const TONE_COLOR: Record<Tone, StatusColor> = {

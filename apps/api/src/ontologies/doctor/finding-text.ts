@@ -19,7 +19,7 @@ import {
   type TreatmentAction,
   type TreatmentOption,
 } from './doctor.types';
-import { DOCTOR_SEVERITIES, type DoctorCounts, type DoctorVerdict } from './verdict';
+import { DOCTOR_SEVERITIES, type DoctorCounts, type DoctorLayerResult, type DoctorVerdict } from './verdict';
 
 export interface FindingText {
   title: string;
@@ -472,8 +472,16 @@ export function treatmentText(option: TreatmentOption, f: FindingTextInput): str
 
 // ---------------------------------------------------------------- verdict
 
-/** The headline and the sentence under it, from the counts and the affected concepts. */
-export function verdictText(run: { verdict: DoctorVerdict; counts: DoctorCounts; affectedConcepts: number }): FindingText {
+/**
+ * A layer has problems and none of them is open: without any other open problem
+ * to explain them, somebody acknowledged them. Acknowledging changes
+ * `openFindings`, never the status of a layer. An open `info` finding is no problem.
+ */
+const hasAcknowledgedProblems = (layers: readonly DoctorLayerResult[]): boolean =>
+  layers.some((l) => l.status === 'issues' && !l.openFindings.breaking && !l.openFindings.degraded);
+
+/** The headline and the sentence under it, from the counts, the affected concepts and the layers. */
+export function verdictText(run: { verdict: DoctorVerdict; counts: DoctorCounts; affectedConcepts: number; layers: readonly DoctorLayerResult[] }): FindingText {
   const { breaking, degraded, inconclusive, info } = run.counts;
   const affected = run.affectedConcepts > 0 ? `, ${plural(run.affectedConcepts, 'business concept')} affected` : '';
   if (run.verdict === 'needs_treatment') {
@@ -485,7 +493,10 @@ export function verdictText(run: { verdict: DoctorVerdict; counts: DoctorCounts;
   if (run.verdict === 'needs_attention') {
     // The API also gives this verdict when a layer was only partly examined and has no finding.
     if (degraded === 0 && inconclusive === 0) {
-      return { title: 'Some things could not be checked', sentence: 'No problem was found in what was examined. The rest is unknown, so the ontology is not reported as healthy.' };
+      const found = hasAcknowledgedProblems(run.layers)
+        ? 'No open problem was found in what was examined; the acknowledged ones are still there.'
+        : 'No problem was found in what was examined.';
+      return { title: 'Some things could not be checked', sentence: `${found} The rest is unknown, so the ontology is not reported as healthy.` };
     }
     const unknown = `${plural(inconclusive, 'check')} could not finish`;
     if (degraded === 0) return { title: `${unknown}${affected}`, sentence: 'What was not checked is unknown, so the ontology is not reported as healthy.' };
@@ -493,6 +504,10 @@ export function verdictText(run: { verdict: DoctorVerdict; counts: DoctorCounts;
       title: `${plural(degraded, 'problem')} found${affected}`,
       sentence: `Questions still get answers, but some may be incomplete or out of date.${inconclusive > 0 ? ` ${unknown}.` : ''}`,
     };
+  }
+  // A gap always gives needs_attention, so a healthy run was examined in full
+  if (hasAcknowledgedProblems(run.layers)) {
+    return { title: 'No open problems', sentence: 'Acknowledged findings are still there. They do not count until their date.' };
   }
   return {
     title: 'No problems found',

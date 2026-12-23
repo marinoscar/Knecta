@@ -293,6 +293,68 @@ describeDoctorPg('Ontology Doctor export on PostgreSQL (OD.12, #580)', () => {
     });
   });
 
+  describe('acknowledged findings (OD.11)', () => {
+    const acknowledge = async (fingerprint: string) => {
+      const path = `/api/ontologies/${ontologyId}/doctor/acknowledgements/${fingerprint}`;
+      const res = await http().put(path).set('Authorization', `Bearer ${admin}`).send({ days: 7 });
+      expect(res.status).toBe(200);
+      return res.body.data.until as string;
+    };
+    /** The export says what the page says of the run. */
+    const sameAsPage = async (runId: string) => {
+      const { body } = await download(runId, 'json');
+      expect(validate(body) ? [] : validate.errors).toEqual([]);
+      const page = (await get(`${ontologyId}/doctor/runs/${runId}`)).body.data;
+      expect({ verdict: body.verdict, counts: body.counts, open: body.layers.map((l: any) => l.openFindings) }).toEqual({
+        verdict: page.verdict,
+        counts: page.counts,
+        open: page.layers.map((l: any) => l.openFindings),
+      });
+      return body;
+    };
+
+    it('agrees with the page for the latest run and exports an older one as recorded', async () => {
+      await client.query('ALTER TABLE knecta_bench.orders RENAME COLUMN store_id TO shop_id');
+      const older = await check();
+      const latest = await check();
+      const before = await sameAsPage(latest);
+      expect(before).toMatchObject({ verdict: 'needs_treatment', counts: { breaking: 1 } });
+      const { fingerprint } = before.findings.find((f: any) => f.code === 'column_removed');
+
+      const until = await acknowledge(fingerprint);
+
+      const after = await sameAsPage(latest);
+      // The fixture has fields without a stored type: a gap, so never healthy
+      expect(after).toMatchObject({ verdict: 'needs_attention', counts: { breaking: 0 } });
+      expect(after.findings).toHaveLength(before.findings.length);
+      expect(after.findings.find((f: any) => f.fingerprint === fingerprint).acknowledged).toEqual({ until });
+      expect(JSON.stringify(after)).not.toContain(adminId);
+      const md = (await download(latest, 'md')).text;
+      expect(md).toContain('No open problem was found in what was examined; the acknowledged ones are still there.');
+      expect(md).toContain(`- Acknowledged until ${until.slice(0, 10)}`);
+      expect(md).not.toContain(adminId);
+
+      const recorded = await sameAsPage(older);
+      expect(recorded).toMatchObject({ verdict: 'needs_treatment', counts: { breaking: 1 } });
+      expect(recorded.findings.every((f: any) => f.acknowledged === null)).toBe(true);
+      expect((await download(older, 'md')).text).not.toContain('Acknowledged');
+    });
+
+    it('says that no problem is open when all are acknowledged and everything was examined', async () => {
+      const run = await storedRun({
+        layers: [{ layer: 'warehouse', status: 'issues', checked: 2, openFindings: { breaking: 1, degraded: 0, inconclusive: 0, info: 0 } }],
+      });
+      const fingerprint = 'd'.repeat(64);
+      await storedFinding(run.id, { fingerprint, code: 'table_removed', severity: 'breaking' });
+      await acknowledge(fingerprint);
+
+      expect(await sameAsPage(run.id)).toMatchObject({ verdict: 'healthy', counts: { breaking: 0 } });
+      const md = (await download(run.id, 'md')).text;
+      expect(md).toContain('No open problems');
+      expect(md).not.toContain('No problems found');
+    });
+  });
+
   describe('a full examination, and the quick check-up after it', () => {
     const FULL_CODES = ['metric_dry_run_failed', 'relationship_orphan_rows', 'relationship_proof_failed', 'verified_query_dry_run_failed'];
     const METRIC = 'status_total';

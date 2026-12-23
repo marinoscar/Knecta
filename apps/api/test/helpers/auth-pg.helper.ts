@@ -267,6 +267,8 @@ export interface BootOptions {
    * returned by this function instead of calling Google (the mocked provider).
    */
   googleProfile?: () => { id: string; email: string; displayName: string; picture?: string };
+  /** Replaces further providers, such as a clock a test moves. */
+  providers?: { provide: unknown; useValue: unknown }[];
   /**
    * What the Ontology Doctor's graph check reads: counts that match PostgreSQL
    * (default), or whatever the application's Neo4j service gives.
@@ -328,6 +330,7 @@ export async function bootRealApp(options: BootOptions = {}): Promise<RealApp> {
       },
     });
   }
+  for (const { provide, useValue } of options.providers ?? []) builder.overrideProvider(provide).useValue(useValue);
   const module: TestingModule = await builder.compile();
 
   // The request logger of main.ts (URLs redacted), so its output is captured too.
