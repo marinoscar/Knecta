@@ -99,6 +99,18 @@ export interface BundleFeedbackInput {
   resolvedAt?: Date | string | null;
 }
 
+/** The answer review row of the message (DIAG2.3, #545). Its people are not copied. */
+export interface BundleReviewInput {
+  rootCause?: string | null;
+  expectedOutcome?: string | null;
+  expectedDatasets?: readonly string[] | null;
+  expectedConcepts?: readonly string[] | null;
+  correctedSql?: string | null;
+  note?: string | null;
+  keepTraces?: boolean | null;
+  updatedAt?: Date | string | null;
+}
+
 export interface BuildBundleInput {
   message: BundleMessageInput;
   chat: BundleChatInput;
@@ -107,6 +119,8 @@ export interface BuildBundleInput {
   /** The message's trace rows in call order; empty when none is stored. */
   traces?: readonly BundleTraceInput[] | null;
   feedback?: readonly BundleFeedbackInput[] | null;
+  /** The message's answer review; null when there is none. */
+  review?: BundleReviewInput | null;
   /** Price overrides (`benchmarks.prices`); the built-in table is used without them. */
   prices?: readonly PriceOverride[] | null;
   /**
@@ -378,6 +392,18 @@ export function buildBundle(input: BuildBundleInput): DiagnosticBundle {
       updatedAt: iso(f.updatedAt),
       resolvedAt: iso(f.resolvedAt),
     })),
+    review: input.review
+      ? {
+          rootCause: str(input.review.rootCause),
+          expectedOutcome: str(input.review.expectedOutcome),
+          expectedDatasets: strings(input.review.expectedDatasets),
+          expectedConcepts: strings(input.review.expectedConcepts),
+          correctedSql: text(input.review.correctedSql),
+          note: text(input.review.note),
+          tracesKept: input.review.keepTraces === true,
+          reviewedAt: iso(input.review.updatedAt),
+        }
+      : null,
     signals: recs(diagnostics?.signals)
       .filter((s) => typeof s.code === 'string')
       .map((s) => ({

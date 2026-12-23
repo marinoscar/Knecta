@@ -20,6 +20,7 @@ import {
   TRACE_RETENTION_BATCH_SIZE,
   TraceRetentionService,
 } from '../src/data-agent/diagnostics/trace-retention.service';
+import { AnswerReviewService } from '../src/data-agent/feedback/answer-review.service';
 import {
   createFreshDatabase,
   describeAuthPg,
@@ -305,16 +306,12 @@ describeAuthPg('Trace retention on PostgreSQL (DIAG.5, #519)', () => {
 
   it(`works through several batches of ${TRACE_RETENTION_BATCH_SIZE}, marking each message once`, async () => {
     const c = await chat();
-    const early = [await message(c, fullMetadata()), await message(c, fullMetadata())];
-    const last = await message(c, fullMetadata());
     const total = TRACE_RETENTION_BATCH_SIZE * 2 + 100;
-    // Two messages share the oldest rows across the first two batches; the third is only in the last one
+    const perMessage = 100;
+    const all: string[] = [];
+    for (let i = 0; i < total / perMessage; i++) all.push(await message(c, fullMetadata()));
     await prisma.llmTrace.createMany({
-      data: Array.from({ length: total }, (_, i) =>
-        i < total - 50
-          ? traceData({ messageId: early[i % 2] }, beforeCutoff(100_000 - i))
-          : traceData({ messageId: last }, beforeCutoff(1)),
-      ),
+      data: Array.from({ length: total }, (_, i) => traceData({ messageId: all[Math.floor(i / perMessage)] }, beforeCutoff(100_000 - i))),
     });
     const kept = await trace({ semanticModelId: ids.semanticModel }, beforeCutoff(200_000));
 
@@ -324,11 +321,11 @@ describeAuthPg('Trace retention on PostgreSQL (DIAG.5, #519)', () => {
       status: 'completed',
       batches: 3,
       tracesDeleted: total,
-      messagesAffected: 3,
+      messagesAffected: all.length,
       complete: true,
     });
     expect(await traceIds()).toEqual([kept]);
-    for (const id of [...early, last]) expect((await stored(id)).diagnostics).toMatchObject(MARKER);
+    for (const id of all) expect((await stored(id)).diagnostics).toMatchObject(MARKER);
     expect(await auditRows()).toHaveLength(1);
   });
 
@@ -378,5 +375,164 @@ describeAuthPg('Trace retention on PostgreSQL (DIAG.5, #519)', () => {
     expect(again).toMatchObject({ status: 'completed', tracesDeleted: 0, messagesAffected: 0, batches: 0 });
     expect((await stored(id)).whole).toBe(marked.whole);
     expect(await auditRows()).toHaveLength(1);
+  });
+
+  describe('kept traces (DIAG2.3, #545)', () => {
+    const reviews = () =>
+      new AnswerReviewService(prisma as any, { validateQuery: jest.fn() } as any, { existingConceptNames: jest.fn() } as any);
+
+    /** An answer of the review queue with old traces. */
+    async function answer(traces = 3) {
+      const chatId = await chat();
+      const id = await message(chatId, fullMetadata());
+      await prisma.dataAgentAnswerFeedback.create({
+        data: { messageId: id, chatId, ontologyId: ids.ontology, userId: ids.user, rating: 'down', reason: 'other' },
+      });
+      for (let i = 0; i < traces; i++) await trace({ messageId: id }, beforeCutoff(30 - i));
+      return id;
+    }
+    const keep = (id: string, keepTraces = true) => reviews().put(ids.ontology, id, ids.user, { rootCause: 'other', keepTraces } as any);
+    const countOf = (id: string) => prisma.llmTrace.count({ where: { messageId: id } });
+
+    it('keeps the traces and activity of a kept answer and purges a reviewed one that is not kept', async () => {
+      const [kept, reviewed, plain] = [await answer(), await answer(), await answer()];
+      await keep(kept);
+      await keep(reviewed, false);
+      const before = await stored(kept);
+
+      const result = await service.purgeExpired({ now: NOW });
+
+      expect(result).toMatchObject({ status: 'completed', tracesDeleted: 6, messagesAffected: 2, complete: true });
+      expect([await countOf(kept), await countOf(reviewed), await countOf(plain)]).toEqual([3, 0, 0]);
+      expect((await stored(kept)).whole).toBe(before.whole);
+      for (const id of [reviewed, plain]) expect((await stored(id)).diagnostics).toMatchObject(MARKER);
+    });
+
+    it.each([
+      ['turned off', (id: string) => keep(id, false)],
+      ['removed', (id: string) => reviews().remove(ids.ontology, id, ids.user)],
+    ])('the answer follows retention again once the mark is %s', async (_name, release) => {
+      const id = await answer();
+      await keep(id);
+      await service.purgeExpired({ now: NOW });
+      expect(await countOf(id)).toBe(3);
+      await release(id);
+      await expect(service.purgeExpired({ now: NOW })).resolves.toMatchObject({ tracesDeleted: 3, messagesAffected: 1 });
+      expect((await stored(id)).diagnostics).toMatchObject(MARKER);
+    });
+
+    it('more kept rows than a batch, all older, do not stall the run', async () => {
+      const kept = await answer(0);
+      await prisma.llmTrace.createMany({
+        data: Array.from({ length: TRACE_RETENTION_BATCH_SIZE + 10 }, () => traceData({ messageId: kept }, beforeCutoff(50_000))),
+      });
+      await keep(kept);
+      const plain = await answer(2);
+
+      await expect(service.purgeExpired({ now: NOW })).resolves.toMatchObject({ batches: 1, tracesDeleted: 2, complete: true });
+
+      expect(await countOf(kept)).toBe(TRACE_RETENTION_BATCH_SIZE + 10);
+      expect(await countOf(plain)).toBe(0);
+    });
+
+    it('an answer at the edge of a batch is purged whole in that batch', async () => {
+      const id = await answer(0);
+      await prisma.llmTrace.createMany({
+        data: Array.from({ length: TRACE_RETENTION_BATCH_SIZE + 10 }, (_, i) => traceData({ messageId: id }, beforeCutoff(50_000 - i))),
+      });
+      await expect(service.purgeExpired({ now: NOW })).resolves.toMatchObject({
+        batches: 1,
+        tracesDeleted: TRACE_RETENTION_BATCH_SIZE + 10,
+        messagesAffected: 1,
+      });
+    });
+
+    it('keeping an answer already purged changes nothing of it', async () => {
+      const id = await answer();
+      await service.purgeExpired({ now: NOW });
+      const purged = await stored(id);
+      await expect(keep(id)).resolves.toMatchObject({ keepTraces: true });
+      await expect(service.purgeExpired({ now: NOW })).resolves.toMatchObject({ batches: 0 });
+      expect((await stored(id)).whole).toBe(purged.whole);
+    });
+
+    it('a mark saved between the select and the delete is respected', async () => {
+      const [kept, plain] = [await answer(), await answer()];
+      const before = await stored(kept);
+      const racing = new Proxy(prisma, {
+        get(target: any, key) {
+          if (key === '$transaction') {
+            return async (statements: unknown) => {
+              // The batch is selected (with both answers) and not yet purged
+              await keep(kept);
+              return target.$transaction(statements);
+            };
+          }
+          const value = target[key];
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      const racingService = new TraceRetentionService(racing as any, { getStoredRetentionDays: async () => 90 } as any);
+
+      await expect(racingService.purgeExpired({ now: NOW })).resolves.toMatchObject({ tracesDeleted: 3, messagesAffected: 1 });
+
+      expect(await countOf(kept)).toBe(3);
+      expect((await stored(kept)).whole).toBe(before.whole);
+      expect((await stored(plain)).diagnostics).toMatchObject(MARKER);
+    });
+
+    it('a mark waits for a batch that holds the answer, which is then purged whole and marked', async () => {
+      const id = await answer();
+      // Holds the batch open after its delete, before its metadata update
+      const gate = await openClient(DB);
+      await gate.query('CREATE FUNCTION hold_batch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(545); RETURN NULL; END $$');
+      await gate.query('CREATE TRIGGER hold_batch AFTER DELETE ON llm_traces FOR EACH STATEMENT EXECUTE FUNCTION hold_batch()');
+      try {
+        await gate.query('SELECT pg_advisory_lock(545)');
+        const purge = service.purgeExpired({ now: NOW });
+        const waiting = async (n: number) => {
+          for (let i = 0; i < 100; i++) {
+            const { rows } = await gate.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = $1 AND wait_event_type = 'Lock'", [DB]);
+            if (rows[0].n >= n) return;
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+          throw new Error(`fewer than ${n} sessions are waiting`);
+        };
+        await waiting(1);
+        let saved = false;
+        const mark = keep(id).then(() => (saved = true));
+        await waiting(2);
+        expect(saved).toBe(false);
+        await gate.query('SELECT pg_advisory_unlock(545)');
+        await expect(purge).resolves.toMatchObject({ status: 'completed', tracesDeleted: 3, messagesAffected: 1 });
+        await mark;
+      } finally {
+        await gate.query('SELECT pg_advisory_unlock_all()');
+        await gate.query('DROP TRIGGER hold_batch ON llm_traces');
+        await gate.query('DROP FUNCTION hold_batch');
+        await gate.end();
+      }
+      expect(await countOf(id)).toBe(0);
+      expect((await stored(id)).diagnostics).toMatchObject(MARKER);
+      expect((await stored(id)).activity).toBe(false);
+    });
+
+    it('reviewers saving at once never fail on the unique key, and "traces kept" is audited once', async () => {
+      const id = await answer(1);
+      const results = await Promise.allSettled(Array.from({ length: 6 }, () => keep(id)));
+      expect(results.map((r) => r.status)).toEqual(Array(6).fill('fulfilled'));
+      expect(await prisma.dataAgentAnswerReview.count({ where: { messageId: id } })).toBe(1);
+      expect(await prisma.auditEvent.count({ where: { action: 'data_agent.traces_kept' } })).toBe(1);
+      expect(await prisma.auditEvent.count({ where: { action: 'data_agent.answer_reviewed' } })).toBe(6);
+    });
+
+    it('deleting the chat deletes a kept answer with its review and traces', async () => {
+      const id = await answer();
+      await keep(id);
+      const { chatId } = await prisma.dataChatMessage.findUniqueOrThrow({ where: { id } });
+      await prisma.dataChat.delete({ where: { id: chatId } });
+      expect(await countOf(id)).toBe(0);
+      expect(await prisma.dataAgentAnswerReview.count()).toBe(0);
+    });
   });
 });

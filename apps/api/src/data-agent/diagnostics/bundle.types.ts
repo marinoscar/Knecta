@@ -5,7 +5,7 @@ import { SQL_ERROR_ATTEMPTS, SQL_ERROR_KINDS, SQL_ERROR_STAGES } from './sql-err
 /**
  * The diagnostic bundle of one assistant message (DIAG.2, #516; epic #514):
  * one versioned, portable document built on request from stored data (the
- * message and its metadata, its `llm_traces` rows and its feedback rows).
+ * message and its metadata, its `llm_traces` rows, its feedback rows and its review).
  * JSON is the source of truth; Markdown is rendered from the same object.
  *
  * Rules:
@@ -38,7 +38,7 @@ export type DiagnosticBundleLevel = (typeof DIAGNOSTIC_BUNDLE_LEVELS)[number];
  * - `see_steps_sql`: a repair call whose statement is already in `steps` or `queries`;
  * - `unknown_tool_arguments`: arguments of a tool the redaction does not know;
  * - `model_written_code`: Python a model wrote from result data;
- * - `omitted`: a field the level leaves out (feedback comment, reasoning summary).
+ * - `omitted`: a field the level leaves out (feedback comment, review note, reasoning summary).
  */
 export const REDACTION_REASONS = [
   'contains_result_values',
@@ -671,6 +671,26 @@ const FeedbackSchema = z.object({
   resolvedAt: strOrNull,
 });
 
+/**
+ * A reviewer's diagnosis of the answer (DIAG2.3, #545); no person. The
+ * expected names were checked against the semantic model and the business
+ * concepts when they were stored, so both levels keep them.
+ */
+const ReviewSchema = z.object({
+  rootCause: strOrNull,
+  /** `answer`, `clarification` or `cannot_answer`; null when the reviewer did not say. */
+  expectedOutcome: strOrNull,
+  expectedDatasets: names,
+  expectedConcepts: names,
+  /** Level `shareable`: literals replaced. */
+  correctedSql: TextOrNull,
+  /** Level `shareable`: left out. */
+  note: TextOrNull,
+  /** The answer's traces are exempt from retention. */
+  tracesKept: bool,
+  reviewedAt: strOrNull,
+});
+
 const SignalSchema = z.object({
   code: str,
   phase: z.string().optional(),
@@ -702,7 +722,7 @@ const RedactionSchema = z.object({
     columns: num,
     /** Texts replaced by a marker. */
     redactedTexts: num,
-    /** Fields the level leaves out (feedback comment, reasoning summary, filter literals). */
+    /** Fields the level leaves out (feedback comment, review note, reasoning summary, filter literals). */
     omitted: num,
   }),
   /** What was done and why, one line per rule that applied. */
@@ -728,6 +748,8 @@ export const DiagnosticBundleSchema = z.object({
   toolCalls: z.array(ToolCallSchema),
   llmCalls: LlmCallsSchema,
   feedback: z.array(FeedbackSchema),
+  /** The answer review (DIAG2.3); null when nobody reviewed the answer. */
+  review: ReviewSchema.nullable(),
   /** `metadata.diagnostics.signals` (DIAG.1); empty on older messages. */
   signals: z.array(SignalSchema),
   /** The assistant's final text. */

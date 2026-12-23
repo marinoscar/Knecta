@@ -3,8 +3,9 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
 import { priceOverridesSchema, type PriceOverride } from '../../llm/pricing';
-import { buildBundle, type BundleFeedbackInput, type BundleQuestionInput, type BundleTraceInput } from './build-bundle';
+import { buildBundle, type BundleFeedbackInput, type BundleQuestionInput, type BundleReviewInput, type BundleTraceInput } from './build-bundle';
 import { redactBundle } from './redact';
+import { sqlDialectForDatabaseType } from '../../ontologies/verified-queries/verified-query-match';
 import type { DiagnosticBundle, DiagnosticBundleLevel } from './bundle.types';
 import { modelNamesOfDocument, NO_MODEL_NAMES, type ModelNames } from './error-info';
 
@@ -63,6 +64,8 @@ interface BundleContext {
   prices: PriceOverride[];
   sensitiveValues: string[] | null;
   modelNames: ModelNames;
+  /** Dialect of the ontology's connection; null when it is not known. */
+  connectionDialect: string | null;
 }
 
 interface MessageRow {
@@ -156,7 +159,7 @@ export class DiagnosticsService {
    * The bundles of assistant messages of one ontology, in the order of
    * `messageIds`, built in batches so that memory does not grow with the
    * export: the price overrides and the ontology's sensitive values are
-   * loaded once, the messages, their questions, traces and feedback one batch
+   * loaded once, the messages, their questions, traces, feedback and reviews one batch
    * at a time. A message that is not a finished assistant message of a
    * non-benchmark chat of the ontology (or that was deleted meanwhile) is
    * left out.
@@ -173,7 +176,7 @@ export class DiagnosticsService {
 
       for (let offset = 0; offset < request.messageIds.length; offset += size) {
         const ids = request.messageIds.slice(offset, offset + size);
-        const [rows, traces, feedback] = await Promise.all([
+        const [rows, traces, feedback, reviews] = await Promise.all([
           this.prisma.dataChatMessage.findMany({
             where: {
               id: { in: [...ids] },
@@ -185,10 +188,12 @@ export class DiagnosticsService {
           }) as Promise<Array<MessageRow & { chat: ChatRow }>>,
           this.prisma.llmTrace.findMany({ where: { messageId: { in: [...ids] } }, orderBy: { callIndex: 'asc' } }),
           this.prisma.dataAgentAnswerFeedback.findMany({ where: { messageId: { in: [...ids] } }, orderBy: { createdAt: 'asc' } }),
+          this.prisma.dataAgentAnswerReview.findMany({ where: { messageId: { in: [...ids] } } }),
         ]);
         const byId = new Map((rows ?? []).map((r) => [r.id, r]));
         const tracesOf = groupByMessage(traces ?? []);
         const feedbackOf = groupByMessage(feedback ?? []);
+        const reviewOf = new Map((reviews ?? []).map((r) => [r.messageId, r]));
         const found = ids.map((id) => byId.get(id)).filter((r): r is MessageRow & { chat: ChatRow } => !!r);
         const questions = await Promise.all(
           found.map(
@@ -205,6 +210,7 @@ export class DiagnosticsService {
           const bundle = await this.build(message.chat, message, questions[i], context, request.level, {
             traces: tracesOf.get(message.id) ?? [],
             feedback: feedbackOf.get(message.id) ?? [],
+            review: reviewOf.get(message.id) ?? null,
           });
           built++;
           yield bundle;
@@ -241,26 +247,31 @@ export class DiagnosticsService {
     }
     const parsedPrices = priceOverridesSchema.safeParse(settings?.benchmarks?.prices ?? []);
     const prices = parsedPrices.success ? parsedPrices.data : [];
-    const modelNames = await this.loadModelNames(ontologyId);
-    if (level !== 'shareable') return { prices, sensitiveValues: [], modelNames };
-    return { prices, sensitiveValues: await this.loadSensitiveValues(ontologyId, settings), modelNames };
+    const { modelNames, connectionDialect } = await this.loadModelNames(ontologyId);
+    if (level !== 'shareable') return { prices, sensitiveValues: [], modelNames, connectionDialect };
+    return { prices, sensitiveValues: await this.loadSensitiveValues(ontologyId, settings), modelNames, connectionDialect };
   }
 
   /**
    * Dataset, table and field names of the ontology's semantic model, for the
    * identifiers of an error (#544). None when the model cannot be read: an
-   * error then has its category and code only.
+   * error then has its category and code only. With them the SQL dialect of
+   * its connection, for the redaction of a reviewer's SQL (#545).
    */
-  private async loadModelNames(ontologyId: string): Promise<ModelNames> {
+  private async loadModelNames(ontologyId: string): Promise<{ modelNames: ModelNames; connectionDialect: string | null }> {
     try {
       const row = await this.prisma.ontology.findUnique({
         where: { id: ontologyId },
-        select: { semanticModel: { select: { model: true } } },
+        select: { semanticModel: { select: { model: true, connection: { select: { dbType: true } } } } },
       });
-      return modelNamesOfDocument(row?.semanticModel?.model);
+      const dialect = sqlDialectForDatabaseType(row?.semanticModel?.connection?.dbType);
+      return {
+        modelNames: modelNamesOfDocument(row?.semanticModel?.model),
+        connectionDialect: dialect === 'generic' ? null : dialect,
+      };
     } catch {
       this.logger.warn(`Diagnostics: the semantic model of ontology=${ontologyId} could not be read; errors will name no identifier`);
-      return NO_MODEL_NAMES;
+      return { modelNames: NO_MODEL_NAMES, connectionDialect: null };
     }
   }
 
@@ -297,18 +308,20 @@ export class DiagnosticsService {
     question: BundleQuestionInput | null,
     context: BundleContext,
     level: DiagnosticBundleLevel,
-    /** The message's traces (call order) and feedback when the caller loaded them for a batch. */
-    loaded?: { traces: readonly BundleTraceInput[]; feedback: readonly BundleFeedbackInput[] },
+    /** The message's traces (call order), feedback and review when the caller loaded them for a batch. */
+    loaded?: { traces: readonly BundleTraceInput[]; feedback: readonly BundleFeedbackInput[]; review: BundleReviewInput | null },
   ): Promise<DiagnosticBundle> {
-    const [traces, feedback] = loaded
-      ? [loaded.traces, loaded.feedback]
+    const [traces, feedback, review] = loaded
+      ? [loaded.traces, loaded.feedback, loaded.review]
       : await Promise.all([
           this.prisma.llmTrace.findMany({ where: { messageId: message.id }, orderBy: { callIndex: 'asc' } }),
           this.prisma.dataAgentAnswerFeedback.findMany({ where: { messageId: message.id }, orderBy: { createdAt: 'asc' } }),
+          this.prisma.dataAgentAnswerReview.findUnique({ where: { messageId: message.id } }),
         ]);
-    const full = buildBundle({ message, chat, question, traces, feedback, prices: context.prices, modelNames: context.modelNames, now: new Date() });
+    const full = buildBundle({ message, chat, question, traces, feedback, review, prices: context.prices, modelNames: context.modelNames, now: new Date() });
     if (level === 'full') return full;
     return redactBundle(full, {
+      connectionDialect: context.connectionDialect,
       sensitiveValues:
         context.sensitiveValues === null ? null : [...context.sensitiveValues, ...literalsOfMessage(message.metadata)],
     });

@@ -2635,13 +2635,15 @@ Feedback users left on Data Agent answers over this ontology (see [Answer feedba
   "user": { "id": "uuid", "displayName": "Ana" },
   "resolvedBy": null,
   "resolvedAt": null,
+  "review": null,
+  "tracesPurged": false,
   "messageCreatedAt": "2026-12-21T10:00:05.000Z",
   "createdAt": "2026-12-21T10:02:00.000Z",
   "updatedAt": "2026-12-21T10:02:00.000Z"
 }
 ```
 
-`question` is the last user message of the chat before the answer (null when not found). `sql` is the last query of the evidence receipt, else the last executed SQL of the turn summary (null for an answer without SQL). `evidenceSummary` is built in code from the evidence receipt (older messages: from the data lineage and turn summary), null when there is none; `verification` is the verification report status and `findings` names the evidence checks that were not ok. `outcome` is `answer`, `clarification`, `cannot_answer` or `error`.
+`question` is the last user message of the chat before the answer (null when not found). `sql` is the last query of the evidence receipt, else the last executed SQL of the turn summary (null for an answer without SQL). `evidenceSummary` is built in code from the evidence receipt (older messages: from the data lineage and turn summary), null when there is none; `verification` is the verification report status and `findings` names the evidence checks that were not ok. `outcome` is `answer`, `clarification`, `cannot_answer` or `error`. `review` is the answer's [review](#answer-reviews-diag23), or null. `tracesPurged` is true when [retention](specs/DATA_AGENT.md#retention) already deleted the answer's traces.
 
 **Audit:** `data_agent.feedback_reviewed` (`targetType: answer_feedback`) with `{ feedbackId, chatId, messageId, ontologyId, from, reviewStatus }`.
 
@@ -2649,6 +2651,72 @@ Feedback users left on Data Agent answers over this ontology (see [Answer feedba
 - 400 Bad Request - Invalid query or body
 - 403 Forbidden - Missing `ontologies:write` (a Viewer cannot open the queue)
 - 404 Not Found - Ontology not found; feedback not found on this ontology (or on a benchmark chat)
+
+#### Answer reviews (DIAG2.3)
+
+A reviewer records what the right answer was and why the agent missed it: one review per assistant message, shared by every reviewer (the last write wins; `updatedBy` says who). It is separate from the chat owner's [feedback](#answer-feedback-da418), and it never creates or changes a verified query. A web JWT or a personal access token.
+
+| Method | Path | Permission | Returns |
+|---|---|---|---|
+| GET | `/ontologies/:id/answer-reviews/:messageId` | `ontologies:write` | 200, the review; 404 when there is none |
+| PUT | `/ontologies/:id/answer-reviews/:messageId` | `ontologies:write` | 200, the saved review (created or replaced) |
+| DELETE | `/ontologies/:id/answer-reviews/:messageId` | `ontologies:write` | 204; the answer's traces follow retention again |
+
+**Which answers.** `PUT` accepts an answer of this ontology that has feedback (it is in the review queue) or already has a review. Any other message answers 404, so access is no wider than the queue's.
+
+**PUT body** (a full replacement: an absent or null optional field is cleared, and an absent `keepTraces` is `false`; unknown keys are refused):
+
+```json
+{
+  "rootCause": "wrong_join",
+  "expectedOutcome": "answer",
+  "expectedDatasets": ["orders", "regions"],
+  "expectedConcepts": ["Order"],
+  "correctedSql": "SELECT r.name, SUM(o.amount) ...",
+  "note": "Region comes from the customer, not the store",
+  "keepTraces": true
+}
+```
+
+| Field | Values |
+|---|---|
+| `rootCause` | required: `wrong_dataset`, `missing_concept`, `wrong_concept_mapping`, `missing_join`, `wrong_join`, `wrong_metric`, `wrong_filter_or_date`, `wrong_sql`, `wrong_explanation`, `should_have_refused`, `should_have_asked`, `data_problem`, `other` |
+| `expectedOutcome` | `answer`, `clarification`, `cannot_answer` or null |
+| `expectedDatasets` | at most 20 dataset names of the semantic model (1-500 characters each; duplicates are dropped) |
+| `expectedConcepts` | at most 20 concept names of the business ontology, exact match (same limits) |
+| `correctedSql` | at most 20,000 characters, or null; trimmed, empty is null |
+| `note` | at most 2,000 characters, or null; trimmed, empty is null |
+| `keepTraces` | exempt the answer's traces from [retention](specs/DATA_AGENT.md#retention) |
+
+**Response:** `{ messageId, chatId, ontologyId, rootCause, expectedOutcome, expectedDatasets, expectedConcepts, correctedSql, correctedSqlCheckedAt, note, keepTraces, keepTracesSetAt, createdBy, updatedBy, createdAt, updatedAt }`. `createdBy` and `updatedBy` are `{ id, displayName }`, or null when the user was deleted.
+
+**Checks.** Only what differs from the stored review is checked, so a dataset renamed later does not block saving another field.
+
+- Corrected SQL goes through the read-only validator and the warehouse dry run, the same two calls a verified query passes on save. It is never executed in full, no row is read or stored, and no model repairs it.
+- `correctedSqlCheckedAt` is when the dry run accepted the SQL. It is null without SQL, and when the engine cannot dry-run the statement.
+- An unreachable warehouse gives `SQL_CHECK_FAILED`: the SQL is not saved.
+
+**422 `REVIEW_INVALID`:** `details.problems` lists every problem; nothing is saved.
+
+| `field` | `code` | Extra |
+|---|---|---|
+| `expectedDatasets` | `UNKNOWN_DATASET` | `value`: the name |
+| `expectedConcepts` | `UNKNOWN_CONCEPT` | `value`: the name |
+| `correctedSql` | `SQL_NOT_READ_ONLY`, `SQL_CHECK_FAILED` | `message` (at most 1,000 characters) for the reviewer only; it can quote the SQL and is never logged or audited |
+
+**Error Cases:**
+- **400** invalid body, an id that is not a UUID, or a user message.
+- **403** without `ontologies:write`.
+- **404** unknown ontology; a message that is not of this ontology, or has neither feedback nor a review; on `GET` and `DELETE`, no review (benchmark chats included).
+- **409** `BENCHMARK_CHAT_NO_REVIEW`; `MESSAGE_NOT_FINISHED` (the answer is still being written).
+
+**Audit** (`targetType: answer_review`; ids, codes, counts and booleans only, never the note, SQL or a name):
+
+| Event | Meta |
+|---|---|
+| `data_agent.answer_reviewed` | `reviewId`, `chatId`, `messageId`, `ontologyId`, `rootCause`, `expectedOutcome`, `expectedDatasets` and `expectedConcepts` (counts), `hasCorrectedSql`, `hasNote`, `keepTraces` |
+| `data_agent.answer_review_removed` | the four ids, `rootCause` |
+| `data_agent.traces_kept`, `data_agent.traces_keep_removed` | the four ids; written when `keepTraces` changes, and `traces_keep_removed` also when a review that kept traces is removed |
 
 #### Diagnostics of all users (DIAG.4)
 
@@ -2991,10 +3059,12 @@ Specified in [`docs/specs/DATA_AGENT_RESEARCH.md`](specs/DATA_AGENT_RESEARCH.md)
 #### GET /data-agent/chats/:chatId/messages/:messageId/traces
 Returns the stored LLM calls of one assistant message as a JSON array, ordered by `callIndex`. Only the chat's owner can read them (404 otherwise). Each trace has `phase`, `callIndex`, `stepId`, `purpose`, `provider`, `model`, `temperature`, `reasoningEffort` (the effort sent for the call, or null), `structuredOutput`, `promptMessages`, `responseContent`, `toolCalls`, `promptTokens`, `completionTokens`, `totalTokens`, `startedAt`, `completedAt`, `durationMs`, `timeToFirstTokenMs` (set for streamed calls), `error` and `reasoningSummary` (DA5.1: the provider's reasoning summary, only with `dataAgent.activity.reasoningSummary.enabled`, else null). A streaming fallback or a call that took more than one request is noted at the end of `purpose` (`[stream_fallback=not_streamed attempts=2]`). Prompts contain what the model was shown, which includes value-index values and schema text, so treat the response as sensitive.
 
-After `dataAgent.diagnostics.retentionDays` (default 90; `0` keeps everything) the traces of a message are deleted, and this route returns an empty list. The message's metadata then carries `diagnostics.tracesPurgedAt` and `diagnostics.tracesRetentionDays`, and no `activity`. See [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 17, "Retention".
+After `dataAgent.diagnostics.retentionDays` (default 90; `0` keeps everything) the traces of a message are deleted, and this route returns an empty list. The message's metadata then carries `diagnostics.tracesPurgedAt` and `diagnostics.tracesRetentionDays`, and no `activity`. See [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 17, "Retention". An answer whose [review](#answer-reviews-diag23) keeps its traces is exempt.
 
 #### Diagnostics downloads (DIAG.3)
 The owner of a chat downloads what a run used and what happened, as one bundle per answer. The bundle is described in [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 17.
+
+A bundle has a `review` section, null when the answer has no [review](#answer-reviews-diag23): `rootCause`, `expectedOutcome`, `expectedDatasets`, `expectedConcepts`, `correctedSql`, `note`, `tracesKept`, `reviewedAt` (the last update). It names no person. At level `shareable` the SQL's literals are replaced and the note is omitted.
 
 At both levels a bundle also says why grounding chose what it did, in `grounding.decisions` (Deep research: `research.subQuestions[].decisions`): the pack datasets with their reasons, the datasets left out, and the matched concepts and metrics, as names, scores and codes only. `header.context.versions` names the semantic model and ontology versions the answer read (`semanticModelId`, `semanticModelVersion`, `ontologySourceModelHash`, `ontologyOutOfDate`, `businessLayerVersion`, `graphVersion`). Of an older message, `decisions` is null and `header.context` has no `versions` key. How to read them: [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md#grounding-decisions-543).
 

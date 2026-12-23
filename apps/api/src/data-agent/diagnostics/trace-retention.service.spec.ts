@@ -25,7 +25,7 @@ function setup(options: { retentionDays?: unknown; clock?: () => Date } = {}) {
   const prisma = {
     $queryRaw: jest.fn().mockResolvedValue([]),
     $executeRaw: jest.fn().mockReturnValue({}),
-    $transaction: jest.fn().mockResolvedValue([0, 0]),
+    $transaction: jest.fn().mockResolvedValue([0, 0, 0]),
     auditEvent: { create: jest.fn().mockResolvedValue({}) },
   };
   const settings = {
@@ -35,7 +35,8 @@ function setup(options: { retentionDays?: unknown; clock?: () => Date } = {}) {
   /** One batch of `n` selected rows, deleting `deleted` and marking `messages`. */
   const batch = (n: number, deleted = n, messages = 3) => {
     prisma.$queryRaw.mockResolvedValueOnce(rows(n));
-    prisma.$transaction.mockResolvedValueOnce([deleted, messages]);
+    // lock, delete, metadata update
+    prisma.$transaction.mockResolvedValueOnce([messages, deleted, messages]);
   };
   return { prisma, settings, service, batch };
 }
@@ -121,13 +122,29 @@ describe('TraceRetentionService (DIAG.5, #519)', () => {
     expect(prisma.$queryRaw).toHaveBeenCalledTimes(3);
     expect(prisma.$transaction).toHaveBeenCalledTimes(3);
     // The update binds the run time, the period and each message id once
-    const update = bound(prisma.$executeRaw, 1);
+    const update = bound(prisma.$executeRaw, 2);
     expect(update).toEqual([
       NOW.toISOString(),
       90,
       [`${ID}-message-0`, `${ID}-message-1`, `${ID}-message-2`],
       new Date(CUTOFF_90),
     ]);
+  });
+
+  it('excludes kept messages in the select, the delete and the update, after locking the messages (#545)', async () => {
+    const { service, prisma, batch } = setup({ retentionDays: 90 });
+    batch(3);
+    await service.purgeExpired({ now: NOW });
+    const sql = (mock: jest.Mock, n = 0) => mock.mock.calls[n][0].join('?').replace(/\s+/g, ' ');
+    const kept = /NOT EXISTS \( SELECT 1 FROM data_agent_answer_reviews r WHERE r\.message_id = (t\.message_id|m\.id) AND r\.keep_traces \)/;
+    expect(sql(prisma.$queryRaw)).toMatch(kept);
+    expect(sql(prisma.$executeRaw, 0)).toMatch(/FROM data_chat_messages WHERE .* ORDER BY id FOR NO KEY UPDATE/);
+    expect(sql(prisma.$executeRaw, 1)).toMatch(/^ ?DELETE FROM llm_traces/);
+    expect(sql(prisma.$executeRaw, 1)).toMatch(kept);
+    expect(sql(prisma.$executeRaw, 2)).toMatch(/^ ?UPDATE data_chat_messages/);
+    expect(sql(prisma.$executeRaw, 2)).toMatch(kept);
+    // Messages are purged whole: the delete binds message ids, not the selected trace ids
+    expect(bound(prisma.$executeRaw, 1)[0]).toEqual([`${ID}-message-0`, `${ID}-message-1`, `${ID}-message-2`]);
   });
 
   it('stops after a full last batch with an empty select, without counting an empty batch', async () => {
@@ -142,7 +159,7 @@ describe('TraceRetentionService (DIAG.5, #519)', () => {
     const { service, prisma } = setup({ retentionDays: 90 });
     const full = rows(TRACE_RETENTION_BATCH_SIZE);
     prisma.$queryRaw.mockResolvedValue(full);
-    prisma.$transaction.mockResolvedValue([TRACE_RETENTION_BATCH_SIZE, 1]);
+    prisma.$transaction.mockResolvedValue([1, TRACE_RETENTION_BATCH_SIZE, 1]);
 
     const result = await service.purgeExpired({ now: NOW });
 
@@ -159,7 +176,7 @@ describe('TraceRetentionService (DIAG.5, #519)', () => {
   it('a full batch that deletes nothing ends the run instead of looping', async () => {
     const { service, prisma } = setup({ retentionDays: 90 });
     prisma.$queryRaw.mockResolvedValue(rows(TRACE_RETENTION_BATCH_SIZE));
-    prisma.$transaction.mockResolvedValue([0, 0]);
+    prisma.$transaction.mockResolvedValue([3, 0, 0]);
     const result = await service.purgeExpired({ now: NOW });
     expect(result).toMatchObject({ batches: 1, tracesDeleted: 0, complete: false });
     expect(prisma.auditEvent.create).not.toHaveBeenCalled();

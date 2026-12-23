@@ -812,6 +812,23 @@ const answerFeedback = [
   { id: 'fb-2', messageId: 'msg-7', chatId: 'ch-9', ontologyId: 'o-2', question: 'Average time to close a work order per crew last quarter', sql: "SELECT c.name, AVG(w.closed_at - w.opened_at) AS avg_close\nFROM work_orders w\nJOIN crews c ON c.id = w.crew_id\nGROUP BY c.name", evidenceSummary: { datasets: ['Work orders', 'Crews'], concepts: [], metrics: [], queryCount: 1, rowCount: 14, timeWindow: null, grain: null, verification: 'passed', findings: [] }, outcome: 'answer', user: { id: 'u-7', displayName: 'Javier Castillo' }, resolvedBy: null, messageCreatedAt: ago(60 * 10), rating: 'down', reason: 'misunderstood', comment: 'I meant business days, not calendar days.', reviewRequested: true, reviewStatus: 'open', resolvedAt: null, createdAt: ago(60 * 9), updatedAt: ago(60 * 9) },
   { id: 'fb-3', messageId: 'msg-8', chatId: 'ch-10', ontologyId: 'o-2', question: 'Wells with more than three failures this year', sql: null, evidenceSummary: null, outcome: 'cannot_answer', user: { id: 'u-6', displayName: 'Lucía Fernández' }, resolvedBy: null, messageCreatedAt: ago(60 * 27), rating: 'down', reason: 'incomplete', comment: null, reviewRequested: true, reviewStatus: 'open', resolvedAt: null, createdAt: ago(60 * 26), updatedAt: ago(60 * 26) },
 ];
+// DIAG2.3 (#545): the queue with a recorded review, and the review form with an unknown dataset kept from before a rename.
+const answerReview = {
+  messageId: 'msg-6', chatId: 'ch-2', ontologyId: 'o-2', rootCause: 'wrong_filter_or_date', expectedOutcome: 'answer',
+  expectedDatasets: ['work_orders', 'assets', 'work_permits'], expectedConcepts: ['WorkOrder', 'Permit'],
+  correctedSql: "SELECT a.region, COUNT(*) AS overdue_orders\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.status NOT IN ('completed', 'on_hold')\n  AND w.due_date < CURRENT_DATE\nGROUP BY a.region\nORDER BY overdue_orders DESC",
+  correctedSqlCheckedAt: ago(40), note: 'Orders on hold for a permit are not overdue. Confirmed with Lucía Fernández.', keepTraces: true, keepTracesSetAt: ago(40),
+  createdBy: { id: 'u-1', displayName: 'María López' }, updatedBy: { id: 'u-7', displayName: 'Javier Castillo' }, createdAt: ago(60), updatedAt: ago(40),
+};
+const reviewDataset = (name, label) => ({ id: `rd-${name}`, label: 'Dataset', name, properties: { label } });
+const reviewRespond = (stored) => (method, path) => {
+  const p = path.replace(/^\/api/, '').split('?')[0];
+  if (/\/answer-feedback$/.test(p)) return page(answerFeedback.map((f) => ({ ...f, review: f.id === 'fb-1' ? answerReview : null, tracesPurged: f.id === 'fb-3' })));
+  if (/\/answer-reviews\//.test(p)) return stored;
+  if (/\/ontologies\/o-2\/graph$/.test(p)) return { nodes: [reviewDataset('work_orders', 'Work orders'), reviewDataset('assets', 'Assets'), reviewDataset('crews', 'Crews'), reviewDataset('permits', 'Permits')], edges: [] };
+  if (/\/business\/attributes$/.test(p)) return { items: answerReview.expectedConcepts.map((concept) => ({ concept, total: 0, attributes: [] })), layerVersion: 7 };
+  return undefined;
+};
 // DA4.5 (#338): an answer with limitations and its evidence receipt (built in code by the API).
 const evidenceOverdueSql = "SELECT a.region, COUNT(*) AS overdue_orders\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.status <> 'completed'\n  AND w.due_date < CURRENT_DATE\n  AND w.due_date >= DATE '2026-12-01'\nGROUP BY a.region\nORDER BY overdue_orders DESC";
 const evidenceChatDetail = {
@@ -1717,6 +1734,12 @@ async function fillFeedbackForm(p) {
   await p.waitForTimeout(400);
 }
 
+/** DIAG2.3: opens the recorded review of the first queue item. */
+async function openReviewForm(p) {
+  await p.getByRole('button', { name: 'Edit review' }).first().click();
+  await p.getByRole('dialog').waitFor();
+  await p.waitForTimeout(900);
+}
 const SHOTS = [
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // HOME.10 (#452): the composer offers the Deep research mode; starter questions under the status line.
@@ -1936,6 +1959,11 @@ const SHOTS = [
   { name: 'agent-feedback', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: scrollToFeedback },
   { name: 'agent-feedback-form', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: fillFeedbackForm },
   { name: 'ontology-review', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500 },
+  // DIAG2.3 (#545): a queue item with a recorded review; the form (its end on the second shot); the list of causes.
+  { name: 'ontology-review-recorded', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: reviewRespond(answerReview), action: async (p, vp) => { if (vp === 'phone') { await p.getByRole('group', { name: 'Recorded review' }).evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(400); } } },
+  { name: 'ontology-review-form', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: reviewRespond(answerReview), action: (p) => openReviewForm(p) },
+  { name: 'ontology-review-form-end', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: reviewRespond(answerReview), action: async (p) => { await openReviewForm(p); await p.getByLabel('Keep the AI traces of this answer').evaluate((el) => el.closest('.MuiDialogContent-root').scrollTo({ top: 99999 })); await p.waitForTimeout(400); } },
+  { name: 'ontology-review-causes', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: reviewRespond(answerReview), action: async (p) => { await openReviewForm(p); await p.getByRole('combobox', { name: /what went wrong/i }).click(); await p.waitForTimeout(500); } },
   { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'w900', 'w1024', 'desktop'], modes: ['light'], action: askStreamingQuestion },
   { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['dark'], action: askStreamingQuestion },
   // DA5.2 (#472): the activity line while the agent works, its log open, a slow model call

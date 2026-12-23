@@ -72,6 +72,7 @@ describe('AdminDiagnosticsService', () => {
         return selected.map((id) => ({ id }));
       }),
       dataAgentAnswerFeedback: { findMany: jest.fn(async () => feedback) },
+      dataAgentAnswerReview: { findUnique: jest.fn(async () => null), findMany: jest.fn(async () => []) },
       dataChatMessage: {
         findFirst: jest.fn(async ({ where }: any) =>
           where.role === 'user' ? { id: 'q1', content: 'planted-question', createdAt: new Date(0) } : messageOf(where.id),

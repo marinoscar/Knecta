@@ -6,7 +6,11 @@ import {
   diagnosticsRetentionDaysSchema,
 } from '../../common/schemas/settings.schema';
 
-/** Trace rows selected, then deleted by id, in one batch: no statement holds a long lock. */
+/**
+ * Trace rows selected in one batch: no statement holds a long lock. The
+ * messages of the rows are then purged whole, so a batch can delete the few
+ * further rows of the messages at its edge.
+ */
 export const TRACE_RETENTION_BATCH_SIZE = 5_000;
 
 /** Most batches of one run (1,000,000 rows); a larger backlog continues at the next run. */
@@ -62,6 +66,15 @@ interface ExpiredTraceRow {
  *   `metadata.diagnostics.tracesPurgedAt` (and `tracesRetentionDays`). No
  *   other metadata key changes: context, signals, checks and SQL stay, so a
  *   diagnostic bundle still builds, with `llmCalls: { purged: true }`.
+ * - A message whose answer review has `keep_traces` (DIAG2.3, #545) keeps its
+ *   traces and `metadata.activity` and gets no marker, for as long as a
+ *   reviewer keeps it. The exclusion is in the select (kept old rows would
+ *   otherwise fill every batch and stall the run), the delete and the update.
+ *   A message is purged whole or not at all: the batch and the review writes
+ *   (`AnswerReviewService`) take the same lock on the message row, so the
+ *   delete and the update see one value of `keep_traces`, and the delete takes
+ *   every expired trace of a selected message, not only the selected rows.
+ *   (Rows younger than the cut-off still outlive the marker by a day.)
  * - Retention runs whatever `dataAgent.diagnostics.enabled` says: that
  *   switch is about the download routes, retention is about storage.
  * - Logs and the audit row hold counts, the cut-off and timings only: never
@@ -171,8 +184,8 @@ export class TraceRetentionService {
 
   /**
    * One batch: the ids of at most `TRACE_RETENTION_BATCH_SIZE` expired
-   * message traces, then, in one transaction, their delete and the metadata
-   * update of their messages.
+   * message traces, then, in one transaction, the lock of their messages, the
+   * delete of every expired trace of those messages and the metadata update.
    */
   private async purgeBatch(
     cutoff: Date,
@@ -180,32 +193,44 @@ export class TraceRetentionService {
     retentionDays: number,
   ): Promise<{ selected: number; deleted: number; messages: number }> {
     const rows = await this.prisma.$queryRaw<ExpiredTraceRow[]>`
-      SELECT id, message_id AS "messageId"
-      FROM llm_traces
-      WHERE message_id IS NOT NULL
-        AND created_at < ${cutoff}::timestamptz
-      ORDER BY created_at ASC
+      SELECT t.id, t.message_id AS "messageId"
+      FROM llm_traces t
+      WHERE t.message_id IS NOT NULL
+        AND t.created_at < ${cutoff}::timestamptz
+        AND NOT EXISTS (
+          SELECT 1 FROM data_agent_answer_reviews r WHERE r.message_id = t.message_id AND r.keep_traces
+        )
+      ORDER BY t.created_at ASC
       LIMIT ${TRACE_RETENTION_BATCH_SIZE}::int
     `;
     if (rows.length === 0) return { selected: 0, deleted: 0, messages: 0 };
 
-    const traceIds = rows.map((r) => r.id);
     const messageIds = [...new Set(rows.map((r) => r.messageId))];
 
-    const [deleted, messages] = await this.prisma.$transaction([
-      // The conditions of the select are repeated: a row is never deleted on its id alone
+    const [, deleted, messages] = await this.prisma.$transaction([
+      // Same lock as a review write: a review saved now waits for the batch, one saved before it is
+      // seen by the two statements below. In id order, so two instances cannot deadlock.
       this.prisma.$executeRaw`
-        DELETE FROM llm_traces
-        WHERE id = ANY(${traceIds}::uuid[])
-          AND message_id IS NOT NULL
-          AND created_at < ${cutoff}::timestamptz
+        SELECT id FROM data_chat_messages
+        WHERE id = ANY(${messageIds}::uuid[])
+        ORDER BY id
+        FOR NO KEY UPDATE
+      `,
+      // The conditions of the select are repeated: a message may have been kept since
+      this.prisma.$executeRaw`
+        DELETE FROM llm_traces t
+        WHERE t.message_id = ANY(${messageIds}::uuid[])
+          AND t.created_at < ${cutoff}::timestamptz
+          AND NOT EXISTS (
+            SELECT 1 FROM data_agent_answer_reviews r WHERE r.message_id = t.message_id AND r.keep_traces
+          )
       `,
       // `- 'activity'` removes one key and `jsonb_set` writes one key: every other key of the
       // metadata is carried over by the database, never rewritten from Node. A message that
-      // already has the marker (its rows spanned two batches or two runs) is left alone, and
+      // already has the marker (its rows spanned the cut-off of an earlier run) is left alone, and
       // metadata that is not an object is not touched.
       this.prisma.$executeRaw`
-        UPDATE data_chat_messages
+        UPDATE data_chat_messages AS m
         SET metadata = jsonb_set(
           COALESCE(NULLIF(metadata, 'null'::jsonb), '{}'::jsonb) - 'activity',
           '{diagnostics}',
@@ -216,10 +241,13 @@ export class TraceRetentionService {
             || jsonb_build_object('tracesPurgedAt', ${purgedAt}::text, 'tracesRetentionDays', ${retentionDays}::int),
           true
         )
-        WHERE id = ANY(${messageIds}::uuid[])
-          AND created_at < ${cutoff}::timestamptz
+        WHERE m.id = ANY(${messageIds}::uuid[])
+          AND m.created_at < ${cutoff}::timestamptz
           AND (metadata IS NULL OR jsonb_typeof(metadata) IN ('object', 'null'))
           AND NOT COALESCE(jsonb_typeof(metadata -> 'diagnostics' -> 'tracesPurgedAt') = 'string', false)
+          AND NOT EXISTS (
+            SELECT 1 FROM data_agent_answer_reviews r WHERE r.message_id = m.id AND r.keep_traces
+          )
       `,
     ]);
     return { selected: rows.length, deleted: Number(deleted) || 0, messages: Number(messages) || 0 };

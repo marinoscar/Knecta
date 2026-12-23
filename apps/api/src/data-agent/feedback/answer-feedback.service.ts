@@ -17,6 +17,8 @@ import {
   finalSql,
 } from './answer-feedback.types';
 import { PutAnswerFeedbackDto } from './answer-feedback.dto';
+import { AnswerReviewService } from './answer-review.service';
+import { readTracesPurged } from '../diagnostics/types';
 
 /** 409 code: benchmark trial chats take no feedback. */
 export const BENCHMARK_CHAT_NO_FEEDBACK = 'BENCHMARK_CHAT_NO_FEEDBACK';
@@ -51,7 +53,10 @@ type QueueRow = Prisma.DataAgentAnswerFeedbackGetPayload<{ include: typeof QUEUE
 export class AnswerFeedbackService {
   private readonly logger = new Logger(AnswerFeedbackService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly answerReviews: AnswerReviewService,
+  ) {}
 
   // ─── Chat owner ───
 
@@ -237,7 +242,10 @@ export class AnswerFeedbackService {
     if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
   }
 
-  /** Adds the question each answer replied to: the last user message of the chat at or before the answer. */
+  /**
+   * Adds the question each answer replied to (the last user message of the
+   * chat at or before the answer) and the answer's review.
+   */
   private async toQueueItems(rows: QueueRow[]): Promise<AnswerFeedbackQueueItem[]> {
     if (rows.length === 0) return [];
     const chatIds = [...new Set(rows.map((r) => r.chatId))];
@@ -247,6 +255,7 @@ export class AnswerFeedbackService {
       select: { chatId: true, content: true, createdAt: true },
       orderBy: { createdAt: 'asc' },
     });
+    const reviews = await this.answerReviews.forMessages([...new Set(rows.map((r) => r.messageId))]);
     const byChat = new Map<string, Array<{ content: string; createdAt: Date }>>();
     for (const m of userMessages ?? []) {
       const list = byChat.get(m.chatId) ?? [];
@@ -273,6 +282,8 @@ export class AnswerFeedbackService {
         user: r.user ? { id: r.user.id, displayName: r.user.displayName ?? null } : null,
         resolvedBy: r.resolvedBy ? { id: r.resolvedBy.id, displayName: r.resolvedBy.displayName ?? null } : null,
         resolvedAt: r.resolvedAt,
+        review: reviews.get(r.messageId) ?? null,
+        tracesPurged: readTracesPurged(r.message.metadata) !== null,
         messageCreatedAt: r.message.createdAt,
         createdAt: r.createdAt,
         updatedAt: r.updatedAt,

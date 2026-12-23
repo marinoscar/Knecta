@@ -46,7 +46,8 @@ import { DIAGNOSTIC_FALLBACK_NAMES, DIAGNOSTIC_GUARD_NAMES, DIAGNOSTIC_SIGNAL_CO
  *    and semantic model names, `error-info.ts`), and next to a removed prompt or
  *    reply the call's `structure` (lengths, roles and fixed template text,
  *    `call-structure.ts`). Both are written from closed sets in code.
- * 5. Left out: the feedback comment, reasoning summaries, filter literals.
+ * 5. Left out: the feedback comment, the note of an answer review, reasoning
+ *    summaries, filter literals.
  *
  * `sensitiveValues: null` means the value list could not be loaded: no free
  * text can be cleaned, so every free text is replaced by a marker.
@@ -59,6 +60,12 @@ export interface RedactBundleOptions {
    * could not be loaded (every free text is then replaced by a marker).
    */
   sensitiveValues: readonly string[] | null;
+  /**
+   * SQL dialect of the ontology's connection, for the reviewer's corrected
+   * SQL: an answer that ran no query recorded none. Null or absent: the
+   * dialect of the run.
+   */
+  connectionDialect?: string | null;
 }
 
 // ─── SQL literals ───
@@ -556,7 +563,7 @@ const NOTES = {
   columns:
     'Result column names that are not an identifier of the redacted SQL of their own step or query are replaced by [column] (a statement can name columns after data).',
   jsonNumbers: 'Structured replies and tool arguments: numbers replaced by 0, except plan step numbers and the bounded limit and depth of a concept tool.',
-  omitted: 'Left out at this level: feedback comments, reasoning summaries, filter literals of the evidence.',
+  omitted: 'Left out at this level: feedback comments, review notes, reasoning summaries, filter literals of the evidence.',
   toolArgs: 'Tool arguments: SQL redacted as above; Python and arguments of unknown tools removed.',
   modelChecks: 'Checks named by a model (written from result rows): names replaced by llm_check, messages and details removed.',
   rowExample: 'Check messages: the example row and the result column list of a grain check are removed.',
@@ -1285,6 +1292,13 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
     toolCalls: bundle.toolCalls.map((t) => ({ ...t, args: r.toolArgs(t.name, t.args) })),
     llmCalls: Array.isArray(bundle.llmCalls) ? bundle.llmCalls.map((c) => redactCall(r, c, c === lastVerifierCall ? checkResults : [])) : { ...bundle.llmCalls },
     feedback: bundle.feedback.map((f) => ({ ...f, comment: r.omit(f.comment) })),
+    review: bundle.review
+      ? {
+          ...bundle.review,
+          correctedSql: r.sql(bundle.review.correctedSql, options.connectionDialect),
+          note: r.omit(bundle.review.note),
+        }
+      : null,
     signals: bundle.signals.map((s) => ({ ...s })),
     answer: { text: answerText, chars: bundle.answer.chars },
     redaction: { level: 'shareable', counts: r.counts, notes: [] },

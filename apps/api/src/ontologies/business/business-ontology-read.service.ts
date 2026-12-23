@@ -330,6 +330,16 @@ export class BusinessOntologyReadService {
     return { layerVersion: model?.version ?? 0, ...list };
   }
 
+  /** Which of these names are concepts of the ontology, by exact name. Reads names only, never the layer. */
+  async existingConceptNames(ontologyId: string, names: readonly string[]): Promise<string[]> {
+    if (names.length === 0) return [];
+    const rows = await this.prisma.ontologyConcept.findMany({
+      where: { ontologyId, name: { in: [...names] } },
+      select: { name: true },
+    });
+    return rows.map((r) => r.name);
+  }
+
   /** `GET /concepts/:name`: one concept with its relationships, rules and hierarchy. */
   async getConcept(ontologyId: string, name: string): Promise<ConceptDetail> {
     const layer = await this.loadLayer(ontologyId, { withSemanticModel: true });

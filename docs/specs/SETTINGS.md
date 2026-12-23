@@ -496,6 +496,7 @@ The switch covers downloads only. `metadata.diagnostics` is recorded on each run
 
 - **Deleted:** `llm_traces` rows with a `message_id` (web chat, MCP and benchmark trial answers), and `metadata.activity` of the same messages.
 - **Kept:** the messages, the rest of their metadata (context, signals, checks, SQL), feedback, benchmark trial rows and scorecards. Traces of semantic model runs and suggestions are never deleted.
+- **Exempt:** an answer whose review keeps its traces (`keep_traces`, DIAG2.3) until that is turned off or the review removed.
 - Retention runs whether `diagnostics.enabled` is on or off. That switch covers downloads only.
 - A change applies from the next run. Raising the value does not bring deleted traces back.
 - PATCH merges the block: `{ "dataAgent": { "diagnostics": { "retentionDays": 180 } } }`. A stored block without the key uses 90. Details: [DATA_AGENT.md](DATA_AGENT.md#retention).

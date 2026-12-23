@@ -2071,6 +2071,10 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `agent-feedback` | `/agent/ch-2` (answer feedback) | desktop, phone | light, dark |
 | `agent-feedback-form` | `/agent/ch-2` (the feedback form) | desktop, phone | light, dark |
 | `ontology-review` | `/ontologies/o-2?section=review` | desktop, phone | light, dark |
+| `ontology-review-recorded` | `/ontologies/o-2?section=review` (a queue item with a recorded review) | desktop, phone | dark |
+| `ontology-review-form` | `/ontologies/o-2?section=review` (the recorded review open in the form) | desktop, phone | dark |
+| `ontology-review-form-end` | `/ontologies/o-2?section=review` (the end of the form) | desktop, phone | dark |
+| `ontology-review-causes` | `/ontologies/o-2?section=review` (the list of causes) | desktop, phone | dark |
 | `agent-streaming` | `/agent/ch-1` (while an answer is written) | 360 px (`w360`), phone, tablet, 900 px, 1024 px, desktop | light, dark |
 | `agent-answered` | `/agent/ch-1` (answered, progress folded) | 360 px (`w360`), phone, tablet, desktop | light, dark |
 | `agent-insights-sheet` | `/agent/ch-6` (Insights as a sheet) | 360 px (`w360`) | light, dark |

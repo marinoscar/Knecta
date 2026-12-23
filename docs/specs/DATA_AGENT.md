@@ -1086,6 +1086,9 @@ A user can mark an answer as right or wrong and ask for a review; reviewers see 
 - **Feedback.** On a finished assistant message of their own chat, the owner (`data_agent:write`) records `up` or `down` (`PUT .../messages/:messageId/feedback`); `down` carries a reason (`wrong_number`, `wrong_data`, `misunderstood`, `incomplete`, `other`) and an optional comment of at most 1,000 characters. "Ask for a review" sets `review_status` to `open`. One row per message and user in `data_agent_answer_feedback`; `DELETE` removes it. `GET /api/data-agent/chats/:id` adds `feedback` (the user's own `{ rating, reason, comment, reviewRequested, reviewStatus, updatedAt }`, or null) to each assistant message. Benchmark trial chats take none.
 - **Review queue.** `GET /api/ontologies/:id/answer-feedback` (`ontologies:write`), paged and filtered by `reviewStatus` and `rating`, shows per item the question (the last user message before the answer), the final SQL (the last evidence query), an evidence summary built in code from the receipt (section 8), the outcome, rating, reason and comment. `PATCH .../:feedbackId` sets `none`, `open`, `resolved` or `dismissed` (the last two record who and when). Benchmark trial chats are excluded. The web app shows it as the ontology's **Review** tab.
 - **From feedback to a verified query.** "Save as verified query" opens the existing verified-query creation with the question and SQL prefilled; the reviewer saves it through `POST /api/ontologies/:id/verified-queries`, with the read-only check and dry run. Nothing is created automatically, no agent node or MCP tool reads or writes feedback, and feedback does not change retrieval or ranking (`apps/api/test/architecture/answer-feedback.spec.ts`).
+- **Review of an answer (DIAG2.3, #545).** A user with `ontologies:write` records one diagnosis per assistant message in `data_agent_answer_reviews`, shared by every reviewer (last write wins): a root cause, and optionally the expected outcome, datasets and concepts, corrected SQL, a note and `keep_traces`. It is separate from the owner's rating, and only an answer with feedback (or already reviewed) can get one. Routes, values, checks, errors and audit events: [API.md](../API.md#answer-reviews-diag23). Queue items carry `review` and `tracesPurged`. A review never creates or changes a verified query, concept or model, calls no model and feeds nothing back into retrieval; no agent node or tool, MCP tool or job writes one (`apps/api/test/architecture/answer-review.spec.ts`).
+- **Corrected SQL** is checked read-only and dry-run with the same calls verified queries use (`validateReadOnly`, then `DiscoveryService.validateQuery`), not `runValidatedQuery`, which would execute it. `corrected_sql_checked_at` is null when the engine cannot dry-run; an unreachable warehouse gives `SQL_CHECK_FAILED`. Only changed names and SQL are checked again.
+- **Known limits of reviews.** Names and SQL that did not change are not rechecked, so a stored review can name a dataset or concept that was since renamed, or hold SQL that no longer runs. The queue is built from feedback: if the owner removes their rating, the review (and its `keep_traces`) stays but the queue no longer lists the answer. It can still be read, changed or removed through its route. Keeping traces cannot bring back traces already deleted (`tracesPurged`).
 - **Answer audit.** Every assistant message that ends writes `data_agent.answer_completed` with `{ chatId, messageId, ontologyId, mode, outcome, tier, llmCalls, durationMs }` (`outcome`: `answer`, `clarification`, `cannot_answer`, `error`). It is written in `DataAgentService.updateAssistantMessage`, so the web stream and the MCP `ask_question` tool both produce it; benchmark trial chats do not. Feedback writes `data_agent.feedback_recorded` (ids, rating, whether a review was asked), `data_agent.feedback_removed` and `data_agent.feedback_reviewed`. Never the question, the comment, SQL or a value; a failed audit write never fails the request.
 
 ### Security
@@ -1104,7 +1107,7 @@ A user can mark an answer as right or wrong and ask for a review; reviewers see 
 | `data_agent:delete` | Contributor, Admin | Delete own chats |
 | `data_agent:diagnostics` | Admin | List and export every user's diagnostics on an ontology ([section 17](#17-diagnostics)) |
 | `ontologies:read` | all roles | List ontologies and verified queries, value index status |
-| `ontologies:write` | Contributor, Admin | Rebuild, refresh the value index, manage verified queries, the answer feedback review queue |
+| `ontologies:write` | Contributor, Admin | Rebuild, refresh the value index, manage verified queries, the answer feedback review queue, answer reviews |
 
 ### Provider and model selection
 
@@ -1169,6 +1172,7 @@ Hooks: `useDataAgent` (streaming), `useDataChat` (sends the mode, `answerNow`), 
 | Fan-out guard and code checks (#116) | `agent/utils/fan-out.ts`, `agent/verification/checks.ts` |
 | Service and controllers | `data-agent.service.ts`, `data-agent.controller.ts`, `agent-stream.controller.ts`, `agent/agent.service.ts` |
 | Answer feedback, review queue, answer audit (DA4.18) | `feedback/` (`answer-feedback.service.ts`, `answer-feedback.controller.ts`, `answer-feedback.types.ts`) |
+| Answer reviews (DIAG2.3) | `feedback/` (`answer-review.service.ts`, `answer-review.controller.ts`, `answer-review.dto.ts`, `answer-review.types.ts`) |
 | Grounding | `apps/api/src/ontologies/grounding/` |
 | Join path resolver | `apps/api/src/ontologies/join-paths/` |
 | Value index, verified queries | `apps/api/src/ontologies/value-index/`, `apps/api/src/ontologies/verified-queries/` |
@@ -1318,6 +1322,7 @@ A missing or old metadata key becomes `null` or an empty list, never an error. I
 | `toolCalls` | tracked tool calls: phase, step, name, arguments, rows returned by `query_database` | `metadata.toolCalls` |
 | `llmCalls` | per model call: phase, purpose, model, prompts, response, tool calls, tokens, timing, error, `errorInfo`, reasoning summary, `structure` | `llm_traces` |
 | `feedback` | rating, reason, comment, review state, user id | the answer feedback rows |
+| `review` | root cause, expected outcome, datasets and concepts, corrected SQL, note, `tracesKept`, `reviewedAt`; no person; `null` when not reviewed (DIAG2.3) | the answer review row |
 | `signals` | the stored signals | `metadata.diagnostics.signals` |
 | `answer` | the final text and its length | the message's content |
 | `redaction` | level, counts per rule, notes | the builder and the redaction |
@@ -1345,7 +1350,7 @@ Concept definitions are also left out.
 | `full` | the stored texts as they are | inside the deployment only |
 | `shareable` | a redacted copy of `full` | meant to leave the deployment |
 
-**`full` is not free of data values.** It copies the stored prompts, model replies and the answer text unchanged. The Explainer, the verifier and other calls that read results have result rows in their prompts. Planning prompts can hold value-index values. SQL literals, evidence filter values, finding statements, error texts, feedback comments and reasoning summaries are also kept.
+**`full` is not free of data values.** It copies the stored prompts, model replies and the answer text unchanged. The Explainer, the verifier and other calls that read results have result rows in their prompts. Planning prompts can hold value-index values. SQL literals, evidence filter values, finding statements, error texts, feedback comments, the review's note and corrected SQL, and reasoning summaries are also kept.
 
 `shareable` reduces what leaves the deployment. It does not prove that no value is left (see "Residual risk").
 
@@ -1365,7 +1370,8 @@ Redaction (`redactBundle`) works on a copy of the bundle, built from stored text
 | Result column names | step, reconcile and finding columns | kept only when the name is an identifier of the redacted SQL of its own step or query; else `[column]` (a step column also loses its label). Columns of `SELECT *` are therefore masked |
 | Errors and one-token texts | step, query, reconcile, run and model call errors, "cannot answer" reason and detail, finding and unanswered reasons | a one-token text is kept only when it is in `KNOWN_CODES`; other error texts are removed. `errorInfo` stays next to them ([below](#error-categories-and-call-structure-544)) |
 | Activity events | `timeline.events` | numbers, booleans and name-like strings stay; other strings are dropped; reasoning summary text is dropped |
-| Omitted | feedback comments, reasoning summaries, evidence filter values | replaced by the `omitted` marker |
+| Omitted | feedback comments, the review note, reasoning summaries, evidence filter values | replaced by the `omitted` marker |
+| Answer review | `review` | the corrected SQL gets the SQL literal rule, in the dialect of the ontology's connection (else of the run), and is replaced by `unparseable` when its literals cannot be delimited; the note is omitted; cause, outcome, dataset and concept names, `tracesKept` and `reviewedAt` stay |
 | Answer | `answer.text` | removed, except for a clarification, which is cleaned as free text. `chars` stays |
 | Written from result rows | finding statements, reflection reasons, dropped and unanswered texts, outside context, caveats that quote the verification diagnosis | removed (`contains_result_values`); a known code as an unanswered reason stays |
 | Sub-questions added by a reflection | their text and purpose | removed; the same text repeated in other cleaned text becomes `[redacted: written from results]` |
@@ -1493,7 +1499,7 @@ A `shareable` bundle can still hold information about the data. Read it before s
 
 `renderBundleMarkdown` renders the same object, so what a level removed is absent there too. A marker renders as `_[redacted: reason]_`. Prompts, responses and the answer are in collapsed blocks. `errorInfo` follows its error text, and a call's `structure` follows its response.
 
-Order: title and summary table; question (with error, "cannot answer", clarification questions and escalation); signals; timeline; grounding; plan (when present); steps; executed queries; SQL errors (when any); checks and caveats; research; feedback; tool calls; model calls; answer; redaction.
+Order: title and summary table; question (with error, "cannot answer", clarification questions and escalation); signals; timeline; grounding; plan (when present); steps; executed queries; SQL errors (when any); checks and caveats; research; feedback; review (when there is one); tool calls; model calls; answer; redaction.
 
 `renderBundlesJsonl` writes one bundle as JSON per line, for many answers.
 
@@ -1581,7 +1587,7 @@ The downloads and the administrator page (DIAG.6, #520). The menu pattern, layou
 
 - **Outcome and mode** (`outcome.ts`, mirrored in SQL; change both together). Status `failed` is `error` and `clarification_needed` is `clarification`, whatever the metadata says. Then a recorded `cannotAnswer` is `cannot_answer`, a recorded `error` is `error`, and anything else is `answer`. The mode is `deep_research` when `metadata.mode` says so or `metadata.research` is an object, else `standard`.
 - **Where the list values come from.** The list reads columns and a few metadata paths only, never the content, the whole metadata or a trace body. `tier` is `metadata.routing.tier` and `durationMs` is `metadata.durationMs`. `llmCalls` is `metadata.llmCallCount`, else the count of `llm_traces` rows, else null. `costUsd` is `metadata.research.budget.costUsd` when `costKnown` is true, else null: the list prices no trace. `rating` and `reviewRequested` come from the feedback rows of the listed messages (any `down` wins). `signals` is the distinct known codes of `metadata.diagnostics.signals`; an answer with no stored diagnostics has none.
-- **Export.** At most 500 ids are selected, then `streamOntologyBundles` builds them 20 at a time while the response is read, so memory does not grow with the export. Price overrides and, for `shareable`, the ontology's sensitive values are loaded once per export. Messages, traces and feedback are loaded per batch.
+- **Export.** At most 500 ids are selected, then `streamOntologyBundles` builds them 20 at a time while the response is read, so memory does not grow with the export. Price overrides and, for `shareable`, the ontology's sensitive values are loaded once per export. Messages, traces, feedback and reviews are loaded per batch.
 - **Count header.** `X-Diagnostics-Count` is the number of answers selected when the request started. A message deleted while the file is sent is left out, so the file can hold fewer bundles. A failure part way ends the download short; the log holds ids and counts only.
 - **Limit and audit.** 10 exports and 20 single-answer downloads per user per minute, counted apart from the owner routes. An export writes `data_agent.diagnostics_exported` (`scope: ontology`); one answer writes `data_agent.diagnostics_viewed`. The list is not audited.
 
@@ -1600,9 +1606,11 @@ A daily job deletes old traces, so that `llm_traces` does not grow without bound
 - `llm_traces` rows with a `message_id`: answers from the web chat, MCP and benchmark trials. Traces of semantic model runs and suggestions are not touched.
 - `metadata.activity` of the messages whose rows are deleted.
 
-**Marker.** Those messages get `metadata.diagnostics.tracesPurgedAt` (the run's time) and `tracesRetentionDays` (the run's period). It is written once: a later run does not change it. No other metadata key changes, so context, signals, checks and SQL stay and a bundle still builds, with `llmCalls: { "purged": true, "purgedAt": "...", "retentionDays": 90 }`. A message recorded before diagnostics can have the marker with no `context` and no `signals`. Metadata that is not a JSON object is left alone.
+**Kept messages (DIAG2.3).** A message whose [review](#answer-feedback-and-audit-da418-351) has `keep_traces` keeps its traces and `metadata.activity` and gets no marker, for as long as it is kept. It is off by default and set per answer. Setting it to false or removing the review puts the message back under retention at the next run. The select, the delete and the marker update all exclude kept messages (excluded in the select, so kept old rows do not fill every batch). Deleting the chat, message or ontology still removes everything, the review included.
 
-**Batches.** At most 5,000 rows per batch, oldest first. Each batch deletes the rows and marks their messages in one transaction. One run does at most 200 batches (1,000,000 rows); the next run continues.
+**Marker.** The messages whose rows are deleted get `metadata.diagnostics.tracesPurgedAt` (the run's time) and `tracesRetentionDays` (the run's period). It is written once: a later run does not change it. No other metadata key changes, so context, signals, checks and SQL stay and a bundle still builds, with `llmCalls: { "purged": true, "purgedAt": "...", "retentionDays": 90 }`. A message recorded before diagnostics can have the marker with no `context` and no `signals`. Metadata that is not a JSON object is left alone.
+
+**Batches.** At most 5,000 rows are selected per batch, oldest first. In one transaction the batch locks the messages of those rows (`FOR NO KEY UPDATE`, in id order), deletes every expired trace of those messages (so a batch can delete a few more than it selected) and marks them. A review write takes the same lock on the message row, so a message is purged whole before a review is saved, or not at all. One run does at most 200 batches (1,000,000 rows); the next run continues.
 
 **Run status.** `purgeExpired()` returns one of these, and never throws:
 

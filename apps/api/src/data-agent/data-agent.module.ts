@@ -12,6 +12,8 @@ import { AgentStreamController } from './agent-stream.controller';
 import { DataAgentService } from './data-agent.service';
 import { DataAgentAgentService } from './agent/agent.service';
 import { AnswerFeedbackService } from './feedback/answer-feedback.service';
+import { AnswerReviewService } from './feedback/answer-review.service';
+import { AnswerReviewController } from './feedback/answer-review.controller';
 import { ResearchRunRegistry } from './agent/research/run-registry';
 import { DiagnosticsService } from './diagnostics/diagnostics.service';
 import { DiagnosticsExportService } from './diagnostics/diagnostics-export.service';
@@ -42,6 +44,7 @@ import {
     AgentStreamController,
     AnswerFeedbackController,
     AnswerFeedbackReviewController,
+    AnswerReviewController,
     DiagnosticsController,
     AdminDiagnosticsController,
   ],
@@ -50,10 +53,12 @@ import {
   // DiagnosticsExportService (DIAG.3, #517): the owner's downloads (switch, ownership, audit)
   // TraceRetentionService and its daily task (DIAG.5, #519): delete message traces after the retention period
   // AdminDiagnosticsService (DIAG.4, #518): the administrator's list and export per ontology (data_agent:diagnostics)
+  // AnswerReviewService (DIAG2.3, #545): the reviewers' diagnosis of an answer; not exported
   providers: [
     DataAgentService,
     DataAgentAgentService,
     AnswerFeedbackService,
+    AnswerReviewService,
     ResearchRunRegistry,
     DiagnosticsService,
     DiagnosticsExportService,
