@@ -31,33 +31,27 @@ export function countAffectedConcepts(open: readonly Pick<RawFinding, 'concepts'
   return new Set(open.flatMap((f) => f.concepts)).size;
 }
 
-/**
- * Layer notes that leave the layer examined. Any other note is a gap that no
- * finding reports, so a note that is missing here never makes a layer healthy.
- */
+/** Layer notes that leave the layer examined. Any other note is a gap, so one that is missing here never makes a layer healthy. */
 const INFORMATIVE_NOTES: ReadonlySet<string> = new Set(['full_results_stale']);
 
 const hasGapNote = ({ notes = [] }: DoctorLayerSummary): boolean => notes.some((note) => !INFORMATIVE_NOTES.has(note.split(':', 1)[0]));
 
 /**
- * True when a layer was not fully examined and no finding of it says so. Pass
- * every finding, folded and acknowledged ones included: a gap that a finding
- * reports is judged by that finding. The notes are read too, because the
- * status alone does not tell: a layer with issues can also have a gap, and it
- * must still show once the issues are acknowledged.
+ * True when something could not be checked. Pass every finding, folded and
+ * acknowledged ones included: acknowledging a finding does not check anything.
+ * The status of a layer alone does not tell: one with issues can have a gap too.
  */
-export function hasUnreportedGap(layers: readonly DoctorLayerSummary[], findings: readonly Pick<RawFinding, 'layer' | 'severity'>[]): boolean {
-  return layers.some(
-    (l) =>
-      hasGapNote(l) ||
-      ((l.status === 'inconclusive' || l.status === 'skipped') && !findings.some((f) => f.layer === l.layer && f.severity === 'inconclusive')),
+export function hasGap(layers: readonly DoctorLayerSummary[], findings: readonly Pick<RawFinding, 'severity'>[]): boolean {
+  return (
+    findings.some((f) => f.severity === 'inconclusive') ||
+    layers.some((l) => l.status === 'inconclusive' || l.status === 'skipped' || hasGapNote(l))
   );
 }
 
-/** What could not be checked is never healthy: `unreportedGap` (see `hasUnreportedGap`) needs attention too. */
-export function verdictOf(counts: DoctorCounts, unreportedGap = false): DoctorVerdict {
+/** `counts` are of the open findings. With a gap (see `hasGap`) a run needs attention at best. */
+export function verdictOf(counts: DoctorCounts, gap: boolean): DoctorVerdict {
   if (counts.breaking > 0) return 'needs_treatment';
-  return counts.degraded > 0 || counts.inconclusive > 0 || unreportedGap ? 'needs_attention' : 'healthy';
+  return counts.degraded > 0 || gap ? 'needs_attention' : 'healthy';
 }
 
 export interface DoctorJudgement {
@@ -67,7 +61,7 @@ export interface DoctorJudgement {
   layers: DoctorLayerResult[];
 }
 
-/** The result of a run. Pass every finding; folded and acknowledged ones do not count. */
+/** The result of a run. Pass every finding: folded and acknowledged ones are not counted, but an inconclusive one is still a gap. */
 export function judgeRun(
   layers: readonly DoctorLayerSummary[],
   findings: readonly (Pick<RawFinding, 'severity' | 'layer' | 'concepts'> & { fingerprint: string; causedBy: string | null })[],
@@ -76,7 +70,7 @@ export function judgeRun(
   const open = findings.filter((f) => f.causedBy === null && !isAcknowledged(f.fingerprint));
   const counts = countFindings(open);
   return {
-    verdict: verdictOf(counts, hasUnreportedGap(layers, findings)),
+    verdict: verdictOf(counts, hasGap(layers, findings)),
     counts,
     affectedConcepts: countAffectedConcepts(open),
     layers: layerResults(layers, open),

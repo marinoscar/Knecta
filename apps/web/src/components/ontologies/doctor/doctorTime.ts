@@ -19,6 +19,12 @@ export function formatWhen(iso: string, now: Date = new Date()): string {
   return `${day} at ${time}`;
 }
 
+/** The same moment as a table entry: "Today, 06:12", "20 Dec, 02:00". */
+export function formatRowTime(iso: string, now: Date = new Date()): string {
+  const text = formatWhen(iso, now).replace(/^on /, '').replace(' at ', ', ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 /** "41 seconds", "2 min 5 s". */
 export function formatDuration(ms: number): string {
   const s = Math.max(1, Math.round(ms / 1000));

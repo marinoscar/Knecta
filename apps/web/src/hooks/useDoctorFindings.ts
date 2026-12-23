@@ -1,12 +1,15 @@
 // The findings of one Doctor run, one page (50) at a time, worst first. A new
 // run or filter starts at page 1; the shown list stays until the answer is in.
+// Acknowledged findings are included unless `acknowledged` says otherwise.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { listDoctorFindings, type DoctorFinding, type DoctorFindingGroup, type DoctorSeverity } from '../services/ontologyDoctor';
+import { listDoctorFindings, type DoctorCounts, type DoctorFinding, type DoctorFindingGroup, type DoctorSeverity } from '../services/ontologyDoctor';
 
 export interface DoctorFindingsState {
   items: DoctorFinding[];
   total: number;
   groups: DoctorFindingGroup[];
+  /** Open findings of the whole run, whatever the filters; null before the first answer. */
+  counts: DoctorCounts | null;
   /** The run and filter the items belong to; null before the first answer. */
   shown: { runId: string; severity: DoctorSeverity | null } | null;
   loading: boolean;
@@ -15,9 +18,9 @@ export interface DoctorFindingsState {
   retry: () => void;
 }
 
-const EMPTY = { items: [] as DoctorFinding[], total: 0, page: 0, groups: [] as DoctorFindingGroup[], shown: null as DoctorFindingsState['shown'] };
+const EMPTY = { items: [] as DoctorFinding[], total: 0, page: 0, groups: [] as DoctorFindingGroup[], counts: null as DoctorCounts | null, shown: null as DoctorFindingsState['shown'] };
 
-export function useDoctorFindings(ontologyId: string, runId: string | null, severity: DoctorSeverity | null): DoctorFindingsState {
+export function useDoctorFindings(ontologyId: string, runId: string | null, severity: DoctorSeverity | null, acknowledged?: boolean): DoctorFindingsState {
   const [data, setData] = useState(EMPTY);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -30,7 +33,7 @@ export function useDoctorFindings(ontologyId: string, runId: string | null, seve
       setLoading(true);
       setError(null);
       try {
-        const result = await listDoctorFindings(ontologyId, runId, { ...(severity ? { severity: [severity] } : {}), page });
+        const result = await listDoctorFindings(ontologyId, runId, { ...(severity ? { severity: [severity] } : {}), acknowledged, page });
         if (id !== request.current) return;
         setData((prev) => {
           const seen = new Set(page === 1 ? [] : prev.items.map((f) => f.id));
@@ -39,6 +42,7 @@ export function useDoctorFindings(ontologyId: string, runId: string | null, seve
             total: result.total,
             page,
             groups: result.groups,
+            counts: result.counts,
             shown: { runId, severity },
           };
         });
@@ -48,7 +52,7 @@ export function useDoctorFindings(ontologyId: string, runId: string | null, seve
         if (id === request.current) setLoading(false);
       }
     },
-    [ontologyId, runId, severity],
+    [ontologyId, runId, severity, acknowledged],
   );
 
   useEffect(() => {
@@ -64,6 +68,7 @@ export function useDoctorFindings(ontologyId: string, runId: string | null, seve
     items: data.items,
     total: data.total,
     groups: data.groups,
+    counts: data.counts,
     shown: data.shown,
     loading,
     error,

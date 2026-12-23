@@ -777,6 +777,7 @@ Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration",
 | AI | LLM providers | Add, test and choose the default AI providers. | `MemoryOutlined` | `/admin/settings/llm-providers` | `llm_providers:read` **and** admin |
 | AI | Agent configuration | Per-provider model parameters for the Data Agent and the Semantic Model Agent. | `TuneOutlined` | `/admin/settings/agents` | `system_settings:read` |
 | AI | Semantic models | How semantic models are generated; the domain suggestion switch and limit (SMQ.21). | `SchemaOutlined` | `/admin/settings/semantic-models` | `system_settings:read` (saving needs `system_settings:write`) |
+| AI | Ontology Doctor | When check-ups of the ontologies run, and their limits (OD.13). | `MonitorHeartOutlined` | `/admin/settings/ontology-doctor` | `system_settings:read` (saving needs `system_settings:write`) |
 | AI | AI clients (MCP) | Let ChatGPT, Claude and Copilot connect over MCP, and manage their OAuth clients. | `ExtensionOutlined` | `/admin/settings/ai-clients` | `oauth_clients:read` |
 | AI | Benchmarks | Measure the Data Agent and the ontology behind it. | `FactCheckOutlined` | `/admin/settings/benchmarks` | `benchmarks:read` (Run checks, New benchmark and Install need `benchmarks:run`; Install also `ontologies:write`) |
 | AI | Diagnostics | Find and export what the Data Agent did for each answer. | `TroubleshootOutlined` | `/admin/settings/diagnostics` | `data_agent:diagnostics` |
@@ -1250,10 +1251,21 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 
 **Doctor tab** (ontology detail, OD.8; `components/ontologies/doctor/`; see `docs/specs/ONTOLOGY-DOCTOR.md`, "Web"). A fifth tab after Graph, Glossary, Verified queries and Review, for `ontologies:read`; its badge counts the breaking findings of the last check-up and is absent at 0. Top to bottom: a pill bar (Diagnosis, History, Schedule, Export), the verdict card with the run buttons (`ontologies:write`), four cards "What was examined", severity filters, and the findings grouped by business concept ("Whole ontology" last). A finding card puts the recommended treatment, with one button, beside the finding from `md` and under it below. A severity is a `StatusChip`, so it always has its word.
 
+**Full examination** (OD.10) stands under **Run check-up** with a hint about its cost and time, and always asks through `useConfirm`, also when a treatment starts it. Its progress counts relationships, metrics or verified queries; the bar is indeterminate until the number is known. A quick check-up keeps its findings while the model is the same, and each says "Found by the full examination on" its date. When the model changed, the Semantic model card says that those results are older than the model.
+
 <table>
 <tr>
 <td align="center"><b>Doctor tab, dark</b><br><img src="ux/screenshots/web-ontology-doctor-desktop-dark.png" width="420" alt="Ontology Doctor diagnosis, dark"></td>
 <td align="center"><b>Doctor tab, phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-phone-dark.png" width="200" alt="Ontology Doctor diagnosis on a phone, dark"></td>
+</tr>
+</table>
+
+**Export a diagnosis** (OD.12; `DoctorExportButton`, `DoctorExportSection`). **Export report** above the findings opens a menu with JSON and Markdown and downloads the check-up on the screen. The **Export** pill (`&view=export`, optional `&run=<id>`; opened from a past check-up it keeps that one, and **Diagnosis** leads back to it) has **Download JSON**, **Copy JSON** and **Download Markdown**, says what the file holds and keeps a sample of the JSON collapsed. Only a completed check-up can be exported. One export runs at a time, and a snackbar says how it ended: too many exports, a check-up without a result and a missing clipboard each have their own words.
+
+<table>
+<tr>
+<td align="center"><b>Export, dark</b><br><img src="ux/screenshots/web-ontology-doctor-export-desktop-dark.png" width="420" alt="Export section of the Ontology Doctor, dark"></td>
+<td align="center"><b>Export, phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-export-phone-dark.png" width="200" alt="Export section of the Ontology Doctor on a phone, dark"></td>
 </tr>
 </table>
 
@@ -1263,7 +1275,7 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 - **What it affects, layer by layer**: one row per kind of element (fields, relationships, metrics, concepts, verified queries, stored values) with its count and state in words. Each name links to its own screen, when the reader may open it. The findings this one explains appear as a sentence under the element they are about. A list shows its first 20 entries, then **Show all**.
 - **Recommended treatment**: numbered steps from `treatmentSteps.ts`. Step 1 is the recommended action, with the only filled button. After it come, as the action needs them, proving the relationship again, rebuilding the ontology and a check-up to confirm. **Other options** stand under the steps. A step whose permission the reader lacks says who can do it instead of showing a button.
 
-A finding has a new id in every check-up. When one ends while the page is open, the page finds the same finding again and says that it is still there, or that the check-up no longer lists it. It says so without calling it treated when that layer could not be examined in full. An unknown id shows an `EmptyState` with a link back. A grant statement is copied, never shown, because it can name the login of the connection.
+A finding has a new id in every check-up. When one ends while the page is open, the page finds the same finding again and says that it is still there, or that the check-up no longer lists it. It calls the finding treated only when that check-up tested it again (`retested.ts`); otherwise it says which check-up confirms it. An unknown id shows an `EmptyState` with a link back. A grant statement is copied, never shown, because it can name the login of the connection.
 
 <table>
 <tr>
@@ -1272,11 +1284,37 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 </tr>
 </table>
 
+**History** (OD.11; `DoctorHistory`, `?section=doctor&view=history`, `&page=<n>`). Every check-up kept, newest first, 50 per page: when, type, started by (a person, "Schedule", "Model edit by Javier Castillo"), breaking, degraded, unknown, result and, from `lg`, duration. Below `md` each one is a card. A check-up that failed or was cancelled shows a dash, never 0. A row opens that check-up; the latest and a running one open the Diagnosis.
+
+**A past check-up** (`DoctorPastRun`, `?section=doctor&run=<id>`). The same diagnosis as it was recorded, under the banner "You are viewing a past check-up" with **Go to the latest**. It offers nothing that runs or changes something: no run buttons, no acknowledgements, and a treatment keeps its text and links but no action button. It shows no next check-up. **Export report** stays, because it only reads, and exports the check-up on the screen. Links to a finding and the **Export** pill keep `run`.
+
+**New and acknowledged findings** (OD.11). A finding that the check-up before did not have carries a **New** chip. Acknowledged ones leave the list and the counts and stand in **Acknowledged · n**, closed, under the last concept. On the page of a finding of the latest check-up, `DoctorAcknowledgement` (`ontologies:write`) offers **Acknowledge and snooze** for 1, 7 (default), 14 or 30 days, asked through `useConfirm`, or **Remove acknowledgement**. When only acknowledged findings are left, the verdict says "No open problems", never "No problems found"; when something also could not be checked, it says "Some things could not be checked".
+
+<table>
+<tr>
+<td align="center"><b>History, dark</b><br><img src="ux/screenshots/web-ontology-doctor-history-desktop-dark.png" width="420" alt="Doctor check-up history, dark"></td>
+<td align="center"><b>History, phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-history-phone-dark.png" width="200" alt="Doctor check-up history on a phone, dark"></td>
+</tr>
+<tr>
+<td align="center"><b>Acknowledged findings, dark</b><br><img src="ux/screenshots/web-ontology-doctor-acknowledged-desktop-dark.png" width="420" alt="Diagnosis with the Acknowledged group open, dark"></td>
+<td align="center"><b>Acknowledge a finding, phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-acknowledge-phone-dark.png" width="200" alt="Choosing how many days to snooze a finding on a phone, dark"></td>
+</tr>
+</table>
+
+**Schedule** (OD.13; `DoctorScheduleSection`, `?section=doctor&view=schedule`; linked from "Next check-up" on the verdict card). One card with four switch rows: quick check-up, full examination, check-up after a change, email. Each row is a label of at least 44 px, and a switch saves when it is changed. A time is written in the reader's time zone with the UTC time in brackets ("every day at 00:00 (06:00 UTC)"), because the setting is in UTC. A row that has no next time, or that cannot be changed, says why under its text. Without `ontologies:write` the switches are disabled and a line says so. The times are set in Administration > Ontology Doctor.
+
+<table>
+<tr>
+<td align="center"><b>Schedule, dark</b><br><img src="ux/screenshots/web-ontology-doctor-schedule-desktop-dark.png" width="420" alt="Schedule of the Ontology Doctor, dark"></td>
+<td align="center"><b>Schedule, phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-schedule-phone-dark.png" width="200" alt="Schedule of the Ontology Doctor on a phone, dark"></td>
+</tr>
+</table>
+
 **Links that open a screen ready to act.** The Doctor's treatments use these addresses. A link never runs or changes anything: the target keeps its own confirmation and permission.
 
 | Address | Opens |
 |---|---|
-| `/ontologies/:id?section=doctor` | The Doctor tab; `&view=history\|schedule\|export`, `&severity=breaking\|degraded\|inconclusive\|info`, `&finding=<id>`, `&run=<id>` |
+| `/ontologies/:id?section=doctor` | The Doctor tab; `&view=history\|schedule\|export` (`&page=<n>` in History), `&severity=breaking\|degraded\|inconclusive\|info`, `&finding=<id>`, `&run=<id>` (a past check-up, alone, with `finding`, or with `view=export` to export it) |
 | `/ontologies/:id?section=verified&query=<id>` | Verified queries with that query first and marked; `&edit=1` also opens its edit dialog (`ontologies:write`) |
 | `/semantic-models/:id/datasets?regenerate=<dataset>` (repeated) | The regenerate dialog for those datasets (`semantic_models:generate`) |
 | `/semantic-models/:id?addTables=<schema.table>` (repeated) | The dialog that adds tables (`semantic_models:generate`) |
@@ -1759,9 +1797,9 @@ Contract:
 | Draft | `draft` | default | `EditNote` |
 | Waiting | `pending`, `queued` | default | `HourglassEmpty` |
 | Live (in progress) | `planning`, `running`, `in_progress`, `generating`, `executing`, `creating`, `importing`, `parsing`, `converting`, `uploading`, `connecting` | **info** | `Autorenew` |
-| Done | `completed`, `complete`, `succeeded`, `ready`, `active` | **success** | `CheckCircleOutlined` |
-| Partial | `partial`, `degraded` | **warning** | `WarningAmber` |
-| Failed | `failed`, `error`, `revoked`, `breaking` | **error** | `ErrorOutlined` |
+| Done | `completed`, `complete`, `succeeded`, `ready`, `active`, `healthy` | **success** | `CheckCircleOutlined` |
+| Partial | `partial`, `degraded`, `needs_attention` | **warning** | `WarningAmber` |
+| Failed | `failed`, `error`, `revoked`, `breaking`, `needs_treatment` | **error** | `ErrorOutlined` |
 | Stopped | `cancelled`, `expired` | default | `Block` |
 | Unresolved | `inconclusive` | default | `HelpOutline` |
 | Note | `info` | **info** | `InfoOutlined` |
@@ -1778,6 +1816,7 @@ Domain mapping, as seen in the app:
 | Connection test | rendered as "Connected" / "Failed" chips (success / error) |
 | Access token | `active`, `expired`, `revoked` |
 | Ontology Doctor finding severity | `breaking`, `degraded`, `inconclusive`, `info` |
+| Ontology Doctor check-up | `healthy`, `needs_attention`, `needs_treatment` when completed; else `queued`, `running`, `failed`, `cancelled` |
 
 The chip is `size="small"`, `maxWidth: 100%`, `flexShrink: 0`, carries `data-status` and an icon (`aria-hidden`), so colour is never the only signal.
 
@@ -2121,12 +2160,18 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `ontology-doctor-finding-table` | `/ontologies/o-1?section=doctor&finding=f-3` (a removed table, with a long list of fields) | desktop, phone | dark |
 | `ontology-doctor-finding-unreadable` | `/ontologies/o-1?section=doctor&finding=f-6` (a table that could not be read) | desktop, phone | dark |
 | `ontology-doctor-finding-missing` | `/ontologies/o-1?section=doctor&finding=f-99` (a finding that is not in the check-up) | desktop, phone | dark |
+| `ontology-doctor-export-menu` | `/ontologies/o-1?section=doctor` (the **Export report** menu) | desktop, phone | dark |
+| `ontology-doctor-export` | `/ontologies/o-1?section=doctor&view=export` (the Export section, sample open) | desktop, phone | light, dark |
 | `ontology-doctor-healthy` | `/ontologies/o-1?section=doctor` (a healthy verdict) | desktop, phone | light, dark |
-| `ontology-doctor-partial` | `/ontologies/o-1?section=doctor` (nothing found, one layer partly examined) | desktop, phone | dark |
+| `ontology-doctor-partial` | `/ontologies/o-1?section=doctor` (nothing found, one layer partly examined, full results older than the model) | desktop, phone | dark |
 | `ontology-doctor-first-run` | `/ontologies/o-1?section=doctor` (no check-up yet) | desktop, phone | dark |
 | `ontology-doctor-running` | `/ontologies/o-1?section=doctor` (a check-up under way) | desktop, phone | dark |
+| `ontology-doctor-running-full` | `/ontologies/o-1?section=doctor` (a full examination under way) | desktop, phone | dark |
+| `ontology-doctor-full-confirm` | `/ontologies/o-1?section=doctor` (the question before a full examination) | desktop, phone | dark |
 | `ontology-doctor-failed` | `/ontologies/o-1?section=doctor` (the last check-up failed) | desktop, phone | dark |
 | `ontology-doctor-disabled` | `/ontologies/o-1?section=doctor` (the Doctor switched off) | desktop | dark |
+| `ontology-doctor-schedule` | `/ontologies/o-1?section=doctor&view=schedule` (Costa Rica time) | desktop, phone | light, dark |
+| `ontology-doctor-schedule-readonly` | `/ontologies/o-1?section=doctor&view=schedule` (a reader, the Doctor switched off) | desktop, phone | dark |
 | `agent-streaming` | `/agent/ch-1` (while an answer is written) | 360 px (`w360`), phone, tablet, 900 px, 1024 px, desktop | light, dark |
 | `agent-answered` | `/agent/ch-1` (answered, progress folded) | 360 px (`w360`), phone, tablet, desktop | light, dark |
 | `agent-insights-sheet` | `/agent/ch-6` (Insights as a sheet) | 360 px (`w360`) | light, dark |
@@ -2149,6 +2194,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `admin-ai-clients` | `/admin/settings/ai-clients` (full page) | desktop, phone | light, dark |
 | `admin-about` | `/admin/settings/about` | desktop, phone | light, dark |
 | `admin-semantic-models` | `/admin/settings/semantic-models` | desktop, phone | light, dark |
+| `admin-ontology-doctor` | `/admin/settings/ontology-doctor` (Costa Rica time) | desktop, phone | light, dark |
 | `admin-diagnostics` | `/admin/settings/diagnostics?ontology=o-1` (full page) | desktop, phone | dark |
 | `admin-diagnostics-empty` | `/admin/settings/diagnostics` (no ontology chosen) | desktop, phone | dark |
 | `admin-diagnostics-export` | `/admin/settings/diagnostics?ontology=o-1&outcome=answer` (Export menu with Full chosen) | desktop, phone | dark |

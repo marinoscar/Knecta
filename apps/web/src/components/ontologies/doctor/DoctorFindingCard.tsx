@@ -2,6 +2,7 @@ import { Box, Button, Card, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import type { DoctorFinding } from '../../../services/ontologyDoctor';
 import { StatusChip } from '../../../ui';
+import { DoctorFindingMarks } from './DoctorFindingMarks';
 import { DoctorTreatmentButton, type DoctorTreatmentHandlers } from './DoctorTreatmentButton';
 import { formatDay } from './doctorTime';
 import { doctorPath } from './treatmentLinks';
@@ -28,6 +29,7 @@ export function DoctorFindingCard({ finding, groupConcept = null, ...handlers }:
       <Box sx={{ minWidth: 0 }}>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
           <StatusChip status={finding.severity} />
+          <DoctorFindingMarks finding={finding} />
           <Typography variant="body2" color="text.secondary">
             {LAYER_LABEL[finding.layer]}
           </Typography>
@@ -37,7 +39,7 @@ export function DoctorFindingCard({ finding, groupConcept = null, ...handlers }:
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, maxWidth: '80ch', overflowWrap: 'anywhere' }}>
           {sentence}
-          {finding.carriedFromRunId && finding.carriedFromCheckedAt ? ` Found by the full examination on ${formatDay(finding.carriedFromCheckedAt)}.` : ''}
+          {finding.carriedFromCheckedAt ? ` Found by the full examination on ${formatDay(finding.carriedFromCheckedAt)}.` : ''}
         </Typography>
         <Typography variant="body2" sx={{ mt: 1, overflowWrap: 'anywhere' }}>
           <Box component="span" sx={{ color: 'text.secondary' }}>
@@ -59,7 +61,7 @@ export function DoctorFindingCard({ finding, groupConcept = null, ...handlers }:
         {finding.treatment.action !== 'remap_field' && (
           <Button
             component={RouterLink}
-            to={doctorPath(handlers.context.ontologyId, { severity: handlers.context.severity, finding: finding.id })}
+            to={doctorPath(handlers.context.ontologyId, { severity: handlers.context.severity, run: handlers.context.runId, finding: finding.id })}
             aria-label={`See details: ${title}`}
             sx={{ mt: 0.5, ml: -1, minHeight: 44 }}
           >

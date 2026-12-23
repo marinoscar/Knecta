@@ -269,6 +269,11 @@ export interface BootOptions {
   googleProfile?: () => { id: string; email: string; displayName: string; picture?: string };
   /** Replaces further providers, such as a clock a test moves. */
   providers?: { provide: unknown; useValue: unknown }[];
+  /**
+   * What the Ontology Doctor's graph check reads: counts that match PostgreSQL
+   * (default), or whatever the application's Neo4j service gives.
+   */
+  graphCounts?: 'postgres' | 'neo4j';
 }
 
 /**
@@ -290,11 +295,14 @@ export async function bootRealApp(options: BootOptions = {}): Promise<RealApp> {
   const { NeoGraphService } = require('../../src/neo-graph/neo-graph.service');
   const { NeoVectorService } = require('../../src/neo-graph/neo-vector.service');
   const { NeoOntologyService } = require('../../src/ontologies/neo-ontology.service');
+  const { PrismaService } = require('../../src/prisma/prisma.service');
+  const { GraphCountReader } = require('../../src/ontologies/doctor/graph-count-reader.service');
+  const { graphCountsOfPostgres } = require('./doctor-pg.helper');
   const { GoogleOAuthGuard } = require('../../src/auth/guards/google-oauth.guard');
   const { FASTIFY_LOGGER_OPTIONS } = require('../../src/common/logger/redact-url');
   /* eslint-enable @typescript-eslint/no-var-requires */
 
-  const session = { run: jest.fn(), close: jest.fn(), executeRead: jest.fn(), executeWrite: jest.fn() };
+  const session = { run: jest.fn(), close: jest.fn().mockResolvedValue(undefined), executeRead: jest.fn(), executeWrite: jest.fn() };
   const builder = Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(NeoGraphService)
     .useValue({
@@ -310,6 +318,9 @@ export async function bootRealApp(options: BootOptions = {}): Promise<RealApp> {
     .useValue({ ensureVectorIndex: jest.fn().mockResolvedValue(undefined) })
     .overrideProvider(NeoOntologyService)
     .useValue({});
+  if (options.graphCounts !== 'neo4j') {
+    builder.overrideProvider(GraphCountReader).useFactory({ factory: graphCountsOfPostgres, inject: [PrismaService] });
+  }
   if (options.googleProfile) {
     const profile = options.googleProfile;
     builder.overrideGuard(GoogleOAuthGuard).useValue({

@@ -1,28 +1,48 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Delete, Get, HttpCode, HttpException, HttpStatus, Param, ParseUUIDPipe, Post, Put, Query, Res } from '@nestjs/common';
+import { ApiBody, ApiOperation, ApiParam, ApiProduces, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import type { FastifyReply } from 'fastify';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { DoctorAcknowledgementService } from './doctor-acknowledgement.service';
+import { DoctorExportService } from './doctor-export.service';
 import { DoctorReadService } from './doctor-read.service';
 import { DoctorRunService } from './doctor-run.service';
 import { DoctorScheduleService } from './doctor-schedule.service';
-import { AcknowledgeFindingDto, DoctorFindingsQueryDto, DoctorRunsQueryDto, DoctorScheduleDto, StartDoctorRunDto } from './dto/doctor.dto';
+import {
+  AcknowledgeFindingDto,
+  DOCTOR_EXPORT_FORMATS,
+  DoctorExportQueryDto,
+  DoctorFindingsQueryDto,
+  DoctorRunsQueryDto,
+  DoctorScheduleDto,
+  StartDoctorRunDto,
+} from './dto/doctor.dto';
+
+/** Exports per user per window (in memory, per process). */
+export const DOCTOR_EXPORT_RATE_LIMIT = 20;
+export const DOCTOR_EXPORT_RATE_WINDOW_MS = 60 * 1000;
 
 /**
  * The Ontology Doctor (OD.6, #574): start a check-up, follow it, read its
- * findings, acknowledge them (OD.11, #579) and set the schedule (OD.13, #581).
- * Every read needs `ontologies:read`; the other routes need
- * `ontologies:write`. A check-up changes nothing but its own report.
+ * findings, acknowledge them (OD.11, #579), schedule check-ups (OD.13) and
+ * download a report (OD.12). Every read needs
+ * `ontologies:read`; the other routes need `ontologies:write`. A check-up
+ * changes nothing but its own report.
  */
 @ApiTags('Ontology Doctor')
 @Controller('ontologies/:id/doctor')
 export class DoctorController {
+  /** 20 exports per user per minute. */
+  readonly exportLimiter = new InMemoryRateLimiter(DOCTOR_EXPORT_RATE_LIMIT, DOCTOR_EXPORT_RATE_WINDOW_MS);
+
   constructor(
     private readonly runs: DoctorRunService,
     private readonly read: DoctorReadService,
     private readonly schedule: DoctorScheduleService,
+    private readonly exports: DoctorExportService,
     private readonly acknowledgements: DoctorAcknowledgementService,
   ) {}
 
@@ -31,7 +51,7 @@ export class DoctorController {
   @ApiOperation({
     summary: 'The latest check-up of an ontology and the one in progress',
     description:
-      '`{ enabled, latest, previousFailure, live, nextRunAt }`. `latest` is the latest completed run; `previousFailure` is set when the newest ended run failed after it; `live` is the queued or running one; `nextRunAt` is the next scheduled check-up, or null. The verdict and counts of `latest` leave out the findings acknowledged now. Requires ontologies:read.',
+      '`{ enabled, latest, previousFailure, live, nextRunAt }`. `latest` is the latest completed run; `previousFailure` (`{ runId, tier, errorCode, finishedAt }`) is set when the newest ended run failed after it; `live` is the queued or running one; `nextRunAt` is the next scheduled check-up, or null. The verdict and counts of `latest` leave out the findings acknowledged now. Requires ontologies:read.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'The overview' })
@@ -79,12 +99,12 @@ export class DoctorController {
   @ApiOperation({
     summary: 'Start a check-up',
     description:
-      'Runs in the background: poll GET /api/ontologies/{id}/doctor/runs/{runId} until the status is completed, failed or cancelled. The quick check-up reads the catalog of the warehouse and stored state; it runs no query on warehouse data and changes nothing. One run per ontology at a time. Requires ontologies:write. Audited as ontology.doctor_run_started and ontology.doctor_run_completed.',
+      'Runs in the background: poll GET /api/ontologies/{id}/doctor/runs/{runId} until the status is completed, failed or cancelled. The quick check-up reads the catalog of the warehouse and stored state and runs no query on warehouse data. The full examination (tier full) does the same, then proves the relationships and dry-runs the metrics and active verified queries with read-only queries on the warehouse. Neither changes anything. One run per ontology at a time. Requires ontologies:write. Audited as ontology.doctor_run_started and ontology.doctor_run_completed.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiBody({ required: false, schema: { type: 'object', properties: { tier: { type: 'string', enum: ['quick', 'full'], default: 'quick' } } } })
   @ApiResponse({ status: 202, description: '`{ runId, status: "queued" }`' })
-  @ApiResponse({ status: 400, description: 'Invalid body, or TIER_NOT_AVAILABLE: the full examination is not available yet' })
+  @ApiResponse({ status: 400, description: 'Invalid body' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write, or DOCTOR_DISABLED: switched off in system settings' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse({ status: 409, description: 'DOCTOR_RUNNING: a check-up of this ontology is live; ONTOLOGY_BUILDING: its graph is being built' })
@@ -185,6 +205,44 @@ export class DoctorController {
     @CurrentUser() user: RequestUser,
   ) {
     return this.read.getFinding(id, runId, findingId, user);
+  }
+
+  @Get('runs/:runId/export')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @ApiOperation({
+    summary: 'Download a completed check-up as JSON or Markdown',
+    description:
+      'json: the versioned document `knecta.doctor.report/v1` (docs/specs/schemas/doctor-report-v1.schema.json) with every finding, folded ones included. md: the same report as text, by business concept. Sent as an attachment, not in the { data } envelope. It holds names, codes and counts only: no data value, question text or expression; a verified query is named by its id and a grant template keeps its `<role>` placeholder. 20 exports per user per minute. Requires ontologies:read. Audited as ontology.doctor_exported (run id, format, finding count).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'runId', type: String, format: 'uuid' })
+  @ApiQuery({ name: 'format', required: false, enum: DOCTOR_EXPORT_FORMATS, description: 'Default json' })
+  @ApiProduces('application/json', 'text/markdown')
+  @ApiResponse({ status: 200, description: 'The file' })
+  @ApiResponse({ status: 400, description: 'Unknown format' })
+  @ApiResponse({ status: 403, description: 'Missing ontologies:read' })
+  @ApiResponse({ status: 404, description: 'Run not found' })
+  @ApiResponse({ status: 409, description: 'DOCTOR_NOT_COMPLETED: the run is live, failed or was cancelled, so it has no result' })
+  @ApiResponse({ status: 429, description: 'Too many exports (TOO_MANY_REQUESTS); Retry-After says when to try again' })
+  async exportRun(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('runId', ParseUUIDPipe) runId: string,
+    @Query() query: DoctorExportQueryDto,
+    @CurrentUser('id') userId: string,
+    @Res() res: FastifyReply,
+  ) {
+    const limit = this.exportLimiter.hit(userId);
+    if (!limit.allowed) {
+      res.header('Retry-After', String(limit.retryAfterSeconds));
+      throw new HttpException({ code: 'TOO_MANY_REQUESTS', message: 'Too many exports; try again later' }, HttpStatus.TOO_MANY_REQUESTS);
+    }
+    const file = await this.exports.exportRun(id, runId, query.format, userId);
+    return res
+      .status(200)
+      .header('Content-Type', file.contentType)
+      .header('Content-Disposition', `attachment; filename="${file.filename}"`)
+      .header('Cache-Control', 'no-store')
+      .send(file.body);
   }
 
   @Put('acknowledgements/:fingerprint')

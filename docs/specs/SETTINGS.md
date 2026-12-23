@@ -571,7 +571,7 @@ The password policy and the lockout read the block through `PasswordSettingsServ
 
 ### Ontology Doctor (`ontologyDoctor`, epic #565)
 
-The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds the switches and limits of the Ontology Doctor, which checks an ontology against its warehouse, semantic model, business ontology and verified queries ([design record](../research/ontology-doctor.md), section 6.11). The quick check-up uses `enabled`, `quick.timeoutSeconds`, `retention.runsPerOntology` and `renameSuggestion.enabled`; the scheduler uses the `schedule` keys ([specification](ONTOLOGY-DOCTOR.md), section 9.1). The `full` keys are accepted and stored, and nothing reads them yet.
+The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds the switches and limits of the Ontology Doctor, which checks an ontology against its warehouse, semantic model, business ontology and verified queries ([design record](../research/ontology-doctor.md), section 6.11). The quick check-up uses `enabled`, `quick.timeoutSeconds`, `retention.runsPerOntology` and `renameSuggestion.enabled`; the scheduler uses the `schedule` keys ([specification](ONTOLOGY-DOCTOR.md), section 11.1); a full examination uses the `full` keys. An administrator edits the block in Administration > Ontology Doctor (`/admin/settings/ontology-doctor`).
 
 | Key | Default | Range | Meaning |
 |-----|---------|-------|---------|
@@ -587,7 +587,7 @@ The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsS
 | `full.maxVerifiedQueries` | `200` | integer 1-2000 | Most verified queries one full examination dry-runs |
 | `full.concurrency` | `2` | integer 1-8 | Warehouse checks run at once in a full examination |
 | `full.orphanWarnPercent` | `1` | 0.1-50 (percent) | Share of from-side rows with no match at or above which a relationship is reported |
-| `retention.runsPerOntology` | `200` | integer 10-5000 | Check-ups kept per ontology |
+| `retention.runsPerOntology` | `200` | integer 10-5000 | Check-ups kept per ontology; the latest completed full examination is always kept |
 | `renameSuggestion.enabled` | `true` | boolean | Suggest the likely new name of a missing column |
 
 - Every key has a default, so stored settings without the block keep working. `GET /api/system-settings` always returns the block filled with defaults; an invalid stored block is read as all defaults (`resolveOntologyDoctorSettings`).

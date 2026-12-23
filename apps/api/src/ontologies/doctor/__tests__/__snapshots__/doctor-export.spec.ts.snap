@@ -1,0 +1,64 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`doctor report Markdown matches the snapshot of the mock scenario 1`] = `
+"# Diagnosis of Commercial operations
+
+**Needs treatment: 1 breaking problem found, 1 business concept affected**
+
+Questions that depend on it will fail or be refused until it is treated.
+
+- Checked: 2026-12-20 08:30 UTC (quick check-up, started by hand, 4 seconds)
+- Findings: 1 breaking, 1 inconclusive
+- Ontology: \`99999999-9999-4999-8999-999999999999\`
+- Check-up: \`22222222-2222-4222-8222-222222222222\`
+
+## What was examined
+
+| Layer | Result | Details |
+| --- | --- | --- |
+| Source warehouse | 2 findings | 1 breaking, 1 inconclusive. 5 tables checked. |
+| Semantic model | No problems | 5 elements checked. |
+| Business ontology | No problems | 5 concepts checked. |
+| Verified queries | No problems | 5 active queries checked. |
+
+## Findings
+
+### Customer
+
+#### Breaking: Column customers.region_code no longer exists
+
+The model uses it and the warehouse no longer has it. The same table has a column of a matching type that the model does not use, region_id: likely a rename.
+
+- Layer: Source warehouse
+- Affects: 1 metric, 1 verified query
+  - Metrics: Revenue by region
+  - Verified queries: 11111111-1111-4111-8111-111111111111
+- Recommended treatment: If the column was renamed, point the field region_code at region_id. It is a suggestion; you confirm it.
+- Other option: Remove the field region_code from the model, or change the column behind it.
+- Explains 1 other finding:
+  - A verified query will fail (\`11111111-1111-4111-8111-111111111111\`)
+- First seen: 2026-12-20
+- Code: \`column_removed\`
+
+### Whole ontology
+
+#### Inconclusive: Table warehouse.finance.invoices could not be read
+
+Permission was denied for the Knecta warehouse role. Nothing that depends on it was checked, so it is not reported as healthy.
+
+- Layer: Source warehouse
+- Affects: Nothing else
+- Recommended treatment: Ask the warehouse administrator to grant read access, then run the check-up again. Replace \\<role\\> in the statement with the role Knecta uses.
+
+  \`\`\`text
+  GRANT SELECT ON "finance"."invoices" TO <role>;
+  \`\`\`
+
+- First seen: 2026-12-20
+- Code: \`table_unreadable\`
+
+---
+
+This report holds names, codes and counts only. It holds no data values and no question text.
+"
+`;

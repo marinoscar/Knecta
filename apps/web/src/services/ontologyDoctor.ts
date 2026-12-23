@@ -152,7 +152,10 @@ export interface DoctorFinding {
   carriedFromCheckedAt: string | null;
   treatment: Treatment;
   firstSeenAt: string;
-  acknowledged: { until: string; byUserId: string } | null;
+  /** In force now, on a finding of the latest completed run; `byUserId` is null once that user was deleted. */
+  acknowledged: { until: string; byUserId: string | null } | null;
+  /** The completed run before this one does not have it. */
+  isNew?: boolean;
   /** Findings this one explains; they are not listed on their own. */
   foldedCount: number;
 }
@@ -168,7 +171,8 @@ export interface DoctorRunSummary {
   counts: DoctorCounts;
   layers: DoctorLayerSummary[];
   errorCode: string | null;
-  startedBy: { id: string; name: string } | null;
+  /** `{ id: null, name: "Schedule" }` for a scheduled run; null for another automatic run, and once the person was deleted. */
+  startedBy: { id: string | null; name: string } | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -196,7 +200,7 @@ export interface DoctorOverview {
   /** The latest completed run. */
   latest: DoctorRunSummary | null;
   /** The newest ended run, when it failed after `latest`. */
-  previousFailure: { runId: string; errorCode: string | null; finishedAt: string | null } | null;
+  previousFailure: { runId: string; tier?: DoctorTier; errorCode: string | null; finishedAt: string | null } | null;
   live: DoctorLiveRun | null;
   nextRunAt?: string | null;
 }
@@ -280,13 +284,57 @@ export function getDoctorFinding(ontologyId: string, runId: string, findingId: s
   return api.get<DoctorFindingDetailResponse>(`${base(ontologyId)}/runs/${runId}/findings/${findingId}`);
 }
 
+/** Leaves a finding of the latest completed run out of the verdict and the counts for 1 to 30 days. */
+export function acknowledgeDoctorFinding(ontologyId: string, fingerprint: string, days: number): Promise<{ fingerprint: string; until: string }> {
+  return api.put<{ fingerprint: string; until: string }>(`${base(ontologyId)}/acknowledgements/${encodeURIComponent(fingerprint)}`, { days });
+}
+
+export function removeDoctorAcknowledgement(ontologyId: string, fingerprint: string): Promise<void> {
+  return api.delete<void>(`${base(ontologyId)}/acknowledgements/${encodeURIComponent(fingerprint)}`);
+}
+
+/** Words for an acknowledgement that could not be changed. */
+export function acknowledgementErrorMessage(err: unknown): string {
+  if (err instanceof ApiError && err.status === 404) return 'The latest check-up no longer lists this finding.';
+  return err instanceof Error ? err.message : 'The acknowledgement could not be changed.';
+}
+
+/** The check-ups of one ontology that start by themselves (OD.13). */
+export interface DoctorScheduleSwitches {
+  quickEnabled: boolean;
+  fullEnabled: boolean;
+  onChangeEnabled: boolean;
+  emailEnabled: boolean;
+}
+
+export interface DoctorSchedule extends DoctorScheduleSwitches {
+  /** Whether this deployment can send email. */
+  emailAvailable: boolean;
+  /** `HH:mm` in UTC, a system setting: the same for every ontology. */
+  quickTimeUtc: string;
+  /** 0 is Sunday, in UTC. */
+  fullWeekday: number;
+  fullTimeUtc: string;
+  /** null: none is planned. */
+  nextQuickAt: string | null;
+  nextFullAt: string | null;
+}
+
+export function getDoctorSchedule(ontologyId: string): Promise<DoctorSchedule> {
+  return api.get<DoctorSchedule>(`${base(ontologyId)}/schedule`);
+}
+
+/** Takes all four switches. */
+export function putDoctorSchedule(ontologyId: string, switches: DoctorScheduleSwitches): Promise<DoctorSchedule> {
+  return api.put<DoctorSchedule>(`${base(ontologyId)}/schedule`, switches);
+}
+
 /** Words for a run that could not be started or cancelled, by the API's code. */
 export function doctorErrorMessage(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.code === 'DOCTOR_RUNNING') return 'A check-up of this ontology is already running.';
     if (err.code === 'ONTOLOGY_BUILDING') return 'The ontology is being built. Run the check-up when it is ready.';
     if (err.code === 'DOCTOR_DISABLED') return 'The Doctor is switched off in Administration.';
-    if (err.code === 'TIER_NOT_AVAILABLE') return 'The full examination is not available yet.';
     if (err.code === 'DOCTOR_NOT_LIVE') return 'This check-up has already ended.';
   }
   return err instanceof Error ? err.message : 'The check-up could not be started.';

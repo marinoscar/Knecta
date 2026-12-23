@@ -17,6 +17,8 @@ import { createFreshDatabase, describeDoctorPg, dropDatabase, migrateDatabase, o
 
 const DB = 'od_579_doctor_ack';
 const WAREHOUSE_SQL = join(__dirname, '../src/benchmarks/packs/knecta-fixture/schema.sql');
+/** A login that may not read every table. */
+const READER = 'od_579_reader';
 const MISSING_ID = '00000000-0000-4000-8000-000000000000';
 const UNKNOWN_FINGERPRINT = 'a'.repeat(64);
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -289,6 +291,53 @@ describeDoctorPg('Ontology Doctor acknowledgements on PostgreSQL (OD.11, #579)',
 
       expect(await everywhere(runId)).toMatchObject({ verdict: 'needs_attention', counts: zero });
       expect((await runData(runId)).layers[3]).toMatchObject({ status: expect.any(String), notes: ['queries_sql_unread:1'] });
+    });
+
+    it('still needs attention when the connection that cannot be opened is acknowledged', async () => {
+      await prisma.dataConnection.update({ where: { id: connectionId }, data: { port: 1 } });
+      try {
+        const runId = await check();
+        const { items } = await findings(runId);
+        expect(items.map((f: any) => [f.code, f.severity])).toEqual([['connection_unavailable', 'inconclusive']]);
+        expect(await everywhere(runId)).toMatchObject({ verdict: 'needs_attention', counts: counts({ inconclusive: 1 }) });
+
+        await ack(items[0].fingerprint);
+
+        expect(await everywhere(runId)).toMatchObject({ verdict: 'needs_attention', counts: zero, openFindings: [zero, zero, zero, zero] });
+        expect((await findings(runId)).items[0].acknowledged).not.toBeNull();
+      } finally {
+        await prisma.dataConnection.update({ where: { id: connectionId }, data: { port: pgSettings.port } });
+      }
+    });
+
+    it('still needs attention when a table that cannot be read is acknowledged', async () => {
+      const { encrypt, getEncryptionKey } = require('../src/common/utils/encryption.util');
+      const signInAs = (username: string, password: string) =>
+        prisma.dataConnection.update({
+          where: { id: connectionId },
+          data: { username, encryptedCredential: encrypt(password, getEncryptionKey()) },
+        });
+      await warehouse(`DROP ROLE IF EXISTS ${READER}`);
+      await warehouse(`CREATE ROLE ${READER} LOGIN PASSWORD '${READER}'`);
+      try {
+        await warehouse(`GRANT USAGE ON SCHEMA knecta_bench TO ${READER}`);
+        await warehouse(`GRANT SELECT ON ALL TABLES IN SCHEMA knecta_bench TO ${READER}`);
+        await warehouse(`REVOKE SELECT ON knecta_bench.product_promotions FROM ${READER}`);
+        await signInAs(READER, READER);
+        const runId = await check();
+        const { items } = await findings(runId);
+        expect(items.map((f: any) => [f.code, f.severity])).toEqual([['table_unreadable', 'inconclusive']]);
+        // No note: the finding alone says what was not checked
+        expect((await runData(runId)).layers.flatMap((l: any) => l.notes ?? [])).toEqual([]);
+
+        await ack(items[0].fingerprint);
+
+        expect(await everywhere(runId)).toMatchObject({ verdict: 'needs_attention', counts: zero, openFindings: [zero, zero, zero, zero] });
+      } finally {
+        await signInAs(pgSettings.user, pgSettings.password);
+        await warehouse(`DROP OWNED BY ${READER}`);
+        await warehouse(`DROP ROLE ${READER}`);
+      }
     });
 
     it('changes no stored run or finding', async () => {

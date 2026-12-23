@@ -54,3 +54,8 @@ export type DoctorFindingsQuery = z.infer<typeof doctorFindingsQuerySchema>;
 
 export const acknowledgeFindingSchema = z.object({ days: z.number().int().min(1).max(30) });
 export class AcknowledgeFindingDto extends createZodDto(acknowledgeFindingSchema) {}
+
+export const DOCTOR_EXPORT_FORMATS = ['json', 'md'] as const;
+export type DoctorExportFormat = (typeof DOCTOR_EXPORT_FORMATS)[number];
+export const doctorExportQuerySchema = z.object({ format: z.enum(DOCTOR_EXPORT_FORMATS).default('json') });
+export class DoctorExportQueryDto extends createZodDto(doctorExportQuerySchema) {}

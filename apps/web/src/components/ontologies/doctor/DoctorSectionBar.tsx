@@ -13,15 +13,24 @@ export function parseDoctorView(value: string | null): DoctorView {
   return (DOCTOR_VIEWS as readonly string[]).includes(value ?? '') ? (value as DoctorView) : 'diagnosis';
 }
 
+export interface DoctorSectionBarProps {
+  ontologyId: string;
+  view: DoctorView;
+  /** The past check-up on screen, when it is not the latest. */
+  pastRunId?: string | null;
+}
+
 /** The sections of the Doctor tab, each with its own address. */
-export function DoctorSectionBar({ ontologyId, view }: { ontologyId: string; view: DoctorView }) {
+export function DoctorSectionBar({ ontologyId, view, pastRunId = null }: DoctorSectionBarProps) {
+  // Export takes the check-up on screen, and leads back to it. Any other section is about all of them or the latest.
+  const runOf = (v: DoctorView) => (v === 'export' || (v === 'diagnosis' && view === 'export') ? pastRunId : null);
   return (
     <Box component="nav" aria-label="Doctor sections" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
       {DOCTOR_VIEWS.map((v) => (
         <Button
           key={v}
           component={RouterLink}
-          to={doctorPath(ontologyId, { view: v === 'diagnosis' ? null : v })}
+          to={doctorPath(ontologyId, { view: v === 'diagnosis' ? null : v, run: runOf(v) })}
           replace
           variant={v === view ? 'contained' : 'outlined'}
           disableElevation

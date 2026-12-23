@@ -27,12 +27,28 @@ export function mergeAffects(all: readonly Affects[]): Affects {
  * `inconclusive` when something in it could not be checked (`incomplete`, or an
  * inconclusive finding); `info` findings alone leave it `ok`.
  */
-function layerStatus(findings: readonly RawFinding[], incomplete: boolean): DoctorLayerStatus {
+export function layerStatus(findings: readonly RawFinding[], incomplete: boolean): DoctorLayerStatus {
   if (findings.some((f) => f.severity === 'breaking' || f.severity === 'degraded')) return 'issues';
   return incomplete || findings.some((f) => f.severity === 'inconclusive') ? 'inconclusive' : 'ok';
 }
 
 const SEVERITIES: readonly DoctorSeverity[] = ['breaking', 'degraded', 'inconclusive', 'info'];
+
+const STATUSES: readonly DoctorLayerStatus[] = ['issues', 'inconclusive', 'ok', 'skipped'];
+
+/** Two results of one layer as one: the worse status, and the findings, notes and checked counts of both. */
+export function mergeCheckResults(a: DoctorCheckResult, b: DoctorCheckResult): DoctorCheckResult {
+  const notes = [...(a.layer.notes ?? []), ...(b.layer.notes ?? [])];
+  return {
+    findings: [...a.findings, ...b.findings],
+    layer: {
+      layer: a.layer.layer,
+      status: STATUSES[Math.min(STATUSES.indexOf(a.layer.status), STATUSES.indexOf(b.layer.status))],
+      checked: a.layer.checked + b.layer.checked,
+      ...(notes.length > 0 ? { notes } : {}),
+    },
+  };
+}
 
 /**
  * Findings in a stable order (code, then subject) with their layer summary. A

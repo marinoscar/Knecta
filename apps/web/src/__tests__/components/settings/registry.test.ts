@@ -121,7 +121,7 @@ describe('the app registries', () => {
   it('declare the admin groups and cards, every one under /admin/settings', () => {
     expect(titles(ADMIN_SECTIONS)).toEqual([
       ['People & access', ['Users', 'Allowlist', 'Authentication']],
-      ['AI', ['LLM providers', 'Agent configuration', 'Semantic models', 'Value index', 'Deep research', 'AI clients (MCP)', 'Benchmarks', 'Diagnostics']],
+      ['AI', ['LLM providers', 'Agent configuration', 'Semantic models', 'Ontology Doctor', 'Value index', 'Deep research', 'AI clients (MCP)', 'Benchmarks', 'Diagnostics']],
       ['Platform', ['Interface', 'Feature flags', 'Advanced (JSON)', 'About']],
     ]);
     expect(ADMIN_SECTIONS.flatMap((s) => s.cards).every((c) => c.path?.startsWith('/admin/settings/'))).toBe(true);

@@ -530,13 +530,14 @@ A verified query is created or changed only by a signed-in user with `ontologies
 
 ### Ontology Doctor
 Check-up of an ontology against its warehouse, semantic model, business ontology and verified queries; spec `docs/specs/ONTOLOGY-DOCTOR.md`.
-- `GET /api/ontologies/:id/doctor` - `{ enabled, latest, previousFailure, live, nextRunAt }` (`ontologies:read`; verdict and counts of the latest completed run leave out acknowledged findings, here and in the run routes)
+- `GET /api/ontologies/:id/doctor` - `{ enabled, latest, previousFailure, live, nextRunAt }` (`ontologies:read`; counts of the latest completed run leave out acknowledged findings, and its verdict ignores an acknowledged `breaking` or `degraded` one, here and in the run routes)
 - `GET|PUT /api/ontologies/:id/doctor/schedule` - The four check-up switches (`quickEnabled`, `fullEnabled`, `onChangeEnabled`, `emailEnabled`), the times (system settings, UTC), the next check-ups and `emailAvailable` (whether the email channel is enabled) (`ontologies:read`; `PUT` takes all four switches, `ontologies:write`, audited `ontology.doctor_schedule_changed`)
-- `POST /api/ontologies/:id/doctor/runs` - Start a quick check-up in the background (`ontologies:write`; 202; 400 `TIER_NOT_AVAILABLE`, 403 `DOCTOR_DISABLED`, 409 `DOCTOR_RUNNING`, `ONTOLOGY_BUILDING`; audited `ontology.doctor_run_started` and `_completed`, ids, codes and counts)
+- `POST /api/ontologies/:id/doctor/runs` - Start a check-up in the background: `{ tier?: quick|full }`, default `quick` (`ontologies:write`; 202; `full` also proves relationships and dry-runs metrics and active verified queries on the warehouse, read-only; a later quick check-up keeps its findings while the model is the same; 403 `DOCTOR_DISABLED`, 409 `DOCTOR_RUNNING`, `ONTOLOGY_BUILDING`; audited `ontology.doctor_run_started` and `_completed`, ids, codes and counts)
 - `GET /api/ontologies/:id/doctor/runs` and `.../runs/:runId` - Runs, newest first, and one run with progress (`ontologies:read`)
 - `POST /api/ontologies/:id/doctor/runs/:runId/cancel` - Cancel a live run (`ontologies:write`; 409 `DOCTOR_NOT_LIVE`)
 - `GET /api/ontologies/:id/doctor/runs/:runId/findings?severity=&layer=&concept=&acknowledged=&page=&pageSize=` - Findings not explained by another, worst first, with counts, concept groups, `acknowledged` and `isNew` (not in the previous completed run) (`ontologies:read`)
 - `GET /api/ontologies/:id/doctor/runs/:runId/findings/:findingId` - One finding with the findings folded under it and resolved names (`ontologies:read`)
+- `GET /api/ontologies/:id/doctor/runs/:runId/export?format=json|md` - Download a completed run as `knecta.doctor.report/v1` JSON (schema `docs/specs/schemas/doctor-report-v1.schema.json`) or Markdown (`ontologies:read`; attachment; 409 `DOCTOR_NOT_COMPLETED`; 20 per user per minute, 429; audited `ontology.doctor_exported`, run id, format and finding count)
 - `PUT /api/ontologies/:id/doctor/acknowledgements/:fingerprint` - Acknowledge a finding of the latest completed run `{ days }` (1-30; replaces an earlier one) (`ontologies:write`; 404 when that run lacks it; audited `ontology.doctor_finding_acknowledged`, fingerprint, code and days only)
 - `DELETE /api/ontologies/:id/doctor/acknowledgements/:fingerprint` - Remove it (`ontologies:write`; 204)
 
@@ -806,7 +807,7 @@ Read `docs/specs/ONTOLOGY.md` ("Business layer") before changing anything under 
 Read `docs/specs/ONTOLOGY-DOCTOR.md` before changing anything under `apps/api/src/ontologies/doctor/`. Epic #565 rests on these rules. Do not break them.
 
 - **The Doctor reads only.** It writes its runs, findings, acknowledgements and audit rows, never a semantic model, ontology, concept, mapping or verified query, and it never disables a verified query. No MCP tool reaches it.
-- **A check that cannot run is `inconclusive`, never healthy.** Acknowledging a finding does not hide a gap that no finding reports (`judgeRun`, `verdict.ts`).
+- **A check that cannot run is `inconclusive`, never healthy.** While any finding of a run, open, folded or acknowledged, is `inconclusive`, or a layer has a gap, the verdict is `needs_attention` at best (`judgeRun`, `verdict.ts`).
 - **A stored run is never rewritten.** An acknowledgement applies when the latest completed run is read, while it is in force.
 - **No model (LLM) call.**
 - **No values.** Findings, logs, audit rows and exports hold ids, names, codes, counts and timings only: never a data value, question text, SQL, description or expression.
@@ -814,6 +815,7 @@ Read `docs/specs/ONTOLOGY-DOCTOR.md` before changing anything under `apps/api/sr
 - **An email** is sent only by `DoctorAlertService`, once per active administrator, after a scheduled or triggered run with a breaking finding that the previous completed run lacks and nobody acknowledged. It holds the ontology name, a count and codes, goes through `NotificationsService`, and never blocks or fails a run.
 - **A write that raises a semantic model's `modelVersion`** calls `announceModelChange` (`apps/api/src/semantic-models/semantic-model-events.ts`) after its transaction. `semantic-models/` and `ontologies/` never import the Doctor: they emit events, and it listens. Outside it only `AppModule` and `home/` import it.
 - **A new finding code** goes into `FINDING_CATALOGUE` and into the catalogue of the spec, with its severity, evidence and treatment.
+- **The export is an allow-list** (`doctor-export.ts`): a new finding field, evidence key, reason or treatment parameter is left out until it is added there and to the schema. Within `v1` fields may be added; removing or renaming one needs `v2`. Finding sentences live in `finding-text.ts` and the web's `findingText.ts`: change both together.
 
 `apps/api/test/architecture/ontology-doctor.spec.ts` enforces the import boundaries.
 

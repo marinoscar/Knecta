@@ -8,8 +8,8 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { EmbeddingService } from '../../embedding/embedding.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
-import { isReadOnlyViolation, validateReadOnly } from '../../connections/drivers/read-only-sql';
-import { cosineSimilarity, sqlDialectForDatabaseType } from './verified-query-match';
+import { cosineSimilarity } from './verified-query-match';
+import { dryRunVerifiedQuery, type VerifiedQueryConnection } from './verified-query-dry-run';
 import type {
   CreateVerifiedQueryDto,
   UpdateVerifiedQueryDto,
@@ -21,9 +21,6 @@ import type {
   VerifiedQueryRevalidation,
   VerifiedQueryValidation,
 } from './verified-query.types';
-
-/** Longest validation error kept on a row and returned to the client. */
-const MAX_ERROR_LENGTH = 1000;
 
 /** Columns returned to clients: never the embedding. */
 const PUBLIC_SELECT = {
@@ -41,12 +38,6 @@ const PUBLIC_SELECT = {
   updatedAt: true,
   createdByUser: { select: { id: true, email: true, displayName: true } },
 } as const;
-
-interface OntologyConnection {
-  connectionId: string;
-  databaseName: string;
-  dbType: string;
-}
 
 /**
  * Verified question and SQL pairs per ontology (DA2.15).
@@ -348,33 +339,14 @@ export class VerifiedQueriesService {
 
   // ─── Validation ───────────────────────────────────────────────────────────
 
-  /**
-   * The read-only validator (DA2.3), then a warehouse dry run: the driver's
-   * `EXPLAIN` (or the engine's equivalent) through
-   * `DiscoveryService.validateQuery` (DA2.11). A driver that cannot dry-run
-   * reports `skipped`.
-   */
-  async runValidation(connection: OntologyConnection, sql: string): Promise<VerifiedQueryValidation> {
-    try {
-      validateReadOnly(sql, { dialect: sqlDialectForDatabaseType(connection.dbType) });
-    } catch (error) {
-      if (isReadOnlyViolation(error)) return { ok: false, stage: 'read_only', error: error.message };
-      return { ok: false, stage: 'read_only', error: clip(errorText(error)) };
-    }
-
-    try {
-      const { data } = await this.discoveryService.validateQuery(connection.connectionId, sql, connection.databaseName);
-      if (data.ok) return { ok: true, stage: 'dry_run', method: 'explain', ...(data.skipped ? { skipped: true } : {}) };
-      return { ok: false, stage: 'dry_run', error: clip(data.error) };
-    } catch (error) {
-      if (isReadOnlyViolation(error)) return { ok: false, stage: 'read_only', error: error.message };
-      return { ok: false, stage: 'dry_run', error: clip(errorText(error)) };
-    }
+  /** The dry run of `dryRunVerifiedQuery`, without its classification: here any failure counts. */
+  async runValidation(connection: VerifiedQueryConnection, sql: string): Promise<VerifiedQueryValidation> {
+    return (await dryRunVerifiedQuery(this.discoveryService, connection, sql)).validation;
   }
 
   // ─── Helpers ──────────────────────────────────────────────────────────────
 
-  private async requireOntology(ontologyId: string): Promise<OntologyConnection> {
+  private async requireOntology(ontologyId: string): Promise<VerifiedQueryConnection> {
     const ontology = await this.prisma.ontology.findUnique({
       where: { id: ontologyId },
       select: {
@@ -422,8 +394,4 @@ export class VerifiedQueriesService {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function clip(text: string): string {
-  return text.length > MAX_ERROR_LENGTH ? `${text.slice(0, MAX_ERROR_LENGTH)}…` : text;
 }
