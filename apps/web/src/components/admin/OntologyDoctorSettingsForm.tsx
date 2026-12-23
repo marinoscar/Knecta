@@ -139,9 +139,11 @@ export function OntologyDoctorSettingsForm({ settings, onSave, disabled }: Ontol
   const [draft, setDraft] = useState(() => toDraft(current));
   const [saving, setSaving] = useState(false);
 
+  // By value: saving the other card of the page must not undo an edit here.
+  const stored = JSON.stringify(current);
   useEffect(() => {
-    setDraft(toDraft(withDoctorDefaults(settings)));
-  }, [settings]);
+    setDraft(toDraft(JSON.parse(stored) as OntologyDoctorSystemSettings));
+  }, [stored]);
 
   const patch = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p }));
   const setSchedule = (p: Partial<Draft['schedule']>) => setDraft((d) => ({ ...d, schedule: { ...d.schedule, ...p } }));

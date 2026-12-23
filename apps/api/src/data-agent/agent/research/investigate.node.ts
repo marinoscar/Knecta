@@ -3,6 +3,7 @@ import { llmTimeoutMessage } from '../utils/activity';
 import type { DataAgentGraphDeps } from '../graph';
 import { resolveGraphModels } from '../phase-models';
 import { FULL_QUERY_ROW_CAP } from '../utils/result-caveats';
+import { SOURCE_CHANGED } from '../utils/source-changes';
 import { ResearchBudget, emitResearchActivity, runInSubQuestion, type BudgetCounter } from './budget';
 import {
   buildDependencyContext,
@@ -424,6 +425,15 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         // DA4.15: the statements that ran, for metadata.executedQueries
         executedQueries: result.executedQueries ?? [],
       });
+      if (result.cannotAnswer?.reason === SOURCE_CHANGED) {
+        // OD.17: it needs an element that changed in the source. An earlier step's rows are no answer, and nothing is combined instead
+        raw.outcome = 'not_answerable';
+        raw.reason = SOURCE_CHANGED;
+        raw.resultData = {};
+        raw.truncated = false;
+        raw.durationMs = Date.now() - sqStarted;
+        return raw;
+      }
       const hasResult = result.stepResults.some((s) => !!s.sqlResult);
       if (hasResult) raw.engine = 'warehouse';
       const stepError = result.stepResults.find((s) => s.error)?.error;

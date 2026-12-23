@@ -1052,6 +1052,8 @@ const systemSettings = {
     llm: { callTimeoutSeconds: 120 },
     // DIAG.3/DIAG.5 (#517, #519): diagnostics downloads and how long model traces are kept
     diagnostics: { enabled: true, retentionDays: 90 },
+    // "Answers of the Data Agent" on the Ontology Doctor card (OD.17, #585), as the API defaults it.
+    guards: { sourceChanges: { enabled: false, maxAgeHours: 48 } },
   },
   mcp: { enabled: true, allowDynamicRegistration: true, acceptClientMetadataDocuments: true, redirectHostAllowlist: ['chatgpt.com', 'claude.ai'], sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 120 },
   updatedAt: ago(60 * 24), updatedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, version: 7,

@@ -181,8 +181,6 @@ The last two come from a stored failed check on an element that is in the model 
 
 Proof counts are `fromRows`, `fromDistinct`, `matchedDistinct`, `orphanRows`, `orphanPercent`, `toKeyRows`, `toKeyDistinct`, `otherColumnMatchPercent` and `comparedAsText`, as far as the proof got.
 
-`doctor.types.ts` also declares `graph_out_of_sync` and `graph_unreachable`, which no check raises.
-
 ## 5. Settings
 
 Block `ontologyDoctor` of system settings ([SETTINGS.md](SETTINGS.md)). A run reads it once, at its start. The keys in use:
@@ -370,6 +368,8 @@ In the answer of `GET /doctor`, `previousFailure` is `{ runId, tier, errorCode, 
 | `DOCTOR_NOT_COMPLETED` | 409 | Export of a run that is live, failed or was cancelled |
 | `TOO_MANY_REQUESTS` | 429 | More than 20 exports by one user in a minute; `Retry-After` says when to try again |
 
+**The Data Agent** reads the diagnosis in code, not through a route: `DoctorReadService.openBreakingSubjects(ontologyId)` returns the datasets, fields, source columns, relationships and metrics that the breaking findings of the latest completed run name, as subject or as affected, acknowledged or not, with the finding code, the run and its end time. The source changes guard uses it ([DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166), `dataAgent.guards.sourceChanges`, off by default). Of the full examination it has a relationship whose proof joined no row (`relationship_proof_failed`, `join_empty`) and a metric whose formula does not run (`metric_dry_run_failed`), also when a quick check-up kept them (section 8). Degraded and inconclusive findings are not in it, and neither are those about concepts, verified queries, the ontology itself or its graph (`graph_*`). No MCP tool reads the diagnosis.
+
 ## 14. Audit and observability
 
 | Action | Meta |
@@ -421,6 +421,7 @@ A new finding field, evidence key, reason, note or parameter is not exported unt
 - A date key usually ends as `no_decoy_columns`: the target has no other column to compare with. The relationship is then `inconclusive`, and the ontology is not `healthy`.
 - A statement that is running when a run stops is left behind; its result is not used.
 - A stage that does not watch the abort signal is left behind after a cancel or timeout; it can no longer write.
+- The Data Agent's source changes guard follows the latest completed run, so it keeps refusing an element that was fixed until the next check-up. A finding kept from a full examination counts with the time of the quick check-up that kept it, not with its own: data that was corrected without a model change is refused until the next full examination.
 
 ## Web
 
@@ -467,9 +468,18 @@ From top to bottom (`DoctorFindingDetail.tsx`):
 
 1. **Header**: severity, concepts, domain, layer, first seen, the title, the question of a verified query, and the date of the full examination for a carried result.
 2. **What changed in the source** (`sourceChanges` in `findingImpact.ts`), for warehouse findings about tables and columns: what is removed, changed, new or not readable. A possible rename is a suggestion. When none was looked for, the finding's sentence stands there.
-3. **What it affects, layer by layer** (`impactOf`): the elements of `affects`, each linked to its screen, with the findings this one explains on their rows. Lists start with 20 entries.
+3. **What it affects, layer by layer** (`impactOf`): the elements of `affects`, each linked to its screen, with the findings this one explains on their rows. Lists start with 20 entries. A last row **Data Agent, until treated** is shown where the next paragraph says.
 4. **Recommended treatment** (`treatmentSteps.ts`): numbered steps from the action to the check-up that confirms it, then **Other options**.
 5. On the latest check-up, the acknowledgement card ([History and acknowledging](#history-and-acknowledging)).
+
+**Data Agent, until treated** (OD.17, `DoctorAnswersUntilTreated.tsx`). The row is on a finding that is `breaking`, belongs to the latest completed check-up (the only one the guard follows) and whose subject is a table, column, dataset, field, relationship or metric that names an element, itself or in `affects`. A finding about a verified query, a concept or the whole ontology never has the row. Its words depend on `dataAgent.guards.sourceChanges`, which the page reads from `GET /api/system-settings` only for a reader with `system_settings:read`:
+
+| Known to the reader | The row says |
+|---|---|
+| On, check-up within `maxAgeHours` | A question that needs this is not answered, and the Data Agent says why; it does not answer from other data |
+| On, check-up older than `maxAgeHours` | The check-up is not used, so such a question may fail or give a wrong answer |
+| Off | The Data Agent does not check this, with a link to the switch |
+| Not known (no permission, or the read failed) | Both cases, without saying which applies |
 
 **Permissions.** The page needs `ontologies:read`. Links to model elements need `semantic_models:read`; without it the names stay as text. Each step needs the permission of its action (table below) and otherwise says who can do it. A grant statement is copied, not shown; only the `<role>` template is shown, when the clipboard is unavailable.
 
@@ -585,6 +595,8 @@ Administration → **Ontology Doctor** (`/admin/settings/ontology-doctor`, `Onto
 - **Full examination:** its time limit, warehouse checks at once, most relationships, metrics and verified queries, and the share of rows without a match to report.
 
 A number out of range is marked and blocks saving.
+
+A second card, **Answers of the Data Agent** (`SourceChangesGuardForm.tsx`, OD.17), edits `dataAgent.guards.sourceChanges`: the switch (default off, until it has been measured) and the hours a check-up is used for (1 to 720, default 48). It has its own **Save** button, which sends only that guard; the API merges guards one by one, so the others keep their values.
 
 ### Permissions
 

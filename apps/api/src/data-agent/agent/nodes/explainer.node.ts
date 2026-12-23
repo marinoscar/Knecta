@@ -8,7 +8,8 @@ import { SandboxService } from '../../../sandbox/sandbox.service';
 import { extractTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
-import { buildResultCaveats, buildAnswerCheckCaveats, businessTermsCaveats, joinCheckCaveats, metricConformanceCaveats, sqlAnalysisReasonText } from '../utils/result-caveats';
+import { buildResultCaveats, buildAnswerCheckCaveats, businessTermsCaveats, joinCheckCaveats, metricConformanceCaveats, sourceChangesCaveats, sqlAnalysisReasonText } from '../utils/result-caveats';
+import { SOURCE_CHANGED, sourceChangedText, type SourceChangeGuard } from '../utils/source-changes';
 import { buildDataLineage } from '../sql/sql-lineage';
 import { buildEvidence, conformanceEvidenceCheck, executedStatements, metricConformanceOutcome, metricUsage } from '../evidence/build-evidence';
 import { METRIC_CONFORMANCE_CHECK } from '../verification/metric-conformance-check';
@@ -37,6 +38,8 @@ export interface ExplainerGuardOptions {
   metricConformance?: boolean;
   /** `dataAgent.evidence.inPrompt` (DA4.4): the "Definitions used" block in the data-answer prompt */
   evidenceInPrompt?: boolean;
+  /** Source changes guard (OD.17), for the refusal's caveat; absent when it is off */
+  sourceChanges?: SourceChangeGuard | null;
 }
 
 export function createExplainerNode(
@@ -173,6 +176,25 @@ export function createExplainerNode(
           narrative,
           dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
           caveats: ['No query could be generated for this question; no data was queried.'],
+          charts: [],
+        };
+        emit({ type: 'phase_artifact', phase: 'explainer', artifact: output });
+        emit({ type: 'text', content: narrative });
+        emit({ type: 'phase_complete', phase: 'explainer' });
+        return {
+          explainerOutput: output,
+          currentPhase: 'explainer',
+          tokensUsed: { prompt: 0, completion: 0, total: 0 },
+        };
+      }
+
+      // Source changes guard (OD.17): written in code, no LLM call; the caveat is added with the guard's outcome
+      if (state.cannotAnswer?.reason === SOURCE_CHANGED) {
+        const narrative = state.cannotAnswer.detail ?? sourceChangedText([]);
+        const output: ExplainerOutput = {
+          narrative,
+          dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
+          caveats: sourceChangesCaveats(guardOptions.sourceChanges?.outcome()),
           charts: [],
         };
         emit({ type: 'phase_artifact', phase: 'explainer', artifact: output });

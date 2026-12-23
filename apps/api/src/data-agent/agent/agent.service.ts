@@ -9,6 +9,9 @@ import { buildDataAgentGraph } from './graph';
 import { semanticContextFromPack } from './utils/semantic-context-from-pack';
 import { createWebSearchTool } from './tools';
 import { DataAgentMessageMetadata, DiscoveryResult, JoinPlanArtifact, RoutingInfo, ConceptCoverageInfo } from './types';
+import { SOURCE_CHANGED, SourceChangeGuard } from './utils/source-changes';
+import { sourceChangesCaveats } from './utils/result-caveats';
+import { DoctorReadService } from '../../ontologies/doctor/doctor-read.service';
 import { DataAgentTracer } from './utils/data-agent-tracer';
 import type { SemanticContext } from './prompts/metrics.prompt';
 import { GroundingService } from '../../ontologies/grounding/grounding.service';
@@ -157,6 +160,8 @@ export class DataAgentAgentService {
     @Optional() private readonly businessSlicesService?: BusinessSlicesService,
     @Optional() private readonly businessSearchService?: BusinessSearchService,
     @Optional() researchRuns?: ResearchRunRegistry,
+    // Source changes guard (OD.17): the only thing the agent reads of the Ontology Doctor
+    @Optional() private readonly doctorReadService?: DoctorReadService,
   ) {
     this.researchRuns = researchRuns ?? new ResearchRunRegistry();
     this.answerVersions = new AnswerVersionReader(prisma, businessReadService);
@@ -424,6 +429,7 @@ export class DataAgentAgentService {
       return;
     }
 
+    const sourceChanges = this.sourceChangeGuard(ontology.id, agentSettings.guards);
     const graph = buildDataAgentGraph({
       llm: phaseModels.default,
       structuredLlm: phaseModels.default,
@@ -448,6 +454,7 @@ export class DataAgentAgentService {
       // "Definitions used" block in the Explainer prompt (DA4.4)
       evidenceInPrompt: agentSettings.evidenceInPrompt,
       sqlErrors,
+      ...(sourceChanges ? { sourceChanges } : {}),
     });
 
     // A failed run's metadata: its activity, then its diagnostics
@@ -581,6 +588,8 @@ export class DataAgentAgentService {
         ...(finalState.stepResults ?? []).map((r: { repairedSql?: string }) => r.repairedSql),
       ]);
 
+      const sourceChangesOutcome = sourceChanges?.outcome() ?? null;
+      const caveats = [...new Set([...(explainerOutput?.caveats ?? []), ...sourceChangesCaveats(sourceChangesOutcome)])];
       const metadata: DataAgentMessageMetadata = {
         toolCalls: finalState.toolCalls || [],
         tokensUsed: finalState.tokensUsed || { prompt: 0, completion: 0, total: 0 },
@@ -595,7 +604,7 @@ export class DataAgentAgentService {
               checks: finalState.verificationReport.checks,
             }
           : undefined,
-        caveats: explainerOutput?.caveats?.length ? explainerOutput.caveats : undefined,
+        caveats: caveats.length ? caveats : undefined,
         dataLineage: explainerOutput?.dataLineage || undefined,
         cannotAnswer: finalState.cannotAnswer || undefined,
         ...(fanOutSummary(finalState.joinPlan) ? { fanOut: fanOutSummary(finalState.joinPlan) } : {}),
@@ -614,7 +623,14 @@ export class DataAgentAgentService {
         ...(explainerOutput?.evidence
           ? { evidence: explainerOutput.evidence }
           : {}),
-        ...(explainerOutput?.metricConformance ? { guards: { metricConformance: explainerOutput.metricConformance } } : {}),
+        ...(explainerOutput?.metricConformance || sourceChangesOutcome
+          ? {
+              guards: {
+                ...(explainerOutput?.metricConformance ? { metricConformance: explainerOutput.metricConformance } : {}),
+                ...(sourceChangesOutcome ? { sourceChanges: sourceChangesOutcome } : {}),
+              },
+            }
+          : {}),
         // Executed queries (DA4.20): every statement that ran, in run order (never logged)
         ...(finalState.executedQueries?.length ? { executedQueries: finalState.executedQueries } : {}),
         ...(contextPack.verifiedExamples?.length
@@ -828,6 +844,7 @@ export class DataAgentAgentService {
     }
 
     const limits = researchLimitsOf(agentSettings.research);
+    const sourceChanges = this.sourceChangeGuard(ctx.ontologyId, agentSettings.guards);
     // A failed run's metadata: its activity, then its diagnostics
     const withFailure = <M extends object>(metadata: M): M =>
       withDiagnostics(withActivity(metadata), 'failed', tracer.getTraces());
@@ -854,6 +871,7 @@ export class DataAgentAgentService {
           valueIndexDenyPatterns: agentSettings.valueIndexDenyPatterns,
           evidenceInPrompt: agentSettings.evidenceInPrompt,
           sqlErrors: ctx.sqlErrors,
+          ...(sourceChanges ? { sourceChanges } : {}),
         },
         limits,
         business: {
@@ -940,12 +958,24 @@ export class DataAgentAgentService {
 
       const report = run.report;
       const content = report?.report.answer ?? run.answer ?? '';
+      const sourceChangesOutcome = sourceChanges?.outcome() ?? null;
+      const caveats = [
+        ...new Set([...(report?.caveats.length ? report.caveats : run.scope.caveats), ...sourceChangesCaveats(sourceChangesOutcome)]),
+      ];
       const metadata: DataAgentMessageMetadata = {
         ...common,
         research: researchMeta,
         ...(report?.evidence ? { evidence: report.evidence } : {}),
-        ...(report?.caveats.length ? { caveats: report.caveats } : run.scope.caveats.length ? { caveats: run.scope.caveats } : {}),
-        ...(run.cannotAnswer ? { cannotAnswer: run.cannotAnswer } : {}),
+        ...(caveats.length ? { caveats } : {}),
+        ...(run.cannotAnswer
+          ? {
+              cannotAnswer:
+                sourceChanges && run.cannotAnswer.reason === SOURCE_CHANGED
+                  ? { ...run.cannotAnswer, changedElements: sourceChanges.changedElements() }
+                  : run.cannotAnswer,
+            }
+          : {}),
+        ...(sourceChangesOutcome ? { guards: { sourceChanges: sourceChangesOutcome } } : {}),
         ...(run.executedQueries.length ? { executedQueries: run.executedQueries } : {}),
         ...(report?.evidence?.datasets?.length ? { datasetsUsed: report.evidence.datasets } : {}),
       };
@@ -1120,6 +1150,20 @@ export class DataAgentAgentService {
       scopeOutcome: run.scope.outcome,
       budget: run.budget.snapshot(),
     };
+  }
+
+  /** The source changes guard of one answer (OD.17), or null when `dataAgent.guards.sourceChanges` is off: then nothing is read. */
+  private sourceChangeGuard(ontologyId: string, guards: GuardSettings): SourceChangeGuard | null {
+    if (!guards.sourceChanges?.enabled) return null;
+    return new SourceChangeGuard({
+      ontologyId,
+      maxAgeHours: guards.sourceChanges.maxAgeHours,
+      // Without the service the read fails and the check is recorded as not run
+      read: async (id) => {
+        if (!this.doctorReadService) throw new Error('DoctorReadService is not available');
+        return this.doctorReadService.openBreakingSubjects(id);
+      },
+    });
   }
 
   /**

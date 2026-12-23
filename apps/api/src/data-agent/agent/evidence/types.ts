@@ -79,7 +79,27 @@ export interface MetricConformanceOutcome {
   repairRequested?: string[];
 }
 
-/** Guard outcomes recorded at `metadata.guards` (DA4.4). */
+/**
+ * Source changes guard (OD.17): what the Ontology Doctor's latest diagnosis
+ * said about the elements the answer needed. `checked: false` is never a pass.
+ */
+export interface SourceChangesOutcome {
+  checked: boolean;
+  /** Names of the needed elements an open breaking finding names; empty when none. */
+  matched: string[];
+  /** Codes of those findings. */
+  findingCodes: string[];
+  /** The Doctor run that was read; null when there is none. */
+  runId: string | null;
+  /** Age of that run when it was read. */
+  ageHours: number | null;
+  /** Why the check did not run; set with `checked: false`. */
+  reason?: 'no_diagnosis' | 'diagnosis_too_old' | 'diagnosis_unavailable';
+}
+
+/** Guard outcomes recorded at `metadata.guards` (DA4.4, OD.17). */
 export interface MessageGuardOutcomes {
   metricConformance?: MetricConformanceOutcome;
+  /** Present only with `dataAgent.guards.sourceChanges` on, when the answer needed data. */
+  sourceChanges?: SourceChangesOutcome;
 }

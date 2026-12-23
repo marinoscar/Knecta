@@ -10,7 +10,8 @@ import { join, relative } from 'path';
  *   a model (LLM) client;
  * - it writes only its own tables (and audit rows): no Prisma write of
  *   another table, no raw statement that changes another table, no graph write;
- * - no MCP tool, agent or OAuth code imports the Doctor.
+ * - no MCP tool or OAuth code imports the Doctor; the Data Agent reads it
+ *   through DoctorReadService only, in the files of `DATA_AGENT_ALLOWED`.
  *
  * The finder functions have self-tests with planted files, so a rule that stops
  * matching fails.
@@ -96,11 +97,25 @@ function foreignWrites(list: SourceFile[]): string[] {
   });
 }
 
-/** Files of the trees that must not reach the Doctor. */
+const DOCTOR_IMPORT = /ontologies\/doctor\/|(^|\/)doctor\/|ontology-doctor|doctor-(run|read)\.service/;
+const READ_SERVICE = /^(\.\.\/)+ontologies\/doctor\/doctor-read\.service$/;
+
+/**
+ * OD.17 (#585): the source changes guard of the Data Agent. The only files of
+ * these trees that may import the Doctor, each with the one module it may import
+ * (see also data-agent-doctor-imports.spec.ts).
+ */
+const DATA_AGENT_ALLOWED: Readonly<Record<string, RegExp>> = {
+  'data-agent/agent/agent.service.ts': READ_SERVICE,
+  'data-agent/agent/utils/source-changes.ts': READ_SERVICE,
+  'data-agent/data-agent.module.ts': /^(\.\.\/)+ontologies\/doctor\/ontology-doctor\.module$/,
+};
+
+/** Files of the trees that must not reach the Doctor, or reach more of it than they may. */
 function doctorImporters(list: SourceFile[]): string[] {
   return list
     .filter((f) => /^(mcp|oauth|data-agent)\//.test(f.path))
-    .filter((f) => imports(f.text).some((spec) => /ontologies\/doctor\/|(^|\/)doctor\/|ontology-doctor|doctor-(run|read)\.service/.test(spec)))
+    .filter((f) => imports(f.text).some((spec) => DOCTOR_IMPORT.test(spec) && !DATA_AGENT_ALLOWED[f.path]?.test(spec)))
     .map((f) => f.path);
 }
 
@@ -122,7 +137,7 @@ describe('Ontology Doctor: it reads only (architecture)', () => {
     expect(own).toEqual(expect.arrayContaining(['ontologyDoctorRun', 'ontologyDoctorFinding', 'auditEvent']));
   });
 
-  it('is imported by no MCP tool, agent or OAuth code', () => {
+  it('is imported by no MCP tool or OAuth code, and by the Data Agent only for DoctorReadService', () => {
     expect(doctorImporters(files)).toEqual([]);
   });
 
@@ -169,5 +184,35 @@ describe('Ontology Doctor: it reads only (architecture)', () => {
     ];
 
     expect(doctorImporters(planted)).toEqual(planted.map((f) => f.path));
+  });
+
+  it('the importer rule allows the listed Data Agent imports and nothing more (self-test)', () => {
+    const readService = "import { DoctorReadService } from '../../ontologies/doctor/doctor-read.service';";
+    const module = "import { OntologyDoctorModule } from '../ontologies/doctor/ontology-doctor.module';";
+    const allowed: SourceFile[] = [
+      { path: 'data-agent/agent/agent.service.ts', text: readService },
+      { path: 'data-agent/agent/utils/source-changes.ts', text: "import type { B } from '../../../ontologies/doctor/doctor-read.service';" },
+      { path: 'data-agent/data-agent.module.ts', text: module },
+    ];
+    expect(doctorImporters(allowed)).toEqual([]);
+
+    // Another file, also with the allowed imports
+    const otherFiles: SourceFile[] = [
+      { path: 'data-agent/data-agent.service.ts', text: "import { R } from '../ontologies/doctor/doctor-read.service';" },
+      { path: 'data-agent/agent/nodes/n.ts', text: "import { R } from '../../../ontologies/doctor/doctor-read.service';" },
+      { path: 'data-agent/other.module.ts', text: module },
+      { path: 'mcp/mcp.module.ts', text: module },
+      { path: 'oauth/o.ts', text: "import { R } from '../ontologies/doctor/doctor-read.service';" },
+    ];
+    expect(doctorImporters(otherFiles)).toEqual(otherFiles.map((f) => f.path));
+
+    // Another Doctor module in an allowed file, also next to the allowed import
+    const otherModules: SourceFile[] = [
+      { path: 'data-agent/agent/agent.service.ts', text: `${readService}\nimport { D } from '../../ontologies/doctor/doctor-run.service';` },
+      { path: 'data-agent/agent/utils/source-changes.ts', text: "import { v } from '../../../ontologies/doctor/verdict';" },
+      { path: 'data-agent/data-agent.module.ts', text: `${module}\nimport { R } from '../ontologies/doctor/doctor-read.service';` },
+      { path: 'data-agent/agent/agent.service.ts', text: "const m = require('../../ontologies/doctor/ontology-doctor.module');" },
+    ];
+    expect(doctorImporters(otherModules)).toEqual(otherModules.map((f) => f.path));
   });
 });

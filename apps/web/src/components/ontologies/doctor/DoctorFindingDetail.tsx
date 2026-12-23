@@ -24,6 +24,7 @@ import {
 import { CardSkeleton, EmptyState, ErrorBanner, StatusChip } from '../../../ui';
 import { DoctorAcknowledgement } from './DoctorAcknowledgement';
 import { DoctorFindingMarks } from './DoctorFindingMarks';
+import { DoctorAnswersUntilTreated, namesNeededElement } from './DoctorAnswersUntilTreated';
 import { DoctorImpact } from './DoctorImpact';
 import { DoctorSourceChanges } from './DoctorSourceChanges';
 import type { DoctorTreatmentHandlers } from './DoctorTreatmentButton';
@@ -222,7 +223,12 @@ export function DoctorFindingDetail({ ontologyId, runId, latest, findingId, back
           <Box sx={{ display: 'grid', gap: 2.5, alignItems: 'start', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) minmax(320px, 35%)' } }}>
             <Box sx={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
               {source && <DoctorSourceChanges {...source} />}
-              <DoctorImpact {...impactOf(finding, handlers.context)} nothing={nothingText(finding)} />
+              <DoctorImpact
+                {...impactOf(finding, handlers.context)}
+                nothing={nothingText(finding)}
+                // The Data Agent follows the latest check-up only.
+                untilTreated={runId === latest.id && namesNeededElement(finding) ? <DoctorAnswersUntilTreated latest={latest} hasPermission={handlers.context.hasPermission} /> : undefined}
+              />
             </Box>
             <Box sx={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
               <DoctorTreatmentPlan finding={finding} {...own} />

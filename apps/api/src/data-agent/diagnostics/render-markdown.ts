@@ -183,6 +183,7 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
     out.push(...bullets('Missing datasets', o.cannotAnswer.missingDatasets));
     out.push(...bullets('Missing joins', o.cannotAnswer.missingJoins));
     out.push(...bullets('Concepts with no data yet', o.cannotAnswer.concepts));
+    out.push(...bullets('Broken elements', (o.cannotAnswer.changedElements ?? []).map((e) => `${e.name} (${e.kind ?? dash}, ${e.findingCode ?? dash})`)));
   }
   if (o.clarificationQuestions.length > 0) {
     out.push('**Clarification questions:**', '');
@@ -393,6 +394,7 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
   if (g.requirements) guardRows.push(['requirementsCheck', `extracted: ${g.requirements.extracted ?? dash}; dropped: ${g.requirements.dropped ?? dash}; sent back: ${g.requirements.sentBack ?? dash}`]);
   if (g.answerNumbers) guardRows.push(['answerNumbers', `${g.answerNumbers.outcome ?? dash}; cited: ${g.answerNumbers.cited ?? dash}; supported: ${g.answerNumbers.supported ?? dash}`]);
   if (g.metricConformance) guardRows.push(['metricConformance', `checked: ${g.metricConformance.checked ?? dash}; verbatim: ${g.metricConformance.verbatim ?? dash}; adapted: ${g.metricConformance.adapted.join(', ') || dash}${g.metricConformance.reason !== null ? `; reason: ${t(g.metricConformance.reason)}` : ''}`]);
+  if (g.sourceChanges) guardRows.push(['sourceChanges', `checked: ${g.sourceChanges.checked ?? dash}; matched: ${g.sourceChanges.matched.join(', ') || dash}; findings: ${g.sourceChanges.findingCodes.join(', ') || dash}; Doctor run: ${g.sourceChanges.runId ?? dash}; age (hours): ${g.sourceChanges.ageHours ?? dash}${g.sourceChanges.reason !== null ? `; reason: ${g.sourceChanges.reason}` : ''}`]);
   for (const f of g.fanOut) guardRows.push(['fanOut', `step ${f.stepId ?? dash}: ${f.classification ?? dash}; ${f.reasons.map(t).join('; ') || dash}`]);
   out.push(...table(['Guard', 'Outcome'], guardRows));
   if (g.requirements && g.requirements.checked.length > 0) {

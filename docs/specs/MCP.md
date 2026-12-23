@@ -543,7 +543,7 @@ Output:
     stoppedBy: string | null                            // the cap that stopped the run, `user` for "Answer now", null when it ended on its own
   },
   missingConcepts?: string[],                           // with cannot_answer: the question's words the ontology has no data for (can be empty)
-  reason?: string,                                      // with cannot_answer: the reason code, e.g. no_matching_data, or no_data_yet (BO.13)
+  reason?: string,                                      // with cannot_answer: the reason code, e.g. no_matching_data, no_data_yet (BO.13) or source_changed (OD.17)
   truncated?: boolean
 }
 ```
@@ -553,7 +553,7 @@ Output:
 | `complete` | The Data Agent finished. `answer`, and when present `charts`, `lineage`, `evidence`, `followUps`, `caveats`. |
 | `partial` | The run is still going when the tool stops waiting: `mcp.askQuestionTimeoutSeconds` in Standard mode, longer in Deep research (below). `chatId` names the chat where the answer will appear. |
 | `clarification_needed` | The agent needs more detail. `clarificationQuestions` lists questions and default assumptions. Ask again with the answers. |
-| `cannot_answer` | The ontology cannot answer the question. `answer` states the reason and the related data that exists; `missingConcepts` lists the words the data has nothing for, when known. No query was run for a missing concept. Used for every cannot-answer outcome, whatever its reason; `reason` carries it. `no_data_yet` (BO.13): the business model defines the concept, but no data is mapped to it yet; `answer` quotes its definition. `missingConcepts` is unchanged. |
+| `cannot_answer` | The ontology cannot answer the question. `answer` states the reason and the related data that exists; `missingConcepts` lists the words the data has nothing for, when known. No query was run for a missing concept. Used for every cannot-answer outcome, whatever its reason; `reason` carries it. `no_data_yet` (BO.13): the business model defines the concept, but no data is mapped to it yet; `answer` quotes its definition. `missingConcepts` is unchanged. `source_changed` (OD.17, only with `dataAgent.guards.sourceChanges.enabled` on): the question needs an element that changed in the source or no longer works; `answer` names it. No MCP tool reads the Ontology Doctor's diagnosis itself. |
 
 A question about the data itself (what a term means, which datasets exist, how they relate) is answered from the ontology's definitions and returns `complete` with no rows or charts, `lineage` with a null `rowCount`, and the caveat "Answered from the ontology's definitions; no data was queried." There is no separate status. The audit entry is unchanged.
 

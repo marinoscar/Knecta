@@ -207,7 +207,7 @@ const askQuestionOutput = {
   answer: z.string(),
   status: z.enum(['complete', 'partial', 'clarification_needed', 'cannot_answer']),
   missingConcepts: z.array(z.string()).optional(),
-  /** Why it cannot answer, with status cannot_answer: a code such as `no_matching_data` or `no_data_yet` (BO.13). */
+  /** Why it cannot answer, with status cannot_answer: a code such as `no_matching_data`, `no_data_yet` (BO.13) or `source_changed` (OD.17). */
   reason: z.string().optional(),
   charts: z.array(z.record(z.unknown())).optional(),
   lineage: z.record(z.unknown()).optional(),

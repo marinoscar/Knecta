@@ -63,6 +63,7 @@ const GUARD_LABEL: Record<string, string> = {
   requirements: 'Requirements check',
   answerCheck: 'Answer numbers',
   emptyResultProbe: 'Empty-result probe',
+  sourceChanges: 'Source changes',
 };
 
 export interface GuardView {
@@ -81,6 +82,7 @@ export function guardViews(guards: unknown): GuardView[] {
     const g = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
     const parts: string[] = [];
     if (typeof g.missing === 'number' && g.missing > 0) parts.push(`${g.missing} ${g.missing === 1 ? 'concept' : 'concepts'} missing`);
+    if (typeof g.matched === 'number' && g.matched > 0) parts.push(`${g.matched} broken ${g.matched === 1 ? 'element' : 'elements'}`);
     if (g.clarified === true) parts.push('asked to clarify');
     if (g.roundLimitReached === true) parts.push('round limit reached');
     if (typeof g.unmet === 'number' && g.unmet > 0) parts.push(`${g.unmet} unmet`);

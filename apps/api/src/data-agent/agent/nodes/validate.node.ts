@@ -1,7 +1,7 @@
 import { AIMessage, HumanMessage, SystemMessage } from '@langchain/core/messages';
 import { isLlmTimeoutError } from '../utils/activity';
 import { DataAgentStateType } from '../state';
-import { GroundedStep, JoinPlanArtifact, QuerySpec, RequirementCheck, RequirementsReport, RouterQuery, RoutingInfo } from '../types';
+import { CannotAnswerArtifact, GroundedStep, JoinPlanArtifact, QuerySpec, RequirementCheck, RequirementsReport, RouterQuery, RoutingInfo } from '../types';
 import { EmitFn } from '../graph';
 import { buildRouterPrompt } from '../prompts/router.prompt';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
@@ -13,6 +13,7 @@ import { formatNameSuggestions, suggestRepairNames } from '../utils/name-suggest
 import { sqlDialectOf } from '../sql/sql-analysis';
 import { findPlaceholders, placeholderError, UNFILLED_PLACEHOLDER } from '../sql/step-values';
 import { errorCodeOf } from '../utils/validated-query';
+import { neededByStatements, type SourceChangeGuard } from '../utils/source-changes';
 import type { SqlErrorLog, SqlFailure } from '../../diagnostics/sql-error-log';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
 import { buildRequirementsReport, checkRequirements, unmetRequirementViolations } from '../utils/question-requirements';
@@ -68,6 +69,8 @@ export function createValidateNode(
   requirementsCheck = false,
   /** DIAG2.2: categories of the dry run errors; never changes the run. */
   sqlErrors: SqlErrorLog | null = null,
+  /** Source changes guard (OD.17); null when it is off. */
+  sourceChanges: SourceChangeGuard | null = null,
 ) {
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
     const started = Date.now();
@@ -109,6 +112,17 @@ export function createValidateNode(
         tokensUsed: tokens,
       };
     };
+
+    /** Source changes guard (OD.17): the query needs a broken element. */
+    const refuse = (cannotAnswer: CannotAnswerArtifact, routing: Partial<RoutingInfo>): Partial<DataAgentStateType> => {
+      const next: RoutingInfo = { ...baseRouting, ...routing };
+      emit({ type: 'phase_artifact', phase: 'validate', artifact: { routing: next, cannotAnswer } });
+      emit({ type: 'token_update', phase: 'validate', tokensUsed: tokens });
+      emit({ type: 'phase_complete', phase: 'validate' });
+      return { routing: next, cannotAnswer, currentPhase: 'validate', tokensUsed: tokens };
+    };
+    const brokenIn = async (q: RouterQuery, error: string | null): Promise<CannotAnswerArtifact | null> =>
+      sourceChanges ? sourceChanges.check({ ...neededByStatements(state, [q]), error }) : null;
 
     try {
       let query = state.routerQuery;
@@ -187,6 +201,11 @@ export function createValidateNode(
         const sentViolations = [...outcome.violations, ...requirementViolations];
         firstViolations = sentViolations;
         emit({ type: 'simple_check_failed', phase: 'validate', attempt: 1, violations: sentViolations });
+        const broken = outcome.warehouseError ? await brokenIn(query, outcome.warehouseError) : null;
+        if (broken) {
+          recordFailure('final');
+          return refuse(broken, { violations: firstViolations });
+        }
 
         // ── One repair call with the specific violations ──
         const routerPrompt = buildRouterPrompt({
@@ -250,6 +269,8 @@ export function createValidateNode(
             { repairs, violations: firstViolations, ...(repairSuggestions ? { repairSuggestions } : {}) },
           );
         }
+        const brokenRepair = await brokenIn(repaired, null);
+        if (brokenRepair) return refuse(brokenRepair, { repairs, violations: firstViolations });
         query = repaired;
         outcome = await attempt(query);
         // Still unmet after the repair: accepted, recorded, stated as a caveat (no third call)
@@ -257,6 +278,8 @@ export function createValidateNode(
         recordFailure('final');
         if (outcome.violations.length > 0) {
           emit({ type: 'simple_check_failed', phase: 'validate', attempt: 2, violations: outcome.violations });
+          const brokenAgain = outcome.warehouseError ? await brokenIn(query, outcome.warehouseError) : null;
+          if (brokenAgain) return refuse(brokenAgain, { repairs, violations: firstViolations });
           return escalate(`the query failed its checks twice: ${outcome.violations.join(' ')}`, {
             repairs,
             violations: firstViolations,

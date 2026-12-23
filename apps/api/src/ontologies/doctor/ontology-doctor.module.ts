@@ -23,8 +23,9 @@ import { GraphCountReader } from './graph-count-reader.service';
  * The Ontology Doctor (epic #565). It reads an ontology, its semantic model,
  * its graph and the catalog of the warehouse, and writes only its own reports.
  * OntologiesModule gives it the read service of the business layer. What it
- * checks after a change reaches it as events. Only HomeModule imports it, for
- * the read service: home shows the ontologies that need treatment.
+ * checks after a change reaches it as events. DoctorReadService is exported for
+ * two readers: the Data Agent reads the open breaking findings (OD.17), and home
+ * shows the ontologies that need treatment (OD.14).
  */
 @Module({
   imports: [PrismaModule, SettingsModule, DiscoveryModule, NotificationsModule, OntologiesModule],

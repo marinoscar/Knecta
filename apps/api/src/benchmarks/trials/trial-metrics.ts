@@ -20,7 +20,7 @@ const isObject = (v: unknown): v is Record<string, any> => !!v && typeof v === '
 /**
  * The guard outcomes of an answer, from its message metadata:
  * `routing.conceptCoverage`, `routing.ambiguousDate`, `requirements`,
- * `answerCheck` and the empty-result probe of the step results. A guard that
+ * `answerCheck`, `guards.sourceChanges` and the empty-result probe of the step results. A guard that
  * is absent (switched off, or did not run on this path) is not recorded.
  */
 export function guardOutcomes(metadata: unknown): Record<string, TrialGuardOutcome> {
@@ -63,6 +63,12 @@ export function guardOutcomes(metadata: unknown): Record<string, TrialGuardOutco
       fired: ac.outcome === 'rewritten' || ac.outcome === 'fallback',
       outcome: typeof ac.outcome === 'string' ? ac.outcome : null,
     };
+  }
+
+  const sc = isObject(metadata.guards) && isObject(metadata.guards.sourceChanges) ? metadata.guards.sourceChanges : null;
+  if (sc) {
+    const matched = Array.isArray(sc.matched) ? sc.matched.length : 0;
+    guards.sourceChanges = { fired: sc.checked === true && matched > 0, checked: sc.checked === true, matched };
   }
 
   const probes = (Array.isArray(metadata.stepResults) ? metadata.stepResults : [])

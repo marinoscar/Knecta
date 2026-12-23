@@ -14,6 +14,7 @@ import { DataAgentTracer } from './utils/data-agent-tracer';
 import { PhaseModelMap, resolveGraphModels } from './phase-models';
 import { DEFAULT_GUARD_SETTINGS, DEFAULT_VALUE_INDEX_DENY_PATTERNS, GuardSettings } from '../../common/schemas/settings.schema';
 
+import { neededByStatements, SOURCE_CHANGED, type SourceChangeGuard } from './utils/source-changes';
 import type { SqlErrorLog } from '../diagnostics/sql-error-log';
 
 // ─── Event emitter type ───
@@ -67,6 +68,12 @@ export interface DataAgentGraphDeps {
    */
   sqlErrors?: SqlErrorLog | null;
   /**
+   * Source changes guard (OD.17, #585), one per answer: the sub-runs of a
+   * research run share it. Absent or null when `dataAgent.guards.sourceChanges`
+   * is off: nothing is read and the graph runs as before.
+   */
+  sourceChanges?: SourceChangeGuard | null;
+  /**
    * Research sub-runs only (DA4.12, #345). `sqlOnly`: the Planner offers only
    * the "sql" strategy and turns a python step into a sql step (Python is not
    * offered for combining in a research run). `dependencyContext`: the SQL of
@@ -107,7 +114,9 @@ function routeAfterRouter(state: DataAgentStateType): 'validate' | 'planner' | '
 }
 
 // ─── Conditional routing after the simple tier's checks ───
-function routeAfterValidate(state: DataAgentStateType): 'executor' | 'planner' {
+function routeAfterValidate(state: DataAgentStateType): 'executor' | 'planner' | 'explainer' {
+  // Source changes guard (OD.17): the query needs a broken element
+  if (state.cannotAnswer) return 'explainer';
   if (state.routing?.tier === 'simple' && (state.querySpecs?.length ?? 0) > 0) return 'executor';
   // Failed twice: escalate once to the analytical tier with the diagnosis
   return 'planner';
@@ -157,6 +166,13 @@ function routeAfterSqlBuilder(state: DataAgentStateType): 'executor' | 'explaine
   return 'executor';
 }
 
+// ─── Conditional routing after the executor ───
+function routeAfterExecutor(state: DataAgentStateType): 'verifier' | 'explainer' {
+  // Source changes guard (OD.17): a failed query needs a broken element; there is nothing to verify or revise
+  if (state.cannotAnswer?.reason === SOURCE_CHANGED) return 'explainer';
+  return 'verifier';
+}
+
 // ─── Conditional routing after verifier ───
 function routeAfterVerification(
   state: DataAgentStateType,
@@ -194,6 +210,23 @@ export interface DataPathNodeOptions {
   fastPath?: boolean;
 }
 
+type DataNode = (state: DataAgentStateType) => Promise<Partial<DataAgentStateType>>;
+
+/** The node, then the source changes guard on what it wrote; a refusal of the node itself is kept. The node itself when the guard is off. */
+function guarded(
+  node: DataNode,
+  guard: SourceChangeGuard | null | undefined,
+  check: (guard: SourceChangeGuard, state: DataAgentStateType) => ReturnType<SourceChangeGuard['check']>,
+): DataNode {
+  if (!guard) return node;
+  return async (state) => {
+    const update = await node(state);
+    if (update.cannotAnswer) return update;
+    const cannotAnswer = await check(guard, { ...state, ...update });
+    return cannotAnswer ? { ...update, cannotAnswer } : update;
+  };
+}
+
 /**
  * Every node of the Standard graph, built from the deps. The Standard graph
  * (`buildDataAgentGraph`) and the research sub-run graph
@@ -214,18 +247,24 @@ export function createDataPathNodes(deps: DataAgentGraphDeps, options: DataPathN
     // Metric conformance repair (DA4.4): only with the guard on and its repair switch on
     const conformanceRepair = guards.metricConformance?.enabled === true && guards.metricConformance?.repair === true;
     return options.executorRowCap === undefined
-      ? createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, probe, conformanceRepair, undefined, undefined, deps.sqlErrors ?? null)
-      : createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, probe, conformanceRepair, options.executorRowCap, deps.research?.queryIds ?? null, deps.sqlErrors ?? null);
+      ? createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, probe, conformanceRepair, undefined, undefined, deps.sqlErrors ?? null, ...guardArg)
+      : createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, probe, conformanceRepair, options.executorRowCap, deps.research?.queryIds ?? null, deps.sqlErrors ?? null, ...guardArg);
   };
+  /** Last argument of the nodes that check a statement themselves; none when the guard is off. */
+  const guardArg: [SourceChangeGuard?] = deps.sourceChanges ? [deps.sourceChanges] : [];
+  const sqlBuilder = deps.research?.dependencyContext
+    ? createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool, guards.requirementsCheck.enabled, deps.research.dependencyContext)
+    : createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool, guards.requirementsCheck.enabled);
+  const groundingNode = createGroundingNode(joinPathResolver, neoOntologyService, ontologyId, emit, (phase, kind, detail) =>
+    typeof tracer?.emitActivity === 'function' ? tracer.emitActivity(phase, kind, detail) : undefined);
   const core = {
     planner: deps.research
       ? createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.requirementsCheck.enabled, guards.information.enabled, deps.research.sqlOnly)
       : createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.requirementsCheck.enabled, guards.information.enabled),
-    grounding: createGroundingNode(joinPathResolver, neoOntologyService, ontologyId, emit, (phase, kind, detail) =>
-      typeof tracer?.emitActivity === 'function' ? tracer.emitActivity(phase, kind, detail) : undefined),
-    sql_builder: deps.research?.dependencyContext
-      ? createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool, guards.requirementsCheck.enabled, deps.research.dependencyContext)
-      : createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool, guards.requirementsCheck.enabled),
+    // Source changes guard (OD.17): the grounded plan, then every generated statement before it is sent
+    grounding: guarded(groundingNode, deps.sourceChanges, async (guard, state) => (state.joinPlan ? guard.checkPlan(state, state.joinPlan) : null)),
+    sql_builder: guarded(sqlBuilder, deps.sourceChanges, async (guard, state) =>
+      state.querySpecs?.length ? guard.check(neededByStatements(state, state.querySpecs.map((q) => ({ ...q, sql: q.fullSql })))) : null),
     executor: executorNode(),
     verifier: createVerifierNode(m.verifier, sandboxService, emit, tracer, webSearchTool, guards.metricConformance?.enabled ?? true),
     explainer: createExplainerNode(m.explainer, sandboxService, emit, tracer, webSearchTool, {
@@ -233,13 +272,14 @@ export function createDataPathNodes(deps: DataAgentGraphDeps, options: DataPathN
       // Metric conformance guard and the "Definitions used" block (DA4.4)
       metricConformance: guards.metricConformance?.enabled ?? true,
       evidenceInPrompt: deps.evidenceInPrompt === true,
+      ...(deps.sourceChanges ? { sourceChanges: deps.sourceChanges } : {}),
     }),
   };
   // The fast path nodes exist only when asked for (the Standard graph without the fast path never builds them)
   const fast = options.fastPath
     ? {
-        router: createRouterNode(m.router, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.ambiguousDate, guards.requirementsCheck.enabled, guards.information.enabled),
-        validate: createValidateNode(m.repair, joinPathResolver, neoOntologyService, discoveryService, ontologyId, connectionId, databaseName, emit, tracer, guards.requirementsCheck.enabled, deps.sqlErrors ?? null),
+        router: createRouterNode(m.router, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.ambiguousDate, guards.requirementsCheck.enabled, guards.information.enabled, ...guardArg),
+        validate: createValidateNode(m.repair, joinPathResolver, neoOntologyService, discoveryService, ontologyId, connectionId, databaseName, emit, tracer, guards.requirementsCheck.enabled, deps.sqlErrors ?? null, ...guardArg),
       }
     : null;
   return { ...core, router: fast?.router ?? null, validate: fast?.validate ?? null };
@@ -276,6 +316,7 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
       .addConditionalEdges('validate', routeAfterValidate, {
         executor: 'executor',
         planner: 'planner',
+        explainer: 'explainer',
       });
   } else {
     base.addEdge(START, 'planner');
@@ -296,7 +337,10 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
       executor: 'executor',
       explainer: 'explainer',
     })
-    .addEdge('executor', 'verifier')
+    .addConditionalEdges('executor', routeAfterExecutor, {
+      verifier: 'verifier',
+      explainer: 'explainer',
+    })
     .addConditionalEdges('verifier', routeAfterVerification, {
       explainer: 'explainer',
       sql_builder: 'sql_builder',
@@ -307,4 +351,4 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
 }
 
 // Export routing functions for testing
-export { routeAfterRouter, routeAfterValidate, routeAfterPlanner, routeAfterGrounding, routeAfterSqlBuilder, routeAfterVerification };
+export { routeAfterRouter, routeAfterValidate, routeAfterPlanner, routeAfterGrounding, routeAfterSqlBuilder, routeAfterExecutor, routeAfterVerification };

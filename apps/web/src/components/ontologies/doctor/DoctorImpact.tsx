@@ -1,7 +1,10 @@
 import { Box, Card, Link, Typography } from '@mui/material';
+import type { ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { ShowAllList } from './ShowAllList';
 import type { Impact, ImpactItem, ImpactTone } from './findingImpact';
+
+const ROW = { display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: '12rem minmax(0, 1fr)' }, columnGap: 2, borderTop: 1, borderColor: 'divider', py: 1.5 };
 
 const COLOR: Record<ImpactTone, string> = { error: 'error.main', warning: 'warning.main', neutral: 'text.secondary' };
 
@@ -32,10 +35,12 @@ function Item({ item, own }: { item: ImpactItem; own: boolean }) {
 export interface DoctorImpactProps extends Impact {
   /** Said when no element is listed. */
   nothing: string;
+  /** The last row: what happens to answers until the finding is treated. */
+  untilTreated?: ReactNode;
 }
 
 /** "What it affects, layer by layer": one row per kind of element, each element a link to its own screen. */
-export function DoctorImpact({ rows, others, nothing }: DoctorImpactProps) {
+export function DoctorImpact({ rows, others, nothing, untilTreated }: DoctorImpactProps) {
   return (
     <Card variant="outlined" component="section" aria-labelledby="doctor-impact" sx={{ p: { xs: 2, sm: 2.5 } }}>
       <Typography id="doctor-impact" variant="h6" component="h3" sx={{ mb: 1.5 }}>
@@ -47,11 +52,7 @@ export function DoctorImpact({ rows, others, nothing }: DoctorImpactProps) {
         </Typography>
       )}
       {rows.map((row) => (
-        <Box
-          key={row.list}
-          data-impact={row.list}
-          sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: '12rem minmax(0, 1fr)' }, columnGap: 2, borderTop: 1, borderColor: 'divider', py: 1.5 }}
-        >
+        <Box key={row.list} data-impact={row.list} sx={ROW}>
           <Box sx={{ minWidth: 0, pt: { sm: 0.5 } }}>
             <Typography variant="body2" color="text.secondary">
               {/* The count stays with its word. */}
@@ -93,6 +94,14 @@ export function DoctorImpact({ rows, others, nothing }: DoctorImpactProps) {
               </Box>
             )}
           />
+        </Box>
+      )}
+      {untilTreated && (
+        <Box data-impact="untilTreated" sx={ROW}>
+          <Typography variant="body2" color="text.secondary" sx={{ pt: { sm: 0.5 } }}>
+            Data Agent, until treated
+          </Typography>
+          <Box sx={{ minWidth: 0, maxWidth: '80ch' }}>{untilTreated}</Box>
         </Box>
       )}
     </Card>
