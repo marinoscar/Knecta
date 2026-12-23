@@ -347,12 +347,14 @@ export class SemanticModelsController {
   @ApiOperation({
     summary: 'Import an Ossie 0.1.1 document into a semantic model (semantic_models:write)',
     description:
-      'Body { document (YAML or JSON text, or an object), format?: yaml|json, mode: replace|merge, dryRun? }. ' +
+      'Body { document (YAML or JSON text, or an object), format?: yaml|json, mode: replace|merge, dryRun?, sourceMap? }. ' +
       'replace makes the document the model; merge adds and updates datasets, fields, relationships and metrics by name and never removes one. ' +
       'The document is checked by the structural validator and the pinned Ossie 0.1.1 schema. dryRun returns the diff per kind ' +
       '({ added, changed, removed } element keys), problems and warnings and saves nothing. Applying needs If-Match (the model version): ' +
       '428 IF_MATCH_REQUIRED when absent, 409 MODEL_VERSION_STALE when stale, 422 IMPORT_INVALID with details.problems. Added and changed ' +
-      'elements get origin imported, needs_review, not_checked. Every dataset source is looked up on the connection; a missing one is a ' +
+      'elements get origin imported, needs_review, not_checked. Each dataset goes to the source of the model its source_key, else its database, ' +
+      'names; sourceMap ({ database or source_key of the document: source key of the model }) says so where they differ, and a dataset no ' +
+      'source covers is 422 IMPORT_SOURCE_UNMAPPED with details.unmapped, also on a dry run. Every dataset source is looked up on the connection; a missing one is a ' +
       'warning (SOURCE_NOT_FOUND). An import that changes nothing keeps the model version. Audited as semantic_model.imported (ids and counts).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -361,7 +363,8 @@ export class SemanticModelsController {
     status: 200,
     description:
       '{ dryRun, mode, valid, problems, warnings, fixedIssues, diff: { dataset|field|relationship|metric: { added, changed, removed } }, ' +
-      'counts, modelChanged, documentChanged, sources, normalization, specVersion, modelVersion, elements? }',
+      'counts, modelChanged, documentChanged, sources, sourceMapping? (dry run: [{ dataset, sourceKey }]), normalization, specVersion, ' +
+      'modelVersion, elements? }',
   })
   @ApiResponse({ status: 400, description: 'Invalid request body, or an If-Match that is not a version' })
   @ApiResponse({ status: 404, description: 'Model not found' })
@@ -371,7 +374,8 @@ export class SemanticModelsController {
     status: 422,
     description:
       'IMPORT_UNREADABLE (not YAML or JSON, or not an object), IMPORT_TOO_LARGE, OSSIE_VERSION_UNSUPPORTED (0.3 import is not supported), ' +
-      'IMPORT_INVALID; details.problems = [{ source, severity, pointer, message, element?, document?, line?, column? }]',
+      'IMPORT_INVALID; details.problems = [{ source, severity, pointer, message, element?, document?, line?, column? }]; ' +
+      'IMPORT_SOURCE_UNMAPPED; details.unmapped = [{ dataset, source }]',
   })
   @ApiResponse({ status: 428, description: 'IF_MATCH_REQUIRED' })
   async importDocument(
