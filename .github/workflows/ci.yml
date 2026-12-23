@@ -297,6 +297,7 @@ jobs:
           'semantic-model-authoring\.e2e'
           'semantic-model-element-authoring\.pg'
           'semantic-model-authoring-tables\.pg'
+          'semantic-model-sources.*\.pg'
         working-directory: apps/api
         env:
           SEMANTIC_AUTHORING_IT: '1'
