@@ -4,8 +4,9 @@
  * and codes only; node properties are not compared.
  */
 import { buildGraphPayload, graphPayloadCounts, type GraphCounts } from '../../utils/graph-payload.util';
-import { DoctorEvidence, DoctorFindingCode, DoctorSeverity, RawFinding, doctorSubject, emptyAffects } from '../doctor.types';
+import { DoctorCheckResult, DoctorEvidence, DoctorFindingCode, DoctorSeverity, RawFinding, doctorSubject, emptyAffects } from '../doctor.types';
 import type { GraphCountResult } from '../graph-count-reader.service';
+import { checkResult } from './check-helpers';
 
 /** Layer note: the graph, or its business part, was not compared. */
 export const GRAPH_CHECK_SKIPPED = 'graph_check_skipped';
@@ -24,7 +25,7 @@ export interface GraphCheckInput {
   };
   /** Not looked at when `outOfDate`, so it need not be read then. */
   actual: GraphCountResult | null;
-  /** The graph was built from an older version of the model: a difference is expected. */
+  /** The graph is known not to match the stored model (built from an older one, being built, or its build failed): a difference is expected. */
   outOfDate: boolean;
   /** The stale flag of the business projection: its part is behind, and `projection_stale` says so. */
   projectionStale: boolean;
@@ -83,4 +84,15 @@ export function runGraphChecks({ expected, actual, outOfDate, projectionStale }:
       [finding('graph_out_of_sync', 'inconclusive', 'graph:physical', { part: 'physical', reason: 'model_unreadable' })];
   if (projectionStale) return { findings, note: GRAPH_CHECK_SKIPPED };
   return { findings: [...findings, ...comparePart('business', expected.business, actual.business)] };
+}
+
+/** The same as a layer result, to merge with the other ontology checks. `checked` counts the parts compared; a skipped part is not "ok". */
+export function graphLayerResult(input: GraphCheckInput): DoctorCheckResult {
+  const { findings, note } = runGraphChecks(input);
+  const compared = !input.outOfDate && input.actual?.reachable === true;
+  return checkResult('business_ontology', findings, {
+    checked: compared ? (input.expected.physical ? 1 : 0) + (input.projectionStale ? 0 : 1) : 0,
+    incomplete: note !== undefined,
+    notes: note ? [note] : [],
+  });
 }

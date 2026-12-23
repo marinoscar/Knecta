@@ -9,8 +9,10 @@
 import { Injectable } from '@nestjs/common';
 import type { OntologyDoctorSettings } from '../../common/schemas/settings.schema';
 import { definitionOf } from '../../semantic-models/elements/element-document';
-import { hashSemanticModel } from '../../semantic-models/utils/semantic-model-hash';
+import { hashSemanticModel, isOutOfDate } from '../../semantic-models/utils/semantic-model-hash';
 import { CatalogReader, type CatalogResult } from './catalog-reader.service';
+import { mergeCheckResults } from './checks/check-helpers';
+import { expectedPhysicalCounts, graphLayerResult } from './checks/graph-checks';
 import { runModelChecks } from './checks/model-checks';
 import { runOntologyChecks } from './checks/ontology-checks';
 import { runVerifiedQueryChecks } from './checks/verified-query-checks';
@@ -19,6 +21,7 @@ import { buildDependencyIndex, type DependencyIndex } from './dependency-index';
 import { DoctorInputsService, dependencyInputOf, type DoctorInputs } from './doctor-inputs.service';
 import { DoctorRunStop, type DoctorProgress, type DoctorStageName, type DoctorTrigger } from './doctor-run.types';
 import type { DoctorCheckResult, DoctorLayer, DoctorLayerSummary, DoctorTier, RawFinding } from './doctor.types';
+import { GraphCountReader } from './graph-count-reader.service';
 
 /** What the `loading` stage read; the same for the whole run. */
 export interface DoctorRunSource {
@@ -64,6 +67,7 @@ export class DoctorPipeline {
   constructor(
     private readonly inputs: DoctorInputsService,
     private readonly catalogReader: CatalogReader,
+    private readonly graphReader: GraphCountReader,
   ) {}
 
   /** The stages of each tier, in order. A tier without stages is not available yet. */
@@ -82,15 +86,18 @@ export class DoctorPipeline {
       this.checkStage('semantic_model', (ctx, { inputs, index }) =>
         runModelChecks({ model: inputs.semanticModel.model, catalog: ctx.catalog, index, elements: inputs.elements }),
       ),
-      this.checkStage('business_ontology', (_ctx, { inputs, index }) =>
-        runOntologyChecks({
-          ontology: inputs.ontology,
-          model: inputs.semanticModel.model,
-          conceptMappings: inputs.conceptMappings,
-          projectionStale: inputs.projectionStale,
-          valueIndexStats: inputs.valueIndexStats,
-          index,
-        }),
+      this.checkStage('business_ontology', async (ctx, { inputs, index }) =>
+        mergeCheckResults(
+          runOntologyChecks({
+            ontology: inputs.ontology,
+            model: inputs.semanticModel.model,
+            conceptMappings: inputs.conceptMappings,
+            projectionStale: inputs.projectionStale,
+            valueIndexStats: inputs.valueIndexStats,
+            index,
+          }),
+          await this.checkGraph(ctx),
+        ),
       ),
       this.checkStage('verified_queries', (ctx, { inputs, index }) =>
         runVerifiedQueryChecks({
@@ -117,16 +124,16 @@ export class DoctorPipeline {
     return { ...input, source: null, catalog: null, findings: [], layers: new Map() };
   }
 
-  /** A stage that is one check module; the stage and its layer have the same name. */
+  /** A stage that sets one layer; the stage and its layer have the same name. */
   private checkStage(
     layer: DoctorLayer,
-    check: (ctx: DoctorRunContext, source: DoctorRunSource) => DoctorCheckResult,
+    check: (ctx: DoctorRunContext, source: DoctorRunSource) => DoctorCheckResult | Promise<DoctorCheckResult>,
   ): DoctorStage {
     return {
       name: layer,
       layer,
       run: async (ctx) => {
-        const result = check(ctx, required(ctx.source, 'source'));
+        const result = await check(ctx, required(ctx.source, 'source'));
         ctx.findings.push(...result.findings);
         ctx.layers.set(layer, result.layer);
       },
@@ -145,5 +152,21 @@ export class DoctorPipeline {
   private async readCatalog(ctx: DoctorRunContext): Promise<void> {
     const { inputs } = required(ctx.source, 'source');
     ctx.catalog = await this.catalogReader.read(inputs.semanticModel, { signal: ctx.signal });
+  }
+
+  /** OD.18 (#586): Neo4j against PostgreSQL. The reader has its own time limit, and never fails the run. */
+  private async checkGraph(ctx: DoctorRunContext): Promise<DoctorCheckResult> {
+    const { ontologyId } = ctx.run;
+    const state = await this.inputs.loadGraphState(ontologyId);
+    ctx.signal.throwIfAborted();
+    // Without a finished build of this model the graph cannot match it; the findings and notes of the state say so
+    const outOfDate = state.status !== 'ready' || isOutOfDate(state.sourceModelHash, state.model);
+    const actual = outOfDate ? null : await this.graphReader.read(ontologyId, { signal: ctx.signal });
+    return graphLayerResult({
+      expected: { physical: actual?.reachable ? expectedPhysicalCounts(state.model) : null, business: state.business },
+      actual,
+      outOfDate,
+      projectionStale: state.projectionStale,
+    });
   }
 }
