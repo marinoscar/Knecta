@@ -537,13 +537,15 @@ describe('doctor commands', () => {
       const source = readFileSync(new URL('../../../../apps/api/src/ontologies/doctor/finding-text.ts', import.meta.url), 'utf8');
       const block = /const NOTES[^{]*\{\n([\s\S]*?)\n\};/.exec(source)![1];
       const codes = [...block.matchAll(/^ {2}([a-z_]+): \(/gm)].map((m) => m[1]);
-      expect(codes).toHaveLength(12);
+      expect(codes).toHaveLength(13);
       for (const code of codes) {
         const spelled = `${code.charAt(0).toUpperCase()}${code.slice(1).replace(/_/g, ' ')}`;
         expect(cmd.noteText(code)).not.toContain(spelled);
       }
       expect(cmd.noteText('dataset_without_table:1')).toBe('1 dataset was not compared: the source is not a single table.');
       expect(cmd.noteText('schemas_not_listed:2')).toBe('2 schemas could not be listed, so new tables in them are unknown.');
+      expect(cmd.noteText('stored_checks_not_run:3')).toBe('3 relationships and metrics have never been checked. A full examination tests them.');
+      expect(cmd.noteText('stored_checks_not_run:1')).toBe('1 relationship or metric has never been checked. A full examination tests it.');
       expect(cmd.noteText('queries_sql_unread')).toBe('Some verified queries were not checked: the SQL could not be read.');
     });
 

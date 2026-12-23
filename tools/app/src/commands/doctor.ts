@@ -235,6 +235,10 @@ const NOTES: Record<string, (n: number | null) => string> = {
   queries_sql_unread: (n) => `${some(n, 'verified query', 'verified queries')} not checked: the SQL could not be read.`,
   queries_not_compared: (n) => `${some(n, 'verified query', 'verified queries')} not compared with the source.`,
   full_results_stale: () => 'The results of the full examination are older than the model. Run a full examination.',
+  stored_checks_not_run: (n) =>
+    n === 1
+      ? '1 relationship or metric has never been checked. A full examination tests it.'
+      : `${n === null ? 'Some' : n} relationships and metrics have never been checked. A full examination tests them.`,
 };
 
 /** A layer note, `code` or `code:<count>`, as a sentence. An unknown code is shown in words, with its count. */
@@ -481,6 +485,8 @@ const CODE_SENTENCES: Record<string, string> = {
   computed_field_unresolved: 'The formula names a column that does not exist, so queries that use the field fail.',
   relationship_check_failed: 'The relationship failed its last proof, so answers that join these datasets may be wrong or miss rows.',
   metric_check_failed: 'The metric failed its last check, so answers that use it may fail or be wrong.',
+  relationship_check_inconclusive: 'The last proof of the relationship ended without a result, so it is not reported as healthy.',
+  metric_check_inconclusive: 'The last check of the metric ended without a result, so it is not reported as healthy.',
   ontology_not_ready: 'The last build of the ontology failed, so the Data Agent cannot use it.',
   ontology_out_of_date: 'The semantic model changed after the ontology was built, so the Data Agent works from the older version.',
   concept_mapping_broken: 'The data mapping of the concept names a dataset or field that the model no longer has.',
