@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import request from 'supertest';
+import { Prisma } from '@prisma/client';
 import {
   TestContext,
   createTestApp,
@@ -589,6 +590,83 @@ describe('Chat Share Endpoints (Integration)', () => {
       const text = JSON.stringify(response.body);
       expect(text).toContain('Done.');
       expect(text).not.toMatch(/SECRET|decisions|versions|located/);
+    });
+
+    describe('traces of a shared message', () => {
+      const sharedTrace = {
+        callIndex: 0,
+        phase: 'planner',
+        stepId: 1,
+        purpose: 'plan_generation',
+        provider: 'openai',
+        model: 'model-a',
+        promptTokens: 120,
+        completionTokens: 30,
+        totalTokens: 150,
+        durationMs: 900,
+        timeToFirstTokenMs: 200,
+      };
+      const SHARED_TRACE_KEYS = Object.keys(sharedTrace);
+
+      /** Every other column of `LlmTrace`, each with a value that is recognizable in the response. */
+      const otherColumns: Record<string, unknown> = {
+        id: 'SENTINEL_id',
+        messageId: 'SENTINEL_messageId',
+        semanticModelRunId: 'SENTINEL_semanticModelRunId',
+        semanticModelId: 'SENTINEL_semanticModelId',
+        temperature: 'SENTINEL_temperature',
+        reasoningEffort: 'SENTINEL_reasoningEffort',
+        structuredOutput: 'SENTINEL_structuredOutput',
+        promptMessages: [{ role: 'system', content: 'SENTINEL_promptMessages' }],
+        responseContent: 'SENTINEL_responseContent',
+        reasoningSummary: 'SENTINEL_reasoningSummary',
+        toolCalls: [{ name: 'SENTINEL_toolCalls', args: { sql: 'SENTINEL_toolCalls_args' } }],
+        startedAt: 'SENTINEL_startedAt',
+        completedAt: 'SENTINEL_completedAt',
+        error: 'SENTINEL_error',
+        createdAt: 'SENTINEL_createdAt',
+      };
+
+      async function getShare(llmTraces: unknown[]) {
+        const chatId = randomUUID();
+        const shareToken = 'tok_traces';
+        const share = createMockShare({ chatId, shareToken });
+        const message = createMockMessage({ chatId, llmTraces });
+        context.prismaMock.dataChatShare.findFirst.mockResolvedValue(share);
+        context.prismaMock.dataChatShare.update.mockResolvedValue({ ...share, viewCount: 1 });
+        context.prismaMock.dataChat.findUnique.mockResolvedValue(
+          createMockChat({ id: chatId, messages: [message], ontology: { name: 'DB' } }),
+        );
+        return request(context.app.getHttpServer()).get(`/api/data-agent/share/${shareToken}`).expect(200);
+      }
+
+      it('covers every column of the LlmTrace model', () => {
+        const columns = Object.keys(Prisma.LlmTraceScalarFieldEnum).sort();
+        expect([...SHARED_TRACE_KEYS, ...Object.keys(otherColumns)].sort()).toEqual(columns);
+      });
+
+      it('returns exactly the listed trace fields and no value of any other column', async () => {
+        const response = await getShare([{ ...sharedTrace, ...otherColumns, laterColumn: 'SENTINEL_laterColumn' }]);
+
+        const body = response.body.data ?? response.body;
+        const [trace] = body.messages[0].traces;
+        expect(response.text).not.toMatch(/SENTINEL/);
+        expect(Object.keys(trace).sort()).toEqual([...SHARED_TRACE_KEYS].sort());
+        expect(trace).toEqual(sharedTrace);
+      });
+
+      it('loads only the listed trace columns and the message columns it returns', async () => {
+        await getShare([sharedTrace]);
+
+        const args = context.prismaMock.dataChat.findUnique.mock.calls[0][0] as any;
+        expect(args).not.toHaveProperty('include');
+        expect(Object.keys(args.select).sort()).toEqual(['messages', 'name', 'ontology']);
+        const { messages } = args.select;
+        expect(messages).not.toHaveProperty('include');
+        expect(Object.keys(messages.select).sort()).toEqual(['content', 'createdAt', 'llmTraces', 'metadata', 'role', 'status']);
+        expect(messages.select.llmTraces).not.toHaveProperty('include');
+        expect(messages.select.llmTraces.select).toEqual(Object.fromEntries(SHARED_TRACE_KEYS.map((k) => [k, true])));
+      });
     });
 
     it('should include plan, verificationReport, dataLineage, and stepResults in metadata', async () => {

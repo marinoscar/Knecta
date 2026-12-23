@@ -3,7 +3,7 @@
  * chat owner. A shared chat returns neither; the MCP answer is built from a
  * fixed list of fields that does not include them.
  */
-import { DataAgentService } from '../../data-agent.service';
+import { DataAgentService, SHARED_TRACE_SELECT } from '../../data-agent.service';
 
 const ACTIVITY = [
   { type: 'activity', phase: 'router', kind: 'llm_sent', detail: { callIndex: 0, model: 'm' }, atMs: 3 },
@@ -24,6 +24,7 @@ describe('activity exposure (DA5.1)', () => {
     const shared = service.sanitizeMessageForShare(message);
     expect(shared.metadata).toEqual({ plan: { steps: [] } });
     expect(shared.traces).toEqual([{ phase: 'router', callIndex: 0, model: 'm' }]);
+    expect(Object.keys(shared.traces[0]).sort()).toEqual(Object.keys(SHARED_TRACE_SELECT).sort());
     expect(JSON.stringify(shared)).not.toMatch(/PRIVATE_THINKING|PRIVATE_SUMMARY|"activity"/);
   });
 });

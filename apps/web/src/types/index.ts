@@ -1377,29 +1377,19 @@ export interface SharedChatData {
   sharedAt: string;
 }
 
+/** One model call in a public share: what ran, how long and how many tokens. It has no prompt, reply or id. */
 export interface SharedLlmTrace {
-  phase: string;
   callIndex: number;
-  stepId: number | null;
-  purpose: string;
+  phase: string;
+  stepId?: number | null;
+  purpose?: string;
   provider: string;
   model: string;
-  temperature: number | null;
-  /** Effort sent (OpenAI) or thinking setting (Anthropic); null when none. Absent on older traces. */
-  reasoningEffort?: string | null;
-  /** The provider's reasoning summary of the call (DA5.1, #471); null or absent when none. */
-  reasoningSummary?: string | null;
-  structuredOutput: boolean;
-  promptMessages: Array<{ role: string; content: string }>;
-  responseContent: string;
-  toolCalls: Array<{ name: string; args: Record<string, unknown> }> | null;
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
-  startedAt: string;
-  completedAt: string;
   durationMs: number;
-  error: string | null;
+  timeToFirstTokenMs?: number | null;
 }
 
 export interface SharedChatMessage {

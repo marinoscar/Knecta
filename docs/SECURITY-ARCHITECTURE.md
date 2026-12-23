@@ -1513,6 +1513,12 @@ Users can rate a Data Agent answer (DA4.18, `apps/api/src/data-agent/feedback/`)
 
 Every assistant message that ends writes `data_agent.answer_completed` to `audit_events`, from the web chat and from the MCP `ask_question` tool alike (it is written where the message is finalised, `DataAgentService.updateAssistantMessage`). Meta: `chatId`, `messageId`, `ontologyId`, `mode`, `outcome` (`answer`, `clarification`, `cannot_answer`, `error`), routing `tier`, `llmCalls` and `durationMs`. Never the question, the answer, SQL or a value. Benchmark trial chats are not audited, and a failed audit write never fails the answer.
 
+### Public share view
+
+`GET /api/data-agent/share/:shareToken` needs no sign-in: anyone with the link can read the chat, including the stored first rows of each step result. Traces and the top-level metadata keys are allowlists: **a new trace column or metadata key is not public until it is added there.** The content of an allowed key, such as `stepResults` or `plan`, is shared as stored, so treat a new field inside one as public.
+
+Each entry of a message's `traces` holds only `callIndex`, `phase`, `stepId`, `purpose`, `provider`, `model`, `promptTokens`, `completionTokens`, `totalTokens`, `durationMs`, `timeToFirstTokenMs`. Prompts, replies, tool calls, errors, ids and reasoning summaries are not returned. The shared page lists the steps without a detail view. The message metadata is sanitized as described in [`specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 11.
+
 ### Diagnostics downloads
 
 The owner of a chat can download the diagnostics of one answer or of the whole chat (`GET /api/data-agent/chats/:chatId/messages/:messageId/diagnostics` and `GET /api/data-agent/chats/:chatId/diagnostics`; DIAG.3, `apps/api/src/data-agent/diagnostics/`).

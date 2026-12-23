@@ -923,12 +923,20 @@ export class DataAgentService {
 
     const chat = await this.prisma.dataChat.findUnique({
       where: { id: share.chatId },
-      include: {
+      // Only what the share view returns is loaded: a new column is not part of it until it is added here
+      select: {
+        name: true,
         messages: {
           orderBy: { createdAt: 'asc' },
-          include: {
+          select: {
+            role: true,
+            content: true,
+            status: true,
+            createdAt: true,
+            metadata: true,
             llmTraces: {
               orderBy: { callIndex: 'asc' },
+              select: SHARED_TRACE_SELECT,
             },
           },
         },
@@ -950,9 +958,10 @@ export class DataAgentService {
 
   /**
    * Strip sensitive fields from a message before returning it in a public share response.
-   * Keeps: role, content, status, createdAt, and a safe subset of metadata.
+   * Keeps: role, content, status, createdAt, a safe subset of metadata, and the
+   * `SHARED_TRACE_SELECT` fields of each trace.
    */
-  private sanitizeMessageForShare(message: DataChatMessage) {
+  private sanitizeMessageForShare(message: SharedMessageRow) {
     const raw = (message.metadata ?? {}) as Record<string, any>;
 
     // Strip yaml and notes from joinPlan (keep only relevantDatasets name+description and joinPaths)
@@ -994,21 +1003,59 @@ export class DataAgentService {
     const research = shareResearch(raw.research);
     if (research) safeMetadata.research = research;
 
-    // Include sanitized LLM traces (no prompt messages or response content)
-    const traces = (message as any).llmTraces;
-
     return {
       role: message.role,
       content: message.content,
       status: message.status,
       createdAt: message.createdAt,
       metadata: safeMetadata,
-      // DA5.1: the reasoning summary is returned by the two trace routes only, never in a share
-      traces: Array.isArray(traces)
-        ? traces.map(({ reasoningSummary: _summary, ...trace }: Record<string, unknown>) => trace)
-        : [],
+      traces: (message.llmTraces ?? []).map(shareTrace),
     };
   }
+}
+
+/**
+ * The fields of an LLM trace in the public share view: which step called which
+ * model, its token counts and its timing. The query loads these columns and
+ * `shareTrace` returns these fields; every other column (prompts, replies,
+ * tool calls, errors, reasoning, settings, ids) stays with the trace routes.
+ */
+export const SHARED_TRACE_SELECT = {
+  callIndex: true,
+  phase: true,
+  stepId: true,
+  purpose: true,
+  provider: true,
+  model: true,
+  promptTokens: true,
+  completionTokens: true,
+  totalTokens: true,
+  durationMs: true,
+  timeToFirstTokenMs: true,
+} as const satisfies Prisma.LlmTraceSelect;
+
+type SharedTrace = Prisma.LlmTraceGetPayload<{ select: typeof SHARED_TRACE_SELECT }>;
+
+/** What `sanitizeMessageForShare` reads of a message. */
+type SharedMessageRow = Pick<DataChatMessage, 'role' | 'content' | 'status' | 'createdAt' | 'metadata'> & {
+  llmTraces?: SharedTrace[];
+};
+
+/** One trace of the public share view: the `SHARED_TRACE_SELECT` fields only, whatever the row holds. */
+export function shareTrace(trace: SharedTrace): SharedTrace {
+  return {
+    callIndex: trace.callIndex,
+    phase: trace.phase,
+    stepId: trace.stepId,
+    purpose: trace.purpose,
+    provider: trace.provider,
+    model: trace.model,
+    promptTokens: trace.promptTokens,
+    completionTokens: trace.completionTokens,
+    totalTokens: trace.totalTokens,
+    durationMs: trace.durationMs,
+    timeToFirstTokenMs: trace.timeToFirstTokenMs,
+  };
 }
 
 /**
