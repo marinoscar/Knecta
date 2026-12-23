@@ -58,6 +58,19 @@ function pick(row: Row, select?: Row): Row {
   return Object.fromEntries(Object.keys(select).filter((k) => select[k]).map((k) => [k, row[k]]));
 }
 
+function sorted(list: Row[], orderBy?: any): Row[] {
+  if (!orderBy) return list;
+  const order = Array.isArray(orderBy) ? orderBy : [orderBy];
+  return [...list].sort((a, b) => {
+    for (const o of order) {
+      const [k, dir] = Object.entries(o)[0] as [string, string];
+      if (a[k] < b[k]) return dir === 'asc' ? -1 : 1;
+      if (a[k] > b[k]) return dir === 'asc' ? 1 : -1;
+    }
+    return 0;
+  });
+}
+
 function table(rows: Row[], defaults: () => Row, unique?: (a: Row, b: Row) => boolean) {
   return {
     rows,
@@ -65,23 +78,12 @@ function table(rows: Row[], defaults: () => Row, unique?: (a: Row, b: Row) => bo
       const r = rows.find((x) => matches(x, where));
       return r ? pick(r, select) : null;
     },
-    findFirst: async ({ where, select }: any) => {
-      const r = rows.find((x) => matches(x, where));
+    findFirst: async ({ where, select, orderBy }: any) => {
+      const r = sorted(rows.filter((x) => matches(x, where)), orderBy)[0];
       return r ? pick(r, select) : null;
     },
     findMany: async ({ where, select, orderBy, skip = 0, take }: any = {}) => {
-      let list = rows.filter((x) => matches(x, where));
-      if (orderBy) {
-        const order = Array.isArray(orderBy) ? orderBy : [orderBy];
-        list = [...list].sort((a, b) => {
-          for (const o of order) {
-            const [k, dir] = Object.entries(o)[0] as [string, string];
-            if (a[k] < b[k]) return dir === 'asc' ? -1 : 1;
-            if (a[k] > b[k]) return dir === 'asc' ? 1 : -1;
-          }
-          return 0;
-        });
-      }
+      const list = sorted(rows.filter((x) => matches(x, where)), orderBy);
       return list.slice(skip, take === undefined ? undefined : skip + take).map((r) => pick(r, select));
     },
     count: async ({ where }: any = {}) => rows.filter((x) => matches(x, where)).length,

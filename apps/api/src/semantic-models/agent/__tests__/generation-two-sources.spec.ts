@@ -196,9 +196,16 @@ describe('generation over two connections', () => {
   it('does not send a cross-source metric to a warehouse on "Check again" either', async () => {
     const prisma = createFakePrisma();
     const row = result.rows.find((r: any) => r.kind === 'metric' && r.key === 'cross_ratio');
-    prisma.models.push({ id: 'm1', model: result.stored.model, modelVersion: 1, connectionId: 'conn-a', databaseName: 'shop' } as never);
+    const sources = CONNECTIONS.map((c) => ({
+      key: c.name.toLowerCase(),
+      connectionId: c.id,
+      databaseName: 'shop',
+      connection: { name: c.name, dbType: c.dbType },
+    }));
+    await prisma.semanticModel.create({ data: { id: 'm1', model: result.stored.model, modelVersion: 1, sources } });
+    // The keys of the run are those of the rows
+    expect(result.stored.model.semantic_model[0].datasets.map(statedSourceKey)).toEqual(['ventas', 'ventas', 'ops', 'ops']);
     prisma.elements.push({ ...row, id: 'e1', semanticModelId: 'm1', editedByUser: false } as never);
-    (prisma as any).dataConnection = { findUnique: async () => ({ dbType: 'postgresql' }) };
     const discovery = { validateQuery: jest.fn(), executeQuery: jest.fn() };
     const settings = { getSettings: async () => ({}) };
 

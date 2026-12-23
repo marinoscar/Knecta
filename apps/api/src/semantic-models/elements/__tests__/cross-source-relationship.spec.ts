@@ -11,6 +11,7 @@ import { ElementCheckService } from '../element-check.service';
 import { RelationshipRecheckService } from '../relationship-recheck.service';
 import { SemanticModelElementsService } from '../semantic-model-elements.service';
 import { createFakePrisma } from './fake-prisma';
+import { SourceChoiceService } from '../../sources/source-choice';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 const codes = (n: number, value = (i: number) => `c-${i * 13}`) => range(n, value);
@@ -111,7 +112,7 @@ describe('check again between two connections', () => {
 describe('the check before saving between two connections', () => {
   const check = async (rows: unknown[]) => {
     const t = await setup({ rows });
-    const service = new ElementCheckService(t.prisma, t.warehouse.runner as any, t.settings);
+    const service = new ElementCheckService(t.prisma, t.warehouse.runner as any, t.settings, new SourceChoiceService(t.prisma, {} as never));
     const fragment = { ...FRAGMENT, name: 'second' };
     return service.check(t.id, checkElementSchema.parse({ kind: 'relationship', fragment }), undefined, USER);
   };

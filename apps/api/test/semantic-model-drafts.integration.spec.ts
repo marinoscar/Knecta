@@ -469,6 +469,74 @@ describe('Semantic model drafts (Integration, SMA.4)', () => {
     });
   });
 
+  describe('several sources (#647)', () => {
+    /** `customers` and `orders` in `shop` (PostgreSQL), `notes` in a second source of the engine given. */
+    async function secondSource(dbType: string, notesKey = 'wh') {
+      for (const d of model().model.semantic_model[0].datasets) setKnectaValues(d, { source_key: d.name === 'notes' ? notesKey : 'shop' });
+      await store.semanticModelSource.create({
+        data: { semanticModelId: MODEL_ID, position: 1, key: 'wh', connectionId: OTHER_ID, databaseName: 'whdb', connection: { name: 'wh', dbType } },
+      });
+    }
+    const sectionOf = (prompt: string, name: string) => prompt.split('### ').find((p) => p.startsWith(name));
+
+    it('one source: the metric prompt names its engine for the model and no connection', async () => {
+      await post({ kind: 'metric', request: 'r' }).then((res) => expect(res.status).toBe(200));
+      expect(fake.prompts[0]).toContain('Its data is in PostgreSQL.');
+      expect(fake.prompts[0]).toContain('expression per metric that PostgreSQL runs');
+      expect(fake.prompts[0]).not.toContain('Connection:');
+    });
+
+    it('two engines: the metric prompt names the engine of each dataset, not one for the model', async () => {
+      await secondSource('snowflake');
+      const before = snapshot();
+      const res = await post({ kind: 'metric', request: 'r' });
+      expect(res.status).toBe(200);
+      expect(fake.prompts[0]).not.toContain('Its data is in');
+      expect(fake.prompts[0]).toContain('expression per metric that the engine of its datasets (their connection) runs');
+      expect(sectionOf(fake.prompts[0], 'orders')).toContain('Connection: shop (PostgreSQL)\n');
+      expect(sectionOf(fake.prompts[0], 'notes')).toContain('Connection: wh (Snowflake)\n');
+      expectNothingWritten(before);
+    });
+
+    it('two engines: the form of a stored metric is read in the dialect of its datasets', async () => {
+      await secondSource('snowflake');
+      const fragment = {
+        name: 'note_count',
+        expression: {
+          dialects: [
+            { dialect: 'ANSI_SQL', expression: 'COUNT(notes.note_id) + 1' },
+            { dialect: 'SNOWFLAKE', expression: 'COUNT(notes.note_id) + 2' },
+          ],
+        },
+      };
+      const res = await post({ kind: 'metric', request: 'r', fragment });
+      expect(res.status).toBe(200);
+      expect(fake.prompts[0]).toContain('- expression: COUNT(notes.note_id) + 2');
+    });
+
+    it.each([
+      ['a relationship', { kind: 'relationship', dataset: 'notes' }],
+      ['a dataset', null],
+    ])('a stored dataset of an unknown source is drafted without the name of another connection: %s', async (_what, body) => {
+      await secondSource('snowflake', 'gone');
+      const res = await post(body ?? { kind: 'dataset', elementId: row('dataset', 'notes').id });
+      expect(res.status).toBe(200);
+      const prompt = fake.prompts[0];
+      expect(prompt).not.toContain('gone (');
+      if (body) expect(sectionOf(prompt, 'notes')).not.toContain('Connection:');
+      else expect(prompt).not.toContain('Connection:');
+    });
+
+    it('409 MODEL_SOURCE_MISSING for a model with no source row, and no model call', async () => {
+      store.sources.splice(0, store.sources.length);
+      for (const [, body] of BODIES) {
+        const res = await post(body());
+        expect([res.status, res.body.code]).toEqual([409, 'MODEL_SOURCE_MISSING']);
+      }
+      expect(fake.prompts).toHaveLength(0);
+    });
+  });
+
   describe('502 for one call', () => {
     it.each(BODIES.slice(1))('DRAFT_FAILED and DRAFT_INVALID_RESPONSE (%s)', async (_kind, body) => {
       answer = () => { throw new Error('SECRET provider error'); };

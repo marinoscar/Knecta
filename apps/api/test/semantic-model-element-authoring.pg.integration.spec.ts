@@ -273,6 +273,56 @@ describeIf('Element authoring on PostgreSQL (#620)', () => {
     expect(second.relationships).toHaveLength(1);
   });
 
+  const sourceRows = () => prisma.semanticModelSource.findMany({ where: { semanticModelId: modelId }, orderBy: { position: 'asc' } });
+  const rejected = async (key: string) => ((await row('dataset', key))!.proposal as any).fragment;
+
+  it('a second source keys every dataset and rejected proposal; a third one is added after it (#647)', async () => {
+    await create({ kind: 'dataset', fragment: returnsDataset() });
+    await elements.review(modelId, (await row('dataset', 'returns'))!.id, 'rejected', await version(), userId);
+    expect(knectaValue(await rejected('returns'), 'source_key')).toBeUndefined();
+    const other = await connect(`${modelId}-other`, OTHER);
+    const third = await connect(`${modelId}-third`, OTHER);
+
+    await create({ kind: 'dataset', fragment: returnsDataset({ name: 'lake_returns', source: `${OTHER}.public.returns` }), datasetSource: { connectionId: other.id, database: OTHER } });
+    const [, second] = await sourceRows();
+    expect(knectaValue(await rejected('returns'), 'source_key')).toBe('shop');
+    expect((await def()).datasets.map((d: any) => knectaValue(d, 'source_key'))).toEqual(['shop', 'shop', second.key]);
+
+    await create({ kind: 'dataset', fragment: returnsDataset({ name: 'third_returns', source: `${OTHER}.public.returns` }), datasetSource: { connectionId: third.id, database: OTHER } });
+    const sources = await sourceRows();
+    expect(sources.map((s) => [s.connectionId, s.position])).toEqual([[expect.any(String), 0], [other.id, 1], [third.id, 2]]);
+    expect(new Set(sources.map((s) => s.key)).size).toBe(3);
+    expect((await def()).datasets.map((d: any) => knectaValue(d, 'source_key'))).toEqual(['shop', 'shop', second.key, sources[2].key]);
+
+    await elements.review(modelId, (await row('dataset', 'returns'))!.id, 'accepted', await version(), userId);
+    expect(knectaValue((await def()).datasets.find((d: any) => d.name === 'returns'), 'source_key')).toBe('shop');
+  });
+
+  it('a write that fails or is overtaken leaves no source row and no key (#647)', async () => {
+    const other = await connect(`${modelId}-other`, OTHER);
+    const body = createElementSchema.parse({
+      kind: 'dataset',
+      fragment: returnsDataset({ source: `${OTHER}.public.returns` }),
+      datasetSource: { connectionId: other.id, database: OTHER },
+    });
+    const state = async () => [await version(), JSON.stringify(await def()), (await sourceRows()).length, await prisma.semanticModelElement.count({ where: { semanticModelId: modelId } })];
+    const before = await state();
+
+    // The audit row, the last write, refers to a user that does not exist
+    await expect(authoring.create(modelId, body, 1, randomUUID())).rejects.toThrow();
+    expect(await state()).toEqual(before);
+
+    // Another write lands after the version was read and before this one stores
+    const overtaking = new SourceChoiceService(service(), {
+      assertNewSources: async () => {
+        await prisma.semanticModel.update({ where: { id: modelId }, data: { modelVersion: { increment: 1 } } });
+      },
+    } as never);
+    const late = new ElementAuthoringService(service(), elements, new SemanticModelSourcesService(service()), overtaking);
+    expect(await refusal(late.create(modelId, body, 1, userId))).toMatchObject({ status: 409, code: 'MODEL_VERSION_STALE' });
+    expect(await state()).toEqual([2, ...before.slice(1)]);
+  });
+
   it('checks a saved element again and refuses to accept a failed relationship', async () => {
     await create({ kind: 'relationship', fragment: { name: 'bad', from: 'orders', to: 'customers', from_columns: ['id'], to_columns: ['id'] } });
     const metric = await create({ kind: 'metric', fragment: { name: 'sum', expression: expr('SUM(orders.amount)') } });
