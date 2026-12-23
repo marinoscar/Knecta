@@ -289,11 +289,12 @@ The suite page (`/admin/settings/benchmarks/suites/:key`) shows the four layers 
 
 1. Refuses with 409 while a benchmark on the suite is queued or running.
 2. Replaces the semantic model with the pack's gold model, replaces the verified examples, reloads the data, rebuilds the ontology and the value index.
-3. Keeps the ontology id, so existing benchmark results stay linked. Keeps every past benchmark, with the semantics it ran on.
-4. Leaves the **Available in the Data Agent** switch as the owner set it.
-5. Touches nothing outside the suite: no other connection, model, ontology or setting.
-6. Keeps the generated variant (§4.3) unless the body says `{ "removeGenerated": true }`.
-7. Writes an audit event `benchmark.suite_restored`.
+3. Records the pack's version on the install, so a suite installed at an older pack version can start a benchmark again (409 `SUITE_VERSION_MISMATCH` until then).
+4. Keeps the ontology id, so existing benchmark results stay linked. Keeps every past benchmark, with the semantics it ran on.
+5. Leaves the **Available in the Data Agent** switch as the owner set it.
+6. Touches nothing outside the suite: no other connection, model, ontology or setting.
+7. Keeps the generated variant (§4.3) unless the body says `{ "removeGenerated": true }`.
+8. Writes an audit event `benchmark.suite_restored`.
 
 Uninstall (`DELETE /api/benchmarks/suites/:key`) removes the database, connection, model and ontology, and the generated variant's model and ontology; benchmark results are kept and show "suite not installed".
 
