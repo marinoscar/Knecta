@@ -306,7 +306,7 @@ describeDoctorPg('Ontology Doctor graph check on PostgreSQL and Neo4j', () => {
     beforeAll(async () => {
       seedDatabase(DATABASE);
       useEnvironment(DATABASE, {});
-      real = await bootRealApp();
+      real = await bootRealApp({ graphCounts: 'neo4j' });
       // Loaded after the environment is set, as bootRealApp does
       /* eslint-disable @typescript-eslint/no-var-requires */
       const { DoctorRunService } = require('../src/ontologies/doctor/doctor-run.service');

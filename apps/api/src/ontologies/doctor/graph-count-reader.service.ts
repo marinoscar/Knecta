@@ -7,7 +7,8 @@ import type { GraphCounts } from '../utils/graph-payload.util';
 /** Time limit of a read: connecting, retries and the query together. */
 export const GRAPH_COUNT_TIMEOUT_MS = 10_000;
 
-export type GraphUnreachableReason = 'timeout' | 'unavailable' | 'access_denied' | 'query_failed';
+/** `check_failed`: the comparison itself broke, before or after the read (`DoctorPipeline`). */
+export type GraphUnreachableReason = 'timeout' | 'unavailable' | 'access_denied' | 'query_failed' | 'check_failed';
 
 /** The counts Neo4j holds for one ontology. Every label and type below is present, 0 included. */
 export type GraphCountResult =
@@ -77,8 +78,17 @@ export class GraphCountReader {
       return { reachable: false, reason };
     } finally {
       // Not awaited: it ends the retries and the query, and waits for a server that may not answer
-      session?.close().catch(() => undefined);
+      void closeQuietly(session);
     }
+  }
+}
+
+/** Never throws or rejects: a failed close must not replace the counts already read. */
+async function closeQuietly(session: Session | undefined): Promise<void> {
+  try {
+    await session?.close();
+  } catch {
+    // The driver drops the connection
   }
 }
 

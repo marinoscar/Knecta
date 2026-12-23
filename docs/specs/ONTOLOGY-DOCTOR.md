@@ -34,7 +34,7 @@ A run lives in the API process that started it and runs in the background, in th
 - physical: `Dataset`, `Field`, `Metric` and `OntologyMeta` nodes and `HAS_FIELD`, `RELATES_TO` and `USES` relationships, against what the graph builder writes for the stored model
 - business: `Concept` and `ConceptRelationship` nodes, against the rows of `ontology_concepts` and `ontology_concept_relationships`
 
-Both are skipped, with the note `graph_check_skipped`, unless the ontology is `ready` and its graph was built from the current model; only the business part while the projection is stale. The read is one read-only query with a limit of 10 seconds (connecting and retries included) and stops when the run is cancelled.
+Both are skipped, with the note `graph_check_skipped`, unless the ontology is `ready` and its graph was built from the current model; only the business part while the projection is stale. The read is one read-only query with a limit of 10 seconds (connecting and retries included) and stops when the run is cancelled. Any other failure of this check is `graph_unreachable`, and the run goes on.
 
 ## 3. Layers
 
@@ -135,7 +135,7 @@ The last two come from a stored failed check on an element that is in the model 
 | `projection_stale` | degraded | ontology | none | `rebuild_ontology` |
 | `value_index_field_failed` | info | field | `reason` (`stats_failed`, `values_failed`) | `refresh_value_index` |
 | `graph_out_of_sync` | degraded; `inconclusive` when the stored model cannot be read as a graph | ontology, one per part | `part` (`physical`, `business`), `expected`, `actual` (totals of the part), `labels` (those that differ) and `<label>_expected`, `<label>_actual` for each; or `part` and `reason: model_unreadable` | `rebuild_ontology` |
-| `graph_unreachable` | inconclusive | ontology | `reason` (`timeout`, `unavailable`, `access_denied`, `query_failed`) | `rerun_checkup` |
+| `graph_unreachable` | inconclusive | ontology | `reason` (`timeout`, `unavailable`, `access_denied`, `query_failed`, `check_failed`) | `rerun_checkup` |
 
 `ontology_not_ready` is a graph in status `failed`. `ontology_out_of_date` means the model changed since the graph was built from it (the same rule the home page uses); it is not judged while the graph is being built.
 

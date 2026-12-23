@@ -100,6 +100,17 @@ describe('GraphCountReader.read', () => {
     await expect(reader.read('onto-1')).resolves.toEqual({ reachable: false, reason: 'query_failed' });
   });
 
+  it.each([
+    ['rejects', () => Promise.reject(new Error('close failed'))],
+    ['throws', () => { throw new Error('close failed'); }],
+    ['returns nothing', () => undefined],
+  ])('keeps the counts when closing the session %s', async (_label, close) => {
+    const { reader, session } = setup(async () => ({ records: [record('physical', { Dataset: 2 })] }));
+    session.close.mockImplementation(close as () => Promise<void>);
+
+    await expect(reader.read('onto-1')).resolves.toMatchObject({ reachable: true, physical: { Dataset: 2 } });
+  });
+
   it('gives up at its own time limit', async () => {
     const { reader, session } = setup(() => new Promise(() => undefined));
 

@@ -6,7 +6,7 @@
  * A stage reads, and adds findings and a layer summary to the context. It
  * writes nothing: no stage has a way to store a finding or to move a run.
  */
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import type { OntologyDoctorSettings } from '../../common/schemas/settings.schema';
 import { definitionOf } from '../../semantic-models/elements/element-document';
 import { hashSemanticModel, isOutOfDate } from '../../semantic-models/utils/semantic-model-hash';
@@ -64,6 +64,8 @@ function required<T>(value: T | null, name: string): T {
 
 @Injectable()
 export class DoctorPipeline {
+  private readonly logger = new Logger(DoctorPipeline.name);
+
   constructor(
     private readonly inputs: DoctorInputsService,
     private readonly catalogReader: CatalogReader,
@@ -154,8 +156,27 @@ export class DoctorPipeline {
     ctx.catalog = await this.catalogReader.read(inputs.semanticModel, { signal: ctx.signal });
   }
 
-  /** OD.18 (#586): Neo4j against PostgreSQL. The reader has its own time limit, and never fails the run. */
+  /**
+   * OD.18 (#586): Neo4j against PostgreSQL. One check of many: whatever goes
+   * wrong in it is an inconclusive finding, and the run goes on. Rejects only
+   * when the run is aborted (cancel, time limit, shutdown).
+   */
   private async checkGraph(ctx: DoctorRunContext): Promise<DoctorCheckResult> {
+    try {
+      return await this.compareGraph(ctx);
+    } catch (error) {
+      ctx.signal.throwIfAborted();
+      this.logger.warn(`Graph check of ontology ${ctx.run.ontologyId} failed (${error instanceof Error ? error.name : 'Error'})`);
+      return graphLayerResult({
+        expected: { physical: null, business: { Concept: 0, ConceptRelationship: 0 } },
+        actual: { reachable: false, reason: 'check_failed' },
+        outOfDate: false,
+        projectionStale: false,
+      });
+    }
+  }
+
+  private async compareGraph(ctx: DoctorRunContext): Promise<DoctorCheckResult> {
     const { ontologyId } = ctx.run;
     const state = await this.inputs.loadGraphState(ontologyId);
     ctx.signal.throwIfAborted();
