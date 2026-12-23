@@ -352,7 +352,7 @@ The error messages never echo the SQL.
 
 - **Snowflake:** accepted by the owner on 2026-12-23. Layer 2 is one statement and a time limit; layer 1 and the login's own privileges are the protection that stops a write. The editor shows the layer's real state, "Not offered by this database", never "In place". A Snowflake test is not `inconclusive` for this reason.
 - **DuckDB:** `lockDown` still allows cloud reads, so a table function or a quoted file name could read outside the model. The table rules of section 10 are what stop it. A cross-source session loads no cloud extension and reads only the tables code loaded into it.
-- **Time limit (built, #669):** `openSession` takes `statementTimeoutMs`, so `testTimeoutSeconds` can exceed 30 s. DuckDB has no statement timeout: Knecta stops waiting after the limit and asks DuckDB to interrupt, which is not verified to stop the statement (section 21, point 49).
+- **Time limit (built, #669):** `openSession` takes `statementTimeoutMs`, so `testTimeoutSeconds` can exceed 30 s. DuckDB has no statement timeout: Knecta stops waiting after the limit and closes the session, which does **not** stop the statement (section 12.1 and section 21, point 52).
 - **Layer 3, `readOnlyLogin` (built, #669):** answered on PostgreSQL only (`has_table_privilege` for insert, update, delete and truncate on the tables read: any one true gives `false`). `unknown` elsewhere, when the lookup fails, when the query reads no table and when no session was opened. It speaks only of table-level privileges on the tables read.
 - **`readOnlySession` (built, #669):** the real state of layer 2 in the response: `in_place` (PostgreSQL), `not_offered` (Snowflake, file connections) or `not_checked` (no session was opened).
 
@@ -425,6 +425,8 @@ Data Agent answers keep `runValidatedQuery`. The test, the checks and the Doctor
 
 The test (#669, built) opens a session of its own with `DiscoveryService.openReadOnlySession`, outside the pool, so that each statement has `testTimeoutSeconds`. Pooled sessions keep their fixed limit. The catalog lookups and the login check are separate calls and do not take that limit. Whether the later checks and the Doctor use this session or `validateQuery` and `executeQuery` is settled in #670 and #675.
 
+On a file connection the limit does not stop the statement. Measured on `duckdb` 1.4.4 (an 8-second statement with a 1-second limit): `Database.interrupt()` and `Database.close()` are queued behind the running statement, and `Connection.interrupt` does not exist. At the limit the call rejects, the session closes itself and takes no further statement, and the instance is released when the abandoned statement ends; until then it keeps its threads and memory (`DUCKDB_THREADS`, `DUCKDB_MEMORY_LIMIT`). Follow-up: ([#686](https://github.com/marinoscar/knecta/issues/686)).
+
 ### 12.2 Column names and types
 
 `QueryResult` has column names only, no types. #669 added `WarehouseSession.describe(sql) → [{ name, dataType, fromTable? }]`, an optional driver capability. The caller passes a statement that returns no row (`… LIMIT 0`); only the result metadata is read. PostgreSQL type names have no modifiers (`character varying`, `numeric`). `source-columns.ts`, drift, the checks and the Doctor are planned to use it, cached per model version.
@@ -434,6 +436,10 @@ Each column becomes a field, so a name that is empty (or PostgreSQL's `?column?`
 ### 12.3 Rows
 
 Rows go to the caller only. A result column whose name matches a deny pattern has every value replaced by `"[hidden]"` and `hidden: true`. The match is on the result column's name, so an alias with another name (`email AS contact`) is not hidden. The default patterns also hide names such as `full_name` and `customer_name`. The mask is a safeguard on screen, not access control. The person testing already holds `semantic_models:write`. The web drops the rows when the dialog closes.
+
+Nested lists and structs are converted at every depth (bigint to string, date to ISO text, binary to `[binary]`); a cycle or nesting deeper than 32 becomes `[nested]`.
+
+Known limit, awaiting the owner's decision (asked 2026-12-23): where a default pattern joins words it allows no space or hyphen, so names such as `E-Mail` or `Full Name` are not matched. The patterns are shared with the value index.
 
 ## 13. The AI assistant (#671)
 
@@ -632,6 +638,11 @@ Where this section and an earlier point differ, this section says what was built
 46. **PostgreSQL `dataType` has no modifiers** (`character varying`, `numeric`).
 47. **`readOnlyLogin` is real only on PostgreSQL.** It is `unknown` elsewhere, on error and with no session.
 48. **Deny patterns match the result column's name:** an alias is not hidden, and the default patterns also hide `full_name`, `customer_name` and similar.
-49. **The test session is outside the warehouse pool.** One session runs the zero-row run, the rows and the count, each with `testTimeoutSeconds`. On file connections the limit is a client timer that calls DuckDB's interrupt. It is not verified on a real engine that this stops the statement, and an earlier test with `duckdb` 1.4.4 found that `Database.interrupt()` did not stop a running query ([DATABASE-CONNECTIONS.md](../specs/DATABASE-CONNECTIONS.md)).
+49. **The test session is outside the warehouse pool.** One session runs the zero-row run, the rows and the count, each with `testTimeoutSeconds`. On file connections the limit is a client timer that does not stop the statement (point 52).
 50. **PostgreSQL sessions, pooled ones included, gain a client-side query timeout** of the statement timeout plus 5 seconds.
-51. **Not verified on a real engine:** Snowflake's column types, time limit and error positions; DuckDB's zero-row run, interrupt and time limit.
+51. **Not verified on a real engine:** Snowflake's column types, time limit and error positions; DuckDB's zero-row run.
+52. **The DuckDB time limit does not stop the statement** (measured on `duckdb` 1.4.4, section 12.1). The call fails at the limit and the session is closed; the statement runs to its end on its threads and memory. Follow-up: ([#686](https://github.com/marinoscar/knecta/issues/686)).
+53. **Nested result values are converted at every depth;** a cycle or more than 32 levels is `[nested]` (section 12.3).
+54. **The database's message is trusted for an unknown column only** under an undefined-column code (PostgreSQL `42703`, Snowflake `000904`) or, without codes, when it starts in the engine's own form; otherwise `query_failed` with `engineCode`.
+55. **PostgreSQL error positions are converted from code points to UTF-16 units.** Accepted limit: on a `SQL_ASCII` database the column after a non-ASCII character can still be off. Snowflake's unit is not verified.
+56. **The default deny patterns miss multi-word names written with a space or hyphen** (`E-Mail`, `Full Name`). Known limit, shared with the value index, awaiting the owner's decision (asked 2026-12-23).

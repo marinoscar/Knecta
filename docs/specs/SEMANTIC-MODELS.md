@@ -478,7 +478,9 @@ The query reads one source. `sourceKeys` may be left out when the model has exac
 | `query_failed` | The database refused the statement for another reason (`engineCode` when it gives one) |
 | `write_refused` | The read-only session or the driver's validator refused a statement the rules let through. `read_only` fails, so the status is `blocked` |
 
-A position is given for a database error only when the engine reports one inside the query text.
+A position is given for a database error only when the engine reports one inside the query text. PostgreSQL counts in code points, and Knecta converts that to UTF-16 units, as the editor counts. Accepted limit: on a `SQL_ASCII` database the column after a non-ASCII character can still be off. Snowflake's unit is not verified.
+
+**Unknown column.** The database's message is read for the column name only when the engine's code means undefined column (PostgreSQL `42703`, Snowflake `000904`), or, on an engine without codes, when the message starts in the engine's own form of that error. Otherwise the problem is `query_failed`, with `engineCode` when there is one: another error's message can quote a row value.
 
 **Inconclusive codes** (on a check, never a pass):
 
@@ -505,13 +507,17 @@ They run in one session of their own, outside the warehouse pool, each with a ti
 |--------|-------------------|-----------------|---------|------------|
 | PostgreSQL | `in_place` | `true` or `false` (table-level `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE` on a table read gives `false`) | Types without modifiers; `fromTable` for a plain column of a table the query reads | Server statement timeout, plus a client limit 5 seconds later |
 | Snowflake | `not_offered` | `unknown` | Types from statement metadata, `unknown` if none; no `fromTable` | Session statement timeout, in whole seconds |
-| S3, Azure Blob (DuckDB) | `not_offered` | `unknown` | `DESCRIBE`; no `fromTable` | Client timer that asks DuckDB to interrupt |
+| S3, Azure Blob (DuckDB) | `not_offered` | `unknown` | `DESCRIBE`; no `fromTable` | Client timer; the statement is not stopped |
 
 `not_offered` does not make a test `inconclusive`. `readOnlySession` is `not_checked` and `readOnlyLogin` `unknown` when no session was opened. `readOnlyLogin` is also `unknown` when its lookup fails or the query reads no table.
 
-Not verified on a real engine: Snowflake's column types, time limit and error positions; DuckDB's zero-row run, interrupt and time limit. An earlier test with `duckdb` 1.4.4 found that `Database.interrupt()` did not stop a running query, so on a file connection the request fails at the limit but the statement may not stop. PostgreSQL has an integration spec, `apps/api/test/dataset-query-test.pg.integration.spec.ts`.
+**Time limit on file connections.** Measured on `duckdb` 1.4.4 (an 8-second statement with a 1-second limit): neither `Database.interrupt()` nor `Database.close()` stops a running statement, and `Connection.interrupt` does not exist. At the limit the call fails, the session closes itself and takes no further statement, and the instance is released when the abandoned statement ends. Until then the statement runs on, holding its threads and memory (`DUCKDB_THREADS`, `DUCKDB_MEMORY_LIMIT`). Follow-up: ([#686](https://github.com/marinoscar/knecta/issues/686)). Details: [DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md#optional-driver-capabilities-for-a-dataset-query-669).
 
-**Masking.** A result column whose name matches `dataAgent.valueIndex.denyPatterns` has every value replaced by `"[hidden]"` and carries `hidden: true`. Only the result column's name is matched: **an aliased column is not hidden** (`email AS contact`). The default patterns also hide names such as `full_name` and `customer_name`. It is a safeguard on screen, not access control. Binary values are returned as `"[binary]"`.
+Not verified on a real engine: Snowflake's column types, time limit and error positions; DuckDB's zero-row run. PostgreSQL has an integration spec, `apps/api/test/dataset-query-test.pg.integration.spec.ts`.
+
+**Masking.** A result column whose name matches `dataAgent.valueIndex.denyPatterns` has every value replaced by `"[hidden]"` and carries `hidden: true`. Only the result column's name is matched: **an aliased column is not hidden** (`email AS contact`). The default patterns also hide names such as `full_name` and `customer_name`. It is a safeguard on screen, not access control. **Known limit:** where a default pattern joins words it allows only an underscore or nothing, so names such as `E-Mail` or `Full Name` are not matched. They are shared with the value index; the owner was asked on 2026-12-23 and has not decided.
+
+**Result values.** Nested lists and structs are converted at every depth: a bigint becomes a string, a date ISO text and binary data `"[binary]"`. A cycle, or nesting deeper than 32, becomes `"[nested]"`.
 
 **Privacy.** The rows go into the response and nowhere else: never stored, logged, audited, traced or sent to a model. No log line, audit row or error holds the query text, a row value or a database message; a failure is a code, a position and a name of the query. The log line holds the model id, status, check codes, counts and duration. The audit event `semantic_model.dataset_query_tested` holds the source key, status, column count, row count and duration. A request refused with a 4xx writes no audit event.
 
