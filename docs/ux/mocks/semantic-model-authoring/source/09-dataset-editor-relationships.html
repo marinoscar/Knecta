@@ -11,7 +11,7 @@
 <script>
 // Static design mock with invented people and data. Not application code. Captured by capture.mjs.
 const m = (t) => `<code>${t}</code>`;
-// src: [chip class, label, icon]; st: check status chip; o.why: reason of an AI candidate; o.count: counts of a failed check; o.acts: edit and remove.
+// src: [chip class, label, icon]; st: check status chip; o.why: reason of an AI candidate; o.count: counts of a failed check; o.warn: a warning on a passed check (rows without a match never fail a check); o.acts: edit and remove.
 const rel = (to, col, src, st, o = {}) => `<div class="rl ${o.count ? 'bad' : ''}">
   <span class="cb on" title="Save with the dataset">${ic('cbOn')}</span>
   <div>
@@ -19,7 +19,7 @@ const rel = (to, col, src, st, o = {}) => `<div class="rl ${o.count ? 'bad' : ''
     <div class="d">${m(`${col} = ${col}`)} · Many to one${o.note ? ` · ${o.note}` : ''}</div>
     ${o.why ? `<div class="why">${ic('spark')}<span>${o.why}</span></div>` : ''}
   </div>
-  <div class="st">${st}${o.count ? `<span class="cnt">${o.count}</span>` : ''}</div>
+  <div class="st">${st}${o.count ? `<span class="cnt">${o.count}</span>` : ''}${o.warn ? `<span class="cnt warn">${o.warn}</span>` : ''}</div>
   <div class="act">${o.acts ? `<span class="iconbtn" title="Edit relationship">${ic('edit')}</span><span class="iconbtn" title="Remove relationship">${ic('delo')}</span>` : ''}</div>
 </div>`;
 const dlg = `<div class="dlg ed">
@@ -39,9 +39,9 @@ const dlg = `<div class="dlg ed">
         <span class="btn sm o">${ic('add','s')}Add relationship</span><span class="btn sm cu">${ic('spark','s')}Discover with AI</span></div>
       <div class="small muted" style="margin-top:-4px">Saved together with the dataset. Each starts as Needs review.</div>
       <div class="rels">
-        ${rel('orders', 'order_id', ['oi', 'Database key', 'storage'], PASSED, { note: 'Declared foreign key, no AI' })}
+        ${rel('orders', 'order_id', ['oi', 'Database key', 'storage'], PASSED, { note: 'Declared foreign key, no AI', warn: '1,204 rows without a match' })}
         ${rel('products', 'product_id', ['ai', 'AI', 'spark'], PASSED, { why: 'Same column name, and product_id is the primary key of products.' })}
-        ${rel('order_items', 'order_item_id', ['ol', 'By hand', 'edit'], FAILED, { count: '312 rows without a match', acts: 1 })}
+        ${rel('order_items', 'order_item_id', ['ol', 'By hand', 'edit'], FAILED, { count: 'Only 38% of the ids found', acts: 1 })}
       </div>
       <div class="xs muted">A check is read-only and shows counts only. Untick a relationship to leave it out of the save.</div>
     </div>

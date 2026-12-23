@@ -21,9 +21,9 @@ const dlg = `<div class="dlg w2">
   <div class="split">
     <div class="edbody">
       ${relForm}
-      <div class="res er"><div class="hd">${ic('err')}Check failed: 1,204 rows of returns have no matching order<span class="when">Just now, read-only</span></div>
-        <div class="stats">${stat('18,240', 'Rows of returns checked')}${stat('17,036', 'Matched an order')}${stat('1,204', 'Without a match', 1)}${stat('0', 'Duplicates on the “one” side')}</div>
-        <div class="small muted">Only counts are shown. Change the columns and check again, or save it for later.</div></div>
+      <div class="res er"><div class="hd">${ic('err')}Check failed: only 31% of the order ids in returns exist in orders<span class="when">Just now, read-only</span></div>
+        <div class="stats">${stat('9,120', 'Distinct order ids in returns')}${stat('2,827 <span class="pc">(31%)</span>', 'Found in orders', 1)}${stat('11,930', 'Rows without a match')}${stat('0', 'Duplicates on the “one” side')}</div>
+        <div class="small muted">A check fails when fewer than half of the values are found. Only counts are shown. Change the columns and check again, or save it for later.</div></div>
     </div>
     <aside class="side">
       <div class="row" style="gap:8px;font-weight:600">${ic('spark')}<span class="grow" style="color:var(--text)">Suggested with AI</span><span class="iconbtn" style="width:32px;height:32px">${ic('close','s')}</span></div>

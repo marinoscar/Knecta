@@ -17,8 +17,8 @@ const dlg = `<div class="dlg rel">
   <div class="edbody">
     ${relForm}
     <div class="res ok"><div class="hd">${ic('ok')}Check passed<span class="when">Checked just now on the warehouse, read-only</span></div>
-      <div class="stats">${stat('18,240', 'Rows of returns checked')}${stat('18,240', 'Matched an order')}${stat('0', 'Without a match')}${stat('0', 'Duplicates on the “one” side')}</div>
-      <div class="small muted">Every return points to one order, and <code>orders.order_id</code> is unique.</div></div>
+      <div class="stats">${stat('17,036', 'Distinct order ids in returns')}${stat('17,036 <span class="pc">(100%)</span>', 'Found in orders')}${stat('0', 'Rows without a match')}${stat('0', 'Duplicates on the “one” side')}</div>
+      <div class="small muted">Every order id in returns exists in orders, and <code>orders.order_id</code> is unique.</div></div>
   </div>
   ${edFoot(`${ic('ok','s')}<span>The check passed on this draft. Save keeps it as Needs review.</span>`, { accept: true })}
 </div>`;
