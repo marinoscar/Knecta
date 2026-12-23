@@ -3,6 +3,7 @@ import type {
   OSIDataset,
   OSIExpression,
 } from '../../semantic-models/agent/osi/types';
+import { portableMetricExpression } from '../../semantic-models/agent/metrics/portable-expression';
 
 /**
  * Version of the ontology graph model written by `NeoOntologyService.createGraph`.
@@ -77,12 +78,14 @@ export function osiDialectForDatabaseType(databaseType: string | null | undefine
 /**
  * Pick the expression for a dialect: the dialect itself, then ANSI_SQL, then
  * the first one defined. Empty string when the metric has none.
+ *
+ * The answer is in the portable form (#563): `AGG(x) FILTER (WHERE c)` becomes
+ * `AGG(CASE WHEN c THEN x END)`, which every warehouse runs, so an ontology
+ * built from an older model needs no rebuild. What is stored does not change.
  */
 export function pickExpression(expressions: Record<string, string>, dialect: string): string {
-  if (expressions[dialect]) return expressions[dialect];
-  if (expressions.ANSI_SQL) return expressions.ANSI_SQL;
-  const first = Object.values(expressions)[0];
-  return first ?? '';
+  const picked = expressions[dialect] || expressions.ANSI_SQL || Object.values(expressions)[0];
+  return portableMetricExpression(picked ?? '');
 }
 
 const QUOTE_CHARS = /["`[\]]/g;

@@ -210,6 +210,18 @@ describe('GroundingService', () => {
     expect(pack.metrics[0].name).toBe('gross_revenue');
   });
 
+  it('puts a stored FILTER metric in the pack in its portable form (#563)', async () => {
+    const filtered = "COUNT(orders.order_id) FILTER (WHERE orders.amount > 0)";
+    const stored = { ...METRICS[1], expressions: { ANSI_SQL: filtered } };
+    neoOntology.listMetrics.mockResolvedValue([stored]);
+
+    const pack = await service.buildContextPack(ONTOLOGY, 'order count', [], []);
+
+    expect(pack.metrics[0].expression).toBe('COUNT(CASE WHEN orders.amount > 0 THEN orders.order_id END)');
+    expect(pack.metrics.map((m) => m.expression).join()).not.toMatch(/FILTER/);
+    expect(stored.expressions.ANSI_SQL).toBe(filtered);
+  });
+
   it('counts only the top vector metrics as matched when they have no lexical match', async () => {
     setVectorHits({ Dataset: [{ name: 'regions' }], Metric: [{ name: 'order_count' }, { name: 'gross_revenue' }] });
     const pack = await service.buildContextPack(ONTOLOGY, 'regions please', [], [], { maxDatasets: 1 });
