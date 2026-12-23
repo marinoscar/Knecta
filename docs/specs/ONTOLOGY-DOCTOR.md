@@ -287,3 +287,105 @@ A run has a span `ontology.doctor.run` and one `ontology.doctor.<stage>` span pe
 - A date key usually ends as `no_decoy_columns`: the target has no other column to compare with. The relationship is then `inconclusive`, and the ontology is not `healthy`.
 - A statement that is running when a run stops is left behind; its result is not used.
 - A stage that does not watch the abort signal is left behind after a cancel or timeout; it can no longer write.
+
+## Web
+
+The **Doctor** tab of the ontology page (`apps/web/src/pages/OntologyDetailPage.tsx`, `apps/web/src/components/ontologies/doctor/`). Calls are in `services/ontologyDoctor.ts`, state in `hooks/useOntologyDoctor.ts` and `hooks/useDoctorFindings.ts`.
+
+### Tab and address
+
+The tab is shown with `ontologies:read`, and no tabs are shown while the ontology is `creating`. Its badge is the number of breaking findings in the latest completed run (none at 0; the accessible name is "Doctor, N breaking findings"). The page reads the Doctor's state itself, so the badge is there on every tab, and reads it again after a rebuild.
+
+`/ontologies/:id?section=doctor`, with:
+
+| Parameter | Values | Meaning |
+|---|---|---|
+| `view` | `history`, `schedule`, `export` | Section of the tab. Absent or unknown: the diagnosis |
+| `severity` | `breaking`, `degraded`, `inconclusive`, `info` | Severity filter. Absent or unknown: all |
+| `finding` | finding id | One finding of the latest completed run |
+
+The pill bar reads Diagnosis, History, Schedule, Export. The last three show "not available yet" and name the issue that brings them (OD.11, OD.13, OD.12).
+
+### Diagnosis
+
+From top to bottom:
+
+1. **Verdict card**: Healthy, Needs attention or Needs treatment; a headline and sentence built from the counts and the number of affected concepts; the last check-up (when, what started it, tier, duration); the next check-up when the API gives `nextRunAt`. With `ontologies:write` and the Doctor on: **Run check-up**, and **Full examination**, which is disabled with a tooltip until the full examination exists (`doctorFeatures.ts`).
+2. **What was examined**: four cards in order (Source warehouse, Semantic model, Business ontology, Verified queries), each with its status, the number checked and any notes (`code` or `code:<count>`, written as sentences). A layer the run says nothing about reads "Not examined". The counts per severity are the layer's `openFindings`: open findings that no other finding explains. A layer with problems and none of those reads "Affected", "Explained by another layer, or acknowledged." For a run without `openFindings` the counts are tallied from the findings once all are loaded without a filter; until then such a layer reads "Findings".
+3. **Findings**, with the filters All, Breaking, Degraded, Inconclusive and Info, each with its count.
+4. A closing note that the Doctor diagnoses and recommends and changes nothing.
+
+A run with no finding but a layer only partly examined reads "Needs attention", "Some things could not be checked", and the empty finding list points to "What was examined". It is never called healthy.
+
+### Grouping, paging and finding text
+
+Findings are grouped by business concept, with the concept's domain beside the name. A finding of several concepts is shown once, under its first, and names the others ("Also touches"). Groups keep the order of their worst finding; "Whole ontology" is last. The list loads 50 at a time; **Show more** adds the next page, so a group can grow. The severity filter is applied by the API.
+
+A card shows the severity (`StatusChip`), the layer, a title, one sentence, "Affects" as counts, how many findings it explains (not listed), the date of the full examination for a carried result, and the recommended treatment with at most one button. All wording is in `findingText.ts`, built from codes, names and counts. Of the evidence only named keys are read.
+
+`?finding=<id>` shows that card alone, then "Other options" (the treatment's alternatives, each with its button) and "Back to the diagnosis". A finding that is not in the latest run says so.
+
+### States
+
+| State | What the tab shows |
+|---|---|
+| Never run | "No check-up yet", with **Run check-up** for `ontologies:write` |
+| Running | A progress card: stage, done of total (a moving bar when unknown), **Cancel** for `ontologies:write`. Run and action buttons wait. The diagnosis of an earlier run stays below |
+| Newest run failed | An error banner with the reason and code, and **Run again**; the diagnosis of the run before it stays below |
+| Doctor switched off | A notice; no run buttons. The last diagnosis, if there is one, stays readable |
+| Load error | An error banner with a retry |
+| Start or cancel refused | A closable error banner |
+
+While a run is live the state is read every 2 seconds, each read after the one before has ended, until the run ends or the page is left. A failed poll keeps what is on screen.
+
+### Treatment actions
+
+`treatmentLinks.ts` turns a treatment into one link, page action or copied text. The Doctor changes nothing: each target keeps its own confirmation and permission.
+
+| Treatment | Button | Goes to | Needs |
+|---|---|---|---|
+| `remap_field` | See impact and treatment (on the finding's page: Open the field) | `?section=doctor&finding=<id>`, and from there the field in the Datasets tab, until the remap dialog exists (OD.16) | none; `semantic_models:write` on the finding's page |
+| `remove_field`, `edit_field` | Open the field | `/semantic-models/:m/datasets?dataset=&field=` | `semantic_models:write` |
+| `remove_dataset` | Open the dataset | `/semantic-models/:m/datasets?dataset=` | `semantic_models:write` |
+| `edit_metric` | Edit &lt;metric&gt; | `/semantic-models/:m/metrics?element=<key>` | `semantic_models:write` |
+| `edit_model` | Edit the semantic model | `/semantic-models/:m/yaml` | `semantic_models:write` |
+| `regenerate_datasets` | Regenerate &lt;datasets&gt; | `/semantic-models/:m/datasets?regenerate=<dataset>` | `semantic_models:generate` |
+| `add_tables` | Add the new table(s) | `/semantic-models/:m?addTables=<schema.table>`, or `?changes=1` for more than 20 | `semantic_models:generate` |
+| `review_relationship` | Review relationship | `/semantic-models/:m/relationships?element=<key>` | `semantic_models:write` |
+| `open_model_validation` | Open the semantic model | `/semantic-models/:m` | `semantic_models:write` |
+| `open_concept_mapping` | Open concept mapping | `/ontologies/:id?concept=<name>&tab=data` | `ontologies:write` |
+| `edit_verified_query` | Edit verified query | `?section=verified&query=<id>&edit=1` | `ontologies:write` |
+| `revalidate_verified_query` | Open verified query | `?section=verified&query=<id>` | `ontologies:write` |
+| `rebuild_ontology` | Rebuild ontology | the page's rebuild, with its confirmation | `ontologies:write` |
+| `refresh_value_index` | Refresh stored values | starts the value index refresh | `ontologies:write` |
+| `rerun_checkup` | Run check-up | starts a quick check-up | `ontologies:write` |
+| `grant_read_access` | Copy the grant statement (or: Copy the request) | the clipboard; the text is shown if the clipboard is unavailable | none |
+| `test_connection` | Open connections | `/connections` | `connections:test` |
+| `none` | no button | | |
+
+The verified query link keeps `query` and `edit` in the address; the semantic model parameters are removed once read.
+
+A reader without the permission sees "This needs someone who may ..." in place of the button. The targets of these links are listed in `docs/UX-DESIGN-SYSTEM.md` §9.2.
+
+### Permissions
+
+Reading the tab needs `ontologies:read`; running and cancelling need `ontologies:write`. A reader without it sees the whole diagnosis and no run button.
+
+### Phone
+
+Everything stacks in one column, the pill bar and filters wrap, and buttons are at least 44 px high.
+
+### Screenshots
+
+`scripts/ux-screens/web.mjs`, with fixtures in `scripts/ux-screens/doctor-fixtures.mjs`; files are `docs/ux/screenshots/web-<name>-<desktop|phone>-<light|dark>.png`.
+
+| Name | Shows | Viewports, modes |
+|---|---|---|
+| `ontology-doctor` | The diagnosis with findings | desktop, phone; light, dark |
+| `ontology-doctor-finding` | One finding with its other options | desktop, phone; dark |
+| `ontology-doctor-healthy` | A healthy verdict | desktop, phone; light, dark |
+| `ontology-doctor-partial` | Nothing found, one layer only partly examined | desktop, phone; dark |
+| `ontology-doctor-first-run` | No check-up yet | desktop, phone; dark |
+| `ontology-doctor-running` | A check-up under way | desktop, phone; dark |
+| `ontology-doctor-failed` | The last check-up failed | desktop, phone; dark |
+| `ontology-doctor-disabled` | The Doctor switched off | desktop; dark |
