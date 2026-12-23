@@ -313,9 +313,9 @@ Response:
 
 ### 8.7a Runs and progress (#644 to #646)
 
-`GET /api/semantic-models/runs/:runId`, `GET /api/semantic-models/runs` and `GET /api/semantic-models/:id/runs` add `selection`, `sources: [{ key, connectionId, connectionName, dbType, databaseName }]` and `contextSummary: { parts, characters }` (never the text). For an old run, `selection` is derived from `selectedTables`. The wizard's retry restores it.
+`GET /api/semantic-models/runs/:runId`, `GET /api/semantic-models/runs` and `GET /api/semantic-models/:id/runs` add `selection`, `sources: [{ key, connectionId, connectionName, dbType, databaseName }]` and `contextSummary: { parts, files, characters }` (never the text). For an old run, `selection` is derived from `selectedTables`. The wizard's retry restores it.
 
-- `progress` gains `relationships: [{ fromDataset, fromColumns, toDataset, toColumns, crossSource, outcome, reasonCode?, engine, sampledKeys?, matchRate? }]`, with `outcome` one of `passed`, `failed`, `inconclusive`. Names, counts and ratios only. `report` gains per-source counts: `[{ sourceKey, tables, failedTables, durationMs }]`.
+- `progress` gains `relationships: [{ fromDataset, fromColumns, toDataset, toColumns, crossSource, outcome, reasonCode?, engine, sampledKeys?, matchedKeys?, matchRate? }]`, with `outcome` one of `passed`, `failed`, `inconclusive`. Names, counts and ratios only. `report` gains per-source counts: `[{ sourceKey, tables, failedTables, durationMs }]`.
 - The phase list shows `relationships` as "Relationships inside each connection" and `cross_source_relationships` as "Relationships across connections", each with found, proved and candidate counts.
 - The stream route sends the existing events; after each proof it adds `relationship_checked` with one entry of the shape above.
 
