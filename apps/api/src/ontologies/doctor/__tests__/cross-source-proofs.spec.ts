@@ -18,6 +18,17 @@ import type { ExaminedElementRow } from '../checks/full/model-elements';
 import { dataset, doctorFixture, plainField, relationship } from './doctor-fixture';
 import { engineError, SECRET } from './fake-examination';
 
+/** Lets one spec break the DuckDB session in which the keys are compared. */
+let duckdbDown = false;
+jest.mock('../../../connections/drivers/duckdb-tables', () => {
+  const actual = jest.requireActual('../../../connections/drivers/duckdb-tables');
+  return {
+    ...actual,
+    withLockedTables: (...args: unknown[]) =>
+      duckdbDown ? Promise.reject(new Error("Conversion Error: could not cast 'C-1'")) : actual.withLockedTables(...args),
+  };
+});
+
 type Rows = Record<string, (string | number)[]>;
 
 const REL = 'orders_to_accounts';
@@ -87,13 +98,14 @@ async function prove(
     databases = ['warehouse', 'ops'],
     keys = ['ventas', 'ops'],
     sampleKeys = 5000,
-  }: { input?: ReturnType<typeof modelWith>; elements?: ExaminedElementRow[]; max?: number; signal?: AbortSignal; databases?: string[]; keys?: string[]; sampleKeys?: number } = {},
+    unplaced = [],
+  }: { input?: ReturnType<typeof modelWith>; elements?: ExaminedElementRow[]; max?: number; signal?: AbortSignal; databases?: string[]; keys?: string[]; sampleKeys?: number; unplaced?: string[] } = {},
 ) {
   const at = (n: number) => ({ discovery, sourceKey: keys[n], connectionId: `connection-${n + 1}`, databaseName: databases[n], databaseType: 'postgresql' });
   const ctx: FullCheckContext = {
     gate: new ExaminationGate({ concurrency: 1, deadlineAt: Date.now() + 60_000, signal }),
     warehouse: at(0),
-    warehouseOf: (name) => at(name === 'accounts' ? 1 : 0),
+    warehouseOf: (name) => (unplaced.includes(name) ? null : at(name === 'accounts' ? 1 : 0)),
   };
   const crossSource = new CrossSourceProver(discovery as never, { getSettings: async () => ({ semanticModel: { crossSource: { sampleKeys } } }) } as never);
   try {
@@ -225,6 +237,91 @@ describe('Ontology Doctor: relationships between two sources', () => {
     });
     await expect(prove(discovery, { signal: stop.signal })).rejects.toThrow('cancelled');
     expect(discovery.readKeys).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Ontology Doctor: every other outcome of the proof between two sources', () => {
+  const healthy = () => discoveryOf({ account_code: codes(100) }, { account_code: codes(100), label: codes(100, 0, 'L') });
+  const only = (result: Awaited<ReturnType<typeof prove>>) => {
+    expect(result.findings).toHaveLength(1);
+    return result.findings[0];
+  };
+  const inconclusive = (reason: string) =>
+    expect.objectContaining({
+      code: 'relationship_proof_inconclusive',
+      severity: 'inconclusive',
+      evidence: expect.objectContaining({ reason, sourceKeys: ['ventas', 'ops'] }),
+    });
+
+  it('is degraded when another column of the target matches as well', async () => {
+    const result = await prove(discoveryOf({ account_code: codes(100) }, { account_code: codes(100), label: codes(100) }));
+    expect(only(result)).toMatchObject({
+      code: 'relationship_proof_failed',
+      severity: 'degraded',
+      evidence: { reason: 'no_better_than_chance', otherColumnMatchPercent: 100 },
+    });
+  });
+
+  it('is inconclusive when the source table has no key', async () => {
+    const result = await prove(discoveryOf({ account_code: [] }, { account_code: codes(100), label: codes(100, 0, 'L') }));
+    expect(only(result)).toEqual(inconclusive('no_rows'));
+  });
+
+  it('is inconclusive, not failed, without a decoy column when the names say nothing', async () => {
+    const input = modelWith('text', false);
+    const definition = input.model.semantic_model[0];
+    definition.datasets[0].fields = [plainField('buyer')];
+    definition.relationships![0].from_columns = ['buyer'];
+    const result = await prove(discoveryOf({ buyer: codes(100) }, { account_code: codes(100) }), { input });
+    expect(only(result)).toEqual(inconclusive('no_decoy_columns'));
+    expect(textOf(result.findings[0])).toMatch(/could not decide/);
+  });
+
+  it('is inconclusive for a key type that cannot be compared', async () => {
+    const discovery = healthy();
+    const result = await prove(discovery, { input: modelWith('boolean') });
+    expect(only(result)).toEqual(inconclusive('unsupported_type'));
+    expect(discovery.readKeys).not.toHaveBeenCalled();
+  });
+
+  // A missing column is the warehouse check's finding; here the join is only not proved, as inside one source
+  it('is inconclusive for a join on a column that the dataset does not have', async () => {
+    const input = modelWith();
+    input.model.semantic_model[0].relationships![0].to_columns = ['gone'];
+    const discovery = healthy();
+    const result = await prove(discovery, { input });
+    expect(only(result)).toEqual(inconclusive('column_missing'));
+    expect(discovery.readKeys).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['timeout', () => engineError(`canceling statement due to statement timeout ${SECRET}`, '57014')],
+    ['permission_denied', () => engineError(`permission denied for ${SECRET}`, '42501')],
+    ['query_failed', () => engineError(`syntax error at ${SECRET}`, '42601')],
+  ])('is inconclusive with %s when a side cannot be read, and names that side', async (reason, error) => {
+    const result = await prove(discoveryOf({ account_code: codes(100) }, { account_code: codes(100) }, { 'connection-2': error }));
+    expect(only(result)).toEqual(inconclusive(reason));
+    expect(result.findings[0].evidence.sourceKey).toBe('ops');
+    expect(result).toMatchObject({ judged: [], examined: [REL], layer: { status: 'inconclusive' } });
+  });
+
+  it('is inconclusive when the keys cannot be compared, without the words of DuckDB', async () => {
+    duckdbDown = true;
+    try {
+      const result = await prove(healthy());
+      expect(only(result)).toEqual(inconclusive('duckdb_failed'));
+      expect(result.findings[0].evidence.sourceKey).toBeUndefined();
+    } finally {
+      duckdbDown = false;
+    }
+  });
+
+  it('is inconclusive, with no statement, when the source of an end cannot be told', async () => {
+    const discovery = healthy();
+    const result = await prove(discovery, { unplaced: ['accounts'] });
+    expect(only(result)).toMatchObject({ code: 'relationship_proof_inconclusive', evidence: { reason: 'source_unresolved' } });
+    expect(discovery.readKeys).not.toHaveBeenCalled();
+    expect(discovery.runRelationshipProof).not.toHaveBeenCalled();
   });
 });
 

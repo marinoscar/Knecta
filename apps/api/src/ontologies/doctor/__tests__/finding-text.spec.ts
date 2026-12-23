@@ -153,6 +153,12 @@ describe('the web says the same', () => {
     { sourceKeys: ['ventas', 'ops'], sampledKeys: 5000, matchedKeys: 4800, matchRate: 0.96, sourceKey: 'ops' },
     { reason: 'join_empty', sourceKeys: ['ventas', 'ops'], sampledKeys: 1000, matchedKeys: 0, matchRate: 0, zeroPaddingMatchRate: 0.985 },
     { reason: 'low_containment', sourceKeys: ['ventas', 'ops'], sampledKeys: 1000, matchedKeys: 300, matchRate: 0.3, zeroPaddingMatchRate: 0.3 },
+    // On one of several connections
+    { ...evidenceWith(['one', 'two'], 2), sourceKey: 'ops' },
+    { sourceKey: 'ops', datasets: ['ops_customers', 'staff'], count: 2, reason: 'unreachable' },
+    { sourceKey: 'ops', datasets: ['one', 'two', 'three', 'four'], count: 12 },
+    { sourceKey: 'ops', partial: true, hiddenColumns: ['one'], count: 1, reason: 'permission_denied' },
+    { sourceKey: 'ops', existenceConfirmed: false },
     { reason: 'parse_error: near something' },
     { reason: 'a_code_without_a_sentence' },
     { reason: 'timeout', partial: true, count: 2 },

@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { setSourceKey } from '../../semantic-models/sources/dataset-source';
 import { rankMatches, ValueIndexService } from './value-index.service';
 import type { ValueMatch } from './value-index.types';
 
@@ -180,6 +181,112 @@ describe('ValueIndexService', () => {
       await service.build(ONTOLOGY);
       expect(logged.length).toBeGreaterThan(0);
       expect(logged.join('\n')).not.toMatch(/SecretValue/);
+    });
+  });
+
+  describe('a model with several sources (#648)', () => {
+    const dataset = (name: string, address: string, key: string | null) => {
+      const d = { name, source: address, primary_key: ['id'], fields: [text('state'), text('segment')] };
+      if (key) setSourceKey(d, key);
+      return d;
+    };
+    const source = (key: string, n: number, databaseName: string) => ({ key, connectionId: `conn-${n}`, databaseName, connection: { name: key, dbType: 'postgresql' } });
+    const DATASETS = [
+      dataset('customers', 'shop.public.customers', 'shop'),
+      dataset('accounts', 'ops.public.accounts', 'ops'),
+      dataset('contacts', 'ops.public.contacts', 'ops'),
+      dataset('loose', 'elsewhere.public.loose', null),
+    ];
+
+    function withSources(sources: ReturnType<typeof source>[], datasets = DATASETS) {
+      prisma.ontology.findUnique.mockResolvedValue({
+        id: ONTOLOGY,
+        status: 'ready',
+        semanticModel: { model: { semantic_model: [{ name: 'm', datasets }] }, sources },
+      });
+    }
+    const outcomes = () =>
+      Object.fromEntries(
+        prisma.ontologyFieldValueStat.upsert.mock.calls.map((c: any[]) => [
+          `${c[0].create.datasetName}.${c[0].create.fieldName}`,
+          c[0].create.indexed ? 'indexed' : c[0].create.reasonSkipped,
+        ]),
+      );
+    const TWO = [source('shop', 1, 'shop'), source('ops', 2, 'ops')];
+    let probe: jest.Mock;
+
+    beforeEach(() => {
+      probe = jest.fn(async (): Promise<{ available: boolean; reasonCode?: string }> => ({ available: true }));
+      discovery.probeConnection = probe;
+      discovery.getColumnStats.mockResolvedValue({ data: { distinctCount: 3 } });
+    });
+
+    it('reads each field on the connection and database of its dataset, and opens each source once', async () => {
+      withSources(TWO);
+      await service.build(ONTOLOGY);
+
+      expect(probe.mock.calls).toEqual([
+        ['conn-1', 'shop'],
+        ['conn-2', 'ops'],
+      ]);
+      const reads = discovery.getDistinctColumnValues.mock.calls.map((c: any[]) => `${c[0]} ${c[1]}.${c[3]}.${c[4]}`);
+      expect(reads.sort()).toEqual(
+        [
+          'conn-1 shop.customers.segment',
+          'conn-1 shop.customers.state',
+          'conn-2 ops.accounts.segment',
+          'conn-2 ops.accounts.state',
+          'conn-2 ops.contacts.segment',
+          'conn-2 ops.contacts.state',
+        ].sort(),
+      );
+      expect(outcomes()).toMatchObject({ 'customers.state': 'indexed', 'accounts.state': 'indexed', 'loose.state': 'source_unresolved', 'loose.segment': 'source_unresolved' });
+    });
+
+    it.each([
+      ['answers that it is not available', async () => ({ available: false, reasonCode: 'unreachable' })],
+      [
+        'throws',
+        async () => {
+          throw new Error('connect ECONNREFUSED db-host.internal:5432');
+        },
+      ],
+    ])('a source that %s marks its fields and the other one is indexed', async (_name, down) => {
+      withSources(TWO);
+      probe.mockImplementation(async (connectionId: string) => (connectionId === 'conn-2' ? down() : { available: true }));
+
+      const result = await service.build(ONTOLOGY);
+
+      expect(result).toMatchObject({ fieldsIndexed: 2 });
+      expect(outcomes()).toMatchObject({
+        'customers.state': 'indexed',
+        'customers.segment': 'indexed',
+        'accounts.state': 'source_unavailable',
+        'accounts.segment': 'source_unavailable',
+        'contacts.state': 'source_unavailable',
+        'loose.state': 'source_unresolved',
+      });
+      // Nothing is tried on the source that does not answer
+      expect(probe).toHaveBeenCalledTimes(2);
+      for (const call of [...discovery.getColumnStats.mock.calls, ...discovery.getDistinctColumnValues.mock.calls]) {
+        expect(call[0]).toBe('conn-1');
+      }
+      // Its values of an earlier build are removed with it
+      expect(prisma.ontologyFieldValue.deleteMany).toHaveBeenCalledWith({
+        where: { ontologyId: ONTOLOGY, datasetName: 'accounts', fieldName: 'state' },
+      });
+      expect(logged.join('\n')).not.toMatch(/db-host|ECONNREFUSED|CA|NY/);
+    });
+
+    it('with one source opens nothing first and reads every field on its connection', async () => {
+      withSources([source('shop', 1, 'shop')], [DATASETS[0]]);
+      await service.build(ONTOLOGY);
+
+      expect(probe).not.toHaveBeenCalled();
+      expect(discovery.getDistinctColumnValues.mock.calls.map((c: any[]) => c.slice(0, 2))).toEqual([
+        ['conn-1', 'shop'],
+        ['conn-1', 'shop'],
+      ]);
     });
   });
 

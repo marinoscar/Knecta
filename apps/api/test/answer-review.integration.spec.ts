@@ -276,6 +276,42 @@ describe('Answer review (Integration)', () => {
       },
     );
 
+    describe('a model with two connections (#648)', () => {
+      beforeEach(() => {
+        const source = (key: string, id: string) => ({ key, connectionId: id, databaseName: key, connection: { name: key, dbType: 'postgresql' } });
+        context.prismaMock.ontology.findUnique.mockResolvedValue({
+          id: ontologyId,
+          semanticModel: {
+            sources: [source('shop', connectionId), source('ops', ontologyId)],
+            model: {
+              semantic_model: [
+                { datasets: [{ name: 'orders', source: 'shop.public.orders' }, { name: 'customers', source: 'ops.public.customers' }] },
+              ],
+            },
+          },
+        } as any);
+      });
+
+      it('SQL_CROSS_SOURCE for SQL that reads both, with no connection opened and no value in the message', async () => {
+        const correctedSql = "SELECT 1 FROM public.orders o JOIN public.customers c ON c.id = o.customer_id WHERE c.name = 'ACME Corp'";
+        const res = await (await reviewer()).put({ rootCause: 'wrong_sql', correctedSql }).expect(422);
+        expect(res.body.details.problems).toEqual([{ field: 'correctedSql', code: 'SQL_CROSS_SOURCE', message: expect.any(String) }]);
+        expect(res.body.details.problems[0].message).not.toContain('ACME');
+        expect(validateQuery).not.toHaveBeenCalled();
+      });
+
+      it('dry-runs on the connection of the tables', async () => {
+        await (await reviewer()).put({ rootCause: 'wrong_sql', correctedSql: 'SELECT 1 FROM public.customers' }).expect(200);
+        expect(validateQuery).toHaveBeenCalledWith(ontologyId, 'SELECT 1 FROM public.customers', 'ops');
+      });
+
+      it('stores SQL whose connection cannot be told without a check time', async () => {
+        const res = await (await reviewer()).put({ rootCause: 'wrong_sql', correctedSql: 'SELECT 1' }).expect(200);
+        expect(res.body.data.correctedSqlCheckedAt).toBeNull();
+        expect(validateQuery).not.toHaveBeenCalled();
+      });
+    });
+
     it('a warehouse that cannot be reached is SQL_CHECK_FAILED, not a pass', async () => {
       validateQuery.mockRejectedValue(new Error('BOOM connection refused'));
       const res = await (await reviewer()).put({ rootCause: 'wrong_sql', correctedSql: SQL }).expect(422);
