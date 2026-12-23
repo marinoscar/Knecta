@@ -5,11 +5,14 @@
  */
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, type OntologyDoctorFinding } from '@prisma/client';
+import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { LIVE_RUN_STATUSES, isLiveRun, type DoctorProgress, type DoctorRunErrorCode, type DoctorRunStatus, type DoctorTrigger } from './doctor-run.types';
 import type { Affects, DoctorEvidence, DoctorFinding, DoctorFindingCode, DoctorSubject, DoctorTier, Treatment } from './doctor.types';
 import { WHOLE_ONTOLOGY, type DoctorFindingsQuery } from './dto/doctor.dto';
+import type { GrantConnection } from './grant-statements';
+import { withGrantRole } from './treatments';
 import { DOCTOR_SEVERITIES, emptyCounts, type DoctorCounts, type DoctorLayerResult, type DoctorVerdict } from './verdict';
 
 export interface DoctorRunSummary {
@@ -137,12 +140,17 @@ function runView(run: RunRow): DoctorRunSummary {
   };
 }
 
-/** The stored treatment as this reader may see it. Every findings route goes through here. */
-function treatmentView(stored: Prisma.JsonValue, _reader: FindingReader): Treatment {
-  return stored as unknown as Treatment;
+/**
+ * The stored treatment as the reader may see it: a grant statement keeps its
+ * role placeholder unless `connection` is given. Every findings route goes
+ * through here.
+ */
+function treatmentView(stored: Prisma.JsonValue, connection: GrantConnection | null): Treatment {
+  const treatment = stored as unknown as Treatment;
+  return connection ? withGrantRole(treatment, connection) : treatment;
 }
 
-function findingView(row: OntologyDoctorFinding, foldedCount: number, reader: FindingReader): FindingView {
+function findingView(row: OntologyDoctorFinding, foldedCount: number, connection: GrantConnection | null): FindingView {
   return {
     id: row.id,
     fingerprint: row.fingerprint,
@@ -156,7 +164,7 @@ function findingView(row: OntologyDoctorFinding, foldedCount: number, reader: Fi
     causedBy: row.causedBy,
     carriedFromRunId: row.carriedFromRunId,
     carriedFromCheckedAt: iso(row.carriedFromCheckedAt),
-    treatment: treatmentView(row.treatment, reader),
+    treatment: treatmentView(row.treatment, connection),
     firstSeenAt: row.firstSeenAt.toISOString(),
     acknowledged: null,
     foldedCount,
@@ -373,11 +381,27 @@ export class DoctorReadService {
       _count: { _all: true },
     });
     const foldedCount = new Map(folded.map((g) => [g.causedBy, g._count._all]));
+    const connection = await this.grantConnection(rows, reader);
     const byId = new Map(rows.map((r) => [r.id, r]));
     return ids.flatMap((id) => {
       const row = byId.get(id);
-      return row ? [findingView(row, foldedCount.get(row.fingerprint) ?? 0, reader)] : [];
+      return row ? [findingView(row, foldedCount.get(row.fingerprint) ?? 0, connection)] : [];
     });
+  }
+
+  /** The connection whose user or role a grant statement names; null without `connections:read`, or when no finding has such a statement. */
+  private async grantConnection(rows: OntologyDoctorFinding[], reader: FindingReader): Promise<GrantConnection | null> {
+    if (!reader.permissions.includes(PERMISSIONS.CONNECTIONS_READ)) return null;
+    const row = rows.find((r) => (r.treatment as unknown as Treatment).action === 'grant_read_access');
+    if (!row) return null;
+    const ontology = await this.prisma.ontology.findUnique({
+      where: { id: row.ontologyId },
+      select: { semanticModel: { select: { connection: { select: { dbType: true, username: true, options: true } } } } },
+    });
+    if (!ontology) return null;
+    const { dbType, username, options } = ontology.semanticModel.connection;
+    const role = (options as { role?: unknown } | null)?.role;
+    return { dbType, userName: username, role: typeof role === 'string' ? role : null };
   }
 
   private async requireOntology(ontologyId: string): Promise<void> {

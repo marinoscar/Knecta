@@ -3064,13 +3064,18 @@ Start a check-up in the background. **Permission:** `ontologies:write`
   "affects": { "fields": [{ "kind": "field", "key": "customers.region_code", "name": "region_code" }], "relationships": [], "metrics": [], "concepts": [], "verifiedQueries": [], "valueIndexFields": [] },
   "evidence": { "fields": ["region_code"], "storedType": "text", "renameCandidates": ["region_cd"] },
   "causedBy": null,
-  "treatment": { "action": "none", "params": {}, "alternatives": [] },
+  "treatment": {
+    "action": "remap_field", "params": { "dataset": "customers", "field": "region_code", "toColumn": "region_cd" },
+    "alternatives": [{ "action": "remove_field", "params": { "dataset": "customers", "field": "region_code" } }]
+  },
   "firstSeenAt": "2026-12-22T06:00:04.000Z",
   "acknowledged": null,
   "carriedFromRunId": null, "carriedFromCheckedAt": null,
   "foldedCount": 2
 }
 ```
+
+`treatment` is the recommended action; Knecta does not apply it. The grant statement of `grant_read_access` names the connection's user or role only for a caller with `connections:read`; others get the placeholder `<role>` ([specification](specs/ONTOLOGY-DOCTOR.md#4-finding-catalogue)).
 
 404 run not found.
 

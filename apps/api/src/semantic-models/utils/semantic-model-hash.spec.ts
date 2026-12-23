@@ -2,6 +2,7 @@ import {
   canonicalJson,
   hashSemanticModel,
   hashVerifiedExamples,
+  isOutOfDate,
 } from './semantic-model-hash';
 import { buildOsiModel } from '../../benchmarks/packs/knecta-fixture/osi-model';
 
@@ -114,5 +115,22 @@ describe('hashVerifiedExamples', () => {
     expect(hashVerifiedExamples([{ ...examples[0], notes: null }, examples[1]])).not.toBe(base);
     expect(hashVerifiedExamples([{ ...examples[0], status: 'disabled' }, examples[1]])).not.toBe(base);
     expect(hashVerifiedExamples([examples[0]])).not.toBe(base);
+  });
+});
+
+describe('isOutOfDate', () => {
+  const model = { semantic_model: [{ name: 'm', datasets: [{ name: 'orders', source: 'db.sales.orders' }] }] };
+
+  it('is false for the hash of the model as it is now', () => {
+    expect(isOutOfDate(hashSemanticModel(model), model)).toBe(false);
+  });
+
+  it('is true when the model changed since the build', () => {
+    const changed = { semantic_model: [{ name: 'm', datasets: [{ name: 'orders', source: 'db.sales.orders_v2' }] }] };
+    expect(isOutOfDate(hashSemanticModel(model), changed)).toBe(true);
+  });
+
+  it.each([null, ''])('is false when no hash was recorded (%p): unknown, not out of date', (hash) => {
+    expect(isOutOfDate(hash, model)).toBe(false);
   });
 });

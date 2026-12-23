@@ -7,9 +7,9 @@ This version has one tier, the **quick check-up** (`quick`). It reads catalogs a
 ## 1. Rules
 
 - **Reads only.** A check-up writes its own run, its findings and two audit rows. It never writes a semantic model, ontology, concept, mapping or verified query, and never disables a verified query. It does not create missing element rows or retry a stale projection.
-- **A check that cannot run is `inconclusive`, never healthy** (section 8; one exception is under Known limits).
+- **A check that cannot run is `inconclusive`, never healthy** (section 8).
 - **No model (LLM) call.**
-- **No values.** Findings, logs and audit rows hold ids, names, codes, type names, counts and timings only: never a data value, question text, SQL, description or expression. A stored reason is cut to its code. An error is logged by its class (and Prisma code), not its message. A verified query's question text is read only to answer the finding detail route and is not stored.
+- **No values.** Findings, logs and audit rows hold ids, names, codes, type names, counts and timings only: never a data value, question text, SQL, description or expression. The one exception is the grant template of a treatment, which Knecta builds from names (section 4). A stored reason is cut to its code. An error is logged by its class (and Prisma code), not its message. A verified query's question text is read only to answer the finding detail route and is not stored.
 
 ## 2. Pipeline
 
@@ -56,7 +56,7 @@ A note is `code` or `code:<count>`, never a sentence or a name.
 |------|-------|---------|----------------------------|
 | `schemas_not_listed:<n>` | warehouse | Schemas whose tables could not be listed; new tables there are unknown | yes |
 | `dataset_without_table:<n>` | warehouse | Datasets whose source is not a `schema.table` name | yes |
-| `types_not_compared:<n>` | warehouse | Fields with no stored type; a type change is not checked | no |
+| `types_not_compared:<n>` | warehouse | Fields with no stored type; a type change is not checked | yes |
 | `computed_fields_not_compared:<n>` | semantic_model | Computed fields whose table or a column could not be read | yes |
 | `ontology_building` | business_ontology | The graph is being built; "out of date" is not judged | yes |
 | `build_state_unknown` | business_ontology | No hash of the built model is recorded | yes |
@@ -75,7 +75,19 @@ A finding is `{ id, fingerprint, code, severity, layer, subject, concepts, affec
 
 Evidence lists of names hold at most 50 entries; `count` is the full number.
 
-The treatment column is what `treatments.ts` (`buildTreatment`) computes for the code. The run does not call it yet: every stored finding has `{ action: "none", params: {}, alternatives: [] }`.
+The treatment is `{ action, params, alternatives }`. `treatments.ts` (`buildTreatment`) computes it in code from the finding, the dependency index and the connection's engine, and it is stored with the finding. The Doctor never applies one. A folded finding has `{ action: "none", params: {}, alternatives: [] }`: treating its cause treats it.
+
+`params` name what the action is about: `dataset`, `field`, `relationship`, `metric`, `concept`, `queryId`, `toColumn`, `datasets`, `tables`. When there are several datasets, fields or concepts, `datasets`, `fields` or `concepts` lists them all beside the first one. `dependents` is how many other elements depend on a removed column, as text; it is absent when there are none.
+
+**Grant statement.** `grant_read_access` has `{ source, statement, hiddenColumns? }`. `statement` is text for a person to run; Knecta never runs it.
+
+| Engine | Statement |
+|--------|-----------|
+| PostgreSQL | `GRANT USAGE ON SCHEMA` and `GRANT SELECT` on the table, one per line; when only some columns are hidden, `GRANT SELECT` on those columns only |
+| Snowflake | `GRANT SELECT ON TABLE`; a view needs `ON VIEW` instead |
+| S3, Azure Blob, or a source that is not a table name | A sentence, no SQL |
+
+The stored statement always has the placeholder `<role>`, never a user or role name. The findings routes replace it only for a caller with `connections:read`, from the connection as it is now: its user name on PostgreSQL, `options.role` on Snowflake, where a user is not a role. The placeholder stays when that name is not set. The result is not stored or logged.
 
 ### Warehouse
 
@@ -90,7 +102,7 @@ The treatment column is what `treatments.ts` (`buildTreatment`) computes for the
 | `new_table` | info | one per schema | `count`, `tables` | `add_tables` |
 | `new_column` | info | dataset | `count`, `columns` | `regenerate_datasets` |
 
-A removed column is reported once per dataset and column, also when only a computed field reads it. With `renameSuggestion.enabled`, `renameCandidates` lists the columns of the same table that no field uses and whose type is compatible with the stored type, closest name first; a column listed there, or read by a computed field, is not reported as new.
+A removed column is reported once per dataset and column, also when only a computed field reads it. With `renameSuggestion.enabled`, `renameCandidates` lists the columns of the same table that no field uses and whose type is compatible with the stored type, closest name first; a field with no stored type gets no candidate. A column listed there, or read by a computed field, is not reported as new.
 
 ### Semantic model
 
@@ -227,7 +239,6 @@ A run has a span `ontology.doctor.run` and one `ontology.doctor.<stage>` span pe
 
 - A cancel handled by another API process during the `saving` stage, or by the same one after the last check before commit, answers 202 and the run still completes.
 - The start-up sweep marks every live run, so with several API processes a restart of one also ends the runs of the others.
-- `types_not_compared` does not mark the warehouse layer incomplete, so a run with fields of unknown stored type can be `healthy` although their type changes were not checked.
 - On engines other than PostgreSQL a table the login may not read can be reported as removed (`existenceConfirmed: false`).
 - A stage that does not watch the abort signal is left behind after a cancel or timeout; it can no longer write.
 - The Data Agent's source changes guard follows the latest completed run, so it keeps refusing an element that was fixed until the next check-up.
