@@ -1,0 +1,550 @@
+# Datasets from a query
+
+**Date:** 2026-12-23. **Status:** design record of epic [#666](https://github.com/marinoscar/knecta/issues/666). Routes and changes are described as **planned**. How the product behaves today is in the specs.
+
+This is the reference for child issues [#667](https://github.com/marinoscar/knecta/issues/667) to [#677](https://github.com/marinoscar/knecta/issues/677). It is binding: build from it. Where an issue or a mock differs from this document, this document wins; section 21 lists the points where it does. Items in section 21 marked **Owner** change something the owner approved or was told, and should be confirmed.
+
+**Mocks:** [gallery](../ux/mocks/semantic-model-query-datasets/README.md), seven screens in the dark theme. The data in them is invented.
+
+| # | Mock | Issue |
+|---|---|---|
+| 01 | [Add dataset: the third choice](../ux/mocks/semantic-model-query-datasets/01-add-dataset-choice.png) | #672 |
+| 02 | [Ask AI](../ux/mocks/semantic-model-query-datasets/02-query-ask-ai.png) | #671, #672 |
+| 03 | [Test query](../ux/mocks/semantic-model-query-datasets/03-query-tested.png) | #669, #672 |
+| 04 | [A write is blocked](../ux/mocks/semantic-model-query-datasets/04-write-blocked.png) | #669, #672 |
+| 05 | [Two connections](../ux/mocks/semantic-model-query-datasets/05-two-connections.png) | #676 |
+| 06 | [Dataset editor with a query](../ux/mocks/semantic-model-query-datasets/06-dataset-editor-form.png) | #672 |
+| 07 | [Phone: the query step](../ux/mocks/semantic-model-query-datasets/07-phone-query.png) | #672 |
+
+## 1. Background
+
+### 1.1 What is asked
+
+A person defines one dataset over two or more tables by writing, or asking AI for, one read-only query; tests it in the editor; and relies on Knecta to refuse anything that changes data and to report when the query stops working.
+
+The owner's words:
+
+- "How does the editor can handle having an dataset that requires two or more tables for the Semantics?"
+- "What about tables from different databases or even connections?? Is that supported by the spec?"
+- "we need to have an AI assistant that we can ask in natural language and will help to create the query"
+- "we need to have a way to test it from the editor and make sure it is only read online no edit, no delete, no insert only read"
+- "make sure to include the validation for this queries in the Doctor feature we have to make sure that we can spot if anything breaks at any point"
+
+### 1.2 The state at the start of the epic
+
+Paths are under `apps/api/src/` unless noted. Read from `main`; #639, #647, #648 and #649 of [epic #635](https://github.com/marinoscar/knecta/issues/635) are not merged.
+
+- A dataset `source` is the string `database.schema.table` (`semantic-models/agent/describe/describe-output.ts`).
+- The 0.1.1 schema describes `source` as "table/view (database.schema.table) or query". The editor (`apps/web/src/components/semantic-models/authoring/dataset/DatasetForm.tsx`, `datasetDraft.ts`) only requires a non-empty Source, so a query can be saved today and is then misread.
+- Code that reads `source` as a table: `splitSource` (`semantic-models/regeneration/regeneration-types.ts`), `catalogTable` (`semantic-models/elements/element-check.service.ts`), `sameSource` (`semantic-models/elements/candidate-fragment.ts`), `ontologies/value-index/field-selection.ts`, `semantic-models/interchange/import-document.ts`, `datasetOfTable` (`data-agent/agent/sql/sql-analysis.ts`) and its callers, the prompts that print `Source:`, the graph builders in `ontologies/utils/`, and the Doctor's `checks/warehouse-checks.ts`, `checks/model-checks.ts` and `dependency-index.ts`. #639 replaces the parsing copies with one module, `semantic-models/sources/dataset-source.ts`.
+- Read-only machinery: `validateReadOnly` (`connections/drivers/read-only-sql.ts`), an engine layer in each driver, `DiscoveryService.executeQuery` and `validateQuery` (`discovery/discovery.service.ts`), and `runValidatedQuery` (`data-agent/agent/utils/validated-query.ts`) for agent SQL.
+- The Doctor checks tables and columns against the catalog in its quick check-up and runs SQL only in its full examination.
+- Workaround today: a database view added with "From a table". It needs someone who can create views, and cannot span two systems.
+
+## 2. What Ossie says
+
+Read from `core-spec/spec.md` of [Apache Ossie](https://github.com/apache/ossie) ("Source", "Name Resolution") and the vendored schemas (`apps/api/src/semantic-models/agent/osi/schema/`). Knecta stores 0.1.1 and exports 0.1.1 or 0.3.0.dev0.
+
+- `source` is "a reference to a table or view, or a query". "A string `source` can name a table or view, or contain a query. Its interpretation is consumer-specific." So a dataset from a query is valid Ossie, and what a query may contain is Knecta's decision.
+- The structured form of 0.3.0.dev0 (`kind: table`, `identifier`) names one table or view. A query stays a string in both versions.
+- A field expression refers to a column of the dataset's source; keys and relationship columns refer to fields. This holds for the result columns of a query.
+- Not supported: "a dataset that uses another dataset as its `source`". A dataset query names real tables, never a dataset of the model.
+- Relationships and model-scoped metrics name datasets and fields, wherever the datasets live. The specification has no connection object and says nothing about how anything runs. Running a query over two connections is Knecta's design.
+- "Core semantics MUST NOT depend on extensions." The query text is the `source` string; the Knecta extension only marks the kind and the sources.
+
+## 3. Principles
+
+Binding for every child issue.
+
+1. **Valid Ossie.** The query is the dataset's `source` string. The stored document validates against the schema of its version, with and without Knecta's extension.
+2. **Read-only by construction, in layers.** Knecta parses the query and refuses anything that is not one `SELECT` before a connection opens; the query runs with the strongest read-only protection the engine offers, a time limit and a row limit; the connection's login should only be able to read. A statement that cannot be parsed is refused, never run on a guess. What each engine gives for the second layer is in section 9.3.
+3. **One query, real tables.** One statement. It reads tables and views of the model's sources. It never names a dataset.
+4. **A person saves; AI drafts.** AI returns text into the editor. Nothing is stored in the model until a person with `semantic_models:write` saves. No MCP tool, Data Agent node or job creates or changes a dataset query.
+5. **AI sees names, never data.** The draft prompt holds table and column names, types, keys, comments and the saved generation context. Knecta never adds a value, a sample or a test result.
+6. **Test rows are for the person only.** Returned to the caller; never stored, logged, audited, traced or sent to a model.
+7. **The Data Agent rules hold.** The model never writes or sees a dataset's query; code supplies it as a named relation. A join between datasets is a declared relationship. Agent SQL goes through `runValidatedQuery`.
+8. **The Doctor rules hold.** It reads only, makes no model call and holds no values or SQL. A check that cannot run is `inconclusive`, never healthy.
+9. **Nothing fails silently.** A step that cannot run is `inconclusive` or `not_checked` with a reason code.
+10. **Table datasets are unchanged.** Models without a query dataset behave, export and prompt exactly as before.
+11. **Nothing sensitive in logs or audit:** no query text, request text, row or value. Ids, names, codes, counts and timings only.
+12. **A change to Data Agent prompts, routing, grounding or verification is measured** by the component checks and the offline specs. A paid answer benchmark runs only when the owner provides a key and budget, and is otherwise reported as not run.
+
+## 4. Decisions
+
+1. A query dataset is built in the product, next to database views, not instead of them. The choice screen still steers different entities to one dataset each with relationships (owner approved the mock).
+2. Two steps, not one form: the query must run before fields exist.
+3. A passed test of the current text is required before the dataset step, and the server tests again on create. It never trusts the client's result.
+4. A primary key is required for a query dataset, and the check proves it unique.
+5. Test shows real rows to the person testing (50 by default). Columns that match `dataAgent.valueIndex.denyPatterns` are hidden. The owner approved the mock with rows; the masking is an addition of this epic (section 21, point 13).
+6. The AI assistant is a conversation that edits one query. The history is sent by the client; there is no conversation store.
+7. AI never runs a query, and its output passes the same read-only check before it is shown.
+8. One statement, `SELECT` or `WITH … SELECT`. No procedure call, no locking clause, no `SELECT … INTO`.
+9. The query is written in the SQL of its database for one source, and in DuckDB SQL over several. It is not translated.
+10. The model in the Data Agent never sees the dataset's query; prompts show the dataset and its fields.
+11. Joins inside a dataset's query are not join-checked at answer time. They are the dataset's definition, written by a person and checked at authoring time. #674 adds this sentence to the Data Agent rules of `AGENTS.md`.
+12. A query dataset and a table dataset may read the same table. Two query datasets with the same normalised text may not.
+13. Changing a query so that a field's column disappears is refused until the field is removed or remapped.
+14. The Doctor's quick check-up runs a zero-row dry run per query dataset (confirmed against the Doctor spec, section 15.1).
+15. Feature switches are system settings in the admin panel, on by default.
+16. Over several sources, an input over the row cap is `inconclusive`, never a result over part of the rows.
+17. Exports keep the query as a string. A cross-source query is listed as a lossy mapping, because it runs only inside Knecta.
+
+## 5. Terms
+
+| Term | Meaning |
+|---|---|
+| Table dataset | A dataset whose `source` names one table or view |
+| Query dataset | A dataset whose `source` is a query |
+| Dataset query | That query |
+| Source, source key | As in [semantic-models-across-connections](https://github.com/marinoscar/knecta/issues/635): one `(connection, database)` of a model and its stable slug. The record is `docs/research/semantic-models-across-connections.md`, on epic #635's branch until it merges |
+| Reads | The tables a query reads, derived by parsing, never stored |
+| Relation | What stands after `FROM` for a dataset in generated SQL |
+| Cross-source query | A query that reads tables of two or more sources |
+
+## 6. Data model
+
+**No new table and no migration.** The query lives in the model document, the extension values beside it, and the element rows of `semantic_model_elements` already hold the review and check state of a dataset. The sources are epic #635's `semantic_model_sources`.
+
+```yaml
+datasets:
+  - name: customers
+    source: |
+      SELECT c.customer_id, c.full_name, d.segment
+      FROM shop.public.customers c
+      JOIN shop.public.customer_details d ON d.customer_id = c.customer_id
+    primary_key: [customer_id]
+    custom_extensions:
+      - vendor_name: COMMON
+        data: '{"knecta":{"source_kind":"query","source_keys":["shop-warehouse"]}}'
+    fields:
+      - name: customer_id
+        expression: { dialects: [ { dialect: ANSI_SQL, expression: customer_id } ] }
+```
+
+| Extension value | Rules |
+|---|---|
+| `source_kind` | `"query"`. Absent on a table dataset |
+| `source_keys` | Every source the query reads. One entry until #676. A query dataset has `source_keys` and no `source_key` |
+
+Both are written through `agent/osi/knecta-extensions.ts`, are part of the model hash (another source is other data), are never merged into `ai_context` and never reach a prompt. The query text is never copied into the extension. `engine` (`connection` or `duckdb`) is derived from the number of sources and not stored.
+
+### 6.1 The parser result (#668)
+
+`parseDatasetSource` is created by #639 and is not on `main` or on epic #635's branch at the time of writing. #668 extends it to a tagged result:
+
+```ts
+type ParsedSource =
+  | { kind: 'table'; sourceKey: string; connectionId: string; database: string; schema: string; table: string }
+  | { kind: 'query'; sourceKeys: string[]; engine: 'connection' | 'duckdb'; sql: string }
+  | { kind: 'none' }; // names no table and is not a query: not checkable, never guessed
+```
+
+A query is never split at dots. The text is classified **before** it is split, in this order:
+
+1. The extension says `source_kind: "query"`: a query.
+2. After comments, spaces and opening parentheses, the text starts with the word `SELECT` or `WITH`: a query, unless it reads as `database.schema.table` of a database of one of the model's sources.
+3. Otherwise #639's table rules; what names no table is `none`.
+
+A query found by rule 2 that does not parse is refused with `not_parsed`; it is not run.
+
+## 7. Settings and limits
+
+New block `semanticModel.queryDatasets` in `common/schemas/settings.schema.ts`, editable at Administration > Semantic models.
+
+| Key | Default | Range | Effect |
+|---|---|---|---|
+| `enabled` | `true` | | Off: no route creates, changes, tests or drafts a query dataset (403 `QUERY_DATASETS_DISABLED`). Stored ones keep working |
+| `maxQueryLength` | 20,000 characters | 1,000 to 100,000 | Longer is `query_too_long` |
+| `testRowLimit` | 50 | 1 to 200 | Rows a test returns |
+| `testTimeoutSeconds` | 30 | 5 to 300 | Time limit of each statement of a test or check |
+| `ai.enabled` | `true` | | Off: no AI draft (403 `QUERY_DRAFT_DISABLED`); the web hides Ask AI |
+
+Also new: `ontologyDoctor.quick.maxQueryDatasets` (50; 1 to 500), and the phase `queryDraft` in `SEMANTIC_MODEL_PHASES` (`common/types/agent-phases.ts`).
+
+| Other limit | Value |
+|---|---|
+| Draft request | 2,000 characters |
+| Draft history | 10 turns |
+| Draft catalog | at most 40 tables and about 12,000 tokens (characters ÷ 4), constants in code |
+| Test and draft rate | 20 per user per minute each (429 `RATE_LIMITED`) |
+| Cross-source input rows | `dataAgent.research.intermediateRowCap` (10,000), as #649 applies it |
+| DuckDB memory and threads | `DUCKDB_MEMORY_LIMIT`, `DUCKDB_THREADS` |
+
+## 8. Routes
+
+All under `/api/semantic-models/:id`, `semantic_models:write` unless said otherwise. Planned.
+
+### 8.1 Test (#669)
+
+`POST /dataset-queries/test`. Body `{ sql, sourceKeys? }`. Stores nothing.
+
+Order of work:
+
+1. `checkDatasetQuery` and the table list (section 9). A read-only problem answers `blocked`, and **no connection is opened**.
+2. The tables against the live catalog. A missing one: `failed`, `unknown_table`.
+3. Columns and types by a zero-row run (section 12.2).
+4. `SELECT * FROM (<sql>) q LIMIT <testRowLimit>`.
+5. `SELECT COUNT(*) FROM (<sql>) q`. When it does not finish: `rowCount: null`, `rowCountReason: "timeout"`.
+
+```json
+{ "status": "passed",
+  "checks": [ { "name": "read_only", "outcome": "passed" },
+              { "name": "tables_exist", "outcome": "passed" },
+              { "name": "runs", "outcome": "passed" },
+              { "name": "column_names", "outcome": "passed" } ],
+  "problems": [],
+  "columns": [ { "name": "customer_id", "dataType": "integer", "fromTable": "shop.public.customers" },
+               { "name": "email", "dataType": "character varying", "hidden": true } ],
+  "reads": [ { "sourceKey": "shop-warehouse", "database": "shop", "schema": "public", "table": "customers" } ],
+  "rows": [ [1042, "[hidden]"] ],
+  "rowCount": 1284, "rowCountReason": null, "truncated": true, "durationMs": 412,
+  "readOnlyLogin": "unknown" }
+```
+
+| Field | Rules |
+|---|---|
+| `status` | `passed`, `failed`, `blocked`, `inconclusive` |
+| `checks[].outcome` | `passed`, `failed`, `not_run`, `inconclusive`, with `code` when not passed |
+| `problems[]` | `{ code, line?, column?, table?, columnName?, suggestion? }`. `column` is the position in the line; `columnName` a result or table column. Codes: those of section 9.2 plus `duplicate_column`, `unnamed_column`, `unknown_column`, `query_failed` |
+| `suggestion` | The nearest name by edit distance from the catalog; names only |
+| `fromTable` | Only when the column traces to one table; never guessed |
+| `readOnlyLogin` | `true`, `false`, `unknown` (section 9.3) |
+
+A check that cannot run (connection down, permission to the catalog, time limit) is `inconclusive`, never `passed`. Database error text is mapped to a code and never returned raw with values or logged.
+
+| Status and code | When |
+|---|---|
+| 403 `QUERY_DATASETS_DISABLED` | Switched off |
+| 422 `QUERY_TOO_LONG` | Over `maxQueryLength` |
+| 422 `SOURCE_REQUIRED` | The model has several sources and `sourceKeys` is absent |
+| 422 `MULTI_SOURCE_NOT_SUPPORTED` | More than one source key, until #676 |
+| 429 `RATE_LIMITED` | Over 20 per minute |
+| 503 `CONNECTION_UNAVAILABLE` | No check at all could run. A read-only problem is still answered `blocked` |
+
+Audit `semantic_model.dataset_query_tested`: model id, source keys, status, column count, row count, duration.
+
+#676 adds `inputs: [{ sourceKey, table, rows, durationMs }]` and `joinMs`.
+
+### 8.2 Draft (#671)
+
+`POST /dataset-queries/draft`. Body `{ request, currentSql?, sourceKeys?, history?: [{ role: "user"|"assistant", text }] }`.
+
+Response `{ sql, explanation, reads, changed: [{ line }], problems, traceId }`. `sql` is null when no acceptable query was produced. A request to change data gives `sql: null` and the problem `write_requested`.
+
+| Status and code | When |
+|---|---|
+| 403 `QUERY_DATASETS_DISABLED`, `QUERY_DRAFT_DISABLED` | Switched off |
+| 409 `LLM_NOT_CONFIGURED` | No LLM provider |
+| 422 `SOURCE_REQUIRED`, `MULTI_SOURCE_NOT_SUPPORTED` | As the test |
+| 429 `RATE_LIMITED` | Over 20 per minute |
+| 503 `CATALOG_UNAVAILABLE` | The catalog cannot be read |
+
+Audit `semantic_model.dataset_query_drafted`: model id, source keys, outcome, table count.
+
+### 8.3 Create (#670)
+
+`POST /elements/from-query`, `If-Match` model version. Body `{ sql, name, sourceKeys?, primaryKey: [..] }`. Runs the test of 8.1 on the server, then creates one dataset: a field per result column (name, data type, expression = the column), `source` = the query text, the extension values, review status `needs_review`, origin `manual`. Response in the shape of `POST elements/from-table`.
+
+| Status and code | When |
+|---|---|
+| 409 `ELEMENT_EXISTS` | The name is taken, or a query dataset has the same normalised text |
+| 409 `MODEL_VERSION_STALE` / 428 | Stale or absent `If-Match` |
+| 422 `PRIMARY_KEY_REQUIRED` | No primary key, or a name that is not a result column |
+| 422 `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_FAILS` | The server-side test is `blocked` or `failed` (`details.problems`) |
+| 503 `CONNECTION_UNAVAILABLE` | The test is `inconclusive`: nothing is created |
+
+A key that is not unique does not stop the create: the dataset is stored with a failed check, and "Save and accept" needs a passed check, as for other hand-made elements.
+
+The normalised text is the query without comments, with runs of white space as one space and no trailing semicolon; string literals are kept as written.
+
+### 8.4 Replace and check (#670)
+
+`PUT elements/:elementId`, `POST elements` and `POST elements/check` accept a query dataset when `checkDatasetQuery` passes. For a query source the dataset check replaces the catalog lookup with these steps:
+
+| Step | Reason code |
+|---|---|
+| Read-only rules | `QUERY_NOT_READ_ONLY` |
+| Tables exist | `QUERY_TABLE_NOT_FOUND` |
+| The query runs with zero rows | `QUERY_FAILS` |
+| Every field's column is a result column | `QUERY_COLUMN_MISSING` |
+| With a compatible data type | `QUERY_TYPE_MISMATCH` |
+| The primary key has no duplicate (`GROUP BY <key> HAVING COUNT(*) > 1`, one row) | `KEY_NOT_UNIQUE` |
+| The primary key has no null | `KEY_HAS_NULLS` |
+
+A step that cannot run is `inconclusive`. Changing the query is a replace of the dataset. When a field's column leaves the result, the response lists the fields and their dependents and the write answers 409 `QUERY_DROPS_FIELDS`, unless the fragment also removes those fields. A field remap (`field-remap.service.ts`) on a query dataset points at another result column.
+
+Every write that raises `modelVersion` calls `announceModelChange` after its transaction. The existing audit events gain `sourceKind: "query"`, never the text.
+
+## 9. Read-only rules (#668)
+
+One function decides: `checkDatasetQuery(sql, dialect) → { ok, problems: [{ code, line, column }] }` in `semantic-models/sources/dataset-query.ts` (the folder comes from epic #635). An architecture spec keeps it the only decider.
+
+### 9.1 What `validateReadOnly` does today
+
+`validateReadOnly(sql, { dialect })` (`connections/drivers/read-only-sql.ts`; dialects `postgresql`, `snowflake`, `duckdb`, `mysql`, `sqlserver`, `databricks`, `generic`) tokenizes the text, under every ambiguous lexical rule, and throws `ReadOnlyViolationError` on the first violation. Its only option is `dialect`.
+
+| It already refuses | It accepts, and a dataset query must not |
+|---|---|
+| Empty text, more than one statement | A leading `EXPLAIN`, `SHOW`, `DESCRIBE`, `DESC`, `SUMMARIZE` (per dialect) |
+| A leading word that is not `SELECT`, `WITH` or a listed discovery word | DuckDB's leading `FROM` |
+| `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `UPSERT`, `REPLACE`, `DROP`, `CREATE`, `ALTER`, `TRUNCATE`, `GRANT`, `REVOKE`, `COPY`, `CALL`, `EXEC`, `EXECUTE`, `ATTACH`, `PRAGMA`, `COMMIT`, `ROLLBACK` and others, anywhere outside literals and comments, unless a call or a qualified column | MySQL `LOCK IN SHARE MODE` and SQL Server table lock hints |
+| `INTO`, so `SELECT … INTO` | |
+| `FOR UPDATE`, `FOR SHARE`, `FOR NO KEY UPDATE`, `FOR KEY SHARE` | |
+| A `WITH` whose main statement is not a `SELECT` (data-modifying CTE) | |
+| Listed functions with side effects (`pg_terminate_backend`, `set_config`, `dblink`, `lo_export`, file reads and more) | |
+| Nested and executable comments, unterminated literals | |
+
+`SET` and transaction statements are refused because they do not lead with `SELECT` or `WITH`. A column named like a refused word (`copy`, `call`, `grant`) must be quoted.
+
+### 9.2 What `checkDatasetQuery` adds
+
+1. The statement starts with `SELECT` or `WITH`, after parentheses, in every dialect. Discovery words and `FROM` are `not_a_select`.
+2. Locking forms the validator lacks: `LOCK IN SHARE MODE`, SQL Server lock hints.
+3. All violations with `line` and `column`, found on `tokenizeSqlSpans`, not only the first. `validateReadOnly` stays the final gate on every dialect.
+4. The statement must parse: `parseSelect` (`data-agent/agent/sql/sql-analysis.ts`, library `node-sql-parser`). Otherwise `not_parsed`. The order is token rules first, so a locking clause is `locks_rows` and not `not_parsed`.
+5. The length limit.
+6. The table rules of section 10.
+
+| Problem code | When |
+|---|---|
+| `not_a_select` | Does not lead with `SELECT` or `WITH` and holds no write word |
+| `multiple_statements` | A second statement |
+| `writes_data` | A write, DDL, procedure, session or file word, or a denied function |
+| `locks_rows` | A locking clause or hint |
+| `not_parsed` | No grammar can read it |
+| `query_too_long` | Over the limit |
+| `unknown_table` | A table rule of section 10 is broken |
+| `write_requested` | Draft route only: the person asked to change data |
+
+The error messages never echo the SQL.
+
+### 9.3 The engine layers
+
+| Connection | Layer 2: how the query runs | Time limit today |
+|---|---|---|
+| PostgreSQL (`postgresql.driver.ts`) | Session `default_transaction_read_only`, `BEGIN TRANSACTION READ ONLY`, extended protocol (one statement), capped cursor | 30 s, fixed |
+| Snowflake (`snowflake.driver.ts`) | **No read-only session exists.** One statement (`MULTI_STATEMENT_COUNT = 1`), capped stream | 30 s, fixed |
+| S3, Azure Blob, and every cross-source query (`datalake-base.driver.ts`, `duckdb.util.ts`) | In-memory DuckDB with `lockDown()`: local files off, extensions frozen, configuration locked. No read-only transaction | none |
+
+- **Snowflake:** layers 1 and 3 are the protection that stops a write. The web shows layer 2 as "Not offered by this database". A Snowflake test is not `inconclusive` for this reason.
+- **DuckDB:** `lockDown` still allows cloud reads, so a table function or a quoted file name could read outside the model. The table rules of section 10 are what stop it. A cross-source session loads no cloud extension and reads only the tables code loaded into it.
+- **Time limit:** the driver methods gain a per-call time limit, so `testTimeoutSeconds` can exceed 30 s and DuckDB has one at all.
+- **Layer 3, `readOnlyLogin`:** no driver answers this today. #669 adds it for PostgreSQL (`has_table_privilege` for insert, update, delete and truncate on the tables read: any one true gives `false`). Elsewhere `unknown`. It speaks only of the tables read, and needs a connection, so a `blocked` answer reports `unknown`.
+
+## 10. The tables a query reads (#668)
+
+`datasetQueryReads(sql, dialect, sources) → [{ sourceKey, database, schema, table }]`, from the AST of `parseSelect`. It is derived when needed and never stored.
+
+`analyzeSql` in `sql-analysis.ts` already lists base tables through subqueries, CTE bodies and set-operation branches, but it cannot be used as it is:
+
+- a CTE declared before a `UNION` is not in scope in the later branches, so its name is reported as a table;
+- a recursive CTE reports its own name as a table;
+- a table function in `FROM` is left out without a word;
+- a quoted file name (`FROM 'file.csv'`) is reported as a table.
+
+So #668 walks the AST itself (or fixes the analyzer and shares the walk), with these rules:
+
+- CTE names are not tables, in every branch and in the CTE's own body when recursive.
+- Every table reference has at least a schema. An unqualified name is `unknown_table`, with the qualified name as suggestion.
+- A name of a dataset of the model, or a table that is in no source of the model, is `unknown_table`.
+- A function in `FROM` other than `generate_series` and `unnest` is `unknown_table`.
+- A node the walk does not know makes the whole statement `not_parsed`.
+
+A query can still reach data inside a function that takes SQL as text; the read-only layers apply to it, the table list does not.
+
+**Grammar limits.** Parsing uses the grammar of the dialect (`SQL_PARSER_GRAMMARS`); DuckDB uses the PostgreSQL grammar. `QUALIFY`, `FROM`-first and `* EXCLUDE` do not parse there and are refused as `not_parsed`.
+
+## 11. The relation in generated SQL
+
+`datasetRelationSql(dataset, dialect, alias)` is the only way SQL over a dataset is written.
+
+| Case | Result |
+|---|---|
+| Table dataset | The quoted table reference, as today, with the alias |
+| Query dataset, profiling, proofs, metric dry runs, value index, Doctor | `(\n<query>\n) AS <alias>` |
+| Query dataset, Data Agent and verified queries | A CTE in front of the statement: `WITH <dataset> AS (\n<query>\n)` |
+
+Caveats:
+
+- The trailing semicolon is removed (by token, not by text), and line breaks surround the query so that a trailing comment cannot swallow the bracket.
+- `ORDER BY` inside the query does not order the outer result.
+- A query that starts with `WITH` is valid inside brackets and inside a CTE body on PostgreSQL, Snowflake and DuckDB.
+- **Snowflake case:** an alias that is a plain identifier is written without quotes, so that it folds like the model's own references; any other name is quoted, and prompts show it quoted.
+- **Name capture:** later CTE bodies can resolve an unqualified name to an earlier CTE. The schema rule of section 10 prevents it inside dataset queries.
+- **File connections:** views are registered under bare table names, and whether the database and schema of a source are honoured there is not verified (epic #635, #650). #669 and #674 verify a query dataset, including one named like a table it reads, on a real file connection.
+
+## 12. Test and columns
+
+### 12.1 Runner
+
+The test, the checks and the Doctor use `DiscoveryService.validateQuery` and `executeQuery`: the shared validator before any connection, then the driver's read-only session. They do not use `runValidatedQuery`, which exists to repair agent SQL with a model; a person's query is never repaired. Data Agent answers keep `runValidatedQuery`.
+
+### 12.2 Column names and types
+
+`QueryResult` has column names only, no types. #669 adds a driver method, `describeQuery(sql) → [{ name, dataType }]`, which runs `SELECT * FROM (<sql>) q LIMIT 0` on the read-only path and reads the result's column metadata (PostgreSQL field type ids, Snowflake column types, DuckDB result types). `source-columns.ts`, drift, the checks and the Doctor use it, cached per model version.
+
+### 12.3 Rows
+
+Rows go to the caller only. A column whose name matches a deny pattern has every value replaced by `"[hidden]"` and `hidden: true`. An alias with another name is not hidden: the mask is a safeguard on screen, not access control. The person testing already holds `semantic_models:write`. The web drops the rows when the dialog closes.
+
+## 13. The AI assistant (#671)
+
+- **Sees:** the request; the current query; the history; the saved generation context, whole; and, for the chosen sources, table names, column names, data types, declared keys and foreign keys, table and column comments. Knecta never adds a data value, a sample, a row or a test result. What a person types into the request or the query is sent as typed.
+- **Tables sent**, chosen in code: every table the current query reads, every table whose name or column names match words of the request, then tables one foreign key away, up to 40 tables and about 12,000 tokens. When cut, `explanation` names the tables considered. A context that does not fit the model's window fails as `CONTEXT_EXCEEDS_MODEL_WINDOW` (#642).
+- **One structured call** per request, phase `queryDraft` under `agentConfigs.semanticModel.<provider>.phases`.
+- **Checked in code** before return: `checkDatasetQuery` and `datasetQueryReads`. A failing draft is retried once with the problem named; then `sql: null` with `problems`. The route never runs a query.
+- **Traces:** the call is stored in `llm_traces` with `semantic_model_id`, as every model call is. The trace holds the prompt, so the request, history and query text are in it; "not stored" means there is no conversation store and nothing enters the model. Traces are read only by `semantic_models:read` routes and are sensitive.
+- No MCP tool and no Data Agent code reaches the route (architecture spec).
+
+The web states under the input what AI sees. A draft marks "Drafted by AI" until the person edits or tests; each answer offers Undo.
+
+## 14. Readers of the model, ontology and Data Agent
+
+### 14.1 Readers (#673)
+
+| Reader | With a query dataset |
+|---|---|
+| Relationship proof and recheck | Proved over the relation, same measures and reason codes |
+| Metric checks and dry run | Join path, columns and dry run over the relation |
+| Columns (`source-columns.ts`) | `describeQuery`, cached per model version |
+| Drift | A table read is gone, a field's column left the result, a changed type, a new column, plus `sourceKind`. Never a "new tables" entry |
+| Regeneration | Scopes `datasets` and `failed_tables` accept it; fields are described from a profile of the relation; the query is never rewritten. `new_tables` ignores tables only a query reads |
+| Tables available | A table read only by a query is still "not in the model" |
+| Value index | Through the relation, same limits and deny patterns |
+| Import | `checkDatasetQuery` and `datasetQueryReads`; problems are `IMPORT_INVALID` entries with dataset and code, on a dry run too. Nothing is run |
+| Export | 0.1.1 and 0.3 write the query as the `source` string; a lossy mapping only if something is lost, and always for a cross-source query |
+| Suggestions, domains | Unchanged; prompts get field names and descriptions, never the query |
+
+An architecture spec finds no other code that builds a table reference from `source`.
+
+### 14.2 Ontology and Data Agent (#674)
+
+- Prompts show a query dataset by name and fields, with no `Source` line. Generated SQL names the dataset (`FROM customers c`).
+- Code prepends one CTE per query dataset the statement uses, merged with the statement's own CTEs. A statement that defines a CTE with a dataset's name is refused. The stored final SQL is the full statement. A repair never changes a prepended CTE.
+- `checkAllQueryJoins` (`data-agent/agent/utils/join-check.ts`) runs on the statement before the CTEs are added. A statement that inlines the query's tables instead of naming the dataset is refused.
+- A relation name that equals a query dataset's name resolves to it **first**. Today `datasetOfTable` matches table names of `source` before dataset names, which would pick a table dataset over the same table.
+- `simple-query-check.ts`, `sql-lineage.ts`, `corroboration-sql.ts`, `diagnostics/error-info.ts`, `concept-coverage.ts`, `information.ts` resolve a query dataset by name; lineage shows the dataset and, beneath it, the tables its query reads.
+- The graph has a dataset node with `sourceKind: "query"` and the tables read; the join path resolver is unchanged.
+- Verified queries may name a query dataset; validation prepends the CTEs the same way.
+- MCP `get_dataset_schema` returns `sourceKind` and the tables, never the text. A `shareable` diagnostics bundle never holds it.
+- The schema-only control arm is untouched.
+
+## 15. Ontology Doctor (#675)
+
+### 15.1 The quick check-up may run a zero-row dry run
+
+`docs/specs/ONTOLOGY-DOCTOR.md` says the quick check-up "reads catalogs and stored state and runs no query on warehouse data" (and decision D5 of `docs/research/ontology-doctor.md` says the same). Today no quick stage runs SQL over a user table. No rule of `AGENTS.md` and no architecture spec forbids it: the rules require that the Doctor reads only, that its SQL passes the read-only validator, and that no values are kept. A zero-row run of a query reads no row; it is the only way to know a query still compiles, because a query has no catalog entry. Decision 14 stands. #675 changes the spec:
+
+- "quick check-up" paragraph: "reads catalogs and stored state, and runs no query that returns warehouse data; for each query dataset it runs the query with a limit of zero rows".
+- Section 2: the `catalog` stage gains the dry runs; layer counts and the `dataset_without_table` note no longer count query datasets as datasets without a table.
+- Sections 3 to 8: the codes below, the folding rule, the setting and the carried codes.
+
+On Snowflake the dry run can resume a suspended warehouse; the spec says so.
+
+### 15.2 Finding catalogue
+
+Add to `FINDING_CATALOGUE` (`doctor.types.ts`), `finding-text.ts`, the web's `findingText.ts` and the spec together.
+
+| Code | Layer | Severity | Tier | Subject (one finding per) | Found when | Evidence | Treatment |
+|---|---|---|---|---|---|---|---|
+| `query_not_read_only` | semantic_model | breaking | quick | dataset | The stored query fails `checkDatasetQuery` | `reason` (problem code) | `edit_query` |
+| `query_unreadable` | semantic_model | inconclusive | quick | dataset | No grammar reads it, so its tables are unknown | `reason` | `edit_query` |
+| `query_table_removed` | warehouse | breaking | quick | dataset | A table it reads is not in the catalog | `tables`, `count`, `existenceConfirmed` | `edit_query` (restore the table or change the query) |
+| `query_dry_run_failed` | warehouse | breaking | quick | dataset | The database refuses the zero-row run | `reason`, `engineCode?` | `edit_query` |
+| `query_dry_run_inconclusive` | warehouse | inconclusive | quick | dataset | Connection down, time limit, permission refused | `reason` | `test_connection` or `rerun_checkup` |
+| `query_column_missing` | semantic_model | breaking | quick | column | A field's column is not in the result | `fields`, `renameCandidates?` | `remap_field` for one candidate, else `edit_query` |
+| `query_column_type_changed` | semantic_model | degraded | quick | column | A field's type no longer matches | `fields`, `storedType`, `liveType` | `edit_model` |
+| `query_new_column` | semantic_model | info | quick | dataset | A result column no field uses | `columns`, `count` | `edit_model` |
+| `query_key_not_unique` | semantic_model | degraded | full | dataset | The primary key has duplicates or nulls | `columns`, `reason` | `choose_key` |
+| `query_key_inconclusive` | semantic_model | inconclusive | full | dataset | The proof could not run | `reason` | `rerun_checkup` |
+
+`edit_query` and `choose_key` are new treatment actions.
+
+- **Order and folding:** `query_table_removed` explains `query_dry_run_failed` and `query_column_missing` of the same dataset. `fold-findings.ts` today never folds a breaking warehouse finding, so it gains this one exception for `query_dry_run_failed`, adds the dataset of `query_table_removed` to the removed datasets, and adds the code to `ROOT_ORDER`. `table_removed` and `query_table_removed` are both shown.
+- **Query not read-only:** nothing is sent to the warehouse for that dataset.
+- **Impact:** `dependency-index.ts` (and `ontologies/field-dependents.ts`) link table → query dataset → fields → relationships, metrics, concepts and verified queries. The verified query checks treat a query dataset's name as a known relation.
+- **Guard:** a dataset or column subject already reaches `DoctorReadService.openBreakingSubjects`, so the source-changes guard refuses the question with no change.
+- **Limits:** `ontologyDoctor.quick.maxQueryDatasets` and `ontologyDoctor.full.concurrency`. Datasets over the limit give `examination_incomplete`, which quick check-ups can now raise too.
+- **Full tier:** the key proof; its two codes are carried into quick check-ups.
+- Schedule, triggers, alerts, export (`doctor-export.ts` allow-list and `docs/specs/schemas/doctor-report-v1.schema.json`, additions only) and CLI work as for other codes. No finding, log, audit row or export holds query text, a row or a value; database messages become codes.
+
+## 16. Several sources (#676)
+
+- **Naming.** Each table is written `<source>.<schema>.<table>` (`<source>.<database>.<schema>.<table>` where the source has several databases), where `<source>` is the source key with `-` written as `_` (`shop-warehouse` is `shop_warehouse`): a hyphen is not valid in an unquoted name. Keys hold no `_`, so the mapping is exact. A key that starts with a digit is quoted.
+- **Sources.** Two databases of one connection are two sources, so a query over both is cross-source.
+- **Running.** For each table, code builds one read-only `SELECT` of the columns used (all when that cannot be told), checks it again, runs it on that connection's read-only path, loads the rows into one DuckDB session and runs the query there. No `ATTACH`, no federation inside a warehouse.
+- **Cap.** An input over the row cap makes the test, check, answer or Doctor step `inconclusive` with `input_too_large` and the table named.
+- **Dialect.** DuckDB SQL as far as section 10 parses it.
+- **Elsewhere.** The dataset is a DuckDB relation; questions run through the cross-source path of #649; the Doctor names the source; the AI catalog uses the names above.
+
+## 17. Web (#672)
+
+The flow and the states are those of mocks 01 to 07: the third choice (hidden when `enabled` is off), step 1 with editor, Ask AI panel (a sheet on a phone), Test query with Result, Checks and Columns tabs, the blocked state, and step 2 as the existing dataset editor. "Continue to the dataset" is on only after a passed test of the current text. Kit components from `apps/web/src/ui`, no hex colours, 44 px targets, screens in `scripts/ux-screens/web.mjs`, captured headful under `xvfb-run -a`.
+
+## 18. Privacy
+
+| Data | Where it may be |
+|---|---|
+| Query text | The model document, its exports, the element rows, LLM traces of drafts, stored final SQL of answers. Never logs, audit, Doctor rows or `shareable` diagnostics |
+| Request text and history | The request body and the LLM trace |
+| Test rows | The response and the open dialog only |
+| Warehouse error text | Reduced to a code |
+
+## 19. Ordering with epic #635
+
+Nothing in code starts before #639 is on `main`. #673 waits for #647, #674 for #649, #675 for #648, #676 for #645 and #649. Suggested integration branch `epic/666-datasets-from-a-query`.
+
+## 20. Plan and out of scope
+
+| Phase | Issues | Waits for |
+|---|---|---|
+| 0 Reference | #667 | nothing |
+| 1 Source | #668 | #639 |
+| 2 API | #669, #671, then #670 | #668 |
+| 3 Web | #672 | #669 to #671 |
+| 4 Readers | #673 | #670, #647 |
+| 5 Ontology, Data Agent, Doctor | #674, #675 | #673, #649, #648 |
+| 6 Several connections | #676 | #672, #674, #675, #645 |
+| 7 Close | #677 | all |
+
+Out of scope:
+
+- A dataset that uses another dataset as its source.
+- Materialising, scheduling or caching a query's result.
+- Translating a query between SQL dialects.
+- Query datasets on engines that cannot list tables yet (MySQL, SQL Server, Databricks).
+- A visual query builder.
+- Creating views in the customer's database.
+- A paid answer benchmark, unless the owner provides for it.
+
+## 21. Decisions on points found while writing
+
+Each changes or sharpens the epic or a sibling issue. **Owner** marks those to confirm.
+
+1. **Snowflake has no read-only session** (**Owner**). Principle 2 of the epic and mock 04 speak of three layers that each refuse by themselves; on Snowflake layer 2 is only one statement and a time limit. #669's "engine without a read-only session is `inconclusive`" would block every Snowflake query dataset, so it does not apply; nor does the same wording in #675 (section 9.3).
+2. **File and cross-source queries have no read-only transaction, and can read files and URLs through table functions.** The table rules refuse them (sections 9.3, 10).
+3. **Functions in `FROM` are refused**, except `generate_series` and `unnest`, as `unknown_table`.
+4. **Table references must be schema-qualified**, so that a name cannot resolve to a CTE.
+5. **`analyzeSql` cannot list the tables as it is** (four gaps, section 10).
+6. **Some DuckDB and Snowflake syntax does not parse** and is refused; `QUALIFY` parses on Snowflake, not on DuckDB (section 10).
+7. **`validateReadOnly` alone is not enough:** it accepts discovery statements and `FROM`, reports one violation and no position (section 9).
+8. **A query is classified before it is split at dots** (section 6.1); #668's "does not parse as a table name" is not reliable, since `SELECT a.b FROM t` splits into two parts.
+9. **Query results carry no column types:** a `describeQuery` driver method is needed (section 12.2).
+10. **Driver time limits are fixed at 30 s, and DuckDB has none:** a per-call limit is needed.
+11. **The test does not use `runValidatedQuery`** (section 12.1). The epic's principle 7 holds for agent SQL.
+12. **No driver knows whether a login is read-only.** PostgreSQL is added; others are `unknown`. A blocked query shows "Not checked", not "In place" as in mock 04.
+13. **The default deny patterns hide `email`** (**Owner**). Mocks 03 and 05 show addresses; as built they show `[hidden]`. A renamed column is not hidden.
+14. **Source keys hold hyphens**, so SQL names use `_` (section 16), as mock 05 already shows.
+15. **A query dataset carries `source_keys` and no `source_key`.** The writers of #639 and #644 that fill `source_key` skip query datasets.
+16. **Snowflake folds unquoted names:** the CTE alias is unquoted where it can be (section 11).
+17. **Dataset names resolve before table names** in the agent and the Doctor's verified query checks (sections 14.2, 15.2).
+18. **The Doctor spec changes** to allow the zero-row run (section 15.1). Decision 14 is kept.
+19. **The folding rule gains an exception** for `query_dry_run_failed`.
+20. **Doctor subjects** are per dataset or per column as in section 15.2, so that two findings never share a fingerprint. #675 said "the dataset, with the table or field as detail".
+21. **`examination_incomplete` can come from a quick check-up.**
+22. **A permission refusal in a dry run is `inconclusive`**, not `query_dry_run_failed`, as for unreadable tables.
+23. **Create and source errors the issues leave open** are set in section 8 (`QUERY_FAILS` and others, 503 on an inconclusive test, `SOURCE_REQUIRED`, `MULTI_SOURCE_NOT_SUPPORTED`).
+24. **A draft's LLM trace holds the request, history and query** (section 13); "history is not stored" means no conversation store.
+25. **The draft catalog budget** is 40 tables and about 12,000 tokens.
+26. **File connections are unverified** for queries and for CTE name capture (section 11).
+27. **Paths:** `field-dependents.ts` is in `ontologies/`, not `ontologies/doctor/`; the web editor files are under `components/semantic-models/authoring/`.
