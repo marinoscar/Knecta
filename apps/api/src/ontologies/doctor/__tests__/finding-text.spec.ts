@@ -54,10 +54,24 @@ describe('server finding text', () => {
     },
   );
 
-  it('does not ask for another examination of a relationship that has nothing to compare against', () => {
-    const text = (reason: string) => treatmentText({ action: 'rerun_checkup', params: {} }, { ...bare('relationship_proof_inconclusive'), evidence: { reason } });
-    expect(text('no_decoy_columns')).toMatch(/gives the same result.*Check by hand/);
-    for (const reason of ['timeout', 'no_rows', 'dense_integer_keys']) expect(text(reason)).toBe('Run the full examination again.');
+  const REPEATS = Object.entries(server.SAME_RESULT).flatMap(([code, texts]) => Object.keys(texts!).map((reason) => [code as DoctorFindingCode, reason] as const));
+
+  it.each(REPEATS)('%s with %s: says what to do instead of another examination, and not that it did not finish', (code, reason) => {
+    const f = { ...bare(code), evidence: { reason } };
+    expect(treatmentText({ action: 'rerun_checkup', params: {} }, f)).toMatch(/^Another examination .+\.$/);
+    expect(findingText(f).sentence).not.toContain('did not finish');
+  });
+
+  it.each(['timeout', 'permission_denied', 'query_failed', 'connection_failed', 'constructor'])('a proof that ended with %s did not finish, and can be run again', (reason) => {
+    const f = { ...bare('relationship_proof_inconclusive'), evidence: { reason } };
+    expect(findingText(f).sentence).toMatch(/^The proof did not finish, so/);
+    expect(treatmentText({ action: 'rerun_checkup', params: {} }, f)).toBe('Run the full examination again.');
+  });
+
+  it('a proof that ran to its end could not decide', () => {
+    for (const reason of ['no_decoy_columns', 'dense_integer_keys', 'no_rows']) {
+      expect(findingText({ ...bare('relationship_proof_inconclusive'), evidence: { reason } }).sentence).toMatch(/^The proof could not decide, so/);
+    }
   });
 
   it('reads no layer note from the prototype', () => {
@@ -129,6 +143,13 @@ describe('the web says the same', () => {
         EVIDENCE.map((evidence, i) => ({ code, severity, subject, evidence, concepts: i % 2 ? ['Customer'] : [], affects: AFFECTED[i % 2] })),
       ),
     );
+
+  it('has the same reasons that another examination would only repeat', () => {
+    const { SAME_RESULT } = loadWeb(join(dirname(WEB_FILE), 'doctorFeatures.ts'));
+    expect(SAME_RESULT).toEqual(server.SAME_RESULT);
+    // Each is a reason the parity cases below cover
+    for (const texts of Object.values(server.SAME_RESULT)) expect(REASON_CODES).toEqual(expect.arrayContaining(Object.keys(texts!)));
+  });
 
   it('has the same codes, reasons, notes and actions', () => {
     expect(keysOf(WEB_FILE, 'TEXT')).toEqual(CODES);
