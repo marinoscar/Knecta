@@ -251,6 +251,25 @@ describe('Verdict with acknowledgements', () => {
     expect(screen.queryByText(/found nothing to report/)).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['info', 'healthy', 'No open problems'],
+    ['inconclusive', 'needs_attention', '1 check could not finish'],
+  ] as const)('remembers an acknowledged problem beside an open %s finding of the same layer', async (severity, verdict, title) => {
+    const counts = { ...none, [severity]: 1 };
+    const card = await verdictOf({ verdict, counts, layers: withWarehouse(layer('warehouse', 'issues', { openFindings: counts })) }, [
+      one('a', { severity: 'breaking', acknowledged: ack }),
+      one('b', { severity }),
+    ]);
+    expect(within(card).getByRole('heading', { name: title })).toBeInTheDocument();
+    expect(card).not.toHaveTextContent('No problems found');
+  });
+
+  it('says "No problems found" when an info finding is all there is', async () => {
+    const counts = { ...none, info: 1 };
+    const card = await verdictOf({ counts, layers: withWarehouse(layer('warehouse', 'ok', { openFindings: counts })) }, [one('a', { severity: 'info' })]);
+    expect(within(card).getByRole('heading', { name: 'No problems found' })).toBeInTheDocument();
+  });
+
   it('says "No problems found" when nothing was found', async () => {
     const card = await verdictOf({}, []);
     expect(within(card).getByRole('heading', { name: 'No problems found' })).toBeInTheDocument();

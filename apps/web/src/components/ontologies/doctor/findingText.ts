@@ -470,31 +470,12 @@ export function treatmentText(option: TreatmentOption, f: FindingTextInput): str
 // ---------------------------------------------------------------- verdict
 
 /**
- * A layer has problems and no open finding: without any other open finding to
- * explain them, somebody acknowledged them. Acknowledging changes `openFindings`,
- * never the status of a layer.
+ * A layer has problems and none of them is open: without any other open problem
+ * to explain them, somebody acknowledged them. Acknowledging changes
+ * `openFindings`, never the status of a layer. An open `info` finding is no problem.
  */
-function hasOnlyAcknowledged(layers: DoctorLayerSummary[] | undefined, statuses: DoctorLayerSummary['status'][]): boolean {
-  return (layers ?? []).some((l) => statuses.includes(l.status) && !!l.openFindings && DOCTOR_SEVERITIES.every((s) => !l.openFindings?.[s]));
-}
-
-/** Notes that leave no gap, as in `INFORMATIVE_NOTES` of the API's verdict.ts. */
-const INFORMATIVE_NOTES: ReadonlySet<string> = new Set(['full_results_stale']);
-
-/** A layer was not examined, or not in full. */
-function hasUnchecked(layers: DoctorLayerSummary[] | undefined): boolean {
-  return (layers ?? []).some(
-    (l) => l.status === 'inconclusive' || l.status === 'skipped' || (l.notes ?? []).some((note) => !INFORMATIVE_NOTES.has(note.split(':', 1)[0])),
-  );
-}
-
-/** No open finding, and something was not checked. */
-const uncheckedText = (acknowledgedProblems: boolean): FindingText => ({
-  title: 'Some things could not be checked',
-  sentence: `${
-    acknowledgedProblems ? 'No open problem was found in what was examined; the acknowledged ones are still there.' : 'No problem was found in what was examined.'
-  } The rest is unknown, so the ontology is not reported as healthy.`,
-});
+const hasAcknowledgedProblems = (layers: DoctorLayerSummary[] = []): boolean =>
+  layers.some((l) => l.status === 'issues' && !!l.openFindings && !l.openFindings.breaking && !l.openFindings.degraded);
 
 /** The headline and the sentence under it, from the counts and the affected concepts. */
 export function verdictText(run: Pick<DoctorRunSummary, 'verdict' | 'counts' | 'affectedConcepts'> & Partial<Pick<DoctorRunSummary, 'layers'>>): FindingText {
@@ -509,7 +490,10 @@ export function verdictText(run: Pick<DoctorRunSummary, 'verdict' | 'counts' | '
   if (run.verdict === 'needs_attention') {
     // The API also gives this verdict when a layer was only partly examined and has no finding.
     if (degraded === 0 && inconclusive === 0) {
-      return uncheckedText(hasOnlyAcknowledged(run.layers, ['issues']));
+      const found = hasAcknowledgedProblems(run.layers)
+        ? 'No open problem was found in what was examined; the acknowledged ones are still there.'
+        : 'No problem was found in what was examined.';
+      return { title: 'Some things could not be checked', sentence: `${found} The rest is unknown, so the ontology is not reported as healthy.` };
     }
     const unknown = `${plural(inconclusive, 'check')} could not finish`;
     if (degraded === 0) return { title: `${unknown}${affected}`, sentence: 'What was not checked is unknown, so the ontology is not reported as healthy.' };
@@ -518,8 +502,8 @@ export function verdictText(run: Pick<DoctorRunSummary, 'verdict' | 'counts' | '
       sentence: `Questions still get answers, but some may be incomplete or out of date.${inconclusive > 0 ? ` ${unknown}.` : ''}`,
     };
   }
-  if (hasOnlyAcknowledged(run.layers, ['issues', 'inconclusive'])) {
-    if (hasUnchecked(run.layers)) return uncheckedText(hasOnlyAcknowledged(run.layers, ['issues']));
+  // The API gives needs_attention whenever something was not checked, so a healthy run was examined in full.
+  if (hasAcknowledgedProblems(run.layers)) {
     return { title: 'No open problems', sentence: 'Acknowledged findings are still there. They do not count until their date.' };
   }
   return {

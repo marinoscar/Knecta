@@ -7,8 +7,8 @@
  *
  * State in the URL: `?section=doctor`, `view` (`history`, `schedule`,
  * `export`; the diagnosis when absent), `severity`, `finding` and `run` (the
- * check-up on screen, or the one the finding belongs to; the latest when
- * absent).
+ * check-up on screen, the one the finding belongs to, or the one to export;
+ * the latest when absent).
  * The page owns the Doctor's state (`useOntologyDoctor`), because the tab's
  * badge needs it too.
  */
@@ -193,7 +193,7 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
   };
 
   const latest = overview?.latest ?? null;
-  // Any check-up but the latest: the one on screen, or the one of the finding.
+  // Any check-up but the latest: the one on screen, the one of the finding, or the one to export.
   const runParam = params.get('run');
   const pastRunId = overview && runParam && runParam !== latest?.id ? runParam : null;
   const pastHandlers = { ...handlers, context: { ...handlers.context, runId: pastRunId } };
@@ -250,14 +250,14 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3, pt: 1 }}>
-      <DoctorSectionBar ontologyId={ontologyId} view={view} />
+      <DoctorSectionBar ontologyId={ontologyId} view={view} pastRunId={pastRunId} />
       {view === 'diagnosis' || view === 'export' ? (
         <>
           <ErrorBanner error={error} onRetry={() => void doctor.reload()} />
           {actionError && <ErrorBanner error={actionError} onClose={doctor.clearActionError} />}
           {!overview && loading && <CardSkeleton rows={3} />}
           {view === 'export' ? (
-            overview && <DoctorExportSection ontologyId={ontologyId} latest={overview.latest} runId={params.get('run')} onNotify={onNotify} />
+            overview && <DoctorExportSection ontologyId={ontologyId} latest={overview.latest} runId={runParam} onNotify={onNotify} />
           ) : pastRunId && !findingId ? (
             <DoctorPastRun ontologyId={ontologyId} runId={pastRunId} hasLatest={!!latest}>
               {(pastRun) => <Diagnosis ontologyId={ontologyId} run={pastRun} canRun={false} running={running} onRun={run} past handlers={pastHandlers} />}

@@ -1258,7 +1258,7 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 </tr>
 </table>
 
-**Export a diagnosis** (OD.12; `DoctorExportButton`, `DoctorExportSection`). **Export report** above the findings opens a menu with JSON and Markdown and downloads the check-up on the screen. The **Export** pill (`&view=export`, optional `&run=<id>`) has **Download JSON**, **Copy JSON** and **Download Markdown**, says what the file holds and keeps a sample of the JSON collapsed. Only a completed check-up can be exported. One export runs at a time, and a snackbar says how it ended: too many exports, a check-up without a result and a missing clipboard each have their own words.
+**Export a diagnosis** (OD.12; `DoctorExportButton`, `DoctorExportSection`). **Export report** above the findings opens a menu with JSON and Markdown and downloads the check-up on the screen. The **Export** pill (`&view=export`, optional `&run=<id>`; opened from a past check-up it keeps that one, and **Diagnosis** leads back to it) has **Download JSON**, **Copy JSON** and **Download Markdown**, says what the file holds and keeps a sample of the JSON collapsed. Only a completed check-up can be exported. One export runs at a time, and a snackbar says how it ended: too many exports, a check-up without a result and a missing clipboard each have their own words.
 
 <table>
 <tr>
@@ -1284,7 +1284,7 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 
 **History** (OD.11; `DoctorHistory`, `?section=doctor&view=history`, `&page=<n>`). Every check-up kept, newest first, 50 per page: when, type, started by (a person, "Schedule", "Model edit by Javier Castillo"), breaking, degraded, unknown, result and, from `lg`, duration. Below `md` each one is a card. A check-up that failed or was cancelled shows a dash, never 0. A row opens that check-up; the latest and a running one open the Diagnosis.
 
-**A past check-up** (`DoctorPastRun`, `?section=doctor&run=<id>`). The same diagnosis as it was recorded, under the banner "You are viewing a past check-up" with **Go to the latest**. It offers nothing that runs or changes something: no run buttons, no acknowledgements, and a treatment keeps its text and links but no action button. Its links to a finding keep `run`.
+**A past check-up** (`DoctorPastRun`, `?section=doctor&run=<id>`). The same diagnosis as it was recorded, under the banner "You are viewing a past check-up" with **Go to the latest**. It offers nothing that runs or changes something: no run buttons, no acknowledgements, and a treatment keeps its text and links but no action button. It shows no next check-up. **Export report** stays, because it only reads, and exports the check-up on the screen. Links to a finding and the **Export** pill keep `run`.
 
 **New and acknowledged findings** (OD.11). A finding that the check-up before did not have carries a **New** chip. Acknowledged ones leave the list and the counts and stand in **Acknowledged · n**, closed, under the last concept. On the page of a finding of the latest check-up, `DoctorAcknowledgement` (`ontologies:write`) offers **Acknowledge and snooze** for 1, 7 (default), 14 or 30 days, asked through `useConfirm`, or **Remove acknowledgement**. When only acknowledged findings are left, the verdict says "No open problems", never "No problems found"; when something also could not be checked, it says "Some things could not be checked".
 
@@ -1312,7 +1312,7 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 
 | Address | Opens |
 |---|---|
-| `/ontologies/:id?section=doctor` | The Doctor tab; `&view=history\|schedule\|export` (`&page=<n>` in History), `&severity=breaking\|degraded\|inconclusive\|info`, `&finding=<id>`, `&run=<id>` (a past check-up, alone or with `finding`) |
+| `/ontologies/:id?section=doctor` | The Doctor tab; `&view=history\|schedule\|export` (`&page=<n>` in History), `&severity=breaking\|degraded\|inconclusive\|info`, `&finding=<id>`, `&run=<id>` (a past check-up, alone, with `finding`, or with `view=export` to export it) |
 | `/ontologies/:id?section=verified&query=<id>` | Verified queries with that query first and marked; `&edit=1` also opens its edit dialog (`ontologies:write`) |
 | `/semantic-models/:id/datasets?regenerate=<dataset>` (repeated) | The regenerate dialog for those datasets (`semantic_models:generate`) |
 | `/semantic-models/:id?addTables=<schema.table>` (repeated) | The dialog that adds tables (`semantic_models:generate`) |

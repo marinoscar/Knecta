@@ -5,6 +5,7 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../../../mocks/server';
 import { mockViewportWidth } from '../../../utils/viewport';
 import { formatRowTime } from '../../../../components/ontologies/doctor/doctorTime';
+import { saveBlob } from '../../../../utils/saveBlob';
 import type { DoctorRunSummary } from '../../../../services/ontologyDoctor';
 import { finding, overview, run } from './fixtures';
 import { address, openDoctor, serveDoctor, type DoctorApi } from './harness';
@@ -20,6 +21,20 @@ vi.mock('../../../../hooks/usePermissions', () => ({
 }));
 vi.mock('cytoscape', () => import('../../../helpers/cytoscapeMock').then((m) => m.cytoscapeModule()));
 vi.mock('cytoscape-dagre', () => import('../../../helpers/cytoscapeMock').then((m) => m.dagreModule()));
+
+vi.mock('../../../../utils/saveBlob', () => ({ saveBlob: vi.fn() }));
+
+/** Answers the export and records what was asked, as `<run>/<format>`. */
+function serveExport(): string[] {
+  const asked: string[] = [];
+  server.use(
+    http.get('*/api/ontologies/:id/doctor/runs/:runId/export', ({ request, params }) => {
+      asked.push(`${params.runId}/${new URL(request.url).searchParams.get('format')}`);
+      return new HttpResponse('report');
+    }),
+  );
+  return asked;
+}
 
 const none = { breaking: 0, degraded: 0, inconclusive: 0, info: 0 };
 const old = (id: string, day: number, over: Partial<DoctorRunSummary> = {}) =>
@@ -38,6 +53,7 @@ let restore: (() => void) | undefined;
 
 beforeEach(() => {
   denied = [];
+  vi.mocked(saveBlob).mockReset();
   api = serveDoctor();
   api.runs = RUNS;
 });
@@ -71,6 +87,12 @@ describe('History: the table', () => {
       expect(cells(row).slice(3, 7)).toEqual(['–', '–', '–', result]);
       expect(within(row).getAllByRole('img', { name: 'No result' })).toHaveLength(3);
     }
+  });
+
+  it('offers no export on any row', async () => {
+    openDoctor('view=history');
+    await table();
+    expect(screen.queryByRole('button', { name: /export report|download/i })).not.toBeInTheDocument();
   });
 
   it('names who or what started each one', async () => {
@@ -246,6 +268,43 @@ describe('A past check-up (?run=)', () => {
     expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
   });
 
+  it('shows no "Next check-up", which belongs to the latest', async () => {
+    api.overview = overview({ nextRunAt: '2026-12-24T06:00:00Z' });
+    const first = openDoctor();
+    expect(await screen.findByRole('link', { name: /^Next check-up/ })).toBeInTheDocument();
+    first.unmount();
+    openDoctor('run=r-clean');
+    expect(await screen.findByRole('region', { name: 'Verdict' })).toBeInTheDocument();
+    expect(screen.queryByText(/Next check-up/)).not.toBeInTheDocument();
+  });
+
+  it('exports the check-up on screen, not the latest, with ontologies:read alone', async () => {
+    denied = ['ontologies:write'];
+    const asked = serveExport();
+    const { user } = openDoctor('run=r-clean');
+    await user.click(await screen.findByRole('button', { name: 'Export report' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^JSON/ }));
+    await waitFor(() => expect(asked).toEqual(['r-clean/json']));
+    await waitFor(() => expect(saveBlob).toHaveBeenCalledOnce());
+  });
+
+  it('keeps the check-up in the Export section and on the way back', async () => {
+    const asked = serveExport();
+    const { user } = openDoctor('run=r-clean');
+    await banner();
+    const nav = within(screen.getByRole('navigation', { name: 'Doctor sections' }));
+    await user.click(nav.getByRole('link', { name: 'Export' }));
+    await user.click(await screen.findByRole('button', { name: 'Download Markdown' }));
+    await waitFor(() => expect(asked).toEqual(['r-clean/md']));
+    expect(Object.fromEntries(address())).toEqual({ section: 'doctor', view: 'export', run: 'r-clean' });
+    await user.click(nav.getByRole('link', { name: 'Diagnosis' }));
+    expect(await banner()).toBeInTheDocument();
+    // From the past diagnosis, the pills lead to the latest and to the lists of the ontology.
+    for (const [name, query] of [['Diagnosis', ''], ['History', '&view=history'], ['Schedule', '&view=schedule']]) {
+      expect(nav.getByRole('link', { name })).toHaveAttribute('href', `/ontologies/onto-1?section=doctor${query}`);
+    }
+  });
+
   it('says that an unknown check-up is no longer kept', async () => {
     openDoctor('run=gone');
     expect(await screen.findByText('This check-up is no longer kept')).toBeInTheDocument();
@@ -270,6 +329,7 @@ describe('A past check-up (?run=)', () => {
     expect(screen.getByText(new RegExp(text.replace(/[.]/g, '\\.')))).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Verdict' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Healthy|No problems/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /export report|download|copy/i })).not.toBeInTheDocument();
     expect(api.listReads).toEqual([]);
   });
 

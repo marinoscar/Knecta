@@ -211,7 +211,7 @@ A user with `ontologies:write` can acknowledge a finding for 1 to 30 days. The a
 - Removing one answers 204, also when there is none.
 - `byUserId` is `null` once that user was deleted.
 
-The time comes from the `DOCTOR_CLOCK` provider, so a test can move it.
+The time comes from the `DOCTOR_CLOCK` provider (`doctor-clock.ts`), which the schedule and the triggers use too, so a test can move it.
 
 ## 10. Run lifecycle
 
@@ -317,7 +317,9 @@ A run has a span `ontology.doctor.run` and one `ontology.doctor.<stage>` span pe
 
 **JSON** (`format=json`, the default) is the raw document `knecta.doctor.report/v1`, described by [`schemas/doctor-report-v1.schema.json`](schemas/doctor-report-v1.schema.json). It holds every finding of the run, folded ones included with their `causedBy`, the worst first. `counts` covers only the findings that are not folded and not acknowledged.
 
-**Markdown** (`format=md`) is written from that document only. It has the verdict, the counts, the layers, and the findings by their first business concept, each with the findings folded under it. The sentences are in `finding-text.ts`, a server copy of the web's `findingText.ts`: change both together. Names are escaped, so they never act as markup.
+**Acknowledged findings** (section 9). The export of the latest completed run says what the page says at the moment of the download: `verdict`, `counts` and `openFindings` are judged with the acknowledgements in force (section 8), and an acknowledged finding is still in the file, with `acknowledged: { until }`. An older run is exported as it was recorded, with `acknowledged: null`. So two exports of one run can differ.
+
+**Markdown** (`format=md`) is written from that document only. It has the verdict, the counts, the layers, and the findings by their first business concept, each with the findings folded under it. Acknowledged findings follow under a heading of their own; when no other problem is left and everything was examined, the headline is "No open problems", never "No problems found". The sentences are in `finding-text.ts`, a server copy of the web's `findingText.ts`: change both together. Names are escaped, so they never act as markup.
 
 **Safe to share by construction.** Every part is copied through an allow-list in `doctor-export.ts`:
 
@@ -326,11 +328,11 @@ A run has a span `ontology.doctor.run` and one `ontology.doctor.<stage>` span pe
 | Finding | The fields in the schema. A finding whose code this version does not know is left out and counted in `omittedFindings` |
 | `evidence` | The keys listed for the finding's code. `reason` only when it is a known code; a type name only when it is a plain one (not an enum with its values); not the validator messages of `model_rule_broken` |
 | `treatment` | The known actions with the parameters listed for each |
-| Layer `notes` | The codes of section 3, `graph_check_skipped` and `full_results_stale` |
+| Layer `notes` | The codes of section 3 and `full_results_stale` |
 | Verified queries | The id, never the question |
 | `acknowledged` | `{ until }`, never the person |
 
-A new finding field, evidence key, reason, note or parameter is not exported until it is added there. The treatment is the stored one for every reader: the grant template of `grant_read_access` keeps its `<role>` placeholder, and a statement that names another role is left out. The export does not say who started the run.
+A new finding field, evidence key, reason, note or parameter is not exported until it is added there. The treatment is the stored one for every reader: the grant template of `grant_read_access` keeps its `<role>` placeholder, and a statement that names another role is left out. The export does not say who started the run or who acknowledged a finding.
 
 **Versions.** Within v1 a field, code, evidence key, action or parameter may be added, and the schema file is updated in the same change. A reader must ignore what it does not know. Removing or renaming a field, or changing what it means, needs `knecta.doctor.report/v2` with its own schema file.
 
@@ -358,10 +360,10 @@ The tab is shown with `ontologies:read`, and no tabs are shown while the ontolog
 | `view` | `history`, `schedule`, `export` | Section of the tab. Absent or unknown: the diagnosis |
 | `severity` | `breaking`, `degraded`, `inconclusive`, `info` | Severity filter. Absent or unknown: all |
 | `finding` | finding id | One finding of the run in `run`, else of the latest completed run |
-| `run` | run id | A past check-up (below). Absent, or the latest: the latest completed run |
+| `run` | run id | A past check-up (below); with `view=export`, the check-up to export. Absent, or the latest: the latest completed run |
 | `page` | number | Page of the History section |
 
-The pill bar reads Diagnosis, History, Schedule, Export. Schedule is described under [Schedule on the tab](#schedule-on-the-tab).
+The pill bar reads Diagnosis, History, Schedule, Export. Schedule is described under [Schedule on the tab](#schedule-on-the-tab), Export under [Export on the tab](#export-on-the-tab). From a past check-up the Export pill keeps `run`, and from there the Diagnosis pill leads back to it; the other pills drop it.
 
 ### Diagnosis
 
@@ -419,7 +421,7 @@ While a run is live the state is read every 2 seconds, each read after the one b
 
 **History** (`view=history`, `page`): the "Check-ups" table, newest first, 50 per page, with When, Type (Quick check-up or Full examination), Started by, Breaking, Degraded, Unknown, Result and Duration (hidden on narrower screens). On a phone each check-up is a card. A run that did not complete shows a dash for its counts, and its status as the result. The note under the list reads: “Unknown” counts what could not be checked; it is never counted as healthy. The latest check-up leaves out acknowledged findings. An older one is shown as it was recorded. With no run it says "No check-up yet".
 
-**A past check-up** (`run=<id>`, opened from its row; the latest and a running one open the diagnosis): a banner, "You are viewing a past check-up. It is shown as it was recorded; the ontology may have changed since.", with **Go to the latest**. It has no run, acknowledge or treatment action buttons (run a check-up, rebuild, refresh stored values); links to where a treatment is made stay. A run that did not finish says "This check-up did not finish", and one that was removed by retention "This check-up is no longer kept".
+**A past check-up** (`run=<id>`, opened from its row; the latest and a running one open the diagnosis): a banner, "You are viewing a past check-up. It is shown as it was recorded; the ontology may have changed since.", with **Go to the latest**. It has no run, acknowledge or treatment action buttons (run a check-up, rebuild, refresh stored values); links to where a treatment is made stay. It shows no next check-up. **Export report** stays, because exporting only reads, and exports that check-up. A run that did not finish says "This check-up did not finish", and one that was removed by retention "This check-up is no longer kept".
 
 **Marks.** A finding shows **New** when the check-up before it did not have it, and "Acknowledged until <date>" while an acknowledgement is in force.
 
@@ -458,6 +460,10 @@ The verified query link keeps `query` and `edit` in the address; the semantic mo
 
 A reader without the permission sees "This needs someone who may ..." in place of the button. The targets of these links are listed in `docs/UX-DESIGN-SYSTEM.md` §9.2.
 
+### Export on the tab
+
+**Export report**, above the findings (`DoctorExportButton.tsx`), opens a menu with JSON and Markdown and downloads the check-up on the screen, the latest or a past one. `?section=doctor&view=export` (`DoctorExportSection.tsx`), with `&run=<id>` for another check-up than the latest, has **Download JSON**, **Copy JSON** and **Download Markdown**, and a collapsed sample of the JSON. It needs `ontologies:read` only. A check-up that did not complete has no **Export report** button, and in the section it reads "This check-up has no result to export." with the buttons disabled. The rows of the History have no export of their own. A message says how each export ended.
+
 ### Schedule on the tab
 
 `?section=doctor&view=schedule` (`DoctorScheduleSection.tsx`, `hooks/useDoctorSchedule.ts`). One card with four switches:
@@ -490,11 +496,9 @@ Administration → **Ontology Doctor** (`/admin/settings/ontology-doctor`, `Onto
 
 A number out of range is marked and blocks saving.
 
-**Screenshots** added to `scripts/ux-screens/web.mjs`: `ontology-doctor-schedule`, `ontology-doctor-schedule-readonly`, `admin-ontology-doctor`.
-
 ### Permissions
 
-Reading the tab needs `ontologies:read`; running, cancelling, acknowledging and changing the schedule need `ontologies:write`. A reader without it sees the whole diagnosis and the history, and no run or acknowledge button.
+Reading and exporting need `ontologies:read`; running, cancelling, acknowledging and changing the schedule need `ontologies:write`. A reader without it sees the whole diagnosis and the history, and no run or acknowledge button.
 
 ### Phone
 
@@ -507,10 +511,20 @@ Everything stacks in one column, the pill bar and filters wrap, and buttons are 
 | Name | Shows | Viewports, modes |
 |---|---|---|
 | `ontology-doctor` | The diagnosis with findings | desktop, phone; light, dark |
-| `ontology-doctor-finding` | One finding with its other options | desktop, phone; dark |
+| `ontology-doctor-finding` | One finding with its other options | desktop, phone; light, dark |
 | `ontology-doctor-healthy` | A healthy verdict | desktop, phone; light, dark |
 | `ontology-doctor-partial` | Nothing found, one layer only partly examined | desktop, phone; dark |
 | `ontology-doctor-first-run` | No check-up yet | desktop, phone; dark |
 | `ontology-doctor-running` | A check-up under way | desktop, phone; dark |
 | `ontology-doctor-failed` | The last check-up failed | desktop, phone; dark |
 | `ontology-doctor-disabled` | The Doctor switched off | desktop; dark |
+| `ontology-doctor-export-menu` | The export menu above the findings | desktop, phone; dark |
+| `ontology-doctor-export` | The Export section with its sample open | desktop, phone; light, dark |
+| `ontology-doctor-history` | The check-ups kept | desktop, phone; light, dark |
+| `ontology-doctor-past-run` | A past check-up | desktop, phone; light, dark |
+| `ontology-doctor-acknowledged` | The acknowledged group, open | desktop, phone; light, dark |
+| `ontology-doctor-acknowledge` | The dialog to acknowledge a finding | desktop, phone; light, dark |
+| `ontology-doctor-finding-acknowledged` | A finding that is acknowledged | desktop, phone; dark |
+| `ontology-doctor-schedule` | The schedule, in a time zone behind UTC | desktop, phone; light, dark |
+| `ontology-doctor-schedule-readonly` | The schedule for a reader, the Doctor switched off | desktop, phone; dark |
+| `admin-ontology-doctor` | The administration page | desktop, phone; light, dark |
