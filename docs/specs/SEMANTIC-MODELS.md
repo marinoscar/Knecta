@@ -411,7 +411,7 @@ Schema drift and the Doctor also leave out a dataset whose `schema.table` is in 
 
 Ossie allows a dataset `source` to be a query. The design is in [datasets-from-a-query.md](../research/datasets-from-a-query.md) (sections 6, 7, 9, 10 and 11); it is binding and has the detail.
 
-**Built by #668:** recognising a query, the extension values, the read-only check, the list of tables read, the relation helper and the settings. **Nothing runs on a warehouse in this step.** It adds no route and no web screen. Testing, drafting and creating, the editor, the other readers of the model, the Data Agent, the Ontology Doctor and queries over several connections come in #669 to #677. Until then, do not assume that any of them handles a query dataset.
+**Built by #668:** recognising a query, the extension values, the read-only check, the list of tables read, the relation helper and the settings. **Built by #669:** the test of a query ([below](#testing-a-dataset-query-669)), the only step that runs one on a warehouse. There is no web screen yet. Drafting and creating, the editor, the other readers of the model, the Data Agent, the Ontology Doctor and queries over several connections come in #670 to #677. Until then, do not assume that any of them handles a query dataset.
 
 **How a query is recognised.** `parseDatasetSource(dataset, sources?)` returns `ParsedSource`, with `kind: 'table'`, `'query'` or `'none'`; `datasetTable` gives the table of a table dataset (else null) and `isQueryDataset` answers the question alone. The text is classified before it is split at dots:
 
@@ -445,10 +445,77 @@ Ossie allows a dataset `source` to be a query. The design is in [datasets-from-a
 - It covers joins, subqueries, `UNION ALL` branches and CTE bodies. CTE names are not tables.
 - Every table reference names at least a schema.
 - A bare name, the name of a dataset included, a table in no source of the model, or a function in `FROM` other than `generate_series` and `unnest` is `unknown_table`. A schema-qualified name is not refused for being the table of a dataset.
-- A table is in a source by its database; a name without one needs exactly one source. Whether the table exists is not checked (#669). Without `sources`, only the schema and function rules apply.
+- A table is in a source by its database; a name without one needs exactly one source. Whether the table exists is not checked here; the test checks it (below). Without `sources`, only the schema and function rules apply.
 - A construct the walk does not know makes the statement `not_parsed`.
 
 **Relation helper.** `datasetRelationSql(dataset, dialect, alias, sources?)` gives what stands after `FROM`, with the alias: the quoted table reference of a table dataset, or `(<query>) AS <alias>` for a query. `datasetCteSql` gives `<name> AS (<query>)`, or null for a table dataset. Code that writes SQL over a dataset uses it and builds no reference of its own. The record's section 11 has the other forms and caveats.
+
+### Testing a dataset query (#669)
+
+`POST /api/semantic-models/:id/dataset-queries/test` with `{ sql, sourceKeys? }` (`semantic_models:write`; request, response and errors in [API.md](../API.md#test-a-dataset-query-qds3)). It tells whether the query works, which columns it gives and its first rows. It stores nothing and calls no model. Code: `apps/api/src/semantic-models/dataset-queries/` (`dataset-query-test.ts` pure parts, `dataset-query-test.service.ts`, `dataset-query-test.controller.ts`).
+
+The query reads one source. `sourceKeys` may be left out when the model has exactly one.
+
+**Check order.** A later check is `not_run` when an earlier one stops the test.
+
+| Step | Check | What happens |
+|------|-------|--------------|
+| 1 | `read_only` | `analyzeDatasetQuery`: the rules above, before any connection. A read-only problem fails `read_only`. A table rule problem alone passes `read_only` and fails `tables_exist`. Either way no connection is opened |
+| 2 | `tables_exist` | Each table read, against the live catalog. PostgreSQL asks the catalog, whatever the login was granted; other engines list the schema's tables |
+| 3 | `column_names` | A zero-row run gives the columns and types. A name that is empty or used twice fails the check; `runs` then counts as passed and no row is read |
+| 4 | `runs` | The first rows. Then the row count, which never fails a check |
+
+**Status.** `read_only` failed: `blocked`. Else another check failed: `failed`. Else a check `inconclusive` or `not_run`: `inconclusive`. Else `passed`. Rows, row count and `truncated` are filled only for `passed`.
+
+**Problem codes.** Those of the read-only rules above (with `line` and `column`), plus:
+
+| Code | When |
+|------|------|
+| `unknown_table` | A table rule, a table missing from the catalog (`table`, `suggestion`, no position), or the database does not know it |
+| `unknown_column` | The database does not know a column (`columnName`, and `suggestion` from the columns of the tables read, at most 20 tables) |
+| `duplicate_column` | Two result columns have the same name, compared without letter case |
+| `unnamed_column` | A result column has no name, or PostgreSQL's `?column?` |
+| `query_failed` | The database refused the statement for another reason (`engineCode` when it gives one) |
+| `write_refused` | The read-only session or the driver's validator refused a statement the rules let through. `read_only` fails, so the status is `blocked` |
+
+A position is given for a database error only when the engine reports one inside the query text.
+
+**Inconclusive codes** (on a check, never a pass):
+
+| Code | When |
+|------|------|
+| `connection_unavailable` | No session or catalog answer: connection down, lost, or the warehouse cannot do it now |
+| `timeout` | The time limit |
+| `permission_denied` | The login may not read the catalog or the table |
+| `not_supported` | The engine has no such operation |
+| `columns_unknown` | A driver with no column metadata returned no column names (no current driver with a catalog) |
+| `database_unknown` | A table names no database and its source has none |
+
+**The three statements.** The query goes between brackets on its own lines, without its trailing semicolon:
+
+1. `SELECT * FROM (<query>) AS q LIMIT 0` (columns and types)
+2. `SELECT * FROM (<query>) AS q LIMIT <testRowLimit + 1>` (at most `testRowLimit` rows are returned)
+3. `SELECT COUNT(*) AS n FROM (<query>) AS q` (no count: `rowCount: null` and `rowCountReason` `timeout` or `unavailable`)
+
+They run in one session of their own, outside the warehouse pool, each with a time limit of `semanticModel.queryDatasets.testTimeoutSeconds`. The catalog lookups and the login check are separate calls without that limit.
+
+**Per engine.**
+
+| Engine | `readOnlySession` | `readOnlyLogin` | Columns | Time limit |
+|--------|-------------------|-----------------|---------|------------|
+| PostgreSQL | `in_place` | `true` or `false` (table-level `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE` on a table read gives `false`) | Types without modifiers; `fromTable` for a plain column of a table the query reads | Server statement timeout, plus a client limit 5 seconds later |
+| Snowflake | `not_offered` | `unknown` | Types from statement metadata, `unknown` if none; no `fromTable` | Session statement timeout, in whole seconds |
+| S3, Azure Blob (DuckDB) | `not_offered` | `unknown` | `DESCRIBE`; no `fromTable` | Client timer that asks DuckDB to interrupt |
+
+`not_offered` does not make a test `inconclusive`. `readOnlySession` is `not_checked` and `readOnlyLogin` `unknown` when no session was opened. `readOnlyLogin` is also `unknown` when its lookup fails or the query reads no table.
+
+Not verified on a real engine: Snowflake's column types, time limit and error positions; DuckDB's zero-row run, interrupt and time limit. An earlier test with `duckdb` 1.4.4 found that `Database.interrupt()` did not stop a running query, so on a file connection the request fails at the limit but the statement may not stop. PostgreSQL has an integration spec, `apps/api/test/dataset-query-test.pg.integration.spec.ts`.
+
+**Masking.** A result column whose name matches `dataAgent.valueIndex.denyPatterns` has every value replaced by `"[hidden]"` and carries `hidden: true`. Only the result column's name is matched: **an aliased column is not hidden** (`email AS contact`). The default patterns also hide names such as `full_name` and `customer_name`. It is a safeguard on screen, not access control. Binary values are returned as `"[binary]"`.
+
+**Privacy.** The rows go into the response and nowhere else: never stored, logged, audited, traced or sent to a model. No log line, audit row or error holds the query text, a row value or a database message; a failure is a code, a position and a name of the query. The log line holds the model id, status, check codes, counts and duration. The audit event `semantic_model.dataset_query_tested` holds the source key, status, column count, row count and duration. A request refused with a 4xx writes no audit event.
+
+**Limits.** 20 tests per user per minute, in the API process (429 `RATE_LIMITED`).
 
 ---
 

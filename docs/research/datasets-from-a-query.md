@@ -1,6 +1,6 @@
 # Datasets from a query
 
-**Date:** 2026-12-23. **Status:** design record of epic [#666](https://github.com/marinoscar/knecta/issues/666). Routes and changes are described as **planned**. How the product behaves today is in the specs.
+**Date:** 2026-12-23. **Status:** design record of epic [#666](https://github.com/marinoscar/knecta/issues/666). Routes and changes are described as **planned**, unless a section says it is built. How the product behaves today is in the specs.
 
 This is the reference for child issues [#667](https://github.com/marinoscar/knecta/issues/667) to [#677](https://github.com/marinoscar/knecta/issues/677). It is binding: build from it. Where an issue or a mock differs from this document, this document wins; section 21 lists the points where it does. The owner decided the two points that changed something approved or told (section 21, points 1 and 13), and the branch the epic is built on (section 19), on 2026-12-23.
 
@@ -186,19 +186,21 @@ Also new: `ontologyDoctor.quick.maxQueryDatasets` (50; 1 to 500), and the phase 
 
 ## 8. Routes
 
-All under `/api/semantic-models/:id`, `semantic_models:write` unless said otherwise. Planned.
+All under `/api/semantic-models/:id`, `semantic_models:write` unless said otherwise. The test route (8.1) is built; the others are planned.
 
 ### 8.1 Test (#669)
 
-`POST /dataset-queries/test`. Body `{ sql, sourceKeys? }`. Stores nothing.
+Built. `POST /dataset-queries/test`. Body `{ sql, sourceKeys? }`. Stores nothing. The code is `semantic-models/dataset-queries/`; the spec is [SEMANTIC-MODELS.md](../specs/SEMANTIC-MODELS.md), "Testing a dataset query".
 
 Order of work:
 
-1. `checkDatasetQuery` and the table list (section 9). A read-only problem answers `blocked`, and **no connection is opened**.
+1. `analyzeDatasetQuery` (section 9). Any problem stops here and **no connection is opened**. A read-only problem answers `blocked`. A table rule problem (`unknown_table` only) answers `failed`: `read_only` passes and `tables_exist` fails.
 2. The tables against the live catalog. A missing one: `failed`, `unknown_table`.
-3. Columns and types by a zero-row run (section 12.2).
-4. `SELECT * FROM (<sql>) q LIMIT <testRowLimit>`.
-5. `SELECT COUNT(*) FROM (<sql>) q`. When it does not finish: `rowCount: null`, `rowCountReason: "timeout"`.
+3. Columns and types by a zero-row run (section 12.2). A column name that is empty or used twice: `failed`, and no row is read.
+4. `SELECT * FROM (<sql>) AS q LIMIT <testRowLimit + 1>`; at most `testRowLimit` rows are returned.
+5. `SELECT COUNT(*) AS n FROM (<sql>) AS q`. When it gives no count: `rowCount: null`, `rowCountReason` `"timeout"` or `"unavailable"`.
+
+Steps 3 to 5 run in one session of their own, outside the pool, with `testTimeoutSeconds` on each statement.
 
 ```json
 { "status": "passed",
@@ -212,28 +214,34 @@ Order of work:
   "reads": [ { "sourceKey": "shop-warehouse", "database": "shop", "schema": "public", "table": "customers" } ],
   "rows": [ [1042, "[hidden]"] ],
   "rowCount": 1284, "rowCountReason": null, "truncated": true, "durationMs": 412,
-  "readOnlyLogin": "unknown" }
+  "readOnlyLogin": true, "readOnlySession": "in_place" }
 ```
 
 | Field | Rules |
 |---|---|
-| `status` | `passed`, `failed`, `blocked`, `inconclusive` |
-| `checks[].outcome` | `passed`, `failed`, `not_run`, `inconclusive`, with `code` when not passed |
-| `problems[]` | `{ code, line?, column?, table?, columnName?, suggestion? }`. `column` is the position in the line; `columnName` a result or table column. Codes: those of section 9.2 plus `duplicate_column`, `unnamed_column`, `unknown_column`, `query_failed` |
+| `status` | `read_only` failed: `blocked`. Else another check failed: `failed`. Else a check `inconclusive` or `not_run`: `inconclusive`. Else `passed` |
+| `checks[].outcome` | `passed`, `failed`, `not_run`, `inconclusive`, with `code` when failed or inconclusive |
+| `problems[]` | `{ code, line?, column?, table?, columnName?, suggestion?, engineCode? }`. `column` is the position in the line; `columnName` a result or table column. Codes: those of section 9.2 except `write_requested`, plus `duplicate_column`, `unnamed_column`, `unknown_column`, `query_failed`, `write_refused` |
 | `suggestion` | The nearest name by edit distance from the catalog; names only |
-| `fromTable` | Only when the column traces to one table; never guessed |
-| `readOnlyLogin` | `true`, `false`, `unknown` (section 9.3) |
+| `columns[]` | `{ name, dataType, fromTable?, hidden? }`. `fromTable` only when the engine traces the column to one table the query reads; never guessed |
+| `rows`, `rowCount`, `rowCountReason`, `truncated` | Filled only when `status` is `passed` |
+| `readOnlyLogin` | `true`, `false`, `"unknown"` (section 9.3) |
+| `readOnlySession` | `in_place`, `not_offered`, `not_checked` (section 9.3) |
 
-A check that cannot run (connection down, permission to the catalog, time limit) is `inconclusive`, never `passed`. Database error text is mapped to a code and never returned raw with values or logged.
+A check that cannot run is `inconclusive`, never `passed`, with the code `connection_unavailable`, `timeout`, `permission_denied`, `not_supported`, `columns_unknown` or `database_unknown`. Database error text is reduced to a code, a position and a name of the query; it is never returned or logged.
 
 | Status and code | When |
 |---|---|
 | 403 `QUERY_DATASETS_DISABLED` | Switched off |
+| 404 | Unknown model |
 | 422 `QUERY_TOO_LONG` | Over `maxQueryLength` |
-| 422 `SOURCE_REQUIRED` | The model has several sources and `sourceKeys` is absent |
+| 422 `SOURCE_REQUIRED` | `sourceKeys` is absent and the model has several sources, or none |
+| 422 `SOURCE_NOT_FOUND` | No source of the model has that key |
 | 422 `MULTI_SOURCE_NOT_SUPPORTED` | More than one source key, until #676 |
+| 422 `SOURCE_NOT_DISCOVERABLE` | The source's type has no catalog Knecta can read |
 | 429 `RATE_LIMITED` | Over 20 per minute |
-| 503 `CONNECTION_UNAVAILABLE` | No check at all could run. A read-only problem is still answered `blocked` |
+
+The route never answers 503: a connection that is down is a 200 `inconclusive`. #670 maps that to 503 itself (section 8.3).
 
 Audit `semantic_model.dataset_query_tested`: model id, source keys, status, column count, row count, duration.
 
@@ -342,10 +350,30 @@ The error messages never echo the SQL.
 | Snowflake (`snowflake.driver.ts`) | **No read-only session exists.** One statement (`MULTI_STATEMENT_COUNT = 1`), capped stream | 30 s, fixed |
 | S3, Azure Blob, and every cross-source query (`datalake-base.driver.ts`, `duckdb.util.ts`) | In-memory DuckDB with `lockDown()`: local files off, extensions frozen, configuration locked. No read-only transaction | none |
 
-- **Snowflake:** accepted by the owner on 2026-12-23. Layer 2 is one statement and a time limit; layers 1 and 3 are the protection that stops a write. The editor shows the layer's real state, "Not offered by this database", never "In place". A Snowflake test is not `inconclusive` for this reason.
+- **Snowflake:** accepted by the owner on 2026-12-23. Layer 2 is one statement and a time limit; layer 1 and the login's own privileges are the protection that stops a write. The editor shows the layer's real state, "Not offered by this database", never "In place". A Snowflake test is not `inconclusive` for this reason.
 - **DuckDB:** `lockDown` still allows cloud reads, so a table function or a quoted file name could read outside the model. The table rules of section 10 are what stop it. A cross-source session loads no cloud extension and reads only the tables code loaded into it.
-- **Time limit:** the driver methods gain a per-call time limit, so `testTimeoutSeconds` can exceed 30 s and DuckDB has one at all.
-- **Layer 3, `readOnlyLogin`:** no driver answers this today. #669 adds it for PostgreSQL (`has_table_privilege` for insert, update, delete and truncate on the tables read: any one true gives `false`). Elsewhere `unknown`. It speaks only of the tables read, and needs a connection, so a `blocked` answer reports `unknown`.
+- **Time limit (built, #669):** `openSession` takes `statementTimeoutMs`, so `testTimeoutSeconds` can exceed 30 s. DuckDB has no statement timeout: Knecta stops waiting after the limit and asks DuckDB to interrupt, which is not verified to stop the statement (section 21, point 49).
+- **Layer 3, `readOnlyLogin` (built, #669):** answered on PostgreSQL only (`has_table_privilege` for insert, update, delete and truncate on the tables read: any one true gives `false`). `unknown` elsewhere, when the lookup fails, when the query reads no table and when no session was opened. It speaks only of table-level privileges on the tables read.
+- **`readOnlySession` (built, #669):** the real state of layer 2 in the response: `in_place` (PostgreSQL), `not_offered` (Snowflake, file connections) or `not_checked` (no session was opened).
+
+### 9.4 Accepted limits
+
+The rules refuse some valid SQL. This is accepted: a statement that cannot be judged is not run.
+
+- DuckDB: `QUALIFY`, `FROM`-first and `* EXCLUDE`.
+- `TABLE x`; a bracketed first branch after `WITH`; T-SQL bracketed CTE names.
+- Hexadecimal and underscore number literals on the PostgreSQL grammar.
+- SQL Server: `OPTION (USE HINT …)`, and columns named like a statement word unless bracketed or qualified.
+- MySQL: an identifier that starts with a digit before a keyword; `--` followed by a control character.
+- A CTE referenced in another letter case (MySQL and SQL Server).
+- `U&"…"` identifiers; `/*M! … */` comments.
+- A table whose schema or name contains `/` or a backslash; a table named by a string literal.
+- Denied calls: among them `nextval`, `setval`, `pg_sleep`, advisory locks, `lo_*`, `pg_ls_*`, `query_to_xml` and every Snowflake `SYSTEM$` function.
+
+Not denied by name:
+
+- `pg_switch_wal`, `pg_promote` and the replication slot functions. Only the privileges of the login stop them.
+- SQL Server `OPENROWSET` in agent SQL. In a dataset query it is refused as a function in `FROM` (section 10).
 
 ## 10. The tables a query reads (#668)
 
@@ -393,15 +421,19 @@ Caveats:
 
 ### 12.1 Runner
 
-The test, the checks and the Doctor use `DiscoveryService.validateQuery` and `executeQuery`: the shared validator before any connection, then the driver's read-only session. They do not use `runValidatedQuery`, which exists to repair agent SQL with a model; a person's query is never repaired. Data Agent answers keep `runValidatedQuery`.
+Data Agent answers keep `runValidatedQuery`. The test, the checks and the Doctor do not use it: it exists to repair agent SQL with a model, and a person's query is never repaired. The shared validator runs before any connection, then the driver's read-only session.
+
+The test (#669, built) opens a session of its own with `DiscoveryService.openReadOnlySession`, outside the pool, so that each statement has `testTimeoutSeconds`. Pooled sessions keep their fixed limit. The catalog lookups and the login check are separate calls and do not take that limit. Whether the later checks and the Doctor use this session or `validateQuery` and `executeQuery` is settled in #670 and #675.
 
 ### 12.2 Column names and types
 
-`QueryResult` has column names only, no types. #669 adds a driver method, `describeQuery(sql) → [{ name, dataType }]`, which runs `SELECT * FROM (<sql>) q LIMIT 0` on the read-only path and reads the result's column metadata (PostgreSQL field type ids, Snowflake column types, DuckDB result types). `source-columns.ts`, drift, the checks and the Doctor use it, cached per model version.
+`QueryResult` has column names only, no types. #669 added `WarehouseSession.describe(sql) → [{ name, dataType, fromTable? }]`, an optional driver capability. The caller passes a statement that returns no row (`… LIMIT 0`); only the result metadata is read. PostgreSQL type names have no modifiers (`character varying`, `numeric`). `source-columns.ts`, drift, the checks and the Doctor are planned to use it, cached per model version.
+
+Each column becomes a field, so a name that is empty (or PostgreSQL's `?column?`) is `unnamed_column` and a name used twice, compared without letter case, is `duplicate_column`.
 
 ### 12.3 Rows
 
-Rows go to the caller only. A column whose name matches a deny pattern has every value replaced by `"[hidden]"` and `hidden: true`. An alias with another name is not hidden: the mask is a safeguard on screen, not access control. The person testing already holds `semantic_models:write`. The web drops the rows when the dialog closes.
+Rows go to the caller only. A result column whose name matches a deny pattern has every value replaced by `"[hidden]"` and `hidden: true`. The match is on the result column's name, so an alias with another name (`email AS contact`) is not hidden. The default patterns also hide names such as `full_name` and `customer_name`. The mask is a safeguard on screen, not access control. The person testing already holds `semantic_models:write`. The web drops the rows when the dialog closes.
 
 ## 13. The AI assistant (#671)
 
@@ -422,7 +454,7 @@ The web states under the input what AI sees. A draft marks "Drafted by AI" until
 |---|---|
 | Relationship proof and recheck | Proved over the relation, same measures and reason codes |
 | Metric checks and dry run | Join path, columns and dry run over the relation |
-| Columns (`source-columns.ts`) | `describeQuery`, cached per model version |
+| Columns (`source-columns.ts`) | `describe` (section 12.2), cached per model version |
 | Drift | A table read is gone, a field's column left the result, a changed type, a new column, plus `sourceKind`. Never a "new tables" entry |
 | Regeneration | Scopes `datasets` and `failed_tables` accept it; fields are described from a profile of the relation; the query is never rewritten. `new_tables` ignores tables only a query reads |
 | Tables available | A table read only by a query is still "not in the model" |
@@ -584,3 +616,22 @@ Each changes or sharpens the epic or a sibling issue. The owner decided points 1
 35. **Readers of the names in a `source` (`sourceNames`) in `data-agent/` and `ontologies/` are unchanged** and get no names for a query. They change in #673 and #674, those of the Ontology Doctor in #675.
 36. **The admin settings page is written by hand,** so the card for `semanticModel.queryDatasets` is built in the web issue #672 (section 17).
 
+### Found while building #669 (2026-12-23)
+
+Where this section and an earlier point differ, this section says what was built.
+
+37. **The response has more fields** than the first design: `readOnlySession`, `rowCountReason` (`timeout`, `unavailable` or null), `engineCode` on a `query_failed` problem and `hidden` on a masked column.
+38. **New problem code `write_refused`:** the read-only session or the driver's validator refused a statement the rules let through. The status is `blocked`, although a connection was opened.
+39. **A table rule problem alone is `failed`, not `blocked`:** `read_only` passes, `tables_exist` fails, and no connection is opened.
+40. **The route never answers 503:** a connection that is down is a 200 `inconclusive`. #670 maps that to 503 itself.
+41. **Two more 422 codes:** `SOURCE_NOT_FOUND` and `SOURCE_NOT_DISCOVERABLE`. `SOURCE_REQUIRED` also covers a model with no source.
+42. **The rate limit code is `RATE_LIMITED`.**
+43. **An `unknown_table` found in the catalog** carries `table` and `suggestion`, and no line or column.
+44. **`rows`, `rowCount` and `truncated` are filled only when the status is `passed`.**
+45. **Column names:** `unnamed_column` is an empty name or PostgreSQL's `?column?`; duplicates are compared without letter case.
+46. **PostgreSQL `dataType` has no modifiers** (`character varying`, `numeric`).
+47. **`readOnlyLogin` is real only on PostgreSQL.** It is `unknown` elsewhere, on error and with no session.
+48. **Deny patterns match the result column's name:** an alias is not hidden, and the default patterns also hide `full_name`, `customer_name` and similar.
+49. **The test session is outside the warehouse pool.** One session runs the zero-row run, the rows and the count, each with `testTimeoutSeconds`. On file connections the limit is a client timer that calls DuckDB's interrupt. It is not verified on a real engine that this stops the statement, and an earlier test with `duckdb` 1.4.4 found that `Database.interrupt()` did not stop a running query ([DATABASE-CONNECTIONS.md](../specs/DATABASE-CONNECTIONS.md)).
+50. **PostgreSQL sessions, pooled ones included, gain a client-side query timeout** of the statement timeout plus 5 seconds.
+51. **Not verified on a real engine:** Snowflake's column types, time limit and error positions; DuckDB's zero-row run, interrupt and time limit.

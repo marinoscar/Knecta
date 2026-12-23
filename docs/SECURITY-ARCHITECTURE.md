@@ -1491,6 +1491,18 @@ The row cap (500 rows) is applied at the warehouse by each driver (cursor or str
 
 **Pooled sessions.** `WarehouseConnectionPool` keeps sessions open between agent queries. A pooled session holds decrypted credentials in memory only, as any live connection does. Credentials and SQL are never logged. Updating or deleting a connection evicts its sessions. Details: `docs/specs/DATABASE-CONNECTIONS.md`, "Agent queries: dry run, row cap and connection pool".
 
+### Dataset query test (#669)
+
+A dataset query is SQL a person wrote, or later an AI drafted, that Knecta runs on a customer warehouse. `POST /api/semantic-models/:id/dataset-queries/test` (`semantic_models:write`, 20 per user per minute) is the only route that runs one so far. Its layers:
+
+1. **Rules before any connection.** `checkDatasetQuery` (`apps/api/src/semantic-models/sources/dataset-query.ts`): one `SELECT` or `WITH … SELECT` that parses, no write or lock, only schema-qualified tables of the model's sources, no file and no function in `FROM` other than `generate_series` and `unnest`. A refused query opens no connection. Each statement also passes `validateReadOnly`.
+2. **Read-only session where the engine offers one.** PostgreSQL only. Snowflake and file connections (DuckDB) offer none, and the response says so (`readOnlySession: not_offered`), never "in place". `write_refused` reports a write that the session or the validator stopped after the rules passed it.
+3. **The login.** On PostgreSQL Knecta checks whether the login may insert, update, delete or truncate the tables the query reads (`readOnlyLogin`). It is reported, not enforced, and speaks only of table-level privileges on those tables. Elsewhere `unknown`. Use a read-only role: it is the layer that stops every side effect.
+
+Each of the three statements of a test has a time limit (on a file connection a client timer, not verified to stop the statement) and returns at most `testRowLimit` rows. Values of columns whose name matches `dataAgent.valueIndex.denyPatterns` are hidden; an aliased column is not.
+
+**Never logged or audited:** the query text, a row or value, and the database's error message. The response holds no database message either. Logs and the audit event `semantic_model.dataset_query_tested` hold ids, codes, counts and duration. Nothing is stored.
+
 ### Verified queries
 
 A verified query is a saved question and SQL pair that the Data Agent shows to the model as an example for later questions on the same ontology. It changes answers for everyone who uses the ontology, so it is a trusted input and is controlled accordingly:
