@@ -1,4 +1,4 @@
-// Fixtures of the Ontology Doctor (epic #565, issues #576 and #577) for web.mjs.
+// Fixtures of the Ontology Doctor (epic #565, issues #576, #577 and #579) for web.mjs.
 //
 // The findings of mocks 1 and 2 (docs/ux/mocks/ontology-doctor/) on the sales
 // ontology o-1. Shapes follow apps/web/src/services/ontologyDoctor.ts, and the
@@ -25,7 +25,7 @@ const treatment = (action, params = {}, alternatives = []) => ({ ...option(actio
 export function doctorFixtures({ ago }) {
   const finding = (id, f) => ({
     id, fingerprint: `fp-${id}`, concepts: [], evidence: {}, causedBy: null, carriedFromRunId: null, carriedFromCheckedAt: null,
-    firstSeenAt: ago(60 * 24), acknowledged: null, foldedCount: 0, ...f, affects: affects(f.affects),
+    firstSeenAt: ago(60 * 24 * 4), acknowledged: null, isNew: false, foldedCount: 0, ...f, affects: affects(f.affects),
   });
 
   const findings = [
@@ -89,6 +89,8 @@ export function doctorFixtures({ ago }) {
       finding('f-3a', { code: 'relationship_check_failed', severity: 'degraded', layer: 'semantic_model', subject: { kind: 'relationship', key: 'shipments_to_orders' }, evidence: { reason: 'query_failed' }, treatment: treatment('review_relationship', { relationship: 'shipments_to_orders' }) }),
     ],
   };
+  // Found by the check-up of this morning, not by the one before it.
+  for (const f of findings) if (['f-1', 'f-3'].includes(f.id)) Object.assign(f, { isNew: true, firstSeenAt: ago(180) });
   for (const f of findings) f.foldedCount = folded[f.id]?.length ?? 0;
 
   const countsOf = (list) => Object.fromEntries(SEVERITIES.map((s) => [s, list.filter((f) => f.severity === s).length]));
@@ -113,6 +115,41 @@ export function doctorFixtures({ ago }) {
     layers: healthyRun.layers.map((l) => (l.layer === 'warehouse' ? { ...l, status: 'inconclusive', notes: ['schemas_not_listed:1', 'types_not_compared:12'] } : l)),
   };
 
+  // f-2 and f-5 acknowledged: the API leaves them out of the verdict, the counts and the open findings of a layer.
+  const snoozed = { 'f-2': { until: ago(-60 * 24 * 6), byUserId: 'u-1' }, 'f-5': { until: ago(-60 * 24 * 13), byUserId: null } };
+  const someAcknowledged = findings.map((f) => ({ ...f, acknowledged: snoozed[f.id] ?? null }));
+  const openOnes = someAcknowledged.filter((f) => !f.acknowledged);
+  const acknowledgedRun = {
+    ...run, counts: countsOf(openOnes), affectedConcepts: 2,
+    layers: run.layers.map((l) => ({ ...l, openFindings: countsOf(openOnes.filter((f) => f.layer === l.layer)) })),
+  };
+
+  // History: the latest check-up and the ones before it, newest first.
+  const DAY = 60 * 24;
+  const older = (id, minutes, o) => ({
+    ...healthyRun, id, trigger: 'schedule', startedBy: { id: null, name: 'Schedule' }, durationMs: 39_000, createdAt: ago(minutes), startedAt: ago(minutes), finishedAt: ago(minutes), ...o,
+  });
+  const attention = (degraded, inconclusive = 0) => ({ verdict: 'needs_attention', counts: { breaking: 0, degraded, inconclusive, info: 0 }, affectedConcepts: 1 });
+  const noResult = { verdict: null, counts: countsOf([]), layers: [], affectedConcepts: 0 };
+  const pastFindings = findings.filter((f) => ['f-4', 'f-5'].includes(f.id)).map((f) => ({ ...f, isNew: f.id === 'f-5' }));
+  const pastRun = older('dr-past', DAY + 180, {
+    ...attention(2), affectedConcepts: 2, layers: healthyRun.layers.map((l) => {
+      const open = pastFindings.filter((f) => f.layer === l.layer);
+      return { ...l, status: open.length > 0 ? 'issues' : 'ok', openFindings: countsOf(open) };
+    }),
+  });
+  const history = [
+    { ...run, startedBy: { id: null, name: 'Schedule' } },
+    pastRun,
+    older('dr-h3', DAY * 2 + 60, { ...attention(2), trigger: 'model_change', startedBy: { id: 'u-2', name: 'Javier Castillo' } }),
+    older('dr-h4', DAY * 2 + 200, { ...noResult, status: 'failed', errorCode: 'timeout', durationMs: 120_000 }),
+    older('dr-full', DAY * 3, { ...attention(1), tier: 'full', durationMs: 412_000 }),
+    older('dr-h6', DAY * 3 + 400, { trigger: 'manual', startedBy: { id: 'u-1', name: 'María López' } }),
+    older('dr-h7', DAY * 4, { ...noResult, status: 'cancelled', trigger: 'manual', startedBy: { id: 'u-3', name: 'Lucía Fernández' }, durationMs: 6_000 }),
+    older('dr-h8', DAY * 5, attention(0, 1)),
+    older('dr-h9', DAY * 6, { trigger: 'rebuild', startedBy: { id: 'u-2', name: 'Javier Castillo' } }),
+  ];
+
   const overview = (o = {}) => ({ enabled: true, latest: null, previousFailure: null, live: null, nextRunAt: null, ...o });
   const live = { runId: 'dr-3', tier: 'quick', trigger: 'manual', status: 'running', progress: { stage: 'semantic_model', done: 3, total: 6 }, startedAt: ago(0) };
   const never = overview();
@@ -122,7 +159,10 @@ export function doctorFixtures({ ago }) {
     const m = /\/ontologies\/[^/]+\/doctor(\/[^?]*)?(?:\?(.*))?$/.exec(path);
     if (method !== 'GET' || !m) return undefined;
     if (!m[1]) return state;
-    const list = state.latest?.id !== run.id ? [] : findings;
+    if (m[1] === '/runs') return { items: history, total: 112, page: 1, pageSize: 50 };
+    const past = history.find((r) => r.id !== run.id && m[1] === `/runs/${r.id}`);
+    if (past) return { ...past, progress: null };
+    const list = m[1].startsWith(`/runs/${pastRun.id}/`) ? pastFindings : state.latest === acknowledgedRun ? someAcknowledged : state.latest?.id !== run.id ? [] : findings;
     const one = /\/findings\/([^/]+)$/.exec(m[1]);
     if (one) {
       const f = list.find((x) => x.id === one[1]);
@@ -135,11 +175,15 @@ export function doctorFixtures({ ago }) {
       };
     }
     if (!/\/findings$/.test(m[1])) return undefined;
-    const severity = new URLSearchParams(m[2] ?? '').getAll('severity');
-    const items = list.filter((f) => severity.length === 0 || severity.includes(f.severity));
+    const query = new URLSearchParams(m[2] ?? '');
+    const severity = query.getAll('severity');
+    const acknowledged = query.get('acknowledged');
+    const items = list
+      .filter((f) => severity.length === 0 || severity.includes(f.severity))
+      .filter((f) => acknowledged === null || String(f.acknowledged !== null) === acknowledged);
     const concepts = [...new Set(items.map((f) => f.concepts[0] ?? null))];
     return {
-      items, total: items.length, page: 1, pageSize: 50, counts: countsOf(items),
+      items, total: items.length, page: 1, pageSize: 50, counts: countsOf(list.filter((f) => !f.acknowledged)),
       groups: concepts.map((c) => ({ concept: c, domain: DOMAINS[c] ?? null, count: items.filter((f) => (f.concepts[0] ?? null) === c).length })),
     };
   };
@@ -148,6 +192,7 @@ export function doctorFixtures({ ago }) {
     /** For every other ontology shot: never examined, so the tab has no badge. */
     respondNever: respond(never),
     diagnosis: respond(overview({ latest: run, nextRunAt: ago(-60 * 24) })),
+    acknowledged: respond(overview({ latest: acknowledgedRun, nextRunAt: ago(-60 * 24) })),
     partial: respond(overview({ latest: partialRun })),
     healthy: respond(overview({ latest: healthyRun })),
     running: respond(overview({ latest: run, live })),

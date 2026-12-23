@@ -1272,11 +1272,28 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 </tr>
 </table>
 
+**History** (OD.11; `DoctorHistory`, `?section=doctor&view=history`, `&page=<n>`). Every check-up kept, newest first, 50 per page: when, type, started by (a person, "Schedule", "Model edit by Javier Castillo"), breaking, degraded, unknown, result and, from `lg`, duration. Below `md` each one is a card. A check-up that failed or was cancelled shows a dash, never 0. A row opens that check-up; the latest and a running one open the Diagnosis.
+
+**A past check-up** (`DoctorPastRun`, `?section=doctor&run=<id>`). The same diagnosis as it was recorded, under the banner "You are viewing a past check-up" with **Go to the latest**. It has no run buttons and no acknowledgements, and its links to a finding keep `run`.
+
+**New and acknowledged findings** (OD.11). A finding that the check-up before did not have carries a **New** chip. Acknowledged ones leave the list and the counts and stand in **Acknowledged · n**, closed, under the last concept. On the page of a finding of the latest check-up, `DoctorAcknowledgement` (`ontologies:write`) offers **Acknowledge and snooze** for 1, 7 (default), 14 or 30 days, asked through `useConfirm`, or **Remove acknowledgement**. When only acknowledged findings are left, the verdict says "No open problems", never "No problems found".
+
+<table>
+<tr>
+<td align="center"><b>History, dark</b><br><img src="ux/screenshots/web-ontology-doctor-history-desktop-dark.png" width="420" alt="Doctor check-up history, dark"></td>
+<td align="center"><b>History, phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-history-phone-dark.png" width="200" alt="Doctor check-up history on a phone, dark"></td>
+</tr>
+<tr>
+<td align="center"><b>Acknowledged findings, dark</b><br><img src="ux/screenshots/web-ontology-doctor-acknowledged-desktop-dark.png" width="420" alt="Diagnosis with the Acknowledged group open, dark"></td>
+<td align="center"><b>Acknowledge a finding, phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-acknowledge-phone-dark.png" width="200" alt="Choosing how many days to snooze a finding on a phone, dark"></td>
+</tr>
+</table>
+
 **Links that open a screen ready to act.** The Doctor's treatments use these addresses. A link never runs or changes anything: the target keeps its own confirmation and permission.
 
 | Address | Opens |
 |---|---|
-| `/ontologies/:id?section=doctor` | The Doctor tab; `&view=history\|schedule\|export`, `&severity=breaking\|degraded\|inconclusive\|info`, `&finding=<id>`, `&run=<id>` |
+| `/ontologies/:id?section=doctor` | The Doctor tab; `&view=history\|schedule\|export` (`&page=<n>` in History), `&severity=breaking\|degraded\|inconclusive\|info`, `&finding=<id>`, `&run=<id>` (a past check-up, alone or with `finding`) |
 | `/ontologies/:id?section=verified&query=<id>` | Verified queries with that query first and marked; `&edit=1` also opens its edit dialog (`ontologies:write`) |
 | `/semantic-models/:id/datasets?regenerate=<dataset>` (repeated) | The regenerate dialog for those datasets (`semantic_models:generate`) |
 | `/semantic-models/:id?addTables=<schema.table>` (repeated) | The dialog that adds tables (`semantic_models:generate`) |
@@ -1759,9 +1776,9 @@ Contract:
 | Draft | `draft` | default | `EditNote` |
 | Waiting | `pending`, `queued` | default | `HourglassEmpty` |
 | Live (in progress) | `planning`, `running`, `in_progress`, `generating`, `executing`, `creating`, `importing`, `parsing`, `converting`, `uploading`, `connecting` | **info** | `Autorenew` |
-| Done | `completed`, `complete`, `succeeded`, `ready`, `active` | **success** | `CheckCircleOutlined` |
-| Partial | `partial`, `degraded` | **warning** | `WarningAmber` |
-| Failed | `failed`, `error`, `revoked`, `breaking` | **error** | `ErrorOutlined` |
+| Done | `completed`, `complete`, `succeeded`, `ready`, `active`, `healthy` | **success** | `CheckCircleOutlined` |
+| Partial | `partial`, `degraded`, `needs_attention` | **warning** | `WarningAmber` |
+| Failed | `failed`, `error`, `revoked`, `breaking`, `needs_treatment` | **error** | `ErrorOutlined` |
 | Stopped | `cancelled`, `expired` | default | `Block` |
 | Unresolved | `inconclusive` | default | `HelpOutline` |
 | Note | `info` | **info** | `InfoOutlined` |
@@ -1778,6 +1795,7 @@ Domain mapping, as seen in the app:
 | Connection test | rendered as "Connected" / "Failed" chips (success / error) |
 | Access token | `active`, `expired`, `revoked` |
 | Ontology Doctor finding severity | `breaking`, `degraded`, `inconclusive`, `info` |
+| Ontology Doctor check-up | `healthy`, `needs_attention`, `needs_treatment` when completed; else `queued`, `running`, `failed`, `cancelled` |
 
 The chip is `size="small"`, `maxWidth: 100%`, `flexShrink: 0`, carries `data-status` and an icon (`aria-hidden`), so colour is never the only signal.
 
