@@ -156,30 +156,39 @@ export interface NeedsReview {
 }
 
 /**
+ * What `buildDataset` reads of a table. A `TableProfile` has all of it; a
+ * dataset added by hand (SMA.3, #621) fills it from the catalog alone.
+ */
+export type DatasetTable = Pick<TableProfile, 'table' | 'name' | 'comment' | 'declaredUniqueKeys' | 'uniqueKeyCandidates'> & {
+  columns: Pick<ColumnProfile, 'name' | 'kind' | 'isPrimaryKey' | 'comment' | 'dateFormat' | 'allEmpty'>[];
+};
+
+/**
  * Build the Ossie dataset of a table from its profile and the merged answers
  * of its batches. Every column becomes exactly one field, in column order.
  * `is_time` is true for a date or time type, or for a text column with a
  * detected date format when the model says so; nothing else (`resolveTimeFlag`,
  * the rule `repair_model` also follows). A column the
  * profile found empty in every row gets the fixed description and is listed
- * for review. Pure.
+ * for review. Without an answer (no model call) the catalog comments are the
+ * descriptions, and nothing is listed as not described. Pure.
  */
 export function buildDataset(
-  profile: TableProfile,
+  profile: DatasetTable,
   databaseName: string,
-  answer: { dataset: DescribeOutput['dataset']; fields: DescribeField[] },
+  answer?: { dataset: DescribeOutput['dataset']; fields: DescribeField[] },
 ): { dataset: OSIDataset; needsReview: NeedsReview[] } {
-  const byName = new Map(answer.fields.map((f) => [f.name.toLowerCase(), f]));
+  const byName = new Map((answer?.fields ?? []).map((f) => [f.name.toLowerCase(), f]));
   const needsReview: NeedsReview[] = [];
 
-  const fields: OSIField[] = profile.columns.map((col: ColumnProfile) => {
+  const fields: OSIField[] = profile.columns.map((col) => {
     const a = byName.get(col.name.toLowerCase());
     const isTime = resolveTimeFlag(a?.is_time, { temporalType: col.kind === 'temporal', dateFormat: !!col.dateFormat });
-    let description = cleanText(a?.description);
+    let description = cleanText(answer ? a?.description : col.comment);
     if (col.allEmpty === true) {
       description = ALL_EMPTY_DESCRIPTION;
       needsReview.push({ elementKey: `${profile.name}.${col.name}`, reasonCode: 'all_empty' });
-    } else if (!a) {
+    } else if (answer && !a) {
       needsReview.push({ elementKey: `${profile.name}.${col.name}`, reasonCode: 'not_described' });
     }
     const field: OSIField = {
@@ -196,9 +205,9 @@ export function buildDataset(
   const primaryKey = profile.columns.filter((c) => c.isPrimaryKey).map((c) => c.name);
   // Declared unique constraints first, then single columns unique on the sample
   const uniqueKeys = [...(profile.declaredUniqueKeys ?? []), ...profile.uniqueKeyCandidates.map((c) => [c])];
-  const instructions = cleanText(answer.dataset.instructions);
-  const description = cleanText(answer.dataset.description);
-  const label = cleanText(answer.dataset.label) ?? humanizeName(profile.name);
+  const instructions = cleanText(answer?.dataset.instructions);
+  const description = cleanText(answer ? answer.dataset.description : profile.comment);
+  const label = cleanText(answer?.dataset.label) ?? humanizeName(profile.name);
   const dataset: OSIDataset = {
     name: profile.name,
     source: `${databaseName}.${profile.table}`,
@@ -207,7 +216,7 @@ export function buildDataset(
     ...(uniqueKeys.length > 0 ? { unique_keys: uniqueKeys } : {}),
     ...(description ? { description } : {}),
     ai_context: {
-      synonyms: sanitizeSynonyms(answer.dataset.synonyms, profile.name),
+      synonyms: sanitizeSynonyms(answer?.dataset.synonyms, profile.name),
       ...(instructions ? { instructions } : {}),
     } as OSIAIContext,
     fields,

@@ -2119,6 +2119,46 @@ The same `POST .../elements/:elementId/recheck` also takes a metric (datasets an
 
 Endpoints: see `docs/API.md`, "Element review". Tests: `elements/__tests__/` and `apps/api/test/semantic-model-elements*.integration.spec.ts`.
 
+### Add a dataset from a table (SMA.3)
+
+Two routes build a dataset without an AI run. Both need `semantic_models:write` and read the catalog only: no model call, no row is sampled, nothing is written, nothing is audited. Each route takes 60 requests per user per minute (429 `TOO_MANY_REQUESTS`, `details.retryAfterSeconds`). Code: `apps/api/src/semantic-models/authoring-tables/`, DTOs in `dto/authoring-tables.dto.ts`.
+
+**`GET /api/semantic-models/:id/tables/available?schema=&q=&page=&pageSize=`** → `{ schemas: [{ name, inModel }], schema, items: [{ schema, table, type: TABLE|VIEW, rowCountEstimate? }], total }`
+
+- `schemas` lists every schema of the model's database. `schema` (matched ignoring letter case) defaults to the first schema the model uses that still exists, else the first of the database; it is `null`, with no items, when none is listed.
+- A table is left out when its lower-case `schema.table` is a dataset's source (`schemaTableOf`). `q` is a case-insensitive part of the table name. 50 per page, at most 100. `total` counts the matches.
+- `rowCountEstimate` is left out when the engine has none (or reports a negative one).
+
+**`POST /api/semantic-models/:id/elements/from-table`** `{ "table": "public.returns" }` → `{ fragment, warnings: [{ code, message }], relationships: [{ fragment, source: "foreign_key" }] }`
+
+The table is split at the first dot and matched ignoring letter case. `fragment` is an Ossie 0.1.1 dataset:
+
+| Part | Source |
+|---|---|
+| `name` | Table name; `schema_table`, then `schema_table_2`, ... when a dataset has the name (ignoring letter case) |
+| `source` | `database.schema.table` |
+| `fields` | One per column: `expression`, `label` from the name, empty synonyms, time flag for temporal types, data type in the Knecta extension |
+| `primary_key`, `unique_keys` | Catalog (`primary_key` is `[]` without one) |
+| Descriptions | Table and column comments |
+
+`relationships` holds the declared foreign keys, outgoing and incoming, between the table and a dataset of the model, where each key column is the source of a field (origin `database_constraint`). A key to a table outside the model, or to the table itself, is left out. Keys are read for the table's schema and each schema the model uses. There is no cap: the list can hold more than the 20 relationships `POST elements` takes with a dataset.
+
+| Warning code | Effect |
+|---|---|
+| `table_comment_unreadable` | The dataset has no description |
+| `unique_keys_unreadable` | No `unique_keys` |
+| `foreign_keys_unreadable` | A schema's keys could not be read; `relationships` may be incomplete |
+
+| Status and code | When |
+|---|---|
+| 400 | Invalid query or body, or a connection type without schema discovery |
+| 404 | Model not found |
+| 404 `SCHEMA_NOT_FOUND` | List only: the asked `schema` is not in the database, or the connection may not see it |
+| 404 `TABLE_NOT_FOUND` | `from-table`: the schema or table is not there, or the connection may not see it |
+| 409 `MODEL_EMPTY` | The model has no document |
+| 409 `TABLE_IN_MODEL` | The table is already a dataset |
+| 503 `CATALOG_UNAVAILABLE` | Schemas, tables or columns could not be read, or no column was listed (`details.reason`) |
+
 ## Generation context (SMS.1)
 
 Each semantic model can hold a **generation context**: text written by a person (business definitions, naming rules, what to ignore) that every AI run on the model reads. It is read in the same prompt block as the run instructions ("Instructions from the user" in describe, "Business Context" in relationships, "Business context from the user" in metrics, and the verifier's instructions block), context first, then the run's one-off instructions, separated by a blank line (`context/generation-context.ts`, `effectiveRunInstructions`). With no context the prompts are byte-identical to before. The Data Agent never reads it.
