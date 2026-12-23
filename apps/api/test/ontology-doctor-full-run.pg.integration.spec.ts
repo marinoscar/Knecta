@@ -343,6 +343,17 @@ describeDoctorPg('The full examination end to end (OD.10, #578)', () => {
       [queries.column, queries.literal].map((id) => `verified_query_dry_run_failed breaking ${id}`).sort(),
     );
     expect(full.rows.filter((f) => f.carriedFromRunId)).toEqual([]);
+    // Every finding of the full tier carries its treatment from the catalogue
+    const ACTIONS: Record<string, string> = {
+      relationship_proof_failed: 'review_relationship',
+      relationship_orphan_rows: 'review_relationship',
+      relationship_proof_inconclusive: 'rerun_checkup',
+      metric_dry_run_failed: 'edit_metric',
+      verified_query_dry_run_failed: 'edit_verified_query',
+    };
+    const open = full.rows.filter((f) => FULL_CODES.test(f.code) && f.causedBy === null);
+    expect(open.map((f) => [f.code, f.treatment.action])).toEqual(open.map((f) => [f.code, ACTIONS[f.code]]));
+    expect(full.find('metric_dry_run_failed')[0].treatment.params).toEqual({ metric: BROKEN_METRIC });
     // The proof replaces both stored failed checks, the one that passes and the one that does not
     expect(full.find('relationship_check_failed')).toEqual([]);
     expect([full.layer('semantic_model').status, full.layer('verified_queries').status]).toEqual(['issues', 'issues']);
@@ -386,6 +397,7 @@ describeDoctorPg('The full examination end to end (OD.10, #578)', () => {
       const origin = full.rows.find((f) => f.fingerprint === finding.fingerprint);
       expect(finding).toMatchObject({ carriedFromRunId: full.id, firstSeenAt: origin.firstSeenAt, evidence: origin.evidence });
       expect(finding.carriedFromCheckedAt.toISOString()).toBe(full.run.finishedAt);
+      expect(finding.treatment).toEqual(origin.treatment);
     }
     // The stored checks stay replaced
     expect(quick.find('relationship_check_failed')).toEqual([]);
@@ -463,6 +475,7 @@ describeDoctorPg('The full examination end to end (OD.10, #578)', () => {
       ['verified_queries', 'inconclusive', { notChecked: 1, reason: 'over_limit' }],
     ]);
     expect(capped.run.verdict).toBe('needs_attention');
+    expect(capped.find('examination_incomplete').map((f) => f.treatment.action)).toEqual(['rerun_checkup', 'rerun_checkup']);
     expect([capped.layer('semantic_model').status, capped.layer('verified_queries').status]).toEqual(['inconclusive', 'inconclusive']);
 
     // And a quick check-up keeps saying so
