@@ -822,7 +822,7 @@ Every switch keeps its current default because its effect on answers is unmeasur
 
 | Setting | Default | Why |
 |---|---|---|
-| `dataAgent.guards.metricConformance.enabled` | `true` | Detection only: no model call, no change to the SQL or the prompt; it states "not applied as defined" as a caveat |
+| `dataAgent.guards.metricConformance.enabled` | `true` | Detection only: no model call, no change to the SQL; it is reported as a code check of the Verifier and states "not applied as defined" as a caveat |
 | `dataAgent.guards.metricConformance.repair` | `false` | Changes answers and adds a model call; unmeasured |
 | `dataAgent.evidence.inPrompt` | `false` | Changes the Explainer prompt; unmeasured |
 | `dataAgent.suggestions.enabled` | `true` | Built in code, no model call and no prompt change, so answers do not change |
