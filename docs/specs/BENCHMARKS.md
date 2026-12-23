@@ -296,7 +296,7 @@ The suite page (`/admin/settings/benchmarks/suites/:key`) shows the four layers 
 7. Keeps the generated variant (§4.3) unless the body says `{ "removeGenerated": true }`.
 8. Writes an audit event `benchmark.suite_restored`.
 
-Uninstall (`DELETE /api/benchmarks/suites/:key`) removes the database, connection, model and ontology, and the generated variant's model and ontology; benchmark results are kept and show "suite not installed".
+Uninstall (`DELETE /api/benchmarks/suites/:key`) removes the database, connection, model and ontology, and the generated variant's model and ontology; benchmark results are kept and show "suite not installed". If a semantic model that a user made (not one of the suite's two) uses the suite's connection, uninstall answers 409 and removes nothing; delete that model first. Public pack uninstall does the same.
 
 ## 6. Ontology availability in the Data Agent
 

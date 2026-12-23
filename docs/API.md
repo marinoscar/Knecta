@@ -1612,6 +1612,8 @@ The database connections API allows users to store and manage connection configu
 
 **Note:** Password field is never returned; `hasCredential` indicates if a password is stored. Access control is enforced through RBAC permissions.
 
+Each connection, here and in `GET /connections/:id`, also has `capabilities: { "discovery": boolean }`: whether its databases, schemas, tables and columns can be listed. `true` for `postgresql`, `snowflake`, `s3` and `azure_blob`; `false` for `mysql`, `sqlserver` and `databricks`.
+
 ---
 
 #### GET /connections/:id
@@ -1640,7 +1642,8 @@ The database connections API allows users to store and manage connection configu
     "lastTestResult": true,
     "lastTestMessage": "Connection successful",
     "createdAt": "2024-01-01T00:00:00.000Z",
-    "updatedAt": "2024-01-01T12:00:00.000Z"
+    "updatedAt": "2024-01-01T12:00:00.000Z",
+    "capabilities": { "discovery": true }
   }
 }
 ```
@@ -1758,6 +1761,8 @@ The database connections API allows users to store and manage connection configu
 
 **Fields:** All fields are optional. Only provided fields will be updated.
 
+`databaseName`, `description` and `username` also accept `null` (or a blank string), which clears the stored value. An omitted field is left unchanged.
+
 **Note on Password Updates:**
 - Omitting `password` field preserves the existing credential
 - Setting `password` to an empty string (`""`) clears the stored credential
@@ -1805,6 +1810,17 @@ The database connections API allows users to store and manage connection configu
 
 **Error Cases:**
 - 404 Not Found - Connection not found or belongs to another user
+- 409 Conflict `CONNECTION_IN_USE` - A semantic model uses the connection, or a generation run without a model is still live (counted in `details.activeRuns`); nothing is deleted:
+
+```json
+{
+  "code": "CONNECTION_IN_USE",
+  "message": "...",
+  "details": { "semanticModels": [{ "id": "uuid", "name": "Sales" }], "activeRuns": 0 }
+}
+```
+
+Delete the listed semantic models first, or wait for the live run to end (or cancel it). Ended runs left over without a model are deleted with the connection.
 
 **Note:** Cannot delete connections owned by other users. Credentials are securely wiped from database.
 
@@ -1851,6 +1867,8 @@ The database connections API allows users to store and manage connection configu
   }
 }
 ```
+
+A successful PostgreSQL test also returns `database`, the database it opened. With no `databaseName`, that is the login's default database, or `postgres` when the default cannot be opened, and `message` names it. The same applies to `POST /connections/:id/test`.
 
 **Use Case:** Test connection parameters before creating or updating a connection.
 
@@ -3678,7 +3696,7 @@ Optional body: `{ "removeGenerated": true }` also deletes the generated variant 
 ##### DELETE /benchmarks/suites/:key
 Uninstall (synchronous, **200** `{ key, uninstalled: true }`): deletes the ontology (Neo4j graph included), the semantic model, the generated variant's semantic model and ontology, and the connection, drops the suite database and its read-only login, and removes the install row. Benchmark rows are kept. Audited as `benchmark.suite_uninstalled`.
 
-**Error Cases:** 403 missing `benchmarks:run`; 404 not installed; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY` (also while the semantic model is being generated).
+**Error Cases:** 403 missing `benchmarks:run`; 404 not installed; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY` (also while the semantic model is being generated), or `CONNECTION_IN_USE` because a semantic model of your own uses the suite's connection (delete it first; nothing is removed).
 
 #### Public packs
 
@@ -3742,7 +3760,7 @@ Download, verify and install a pack in the background (`benchmarks:run`; **202**
 **Error Cases:** 400 `VALIDATION_ERROR` (no acknowledgement, bad `sampleSize`) or `INVALID_SAMPLE` (the pack has no sample option); 403; 404 unknown pack; 409 `CHECKSUM_UNKNOWN` (names the variable that sets it), `SUPPLIED_FILE_MISSING` (names the file and how to obtain it), `SUITE_BUSY`. Nothing is downloaded on any of these.
 
 ##### DELETE /benchmarks/public-packs/:key?deleteFiles=true
-Uninstall (`benchmarks:run`): drops the pack's database and login, deletes its connection and generated variant; benchmark rows are kept. The downloads stay unless `deleteFiles=true`. Audited as `benchmark.public_pack_uninstalled`. **Error Cases:** 404 not installed; 409 `SUITE_BUSY`, `BENCHMARK_RUNNING`.
+Uninstall (`benchmarks:run`): drops the pack's database and login, deletes its connection and generated variant; benchmark rows are kept. The downloads stay unless `deleteFiles=true`. Audited as `benchmark.public_pack_uninstalled`. **Error Cases:** 404 not installed; 409 `SUITE_BUSY`, `BENCHMARK_RUNNING`, or `CONNECTION_IN_USE` because a semantic model of your own uses the pack's connection (delete it first; nothing is removed).
 
 #### Generated semantics
 

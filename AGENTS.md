@@ -450,10 +450,10 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 
 ### Database Connections
 - `GET /api/connections` - List connections (paginated)
-- `GET /api/connections/:id` - Get connection by ID
+- `GET /api/connections/:id` - Get connection by ID (list and get carry `capabilities.discovery`)
 - `POST /api/connections` - Create new connection
-- `PATCH /api/connections/:id` - Update connection
-- `DELETE /api/connections/:id` - Delete connection
+- `PATCH /api/connections/:id` - Update connection (`null` clears `databaseName`, `description` or `username`)
+- `DELETE /api/connections/:id` - Delete connection (409 `CONNECTION_IN_USE` with `details.semanticModels` while a semantic model or a live run uses it)
 - `POST /api/connections/test` - Test new connection params
 - `POST /api/connections/:id/test` - Test existing connection
 
