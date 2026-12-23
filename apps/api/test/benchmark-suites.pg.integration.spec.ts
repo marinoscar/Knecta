@@ -154,6 +154,7 @@ describeIf('Benchmark suite install (PostgreSQL + Neo4j integration)', () => {
         name: 'unrelated model',
         connectionId: connection.id,
         databaseName: pg.database,
+        sources: { create: { key: 'main', connectionId: connection.id, databaseName: pg.database, position: 0 } },
         status: 'ready',
         model: {
           semantic_model: [
