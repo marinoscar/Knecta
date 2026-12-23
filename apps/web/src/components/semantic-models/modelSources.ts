@@ -109,6 +109,21 @@ export function datasetSourceLabel(dataset: unknown, sources: readonly SemanticM
 
 type Obj = Record<string, unknown>;
 
+const datasetsOf = (document: unknown): Obj[] => {
+  const models = (document as { semantic_model?: { datasets?: unknown }[] } | null)?.semantic_model;
+  const datasets = Array.isArray(models) ? models[0]?.datasets : null;
+  return Array.isArray(datasets) ? datasets : [];
+};
+
+/** The databases that the datasets of a source are in, each once. */
+export function databasesOfSource(document: unknown, key: string, sources: readonly SemanticModelSource[] | undefined): string[] {
+  const names = datasetsOf(document).flatMap((d) => {
+    const place = placeOfDataset(d, sources);
+    return place?.source.key === key && place.database ? [place.database] : [];
+  });
+  return names.filter((name, i) => names.findIndex((other) => lc(other) === lc(name)) === i);
+}
+
 /** Whether the dataset is of this table, on the same source and database. */
 function isDatasetOf(dataset: Obj, entry: TableScope, sources: readonly SemanticModelSource[]): boolean {
   const own = sourceTable(dataset);
@@ -123,8 +138,6 @@ function isDatasetOf(dataset: Obj, entry: TableScope, sources: readonly Semantic
 
 /** The name of the dataset of a table in a model with several sources; null when the model has none. */
 export function datasetOfTable(document: unknown, entry: TableScope, sources: readonly SemanticModelSource[]): string | null {
-  const models = (document as { semantic_model?: { datasets?: unknown }[] } | null)?.semantic_model;
-  const datasets = Array.isArray(models) ? models[0]?.datasets : null;
-  const found = Array.isArray(datasets) ? (datasets as Obj[]).find((d) => isDatasetOf(d, entry, sources)) : undefined;
+  const found = datasetsOf(document).find((d) => isDatasetOf(d, entry, sources));
   return typeof found?.name === 'string' ? found.name : null;
 }

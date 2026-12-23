@@ -98,7 +98,7 @@ describe('verified queries over several connections', () => {
     const { user } = show();
     answers = [refused('VERIFIED_QUERY_CROSS_SOURCE', ['crm', 'lake'])];
     const dialog = await fillNew(user);
-    expect(await within(dialog).findByText(/several connections: Sales warehouse \(crm\) and Billing lake\. A verified query reads one connection/)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/several connections: Sales warehouse · crm and Billing lake\. A verified query reads one connection/)).toBeInTheDocument();
     expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument();
     expect(within(dialog).getByRole('alert')).toHaveTextContent(/several connections/);
   });
@@ -132,7 +132,7 @@ describe('verified queries over several connections', () => {
     expect(await within(dialog).findByText(/does not tell which connection/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('combobox', { name: /connection/i }));
     await screen.findByRole('option', { name: /Billing lake/ });
-    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Choose a connection', 'Sales warehouse (erp)Database erp', 'Billing lake']);
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Choose a connection', 'Sales warehouse · erpDatabase erp', 'Billing lake']);
     await user.click(screen.getByRole('option', { name: 'Billing lake' }));
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(onNotify).toHaveBeenCalledWith('Verified query saved', 'success'));
@@ -151,7 +151,7 @@ describe('verified queries over several connections', () => {
 
     await press(user, /edit invoices/i);
     let dialog = await screen.findByRole('dialog');
-    await choose(user, dialog, /\(crm\)/);
+    await choose(user, dialog, /· crm/);
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0].body).toMatchObject({ sourceKey: 'crm' });
@@ -192,7 +192,7 @@ describe('verified queries over several connections', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await within(dialog).findByText(/does not hold the tables of the SQL/)).toBeInTheDocument();
     expect(within(dialog).getByRole('combobox', { name: /connection/i })).toHaveTextContent('Choose a connection');
-    await choose(user, dialog, /\(crm\)/);
+    await choose(user, dialog, /· crm/);
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1].body).toMatchObject({ sourceKey: 'crm' });
@@ -228,7 +228,7 @@ describe('verified queries over several connections', () => {
     await screen.findAllByText('Active');
     items = [{ ...base, status: 'disabled', lastValidationError: 'reads several' }];
     await press(user, /validate invoices/i);
-    await waitFor(() => expect(onNotify).toHaveBeenCalledWith(expect.stringMatching(/several connections: Sales warehouse \(crm\) and Billing lake/), 'error'));
+    await waitFor(() => expect(onNotify).toHaveBeenCalledWith(expect.stringMatching(/several connections: Sales warehouse · crm and Billing lake/), 'error'));
     expect((await screen.findAllByText('Disabled')).length).toBeGreaterThan(0);
   });
 

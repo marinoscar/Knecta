@@ -27,8 +27,9 @@ import {
   validateVerifiedQuery,
 } from '../../services/api';
 import type { VerifiedQuery } from '../../types';
-import { sourceName, useModelSources } from '../../hooks/useModelSources';
+import { useModelSources } from '../../hooks/useModelSources';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, StatusChip, useConfirm, type Column } from '../../ui';
+import { keyLabel } from '../semantic-models/modelSources';
 import { VerifiedQueryDialog, describeSaveError, type VerifiedQueryFormValues } from './VerifiedQueryDialog';
 import { VerifiedQuerySourceDialog } from './VerifiedQuerySourceDialog';
 import { sourceRefusalOf, sourceRefusalText, type SourceRefusal } from './verifiedQuerySource';
@@ -143,7 +144,7 @@ export function VerifiedQueriesPanel({ ontologyId, semanticModelId, canWrite, re
       setChoice(null);
       if (refusal) {
         const known = await sources.load();
-        onNotify?.(sourceRefusalText(refusal, (key) => sourceName(known, key)), 'error');
+        onNotify?.(sourceRefusalText(refusal, (key) => keyLabel(key, known ?? [])), 'error');
         // Validating an active one also disabled it
         await load();
         return;

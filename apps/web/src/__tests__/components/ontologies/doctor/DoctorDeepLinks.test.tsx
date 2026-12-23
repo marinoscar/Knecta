@@ -87,6 +87,59 @@ describe('?regenerate=, ?addTables= and ?changes=', () => {
     expect(start).toHaveBeenCalledWith({ scope: 'new_tables', tables: ['public.a'] });
   });
 
+  describe('of a model with several connections (#648)', () => {
+    const source = (key: string, databaseName: string | null) => ({ key, connectionId: `id-${key}`, connectionName: key, dbType: 'postgresql', databaseName });
+    const sources = [source('sales', 'retail'), source('ops', 'ops'), source('lake', null)];
+    const documentOf = (...names: string[]) => ({ semantic_model: [{ datasets: names.map((from, i) => ({ name: `d${i}`, source: from })) }] });
+    const started = async (search: string, props: Partial<RegenerationLinkOptions> = {}) => {
+      open(`${search}&keep=1`, { sources, document: documentOf('files.public.x', 'FILES.public.y', 'retail.public.z'), ...props });
+      await waitFor(() => expect(address()).toBe('?keep=1'));
+      return start.mock.calls.map(([target]) => target.tables);
+    };
+
+    it('adds the tables of the connection the link names', async () => {
+      expect(await started('?addTables=public.a&addTables=public.b&source=ops')).toEqual([
+        [
+          { sourceKey: 'ops', schema: 'public', table: 'a' },
+          { sourceKey: 'ops', schema: 'public', table: 'b' },
+        ],
+      ]);
+      expect(openChanges).not.toHaveBeenCalled();
+    });
+
+    it('names the database of a connection that covers several', async () => {
+      expect(await started('?addTables=public.a&source=lake&database=archive')).toEqual([[{ connectionId: 'id-lake', database: 'archive', schema: 'public', table: 'a' }]]);
+    });
+
+    it('takes the one database its datasets are in when the link names none', async () => {
+      expect(await started('?addTables=public.a&source=lake')).toEqual([[{ connectionId: 'id-lake', database: 'files', schema: 'public', table: 'a' }]]);
+    });
+
+    it.each([
+      ['the model does not have the connection', '?addTables=public.a&source=gone', {}],
+      ['the only connection is another one', '?addTables=public.a&source=gone', { sources: [sources[0]] }],
+      ['the connection now reads another database', '?addTables=public.a&source=ops&database=old', {}],
+      ['the database cannot be told', '?addTables=public.a&source=lake', { document: documentOf('files.public.x', 'archive.public.y') }],
+    ])('opens Schema changes when %s', async (_why, search, props) => {
+      expect(await started(search, props)).toEqual([]);
+      expect(openChanges).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends the same request as before for a link without a connection', async () => {
+      expect(await started('?addTables=public.a')).toEqual([['public.a']]);
+    });
+
+    it('names the table alone in a model with one connection', async () => {
+      expect(await started('?addTables=public.a&source=sales', { sources: [sources[0]] })).toEqual([['public.a']]);
+    });
+
+    it('still needs semantic_models:generate', async () => {
+      expect(await started('?addTables=public.a&source=gone', { canGenerate: false })).toEqual([]);
+      expect(openChanges).not.toHaveBeenCalled();
+      expect(onRefused).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('opens Schema changes', async () => {
     open('?changes=1');
     await waitFor(() => expect(openChanges).toHaveBeenCalledTimes(1));

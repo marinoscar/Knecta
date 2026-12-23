@@ -7,9 +7,9 @@
  */
 import type { ModelSources } from '../../../hooks/useModelSources';
 import type { DoctorFinding, TreatmentOption } from '../../../services/ontologyDoctor';
-import { addTablesLink, regenerateLink } from '../../semantic-models/regeneration/regenerationLinks';
+import { addTablesLink, regenerateLink, type LinkedPlace } from '../../semantic-models/regeneration/regenerationLinks';
 import { needsFullExamination, sameResultText } from './doctorFeatures';
-import { joinNames, metricName, paramList, paramText } from './findingText';
+import { evidenceText, joinNames, metricName, paramList, paramText } from './findingText';
 
 export type DoctorAction = 'rebuild_ontology' | 'refresh_value_index' | 'rerun_checkup' | 'full_examination';
 
@@ -78,6 +78,19 @@ export function datasetPath(modelId: string, dataset: string | null, field: stri
   return `/semantic-models/${modelId}/datasets?${q.toString()}`;
 }
 
+/**
+ * Where the new tables of a finding are. The check names the source in the
+ * evidence; the database is only in the subject's key
+ * (`<source>/<database>:<schema>.*`), and only when the source has several.
+ */
+function placeOfNewTables({ evidence, subject }: DoctorFinding): LinkedPlace {
+  const sourceKey = evidenceText(evidence, 'sourceKey') ?? undefined;
+  const start = `${sourceKey}/`;
+  const end = `:${subject.source}`;
+  const named = sourceKey && subject.source && subject.key.startsWith(start) && subject.key.endsWith(end);
+  return { sourceKey, database: named ? subject.key.slice(start.length, -end.length) || undefined : undefined };
+}
+
 export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding, ctx: TreatmentContext): TreatmentTarget {
   const { ontologyId, semanticModelId: modelId } = ctx;
   const { subject } = finding;
@@ -139,7 +152,7 @@ export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding,
     }
     case 'add_tables': {
       const tables = paramList(option, 'tables');
-      return needs('semantic_models:generate', { kind: 'link', label: tables.length === 1 ? 'Add the new table' : 'Add the new tables', to: addTablesLink(modelId, tables) });
+      return needs('semantic_models:generate', { kind: 'link', label: tables.length === 1 ? 'Add the new table' : 'Add the new tables', to: addTablesLink(modelId, tables, placeOfNewTables(finding)) });
     }
     case 'review_relationship': {
       const affected = finding.affects.relationships;

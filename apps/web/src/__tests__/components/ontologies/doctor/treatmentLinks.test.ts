@@ -127,6 +127,29 @@ describe('treatmentTarget', () => {
   });
 });
 
+describe('treatmentTarget: add_tables of a model with several connections (#648)', () => {
+  const link = (over: Partial<DoctorFinding>) => {
+    const found = finding({ code: 'new_table', subject: { kind: 'table', key: 'sales.*', source: 'sales.*' }, ...over });
+    const { button } = treatmentTarget({ action: 'add_tables', params: { tables: ['sales.returns', 'sales.targets'] } }, found, ctx());
+    return button?.kind === 'link' ? button.to : null;
+  };
+  const PLAIN = '/semantic-models/sm-1?addTables=sales.returns&addTables=sales.targets';
+
+  it('names no connection when the finding names none', () => {
+    expect(link({ evidence: { count: 2 } })).toBe(PLAIN);
+  });
+
+  it('carries the connection of the finding', () => {
+    expect(link({ subject: { kind: 'table', key: 'ops:sales.*', source: 'sales.*' }, evidence: { sourceKey: 'ops' } })).toBe(`${PLAIN}&source=ops`);
+  });
+
+  it('carries the database when the connection covers several, whatever its name holds', () => {
+    const at = (database: string) => link({ subject: { kind: 'table', key: `lake/${database}:sales.*`, source: 'sales.*' }, evidence: { sourceKey: 'lake' } });
+    expect(at('files')).toBe(`${PLAIN}&source=lake&database=files`);
+    expect(new URLSearchParams(at('a/b:c')!.split('?')[1]).get('database')).toBe('a/b:c');
+  });
+});
+
 describe('treatmentTarget: rerun_checkup by the tier that tests the finding', () => {
   const rerun = { action: 'rerun_checkup' as const, params: {} };
   const full = DOCTOR_FINDING_CODES.filter((code) => FULL.includes(code));

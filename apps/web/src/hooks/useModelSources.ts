@@ -1,15 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { keyLabel } from '../components/semantic-models/modelSources';
 import { getSemanticModel } from '../services/api';
 import type { SemanticModelSource } from '../types';
 import { usePermissions } from './usePermissions';
-
-/** "Billing"; with its database when the model reads several databases of that connection. A key that is not known stands for itself. */
-export function sourceName(sources: readonly SemanticModelSource[] | null, key: string): string {
-  const source = sources?.find((s) => s.key === key);
-  if (!source) return key;
-  const shared = sources!.some((s) => s.key !== key && s.connectionName === source.connectionName);
-  return shared && source.databaseName ? `${source.connectionName} (${source.databaseName})` : source.connectionName;
-}
 
 export interface ModelSources {
   /** null until they are read, and when they cannot be. */
@@ -54,6 +47,6 @@ export function useModelSources(semanticModelId: string | null | undefined, need
   }, [needed, load]);
 
   const sources = read && read.id === semanticModelId ? read.sources : null;
-  const nameOf = useCallback((key: string) => sourceName(sources, key), [sources]);
+  const nameOf = useCallback((key: string) => keyLabel(key, sources ?? []), [sources]);
   return { sources, nameOf, load };
 }
