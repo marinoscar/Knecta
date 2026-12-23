@@ -560,6 +560,37 @@ describe('Chat Share Endpoints (Integration)', () => {
       expect(msg).not.toHaveProperty('id');
     });
 
+    it('should not return the grounding decisions or the versions of an answer (DIAG2.1, #543)', async () => {
+      const chatId = randomUUID();
+      const shareToken = 'tok_decisions';
+      const share = createMockShare({ chatId, shareToken, isActive: true, viewCount: 0 });
+      const decisions = { datasets: [{ name: 'SECRET_DATASET', reasons: ['concept:SECRET_CONCEPT'] }] };
+      const versions = { semanticModelId: 'SECRET_MODEL', semanticModelVersion: 3 };
+      const message = createMockMessage({
+        chatId,
+        role: 'assistant',
+        content: 'Done.',
+        status: 'complete',
+        metadata: {
+          mode: 'deep_research',
+          discovery: { packDatasets: [], decisions },
+          diagnostics: { context: { schemaVersion: 1, versions }, signals: [] },
+          research: { report: { answer: 'Done.', findings: [] }, located: [{ subQuestionId: 'sq1', decisions }] },
+        },
+      });
+      context.prismaMock.dataChatShare.findFirst.mockResolvedValue(share);
+      context.prismaMock.dataChatShare.update.mockResolvedValue({ ...share, viewCount: 1 });
+      context.prismaMock.dataChat.findUnique.mockResolvedValue(
+        createMockChat({ id: chatId, messages: [message], ontology: { name: 'DB' } }),
+      );
+
+      const response = await request(context.app.getHttpServer()).get(`/api/data-agent/share/${shareToken}`).expect(200);
+
+      const text = JSON.stringify(response.body);
+      expect(text).toContain('Done.');
+      expect(text).not.toMatch(/SECRET|decisions|versions|located/);
+    });
+
     it('should include plan, verificationReport, dataLineage, and stepResults in metadata', async () => {
       const chatId = randomUUID();
       const shareToken = 'tok_metadata_check';

@@ -2996,6 +2996,8 @@ After `dataAgent.diagnostics.retentionDays` (default 90; `0` keeps everything) t
 #### Diagnostics downloads (DIAG.3)
 The owner of a chat downloads what a run used and what happened, as one bundle per answer. The bundle is described in [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 17.
 
+At both levels a bundle also says why grounding chose what it did, in `grounding.decisions` (Deep research: `research.subQuestions[].decisions`): the pack datasets with their reasons, the datasets left out, and the matched concepts and metrics, as names, scores and codes only. `header.context.versions` names the semantic model and ontology versions the answer read (`semanticModelId`, `semanticModelVersion`, `ontologySourceModelHash`, `ontologyOutOfDate`, `businessLayerVersion`, `graphVersion`). Of an older message, `decisions` is null and `header.context` has no `versions` key. How to read them: [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md#grounding-decisions-543).
+
 | Route | Returns | `format` |
 |---|---|---|
 | `GET /data-agent/chats/:chatId/messages/:messageId/diagnostics` | the bundle of one assistant message | `json` (default), `md` |

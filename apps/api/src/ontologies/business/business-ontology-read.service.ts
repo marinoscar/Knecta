@@ -363,6 +363,12 @@ export class BusinessOntologyReadService {
     return mappingDocumentOf(await this.loadLayer(ontologyId));
   }
 
+  /** The layer version alone (one indexed read); 0 before the first write. */
+  async getLayerVersion(ontologyId: string): Promise<number> {
+    const model = await this.prisma.ontologyBusinessModel.findUnique({ where: { ontologyId }, select: { version: true } });
+    return model?.version ?? 0;
+  }
+
   /** One concept in the Ossie shape, with its version. */
   async exportConcept(ontologyId: string, name: string): Promise<{ document: ConceptDocument; version: number }> {
     const stored = findConcept(await this.loadLayer(ontologyId), name);

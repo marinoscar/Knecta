@@ -87,9 +87,14 @@ function datasetYaml(name: string): string {
   });
 }
 
-/** Timings vary run to run; everything else must match byte for byte. */
+/**
+ * Timings vary run to run; everything else must match byte for byte. The
+ * diagnostics-only `decisions` (DIAG2.1, #543) are newer than the snapshots
+ * and asserted on their own.
+ */
 function stable(pack: ContextPack): ContextPack {
-  return { ...pack, timings: { embeddingMs: 0, retrievalMs: 0, resolveMs: 0, yamlFetchMs: 0, totalMs: 0 } };
+  const { decisions: _decisions, ...rest } = pack;
+  return { ...rest, timings: { embeddingMs: 0, retrievalMs: 0, resolveMs: 0, yamlFetchMs: 0, totalMs: 0 } };
 }
 
 describe('business layer absent (BO.13, #538): no business block in the pack or any prompt', () => {
@@ -180,6 +185,7 @@ describe('business layer absent (BO.13, #538): no business block in the pack or 
     expect(out.information).toMatchSnapshot('information prompt');
 
     expectNoBusinessBlock(out);
+    expect(out.pack.decisions).toMatchObject({ concepts: [], matchedConceptCount: 0 });
     expect(out.pack.warnings).toEqual([]);
     expect(businessTerms.loadCatalog).toHaveBeenCalledWith(ONTOLOGY);
     expect(businessTerms.searchVector).not.toHaveBeenCalled();

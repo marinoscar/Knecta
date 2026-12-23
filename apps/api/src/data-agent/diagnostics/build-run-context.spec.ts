@@ -77,6 +77,14 @@ describe('buildRunContext', () => {
       mode: 'standard',
       provider: null,
       modelsByPhase: {},
+      versions: {
+        semanticModelId: null,
+        semanticModelVersion: null,
+        ontologySourceModelHash: null,
+        ontologyOutOfDate: null,
+        businessLayerVersion: null,
+        graphVersion: null,
+      },
       settings: { dataAgent: {}, agentConfig: null },
     });
     expect(buildRunContext({ commit: '' }).commit).toBeNull();

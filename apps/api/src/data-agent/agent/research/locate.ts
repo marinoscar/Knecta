@@ -172,6 +172,7 @@ export async function locateSubQuestion(deps: LocateDeps, input: LocateSubQuesti
     joinStatus,
     warnings: [...new Set([...pack.warnings, ...warnings])],
     ...(notAnswerable ? { notAnswerable } : {}),
+    ...(pack.decisions ? { decisions: pack.decisions } : {}),
   };
   logLocated(deps.ontologyId, located, Date.now() - started);
   return { located, pack };

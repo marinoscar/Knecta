@@ -13,6 +13,7 @@ import type { JoinTreeEdge } from '../../ontologies/join-paths/join-path-resolve
 import type {
   ContextPackJoins,
   ContextPackTimings,
+  GroundingDecisions,
   RetrievalHit,
   RetrievalMode,
 } from '../../ontologies/grounding/grounding.types';
@@ -626,6 +627,12 @@ export interface DiscoveryResult {
   joinStatus?: ContextPackJoins['status'];
   trimmed?: boolean;
   warnings?: string[];
+  /**
+   * Why the pack holds its datasets and concepts and what it left out
+   * (DIAG2.1, #543): names, scores and codes. Stored in `metadata.discovery`
+   * only, never in the `discovery_complete` event. Absent on older messages.
+   */
+  decisions?: GroundingDecisions;
 }
 
 // ─── Message Metadata ───

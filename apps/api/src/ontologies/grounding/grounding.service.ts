@@ -22,6 +22,7 @@ import {
 import { FusedHit, reciprocalRankFusion, RRF_K, rollUpToDatasets, selectCandidates } from './fusion';
 import { LexicalCandidate, questionTerms, rankLexical } from './lexical';
 import { trimToBudget } from './trim';
+import { buildGroundingDecisions } from './decisions';
 import { BusinessTermsReader } from './business-terms.reader';
 import {
   BUSINESS_TERMS_BUDGET_SHARE,
@@ -30,6 +31,7 @@ import {
   conceptDatasets,
   matchBusinessTerms,
   MAX_CONCEPT_DATASETS,
+  MAX_PACK_CONCEPTS,
   type BusinessTermMatches,
   type BusinessTermsCatalog,
   type BusinessTermsPack,
@@ -357,6 +359,15 @@ export class GroundingService {
     }
     let valuesMs = Date.now() - valuesStart;
 
+    // Datasets of the matched concepts, added beyond the cap up to MAX_CONCEPT_DATASETS (BO.13)
+    const matchedConceptDatasets = business
+      ? conceptDatasets(
+          business.matches.concepts.filter((h) => !requiredConcepts.has(h.key)),
+          business.catalog,
+          known,
+        )
+      : [];
+
     const candidates = selectCandidates({
       ranked: rollup,
       maxDatasets: settings.maxDatasets,
@@ -366,11 +377,7 @@ export class GroundingService {
       verifiedDatasets: [...new Set(verifiedExamples.flatMap((e) => e.datasets))],
       ...(business
         ? {
-            conceptDatasets: conceptDatasets(
-              business.matches.concepts.filter((h) => !requiredConcepts.has(h.key)),
-              business.catalog,
-              known,
-            ),
+            conceptDatasets: matchedConceptDatasets,
             maxConceptDatasets: MAX_CONCEPT_DATASETS,
           }
         : {}),
@@ -519,6 +526,25 @@ export class GroundingService {
       retrieval: retrievalReport(fusedDatasets, fusedFields, fusedMetrics),
       retrievalMode: mode,
       trimming,
+      // Why the pack holds what it holds (DIAG2.1): from the values above, for diagnostics only
+      decisions: buildGroundingDecisions({
+        datasets,
+        ranked: rollup,
+        known,
+        selected: packNames,
+        conceptDatasets: matchedConceptDatasets.map((c) => c.dataset),
+        concepts: business?.matches.concepts ?? [],
+        briefConcepts: business?.briefOnly,
+        conceptCatalog: business?.catalog.concepts ?? [],
+        packConcepts: (terms?.concepts ?? []).map((c) => c.name),
+        metrics: matchedMetrics,
+        caps: {
+          maxDatasets: settings.maxDatasets,
+          maxConcepts: MAX_PACK_CONCEPTS,
+          maxConceptDatasets: MAX_CONCEPT_DATASETS,
+        },
+        trimming,
+      }),
       ontologyDatasetCount: catalog.datasets.length,
       warnings,
     };
@@ -611,7 +637,13 @@ export class GroundingService {
     embedding: number[] | null,
     warnings: string[],
     research?: ResearchPackExtras,
-  ): Promise<{ catalog: BusinessTermsCatalog; matches: BusinessTermMatches; ms: number } | null> {
+  ): Promise<{
+    catalog: BusinessTermsCatalog;
+    matches: BusinessTermMatches;
+    ms: number;
+    /** Research concepts put first although the text did not match them (recorded in the decisions). */
+    briefOnly?: Set<string>;
+  } | null> {
     if (!this.businessTermsReader && !research?.businessCatalog) {
       warnings.push('business_terms_unavailable');
       return null;
@@ -638,18 +670,20 @@ export class GroundingService {
       }
     }
     const matches = matchBusinessTerms(question, catalog, vector);
+    let briefOnly: Set<string> | undefined;
     if (research) {
       // The sub-question's concepts, then the brief's context concepts, lead the matches whatever the text says
       const forced = [...research.concepts, ...research.contextConcepts].filter((name) =>
         catalog.concepts.some((c) => c.name === name),
       );
       const textHit = new Map(matches.concepts.map((h) => [h.key, h]));
+      briefOnly = new Set(forced.filter((name) => !textHit.has(name)));
       const lead: FusedHit[] = forced.map(
         (key) => textHit.get(key) ?? { key, score: 1 / (RRF_K + 1), source: 'lexical' as const },
       );
       matches.concepts = [...lead, ...matches.concepts.filter((h) => !forced.includes(h.key))];
     }
-    return { catalog, matches, ms: Date.now() - started };
+    return { catalog, matches, ms: Date.now() - started, ...(briefOnly ? { briefOnly } : {}) };
   }
 
   /** The pack's business terms within their share of the schema budget, with the matched concepts' rules. */

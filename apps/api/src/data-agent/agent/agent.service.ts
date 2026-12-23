@@ -39,7 +39,14 @@ import { ActivityRecorder, ActivityOptions, createActivityEmitter, llmTimeoutMes
 import type { ChatClientOptions } from '../../llm/llm.service';
 import type { ActivitySettings, DataAgentSettings } from '../../common/schemas/settings.schema';
 import { parseCommit } from '../../about/about.service';
-import { buildRunContext, deriveSignals, summarizeTraces, type MessageDiagnostics } from '../diagnostics';
+import {
+  AnswerVersionReader,
+  buildRunContext,
+  deriveSignals,
+  summarizeTraces,
+  type AnswerVersions,
+  type MessageDiagnostics,
+} from '../diagnostics';
 import type { CollectedTrace } from './types';
 import type { PhaseModelInfoMap } from './phase-models';
 
@@ -150,7 +157,11 @@ export class DataAgentAgentService {
     @Optional() researchRuns?: ResearchRunRegistry,
   ) {
     this.researchRuns = researchRuns ?? new ResearchRunRegistry();
+    this.answerVersions = new AnswerVersionReader(prisma, businessReadService);
   }
+
+  /** Reads the versions an answer is grounded on (DIAG2.1). */
+  private readonly answerVersions: AnswerVersionReader;
 
   /** The research runs in progress on this instance ("Answer now"). */
   readonly researchRuns: ResearchRunRegistry;
@@ -187,6 +198,8 @@ export class DataAgentAgentService {
             semanticModel: {
               select: {
                 id: true,
+                modelVersion: true,
+                updatedAt: true,
                 connectionId: true,
                 databaseName: true,
                 connection: {
@@ -248,9 +261,10 @@ export class DataAgentAgentService {
     };
     // DIAG.1 (#515): the run context and derived signals, stored with every metadata this run writes
     // (benchmark trials included). The provider and the models are filled in once they are resolved.
-    const diagnosticsRun: { provider: string | null; phaseInfo: PhaseModelInfoMap | null } = {
+    const diagnosticsRun: { provider: string | null; phaseInfo: PhaseModelInfoMap | null; versions: AnswerVersions | null } = {
       provider: provider ?? null,
       phaseInfo: null,
+      versions: null,
     };
     const withDiagnostics: WithDiagnostics = (metadata, status, traces) =>
       this.attachDiagnostics(metadata, status, {
@@ -258,6 +272,7 @@ export class DataAgentAgentService {
         mode: deepResearch ? 'deep_research' : 'standard',
         provider: diagnosticsRun.provider,
         phaseInfo: diagnosticsRun.phaseInfo,
+        versions: diagnosticsRun.versions,
         providerConfig,
         agentSettings,
         activity: activityLog.list(),
@@ -286,6 +301,13 @@ export class DataAgentAgentService {
     // ── Step 4: Ground the question: the context pack (DA2.6) ──
     // Scoped retrieval of fields, metrics and datasets, join resolution with
     // bridge datasets, metrics and model context, all without an LLM call.
+    // DIAG2.1: the versions this answer reads, captured now and never waited for
+    const versions = this.answerVersions.start({
+      ontologyId: ontology.id,
+      sourceModelHash: ontology.sourceModelHash,
+      semanticModel,
+    });
+    diagnosticsRun.versions = versions;
     const contextPack = await this.groundingService.buildContextPack(
       ontology.id,
       userQuestion,
@@ -295,6 +317,8 @@ export class DataAgentAgentService {
         ? { databaseType, excludeVerifiedQueryIds: options.excludeVerifiedQueryIds }
         : { databaseType },
     );
+
+    versions.graphVersion = contextPack.graphVersion ?? null;
 
     if (contextPack.ontologyDatasetCount === 0) {
       const errorMsg = 'No datasets found in the ontology. Please check that the ontology has been created correctly.';
@@ -334,6 +358,10 @@ export class DataAgentAgentService {
 
     const discoveryResult = this.discoveryResultFromPack(contextPack, effectivePreferences.length);
     onEvent({ type: 'discovery_complete', ...discoveryResult });
+    // DIAG2.1: the grounding decisions are stored with the message, not streamed with the event above
+    const storedDiscovery: DiscoveryResult = contextPack.decisions
+      ? { ...discoveryResult, decisions: contextPack.decisions }
+      : discoveryResult;
 
     // ── Step 5: Build and invoke multi-phase graph ──
     // One model per phase (DA2.9): each phase gets its own model and reasoning
@@ -381,7 +409,7 @@ export class DataAgentAgentService {
         clarificationRound,
         ontologyDatasetNames,
         datasetNames,
-        discoveryResult,
+        discoveryResult: storedDiscovery,
         startedAt,
         activityOptions,
         withActivity,
@@ -474,7 +502,7 @@ export class DataAgentAgentService {
             durationMs: Date.now() - startedAt,
             startedAt,
             llmCallCount: traces.length,
-            discovery: discoveryResult,
+            discovery: storedDiscovery,
             routing: routingMetadata(finalState.routing, finalState.plan, finalState.conceptCoverage),
           }),
           'clarification_needed',
@@ -568,7 +596,7 @@ export class DataAgentAgentService {
         durationMs: Date.now() - startedAt,
         startedAt,
         llmCallCount: traces.length,
-        discovery: discoveryResult,
+        discovery: storedDiscovery,
         routing: routingMetadata(finalState.routing, finalState.plan, finalState.conceptCoverage),
         ...(requirementsMetadata(finalState.requirementsReport, finalState.questionRequirements)
           ? { requirements: requirementsMetadata(finalState.requirementsReport, finalState.questionRequirements) }
@@ -958,6 +986,7 @@ export class DataAgentAgentService {
       mode: AgentMode;
       provider: string | null;
       phaseInfo: PhaseModelInfoMap | null;
+      versions: AnswerVersions | null;
       providerConfig?: LlmModelConfig;
       agentSettings: Awaited<ReturnType<DataAgentAgentService['agentSettings']>>;
       activity: ReadonlyArray<{ phase: string; kind: string; detail: Record<string, unknown> }>;
@@ -974,6 +1003,7 @@ export class DataAgentAgentService {
           phaseInfo: run.phaseInfo,
           dataAgentSettings: run.agentSettings.dataAgent,
           agentConfig: run.providerConfig ?? null,
+          versions: run.versions,
         }),
         signals: deriveSignals({
           metadata,

@@ -193,7 +193,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
         { provide: SandboxService, useValue: {} },
         { provide: DataAgentService, useValue: dataAgentService },
         { provide: SystemSettingsService, useValue: settings },
-        { provide: BusinessOntologyReadService, useValue: {} },
+        { provide: BusinessOntologyReadService, useValue: { getLayerVersion: jest.fn().mockResolvedValue(9) } },
         { provide: BusinessSlicesService, useValue: {} },
         { provide: BusinessSearchService, useValue: {} },
         { provide: ResearchRunRegistry, useValue: registry },
@@ -259,6 +259,24 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
       settings: { dataAgent: { research: { maxQueries: 20, budgetUsd: 2 } } },
     });
     expect(metadata.diagnostics.signals).toContainEqual({ code: 'budget_exhausted', name: 'maxQueries' });
+  });
+
+  it('stores the decisions of each located sub-question and the versions, and sends neither in an event before the answer (DIAG2.1, #543)', async () => {
+    const located = [{ subQuestionId: 'sq1', concepts: [], mappings: [], datasets: ['orders'], metrics: [], joinStatus: 'none_needed', warnings: [], decisions: { datasets: [{ name: 'orders', reasons: ['retrieved'] }] } }];
+    invoke.mockResolvedValueOnce(runResult({ located }));
+    const events: any[] = [];
+    await run('deep_research', events);
+    const metadata = dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2];
+    expect(metadata.research.located).toEqual(located);
+    expect(metadata.diagnostics.context.versions).toEqual({
+      semanticModelId: 'sm-1',
+      semanticModelVersion: null,
+      ontologySourceModelHash: null,
+      ontologyOutOfDate: null,
+      businessLayerVersion: 9,
+      graphVersion: 1,
+    });
+    expect(JSON.stringify(events.filter((e) => e.type !== 'message_complete'))).not.toContain('decisions');
   });
 
   it('registers the run so "Answer now" aborts its signal', async () => {

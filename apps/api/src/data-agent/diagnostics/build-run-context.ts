@@ -1,5 +1,6 @@
 import {
   DIAGNOSTICS_SCHEMA_VERSION,
+  type AnswerVersions,
   type DiagnosticPhaseModel,
   type DiagnosticRunContext,
   type DiagnosticSettingsValue,
@@ -19,6 +20,8 @@ export interface RunContextInput {
   dataAgentSettings?: unknown;
   /** The `agentConfigs.dataAgent` entry of the provider in use. */
   agentConfig?: unknown;
+  /** Versions the answer was grounded on (DIAG2.1); every value is null when absent. */
+  versions?: Partial<AnswerVersions> | null;
 }
 
 /** A settings string longer than this is not a switch or a name: it is left out. */
@@ -77,6 +80,19 @@ function phaseModels(phaseInfo: Record<string, unknown> | null | undefined): Rec
   return out;
 }
 
+function versionsOf(v: Partial<AnswerVersions> | null | undefined): AnswerVersions {
+  const text = (x: unknown) => (typeof x === 'string' && x ? x.slice(0, MAX_SETTING_STRING) : null);
+  const number = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+  return {
+    semanticModelId: text(v?.semanticModelId),
+    semanticModelVersion: number(v?.semanticModelVersion),
+    ontologySourceModelHash: text(v?.ontologySourceModelHash),
+    ontologyOutOfDate: typeof v?.ontologyOutOfDate === 'boolean' ? v.ontologyOutOfDate : null,
+    businessLayerVersion: number(v?.businessLayerVersion),
+    graphVersion: number(v?.graphVersion),
+  };
+}
+
 /**
  * `metadata.diagnostics.context` (DIAG.1, #515): the commit, mode, provider,
  * model of each phase and the effective settings of one run. Pure: the same
@@ -91,6 +107,7 @@ export function buildRunContext(input: RunContextInput): DiagnosticRunContext {
     mode: input.mode === 'deep_research' ? 'deep_research' : 'standard',
     provider: typeof input.provider === 'string' && input.provider ? input.provider.slice(0, MAX_SETTING_STRING) : null,
     modelsByPhase: phaseModels(input.phaseInfo),
+    versions: versionsOf(input.versions),
     settings: {
       dataAgent: snapshotSettings(input.dataAgentSettings),
       agentConfig,

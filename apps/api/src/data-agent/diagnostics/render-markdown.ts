@@ -1,4 +1,4 @@
-import { isRedacted, type BundleText, type DiagnosticBundle, type DiagnosticLlmCall } from './bundle.types';
+import { isRedacted, type BundleText, type DiagnosticBundle, type DiagnosticDecisions, type DiagnosticLlmCall } from './bundle.types';
 
 /**
  * Markdown rendering of a diagnostic bundle (DIAG.2, #516). Pure, and
@@ -68,6 +68,57 @@ function costText(cost: DiagnosticBundle['outcome']['cost']): string {
   return `$${cost.usd.toFixed(4)}${cost.known ? '' : ' (lower bound: a model has no price)'}`;
 }
 
+/** `metadata.diagnostics.context.versions` (DIAG2.1): what the answer was grounded on. */
+function versionRows(value: unknown): Array<[string, string]> {
+  if (!value || typeof value !== 'object') return [];
+  const v = value as Record<string, unknown>;
+  const show = (x: unknown) => (typeof x === 'string' || typeof x === 'number' ? String(x) : 'not known');
+  return [
+    ['Semantic model', `${show(v.semanticModelId)} (version ${show(v.semanticModelVersion)})`],
+    ['Ontology built from', show(v.ontologySourceModelHash)],
+    ['Ontology out of date', typeof v.ontologyOutOfDate === 'boolean' ? (v.ontologyOutOfDate ? 'yes' : 'no') : 'not known'],
+    ['Business layer version', show(v.businessLayerVersion)],
+    ['Graph version', show(v.graphVersion)],
+  ];
+}
+
+/** Why the pack holds what it holds and what it left out (DIAG2.1). */
+function decisionsSection(title: string, d: DiagnosticDecisions): string[] {
+  const out = [title, ''];
+  out.push(
+    `Limits: datasets ${d.caps.maxDatasets ?? dash}, concepts ${d.caps.maxConcepts ?? dash}, ` +
+      `datasets added by concepts ${d.caps.maxConceptDatasets ?? dash}`,
+    '',
+  );
+  out.push(
+    ...table(
+      ['Chosen dataset', 'Role', 'Score', 'Reasons', 'Matched fields'],
+      d.datasets.map((x) => [x.name, x.role, x.score, x.reasons.join(', '), x.matchedFields.join(', ')]),
+    ),
+  );
+  out.push(
+    ...table(['Left out dataset', 'Rank', 'Score', 'Reason'], d.omittedDatasets.map((x) => [x.name, x.rank, x.score, x.reason])),
+  );
+  out.push(
+    ...table(
+      ['Matched concept', 'Score', 'Matched by', 'Status', 'Maps to', 'In pack'],
+      d.concepts.map((x) => [x.name, x.score, x.source, x.status, x.mapsTo.join(', '), x.inPack]),
+    ),
+  );
+  if ((d.matchedConceptCount ?? 0) > d.concepts.length) {
+    out.push(`Concepts matched: ${d.matchedConceptCount}, the best ${d.concepts.length} shown`, '');
+  }
+  out.push(...table(['Matched metric', 'Score', 'Matched by'], d.metrics.map((x) => [x.name, x.score, x.source])));
+  if (d.trimming) {
+    out.push(
+      `Schema tokens: ${d.trimming.estimatedTokensBefore ?? dash} before trimming, ${d.trimming.estimatedTokensAfter ?? dash} after, ` +
+        `budget ${d.trimming.budgetTokens ?? dash}; trimmed: ${d.trimming.trimmedDatasets.join(', ') || 'none'}`,
+      '',
+    );
+  }
+  return out;
+}
+
 export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
   const out: string[] = [];
   const h = bundle.header;
@@ -95,6 +146,7 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
         ['User', h.ids.userId],
         ['Answered at', h.createdAt],
         ['Generated at', h.generatedAt],
+        ...versionRows(context.versions),
       ],
     ),
   );
@@ -167,6 +219,8 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
     const timings = Object.entries(d.timings);
     if (timings.length > 0) out.push(`Timings: ${timings.map(([k, v]) => `${k} ${v} ms`).join(', ')}`, '');
     out.push(...bullets('Warnings', d.warnings));
+    if (bundle.grounding.decisions) out.push(...decisionsSection('### Grounding decisions', bundle.grounding.decisions));
+    else out.push('_The grounding decisions were not recorded for this message._', '');
   }
   const jp = bundle.grounding.joinPlan;
   if (jp) {
@@ -353,6 +407,7 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
       ];
       if (s.finding?.statement) out.push(`**${s.finding.id ?? s.id}:** ${t(s.finding.statement)}`, '');
       out.push(...table(['Sub-question', 'Check', 'Outcome', 'Detail'], checks));
+      if (s.decisions) out.push(...decisionsSection(`### Grounding decisions of ${s.id}`, s.decisions));
     }
     out.push(...table(['Reflection after', 'Decision', 'Reason', 'Added', 'Dropped', 'Fallback'], research.reflections.map((x) => [x.afterSubQuestionIds.join(', '), x.decision, x.reason, x.added.join(', '), x.dropped.join(', '), x.fallback])));
     const budget = Object.entries(research.budget);

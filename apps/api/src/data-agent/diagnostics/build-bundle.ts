@@ -5,6 +5,7 @@ import {
   type DiagnosticBundle,
   type DiagnosticLlmCall,
 } from './bundle.types';
+import { copyDecisions } from './decisions';
 import { readTracesPurged } from './types';
 
 /**
@@ -535,6 +536,7 @@ function buildGrounding(meta: Rec): DiagnosticBundle['grounding'] {
           warnings: strings(d.warnings),
         }
       : null,
+    decisions: copyDecisions(d?.decisions),
     joinPlan: jp
       ? {
           version: num(jp.version),
@@ -843,6 +845,7 @@ function buildResearch(research: Rec | null): DiagnosticBundle['research'] {
               notAnswerable: notAnswerable ? { reason: str(notAnswerable.reason), detail: text(notAnswerable.detail) } : null,
             }
           : null,
+        decisions: copyDecisions(l?.decisions),
         finding: f
           ? {
               id: str(f.id),

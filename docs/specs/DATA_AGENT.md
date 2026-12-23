@@ -279,6 +279,7 @@ interface ContextPack {
               estimatedTokensAfter: number; trimmedDatasets: string[] };
   ontologyDatasetCount: number;
   warnings: string[];                   // recorded in metadata.discovery
+  decisions?: GroundingDecisions;       // why the pack holds what it holds (#543, below)
 }
 
 interface ContextPackDataset {
@@ -322,7 +323,64 @@ interface RetrievalHit {
 
 (The authoritative definition is `apps/api/src/ontologies/grounding/grounding.types.ts`.) The warnings the service can add are `field_embeddings_missing`, `question_embedding_failed`, `vector_search_failed`, `schemas_trimmed`, `value_match_failed` and `verified_queries_failed`, and with the business layer on `business_terms_trimmed`, `business_terms_failed`, `business_terms_unavailable`, `business_vector_search_failed` and `business_rules_failed` (the last four are also answer caveats). They are recorded in `metadata.discovery.warnings` and shown in the Insights panel; they are not added to the answer's caveats (see section 15).
 
-The pack is passed to the Planner. The `discovery_complete` event and `metadata.discovery` carry a summary (counts, timings, retrieval mode and hits, pack datasets with role and trimmed flag, join status, warnings) but no YAML and no values.
+The pack is passed to the Planner. The `discovery_complete` event and `metadata.discovery` carry a summary (counts, timings, retrieval mode and hits, pack datasets with role and trimmed flag, join status, warnings) but no YAML and no values. `metadata.discovery` also holds `decisions` (below); the `discovery_complete` event does not.
+
+### Grounding decisions (#543)
+
+The pack's `decisions` record why grounding chose its datasets and concepts and what it left out. They are built in code from values grounding had already computed, with no extra query, embedding or model call. They hold names, scores and codes only: never a definition, a rule, a value-index value, or a phrase of the question or SQL. They do not change retrieval or any prompt: the pack's selection, order and text are the same.
+
+| Key | Content |
+|---|---|
+| `datasets[]` | every pack dataset: `name`, `role`, `score`, `reasons`, `matchedFields` |
+| `omittedDatasets[]` | the best-ranked datasets that matched but are not in the pack, at most 10: `name`, `score`, `rank`, `reason` |
+| `concepts[]` | matched business concepts, best first, at most 20: `name`, `score`, `source`, `status`, `mapsTo`, `inPack` |
+| `matchedConceptCount` | how many concepts matched, including those beyond the 20 listed |
+| `metrics[]` | matched metrics, at most 10: `name`, `score`, `source` |
+| `caps` | the limits in force: `maxDatasets`, `maxConcepts`, `maxConceptDatasets` |
+| `trimming` | `applied`, `budgetTokens`, `estimatedTokensBefore`, `estimatedTokensAfter`, `trimmedDatasets` |
+
+A Standard answer stores them as `metadata.discovery.decisions`. A Deep research answer stores the same for the whole-question pack, and one more such object per located sub-question (`metadata.research.located[].decisions`, [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#locate-as-built-343)).
+
+They are not sent on the `discovery_complete` event or on research events, and never to a shared chat. The owner's final `message_complete` event carries the stored metadata, so it includes them. Older messages have none. A failed run mostly stores no `discovery`, so its diagnostics have `versions` but no Standard decisions.
+
+#### How to read them
+
+A dataset in `datasets[]` can have several reasons:
+
+| Reason | The dataset is in the pack because |
+|---|---|
+| `retrieved` | it ranked within `dataAgent.grounding.maxDatasets` for the question |
+| `metric` | a matched metric uses it |
+| `lineage` | the previous answer of the chat used it (a follow-up) |
+| `value` | it holds a stored value that the question names exactly |
+| `verified` | a verified example's SQL references it |
+| `concept:<name>` | the matched business concept `<name>` maps to it |
+| `dependency` | Deep research only: a finding the sub-question depends on used it |
+| `bridge` | it is only there to join other datasets |
+
+A dataset in `omittedDatasets[]` matched but did not reach the pack:
+
+| `reason` | Meaning |
+|---|---|
+| `over_dataset_cap` | it ranked below the dataset limit and nothing else brought it in |
+| `over_concept_cap` | a matched concept maps to it, but the limit on datasets added by concepts was already used; this wins when a dataset missed both limits |
+| `not_found` | the graph has no such dataset |
+
+`rank` is the position among all matched datasets (1 is best). It is null, with a score of 0, for a dataset that was selected without matching the question (for example by the previous answer or as a bridge) and was not found in the graph.
+
+In `concepts[]`, `source` says how the concept matched (`vector`, `lexical` or `both`). `brief` is a Deep research concept that the brief named and the text did not match; its score is a fixed one. `status` is the mapping status (`none`: no data mapped yet) and `mapsTo` the concept's datasets. `inPack: false` is a match cut by the concept limit or the token budget, so no prompt held that concept. A dataset listed in `trimming.trimmedDatasets` was in the pack with a shortened schema, which is not the same as being omitted.
+
+The versions in `metadata.diagnostics.context.versions` ([section 17](#stored-shape)) say what the answer read, so two answers can be compared. They are captured when grounding starts, so an edit made during the run is not attributed to it, and they never delay the answer:
+
+| Field | What it lets you conclude |
+|---|---|
+| `semanticModelId`, `semanticModelVersion` | a different version number means the semantic model was changed between the two answers |
+| `ontologySourceModelHash` | the hash of the semantic model the graph was built from: equal hashes mean both graphs came from the same model content |
+| `ontologyOutOfDate` | `true`: the graph was behind the semantic model, so the answer read an older model than `semanticModelVersion` names. `false`: they matched. Null: unknown (no source hash recorded, the read failed or had not ended when the answer was stored, or the model was edited after the run started) |
+| `businessLayerVersion` | a different value means the business layer (concepts, relationships, mappings) was edited; 0 before its first write |
+| `graphVersion` | the format of the graph, not a count of rebuilds |
+
+A null is unknown, never "unchanged". The versions do not say what changed, and equal versions do not mean two answers read identical inputs: value matches, verified examples, preferences and settings can differ.
 
 ### Settings
 
@@ -772,16 +830,16 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `dataLineage` | datasets, joins, time window, filters, grain, row count | kept |
 | `cannotAnswer` | `reason`, `detail`, missing datasets or joins, `missingConcepts`, available datasets | changed |
 | `revisionsUsed`, `durationMs`, `startedAt`, `llmCallCount` | counters | kept |
-| `discovery` | the `discovery_complete` summary | changed |
+| `discovery` | the `discovery_complete` summary, plus `decisions` ([Grounding decisions](#grounding-decisions-543)), which `discovery_complete` does not carry; absent on older messages | changed |
 | `verifiedQueryUsed`, `verifiedExamples` | verified query shown in the answer; ids and scores offered | new |
 | `turnSummary` | structured summary for follow-ups (section 9) | new |
 | `clarificationQuestions` | on a `clarification_needed` message | kept |
 | `error` | `no_datasets`, `planning_failed`, `llm_timeout` on failed messages | changed |
 | `reason`, `failedPhase`, `limitSeconds` | on an `llm_timeout` message: `llm_timeout`, the phase of the call and the limit (DA5.1) | new |
 | `activity` | the answer's `activity` events (at most 200, `llm_thinking` reduced to the last text per call); not on benchmark trials, never in a share or MCP answer (DA5.1) | new |
-| `diagnostics` | the run context and derived signals ([section 17](#17-diagnostics), DIAG.1); benchmark trials too; never in a share or MCP answer | new |
+| `diagnostics` | the run context (with the semantic model and ontology `versions`, #543) and derived signals ([section 17](#17-diagnostics), DIAG.1); benchmark trials too; never in a share or MCP answer | new |
 
-The public share view strips ids, tool calls, token usage and discovery internals and keeps `plan`, `stepResults`, `verificationReport`, `dataLineage`, a reduced `joinPlan` (dataset names and descriptions and `joinPaths`), `cannotAnswer`, `caveats`, `durationMs`, `revisionsUsed`, `evidence` without ids, timings or names (`shareEvidence`: no `queries[].queryId` or `executedAt`, and `verifiedQuery` reduced to `question` and `verifiedAt`) and `executedQueries` reduced to `sql`, `kind`, `origin`, `rowCount`, plus `runnableOnSource` and `standaloneSql` so a combine statement can still be copied (`shareExecutedQueries`: no ids, step or finding links, timings, dialect or error).
+The public share view strips ids, tool calls, token usage and discovery internals and keeps `plan`, `stepResults`, `verificationReport`, `dataLineage`, a reduced `joinPlan` (dataset names and descriptions and `joinPaths`), `cannotAnswer`, `caveats`, `durationMs`, `revisionsUsed`, `evidence` without ids, timings or names (`shareEvidence`: no `queries[].queryId` or `executedAt`, and `verifiedQuery` reduced to `question` and `verifiedAt`) and `executedQueries` reduced to `sql`, `kind`, `origin`, `rowCount`, plus `runnableOnSource` and `standaloneSql` so a combine statement can still be copied (`shareExecutedQueries`: no ids, step or finding links, timings, dialect or error). The grounding decisions and versions are never in it.
 
 ### Executed queries (DA4.20, #353)
 
@@ -1152,10 +1210,20 @@ metadata.diagnostics = {
       dataAgent,            // the effective `dataAgent` block, defaults filled in
       agentConfig,          // the `agentConfigs.dataAgent` entry the run was given, or null
     },
+    versions: {             // what the answer read (#543); no key on older messages
+      semanticModelId,
+      semanticModelVersion,
+      ontologySourceModelHash,
+      ontologyOutOfDate,
+      businessLayerVersion,
+      graphVersion,
+    },
   },
   signals: [{ code, phase?, stepId?, count?, name? }],
 }
 ```
+
+A value of `versions` that cannot be read is null and never fails or delays the answer. How to read them: [Grounding decisions](#how-to-read-them).
 
 `modelsByPhase` is empty when the run ended before the models were built. `temperature` is absent when the request left it out. A benchmark trial's `agentConfig` is the configuration built for its arm.
 
@@ -1225,16 +1293,16 @@ A missing or old metadata key becomes `null` or an empty list, never an error. I
 
 | Section | Content | Source |
 |---|---|---|
-| `header` | schema version, level, generation time, message, chat, ontology and owner ids, creation time, benchmark flag, run context | message and chat rows, `metadata.diagnostics.context` |
+| `header` | schema version, level, generation time, message, chat, ontology and owner ids, creation time, benchmark flag, run context (with `versions`; an older message's context has no such key) | message and chat rows, `metadata.diagnostics.context` |
 | `question` | the question's text, id and time | the latest user message of the chat created no later than the answer |
 | `outcome` | status, outcome, mode, tier and routing, duration, LLM calls, tokens, cost, error and failed phase, "cannot answer", clarification questions, datasets used, follow-up kinds | message status, `metadata`; cost from the trace rows and the price table (`benchmarks.prices` overrides); without traces, the research budget's cost figure |
 | `timeline` | start time, phases with duration and model time, activity events | `metadata.startedAt`, `metadata.activity`, trace rows |
 | `plan` | intent, metrics, dimensions, filters, time window, grain, ambiguities, acceptance checks, required concepts, step count | `metadata.plan` |
-| `grounding` | retrieval and pack datasets, join plan, verified examples (ids and scores), verified query used | `metadata.discovery`, `joinPlan`, `verifiedExamples`, `verifiedQueryUsed` |
+| `grounding` | retrieval and pack datasets, join plan, verified examples (ids and scores), verified query used, `decisions` (null on older messages) | `metadata.discovery`, `joinPlan`, `verifiedExamples`, `verifiedQueryUsed` |
 | `steps` | per step: SQL (executed, original, repaired, reconcile), repair, error, row count, columns, truncation, Python output length and chart count, chart type, empty-result probe, metric repair | `metadata.stepResults`, `plan`, `executedQueries`, `toolCalls` |
 | `queries` | every executed statement with engine, dialect, row count, duration and error | `metadata.executedQueries` |
 | `checks` | verification report, guards, evidence receipt, data lineage, caveats | `metadata.verificationReport`, `routing`, `requirements`, `answerCheck`, `guards`, `fanOut`, `evidence`, `dataLineage`, `caveats` |
-| `research` | brief, sub-questions with location, finding and corroboration, reflections, limits, budget, report; `null` in Standard mode | `metadata.research` |
+| `research` | brief, sub-questions with location, `decisions` (null on older messages), finding and corroboration, reflections, limits, budget, report; `null` in Standard mode | `metadata.research` |
 | `toolCalls` | tracked tool calls: phase, step, name, arguments, rows returned by `query_database` | `metadata.toolCalls` |
 | `llmCalls` | per model call: phase, purpose, model, prompts, response, tool calls, tokens, timing, error, reasoning summary | `llm_traces` |
 | `feedback` | rating, reason, comment, review state, user id | the answer feedback rows |
@@ -1255,6 +1323,8 @@ The builder copies named fields only. It never reads these, so no bundle field h
 - research finding charts and the text of follow-up suggestions.
 
 Concept definitions are also left out.
+
+`grounding.decisions`, `research.subQuestions[].decisions` and `header.context.versions` are in the bundle at both levels: they hold names, scores, codes and version identifiers only ([Grounding decisions](#grounding-decisions-543)). Of an older message, `decisions` is null and `header.context` has no `versions` key. Markdown shows the decisions as tables: the datasets with their reasons, the omitted datasets, the concepts and the metrics. The additions leave `header.schemaVersion` at `1`.
 
 ### Levels
 
