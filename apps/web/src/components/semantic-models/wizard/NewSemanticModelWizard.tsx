@@ -79,7 +79,7 @@ export function NewSemanticModelWizard() {
     <>
       <Box sx={{ display: 'flex', flexDirection: { xs: 'column', md: 'row' }, alignItems: { md: 'flex-end' }, columnGap: 4, mb: { xs: 2, sm: 0 } }}>
         <Box sx={{ flex: '1 1 0', minWidth: 0 }}>
-          <PageHeader title={NEW_MODEL_TITLE} subtitle={STEPS[step].subtitle} back={NEW_MODEL_BACK} />
+          <PageHeader title={NEW_MODEL_TITLE} subtitle={runId ? (picker.selection.connectionIds.length > 1 ? 'The agent is building the model across its connections.' : 'The agent is building the model.') : STEPS[step].subtitle} back={NEW_MODEL_BACK} />
         </Box>
         <Stepper activeStep={step} alternativeLabel={isPhone} aria-label="Steps" sx={{ flexShrink: 0, mb: { xs: 0, sm: 3 }, minWidth: { md: 460 } }}>
           {STEPS.map(({ label }) => (
@@ -113,6 +113,7 @@ export function NewSemanticModelWizard() {
         <GenerateStep
           picker={picker}
           modelName={modelName}
+          context={draft.parts}
           runId={runId}
           isStarting={isStarting}
           error={error}

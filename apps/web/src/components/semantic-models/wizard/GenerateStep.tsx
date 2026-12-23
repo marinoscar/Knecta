@@ -1,13 +1,17 @@
-/** Step 3: review and start the run, then follow it. #646 redesigns it. */
+/** Step 3: review and start the run, then follow it (`RunFollow`, #646). */
 import { Alert, Box, Button, Card, CardContent, CircularProgress, Paper, Typography } from '@mui/material';
 import { ArrowBack as BackIcon, PlayArrow as PlayArrowIcon } from '@mui/icons-material';
-import { AgentLog } from '../AgentLog';
+import type { ContextPartInput } from '../../../services/semanticModelSuggestions';
+import { sourcesOfSelection } from '../runs/runSources';
+import { RunFollow } from './RunFollow';
 import { runErrorMessage } from './runErrors';
 import type { TablePicker } from './useTablePicker';
 
 export interface GenerateStepProps {
   picker: TablePicker;
   modelName: string;
+  /** The context the run was given, for its size. */
+  context: () => readonly ContextPartInput[];
   runId: string | null;
   isStarting: boolean;
   /** Why the run could not be created. */
@@ -22,19 +26,12 @@ export interface GenerateStepProps {
 const n = (v: number) => v.toLocaleString('en-US');
 const tablesOf = (v: number) => `${n(v)} ${v === 1 ? 'table' : 'tables'}`;
 
-export function GenerateStep({ picker, modelName, runId, isStarting, error, onStart, onRetry, onExit, onBack, onChangeTables }: GenerateStepProps) {
+export function GenerateStep({ picker, modelName, context, runId, isStarting, error, onStart, onRetry, onExit, onBack, onChangeTables }: GenerateStepProps) {
   const { selection, nameOf } = picker;
   const names = selection.connectionIds.map(nameOf);
 
   if (runId) {
-    return (
-      <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2, overflowWrap: 'anywhere' }}>
-          {names.join(', ')} • {tablesOf(selection.tables.size)}
-        </Typography>
-        <AgentLog runId={runId} onRetry={onRetry} onExit={onExit} />
-      </Paper>
-    );
+    return <RunFollow key={runId} runId={runId} name={modelName.trim()} sources={sourcesOfSelection(selection.tables.values())} nameOf={nameOf} context={context()} onRetry={onRetry} onExit={onExit} />;
   }
 
   const problem = error ? runErrorMessage(error, nameOf) : null;

@@ -55,6 +55,18 @@ describe('SemanticModelRunPage (SMQ.14)', () => {
     });
   });
 
+  it('names the connections of a run over several (#646)', async () => {
+    const selection = [
+      { connectionId: 'wh', database: 'sales', schema: 'public', table: 'orders' },
+      { connectionId: 'crm', database: 'crm', schema: 'public', table: 'accounts' },
+    ];
+    server.use(http.get('*/api/catalog/connections', () => HttpResponse.json({ data: [{ id: 'wh', name: 'Sales warehouse' }, { id: 'crm', name: 'CRM lake' }] })));
+    serveRun(run({ status: 'executing', report: null, completedAt: null, selection, progress: { currentStep: 'cross_source_relationships', currentStepLabel: 'Relationships Across Connections', percentComplete: 89 } }));
+    render(<SemanticModelRunPage />, { wrapperOptions: { user: { ...generator, permissions: [...generator.permissions, 'connections:read'] } } });
+    expect(await screen.findByText('Sales warehouse, CRM lake · 2 tables in 2 connections')).toBeInTheDocument();
+    expect(screen.getByText('Comparing keys between Sales warehouse and CRM lake')).toBeInTheDocument();
+  });
+
   it('shows a cancelled run as cancelled', async () => {
     serveRun(run({ status: 'cancelled', semanticModelId: null, report: null }));
     render(<SemanticModelRunPage />, { wrapperOptions: { user: generator } });
