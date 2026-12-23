@@ -116,6 +116,7 @@ function page(rows: ModelElement[], params: URLSearchParams) {
 function serve() {
   calls = [];
   server.use(
+    http.get('*/api/llm/providers', () => HttpResponse.json({ data: { providers: [{ type: 'test', name: 'Test provider', enabled: true, isDefault: true }] } })),
     http.get('*/api/semantic-models/:id/elements', ({ request }) => {
       const params = new URL(request.url).searchParams;
       calls.push(params);

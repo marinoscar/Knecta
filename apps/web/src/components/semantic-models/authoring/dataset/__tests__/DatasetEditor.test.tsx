@@ -188,6 +188,42 @@ describe('name, source and keys of a stored dataset', () => {
   }, 20000);
 });
 
+describe('typing while the AI providers are still asked for', () => {
+  /** The form is open, and the providers answer only when `answer` is called. */
+  const held = () => {
+    let answer!: () => void;
+    const waiting = new Promise<void>((resolve) => (answer = resolve));
+    const providers = { providers: [{ type: 'test', name: 'Test provider', enabled: true, isDefault: true }] };
+    open({ 'GET llm/providers': () => waiting.then(() => ok(providers)) });
+    return answer;
+  };
+
+  it('keeps a half-typed synonym and the focus when the Suggest buttons arrive', async () => {
+    const answer = held();
+    const user = setup();
+    await user.type(input(/^Synonyms/), 'sales ord');
+    expect(screen.queryByRole('button', { name: 'Suggest synonyms' })).not.toBeInTheDocument();
+    answer();
+    expect(await screen.findByRole('button', { name: 'Suggest synonyms' })).toBeInTheDocument();
+    expect(input(/^Synonyms/)).toHaveValue('sales ord');
+    expect(input(/^Synonyms/)).toHaveFocus();
+    await user.keyboard('ers{Enter}');
+    expect(screen.getByRole('button', { name: 'sales orders' })).toBeInTheDocument();
+    expect(input(/^Synonyms/)).toHaveValue('');
+  });
+
+  it('keeps the focus in the description, so typing goes on', async () => {
+    const answer = held();
+    const user = setup();
+    await user.type(input(/^Description/), 'One row');
+    answer();
+    await screen.findByRole('button', { name: /^Suggest.*description/i });
+    expect(input(/^Description/)).toHaveFocus();
+    await user.keyboard(' per order');
+    expect(input(/^Description/)).toHaveValue('One row per order');
+  });
+});
+
 describe('stored fields', () => {
   it('renames a field on its own, after its dependents, and keeps its expression', async () => {
     const { api } = open({ 'PUT elements/id-orders.status': replaced('field', (n) => `orders.${n}`), 'PUT elements/id-orders': replaced('dataset', (n) => n) }, { fields: ['id', 'state'] });
