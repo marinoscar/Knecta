@@ -5,3 +5,17 @@ export { useElementEditor, dumpFragment, type EditorTab, type ElementEditor, typ
 export { useAiAvailable, useAiDraft, type AiDraftState } from './useAiDraft';
 export { runSaveSequence, type SaveOutcome, type SaveSequenceOptions, type WrittenElements } from './saveSequence';
 export { problemsAt, problemLines, refusedResult, relationshipIndex, yamlProblems } from './draftProblems';
+export { RelationshipEditor, type RelationshipEditorProps } from './RelationshipEditor';
+export { RelationshipForm, type RelationshipFormProps } from './RelationshipForm';
+export { RelationshipCheckView, type RelationshipCheckViewProps } from './RelationshipCheckView';
+export {
+  joinSummary,
+  newRelationshipFragment,
+  relationshipDatasets,
+  relationshipNames,
+  relationshipValues,
+  sameJoin,
+  withRelationshipValues,
+  type RelationshipDataset,
+  type RelationshipValues,
+} from './relationshipFragment';

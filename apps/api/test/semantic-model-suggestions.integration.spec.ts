@@ -1,6 +1,6 @@
 /**
  * SMS.2 (#461): HTTP contract of the suggestion endpoint for one dataset or
- * field: RBAC, 404, 400 on a relationship or metric and on a bad body, the
+ * field: RBAC, 404, 400 on synonyms of a relationship and on a bad body, the
  * context override, the 30-per-minute limit, no write to the document or its
  * version, one trace row linked to the model, and audit and logs without any
  * text. Prisma is mocked; the model, element and audit tables are served by
@@ -210,12 +210,14 @@ describe('Semantic model suggestions (Integration, SMS.2)', () => {
     expect(JSON.stringify(suggestionAudits())).not.toContain('2024 sales map');
   });
 
-  it('400 SUGGESTIONS_NOT_SUPPORTED for a relationship and a metric', async () => {
+  it('400 SUGGESTIONS_NOT_SUPPORTED for synonyms of a relationship', async () => {
     const user = await createMockContributorUser(context);
-    for (const [kind, key] of [['relationship', 'orders_to_customers'], ['metric', 'total_revenue']]) {
-      const res = await request(server()).post(url(kind, key)).set(authHeader(user.accessToken)).send({ target: 'synonyms' }).expect(400);
-      expect(res.body.code).toBe('SUGGESTIONS_NOT_SUPPORTED');
-    }
+    const res = await request(server())
+      .post(url('relationship', 'orders_to_customers'))
+      .set(authHeader(user.accessToken))
+      .send({ target: 'synonyms' })
+      .expect(400);
+    expect(res.body.code).toBe('SUGGESTIONS_NOT_SUPPORTED');
     expect(fake.prompts).toHaveLength(0);
   });
 

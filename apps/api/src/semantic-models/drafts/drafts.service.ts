@@ -1,0 +1,453 @@
+import {
+  BadGatewayException,
+  BadRequestException,
+  ConflictException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import type { Prisma } from '@prisma/client';
+import type { ZodTypeAny } from 'zod';
+import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
+import { LlmService, type PhaseModelInfo } from '../../llm/llm.service';
+import { SUGGEST_CREATIVE_TEMPERATURE_BOOST } from '../../llm/phase-defaults';
+import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { PrismaService } from '../../prisma/prisma.service';
+import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import { AgentService } from '../agent/agent.service';
+import { DescribeOutputSchema } from '../agent/describe/describe-output';
+import { warehouseEngineName } from '../agent/metrics/warehouse-engine';
+import { batchColumns } from '../agent/prompts/describe-dataset-prompt';
+import { resolveRequestContext } from '../context/generation-context';
+import { definitionOf, extractElements, splitChildKey, summarizeFragment } from '../elements/element-document';
+import { fieldsOf } from '../suggestions/suggestion-input';
+import { tracedStructuredCall, type StructuredCallResult } from '../utils/traced-structured-call';
+import { applyDescribeAnswer, profileFromFragment, readDescribeAnswer } from './dataset-draft';
+import { readsStoredSource, resolveDataset, text, withUnsavedDataset } from './draft-document';
+import {
+  DESCRIBE_CONCURRENCY,
+  DRAFT_DATASETS_TOKEN_BUDGET,
+  DRAFTS_RATE_LIMIT,
+  DRAFTS_RATE_WINDOW_MS,
+  DROP_REASONS,
+  MAX_DRAFT_FIELDS,
+  MAX_RELATIONSHIP_CANDIDATES,
+  type Draft,
+  type DraftKind,
+  type DraftMode,
+  type DraftRequest,
+  type DraftResponse,
+  type Dropped,
+  type Fragment,
+  type StoredEvidence,
+} from './draft-types';
+import { DraftMetricsOutputSchema, finalizeMetricDraft, metricFormState, metricPromptScope } from './metric-draft';
+import { buildDatasetDraftPrompt } from './prompts/dataset-draft.prompt';
+import { buildMetricDraftPrompt } from './prompts/metric-draft.prompt';
+import { buildRelationshipDraftPrompt } from './prompts/relationship-draft.prompt';
+import {
+  DraftRelationshipsOutputSchema,
+  finalizeRelationshipDrafts,
+  joinOf,
+  otherRelationships,
+  relationshipPromptDatasets,
+  type RelationshipScope,
+} from './relationship-draft';
+
+/** Phase of `agentConfigs.semanticModel` each kind runs on. */
+const PHASE_OF = { dataset: 'describe', relationship: 'relationships', metric: 'metrics' } as const;
+
+interface LoadedModel {
+  id: string;
+  name: string;
+  databaseName: string;
+  connectionId: string;
+  model: unknown;
+  generationContext: string | null;
+}
+
+/** The stored element a draft is for. `fragment` is null when a rejection took it out of the document. */
+interface StoredElement {
+  key: string;
+  /** Dataset a metric is declared on. */
+  dataset?: string;
+  fragment: Fragment | null;
+}
+
+interface ChatModel {
+  llm: BaseChatModel;
+  provider: string;
+  info: PhaseModelInfo;
+}
+
+/** Everything the code of one kind needs. */
+interface DraftJob {
+  model: LoadedModel;
+  req: DraftRequest;
+  stored: StoredElement | null;
+  /** The form state, else the stored fragment. */
+  form: Fragment | null;
+  context: string | null;
+  call: (schema: ZodTypeAny, prompt: string, callIndex?: number) => Promise<StructuredCallResult>;
+}
+
+interface DraftResult {
+  drafts: Draft[];
+  dropped: Dropped[];
+  traceId: string | null;
+}
+
+/** A failed draft: what to answer, and the outcome the audit entry records. */
+class DraftCallError extends Error {
+  constructor(
+    readonly outcome: 'llm_error' | 'invalid_response',
+    readonly traceId: string | null,
+  ) {
+    super(outcome);
+  }
+}
+
+/**
+ * SMA.4 (#622): asks the AI to draft a dataset's descriptive content, a
+ * relationship or a metric, for a new or a stored element.
+ *
+ * Never writes the model or an element and never queries the warehouse: the
+ * prompt holds what the model and the editor already have, and the client
+ * runs `elements/check` on what comes back. Every call is one `llm_traces`
+ * row linked to the model; the audit entry and the logs hold ids, the kind,
+ * codes and counts only.
+ */
+@Injectable()
+export class DraftsService {
+  private readonly logger = new Logger(DraftsService.name);
+  /** Per user; in memory, one API process (as the suggestions limiter). */
+  readonly limiter = new InMemoryRateLimiter(DRAFTS_RATE_LIMIT, DRAFTS_RATE_WINDOW_MS);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly llmService: LlmService,
+    private readonly agentService: AgentService,
+    private readonly systemSettingsService: SystemSettingsService,
+  ) {}
+
+  /** Counts one draft request for the user; 429 over the limit. */
+  checkRateLimit(userId: string): void {
+    const hit = this.limiter.hit(userId);
+    if (!hit.allowed) {
+      throw new HttpException(
+        {
+          code: 'TOO_MANY_REQUESTS',
+          message: 'Too many draft requests; try again later',
+          details: { retryAfterSeconds: hit.retryAfterSeconds },
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+  }
+
+  async draft(modelId: string, req: DraftRequest, userId: string): Promise<DraftResponse> {
+    const model = await this.loadModel(modelId);
+    const stored = req.elementId ? await this.loadElement(model, req.kind, req.elementId) : null;
+    const form = req.fragment ?? stored?.fragment ?? null;
+    if (stored && !form) {
+      throw new ConflictException({ code: 'ELEMENT_NOT_IN_MODEL', message: 'The element is not in the model document (rejected or removed)' });
+    }
+    const { context, contextUsed } = resolveRequestContext(model.generationContext, req.context);
+
+    // Built on the first call, so a request that names a missing dataset answers 404 with or without a provider
+    let chatModel: Promise<ChatModel> | undefined;
+    let calls = 0;
+    const job: DraftJob = {
+      model,
+      req,
+      stored,
+      form,
+      context,
+      call: async (schema, prompt, callIndex = 0) => {
+        const { llm, provider, info } = await (chatModel ??= this.phaseModel(req.kind, req.mode));
+        calls += 1;
+        return tracedStructuredCall(this.prisma, this.logger, {
+          modelId,
+          llm,
+          provider,
+          info,
+          phase: PHASE_OF[req.kind],
+          purpose: `draft_${req.kind}`,
+          schema,
+          prompt,
+          callIndex,
+          what: 'draft',
+        });
+      },
+    };
+
+    const auditBase = { semanticModelId: modelId, kind: req.kind, ...(req.elementId ? { elementId: req.elementId } : {}), mode: req.mode, contextUsed };
+    let result: DraftResult;
+    try {
+      result =
+        req.kind === 'dataset' ? await this.draftDataset(job) : req.kind === 'relationship' ? await this.draftRelationship(job) : await this.draftMetric(job);
+    } catch (err) {
+      if (!(err instanceof DraftCallError)) throw err;
+      await this.audit(userId, modelId, { ...auditBase, outcome: err.outcome, calls, draftCount: 0, droppedCount: 0, traceId: err.traceId });
+      this.logger.warn(`Draft of a ${req.kind} on model ${modelId} failed: ${err.outcome} (trace ${err.traceId ?? 'not stored'})`);
+      throw new BadGatewayException(
+        err.outcome === 'llm_error'
+          ? { code: 'DRAFT_FAILED', message: 'The model call failed; try again', details: { traceId: err.traceId } }
+          : { code: 'DRAFT_INVALID_RESPONSE', message: 'The model answer could not be read; try again', details: { traceId: err.traceId } },
+      );
+    }
+
+    const { drafts, dropped, traceId } = result;
+    await this.audit(userId, modelId, { ...auditBase, outcome: 'ok', calls, draftCount: drafts.length, droppedCount: dropped.length, traceId });
+    this.logger.log(`Draft of a ${req.kind} on model ${modelId}: ${drafts.length} drafts, ${dropped.length} dropped, ${calls} calls`);
+    return { drafts, dropped, contextUsed, traceId };
+  }
+
+  // ── Dataset ────────────────────────────────────────────────────────────────
+
+  /**
+   * One describe call per batch of fields. A batch that fails lists its
+   * fields in `dropped` and the others go on; when every batch fails, the
+   * request fails.
+   */
+  private async draftDataset(job: DraftJob): Promise<DraftResult> {
+    const { model, req, stored } = job;
+    const dataset = job.form!;
+    const storedName = stored?.key ?? dataset.name;
+    const settings = await this.systemSettingsService.getSettings();
+    const { profiling, describe } = resolveSemanticModelSettings(settings.semanticModel);
+    const profile = profileFromFragment(dataset, {
+      doc: model.model,
+      evidence: await this.evidenceOf(model.id, [storedName]),
+      evidenceName: readsStoredSource(model.model, dataset, storedName) ? storedName : null,
+      facts: { maxSampleValues: profiling.maxSampleValues, denyPatterns: resolveDataAgentSettings(settings.dataAgent).valueIndex.denyPatterns },
+      maxFields: MAX_DRAFT_FIELDS,
+    });
+    const batches = batchColumns(profile.columns, describe.columnsPerCall);
+
+    const run = async (i: number) => {
+      const batch = batches[i];
+      const columns = batch.columns.map((c) => c.name);
+      const prompt = buildDatasetDraftPrompt({
+        profile,
+        databaseName: model.databaseName,
+        modelName: model.name,
+        batch,
+        mode: req.mode,
+        context: job.context,
+        request: text(req.request),
+      });
+      const call = await job.call(DescribeOutputSchema, prompt, i);
+      return { call, columns, answer: call.error ? null : readDescribeAnswer(call.candidate, dataset.name, columns) };
+    };
+    const results: Array<Awaited<ReturnType<typeof run>>> = [];
+    for (let i = 0; i < batches.length; i += DESCRIBE_CONCURRENCY) {
+      results.push(...(await Promise.all(batches.slice(i, i + DESCRIBE_CONCURRENCY).map((_, j) => run(i + j)))));
+    }
+
+    const answers = results.flatMap((r) => (r.answer ? [r.answer.value] : []));
+    const { call: first } = results[0];
+    if (answers.length === 0) {
+      throw new DraftCallError(results.every((r) => r.call.error) ? 'llm_error' : 'invalid_response', first.traceId);
+    }
+    const field = (name: string) => `${dataset.name}.${name}`;
+    return {
+      drafts: [applyDescribeAnswer(dataset, profile, answers)],
+      dropped: [
+        ...results.flatMap((r) =>
+          r.answer
+            ? r.answer.dropped
+            : r.columns.map((c) => ({ what: field(c), reason: r.call.error ? DROP_REASONS.callFailed : DROP_REASONS.unreadable })),
+        ),
+        ...fieldsOf(dataset)
+          .slice(MAX_DRAFT_FIELDS)
+          .map((f) => ({ what: field(f.name), reason: DROP_REASONS.tooManyFields })),
+      ],
+      traceId: first.traceId,
+    };
+  }
+
+  // ── Relationship ───────────────────────────────────────────────────────────
+
+  private async draftRelationship(job: DraftJob): Promise<DraftResult> {
+    const { model, req, stored, form } = job;
+    const doc = withUnsavedDataset(model.model, req.datasetFragment);
+    const scope = this.relationshipScope(doc, req, form);
+    const max = 'pair' in scope ? 1 : MAX_RELATIONSHIP_CANDIDATES;
+    const evidence = await this.evidenceOf(model.id, 'pair' in scope ? scope.pair : null);
+    const unsaved = req.datasetFragment;
+    const { datasets, omitted } = relationshipPromptDatasets(
+      doc,
+      scope,
+      evidence,
+      (name) => !unsaved || name !== unsaved.name || readsStoredSource(model.model, unsaved, name),
+      DRAFT_DATASETS_TOKEN_BUDGET,
+    );
+    const existing = otherRelationships(doc, stored?.key ?? null);
+    const exclude = (req.exclude ?? []).map(joinOf).filter((j) => j !== null);
+    const shown = new Set(datasets.map((d) => d.name));
+
+    const prompt = buildRelationshipDraftPrompt({
+      modelName: model.name,
+      datasets,
+      scope,
+      max,
+      known: [...existing, ...exclude].filter((j) => shown.has(j.from) && shown.has(j.to)),
+      form: { name: text(form?.name), join: joinOf(form), description: text(summarizeFragment('relationship', form).note) },
+      mode: req.mode,
+      context: job.context,
+      request: text(req.request),
+    });
+    const editorNames = (req.exclude ?? []).map((r) => text(r.name)).filter(Boolean);
+    const takenNames = [...(await this.takenNames(model, 'relationship', stored?.key ?? null)), ...editorNames];
+    const call = await job.call(DraftRelationshipsOutputSchema, prompt);
+    const result = this.read(call, (candidate) =>
+      finalizeRelationshipDrafts(candidate, {
+        doc,
+        scope,
+        max,
+        // Candidates of one dataset are several relationships, so the form's own is not their base
+        form: 'pair' in scope ? form : null,
+        existing,
+        exclude,
+        takenNames,
+      }),
+    );
+    return { ...result, dropped: [...result.dropped, ...notConsidered(omitted)], traceId: call.traceId };
+  }
+
+  /** Two datasets, or the one every candidate must touch. 404 for a name that is not in the document. */
+  private relationshipScope(doc: unknown, req: DraftRequest, form: Fragment | null): RelationshipScope {
+    const find = (name: string) => this.datasetName(doc, name);
+    if (req.from && req.to) return { pair: [find(req.from), find(req.to)] };
+    const anchor = req.datasetFragment?.name ?? req.dataset ?? req.from ?? req.to;
+    if (anchor) return { anchor: find(anchor) };
+    // A stored relationship: its own ends
+    return { pair: [find(text(form?.from)), find(text(form?.to))] };
+  }
+
+  // ── Metric ─────────────────────────────────────────────────────────────────
+
+  private async draftMetric(job: DraftJob): Promise<DraftResult> {
+    const { model, req, stored, form } = job;
+    const dataset = req.dataset ? this.datasetName(model.model, req.dataset) : null;
+    const connection = await this.prisma.dataConnection.findUnique({ where: { id: model.connectionId }, select: { dbType: true } });
+    const databaseType = connection?.dbType ?? null;
+    const request = text(req.request);
+    const { datasets, relationships, omitted } = metricPromptScope(model.model, { dataset, request, budget: DRAFT_DATASETS_TOKEN_BUDGET });
+
+    const prompt = buildMetricDraftPrompt({
+      modelName: model.name,
+      engine: warehouseEngineName(databaseType),
+      datasets,
+      relationships,
+      mode: req.mode,
+      context: job.context,
+      request,
+      dataset,
+      form: metricFormState(form, databaseType),
+    });
+    const takenNames = await this.takenNames(model, 'metric', stored?.key ?? null);
+    const call = await job.call(DraftMetricsOutputSchema, prompt);
+    const result = this.read(call, (candidate) =>
+      finalizeMetricDraft(candidate, { doc: model.model, form, takenNames, declaredOn: stored?.dataset }),
+    );
+    return { ...result, dropped: [...result.dropped, ...notConsidered(omitted)], traceId: call.traceId };
+  }
+
+  // ── Shared ─────────────────────────────────────────────────────────────────
+
+  private read<T>(call: StructuredCallResult, finalize: (candidate: unknown) => T | null): T {
+    if (call.error) throw new DraftCallError('llm_error', call.traceId);
+    const result = finalize(call.candidate);
+    if (result === null) throw new DraftCallError('invalid_response', call.traceId);
+    return result;
+  }
+
+  private async loadModel(modelId: string): Promise<LoadedModel> {
+    const model = await this.prisma.semanticModel.findUnique({
+      where: { id: modelId },
+      select: { id: true, name: true, databaseName: true, connectionId: true, model: true, generationContext: true },
+    });
+    if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    if (!definitionOf(model.model)) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
+    return model;
+  }
+
+  private async loadElement(model: LoadedModel, kind: DraftKind, elementId: string): Promise<StoredElement> {
+    const row = await this.prisma.semanticModelElement.findFirst({
+      where: { id: elementId, semanticModelId: model.id },
+      select: { kind: true, key: true },
+    });
+    if (!row) throw new NotFoundException(`Element ${elementId} not found in semantic model ${model.id}`);
+    if (row.kind !== kind) {
+      throw new BadRequestException({ code: 'ELEMENT_KIND_MISMATCH', message: `The element is a ${row.kind}, not a ${kind}` });
+    }
+    const element = extractElements(model.model).find((e) => e.kind === kind && e.key === row.key);
+    const declaredOn = kind === 'metric' ? splitChildKey('metric', row.key).dataset : '';
+    return { key: row.key, ...(declaredOn ? { dataset: declaredOn } : {}), fragment: element?.fragment ?? null };
+  }
+
+  private datasetName(doc: unknown, name: string): string {
+    const dataset = resolveDataset(doc, name);
+    if (!dataset) throw new NotFoundException({ code: 'DATASET_NOT_FOUND', message: `The model has no dataset "${name}"` });
+    return dataset.name;
+  }
+
+  /** Names in use by other elements of the kind: in the document, or a rejected one that still has a row. */
+  private async takenNames(model: LoadedModel, kind: 'relationship' | 'metric', ownKey: string | null): Promise<string[]> {
+    const rows = await this.prisma.semanticModelElement.findMany({ where: { semanticModelId: model.id, kind }, select: { key: true } });
+    const keys = new Set([...rows.map((r) => r.key), ...extractElements(model.model).filter((e) => e.kind === kind).map((e) => e.key)]);
+    if (ownKey !== null) keys.delete(ownKey);
+    return [...keys].map((k) => (kind === 'metric' ? splitChildKey('metric', k).name : k));
+  }
+
+  /** Profile counts of the stored rows of these datasets (null: every dataset) and their fields; never a value. */
+  private async evidenceOf(modelId: string, datasets: string[] | null): Promise<StoredEvidence> {
+    const rows = await this.prisma.semanticModelElement.findMany({
+      where: {
+        semanticModelId: modelId,
+        kind: { in: ['dataset', 'field'] },
+        ...(datasets ? { OR: datasets.flatMap((d) => [{ key: d }, { key: { startsWith: `${d}.` } }]) } : {}),
+      },
+      select: { kind: true, key: true, evidence: true },
+    });
+    const of = (kind: string) => new Map<string, unknown>(rows.filter((r) => r.kind === kind).map((r) => [r.key, r.evidence]));
+    return { dataset: of('dataset'), field: of('field') };
+  }
+
+  /** The chat model of the kind's phase; 409 `LLM_NOT_CONFIGURED` when none can be built. */
+  private async phaseModel(kind: DraftKind, mode: DraftMode): Promise<ChatModel> {
+    try {
+      const { provider, agentConfig } = await this.agentService.resolveAgentConfig();
+      const { config, info } = await this.llmService.resolveSemanticModelPhaseConfig(provider, agentConfig, PHASE_OF[kind], {
+        temperatureBoost: mode === 'creative' ? SUGGEST_CREATIVE_TEMPERATURE_BOOST : 0,
+      });
+      return { llm: await this.llmService.getChatModel(provider, config), provider, info };
+    } catch (error) {
+      this.logger.warn(`No chat model for the ${PHASE_OF[kind]} phase (${(error as Error)?.name ?? 'Error'})`);
+      throw new ConflictException({
+        code: 'LLM_NOT_CONFIGURED',
+        message: 'No LLM provider is configured for drafts. Add or enable one under Administration, LLM providers.',
+      });
+    }
+  }
+
+  /** `semantic_model.draft_requested`: ids, kind, mode, outcome and counts only. */
+  private async audit(userId: string, modelId: string, meta: Record<string, unknown>): Promise<void> {
+    await this.prisma.auditEvent.create({
+      data: {
+        actorUserId: userId,
+        action: 'semantic_model.draft_requested',
+        targetType: 'semantic_model',
+        targetId: modelId,
+        meta: meta as Prisma.InputJsonValue,
+      },
+    });
+  }
+}
+
+const notConsidered = (datasets: string[]): Dropped[] => datasets.map((what) => ({ what, reason: DROP_REASONS.notConsidered }));
