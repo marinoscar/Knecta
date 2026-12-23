@@ -1,9 +1,10 @@
-import { Box, Button, Card, Tooltip, Typography } from '@mui/material';
+import { Box, Button, Card, Link, Tooltip, Typography } from '@mui/material';
 import {
   CheckCircleOutlined as HealthyIcon,
   ErrorOutline as AttentionIcon,
   WarningAmber as TreatmentIcon,
 } from '@mui/icons-material';
+import { Link as RouterLink } from 'react-router-dom';
 import type { DoctorRunSummary, DoctorTier, DoctorVerdict } from '../../../services/ontologyDoctor';
 import { useConfirm } from '../../../ui';
 import { FULL_EXAMINATION_AVAILABLE } from './doctorFeatures';
@@ -74,10 +75,12 @@ export interface DoctorVerdictCardProps {
   running: boolean;
   onRun: (tier: DoctorTier) => void;
   nextRunAt?: string | null;
+  /** The Schedule section, linked from the next check-up. */
+  scheduleTo?: string;
 }
 
 /** The verdict of the latest completed check-up, in business terms. */
-export function DoctorVerdictCard({ run, canRun, running, onRun, nextRunAt }: DoctorVerdictCardProps) {
+export function DoctorVerdictCard({ run, canRun, running, onRun, nextRunAt, scheduleTo }: DoctorVerdictCardProps) {
   const verdict = VERDICT[run.verdict ?? 'needs_attention'];
   const text = verdictText(run);
   return (
@@ -102,7 +105,13 @@ export function DoctorVerdictCard({ run, canRun, running, onRun, nextRunAt }: Do
         </Typography>
         {nextRunAt && (
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-            Next check-up {formatWhen(nextRunAt)}.
+            {scheduleTo ? (
+              <Link component={RouterLink} to={scheduleTo} replace sx={{ display: 'inline-flex', alignItems: 'center', minHeight: 44 }}>
+                Next check-up {formatWhen(nextRunAt)}
+              </Link>
+            ) : (
+              `Next check-up ${formatWhen(nextRunAt)}.`
+            )}
           </Typography>
         )}
       </Box>
