@@ -227,6 +227,50 @@ const smsOpenField = async (p, target) => {
   await p.getByRole('button', { name: target === 'synonyms' ? 'Suggest synonyms' : 'Suggest a description' }).first().click();
   await p.waitForTimeout(900);
 };
+// SMA.7 (#625): the metric editor. The AI draft and the check answer from here; nothing is stored.
+const SMA7_FORMULA = "SUM(CASE WHEN orders.status = 'returned' THEN 1 ELSE 0 END)\n  / NULLIF(COUNT(DISTINCT orders.order_id), 0)";
+const SMA7_FRAGMENT = {
+  name: 'return_rate',
+  expression: { dialects: [{ dialect: 'ANSI_SQL', expression: SMA7_FORMULA }] },
+  description: 'Returned orders divided by all orders, counted once per order.',
+  ai_context: { examples: ['What share of our orders comes back?'], synonyms: ['returns rate'] },
+  custom_extensions: [{ vendor_name: 'COMMON', data: JSON.stringify({ knecta: { label: 'Return rate' } }) }],
+};
+const SMA7_CHECKS = { parses: 'passed', columns_exist: 'passed', join_path: 'passed', not_key: 'passed', not_code: 'passed', not_plain_aggregate: 'passed', not_duplicate: 'passed', dry_run: 'passed' };
+const SMA7_PASSED = { status: 'passed', reasonCode: null, evidence: { checks: SMA7_CHECKS, datasetsUsed: ['orders'], dryRun: { outcome: 'passed', rows: 1, ms: 412 } } };
+const SMA7_WARNING = { status: 'passed', reasonCode: null, evidence: { ...SMA7_PASSED.evidence, checks: { ...SMA7_CHECKS, not_plain_aggregate: 'warning' }, warnings: ['plain_aggregate'], defaultAggregation: { field: 'orders.tax_amount', aggregation: 'sum' } } };
+const SMA7_FAILED = { status: 'failed', reasonCode: 'missing_column', evidence: { checks: { ...Object.fromEntries(Object.keys(SMA7_CHECKS).map((k) => [k, 'not_run'])), parses: 'passed', columns_exist: 'failed' }, missingColumns: ['orders.returned_at'], datasetsUsed: ['orders'] } };
+const sma7Respond = (check, warnings = []) => (method, path) => {
+  const p = path.split('?')[0];
+  if (method !== 'POST') return undefined;
+  if (/\/elements\/draft$/.test(p)) return { drafts: [{ fragment: SMA7_FRAGMENT, reason: 'Uses orders. Not checked on the data yet.' }], dropped: [], contextUsed: true, traceId: null };
+  if (/\/elements\/check$/.test(p)) return { valid: true, problems: [], documentProblems: [], warnings, check };
+  return undefined;
+};
+const sma7Check = async (p) => {
+  await p.getByRole('dialog').getByRole('button', { name: /^Check( again)?$/ }).click();
+  await p.getByRole('region', { name: /^Check (passed|failed)/ }).or(p.getByText(/^Check (passed|failed)$/)).first().waitFor();
+  await p.waitForTimeout(400);
+};
+const sma7New = async (p) => {
+  await p.getByRole('button', { name: 'Add metric' }).first().click();
+  await p.getByRole('dialog', { name: 'New metric' }).waitFor();
+  await p.waitForTimeout(400);
+};
+const sma7Draft = async (p, vp) => {
+  await sma7New(p);
+  if (vp === 'phone') await p.getByRole('dialog').getByRole('button', { name: /AI/ }).first().click();
+  await p.getByRole('textbox', { name: 'What should this metric measure?' }).fill('Share of orders that were returned');
+  if (vp !== 'phone') await p.getByRole('dialog').getByRole('button', { name: 'Draft with AI' }).click();
+  else await p.getByRole('region', { name: 'What should this metric measure?' }).getByRole('button', { name: 'Draft with AI' }).click();
+  await p.getByLabel('Formula').waitFor();
+  await p.waitForTimeout(600);
+};
+const sma7Write = async (p, name, formula) => {
+  await sma7New(p);
+  await p.getByRole('textbox', { name: 'Name', exact: false }).first().fill(name);
+  await p.getByRole('textbox', { name: 'Formula' }).fill(formula);
+};
 // #466: "Accept all" dry runs (POST /elements/bulk with dryRun), one per screen: the request body is not seen here.
 const smAcceptAll = (counts) => (method, path) =>
   method === 'POST' && /\/api\/semantic-models\/[^/]+\/elements\/bulk$/.test(path.split('?')[0]) ? { dryRun: true, ...counts } : undefined;
@@ -1855,6 +1899,21 @@ const SHOTS = [
   // SMQ.13: the relationships review (mock 3) with the panel of an inferred join; on a phone cards and a full-screen panel.
   { name: 'semantic-model-relationships', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, action: async (p) => { await p.getByText('orders.store_code → stores.code', { exact: true }).first().click(); await p.waitForTimeout(500); } },
   { name: 'semantic-model-relationships-list', path: '/semantic-models/m-1/relationships', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  // SMA.7 (#625, mocks 07 and 08): a new metric drafted by the AI and checked; the insert menu; a plain total (a warning); a failed check; Suggest on a stored metric
+  { name: 'semantic-model-metric-editor', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: sma7Respond(SMA7_PASSED), action: async (p, vp) => { await sma7Draft(p, vp); await sma7Check(p); } },
+  { name: 'semantic-model-metric-editor-checks', path: '/semantic-models/m-1/metrics', viewports: ['phone'], modes: ['dark'], settle: 1200, respond: sma7Respond(SMA7_PASSED), action: async (p, vp) => { await sma7Draft(p, vp); await sma7Check(p); await p.getByRole('button', { name: 'See the checks' }).click(); await p.waitForTimeout(900); } },
+  { name: 'semantic-model-metric-editor-ask', path: '/semantic-models/m-1/metrics', viewports: ['phone'], modes: ['dark'], settle: 1200, action: async (p) => { await sma7New(p); await p.getByRole('dialog').getByRole('button', { name: /AI/ }).first().click(); await p.waitForTimeout(400); } },
+  { name: 'semantic-model-metric-editor-insert', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await sma7Write(p, 'late_orders', 'COUNT('); await p.getByRole('button', { name: 'Insert a field' }).click(); await p.getByRole('combobox', { name: 'Search fields' }).fill('order'); await p.waitForTimeout(500); } },
+  {
+    name: 'semantic-model-metric-editor-warning', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200,
+    respond: sma7Respond(SMA7_WARNING, [{ code: 'plain_aggregate', message: 'This is a plain total of one column.' }]),
+    action: async (p, vp) => { await sma7Write(p, 'total_tax', 'SUM(orders.tax_amount)'); await sma7Check(p); if (vp === 'phone') { await p.getByRole('button', { name: 'See the checks' }).click(); await p.waitForTimeout(900); } },
+  },
+  { name: 'semantic-model-metric-editor-failed', path: '/semantic-models/m-1/metrics', viewports: ['desktop'], modes: ['dark'], settle: 1200, respond: sma7Respond(SMA7_FAILED), action: async (p) => { await sma7Write(p, 'returned_orders', 'COUNT(orders.returned_at)'); await sma7Check(p); } },
+  {
+    name: 'semantic-model-metric-editor-suggest', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: smsSuggest(SMS_SYNONYMS),
+    action: async (p) => { await p.getByText('total_revenue', { exact: true }).first().click(); await p.getByRole('button', { name: 'Edit', exact: true }).click(); await p.getByRole('button', { name: 'Suggest synonyms' }).click(); await p.waitForTimeout(900); },
+  },
   { name: 'semantic-model-metrics-list', path: '/semantic-models/m-1/metrics', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
   // SMQ.14: the run report (mock 4), a run that is still going (reopened, polled), the Runs list, the wizard's table step with its search, and the run view.
   { name: 'semantic-model-run-report', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
