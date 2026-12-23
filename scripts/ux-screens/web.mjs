@@ -263,6 +263,72 @@ const smElementDetail = (elementId) => {
   const fragment = SM12_ORDER_FIELDS.find((f) => `orders.${f.name}` === row.key) ?? null;
   return { ...row, fragment, regeneratedProposal: row.key === 'orders.status' ? { runId: 'r-2', fragment: SM16_STATUS_PROPOSAL } : null, modelVersion: 7 };
 };
+// OD.16 (#584): orders.status was renamed to order_status in the warehouse. The live columns, and the dry run and the
+// apply of the remap (the same shape; the request body is not seen here).
+const OD16_COLUMNS = [
+  ['order_id', 'integer'], ['order_date', 'date'], ['customer_id', 'integer'], ['order_status', 'character varying'], ['payment_status', 'character varying'],
+  ['tax_amount', 'numeric'], ['legacy_flag', 'character varying'], ['shipped_at', 'timestamp without time zone'],
+].map(([name, dataType]) => ({ name, dataType, nativeType: dataType, isNullable: name !== 'order_id', isPrimaryKey: name === 'order_id' }));
+const OD16_REMAP = {
+  modelVersion: 8, field: { elementId: 'fd-3', key: 'orders.status', dataset: 'orders', name: 'status' },
+  from: 'status', to: 'order_status', typeFrom: 'varchar', typeTo: 'character varying', typeChange: 'compatible',
+  dependents: {
+    relationships: [{ elementId: 'rel-9', key: 'orders_to_order_statuses' }],
+    metrics: [
+      { elementId: 'me-21', key: 'delivered_orders', rewritten: true, needsEdit: false },
+      { elementId: 'me-22', key: 'return_rate', rewritten: true, needsEdit: false },
+      { elementId: 'me-23', key: 'late_order_share', rewritten: false, needsEdit: true },
+    ],
+    fields: [{ elementId: 'fd-7', key: 'orders.is_open', needsEdit: true }],
+    concepts: [{ id: 'co-1', ontologyId: 'o-1', name: 'Order' }], conceptCount: 1,
+    verifiedQueries: [
+      { id: 'vq-1', ontologyId: 'o-1', question: 'How many orders were returned last month?' },
+      { id: 'vq-2', ontologyId: 'o-1', question: 'Delivered orders by store', unread: true },
+    ],
+    verifiedQueryCount: 2,
+  },
+};
+const od16Respond = (method, path) => {
+  const p = path.split('?')[0];
+  if (method === 'GET' && /\/tables\/[^/]+\/columns$/.test(p)) return OD16_COLUMNS;
+  return method === 'POST' && /\/elements\/[^/]+\/remap$/.test(p) ? OD16_REMAP : undefined;
+};
+const od16Choose = async (p) => {
+  await p.getByRole('button', { name: 'Change source column of status' }).click();
+  await p.getByRole('combobox', { name: 'New column' }).click();
+  await p.getByRole('option', { name: /^order_status/ }).click();
+};
+const od16Open = async (p) => {
+  await od16Choose(p);
+  await p.getByRole('region', { name: 'Still to edit by hand' }).waitFor();
+  await p.waitForTimeout(500);
+};
+// The same dialog from the Doctor's finding f-1 (customers.region_code, likely renamed to sales_region).
+const OD16_DOCTOR_MODEL = { semantic_model: [{ name: 'sales', datasets: [{ name: 'customers', source: 'retail.sales.customers', fields: [
+  { name: 'region', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'region_code' }] } },
+] }] }] };
+const OD16_DOCTOR_FIELD = { ...SM12_FIELD_ROWS[0], id: 'fc-9', key: 'customers.region', name: 'region', dataset: 'customers', editedByUser: false, regeneratedProposal: null };
+const od16DoctorRespond = (method, path) => {
+  const p = path.split('?')[0];
+  if (method === 'POST' && /\/elements\/fc-9\/remap$/.test(p)) {
+    return {
+      ...OD16_REMAP, field: { elementId: 'fc-9', key: 'customers.region', dataset: 'customers', name: 'region' }, from: 'region_code', to: 'sales_region', typeFrom: 'varchar(20)',
+      dependents: {
+        relationships: [{ elementId: 'rel-3', key: 'customers_to_regions' }],
+        metrics: ['Revenue by region', 'Active customers'].map((key, i) => ({ elementId: `me-3${i}`, key, rewritten: true, needsEdit: false })),
+        fields: [{ elementId: 'fc-10', key: 'customers.region_label', needsEdit: true }],
+        concepts: [{ id: 'co-2', ontologyId: 'o-1', name: 'Customer' }], conceptCount: 1,
+        verifiedQueries: [{ id: 'vq-1', ontologyId: 'o-1', question: 'Revenue by region last quarter' }, { id: 'vq-2', ontologyId: 'o-1', question: 'Top 10 customers by region' }],
+        verifiedQueryCount: 2,
+      },
+    };
+  }
+  if (method !== 'GET') return undefined;
+  if (/\/tables\/customers\/columns$/.test(p)) return [['customer_id', 'integer'], ['full_name', 'character varying'], ['sales_region', 'character varying']].map(([name, dataType]) => ({ name, dataType, nativeType: dataType, isNullable: true, isPrimaryKey: name === 'customer_id' }));
+  if (/\/semantic-models\/m-1\/elements$/.test(p)) return { items: [OD16_DOCTOR_FIELD], total: 1, page: 1, pageSize: 100, totalPages: 1, modelVersion: 7 };
+  if (/\/elements\/fc-9$/.test(p)) return { ...OD16_DOCTOR_FIELD, fragment: null, modelVersion: 7 };
+  return /\/semantic-models\/m-1$/.test(p) ? { ...smModel(models[0]), model: OD16_DOCTOR_MODEL } : undefined;
+};
 // SMQ.16: schema drift of the model against the live catalog (names and types only, never a value).
 const SM16_DRIFT = {
   semanticModelId: 'm-1', modelVersion: 7, checkedAt: ago(1), status: 'partial',
@@ -1817,6 +1883,15 @@ const SHOTS = [
     },
   },
   { name: 'semantic-model-proposal', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.status', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Compare' }).click(); await p.waitForTimeout(800); } },
+  // OD.16 (#584): change the source column of a field from its row: the row action, the preview, then what is left after Apply
+  { name: 'semantic-model-remap-row', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  { name: 'semantic-model-remap', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: od16Respond, action: od16Open },
+  { name: 'semantic-model-remap-applied', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: od16Respond, action: async (p) => { await od16Open(p); await p.getByRole('button', { name: 'Apply', exact: true }).click(); await p.getByText('Source column changed').waitFor(); await p.waitForTimeout(500); } },
+  {
+    name: 'semantic-model-remap-stale', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: od16Respond,
+    mock: (method, p) => (method === 'POST' && /\/remap$/.test(p) ? { status: 409, json: { code: 'MODEL_VERSION_STALE', message: 'The semantic model changed since you loaded it; reload and try again' } } : undefined),
+    action: async (p) => { await od16Choose(p); await p.getByRole('button', { name: 'Reload' }).waitFor(); await p.waitForTimeout(500); },
+  },
   // #466 (mocks 08-10 of docs/ux/mocks/semantic-model-suggestions/): Accept all, for every dataset and for one
   { name: 'semantic-model-accept-all', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smAcceptAll(SM466_ALL), action: async (p) => { await p.getByRole('button', { name: /^Accept all \(/ }).click(); await p.waitForTimeout(800); } },
   { name: 'semantic-model-accept-all-dataset', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smAcceptAll(SM466_ORDERS), action: async (p) => { await p.getByRole('button', { name: /^Accept all in this dataset/ }).click(); await p.waitForTimeout(800); } },
@@ -1980,6 +2055,8 @@ const SHOTS = [
   // OD.9 (#577, mock 02): one finding with its impact and treatment steps: a rename, a removed table with a long list
   // of fields, a table that could not be read, and an address whose finding is gone.
   { name: 'ontology-doctor-finding', path: '/ontologies/o-1?section=doctor&finding=f-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
+  // OD.16 (#584): step 1 of that finding opens the remap dialog on the suggested column.
+  { name: 'ontology-doctor-remap', path: '/ontologies/o-1?section=doctor&finding=f-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: (m, p) => od16DoctorRespond(m, p) ?? DOCTOR.diagnosis(m, p), action: async (p) => { await p.getByRole('button', { name: 'Review and apply remap' }).click(); await p.getByRole('region', { name: 'Still to edit by hand' }).waitFor(); await p.waitForTimeout(500); } },
   { name: 'ontology-doctor-finding-table', path: '/ontologies/o-1?section=doctor&finding=f-3', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
   { name: 'ontology-doctor-finding-unreadable', path: '/ontologies/o-1?section=doctor&finding=f-6', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
   { name: 'ontology-doctor-finding-missing', path: '/ontologies/o-1?section=doctor&finding=f-99', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.diagnosis, mock: (m, p) => (/\/findings\/f-99$/.test(p) ? { status: 404, json: { message: 'Finding not found' } } : undefined) },

@@ -1274,6 +1274,7 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 - **What changed in the source** (warehouse findings only): one box per object with its word, Removed, New, Changed, Not visible or Not readable. A single rename candidate is called "likely a rename", always as a suggestion the person confirms.
 - **What it affects, layer by layer**: one row per kind of element (fields, relationships, metrics, concepts, verified queries, stored values) with its count and state in words. Each name links to its own screen, when the reader may open it. The findings this one explains appear as a sentence under the element they are about. A list shows its first 20 entries, then **Show all**.
 - **Recommended treatment**: numbered steps from `treatmentSteps.ts`. Step 1 is the recommended action, with the only filled button. After it come, as the action needs them, proving the relationship again, rebuilding the ontology and a check-up to confirm. **Other options** stand under the steps. A step whose permission the reader lacks says who can do it instead of showing a button.
+- **Review and apply remap** (OD.16; step 1 of a likely rename) opens `RemapFieldDialog` over the finding, with the suggested column chosen and its preview. It stays open after **Apply** with what is left to do, until the person closes it or chooses **Run a check-up** (a quick one, with `ontologies:write`). When several fields read the missing column the button is **Open the dataset**, because two fields cannot be pointed at the same column.
 
 A finding has a new id in every check-up. When one ends while the page is open, the page finds the same finding again and says that it is still there, or that the check-up no longer lists it. It calls the finding treated only when that check-up tested it again (`retested.ts`); otherwise it says which check-up confirms it. An unknown id shows an `EmptyState` with a link back. A grant statement is copied, never shown, because it can name the login of the connection.
 
@@ -1281,6 +1282,10 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 <tr>
 <td align="center"><b>One finding, dark</b><br><img src="ux/screenshots/web-ontology-doctor-finding-desktop-dark.png" width="420" alt="One Doctor finding with its impact and treatment steps, dark"></td>
 <td align="center"><b>One finding, phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-finding-phone-dark.png" width="200" alt="One Doctor finding on a phone, dark"></td>
+</tr>
+<tr>
+<td align="center"><b>Remap from a finding, dark</b><br><img src="ux/screenshots/web-ontology-doctor-remap-desktop-dark.png" width="420" alt="The remap dialog over a Doctor finding, dark"></td>
+<td align="center"><b>Remap from a finding, phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-remap-phone-dark.png" width="200" alt="The remap dialog on a phone, dark"></td>
 </tr>
 </table>
 
@@ -2100,6 +2105,10 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `semantic-model-wizard-tables` | `/semantic-models/new` | desktop, phone | light, dark |
 | `semantic-model-run-view` | `/semantic-models/new` | desktop, phone | light, dark |
 | `semantic-model-datasets` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | light, dark |
+| `semantic-model-remap-row` | `/semantic-models/m-1/datasets?dataset=orders` (full height, with "Change source column" on each field) | desktop, phone | light, dark |
+| `semantic-model-remap` | `/semantic-models/m-1/datasets?dataset=orders` (the remap dialog with its preview) | desktop, phone | light, dark |
+| `semantic-model-remap-applied` | `/semantic-models/m-1/datasets?dataset=orders` (the dialog after the change, with what is left to do) | desktop, phone | light, dark |
+| `semantic-model-remap-stale` | `/semantic-models/m-1/datasets?dataset=orders` (the model changed meanwhile: Reload) | desktop, phone | light, dark |
 | `semantic-model-regenerate` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
 | `semantic-model-drift` | `/semantic-models/m-1` | desktop, phone | light, dark |
 | `semantic-model-proposal` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.status` | desktop, phone | light, dark |
@@ -2157,6 +2166,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `ontology-review-causes` | `/ontologies/o-2?section=review` (the list of causes) | desktop, phone | dark |
 | `ontology-doctor` | `/ontologies/o-1?section=doctor` (findings, full height) | desktop, phone | light, dark |
 | `ontology-doctor-finding` | `/ontologies/o-1?section=doctor&finding=f-1` (one finding: a likely rename, its impact and treatment) | desktop, phone | light, dark |
+| `ontology-doctor-remap` | `/ontologies/o-1?section=doctor&finding=f-1` (the remap dialog opened from step 1) | desktop, phone | dark |
 | `ontology-doctor-finding-table` | `/ontologies/o-1?section=doctor&finding=f-3` (a removed table, with a long list of fields) | desktop, phone | dark |
 | `ontology-doctor-finding-unreadable` | `/ontologies/o-1?section=doctor&finding=f-6` (a table that could not be read) | desktop, phone | dark |
 | `ontology-doctor-finding-missing` | `/ontologies/o-1?section=doctor&finding=f-99` (a finding that is not in the check-up) | desktop, phone | dark |

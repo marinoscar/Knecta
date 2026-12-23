@@ -499,7 +499,7 @@ While a run is live the state is read every 2 seconds, each read after the one b
 
 | Treatment | Button | Goes to | Needs |
 |---|---|---|---|
-| `remap_field` | See impact and treatment (on the finding's page: Open the field) | `?section=doctor&finding=<id>`, and from there the field in the Datasets tab, until the remap dialog exists (OD.16) | none; `semantic_models:write` on the finding's page |
+| `remap_field` | See impact and treatment (on the finding's page: Review and apply remap, or Open the dataset) | `?section=doctor&finding=<id>`, and from there the [remap dialog](#remap-from-a-finding) | none; `semantic_models:write` on the finding's page |
 | `remove_field`, `edit_field` | Open the field | `/semantic-models/:m/datasets?dataset=&field=` | `semantic_models:write` |
 | `remove_dataset` | Open the dataset | `/semantic-models/:m/datasets?dataset=` | `semantic_models:write` |
 | `edit_metric` | Edit &lt;metric&gt; | `/semantic-models/:m/metrics?element=<key>` | `semantic_models:write` |
@@ -561,6 +561,26 @@ A number out of range is marked and blocks saving.
 ### Permissions
 
 Reading and exporting need `ontologies:read`; running, cancelling, acknowledging and changing the schedule need `ontologies:write`. A reader without it sees the whole diagnosis and the history, and no run or acknowledge button.
+
+### Remap from a finding
+
+**Where.** The card in the list keeps **See impact and treatment**. On the finding's page the button is **Review and apply remap**. It looks up the field (`useRemapTreatment.ts`) and opens `RemapFieldDialog` over the page, with the finding's suggested column chosen when the table has it. A field that is gone from the model gives a message and no dialog. On a past check-up (`?run=`) the finding's page links to the field (**Open the field**) instead, so the dialog cannot be opened from it. The same dialog opens from "Change source column" in the Datasets tab of the semantic model.
+
+**Several fields.** When one missing column feeds several fields the button is **Open the dataset**. A column can be used by one field only, so the person decides field by field.
+
+**Before Apply** (a dry run, nothing written). Choosing a column shows the column and type before and after, and a warning when the two types cannot be compared. Then:
+
+- **Still to edit by hand:** metrics whose formula cannot be rewritten safely, computed fields, and verified queries.
+- A line that always shows: "Rejected elements, and new versions still waiting for a decision, keep the old column."
+- **Follows the field:** relationships, rewritten metrics, metrics with the same formula, and business concepts. Relationships and metrics go back to "Not checked".
+
+Each group shows 5 names, then **Show all**. The names of concepts and verified queries need `ontologies:read`; the counts are always shown.
+
+**After Apply** the dialog stays open. It says that each ontology built from the model needs a rebuild, links what is left to edit, and offers **Close** and, when a check-up can be started, **Run a check-up** (a quick one). The finding stays as it was until the next check-up.
+
+A model that changed meanwhile offers **Reload**, and the change is previewed again before it can be applied. The dialog is full screen on a phone.
+
+**Screenshot** added to `scripts/ux-screens/web.mjs`: `ontology-doctor-remap`.
 
 ### Phone
 

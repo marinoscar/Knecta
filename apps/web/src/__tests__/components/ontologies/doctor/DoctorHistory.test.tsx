@@ -256,6 +256,20 @@ describe('A past check-up (?run=)', () => {
     });
   });
 
+  it.each([
+    ['the recommended treatment', 'remap_field', 'remove_field'],
+    ['an alternative', 'remove_field', 'remap_field'],
+  ] as const)('cannot open the remap dialog when the remap is %s', async (_as, first, second) => {
+    const params = { dataset: 'orders', field: 'amount', toColumn: 'total' };
+    api.findings['r-clean'] = [{ ...past[0], treatment: { action: first, params, alternatives: [{ action: second, params }] } }];
+    openDoctor('run=r-clean&finding=p1');
+    await screen.findByRole('article');
+    const links = screen.getAllByRole('link', { name: 'Open the field' });
+    for (const link of links) expect(link).toHaveAttribute('href', '/semantic-models/sm-1/datasets?dataset=orders&field=orders.amount');
+    expect(screen.queryByRole('button', { name: 'Review and apply remap' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('offers no "Run again" and no "Cancel" on a finding of it', async () => {
     api.overview = overview({ previousFailure: { runId: 'x', errorCode: 'timeout', finishedAt: null } });
     const first = openDoctor('run=r-clean&finding=p1');

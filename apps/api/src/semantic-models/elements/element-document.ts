@@ -12,6 +12,7 @@
  *                 on a dataset (`datasets[].metrics`)
  */
 
+import { sourceColumnOf } from './source-columns';
 import { copyKnectaDisplayOnly, datasetLabel, knectaValue, withKnectaInline } from '../agent/osi/knecta-extensions';
 
 export const ELEMENT_KINDS = ['dataset', 'field', 'relationship', 'metric'] as const;
@@ -344,11 +345,13 @@ export function referencesTo(doc: unknown, kind: ElementKind, key: string): stri
     for (const r of relationships) {
       if ((r.from === dataset && inKey(r.from_columns)) || (r.to === dataset && inKey(r.to_columns))) refs.push(r.name);
     }
+    // A formula names the source column, which differs from the field name once the field is remapped (#584)
+    const names = [...new Set([name, sourceColumnOf(at.list[at.index]) ?? name])];
     for (const m of modelMetrics) {
-      if (allExpressions(m).some((e) => mentions(e, `${dataset}.${name}`))) refs.push(m.name);
+      if (allExpressions(m).some((e) => names.some((n) => mentions(e, `${dataset}.${n}`)))) refs.push(m.name);
     }
     for (const m of Array.isArray(ds.metrics) ? ds.metrics.filter(isObj) : []) {
-      if (allExpressions(m).some((e) => mentions(e, name) || mentions(e, `${dataset}.${name}`))) {
+      if (allExpressions(m).some((e) => names.some((n) => mentions(e, n) || mentions(e, `${dataset}.${n}`)))) {
         refs.push(metricKey(m.name, dataset));
       }
     }

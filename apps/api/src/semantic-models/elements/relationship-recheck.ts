@@ -12,6 +12,7 @@ import { knectaValue, setKnectaValues } from '../agent/osi/knecta-extensions';
 import type { RelationshipProof } from '../agent/relationships/prove-relationship';
 import { hasNameEvidence, ProposedRelationship, RelationshipOrigin, splitSource } from '../agent/relationships/relationship-proposals';
 import type { CandidateSource } from '../agent/types/relationship-candidate';
+import { sourceColumnsOf } from './source-columns';
 
 type Obj = Record<string, any>;
 
@@ -40,14 +41,16 @@ export function proofOrigin(rowOrigin: string, fragment: Obj): { origin: Relatio
   return { origin: 'inferred', ...(candidateSource ? { candidateSource } : {}) };
 }
 
-/** A stored relationship fragment as a relationship to prove. */
+/** A stored relationship fragment as a relationship to prove, on the source columns of the fields it names. */
 export function proposalFromFragment(key: string, rowOrigin: string, fragment: Obj, datasets: OSIDataset[]): ProposedRelationship {
   const from = typeof fragment.from === 'string' ? fragment.from : '';
   const to = typeof fragment.to === 'string' ? fragment.to : '';
-  const fromColumns = strings(fragment.from_columns);
-  const toColumns = strings(fragment.to_columns);
-  const fromSource = splitSource(datasets.find((d) => d.name === from)?.source ?? from);
-  const toSource = splitSource(datasets.find((d) => d.name === to)?.source ?? to);
+  const fromDataset = datasets.find((d) => d.name === from);
+  const toDataset = datasets.find((d) => d.name === to);
+  const fromColumns = sourceColumnsOf(fromDataset, strings(fragment.from_columns));
+  const toColumns = sourceColumnsOf(toDataset, strings(fragment.to_columns));
+  const fromSource = splitSource(fromDataset?.source ?? from);
+  const toSource = splitSource(toDataset?.source ?? to);
   const { origin, candidateSource } = proofOrigin(rowOrigin, fragment);
   return {
     id: 'recheck',

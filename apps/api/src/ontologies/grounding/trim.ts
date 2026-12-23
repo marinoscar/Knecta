@@ -5,6 +5,7 @@
  */
 import * as yaml from 'js-yaml';
 import type { ContextPackTrimming } from './grounding.types';
+import { sourceColumnOf } from '../../semantic-models/elements/source-columns';
 
 /** Rough token estimate used for budgeting: about four characters per token. */
 export const CHARS_PER_TOKEN = 4;
@@ -21,8 +22,9 @@ function columnNames(value: unknown): string[] {
 }
 
 /**
- * Trim one dataset's YAML to the fields in `keep` plus its primary key,
- * unique keys and time fields. Returns null when the YAML cannot be parsed
+ * Trim one dataset's YAML to the fields in `keep` (by field name, or by source
+ * column as join columns are given) plus its primary key, unique keys and time
+ * fields. Returns null when the YAML cannot be parsed
  * or nothing would be removed.
  */
 export function trimDatasetYaml(datasetYaml: string, keep: Iterable<string>): string | null {
@@ -38,12 +40,13 @@ export function trimDatasetYaml(datasetYaml: string, keep: Iterable<string>): st
   for (const k of columnNames(doc.primary_key)) keepSet.add(k.toLowerCase());
   for (const k of columnNames(doc.unique_keys)) keepSet.add(k.toLowerCase());
 
+  const keeps = (name: unknown) => typeof name === 'string' && keepSet.has(name.toLowerCase());
   const fields: any[] = doc.fields;
   const kept = fields.filter(
     (f) =>
       f &&
       typeof f === 'object' &&
-      ((typeof f.name === 'string' && keepSet.has(f.name.toLowerCase())) || f.dimension?.is_time === true),
+      (keeps(f.name) || keeps(sourceColumnOf(f)) || f.dimension?.is_time === true),
   );
   if (kept.length === fields.length) return null;
 

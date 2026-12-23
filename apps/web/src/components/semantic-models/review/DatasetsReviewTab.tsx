@@ -22,6 +22,11 @@
  * have no synonyms" opens the bulk suggestion dialog. N is counted from the
  * model document (`synonymCoverage`), so it is current after every write.
  *
+ * OD.16 (#584): with `semantic_models:write`, the row of a field that reads a
+ * plain column has "Change source column", which opens `RemapFieldDialog`.
+ * The open field panel has it too; beside the panel the table is too narrow
+ * for the extra column, so the rows drop it.
+ *
  * SMS.7 (#494): "Reopen" on an accepted or rejected dataset (here) or field
  * (in the panel) puts it back to "needs review" with `If-Match`.
  */
@@ -33,6 +38,7 @@ import {
   Button,
   Card,
   CardActionArea,
+  CardActions,
   CardContent,
   Chip,
   Drawer,
@@ -45,10 +51,12 @@ import {
   Paper,
   Snackbar,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import useMediaQuery from '@mui/material/useMediaQuery';
+import { visuallyHidden } from '@mui/utils';
 import {
   ArrowBack as BackIcon,
   AutoAwesome as SuggestIcon,
@@ -59,6 +67,7 @@ import {
   HourglassEmpty as WaitingIcon,
   Replay as RetryIcon,
   Search as SearchIcon,
+  SwapHoriz as RemapIcon,
   TableChartOutlined as DatasetIcon,
 } from '@mui/icons-material';
 import {
@@ -83,7 +92,8 @@ import { useModelContextInfo } from '../context/modelContextInfo';
 import { synonymCoverage } from './synonymCoverage';
 import { MAX_BULK_SYNONYM_FIELDS } from '../../../services/semanticModelBulkSynonyms';
 import { FieldPanel } from './FieldPanel';
-import { datasetDomain, findDataset, isKeyField } from './datasetDocument';
+import { datasetDomain, fieldSourceColumn, findDataset, findField, isKeyField } from './datasetDocument';
+import { RemapFieldDialog } from '../RemapFieldDialog';
 import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
 import type { RegenerationTarget } from '../regeneration/RegenerateDialog';
 
@@ -191,6 +201,8 @@ export function DatasetsReviewTab({
   const [synonymContext, setSynonymContext] = useState<string | null>(null);
   const [synonymContextOpen, setSynonymContextOpen] = useState(false);
   const [synonymAskAgain, setSynonymAskAgain] = useState(0);
+  /** OD.16: the field whose source column is being changed. */
+  const [remapping, setRemapping] = useState<{ field: ModelElement; column: string } | null>(null);
   const contextInfo = useModelContextInfo();
   const dirty = useRef(false);
   const dsRequest = useRef(0);
@@ -392,6 +404,13 @@ export function DatasetsReviewTab({
     }
   };
 
+  /** The column a field can be moved from; null when it cannot (no permission, rejected, or computed). */
+  const remapColumn = (f: ModelElement) => (canWrite && f.inModel ? fieldSourceColumn(findField(document, f.key)) : null);
+  const openRemap = async (field: ModelElement, column: string) => {
+    if (!(await guard())) return;
+    setRemapping({ field, column });
+  };
+
   const datasetFragment = datasetKey ? findDataset(document, datasetKey) : null;
   const fieldColumns: Column<ModelElement>[] = [
     {
@@ -435,35 +454,74 @@ export function DatasetsReviewTab({
         </Box>
       ),
     },
+    ...(canWrite && !(isWide && selectedField)
+      ? [
+          {
+            key: 'remap',
+            header: (
+              <Box component="span" sx={visuallyHidden}>
+                Change source column
+              </Box>
+            ),
+            width: 44,
+            render: (f: ModelElement) => {
+              const column = remapColumn(f);
+              return column === null ? null : (
+                <Tooltip title="Change source column">
+                  <IconButton aria-label={`Change source column of ${f.name}`} onClick={() => void openRemap(f, column)} sx={{ width: 44, height: 44, my: -0.75, mx: -1 }}>
+                    <RemapIcon fontSize="small" />
+                  </IconButton>
+                </Tooltip>
+              );
+            },
+          },
+        ]
+      : []),
   ];
 
-  const renderFieldCard = (f: ModelElement) => (
-    <Card variant="outlined" sx={{ borderColor: selectedField?.key === f.key ? 'primary.main' : undefined }}>
-      <CardActionArea onClick={() => void openField(f)} aria-label={`Open ${f.key}`} sx={{ minHeight: 44 }}>
-        <CardContent sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
-          <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, alignItems: 'flex-start' }}>
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, alignItems: 'center', minWidth: 0 }}>
-              <CodeText>{f.name}</CodeText>
-              {isKeyField(datasetFragment, f.name) && <Chip size="small" color="info" variant="outlined" label="Key" />}
-              {f.summary.isTime && <Chip size="small" color="info" variant="outlined" label="Time" />}
+  const renderFieldCard = (f: ModelElement) => {
+    const column = remapColumn(f);
+    return (
+      <Card variant="outlined" sx={{ borderColor: selectedField?.key === f.key ? 'primary.main' : undefined }}>
+        <CardActionArea onClick={() => void openField(f)} aria-label={`Open ${f.key}`} sx={{ minHeight: 44 }}>
+          <CardContent sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, alignItems: 'flex-start' }}>
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, alignItems: 'center', minWidth: 0 }}>
+                <CodeText>{f.name}</CodeText>
+                {isKeyField(datasetFragment, f.name) && <Chip size="small" color="info" variant="outlined" label="Key" />}
+                {f.summary.isTime && <Chip size="small" color="info" variant="outlined" label="Time" />}
+              </Box>
+              <ReviewStatusChip reviewStatus={f.reviewStatus} checkStatus={f.checkStatus} />
             </Box>
-            <ReviewStatusChip reviewStatus={f.reviewStatus} checkStatus={f.checkStatus} />
-          </Box>
-          {f.regeneratedProposal && (
-            <Box>
-              <ProposalChip />
-            </Box>
-          )}
-          <Typography variant="caption" color="text.secondary">
-            {f.summary.dataType ?? 'Datatype not recorded'}
-          </Typography>
-          <Typography variant="body2" color={f.summary.description ? 'text.primary' : 'text.secondary'}>
-            {f.summary.description ?? 'No description'}
-          </Typography>
-        </CardContent>
-      </CardActionArea>
-    </Card>
-  );
+            {f.regeneratedProposal && (
+              <Box>
+                <ProposalChip />
+              </Box>
+            )}
+            <Typography variant="caption" color="text.secondary">
+              {f.summary.dataType ?? 'Datatype not recorded'}
+            </Typography>
+            <Typography variant="body2" color={f.summary.description ? 'text.primary' : 'text.secondary'}>
+              {f.summary.description ?? 'No description'}
+            </Typography>
+          </CardContent>
+        </CardActionArea>
+        {column !== null && (
+          <CardActions sx={{ pt: 0 }}>
+            <Button
+              size="small"
+              startIcon={<RemapIcon aria-hidden />}
+              aria-label={`Change source column of ${f.name}`}
+              onClick={() => void openRemap(f, column)}
+              sx={{ minHeight: 44 }}
+            >
+              Change source column
+            </Button>
+          </CardActions>
+        )}
+      </Card>
+    );
+  };
 
   // ---------------------------------------------------------------- columns
 
@@ -718,6 +776,7 @@ export function DatasetsReviewTab({
     <EmptyState Icon={DatasetIcon} title="Choose a dataset" body="Its description, keys and fields appear here." />
   );
 
+  const panelColumn = selectedField ? remapColumn(selectedField) : null;
   const panel = selectedField ? (
     <FieldPanel
       modelId={modelId}
@@ -732,6 +791,7 @@ export function DatasetsReviewTab({
       }}
       onClose={() => void closePanel()}
       onDirtyChange={setDirty}
+      onRemap={panelColumn !== null ? () => void openRemap(selectedField, panelColumn) : undefined}
       headingId={panelHeadingId}
     />
   ) : null;
@@ -785,6 +845,22 @@ export function DatasetsReviewTab({
           onReload={() => {
             setEditingDataset(false);
             onReload();
+          }}
+        />
+      )}
+
+      {remapping && (
+        <RemapFieldDialog
+          open
+          modelId={modelId}
+          elementId={remapping.field.id}
+          fieldLabel={remapping.field.key}
+          currentColumn={remapping.column}
+          onClose={() => setRemapping(null)}
+          // The dialog stays open with what is left to do, so no toast
+          onApplied={() => {
+            setReloadKey((k) => k + 1);
+            onChanged();
           }}
         />
       )}
