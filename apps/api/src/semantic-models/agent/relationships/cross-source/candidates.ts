@@ -211,7 +211,7 @@ export function proposalOf(c: CrossSourceCandidate, id: string, datasets: OSIDat
     toTable: t.table,
     origin: c.origin,
     ...(c.source ? { candidateSource: c.source } : {}),
-    // As a recheck will see it: `id` and `id` of two systems is no evidence
+    // As a recheck will see it
     nameEvidence: hasNameEvidence({ origin: c.origin, fromColumns, toColumns, toTable: t.table }),
   };
 }

@@ -204,11 +204,13 @@ export function decoyResult(ratio: number, containments: readonly number[]): Rel
   };
 }
 
+/** Share of the integers between the lowest and the highest value that the column holds. */
+export const integerDensity = (x: IntegerRangeCounts): number => (x.span > 0 ? round4(x.distinct / x.span) : 0);
+
 /** Whether both sides are small ranges filled with integers, where containment proves nothing. */
-export function denseIntegerResult(from: IntegerRangeCounts, to: IntegerRangeCounts): RelationshipProofEvidence['denseIntegers'] {
-  const density = (x: IntegerRangeCounts) => (x.span > 0 ? round4(x.distinct / x.span) : 0);
-  const isDense = (x: IntegerRangeCounts) => x.span > 0 && x.span <= DENSE_MAX_SPAN && density(x) >= DENSE_MIN_DENSITY;
-  return { status: isDense(from) && isDense(to) ? 'dense' : 'not_dense', fromDensity: density(from), toDensity: density(to) };
+function denseIntegerResult(from: IntegerRangeCounts, to: IntegerRangeCounts): RelationshipProofEvidence['denseIntegers'] {
+  const isDense = (x: IntegerRangeCounts) => x.span > 0 && x.span <= DENSE_MAX_SPAN && integerDensity(x) >= DENSE_MIN_DENSITY;
+  return { status: isDense(from) && isDense(to) ? 'dense' : 'not_dense', fromDensity: integerDensity(from), toDensity: integerDensity(to) };
 }
 
 /** Why a join that matches is still not proven, or null. `supported`: a declared key, the names or a person's link speak for it. */

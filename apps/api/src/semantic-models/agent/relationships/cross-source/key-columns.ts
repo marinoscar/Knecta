@@ -2,6 +2,7 @@
  * Which columns can be keys across sources, and what is changed in their
  * values before they are compared (#645, design record section 12.3). Pure.
  */
+import type { ColumnInfo } from '../../../../connections/drivers/driver.interface';
 import type { KeyColumn, KeyColumnKind } from '../../../../discovery/key-read-sql';
 import { typeFamily } from '../prove-relationship';
 
@@ -19,6 +20,18 @@ export function keyColumnKind(dataType: string | null | undefined): KeyColumnKin
     default:
       return null;
   }
+}
+
+/**
+ * Whether a column of the catalog holds integers only: an integer type or a
+ * decimal with scale 0, such as the NUMBER(38,0) that Snowflake lists as
+ * `NUMBER`. A decimal without a scale can hold fractions and is not one.
+ */
+export function isIntegerColumn(column: Pick<ColumnInfo, 'dataType'> & Partial<Pick<ColumnInfo, 'nativeType' | 'numericScale'>>): boolean {
+  const family = typeFamily(column.dataType);
+  if (family !== 'decimal' || FLOAT.test(column.dataType.trim())) return family === 'integer';
+  // The data lake drivers keep DECIMAL(18,0) as the native type only
+  return column.numericScale != null ? Number(column.numericScale) === 0 : typeFamily(column.nativeType) === 'integer';
 }
 
 export const isNumberKind = (kind: KeyColumnKind): boolean => kind !== 'text';

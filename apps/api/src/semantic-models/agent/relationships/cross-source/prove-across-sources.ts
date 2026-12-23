@@ -11,7 +11,9 @@
  *
  * The measures after that, and every threshold, are those of the proof inside
  * one source (`prove-relationship.ts`); the unit is the distinct sampled key,
- * not the row. A check that cannot run makes the outcome `inconclusive`, never
+ * not the row. Integers that match by chance (`chanceMatch`) are judged apart:
+ * names do not speak for such a key, and such a decoy column does not speak
+ * against one. A check that cannot run makes the outcome `inconclusive`, never
  * `passed`.
  *
  * Key values stay in this function: evidence holds counts, ratios and codes,
@@ -19,6 +21,7 @@
  */
 import { createHash } from 'crypto';
 import { TableSession, withLockedTables } from '../../../../connections/drivers/duckdb-tables';
+import type { ColumnInfo } from '../../../../connections/drivers/driver.interface';
 import { KeyColumn, KeyReadRequest, KeyReadResult, KeyTable, MAX_HASHES_PER_READ } from '../../../../discovery/key-read-sql';
 import type { IntegerRangeCounts, RelationshipProofRequest, UniquenessCounts } from '../../../../discovery/relationship-proof-sql';
 import { withSourceColumns } from '../../../elements/source-columns';
@@ -38,7 +41,7 @@ import {
   containmentFailure,
   declaredUnique,
   decoyResult,
-  denseIntegerResult,
+  integerDensity,
   pickDecoys,
   proofErrorReason,
   round4,
@@ -47,14 +50,14 @@ import {
   withProofTimeout,
 } from '../prove-relationship';
 import type { ProposedRelationship, RelationshipCardinality } from '../relationship-proposals';
-import { KeyCoercion, isNumberKind, keyCoercions, keyColumnKind } from './key-columns';
+import { KeyCoercion, isIntegerColumn, isNumberKind, keyCoercions, keyColumnKind } from './key-columns';
 
 /** Fewest distinct sampled keys that say anything. */
 export const MIN_SAMPLED_KEYS = 20;
 
 export type CrossSourceReasonCode = ProofReasonCode | 'sample_too_small' | 'unsupported_type' | 'duckdb_failed' | 'unknown_source';
 
-type SharedEvidence = 'origin' | 'candidateSource' | 'nameEvidence' | 'columns' | 'uniqueness' | 'fromUnique' | 'decoys' | 'denseIntegers' | 'warehouseQueries' | 'ms';
+type SharedEvidence = 'origin' | 'candidateSource' | 'nameEvidence' | 'columns' | 'uniqueness' | 'fromUnique' | 'denseIntegers' | 'warehouseQueries' | 'ms';
 
 /** Counts, ratios and codes: never a key value. */
 export interface CrossSourceProofEvidence extends Pick<RelationshipProofEvidence, SharedEvidence> {
@@ -68,17 +71,21 @@ export interface CrossSourceProofEvidence extends Pick<RelationshipProofEvidence
   matchedKeys: number | null;
   matchRate: number | null;
   coercions: KeyCoercion[];
+  /** `denseLeftOut`: decoy columns left out because the density of their integers explains their match. */
+  decoys: RelationshipProofEvidence['decoys'] & { denseLeftOut?: number };
   /** Match rate with leading zeros removed: a hint on a failed proof, never applied. */
   zeroPaddingMatchRate?: number;
 }
 
 export type CrossSourceProof = RelationshipProof<CrossSourceProofEvidence, CrossSourceReasonCode>;
 
+type LiveColumn = Pick<ColumnInfo, 'name' | 'dataType'> & Partial<Pick<ColumnInfo, 'nativeType' | 'numericScale'>>;
+
 /** The discovery calls of the proof (`DiscoveryService`). */
 export interface CrossSourceProofRunner extends ProofRunner {
   readKeys(connectionId: string, database: string, request: KeyReadRequest): Promise<{ data: KeyReadResult }>;
-  /** Types of columns whose document records none. */
-  listColumns(connectionId: string, database: string, schema: string, table: string): Promise<{ data: { name: string; dataType: string }[] }>;
+  /** Types of columns whose document records none, and the scale of decimals. */
+  listColumns(connectionId: string, database: string, schema: string, table: string): Promise<{ data: LiveColumn[] }>;
 }
 
 export interface CrossSourceProofOptions {
@@ -106,6 +113,17 @@ class ProofStopped extends Error {
   constructor(readonly reason: CrossSourceReasonCode) {
     super(reason);
   }
+}
+
+/**
+ * Whether the matches can be chance. Any integer in the range of an integer
+ * key matches it as often as the range is filled, so a match rate has to beat
+ * that share like a decoy column. Serial ids of two systems never do, whatever
+ * their names and however many rows they have.
+ */
+export function chanceMatch(matchRate: number, to: IntegerRangeCounts): CrossSourceProofEvidence['denseIntegers'] {
+  const toDensity = integerDensity(to);
+  return { status: round4(matchRate - toDensity) < DECOY_MARGIN ? 'dense' : 'not_dense', toDensity };
 }
 
 const lc = (s: string) => s.trim().toLowerCase();
@@ -225,15 +243,20 @@ export async function proveAcrossSources(
   const to = sideOf(r.to, at.to, { schema: r.toSchema, table: r.toTable, columns: r.toColumns });
   if (!from || !to || r.fromColumns.length === 0 || r.fromColumns.length !== r.toColumns.length) return finish('failed', 'column_missing');
 
+  const catalog = new Map<Side, LiveColumn[]>();
+  const liveColumn = async (side: Side, column: string): Promise<LiveColumn | undefined> => {
+    let live = catalog.get(side);
+    if (!live) {
+      live = await statement<LiveColumn[]>(side.at, () => runner.listColumns(side.at.connectionId, side.at.database, side.schema, side.table));
+      catalog.set(side, live);
+    }
+    return live.find((l) => lc(l.name) === lc(column));
+  };
+
   /** The key columns of a side with their kinds; an unknown type is looked up in the catalog. */
   const keyTableOf = async (side: Side): Promise<KeyTable> => {
     const types = side.columns.map((c) => columnTypeOf(side.profile, side.dataset, c));
-    if (types.includes(null)) {
-      const live = await statement<{ name: string; dataType: string }[]>(side.at, () =>
-        runner.listColumns(side.at.connectionId, side.at.database, side.schema, side.table),
-      );
-      side.columns.forEach((c, i) => (types[i] ??= live.find((l) => lc(l.name) === lc(c))?.dataType ?? null));
-    }
+    for (const [i, c] of side.columns.entries()) types[i] ??= (await liveColumn(side, c))?.dataType ?? null;
     const columns = side.columns.map((name, i) => ({ name, kind: keyColumnKind(types[i]) }));
     if (columns.some((c) => c.kind === null)) throw new ProofStopped('unsupported_type');
     return { schema: side.schema, table: side.table, columns: columns as KeyColumn[] };
@@ -250,6 +273,15 @@ export async function proveAcrossSources(
     const u = await count<UniquenessCounts>(side, { kind: 'uniqueness', schema: side.schema, table: side.table, columns: side.columns });
     return { status: u.rows > 0 && u.rows === u.distinct ? 'unique' : 'not_unique', keyRows: u.rows, keyDistinct: u.distinct };
   };
+
+  /** Whether a column holds integers only. Recorded types leave out the scale of a decimal, so the catalog tells it. */
+  const holdsIntegers = async (side: Side, { name, kind }: KeyColumn): Promise<boolean> => {
+    if (kind !== 'decimal') return kind === 'integer';
+    const live = await liveColumn(side, name);
+    return live !== undefined && isIntegerColumn(live);
+  };
+  const chanceOf = async (side: Side, column: string, share: number) =>
+    chanceMatch(share, await count<IntegerRangeCounts>(side, { kind: 'integer_range', schema: side.schema, table: side.table, column }));
 
   try {
     const [fromKey, toKey] = [await keyTableOf(from), await keyTableOf(to)];
@@ -292,30 +324,40 @@ export async function proveAcrossSources(
       if (decoys.length === 0) {
         evidence.decoys = { ...evidence.decoys, status: 'skipped', reason: 'no_decoy_columns' };
       } else {
-        const shares: number[] = [];
+        let rivals: { column: KeyColumn; share: number }[] = [];
         for (const name of decoys) {
-          const kind = keyColumnKind(columnTypeOf(to.profile, to.dataset, name))!;
-          shares.push((await countKeys(to, { ...toKey, columns: [{ name, kind }] }, hashes)) / sampled.length);
+          const column = { name, kind: keyColumnKind(columnTypeOf(to.profile, to.dataset, name))! };
+          rivals.push({ column, share: (await countKeys(to, { ...toKey, columns: [column] }, hashes)) / sampled.length });
         }
-        evidence.decoys = decoyResult(rate, shares);
+        // A surrogate id holds any number in its range, so its match says nothing about the key.
+        // Its range is read only while it would decide the outcome.
+        for (const rival of [...rivals]) {
+          if (decoyResult(rate, [rival.share]).status !== 'failed') continue;
+          if (!(await holdsIntegers(to, rival.column)) || (await chanceOf(to, rival.column.name, rival.share)).status !== 'dense') break;
+          rivals = rivals.filter((d) => d !== rival);
+        }
+        evidence.decoys = {
+          ...(rivals.length > 0 ? decoyResult(rate, rivals.map((d) => d.share)) : { ...evidence.decoys, status: 'skipped' as const, reason: 'no_decoy_columns' as const }),
+          ...(rivals.length < decoys.length ? { denseLeftOut: decoys.length - rivals.length } : {}),
+        };
         if (evidence.decoys.status === 'failed') return await failed('no_better_than_chance');
       }
     }
 
     // 3. The counts that each source gives for itself
     evidence.uniqueness = await isUnique(to);
-    if (isComposite || [...fromKey.columns, ...toKey.columns].some((c) => c.kind !== 'integer')) {
-      evidence.denseIntegers = { status: 'not_applicable' };
-    } else {
-      const range = (side: Side) =>
-        count<IntegerRangeCounts>(side, { kind: 'integer_range', schema: side.schema, table: side.table, column: side.columns[0] });
-      evidence.denseIntegers = denseIntegerResult(await range(from), await range(to));
-    }
+    evidence.denseIntegers =
+      !isComposite && (await holdsIntegers(to, toKey.columns[0])) ? await chanceOf(to, to.columns[0], rate) : { status: 'not_applicable' };
     evidence.fromUnique = (await isUnique(from)).status !== 'not_unique';
 
     const cardinality: RelationshipCardinality = evidence.fromUnique ? 'one_to_one' : 'many_to_one';
-    const isSupported = r.origin === 'declared' || r.nameEvidence || r.candidateSource === 'context_link';
-    const unproven = unprovenReason(evidence, evidence.uniqueness.status !== 'not_unique', isSupported);
+    const isUniqueTarget = evidence.uniqueness.status !== 'not_unique';
+    const isLinked = r.candidateSource === 'context_link';
+    // Two systems give the same names to unrelated serial ids: only a person can tell that they are one key
+    const unproven =
+      isUniqueTarget && evidence.denseIntegers.status === 'dense' && !isLinked
+        ? 'dense_integer_keys'
+        : unprovenReason(evidence, isUniqueTarget, r.origin === 'declared' || r.nameEvidence || isLinked);
     return unproven ? finish('inconclusive', unproven, cardinality) : finish('passed', undefined, cardinality);
   } catch (error) {
     signal?.throwIfAborted();
