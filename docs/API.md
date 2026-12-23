@@ -2991,6 +2991,101 @@ Read slices for screens that must never load the whole layer, served from the Ne
 
 ---
 
+### Ontology Doctor
+
+Check-ups of an ontology against its warehouse, semantic model, business ontology and verified queries. Specification: [`docs/specs/ONTOLOGY-DOCTOR.md`](specs/ONTOLOGY-DOCTOR.md) (finding codes, verdict, run lifecycle). A check-up changes nothing but its own report and makes no model call. Findings hold ids, names, codes and counts, never a data value, question text or SQL.
+
+All routes are under `/ontologies/{id}/doctor`. Responses use the usual `{ data }` envelope; dates are ISO strings.
+
+**Run summary** (`latest`, list items and single run):
+```json
+{
+  "id": "uuid", "tier": "quick", "trigger": "manual", "status": "completed",
+  "verdict": "needs_treatment",
+  "counts": { "breaking": 1, "degraded": 0, "inconclusive": 0, "info": 2 },
+  "layers": [{ "layer": "warehouse", "status": "issues", "checked": 4, "openFindings": { "breaking": 1, "degraded": 0, "inconclusive": 0, "info": 2 } }],
+  "errorCode": null,
+  "startedBy": { "id": "uuid", "name": "Lucia Herrera" },
+  "createdAt": "2026-12-22T06:00:00.000Z", "startedAt": "2026-12-22T06:00:00.000Z",
+  "finishedAt": "2026-12-22T06:00:04.000Z", "durationMs": 4000,
+  "affectedConcepts": 1
+}
+```
+`status` is `queued`, `running`, `completed`, `failed` or `cancelled`. `verdict` is `healthy`, `needs_attention`, `needs_treatment`, or `null` for a run without a result. `errorCode` of a failed run is `timeout`, `interrupted`, `model_unreadable` or `internal_error`. A layer may carry `notes` (codes such as `types_not_compared:3`).
+
+#### GET /ontologies/{id}/doctor
+**Permission:** `ontologies:read`
+
+**Response (200):** `{ enabled, latest, previousFailure, live }`. `latest` is the latest completed run or `null`. `previousFailure` is `{ runId, errorCode, finishedAt }` when the newest ended run failed, else `null`. `live` is `{ runId, tier, trigger, status, progress, startedAt }` for the queued or running run, else `null`. `progress` is `{ stage, done, total }` or `null` before the first stage.
+
+#### POST /ontologies/{id}/doctor/runs
+Start a check-up in the background. **Permission:** `ontologies:write`
+
+**Request Body (optional):** `{ "tier": "quick" }` (default `quick`).
+
+**Response (202):** `{ "runId": "uuid", "status": "queued" }`. Poll the run until it is `completed`, `failed` or `cancelled`.
+
+**Error Cases:** 400 `TIER_NOT_AVAILABLE` (`tier: "full"`), 403 `DOCTOR_DISABLED` or missing permission, 404 ontology not found, 409 `DOCTOR_RUNNING` or `ONTOLOGY_BUILDING`.
+
+#### GET /ontologies/{id}/doctor/runs
+**Permission:** `ontologies:read`. Query: `page` (default 1), `pageSize` (default 50, at most 100).
+
+**Response (200):** `{ items, total, page, pageSize }`, run summaries, newest first. 404 ontology not found.
+
+#### GET /ontologies/{id}/doctor/runs/{runId}
+**Permission:** `ontologies:read`. The run summary plus `progress` (`null` once ended). 404 run not found.
+
+#### POST /ontologies/{id}/doctor/runs/{runId}/cancel
+**Permission:** `ontologies:write`
+
+**Response (202):** `{ "runId": "uuid", "status": "cancelling" }`. The run ends `cancelled` and keeps no findings.
+
+**Error Cases:** 404 run not found, 409 `DOCTOR_NOT_LIVE`.
+
+#### GET /ontologies/{id}/doctor/runs/{runId}/findings
+**Permission:** `ontologies:read`
+
+**Query:**
+
+| Parameter | Values |
+|-----------|--------|
+| `severity` | `breaking`, `degraded`, `inconclusive`, `info`; repeated or comma-separated |
+| `layer` | `warehouse`, `semantic_model`, `business_ontology`, `verified_queries` |
+| `concept` | A business concept name, or `~whole` for findings of no concept |
+| `page`, `pageSize` | Default 1 and 50, `pageSize` at most 100 |
+
+**Response (200):** `{ items, total, page, pageSize, counts, groups }`. `items` are the findings that no other finding explains, ordered by severity, first concept (none last) and subject key, each with `foldedCount`. `counts` is for the whole run, whatever the filters. `groups` is `[{ concept, domain, count }]` under the `severity` and `layer` filters (`concept: null` is the whole ontology; a finding of two concepts counts in both).
+
+```json
+{
+  "id": "uuid", "fingerprint": "<64 hex>", "code": "column_removed", "severity": "breaking", "layer": "warehouse",
+  "subject": { "kind": "column", "key": "customers.region_code", "dataset": "customers", "field": "region_code", "source": "public.customers" },
+  "concepts": ["Customer"],
+  "affects": { "fields": [{ "kind": "field", "key": "customers.region_code", "name": "region_code" }], "relationships": [], "metrics": [], "concepts": [], "verifiedQueries": [], "valueIndexFields": [] },
+  "evidence": { "fields": ["region_code"], "storedType": "text", "renameCandidates": ["region_cd"] },
+  "causedBy": null,
+  "treatment": {
+    "action": "remap_field", "params": { "dataset": "customers", "field": "region_code", "toColumn": "region_cd" },
+    "alternatives": [{ "action": "remove_field", "params": { "dataset": "customers", "field": "region_code" } }]
+  },
+  "firstSeenAt": "2026-12-22T06:00:04.000Z",
+  "acknowledged": null,
+  "carriedFromRunId": null, "carriedFromCheckedAt": null,
+  "foldedCount": 2
+}
+```
+
+`treatment` is the recommended action; Knecta does not apply it. The grant statement of `grant_read_access` names the connection's user or role only for a caller with `connections:read`; others get the placeholder `<role>` ([specification](specs/ONTOLOGY-DOCTOR.md#4-finding-catalogue)).
+
+404 run not found.
+
+#### GET /ontologies/{id}/doctor/runs/{runId}/findings/{findingId}
+**Permission:** `ontologies:read`
+
+**Response (200):** the finding, plus `folded` (the findings it explains), `domain` (of its first concept) and `resolved`: `{ verifiedQueries: [{ id, question }], concepts: [{ name, domain }] }`, read at request time; what was deleted since is left out. 404 run or finding not found.
+
+---
+
 ### Data Agent
 
 Full behaviour: [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md). All routes are under `/api/data-agent`.
@@ -4216,6 +4311,11 @@ Audit: `auth.password_sign_in_switched` (`enabled`, `previous`), when the value 
 | `DOMAIN_UNCHANGED` | 400 | `domains/rename` with the same name twice |
 | `LLM_NOT_CONFIGURED` | 409 | `domains/suggest` needs a model call and no LLM provider is configured |
 | `RATE_LIMITED` | 429 | More than 10 domain suggestions a minute by one user; `details.retryAfterSeconds` |
+| `TIER_NOT_AVAILABLE` | 400 | Ontology Doctor: the full examination is not available |
+| `DOCTOR_DISABLED` | 403 | `ontologyDoctor.enabled` is off in the system settings |
+| `ONTOLOGY_BUILDING` | 409 | The ontology is being built (check-up start, ontology delete) |
+| `DOCTOR_RUNNING` | 409 | A check-up of the ontology is already queued or running |
+| `DOCTOR_NOT_LIVE` | 409 | The check-up has already ended (cancel) |
 
 ---
 

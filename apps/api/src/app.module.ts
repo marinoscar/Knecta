@@ -26,6 +26,7 @@ import { LoggerModule } from './common/logger/logger.module';
 import { TestAuthModule } from './test-auth/test-auth.module';
 import { SemanticModelsModule } from './semantic-models/semantic-models.module';
 import { OntologiesModule } from './ontologies/ontologies.module';
+import { OntologyDoctorModule } from './ontologies/doctor/ontology-doctor.module';
 import { DataAgentModule } from './data-agent/data-agent.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { OAuthModule } from './oauth/oauth.module';
@@ -81,6 +82,7 @@ import configuration from './config/configuration';
     SandboxModule,
     SemanticModelsModule,
     OntologiesModule,
+    OntologyDoctorModule,
     DataAgentModule,
     NotificationsModule,
     OAuthModule,

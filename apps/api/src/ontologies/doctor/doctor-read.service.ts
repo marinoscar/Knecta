@@ -1,0 +1,316 @@
+/**
+ * Reads of the Ontology Doctor (OD.6, #574): the overview, the runs and their
+ * findings. Nothing here writes. A verified query's question text is resolved
+ * for the finding detail only; it is not stored in a finding and never logged.
+ */
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma, type OntologyDoctorFinding } from '@prisma/client';
+import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { PrismaService } from '../../prisma/prisma.service';
+import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import { LIVE_RUN_STATUSES, isLiveRun, type DoctorProgress, type DoctorRunErrorCode, type DoctorRunStatus, type DoctorTrigger } from './doctor-run.types';
+import type { DoctorFinding, DoctorTier, Treatment } from './doctor.types';
+import { WHOLE_ONTOLOGY, type DoctorFindingsQuery } from './dto/doctor.dto';
+import type { GrantConnection } from './grant-statements';
+import { withGrantRole } from './treatments';
+import { DOCTOR_SEVERITIES, emptyCounts, type DoctorCounts, type DoctorLayerResult, type DoctorVerdict } from './verdict';
+
+export interface DoctorRunSummary {
+  id: string;
+  tier: DoctorTier;
+  trigger: DoctorTrigger;
+  status: DoctorRunStatus;
+  verdict: DoctorVerdict | null;
+  counts: DoctorCounts;
+  layers: DoctorLayerResult[];
+  errorCode: DoctorRunErrorCode | null;
+  startedBy: { id: string; name: string } | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  durationMs: number | null;
+  affectedConcepts: number;
+}
+
+export interface DoctorOverview {
+  enabled: boolean;
+  /** The latest completed run. */
+  latest: DoctorRunSummary | null;
+  /** The newest ended run, when it failed after `latest`. */
+  previousFailure: { runId: string; errorCode: DoctorRunErrorCode | null; finishedAt: string | null } | null;
+  live: {
+    runId: string;
+    tier: DoctorTier;
+    trigger: DoctorTrigger;
+    status: DoctorRunStatus;
+    progress: DoctorProgress | null;
+    startedAt: string | null;
+  } | null;
+}
+
+export interface FindingView extends DoctorFinding {
+  /** How many findings are folded under this one. */
+  foldedCount: number;
+}
+
+export interface FindingPage {
+  items: FindingView[];
+  total: number;
+  page: number;
+  pageSize: number;
+  /** Of the whole run, whatever the filters. */
+  counts: DoctorCounts;
+  /** Under the severity and layer filters; a finding of two concepts counts in both. */
+  groups: { concept: string | null; domain: string | null; count: number }[];
+}
+
+export interface FindingDetail extends FindingView {
+  folded: FindingView[];
+  /** Domain of the first concept it belongs to. */
+  domain: string | null;
+  resolved: { verifiedQueries: { id: string; question: string }[]; concepts: { name: string; domain: string | null }[] };
+}
+
+/** Who reads the findings: what a treatment may show depends on it. */
+export interface FindingReader {
+  permissions: readonly string[];
+}
+
+const RUN_INCLUDE = { startedByUser: { select: { id: true, displayName: true, providerDisplayName: true, email: true } } } as const;
+type RunRow = Prisma.OntologyDoctorRunGetPayload<{ include: typeof RUN_INCLUDE }>;
+
+const iso = (value: Date | null): string | null => value?.toISOString() ?? null;
+
+function countsView(stored: Prisma.JsonValue): DoctorCounts {
+  const counts = emptyCounts();
+  const from = (stored ?? {}) as Partial<Record<string, number>>;
+  for (const severity of DOCTOR_SEVERITIES) counts[severity] = from[severity] ?? 0;
+  return counts;
+}
+
+/** Null before the first stage, and on a run that has ended. */
+function progressView(run: { status: string; progress: Prisma.JsonValue }): DoctorProgress | null {
+  const p = run.progress as Partial<DoctorProgress> | null;
+  if (!isLiveRun(run.status) || !p?.stage) return null;
+  return { stage: p.stage, done: p.done ?? 0, total: p.total ?? 0 };
+}
+
+function runView(run: RunRow): DoctorRunSummary {
+  const user = run.startedByUser;
+  return {
+    id: run.id,
+    tier: run.tier,
+    trigger: run.trigger,
+    status: run.status,
+    verdict: run.verdict,
+    counts: countsView(run.counts),
+    layers: (run.layers ?? []) as unknown as DoctorLayerResult[],
+    errorCode: run.errorCode as DoctorRunErrorCode | null,
+    startedBy: user ? { id: user.id, name: user.displayName || user.providerDisplayName || user.email } : null,
+    createdAt: run.createdAt.toISOString(),
+    startedAt: iso(run.startedAt),
+    finishedAt: iso(run.finishedAt),
+    durationMs: run.durationMs,
+    affectedConcepts: (run.counts as { affectedConcepts?: number } | null)?.affectedConcepts ?? 0,
+  };
+}
+
+/**
+ * The stored treatment as the reader may see it: a grant statement keeps its
+ * role placeholder unless `connection` is given. Every findings route goes
+ * through here.
+ */
+function treatmentView(stored: Prisma.JsonValue, connection: GrantConnection | null): Treatment {
+  const treatment = stored as unknown as Treatment;
+  return connection ? withGrantRole(treatment, connection) : treatment;
+}
+
+function findingView(row: OntologyDoctorFinding, foldedCount: number, connection: GrantConnection | null): FindingView {
+  return {
+    id: row.id,
+    fingerprint: row.fingerprint,
+    code: row.code as FindingView['code'],
+    severity: row.severity as FindingView['severity'],
+    layer: row.layer as FindingView['layer'],
+    subject: row.subject as unknown as FindingView['subject'],
+    concepts: row.concepts,
+    affects: row.affects as unknown as FindingView['affects'],
+    evidence: row.evidence as FindingView['evidence'],
+    causedBy: row.causedBy,
+    carriedFromRunId: row.carriedFromRunId,
+    carriedFromCheckedAt: iso(row.carriedFromCheckedAt),
+    treatment: treatmentView(row.treatment, connection),
+    firstSeenAt: row.firstSeenAt.toISOString(),
+    acknowledged: null,
+    foldedCount,
+  };
+}
+
+/** Sorts by severity, the worst first. */
+const SEVERITY_RANK = Prisma.sql`array_position(${[...DOCTOR_SEVERITIES]}::text[], f.severity::text)`;
+
+@Injectable()
+export class DoctorReadService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly systemSettings: SystemSettingsService,
+  ) {}
+
+  async getOverview(ontologyId: string): Promise<DoctorOverview> {
+    await this.requireOntology(ontologyId);
+    const newest = { createdAt: 'desc' } as const;
+    const [settings, latest, ended, live] = await Promise.all([
+      this.systemSettings.getSettings(),
+      this.prisma.ontologyDoctorRun.findFirst({ where: { ontologyId, status: 'completed' }, orderBy: newest, include: RUN_INCLUDE }),
+      this.prisma.ontologyDoctorRun.findFirst({ where: { ontologyId, status: { notIn: [...LIVE_RUN_STATUSES] } }, orderBy: newest }),
+      this.prisma.ontologyDoctorRun.findFirst({ where: { ontologyId, status: { in: [...LIVE_RUN_STATUSES] } }, orderBy: newest }),
+    ]);
+    return {
+      enabled: settings.ontologyDoctor.enabled,
+      latest: latest ? runView(latest) : null,
+      previousFailure:
+        ended?.status === 'failed'
+          ? { runId: ended.id, errorCode: ended.errorCode as DoctorRunErrorCode | null, finishedAt: iso(ended.finishedAt) }
+          : null,
+      live: live
+        ? { runId: live.id, tier: live.tier, trigger: live.trigger, status: live.status, progress: progressView(live), startedAt: iso(live.startedAt) }
+        : null,
+    };
+  }
+
+  async listRuns(ontologyId: string, { page, pageSize }: { page: number; pageSize: number }) {
+    await this.requireOntology(ontologyId);
+    const [rows, total] = await Promise.all([
+      this.prisma.ontologyDoctorRun.findMany({
+        where: { ontologyId },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+        include: RUN_INCLUDE,
+      }),
+      this.prisma.ontologyDoctorRun.count({ where: { ontologyId } }),
+    ]);
+    return { items: rows.map(runView), total, page, pageSize };
+  }
+
+  async getRun(ontologyId: string, runId: string): Promise<DoctorRunSummary & { progress: DoctorProgress | null }> {
+    const run = await this.prisma.ontologyDoctorRun.findFirst({ where: { id: runId, ontologyId }, include: RUN_INCLUDE });
+    if (!run) throw new NotFoundException(`Doctor run with ID ${runId} not found`);
+    return { ...runView(run), progress: progressView(run) };
+  }
+
+  /** The findings that stand on their own, a page at a time. */
+  async listFindings(ontologyId: string, runId: string, query: DoctorFindingsQuery, reader: FindingReader): Promise<FindingPage> {
+    const { severity, layer, concept, page, pageSize } = query;
+    const run = await this.requireRun(ontologyId, runId);
+
+    const conditions = [Prisma.sql`f.run_id = ${runId}::uuid`, Prisma.sql`f.caused_by IS NULL`];
+    if (severity?.length) conditions.push(Prisma.sql`f.severity = ANY(${severity}::text[])`);
+    if (layer) conditions.push(Prisma.sql`f.layer = ${layer}`);
+    const inGroups = Prisma.join(conditions, ' AND ');
+    if (concept === WHOLE_ONTOLOGY) conditions.push(Prisma.sql`cardinality(f.concepts) = 0`);
+    else if (concept !== undefined) conditions.push(Prisma.sql`${concept} = ANY(f.concepts)`);
+    const listed = Prisma.join(conditions, ' AND ');
+
+    const [ids, totals, groups] = await Promise.all([
+      this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+        SELECT f.id FROM ontology_doctor_findings f WHERE ${listed}
+        ORDER BY ${SEVERITY_RANK}, f.concepts[1] NULLS LAST, f.subject->>'key', f.code, f.id
+        LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`),
+      this.prisma.$queryRaw<{ total: number }[]>(Prisma.sql`SELECT count(*)::int AS total FROM ontology_doctor_findings f WHERE ${listed}`),
+      this.prisma.$queryRaw<FindingPage['groups']>(Prisma.sql`
+        SELECT g.concept, c.domain, g.count
+        FROM (
+          SELECT u.concept, count(*)::int AS count, min(${SEVERITY_RANK}) AS worst
+          FROM ontology_doctor_findings f LEFT JOIN LATERAL unnest(f.concepts) AS u(concept) ON true
+          WHERE ${inGroups} GROUP BY u.concept
+        ) g
+        LEFT JOIN ontology_concepts c ON c.ontology_id = ${ontologyId}::uuid AND c.name = g.concept
+        ORDER BY g.worst, g.concept NULLS LAST`),
+    ]);
+    return {
+      items: await this.findingsById(runId, ids.map((r) => r.id), reader),
+      total: totals[0]?.total ?? 0,
+      page,
+      pageSize,
+      counts: countsView(run.counts),
+      groups,
+    };
+  }
+
+  async getFinding(ontologyId: string, runId: string, findingId: string, reader: FindingReader): Promise<FindingDetail> {
+    await this.requireRun(ontologyId, runId);
+    const [finding] = await this.findingsById(runId, [findingId], reader);
+    if (!finding) throw new NotFoundException(`Finding with ID ${findingId} not found`);
+    const foldedIds = await this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+      SELECT f.id FROM ontology_doctor_findings f
+      WHERE f.run_id = ${runId}::uuid AND f.caused_by = ${finding.fingerprint}
+      ORDER BY ${SEVERITY_RANK}, f.concepts[1] NULLS LAST, f.subject->>'key', f.code, f.id`);
+    const folded = await this.findingsById(runId, foldedIds.map((r) => r.id), reader);
+
+    const subjects = [finding, ...folded].map((f) => f.subject);
+    const queryIds = new Set([
+      ...finding.affects.verifiedQueries.map((r) => r.key),
+      ...subjects.filter((s) => s.kind === 'verified_query').map((s) => s.key),
+    ]);
+    const conceptNames = new Set([...finding.concepts, ...finding.affects.concepts.map((r) => r.key)]);
+    const [verifiedQueries, concepts] = await Promise.all([
+      this.prisma.dataAgentVerifiedQuery.findMany({
+        where: { ontologyId, id: { in: [...queryIds] } },
+        select: { id: true, question: true },
+        orderBy: [{ question: 'asc' }, { id: 'asc' }],
+      }),
+      this.prisma.ontologyConcept.findMany({
+        where: { ontologyId, name: { in: [...conceptNames] } },
+        select: { name: true, domain: true },
+        orderBy: { name: 'asc' },
+      }),
+    ]);
+    const domain = concepts.find((c) => c.name === finding.concepts[0])?.domain ?? null;
+    return { ...finding, folded, domain, resolved: { verifiedQueries, concepts } };
+  }
+
+  /** In the order of `ids`; an id of another run is left out. */
+  private async findingsById(runId: string, ids: string[], reader: FindingReader): Promise<FindingView[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.prisma.ontologyDoctorFinding.findMany({ where: { runId, id: { in: ids } } });
+    const folded = await this.prisma.ontologyDoctorFinding.groupBy({
+      by: ['causedBy'],
+      where: { runId, causedBy: { in: rows.map((r) => r.fingerprint) } },
+      _count: { _all: true },
+    });
+    const foldedCount = new Map(folded.map((g) => [g.causedBy, g._count._all]));
+    const connection = await this.grantConnection(rows, reader);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    return ids.flatMap((id) => {
+      const row = byId.get(id);
+      return row ? [findingView(row, foldedCount.get(row.fingerprint) ?? 0, connection)] : [];
+    });
+  }
+
+  /** The connection whose user or role a grant statement names; null without `connections:read`, or when no finding has such a statement. */
+  private async grantConnection(rows: OntologyDoctorFinding[], reader: FindingReader): Promise<GrantConnection | null> {
+    if (!reader.permissions.includes(PERMISSIONS.CONNECTIONS_READ)) return null;
+    const row = rows.find((r) => (r.treatment as unknown as Treatment).action === 'grant_read_access');
+    if (!row) return null;
+    const ontology = await this.prisma.ontology.findUnique({
+      where: { id: row.ontologyId },
+      select: { semanticModel: { select: { connection: { select: { dbType: true, username: true, options: true } } } } },
+    });
+    if (!ontology) return null;
+    const { dbType, username, options } = ontology.semanticModel.connection;
+    const role = (options as { role?: unknown } | null)?.role;
+    return { dbType, userName: username, role: typeof role === 'string' ? role : null };
+  }
+
+  private async requireOntology(ontologyId: string): Promise<void> {
+    const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true } });
+    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+  }
+
+  private async requireRun(ontologyId: string, runId: string) {
+    const run = await this.prisma.ontologyDoctorRun.findFirst({ where: { id: runId, ontologyId }, select: { counts: true } });
+    if (!run) throw new NotFoundException(`Doctor run with ID ${runId} not found`);
+    return run;
+  }
+}
