@@ -22,7 +22,7 @@ async function findings(vary: (w: Warehouse) => void, input: DependencyInput = d
     ...runWarehouseChecks({ model: input.model, catalog, index, renameSuggestion: true }).findings,
     ...runModelChecks({ model: input.model, catalog, index, elements: [] }).findings,
   ];
-  return prepareFindings({ findings: raw, firstSeen: new Map(), now: CREATED });
+  return prepareFindings({ findings: raw, firstSeen: new Map(), now: CREATED, treatment: null });
 }
 
 function service(rows: unknown[], run: unknown = { id: 'run-1', createdAt: CREATED, finishedAt: FINISHED }) {
