@@ -428,7 +428,12 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
       expect(lineTotal.affects.metrics.map((r: any) => r.key)).toContain('gross_margin');
       expect(storeId.affects.relationships.map((r: any) => r.key)).toContain('orders_to_stores');
       expect(storeId.affects.verifiedQueries.map((r: any) => r.key)).toEqual([query.id]);
-      expect(storeId.treatment).toEqual({ action: 'none', params: {}, alternatives: [] });
+      const storeIdParams = { dataset: 'orders', field: 'store_id', dependents: expect.stringMatching(/^[1-9]\d*$/) };
+      expect(storeId.treatment).toEqual({
+        action: 'remap_field',
+        params: { ...storeIdParams, toColumn: 'shop_id' },
+        alternatives: [{ action: 'remove_field', params: storeIdParams }],
+      });
       expect(storeId.acknowledged).toBeNull();
       expect(page.counts).toEqual(counts({ breaking: 2 }));
 
