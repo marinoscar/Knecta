@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dataset from a query: tested</title>
+<link rel="stylesheet" href="mocks.css">
+</head>
+<body>
+<div id="root"></div>
+<script src="shared.js"></script>
+<script src="query.js"></script>
+<script>
+// Static design mock with invented people and data. Not application code.
+const tab = (t, on) => `<div class="${on ? 'on' : ''}">${t}</div>`;
+const dlg = `<div class="dlg w2">
+  ${qHead('Step 1 of 2 · write or ask for the query, test it, then describe the dataset', stChip('ok', 'Test passed'))}
+  <div class="edbody" style="border-top:1px solid #3a475f">
+    <div class="row sp">${steps(0)}<span class="row" style="gap:8px"><span class="small muted">Reads from</span>${conn('Shop warehouse', 'PostgreSQL')}<span class="btn sm o" style="height:30px">${ic('add','s')}Connection</span></span></div>
+    <div>${qBar(false)}${sqlBox(Q1)}</div>
+    <div>
+      <div class="row sp" style="border-bottom:1px solid #3a475f"><div class="ptabs" style="border:0">${tab('Result · first 50 rows', 1)}${tab('Checks · 4 of 4')}${tab('Columns · 7')}</div>
+        <span class="row small" style="gap:14px;color:var(--muted)"><span><b style="color:var(--text)">1,284</b> rows</span><span><b style="color:var(--text)">7</b> columns</span><span><b style="color:var(--text)">0.4 s</b></span>${RO}</span></div>
+      <div class="ft" style="margin-top:12px"><table>
+        <tr>${cols.map(([c, t]) => `<th><span class="mono" style="color:var(--text);font-size:12.5px">${c}</span><div class="xs" style="font-weight:400">${t}</div></th>`).join('')}</tr>
+        ${people.map((r) => `<tr>${r.map((v, i) => `<td style="height:40px;font-size:13px;${i === 0 || i === 4 ? 'font-family:JetBrains Mono;font-size:12.5px' : ''}">${v}</td>`).join('')}</tr>`).join('')}
+        <tr><td colspan="7" class="small muted" style="height:38px">45 more rows · scroll to see them</td></tr>
+      </table></div>
+      <div class="small muted" style="margin-top:10px;display:flex;gap:8px;align-items:center">${ic('info','s')}<span>The rows are shown to you only. Knecta does not store or log them, and AI never sees them.</span></div>
+    </div>
+  </div>
+  ${qFoot(`${ic('ok','s')}<span>The query runs and only reads. Each column becomes a field in the next step.</span>`, 'ok')}
+</div>`;
+render(frame('03', 'Step 1, “Test query”: the first rows, the row count and the time; the checks and the columns are on the other tabs',
+  datasetsPage(`<div class="scrim" style="padding-top:36px">${dlg}</div>`), '', 'min-height:1160px'));
+</script>
+</body>
+</html>

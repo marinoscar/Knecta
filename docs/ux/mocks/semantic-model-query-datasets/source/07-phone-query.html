@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dataset from a query: phone</title>
+<link rel="stylesheet" href="mocks.css">
+</head>
+<body>
+<div id="root"></div>
+<script src="shared.js"></script>
+<script src="query.js"></script>
+<script>
+// Static design mock with invented people and data. Not application code.
+const body = `<div class="pfull">
+  <div class="pbar" style="border-color:#3a475f"><div class="row" style="gap:2px"><span class="iconbtn" style="width:48px;height:48px;color:var(--text)">${ic('close')}</span><b style="font-size:18px;font-weight:600">New dataset</b></div>
+    <span class="btn sm cu" style="height:44px;margin-right:8px">${ic('spark','s')}Ask AI</span></div>
+  <div class="body" style="gap:12px">
+    <div class="row sp">${steps(0)}${RO}</div>
+    <div class="small muted">Shop warehouse · PostgreSQL · one SELECT</div>
+    <div><b style="font-size:14px;display:block;margin-bottom:8px">Query *</b><div style="overflow:hidden">${sqlBox(Q1, 11.5)}</div></div>
+    <div><div class="row sp" style="margin-bottom:4px"><b style="font-size:14px">Result · first 50 rows</b><span class="small muted">1,284 rows · 0.4 s</span></div>
+      ${people.slice(0,2).map((r) => `<div style="border-top:1px solid rgba(56,69,96,.8);padding:9px 0"><div class="row sp"><b style="font-size:14px">${r[1]}</b><span class="mono small muted">${r[0]}</span></div><div class="small muted" style="margin-top:2px">${r[3]} · ${r[4]} · ${r[5]}</div></div>`).join('')}</div>
+  </div>
+  <div class="pfoot">
+    <div class="row sp small" style="padding:0 2px 2px"><span class="row" style="gap:6px;color:var(--success);font-weight:500">${ic('ok','s')}Test passed · only reads</span><a>See the checks</a></div>
+    <span class="btn p full">Continue to the dataset${ic('right')}</span>
+    <span class="btn o full">${ic('play')}Test query</span>
+  </div>
+</div>`;
+render(frame('07', 'Phone (390 px): the query step is full-screen; “Ask AI” opens as a sheet', body, 'phone', 'height:884px'));
+</script>
+</body>
+</html>
