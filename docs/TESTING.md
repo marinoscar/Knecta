@@ -610,7 +610,6 @@ render(
 - The Docker layer cache has one scope per image (`api`, `web`). Only pushes to `main` write it; pull requests read it. `deploy.yml` uses the same scopes.
 - A pull-request run is cancelled by a newer push. A run on `main` is never cancelled.
 - The number of web shards is set only by the `shard` list of the `web` job's matrix; the job name and the command read the count from it.
-- In "Password Sign-in End to End", the Chromium download is cached on the Playwright version; only its system packages are installed on every run.
 - "CI Result" is the single check to require in branch protection. A job skipped by the path filter counts as passed.
 
 Run one shard locally:

@@ -274,29 +274,10 @@ jobs:
         env:
           AUTH_E2E_IT: '1'
 
-      - name: Install the Playwright runner
-        id: playwright
+      - name: Install the Playwright runner and Chromium
         run: |
           npm install --no-audit --no-fund
-          echo "version=$(npx playwright --version | tr -dc '0-9.')" >> "$GITHUB_OUTPUT"
-        working-directory: tests/e2e
-
-      # The browser download is cached on the Playwright version; the system
-      # packages it needs are installed on every run (they are not cacheable).
-      - name: Restore the Chromium download
-        id: browser-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-
-      - name: Install Chromium
-        if: steps.browser-cache.outputs.cache-hit != 'true'
-        run: npx playwright install chromium
-        working-directory: tests/e2e
-
-      - name: Install the system packages Chromium needs
-        run: npx playwright install-deps chromium
+          npx playwright install --with-deps chromium
         working-directory: tests/e2e
 
       - name: Browser end-to-end test (headful, virtual display)
