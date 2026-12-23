@@ -44,6 +44,12 @@ export type SnowflakeStatement = {
 /** Statement timeout for agent SQL, in seconds. */
 export const SNOWFLAKE_STATEMENT_TIMEOUT_SECONDS = 30;
 
+/** The `comment` column of a SHOW row as a property to spread; none when empty. */
+function commentOf(row: Record<string, unknown>): { comment?: string } {
+  const comment = row['comment'];
+  return typeof comment === 'string' && comment.trim() !== '' ? { comment } : {};
+}
+
 export class SnowflakeDriver implements DiscoveryDriver {
   // ==========================================
   // Private helpers
@@ -306,6 +312,7 @@ export class SnowflakeDriver implements DiscoveryDriver {
         database,
         type: 'TABLE',
         rowCountEstimate: row['rows'] != null ? Number(row['rows']) : undefined,
+        ...commentOf(row),
       }));
       const views: TableInfo[] = viewRows.map((row) => ({
         name: row['name'] as string,
@@ -313,6 +320,7 @@ export class SnowflakeDriver implements DiscoveryDriver {
         database,
         type: 'VIEW',
         rowCountEstimate: undefined,
+        ...commentOf(row),
       }));
 
       // Plain comparison, not locale-aware. The sort is stable, so a table

@@ -289,8 +289,8 @@ jobs:
 
       # Semantic model authoring (epic #618) on the same servers. The story of
       # test/semantic-model-authoring.e2e.spec.ts builds its ontology here:
-      # with CI set it never skips the steps that need Neo4j. The two other
-      # specs are the epic's opt-in PostgreSQL specs.
+      # with CI set it never skips the steps that need Neo4j. The other specs
+      # are opt-in PostgreSQL specs: two of the epic, and the catalog (#640).
       - name: Run the semantic model authoring specs
         run: >-
           npx jest --config ./test/jest.config.js -w 1
@@ -298,12 +298,14 @@ jobs:
           'semantic-model-element-authoring\.pg'
           'semantic-model-authoring-tables\.pg'
           'semantic-model-sources.*\.pg'
+          'catalog-listing\.pg'
         working-directory: apps/api
         env:
           SEMANTIC_AUTHORING_IT: '1'
           ELEMENT_AUTHORING_IT: '1'
           # The tables spec drops and creates two schemas in this database
           SMA_TABLES_IT_DATABASE: postgres
+          CATALOG_IT_DATABASE: postgres
           POSTGRES_HOST: 127.0.0.1
           POSTGRES_PORT: '5432'
           POSTGRES_USER: postgres

@@ -227,6 +227,27 @@ describe('SnowflakeDriver.listTables', () => {
     ]);
   });
 
+  it('gives the comment of a table or view, and none when it is empty (#640)', async () => {
+    showRows(
+      [
+        { name: 'A', comment: 'Orders of the shop' },
+        { name: 'B', comment: '' },
+        { name: 'C', comment: '   ' },
+        { name: 'D', comment: null },
+      ],
+      [{ name: 'E', comment: 'A view' }],
+    );
+    const result = await new SnowflakeDriver().listTables(params, 'DB', 'PUBLIC');
+    expect(result.map((t) => [t.name, t.comment])).toEqual([
+      ['A', 'Orders of the shop'],
+      ['B', undefined],
+      ['C', undefined],
+      ['D', undefined],
+      ['E', 'A view'],
+    ]);
+    expect(result.filter((t) => 'comment' in t).map((t) => t.name)).toEqual(['A', 'E']);
+  });
+
   it('falls back to the requested schema when a row has no schema_name', async () => {
     showRows([{ name: 'T' }], [{ name: 'V', schema_name: null }]);
     const result = await new SnowflakeDriver().listTables(params, 'DB', 'Sales');

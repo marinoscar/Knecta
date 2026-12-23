@@ -14,6 +14,7 @@ import { encrypt, decrypt, getEncryptionKey } from '../common/utils/encryption.u
 import { getDriver, supportsDiscovery, ConnectionParams } from './drivers';
 import { assertConnectionNotInUse, removeConnection } from './connection-removal';
 import { WarehouseConnectionPool } from './pool/warehouse-connection-pool.service';
+import { CatalogListingCache } from './catalog-cache/catalog-listing-cache.service';
 
 /** A blank text is no value (null); undefined leaves a stored value alone. */
 function blankToNull(value: string | null | undefined): string | null | undefined {
@@ -29,6 +30,7 @@ export class ConnectionsService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     @Optional() private readonly warehousePool?: WarehouseConnectionPool,
+    @Optional() private readonly catalogCache?: CatalogListingCache,
   ) {
     this.encryptionKey = getEncryptionKey();
   }
@@ -179,6 +181,7 @@ export class ConnectionsService {
       data: updateData,
     });
 
+    this.catalogCache?.evict(id);
     // Pooled sessions hold the old parameters and credential: close them.
     await this.warehousePool?.evict(id);
 
@@ -218,6 +221,7 @@ export class ConnectionsService {
     }
 
     await removeConnection(this.prisma, id);
+    this.catalogCache?.evict(id);
     await this.warehousePool?.evict(id);
 
     // Create audit event
