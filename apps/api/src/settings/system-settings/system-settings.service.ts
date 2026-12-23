@@ -18,7 +18,9 @@ import {
   resolveBenchmarksSettings,
   resolveAuthSettings,
   resolveSemanticModelSettings,
+  resolveOntologyDoctorSettings,
   mergeGuardSettings,
+  mergeOntologyDoctorSettings,
   mergeSemanticModelSettings,
 } from '../../common/schemas/settings.schema';
 
@@ -100,6 +102,7 @@ export class SystemSettingsService {
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
       auth: resolveAuthSettings(value.auth),
       semanticModel: resolveSemanticModelSettings(value.semanticModel),
+      ontologyDoctor: resolveOntologyDoctorSettings(value.ontologyDoctor),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -178,6 +181,7 @@ export class SystemSettingsService {
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
       auth: resolveAuthSettings(value.auth),
       semanticModel: resolveSemanticModelSettings(value.semanticModel),
+      ontologyDoctor: resolveOntologyDoctorSettings(value.ontologyDoctor),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -324,6 +328,13 @@ export class SystemSettingsService {
       merged.semanticModel = current.semanticModel;
     }
 
+    // Ontology Doctor block (OD.2): merged per sub-block
+    if (dto.ontologyDoctor) {
+      merged.ontologyDoctor = mergeOntologyDoctorSettings(current.ontologyDoctor, dto.ontologyDoctor);
+    } else if (current.ontologyDoctor) {
+      merged.ontologyDoctor = current.ontologyDoctor;
+    }
+
     // Validate merged result
     const validated = systemSettingsSchema.parse(merged);
 
@@ -362,6 +373,7 @@ export class SystemSettingsService {
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
       auth: resolveAuthSettings(value.auth),
       semanticModel: resolveSemanticModelSettings(value.semanticModel),
+      ontologyDoctor: resolveOntologyDoctorSettings(value.ontologyDoctor),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
