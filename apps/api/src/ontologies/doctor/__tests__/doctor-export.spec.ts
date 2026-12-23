@@ -1,0 +1,654 @@
+/**
+ * OD.12 (#580, epic #565): the export of a diagnosis. Pure: the allow-list,
+ * the JSON Schema, the Markdown and the file name.
+ */
+import Ajv2020 from 'ajv/dist/2020';
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import { DoctorPipeline } from '../doctor-pipeline.service';
+import type { DoctorInputs } from '../doctor-inputs.service';
+import { DOCTOR_REPORT_SCHEMA, reportFilename, toReportJson, toReportMarkdown, type DoctorReportRun } from '../doctor-export';
+import {
+  DOCTOR_LAYERS,
+  FINDING_CATALOGUE,
+  emptyAffects,
+  type DoctorEvidence,
+  type DoctorFinding,
+  type DoctorFindingCode,
+  type TreatmentAction,
+  type TreatmentOption,
+} from '../doctor.types';
+import { prepareFindings } from '../prepare-findings';
+import { countAffectedConcepts, countFindings, emptyCounts, hasUnreportedGap, layerResults, verdictOf } from '../verdict';
+import { doctorFixture } from './doctor-fixture';
+import { catalogReader, dropColumn, warehouseOf } from './fake-warehouse';
+
+const SCHEMA_FILE = join(__dirname, '../../../../../../docs/specs/schemas/doctor-report-v1.schema.json');
+const validate = new Ajv2020({ strict: false, allErrors: true }).compile(JSON.parse(readFileSync(SCHEMA_FILE, 'utf8')));
+
+/** Validation problems of a report as it would be written; [] when it is valid. */
+const problems = (report: unknown) => (validate(JSON.parse(JSON.stringify(report))) ? [] : validate.errors);
+
+/** Planted wherever it must not leave. Lower case with underscores, so that it also looks like a code. */
+const MARKER = 'zz_marker_must_not_leave';
+
+const CODES = Object.keys(FINDING_CATALOGUE) as DoctorFindingCode[];
+const QUERY_ID = '11111111-1111-4111-8111-111111111111';
+const AT = '2026-12-20T08:30:05.000Z';
+const ONTOLOGY = { id: '99999999-9999-4999-8999-999999999999', name: 'Commercial operations' };
+
+const run = (over: Partial<DoctorReportRun> = {}): DoctorReportRun => ({
+  id: '22222222-2222-4222-8222-222222222222',
+  tier: 'quick',
+  trigger: 'manual',
+  verdict: 'needs_treatment',
+  counts: { breaking: 1, degraded: 0, inconclusive: 0, info: 0 },
+  layers: DOCTOR_LAYERS.map((layer) => ({ layer, status: 'ok' as const, checked: 3, openFindings: emptyCounts() })),
+  finishedAt: AT,
+  durationMs: 4200,
+  affectedConcepts: 1,
+  ...over,
+});
+
+let serial = 0;
+function finding(code: DoctorFindingCode, over: Partial<DoctorFinding> = {}): DoctorFinding {
+  serial += 1;
+  const n = String(serial).padStart(12, '0');
+  return {
+    id: `00000000-0000-4000-8000-${n}`,
+    fingerprint: `fingerprint-${n}`,
+    code,
+    // A code this version does not know has no entry
+    severity: FINDING_CATALOGUE[code]?.defaultSeverity ?? 'info',
+    layer: FINDING_CATALOGUE[code]?.layer ?? 'warehouse',
+    subject: { kind: 'column', key: 'customers.region_code', dataset: 'customers', field: 'region_code' },
+    concepts: ['Customer'],
+    affects: emptyAffects(),
+    evidence: {},
+    causedBy: null,
+    carriedFromRunId: null,
+    carriedFromCheckedAt: null,
+    treatment: { action: 'none', params: {}, alternatives: [] },
+    firstSeenAt: AT,
+    acknowledged: null,
+    ...over,
+  };
+}
+
+/** Every evidence key the export knows, with a value of the right shape. */
+const EVIDENCE_SAMPLE: DoctorEvidence = {
+  reason: 'timeout',
+  datasets: ['customers'],
+  existenceConfirmed: true,
+  fields: ['region_code'],
+  storedType: 'numeric(12,2)',
+  liveType: 'timestamp(3) without time zone',
+  change: 'breaking',
+  renameCandidates: ['region_id'],
+  partial: true,
+  count: 2,
+  hiddenColumns: ['email'],
+  tables: ['crm.leads'],
+  columns: ['segment'],
+  truncated: false,
+  pointers: ['/semantic_model/0/datasets/1'],
+  missing: ['orders.amount'],
+  missingDatasets: ['orders'],
+  missingFields: ['customers.region_code'],
+  part: 'physical',
+  expected: 5,
+  actual: 4,
+  labels: ['Dataset', 'RELATES_TO'],
+  Dataset_expected: 5,
+  Dataset_actual: 4,
+  RELATES_TO_expected: 2,
+  RELATES_TO_actual: 1,
+  missingTables: ['crm.customers'],
+  missingColumns: ['crm.customers.region_code'],
+  fromRows: 100,
+  fromDistinct: 20,
+  matchedDistinct: 18,
+  orphanRows: 4,
+  orphanPercent: 4.5,
+  toKeyRows: 30,
+  toKeyDistinct: 30,
+  otherColumnMatchPercent: 80,
+  comparedAsText: true,
+  engineCode: '42P01',
+  portableFormRuns: false,
+  notChecked: 7,
+};
+
+const PARAMS_SAMPLE: TreatmentOption['params'] = {
+  dataset: 'customers',
+  datasets: ['customers', 'orders'],
+  field: 'region_code',
+  fields: ['region_code'],
+  dependents: '6',
+  toColumn: 'region_id',
+  metric: 'Revenue by region',
+  relationship: 'customers_to_sales_regions',
+  tables: ['crm.leads'],
+  concept: 'Customer',
+  concepts: ['Customer'],
+  queryId: QUERY_ID,
+  source: 'warehouse.crm.customers',
+  statement: 'GRANT USAGE ON SCHEMA "crm" TO <role>;\nGRANT SELECT ON "crm"."customers" TO <role>;',
+  hiddenColumns: ['email'],
+};
+
+const ACTIONS: Record<TreatmentAction, true> = {
+  remap_field: true,
+  remove_field: true,
+  remove_dataset: true,
+  edit_field: true,
+  edit_metric: true,
+  edit_model: true,
+  regenerate_datasets: true,
+  add_tables: true,
+  review_relationship: true,
+  rebuild_ontology: true,
+  open_concept_mapping: true,
+  edit_verified_query: true,
+  revalidate_verified_query: true,
+  refresh_value_index: true,
+  grant_read_access: true,
+  test_connection: true,
+  open_model_validation: true,
+  rerun_checkup: true,
+  none: true,
+};
+
+const report = (findings: DoctorFinding[], over: Partial<DoctorReportRun> = {}, ontology = ONTOLOGY) =>
+  toReportJson(run(over), findings, ontology);
+const markdown = (findings: DoctorFinding[], over: Partial<DoctorReportRun> = {}, ontology = ONTOLOGY) =>
+  toReportMarkdown(run(over), findings, ontology);
+
+/** Both exports as text. */
+const both = (findings: DoctorFinding[], over: Partial<DoctorReportRun> = {}) =>
+  `${JSON.stringify(report(findings, over))}\n${markdown(findings, over)}`;
+
+describe('doctor report allow-list', () => {
+  const planted: DoctorEvidence = {
+    [MARKER]: MARKER,
+    sql: MARKER,
+    question: MARKER,
+    expression: MARKER,
+    description: MARKER,
+    value: MARKER,
+    sampleValues: [MARKER],
+    message: MARKER,
+    // Validator messages
+    issues: [`Metric x: unknown column ${MARKER}`],
+    messages: [MARKER],
+  };
+
+  it.each(CODES)('%s exports no evidence key it does not know', (code) => {
+    const out = both([finding(code, { evidence: planted })]);
+    expect(out).not.toContain('zz_marker');
+    expect(report([finding(code, { evidence: planted })]).findings[0].evidence).toEqual({});
+  });
+
+  it.each(CODES)('%s drops a wrongly shaped value of a key it does know', (code) => {
+    // Free text in the place of a code, a count, a flag, a type name, a pointer or a label
+    const free = `'${MARKER}' is wrong`;
+    const evidence: DoctorEvidence = {
+      reason: free,
+      change: free,
+      part: free,
+      engineCode: free,
+      storedType: `enum('${MARKER}','b')`,
+      liveType: `ENUM('a', '${MARKER}')`,
+      pointers: [`/semantic_model/0 ${free}`],
+      labels: [MARKER],
+      count: free,
+      notChecked: free,
+      orphanRows: free,
+      partial: free,
+      existenceConfirmed: free,
+    };
+    expect(both([finding(code, { evidence })])).not.toContain('zz_marker');
+  });
+
+  it.each(['metric_unresolved', 'computed_field_unresolved', 'metric_dry_run_inconclusive', 'model_rule_broken'] as const)(
+    '%s keeps the code of a reason and drops its detail',
+    (code) => {
+      const f = finding(code, { evidence: { reason: `parse_error: near "${MARKER}"` } });
+      expect(report([f]).findings[0].evidence).toEqual({ reason: 'parse_error' });
+      expect(markdown([f])).not.toContain('zz_marker');
+    },
+  );
+
+  it('keeps every plain type name and drops one that lists its values', () => {
+    const typed = (storedType: string) =>
+      report([finding('column_type_changed', { evidence: { storedType } })]).findings[0].evidence.storedType;
+    for (const type of ['integer', 'numeric(12,2)', 'timestamp(3) without time zone', 'text[]', 'character varying(40)']) {
+      expect(typed(type)).toBe(type);
+    }
+    expect(typed(`enum('${MARKER}')`)).toBeUndefined();
+    expect(typed(`struct<${MARKER}: string>`)).toBeUndefined();
+  });
+
+  it('exports no unknown treatment parameter, action or alternative', () => {
+    const params = { ...PARAMS_SAMPLE, [MARKER]: MARKER, sql: MARKER, grantee: MARKER, userName: MARKER, queryId: `how many ${MARKER}?` };
+    const f = finding('table_unreadable', {
+      treatment: {
+        action: 'grant_read_access',
+        params,
+        alternatives: [
+          { action: MARKER as TreatmentAction, params: {} },
+          { action: 'rerun_checkup', params: { [MARKER]: MARKER, dataset: MARKER } },
+        ],
+      },
+    });
+
+    const { treatment } = report([f]).findings[0];
+
+    expect(treatment.params).toEqual({
+      source: 'warehouse.crm.customers',
+      statement: PARAMS_SAMPLE.statement,
+      hiddenColumns: ['email'],
+    });
+    expect(treatment.alternatives).toEqual([{ action: 'rerun_checkup', params: {} }]);
+    expect(both([f])).not.toContain('zz_marker');
+  });
+
+  it('turns an unknown recommended action into none, without its parameters', () => {
+    const f = finding('table_removed', {
+      treatment: { action: MARKER as TreatmentAction, params: { dataset: MARKER }, alternatives: [] },
+    });
+    expect(report([f]).findings[0].treatment).toEqual({ action: 'none', params: {}, alternatives: [] });
+    expect(markdown([f])).toContain('No treatment is recommended yet.');
+  });
+
+  it('exports layer notes that are known codes only', () => {
+    const notes = [
+      'types_not_compared:3',
+      'graph_check_skipped',
+      'full_results_stale',
+      MARKER,
+      `${MARKER}:2`,
+      `types_not_compared: ${MARKER}`,
+      `Could not read ${MARKER}`,
+      'constructor',
+    ];
+    const layers = [{ layer: 'warehouse' as const, status: 'inconclusive' as const, checked: 1, notes, openFindings: emptyCounts() }];
+
+    expect(report([], { layers }).layers[0].notes).toEqual(['types_not_compared:3', 'graph_check_skipped', 'full_results_stale']);
+    expect(both([], { layers })).not.toContain('zz_marker');
+  });
+
+  it('exports no field of the run, ontology, layer, finding, subject or reference that the schema does not list', () => {
+    const f = finding('verified_query_will_fail', {
+      subject: { kind: 'verified_query', key: QUERY_ID, dataset: MARKER, field: MARKER, source: MARKER },
+      affects: {
+        ...emptyAffects(),
+        verifiedQueries: [
+          { kind: 'verified_query', key: QUERY_ID, name: MARKER },
+          { kind: 'verified_query', key: `which ${MARKER}?`, name: MARKER },
+        ],
+        concepts: [{ kind: 'concept', key: 'Customer', name: 'Customer', description: MARKER } as never],
+      },
+      acknowledged: { until: AT, byUserId: MARKER },
+      ...({ question: MARKER, sql: MARKER, resolved: { question: MARKER } } as object),
+    });
+    const extra = { startedBy: { id: MARKER, name: MARKER }, errorCode: MARKER };
+    const layers = [{ layer: 'warehouse' as const, status: 'ok' as const, checked: 1, openFindings: emptyCounts(), detail: MARKER }];
+    const ontology = { ...ONTOLOGY, description: MARKER, errorMessage: MARKER };
+
+    const out = toReportJson(run({ ...extra, layers } as never), [f], ontology);
+
+    expect(out.findings[0].subject).toEqual({ kind: 'verified_query', key: QUERY_ID });
+    expect(out.findings[0].affects.verifiedQueries).toEqual([{ key: QUERY_ID }]);
+    expect(out.findings[0].affects.concepts).toEqual([{ key: 'Customer', name: 'Customer' }]);
+    expect(out.findings[0].acknowledged).toEqual({ until: AT });
+    expect(`${JSON.stringify(out)}${toReportMarkdown(run({ ...extra, layers } as never), [f], ontology)}`).not.toContain('zz_marker');
+  });
+
+  it('counts what it leaves out in omittedFindings', () => {
+    const omitted = [
+      finding(MARKER as never, { severity: 'breaking', evidence: { fields: [MARKER] } }),
+      finding('table_removed', { severity: MARKER as never }),
+      finding('table_removed', { layer: MARKER as never }),
+      finding('table_removed', { subject: { kind: MARKER as never, key: MARKER } }),
+      finding('verified_query_disabled', { subject: { kind: 'verified_query', key: `how many ${MARKER}?` } }),
+    ];
+    const known = finding('table_removed');
+
+    const out = report([...omitted, known]);
+
+    expect(out.omittedFindings).toBe(5);
+    expect(out.findings.map((f) => f.id)).toEqual([known.id]);
+    expect(problems(out)).toEqual([]);
+    const text = markdown([...omitted, known]);
+    expect(text).toContain('5 findings left out');
+    expect(`${JSON.stringify(out)}${text}`).not.toContain('zz_marker');
+  });
+
+  it('has no omittedFindings when nothing is left out, and says so for one', () => {
+    expect(report([finding('table_removed')])).not.toHaveProperty('omittedFindings');
+    const text = markdown([finding(MARKER as never)]);
+    expect(text).toContain('1 finding left out: this version of Knecta does not know its code.');
+    expect(text).not.toContain('No findings.');
+  });
+
+  it('keeps a finding whose cause was left out in the Markdown list', () => {
+    const cause = finding(MARKER as never, { severity: 'breaking' });
+    const effect = finding('relationship_check_failed', {
+      causedBy: cause.fingerprint,
+      subject: { kind: 'relationship', key: 'orders_to_customers' },
+    });
+    expect(markdown([cause, effect])).toContain('#### Degraded: Relationship orders_to_customers');
+  });
+});
+
+describe('doctor report role placeholder', () => {
+  const statementOf = (statement: string) =>
+    report([finding('table_unreadable', { treatment: { action: 'grant_read_access', params: { statement }, alternatives: [] } })])
+      .findings[0].treatment.params.statement;
+
+  it.each([
+    'GRANT SELECT ON "crm"."customers" TO <role>;',
+    'GRANT USAGE ON SCHEMA "crm" TO <role>;\nGRANT SELECT ON "crm"."customers" TO <role>;',
+    'GRANT SELECT ("email") ON "crm"."customers" TO <role>;',
+    'GRANT SELECT ON TABLE "crm"."customers" TO ROLE <role>;',
+    "Give the connection's access key permission to list and read the files of crm.customers in the bucket.",
+    "Give the connection's identity permission to list and read the files of crm.customers in the storage container.",
+    "Give the connection's user read access to crm.customers.",
+  ])('keeps the template %j', (statement) => {
+    expect(statementOf(statement)).toBe(statement);
+  });
+
+  it.each([
+    `GRANT SELECT ON "crm"."customers" TO "${MARKER}";`,
+    `GRANT SELECT ON TABLE "crm"."customers" TO ROLE ${MARKER};`,
+    `GRANT USAGE ON SCHEMA "crm" TO <role>;\nGRANT SELECT ON "crm"."customers" TO ${MARKER};`,
+    `GRANT SELECT ON "crm"."customers" TO <role>;\n-- ${MARKER}`,
+    `ALTER USER x PASSWORD '${MARKER}';`,
+    MARKER,
+  ])('drops %j', (statement) => {
+    expect(statementOf(statement)).toBeUndefined();
+  });
+});
+
+describe('doctor report JSON Schema', () => {
+  it('refuses a report that breaks it, so that the checks below mean something', () => {
+    const valid = report([finding('table_removed')]);
+    expect(problems(valid)).toEqual([]);
+    expect(problems({ ...valid, schema: 'other' })).not.toEqual([]);
+    expect(problems({ ...valid, verdict: 'fine' })).not.toEqual([]);
+    const [first] = valid.findings;
+    const named = { ...first, affects: { ...first.affects, verifiedQueries: [{ key: QUERY_ID, name: 'x' }] } };
+    expect(problems({ ...valid, findings: [named] })).not.toEqual([]);
+    const { treatment: _treatment, ...without } = first;
+    expect(problems({ ...valid, findings: [without] })).not.toEqual([]);
+  });
+
+  it.each(CODES)('accepts a finding of code %s with all the evidence it may hold', (code) => {
+    const full = finding(code, {
+      evidence: EVIDENCE_SAMPLE,
+      causedBy: 'fingerprint-of-the-cause',
+      carriedFromRunId: QUERY_ID,
+      carriedFromCheckedAt: AT,
+      acknowledged: { until: AT, byUserId: QUERY_ID },
+      affects: {
+        fields: [{ kind: 'field', key: 'customers.region_code', name: 'region_code' }],
+        relationships: [{ kind: 'relationship', key: 'r', name: 'r' }],
+        metrics: [{ kind: 'metric', key: 'm', name: 'm' }],
+        concepts: [{ kind: 'concept', key: 'Customer', name: 'Customer' }],
+        verifiedQueries: [{ kind: 'verified_query', key: QUERY_ID, name: QUERY_ID }],
+        valueIndexFields: [{ kind: 'field', key: 'sales_regions.region_name', name: 'region_name' }],
+      },
+    });
+    const out = report([full]);
+    expect(out.findings.map((f) => f.code)).toEqual([code]);
+    expect(problems(out)).toEqual([]);
+    expect(out.schema).toBe(DOCTOR_REPORT_SCHEMA);
+  });
+
+  it('exports each evidence key of the sample under at least one code', () => {
+    const seen = new Set(CODES.flatMap((code) => Object.keys(report([finding(code, { evidence: EVIDENCE_SAMPLE })]).findings[0].evidence)));
+    expect([...seen].sort()).toEqual(Object.keys(EVIDENCE_SAMPLE).sort());
+  });
+
+  it.each(Object.keys(ACTIONS) as TreatmentAction[])('accepts the treatment %s, as recommendation and alternative', (action) => {
+    const option = { action, params: PARAMS_SAMPLE };
+    const out = report([finding('column_removed', { treatment: { ...option, alternatives: [option] } })]);
+    expect(out.findings[0].treatment.action).toBe(action);
+    expect(out.findings[0].treatment.alternatives).toHaveLength(1);
+    expect(problems(out)).toEqual([]);
+  });
+
+  it('accepts an empty report and a run without a duration', () => {
+    const out = report([], { verdict: 'healthy', counts: emptyCounts(), durationMs: null, layers: [] });
+    expect(problems(out)).toEqual([]);
+    expect(markdown([], { verdict: 'healthy', counts: emptyCounts(), durationMs: null })).toContain('No findings.');
+  });
+
+  it('lists the worst finding first and the whole ontology last within a severity', () => {
+    const info = finding('new_table', { concepts: [] });
+    const whole = finding('table_removed', { concepts: [] });
+    const order = finding('table_removed', { concepts: ['Order'] });
+    const customer = finding('table_removed', { concepts: ['Customer'] });
+    expect(report([info, whole, order, customer]).findings.map((f) => f.id)).toEqual([customer.id, order.id, whole.id, info.id]);
+  });
+});
+
+describe('doctor report Markdown', () => {
+  const root = () =>
+    finding('column_removed', {
+      subject: { kind: 'column', key: 'customers.region_code', dataset: 'customers', field: 'region_code' },
+      evidence: { fields: ['region_code'], renameCandidates: ['region_id'] },
+      affects: {
+        ...emptyAffects(),
+        metrics: [{ kind: 'metric', key: 'Revenue by region', name: 'Revenue by region' }],
+        verifiedQueries: [{ kind: 'verified_query', key: QUERY_ID, name: QUERY_ID }],
+      },
+      treatment: {
+        action: 'remap_field',
+        params: { dataset: 'customers', field: 'region_code', toColumn: 'region_id', dependents: '2' },
+        alternatives: [{ action: 'remove_field', params: { dataset: 'customers', field: 'region_code' } }],
+      },
+    });
+
+  it('matches the snapshot of the mock scenario', () => {
+    serial = 100;
+    const cause = root();
+    const folded = finding('verified_query_will_fail', {
+      subject: { kind: 'verified_query', key: QUERY_ID },
+      causedBy: cause.fingerprint,
+      evidence: { missingColumns: ['crm.customers.region_code'] },
+    });
+    const grant = finding('table_unreadable', {
+      subject: { kind: 'table', key: 'warehouse.finance.invoices', source: 'warehouse.finance.invoices' },
+      concepts: [],
+      evidence: { reason: 'permission_denied' },
+      treatment: {
+        action: 'grant_read_access',
+        params: { statement: 'GRANT SELECT ON "finance"."invoices" TO <role>;' },
+        alternatives: [],
+      },
+    });
+    const layers = DOCTOR_LAYERS.map((layer) => ({
+      layer,
+      status: layer === 'warehouse' ? ('issues' as const) : ('ok' as const),
+      checked: 5,
+      openFindings: layer === 'warehouse' ? { ...emptyCounts(), breaking: 1, inconclusive: 1 } : emptyCounts(),
+    }));
+
+    expect(markdown([folded, cause, grant], { layers, counts: { breaking: 1, degraded: 0, inconclusive: 1, info: 0 } })).toMatchSnapshot();
+  });
+
+  it('lists a folded finding under its cause and not on its own', () => {
+    const cause = root();
+    const folded = finding('verified_query_will_fail', { subject: { kind: 'verified_query', key: QUERY_ID }, causedBy: cause.fingerprint });
+    const text = markdown([cause, folded]);
+    expect(text).toContain(`- Explains 1 other finding:\n  - A verified query will fail (\`${QUERY_ID}\`)`);
+    expect(text.match(/^#### /gm)).toHaveLength(1);
+  });
+
+  it('never shows a name as markup', () => {
+    const hostile = 'x`y|z*w <img src=a> [l](http://h) ~~s~~ & a_ _b \\ \n# Injected\r\n| a | b |';
+    const f = finding('concept_mapping_broken', {
+      subject: { kind: 'concept', key: hostile },
+      concepts: [hostile, hostile],
+      affects: { ...emptyAffects(), metrics: [{ kind: 'metric', key: hostile, name: hostile }] },
+      evidence: { missingDatasets: [hostile] },
+      treatment: { action: 'open_concept_mapping', params: { concept: hostile }, alternatives: [] },
+    });
+
+    const text = markdown([f], {}, { id: ONTOLOGY.id, name: hostile });
+
+    expect(text).not.toMatch(/(?<!\\)</);
+    expect(text).not.toMatch(/(?<!\\)\[l\]/);
+    expect(text).not.toMatch(/^\s*# Injected/m);
+    expect(text).not.toMatch(/(?<!\\)`y/);
+    expect(text).not.toMatch(/x\\`y(?<!\\)\|/);
+    for (const special of ['\\`', '\\|', '\\*', '\\<img', '\\[l\\]', '\\~', '\\&', 'a\\_ \\_b', '\\\\']) expect(text).toContain(special);
+    // The table of layers keeps its five lines of three columns
+    const rows = text.split('\n').filter((l) => l.startsWith('|'));
+    expect(rows).toHaveLength(2 + DOCTOR_LAYERS.length);
+    for (const row of rows) expect(row.split(/(?<!\\)\|/)).toHaveLength(5);
+    expect(text.split('\n').filter((l) => /^#{1,6} /.test(l))).toHaveLength(5);
+  });
+
+  it('keeps a grant statement inside its code block', () => {
+    const statement = 'GRANT SELECT ON "crm"."a```b````c" TO <role>;';
+    const text = markdown([
+      finding('table_unreadable', { treatment: { action: 'grant_read_access', params: { statement }, alternatives: [] } }),
+    ]);
+    expect(text).toContain(`  \`\`\`\`\`text\n  ${statement}\n  \`\`\`\`\``);
+    expect(text).toContain('Replace \\<role\\> in the statement');
+  });
+
+  it('shows a layer the run says nothing about as not examined', () => {
+    const text = markdown([], { layers: [] });
+    expect(text.match(/\| Not examined \|/g)).toHaveLength(DOCTOR_LAYERS.length);
+  });
+
+  it('dates what a full examination found and what was acknowledged', () => {
+    const f = finding('relationship_orphan_rows', {
+      carriedFromRunId: QUERY_ID,
+      carriedFromCheckedAt: '2026-12-01T00:00:00.000Z',
+      acknowledged: { until: '2027-01-15T00:00:00.000Z', byUserId: QUERY_ID },
+    });
+    const text = markdown([f]);
+    expect(text).toContain('Found by the full examination on 2026-12-01.');
+    expect(text).toContain('- Acknowledged until 2027-01-15');
+    expect(text).not.toContain(QUERY_ID);
+  });
+});
+
+describe('doctor report file name', () => {
+  it.each([
+    ['Commercial operations', 'ontology-doctor-commercial-operations-2026-12-20.json'],
+    ['  Operación Ñandú / 2026!! ', 'ontology-doctor-operacion-nandu-2026-2026-12-20.json'],
+    ['"; rm -rf\r\nX-Evil: 1', 'ontology-doctor-rm-rf-x-evil-1-2026-12-20.json'],
+    ['../../etc/passwd', 'ontology-doctor-etc-passwd-2026-12-20.json'],
+    ['日本語', 'ontology-doctor-2026-12-20.json'],
+    ['', 'ontology-doctor-2026-12-20.json'],
+    [`${'a'.repeat(59)} tail`, `ontology-doctor-${'a'.repeat(59)}-2026-12-20.json`],
+  ])('of %j', (name, expected) => {
+    expect(reportFilename(name, AT, 'json')).toBe(expected);
+  });
+
+  it('takes the extension of the format and the UTC day the run finished', () => {
+    expect(reportFilename('Retail', '2026-12-31T23:59:59.999Z', 'md')).toBe('ontology-doctor-retail-2026-12-31.md');
+  });
+});
+
+describe('a diagnosis of the fixture, exported (OD.12 redaction)', () => {
+  const SECRET = 'zzsecret';
+
+  /** The quick check-up over the fixture with stubbed reads, as the run service stores it. */
+  async function examine() {
+    const input = doctorFixture((i) => {
+      i.verifiedQueries = [
+        {
+          id: QUERY_ID,
+          status: 'active',
+          sql: `SELECT region_code, '${SECRET}-literal' FROM crm.customers WHERE name = '${SECRET}-value'`,
+        },
+      ];
+    });
+    const document = input.model.semantic_model[0] as unknown as Record<string, unknown>;
+    document.description = `${SECRET}-model-description`;
+    for (const dataset of input.model.semantic_model[0].datasets) {
+      Object.assign(dataset, { description: `${SECRET}-dataset-description`, ai_context: `${SECRET}-context` });
+    }
+    const warehouse = warehouseOf(input, (w) => dropColumn(w, 'crm.customers', 'region_code'));
+    const inputs: DoctorInputs = {
+      ontology: { id: ONTOLOGY.id, status: 'ready', sourceModelHash: 'older' },
+      semanticModel: { id: 'model-1', connectionId: 'connection-1', databaseName: 'warehouse', modelVersion: 1, model: input.model },
+      dbType: 'postgresql',
+      dialect: 'postgresql',
+      conceptMappings: [],
+      dependencyConcepts: input.conceptMappings,
+      projectionStale: true,
+      valueIndexStats: [],
+      verifiedQueries: [{ ...input.verifiedQueries[0], hasValidationError: false }],
+      elements: [],
+    };
+    const pipeline = new DoctorPipeline({ load: async () => inputs } as never, catalogReader(warehouse).reader);
+    const ctx = pipeline.createContext({
+      run: { id: run().id, ontologyId: ONTOLOGY.id, tier: 'quick', trigger: 'manual' },
+      settings: { renameSuggestion: { enabled: true } } as never,
+      signal: new AbortController().signal,
+      startedAt: new Date(AT),
+      progress: async () => undefined,
+    });
+    for (const stage of pipeline.stagesOf('quick')) await stage.run(ctx);
+    const prepared = prepareFindings({
+      findings: ctx.findings,
+      firstSeen: new Map(),
+      now: new Date(AT),
+      treatment: { index: ctx.source!.index, connection: { dbType: 'postgresql' } },
+    });
+    const open = prepared.filter((f) => f.causedBy === null);
+    const counts = countFindings(open);
+    const layers = layerResults([...ctx.layers.values()], open);
+    const findings = prepared.map(
+      (f, n): DoctorFinding => ({
+        ...f,
+        id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+        firstSeenAt: f.firstSeenAt.toISOString(),
+        carriedFromRunId: null,
+        carriedFromCheckedAt: null,
+        acknowledged: null,
+      }),
+    );
+    return {
+      findings,
+      run: run({
+        counts,
+        layers,
+        verdict: verdictOf(counts, hasUnreportedGap(layers, prepared)),
+        affectedConcepts: countAffectedConcepts(open),
+      }),
+    };
+  }
+
+  it('is valid, complete and holds none of the planted texts', async () => {
+    const { run: examined, findings } = await examine();
+
+    const out = toReportJson(examined, findings, ONTOLOGY);
+    const text = toReportMarkdown(examined, findings, ONTOLOGY);
+
+    expect(out.findings.map((f) => f.code)).toEqual(expect.arrayContaining(['column_removed', 'verified_query_will_fail']));
+    expect(out.findings).toHaveLength(findings.length);
+    // The treatments the run decided are exported with their parameters
+    for (const f of findings) {
+      const exported = out.findings.find((e) => e.id === f.id)!;
+      expect({ code: f.code, treatment: exported.treatment }).toEqual({ code: f.code, treatment: f.treatment });
+    }
+    expect(out.findings.find((f) => f.code === 'column_removed')!.treatment.action).not.toBe('none');
+    expect(out).not.toHaveProperty('omittedFindings');
+    expect(problems(out)).toEqual([]);
+    expect(`${JSON.stringify(out)}${text}`).not.toContain(SECRET);
+    // Every part of the evidence the checks raised survives the allow-list
+    for (const f of findings) {
+      const exported = out.findings.find((e) => e.id === f.id)!;
+      expect({ code: f.code, keys: Object.keys(exported.evidence).sort() }).toEqual({ code: f.code, keys: Object.keys(f.evidence).sort() });
+    }
+  });
+});
