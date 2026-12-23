@@ -11,7 +11,7 @@ import type { OSIDataset, OSIRelationship } from '../agent/osi/types';
 import { relationshipFragment, relationshipName } from '../agent/relationships/relationship-proposals';
 import { injectFieldDataTypes } from '../agent/utils/inject-field-data-types';
 import { sourceColumnOf } from '../elements/source-columns';
-import { schemaTableOf } from '../regeneration/regeneration-types';
+import { TableKeys, parseDatasetSource, setSourceKey, statedSourceKey } from '../sources/dataset-source';
 
 export interface CatalogTable {
   schema: string;
@@ -19,19 +19,11 @@ export interface CatalogTable {
   columns: ColumnInfo[];
   comment: string | null;
   uniqueKeys: string[][];
+  /** The source of the table, for a model with several. */
+  sourceKey?: string;
 }
 
 const lc = (s: string) => s.trim().toLowerCase();
-
-/** The table name, with its schema in front when the model has a dataset of that name, then a number. Letter case is ignored. */
-export function datasetNameFor(schema: string, table: string, taken: Iterable<string>): string {
-  const used = new Set([...taken].map(lc));
-  if (!used.has(lc(table))) return table;
-  const stem = `${schema}_${table}`;
-  let name = stem;
-  for (let n = 2; used.has(lc(name)); n++) name = `${stem}_${n}`;
-  return name;
-}
 
 /** The Ossie 0.1.1 fragment of a table: built like a generated dataset, in the shape a model is stored in. */
 export function datasetFromCatalog(source: CatalogTable, databaseName: string, name: string): OSIDataset {
@@ -39,6 +31,7 @@ export function datasetFromCatalog(source: CatalogTable, databaseName: string, n
   const { dataset } = buildDataset(
     {
       name,
+      schema: source.schema,
       table: `${source.schema}.${source.table}`,
       comment: source.comment,
       declaredUniqueKeys: source.uniqueKeys.filter((key) => key.length > 0 && key.every((c) => known.has(c))),
@@ -57,6 +50,7 @@ export function datasetFromCatalog(source: CatalogTable, databaseName: string, n
   injectFieldDataTypes(dataset, source.columns);
   // The 0.1.1 schema has no place for the data types and the dataset label but the extension
   moveKnectaDataToExtensions({ semantic_model: [{ datasets: [dataset] }] });
+  if (source.sourceKey) setSourceKey(dataset, source.sourceKey);
   return dataset;
 }
 
@@ -64,7 +58,8 @@ export function datasetFromCatalog(source: CatalogTable, databaseName: string, n
  * The declared foreign keys between the new dataset and the model's, in both
  * directions. A relationship names fields, so each column must be the source
  * of one: a key with a column that is no field is left out, and so is a key
- * to a table outside the model or to the new table itself.
+ * to a table outside the model or to the new table itself. The keys and the
+ * model's datasets given are those of the new dataset's source.
  */
 export function relationshipsFromForeignKeys(
   foreignKeys: readonly ForeignKeyInfo[],
@@ -72,10 +67,12 @@ export function relationshipsFromForeignKeys(
   modelDatasets: readonly OSIDataset[],
   takenNames: Iterable<string>,
 ): OSIRelationship[] {
-  const newTable = schemaTableOf(dataset.source);
+  const all = [dataset, ...modelDatasets];
+  const keys = new TableKeys(all);
+  const at = { sourceKey: statedSourceKey(dataset), database: parseDatasetSource(dataset)?.database };
   const datasetOf = (schema: string, table: string): OSIDataset | undefined => {
-    const key = schemaTableOf(`${schema}.${table}`);
-    return key === newTable ? dataset : modelDatasets.find((d) => schemaTableOf(d.source) === key);
+    const key = keys.of({ ...at, schema, table });
+    return key ? all.find((d) => keys.ofDataset(d) === key) : undefined;
   };
   const used = new Set(takenNames);
   const out: OSIRelationship[] = [];

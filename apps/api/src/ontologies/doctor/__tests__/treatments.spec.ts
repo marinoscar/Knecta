@@ -329,6 +329,6 @@ describe('purity', () => {
   it.each(['treatments.ts', 'grant-statements.ts'])('%s imports no service, database or network module', (file) => {
     const source = readFileSync(join(__dirname, '..', file), 'utf8');
     const imports = [...source.matchAll(/^import (?!type)[\s\S]*?from '([^']+)';/gm)].map((m) => m[1]);
-    expect(imports.filter((i) => !['./doctor.types', './grant-statements', '../../discovery/table-profile-sql'].includes(i))).toEqual([]);
+    expect(imports.filter((i) => !['./doctor.types', './grant-statements', '../../discovery/table-profile-sql', '../../semantic-models/sources/dataset-source'].includes(i))).toEqual([]);
   });
 });

@@ -1,0 +1,1459 @@
+{
+  "version": "0.3.0.dev0",
+  "name": "knecta_benchmark_retail",
+  "description": "Invented retail business used to benchmark the Data Agent: stores, customers, orders, products, promotions and stock.",
+  "ai_context": {
+    "instructions": "Revenue questions use order_items.line_total. \"Net\" revenue excludes cancelled orders; \"gross\" revenue includes them.",
+    "synonyms": [
+      "retail",
+      "sales",
+      "shop"
+    ]
+  },
+  "datasets": [
+    {
+      "name": "regions",
+      "source": "knecta_bench.regions",
+      "primary_key": [
+        "region_id"
+      ],
+      "description": "Sales regions that group states.",
+      "ai_context": {
+        "synonyms": []
+      },
+      "fields": [
+        {
+          "name": "region_id",
+          "display_name": "region id",
+          "description": "Region identifier.",
+          "expression": {
+            "sql": "region_id"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "region_name",
+          "display_name": "region name",
+          "description": "Region name: West, East, Central or South.",
+          "expression": {
+            "sql": "region_name"
+          },
+          "ai_context": {
+            "synonyms": [
+              "area"
+            ]
+          }
+        }
+      ],
+      "nonportable_extensions": [
+        {
+          "vendor_name": "KNECTA",
+          "data": {
+            "label": "regions"
+          }
+        }
+      ]
+    },
+    {
+      "name": "states",
+      "source": "knecta_bench.states",
+      "primary_key": [
+        "state_code"
+      ],
+      "description": "US states with their region. state_code is the two-letter code used by customers and stores.",
+      "ai_context": {
+        "synonyms": []
+      },
+      "fields": [
+        {
+          "name": "state_code",
+          "display_name": "state code",
+          "description": "Two-letter state code, for example CA.",
+          "expression": {
+            "sql": "state_code"
+          },
+          "ai_context": {
+            "synonyms": [
+              "state abbreviation"
+            ]
+          }
+        },
+        {
+          "name": "state_name",
+          "display_name": "state name",
+          "description": "Full state name, for example California.",
+          "expression": {
+            "sql": "state_name"
+          },
+          "ai_context": {
+            "synonyms": [
+              "state"
+            ]
+          }
+        },
+        {
+          "name": "region_id",
+          "display_name": "region id",
+          "description": "Region the state belongs to.",
+          "expression": {
+            "sql": "region_id"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        }
+      ],
+      "nonportable_extensions": [
+        {
+          "vendor_name": "KNECTA",
+          "data": {
+            "label": "states"
+          }
+        }
+      ]
+    },
+    {
+      "name": "categories",
+      "source": "knecta_bench.categories",
+      "primary_key": [
+        "category_id"
+      ],
+      "description": "Product categories.",
+      "ai_context": {
+        "synonyms": []
+      },
+      "fields": [
+        {
+          "name": "category_id",
+          "display_name": "category id",
+          "description": "Category identifier.",
+          "expression": {
+            "sql": "category_id"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "category_name",
+          "display_name": "category name",
+          "description": "Category name, for example Home & Kitchen.",
+          "expression": {
+            "sql": "category_name"
+          },
+          "ai_context": {
+            "synonyms": [
+              "department",
+              "product group"
+            ]
+          }
+        }
+      ],
+      "nonportable_extensions": [
+        {
+          "vendor_name": "KNECTA",
+          "data": {
+            "label": "categories"
+          }
+        }
+      ]
+    },
+    {
+      "name": "products",
+      "source": "knecta_bench.products",
+      "primary_key": [
+        "product_id"
+      ],
+      "description": "Products sold by the stores.",
+      "ai_context": {
+        "synonyms": [
+          "items",
+          "merchandise"
+        ]
+      },
+      "fields": [
+        {
+          "name": "product_id",
+          "display_name": "product id",
+          "description": "Product identifier.",
+          "expression": {
+            "sql": "product_id"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "product_name",
+          "display_name": "product name",
+          "description": "Product name.",
+          "expression": {
+            "sql": "product_name"
+          },
+          "ai_context": {
+            "synonyms": [
+              "item",
+              "sku name"
+            ]
+          }
+        },
+        {
+          "name": "category_id",
+          "display_name": "category id",
+          "description": "Category of the product.",
+          "expression": {
+            "sql": "category_id"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "unit_price",
+          "display_name": "unit price",
+          "description": "Current list price of one unit.",
+          "expression": {
+            "sql": "unit_price"
+          },
+          "ai_context": {
+            "synonyms": [
+              "list price",
+              "price"
+            ]
+          }
+        },
+        {
+          "name": "unit_cost",
+          "display_name": "unit cost",
+          "description": "Cost to the company of one unit.",
+          "expression": {
+            "sql": "unit_cost"
+          },
+          "ai_context": {
+            "synonyms": [
+              "cost"
+            ]
+          }
+        },
+        {
+          "name": "is_active",
+          "display_name": "is active",
+          "description": "True while the product is sold; false when discontinued.",
+          "expression": {
+            "sql": "is_active"
+          },
+          "ai_context": {
+            "synonyms": [
+              "discontinued",
+              "active"
+            ]
+          }
+        }
+      ],
+      "nonportable_extensions": [
+        {
+          "vendor_name": "KNECTA",
+          "data": {
+            "label": "products"
+          }
+        }
+      ]
+    },
+    {
+      "name": "promotions",
+      "source": "knecta_bench.promotions",
+      "primary_key": [
+        "promotion_id"
+      ],
+      "unique_keys": [
+        [
+          "promo_code"
+        ]
+      ],
+      "description": "Marketing promotions with a discount and a date window.",
+      "ai_context": {
+        "synonyms": [
+          "campaigns"
+        ]
+      },
+      "fields": [
+        {
+          "name": "promotion_id",
+          "display_name": "promotion id",
+          "description": "Promotion identifier.",
+          "expression": {
+            "sql": "promotion_id"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "promotion_name",
+          "display_name": "promotion name",
+          "description": "Promotion name, for example Summer Sale.",
+          "expression": {
+            "sql": "promotion_name"
+          },
+          "ai_context": {
+            "synonyms": [
+              "campaign",
+              "sale"
+            ]
+          }
+        },
+        {
+          "name": "promo_code",
+          "display_name": "promo code",
+          "description": "Code customers enter at checkout to get the promotion.",
+          "expression": {
+            "sql": "promo_code"
+          },
+          "ai_context": {
+            "synonyms": [
+              "promotion code",
+              "coupon code"
+            ]
+          }
+        },
+        {
+          "name": "discount_pct",
+          "display_name": "discount pct",
+          "description": "Advertised discount in percent.",
+          "expression": {
+            "sql": "discount_pct"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "start_date",
+          "display_name": "start date",
+          "description": "First day of the promotion.",
+          "expression": {
+            "sql": "start_date"
+          },
+          "dimension": {
+            "is_time": true
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "end_date",
+          "display_name": "end date",
+          "description": "Last day of the promotion.",
+          "expression": {
+            "sql": "end_date"
+          },
+          "dimension": {
+            "is_time": true
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        }
+      ],
+      "nonportable_extensions": [
+        {
+          "vendor_name": "KNECTA",
+          "data": {
+            "label": "promotions"
+          }
+        }
+      ]
+    },
+    {
+      "name": "product_promotions",
+      "source": "knecta_bench.product_promotions",
+      "primary_key": [
+        "product_id",
+        "promotion_id"
+      ],
+      "description": "Bridge table: which products are part of which promotion (many to many).",
+      "ai_context": {
+        "synonyms": []
+      },
+      "fields": [
+        {
+          "name": "product_id",
+          "display_name": "product id",
+          "description": "Product in the promotion.",
+          "expression": {
+            "sql": "product_id"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "promotion_id",
+          "display_name": "promotion id",
+          "description": "Promotion the product is part of.",
+          "expression": {
+            "sql": "promotion_id"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        }
+      ],
+      "nonportable_extensions": [
+        {
+          "vendor_name": "KNECTA",
+          "data": {
+            "label": "product promotions"
+          }
+        }
+      ]
+    },
+    {
+      "name": "dim_date",
+      "source": "knecta_bench.dim_date",
+      "primary_key": [
+        "date_key"
+      ],
+      "description": "Calendar dimension, one row per day. Orders reference it twice: by order date and by ship date.",
+      "ai_context": {
+        "synonyms": [
+          "calendar",
+          "dates"
+        ]
+      },
+      "fields": [
+        {
+          "name": "date_key",
+          "display_name": "date key",
+          "description": "The calendar day.",
+          "expression": {
+            "sql": "date_key"
+          },
+          "dimension": {
+            "is_time": true
+          },
+          "ai_context": {
+            "synonyms": [
+              "date"
+            ]
+          }
+        },
+        {
+          "name": "calendar_year",
+          "display_name": "calendar year",
+          "description": "Four-digit year.",
+          "expression": {
+            "sql": "calendar_year"
+          },
+          "ai_context": {
+            "synonyms": [
+              "year"
+            ]
+          }
+        },
+        {
+          "name": "calendar_quarter",
+          "display_name": "calendar quarter",
+          "description": "Quarter of the year, 1 to 4.",
+          "expression": {
+            "sql": "calendar_quarter"
+          },
+          "ai_context": {
+            "synonyms": [
+              "quarter"
+            ]
+          }
+        },
+        {
+          "name": "month_number",
+          "display_name": "month number",
+          "description": "Month of the year, 1 to 12.",
+          "expression": {
+            "sql": "month_number"
+          },
+          "ai_context": {
+            "synonyms": [
+              "month"
+            ]
+          }
+        },
+        {
+          "name": "month_name",
+          "display_name": "month name",
+          "description": "Month name, for example March.",
+          "expression": {
+            "sql": "month_name"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "day_name",
+          "display_name": "day name",
+          "description": "Day of week name, for example Monday.",
+          "expression": {
+            "sql": "day_name"
+          },
+          "ai_context": {
+            "synonyms": [
+              "weekday"
+            ]
+          }
+        },
+        {
+          "name": "is_weekend",
+          "display_name": "is weekend",
+          "description": "True for Saturday and Sunday.",
+          "expression": {
+            "sql": "is_weekend"
+          },
+          "ai_context": {
+            "synonyms": [
+              "weekend"
+            ]
+          }
+        }
+      ],
+      "nonportable_extensions": [
+        {
+          "vendor_name": "KNECTA",
+          "data": {
+            "label": "dim date"
+          }
+        }
+      ]
+    },
+    {
+      "name": "stores",
+      "source": "knecta_bench.stores",
+      "primary_key": [
+        "store_id"
+      ],
+      "description": "Retail stores. manager_id is the employee who manages the store.",
+      "ai_context": {
+        "synonyms": [
+          "shops",
+          "locations"
+        ]
+      },
+      "fields": [
+        {
+          "name": "store_id",
+          "display_name": "store id",
+          "description": "Store identifier.",
+          "expression": {
+            "sql": "store_id"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "store_name",
+          "display_name": "store name",
+          "description": "Store name.",
+          "expression": {
+            "sql": "store_name"
+          },
+          "ai_context": {
+            "synonyms": [
+              "shop",
+              "location"
+            ]
+          }
+        },
+        {
+          "name": "state_code",
+          "display_name": "state code",
+          "description": "State where the store is located.",
+          "expression": {
+            "sql": "state_code"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "opened_date",
+          "display_name": "opened date",
+          "description": "Date the store opened.",
+          "expression": {
+            "sql": "opened_date"
+          },
+          "dimension": {
+            "is_time": true
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "manager_id",
+          "display_name": "manager id",
+          "description": "Employee who manages this store (employees.employee_id).",
+          "expression": {
+            "sql": "manager_id"
+          },
+          "ai_context": {
+            "synonyms": [
+              "store manager"
+            ]
+          }
+        }
+      ],
+      "nonportable_extensions": [
+        {
+          "vendor_name": "KNECTA",
+          "data": {
+            "label": "stores"
+          }
+        }
+      ]
+    },
+    {
+      "name": "employees",
+      "source": "knecta_bench.employees",
+      "primary_key": [
+        "employee_id"
+      ],
+      "description": "Store employees. store_id is the store where the employee works.",
+      "ai_context": {
+        "synonyms": [
+          "staff"
+        ]
+      },
+      "fields": [
+        {
+          "name": "employee_id",
+          "display_name": "employee id",
+          "description": "Employee identifier.",
+          "expression": {
+            "sql": "employee_id"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "employee_name",
+          "display_name": "employee name",
+          "description": "Full name of the employee.",
+          "expression": {
+            "sql": "employee_name"
+          },
+          "ai_context": {
+            "synonyms": [
+              "staff member",
+              "associate"
+            ]
+          }
+        },
+        {
+          "name": "store_id",
+          "display_name": "store id",
+          "description": "Store where the employee works.",
+          "expression": {
+            "sql": "store_id"
+          },
+          "ai_context": {
+            "synonyms": [
+              "works at"
+            ]
+          }
+        },
+        {
+          "name": "job_title",
+          "display_name": "job title",
+          "description": "Job title: Store Manager, Sales Associate or Cashier.",
+          "expression": {
+            "sql": "job_title"
+          },
+          "ai_context": {
+            "synonyms": [
+              "role",
+              "position"
+            ]
+          }
+        },
+        {
+          "name": "hire_date",
+          "display_name": "hire date",
+          "description": "Date the employee was hired.",
+          "expression": {
+            "sql": "hire_date"
+          },
+          "dimension": {
+            "is_time": true
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        }
+      ],
+      "nonportable_extensions": [
+        {
+          "vendor_name": "KNECTA",
+          "data": {
+            "label": "employees"
+          }
+        }
+      ]
+    },
+    {
+      "name": "customers",
+      "source": "knecta_bench.customers",
+      "primary_key": [
+        "customer_id"
+      ],
+      "description": "Customers who place orders.",
+      "ai_context": {
+        "synonyms": [
+          "clients",
+          "buyers"
+        ]
+      },
+      "fields": [
+        {
+          "name": "customer_id",
+          "display_name": "customer id",
+          "description": "Customer identifier.",
+          "expression": {
+            "sql": "customer_id"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "customer_name",
+          "display_name": "customer name",
+          "description": "Full name of the customer.",
+          "expression": {
+            "sql": "customer_name"
+          },
+          "ai_context": {
+            "synonyms": [
+              "client",
+              "buyer"
+            ]
+          }
+        },
+        {
+          "name": "email",
+          "display_name": "email",
+          "description": "Email address.",
+          "expression": {
+            "sql": "email"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "state_code",
+          "display_name": "state code",
+          "description": "Two-letter code of the customer's state (for example CA, NY). Join states for the full name.",
+          "expression": {
+            "sql": "state_code"
+          },
+          "ai_context": {
+            "synonyms": [
+              "state"
+            ]
+          }
+        },
+        {
+          "name": "city",
+          "display_name": "city",
+          "description": "City of the customer.",
+          "expression": {
+            "sql": "city"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "postal_code",
+          "display_name": "postal code",
+          "description": "Postal (ZIP) code of the customer.",
+          "expression": {
+            "sql": "postal_code"
+          },
+          "ai_context": {
+            "synonyms": [
+              "zip code",
+              "zip"
+            ]
+          }
+        },
+        {
+          "name": "segment",
+          "display_name": "segment",
+          "description": "Customer segment: Consumer, Corporate or Home Office.",
+          "expression": {
+            "sql": "segment"
+          },
+          "ai_context": {
+            "synonyms": [
+              "customer type"
+            ]
+          }
+        },
+        {
+          "name": "signup_date",
+          "display_name": "signup date",
+          "description": "Date the customer registered.",
+          "expression": {
+            "sql": "signup_date"
+          },
+          "dimension": {
+            "is_time": true
+          },
+          "ai_context": {
+            "synonyms": [
+              "joined"
+            ]
+          }
+        }
+      ],
+      "nonportable_extensions": [
+        {
+          "vendor_name": "KNECTA",
+          "data": {
+            "label": "customers"
+          }
+        }
+      ]
+    },
+    {
+      "name": "orders",
+      "source": "knecta_bench.orders",
+      "primary_key": [
+        "order_id"
+      ],
+      "description": "One row per customer order (header). Has two date relationships to dim_date: order_date and ship_date. Cancelled orders have no ship date.",
+      "ai_context": {
+        "synonyms": [
+          "sales orders",
+          "purchases"
+        ]
+      },
+      "fields": [
+        {
+          "name": "order_id",
+          "display_name": "order id",
+          "description": "Order identifier.",
+          "expression": {
+            "sql": "order_id"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "customer_id",
+          "display_name": "customer id",
+          "description": "Customer who placed the order.",
+          "expression": {
+            "sql": "customer_id"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "store_id",
+          "display_name": "store id",
+          "description": "Store that sold the order.",
+          "expression": {
+            "sql": "store_id"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "employee_id",
+          "display_name": "employee id",
+          "description": "Employee who handled the order.",
+          "expression": {
+            "sql": "employee_id"
+          },
+          "ai_context": {
+            "synonyms": [
+              "sold by"
+            ]
+          }
+        },
+        {
+          "name": "order_date",
+          "display_name": "order date",
+          "description": "Date the order was placed.",
+          "expression": {
+            "sql": "order_date"
+          },
+          "dimension": {
+            "is_time": true
+          },
+          "ai_context": {
+            "synonyms": [
+              "purchase date",
+              "ordered on"
+            ]
+          }
+        },
+        {
+          "name": "ship_date",
+          "display_name": "ship date",
+          "description": "Date the order was shipped; null for cancelled orders.",
+          "expression": {
+            "sql": "ship_date"
+          },
+          "dimension": {
+            "is_time": true
+          },
+          "ai_context": {
+            "synonyms": [
+              "shipped on",
+              "delivery date"
+            ]
+          }
+        },
+        {
+          "name": "status",
+          "display_name": "status",
+          "description": "Order status: Completed, Shipped or Cancelled.",
+          "expression": {
+            "sql": "status"
+          },
+          "ai_context": {
+            "synonyms": [
+              "state of order"
+            ]
+          }
+        },
+        {
+          "name": "shipping_cost",
+          "display_name": "shipping cost",
+          "description": "Shipping charge for the whole order (one value per order, not per line).",
+          "expression": {
+            "sql": "shipping_cost"
+          },
+          "ai_context": {
+            "synonyms": [
+              "freight",
+              "delivery fee"
+            ],
+            "instructions": "Order-level amount. Do not sum it after joining to order_items without de-duplicating orders."
+          }
+        }
+      ],
+      "nonportable_extensions": [
+        {
+          "vendor_name": "KNECTA",
+          "data": {
+            "label": "orders"
+          }
+        }
+      ]
+    },
+    {
+      "name": "order_items",
+      "source": "knecta_bench.order_items",
+      "primary_key": [
+        "order_item_id"
+      ],
+      "description": "Fact table: one row per product line in an order. line_total is quantity x unit_price after discount.",
+      "ai_context": {
+        "synonyms": [
+          "order lines",
+          "sales",
+          "line items"
+        ]
+      },
+      "fields": [
+        {
+          "name": "order_item_id",
+          "display_name": "order item id",
+          "description": "Order line identifier.",
+          "expression": {
+            "sql": "order_item_id"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "order_id",
+          "display_name": "order id",
+          "description": "Order the line belongs to.",
+          "expression": {
+            "sql": "order_id"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "product_id",
+          "display_name": "product id",
+          "description": "Product sold on the line.",
+          "expression": {
+            "sql": "product_id"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "quantity",
+          "display_name": "quantity",
+          "description": "Units sold on the line.",
+          "expression": {
+            "sql": "quantity"
+          },
+          "ai_context": {
+            "synonyms": [
+              "units",
+              "qty"
+            ]
+          }
+        },
+        {
+          "name": "unit_price",
+          "display_name": "unit price",
+          "description": "Price per unit at the time of sale.",
+          "expression": {
+            "sql": "unit_price"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "discount_pct",
+          "display_name": "discount pct",
+          "description": "Discount applied to the line, in percent.",
+          "expression": {
+            "sql": "discount_pct"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "line_total",
+          "display_name": "line total",
+          "description": "Line amount after discount.",
+          "expression": {
+            "sql": "line_total"
+          },
+          "ai_context": {
+            "synonyms": [
+              "sales amount",
+              "line amount"
+            ]
+          }
+        }
+      ],
+      "nonportable_extensions": [
+        {
+          "vendor_name": "KNECTA",
+          "data": {
+            "label": "order items"
+          }
+        }
+      ]
+    },
+    {
+      "name": "inventory",
+      "source": "knecta_bench.inventory",
+      "primary_key": [
+        "inventory_id"
+      ],
+      "description": "Fact table: stock on hand per product and store at two snapshot dates.",
+      "ai_context": {
+        "synonyms": [
+          "stock",
+          "stock levels"
+        ]
+      },
+      "fields": [
+        {
+          "name": "inventory_id",
+          "display_name": "inventory id",
+          "description": "Inventory row identifier.",
+          "expression": {
+            "sql": "inventory_id"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "product_id",
+          "display_name": "product id",
+          "description": "Product in stock.",
+          "expression": {
+            "sql": "product_id"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "store_id",
+          "display_name": "store id",
+          "description": "Store holding the stock.",
+          "expression": {
+            "sql": "store_id"
+          },
+          "ai_context": {
+            "synonyms": []
+          }
+        },
+        {
+          "name": "snapshot_date",
+          "display_name": "snapshot date",
+          "description": "Date of the stock count (2024-06-30 or 2024-12-31).",
+          "expression": {
+            "sql": "snapshot_date"
+          },
+          "dimension": {
+            "is_time": true
+          },
+          "ai_context": {
+            "synonyms": [
+              "as of"
+            ]
+          }
+        },
+        {
+          "name": "units_on_hand",
+          "display_name": "units on hand",
+          "description": "Units in stock at the snapshot date.",
+          "expression": {
+            "sql": "units_on_hand"
+          },
+          "ai_context": {
+            "synonyms": [
+              "stock",
+              "on hand"
+            ]
+          }
+        }
+      ],
+      "nonportable_extensions": [
+        {
+          "vendor_name": "KNECTA",
+          "data": {
+            "label": "inventory"
+          }
+        }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "name": "states_to_regions",
+      "from": "states",
+      "to": "regions",
+      "from_columns": [
+        "region_id"
+      ],
+      "to_columns": [
+        "region_id"
+      ]
+    },
+    {
+      "name": "products_to_categories",
+      "from": "products",
+      "to": "categories",
+      "from_columns": [
+        "category_id"
+      ],
+      "to_columns": [
+        "category_id"
+      ]
+    },
+    {
+      "name": "product_promotions_to_products",
+      "from": "product_promotions",
+      "to": "products",
+      "from_columns": [
+        "product_id"
+      ],
+      "to_columns": [
+        "product_id"
+      ]
+    },
+    {
+      "name": "product_promotions_to_promotions",
+      "from": "product_promotions",
+      "to": "promotions",
+      "from_columns": [
+        "promotion_id"
+      ],
+      "to_columns": [
+        "promotion_id"
+      ]
+    },
+    {
+      "name": "stores_to_states",
+      "from": "stores",
+      "to": "states",
+      "from_columns": [
+        "state_code"
+      ],
+      "to_columns": [
+        "state_code"
+      ]
+    },
+    {
+      "name": "stores_to_manager",
+      "from": "stores",
+      "to": "employees",
+      "from_columns": [
+        "manager_id"
+      ],
+      "to_columns": [
+        "employee_id"
+      ],
+      "ai_context": "The employee who manages the store."
+    },
+    {
+      "name": "employees_to_stores",
+      "from": "employees",
+      "to": "stores",
+      "from_columns": [
+        "store_id"
+      ],
+      "to_columns": [
+        "store_id"
+      ],
+      "ai_context": "The store where the employee works."
+    },
+    {
+      "name": "customers_to_states",
+      "from": "customers",
+      "to": "states",
+      "from_columns": [
+        "state_code"
+      ],
+      "to_columns": [
+        "state_code"
+      ]
+    },
+    {
+      "name": "orders_to_customers",
+      "from": "orders",
+      "to": "customers",
+      "from_columns": [
+        "customer_id"
+      ],
+      "to_columns": [
+        "customer_id"
+      ]
+    },
+    {
+      "name": "orders_to_stores",
+      "from": "orders",
+      "to": "stores",
+      "from_columns": [
+        "store_id"
+      ],
+      "to_columns": [
+        "store_id"
+      ]
+    },
+    {
+      "name": "orders_to_employees",
+      "from": "orders",
+      "to": "employees",
+      "from_columns": [
+        "employee_id"
+      ],
+      "to_columns": [
+        "employee_id"
+      ]
+    },
+    {
+      "name": "orders_to_order_date",
+      "from": "orders",
+      "to": "dim_date",
+      "from_columns": [
+        "order_date"
+      ],
+      "to_columns": [
+        "date_key"
+      ],
+      "ai_context": "Joins the order date to the calendar."
+    },
+    {
+      "name": "orders_to_ship_date",
+      "from": "orders",
+      "to": "dim_date",
+      "from_columns": [
+        "ship_date"
+      ],
+      "to_columns": [
+        "date_key"
+      ],
+      "ai_context": "Joins the ship date to the calendar. Null for cancelled orders."
+    },
+    {
+      "name": "order_items_to_orders",
+      "from": "order_items",
+      "to": "orders",
+      "from_columns": [
+        "order_id"
+      ],
+      "to_columns": [
+        "order_id"
+      ]
+    },
+    {
+      "name": "order_items_to_products",
+      "from": "order_items",
+      "to": "products",
+      "from_columns": [
+        "product_id"
+      ],
+      "to_columns": [
+        "product_id"
+      ]
+    },
+    {
+      "name": "inventory_to_products",
+      "from": "inventory",
+      "to": "products",
+      "from_columns": [
+        "product_id"
+      ],
+      "to_columns": [
+        "product_id"
+      ]
+    },
+    {
+      "name": "inventory_to_stores",
+      "from": "inventory",
+      "to": "stores",
+      "from_columns": [
+        "store_id"
+      ],
+      "to_columns": [
+        "store_id"
+      ]
+    },
+    {
+      "name": "inventory_to_snapshot_date",
+      "from": "inventory",
+      "to": "dim_date",
+      "from_columns": [
+        "snapshot_date"
+      ],
+      "to_columns": [
+        "date_key"
+      ]
+    }
+  ],
+  "metrics": [
+    {
+      "name": "gross_revenue",
+      "description": "Gross revenue: sum of all order line totals, including cancelled orders.",
+      "expression": {
+        "sql": "SUM(order_items.line_total)"
+      },
+      "ai_context": {
+        "synonyms": [
+          "total sales",
+          "gross sales",
+          "revenue"
+        ]
+      }
+    },
+    {
+      "name": "net_revenue",
+      "description": "Net revenue: sum of order line totals for orders that are not cancelled.",
+      "expression": {
+        "sql": "SUM(CASE WHEN orders.status <> 'Cancelled' THEN order_items.line_total ELSE 0 END)"
+      },
+      "ai_context": {
+        "synonyms": [
+          "net sales"
+        ]
+      }
+    },
+    {
+      "name": "order_count",
+      "description": "Number of orders, all statuses.",
+      "expression": {
+        "sql": "COUNT(DISTINCT orders.order_id)"
+      },
+      "ai_context": {
+        "synonyms": [
+          "number of orders",
+          "orders placed"
+        ]
+      }
+    },
+    {
+      "name": "units_sold",
+      "description": "Units sold: sum of line quantities, all orders.",
+      "expression": {
+        "sql": "SUM(order_items.quantity)"
+      },
+      "ai_context": {
+        "synonyms": [
+          "quantity sold",
+          "items sold"
+        ]
+      }
+    },
+    {
+      "name": "average_order_value",
+      "description": "Average order value: net revenue divided by the number of non-cancelled orders.",
+      "expression": {
+        "sql": "SUM(CASE WHEN orders.status <> 'Cancelled' THEN order_items.line_total ELSE 0 END) / COUNT(DISTINCT CASE WHEN orders.status <> 'Cancelled' THEN orders.order_id END)"
+      },
+      "ai_context": {
+        "synonyms": [
+          "AOV",
+          "average basket",
+          "average order size"
+        ]
+      }
+    },
+    {
+      "name": "gross_margin",
+      "description": "Gross margin: net revenue minus product cost (quantity x unit_cost) for non-cancelled orders.",
+      "expression": {
+        "sql": "SUM(CASE WHEN orders.status <> 'Cancelled' THEN order_items.line_total - order_items.quantity * products.unit_cost ELSE 0 END)"
+      },
+      "ai_context": {
+        "synonyms": [
+          "profit",
+          "margin"
+        ]
+      }
+    },
+    {
+      "name": "units_on_hand",
+      "description": "Stock units on hand. Always filter to one snapshot_date; summing across snapshots double counts.",
+      "expression": {
+        "sql": "SUM(inventory.units_on_hand)"
+      },
+      "ai_context": {
+        "synonyms": [
+          "stock level",
+          "inventory units"
+        ]
+      }
+    }
+  ]
+}

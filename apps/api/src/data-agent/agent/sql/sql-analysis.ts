@@ -1,3 +1,4 @@
+import { sourceNames } from '../../../semantic-models/sources/dataset-source';
 import { Parser } from 'node-sql-parser';
 
 /**
@@ -109,7 +110,7 @@ export function datasetOfTable(table: { name: string; schema: string | null }, d
   const name = lower(unquote(table.name));
   const schema = table.schema ? lower(unquote(table.schema)) : null;
   const bySource = datasets.filter((d) => {
-    const parts = (d.source ?? '').split('.').map((p) => lower(unquote(p)));
+    const parts = (sourceNames(d.source) ?? []).map(lower);
     if (parts[parts.length - 1] !== name) return false;
     return !schema || (parts.length > 1 && parts[parts.length - 2] === schema);
   });

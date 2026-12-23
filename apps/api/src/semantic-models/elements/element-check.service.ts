@@ -10,7 +10,8 @@ import { checkMetric, createValidatedMetricDryRunner } from '../agent/metrics/me
 import { proveRelationship } from '../agent/relationships/prove-relationship';
 import { isTableMissing, readSchemaTables, readTableColumns } from '../catalog/catalog-listing';
 import type { CheckElementBody } from '../dto/elements.dto';
-import { schemaTableOf, splitSource } from '../regeneration/regeneration-types';
+import { inFirstSource, parseDatasetSource } from '../sources/dataset-source';
+import { MODEL_SOURCES_INCLUDE, ModelSource, toModelSources } from '../sources/source-rows';
 import { Candidate, ElementProblem, candidateKey, checkCandidate, normalizeFragment } from './candidate-fragment';
 import { assertDatasetExists } from './element-authoring.service';
 import { DocElement, extractElements, splitChildKey } from './element-document';
@@ -51,6 +52,7 @@ interface CheckTarget {
   connectionId: string;
   databaseName: string;
   databaseType: string | null;
+  sources: ModelSource[];
 }
 
 type CatalogTable = { status: 'found'; columns: ColumnInfo[] } | { status: 'missing' | 'inconclusive'; reasonCode: string };
@@ -78,12 +80,12 @@ export class ElementCheckService {
     this.checkRateLimit(userId);
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
-      select: { id: true, model: true, modelVersion: true, connectionId: true, databaseName: true, connection: { select: { dbType: true } } },
+      select: { id: true, model: true, modelVersion: true, connectionId: true, databaseName: true, connection: { select: { dbType: true } }, sources: MODEL_SOURCES_INCLUDE },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
     if (expectedVersion !== undefined && model.modelVersion !== expectedVersion) throwStaleModelVersion(model.modelVersion);
     if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
-    const target: CheckTarget = { ...withFirstSource(model), databaseType: firstSourceType(model) };
+    const target: CheckTarget = { ...withFirstSource(model), databaseType: firstSourceType(model), sources: toModelSources(model.sources) };
 
     const stored = body.elementId ? await this.storedElement(semanticModelId, body, model.model) : null;
     const candidate: Candidate = {
@@ -167,7 +169,7 @@ export class ElementCheckService {
   // ------------------------------------------------------ dataset and field
 
   private async checkDataset(target: CheckTarget, dataset: Obj): Promise<CandidateCheck> {
-    const table = await this.catalogTable(target, dataset.source);
+    const table = await this.catalogTable(target, dataset);
     if (table.status !== 'found') return tableProblem(table);
     const live = new Set(table.columns.map((c) => c.name.toLowerCase()));
     const columns = (dataset.fields as Obj[]).map(sourceColumnOf);
@@ -183,7 +185,7 @@ export class ElementCheckService {
     // An expression has no column to look for, and nothing here runs it
     if (column === null) return { status: 'not_checked', reasonCode: 'computed_field', evidence: { computed: true } };
     const dataset = documentDatasets(document).find((d) => d.name === field.dataset);
-    const table = await this.catalogTable(target, dataset?.source);
+    const table = await this.catalogTable(target, dataset);
     if (table.status !== 'found') return tableProblem(table);
     const live = table.columns.find((c) => c.name === column) ?? table.columns.find((c) => c.name.toLowerCase() === column.toLowerCase());
     return live
@@ -191,10 +193,11 @@ export class ElementCheckService {
       : { status: 'failed', reasonCode: 'COLUMN_NOT_FOUND', evidence: { missingColumns: [column] } };
   }
 
-  /** The table behind a source, and its columns. Whatever cannot be told is `inconclusive`. */
-  private async catalogTable(target: CheckTarget, source: unknown): Promise<CatalogTable> {
-    const table = splitSource(source);
+  /** The table behind a dataset, and its columns. Whatever cannot be told is `inconclusive`. */
+  private async catalogTable(target: CheckTarget, dataset: unknown): Promise<CatalogTable> {
+    const table = parseDatasetSource(dataset, target.sources);
     if (!table) return { status: 'inconclusive', reasonCode: 'no_table' };
+    if (!inFirstSource(dataset, target.sources)) return { status: 'inconclusive', reasonCode: 'other_source' };
     if (!(await this.discovery.supportsCatalog(target.connectionId))) return { status: 'inconclusive', reasonCode: 'unsupported_engine' };
     const options = {
       onReadFailed: (errorName: string, reason: string) => this.logger.warn(`Catalog read failed for model ${target.id} (${errorName}, ${reason})`),
@@ -202,7 +205,7 @@ export class ElementCheckService {
     const schemas = await readSchemaTables(this.discovery, target, new Map([[table.schema.toLowerCase(), table.schema]]), options);
     const listed = schemas.get(table.schema.toLowerCase())!;
     if (listed.status !== 'checked') return { status: 'inconclusive', reasonCode: listed.reasonCode };
-    if (isTableMissing(schemas, schemaTableOf(source))) return this.missingTable(target, table);
+    if (isTableMissing(schemas, table)) return this.missingTable(target, table);
     // The catalog needs the stored letter case
     const name = listed.items.find((t) => t.name === table.table)?.name ?? listed.items.find((t) => t.name.toLowerCase() === table.table.toLowerCase())!.name;
     const read = await readTableColumns(this.discovery, target, { schema: table.schema, table: name }, options);
@@ -235,7 +238,7 @@ export class ElementCheckService {
     warnings: CandidateWarning[],
   ): Promise<CandidateCheck> {
     if (candidate.datasetFragment) {
-      const table = await this.catalogTable(target, candidate.datasetFragment.source);
+      const table = await this.catalogTable(target, candidate.datasetFragment);
       if (table.status !== 'found') return { status: 'inconclusive', reasonCode: table.reasonCode, evidence: { dataset: candidate.datasetFragment.name } };
     }
     const datasets = documentDatasets(document);

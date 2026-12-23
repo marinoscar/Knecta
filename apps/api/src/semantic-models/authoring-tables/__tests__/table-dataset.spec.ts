@@ -6,7 +6,8 @@ import { columnKind } from '../../../discovery/table-profile-sql';
 import type { ColumnInfo, ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
 import { ALL_EMPTY_DESCRIPTION, buildDataset, DatasetTable } from '../../agent/describe/describe-output';
 import type { OSIDataset } from '../../agent/osi/types';
-import { datasetFromCatalog, datasetNameFor, relationshipsFromForeignKeys } from '../table-dataset';
+import { datasetFromCatalog, relationshipsFromForeignKeys } from '../table-dataset';
+import { datasetNameFor } from '../../sources/dataset-source';
 
 const col = (name: string, dataType = 'integer', extra: Partial<ColumnInfo> = {}): ColumnInfo => ({
   name,
@@ -40,16 +41,16 @@ const fk = (from: string, fromColumns: string[], to: string, toColumns: string[]
 
 describe('datasetNameFor', () => {
   it('is the table name when no dataset has it', () => {
-    expect(datasetNameFor('sales', 'orders', ['customers'])).toBe('orders');
+    expect(datasetNameFor({ schema: 'sales', table: 'orders' }, ['customers'])).toBe('orders');
   });
 
   it('puts the schema in front when the name is taken, ignoring letter case', () => {
-    expect(datasetNameFor('sales', 'Orders', ['ORDERS'])).toBe('sales_Orders');
+    expect(datasetNameFor({ schema: 'sales', table: 'Orders' }, ['ORDERS'])).toBe('sales_Orders');
   });
 
   it('adds a number when the prefixed name is taken too', () => {
-    expect(datasetNameFor('sales', 'orders', ['orders', 'Sales_Orders'])).toBe('sales_orders_2');
-    expect(datasetNameFor('sales', 'orders', ['orders', 'sales_orders', 'sales_orders_2'])).toBe('sales_orders_3');
+    expect(datasetNameFor({ schema: 'sales', table: 'orders' }, ['orders', 'Sales_Orders'])).toBe('sales_orders_2');
+    expect(datasetNameFor({ schema: 'sales', table: 'orders' }, ['orders', 'sales_orders', 'sales_orders_2'])).toBe('sales_orders_3');
   });
 });
 
@@ -168,6 +169,7 @@ describe('relationshipsFromForeignKeys', () => {
 describe('buildDataset without an answer', () => {
   const table: DatasetTable = {
     name: 'order_lines',
+    schema: 'public',
     table: 'public.order_lines',
     comment: '  Lines of an order  ',
     declaredUniqueKeys: [],

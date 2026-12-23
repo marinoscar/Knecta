@@ -13,8 +13,7 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import type { ColumnInfo, DatabaseInfo, SchemaInfo, TableInfo } from '../../connections/drivers/driver.interface';
 import { definitionOf } from '../elements/element-document';
-import { splitSource } from '../regeneration/regeneration-types';
-import { modelTables } from '../regeneration/schema-drift';
+import { parseDatasetSource, tableKey } from '../sources/dataset-source';
 import type { CatalogRead } from '../regeneration/schema-drift';
 import { createConcurrencyLimiter } from '../agent/utils/concurrency';
 
@@ -59,14 +58,19 @@ const datasetsOf = (doc: unknown): Obj[] => {
 /**
  * The schemas to list: those of the model's datasets, then those its runs
  * selected. Lower-case name to the stored letter case, which the catalog needs.
+ * Datasets in `notRead` are in another source and add nothing.
  */
-export function catalogSchemas(doc: unknown, selectedSchemas: Iterable<string> = []): Map<string, string> {
+export function catalogSchemas(
+  doc: unknown,
+  selectedSchemas: Iterable<string> = [],
+  notRead?: ReadonlySet<string>,
+): Map<string, string> {
   const schemas = new Map<string, string>();
   const add = (schema: string) => {
     if (!schemas.has(schema.toLowerCase())) schemas.set(schema.toLowerCase(), schema);
   };
   for (const ds of datasetsOf(doc)) {
-    const s = splitSource(ds.source);
+    const s = notRead?.has(ds.name) ? null : parseDatasetSource(ds);
     if (s) add(s.schema);
   }
   for (const s of selectedSchemas) add(s);
@@ -74,11 +78,11 @@ export function catalogSchemas(doc: unknown, selectedSchemas: Iterable<string> =
 }
 
 /** The model's tables: `schema.table` in lower case to the stored letter case. */
-export function modelSources(doc: unknown): Map<string, { schema: string; table: string }> {
+export function modelSources(doc: unknown, notRead?: ReadonlySet<string>): Map<string, { schema: string; table: string }> {
   const sources = new Map<string, { schema: string; table: string }>();
   for (const ds of datasetsOf(doc)) {
-    const s = splitSource(ds.source);
-    if (s) sources.set(`${s.schema}.${s.table}`.toLowerCase(), s);
+    const s = notRead?.has(ds.name) ? null : parseDatasetSource(ds);
+    if (s) sources.set(tableKey(s), { schema: s.schema, table: s.table });
   }
   return sources;
 }
@@ -201,15 +205,14 @@ export async function readModelColumns(
   doc: unknown,
   schemaReads: ReadonlyMap<string, CatalogRead<TableInfo>>,
   options: CatalogReadOptions = {},
+  notRead?: ReadonlySet<string>,
 ): Promise<Map<string, CatalogRead<ColumnInfo>>> {
-  const sources = modelSources(doc);
   const limit = createConcurrencyLimiter(CATALOG_CONCURRENCY);
   const out = new Map<string, CatalogRead<ColumnInfo>>();
   await Promise.all(
-    [...new Set(modelTables(doc).map((t) => t.table))].map((table) =>
+    [...modelSources(doc, notRead)].map(([table, s]) =>
       limit(async () => {
-        const s = sources.get(table);
-        if (!s || isTableMissing(schemaReads, table)) return;
+        if (isTableMissing(schemaReads, s)) return;
         out.set(table, await readTableColumns(discovery, target, s, options));
       }),
     ),
@@ -217,9 +220,11 @@ export async function readModelColumns(
   return out;
 }
 
-/** True when the schema was listed and the table (`schema.table`, lower case) is not in it. */
-export function isTableMissing(schemaReads: ReadonlyMap<string, CatalogRead<TableInfo>>, table: string): boolean {
-  const schema = table.split('.')[0];
-  const read = schemaReads.get(schema);
-  return read?.status === 'checked' && !read.items.some((t) => `${schema}.${t.name}`.toLowerCase() === table);
+/** True when the schema was listed and the table is not in it. Letter case is ignored. */
+export function isTableMissing(
+  schemaReads: ReadonlyMap<string, CatalogRead<TableInfo>>,
+  { schema, table }: { schema: string; table: string },
+): boolean {
+  const read = schemaReads.get(schema.toLowerCase());
+  return read?.status === 'checked' && !read.items.some((t) => t.name.toLowerCase() === table.toLowerCase());
 }

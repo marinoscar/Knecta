@@ -12,7 +12,8 @@
  */
 import { z } from 'zod';
 import type { OSIDataset, OSIRelationship } from '../osi/types';
-import type { CandidateSource, RelationshipCandidate } from '../types/relationship-candidate';
+import { candidateEnds, type CandidateSource, type RelationshipCandidate } from '../types/relationship-candidate';
+import { TableKeys, parseDatasetSource, type TableRef } from '../../sources/dataset-source';
 import { extractFKSuffix, matchTableName } from '../utils/naming-heuristics';
 import { knectaValue } from '../osi/knecta-extensions';
 
@@ -78,28 +79,22 @@ export interface NumberedCandidate {
 
 const norm = (s: unknown) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
 
-/** `db.schema.table` or `schema.table` → `{ schema, table }` (original case). */
-export function splitSource(source: string): { schema: string; table: string } {
-  const parts = String(source ?? '').replace(/["`[\]]/g, '').split('.');
-  if (parts.length >= 2) return { schema: parts[parts.length - 2], table: parts[parts.length - 1] };
-  return { schema: 'public', table: parts[0] ?? '' };
-}
-
-function datasetForTable(datasets: OSIDataset[], schema: string, table: string): OSIDataset | undefined {
-  const key = `${norm(schema)}.${norm(table)}`;
-  return datasets.find((d) => {
-    const s = splitSource(d.source);
-    return `${norm(s.schema)}.${norm(s.table)}` === key;
-  });
+/** The table of a dataset. A source that names none keeps its text, so a statement on it fails instead of reading another table. */
+export function tableOfDataset(dataset: Pick<OSIDataset, 'source'> | undefined, name = ''): { schema: string; table: string } {
+  return parseDatasetSource(dataset) ?? { schema: '', table: String(dataset?.source ?? name) };
 }
 
 /** Number the candidates that sit between two selected datasets: `c1`, `c2`, ... in input order. */
 export function numberCandidates(candidates: RelationshipCandidate[], datasets: OSIDataset[]): NumberedCandidate[] {
   const out: NumberedCandidate[] = [];
+  const keys = new TableKeys(datasets);
+  const datasetAt = (end: TableRef) => {
+    const key = keys.of(end);
+    return key ? datasets.find((d) => keys.ofDataset(d) === key) : undefined;
+  };
   for (const c of candidates) {
     if (c.isJunctionRelationship) continue; // never a many-to-many relationship (SMQ.7)
-    const from = datasetForTable(datasets, c.fromSchema, c.fromTable);
-    const to = datasetForTable(datasets, c.toSchema, c.toTable);
+    const [from, to] = candidateEnds(c).map(datasetAt);
     if (!from || !to) continue;
     out.push({ id: `c${out.length + 1}`, candidate: c, from: from.name, to: to.name });
   }
@@ -249,8 +244,8 @@ export function sanitiseSelection(
       relationships.push(fromCandidate(candidate, used));
       continue;
     }
-    const f = splitSource(fromDs.source);
-    const t = splitSource(toDs.source);
+    const f = tableOfDataset(fromDs);
+    const t = tableOfDataset(toDs);
     m += 1;
     relationships.push({
       id: `m${m}`,

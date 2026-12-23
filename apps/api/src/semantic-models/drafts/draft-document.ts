@@ -4,6 +4,7 @@
  * free, texts written to their stored place, and the choice of datasets that
  * fit in a prompt. Pure: no database, no logging.
  */
+import { sameSourceText } from '../sources/dataset-source';
 import { estimateTokens } from '../agent/verify/verify-findings';
 import { sanitizeSynonyms } from '../agent/describe/describe-output';
 import { definitionOf } from '../elements/element-document';
@@ -43,7 +44,7 @@ export function resolveDataset(doc: unknown, name: unknown): Fragment | undefine
  */
 export function readsStoredSource(doc: unknown, fragment: Fragment, storedName: string): boolean {
   const stored = findDataset(doc, storedName);
-  return !!stored && norm(stored.source) === norm(fragment.source);
+  return !!stored && sameSourceText(stored, fragment);
 }
 
 /** `name`, or `name_2`, `name_3`, ... when it is taken (letter case ignored). */

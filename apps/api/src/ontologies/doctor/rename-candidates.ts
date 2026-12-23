@@ -12,12 +12,12 @@ import { rankByCloseness } from '../business/business-validator';
 /**
  * Per `schema.table` (lower case), the columns the model's fields read, in lower
  * case. Two datasets on one table share a set. A computed field names no single
- * column and adds nothing.
+ * column and adds nothing, nor does a dataset in `notRead` (another source).
  */
-export function modelColumnsByTable(doc: unknown): Map<string, Set<string>> {
+export function modelColumnsByTable(doc: unknown, notRead?: ReadonlySet<string>): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
   if (!definitionOf(doc)) return out;
-  for (const t of modelTables(doc)) {
+  for (const t of modelTables(doc, notRead)) {
     const columns = out.get(t.table) ?? new Set<string>();
     for (const f of t.fields) {
       const column = fieldColumn(f);

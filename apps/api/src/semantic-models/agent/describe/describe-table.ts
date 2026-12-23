@@ -26,6 +26,8 @@ import {
 
 export interface DescribeTableOptions {
   databaseName: string;
+  /** The name of the dataset, when it is not that of the table. */
+  datasetName?: string;
   modelName: string;
   /** The generation context (and run instructions), whole. */
   instructions?: string;
@@ -170,7 +172,7 @@ export async function describeTable(
     fields.push(...accepted.fields);
   }
 
-  const { dataset, needsReview } = buildDataset(profile, opts.databaseName, {
+  const { dataset, needsReview } = buildDataset({ ...profile, name: opts.datasetName ?? profile.name }, opts.databaseName, {
     dataset: datasetPart ?? { name: profile.name, label: '', description: null, synonyms: [], instructions: null },
     fields,
   });

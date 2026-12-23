@@ -1,3 +1,4 @@
+import { sourceNames } from '../../../semantic-models/sources/dataset-source';
 import { Logger } from '@nestjs/common';
 import type { BreakingSubject, OpenBreakingSubjects } from '../../../ontologies/doctor/doctor-read.service';
 import type { ContextPack } from '../../../ontologies/grounding/grounding.types';
@@ -220,7 +221,7 @@ export function matchBreakingSubjects(subjects: readonly BreakingSubject[], need
   const unknownName = unknown ? lower(lastPart(unknown.name)) : null;
   const unknownDatasets = new Set(
     unknown?.kind === 'table'
-      ? schemas.filter((s) => lower(s.name) === unknownName || lower(lastPart(s.source ?? '')) === unknownName).map((s) => lower(s.name))
+      ? schemas.filter((s) => lower(s.name) === unknownName || lower(sourceNames(s.source)?.at(-1) ?? '') === unknownName).map((s) => lower(s.name))
       : [],
   );
 

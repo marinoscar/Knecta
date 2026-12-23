@@ -10,6 +10,8 @@ import type { LastFullRun, StoredFinding } from './carry-forward';
 import type { ValueIndexFieldStat } from './checks/ontology-checks';
 import type { VerifiedQueryRow } from './checks/verified-query-checks';
 import type { DependencyConceptMapping, DependencyInput } from './dependency-index';
+import type { SourceRef } from '../../semantic-models/sources/dataset-source';
+import { MODEL_SOURCES_INCLUDE, toModelSources } from '../../semantic-models/sources/source-rows';
 import { firstSourceConnection, withFirstSource } from '../../semantic-models/sources/legacy-source';
 
 /** A `semantic_model_elements` row, as the semantic model checks take it (OD.4). */
@@ -32,7 +34,7 @@ export interface DoctorElementRow {
  */
 export interface DoctorInputs {
   ontology: { id: string; status: string; sourceModelHash: string | null };
-  semanticModel: { id: string; connectionId: string; databaseName: string; modelVersion: number; model: unknown };
+  semanticModel: { id: string; connectionId: string; databaseName: string; modelVersion: number; model: unknown; sources?: readonly SourceRef[] };
   /** The engine of the model's connection. */
   dbType: string;
   dialect: SqlDialect | null;
@@ -124,12 +126,14 @@ export class DoctorInputsService {
             modelVersion: true,
             model: true,
             connection: { select: { dbType: true } },
+            sources: MODEL_SOURCES_INCLUDE,
           },
         },
       },
     });
     if (!row) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
-    const { connection: _, ...semanticModel } = withFirstSource(row.semanticModel);
+    const { connection: _, sources, ...first } = withFirstSource(row.semanticModel);
+    const semanticModel = { ...first, sources: toModelSources(sources) };
     const connection = firstSourceConnection(row.semanticModel);
 
     const [layer, stats, queries, elements] = await Promise.all([

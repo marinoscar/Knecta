@@ -803,7 +803,7 @@ describe('generateFKCandidates', () => {
     });
   });
 
-  it('should handle single-part source names (defaults to public schema)', () => {
+  it('has no candidate for a single-part source: it names no table, and a schema is not guessed', () => {
     const datasets = [
       createTestDataset('customers', 'customers', [
         { name: 'id', dataType: 'integer', isPrimaryKey: true },
@@ -816,13 +816,7 @@ describe('generateFKCandidates', () => {
 
     const candidates = generateFKCandidates(datasets, []);
 
-    expect(candidates).toHaveLength(1);
-    expect(candidates[0]).toMatchObject({
-      fromSchema: 'public',
-      fromTable: 'orders',
-      toSchema: 'public',
-      toTable: 'customers',
-    });
+    expect(candidates).toEqual([]);
   });
 
   it('should generate candidates across different schemas', () => {
