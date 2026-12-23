@@ -212,6 +212,7 @@ All under `/api/ontologies/:id/doctor`. No new permission: reads need `ontologie
 | `POST /doctor/runs/:runId/cancel` | `ontologies:write` |
 | `GET /doctor/runs/:runId/findings` | `ontologies:read` |
 | `GET /doctor/runs/:runId/findings/:findingId` | `ontologies:read` |
+| `GET /doctor/runs/:runId/export?format=json\|md` | `ontologies:read` |
 
 | Error | Status | When |
 |-------|--------|------|
@@ -221,6 +222,8 @@ All under `/api/ontologies/:id/doctor`. No new permission: reads need `ontologie
 | `ONTOLOGY_BUILDING` | 409 | Start while the ontology is `creating` |
 | `DOCTOR_RUNNING` | 409 | Start while a run is live |
 | `DOCTOR_NOT_LIVE` | 409 | Cancel of an ended run |
+| `DOCTOR_NOT_COMPLETED` | 409 | Export of a run that is live, failed or was cancelled |
+| `TOO_MANY_REQUESTS` | 429 | More than 20 exports by one user in a minute; `Retry-After` says when to try again |
 
 ## 12. Audit and observability
 
@@ -228,12 +231,36 @@ All under `/api/ontologies/:id/doctor`. No new permission: reads need `ontologie
 |--------|------|
 | `ontology.doctor_run_started` | `runId`, `tier`, `trigger` |
 | `ontology.doctor_run_completed` | `runId`, `verdict`, `counts`, `durationMs` |
+| `ontology.doctor_exported` | `runId`, `format`, `findingCount` |
 
-The target is the ontology; the actor is who started the run. A failed or cancelled run has no second audit row.
+The target is the ontology; the actor is who started the run, or who downloaded the export. A failed or cancelled run has no second audit row.
 
 A run has a span `ontology.doctor.run` and one `ontology.doctor.<stage>` span per stage except `saving` (ids, tier, trigger, layer status, counts, duration). One log line at the start and one at the end.
 
-## 13. Known limits
+## 13. Export
+
+`GET /doctor/runs/:runId/export` sends a completed run as an attachment named `ontology-doctor-<ontology-slug>-<date>.json` or `.md` (the UTC date the run finished). The code is `doctor-export.ts` (pure) and `doctor-export.service.ts`. A run without a result cannot be exported (409): its file would read as "no problems".
+
+**JSON** (`format=json`, the default) is the raw document `knecta.doctor.report/v1`, described by [`schemas/doctor-report-v1.schema.json`](schemas/doctor-report-v1.schema.json). It holds every finding of the run, folded ones included with their `causedBy`, the worst first. `counts` covers only the findings that are not folded and not acknowledged.
+
+**Markdown** (`format=md`) is written from that document only. It has the verdict, the counts, the layers, and the findings by their first business concept, each with the findings folded under it. The sentences are in `finding-text.ts`, a server copy of the web's `findingText.ts`: change both together. Names are escaped, so they never act as markup.
+
+**Safe to share by construction.** Every part is copied through an allow-list in `doctor-export.ts`:
+
+| Part | What is exported |
+|------|------------------|
+| Finding | The fields in the schema. A finding whose code this version does not know is left out and counted in `omittedFindings` |
+| `evidence` | The keys listed for the finding's code. `reason` only when it is a known code; a type name only when it is a plain one (not an enum with its values); not the validator messages of `model_rule_broken` |
+| `treatment` | The known actions with the parameters listed for each |
+| Layer `notes` | The codes of section 3, `graph_check_skipped` and `full_results_stale` |
+| Verified queries | The id, never the question |
+| `acknowledged` | `{ until }`, never the person |
+
+A new finding field, evidence key, reason, note or parameter is not exported until it is added there. The treatment is the stored one for every reader: the grant template of `grant_read_access` keeps its `<role>` placeholder, and a statement that names another role is left out. The export does not say who started the run.
+
+**Versions.** Within v1 a field, code, evidence key, action or parameter may be added, and the schema file is updated in the same change. A reader must ignore what it does not know. Removing or renaming a field, or changing what it means, needs `knecta.doctor.report/v2` with its own schema file.
+
+## 14. Known limits
 
 - A cancel handled by another API process during the `saving` stage, or by the same one after the last check before commit, answers 202 and the run still completes.
 - The start-up sweep marks every live run, so with several API processes a restart of one also ends the runs of the others.
