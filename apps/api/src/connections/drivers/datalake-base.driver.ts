@@ -524,6 +524,7 @@ export class DataLakeSession implements WarehouseSession {
 
   async query(sql: string, maxRows: number): Promise<QueryResult> {
     validateReadOnly(sql);
+    this.assertOpen();
     const cap = Math.max(0, Math.floor(maxRows));
     await this.registerViews(sql);
     // Reads at most cap + 1 rows from the result stream, then stops.
@@ -554,6 +555,7 @@ export class DataLakeSession implements WarehouseSession {
    */
   async describe(sql: string): Promise<QueryColumn[]> {
     validateReadOnly(sql);
+    this.assertOpen();
     await this.registerViews(sql);
     const { columns, rows } = await this.withinTimeLimit(this.session.query(`DESCRIBE\n${stripTrailingSemicolons(sql)}\n`));
     const name = columns.indexOf('column_name');
@@ -563,8 +565,15 @@ export class DataLakeSession implements WarehouseSession {
   }
 
   /**
-   * DuckDB has no statement timeout: past the limit the statement is
-   * interrupted and the call fails. The caller closes the session.
+   * DuckDB has no statement timeout. Past the limit the call fails with a
+   * timeout, DuckDB is asked to stop (`interrupt`) and the session is closed,
+   * so it takes no further statement and is released without waiting for the
+   * caller.
+   *
+   * What this does not do: stop the statement. Measured on `duckdb` 1.4.4
+   * (#669): the binding queues `interrupt` and `close` behind the statement
+   * that is running, so it runs to its end, on the session's `threads` and
+   * within its `memory_limit`, and the instance is freed right after.
    */
   private async withinTimeLimit<T>(work: Promise<T>): Promise<T> {
     const limit = this.statementTimeoutMs;
@@ -573,6 +582,7 @@ export class DataLakeSession implements WarehouseSession {
     const expired = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         this.session.interrupt();
+        void this.close().catch(() => undefined);
         reject(new Error('statement timeout'));
       }, limit);
     });
@@ -580,8 +590,13 @@ export class DataLakeSession implements WarehouseSession {
       return await Promise.race([work, expired]);
     } finally {
       if (timer) clearTimeout(timer);
-      work.catch(() => undefined); // an interrupted statement rejects after the race is over
+      work.catch(() => undefined); // an abandoned statement can reject after the race is over
     }
+  }
+
+  /** A session closed by the time limit runs nothing more. */
+  private assertOpen(): void {
+    if (this.closed) throw new Error('connection closed: the session was closed');
   }
 
   async isAlive(): Promise<boolean> {
