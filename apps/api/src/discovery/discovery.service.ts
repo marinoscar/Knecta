@@ -38,6 +38,7 @@ import {
   parseIntegerRangeRow,
   parseUniquenessRow,
 } from './relationship-proof-sql';
+import { KeyReadRequest, KeyReadResult, buildKeyReadSql, keyReadMaxRows, parseKeyRead } from './key-read-sql';
 
 /** The connection's engine has no dialect for SQL built in code (profiling, relationship proof). */
 export class ProofNotSupportedError extends Error {
@@ -678,6 +679,22 @@ LIMIT ${limit}`;
     }
     this.logger.debug?.(`Relationship proof statement ${request.kind} ran for connection ${connectionId}`);
     return { data };
+  }
+
+  /**
+   * One read of the proof across sources (#645): a sample of the distinct key
+   * values of a table, which of them a table holds, or how many. The values go
+   * to the caller only: nothing of them is logged here.
+   */
+  async readKeys(connectionId: string, database: string, request: KeyReadRequest): Promise<{ data: KeyReadResult }> {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    const dialect = profileDialectFor(dbType);
+    if (!dialect) throw new ProofNotSupportedError(dbType);
+    const tableRef = profileTableRef(dialect, database, request.table.schema, request.table.table);
+    const sql = buildKeyReadSql(dialect, tableRef, request);
+    const result = await this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, keyReadMaxRows(request));
+    this.logger.debug?.(`Key read ${request.kind} ran for connection ${connectionId}`);
+    return { data: parseKeyRead(request, result.rows) };
   }
 
   /** Profiling SQL built in code: the read-only validator, then the driver's read-only path. */
