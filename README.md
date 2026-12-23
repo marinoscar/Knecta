@@ -301,6 +301,7 @@ cd apps/web && npm test
 
 - [Data Agent v2](docs/research/data-agent-v2.md), [Deep research](docs/research/data-agent-deep-research.md)
 - [Semantic model quality](docs/research/semantic-model-quality.md), [Ontology landscape](docs/research/ontology-landscape-2026-12.md)
+- [Semantic model authoring](docs/research/semantic-model-authoring.md), [Semantic models across connections](docs/research/semantic-models-across-connections.md) (design records; planned work)
 
 **Design and brand**
 
