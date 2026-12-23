@@ -11,7 +11,7 @@ import { knectaValue } from '../../../semantic-models/agent/osi/knecta-extension
 import { fieldColumn } from '../../../semantic-models/regeneration/merge-regeneration';
 import { schemaTableOf } from '../../../semantic-models/regeneration/regeneration-types';
 import { computeSchemaDrift, modelTables } from '../../../semantic-models/regeneration/schema-drift';
-import type { CatalogResult } from '../catalog-reader.service';
+import { CatalogResult, isHiddenColumn } from '../catalog-reader.service';
 import type { DependencyIndex } from '../dependency-index';
 import {
   DoctorCheckResult,
@@ -60,19 +60,27 @@ function tablesOfModel(doc: unknown): Map<string, ModelTable> {
   return out;
 }
 
-/** Per table, the columns the computed fields name, in lower case. */
-function computedColumnsByTable(doc: unknown, index: DependencyIndex): Map<string, Set<string>> {
+/** A source column that a computed field's expression names. */
+interface ComputedReference {
+  /** The dataset and table the column belongs to; the field may stand in another dataset. */
+  dataset: string;
+  table: string;
+  /** Lower case. */
+  column: string;
+  /** Key of the computed field. */
+  field: string;
+}
+
+function computedReferences(doc: unknown, index: DependencyIndex): ComputedReference[] {
   const tables = modelTables(doc);
   const tableOf = new Map(tables.map((t) => [t.dataset, t.table]));
-  const out = new Map<string, Set<string>>();
+  const out: ComputedReference[] = [];
   for (const t of tables) {
     for (const f of t.fields) {
       if (fieldColumn(f)) continue;
       for (const c of index.referencesOfComputedField(t.dataset, String(f.name))?.columns ?? []) {
         const table = tableOf.get(c.dataset);
-        if (!table) continue;
-        const columns = out.get(table) ?? new Set<string>();
-        out.set(table, columns.add(c.column.toLowerCase()));
+        if (table) out.push({ dataset: c.dataset, table, column: c.column.toLowerCase(), field: `${t.dataset}.${f.name}` });
       }
     }
   }
@@ -101,7 +109,9 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: 
 
   const tables = tablesOfModel(model);
   const usedColumns = modelColumnsByTable(model);
-  const computedColumns = computedColumnsByTable(model, index);
+  const computed = computedReferences(model, index);
+  const computedColumns = new Map<string, Set<string>>();
+  for (const c of computed) computedColumns.set(c.table, (computedColumns.get(c.table) ?? new Set<string>()).add(c.column));
   const drift = computeSchemaDrift(model, catalog.drift);
 
   // Tables: one finding per table, also when several datasets read it
@@ -122,21 +132,20 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: 
 
   // Columns that exist and the login may not read: not removed, not checked
   for (const [key, hidden] of catalog.hiddenColumns) {
-    const used = hidden.filter((c) => usedColumns.get(key)?.has(c) || computedColumns.get(key)?.has(c));
+    const used = hidden.filter((c) => usedColumns.get(key)?.has(c.toLowerCase()) || computedColumns.get(key)?.has(c.toLowerCase()));
     if (used.length === 0) continue;
     const datasets = tables.get(key)?.datasets ?? [];
     addTable(
       'table_unreadable',
       'inconclusive',
       key,
-      { reason: 'permission_denied', partial: true, count: used.length, columns: firstNames(used) },
+      { reason: 'permission_denied', partial: true, count: used.length, hiddenColumns: firstNames(used) },
       mergeAffects(datasets.flatMap((d) => used.map((c) => index.impactOfColumn(d, c)))),
     );
   }
 
   // Columns: one finding per dataset and column, also when several fields read it
   const sourceOf = (table: string) => tables.get(table)?.source ?? table;
-  const isHidden = (table: string, column: string) => catalog.hiddenColumns.get(table)?.includes(column) ?? false;
   const candidatesOfTable = new Map<string, Set<string>>();
 
   const storedTypes = new Map<string, string | null>();
@@ -157,8 +166,11 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: 
   }
 
   const removed = new Map<string, { dataset: string; table: string; column: string; fields: string[] }>();
-  for (const r of drift.removedColumns) {
-    if (isHidden(r.table, r.column)) continue;
+  // The drift compares plain fields only; a column that just a computed field reads is a root cause too
+  const liveNames = new Map([...catalog.tables].map(([table, columns]) => [table, new Set(columns.map((c) => c.name.toLowerCase()))]));
+  const goneComputed = computed.filter((c) => liveNames.get(c.table)?.has(c.column) === false);
+  for (const r of [...drift.removedColumns, ...goneComputed]) {
+    if (isHiddenColumn(catalog, r.table, r.column)) continue;
     const key = `${r.dataset}\u0000${r.column}`;
     const at = removed.get(key);
     if (at) at.fields.push(r.field);

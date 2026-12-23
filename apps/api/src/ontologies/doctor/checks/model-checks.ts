@@ -8,7 +8,7 @@ import { validateAndFixModel } from '../../../semantic-models/agent/validation/s
 import { definitionOf, metricKey } from '../../../semantic-models/elements/element-document';
 import { fieldColumn } from '../../../semantic-models/regeneration/merge-regeneration';
 import { schemaTableOf } from '../../../semantic-models/regeneration/regeneration-types';
-import type { CatalogResult } from '../catalog-reader.service';
+import { CatalogResult, isHiddenColumn } from '../catalog-reader.service';
 import type { DependencyIndex } from '../dependency-index';
 import {
   Affects,
@@ -145,7 +145,7 @@ export function runModelChecks({ model, catalog, index, elements }: ModelCheckIn
         const table = tableOf.get(c.dataset) ?? '';
         const live = liveColumns.get(table);
         const column = c.column.toLowerCase();
-        if (!live || catalog?.hiddenColumns.get(table)?.includes(column)) unread = true;
+        if (!live || (catalog && isHiddenColumn(catalog, table, column))) unread = true;
         else if (!live.has(column)) missing.push(`${c.dataset}.${c.column}`);
       }
       if (missing.length > 0) {
