@@ -120,8 +120,9 @@ export function RelationshipEditor({
       // Two ends: one draft on top of the form. One: candidates, each with its own name
       ...(scope.length === 2 ? { from: v.from, to: v.to, fragment: asked } : { dataset: scope[0] }),
     });
-    // One draft for a form without columns goes straight in; what a person filled in is not replaced
-    const empty = relationshipValues(asked).pairs.every((p) => !p.from && !p.to);
+    // One draft for a form without columns, description or a changed cardinality goes straight in; what a person filled in or chose is not replaced
+    const form = relationshipValues(asked);
+    const empty = !form.description && form.cardinality !== 'one_to_one' && form.pairs.every((p) => !p.from && !p.to);
     if (answer && scope.length === 2 && answer.drafts.length === 1 && empty && latest.current === asked) use(answer.drafts[0].fragment);
   };
 
