@@ -1810,7 +1810,7 @@ Each connection, here and in `GET /connections/:id`, also has `capabilities: { "
 
 **Error Cases:**
 - 404 Not Found - Connection not found or belongs to another user
-- 409 Conflict `CONNECTION_IN_USE` - A semantic model uses the connection, or a generation run without a model is still live (counted in `details.activeRuns`); nothing is deleted:
+- 409 Conflict `CONNECTION_IN_USE` - A semantic model uses the connection (through any of its sources, or a run on it), or a generation run without a model is still live and names it in its `selection` (counted in `details.activeRuns`); nothing is deleted:
 
 ```json
 {
@@ -2210,7 +2210,7 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 
 | Method | Path | Permission | Notes |
 |--------|------|------------|-------|
-| GET | `/semantic-models`, `/semantic-models/:id` | `semantic_models:read` | Each model carries `specVersion`, `specValid`, `specProblems` (`[{ pointer, message }]`) and `specValidatedAt`; all `null` before the first validation. `GET /semantic-models/:id` also returns `lastRun: { id, outcome, failedTables } \| null` and `failedTables: [{ table, reasonCode, message, runId }]` (outstanding failed tables of all completed runs, SMQ.16). Both carry `hasGenerationContext` (SMS.1), never the context text |
+| GET | `/semantic-models`, `/semantic-models/:id` | `semantic_models:read` | Each model carries `sources` (see "Sources and runs" below); list filter `?connectionId=` matches any source. Each model carries `specVersion`, `specValid`, `specProblems` (`[{ pointer, message }]`) and `specValidatedAt`; all `null` before the first validation. `GET /semantic-models/:id` also returns `lastRun: { id, outcome, failedTables } \| null` and `failedTables: [{ table, reasonCode, message, runId }]` (outstanding failed tables of all completed runs, SMQ.16). Both carry `hasGenerationContext` (SMS.1), never the context text |
 | GET | `/semantic-models/:id/context` | `semantic_models:read` | SMS.1: 200 `{ semanticModelId, context (string or null), length, createdBy: { id, name } \| null, updatedBy: { id, name } \| null, updatedAt, modelVersion }`; 404 unknown model. The generation context every AI run on the model reads with the run instructions; a model created by `POST /semantic-models/runs` starts with the run's `instructions` |
 | PUT | `/semantic-models/:id/context` | `semantic_models:write` | SMS.1: body `{ context }` (at most 8,000 characters, trimmed; `""` clears it). `If-Match` model version required: 428 absent, 409 `MODEL_VERSION_STALE`, 400 unreadable or a body over the limit. 200 the GET shape plus `changed`; a change raises `modelVersion`, the same text changes nothing. Audited `semantic_model.context_updated` (`semanticModelId`, `source`, `length`, `previousLength`, `cleared`, `modelVersion`); the text is never logged or audited |
 | PATCH | `/semantic-models/:id` | `semantic_models:write` | A `model` body runs the structural checks first: 422 `{ message: "Semantic model validation failed", details: { fatalIssues, warnings } }`. Then it is normalized and validated: 422 `OSSIE_SCHEMA_INVALID` with `details: { specVersion, problems: [{ pointer, message }], truncated }`. Nothing is saved on either. With a `model`, 503 `BULK_TIMEOUT` when the write takes too long: nothing is changed. A success response adds `validation.normalization` |
@@ -2227,6 +2227,40 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 - `POST /semantic-models/runs/:runId/cancel` (`semantic_models:generate`; 400 unless the run is `pending`, `planning` or `executing`) sets the run to `cancelled` and stops it (SMQ.14): the stream reads the status every 2 seconds, aborts the graph, sends `run_cancelled` `{ message }` and ends. No model is saved, the run stays `cancelled` (never turned into `completed` or `failed`) and has no report. A person can reopen a running run by polling `GET /semantic-models/runs/:runId` (its `progress` holds the current step, percent, tables done and tokens); the stream is not called again, since calling it starts the run.
 
 `pointer` is a JSON Pointer into the document; `message` never contains a value from it. Models stored before SMQ.4 are converted once with `node scripts/backfill-semantic-model-extensions.mjs [--dry-run]`.
+
+#### Sources and runs (#638)
+
+Spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#sources-of-a-model-638).
+
+Models carry `sources: [{ key, connectionId, connectionName, dbType, databaseName }]`, first source first (`databaseName` may be null). `connectionId` and `databaseName` on a model or a run are **deprecated**: they hold the first source and are kept for one release. `GET /semantic-models?connectionId=` matches a model with any source on that connection.
+
+**POST /semantic-models/runs** creates a generation run. **Permissions:** `semantic_models:generate` and `connections:read`.
+
+```json
+{
+  "name": "Sales",
+  "description": "Orders and customers",
+  "selection": [{ "connectionId": "uuid", "database": "shop", "schema": "public", "table": "orders" }],
+  "instructions": "optional, at most 2,000 characters",
+  "dataImportId": "optional uuid"
+}
+```
+
+`name` is required (at most 255 characters); `description` is optional (at most 1,000). The older body is deprecated and still accepted: `{ name, connectionId, databaseName, selectedSchemas, selectedTables: ["schema.table"], ... }`. Send `selection` or these four fields, not both.
+
+201 returns the run with `selection` (`[{ connectionId, database, schema, table }]`) and `description` (null when none was given). The other run routes return both fields too.
+
+| Status and code | When |
+|---|---|
+| 400 | Invalid body; `selection` together with the older fields; data import not `ready` or its connection not selected |
+| 403 | Missing `semantic_models:generate` or `connections:read` |
+| 404 | A connection or the data import does not exist |
+| 422 `SELECTION_TOO_LARGE` | Over 2,000 tables or 20 connections (`details: { limit: tables\|connections, max }`) |
+| 422 `SOURCE_NOT_DISCOVERABLE` | A connection cannot list tables, or was never tested successfully (`details: { connectionId, reason: no_discovery\|not_tested }`). A data import connection needs no test |
+
+A run over more than one source (connection and database) is stored. `POST /semantic-models/runs/:runId/stream` then marks it `failed` and answers 422 `MULTI_SOURCE_NOT_SUPPORTED` as JSON, before any warehouse or model call.
+
+A route that needs the connection of a model (rechecks, remap, drafts, drift, regeneration, verified queries and the like) answers 409 `MODEL_SOURCE_MISSING` when the model has none.
 
 #### GET /semantic-models/:id/export
 

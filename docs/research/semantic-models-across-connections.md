@@ -1,6 +1,6 @@
 # Semantic models across connections
 
-**Date:** 2026-12-23. **Status:** design record of epic [#635](https://github.com/marinoscar/knecta/issues/635). Nothing here is built yet. Every new route and every change to a route is **planned**.
+**Date:** 2026-12-23. **Status:** design record of epic [#635](https://github.com/marinoscar/knecta/issues/635). Routes and changes are described as **planned**; how the product behaves today, including the parts already built, is in the specs.
 
 This is the reference for child issues [#636](https://github.com/marinoscar/knecta/issues/636) to [#650](https://github.com/marinoscar/knecta/issues/650). It is binding: build from it. Where an issue or a mock differs from this document, this document wins; section 20 lists the points where it does. How the product behaves today is in [SEMANTIC-MODELS.md](../specs/SEMANTIC-MODELS.md).
 
@@ -89,8 +89,8 @@ Binding for every child issue.
 5. Context: no length limit, stored as ordered parts. Text files are read in the browser and stored as text. Nothing is summarised or retrieved; the whole text is passed (owner).
 6. A cross-connection proof samples up to 5,000 distinct keys per side by default (`semanticModel.crossSource.sampleKeys`).
 7. A metric or a verified query that spans connections is not run until #649. It is kept as `not_checked` or refused with a clear code, never passed.
-8. Cross-connection answers start in Deep research only. **This was the recommendation; the owner has not confirmed it.** Confirm before #649.
-9. "Database optional" is read as: optional on the connection and when choosing tables. A model with no live connection at all (an imported Ossie document only) is not in scope. **The owner has not confirmed this reading.**
+8. Answers that need datasets from two connections work in Standard mode and in Deep research (owner, 2026-12-23). See section 14.
+9. "Database optional" is read as: optional on the connection and when choosing tables. A model with no live connection at all (an imported Ossie document only) is not in scope. Confirmed by the owner (2026-12-23).
 10. The short description field, attaching text files and "Insert outline" were proposed in the mock and not objected to.
 11. The legacy columns (`semantic_models.connection_id`, `database_name`) stay for one release and are dropped in a later migration.
 
@@ -125,7 +125,7 @@ Through `database-dev`. Migrations only add, then backfill.
 
 ### 6.2 Runs and legacy columns (#638)
 
-- `semantic_model_runs.selection` JSONB, new: `[{ connectionId, database, schema, table }]`. `selected_tables` stays for old runs; `selected_schemas` is derived.
+- `semantic_model_runs.selection` JSONB, new: `[{ connectionId, database, schema, table }]`. `selected_tables` stays for old runs; `selected_schemas` is derived. A run that stored no `selection` (an old run, a regeneration run) has it derived from those columns when read.
 - `semantic_models.connection_id` and `database_name`, and the run's pair, become nullable, are kept filled with the first source for one release, and are marked deprecated in the schema comment.
 - **Backfill:** one source row per existing model from its pair, `key` from the connection name. Every dataset of that model belongs to it. No document is rewritten.
 
@@ -255,7 +255,11 @@ Permissions are those of today unless stated. Naming a connection also needs `co
 | 422 `SOURCE_NOT_DISCOVERABLE` | A connection was never tested successfully or cannot list tables (`details: { connectionId, reason: not_tested|no_discovery }`) |
 | 422 `SELECTION_TOO_LARGE` | Over a limit (`details: { limit: tables|connections, max }`) |
 
-The run stores `selection`. Source rows are written with the model at persist. Until #644, a run with more than one source is stored and then fails at execution with `MULTI_SOURCE_NOT_SUPPORTED`, before any warehouse or model call.
+The run stores `selection`, each table once. A `description` is kept in the run's `plan` (`{ kind: "generation", description }`) until persist writes it to the model. A connection made by a data import, and the suite connection of a benchmark's generated variant, need no successful test.
+
+The `MULTI_SOURCE_NOT_SUPPORTED` refusal comes from the stream route: the run is marked `failed` and the answer is a 422 JSON body, not a stream.
+
+Source rows are written with the model at persist. Until #644, a run with more than one source is stored and then fails at execution with `MULTI_SOURCE_NOT_SUPPORTED`, before any warehouse or model call.
 
 **Model names.** #643 asks for a unique name; today names are not unique. `POST /api/semantic-models/runs` answers 409 `SEMANTIC_MODEL_NAME_TAKEN` when a model already has the name (compared without case). The wizard checks on blur with `GET /api/semantic-models?search=`. No database constraint is added, so existing duplicates, renames and regeneration are unaffected.
 
@@ -485,16 +489,22 @@ Otherwise `passed`. A check that cannot run is never `passed`. Unmatched sampled
 
 ## 14. Data Agent (#649)
 
-Every Data Agent rule in `AGENTS.md` holds. Decision 8 is to be confirmed by the owner before this is built.
+Every Data Agent rule in `AGENTS.md` holds: no model navigates the physical ontology, every join is a declared relationship, warehouse access is read-only through `runValidatedQuery`, and nothing fails silently.
 
-- **Grounding:** the context pack carries each dataset's source. Steps are grouped by source in code.
-- **One source:** the step runs on that source's connection and dialect, in Standard and Deep research. `runValidatedQuery` takes the source of the step.
-- **Join path resolver:** returns cross-source relationships marked as such. `checkAllQueryJoins` still requires every join to be a declared relationship of the step. A cross-source relationship is never written as SQL against one warehouse.
-- **Across sources, Standard mode** (the datasets the plan needs, join path included, are in more than one source): `cannotAnswer` with reason `cross_source_needs_research` and a follow-up that offers Deep research. MCP `ask_question` returns the same reason. No fallback answers from one source only.
-- **Across sources, Deep research:** one sub-question per source, each returning the join keys and the measures at the grain of the key. The combine joins them in DuckDB on the declared relationship; push-down is skipped. The keys are normalised in code as in section 12.3, so that the answer joins what the proof proved. `intermediateRowCap` applies per input; above it the sub-question is `not_answerable` with `input_truncated`, never cut silently. No `ATTACH`.
-- **Guards:** each runs per source; one that cannot run for a source is `inconclusive`.
+- **Grounding:** the context pack carries each dataset's source. The planner's steps are grouped by source in code. The model never chooses a connection.
+- **One source:** the step runs on that source's connection and dialect, in Standard and Deep research. `runValidatedQuery` takes the source of the step. Routing, prompts and the number of model calls of a single-source question do not change.
+- **Join path resolver:** returns cross-source relationships marked as such. `checkAllQueryJoins` still requires every join to be a declared relationship of the step. A cross-source relationship is never written as a SQL join against one warehouse.
+- **One combine for both modes:** the DuckDB part of `agent/research/combine.ts` (typed tables from complete results, locked session, read-only validator, table check, dry run, one repair) becomes a shared helper. There is no second one. No `ATTACH`.
+- **Across sources, Deep research:** one sub-question per source, each returning the join keys and the measures at the grain of the key. The combine joins them in DuckDB on the declared relationship; push-down is skipped. `intermediateRowCap` applies per input; above it the answer is refused or caveated as truncated, per the existing rule, never cut silently.
+- **Across sources, Standard mode:** answered too. When grounding finds that the needed datasets, join path included, are in more than one source, the question leaves the simple tier and takes the multi-step plan: one SQL step per source, each returning the join keys and the measures at the grain of the key, then a combine step in DuckDB (not Python) on the declared relationship. Code decides the split by source. `intermediateRowCap` applies per input; a truncated input is refused with a reason that suggests a narrower question or Deep research.
+- **Keys** are normalised in code as in section 12.3, so that an answer joins what the proof proved.
+- **MCP** `ask_question` gives the same answer as Standard mode in the chat.
+- **No connecting relationship:** when no declared relationship connects the sources, `cannotAnswer` says so, in both modes. No fallback answers from one source only.
+- **Guards and caveats:** each guard runs per source; one that cannot run for a source is `inconclusive`.
 - **Metadata:** the sources used (ids and names) and `crossSource: true`, also in diagnostics and their export allow-list.
+- **Verified queries:** stay refused across sources (section 13).
 - **Benchmark:** a two-source variant of the fixture suite (a second database) with at least 8 cross-source questions, with a new pack version. Component checks cover join paths across sources.
+- **Out of scope:** answering a cross-source question in the simple tier (one step).
 
 No route is added or changed for the Data Agent.
 
@@ -565,7 +575,7 @@ What #618 does not touch, and so cannot conflict: the Prisma schema, `NewSemanti
 | 7 Data Agent | #649 SMC.14 | |
 | 8 Close | #650 SMC.15 | last |
 
-**Closing (#650).** An end-to-end test (two PostgreSQL databases as two connections, from wizard API path to a Deep research answer, stating which model calls were stubbed), the guide `docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md`, one pass over the specs and `AGENTS.md`, new screenshots (three steps, run page, Relationships tab; desktop and phone, dark and light; old wizard shots removed), and a check of the data lake note of section 1.2: fix it or file a bug with a reproduction.
+**Closing (#650).** An end-to-end test (two PostgreSQL databases as two connections, from wizard API path to a Standard mode and a Deep research answer, stating which model calls were stubbed), the guide `docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md`, one pass over the specs and `AGENTS.md`, new screenshots (three steps, run page, Relationships tab; desktop and phone, dark and light; old wizard shots removed), and a check of the data lake note of section 1.2: fix it or file a bug with a reproduction.
 
 **Legacy columns.** #647 removes every read of `connection_id` and `database_name` and the shim. The columns (on models and runs), and the `generation_context` column, are dropped by a later migration, one release after.
 
@@ -574,7 +584,7 @@ What #618 does not touch, and so cannot conflict: the Prisma schema, `NewSemanti
 - Discovery for MySQL, SQL Server and Databricks (they stay listed as "cannot list tables yet").
 - A model without any connection.
 - Cross-model references and bundles (the specification has none).
-- A cross-connection fast path in Standard mode.
+- A cross-connection answer in the simple tier of Standard mode.
 - Changing the stored Ossie version (storage stays 0.1.1).
 - A stored cross-source verified query.
 - Retrieval or summarising of the context.
