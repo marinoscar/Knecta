@@ -33,7 +33,7 @@ On the **Datasets** tab press **Add dataset**, then choose:
 
 <img src="../ux/screenshots/web-semantic-model-add-dataset-tables-desktop-dark.png" alt="Table picker with a schema list, a search box and the tables that are not in the model" width="100%">
 
-When a model uses several connections, the **From a table** list shows the tables of its first connection only. The web app cannot yet add a table from another connection this way.
+With **From a table**, you may first be asked which connection the table is in: one the model already uses or, if you can view connections, another one. A new connection must have passed its test. It becomes part of the model when you save the dataset.
 
 In the editor you can change the texts and keys, add fields (**Add field**, **Add from columns**) and press **Draft descriptions with AI**.
 

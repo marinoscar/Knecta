@@ -337,7 +337,7 @@ Every existing list stays, and each entry gains `sourceKey`. `sources[].status` 
 |---|---|
 | `GET /:id/tables/available` | Takes `sourceKey`, or `connectionId` and `database`. Default: the first source |
 | `POST /:id/elements/from-table` | Takes the same, with `table` |
-| `POST /:id/elements` and `POST /:id/elements/check` | For a dataset, take `datasetSource: { sourceKey } | { connectionId, database }`. A new connection adds the source in the same write. With several sources and no way to tell which: 422 `SOURCE_REQUIRED` |
+| `POST /:id/elements` and `POST /:id/elements/check` | For a dataset (`check`: a new one, or the `datasetFragment` of a relationship), take `datasetSource: { sourceKey } | { connectionId, database }`. A new connection adds the source in the same write. With several sources and no way to tell which: 422 `SOURCE_REQUIRED` |
 | `POST /:id/elements/check`, kind relationship | Across sources it runs the proof of section 12. `RELATIONSHIP_NOT_PROVEN` is unchanged: `failed` blocks accept, `inconclusive` does not |
 
 `datasetSource` is request data; it is never written into the document except as `source_key`.
