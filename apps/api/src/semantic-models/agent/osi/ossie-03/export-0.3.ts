@@ -22,7 +22,7 @@
  * Findings name element keys, reason codes, function names and type names;
  * never an expression, a description or a literal.
  */
-import { SourceRef, parseDatasetSource } from '../../../sources/dataset-source';
+import { SourceRef, datasetTable } from '../../../sources/dataset-source';
 import { KNECTA_EXTENSION_KEY, KNECTA_EXTENSION_VENDOR } from '../knecta-extensions';
 import { prepareOssieDocument } from '../ossie-document';
 import { TEMPORAL_DATATYPES, toOssie03Datatype } from './datatype';
@@ -258,7 +258,7 @@ class Exporter {
     this.dropUnknown(ds, DATASET_KEYS, at);
     const ext = this.knecta(ds);
     // A source that names no table (a query) stays the text it is
-    const table = parseDatasetSource(ds, this.sources);
+    const table = datasetTable(ds, this.sources);
     const source = table
       ? { kind: 'table', identifier: [table.database, table.schema, table.table].filter((name) => name !== null) }
       : ds.source;

@@ -20,7 +20,7 @@ import {
 import { DriftCatalog, computeSchemaDrift, modelTables } from './schema-drift';
 import { CatalogReadOptions, catalogSchemas, readModelColumns, readSchemaTables } from '../catalog/catalog-listing';
 import { withFirstSource } from '../sources/legacy-source';
-import { TableKeys, datasetsNotRead, parseDatasetSource } from '../sources/dataset-source';
+import { TableKeys, datasetsNotRead, datasetTable } from '../sources/dataset-source';
 import { MODEL_SOURCES_INCLUDE, toModelSources } from '../sources/source-rows';
 
 /** Statuses of a run that is not over. */
@@ -148,7 +148,7 @@ export class SemanticModelRegenerationService {
       const tables: string[] = [];
       const noSource: string[] = [];
       for (const n of names) {
-        const s = parseDatasetSource(modelDatasets.find((d) => d.name === n));
+        const s = datasetTable(modelDatasets.find((d) => d.name === n));
         if (s) tables.push(`${s.schema}.${s.table}`);
         else noSource.push(n);
       }

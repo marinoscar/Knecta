@@ -33,7 +33,7 @@ import {
   mergeDocuments,
   parseImportDocument,
 } from './import-document';
-import { inFirstSource, parseDatasetSource } from '../sources/dataset-source';
+import { inFirstSource, datasetTable } from '../sources/dataset-source';
 import { withFirstSource } from '../sources/legacy-source';
 import { MODEL_SOURCES_INCLUDE, ModelSourceRow, toModelSources } from '../sources/source-rows';
 
@@ -373,7 +373,7 @@ export class SemanticModelInterchangeService {
         out.unchecked.push({ ...entry, reason: 'other_source' });
         continue;
       }
-      const parsed = parseDatasetSource(entry, sources);
+      const parsed = datasetTable(entry, sources);
       if (!parsed) {
         out.unchecked.push({ ...entry, reason: 'unparsed_source' });
         continue;

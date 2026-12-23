@@ -1,0 +1,690 @@
+/**
+ * The rules of a dataset query (#668, docs/research/datasets-from-a-query.md
+ * sections 9 to 11): whether the query of a query dataset may run, the tables
+ * it reads, and how SQL over a dataset names it. Pure: no I/O, no logging.
+ *
+ * This is the only file that decides whether a dataset query is read-only
+ * (`test/architecture/dataset-query.spec.ts`). The decision has three parts:
+ * 1. Token rules over `tokenizeSqlSpans`, under every lexical rule the text
+ *    could depend on: one statement, a SELECT or WITH … SELECT, no word that
+ *    writes, no locking clause or hint. Every violation is reported with its
+ *    line and column. `validateReadOnly` stays the final gate.
+ * 2. The statement must parse (`parseSelect`). What no grammar reads is
+ *    `not_parsed` and refused: never run on a guess.
+ * 3. The table rules: every table has at least a schema, is no function and
+ *    no file, and belongs to a source of the model.
+ *
+ * A problem holds a code and a position, never the SQL. The tables a query
+ * reads are derived here when needed and never stored.
+ */
+import {
+  LOCKING_AFTER_FOR,
+  WRITE_KEYWORDS,
+  defaultLexicalRules,
+  deniedFunctionAt,
+  writeKeywordAt,
+  ruleVariants,
+  tokenizeSqlSpans,
+  validateReadOnly,
+  isReadOnlyViolation,
+  type SqlTokenSpan,
+} from '../../connections/drivers/read-only-sql';
+import { ident, parseSelect, subqueryAst, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import { datasetTable, formatDatasetSource, parseDatasetSource, sourceCovering, type SourceRef } from './dataset-source';
+
+/** `semanticModel.queryDatasets.maxQueryLength` when the caller passes none. */
+export const DEFAULT_MAX_QUERY_LENGTH = 20000;
+
+export type DatasetQueryProblemCode =
+  | 'not_a_select'
+  | 'multiple_statements'
+  | 'writes_data'
+  | 'locks_rows'
+  | 'not_parsed'
+  | 'query_too_long'
+  | 'unknown_table';
+
+export interface DatasetQueryProblem {
+  code: DatasetQueryProblemCode;
+  /** Position in the query text, both from 1. `1, 1` when the problem has no place of its own. */
+  line: number;
+  column: number;
+  /** `unknown_table`: the reference as the query names it (a name, never a value). */
+  table?: string;
+  /** `unknown_table`: the qualified name of a table of the model with that name. */
+  suggestion?: string;
+}
+
+export interface DatasetQueryCheck {
+  ok: boolean;
+  problems: DatasetQueryProblem[];
+}
+
+/** A table a query reads. */
+export interface DatasetQueryRead {
+  /** Null only when no sources were given to resolve it. */
+  sourceKey: string | null;
+  database: string | null;
+  schema: string;
+  table: string;
+}
+
+export interface DatasetQueryOptions {
+  /** `semanticModel.queryDatasets.maxQueryLength`; `DEFAULT_MAX_QUERY_LENGTH` when absent. */
+  maxQueryLength?: number;
+  /** The sources of the model. Absent: tables are not matched to a source. */
+  sources?: readonly SourceRef[];
+  /** The sources the query may read; absent: all of `sources`. */
+  sourceKeys?: readonly string[];
+  /** The datasets of the model, for the qualified name suggested for a bare one. */
+  datasets?: readonly unknown[];
+}
+
+export interface DatasetQueryAnalysis extends DatasetQueryCheck {
+  /** The tables read that passed the table rules; empty when the statement did not parse. */
+  reads: DatasetQueryRead[];
+}
+
+// ─── Positions ───────────────────────────────────────────────────────────────
+
+const START = { line: 1, column: 1 };
+
+function positionAt(sql: string, offset: number): { line: number; column: number } {
+  let line = 1;
+  let lineStart = 0;
+  for (let i = 0; i < offset && i < sql.length; i += 1) {
+    if (sql[i] === '\n') {
+      line += 1;
+      lineStart = i + 1;
+    }
+  }
+  return { line, column: offset - lineStart + 1 };
+}
+
+// ─── Token rules ─────────────────────────────────────────────────────────────
+
+/** SQL Server table hints, written `WITH (NOLOCK)` or, in the old form, `t (NOLOCK)`. */
+const LOCK_HINTS = new Set([
+  'NOLOCK', 'UPDLOCK', 'HOLDLOCK', 'ROWLOCK', 'PAGLOCK', 'TABLOCK', 'TABLOCKX', 'XLOCK', 'READPAST', 'NOWAIT',
+  'READUNCOMMITTED', 'READCOMMITTED', 'READCOMMITTEDLOCK', 'REPEATABLEREAD', 'SERIALIZABLE', 'SNAPSHOT',
+]);
+/** The hints no column or function is named like: these are refused without `WITH` too. */
+const BARE_LOCK_HINTS = new Set(['NOLOCK', 'UPDLOCK', 'HOLDLOCK', 'ROWLOCK', 'PAGLOCK', 'TABLOCK', 'TABLOCKX', 'XLOCK', 'READPAST']);
+
+const isWord = (t: SqlTokenSpan | undefined, value?: string): boolean =>
+  !!t && t.type === 'word' && (value === undefined || t.value === value);
+const isHint = (t: SqlTokenSpan | undefined, hints: ReadonlySet<string> = LOCK_HINTS): boolean => !!t && t.type === 'word' && hints.has(t.value);
+
+/** The first token of the main statement of the WITH at `withIdx` (after its last CTE body). */
+function mainStatementOfWith(stmt: SqlTokenSpan[], withIdx: number): SqlTokenSpan | undefined {
+  let depth = 0;
+  for (let idx = withIdx + 1; idx < stmt.length; idx += 1) {
+    const t = stmt[idx];
+    if (t.type === 'open_paren') depth += 1;
+    else if (t.type === 'close_paren') {
+      depth -= 1;
+      if (depth < 0) return undefined;
+      if (depth === 0) {
+        const after = stmt[idx + 1];
+        if (after?.type === 'comma') continue; // another CTE follows
+        if (isWord(after, 'AS')) continue; // that was a column list
+        return after;
+      }
+    }
+  }
+  return undefined;
+}
+
+type Found = { code: DatasetQueryProblemCode; offset: number };
+
+/** Every violation of the token rules in one reading of the text. */
+function tokenProblems(tokens: SqlTokenSpan[], dialect: SqlDialect): Found[] {
+  const found: Found[] = [];
+  const code = tokens.filter((t) => t.type !== 'comment');
+  let end = code.length;
+  while (end > 0 && code[end - 1].type === 'semicolon') end -= 1;
+  const stmt = code.slice(0, end);
+  if (stmt.length === 0) return [{ code: 'not_a_select', offset: 0 }];
+
+  const second = stmt.find((t) => t.type === 'semicolon');
+  if (second) found.push({ code: 'multiple_statements', offset: second.start });
+
+  // SELECT or WITH leads, after parentheses. A discovery word or DuckDB's FROM is not a dataset query.
+  let k = 0;
+  while (stmt[k]?.type === 'open_paren') k += 1;
+  const lead = stmt[k];
+
+  /** Tokens up to this index belong to a locking clause already reported (`FOR NO KEY UPDATE`). */
+  let lockedUpTo = -1;
+  for (let i = 0; i < stmt.length; i += 1) {
+    const t = stmt[i];
+    const prev = stmt[i - 1];
+    const next = stmt[i + 1];
+    if (i <= lockedUpTo) continue;
+    if (t.type === 'open_paren' && next && isHint(next, BARE_LOCK_HINTS) && !isWord(prev, 'WITH')) {
+      // The old hint form `FROM t (NOLOCK)`: only hint words up to the bracket
+      let j = i + 1;
+      while (isHint(stmt[j]) && stmt[j + 1]?.type === 'comma') j += 2;
+      if (isHint(stmt[j]) && stmt[j + 1]?.type === 'close_paren') found.push({ code: 'locks_rows', offset: next.start });
+    }
+    // A denied function, its name written as a word or in quotes
+    if (deniedFunctionAt(stmt, i)) found.push({ code: 'writes_data', offset: t.start });
+    if (t.type !== 'word') continue;
+    const isCall = next?.type === 'open_paren';
+    // A statement word of the dialect that leads (`SET …`, `USE …`) is `not_a_select`, as on every other dialect
+    const leadsAsStatement = t === lead && !WRITE_KEYWORDS.has(t.value);
+    if (writeKeywordAt(stmt, i, dialect) && !leadsAsStatement) found.push({ code: 'writes_data', offset: t.start });
+    if (t.value === 'FOR' && next?.type === 'word' && LOCKING_AFTER_FOR.has(next.value)) {
+      found.push({ code: 'locks_rows', offset: t.start });
+      lockedUpTo = i;
+      while (stmt[lockedUpTo + 1]?.type === 'word' && LOCKING_AFTER_FOR.has(stmt[lockedUpTo + 1].value)) lockedUpTo += 1;
+    }
+    if (t.value === 'LOCK' && isWord(next, 'IN') && isWord(stmt[i + 2], 'SHARE') && isWord(stmt[i + 3], 'MODE')) {
+      found.push({ code: 'locks_rows', offset: t.start });
+    }
+    if (t.value === 'WITH' && isCall && isHint(stmt[i + 2])) {
+      found.push({ code: 'locks_rows', offset: t.start });
+    }
+    // A WITH that starts the statement or a subquery opens a CTE list: its main statement is a SELECT
+    if (t.value === 'WITH' && !isCall && (i === 0 || prev?.type === 'open_paren')) {
+      const main = mainStatementOfWith(stmt, i);
+      if (main?.type !== 'open_paren' && !isWord(main, 'SELECT') && !(main?.type === 'word' && WRITE_KEYWORDS.has(main.value))) {
+        found.push({ code: 'not_a_select', offset: main?.start ?? t.start });
+      }
+    }
+  }
+
+  const leads = isWord(lead, 'SELECT') || isWord(lead, 'WITH');
+  if (!leads && !found.some((f) => f.code === 'writes_data')) found.push({ code: 'not_a_select', offset: lead?.start ?? stmt[0].start });
+  return found;
+}
+
+/** The code of a refusal by `validateReadOnly` that the token rules did not report. */
+function codeOfViolation(reason: string): DatasetQueryProblemCode {
+  if (reason === 'multiple statements') return 'multiple_statements';
+  if (reason === 'locking read') return 'locks_rows';
+  if (reason.startsWith('function ') || WRITE_KEYWORDS.has(reason)) return 'writes_data';
+  if (/unterminated|comment/.test(reason)) return 'not_parsed';
+  return 'not_a_select';
+}
+
+function readOnlyProblems(sql: string, dialect: SqlDialect): DatasetQueryProblem[] {
+  const problems = new Map<string, DatasetQueryProblem>();
+  const add = (code: DatasetQueryProblemCode, at: { line: number; column: number }) => {
+    const problem = { code, ...at };
+    problems.set(JSON.stringify(problem), problem);
+  };
+  for (const rules of ruleVariants(sql, dialect)) {
+    let tokens: SqlTokenSpan[];
+    try {
+      tokens = tokenizeSqlSpans(sql, rules);
+    } catch {
+      // An unclosed literal or comment, a nested or executable comment
+      add('not_parsed', START);
+      continue;
+    }
+    for (const f of tokenProblems(tokens, dialect)) add(f.code, positionAt(sql, f.offset));
+  }
+  if (problems.size === 0) {
+    try {
+      validateReadOnly(sql, { dialect });
+    } catch (err) {
+      add(isReadOnlyViolation(err) ? codeOfViolation(err.reason) : 'not_parsed', START);
+    }
+  }
+  return [...problems.values()].sort((a, b) => a.line - b.line || a.column - b.column);
+}
+
+// ─── The tables a query reads ────────────────────────────────────────────────
+
+/** Functions that may stand in FROM: they read no table and no file. */
+const ALLOWED_FROM_FUNCTIONS = new Set(['generate_series', 'unnest']);
+
+/** Statement types that are no query: one of them inside the tree means the walk does not know the statement. */
+const NOT_A_QUERY = new Set(['insert', 'update', 'delete', 'replace', 'create', 'drop', 'alter', 'truncate', 'call', 'use', 'set', 'exec', 'grant', 'revoke']);
+
+const lc = (s: string | null | undefined) => (s ?? '').toLowerCase();
+
+class UnknownNode extends Error {}
+
+interface TableReference {
+  /** One to three names, the last the table. */
+  names: string[];
+  /** A function or another source that is no table. */
+  notATable?: boolean;
+}
+
+/** Lower case of the ASCII letters only: what an engine folds for certain. */
+const asciiLower = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+const asciiUpper = (s: string) => s.replace(/[a-z]/g, (c) => c.toUpperCase());
+
+/**
+ * How a name reads to the engine, by whether it is written in quotes:
+ * PostgreSQL folds a bare name to lower case and Snowflake to upper case, and
+ * both keep a quoted one; DuckDB and Databricks ignore case; MySQL and SQL
+ * Server may or may not (it is a server setting), so there a name is only
+ * itself.
+ */
+function foldName(name: string, quoted: boolean, dialect: SqlDialect): string {
+  switch (dialect) {
+    case 'postgresql':
+      return quoted ? name : asciiLower(name);
+    case 'snowflake':
+      return quoted ? name : asciiUpper(name);
+    case 'duckdb':
+    case 'databricks':
+      return asciiLower(name);
+    default:
+      return name;
+  }
+}
+
+interface NamesOfText {
+  /**
+   * The name as the engine reads it, for comparing a table reference with a
+   * CTE name. The parser does not keep the quotes of a table name, so they
+   * are read from the tokens: null when the text holds the name both bare and
+   * quoted and the two read differently, or does not hold it at all. A null
+   * name matches no CTE.
+   */
+  canon(name: string): string | null;
+  /** Whether the text holds the name only as a string literal (`FROM 'file'`). */
+  isLiteral(name: string): boolean;
+}
+
+function namesOfText(sql: string, dialect: SqlDialect): NamesOfText {
+  const bare = new Set<string>();
+  const quoted = new Set<string>();
+  const literal = new Set<string>();
+  try {
+    for (const t of tokenizeSqlSpans(sql, defaultLexicalRules(dialect))) {
+      const name = nameOfToken(sql, t);
+      if (name === null) continue;
+      (t.type === 'word' ? bare : t.type === 'quoted_identifier' ? quoted : literal).add(name);
+    }
+  } catch {
+    return { canon: () => null, isLiteral: () => true };
+  }
+  return {
+    canon(name) {
+      const forms = new Set<string>();
+      if (bare.has(name)) forms.add(foldName(name, false, dialect));
+      if (quoted.has(name)) forms.add(foldName(name, true, dialect));
+      return forms.size === 1 ? [...forms][0] : null;
+    },
+    isLiteral: (name) => literal.has(name) && !bare.has(name) && !quoted.has(name),
+  };
+}
+
+/** A name that is a path or an address: DuckDB joins `"s3://bucket/key".parquet` to one file name. */
+const looksLikePath = (name: string) => /[/\\]/.test(name);
+
+/**
+ * Every table reference of a statement, by a walk of its own (section 10):
+ * CTE names are no tables, in every branch of a set operation and, when
+ * recursive, in the CTE's own body; a function in FROM is reported; a node the
+ * walk does not know throws.
+ *
+ * A CTE name covers a bare table name only when the engine reads the two as
+ * the same name (`canon`), and only inside the query its WITH belongs to: a
+ * WITH inside brackets ends at its bracket, so it does not reach the next
+ * branch of a set operation.
+ */
+function tableReferences(root: any, canon: (name: string) => string | null): TableReference[] {
+  const out: TableReference[] = [];
+
+  const statement = (ast: any, outer: ReadonlySet<string>): void => {
+    if (!ast || typeof ast !== 'object' || ast.type !== 'select') throw new UnknownNode();
+    let ctes = outer;
+    for (let select = ast; select; select = select._next) {
+      if (typeof select !== 'object' || select.type !== 'select') throw new UnknownNode();
+      let own = ctes;
+      const withList: any[] = Array.isArray(select.with) ? select.with : select.with ? [select.with].flat() : [];
+      if (withList.length > 0) {
+        // Each CTE sees those before it, and itself only under WITH RECURSIVE
+        const scope = new Set(ctes);
+        const recursive = withList.some((c) => c?.recursive);
+        for (const cte of withList) {
+          const name = ident(cte?.name);
+          const body = subqueryAst(cte?.stmt);
+          if (!name || !body) throw new UnknownNode();
+          const known = canon(name);
+          statement(body, recursive && known !== null ? new Set([...scope, known]) : scope);
+          if (known !== null) scope.add(known);
+        }
+        own = scope;
+        // The WITH of the first branch, written outside brackets, covers the whole set operation
+        if (select === ast && !select.parentheses_symbol) ctes = scope;
+      }
+      const from: any[] = Array.isArray(select.from) ? select.from : select.from ? [select.from] : [];
+      for (const item of from) fromItem(item, own);
+      for (const [key, value] of Object.entries(select)) {
+        if (key !== 'with' && key !== 'from' && key !== '_next') walk(value, own);
+      }
+    }
+  };
+
+  const fromItem = (item: any, ctes: ReadonlySet<string>): void => {
+    if (!item || typeof item !== 'object') throw new UnknownNode();
+    if (item.type === 'dual') return;
+    const sub = subqueryAst(item.expr) ?? (item.ast && typeof item.ast === 'object' ? item.ast : null);
+    if (sub) {
+      statement(sub, ctes);
+      walk(item.on, ctes);
+      return;
+    }
+    if (item.table !== undefined && item.table !== null) {
+      const table = ident(item.table);
+      if (!table) throw new UnknownNode();
+      const [database, schema] = item.schema ? [ident(item.db), ident(item.schema)] : [null, ident(item.db)];
+      const known = canon(table);
+      if (!schema && !database && known !== null && ctes.has(known)) {
+        walk(item.on, ctes);
+        return;
+      }
+      out.push({ names: [database, schema, table].filter((n): n is string => !!n) });
+      for (const [key, value] of Object.entries(item)) {
+        if (!['db', 'schema', 'table', 'catalog', 'as', 'surround'].includes(key)) walk(value, ctes);
+      }
+      return;
+    }
+    const expr = item.expr;
+    if (!expr || typeof expr !== 'object') throw new UnknownNode();
+    if (expr.type === 'values') {
+      walk(expr, ctes);
+      return;
+    }
+    // A table function, FLATTEN, TABLE(...), a file reader: no table of the model
+    const parts: unknown[] = Array.isArray(expr.name?.name) ? expr.name.name : [];
+    const name = ident(parts[parts.length - 1]) ?? ident(expr.name) ?? String(expr.type ?? 'function');
+    const allowed = expr.type === 'function' && parts.length === 1 && !expr.name?.schema && ALLOWED_FROM_FUNCTIONS.has(lc(name));
+    if (!allowed) out.push({ names: [name], notATable: true });
+    walk(expr.args, ctes);
+    walk(item.on, ctes);
+  };
+
+  /** Everything below a node that is no FROM list: nested queries are statements, the rest holds no table. */
+  const walk = (node: any, ctes: ReadonlySet<string>): void => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const n of node) walk(n, ctes);
+      return;
+    }
+    if (node.ast && typeof node.ast === 'object') {
+      statement(node.ast, ctes);
+      return;
+    }
+    if (node.type === 'select') {
+      statement(node, ctes);
+      return;
+    }
+    if (NOT_A_QUERY.has(node.type) || 'from' in node) throw new UnknownNode();
+    for (const [key, value] of Object.entries(node)) {
+      if (key !== 'tableList' && key !== 'columnList' && key !== 'loc') walk(value, ctes);
+    }
+  };
+
+  statement(root, new Set());
+  return out;
+}
+
+/** The text of a name token: a word as written, a quoted name or a quoted file name without its quotes. */
+function nameOfToken(sql: string, t: SqlTokenSpan): string | null {
+  const text = sql.slice(t.start, t.end);
+  if (t.type === 'word') return text;
+  if (t.type !== 'quoted_identifier' && t.type !== 'string') return null;
+  const close = text[text.length - 1];
+  return text.slice(1, -1).split(close + close).join(close);
+}
+
+/** Finds where each reference stands in the text; the n-th reference with the same names is the n-th place. */
+function referenceLocator(sql: string, dialect: SqlDialect): (names: string[], isCall: boolean) => { line: number; column: number } {
+  let tokens: SqlTokenSpan[];
+  try {
+    tokens = tokenizeSqlSpans(sql, defaultLexicalRules(dialect)).filter((t) => t.type !== 'comment');
+  } catch {
+    return () => START;
+  }
+  const from = new Map<string, number>();
+  return (names, isCall) => {
+    const key = JSON.stringify([names.map(lc), isCall]);
+    for (let i = from.get(key) ?? 0; i < tokens.length; i += 1) {
+      if (tokens[i - 1]?.type === 'dot') continue;
+      const last = i + (names.length - 1) * 2;
+      const matches = names.every((name, n) => {
+        const t = tokens[i + n * 2];
+        return !!t && lc(nameOfToken(sql, t)) === lc(name) && (n === 0 || tokens[i + n * 2 - 1].type === 'dot');
+      });
+      const after = tokens[last + 1]?.type;
+      if (!matches || after === 'dot' || (after === 'open_paren') !== isCall) continue;
+      from.set(key, last + 1);
+      return positionAt(sql, tokens[i].start);
+    }
+    return START;
+  };
+}
+
+/** The qualified name of the one table of the model's datasets that a bare name could mean. */
+function suggestionFor(name: string, datasets: readonly unknown[], sources: readonly SourceRef[]): string | undefined {
+  const found = new Set<string>();
+  for (const dataset of datasets) {
+    const table = datasetTable(dataset, sources);
+    if (!table) continue;
+    const datasetName = typeof (dataset as { name?: unknown }).name === 'string' ? (dataset as { name: string }).name : '';
+    if (lc(table.table) === lc(name) || lc(datasetName) === lc(name)) found.add(formatDatasetSource({ schema: table.schema, table: table.table }));
+  }
+  return found.size === 1 ? [...found][0] : undefined;
+}
+
+/**
+ * The read-only rules and the tables of a dataset query in one pass. The order
+ * is the token rules, then the parse, then the tables, so a locking clause is
+ * `locks_rows` and not `not_parsed`.
+ */
+export function analyzeDatasetQuery(sql: string, dialect: SqlDialect, options: DatasetQueryOptions = {}): DatasetQueryAnalysis {
+  const refused = (problems: DatasetQueryProblem[]): DatasetQueryAnalysis => ({ ok: false, problems, reads: [] });
+  if (typeof sql !== 'string') return refused([{ code: 'not_parsed', ...START }]);
+  if (sql.length > (options.maxQueryLength ?? DEFAULT_MAX_QUERY_LENGTH)) return refused([{ code: 'query_too_long', ...START }]);
+
+  const tokenRules = readOnlyProblems(sql, dialect);
+  if (tokenRules.length > 0) return refused(tokenRules);
+
+  const parsed = parseSelect(sql, dialect);
+  if (!parsed.parsed) {
+    const code = parsed.reason.startsWith('not_a_query') ? 'not_a_select' : parsed.reason.startsWith('multiple_statements') ? 'multiple_statements' : 'not_parsed';
+    return refused([{ code, ...START }]);
+  }
+  const names = namesOfText(sql, dialect);
+  let references: TableReference[];
+  try {
+    references = tableReferences(parsed.root, names.canon);
+  } catch {
+    return refused([{ code: 'not_parsed', ...START }]);
+  }
+
+  const sources = options.sources;
+  const allowed = sources && options.sourceKeys ? sources.filter((s) => options.sourceKeys!.includes(s.key)) : sources;
+  const locate = referenceLocator(sql, dialect);
+  const problems: DatasetQueryProblem[] = [];
+  const reads = new Map<string, DatasetQueryRead>();
+  for (const ref of references) {
+    const unknown = (suggestion?: string) =>
+      problems.push({ code: 'unknown_table', ...locate(ref.names, !!ref.notATable), table: ref.names.join('.'), ...(suggestion ? { suggestion } : {}) });
+    // A function, or a name DuckDB would read as a file: a part that is a path, an address or a string literal
+    if (ref.notATable || ref.names.some((name) => looksLikePath(name) || names.isLiteral(name))) {
+      unknown();
+      continue;
+    }
+    // A bare name could be a dataset, a CTE of a statement around it, a file or a table of another schema
+    if (ref.names.length < 2) {
+      unknown(suggestionFor(ref.names[0], options.datasets ?? [], sources ?? []));
+      continue;
+    }
+    const [table, schema, database = null] = [...ref.names].reverse();
+    let read: DatasetQueryRead = { sourceKey: null, database, schema, table };
+    if (allowed) {
+      const source = database ? sourceCovering(database, allowed) : allowed.length === 1 ? allowed[0] : null;
+      if (!source) {
+        unknown();
+        continue;
+      }
+      read = { sourceKey: source.key, database: database ?? source.databaseName, schema, table };
+    }
+    const key = JSON.stringify([read.sourceKey, lc(read.database), lc(schema), lc(table)]);
+    if (!reads.has(key)) reads.set(key, read);
+  }
+  return { ok: problems.length === 0, problems, reads: [...reads.values()] };
+}
+
+/**
+ * Whether a dataset query may run: one read-only SELECT that parses, within
+ * the length limit, over tables of the model's sources. The only decider.
+ */
+export function checkDatasetQuery(sql: string, dialect: SqlDialect, options: DatasetQueryOptions = {}): DatasetQueryCheck {
+  const { ok, problems } = analyzeDatasetQuery(sql, dialect, options);
+  return { ok, problems };
+}
+
+/**
+ * The tables a query reads, each with its source: through joins, subqueries,
+ * set operations and CTE bodies, never a CTE name. Derived, never stored.
+ * Empty for a query `checkDatasetQuery` refuses before its tables are known;
+ * a table that breaks a table rule is left out (it is an `unknown_table`
+ * problem of the check).
+ */
+export function datasetQueryReads(
+  sql: string,
+  dialect: SqlDialect,
+  sources: readonly SourceRef[],
+  options: Omit<DatasetQueryOptions, 'sources'> = {},
+): DatasetQueryRead[] {
+  return analyzeDatasetQuery(sql, dialect, { ...options, sources }).reads;
+}
+
+// ─── The relation in generated SQL ───────────────────────────────────────────
+
+/** A dataset that SQL cannot name: its `source` is no table and no query, or its query cannot be read. */
+export class DatasetRelationError extends Error {
+  constructor(readonly code: 'no_source' | 'not_parsed' | 'multiple_statements') {
+    super(`dataset relation: ${code}`);
+    this.name = 'DatasetRelationError';
+  }
+}
+
+const QUOTES: Partial<Record<SqlDialect, [string, string]>> = { mysql: ['`', '`'], databricks: ['`', '`'], sqlserver: ['[', ']'] };
+
+function quoteName(name: string, dialect: SqlDialect): string {
+  const [open, close] = QUOTES[dialect] ?? ['"', '"'];
+  return `${open}${name.split(close).join(close + close)}${close}`;
+}
+
+const words = (text: string): string[] => text.trim().split(/\s+/);
+
+/** Words PostgreSQL and DuckDB do not take as a bare alias or CTE name. */
+const POSTGRES_RESERVED = words(`
+  all analyse analyze and anti any array as asc asof asymmetric authorization binary both case cast check collate collation column
+  concurrently constraint create cross current_catalog current_date current_role current_schema current_time current_timestamp
+  current_user default deferrable desc describe distinct do else end except false fetch for foreign freeze from full grant group
+  having ilike in initially inner intersect into is isnull join lateral leading left like limit localtime localtimestamp natural
+  not notnull null offset on only or order outer overlaps pivot pivot_longer pivot_wider placing positional primary qualify
+  references returning right select semi session_user show similar some summarize symmetric system_user table tablesample then to
+  trailing true union unique unpivot user using variadic verbose when where window with`);
+
+/** Snowflake's reserved words. Only these are quoted there: a quoted alias no longer folds to upper case. */
+const SNOWFLAKE_RESERVED = words(`
+  account all alter and any as between by case cast check column connect connection constraint create cross current current_date
+  current_time current_timestamp current_user database delete distinct drop else exists false following for from full grant group
+  gscluster having ilike in increment inner insert intersect into is issue join lateral left like localtime localtimestamp minus
+  natural not null of on or order organization qualify regexp revoke right rlike row rows sample schema select set some start
+  table tablesample then to trigger true try_cast union unique update using values view when whenever where with`);
+
+/** Further words reserved by MySQL, SQL Server or Databricks, where quoting a name never changes how it reads. */
+const OTHER_RESERVED = words(`
+  add alter backup begin between break browse bulk by cascade change character checkpoint close clustered commit condition
+  continue convert count cube current cursor database databases deallocate declare delete deny div double drop dual each exec
+  execute exists exit explain external file float function goto holdlock identity if index insert int integer interval key keys
+  kill lead lineno load lock long loop match merge minus mod national nocheck nonclustered numeric of off open option out over
+  partition percent plan precision print proc procedure public range rank read reads real recursive regexp release rename
+  repeat replace restore restrict return revert revoke rlike row row_number rowcount rows rule save schema schemas set
+  shutdown smallint ssl statistics table top tran transaction trigger truncate update use values varchar view while write
+  xor`);
+
+const RESERVED_ALIASES: Record<SqlDialect, ReadonlySet<string>> = {
+  postgresql: new Set(POSTGRES_RESERVED),
+  duckdb: new Set(POSTGRES_RESERVED),
+  snowflake: new Set(SNOWFLAKE_RESERVED),
+  mysql: new Set([...POSTGRES_RESERVED, ...SNOWFLAKE_RESERVED, ...OTHER_RESERVED]),
+  sqlserver: new Set([...POSTGRES_RESERVED, ...SNOWFLAKE_RESERVED, ...OTHER_RESERVED]),
+  databricks: new Set([...POSTGRES_RESERVED, ...SNOWFLAKE_RESERVED, ...OTHER_RESERVED]),
+};
+
+/**
+ * An alias or CTE name. A plain identifier is written without quotes, so that
+ * it folds like the model's own references (Snowflake folds to upper case);
+ * any other name is quoted, and so is a reserved word of the dialect (`order`,
+ * `group`, `user`), which SQL cannot read bare. A quoted name is written as
+ * the dataset is named, so on Snowflake and PostgreSQL a reference to it is
+ * quoted the same way.
+ */
+export function relationAlias(alias: string, dialect: SqlDialect): string {
+  const plain = /^[A-Za-z_][A-Za-z0-9_]*$/.test(alias) && !RESERVED_ALIASES[dialect]?.has(alias.toLowerCase());
+  return plain ? alias : quoteName(alias, dialect);
+}
+
+/**
+ * The query of a query dataset as it stands inside brackets: without its
+ * trailing semicolon (removed by token, not by text), comments kept.
+ */
+export function datasetQueryBody(sql: string, dialect: SqlDialect): string {
+  let tokens: SqlTokenSpan[];
+  try {
+    tokens = tokenizeSqlSpans(sql, defaultLexicalRules(dialect));
+  } catch {
+    throw new DatasetRelationError('not_parsed');
+  }
+  let last = tokens.length - 1;
+  while (last >= 0 && (tokens[last].type === 'comment' || tokens[last].type === 'semicolon')) last -= 1;
+  if (last < 0) throw new DatasetRelationError('not_parsed');
+  if (tokens.slice(0, last).some((t) => t.type === 'semicolon')) throw new DatasetRelationError('multiple_statements');
+  let body = sql;
+  for (const t of tokens.slice(last + 1).reverse()) {
+    if (t.type === 'semicolon') body = body.slice(0, t.start) + body.slice(t.end);
+  }
+  return body.trim();
+}
+
+/** The table of a table dataset, quoted as the profile and the proofs write it. */
+function tableReference(table: { database: string | null; schema: string; table: string }, dialect: SqlDialect): string {
+  const q = (name: string) => quoteName(name, dialect);
+  // Data lake files are registered as views with simple names
+  if (dialect === 'duckdb') return q(table.table);
+  if (dialect === 'snowflake' && table.database) return `${q(table.database)}.${q(table.schema)}.${q(table.table)}`;
+  return `${q(table.schema)}.${q(table.table)}`;
+}
+
+/**
+ * What stands after FROM for a dataset, with its alias: the quoted table of a
+ * table dataset, or the query of a query dataset in brackets. Line breaks
+ * surround the query so that a comment at its end cannot swallow the bracket.
+ * The only way SQL over a dataset is written. It does not check the query:
+ * `checkDatasetQuery` does, and the driver's validator is the final gate.
+ */
+export function datasetRelationSql(dataset: unknown, dialect: SqlDialect, alias: string, sources: readonly SourceRef[] = []): string {
+  const parsed = parseDatasetSource(dataset, sources);
+  if (parsed.kind === 'none') throw new DatasetRelationError('no_source');
+  const as = relationAlias(alias, dialect);
+  if (parsed.kind === 'table') return `${tableReference(parsed, dialect)} AS ${as}`;
+  return `(\n${datasetQueryBody(parsed.sql, dialect)}\n) AS ${as}`;
+}
+
+/**
+ * A query dataset as a CTE in front of a statement that names the dataset
+ * (Data Agent answers and verified queries): `<name> AS (<query>)`, to be
+ * joined after `WITH`. Null for a table dataset: it needs none.
+ */
+export function datasetCteSql(dataset: unknown, dialect: SqlDialect, name: string, sources: readonly SourceRef[] = []): string | null {
+  const parsed = parseDatasetSource(dataset, sources);
+  if (parsed.kind === 'none') throw new DatasetRelationError('no_source');
+  if (parsed.kind === 'table') return null;
+  return `${relationAlias(name, dialect)} AS (\n${datasetQueryBody(parsed.sql, dialect)}\n)`;
+}

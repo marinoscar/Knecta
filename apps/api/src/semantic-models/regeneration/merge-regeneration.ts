@@ -39,7 +39,7 @@ import { copyKnectaDisplayOnly, withKnectaInline } from '../agent/osi/knecta-ext
 import { DomainAssignments, readDomains, writeDomains } from '../domains/domain-document';
 import { sourceColumnOf } from '../elements/source-columns';
 import { MergeRow } from './regeneration-types';
-import { TableKeys, parseDatasetSource, setSourceKey, statedSourceKey } from '../sources/dataset-source';
+import { TableKeys, datasetTable, setSourceKey, statedSourceKey } from '../sources/dataset-source';
 
 type Obj = Record<string, any>;
 
@@ -154,7 +154,7 @@ export function alignGeneratedNames(current: unknown, generated: unknown): { doc
     else if (taken.has(ds.name)) {
       const inFront = (prefix: string) => `${prefix}_${ds.name}`.replace(/[^A-Za-z0-9_]/g, '_');
       const isTaken = (n: string) => taken.has(n) || (generatedNames.has(n) && n !== ds.name);
-      const base = inFront(parseDatasetSource(ds)?.schema.toLowerCase() ?? 'new');
+      const base = inFront(datasetTable(ds)?.schema.toLowerCase() ?? 'new');
       const source = statedSourceKey(ds);
       name = isTaken(base) && source ? inFront(source) : base;
       for (let i = 2; isTaken(name); i++) name = `${base}_${i}`;

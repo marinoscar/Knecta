@@ -416,7 +416,7 @@ Every LLM call of a generation run is stored in `llm_traces` (see `docs/specs/SE
 
 ### Semantic model generation (`semanticModel`, SMQ.6, #314)
 
-The optional `semanticModel` block of system settings (`semanticModelSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) tunes the profile, describe and metric steps of generation. Every key has a default, so stored settings without the block keep working; PATCH merges per sub-block. A run reads the block when it starts. Not to be confused with `agentConfigs.semanticModel` (models per phase, above).
+The optional `semanticModel` block of system settings (`semanticModelSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) tunes the profile, describe and metric steps of generation, and datasets from a query. Every key has a default, so stored settings without the block keep working; PATCH merges per sub-block. A run reads the block when it starts. The `queryDatasets` sub-block can be set through the system settings API now; its card at Administration > Semantic models comes with #672. Not to be confused with `agentConfigs.semanticModel` (models per phase, above).
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -430,6 +430,11 @@ The optional `semanticModel` block of system settings (`semanticModelSettingsSch
 | `semanticModel.domains.enabled` | Boolean | `true` | SMQ.19 (#482): `suggest_domains` suggests a business domain per dataset (database schemas first, then one model call in phase `domains`). Off: a run suggests none, the step is recorded as `domains_disabled` and `POST /semantic-models/:id/domains/suggest` answers `skipped`. Domains already stored are kept. Editable at Administration > Semantic models (`/admin/settings/semantic-models`, SMQ.21) |
 | `semanticModel.domains.max` | Integer 2-30 | `12` | Most domains a suggestion may hold; the smallest are dissolved into unassigned above it. Editable at Administration > Semantic models (`/admin/settings/semantic-models`) |
 | `semanticModel.verifier.tokenBudget` | Integer 1000-500000 | `30000` | Estimated prompt tokens, the generation context not counted, above which the reviewer sees one connected group of datasets per call; a group still over budget is skipped (`model_too_large`, outcome `completed_with_warnings`) |
+| `semanticModel.queryDatasets.enabled` | Boolean | `true` | QDS.2 (#668): datasets from a query. Off: no route creates, changes, tests or drafts one (403 `QUERY_DATASETS_DISABLED`); stored ones keep working. The routes come in #669 to #671 |
+| `semanticModel.queryDatasets.maxQueryLength` | Integer 1000-100000 | `20000` | Most characters of a dataset query; longer is the problem `query_too_long` |
+| `semanticModel.queryDatasets.testRowLimit` | Integer 1-200 | `50` | Rows a test of a query returns (test route: #669) |
+| `semanticModel.queryDatasets.testTimeoutSeconds` | Integer 5-300 | `30` | Time limit of each statement of a test or check of a query (#669) |
+| `semanticModel.queryDatasets.ai.enabled` | Boolean | `true` | Off: no AI draft of a query (403 `QUERY_DRAFT_DISABLED`), and the web hides Ask AI (#671, #672) |
 
 ```json
 { "semanticModel": { "profiling": { "sampleRows": 2000, "maxSampleValues": 5 }, "describe": { "columnsPerCall": 40 } } }

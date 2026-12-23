@@ -10,7 +10,7 @@
 import { copyKnectaDisplayOnly, knectaValue, setKnectaValues } from '../agent/osi/knecta-extensions';
 import { CheckedOssieDocument, checkOssieDocument } from '../agent/osi/ossie-document';
 import { validateAndFixModel } from '../agent/validation/structural-validator';
-import { TableKeys, parseDatasetSource, sameSourceText, setSourceKey, statedSourceKey } from '../sources/dataset-source';
+import { TableKeys, datasetTable, sameSourceText, setSourceKey, statedSourceKey } from '../sources/dataset-source';
 import { ElementDocumentError, ElementKind, definitionOf, elementPointer, extractElements, metricKey } from './element-document';
 import { planElementReplace, sameJoin } from './element-replace';
 
@@ -147,7 +147,7 @@ export function candidateConflicts(document: unknown, c: Candidate): { key: stri
 /** The same table: by its key when both datasets name one, else by the text. */
 function sameSource(a: Obj, b: Obj, keys: TableKeys): boolean {
   if (typeof a.source !== 'string' || typeof b.source !== 'string' || a.source.trim() === '' || b.source.trim() === '') return false;
-  if (!parseDatasetSource(a) || !parseDatasetSource(b)) return sameSourceText(a, b);
+  if (!datasetTable(a) || !datasetTable(b)) return sameSourceText(a, b);
   const key = keys.ofDataset(a);
   return key !== '' && key === keys.ofDataset(b);
 }

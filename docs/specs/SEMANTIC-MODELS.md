@@ -381,7 +381,7 @@ Only `semantic-models/sources/dataset-source.ts` parses or writes a dataset `sou
 - A part that **starts** with `"`, a backtick or `[` is quoted: it ends at the matching character, and a doubled closing character is one literal character. A quote character inside a bare part is literal.
 - Three parts are database, schema and table. Two are schema and table, and the database is that of the dataset's source.
 - More than three bare parts (an older name with a dot in it): when the text starts with the database of one of the model's sources, the next part is the schema and the rest is the table.
-- Anything else names no table: one part, an empty part, an unclosed quote, a query (text that starts with `(`, `select` or `with`). It is reported as not checkable, never guessed.
+- Anything else names no table: one part, an empty part, an unclosed quote, a query. A query is recognised as below; the rest is reported as not checkable, never guessed.
 
 Names keep their letter case and are compared without it.
 
@@ -406,6 +406,49 @@ Names keep their letter case and are compared without it.
 | Ontology Doctor | Warehouse note `datasets_in_other_source:<n>` ([ONTOLOGY-DOCTOR.md](ONTOLOGY-DOCTOR.md)) |
 
 Schema drift and the Doctor also leave out a dataset whose `schema.table` is in two databases of one source when it is not in the database that is read.
+
+### Query as a dataset source (#668)
+
+Ossie allows a dataset `source` to be a query. The design is in [datasets-from-a-query.md](../research/datasets-from-a-query.md) (sections 6, 7, 9, 10 and 11); it is binding and has the detail.
+
+**Built by #668:** recognising a query, the extension values, the read-only check, the list of tables read, the relation helper and the settings. **Nothing runs on a warehouse in this step.** It adds no route and no web screen. Testing, drafting and creating, the editor, the other readers of the model, the Data Agent, the Ontology Doctor and queries over several connections come in #669 to #677. Until then, do not assume that any of them handles a query dataset.
+
+**How a query is recognised.** `parseDatasetSource(dataset, sources?)` returns `ParsedSource`, with `kind: 'table'`, `'query'` or `'none'`; `datasetTable` gives the table of a table dataset (else null) and `isQueryDataset` answers the question alone. The text is classified before it is split at dots:
+
+1. The extension says `source_kind: "query"`: a query.
+2. Else, after comments, spaces and opening parentheses, it starts with `SELECT` or `WITH`: a query, unless it reads as `database.schema.table` of a database of one of the model's sources.
+3. Else the table rules above; what names no table is `none`.
+
+**Extension values** (Knecta extension of the dataset). The query text is the `source` string only; the document is valid Ossie with and without the extension.
+
+| Value | Rules |
+|-------|-------|
+| `source_kind` | `"query"`; absent on a table dataset |
+| `source_keys` | The sources the query reads; one entry until #676. A query dataset has no `source_key` |
+
+`setQuerySources` writes both and removes `source_key`; `statedSourceKeys` reads `source_keys`.
+
+**Read-only rules.** Only `checkDatasetQuery(sql, dialect, options?)` in `semantic-models/sources/dataset-query.ts` decides. The options are `maxQueryLength`, `sources`, `sourceKeys` and `datasets`; `analyzeDatasetQuery` takes the same and also returns the tables read. It returns `{ ok, problems: [{ code, line, column, table?, suggestion? }] }`; `table` and `suggestion` come with `unknown_table` only. `query_too_long`, `not_parsed` and a refusal that only the validator or the parser gives are at line 1, column 1. The query is one `SELECT` or `WITH ... SELECT` that the SQL grammar of the dialect can read, with no write, lock, `SELECT ... INTO`, procedure, session or transaction statement. A statement that cannot be read is refused. Messages never echo the SQL.
+
+| Problem code | When |
+|--------------|------|
+| `not_a_select` | Does not lead with `SELECT` or `WITH` and holds no write word |
+| `multiple_statements` | A second statement |
+| `writes_data` | A write, DDL, procedure, session or file word, or a denied function |
+| `locks_rows` | A locking clause or hint |
+| `not_parsed` | No grammar can read it |
+| `query_too_long` | Longer than `semanticModel.queryDatasets.maxQueryLength` ([SETTINGS.md](SETTINGS.md)) |
+| `unknown_table` | A table rule below is broken |
+
+**Tables read.** `datasetQueryReads(sql, dialect, sources, options?)` lists `{ sourceKey, database, schema, table }` from the parsed statement. It is derived when needed and never stored.
+
+- It covers joins, subqueries, `UNION ALL` branches and CTE bodies. CTE names are not tables.
+- Every table reference names at least a schema.
+- A bare name, the name of a dataset included, a table in no source of the model, or a function in `FROM` other than `generate_series` and `unnest` is `unknown_table`. A schema-qualified name is not refused for being the table of a dataset.
+- A table is in a source by its database; a name without one needs exactly one source. Whether the table exists is not checked (#669). Without `sources`, only the schema and function rules apply.
+- A construct the walk does not know makes the statement `not_parsed`.
+
+**Relation helper.** `datasetRelationSql(dataset, dialect, alias, sources?)` gives what stands after `FROM`, with the alias: the quoted table reference of a table dataset, or `(<query>) AS <alias>` for a query. `datasetCteSql` gives `<name> AS (<query>)`, or null for a table dataset. Code that writes SQL over a dataset uses it and builds no reference of its own. The record's section 11 has the other forms and caveats.
 
 ---
 

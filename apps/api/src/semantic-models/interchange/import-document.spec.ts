@@ -13,7 +13,7 @@ import {
   parseImportDocument,
   structuralPointer,
 } from './import-document';
-import { parseDatasetSource } from '../sources/dataset-source';
+import { datasetTable } from '../sources/dataset-source';
 
 /** The shop fixture as stored since SMQ.4: fixed, normalized, schema-valid. */
 function storedShop(): any {
@@ -164,11 +164,11 @@ describe('diffDocuments', () => {
 
 describe('sources', () => {
   it('parses one, two and three part names with quotes', () => {
-    expect(parseDatasetSource({ source: 'db.public.orders' })).toMatchObject({ database: 'db', schema: 'public', table: 'orders' });
-    expect(parseDatasetSource({ source: '"My DB"."sales"."order.lines"' })).toMatchObject({ database: 'My DB', schema: 'sales', table: 'order.lines' });
-    expect(parseDatasetSource({ source: 'public.orders' }, [{ key: 'shop', connectionId: 'c1', databaseName: 'shop' }])).toMatchObject({ database: 'shop', schema: 'public', table: 'orders' });
-    expect(parseDatasetSource({ source: 'orders' })).toBeNull();
-    expect(parseDatasetSource({ source: 'a..b' })).toBeNull();
+    expect(datasetTable({ source: 'db.public.orders' })).toMatchObject({ database: 'db', schema: 'public', table: 'orders' });
+    expect(datasetTable({ source: '"My DB"."sales"."order.lines"' })).toMatchObject({ database: 'My DB', schema: 'sales', table: 'order.lines' });
+    expect(datasetTable({ source: 'public.orders' }, [{ key: 'shop', connectionId: 'c1', databaseName: 'shop' }])).toMatchObject({ database: 'shop', schema: 'public', table: 'orders' });
+    expect(datasetTable({ source: 'orders' })).toBeNull();
+    expect(datasetTable({ source: 'a..b' })).toBeNull();
   });
 
   it('lists dataset sources with pointers', () => {
