@@ -54,6 +54,26 @@ describe('server finding text', () => {
     },
   );
 
+  const REPEATS = Object.entries(server.SAME_RESULT).flatMap(([code, texts]) => Object.keys(texts!).map((reason) => [code as DoctorFindingCode, reason] as const));
+
+  it.each(REPEATS)('%s with %s: says what to do instead of another examination, and not that it did not finish', (code, reason) => {
+    const f = { ...bare(code), evidence: { reason } };
+    expect(treatmentText({ action: 'rerun_checkup', params: {} }, f)).toMatch(/^Another examination .+\.$/);
+    expect(findingText(f).sentence).not.toContain('did not finish');
+  });
+
+  it.each(['timeout', 'permission_denied', 'query_failed', 'connection_failed', 'constructor'])('a proof that ended with %s did not finish, and can be run again', (reason) => {
+    const f = { ...bare('relationship_proof_inconclusive'), evidence: { reason } };
+    expect(findingText(f).sentence).toMatch(/^The proof did not finish, so/);
+    expect(treatmentText({ action: 'rerun_checkup', params: {} }, f)).toBe('Run the full examination again.');
+  });
+
+  it('a proof that ran to its end could not decide', () => {
+    for (const reason of ['no_decoy_columns', 'dense_integer_keys', 'no_rows']) {
+      expect(findingText({ ...bare('relationship_proof_inconclusive'), evidence: { reason } }).sentence).toMatch(/^The proof could not decide, so/);
+    }
+  });
+
   it('reads no layer note from the prototype', () => {
     expect(parseLayerNote('constructor')).toBeNull();
     expect(parseLayerNote('toString:1')).toBeNull();
@@ -124,6 +144,13 @@ describe('the web says the same', () => {
       ),
     );
 
+  it('has the same reasons that another examination would only repeat', () => {
+    const { SAME_RESULT } = loadWeb(join(dirname(WEB_FILE), 'doctorFeatures.ts'));
+    expect(SAME_RESULT).toEqual(server.SAME_RESULT);
+    // Each is a reason the parity cases below cover
+    for (const texts of Object.values(server.SAME_RESULT)) expect(REASON_CODES).toEqual(expect.arrayContaining(Object.keys(texts!)));
+  });
+
   it('has the same codes, reasons, notes and actions', () => {
     expect(keysOf(WEB_FILE, 'TEXT')).toEqual(CODES);
     expect(REASON_CODES.length).toBeGreaterThan(30);
@@ -146,7 +173,8 @@ describe('the web says the same', () => {
       { datasets: ['customers', 'orders'], fields: ['name', 'email'], concepts: ['Customer', 'Order'], dependents: '6', tables: ['crm.leads', 'crm.visits'], statement: 'Ask for access' },
     ];
     for (const code of CODES) {
-      const some = inputsOf(code).filter((f) => !('reason' in f.evidence));
+      // Only this treatment reads the reason
+      const some = inputsOf(code).filter((f) => action === 'rerun_checkup' || !('reason' in f.evidence));
       const texts = ({ treatmentText: text }: typeof server) => some.flatMap((f) => PARAMS.map((params) => text({ action, params }, f)));
       expect({ code, texts: texts(web) }).toEqual({ code, texts: texts(server) });
     }

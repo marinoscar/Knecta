@@ -153,6 +153,12 @@ describe('treatmentSteps after a full examination', () => {
     expect(treatmentText(rerun, f)).toBe('Run the full examination again.');
   });
 
+  it.each(['no_decoy_columns', 'dense_integer_keys'])('is a check by hand when another examination would end the same way: %s', (reason) => {
+    const f = finding({ code: 'relationship_proof_inconclusive', severity: 'inconclusive', subject: relationship, evidence: { reason }, treatment: rerun });
+    expect(treatmentSteps(f)).toEqual([expect.objectContaining({ title: 'What to do', body: treatmentText(rerun, f) })]);
+    expect(treatmentText(rerun, f)).toMatch(/gives the same result.*Check by hand/);
+  });
+
   it('is still a quick check-up for a finding a quick one tests', () => {
     const f = finding({ code: 'table_unreadable', treatment: rerun });
     expect(treatmentSteps(f)).toEqual([expect.objectContaining({ title: 'Run the check-up again' })]);

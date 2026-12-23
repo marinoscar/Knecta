@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { DOCTOR_FINDING_CODES, type DoctorFinding, type DoctorFindingCode, type TreatmentAction, type TreatmentOption } from '../../../../services/ontologyDoctor';
+import { SAME_RESULT } from '../../../../components/ontologies/doctor/doctorFeatures';
 import { doctorPath, treatmentTarget, type TreatmentContext } from '../../../../components/ontologies/doctor/treatmentLinks';
 import { addTablesLink, MAX_LINKED_TABLES, regenerateLink } from '../../../../components/semantic-models/regeneration/regenerationLinks';
 import { finding, noAffects } from './fixtures';
@@ -141,6 +142,16 @@ describe('treatmentTarget: rerun_checkup by the tier that tests the finding', ()
   it.each(DOCTOR_FINDING_CODES.filter((code) => !FULL.includes(code)))('%s runs the quick check-up', (code) => {
     expect(treatmentTarget(rerun, finding({ code }), ctx()).button).toEqual({ kind: 'action', label: 'Run check-up', action: 'rerun_checkup' });
   });
+
+  it.each(Object.entries(SAME_RESULT).flatMap(([code, texts]) => Object.keys(texts).map((reason) => [code as DoctorFindingCode, reason] as const)))(
+    '%s with %s offers no examination, which would end the same way',
+    (code, reason) => {
+      const f = finding({ code, evidence: { reason } });
+      expect(treatmentTarget(rerun, f, ctx())).toEqual({ button: null, missing: null });
+      expect(treatmentTarget(rerun, f, ctx({ hasPermission: () => false }))).toEqual({ button: null, missing: null });
+      expect(treatmentTarget(rerun, finding({ code, evidence: { reason: 'timeout' } }), ctx()).button).toMatchObject({ action: 'full_examination' });
+    },
+  );
 
   it('knows every code of the full tier', () => {
     expect(full).toHaveLength(FULL.length);

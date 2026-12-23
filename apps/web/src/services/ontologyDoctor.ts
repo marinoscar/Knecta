@@ -218,6 +218,7 @@ export interface DoctorFindingPage {
   page: number;
   pageSize: number;
   counts: DoctorCounts;
+  /** Of the concepts of this page's `items` only; each count covers every page. */
   groups: DoctorFindingGroup[];
 }
 

@@ -130,12 +130,12 @@ const REASONS: Record<string, string> = {
   connection_lost: 'The connection to the warehouse was lost.',
   query_failed: 'A query on the warehouse failed.',
   unsupported_engine: 'This check does not run on this type of database.',
-  no_rows: 'The table has no rows.',
+  no_rows: 'No row of the source table has a value in the joined columns.',
   join_empty: 'Joining the two tables returns no rows.',
   target_not_unique: 'The target columns are not unique, so the join can repeat rows.',
   low_containment: 'Fewer than half of the source keys are found in the target.',
   no_better_than_chance: 'It matches no better than an unrelated column of the same type.',
-  no_decoy_columns: 'The target has no other column of the same type to compare against.',
+  no_decoy_columns: 'The target has no other column to compare the join with, or the join uses several columns.',
   dense_integer_keys: 'Both sides are small runs of whole numbers, so a match proves nothing.',
   dry_run_failed: 'The dry run on the warehouse failed.',
   dry_run_error: 'The dry run did not finish.',
@@ -162,6 +162,45 @@ function reason(e: DoctorEvidence): string {
   const code = evidenceText(e, 'reason', 'reasonCode', 'errorCode')?.split(':')[0].trim();
   if (!isCode(code)) return '';
   return ` ${REASONS[code] ?? `Reason: ${words(code).toLowerCase()}.`}`;
+}
+
+// ---------------------------------------------------------------- what another examination would only repeat
+
+const CHECK_JOIN = 'Check by hand that the joined columns mean the same thing on both sides. If they do, nothing needs to change.';
+
+/**
+ * Reasons for which the same model, data and settings end a full examination
+ * the same way every time, and what to do instead of running it again. A lost
+ * connection, a timeout, a denied permission or a failed query is not here.
+ */
+export const SAME_RESULT: Partial<Record<DoctorFindingCode, Readonly<Record<string, string>>>> = {
+  relationship_proof_inconclusive: {
+    no_decoy_columns: `Another examination gives the same result while there is nothing to compare the join with. ${CHECK_JOIN}`,
+    dense_integer_keys: `Another examination gives the same result while both sides are small runs of whole numbers. ${CHECK_JOIN}`,
+    unsupported_engine: `Another examination gives the same result on this type of database. ${CHECK_JOIN}`,
+    no_rows: 'Another examination gives the same result until the source table has rows with a value in the joined columns.',
+    column_missing: 'Another examination gives the same result until the relationship names columns that its datasets have. Correct it in the semantic model.',
+  },
+  metric_dry_run_inconclusive: {
+    no_expression: 'Another examination gives the same result until the metric has a formula. Add one, or remove the metric.',
+    parse_error: 'Another examination gives the same result until the formula can be read. Correct the formula of the metric.',
+    dry_run_not_built: 'Another examination gives the same result while no test query can be built. Check the formula of the metric and the relationships it needs.',
+    unsupported_engine: 'Another examination gives the same result on this type of database. Check by hand that the formula gives the right result.',
+  },
+  verified_query_dry_run_inconclusive: {
+    dry_run_skipped: 'Another examination skips it again: this kind of statement has no dry run. Check by hand that the query runs.',
+    unsupported_engine: 'Another examination gives the same result on this type of database. Check by hand that the query runs.',
+  },
+  examination_incomplete: {
+    over_limit: 'Another examination stops at the same limit. An administrator can raise it in the Ontology Doctor settings.',
+  },
+};
+
+/** What to do about a finding that another examination would only repeat; null when running it again can help. */
+export function sameResultText({ code, evidence }: Pick<FindingTextInput, 'code' | 'evidence'>): string | null {
+  const texts = SAME_RESULT[code];
+  const reason = String(evidence.reason);
+  return texts && Object.prototype.hasOwnProperty.call(texts, reason) ? texts[reason] : null;
 }
 
 // ---------------------------------------------------------------- one function per code
@@ -355,7 +394,7 @@ export const FINDING_TEXT: Readonly<Record<DoctorFindingCode, (f: FindingTextInp
   },
   relationship_proof_inconclusive: (f) => ({
     title: `Relationship ${f.subject.key} could not be proved`,
-    sentence: `The proof did not finish, so the relationship is not reported as healthy.${reason(f.evidence)}`,
+    sentence: `The proof ${sameResultText(f) ? 'could not decide' : 'did not finish'}, so the relationship is not reported as healthy.${reason(f.evidence)}`,
   }),
   metric_dry_run_failed: (f) =>
     evidenceText(f.evidence, 'reason') === 'returns_null'
@@ -363,7 +402,7 @@ export const FINDING_TEXT: Readonly<Record<DoctorFindingCode, (f: FindingTextInp
       : { title: `Metric ${subjectName(f.subject)} does not run`, sentence: `Answers that use it fail.${reason(f.evidence)}` },
   metric_dry_run_inconclusive: (f) => ({
     title: `Metric ${subjectName(f.subject)} could not be tested`,
-    sentence: `Its dry run did not finish, so it is not reported as healthy.${reason(f.evidence)}`,
+    sentence: `${sameResultText(f) ? 'It has no dry run that could judge it' : 'Its dry run did not finish'}, so it is not reported as healthy.${reason(f.evidence)}`,
   }),
   verified_query_dry_run_failed: (f) => ({
     title: 'A verified query does not run',
@@ -371,7 +410,7 @@ export const FINDING_TEXT: Readonly<Record<DoctorFindingCode, (f: FindingTextInp
   }),
   verified_query_dry_run_inconclusive: (f) => ({
     title: 'A verified query could not be tested',
-    sentence: `Its dry run did not finish, so it is not reported as healthy.${reason(f.evidence)}`,
+    sentence: `${sameResultText(f) ? 'It has no dry run that could judge it' : 'Its dry run did not finish'}, so it is not reported as healthy.${reason(f.evidence)}`,
   }),
   examination_incomplete: (f) => {
     const n = evidenceNumber(f.evidence, 'notChecked');
@@ -459,7 +498,7 @@ const TREATMENT: Record<TreatmentAction, TreatmentText> = {
     }`,
   test_connection: () => 'Test the connection and correct its settings, then run the check-up again.',
   open_model_validation: () => 'Open the semantic model and choose “Validate against Ossie” to see each problem.',
-  rerun_checkup: (_, f) => (FINDING_CATALOGUE[f.code].tier === 'full' ? 'Run the full examination again.' : 'Run the check-up again.'),
+  rerun_checkup: (_, f) => sameResultText(f) ?? (FINDING_CATALOGUE[f.code].tier === 'full' ? 'Run the full examination again.' : 'Run the check-up again.'),
   none: () => 'No treatment is needed.',
 };
 

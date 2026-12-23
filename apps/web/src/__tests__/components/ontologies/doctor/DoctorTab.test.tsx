@@ -48,6 +48,17 @@ let requests: URLSearchParams[];
 let posted: unknown[];
 let overviewReads: number;
 
+/** As the API: only the groups of the findings on this page, counted over all pages. */
+const DOMAINS: Record<string, string> = { Customer: 'Sales', Order: 'Sales', Supplier: 'Purchasing' };
+function groupsOf(shown: DoctorFinding[], rows: DoctorFinding[]) {
+  const conceptsOf = (f: DoctorFinding): (string | null)[] => (f.concepts.length > 0 ? f.concepts : [null]);
+  return [...new Set(shown.flatMap(conceptsOf))].map((concept) => ({
+    concept,
+    domain: concept === null ? null : (DOMAINS[concept] ?? null),
+    count: rows.filter((f) => conceptsOf(f).includes(concept)).length,
+  }));
+}
+
 function serveFindings(items: DoctorFinding[] = FINDINGS) {
   server.use(
     http.get('*/api/ontologies/:id/doctor/runs/:runId/findings', ({ request }) => {
@@ -56,14 +67,15 @@ function serveFindings(items: DoctorFinding[] = FINDINGS) {
       const severity = params.getAll('severity');
       const rows = severity.length ? items.filter((f) => severity.includes(f.severity)) : items;
       const page = Number(params.get('page'));
+      const shown = rows.slice((page - 1) * 50, page * 50);
       return HttpResponse.json({
         data: {
-          items: rows.slice((page - 1) * 50, page * 50),
+          items: shown,
           total: rows.length,
           page,
           pageSize: 50,
           counts: run().counts,
-          groups: [{ concept: 'Customer', domain: 'Sales', count: 2 }, { concept: null, domain: null, count: 1 }],
+          groups: groupsOf(shown, rows),
         },
       });
     }),
@@ -243,6 +255,20 @@ describe('Doctor tab: verdict, layers and findings', () => {
     await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(60));
     expect(requests.at(-1)?.get('page')).toBe('2');
     expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('keeps the domain and the order of every concept when the next page brings only its own groups', async () => {
+    serveFindings(Array.from({ length: 60 }, (_, i) => finding({ id: `f${i}`, fingerprint: `f${i}`, concepts: [i < 50 ? 'Customer' : 'Supplier'] })));
+    const { user } = renderTab();
+    const customer = await screen.findByRole('region', { name: 'Customer' });
+    expect(within(customer).getByText('Sales domain')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Supplier' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show more' }));
+    const supplier = await screen.findByRole('region', { name: 'Supplier' });
+    expect(within(supplier).getByText('Purchasing domain')).toBeInTheDocument();
+    expect(within(supplier).getAllByRole('article')).toHaveLength(10);
+    expect(within(screen.getByRole('region', { name: 'Customer' })).getByText('Sales domain')).toBeInTheDocument();
+    expect(customer.compareDocumentPosition(supplier) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   }, 30_000);
 
   it('shows the error of the findings with a retry', async () => {
