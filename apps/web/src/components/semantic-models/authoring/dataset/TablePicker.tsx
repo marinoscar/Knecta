@@ -71,14 +71,14 @@ export function TablePicker({ modelId, source, onUse, onBack, onClose }: TablePi
     setPicked(null);
     setUseError(null);
     try {
-      const answer = await listAvailableTables(modelId, { ...(schema ? { schema } : {}), ...(query.q ? { q: query.q } : {}), page: query.page });
+      const answer = await listAvailableTables(modelId, { ...source.choice, ...(schema ? { schema } : {}), ...(query.q ? { q: query.q } : {}), page: query.page });
       if (mine === seq.current) setData(answer);
     } catch (err) {
       if (mine === seq.current) setError(tablesErrorMessage(err));
     } finally {
       if (mine === seq.current) setLoading(false);
     }
-  }, [modelId, schema, query]);
+  }, [modelId, source.choice, schema, query]);
   useEffect(() => {
     void load();
     return () => {
@@ -92,7 +92,7 @@ export function TablePicker({ modelId, source, onUse, onBack, onClose }: TablePi
     setUsing(true);
     setUseError(null);
     try {
-      const draft = await datasetFromTable(modelId, picked);
+      const draft = await datasetFromTable(modelId, picked, source.choice);
       if (mine === seq.current) onUse({ ...draft, table: picked });
     } catch (err) {
       if (mine === seq.current) setUseError(tablesErrorMessage(err));

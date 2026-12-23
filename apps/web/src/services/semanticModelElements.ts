@@ -210,6 +210,27 @@ export function isStaleVersion(err: unknown): boolean {
 /** The message every review screen shows for a stale model version. */
 export const STALE_VERSION_MESSAGE = 'Someone changed this model since you opened it. Reload to see the latest version, then try again.';
 
+/** Words for a connection a request names, or should name (#647); null for any other error. */
+export function sourceErrorMessage(err: unknown): string | null {
+  if (!(err instanceof ApiError)) return null;
+  if (err.status === 403 && err.message.includes('connections:read')) {
+    return 'You need the permission to read connections to use another connection. Choose one the model already uses.';
+  }
+  const details = (err.details ?? {}) as { reason?: string; dataset?: string };
+  switch (err.code) {
+    case 'UNKNOWN_SOURCE':
+      return 'The model no longer has this connection. Reload to see its connections, then choose again.';
+    case 'SOURCE_NOT_DISCOVERABLE':
+      return details.reason === 'not_tested'
+        ? 'This connection has not passed a test, so its tables cannot be read. Test it on the Connections page, then try again.'
+        : 'Knecta cannot list the tables of this type of connection yet. Choose another connection.';
+    case 'SOURCE_REQUIRED':
+      return `The model does not tell which of its connections ${details.dataset ? `the dataset ${details.dataset}` : 'this dataset'} is on. Close this and add the dataset again, starting with its connection.`;
+    default:
+      return null;
+  }
+}
+
 /**
  * Words for a failed write: the stale-version sentence, the keys that use an
  * element (409 `ELEMENT_REFERENCED`), the metrics whose formula does not run
@@ -220,6 +241,8 @@ export const STALE_VERSION_MESSAGE = 'Someone changed this model since you opene
  */
 export function writeErrorMessage(err: unknown): string {
   if (isStaleVersion(err)) return STALE_VERSION_MESSAGE;
+  const source = sourceErrorMessage(err);
+  if (source) return source;
   if (err instanceof ApiError && err.status === 409 && (err.code === 'ELEMENT_REFERENCED' || err.code === 'ELEMENT_CONFLICT')) {
     const conflicts = (err.details as { conflicts?: { key: string; reason?: string; keys: string[] }[] } | undefined)?.conflicts ?? [];
     const named = conflicts

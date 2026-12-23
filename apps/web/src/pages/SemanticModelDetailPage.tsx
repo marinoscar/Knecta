@@ -62,10 +62,11 @@ import { ModelContextButton } from '../components/semantic-models/context/ModelC
 import { ModelContextInfoProvider, type ModelContextInfo } from '../components/semantic-models/context/modelContextInfo';
 import type { GenerationContext } from '../services/semanticModelSuggestions';
 import { AddDatasetFlow, type ModelSource } from '../components/semantic-models/authoring/dataset';
+import { tableId, tableRequest } from '../components/semantic-models/modelSources';
 import { useRegenerationLink } from '../components/semantic-models/regeneration/regenerationLinks';
 import { SchemaDriftDialog } from '../components/semantic-models/regeneration/SchemaDriftDialog';
 import { KeepUpToDateCard } from '../components/semantic-models/regeneration/KeepUpToDateCard';
-import type { OutstandingFailedTable } from '../services/semanticModelRegeneration';
+import type { EntryScope, OutstandingFailedTable } from '../services/semanticModelRegeneration';
 import { CardSkeleton, ErrorBanner, PageContainer, PageHeader, StatusChip, useConfirm } from '../ui';
 
 const BACK = { to: '/semantic-models', label: 'Semantic models' };
@@ -207,8 +208,8 @@ export default function SemanticModelDetailPage() {
   const canGenerate = hasPermission('semantic_models:generate');
   const [driftOpen, setDriftOpen] = useState(false);
   /** #623: "Add dataset"; with a table, straight to its draft. */
-  const [addDataset, setAddDataset] = useState<{ table?: string } | null>(null);
-  const openAddDataset = useCallback((table?: string) => setAddDataset(table ? { table } : {}), []);
+  const [addDataset, setAddDataset] = useState<{ table?: string; scope?: EntryScope } | null>(null);
+  const openAddDataset = useCallback((table?: string, scope?: EntryScope) => setAddDataset(table ? { table, scope } : {}), []);
 
   const loadSummary = useCallback(async (modelId: string) => {
     try {
@@ -270,6 +271,7 @@ export default function SemanticModelDetailPage() {
     modelId: model?.id ?? id ?? '',
     modelVersion: model?.modelVersion ?? 0,
     failedTables,
+    sources: model?.sources,
     onFinished: () => void refresh(),
   });
 
@@ -469,7 +471,13 @@ export default function SemanticModelDetailPage() {
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             <OverviewTab model={model} />
             {model.model && (
-              <KeepUpToDateCard failedTables={failedTables} canGenerate={canGenerate} onRegenerate={regeneration.start} onCheckDrift={() => setDriftOpen(true)} />
+              <KeepUpToDateCard
+                failedTables={failedTables}
+                sources={model.sources}
+                canGenerate={canGenerate}
+                onRegenerate={regeneration.start}
+                onCheckDrift={() => setDriftOpen(true)}
+              />
             )}
           </Box>
         )}
@@ -486,6 +494,7 @@ export default function SemanticModelDetailPage() {
             onChanged={() => void refresh()}
             onReload={() => void refresh()}
             source={modelSource(model)}
+            sources={model.sources}
             onAddDataset={openAddDataset}
             waitingCount={summary ? summary.byKind.dataset.needs_review + summary.byKind.field.needs_review : null}
           />
@@ -528,8 +537,8 @@ export default function SemanticModelDetailPage() {
             model={model}
             metricCounts={summary?.byKind.metric ?? null}
             canWrite={canWrite}
-            onRetryTable={canGenerate ? (table) => regeneration.start({ scope: 'failed_tables', tables: [table] }) : undefined}
-            retryableTables={failedTables.map((t) => t.table)}
+            onRetryTable={canGenerate ? (table, scope) => regeneration.start({ scope: 'failed_tables', tables: [tableRequest({ table, ...scope }, model.sources)] }) : undefined}
+            retryableTables={failedTables.map(tableId)}
           />
         )}
         {tab === 'yaml' &&
@@ -560,12 +569,21 @@ export default function SemanticModelDetailPage() {
           open={importOpen}
           modelId={model.id}
           modelVersion={model.modelVersion}
+          sources={model.sources}
           onClose={() => setImportOpen(false)}
           onImported={handleImported}
           onReload={() => void refresh()}
         />
       )}
-      <SchemaDriftDialog open={driftOpen} modelId={model.id} canGenerate={canGenerate} onClose={() => setDriftOpen(false)} onRegenerate={regeneration.start} onAddDataset={canWrite ? openAddDataset : undefined} />
+      <SchemaDriftDialog
+        open={driftOpen}
+        modelId={model.id}
+        sources={model.sources}
+        canGenerate={canGenerate}
+        onClose={() => setDriftOpen(false)}
+        onRegenerate={regeneration.start}
+        onAddDataset={canWrite ? openAddDataset : undefined}
+      />
       {addDataset && canWrite && (
         <AddDatasetFlow
           modelId={model.id}
@@ -573,7 +591,10 @@ export default function SemanticModelDetailPage() {
           document={model.model}
           modelName={model.name}
           source={modelSource(model)}
+          sources={model.sources}
+          canReadConnections={hasPermission('connections:read')}
           table={addDataset.table}
+          tableScope={addDataset.scope}
           onSaved={(outcome) => {
             setAddDataset(null);
             setSnackbar({ open: true, message: outcome.message, severity: outcome.complete ? 'success' : 'warning' });
