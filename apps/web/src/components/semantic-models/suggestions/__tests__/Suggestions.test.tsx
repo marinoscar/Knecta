@@ -15,7 +15,7 @@ import { server } from '../../../../__tests__/mocks/server';
 import { render } from '../../../../__tests__/utils/test-utils';
 import { mockViewportWidth } from '../../../../__tests__/utils/viewport';
 import { FieldPanel } from '../../review/FieldPanel';
-import { DatasetEditDialog } from '../../review/DatasetEditDialog';
+import { DatasetEditor } from '../../authoring/dataset';
 import { ModelContextInfoProvider, type ModelContextInfo } from '../../context/modelContextInfo';
 import type { ModelElement } from '../../../../services/semanticModelElements';
 
@@ -303,26 +303,27 @@ describe('field suggestions (SMS.3)', () => {
     expect(await within(panel).findByRole('button', { name: 'Context' })).toBeInTheDocument();
   });
 
-  it('dataset dialog: suggested synonyms are added to the comma list', async () => {
+  it('dataset editor: suggested synonyms are added as chips', async () => {
     const user = userEvent.setup();
     render(
-      <DatasetEditDialog
-        open
+      <DatasetEditor
         modelId={MODEL}
-        document={makeDocument()}
         modelVersion={VERSION}
-        datasetKey="orders"
-        elementId="el-orders"
+        document={makeDocument()}
+        source={null}
+        element={{ id: 'el-orders', kind: 'dataset', key: 'orders', name: 'orders', reviewStatus: 'needs_review', checkStatus: 'not_checked', inModel: true } as ModelElement}
+        initialFragment={makeDocument().semantic_model[0].datasets[0]}
+        canWrite
         onClose={vi.fn()}
         onSaved={vi.fn()}
         onReload={vi.fn()}
       />,
     );
-    await user.click(screen.getByRole('button', { name: 'Suggest synonyms' }));
+    await user.click(await screen.findByRole('button', { name: 'Suggest synonyms' }));
     const panel = await screen.findByRole('region', { name: 'Suggested synonyms' });
     await user.click(within((await within(panel).findByText('net sales')).closest('li')!).getByRole('checkbox'));
     await user.click(within(panel).getByRole('button', { name: 'Add selected (1)' }));
-    expect(screen.getByRole('textbox', { name: 'Synonyms' })).toHaveValue('purchases, net sales');
+    for (const name of ['purchases', 'net sales']) expect(screen.getByRole('button', { name })).toBeInTheDocument();
     expect(patches).toBe(0);
   });
 

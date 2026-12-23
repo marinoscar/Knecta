@@ -149,8 +149,8 @@ export interface AvailableTable {
 
 export interface AvailableTables {
   schemas: { name: string; inModel: boolean }[];
-  /** The schema the items are from. */
-  schema: string;
+  /** The schema the items are from; null when the database lists none. */
+  schema: string | null;
   items: AvailableTable[];
   total: number;
 }
@@ -172,8 +172,10 @@ export function listAvailableTables(modelId: string, query: AvailableTablesQuery
   return api.get<AvailableTables>(`/semantic-models/${modelId}/tables/available?${params.toString()}`);
 }
 
-/** A warning in words, or with a code; the API may send either. */
-export type FromTableWarning = string | { code?: string; message: string };
+export interface FromTableWarning {
+  code: string;
+  message: string;
+}
 
 export interface DatasetFromTable {
   fragment: Fragment;
@@ -257,6 +259,7 @@ export function tablesErrorMessage(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.status === 429) return rateLimitMessage(err, 'requests');
     if (err.code === 'CATALOG_UNAVAILABLE') return 'The tables could not be read from the data source. Check the connection, then try again.';
+    if (err.code === 'SCHEMA_NOT_FOUND') return 'The data source has no such schema any more, or the connection may not read it. Choose another one.';
     if (err.code === 'TABLE_NOT_FOUND') return 'The data source has no such table any more, or the connection may not read it.';
     if (err.code === 'TABLE_IN_MODEL') return 'This table is already a dataset of the model.';
   }
