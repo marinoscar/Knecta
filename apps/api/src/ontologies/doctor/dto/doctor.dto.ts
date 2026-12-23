@@ -1,0 +1,39 @@
+import { createZodDto } from 'nestjs-zod';
+import { z } from 'zod';
+
+const SEVERITIES = ['breaking', 'degraded', 'inconclusive', 'info'] as const;
+const LAYERS = ['warehouse', 'semantic_model', 'business_ontology', 'verified_queries'] as const;
+
+/** The value of `concept` that selects the findings of the whole ontology. */
+export const WHOLE_ONTOLOGY = '~whole';
+
+const paging = {
+  page: z.coerce.number().int().min(1).max(1_000_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(50),
+};
+
+/** The body is optional: without one the quick check-up runs. */
+export const startDoctorRunSchema = z.preprocess((v) => v ?? {}, z.object({ tier: z.enum(['quick', 'full']).default('quick') }));
+export class StartDoctorRunDto extends createZodDto(startDoctorRunSchema) {}
+
+export const doctorRunsQuerySchema = z.object(paging);
+export class DoctorRunsQueryDto extends createZodDto(doctorRunsQuerySchema) {}
+
+export const doctorFindingsQuerySchema = z.object({
+  /** One value, a comma-separated list, or a repeated parameter. */
+  severity: z.preprocess(
+    (v) =>
+      v === undefined
+        ? undefined
+        : (Array.isArray(v) ? v : [v])
+            .flatMap((x) => String(x).split(','))
+            .map((x) => x.trim())
+            .filter(Boolean),
+    z.array(z.enum(SEVERITIES)).max(20).optional(),
+  ),
+  layer: z.enum(LAYERS).optional(),
+  concept: z.string().min(1).max(500).optional(),
+  ...paging,
+});
+export class DoctorFindingsQueryDto extends createZodDto(doctorFindingsQuerySchema) {}
+export type DoctorFindingsQuery = z.infer<typeof doctorFindingsQuerySchema>;
