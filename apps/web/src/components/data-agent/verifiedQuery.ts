@@ -1,7 +1,8 @@
 import type { DataChatMessage } from '../../types';
+import { verificationStatusOf } from './verificationStatus';
 
 /**
- * The SQL an answer ran, to prefill "Mark as verified" (DA2.15): the last
+ * The SQL an answer ran, to prefill "Save as verified query" (DA2.15): the last
  * `query_database` call of the executor (a repaired query is recorded as its
  * own call, so the last one is the one that ran). Null when the answer ran no
  * SQL.
@@ -17,6 +18,17 @@ export function executedSqlOf(message: DataChatMessage): string | null {
     if (typeof sql === 'string' && sql.trim()) return sql.trim();
   }
   return null;
+}
+
+/**
+ * The SQL "Save as verified query" may offer for an answer, or null. An answer
+ * whose verification failed is never offered: its SQL is known to be suspect,
+ * and a verified query guides later answers (#555).
+ */
+export function savableSqlOf(message: DataChatMessage): string | null {
+  if (message.role !== 'assistant' || message.status !== 'complete') return null;
+  if (verificationStatusOf(message.metadata?.verificationReport) === 'failed') return null;
+  return executedSqlOf(message);
 }
 
 /** The user question an assistant message answers: the closest user message before it. */

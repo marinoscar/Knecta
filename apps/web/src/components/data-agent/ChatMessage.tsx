@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Box, Paper, Typography, IconButton, useTheme, Chip, Button, Tooltip, type Theme } from '@mui/material';
 import type { Components } from 'react-markdown';
-import { ContentCopy as CopyIcon, Verified as VerifiedIcon } from '@mui/icons-material';
+import { BookmarkAddOutlined as SaveQueryIcon, ContentCopy as CopyIcon } from '@mui/icons-material';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
@@ -28,7 +28,7 @@ interface ChatMessageProps {
   onClarificationAnswer?: (response: string) => void;
   onProceedWithAssumptions?: () => void;
   isStreaming?: boolean;
-  /** "Mark as verified" (DA2.15); given only to users with ontologies:write, for answers that ran SQL. */
+  /** "Save as verified query" (DA2.15); given only to users with ontologies:write, for answers that ran SQL and did not fail verification. */
   onMarkVerified?: () => void;
   /** "View SQL" of a data answer (DA4.21): opens the Insights panel at its SQL section. */
   onViewSql?: () => void;
@@ -510,13 +510,13 @@ export function ChatMessage({
                   <Button
                     size="small"
                     variant="text"
-                    startIcon={<VerifiedIcon />}
+                    startIcon={<SaveQueryIcon />}
                     onClick={(e) => {
                       e.stopPropagation();
                       onMarkVerified();
                     }}
                   >
-                    Mark as verified
+                    Save as verified query
                   </Button>
                 )}
               </Box>

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Box, Button, Chip, Tooltip } from '@mui/material';
-import { Code as CodeIcon, Verified as VerifiedIcon } from '@mui/icons-material';
+import { BookmarkAddOutlined as SaveQueryIcon, Code as CodeIcon } from '@mui/icons-material';
 import type { DataChatMessage } from '../../types';
 import { StatusChip } from '../../ui';
 import { VERIFICATION_STATUS_DISPLAY, verificationStatusOf } from './verificationStatus';
@@ -9,7 +9,7 @@ interface AnswerStatusRowProps {
   message: DataChatMessage;
   /** Opens the Insights panel at its SQL section; the button is hidden without it. */
   onViewSql?: () => void;
-  /** "Mark as verified" (DA2.15), for users with ontologies:write. */
+  /** "Save as verified query" (DA2.15), for users with ontologies:write. */
   onMarkVerified?: () => void;
   /** Actions on the right of the row (the answer feedback of #351 goes here). */
   actions?: ReactNode;
@@ -59,8 +59,8 @@ export function AnswerStatusRow({ message, onViewSql, onMarkVerified, actions }:
         </Button>
       )}
       {onMarkVerified && (
-        <Button size="small" variant="text" startIcon={<VerifiedIcon />} onClick={onMarkVerified} sx={{ minHeight: 44 }}>
-          Mark as verified
+        <Button size="small" variant="text" startIcon={<SaveQueryIcon />} onClick={onMarkVerified} sx={{ minHeight: 44 }}>
+          Save as verified query
         </Button>
       )}
       {actions && (
