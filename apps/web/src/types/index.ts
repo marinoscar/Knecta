@@ -1,5 +1,6 @@
 import type { McpSystemSettings } from './oauth';
 import type { UserSignInMethod } from './account-security';
+import type { ContextPartInput } from '../services/semanticModelSuggestions';
 
 export interface Role {
   name: string;
@@ -499,7 +500,12 @@ export interface SemanticModelRun {
   /** The tables of the run, over any number of connections (#638); null or absent on an older run and on a regeneration. */
   selection?: TableReference[] | null;
   name: string | null;
+  /** What the person wrote for the model, if anything. */
+  description?: string | null;
+  /** The generation context as one text. */
   instructions: string | null;
+  /** The generation context as its parts, when the API answers them. */
+  contextParts?: ContextPartInput[] | null;
   status: RunStatus;
   plan: Record<string, unknown> | null;
   progress: RunProgress | null;
@@ -531,7 +537,10 @@ export interface CreateRunPayload {
   name: string;
   /** 1 to 2,000 tables of at most 20 connections. */
   selection: TableReference[];
-  instructions?: string;
+  /** At most 1,000 characters; without one the generated description is stored. */
+  description?: string;
+  /** The generation context, in order; no length limit. */
+  contextParts?: ContextPartInput[];
   dataImportId?: string;
 }
 

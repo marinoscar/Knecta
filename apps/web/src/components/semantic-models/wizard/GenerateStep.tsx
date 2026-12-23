@@ -53,6 +53,11 @@ export function GenerateStep({ picker, modelName, runId, isStarting, error, onSt
                     {testing === 'testing' ? 'Testing...' : 'Test the connection'}
                   </Button>
                 )}
+                {problem.changeLabel && (
+                  <Button color="inherit" size="small" onClick={onBack} sx={{ minHeight: 44 }}>
+                    {problem.changeLabel}
+                  </Button>
+                )}
                 {problem.aboutTables && (
                   <Button color="inherit" size="small" onClick={onChangeTables} sx={{ minHeight: 44 }}>
                     Change tables
