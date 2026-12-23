@@ -2,7 +2,7 @@ import { Box, Button, Typography } from '@mui/material';
 import type { DoctorFinding, DoctorFindingGroup } from '../../../services/ontologyDoctor';
 import { DoctorFindingCard } from './DoctorFindingCard';
 import type { DoctorTreatmentHandlers } from './DoctorTreatmentButton';
-import { num } from './findingText';
+import { domainText, num } from './findingText';
 
 export interface ConceptGroup {
   /** null: the whole ontology. */
@@ -29,9 +29,6 @@ export function groupByConcept(findings: DoctorFinding[], groups: DoctorFindingG
   const all = [...byConcept.values()];
   return [...all.filter((g) => g.concept !== null), ...all.filter((g) => g.concept === null)];
 }
-
-/** "Sales domain"; a domain that already says so is left as it is. */
-const domainText = (domain: string) => (/\bdomain$/i.test(domain) ? domain : `${domain} domain`);
 
 export interface DoctorFindingListProps extends DoctorTreatmentHandlers {
   findings: DoctorFinding[];
