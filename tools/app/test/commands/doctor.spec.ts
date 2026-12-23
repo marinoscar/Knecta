@@ -371,6 +371,17 @@ describe('doctor commands', () => {
       expect(printed()).toContain('2 of these are from the full examination of 2026-12-20 02:09 UTC. The next full examination tests them again.');
     });
 
+    it('does not ask for another examination of a relationship that has nothing to compare against', () => {
+      const proof = (n: number, reason: string) => ({ ...finding(n), code: 'relationship_proof_inconclusive', evidence: { reason }, treatment: { action: 'rerun_checkup' } });
+      cmd.printFindings('inconclusive', [proof(1, 'no_decoy_columns')], 1);
+      expect(printed()).toContain('another examination gives the same result');
+      expect(printed()).not.toContain('rerun_checkup');
+      logs.length = 0;
+      cmd.printFindings('inconclusive', [proof(1, 'timeout')], 1);
+      expect(printed()).toContain('rerun_checkup');
+      expect(printed()).not.toContain('check by hand');
+    });
+
     it('says "This one" when the only finding listed is from an earlier full examination', () => {
       cmd.printFindings('breaking', [{ ...finding(1), carriedFromCheckedAt: '2026-12-20T02:09:00Z' }], 1);
       expect(printed()).toContain('This one is from the full examination of 2026-12-20 02:09 UTC. The next full examination tests it again.');

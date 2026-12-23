@@ -6,7 +6,7 @@
  * itself: each has its own button, and `treatmentTarget` decides what it does.
  */
 import type { DoctorFinding, TreatmentAction, TreatmentOption } from '../../../services/ontologyDoctor';
-import { needsFullExamination } from './doctorFeatures';
+import { needsFullExamination, rerunCannotHelp } from './doctorFeatures';
 import { joinNames, metricName, paramList, paramText, plural, treatmentText } from './findingText';
 
 export interface TreatmentStep {
@@ -160,6 +160,7 @@ export function treatmentSteps(f: DoctorFinding): TreatmentStep[] {
   const option: TreatmentOption = { action, params };
   // The check-up is the treatment: nothing follows it.
   if (action === 'rerun_checkup') {
+    if (rerunCannotHelp(f)) return [{ id: 'treat', title: 'Check the relationship by hand', body: treatmentText(option, f), option }];
     const full = needsFullExamination(f.code);
     return [{ id: 'treat', title: full ? 'Run the full examination again' : 'Run the check-up again', body: full ? confirmStep(f, action).body : 'This part could not be checked last time.', option }];
   }

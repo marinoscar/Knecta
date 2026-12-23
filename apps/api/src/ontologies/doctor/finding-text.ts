@@ -411,6 +411,10 @@ export function affectsText(f: Pick<FindingTextInput, 'affects' | 'severity' | '
 
 // ---------------------------------------------------------------- treatment
 
+/** The proof ran and has nothing to compare against, so it ends the same way every time. */
+const rerunCannotHelp = (f: Pick<FindingTextInput, 'code' | 'evidence'>) =>
+  f.code === 'relationship_proof_inconclusive' && f.evidence.reason === 'no_decoy_columns';
+
 type TreatmentText = (option: TreatmentOption, f: FindingTextInput) => string;
 
 /** "the dataset a", "the datasets a and b": a treatment names one in `one`, or all of them in `many`. */
@@ -459,7 +463,10 @@ const TREATMENT: Record<TreatmentAction, TreatmentText> = {
     }`,
   test_connection: () => 'Test the connection and correct its settings, then run the check-up again.',
   open_model_validation: () => 'Open the semantic model and choose “Validate against Ossie” to see each problem.',
-  rerun_checkup: (_, f) => (FINDING_CATALOGUE[f.code].tier === 'full' ? 'Run the full examination again.' : 'Run the check-up again.'),
+  rerun_checkup: (_, f) => {
+    if (rerunCannotHelp(f)) return 'Another examination gives the same result while the target has no other column of that type. Check by hand that the two columns mean the same thing. If they do, nothing needs to change.';
+    return FINDING_CATALOGUE[f.code].tier === 'full' ? 'Run the full examination again.' : 'Run the check-up again.';
+  },
   none: () => 'No treatment is needed.',
 };
 

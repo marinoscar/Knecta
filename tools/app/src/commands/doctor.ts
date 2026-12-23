@@ -91,6 +91,7 @@ export interface DoctorFinding {
   code: string;
   severity: string;
   subject: { kind: string; key: string };
+  evidence?: { reason?: unknown };
   treatment: { action: string };
   /** Set on a finding a check-up kept from the last full examination. */
   carriedFromCheckedAt?: string | null;
@@ -504,10 +505,13 @@ export function codeSentence(code: string): string | null {
   return Object.prototype.hasOwnProperty.call(CODE_SENTENCES, code) ? CODE_SENTENCES[code] : null;
 }
 
+/** The proof ran and has nothing to compare against: the API's `rerun_checkup` would end the same way. */
+const rerunCannotHelp = (f: DoctorFinding) => f.code === 'relationship_proof_inconclusive' && f.evidence?.reason === 'no_decoy_columns';
+
 /** The findings of one severity as a table; `total` is the API's count, so what is left out is said. */
 export function printFindings(severity: string, findings: DoctorFinding[], total: number): void {
   output.header(`${words(severity)} findings`);
-  const rows = findings.map((f) => [f.code, `${f.subject.kind.replace(/_/g, ' ')} ${f.subject.key}`, f.treatment.action]);
+  const rows = findings.map((f) => [f.code, `${f.subject.kind.replace(/_/g, ' ')} ${f.subject.key}`, rerunCannotHelp(f) ? 'check by hand' : f.treatment.action]);
   const columns = ['CODE', 'SUBJECT', 'TREATMENT'];
   // As wide as the longest value: a shortened name would not say what is broken.
   const widths = columns.map((name, i) => Math.max(name.length, ...rows.map((row) => row[i].length)));
@@ -519,6 +523,9 @@ export function printFindings(severity: string, findings: DoctorFinding[], total
     const sentence = codeSentence(code);
     return sentence ? [`${code}: ${sentence}`] : [];
   });
+  if (findings.some(rerunCannotHelp)) {
+    meanings.push('check by hand: the target has no other column of the same type to compare against, so another examination gives the same result.');
+  }
   // A check-up does not test a carried finding again, so a correction may not show yet.
   const carried = findings.filter((f) => f.carriedFromCheckedAt);
   if (carried.length > 0) {

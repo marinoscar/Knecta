@@ -22,7 +22,7 @@ import type {
   TreatmentOption,
 } from '../../../services/ontologyDoctor';
 import { DOCTOR_SEVERITIES } from '../../../services/ontologyDoctor';
-import { needsFullExamination } from './doctorFeatures';
+import { needsFullExamination, rerunCannotHelp } from './doctorFeatures';
 
 export interface FindingText {
   title: string;
@@ -464,7 +464,10 @@ const TREATMENT: Record<TreatmentAction, TreatmentText> = {
     }`,
   test_connection: () => 'Test the connection and correct its settings, then run the check-up again.',
   open_model_validation: () => 'Open the semantic model and choose “Validate against Ossie” to see each problem.',
-  rerun_checkup: (_, f) => (needsFullExamination(f.code) ? 'Run the full examination again.' : 'Run the check-up again.'),
+  rerun_checkup: (_, f) => {
+    if (rerunCannotHelp(f)) return 'Another examination gives the same result while the target has no other column of that type. Check by hand that the two columns mean the same thing. If they do, nothing needs to change.';
+    return needsFullExamination(f.code) ? 'Run the full examination again.' : 'Run the check-up again.';
+  },
   none: () => 'No treatment is needed.',
 };
 
