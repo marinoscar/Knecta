@@ -10,6 +10,8 @@ import { checkSimpleQuery, SimpleCheckDataset, SimpleCheckResult } from '../util
 import { buildDatasetNameResolver, GroundingDatasetSource, GroundingJoinResolver, joinPathsFromSteps } from './grounding.node';
 import { normalizeRouterQuery, planFromRouterQuery, QUERY_ASSUMPTION, RouterQuerySchema } from './router.node';
 import { formatNameSuggestions, suggestRepairNames } from '../utils/name-suggestions';
+import { sqlDialectOf } from '../sql/sql-analysis';
+import { findPlaceholders, placeholderError, UNFILLED_PLACEHOLDER } from '../sql/step-values';
 import { errorCodeOf } from '../utils/validated-query';
 import type { SqlErrorLog, SqlFailure } from '../../diagnostics/sql-error-log';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
@@ -149,7 +151,11 @@ export function createValidateNode(
           datasets: await loadSchemas(q),
           resolve: (datasets) => joinPathResolver.resolve(ontologyId, datasets),
         });
-        if (check.violations.length > 0) return { check, violations: check.violations, dryRunPassed: false };
+        // A placeholder nothing fills (#558) is a violation before the dry run
+        const placeholders = findPlaceholders(q.sql, { dialect: sqlDialectOf(state.databaseType) });
+        const violations = [...check.violations, ...(placeholders.length > 0 ? [placeholderError(placeholders)] : [])];
+        if (placeholders.length > 0) dryRunFailure = { message: placeholderError(placeholders), code: UNFILLED_PLACEHOLDER };
+        if (violations.length > 0) return { check, violations, dryRunPassed: false };
         try {
           const { data } = await discoveryService.validateQuery(connectionId, q.sql, databaseName);
           if (data.ok) return { check, violations: [], dryRunPassed: true };

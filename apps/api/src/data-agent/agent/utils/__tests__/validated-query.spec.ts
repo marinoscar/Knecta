@@ -275,3 +275,47 @@ describe('runValidatedQuery: onFailure (DIAG2.2, #544)', () => {
     expect(thrown).toMatchObject({ ok: false, stage: 'execute', error: 'boom' });
   });
 });
+
+describe('runValidatedQuery: placeholders (#558)', () => {
+  const BAD = 'SELECT n FROM t WHERE c = :class_1';
+  const run = (discovery: ReturnType<typeof makeDiscovery>, over: Record<string, unknown>) =>
+    runValidatedQuery({
+      discoveryService: discovery as any,
+      connectionId: 'c',
+      sql: BAD,
+      repair: jest.fn().mockResolvedValue(null),
+      ...over,
+    } as any);
+
+  it.each([
+    ['with a dry run', {}],
+    ['with the dry run skipped', { skipDryRun: true }],
+  ])('never sends a placeholder to the warehouse %s', async (_name, over) => {
+    const discovery = makeDiscovery();
+    const repair = jest.fn().mockResolvedValue("SELECT n FROM t WHERE c = '<CLASS_1_FROM_STEP_1>'");
+
+    const out = await run(discovery, { ...over, repair });
+
+    expect(repair).toHaveBeenCalledTimes(1);
+    expect(repair).toHaveBeenCalledWith(BAD, expect.stringContaining('nothing fills in: :class_1'));
+    expect(discovery.validateQuery).not.toHaveBeenCalled();
+    expect(discovery.executeQuery).not.toHaveBeenCalled();
+    expect(out).toMatchObject({ ok: false, stage: 'validate', error: expect.stringContaining("'<CLASS_1_FROM_STEP_1>'") });
+  });
+
+  it('runs a repaired statement after the placeholder, dry run first', async () => {
+    const discovery = makeDiscovery();
+    const out = await run(discovery, { repair: jest.fn().mockResolvedValue('SELECT n FROM t') });
+    expect(discovery.validateQuery).toHaveBeenCalledTimes(1);
+    expect(discovery.executeQuery.mock.calls[0][1]).toBe('SELECT n FROM t');
+    expect(out).toMatchObject({ ok: true, repaired: true });
+  });
+
+  it('runs a literal that code filled in', async () => {
+    const discovery = makeDiscovery();
+    const sql = "SELECT n FROM t WHERE c = '{{x}}'";
+    const out = await run(discovery, { sql, filledLiterals: new Set(["'{{x}}'"]) });
+    expect(discovery.executeQuery.mock.calls[0][1]).toBe(sql);
+    expect(out.ok).toBe(true);
+  });
+});

@@ -1,6 +1,7 @@
 import type { DiscoveryService } from '../../../discovery/discovery.service';
 import type { QueryResult } from '../../../connections/drivers';
 import { FULL_QUERY_ROW_CAP } from './result-caveats';
+import { findPlaceholders, placeholderError, UNFILLED_PLACEHOLDER } from '../sql/step-values';
 import type { SqlFailure } from '../../diagnostics/sql-error-log';
 
 /** Rows a step's full query may return; the warehouse sends at most one more. */
@@ -95,6 +96,12 @@ export interface RunValidatedQueryOptions {
    */
   skipDryRun?: boolean;
   /**
+   * String literals that code wrote into the SQL from data (#558): a stored
+   * value that looks like a placeholder is not one. Read at each check, so a
+   * repair can add to it.
+   */
+  filledLiterals?: ReadonlySet<string>;
+  /**
    * Metric conformance (DA4.4, `dataAgent.guards.metricConformance.repair`):
    * called once on SQL whose dry run passed (or was skipped); a non-null
    * message (the metric definitions to apply) is sent to `repair` as the
@@ -130,7 +137,8 @@ function messageOf(err: unknown): string {
 /**
  * "Validate then full" (DA2.11): replaces the executor's "pilot then full".
  *
- * 1. Dry run (EXPLAIN) of the full SQL. The read-only validator runs first.
+ * 1. Dry run (EXPLAIN) of the full SQL. The placeholder check (#558) and the
+ *    read-only validator run first.
  * 2. On failure, one repair call, then a dry run of the repaired SQL. If that
  *    fails too, stop with the error: the query is never run unvalidated.
  * 3. Execute once, with the row cap pushed to the warehouse.
@@ -168,8 +176,18 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
   /** The driver's code of the last failed dry run. */
   let dryRunCode: string | number | undefined;
 
+  /** SQL with a placeholder nothing fills is a failed validation (#558): it never reaches the warehouse. */
+  const checkPlaceholders = (sql: string): string | null => {
+    const found = findPlaceholders(sql, { filled: opts.filledLiterals });
+    if (found.length === 0) return null;
+    dryRunCode = UNFILLED_PLACEHOLDER;
+    return placeholderError(found);
+  };
+
   /** Dry run; returns the error text or null. Throws on a connection failure. */
   const dryRun = async (sql: string): Promise<string | null> => {
+    const placeholders = checkPlaceholders(sql);
+    if (placeholders !== null) return placeholders;
     const started = Date.now();
     try {
       const { data, timings } = await opts.discoveryService.validateQuery(opts.connectionId, sql, opts.databaseName);
@@ -193,7 +211,7 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
   let repaired = false;
   let conformanceRepair: 'repaired' | 'kept_original' | undefined;
   try {
-    const firstError = opts.skipDryRun ? null : await dryRun(sql);
+    const firstError = opts.skipDryRun ? checkPlaceholders(sql) : await dryRun(sql);
     if (firstError !== null) {
       const firstCode = dryRunCode;
       opts.onValidationError?.(firstError, sql);
