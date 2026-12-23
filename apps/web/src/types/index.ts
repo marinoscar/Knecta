@@ -201,9 +201,22 @@ export interface SemanticModelDomainsSettings {
   max: number;
 }
 
+/**
+ * `semanticModel.crossSource` (SMC.10, #645): relationships between tables of
+ * different connections. `sampleKeys` (100 to 100,000) is the most distinct key
+ * values read per check, `maxCandidates` (0 to 200) the most pairs checked per
+ * run. Defaults in apps/api/src/common/schemas/settings.schema.ts.
+ */
+export interface SemanticModelCrossSourceSettings {
+  enabled: boolean;
+  sampleKeys: number;
+  maxCandidates: number;
+}
+
 export interface SemanticModelSystemSettings {
   domains?: SemanticModelDomainsSettings;
   describe?: { columnsPerCall: number };
+  crossSource?: SemanticModelCrossSourceSettings;
   [key: string]: unknown;
 }
 
