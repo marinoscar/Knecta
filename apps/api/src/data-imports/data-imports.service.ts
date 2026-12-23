@@ -18,6 +18,7 @@ import {
   STORAGE_PROVIDER,
   StorageProvider,
 } from '../storage/providers/storage-provider.interface';
+import { removeConnection } from '../connections/connection-removal';
 import { encrypt, getEncryptionKey } from '../common/utils/encryption.util';
 import { writeParquet } from '../common/utils/duckdb-writer';
 import { DataImportsParser } from './data-imports.parser';
@@ -278,7 +279,7 @@ export class DataImportsService {
 
       for (const connectionId of connectionIds) {
         try {
-          await this.prisma.dataConnection.delete({ where: { id: connectionId } });
+          await removeConnection(this.prisma, connectionId);
           this.logger.log(`Deleted legacy per-table connection ${connectionId} for import ${id}`);
         } catch (err) {
           this.logger.warn(`Failed to delete legacy connection ${connectionId}: ${String(err)}`);
@@ -294,7 +295,7 @@ export class DataImportsService {
       });
       if (smCount === 0) {
         try {
-          await this.prisma.dataConnection.delete({ where: { id: importConnectionId } });
+          await removeConnection(this.prisma, importConnectionId);
           this.logger.log(`Deleted import connection ${importConnectionId} for import ${id}`);
         } catch (err) {
           this.logger.warn(`Failed to delete import connection ${importConnectionId}: ${String(err)}`);
@@ -842,7 +843,7 @@ export class DataImportsService {
         );
       } else {
         try {
-          await this.prisma.dataConnection.delete({ where: { id: dataImport.connectionId } });
+          await removeConnection(this.prisma, dataImport.connectionId);
           this.logger.log(`Deleted import connection ${dataImport.connectionId}`);
         } catch (err) {
           this.logger.warn(
@@ -866,7 +867,7 @@ export class DataImportsService {
       ];
       for (const connectionId of connectionIds) {
         try {
-          await this.prisma.dataConnection.delete({ where: { id: connectionId } });
+          await removeConnection(this.prisma, connectionId);
         } catch (err) {
           this.logger.warn(`Failed to delete legacy connection ${connectionId}: ${String(err)}`);
         }

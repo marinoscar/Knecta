@@ -35,6 +35,8 @@ describe('ConnectionsService pool eviction', () => {
     prisma = createMockPrismaService();
     prisma.dataConnection.findUnique.mockResolvedValue(row as any);
     prisma.dataConnection.update.mockResolvedValue(row as any);
+    prisma.semanticModel.findMany.mockResolvedValue([]);
+    prisma.semanticModelRun.count.mockResolvedValue(0);
     prisma.dataConnection.delete.mockResolvedValue(row as any);
     (prisma as any).auditEvent.create.mockResolvedValue({});
     pool = { evict: jest.fn().mockResolvedValue(undefined) };

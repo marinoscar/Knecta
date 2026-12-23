@@ -327,7 +327,7 @@ export class SemanticModelsService {
       throw new NotFoundException(`Semantic model with ID ${id} not found`);
     }
 
-    // Delete model (cascade will delete runs)
+    // Its runs stay, without a model (SET NULL); they go with the connection
     await this.prisma.semanticModel.delete({
       where: { id },
     });

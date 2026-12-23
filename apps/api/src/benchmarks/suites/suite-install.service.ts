@@ -315,6 +315,11 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       throw new ConflictException({ code: 'SUITE_BUSY', message: `Benchmark suite "${key}" is busy (${row.status})` });
     }
     this.assertNotGenerating(row);
+    // Before anything is removed: a model someone else built on this connection stops the uninstall
+    if (row.connectionId) {
+      const own = [row.semanticModelId, row.generatedSemanticModelId].filter((id): id is string => !!id);
+      await this.connections.assertNotInUse(row.connectionId, own);
+    }
     const db = this.database(row.databaseName ?? undefined);
 
     const generated = await this.removeGeneratedVariant(row, user.id);
