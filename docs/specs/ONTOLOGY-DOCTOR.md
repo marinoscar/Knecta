@@ -208,7 +208,7 @@ The events are in-process. The code that makes the change waits for nothing, and
 
 A request is dropped, not queued, when the Doctor or the ontology's `onChangeEnabled` is off, the ontology belongs to a benchmark suite or is being built, a run is live, or a triggered run of the ontology was created less than 5 minutes ago (in any process). The run records the person who made the change as `startedBy`.
 
-A maintenance command (`src/cli/`) loads the application without a server; it starts no check-up.
+A maintenance command (`src/cli/`) loads the application without a server; it starts no check-up and does not run the start-up sweep of section 9.
 
 ## 10. Data
 

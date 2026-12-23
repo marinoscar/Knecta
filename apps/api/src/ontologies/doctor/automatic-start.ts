@@ -32,6 +32,7 @@ export function withStartLock<T>(prisma: PrismaService, ontologyId: string, deci
 
 /**
  * False in a maintenance command, which loads the application without a
- * server: it exits when its own work is done and would cut a check-up short.
+ * server: it exits when its own work is done and would cut a check-up short, and the
+ * live runs it finds belong to the API running beside it.
  */
 export const servesRequests = (host: HttpAdapterHost | undefined): boolean => !host || Boolean(host.httpAdapter);

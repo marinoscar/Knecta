@@ -18,9 +18,11 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   type OnApplicationBootstrap,
   type OnModuleDestroy,
 } from '@nestjs/common';
+import { HttpAdapterHost } from '@nestjs/core';
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { SpanKind, SpanStatusCode, trace, type Attributes, type Span } from '@opentelemetry/api';
@@ -28,6 +30,7 @@ import type { OntologyDoctorSettings } from '../../common/schemas/settings.schem
 import { PrismaService } from '../../prisma/prisma.service';
 import { orAborted } from '../../semantic-models/catalog/catalog-listing';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import { servesRequests } from './automatic-start';
 import { DoctorPipeline, type DoctorRunContext } from './doctor-pipeline.service';
 import { DoctorRunStop, LIVE_RUN_STATUSES, isLiveRun, type DoctorProgress, type DoctorRunStatus, type DoctorTrigger } from './doctor-run.types';
 import type { DoctorTier } from './doctor.types';
@@ -87,15 +90,18 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
     private readonly prisma: PrismaService,
     private readonly systemSettings: SystemSettingsService,
     private readonly pipeline: DoctorPipeline,
+    @Optional() private readonly host?: HttpAdapterHost,
   ) {}
 
   // ─── Lifecycle ────────────────────────────────────────────────────────────
 
   /**
    * Start-up sweep: a run lives in the API process, so one that is still live
-   * when the API starts was cut short. Never throws.
+   * when the API starts was cut short. A maintenance command sweeps nothing:
+   * the API may be running beside it. Never throws.
    */
   async onApplicationBootstrap(): Promise<void> {
+    if (!servesRequests(this.host)) return;
     try {
       const { count } = await this.prisma.ontologyDoctorRun.updateMany({
         where: { status: live, id: { notIn: [...this.active.keys()] } },
