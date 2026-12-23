@@ -152,7 +152,7 @@ START → profile_tables → describe_datasets → discover_relationships → ge
 
 #### Fatal structural checks (SMQ.2)
 
-`validateAndFixModel` (`agent/validation/structural-validator.ts`) returns fatal issues, which fail the run (generation) or refuse the save (PATCH, 422). Besides the existing checks it now treats these as fatal: a relationship whose `from` or `to` names a dataset that does not exist; relationship `from_columns`/`to_columns` and dataset `primary_key` entries that name no field of the dataset; duplicate dataset, field, relationship or metric names; a `primary_key` that is not an array. A column that differs from a field only in letter case is auto-fixed (renamed to the field, recorded in `autoFixes`), not fatal. Messages hold names only.
+`validateAndFixModel` (`agent/validation/structural-validator.ts`) returns fatal issues, which fail the run (generation) or refuse the save (PATCH, 422). Each also comes with a JSON Pointer into the document (`fatalProblems`, in the order of `fatalIssues`), which the element routes return as `details.problems`. Besides the existing checks it now treats these as fatal: a relationship whose `from` or `to` names a dataset that does not exist; relationship `from_columns`/`to_columns` and dataset `primary_key` entries that name no field of the dataset; duplicate dataset, field, relationship or metric names; a `primary_key` that is not an array. A column that differs from a field only in letter case is auto-fixed (renamed to the field, recorded in `autoFixes`), not fatal. Messages hold names only.
 
 ---
 
@@ -1461,7 +1461,7 @@ Metrics are no longer produced by `describe_datasets` or `generate_relationships
 - Each metric carries a name, a description, an expression and a business question, stored in `ai_context.examples`. Entries without a usable name, expression or question are dropped and counted. Names are made snake_case and unique.
 - A failed call (`llm_error`, `invalid_response`) is not fatal: the model is valid with no metrics, the report says why, and the outcome is `completed_with_warnings`.
 
-**check_metrics** (`agent/nodes/check-metrics.ts`, `agent/metrics/metric-checks.ts`, `agent/metrics/metric-expression.ts`). Each expression is first rewritten to its portable form (see "Portable form and repair" below); the checks, the dry run and the stored metric use that text. Checks run in order; the first failure rejects the metric with its reason code:
+**check_metrics** (`agent/nodes/check-metrics.ts`, `agent/metrics/metric-checks.ts`, `agent/metrics/metric-expression.ts`). Each expression is first rewritten to its portable form (see "Portable form and repair" below); the checks, the dry run and the stored metric use that text. Checks run in order; the first failure rejects the metric with its reason code. One exception (SMA.2): for a metric a person wrote or edited, `plain_aggregate` is a warning (outcome `warning`, `evidence.warnings`), and the later checks and the dry run still run:
 
 | Reason code | Meaning |
 |-------------|---------|
@@ -2043,12 +2043,12 @@ Unique on (`semantic_model_id`, `kind`, `key`); cascades with the model.
 | `evidence` | JSON of counts and ratios only; never a warehouse value |
 | `in_model` | false: a rejected proposal, absent from the document |
 | `proposal` | the Ossie fragment and its old index (`{ kind, key, dataset?, index, fragment }`) of a rejected element |
-| `edited_by_user` | set when a `PATCH /semantic-models/:id` changes the element |
+| `edited_by_user` | set when a `PATCH /semantic-models/:id` or an element replace changes the element |
 | `decided_by_user_id`, `decided_at`, `run_id` | who decided and when; the generation run that wrote the row |
 
 ### Reconcile
 
-One pure function, `planReconcile(previous, next, rows)`, decides what to do after every write of the document; `syncElements` applies the plan inside the write's transaction. A new element gets a `needs_review` / `not_checked` row (origin `user`, or `imported` for the first rows of an older model); an element that left the document loses its row; a rename keeps its row (identity is matched on the physical source and expression or columns, never the name); a changed element is marked `edited_by_user`; a relationship whose join changed (datasets, columns or the cardinality in its Knecta extension) also goes back to `not_checked` with evidence `{ joinEdited: true }` (`joinEdited` in the plan, SMQ.13), so an edited join is never shown as proven. A metric whose formula changed, or that an edit put back into the document, likewise goes back to `not_checked` with evidence `{ formulaEdited: true }` (#563). A row with `in_model = false` is never dropped by a reconcile. Rows for models that predate SMQ.5 are created lazily on the first read or write.
+One pure function, `planReconcile(previous, next, rows)`, decides what to do after every write of the document; `syncElements` applies the plan inside the write's transaction. A new element gets a `needs_review` / `not_checked` row (origin `user`, or `imported` for the first rows of an older model); an element that left the document loses its row; a rename keeps its row (identity is matched on the physical source and expression or columns, never the name; a caller that knows the rename passes it as a hint, see [Create, replace and check](#create-replace-and-check-sma2)); a changed element is marked `edited_by_user`; a relationship whose join changed (datasets, columns or the cardinality in its Knecta extension) also goes back to `not_checked` with evidence `{ joinEdited: true }` (`joinEdited` in the plan, SMQ.13), so an edited join is never shown as proven. A metric whose formula changed, or that an edit put back into the document, likewise goes back to `not_checked` with evidence `{ formulaEdited: true }` (#563). A row with `in_model = false` is never dropped by a reconcile, except one whose key a hinted rename takes. Rows for models that predate SMQ.5 are created lazily on the first read or write.
 
 Generation persists the model, the spec columns, the element rows and the run report in one transaction. Relationship origin is `declared` or `inferred` from the candidate data, `model_suggested` when no candidate matches, and `generated` for other kinds.
 
@@ -2058,8 +2058,9 @@ Generation persists the model, the spec columns, the element rows and the run re
 - A rejection that would leave a reference dangling (a field used by a relationship or metric, a dataset used by a relationship) is refused with 409 `ELEMENT_REFERENCED` and `details.conflicts` (the referencing keys). Restoring a field or dataset metric whose dataset is not in the model is 409 `ELEMENT_CONFLICT` (`parent_missing`).
 - Every change needs `If-Match: <modelVersion>`: 428 `PRECONDITION_REQUIRED` when absent, 400 `INVALID_IF_MATCH` when unreadable, 409 `MODEL_VERSION_STALE` when not current. It bumps `modelVersion`, re-runs the structural checks (422 `MODEL_INVALID`) and the Ossie schema check (422 `OSSIE_SCHEMA_INVALID`).
 - `PATCH /semantic-models/:id` accepts an optional `If-Match` too and reconciles the rows.
-- **A metric that does not run cannot be used** (#563). A metric with check `failed` and reason `dry_run_failed` cannot be accepted, or put back into the model (restore, reopen): 409 `METRIC_DOES_NOT_RUN` with `details.keys`, also on a bulk `dryRun`. Rejecting it, and reopening one that is already in the model, stay possible. Other failed checks remain the reviewer's decision. Metrics written through import or `PATCH` are not blocked; they read `not_checked`.
-- **Bulk** is all or nothing. `accept` with a filter and no ids ("filtered accept", #466) takes rows in `filter.reviewStatus` (default `needs_review`), never a rejected one, and by default only rows with no failed check: relationships and metrics need `passed`; datasets and fields have no check of their own, so `passed` or `not_checked`. `includeFailedChecks: true` also takes `failed`, `inconclusive` and unchecked rows, but never a metric that does not run (`dry_run_failed`): a filtered accept counts it in `excluded.failedChecks` either way. `dryRun: true` (accept and reject) returns `counts` per kind and `excluded { failedChecks, rejected }` and writes nothing. With ids, `accept` takes exactly those. `reject` removes from the document. `delete_rejected` deletes rejected rows (`in_model = false`) and never touches the document. `add_synonyms` is described under [Bulk synonyms](#bulk-synonyms-sms4).
+- **A metric that does not run cannot be used** (#563). A metric with check `failed` and reason `dry_run_failed` cannot be accepted, or put back into the model (restore, reopen): 409 `METRIC_DOES_NOT_RUN` with `details.keys`, also on a bulk `dryRun`. Rejecting it, and reopening one that is already in the model, stay possible. Metrics written through import or `PATCH` are not blocked; they read `not_checked`.
+- **A relationship that failed its check cannot be accepted** (SMA.2): check `failed` answers 409 `RELATIONSHIP_NOT_PROVEN` with `details.keys`, also by bulk (`dryRun` included). An `inconclusive` one can be accepted, and a rejected one can still be reopened with `needs_review`. Other failed checks remain the reviewer's decision.
+- **Bulk** is all or nothing. `accept` with a filter and no ids ("filtered accept", #466) takes rows in `filter.reviewStatus` (default `needs_review`), never a rejected one, and by default only rows with no failed check: relationships and metrics need `passed`; datasets and fields have no check of their own, so `passed` or `not_checked`. `includeFailedChecks: true` also takes `failed`, `inconclusive` and unchecked rows, but never a metric that does not run (`dry_run_failed`) or a relationship whose check `failed`: a filtered accept counts them in `excluded.failedChecks` either way. `dryRun: true` (accept and reject) returns `counts` per kind and `excluded { failedChecks, rejected }` and writes nothing. With ids, `accept` takes exactly those. `reject` removes from the document. `delete_rejected` deletes rejected rows (`in_model = false`) and never touches the document. `add_synonyms` is described under [Bulk synonyms](#bulk-synonyms-sms4).
 - Audit `semantic_model.element_reviewed`: ids, keys (at most 50), action and counts only; never a description, expression or value.
 - **Filters** (SMQ.13): `check` and `origin` take one value or a comma list; `q` also finds a relationship by the datasets and columns it joins.
 
@@ -2069,6 +2070,45 @@ Generation persists the model, the spec columns, the element rows and the run re
 - **Time limit.** A bulk transaction has 60 s, and 10 s to start. A timeout rolls back the whole write and answers 503 `{ code: "BULK_TIMEOUT" }`: nothing is changed. This applies to `elements/bulk`, `PATCH .../elements/:elementId`, `POST .../elements/:elementId/proposal`, `PATCH /semantic-models/:id` with a `model`, and import.
 - **`ids` cap.** `ids` takes at most 1,000. A filter with no `ids` has no such cap. **Accept all** in the web app sends a filter.
 - **Reject.** A bulk reject still writes one row for each rejected element in the model, because each keeps its own `proposal`. These writes must finish within the 60 s.
+
+### Create, replace and check (SMA.2)
+
+A person adds, replaces or checks one element without sending the whole document. Routes, bodies and error codes: `docs/API.md`, "Create, replace and check an element". All need `semantic_models:write`. Code, in `elements/`: `candidate-fragment.ts` (pure: the fragment in a copy of the model, its problems), `element-replace.ts` (pure: the replacement and its references), `element-authoring.service.ts`, `element-check.service.ts`, `element-authoring.controller.ts`. No agent, tool or MCP code uses these services.
+
+**The fragment** is the Ossie 0.1.1 object of the element. Values the schema has no key for are moved into the Knecta extension (`data_type` of a field, `label` of a metric, `cardinality` of a relationship); a relationship's string `ai_context` or `notes` becomes `ai_context.instructions`. `check_status` in a fragment is ignored: the stored one is kept only while the join is the same. A dataset keeps its stored domain. The fragment is then put into a copy of the model, which must pass the structural rules and the Ossie schema. Each problem has a JSON Pointer into the fragment (`/relationships/<i>` for a relationship sent with a dataset); the others are `documentProblems`.
+
+**Create** (`POST .../elements`). One transaction: the document, the model version, the rows (origin `user`, `needs_review`, `not_checked`) and the audit row. A dataset creates its field rows and can bring up to 20 relationships, each with the new dataset as `from` or `to`; one bad relationship stores nothing. A metric belongs to the model. A name in use is 409 `ELEMENT_EXISTS`, and so is a second dataset on the same table (`schema.table`).
+
+**A rejected key that is used again** starts as a new element: the row is reset (origin `user`, `needs_review`, `not_checked`, no reason, evidence, proposal, decision or run). This also covers the field rows of a dataset created again. A field or metric row left over from the earlier dataset that the new fragment does not hold, and that has no stored proposal, is deleted: nothing could restore it.
+
+**Replace** (`PUT .../elements/:elementId`). The name comes from the fragment. The row, its id and its review status stay, also when the source, expression or join change in the same write (the service passes a rename hint to the reconcile). A dataset fragment may change and add fields, but a stored field missing from it is 422 `FIELDS_REMOVED`; without `metrics` it keeps its metrics.
+
+| Change | What follows |
+|---|---|
+| Dataset renamed | `from` and `to` of relationships; the dataset name in front of a column in metric formulas; the keys of its field and dataset metric rows |
+| Field renamed | `primary_key`, `unique_keys` and relationship columns. Metric formulas name the source column, so a new name on the same column leaves them alone |
+| Source column of a field changed | Metric formulas are rewritten, as for a remap |
+
+- A formula is rewritten in every dialect or in none. When the reference cannot be told, it is left as it is and listed with `needsEdit: true`.
+- `dependents[].change`: `rewritten` (a relationship or dataset reference followed, the check stays), `check_reset` (back to `not_checked` with evidence `{ referenceChanged: true }`: a relationship whose joined column or table changed, or a metric whose formula was rewritten or whose data changed) or `none` (a metric left for a person, with `needsEdit`).
+- A changed join or formula of the replaced element itself also goes back to `not_checked`. The review status is kept, so an accepted element stays accepted until someone decides otherwise.
+- Rejected fields and metrics of a renamed dataset move to the new name; rows outside the model that an earlier dataset of the new name left are deleted. Rejected relationships, and waiting regenerated versions of relationships and of the renamed dataset, follow the new names, so accepting one later finds them. Other stored fragments (rejected metrics, for one) keep their text.
+- Renaming onto the key of a rejected element drops that row.
+- **Business concept mappings and verified queries are neither changed nor listed.**
+- `dryRun: true` returns `dependents` and writes nothing.
+
+**Check** (`POST .../elements/check`, 30 per user per minute). Nothing is stored except the audit row. When the fragment is valid and `run` is not false, the check of its kind runs, read-only:
+
+| Kind | Check |
+|---|---|
+| dataset | The table exists and every field that is not computed names one of its columns (`SOURCE_NOT_FOUND`, `COLUMN_NOT_FOUND` with `missingColumns`) |
+| field | Its column exists; the evidence holds the column and its catalog type. A computed field is `not_checked` (`computed_field`) |
+| relationship | The SMQ.7 proof. With `datasetFragment`, the unsaved dataset's table is looked up first. A passed proof with rows without a match adds the `rows_without_match` warning |
+| metric | The checks of generation and the dry run (`semanticModel.metrics.dryRun.enabled`). A plain single-column aggregate is the `plain_aggregate` warning, not a failure. With `elementId`, the duplicate check leaves out the stored metric |
+
+A check that cannot run (no table in the source, unsupported engine, unreadable catalog, a table hidden from the login) is `inconclusive`, never `passed`.
+
+**Audit and logs.** `semantic_model.element_created`, `element_replaced` and `candidate_checked` hold ids, kinds, keys, counts and outcomes: never a description, formula or other value of a fragment. Create and replace announce the model change (`announceModelChange`); check does not.
 
 ### Run the proof of a relationship again (SMQ.13, #321)
 
@@ -2084,7 +2124,7 @@ Generation persists the model, the spec columns, the element rows and the run re
 
 The same `POST .../elements/:elementId/recheck` also takes a metric (datasets and fields are 400 `NOT_A_RELATIONSHIP`). Code: `elements/metric-recheck.ts` (pure) and `metric-recheck.service.ts`.
 
-- The metric is read as stored now (document, or a rejected proposal's fragment), in the dialect of the warehouse, else ANSI SQL, else the first one. It gets the portable form, the checks of generation and the read-only dry run (`semanticModel.metrics.dryRun.enabled` applies). There is no model call and no repair.
+- The metric is read as stored now (document, or a rejected proposal's fragment), in the dialect of the warehouse, else ANSI SQL, else the first one. It gets the portable form, the checks of generation (a plain aggregate is only a warning for a metric of origin `user` or one a person edited) and the read-only dry run (`semanticModel.metrics.dryRun.enabled` applies). There is no model call and no repair.
 - It updates `check_status`, `reason_code` and `evidence` (plus `recheckedAt`), and stores the portable formula when that is what passed. It bumps `modelVersion`, and never moves the metric in or out of the model or changes `review_status`.
 - A recorded `dry_run_failed` is lifted only by a dry run that ran: when it could not run, or an earlier check failed, the row stays `dry_run_failed` (evidence `earlierDryRunFailed: true`).
 - Audit `semantic_model.metric_rechecked`: ids, key, check status, reason code, dry-run outcome, ms, `formulaChanged`, `documentChanged`, model version. Logs and audit never hold the formula, SQL, a value or a warehouse error.
@@ -2326,6 +2366,7 @@ A dataset proposal holds the dataset's own properties only; its fields are merge
 
 - `GET /api/semantic-models/:id/elements/:elementId` (`semantic_models:read`): the element row with `fragment` (the element as it is in the model, or a rejected element's stored fragment), `regeneratedProposal: { runId, fragment } | null` and `modelVersion`. List items carry `regeneratedProposal: { runId, summary } | null`.
 - `POST /api/semantic-models/:id/elements/:elementId/proposal` (`semantic_models:write`, `If-Match` required: 428 / 409 `MODEL_VERSION_STALE`), body `{ action: "apply" | "dismiss" }`, 200 `{ action, modelVersion, element }`. `apply` replaces the element with the regenerated version (a dataset keeps its fields and metrics), validates (422 `MODEL_INVALID` / `OSSIE_SCHEMA_INVALID`), and sets the row `accepted`, `edited_by_user = false`, origin `generated`; `dismiss` keeps the document. Both clear the proposal, record `evidence.regeneration.status` (`proposal_applied` / `proposal_dismissed`) and bump `modelVersion`. A regenerated metric's proposal carries the run's check, which becomes the row's check on `apply` (`not_checked` for an older proposal without one, #563). 409 `NO_PROPOSAL` when there is none, `ELEMENT_CONFLICT` when the element can no longer be replaced. Audited `semantic_model.element_reviewed` with action `apply_proposal` or `dismiss_proposal` (ids, keys, run id).
+- **A regenerated relationship follows the proof rule** (SMA.2). The row's check is about the join it has now. When the new version joins the same (`from`, `to` and columns; cardinality does not count) and that check is `failed`, `apply` is 409 `RELATIONSHIP_NOT_PROVEN` with `details.keys` and nothing changes. When it joins differently, it is applied and accepted, and its check goes back to `not_checked` with no reason or evidence from the old join: run the proof again.
 
 ### Run report
 

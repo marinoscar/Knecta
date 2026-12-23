@@ -194,6 +194,18 @@ function locate(def: Obj, kind: ElementKind, key: string): { list: Obj[]; index:
   return index >= 0 ? { list, index, dataset } : null;
 }
 
+/** The JSON Pointer of an element in the document (#620); null when it is not there. */
+export function elementPointer(doc: unknown, kind: ElementKind, key: string): string | null {
+  const def = definitionOf(doc);
+  const at = def && locateByKey(def, kind, key);
+  if (!at) return null;
+  if (kind === 'dataset') return `/semantic_model/0/datasets/${at.index}`;
+  const list = { field: 'fields', relationship: 'relationships', metric: 'metrics' }[kind];
+  if (at.dataset === undefined) return `/semantic_model/0/${list}/${at.index}`;
+  const dataset = def.datasets.findIndex((d: unknown) => isObj(d) && d.name === at.dataset);
+  return `/semantic_model/0/datasets/${dataset}/${list}/${at.index}`;
+}
+
 /** `orders.order_date` → orders / order_date; `orders::revenue` → orders / revenue. */
 export function splitChildKey(kind: ElementKind, key: string): { dataset: string; name: string } {
   if (kind === 'metric') {
@@ -394,11 +406,17 @@ function relationshipNote(ctx: unknown): string | undefined {
   return undefined;
 }
 
+/** The display name of a metric (#620): a Knecta value, since the 0.1.1 metric has no key for it. */
+export function metricLabel(fragment: Obj): string | undefined {
+  const label = knectaValue(fragment, 'label');
+  return typeof label === 'string' && label.trim() !== '' ? label : undefined;
+}
+
 export function summarizeFragment(kind: ElementKind, fragment: Obj | null | undefined): Record<string, unknown> {
   if (!fragment) return {};
   const description = typeof fragment.description === 'string' ? fragment.description.split(/\r?\n/)[0] : undefined;
   // Knecta values are read wherever they are stored (custom_extensions since SMQ.4)
-  const label = kind === 'dataset' ? datasetLabel(fragment) : typeof fragment.label === 'string' ? fragment.label : undefined;
+  const label = kind === 'dataset' ? datasetLabel(fragment) : kind === 'metric' ? metricLabel(fragment) : typeof fragment.label === 'string' ? fragment.label : undefined;
   if (kind === 'relationship') {
     return {
       from: fragment.from,
@@ -462,5 +480,28 @@ export function replaceElementFragment(doc: unknown, kind: ElementKind, key: str
   } else {
     at.list[at.index] = { ...next, name: current.name };
   }
+  return copy;
+}
+
+/**
+ * #620: replace an element by a person's fragment, in a copy of the document.
+ * Unlike `replaceElementFragment` (a regenerated version), the name and a
+ * dataset's fields come from the fragment. The element keeps its place; a
+ * dataset keeps its domain (display-only, written by its own route). What
+ * names the element elsewhere is not touched: `element-replace.ts` does that.
+ */
+export function replaceElement(doc: unknown, kind: ElementKind, key: string, fragment: Record<string, unknown>): Obj {
+  const copy = clone(doc) as Obj;
+  const def = definitionOf(copy);
+  if (!def) throw new ElementDocumentError('invalid_document', 'The semantic model has no document');
+  const at = locateByKey(def, kind, key);
+  if (!at) throw new ElementDocumentError('not_found', `Element ${kind} "${key}" is not in the document`, [key]);
+  const current = at.list[at.index];
+  const next = clone(fragment) as Obj;
+  if (kind === 'dataset') {
+    if (current.metrics !== undefined && next.metrics === undefined) next.metrics = current.metrics;
+    copyKnectaDisplayOnly(current, next, 'dataset');
+  }
+  at.list[at.index] = next;
   return copy;
 }

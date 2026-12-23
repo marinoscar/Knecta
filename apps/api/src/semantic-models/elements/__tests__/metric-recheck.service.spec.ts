@@ -189,3 +189,22 @@ describe('check again: what it refuses and what it keeps (#563)', () => {
     expect(t.prisma.models[0].modelVersion).toBe(1);
   });
 });
+
+describe('Check again of a plain aggregate (#620)', () => {
+  it.each([
+    ['a metric a person wrote', { origin: 'user' }, 'passed'],
+    ['a generated metric a person edited', { editedByUser: true }, 'passed'],
+    ['a generated metric', {}, 'failed'],
+  ])('%s: %s', async (_name, patch, expected) => {
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const t = await setup();
+    Object.assign(t.row('total_revenue'), patch);
+    // MAX: a plain aggregate that no other rule objects to (the fixture's columns are text)
+    t.prisma.models[0].model.semantic_model[0].metrics[0].expression = expr('MAX(orders.amount)');
+    const r = await t.service.recheck(t.id, t.row('total_revenue').id, 1, USER);
+    expect(r.element.checkStatus).toBe(expected);
+    const evidence = r.element.evidence as any;
+    expect(evidence.checks.not_plain_aggregate).toBe(expected === 'passed' ? 'warning' : 'failed');
+    jest.restoreAllMocks();
+  });
+});
