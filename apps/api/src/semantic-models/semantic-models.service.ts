@@ -31,7 +31,7 @@ import {
 import type { OssieSchemaProblem } from './agent/osi/ossie-schema-validator';
 import type { ExportModelQuery } from './dto/export-model-query.dto';
 import { outstandingFailedTables } from './regeneration/regeneration-types';
-import { joinContextParts, readableParts, textAsParts } from './context/context-parts';
+import { joinContextParts, readableParts, storedRunParts, textAsParts } from './context/context-parts';
 import { sourceNotDiscoverable, assertCanListTables } from '../connections/source-discoverable';
 import { generationPlan, plannedDescription } from './sources/generation-plan';
 import { MODEL_SOURCES_INCLUDE, modelsOnConnection, toModelSources } from './sources/source-rows';
@@ -488,9 +488,10 @@ export class SemanticModelsService {
    * Create a new semantic model run from a `selection` of tables, or from the
    * older body with one connection and database. `trustedConnections` is for
    * callers inside Knecta that made the connection themselves (a benchmark
-   * suite): it need not have been tested by a person.
+   * suite): it need not have been tested by a person. `allowTakenName` lets such
+   * a caller build a new model next to the one of the same name it will replace.
    */
-  async createRun(dto: CreateRunDto, userId: string, options: { trustedConnections?: boolean } = {}) {
+  async createRun(dto: CreateRunDto, userId: string, options: { trustedConnections?: boolean; allowTakenName?: boolean } = {}) {
     // The DTO holds exactly one of the two forms
     const selection = normalizeSelection(dto.selection ?? selectionOfLegacyBody(dto as LegacySelection));
     assertSelectionSize(selection);
@@ -523,6 +524,8 @@ export class SemanticModelsService {
     }
 
     await this.assertDiscoverable(connections, (id) => !!options.trustedConnections || id === importConnectionId);
+
+    if (!options.allowTakenName) await this.assertNameFree(dto.name);
 
     // SMC.7: contextParts, context or instructions, the last two as one text
     const contextParts = dto.contextParts ? readableParts(dto.contextParts) : textAsParts(dto.context ?? dto.instructions);
@@ -594,6 +597,24 @@ export class SemanticModelsService {
     await this.assertDiscoverable(await this.connectionsToRead([...new Set(connectionIds)]));
   }
 
+  /**
+   * #643: a new model needs a name no model has, compared trimmed and without
+   * case. Not a database constraint: renames and existing duplicates stay.
+   */
+  private async assertNameFree(name: string): Promise<void> {
+    // Compared here, not with an insensitive match: that is an ILIKE, which has
+    // wildcards and, in a database with the C locale, does not match Ñ with ñ.
+    const key = (value: string) => value.trim().toLowerCase();
+    const wanted = key(name);
+    const models = await this.prisma.semanticModel.findMany({ select: { name: true } });
+    if (models.some((model) => key(model.name) === wanted)) {
+      throw new ConflictException({
+        code: 'SEMANTIC_MODEL_NAME_TAKEN',
+        message: 'A semantic model already has this name; choose another one',
+      });
+    }
+  }
+
   /** Whether a data import made the connection. */
   private async isImportConnection(connectionId: string): Promise<boolean> {
     const dataImport = await this.prisma.dataImport.findFirst({ where: { connectionId }, select: { id: true } });
@@ -613,6 +634,17 @@ export class SemanticModelsService {
     }
 
     return this.mapRun(run);
+  }
+
+  /**
+   * A run with its context as parts (null when it stored none), so a retried
+   * run gets its files back as files. The parts can be megabytes: only the
+   * read of one run answers them. Never log them.
+   */
+  async getRunWithContext(runId: string) {
+    const run = await this.prisma.semanticModelRun.findUnique({ where: { id: runId } });
+    if (!run) throw new NotFoundException(`Semantic model run with ID ${runId} not found`);
+    return { ...this.mapRun(run), contextParts: storedRunParts(run.contextParts) };
   }
 
   /**

@@ -115,12 +115,14 @@ export class SemanticModelsController {
       'Each table is read on its own connection and all of them become one model. A connection that cannot be read fails its own tables only. ' +
       'The generation context is given as `contextParts` ([{ kind: text|file, title, text }], read in order), or as one text in `context` or ' +
       '`instructions` (the older name): at most one of the three. Every AI step reads all of it, first in its prompt, and it becomes the ' +
-      `generation context of the model. ${LARGE_BODY_DESCRIPTION}`,
+      `generation context of the model. ${LARGE_BODY_DESCRIPTION} ` +
+      'The name must be one no semantic model has, compared trimmed and without case.',
   })
-  @ApiResponse({ status: 201, description: 'Run created, with its `selection`' })
+  @ApiResponse({ status: 201, description: 'Run created, with its `selection`; `contextParts` is answered by GET /runs/{runId} only' })
   @ApiResponse({ status: 400, description: 'Invalid request data, both `selection` and the older fields, or more than one of contextParts, context and instructions' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:generate or connections:read' })
   @ApiResponse({ status: 404, description: 'A connection or the data import does not exist' })
+  @ApiResponse({ status: 409, description: 'SEMANTIC_MODEL_NAME_TAKEN: a semantic model already has the name; no run is created' })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
   @ApiResponse({
     status: 422,
@@ -137,14 +139,19 @@ export class SemanticModelsController {
 
   @Get('runs/:runId')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
-  @ApiOperation({ summary: 'Get semantic model run by ID' })
+  @ApiOperation({
+    summary: 'Get semantic model run by ID',
+    description:
+      'The run with its generation context, as one text in `instructions` and as `contextParts` ([{ kind: text|file, title, text }], ' +
+      'null when the run stored none). The lists of runs leave `contextParts` out.',
+  })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Run found' })
   @ApiResponse({ status: 404, description: 'Run not found' })
   async getRun(
     @Param('runId', ParseUUIDPipe) runId: string,
   ) {
-    return this.service.getRun(runId);
+    return this.service.getRunWithContext(runId);
   }
 
   @Get('runs/:runId/traces')
