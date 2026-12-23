@@ -17,7 +17,7 @@ import { metricColumnSpans } from '../agent/metrics/metric-expression';
 import { knectaValue, setKnectaValues } from '../agent/osi/knecta-extensions';
 import { resolveTimeFlag, timeFlagEvidence } from '../agent/utils/time-flag';
 import { clearTimeFlagsInDocument, planTimeFlags } from '../agent/utils/time-flag-plan';
-import { schemaTableOf } from '../regeneration/regeneration-types';
+import { sourceNames } from '../sources/dataset-source';
 import { extractElements } from './element-document';
 import { plainColumn, sourceColumnOf } from './source-columns';
 
@@ -192,7 +192,7 @@ export function rewriteFormula(text: string, own: Obj | null, dialect: unknown, 
   try {
     spans = metricColumnSpans(text);
   } catch {
-    const table = schemaTableOf(ctx.dataset.source).split('.').pop() ?? '';
+    const table = lc(sourceNames(ctx.dataset.source)?.at(-1) ?? '');
     const about = own ? own === ctx.dataset : [ctx.dataset.name, table].some((n) => n !== '' && mentions(text, n));
     // Listed whenever it has the old column's name, also bare: which dataset it means cannot be read
     return mentions(text, ctx.from) || (about && mentions(text, ctx.field.name)) ? null : text;
@@ -247,8 +247,8 @@ export function referencedDataset(parts: string[], own: Obj | null, ctx: Pick<Co
   const byName = schema === null ? ctx.datasets.find((d) => lc(String(d.name)) === qualifier) : undefined;
   if (byName) return byName === ctx.dataset ? 'ours' : 'other';
   const onTable = ctx.datasets.filter((d) => {
-    const [s, t] = schemaTableOf(d.source).split('.').slice(-2);
-    return t === undefined ? s === qualifier : t === qualifier && (schema === null || s === schema);
+    const [t, s] = (sourceNames(d.source) ?? []).map(lc).reverse();
+    return t === qualifier && (schema === null || s === undefined || s === schema);
   });
   if (!onTable.includes(ctx.dataset)) return 'other';
   return onTable.length === 1 || own === ctx.dataset ? 'ours' : 'unsure';

@@ -7,6 +7,7 @@
  *
  * Logs hold table names, counts, reason codes and token totals only.
  */
+import { datasetNameFor } from '../../sources/dataset-source';
 import { Logger } from '@nestjs/common';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { SemanticModelsService } from '../../semantic-models.service';
@@ -66,6 +67,8 @@ export function createDescribeDatasetsNode(
     // Tables that failed profiling stay failed; their order is kept
     const failedTables: string[] = [...(state.failedTables ?? [])];
     const failedTableDetails: FailedTable[] = [...(state.failedTableDetails ?? [])];
+    const names: string[] = [];
+    for (const p of profiles) names.push(datasetNameFor({ sourceKey: p.sourceKey, schema: p.schema, table: p.name }, names));
     const results: (OSIDataset | null)[] = new Array(profiles.length).fill(null);
     const tokensUsed = { ...state.tokensUsed };
     const report: RunDescribeReport = { calls: 0, batches: 0, retries: 0, droppedNames: 0, needsReview: [], fieldsWithoutSynonyms: 0 };
@@ -119,6 +122,7 @@ export function createDescribeDatasetsNode(
           try {
             result = await describeTable(llm, profile, {
               databaseName,
+              datasetName: names[i],
               modelName,
               instructions: state.instructions ?? undefined,
               columnsPerCall: settings.columnsPerCall,

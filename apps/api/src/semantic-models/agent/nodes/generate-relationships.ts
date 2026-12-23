@@ -1,3 +1,5 @@
+import { TableKeys } from '../../sources/dataset-source';
+import { candidateEnds } from '../types/relationship-candidate';
 import { z } from 'zod';
 import { AgentStateType } from '../state';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
@@ -77,12 +79,13 @@ export function createGenerateRelationshipsNode(
     // or propose a pair by exact names. Junction tables are flagged, never a
     // many-to-many relationship.
     const junctionKeys = new Set((state.junctionTables ?? []).map((t) => t.toLowerCase()));
+    const keys = new TableKeys(state.datasets);
     for (const c of state.relationshipCandidates) {
-      if (junctionKeys.has(`${c.fromSchema}.${c.fromTable}`.toLowerCase())) c.fromJunction = true;
+      if (junctionKeys.has(keys.of(candidateEnds(c)[0]))) c.fromJunction = true;
     }
     const numbered = numberCandidates(state.relationshipCandidates, state.datasets);
     const junctionDatasets = state.datasets
-      .filter((d) => [...junctionKeys].some((k) => d.source.toLowerCase().endsWith(k)))
+      .filter((d) => junctionKeys.has(keys.ofDataset(d)))
       .map((d) => d.name);
 
     const prompt = buildGenerateRelationshipsPrompt({

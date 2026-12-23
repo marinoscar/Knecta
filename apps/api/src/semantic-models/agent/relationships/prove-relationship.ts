@@ -39,6 +39,7 @@
  */
 import { withSourceColumns } from '../../elements/source-columns';
 import type { OSIDataset } from '../osi/types';
+import { byDataset } from '../../sources/dataset-source';
 import type { TableProfile } from '../profile/table-profile';
 import type {
   ContainmentCounts,
@@ -172,8 +173,8 @@ class StepFailed extends Error {
 const norm = (s: string) => s.trim().toLowerCase();
 const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
 
-function profileOf(ctx: ProveContext, schema: string, table: string): TableProfile | undefined {
-  return ctx.profiles.find((p) => norm(p.schema) === norm(schema) && norm(p.name) === norm(table));
+function profileOf(ctx: ProveContext, name: string): TableProfile | undefined {
+  return byDataset(ctx.datasets, ctx.profiles)(datasetOf(ctx, name));
 }
 
 function datasetOf(ctx: ProveContext, name: string): OSIDataset | undefined {
@@ -268,8 +269,8 @@ export async function proveRelationship(r: ProposedRelationship, ctx: ProveConte
   // The proof compares and queries source columns, not field names (#584)
   const fromDs = sourceDatasetOf(ctx, r.from);
   const toDs = sourceDatasetOf(ctx, r.to);
-  const fromProfile = profileOf(ctx, r.fromSchema, r.fromTable);
-  const toProfile = profileOf(ctx, r.toSchema, r.toTable);
+  const fromProfile = profileOf(ctx, r.from);
+  const toProfile = profileOf(ctx, r.to);
   const hasField = (ds: OSIDataset | undefined, c: string) => (ds?.fields ?? []).some((f) => norm(f.name) === norm(c));
   if (
     !fromDs ||

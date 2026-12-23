@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
-import { RelationshipCandidate } from '../agent/types/relationship-candidate';
+import { RelationshipCandidate, candidateEnds } from '../agent/types/relationship-candidate';
+import { TableKeys, byDataset } from '../sources/dataset-source';
 import { DocElement, ElementKind, ElementProposal, definitionOf, elementId, extractElements } from './element-document';
 import { ElementDb, ElementOrigin } from './element-sync';
 import { CREATE_CHUNK_SIZE, chunked, groupByData } from './element-batch';
@@ -43,27 +44,23 @@ export interface GenerationElementRow {
 
 const norm = (s: unknown) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
 
-/** `db.schema.table` or `schema.table` → `schema.table` (lower case). */
-function schemaTable(source: unknown): string {
-  const parts = norm(source).replace(/["`[\]]/g, '').split('.');
-  return parts.slice(-2).join('.');
-}
-
 function sameColumns(a: unknown, b: string[]): boolean {
   return Array.isArray(a) && a.length === b.length && a.every((c, i) => norm(c) === norm(b[i]));
 }
 
-function candidateFor(rel: Record<string, any>, sources: Map<string, string>, candidates: RelationshipCandidate[]) {
+function candidateFor(rel: Record<string, any>, sources: Map<string, string>, candidates: RelationshipCandidate[], keys: TableKeys) {
   const from = sources.get(rel.from);
   const to = sources.get(rel.to);
   if (!from || !to) return undefined;
-  return candidates.find(
-    (c) =>
-      `${norm(c.fromSchema)}.${norm(c.fromTable)}` === from &&
-      `${norm(c.toSchema)}.${norm(c.toTable)}` === to &&
+  return candidates.find((c) => {
+    const [child, parent] = candidateEnds(c);
+    return (
+      keys.of(child) === from &&
+      keys.of(parent) === to &&
       sameColumns(rel.from_columns, c.fromColumns) &&
-      sameColumns(rel.to_columns, c.toColumns),
-  );
+      sameColumns(rel.to_columns, c.toColumns)
+    );
+  });
 }
 
 function relationshipEvidence(c: RelationshipCandidate): Record<string, unknown> {
@@ -128,30 +125,43 @@ function rowFromOutcome(o: RelationshipOutcome, proposalIndex?: number): Generat
   };
 }
 
+/**
+ * The profile of a dataset, by its table. A dataset whose table has none takes
+ * the one of the table it is named after, while that is one table only.
+ */
+function profileFinder(datasets: any[], profiles: TableProfile[], keys: TableKeys): (name: string) => TableProfile | undefined {
+  const byTable = byDataset(datasets, profiles, keys);
+  return (name) =>
+    byTable(datasets.find((d) => d?.name === name)) ??
+    (keys.severalSources ? undefined : profiles.find((p) => norm(p.name) === norm(name)));
+}
+
 export function buildGenerationRows(
   doc: unknown,
   candidates: RelationshipCandidate[] = [],
   outcomes: RelationshipOutcome[] = [],
   profiles: TableProfile[] = [],
 ): GenerationElementRow[] {
-  const profileOf = new Map(profiles.map((p) => [norm(p.name), p]));
   const def = definitionOf(doc);
+  const datasets: any[] = Array.isArray(def?.datasets) ? def!.datasets : [];
+  const keys = new TableKeys(datasets);
+  const profileOf = profileFinder(datasets, profiles, keys);
   const sources = new Map<string, string>();
-  for (const ds of Array.isArray(def?.datasets) ? def!.datasets : []) {
-    if (ds && typeof ds.name === 'string') sources.set(ds.name, schemaTable(ds.source));
+  for (const ds of datasets) {
+    if (ds && typeof ds.name === 'string') sources.set(ds.name, keys.ofDataset(ds));
   }
   const byKey = new Map(outcomes.map((o) => [o.key, o]));
   const relationshipCount = Array.isArray(def?.relationships) ? def!.relationships.length : 0;
   const rows: GenerationElementRow[] = extractElements(doc).map((e: DocElement) => {
     if (e.kind !== 'relationship') {
-      const profile = e.dataset ? profileOf.get(norm(e.dataset)) : undefined;
+      const profile = e.dataset ? profileOf(e.dataset) : undefined;
       const evidence =
         profile && e.kind === 'dataset' ? datasetEvidence(profile) : profile && e.kind === 'field' ? fieldEvidence(profile, e.name) : {};
       return { kind: e.kind, key: e.key, origin: 'generated' as const, evidence };
     }
     const outcome = byKey.get(e.key);
     if (outcome && outcome.inModel) return rowFromOutcome(outcome);
-    const c = candidateFor(e.fragment, sources, candidates);
+    const c = candidateFor(e.fragment, sources, candidates, keys);
     if (!c) return { kind: e.kind, key: e.key, origin: 'model_suggested' as const, evidence: {} };
     return {
       kind: e.kind,

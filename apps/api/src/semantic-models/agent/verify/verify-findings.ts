@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { DocElement, ElementKind, definitionOf, extractElements } from '../../elements/element-document';
 import { datasetLabel, knectaValue } from '../osi/knecta-extensions';
 import type { TableProfile } from '../profile/table-profile';
+import { byDataset } from '../../sources/dataset-source';
 import { truncateMessage } from '../report/run-report';
 
 // ─── Finding types ────────────────────────────────────────────────────────────
@@ -138,15 +139,6 @@ export function normaliseText(s: unknown): string {
     .trim();
 }
 
-/** `schema.table` of a dataset source, lower case and unquoted: the key a table profile is found by. */
-export function schemaTable(source: unknown): string {
-  return lc(source)
-    .split('.')
-    .map((p) => p.replace(/^"|"$/g, ''))
-    .slice(-2)
-    .join('.');
-}
-
 const DATE_TYPE = /date|time/i;
 
 export interface ConsistencyResult {
@@ -168,7 +160,7 @@ export function consistencyFindings(doc: unknown, profiles: TableProfile[] = [],
     (d: unknown) => isObj(d) && typeof (d as Obj).name === 'string' && (d as Obj).name !== '',
   );
   const relationships: Obj[] = (Array.isArray(def.relationships) ? def.relationships : []).filter(isObj);
-  const byTable = new Map(profiles.map((p) => [lc(p.table), p]));
+  const profileOf = byDataset(datasets, profiles);
   const add = (f: Omit<VerifyFinding, 'source' | 'status' | 'pass'>) =>
     findings.push({ ...f, source: 'consistency', status: 'open', pass });
 
@@ -188,7 +180,7 @@ export function consistencyFindings(doc: unknown, profiles: TableProfile[] = [],
 
   for (const ds of datasets) {
     const name: string = ds.name;
-    const profile = byTable.get(schemaTable(ds.source || name));
+    const profile = profileOf(ds);
     const fields: Obj[] = (Array.isArray(ds.fields) ? ds.fields : []).filter(
       (f: unknown) => isObj(f) && typeof (f as Obj).name === 'string',
     );

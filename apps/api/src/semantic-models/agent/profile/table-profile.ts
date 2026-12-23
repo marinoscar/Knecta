@@ -18,6 +18,7 @@
 import type { ColumnInfo, ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
 import { columnKind, ProfileColumnKind, ProfileColumnSpec } from '../../../discovery/table-profile-sql';
 import { compileDenyPatterns } from '../../../ontologies/value-index/field-selection';
+import type { SourceScope } from '../../sources/dataset-source';
 import { isEligibleForSampleData } from '../utils/inject-field-data-types';
 
 /** Share of distinct values among non-empty ones at which a column counts as unique. */
@@ -74,7 +75,7 @@ export interface ColumnProfile {
   sampleValuesReason?: ColumnProfileReason;
 }
 
-export interface TableProfile {
+export interface TableProfile extends SourceScope {
   /** `schema.table` */
   table: string;
   schema: string;

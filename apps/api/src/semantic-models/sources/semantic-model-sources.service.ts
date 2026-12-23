@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { definitionOf } from '../elements/element-document';
+import { databaseOfSource, sourceOfDataset as resolveSource } from './dataset-source';
 import { MODEL_SOURCES_INCLUDE, ModelSource, toModelSources } from './source-rows';
 
 /** A model with its document. */
@@ -36,18 +37,11 @@ export class SemanticModelSourcesService {
 
   /**
    * The source a dataset belongs to; null when the model has several and the
-   * dataset's `source` does not tell which (never guessed). With one source it
-   * is that one. A source with the exact database wins over one that covers
-   * every database of its connection.
+   * dataset does not tell which (never guessed; see `dataset-source.ts`).
    */
   async sourceOfDataset(model: ModelDocument, datasetName: string): Promise<ModelSource | null> {
-    const database = databaseOf(datasetSource(model, datasetName))?.toLowerCase();
-    const sources = await this.sourcesOf(model.id);
-    if (sources.length <= 1) return sources[0] ?? null;
-    if (!database) return null;
-    const exact = sources.filter((s) => s.databaseName?.toLowerCase() === database);
-    const matches = exact.length > 0 ? exact : sources.filter((s) => s.databaseName === null);
-    return matches.length === 1 ? matches[0] : null;
+    const dataset = datasetNamed(model, datasetName);
+    return resolveSource(dataset, await this.sourcesOf(model.id));
   }
 
   /** The connection of a dataset; 422 `SOURCE_REQUIRED` when its source cannot be told. */
@@ -62,25 +56,18 @@ export class SemanticModelSourcesService {
     }
     return {
       connectionId: source.connectionId,
-      databaseName: source.databaseName ?? databaseOf(datasetSource(model, datasetName)),
+      databaseName: source.databaseName ?? databaseOfSource(datasetNamed(model, datasetName).source),
       dbType: source.dbType,
     };
   }
 }
 
-/** The `source` of a dataset of the document; 404 when the model has no such dataset. */
-function datasetSource(model: ModelDocument, datasetName: string): unknown {
+/** A dataset of the document; 404 when the model has no such dataset. */
+function datasetNamed(model: ModelDocument, datasetName: string): { source?: unknown } {
   const datasets = definitionOf(model.model)?.datasets;
   const dataset = Array.isArray(datasets) ? datasets.find((d) => d?.name === datasetName) : undefined;
   if (!dataset) {
     throw new NotFoundException({ code: 'DATASET_NOT_FOUND', message: `The semantic model has no dataset ${datasetName}` });
   }
-  return dataset.source;
-}
-
-/** The database of `database.schema.table`; null for any other form. #639 replaces it with its parser. */
-function databaseOf(source: unknown): string | null {
-  if (typeof source !== 'string') return null;
-  const parts = source.trim().split('.');
-  return parts.length === 3 ? parts[0].replace(/^["`[]|["`\]]$/g, '') || null : null;
+  return dataset;
 }

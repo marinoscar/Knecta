@@ -398,7 +398,7 @@ export class SemanticModelsService {
     if (query.spec === '0.3') {
       let exported;
       try {
-        exported = exportToOssie03(model.model);
+        exported = exportToOssie03(model.model, model.sources);
       } catch (err) {
         if (err instanceof Ossie03ExportError) throw new BadRequestException(err.message);
         throw err;

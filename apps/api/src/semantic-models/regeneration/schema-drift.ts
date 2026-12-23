@@ -9,7 +9,7 @@ import type { ColumnInfo, TableInfo } from '../../connections/drivers/driver.int
 import { definitionOf } from '../elements/element-document';
 import { knectaValue } from '../agent/osi/knecta-extensions';
 import { fieldColumn } from './merge-regeneration';
-import { schemaTableOf } from './regeneration-types';
+import { parseDatasetSource, tableKey } from '../sources/dataset-source';
 
 type Obj = Record<string, any>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -21,6 +21,8 @@ export interface DriftCatalog {
   schemas: Map<string, CatalogRead<TableInfo>>;
   /** Per `schema.table` (lower case) of a model dataset: its columns, or why they could not be listed. */
   columns: Map<string, CatalogRead<ColumnInfo>>;
+  /** Datasets these reads do not cover (`datasetsNotRead`): they are in another source of the model. */
+  notRead?: ReadonlySet<string>;
 }
 
 export interface SchemaDrift {
@@ -39,30 +41,36 @@ export interface SchemaDrift {
   counts: { newTables: number; removedTables: number; newColumns: number; removedColumns: number; changedTypes: number };
 }
 
-/** Schemas the model's datasets live in (lower case). */
-export function modelSchemas(doc: unknown): string[] {
-  const def = definitionOf(doc);
-  const out = new Set<string>();
-  for (const ds of Array.isArray(def?.datasets) ? def!.datasets : []) {
-    const st = isObj(ds) ? schemaTableOf(ds.source) : '';
-    if (st.includes('.')) out.add(st.split('.')[0]);
-  }
-  return [...out];
+export interface ModelTable {
+  dataset: string;
+  /** `schema.table`, lower case. */
+  table: string;
+  /** Lower case. */
+  schema: string;
+  fields: Obj[];
 }
 
-/** `schema.table` (lower case) of every model dataset, with the dataset name. */
-export function modelTables(doc: unknown): { dataset: string; table: string; fields: Obj[] }[] {
+/** Schemas the model's datasets live in (lower case). */
+export function modelSchemas(doc: unknown): string[] {
+  return [...new Set(modelTables(doc).map((t) => t.schema))];
+}
+
+/** The table of every model dataset that has one, except those in `notRead`. */
+export function modelTables(doc: unknown, notRead?: ReadonlySet<string>): ModelTable[] {
   const def = definitionOf(doc);
   return (Array.isArray(def?.datasets) ? def!.datasets : [])
-    .filter((ds: unknown): ds is Obj => isObj(ds) && typeof ds.name === 'string')
-    .map((ds: Obj) => ({ dataset: ds.name, table: schemaTableOf(ds.source), fields: Array.isArray(ds.fields) ? ds.fields.filter(isObj) : [] }))
-    .filter((t: { table: string }) => t.table.includes('.'));
+    .filter((ds: unknown): ds is Obj => isObj(ds) && typeof ds.name === 'string' && !notRead?.has(ds.name))
+    .flatMap((ds: Obj) => {
+      const ref = parseDatasetSource(ds);
+      const fields = Array.isArray(ds.fields) ? ds.fields.filter(isObj) : [];
+      return ref ? [{ dataset: ds.name, table: tableKey(ref), schema: ref.schema.toLowerCase(), fields }] : [];
+    });
 }
 
 const normType = (t: unknown) => (typeof t === 'string' ? t.trim().toLowerCase() : '');
 
 export function computeSchemaDrift(doc: unknown, catalog: DriftCatalog, failedTables: string[] = []): SchemaDrift {
-  const tables = modelTables(doc);
+  const tables = modelTables(doc, catalog.notRead);
   const inModel = new Set(tables.map((t) => t.table));
   const failed = new Set(failedTables.map((t) => t.toLowerCase()));
   const drift: SchemaDrift = {
@@ -79,6 +87,12 @@ export function computeSchemaDrift(doc: unknown, catalog: DriftCatalog, failedTa
   };
   let reads = 0;
   let failedReads = 0;
+  for (const t of catalog.notRead?.size ? modelTables(doc) : []) {
+    if (!catalog.notRead!.has(t.dataset)) continue;
+    reads += 1;
+    failedReads += 1;
+    drift.inconclusiveTables.push({ dataset: t.dataset, table: t.table, reasonCode: 'other_source' });
+  }
 
   for (const [schema, read] of [...catalog.schemas.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     reads += 1;
@@ -94,7 +108,7 @@ export function computeSchemaDrift(doc: unknown, catalog: DriftCatalog, failedTa
       if (!inModel.has(st)) drift.newTables.push({ table: `${schema}.${t.name}`, type: t.type ?? 'TABLE', previouslyFailed: failed.has(st) });
     }
     for (const t of tables) {
-      if (t.table.split('.')[0] === schema && !live.has(t.table)) drift.removedTables.push({ dataset: t.dataset, table: t.table });
+      if (t.schema === schema && !live.has(t.table)) drift.removedTables.push({ dataset: t.dataset, table: t.table });
     }
   }
 

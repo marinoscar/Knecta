@@ -39,6 +39,7 @@ import type { TableProfile, ColumnProfile } from '../profile/table-profile';
 import type { ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
 import { buildMetricSql } from '../../../benchmarks/generated/semantic-model-score';
 import { runValidatedQuery } from '../../../data-agent/agent/utils/validated-query';
+import { SourceScope, TableKeys, byDataset, parseDatasetSource, sourceNames } from '../../sources/dataset-source';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
 import {
   MetricAst,
@@ -163,7 +164,7 @@ export interface MetricCheckContext {
   /** Relationships currently in the model (the proven ones once SMQ.7 lands). */
   relationships: OSIRelationship[];
   profiles: TableProfile[];
-  foreignKeys?: ForeignKeyInfo[];
+  foreignKeys?: (ForeignKeyInfo & SourceScope)[];
   /** Dataset that an unqualified column belongs to (a metric declared on a dataset). */
   defaultDataset?: string;
 }
@@ -192,17 +193,8 @@ export interface CheckMetricsOptions {
 // ─── Model lookups ───────────────────────────────────────────────────────────
 
 const lc = (s: unknown) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
-const unquote = (s: string) => s.replace(/^"|"$/g, '');
 
-function tableOf(ds: OSIDataset): string {
-  const parts = String(ds.source || ds.name).split('.').map(unquote);
-  return lc(parts[parts.length - 1]);
-}
-
-function schemaTable(ds: OSIDataset): string {
-  const parts = String(ds.source || ds.name).split('.').map(unquote);
-  return parts.slice(-2).map(lc).join('.');
-}
+const tableOf = (ds: OSIDataset): string => lc(sourceNames(ds.source)?.at(-1) ?? ds.name);
 
 interface Resolved {
   dataset: OSIDataset;
@@ -211,17 +203,25 @@ interface Resolved {
 
 class ModelIndex {
   private readonly byName = new Map<string, OSIDataset>();
-  private readonly byTable = new Map<string, OSIDataset>();
-  private readonly profiles = new Map<string, TableProfile>();
+  /** The first dataset of a table name; null when datasets of several sources have a table of that name. */
+  private readonly byTable = new Map<string, OSIDataset | null>();
+  private readonly keys: TableKeys;
+  private readonly profileOf: (dataset: unknown) => TableProfile | undefined;
 
   constructor(private readonly ctx: MetricCheckContext) {
     for (const d of ctx.datasets) this.byName.set(lc(d.name), d);
-    for (const d of ctx.datasets) if (!this.byTable.has(tableOf(d))) this.byTable.set(tableOf(d), d);
-    for (const p of ctx.profiles ?? []) this.profiles.set(lc(p.table), p);
+    this.keys = new TableKeys(ctx.datasets);
+    this.profileOf = byDataset(ctx.datasets, ctx.profiles ?? [], this.keys);
+    const scopeOf = (d: OSIDataset) => this.keys.scopeOf(parseDatasetSource(d) ?? {});
+    for (const d of ctx.datasets) {
+      const first = this.byTable.get(tableOf(d));
+      if (first === undefined) this.byTable.set(tableOf(d), d);
+      else if (first !== null && (scopeOf(first) === null || scopeOf(first) !== scopeOf(d))) this.byTable.set(tableOf(d), null);
+    }
   }
 
   dataset(name: string): OSIDataset | undefined {
-    return this.byName.get(lc(name)) ?? this.byTable.get(lc(name));
+    return this.byName.get(lc(name)) ?? this.byTable.get(lc(name)) ?? undefined;
   }
 
   /** `[.., qualifier, column]` → dataset and field; null when it names no field. */
@@ -238,7 +238,7 @@ class ModelIndex {
   }
 
   profileColumn(r: Resolved): ColumnProfile | undefined {
-    return this.profiles.get(schemaTable(r.dataset))?.columns.find((c) => lc(c.name) === lc(r.field));
+    return this.profileOf(r.dataset)?.columns.find((c) => lc(c.name) === lc(r.field));
   }
 
   dataType(r: Resolved): string {
@@ -257,9 +257,13 @@ class ModelIndex {
       if (lc(rel.from) === lc(ds.name) && rel.from_columns.some((c) => lc(c) === f)) return 'foreign_key';
       if (lc(rel.to) === lc(ds.name) && rel.to_columns.some((c) => lc(c) === f)) return 'referenced_key';
     }
-    const st = schemaTable(ds);
-    for (const fk of [...(this.ctx.foreignKeys ?? []), ...(this.profiles.get(st)?.foreignKeys ?? [])]) {
-      if (`${lc(fk.fromSchema)}.${lc(fk.fromTable)}` === st && fk.fromColumns.some((c) => lc(c) === f)) return 'foreign_key';
+    const table = this.keys.ofDataset(ds);
+    const profile = this.profileOf(ds);
+    // The keys of a profile are in the source of its table
+    const ofProfile = (profile?.foreignKeys ?? []).map((fk) => ({ ...fk, sourceKey: profile!.sourceKey, database: profile!.database }));
+    const foreignKeys: (ForeignKeyInfo & SourceScope)[] = [...(this.ctx.foreignKeys ?? []), ...ofProfile];
+    for (const fk of table ? foreignKeys : []) {
+      if (this.keys.ofName(`${fk.fromSchema}.${fk.fromTable}`, fk) === table && fk.fromColumns.some((c) => lc(c) === f)) return 'foreign_key';
     }
     const col = this.profileColumn(r);
     if (col?.isPrimaryKey) return 'primary_key';

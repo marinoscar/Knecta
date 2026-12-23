@@ -11,6 +11,7 @@
  * - business concept mappings and verified queries are neither changed nor
  *   listed (design record, section 5.2).
  */
+import { sameSourceText } from '../sources/dataset-source';
 import { metricColumnSpans } from '../agent/metrics/metric-expression';
 import { knectaValue, setKnectaValues } from '../agent/osi/knecta-extensions';
 import { ElementKind, definitionOf, extractElements, metricKey, replaceElement, stableJson } from './element-document';
@@ -111,7 +112,7 @@ export function planElementReplace(
   };
   if (datasetName.from !== datasetName.to || rename.fields.size > 0) plan.rename = rename;
 
-  const sourceChanged = kind === 'dataset' && lc(oldDataset.source) !== lc(fragment.source);
+  const sourceChanged = kind === 'dataset' && !sameSourceText(oldDataset, fragment);
   const changes = columnChanges(pairs);
   const moved = new Set(changes.filter((c) => c.readsAnother).map((c) => lc(c.field.name)));
 
