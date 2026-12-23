@@ -5,7 +5,9 @@
 import Ajv2020 from 'ajv/dist/2020';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { DoctorPipeline } from '../doctor-pipeline.service';
+import { DEFAULT_ONTOLOGY_DOCTOR_SETTINGS } from '../../../common/schemas/settings.schema';
+import type { RelationshipProofRequest } from '../../../discovery/relationship-proof-sql';
+import { DoctorPipeline, type DoctorRunContext } from '../doctor-pipeline.service';
 import type { DoctorInputs } from '../doctor-inputs.service';
 import { DOCTOR_REPORT_SCHEMA, reportFilename, toReportJson, toReportMarkdown, type DoctorReportRun } from '../doctor-export';
 import {
@@ -18,9 +20,11 @@ import {
   type TreatmentAction,
   type TreatmentOption,
 } from '../doctor.types';
-import { prepareFindings } from '../prepare-findings';
+import type { DependencyInput } from '../dependency-index';
+import { prepareFindings, type PreparedFinding } from '../prepare-findings';
 import { countAffectedConcepts, countFindings, emptyCounts, hasUnreportedGap, layerResults, verdictOf } from '../verdict';
-import { doctorFixture } from './doctor-fixture';
+import { doctorFixture, metric } from './doctor-fixture';
+import { engineError, fakeClient, proofAnswer } from './fake-examination';
 import { catalogReader, dropColumn, warehouseOf } from './fake-warehouse';
 
 const SCHEMA_FILE = join(__dirname, '../../../../../../docs/specs/schemas/doctor-report-v1.schema.json');
@@ -562,45 +566,47 @@ describe('doctor report file name', () => {
 
 describe('a diagnosis of the fixture, exported (OD.12 redaction)', () => {
   const SECRET = 'zzsecret';
+  const FULL_AT = new Date('2026-12-19T02:00:00.000Z');
+  const FULL_RUN_ID = '33333333-3333-4333-8333-333333333333';
+  const FULL_CODES = CODES.filter((code) => FINDING_CATALOGUE[code].tier === 'full');
 
-  /** The quick check-up over the fixture with stubbed reads, as the run service stores it. */
-  async function examine() {
-    const input = doctorFixture((i) => {
-      i.verifiedQueries = [
-        {
-          id: QUERY_ID,
-          status: 'active',
-          sql: `SELECT region_code, '${SECRET}-literal' FROM crm.customers WHERE name = '${SECRET}-value'`,
-        },
-      ];
-    });
+  /** The fixture with a planted text in everything a check-up reads and must not repeat. */
+  function plantedFixture(vary: (input: DependencyInput) => void): DependencyInput {
+    const input = doctorFixture(vary);
     const document = input.model.semantic_model[0] as unknown as Record<string, unknown>;
     document.description = `${SECRET}-model-description`;
     for (const dataset of input.model.semantic_model[0].datasets) {
       Object.assign(dataset, { description: `${SECRET}-dataset-description`, ai_context: `${SECRET}-context` });
     }
-    const warehouse = warehouseOf(input, (w) => dropColumn(w, 'crm.customers', 'region_code'));
-    const inputs: DoctorInputs = {
-      ontology: { id: ONTOLOGY.id, status: 'ready', sourceModelHash: 'older' },
-      semanticModel: { id: 'model-1', connectionId: 'connection-1', databaseName: 'warehouse', modelVersion: 1, model: input.model },
-      dbType: 'postgresql',
-      dialect: 'postgresql',
-      conceptMappings: [],
-      dependencyConcepts: input.conceptMappings,
-      projectionStale: true,
-      valueIndexStats: [],
-      verifiedQueries: [{ ...input.verifiedQueries[0], hasValidationError: false }],
-      elements: [],
-    };
-    const pipeline = new DoctorPipeline({ load: async () => inputs } as never, catalogReader(warehouse).reader);
+    return input;
+  }
+
+  const inputsOf = (input: DependencyInput, over: Partial<DoctorInputs> = {}): DoctorInputs => ({
+    ontology: { id: ONTOLOGY.id, status: 'ready', sourceModelHash: 'older' },
+    semanticModel: { id: 'model-1', connectionId: 'connection-1', databaseName: 'warehouse', modelVersion: 1, model: input.model },
+    dbType: 'postgresql',
+    dialect: 'postgresql',
+    conceptMappings: [],
+    dependencyConcepts: input.conceptMappings,
+    projectionStale: true,
+    valueIndexStats: [],
+    verifiedQueries: input.verifiedQueries.map((q) => ({ ...q, hasValidationError: false, updatedAt: new Date('2026-12-01T00:00:00.000Z') })),
+    elements: [],
+    ...over,
+  });
+
+  /** Runs the stages of a tier over stubbed reads and prepares the result as the run service stores it. */
+  async function check(pipeline: DoctorPipeline, over: Pick<DoctorReportRun, 'id' | 'tier'>, full: Partial<DoctorRunContext['settings']['full']> = {}) {
     const ctx = pipeline.createContext({
-      run: { id: run().id, ontologyId: ONTOLOGY.id, tier: 'quick', trigger: 'manual' },
-      settings: { renameSuggestion: { enabled: true } } as never,
+      run: { ...over, ontologyId: ONTOLOGY.id, trigger: 'manual' },
+      settings: { ...DEFAULT_ONTOLOGY_DOCTOR_SETTINGS, full: { ...DEFAULT_ONTOLOGY_DOCTOR_SETTINGS.full, ...full } },
       signal: new AbortController().signal,
-      startedAt: new Date(AT),
+      startedAt: new Date(),
       progress: async () => undefined,
     });
-    for (const stage of pipeline.stagesOf('quick')) await stage.run(ctx);
+    for (const stage of pipeline.stagesOf(over.tier)) await stage.run(ctx);
+    ctx.gate?.close();
+    await pipeline.takeOverFullResults(ctx);
     const prepared = prepareFindings({
       findings: ctx.findings,
       firstSeen: new Map(),
@@ -615,43 +621,140 @@ describe('a diagnosis of the fixture, exported (OD.12 redaction)', () => {
         ...f,
         id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
         firstSeenAt: f.firstSeenAt.toISOString(),
-        carriedFromRunId: null,
-        carriedFromCheckedAt: null,
+        carriedFromRunId: f.carriedFromRunId ?? null,
+        carriedFromCheckedAt: f.carriedFromCheckedAt?.toISOString() ?? null,
         acknowledged: null,
       }),
     );
-    return {
-      findings,
-      run: run({
-        counts,
-        layers,
-        verdict: verdictOf(counts, hasUnreportedGap(layers, prepared)),
-        affectedConcepts: countAffectedConcepts(open),
-      }),
-    };
+    const examined = run({
+      ...over,
+      counts,
+      layers,
+      verdict: verdictOf(counts, hasUnreportedGap(layers, prepared)),
+      affectedConcepts: countAffectedConcepts(open),
+    });
+    return { run: examined, findings, prepared, modelHash: ctx.source!.modelHash };
+  }
+
+  /** Valid, with nothing planted, and with everything the checks raised. Returns both exports. */
+  function expectComplete({ run: examined, findings }: { run: DoctorReportRun; findings: DoctorFinding[] }) {
+    const out = toReportJson(examined, findings, ONTOLOGY);
+    const text = toReportMarkdown(examined, findings, ONTOLOGY);
+    expect(problems(out)).toEqual([]);
+    expect(`${JSON.stringify(out)}${text}`).not.toContain(SECRET);
+    expect(out.findings).toHaveLength(findings.length);
+    expect(out).not.toHaveProperty('omittedFindings');
+    for (const { id, code, evidence, treatment, carriedFromRunId, carriedFromCheckedAt } of findings) {
+      expect(out.findings.find((e) => e.id === id)).toMatchObject({ code, treatment, carriedFromRunId, carriedFromCheckedAt });
+      expect({ code, evidence: out.findings.find((e) => e.id === id)!.evidence }).toEqual({ code, evidence });
+    }
+    expect(out.layers.map((l) => l.notes)).toEqual(examined.layers.map((l) => l.notes ?? []));
+    return { out, text };
   }
 
   it('is valid, complete and holds none of the planted texts', async () => {
-    const { run: examined, findings } = await examine();
+    const input = plantedFixture((i) => {
+      i.verifiedQueries = [
+        { id: QUERY_ID, status: 'active', sql: `SELECT region_code, '${SECRET}-literal' FROM crm.customers WHERE name = '${SECRET}-value'` },
+      ];
+    });
+    const { reader } = catalogReader(warehouseOf(input, (w) => dropColumn(w, 'crm.customers', 'region_code')));
+    const inputs = { load: async () => inputsOf(input), loadLastFullRun: async () => null };
 
-    const out = toReportJson(examined, findings, ONTOLOGY);
-    const text = toReportMarkdown(examined, findings, ONTOLOGY);
+    const { out } = expectComplete(await check(new DoctorPipeline(inputs as never, reader, {} as never), { id: run().id, tier: 'quick' }));
 
     expect(out.findings.map((f) => f.code)).toEqual(expect.arrayContaining(['column_removed', 'verified_query_will_fail']));
-    expect(out.findings).toHaveLength(findings.length);
-    // The treatments the run decided are exported with their parameters
-    for (const f of findings) {
-      const exported = out.findings.find((e) => e.id === f.id)!;
-      expect({ code: f.code, treatment: exported.treatment }).toEqual({ code: f.code, treatment: f.treatment });
-    }
     expect(out.findings.find((f) => f.code === 'column_removed')!.treatment.action).not.toBe('none');
-    expect(out).not.toHaveProperty('omittedFindings');
-    expect(problems(out)).toEqual([]);
-    expect(`${JSON.stringify(out)}${text}`).not.toContain(SECRET);
-    // Every part of the evidence the checks raised survives the allow-list
-    for (const f of findings) {
-      const exported = out.findings.find((e) => e.id === f.id)!;
-      expect({ code: f.code, keys: Object.keys(exported.evidence).sort() }).toEqual({ code: f.code, keys: Object.keys(f.evidence).sort() });
+  });
+
+  describe('a full examination, and the quick check-up after it', () => {
+    const SLOW_QUERY = '44444444-4444-4444-8444-444444444444';
+    const PROOFS: Record<string, Parameters<typeof proofAnswer>[1]> = {
+      crm: { hit: false, matchedDistinct: 0, orphanRows: 1000 },
+      sales_regions: { orphanRows: 45 },
+    };
+
+    /** A full examination that raises each of its codes, and the pipeline of a quick one that finds it. */
+    async function examineBoth(modelChanged = false) {
+      const input = plantedFixture((i) => {
+        i.model.semantic_model[0].metrics!.push(metric('Empty total', 'SUM(invoices.total)'), metric('Slow total', 'MAX(orders.amount)'), metric('One too many', 'MIN(orders.amount)'));
+        i.verifiedQueries = [
+          { id: QUERY_ID, status: 'active', sql: `SELECT name FROM crm.customers WHERE customer_id = '${SECRET}-literal'` },
+          { id: SLOW_QUERY, status: 'active', sql: `SELECT carrier FROM ops.shipments_legacy WHERE carrier = '${SECRET}-value'` },
+        ];
+      });
+      const slow = () => engineError(`canceling statement near ${SECRET}`, '57014');
+      const answer = (sql: string) => {
+        if (/shipments_legacy|MAX\(/i.test(sql)) throw slow();
+        const refused = /-literal|COUNT\(DISTINCT/i.test(sql);
+        return { data: refused ? { ok: false, error: `invalid input syntax: "${SECRET}"`, code: '22P02' } : { ok: true } };
+      };
+      const discovery = fakeClient({
+        runRelationshipProof: async (_c: string, _d: string, request: RelationshipProofRequest) => {
+          const text = JSON.stringify(request);
+          if (text.includes('shipments_legacy')) throw slow();
+          const target = /sales_regions/.test(text) ? 'sales_regions' : /customers/.test(text) ? 'crm' : '';
+          return { data: proofAnswer(request, PROOFS[target], target === 'sales_regions' ? 'region_code' : target ? 'customer_id' : 'order_id') };
+        },
+        validateQuery: async (_c: string, sql: string) => answer(sql),
+        executeQuery: async (_c: string, sql: string) => {
+          const { data } = answer(sql);
+          if (!data.ok) throw engineError(data.error!, data.code);
+          return { data: { columns: ['v'], rows: [[/total/i.test(sql) ? null : 1]], rowCount: 1, truncated: false } };
+        },
+      });
+      const { reader } = catalogReader(warehouseOf(input));
+      const inputs = { load: async () => inputsOf(input), loadLastFullRun: async (): Promise<unknown> => null };
+      const pipeline = new DoctorPipeline(inputs as never, reader, discovery as never);
+
+      const full = await check(pipeline, { id: FULL_RUN_ID, tier: 'full' }, { maxMetrics: 4 });
+      const modelHash = modelChanged ? 'another' : full.modelHash;
+      const stored = full.prepared.map((f: PreparedFinding) => ({ ...f }));
+      inputs.loadLastFullRun = async () => ({ run: { id: FULL_RUN_ID, modelHash, startedAt: FULL_AT, finishedAt: FULL_AT }, findings: stored });
+      return { full, quick: await check(pipeline, { id: run().id, tier: 'quick' }) };
     }
+
+    const fullOnly = (findings: readonly { code: DoctorFindingCode }[]) => findings.map((f) => f.code).filter((c) => FULL_CODES.includes(c));
+
+    it('exports each code of the full tier with its evidence and treatment', async () => {
+      const { full } = await examineBoth();
+
+      const { out, text } = expectComplete(full);
+
+      expect([...new Set(fullOnly(out.findings))].sort()).toEqual([...FULL_CODES].sort());
+      expect(out.run.tier).toBe('full');
+      const evidenceOf = (code: DoctorFindingCode, key?: string) => out.findings.find((f) => f.code === code && (!key || f.subject.key === key))!.evidence;
+      expect(evidenceOf('relationship_proof_failed')).toMatchObject({ reason: 'join_empty', orphanRows: 1000 });
+      expect(evidenceOf('relationship_orphan_rows')).toMatchObject({ orphanRows: 45, orphanPercent: 4.5 });
+      expect(evidenceOf('metric_dry_run_failed', 'Customers per region')).toMatchObject({ reason: 'dry_run_failed', engineCode: '22P02' });
+      expect(evidenceOf('metric_dry_run_failed', 'Empty total')).toEqual({ reason: 'returns_null' });
+      expect(evidenceOf('verified_query_dry_run_inconclusive')).toEqual({ reason: 'timeout', engineCode: '57014' });
+      expect(evidenceOf('examination_incomplete')).toEqual({ notChecked: 1, reason: 'over_limit' });
+      expect(text).toContain('Metric Empty total returns nothing');
+      expect(text).toContain('Run the full examination again.');
+      expect(text).not.toContain('Found by the full examination on');
+    });
+
+    it('exports what a quick check-up carried with the run and the day it was found', async () => {
+      const { full, quick } = await examineBoth();
+
+      const { out, text } = expectComplete(quick);
+
+      const carried = out.findings.filter((f) => f.carriedFromRunId);
+      expect(fullOnly(carried).sort()).toEqual(fullOnly(full.findings).sort());
+      expect(fullOnly(out.findings)).toHaveLength(carried.length);
+      for (const f of carried) expect(f).toMatchObject({ carriedFromRunId: FULL_RUN_ID, carriedFromCheckedAt: FULL_AT.toISOString() });
+      expect(text.split('Found by the full examination on 2026-12-19.')).toHaveLength(carried.length + 1);
+    });
+
+    it('says that the full results are older than the model, and exports none of them', async () => {
+      const { quick } = await examineBoth(true);
+
+      const { out, text } = expectComplete(quick);
+
+      expect(fullOnly(out.findings)).toEqual([]);
+      expect(out.layers.find((l) => l.layer === 'semantic_model')!.notes).toContain('full_results_stale');
+      expect(text).toContain('The results of the full examination are older than the model. Run a full examination.');
+    });
   });
 });
