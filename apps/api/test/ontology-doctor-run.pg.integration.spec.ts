@@ -640,10 +640,7 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
       expect(await prisma.ontologyDoctorRun.count()).toBe(0);
     });
 
-    it('refuses the full tier and an unknown tier', async () => {
-      const full = await post(`${doctor()}/runs`, { tier: 'full' });
-
-      expect([full.status, full.body.code]).toEqual([400, 'TIER_NOT_AVAILABLE']);
+    it('refuses an unknown tier', async () => {
       expect((await post(`${doctor()}/runs`, { tier: 'deep' })).status).toBe(400);
       expect(await prisma.ontologyDoctorRun.count()).toBe(0);
     });

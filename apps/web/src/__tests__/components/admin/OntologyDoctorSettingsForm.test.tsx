@@ -152,6 +152,13 @@ describe('OntologyDoctorSettingsForm', () => {
     });
   });
 
+  it('says what a full examination does, with every limit of it open to change', () => {
+    setup();
+    const section = screen.getByRole('region', { name: 'Full examination' });
+    expect(within(section).getByText('Proves relationships and dry-runs metrics and verified queries with read-only queries on the warehouse.')).toBeInTheDocument();
+    for (const limit of DOCTOR_LIMITS.filter((l) => l.block === 'full')) expect(within(section).getByRole('spinbutton', { name: limit.label })).toBeEnabled();
+  });
+
   it('has nothing to save once a value is typed back', () => {
     setup();
     change(quickTime(), '07:00');

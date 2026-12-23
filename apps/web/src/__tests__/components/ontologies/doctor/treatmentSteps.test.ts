@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest';
 import type { DoctorAffects, DoctorFinding, DoctorFindingCode, TreatmentAction, TreatmentOption } from '../../../../services/ontologyDoctor';
 import { DOCTOR_FINDING_CODES } from '../../../../services/ontologyDoctor';
 import { afterOptionsText, treatmentSteps } from '../../../../components/ontologies/doctor/treatmentSteps';
+import { treatmentText } from '../../../../components/ontologies/doctor/findingText';
 import { finding, noAffects, LAYER_OF } from './fixtures';
 
 const rel = (...keys: string[]): DoctorAffects => ({ ...noAffects(), relationships: keys.map((key) => ({ kind: 'relationship', key, name: key })) });
@@ -120,7 +121,7 @@ describe('treatmentSteps: per code', () => {
     const [again, ...rest] = treatmentSteps(treat('rerun_checkup', { code, layer: LAYER_OF[code] }));
     expect(rest).toEqual([]);
     expect(again.title).toBe(full ? 'Run the full examination again' : 'Run the check-up again');
-    if (full) expect(again.body).toBe('Only a full examination tests this again. It is not available yet.');
+    if (full) expect(again.body).toBe('Only a full examination tests this again. It runs read-only queries on your warehouse.');
   });
 });
 
@@ -132,5 +133,29 @@ describe('afterOptionsText', () => {
     expect(afterOptionsText(options('rerun_checkup', 'open_concept_mapping'))).toBeNull();
     expect(afterOptionsText(options())).toBeNull();
     expect(afterOptionsText(options('rerun_checkup', 'remove_dataset'))).toBe('After another option, also rebuild the ontology and run a check-up.');
+  });
+});
+
+const relationship = { kind: 'relationship' as const, key: 'orders_to_customers' };
+const rerun = { action: 'rerun_checkup' as const, params: {}, alternatives: [] };
+
+describe('treatmentSteps after a full examination', () => {
+  it('asks for a full examination to confirm', () => {
+    const steps = treatmentSteps(
+      finding({ code: 'relationship_orphan_rows', subject: relationship, treatment: { action: 'review_relationship', params: {}, alternatives: [] } }),
+    );
+    expect(steps.at(-1)).toMatchObject({ id: 'confirm', title: 'Run a full examination to confirm', body: expect.stringContaining('read-only queries on your warehouse') });
+  });
+
+  it('is one step, the full examination again, for what could not be checked', () => {
+    const f = finding({ code: 'examination_incomplete', severity: 'inconclusive', subject: { kind: 'ontology', key: 'examination:semantic_model:over_limit' }, treatment: rerun });
+    expect(treatmentSteps(f)).toEqual([expect.objectContaining({ title: 'Run the full examination again', body: expect.stringContaining('Only a full examination') })]);
+    expect(treatmentText(rerun, f)).toBe('Run the full examination again.');
+  });
+
+  it('is still a quick check-up for a finding a quick one tests', () => {
+    const f = finding({ code: 'table_unreadable', treatment: rerun });
+    expect(treatmentSteps(f)).toEqual([expect.objectContaining({ title: 'Run the check-up again' })]);
+    expect(treatmentText(rerun, f)).toBe('Run the check-up again.');
   });
 });

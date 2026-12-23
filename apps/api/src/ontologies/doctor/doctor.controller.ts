@@ -46,7 +46,7 @@ export class DoctorController {
   @ApiOperation({
     summary: 'The latest check-up of an ontology and the one in progress',
     description:
-      '`{ enabled, latest, previousFailure, live, nextRunAt }`. `latest` is the latest completed run; `previousFailure` is set when the newest ended run failed after it; `live` is the queued or running one; `nextRunAt` is the next scheduled check-up, or null. Requires ontologies:read.',
+      '`{ enabled, latest, previousFailure, live, nextRunAt }`. `latest` is the latest completed run; `previousFailure` (`{ runId, tier, errorCode, finishedAt }`) is set when the newest ended run failed after it; `live` is the queued or running one; `nextRunAt` is the next scheduled check-up, or null. Requires ontologies:read.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'The overview' })
@@ -94,12 +94,12 @@ export class DoctorController {
   @ApiOperation({
     summary: 'Start a check-up',
     description:
-      'Runs in the background: poll GET /api/ontologies/{id}/doctor/runs/{runId} until the status is completed, failed or cancelled. The quick check-up reads the catalog of the warehouse and stored state; it runs no query on warehouse data and changes nothing. One run per ontology at a time. Requires ontologies:write. Audited as ontology.doctor_run_started and ontology.doctor_run_completed.',
+      'Runs in the background: poll GET /api/ontologies/{id}/doctor/runs/{runId} until the status is completed, failed or cancelled. The quick check-up reads the catalog of the warehouse and stored state and runs no query on warehouse data. The full examination (tier full) does the same, then proves the relationships and dry-runs the metrics and active verified queries with read-only queries on the warehouse. Neither changes anything. One run per ontology at a time. Requires ontologies:write. Audited as ontology.doctor_run_started and ontology.doctor_run_completed.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiBody({ required: false, schema: { type: 'object', properties: { tier: { type: 'string', enum: ['quick', 'full'], default: 'quick' } } } })
   @ApiResponse({ status: 202, description: '`{ runId, status: "queued" }`' })
-  @ApiResponse({ status: 400, description: 'Invalid body, or TIER_NOT_AVAILABLE: the full examination is not available yet' })
+  @ApiResponse({ status: 400, description: 'Invalid body' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write, or DOCTOR_DISABLED: switched off in system settings' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse({ status: 409, description: 'DOCTOR_RUNNING: a check-up of this ontology is live; ONTOLOGY_BUILDING: its graph is being built' })
