@@ -1,0 +1,91 @@
+import { describe, it, expect } from 'vitest';
+import type { DoctorFinding, TreatmentAction, TreatmentOption } from '../../../../services/ontologyDoctor';
+import { doctorPath, treatmentTarget, type TreatmentContext } from '../../../../components/ontologies/doctor/treatmentLinks';
+import { addTablesLink, MAX_LINKED_TABLES, regenerateLink } from '../../../../components/semantic-models/regeneration/regenerationLinks';
+import { finding, noAffects } from './fixtures';
+
+const ctx = (over: Partial<TreatmentContext> = {}): TreatmentContext => ({
+  ontologyId: 'onto-1',
+  semanticModelId: 'sm-1',
+  hasPermission: () => true,
+  ...over,
+});
+
+const column = finding({
+  id: 'f-9',
+  code: 'column_removed',
+  subject: { kind: 'column', key: 'orders.amt', dataset: 'orders', field: 'amt' },
+  affects: { ...noAffects(), fields: [{ kind: 'field', key: 'orders.amount', name: 'amount' }] },
+});
+
+type Case = {
+  params: TreatmentOption['params'];
+  finding?: DoctorFinding;
+  expected: { kind: 'link'; label: string; to: string } | { kind: 'action'; label: string; action: string } | { kind: 'copy'; label: string; text: string } | null;
+  /** The permission it needs, in words. */
+  needs?: string;
+};
+
+// A new action without a row here fails typecheck.
+const CASES: Record<TreatmentAction, Case> = {
+  remap_field: { params: {}, expected: { kind: 'link', label: 'See impact and treatment', to: '/ontologies/onto-1?section=doctor&finding=f-9' } },
+  remove_field: { params: { dataset: 'orders', field: 'amount' }, expected: { kind: 'link', label: 'Open the field', to: '/semantic-models/sm-1/datasets?dataset=orders&field=orders.amount' }, needs: 'edit semantic models' },
+  edit_field: { params: {}, expected: { kind: 'link', label: 'Open the field', to: '/semantic-models/sm-1/datasets?dataset=orders&field=orders.amount' }, needs: 'edit semantic models' },
+  remove_dataset: { params: { dataset: 'orders' }, expected: { kind: 'link', label: 'Open the dataset', to: '/semantic-models/sm-1/datasets?dataset=orders' }, needs: 'edit semantic models' },
+  edit_metric: { params: { metric: 'orders::net' }, expected: { kind: 'link', label: 'Edit net', to: '/semantic-models/sm-1/metrics?element=orders%3A%3Anet' }, needs: 'edit semantic models' },
+  edit_model: { params: {}, expected: { kind: 'link', label: 'Edit the semantic model', to: '/semantic-models/sm-1/yaml' }, needs: 'edit semantic models' },
+  regenerate_datasets: { params: { datasets: ['orders', 'clients'] }, expected: { kind: 'link', label: 'Regenerate orders and clients', to: '/semantic-models/sm-1/datasets?regenerate=orders&regenerate=clients' }, needs: 'generate semantic models' },
+  add_tables: { params: { tables: ['public.a'] }, expected: { kind: 'link', label: 'Add the new table', to: '/semantic-models/sm-1?addTables=public.a' }, needs: 'generate semantic models' },
+  review_relationship: { params: { relationship: 'o_to_c' }, expected: { kind: 'link', label: 'Review relationship', to: '/semantic-models/sm-1/relationships?element=o_to_c' }, needs: 'edit semantic models' },
+  rebuild_ontology: { params: {}, expected: { kind: 'action', label: 'Rebuild ontology', action: 'rebuild_ontology' }, needs: 'edit ontologies' },
+  open_concept_mapping: { params: { concept: 'Sales Order' }, expected: { kind: 'link', label: 'Open concept mapping', to: '/ontologies/onto-1?concept=Sales+Order&tab=data' }, needs: 'edit ontologies' },
+  edit_verified_query: { params: { queryId: 'q-1' }, expected: { kind: 'link', label: 'Edit verified query', to: '/ontologies/onto-1?section=verified&query=q-1&edit=1' }, needs: 'edit ontologies' },
+  revalidate_verified_query: { params: { queryId: 'q-1' }, expected: { kind: 'link', label: 'Open verified query', to: '/ontologies/onto-1?section=verified&query=q-1' }, needs: 'edit ontologies' },
+  refresh_value_index: { params: {}, expected: { kind: 'action', label: 'Refresh stored values', action: 'refresh_value_index' }, needs: 'edit ontologies' },
+  grant_read_access: { params: { statement: 'GRANT SELECT ON t TO <role>;' }, expected: { kind: 'copy', label: 'Copy the grant statement', text: 'GRANT SELECT ON t TO <role>;' } },
+  test_connection: { params: {}, expected: { kind: 'link', label: 'Open connections', to: '/connections' }, needs: 'test connections' },
+  open_model_validation: { params: {}, expected: { kind: 'link', label: 'Open the semantic model', to: '/semantic-models/sm-1' }, needs: 'edit semantic models' },
+  rerun_checkup: { params: {}, expected: { kind: 'action', label: 'Run check-up', action: 'rerun_checkup' }, needs: 'edit ontologies' },
+  none: { params: {}, expected: null },
+};
+
+describe('treatmentTarget', () => {
+  it.each(Object.entries(CASES) as [TreatmentAction, Case][])('%s has its label and address, and needs its permission', (action, c) => {
+    const f = c.finding ?? column;
+    expect(treatmentTarget({ action, params: c.params }, f, ctx())).toEqual({ button: c.expected, missing: null });
+    expect(treatmentTarget({ action, params: c.params }, f, ctx({ hasPermission: () => false }))).toEqual(
+      c.needs ? { button: null, missing: c.needs } : { button: c.expected, missing: null },
+    );
+  });
+
+  it('never prints undefined when the params and evidence are missing', () => {
+    const bare = finding({ subject: { kind: 'ontology', key: 'ontology' }, evidence: {} });
+    for (const action of Object.keys(CASES) as TreatmentAction[]) {
+      const { button } = treatmentTarget({ action, params: {} }, bare, ctx());
+      expect(JSON.stringify(button)).not.toMatch(/undefined|"null"|=null/);
+    }
+  });
+
+  it('links to the field from the finding page for a remap, with the write permission', () => {
+    const on = ctx({ onFindingPage: true });
+    expect(treatmentTarget({ action: 'remap_field', params: { field: 'amount' } }, column, on).button).toEqual({
+      kind: 'link',
+      label: 'Open the field',
+      to: '/semantic-models/sm-1/datasets?dataset=orders&field=orders.amount',
+    });
+    expect(treatmentTarget({ action: 'remap_field', params: {} }, column, { ...on, hasPermission: () => false }).missing).toBe('edit semantic models');
+  });
+
+  it('labels a data lake request as a request, and shows no button without a statement', () => {
+    expect(treatmentTarget({ action: 'grant_read_access', params: { statement: 'Ask for read access.' } }, column, ctx()).button?.label).toBe('Copy the request');
+    expect(treatmentTarget({ action: 'grant_read_access', params: {} }, column, ctx()).button).toBeNull();
+  });
+
+  it('keeps the addresses of regeneration links short', () => {
+    const many = Array.from({ length: MAX_LINKED_TABLES + 1 }, (_, i) => `public.t${i}`);
+    expect(addTablesLink('sm-1', many)).toBe('/semantic-models/sm-1?changes=1');
+    expect(addTablesLink('sm-1', [])).toBe('/semantic-models/sm-1?changes=1');
+    expect(regenerateLink('sm-1', [])).toBe('/semantic-models/sm-1/datasets');
+    expect(doctorPath('o', { view: null, severity: 'info' })).toBe('/ontologies/o?section=doctor&severity=info');
+  });
+});

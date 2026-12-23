@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Button,
@@ -36,6 +36,12 @@ export interface VerifiedQueriesPanelProps {
   canWrite: boolean;
   /** Bumped by the page after a rebuild, so the list reloads. */
   reloadKey?: number;
+  /** `?query=<id>`: shown first and marked (a link from the Ontology Doctor). */
+  linkedId?: string | null;
+  /** `&edit=1`: also opens the linked query's edit dialog, once (`ontologies:write`). */
+  editLinked?: boolean;
+  /** The link was read: the page drops `edit` from the address, so a reload does not open the dialog again. */
+  onLinkRead?: () => void;
   /** A short message for the page's snackbar. */
   onNotify?: (message: string, severity: 'success' | 'error') => void;
 }
@@ -54,7 +60,7 @@ function VerifiedStatus({ status }: { status: VerifiedQuery['status'] }) {
  * pairs the Data Agent uses as examples. Everyone with `ontologies:read`
  * sees the list; changes need `ontologies:write`.
  */
-export function VerifiedQueriesPanel({ ontologyId, canWrite, reloadKey = 0, onNotify }: VerifiedQueriesPanelProps) {
+export function VerifiedQueriesPanel({ ontologyId, canWrite, reloadKey = 0, linkedId = null, editLinked = false, onLinkRead, onNotify }: VerifiedQueriesPanelProps) {
   const confirm = useConfirm();
   const [items, setItems] = useState<VerifiedQuery[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -77,6 +83,21 @@ export function VerifiedQueriesPanel({ ontologyId, canWrite, reloadKey = 0, onNo
   useEffect(() => {
     void load();
   }, [load, reloadKey]);
+
+  // A link to one query: open its editor once, or say that it is gone.
+  const openedLink = useRef<string | null>(null);
+  useEffect(() => {
+    if (!loaded || error || !linkedId || openedLink.current === linkedId) return;
+    openedLink.current = linkedId;
+    const item = items.find((i) => i.id === linkedId);
+    if (!item) onNotify?.('That verified query no longer exists', 'error');
+    else if (editLinked && canWrite) setDialog({ mode: 'edit', item });
+    if (editLinked) onLinkRead?.();
+  }, [loaded, error, linkedId, items, editLinked, canWrite, onLinkRead, onNotify]);
+
+  const shown = useMemo(() => (linkedId ? [...items].sort((a, b) => Number(b.id === linkedId) - Number(a.id === linkedId)) : items), [items, linkedId]);
+  /** The linked query stands out in the list. */
+  const linkedMark = (i: VerifiedQuery) => (i.id === linkedId ? { borderLeft: 3, borderColor: 'primary.main', pl: 1.5 } : {});
 
   const replace = (item: VerifiedQuery) => setItems((list) => list.map((i) => (i.id === item.id ? item : i)));
 
@@ -197,7 +218,7 @@ export function VerifiedQueriesPanel({ ontologyId, canWrite, reloadKey = 0, onNo
       header: 'Question and SQL',
       grow: true,
       render: (i) => (
-        <Box sx={{ minWidth: 0 }}>
+        <Box sx={{ minWidth: 0, ...linkedMark(i) }}>
           <Typography variant="body2" sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>
             {i.question}
           </Typography>
@@ -215,7 +236,7 @@ export function VerifiedQueriesPanel({ ontologyId, canWrite, reloadKey = 0, onNo
   ];
 
   const renderCard = (i: VerifiedQuery) => (
-    <Card variant="outlined">
+    <Card variant="outlined" sx={{ borderColor: i.id === linkedId ? 'primary.main' : undefined }}>
       <CardContent sx={{ pb: 1 }}>
         <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
           <Typography variant="subtitle2" component="h3" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
@@ -264,7 +285,7 @@ export function VerifiedQueriesPanel({ ontologyId, canWrite, reloadKey = 0, onNo
           action={canWrite ? addAction : undefined}
         />
       ) : (
-        <ResponsiveList aria-label="Verified queries" items={items} columns={columns} renderCard={renderCard} getKey={(i) => i.id} getLabel={(i) => i.question} />
+        <ResponsiveList aria-label="Verified queries" items={shown} columns={columns} renderCard={renderCard} getKey={(i) => i.id} getLabel={(i) => i.question} />
       )}
 
       <VerifiedQueryDialog
