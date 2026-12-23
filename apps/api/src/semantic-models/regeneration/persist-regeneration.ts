@@ -127,7 +127,8 @@ export function regenerationReport(ctx: RegenerationContext, merge: MergeResult,
   };
 }
 
-export function createRegenerationPersistNode(prisma: PrismaService) {
+/** `onMerged` is called after the merge is committed; it must not throw. */
+export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: (semanticModelId: string) => void) {
   return async (state: AgentStateType) => {
     const ctx = state.regeneration!;
     const modelId = ctx.semanticModelId;
@@ -288,6 +289,7 @@ export function createRegenerationPersistNode(prisma: PrismaService) {
         logger.log(
           `Run ${runId} merged into model ${modelId} (version ${out.modelVersion}): ${JSON.stringify(mergeCounts(out.merge))}, ${out.outOfDate} ontologies out of date`,
         );
+        onMerged?.(modelId);
         return { semanticModelId: modelId };
       } catch (err) {
         if (err instanceof StaleModelError && attempt < 3) {

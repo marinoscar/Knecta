@@ -1,8 +1,10 @@
-import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { proveRelationship, type ProofRunner } from '../agent/relationships/prove-relationship';
+import { announceModelChange } from '../semantic-model-events';
 import { ElementProposal, extractElements, definitionOf } from './element-document';
 import { recheckedElement } from './recheck-response';
 import { documentDatasets, fragmentAfterProof, proposalFromFragment, rowAfterProof } from './relationship-recheck';
@@ -32,6 +34,7 @@ export class RelationshipRecheckService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly discovery: DiscoveryService,
+    @Optional() private readonly events?: EventEmitter2,
   ) {}
 
   /** Seam for tests: the proof runner (the discovery service). */
@@ -105,6 +108,7 @@ export class RelationshipRecheckService {
       });
       return expectedVersion + 1;
     });
+    announceModelChange(this.events, semanticModelId, userId);
 
     await this.prisma.auditEvent.create({
       data: {

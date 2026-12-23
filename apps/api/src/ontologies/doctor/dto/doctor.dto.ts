@@ -16,6 +16,15 @@ const paging = {
 export const startDoctorRunSchema = z.preprocess((v) => v ?? {}, z.object({ tier: z.enum(['quick', 'full']).default('quick') }));
 export class StartDoctorRunDto extends createZodDto(startDoctorRunSchema) {}
 
+export const doctorScheduleSchema = z.object({
+  quickEnabled: z.boolean(),
+  fullEnabled: z.boolean(),
+  onChangeEnabled: z.boolean(),
+  emailEnabled: z.boolean(),
+});
+export class DoctorScheduleDto extends createZodDto(doctorScheduleSchema) {}
+export type DoctorScheduleSwitches = z.infer<typeof doctorScheduleSchema>;
+
 export const doctorRunsQuerySchema = z.object(paging);
 export class DoctorRunsQueryDto extends createZodDto(doctorRunsQuerySchema) {}
 
