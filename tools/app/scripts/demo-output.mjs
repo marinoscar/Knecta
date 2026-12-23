@@ -64,6 +64,79 @@ if (screenAt !== -1 && argv[screenAt + 1] === 'diagnostics') {
   process.exit(0);
 }
 
+// `--screen doctor`: the Ontology Doctor screens (run --wait, status and
+// history), drawn by the command's own functions from faked API answers.
+if (screenAt !== -1 && argv[screenAt + 1] === 'doctor') {
+  const { printBreakingFindings, printHistory, printRunResult, printStatus } = await import('../dist/commands/doctor.js');
+  const run = (n, rest) => ({
+    id: `6b2e${n}f10-3a4d-4c5b-8e21-a7b8c9d0e1f${n}`,
+    tier: 'quick',
+    trigger: 'schedule',
+    status: 'completed',
+    verdict: 'healthy',
+    counts: { breaking: 0, degraded: 0, inconclusive: 0, info: 0 },
+    layers: [],
+    errorCode: null,
+    startedBy: null,
+    createdAt: '2026-12-23T06:12:00.000Z',
+    startedAt: '2026-12-23T06:12:01.000Z',
+    finishedAt: '2026-12-23T06:12:42.000Z',
+    durationMs: 41000,
+    affectedConcepts: 0,
+    ...rest,
+  });
+  const latest = run(1, {
+    verdict: 'needs_treatment',
+    counts: { breaking: 3, degraded: 2, inconclusive: 1, info: 1 },
+    affectedConcepts: 4,
+    layers: [
+      { layer: 'warehouse', status: 'issues', checked: 212 },
+      { layer: 'semantic_model', status: 'issues', checked: 148 },
+      { layer: 'business_ontology', status: 'inconclusive', checked: 61, notes: ['graph_check_skipped'] },
+      { layer: 'verified_queries', status: 'issues', checked: 24 },
+    ],
+  });
+  const finding = (id, code, kind, key, action) => ({ id, code, severity: 'breaking', subject: { kind, key }, treatment: { action } });
+
+  printRunResult(latest);
+  printBreakingFindings(
+    [
+      finding('1', 'column_removed', 'column', 'customers.region_code', 'remap_field'),
+      finding('2', 'table_removed', 'table', 'sales.public.returns', 'remove_dataset'),
+      finding('3', 'verified_query_will_fail', 'verified_query', '0f9a1b21-7c3d-4e5f-a6b7-c8d9e0f1a2b1', 'edit_verified_query'),
+    ],
+    latest.counts.breaking,
+  );
+
+  printStatus({
+    enabled: true,
+    latest,
+    previousFailure: null,
+    live: {
+      runId: run(7).id,
+      tier: 'full',
+      trigger: 'manual',
+      status: 'running',
+      progress: { stage: 'proving_relationships', done: 18, total: 64 },
+      startedAt: '2026-12-23T09:30:00.000Z',
+    },
+    nextRunAt: '2026-12-24T06:12:00.000Z',
+  });
+
+  printHistory(
+    [
+      latest,
+      run(2, { trigger: 'model_change', verdict: 'needs_attention', counts: { breaking: 0, degraded: 2, inconclusive: 1, info: 0 }, createdAt: '2026-12-22T15:40:00.000Z', durationMs: 38000 }),
+      run(3, { createdAt: '2026-12-22T06:12:00.000Z', durationMs: 40000 }),
+      run(4, { tier: 'full', status: 'failed', verdict: null, errorCode: 'timeout', createdAt: '2026-12-21T02:00:00.000Z', durationMs: 7200000 }),
+      run(5, { trigger: 'manual', status: 'cancelled', verdict: null, createdAt: '2026-12-20T17:05:00.000Z', durationMs: 9000 }),
+      run(6, { trigger: 'rebuild', createdAt: '2026-12-20T16:58:00.000Z', durationMs: 43000 }),
+    ],
+    37,
+  );
+  process.exit(0);
+}
+
 // 1. The banner, at the terminal's width.
 console.log('');
 print(colorBanner(brandBanner(columns), color, process.env));
