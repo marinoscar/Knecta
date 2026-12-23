@@ -44,8 +44,8 @@ export type SuggestionTarget = 'synonyms' | 'description';
 export type SuggestionMode = 'grounded' | 'creative';
 
 export interface SuggestionConflict {
-  kind: 'dataset' | 'field';
-  /** Element key: `orders` or `orders.order_date`. */
+  kind: 'dataset' | 'field' | 'metric';
+  /** Element key: `orders`, `orders.order_date` or `return_rate`. */
   name: string;
   matchedOn: 'name' | 'label' | 'synonym';
 }

@@ -2,6 +2,8 @@
 
 This guide is for the person who reviews a semantic model. It covers four things: AI suggestions for one dataset or field, synonyms for many fields at once, the model's generation context, and **Accept all**.
 
+To add or edit a dataset, relationship or metric yourself, see [Add and edit a semantic model by hand](SEMANTIC-MODEL-AUTHORING.md).
+
 The technical detail is in [docs/specs/SEMANTIC-MODELS.md](../specs/SEMANTIC-MODELS.md) and [docs/API.md](../API.md). The design mocks are in [docs/ux/mocks/semantic-model-suggestions/](../ux/mocks/semantic-model-suggestions/README.md).
 
 ## Before you start

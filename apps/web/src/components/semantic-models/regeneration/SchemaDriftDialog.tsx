@@ -38,6 +38,8 @@ export interface SchemaDriftDialogProps {
   onClose: () => void;
   /** Start a regeneration (the dialog closes first). */
   onRegenerate: (target: RegenerationTarget) => void;
+  /** #623: make the dataset of one new table from the catalog, without AI (the dialog closes first). Left out without `semantic_models:write`. */
+  onAddDataset?: (table: string) => void;
 }
 
 const n = (x: number) => x.toLocaleString('en-US');
@@ -84,7 +86,7 @@ export function driftHeadline(d: SchemaDrift): { severity: 'success' | 'info' | 
   return { severity: 'info', title: `${n(changes)} ${changes === 1 ? 'change' : 'changes'} found`, body: 'The model was built from an earlier shape of these tables.' };
 }
 
-export function SchemaDriftDialog({ open, modelId, canGenerate, onClose, onRegenerate }: SchemaDriftDialogProps) {
+export function SchemaDriftDialog({ open, modelId, canGenerate, onClose, onRegenerate, onAddDataset }: SchemaDriftDialogProps) {
   const { isPhone } = useBreakpoint();
   const [drift, setDrift] = useState<SchemaDrift | null>(null);
   const [loading, setLoading] = useState(false);
@@ -171,27 +173,43 @@ export function SchemaDriftDialog({ open, modelId, canGenerate, onClose, onRegen
                   )
                 }
               >
-                <FormGroup>
+                {/* A wrapping column measures a row at its narrowest and leaves a gap under it */}
+                <FormGroup sx={{ flexWrap: 'nowrap' }}>
                   {drift.newTables.map((t) => (
-                    <FormControlLabel
-                      key={t.table}
-                      disabled={!canGenerate}
-                      sx={{ minHeight: 44, mr: 0 }}
-                      control={
-                        <Checkbox
-                          checked={picked.includes(t.table)}
-                          onChange={(e) => setPicked((p) => (e.target.checked ? [...p, t.table] : p.filter((x) => x !== t.table)))}
-                          sx={{ width: 44, height: 44 }}
-                        />
-                      }
-                      label={
-                        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center', minWidth: 0 }}>
-                          <Mono>{t.table}</Mono>
-                          {t.type && t.type !== 'TABLE' && <Chip size="small" variant="outlined" label={t.type.toLowerCase()} />}
-                          {t.previouslyFailed && <Chip size="small" color="warning" variant="outlined" label="Failed in an earlier run" />}
-                        </Box>
-                      }
-                    />
+                    <Box key={t.table} sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1 }}>
+                      <FormControlLabel
+                        disabled={!canGenerate}
+                        slotProps={{ typography: { variant: 'body2' } }}
+                        sx={{ minHeight: 44, mr: 0, flex: '1 1 220px', minWidth: 0 }}
+                        control={
+                          <Checkbox
+                            checked={picked.includes(t.table)}
+                            onChange={(e) => setPicked((p) => (e.target.checked ? [...p, t.table] : p.filter((x) => x !== t.table)))}
+                            sx={{ width: 44, height: 44 }}
+                          />
+                        }
+                        label={
+                          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center', minWidth: 0 }}>
+                            <Mono>{t.table}</Mono>
+                            {t.type && t.type !== 'TABLE' && <Chip size="small" variant="outlined" label={t.type.toLowerCase()} />}
+                            {t.previouslyFailed && <Chip size="small" color="warning" variant="outlined" label="Failed in an earlier run" />}
+                          </Box>
+                        }
+                      />
+                      {onAddDataset && (
+                        <Button
+                          size="small"
+                          onClick={() => {
+                            onClose();
+                            onAddDataset(t.table);
+                          }}
+                          aria-label={`Add ${t.table} without AI`}
+                          sx={{ minHeight: 44 }}
+                        >
+                          Add without AI
+                        </Button>
+                      )}
+                    </Box>
                   ))}
                 </FormGroup>
               </Section>

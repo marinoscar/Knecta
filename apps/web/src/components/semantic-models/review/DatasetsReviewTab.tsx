@@ -58,6 +58,7 @@ import { useTheme } from '@mui/material/styles';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { visuallyHidden } from '@mui/utils';
 import {
+  Add as AddIcon,
   ArrowBack as BackIcon,
   AutoAwesome as SuggestIcon,
   Close as CloseIcon,
@@ -83,7 +84,11 @@ import type { SemanticModelLastRun } from '../../../types';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useBreakpoint, useConfirm, type Column } from '../../../ui';
 import { CodeText, ReviewStatusChip, decisionMessage } from './ReviewParts';
 import { DatasetDetail, type FailedTable } from './DatasetDetail';
-import { DatasetEditDialog } from './DatasetEditDialog';
+import { DatasetEditor, FieldEditor, type ModelSource } from '../authoring/dataset';
+import { fieldNames } from '../authoring/dataset/datasetDraft';
+import type { SaveOutcome } from '../authoring';
+import type { StoredElement } from '../authoring/storedElement';
+import type { Fragment } from '../../../services/semanticModelAuthoring';
 import { AcceptAllDialog } from './AcceptAllDialog';
 import { BulkSynonymsDialog } from './BulkSynonymsDialog';
 import { ContextButton } from '../context/ContextButton';
@@ -122,6 +127,10 @@ export interface DatasetsReviewTabProps {
   onReload: () => void;
   /** #466: datasets and fields still waiting for review (the summary), for "Accept all (N)"; null while unknown. */
   waitingCount?: number | null;
+  /** #623: where the model's tables are; null when its connection is gone. */
+  source?: ModelSource | null;
+  /** #623: opens "Add dataset"; the page owns that dialog. */
+  onAddDataset?: () => void;
 }
 
 /** The dataset name of a failed `schema.table`. */
@@ -164,6 +173,8 @@ export function DatasetsReviewTab({
   onChanged,
   onReload,
   waitingCount = null,
+  source = null,
+  onAddDataset,
 }: DatasetsReviewTabProps) {
   const theme = useTheme();
   const { isPhone, isDesktop } = useBreakpoint();
@@ -187,11 +198,13 @@ export function DatasetsReviewTab({
   const [fieldsError, setFieldsError] = useState<string | null>(null);
   const [selectedField, setSelectedField] = useState<ModelElement | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const [editingDataset, setEditingDataset] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
-  /** SMS.7: a dataset reopen in flight, and the error of the last one. */
+  /** #623: the stored dataset open in the editor. Kept apart from the selection, which reloads after every write. */
+  const [editingDataset, setEditingDataset] = useState<StoredElement | null>(null);
+  const [addingField, setAddingField] = useState(false);
+  const [toast, setToast] = useState<{ text: string; severity: 'success' | 'warning' } | null>(null);
+  /** SMS.7: a dataset reopen in flight, and the error of the last action on the open dataset. */
   const [reopening, setReopening] = useState(false);
-  const [reopenError, setReopenError] = useState<{ message: string; stale: boolean } | null>(null);
+  const [datasetError, setDatasetError] = useState<{ message: string; stale: boolean } | null>(null);
   /** #466: the "Accept all" confirmation, for every dataset (`all`) or the open one. */
   const [acceptAll, setAcceptAll] = useState<'all' | 'dataset' | null>(null);
   /** SMS.4: the bulk synonym dialog, and the banner hidden for this visit. */
@@ -378,9 +391,9 @@ export function DatasetsReviewTab({
   };
 
   const afterWrite = useCallback(
-    (message: string, newKey?: string) => {
+    (message: string, newKey?: string, severity: 'success' | 'warning' = 'success') => {
       dirty.current = false;
-      setToast(message);
+      setToast({ text: message, severity });
       setReloadKey((k) => k + 1);
       if (newKey) select({ field: newKey });
       onChanged();
@@ -388,17 +401,17 @@ export function DatasetsReviewTab({
     [onChanged, select],
   );
 
-  // A reopen error belongs to the dataset it was about
-  useEffect(() => setReopenError(null), [datasetKey]);
+  // The error belongs to the dataset it was about
+  useEffect(() => setDatasetError(null), [datasetKey]);
 
   const reopenDataset = async (row: ModelElement) => {
     setReopening(true);
-    setReopenError(null);
+    setDatasetError(null);
     try {
       await reviewElement(modelId, row.id, 'needs_review', modelVersion);
       afterWrite(decisionMessage(row.key, 'needs_review'));
     } catch (err) {
-      setReopenError({ message: writeErrorMessage(err), stale: isStaleVersion(err) });
+      setDatasetError({ message: writeErrorMessage(err), stale: isStaleVersion(err) });
     } finally {
       setReopening(false);
     }
@@ -568,6 +581,31 @@ export function DatasetsReviewTab({
     </Paper>
   );
 
+  /** #623: the editors open over the tab, so an unsaved field is asked about first. */
+  const openEditor = async (start: () => void) => {
+    if (await guard()) start();
+  };
+  const editDataset = async (key: string) => {
+    setDatasetError(null);
+    try {
+      // The row of the open dataset can still be on its way, or be gone: renamed elsewhere since the document was loaded
+      const row =
+        selectedRow?.key === key ? selectedRow : (await listElements(modelId, { kind: 'dataset', dataset: key, pageSize: 1 })).items.find((d) => d.key === key);
+      const fragment = findDataset(document, key);
+      if (row?.inModel && fragment) setEditingDataset({ element: row, fragment });
+      // The list and the document are of different versions: a blank editor would replace the dataset with nothing
+      else setDatasetError({ message: STALE_VERSION_MESSAGE, stale: true });
+    } catch (err) {
+      setDatasetError({ message: err instanceof Error ? err.message : 'The dataset could not be loaded', stale: false });
+    }
+  };
+  /** A save that stopped half way is a warning. */
+  const afterEditor = (outcome: SaveOutcome, newKey?: string) => afterWrite(outcome.message, newKey, outcome.complete ? 'success' : 'warning');
+  const reloadModel = () => {
+    setReloadKey((k) => k + 1);
+    onReload();
+  };
+
   const acceptAllButton = canWrite && (
     <Box sx={{ mb: 1.5 }}>
       <Button
@@ -590,6 +628,11 @@ export function DatasetsReviewTab({
 
   const listColumn = (
     <Paper variant="outlined" component="nav" aria-label="Datasets" sx={{ p: 1.5 }}>
+      {canWrite && onAddDataset && (
+        <Button fullWidth variant="outlined" startIcon={<AddIcon aria-hidden />} onClick={() => void openEditor(onAddDataset)} sx={{ minHeight: 44, mb: 1.5 }}>
+          Add dataset
+        </Button>
+      )}
       {acceptAllButton}
       <TextField
         type="search"
@@ -684,6 +727,13 @@ export function DatasetsReviewTab({
 
   const fieldsSection = datasetInModel && (
     <Paper variant="outlined" component="section" aria-label="Fields" sx={{ overflow: 'hidden', border: isDesktop ? undefined : 0, bgcolor: isDesktop ? undefined : 'transparent' }}>
+      {canWrite && (
+        <Box sx={{ display: 'flex', justifyContent: 'flex-end', p: { xs: 0, md: 1 }, pb: { xs: 1, md: 1 } }}>
+          <Button size="small" startIcon={<AddIcon aria-hidden />} onClick={() => void openEditor(() => setAddingField(true))} sx={{ minHeight: { xs: 44, md: 36 } }}>
+            Add field
+          </Button>
+        </Box>
+      )}
       {fieldsError ? (
         <Box sx={{ p: 2 }}>
           <ErrorBanner error={fieldsError} onRetry={() => setReloadKey((k) => k + 1)} />
@@ -724,7 +774,7 @@ export function DatasetsReviewTab({
         element={selectedRow}
         failed={failedSelected}
         canWrite={canWrite}
-        onEdit={() => setEditingDataset(true)}
+        onEdit={() => void openEditor(() => void editDataset(datasetKey))}
         canGenerate={canGenerate && !!onRegenerate}
         onRegenerate={() => onRegenerate?.({ scope: 'datasets', datasets: [datasetKey] })}
         onRetry={failedSelected ? () => onRegenerate?.({ scope: 'failed_tables', tables: [failedSelected.table] }) : undefined}
@@ -733,19 +783,18 @@ export function DatasetsReviewTab({
         onReopen={selectedRow && selectedRow.key === datasetKey ? () => void reopenDataset(selectedRow) : undefined}
         reopening={reopening}
         errorSlot={
-          reopenError ? (
+          datasetError ? (
             <Alert
-              severity={reopenError.stale ? 'warning' : 'error'}
-              onClose={() => setReopenError(null)}
+              severity={datasetError.stale ? 'warning' : 'error'}
+              onClose={() => setDatasetError(null)}
               action={
-                reopenError.stale ? (
+                datasetError.stale ? (
                   <Button
                     color="inherit"
                     size="small"
                     onClick={() => {
-                      setReopenError(null);
-                      setReloadKey((k) => k + 1);
-                      onReload();
+                      setDatasetError(null);
+                      reloadModel();
                     }}
                   >
                     Reload
@@ -753,7 +802,7 @@ export function DatasetsReviewTab({
                 ) : undefined
               }
             >
-              {reopenError.stale ? STALE_VERSION_MESSAGE : reopenError.message}
+              {datasetError.stale ? STALE_VERSION_MESSAGE : datasetError.message}
             </Alert>
           ) : null
         }
@@ -829,23 +878,38 @@ export function DatasetsReviewTab({
         </Drawer>
       )}
 
-      {editingDataset && datasetKey && (
-        <DatasetEditDialog
-          open={editingDataset}
+      {editingDataset && (
+        <DatasetEditor
+          key={editingDataset.element.id}
           modelId={modelId}
-          document={document}
           modelVersion={modelVersion}
-          datasetKey={datasetKey}
-          elementId={canWrite && selectedRow?.inModel !== false ? selectedRow?.id ?? null : null}
-          onClose={() => setEditingDataset(false)}
-          onSaved={() => {
-            setEditingDataset(false);
-            afterWrite(`${datasetKey} saved`);
+          document={document}
+          source={source}
+          opened={editingDataset}
+          canWrite={canWrite}
+          onSaved={(outcome) => {
+            setEditingDataset(null);
+            if (outcome.element.key !== editingDataset.element.key) select({ dataset: outcome.element.key, field: null });
+            afterEditor(outcome);
           }}
-          onReload={() => {
-            setEditingDataset(false);
-            onReload();
+          onClose={() => setEditingDataset(null)}
+          onReload={reloadModel}
+        />
+      )}
+
+      {addingField && datasetKey && (
+        <FieldEditor
+          modelId={modelId}
+          modelVersion={modelVersion}
+          dataset={datasetKey}
+          takenNames={fieldNames((datasetFragment ?? {}) as Fragment)}
+          canWrite={canWrite}
+          onSaved={(outcome) => {
+            setAddingField(false);
+            afterEditor(outcome, outcome.element.key);
           }}
+          onClose={() => setAddingField(false)}
+          onReload={reloadModel}
         />
       )}
 
@@ -938,8 +1002,8 @@ export function DatasetsReviewTab({
       )}
 
       <Snackbar open={toast !== null} autoHideDuration={5000} onClose={() => setToast(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
-        <Alert severity="success" onClose={() => setToast(null)} sx={{ width: '100%' }}>
-          {toast}
+        <Alert severity={toast?.severity ?? 'success'} onClose={() => setToast(null)} sx={{ width: '100%' }}>
+          {toast?.text}
         </Alert>
       </Snackbar>
     </Box>

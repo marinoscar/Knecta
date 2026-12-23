@@ -25,6 +25,7 @@ import { elementLink, validateSemanticModelDocument, type LocatedProblem, type V
 import { YamlCodeEditor, type YamlLineMark } from '../../ui';
 import { lineOfPointer } from '../ontologies/business/yamlPointer';
 import { OssieValidationResult } from './interchange/OssieValidationResult';
+import { problemsOf } from './review/ossieProblems';
 import { ProblemList } from './interchange/ProblemList';
 
 interface YamlEditorProps {
@@ -41,13 +42,9 @@ interface YamlEditorProps {
 }
 
 /** 422 details of `PATCH /semantic-models/:id`: structural issues, or Ossie schema problems. */
-function problemsOf(err: unknown): { fatalIssues: string[]; warnings: string[] } {
-  const d = (err instanceof ApiError ? err.details : undefined) as
-    | { fatalIssues?: string[]; warnings?: string[]; problems?: { pointer: string; message: string }[] }
-    | undefined;
-  const schema = (d?.problems ?? []).map((p) => `${p.pointer || '/'}: ${p.message}`);
-  const fatal = [...(d?.fatalIssues ?? []), ...schema];
-  return { fatalIssues: fatal.length > 0 ? fatal : [err instanceof Error ? err.message : 'Validation failed'], warnings: d?.warnings ?? [] };
+function refusedSave(err: unknown): { fatalIssues: string[]; warnings: string[] } {
+  if (!(err instanceof ApiError)) return { fatalIssues: [err instanceof Error ? err.message : 'Validation failed'], warnings: [] };
+  return { fatalIssues: problemsOf(err), warnings: (err.details as { warnings?: string[] } | undefined)?.warnings ?? [] };
 }
 
 interface ValidationResults {
@@ -215,7 +212,7 @@ export function YamlEditor({
         setStale(true);
       } else if (err?.status === 422) {
         // 6. Structural issues or Ossie schema problems
-        setValidationResults({ isValid: false, fixedIssues: [], ...problemsOf(err) });
+        setValidationResults({ isValid: false, fixedIssues: [], ...refusedSave(err) });
       } else {
         setSnackbar({ open: true, message: err.message || 'Failed to save', severity: 'error' });
       }

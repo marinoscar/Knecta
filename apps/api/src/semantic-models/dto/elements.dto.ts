@@ -104,3 +104,44 @@ export class ResolveProposalDto extends createZodDto(resolveProposalSchema) {}
 export const remapFieldSchema = z.object({ toColumn: z.string().min(1).max(500), dryRun: z.boolean().optional() }).strict();
 export class RemapFieldDto extends createZodDto(remapFieldSchema) {}
 export type RemapFieldBody = z.infer<typeof remapFieldSchema>;
+
+/** #620: an Ossie fragment a person wrote. Its shape is checked with the model, so the problems carry pointers. */
+const fragmentSchema = z.record(z.string(), z.unknown());
+
+/** #620: most relationships stored together with a new dataset. */
+export const MAX_DATASET_RELATIONSHIPS = 20;
+
+export const createElementSchema = z
+  .object({
+    kind: z.enum(ELEMENT_KIND_VALUES),
+    /** The dataset of a field. Refused for a metric (400 METRIC_SCOPE_NOT_SUPPORTED). */
+    dataset: z.string().min(1).max(500).nullish(),
+    fragment: fragmentSchema,
+    relationships: z.array(fragmentSchema).max(MAX_DATASET_RELATIONSHIPS).optional(),
+  })
+  .strict()
+  .refine((b) => b.kind !== 'field' || !!b.dataset, { message: 'dataset is required for a field', path: ['dataset'] })
+  .refine((b) => b.kind === 'dataset' || !b.relationships?.length, { message: 'relationships applies to a dataset only', path: ['relationships'] });
+export class CreateElementDto extends createZodDto(createElementSchema) {}
+export type CreateElementBody = z.infer<typeof createElementSchema>;
+
+export const replaceElementSchema = z.object({ fragment: fragmentSchema, dryRun: z.boolean().optional() }).strict();
+export class ReplaceElementDto extends createZodDto(replaceElementSchema) {}
+export type ReplaceElementBody = z.infer<typeof replaceElementSchema>;
+
+export const checkElementSchema = z
+  .object({
+    kind: z.enum(ELEMENT_KIND_VALUES),
+    dataset: z.string().min(1).max(500).nullish(),
+    fragment: fragmentSchema,
+    /** Set when the candidate replaces a stored element. */
+    elementId: z.string().uuid().nullish(),
+    /** A dataset that is not stored yet, used as one side of a relationship. */
+    datasetFragment: fragmentSchema.nullish(),
+    run: z.boolean().default(true),
+  })
+  .strict()
+  .refine((b) => b.kind !== 'field' || !!b.dataset || !!b.elementId, { message: 'dataset is required for a new field', path: ['dataset'] })
+  .refine((b) => b.kind === 'relationship' || !b.datasetFragment, { message: 'datasetFragment applies to a relationship only', path: ['datasetFragment'] });
+export class CheckElementDto extends createZodDto(checkElementSchema) {}
+export type CheckElementBody = z.infer<typeof checkElementSchema>;
