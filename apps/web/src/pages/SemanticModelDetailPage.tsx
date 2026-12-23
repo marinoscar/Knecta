@@ -278,7 +278,17 @@ export default function SemanticModelDetailPage() {
   const openChanges = useCallback(() => setDriftOpen(true), []);
   const onLinkRefused = useCallback((message: string) => setSnackbar({ open: true, message, severity: 'warning' }), []);
   // A link can open the regenerate or the Schema changes dialog (the Ontology Doctor's treatments).
-  useRegenerationLink({ ready: !!model?.model, canGenerate, canWrite, start: regeneration.start, openChanges, openAddDataset, onRefused: onLinkRefused });
+  useRegenerationLink({
+    ready: !!model?.model,
+    canGenerate,
+    canWrite,
+    sources: model?.sources,
+    document: model?.model,
+    start: regeneration.start,
+    openChanges,
+    openAddDataset,
+    onRefused: onLinkRefused,
+  });
 
   useEffect(() => {
     if (!id || tab !== 'yaml' || yaml) return;

@@ -12,8 +12,10 @@
 import { definitionOf } from '../../../semantic-models/elements/element-document';
 import { databaseOfSource } from '../../../semantic-models/sources/dataset-source';
 import type { DependencyIndex, VerifiedQueryReferences, VerifiedQueryTable } from '../dependency-index';
+import type { QuerySourceDecision } from '../../verified-queries/verified-query-source';
+import type { DoctorCatalog, ReadPart } from '../catalog-parts';
 import { DoctorCheckResult, DoctorEvidence, DoctorFindingCode, FINDING_CATALOGUE, RawFinding, doctorSubject, emptyAffects } from '../doctor.types';
-import { checkResult, sortedNames } from './check-helpers';
+import { checkResult, mergeCheckResults, sortedNames } from './check-helpers';
 
 /**
  * The part of the catalog read (`CatalogResult`, OD.4) these checks use.
@@ -30,8 +32,6 @@ export interface VerifiedQueryCatalog {
   missingIsCertain: boolean;
   /** Columns that exist and the login may not read, in any letter case. */
   hiddenColumns: ReadonlyMap<string, readonly string[]>;
-  /** Datasets of another source, which were not read. */
-  datasetsNotRead?: readonly string[];
 }
 
 /** A stored query as the check needs it; its SQL is read through the index only. */
@@ -41,6 +41,8 @@ export interface VerifiedQueryRow {
   status: string;
   /** Whether `last_validation_error` is set; its text stays out of the Doctor. */
   hasValidationError: boolean;
+  /** Where it runs, for a model with several sources; absent with one. */
+  decision?: Pick<QuerySourceDecision, 'status'>;
 }
 
 export interface VerifiedQueryCheckInput {
@@ -77,7 +79,6 @@ class CatalogComparison {
   private readonly columns = new Map<string, Set<string>>();
   private readonly hidden = new Map<string, Set<string>>();
   private readonly missing: Set<string>;
-  private readonly notRead: Set<string>;
   /** The database a dataset's source names, where it names one. */
   private readonly databaseOf = new Map<string, string>();
 
@@ -88,7 +89,6 @@ class CatalogComparison {
   ) {
     for (const [table, columns] of catalog.tables) this.columns.set(table, lowerSet(columns.map((c) => c.name)));
     for (const [table, columns] of catalog.hiddenColumns) this.hidden.set(table, lowerSet(columns));
-    this.notRead = new Set(catalog.datasetsNotRead);
     this.missing = new Set(catalog.missingIsCertain ? catalog.missingTables : []);
     const datasets: unknown = definitionOf(model)?.datasets;
     for (const ds of Array.isArray(datasets) ? datasets : []) {
@@ -123,8 +123,6 @@ class CatalogComparison {
   /** `unknown` for a table that was not read, may exist without a grant, or is in another database. */
   private stateOf(t: VerifiedQueryTable): 'read' | 'missing' | 'unknown' {
     if (t.catalogKey === null || !(t.databases ?? []).every((db) => this.isReadDatabase(db, t.datasets))) return 'unknown';
-    // It may be the table of that name in the other source
-    if (t.datasets.some((d) => this.notRead.has(d))) return 'unknown';
     if (this.columns.has(t.catalogKey)) return 'read';
     return this.missing.has(t.catalogKey) ? 'missing' : 'unknown';
   }
@@ -138,6 +136,35 @@ class CatalogComparison {
     if (this.columns.get(t.catalogKey!)?.has(column)) return 'yes';
     return this.hidden.get(t.catalogKey!)?.has(column) ? 'unknown' : 'no';
   }
+}
+
+/** A catalog that knows no table: a query compared with it is "not compared". */
+const NOTHING_READ: VerifiedQueryCatalog = {
+  engineSupported: true,
+  connectionAvailable: true,
+  tables: new Map(),
+  missingTables: [],
+  missingIsCertain: false,
+  hiddenColumns: new Map(),
+};
+
+/** Every query against the part of the catalog that its tables are in. With one part this is `runVerifiedQueryChecks` over it. */
+export function runSourceQueryChecks({ catalog, ...input }: Omit<VerifiedQueryCheckInput, 'catalog' | 'databaseName'> & { catalog: DoctorCatalog }): DoctorCheckResult {
+  const { parts } = catalog;
+  if (parts.length === 1 && parts[0].scope === null) {
+    return runVerifiedQueryChecks({ ...input, databaseName: parts[0].databaseName, catalog: parts[0].catalog });
+  }
+  const byPart = new Map<ReadPart | null, VerifiedQueryRow[]>();
+  for (const q of input.queries) {
+    const datasets = new Set((input.index.referencesOfVerifiedQuery(q.id)?.tables ?? []).flatMap((t) => t.datasets));
+    const found = parts.filter((p) => p.datasets.some((d) => datasets.has(d)));
+    const part = found.length === 1 ? found[0] : null;
+    byPart.set(part, [...(byPart.get(part) ?? []), q]);
+  }
+  const results = [...byPart].map(([part, queries]) =>
+    runVerifiedQueryChecks({ ...input, queries, databaseName: part?.databaseName ?? '', catalog: part?.catalog ?? NOTHING_READ }),
+  );
+  return results.length > 0 ? results.reduce(mergeCheckResults) : runVerifiedQueryChecks({ ...input, databaseName: '', catalog: NOTHING_READ });
 }
 
 export function runVerifiedQueryChecks({ model, databaseName, catalog, index, queries }: VerifiedQueryCheckInput): DoctorCheckResult {
@@ -173,7 +200,9 @@ export function runVerifiedQueryChecks({ model, databaseName, catalog, index, qu
   for (const q of active) {
     const refs = index.referencesOfVerifiedQuery(q.id);
     if (!refs) {
-      unreadSql += 1;
+      // It runs on no one source of the model, or on one that cannot be told: its SQL is not at fault
+      if (q.decision && q.decision.status !== 'source') notCompared += 1;
+      else unreadSql += 1;
       continue;
     }
     const { missingTables, missingColumns, complete } = comparison.compare(refs);

@@ -574,6 +574,46 @@ describe('SemanticModelDetailPage with a regeneration link', () => {
     expect(await screen.findByRole('dialog', { name: 'Regenerate orders' })).toBeInTheDocument();
   });
 
+  describe('?addTables= in a model with two connections (#648)', () => {
+    const sources = [
+      { key: 'sales', connectionId: 'c-1', connectionName: 'Sales Postgres', dbType: 'postgresql', databaseName: 'retail' },
+      { key: 'ops', connectionId: 'c-2', connectionName: 'Operations Postgres', dbType: 'postgresql', databaseName: 'ops' },
+    ];
+    let posted: unknown[] = [];
+    beforeEach(() => {
+      posted = [];
+      server.use(
+        http.get('*/api/semantic-models/:id', ({ params }) =>
+          HttpResponse.json({
+            data: {
+              id: params.id, name: 'Test Semantic Model', description: null, connectionId: 'c-1', databaseName: 'retail', status: 'ready', sources,
+              model: { semantic_model: [{ name: 'm', datasets: [] }] }, modelVersion: 1, tableCount: 0, fieldCount: 0, relationshipCount: 0, metricCount: 0,
+              createdByUserId: 'u', createdAt: '2026-12-12T00:00:00.000Z', updatedAt: '2026-12-12T00:00:00.000Z', hasGenerationContext: false,
+            },
+          }),
+        ),
+        http.post('*/api/semantic-models/:id/runs', async ({ request }) => {
+          posted.push(await request.json());
+          return HttpResponse.json({ code: 'RUN_IN_PROGRESS', message: 'busy' }, { status: 409 });
+        }),
+      );
+    });
+
+    it('asks for the table of the connection in the link', async () => {
+      open('?addTables=public.returns&source=ops');
+      const dialog = await screen.findByRole('dialog', { name: 'Add public.returns (Operations Postgres)' });
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Add tables' }));
+      await waitFor(() => expect(posted).toHaveLength(1));
+      expect(posted[0]).toMatchObject({ scope: 'new_tables', tables: [{ sourceKey: 'ops', schema: 'public', table: 'returns' }] });
+    });
+
+    it('opens Schema changes for a connection the model does not have', async () => {
+      open('?addTables=public.returns&source=gone');
+      expect(await screen.findByRole('dialog', { name: /schema changes/i })).toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: /^Add / })).not.toBeInTheDocument();
+    });
+  });
+
   it('?changes=1 opens Schema changes', async () => {
     open('?changes=1');
     expect(await screen.findByRole('dialog', { name: /schema changes/i })).toBeInTheDocument();

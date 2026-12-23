@@ -331,6 +331,7 @@ export function buildElements(graph: OntologyGraph, opts: GraphViewOptions): Gra
         name,
         fromColumns,
         toColumns,
+        ...(isTrue(edge.properties?.crossSource) ? { crossSource: true } : {}),
         label: kind === 'relates' && showJoinLabels ? joinLabel(fromColumns, toColumns, name) : '',
         graphEdge: edge,
       },
@@ -383,6 +384,19 @@ export function legendEntries(elements: GraphElement[]): LegendEntry[] {
   return LEGEND_ORDER.filter((entry) => present.has(entry.key));
 }
 
+/** The connection each dataset is on (a source key, #648), by dataset name. Empty for a graph built before that was stored. */
+export function datasetSources(graph: OntologyGraph | null | undefined): Map<string, string> {
+  const keys = new Map<string, string>();
+  for (const n of graph?.nodes ?? []) {
+    const key = n.label === 'Dataset' ? n.properties?.sourceKey : null;
+    if (typeof key === 'string' && key) keys.set(n.name, key);
+  }
+  return keys;
+}
+
+/** The datasets are on more than one connection: only then is a connection named. */
+export const hasSeveralSources = (keys: ReadonlyMap<string, string>): boolean => new Set(keys.values()).size > 1;
+
 /** A dataset joined to another one, for "Related datasets" in the inspector. */
 export interface RelatedDataset {
   node: GraphNode;
@@ -390,6 +404,8 @@ export interface RelatedDataset {
   /** The join as `fromColumn = toColumn`, from the dataset's side (see `joinLabel`). */
   join: string;
   edgeId: string;
+  /** The two datasets are on different connections. */
+  crossSource: boolean;
 }
 
 /**
@@ -414,6 +430,7 @@ export function relatedDatasets(graph: OntologyGraph, datasetId: string): Relate
       displayLabel: displayLabelOf(other),
       join: outgoing ? joinLabel(from, to, name) : joinLabel(to, from, name),
       edgeId: edge.id,
+      crossSource: isTrue(edge.properties?.crossSource),
     });
   }
   return related.sort((a, b) => a.displayLabel.localeCompare(b.displayLabel));

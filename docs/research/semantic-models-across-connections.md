@@ -499,6 +499,15 @@ Otherwise `passed`. A check that cannot run is never `passed`. Unmatched sampled
 - **Ontology Doctor:** the catalog reader reads each source. An unreadable source gives `inconclusive` findings for its subjects, so the verdict is `needs_attention` at best. The full examination proves in-source relationships in the source and cross-source ones with section 12. A new finding code follows the Doctor rules (`FINDING_CATALOGUE`, the spec, the export allow-list). No values in findings.
 - Benchmark suite ontologies stay single-source, except the two-source variant of #649.
 
+**As built (#648).** Where it says more than, or differs from, the list above:
+
+- A verified query has a column `source_key`: the connection a person named because a table name is in two of them. It is not a cross-source form. Two more codes: `VERIFIED_QUERY_SOURCE_AMBIGUOUS` and `VERIFIED_QUERY_SOURCE_INVALID` (422).
+- A rebuild disables a stored query that is now across connections, and lists one whose connection cannot be told as `notChecked`. The SQL of an answer review is refused across connections (`SQL_CROSS_SOURCE`).
+- The Doctor gives one finding for an unreadable source (`source:<key>`), not one per subject; its affected elements are listed on it. No finding code was added, only reasons and evidence keys.
+- A metric over several connections is not run. A verified query on no one connection gets no quick finding (a layer note), and an inconclusive one in the full examination.
+- `source_model_hash` hashes the document (each dataset's `source` and `source_key`), not the source rows.
+- Graphs built before have no `sourceKey` or `crossSource` until a rebuild.
+
 ## 14. Data Agent (#649)
 
 Every Data Agent rule in `AGENTS.md` holds: no model navigates the physical ontology, every join is a declared relationship, warehouse access is read-only through `runValidatedQuery`, and nothing fails silently.

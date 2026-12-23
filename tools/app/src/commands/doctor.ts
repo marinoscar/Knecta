@@ -91,7 +91,8 @@ export interface DoctorFinding {
   code: string;
   severity: string;
   subject: { kind: string; key: string };
-  evidence?: { reason?: unknown };
+  /** `sourceKeys`: the connections a relationship joins; `sampledKeys`: its proof compared a sample of their keys. */
+  evidence?: { reason?: unknown; sourceKeys?: unknown; sampledKeys?: unknown };
   treatment: { action: string };
   /** Set on a finding a check-up kept from the last full examination. */
   carriedFromCheckedAt?: string | null;
@@ -513,14 +514,62 @@ export function codeSentence(code: string): string | null {
 
 /** Reasons for which the API's `rerun_checkup` would end the same way: the codes of `SAME_RESULT` in its `finding-text.ts`. */
 export const SAME_RESULT: Readonly<Record<string, readonly string[]>> = {
-  relationship_proof_inconclusive: ['no_decoy_columns', 'dense_integer_keys', 'unsupported_engine', 'no_rows', 'column_missing'],
-  metric_dry_run_inconclusive: ['no_expression', 'parse_error', 'dry_run_not_built', 'unsupported_engine'],
-  verified_query_dry_run_inconclusive: ['dry_run_skipped', 'unsupported_engine'],
+  relationship_proof_inconclusive: [
+    'no_decoy_columns',
+    'dense_integer_keys',
+    'unsupported_engine',
+    'no_rows',
+    'sample_too_small',
+    'unsupported_type',
+    'source_unresolved',
+    'column_missing',
+  ],
+  metric_dry_run_inconclusive: ['no_expression', 'parse_error', 'cross_source_metric', 'source_unresolved', 'dry_run_not_built', 'unsupported_engine'],
+  verified_query_dry_run_inconclusive: [
+    'verified_query_cross_source',
+    'verified_query_source_invalid',
+    'source_ambiguous',
+    'dry_run_skipped',
+    'unsupported_engine',
+  ],
   examination_incomplete: ['over_limit'],
 };
 
 const rerunCannotHelp = (f: DoctorFinding) =>
   Object.prototype.hasOwnProperty.call(SAME_RESULT, f.code) && SAME_RESULT[f.code].includes(String(f.evidence?.reason));
+
+/** Reasons that only a model with several connections has, in the words of the API's `finding-text.ts`. */
+export const SOURCE_REASONS: Readonly<Record<string, string>> = {
+  source_unresolved: 'The model has several connections and does not say which one it is on.',
+  sample_too_small: 'The source table has fewer than 20 different keys, too few to tell a match from chance.',
+  unsupported_type: 'The type of a joined column cannot be compared between two connections.',
+  cross_source_metric: 'It uses datasets of several connections, and no single query can run it.',
+  verified_query_cross_source: 'Its SQL reads tables of several connections, and a verified query runs on one.',
+  verified_query_source_invalid: 'The connection chosen for it is no longer in the model, or does not hold its tables.',
+  source_ambiguous: 'Its SQL does not tell which connection of the model it runs on.',
+};
+/** The same reason inside one connection says something else. */
+export const DENSE_KEYS_BETWEEN =
+  'The target key is a run of whole numbers with few gaps. The serial numbers of any other system match it too, so a match proves nothing.';
+
+const isBetweenConnections = (f: DoctorFinding) =>
+  f.code.startsWith('relationship_') && Array.isArray(f.evidence?.sourceKeys) && f.evidence.sourceKeys.length > 0;
+
+/** The lines that explain a finding: its code, and the reason when it comes from having several connections. */
+function meaningsOf(f: DoctorFinding): string[] {
+  if (f.code === 'relationship_orphan_rows' && f.evidence?.sampledKeys) {
+    return [`${f.code} (between connections): Some of the sampled keys have no match on the other side, so answers that join these datasets may miss what belongs to them.`];
+  }
+  const sentence = codeSentence(f.code);
+  const reason = String(f.evidence?.reason);
+  const why =
+    reason === 'dense_integer_keys' && isBetweenConnections(f)
+      ? DENSE_KEYS_BETWEEN
+      : Object.prototype.hasOwnProperty.call(SOURCE_REASONS, reason)
+        ? SOURCE_REASONS[reason]
+        : null;
+  return [...(sentence ? [`${f.code}: ${sentence}`] : []), ...(why ? [`${f.code} (${reason}): ${why}`] : [])];
+}
 
 /** The findings of one severity as a table; `total` is the API's count, so what is left out is said. */
 export function printFindings(severity: string, findings: DoctorFinding[], total: number): void {
@@ -533,10 +582,7 @@ export function printFindings(severity: string, findings: DoctorFinding[], total
   for (const row of rows) output.tableRow(row, widths);
   if (total > rows.length) output.dim(`and ${total - rows.length} more`);
 
-  const meanings = [...new Set(findings.map((f) => f.code))].flatMap((code) => {
-    const sentence = codeSentence(code);
-    return sentence ? [`${code}: ${sentence}`] : [];
-  });
+  const meanings = [...new Set(findings.flatMap(meaningsOf))];
   if (findings.some(rerunCannotHelp)) {
     meanings.push('by hand: another examination gives the same result. The report (app doctor report --format md) says what to do instead.');
   }

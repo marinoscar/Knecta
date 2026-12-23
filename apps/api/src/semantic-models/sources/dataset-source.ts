@@ -192,11 +192,6 @@ export function parseDatasetSource(dataset: unknown, sources: readonly SourceRef
   };
 }
 
-/** Whether a read of the model's first source is about this dataset. */
-function inFirstSource(dataset: unknown, sources: readonly SourceRef[]): boolean {
-  return sources.length <= 1 || sourceOfDataset(dataset, sources)?.key === sources[0].key;
-}
-
 /** Writes the source key of a dataset (mutates it); null removes it. */
 export function setSourceKey(dataset: object, key: string | null): void {
   if (key === null && statedSourceKey(dataset) === null) return;
@@ -320,24 +315,6 @@ export function byDataset<T extends SourceScope & { table: string }>(
   const byKey = new Map(items.map((item) => [keys.ofName(item.table, item), item]));
   byKey.delete('');
   return (dataset) => byKey.get(keys.ofDataset(dataset));
-}
-
-/**
- * Names of the datasets that one catalog read does not cover. Until #648 the
- * Ontology Doctor reads the first source: a dataset of another source, or of one
- * that cannot be told, must not be looked up in it, since "not there" would
- * mean nothing. Nor must one of two datasets with the same `schema.table` in
- * another database than the one read.
- */
-export function datasetsNotRead(datasets: readonly unknown[], sources: readonly SourceRef[] = []): Set<string> {
-  const keys = new TableKeys(datasets, sources);
-  const read = sources[0];
-  const isRead = (dataset: unknown): boolean => {
-    if (sources.length === 0 ? keys.severalSources : !inFirstSource(dataset, sources)) return false;
-    const ref = parseDatasetSource(dataset, sources);
-    return !ref || !keys.inSeveralDatabases(ref) || (!!ref.database && lc(ref.database) === lc(read?.databaseName));
-  };
-  return new Set(datasets.filter((d) => isObj(d) && typeof d.name === 'string' && !isRead(d)).map((d) => (d as Obj).name as string));
 }
 
 // ─── Names ───────────────────────────────────────────────────────────────────

@@ -3,6 +3,7 @@ import * as yaml from 'js-yaml';
 import type { OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import { withKnectaInline } from '../../semantic-models/agent/osi/knecta-extensions';
 import { sourceColumnsOf } from '../../semantic-models/elements/source-columns';
+import { sourceOfDataset, statedSourceKey, type SourceRef } from '../../semantic-models/sources/dataset-source';
 import {
   ONTOLOGY_GRAPH_VERSION,
   expressionsByDialect,
@@ -28,6 +29,8 @@ export interface GraphDatasetRow {
   name: string;
   label: string;
   source: string;
+  /** The source of the model the dataset belongs to (#648); null, and then no property, when that cannot be told. */
+  sourceKey: string | null;
   description: string;
   yaml: string;
   primaryKey: string[];
@@ -58,6 +61,8 @@ export interface GraphRelationshipRow {
   from: string;
   to: string;
   aiContext: string;
+  /** Its datasets are in two sources (#648); null, and then no property, when the source of one cannot be told. */
+  crossSource: boolean | null;
 }
 
 export interface GraphMetricRow {
@@ -84,8 +89,11 @@ export interface GraphPayload {
 /**
  * The physical graph of a semantic model as plain rows. Pure: the model is not
  * changed. Throws `BadRequestException` for a model without datasets.
+ *
+ * `sources` are those of the model; without them a dataset has the source its
+ * document states.
  */
-export function buildGraphPayload(model: unknown): GraphPayload {
+export function buildGraphPayload(model: unknown, sources: readonly SourceRef[] = []): GraphPayload {
   // Parse and validate the model
   const osiModel = model as OSISemanticModel;
   if (!osiModel.semantic_model || !Array.isArray(osiModel.semantic_model)) {
@@ -106,17 +114,27 @@ export function buildGraphPayload(model: unknown): GraphPayload {
     throw new BadRequestException('Semantic model has no datasets');
   }
 
+  // Read before the values above go inline: the shape the graph stores has no source key
+  const sourceKeys = definition.datasets.map((d) =>
+    sources.length > 0 ? (sourceOfDataset(d, sources)?.key ?? null) : statedSourceKey(d),
+  );
+  const isCrossSource = (from: string, to: string): boolean | null => {
+    const [a, b] = [from, to].map((name) => sourceKeys[datasets.findIndex((d) => d.name === name)] ?? null);
+    return a === null || b === null ? null : a !== b;
+  };
+
   // Build arrays for batch Cypher
   const datasetNodes: GraphDatasetRow[] = [];
 
   const fieldNodes: GraphFieldRow[] = [];
 
   // Extract datasets and fields
-  for (const dataset of datasets) {
+  for (const [i, dataset] of datasets.entries()) {
     datasetNodes.push({
       name: dataset.name || '',
       label: dataset.label || '',
       source: dataset.source || '',
+      sourceKey: sourceKeys[i],
       description: dataset.description || '',
       yaml: yaml.dump(dataset, YAML_OPTIONS),
       primaryKey: asStringArray(dataset.primary_key),
@@ -164,6 +182,7 @@ export function buildGraphPayload(model: unknown): GraphPayload {
       from: rel.from || '',
       to: rel.to || '',
       aiContext: flattenAiContext(rel.ai_context),
+      crossSource: isCrossSource(rel.from, rel.to),
     });
   }
 

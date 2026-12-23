@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Box,
   Card,
@@ -25,6 +26,7 @@ import {
   Add as AddIcon,
   Storage as StorageIcon,
 } from '@mui/icons-material';
+import { getConnection } from '../services/api';
 import { useConnections } from '../hooks/useConnections';
 import { usePermissions } from '../hooks/usePermissions';
 import type { ConnectionInUseDetails, DataConnection, DatabaseType, CreateConnectionPayload } from '../types';
@@ -95,6 +97,25 @@ export default function ConnectionsPage() {
     message: string;
     severity: 'success' | 'error';
   }>({ open: false, message: '', severity: 'success' });
+
+  // `?connection=<id>` (a link from the Ontology Doctor, #648): that connection comes first, marked, on whatever page it is.
+  const linkedId = useSearchParams()[0].get('connection');
+  const [linked, setLinked] = useState<DataConnection | null>(null);
+  useEffect(() => {
+    if (!linkedId) {
+      setLinked(null);
+      return undefined;
+    }
+    let live = true;
+    // Read again with the list, so that its last test stays right
+    getConnection(linkedId)
+      .then((c) => live && setLinked(c))
+      .catch(() => live && setLinked(null));
+    return () => {
+      live = false;
+    };
+  }, [linkedId, connections]);
+  const shown = linked && !search && !dbTypeFilter ? [linked, ...connections.filter((c) => c.id !== linked.id)] : connections;
 
   // The skeleton shows until the first load has finished; later loads dim the list instead.
   const sawLoading = useRef(false);
@@ -253,7 +274,7 @@ export default function ConnectionsPage() {
   );
 
   const nameCell = (connection: DataConnection) => (
-    <Box sx={{ minWidth: 0 }}>
+    <Box sx={{ minWidth: 0, ...(connection.id === linkedId ? { borderLeft: 3, borderColor: 'primary.main', pl: 1.5 } : {}) }}>
       <Typography variant="body2" sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>
         {connection.name}
       </Typography>
@@ -375,7 +396,7 @@ export default function ConnectionsPage() {
         <Box sx={{ opacity: isLoading ? 0.6 : 1, transition: 'opacity 120ms' }} aria-busy={isLoading}>
           <ResponsiveList
             aria-label="Connections"
-            items={connections}
+            items={shown}
             columns={columns}
             getKey={(c) => c.id}
             getLabel={(c) => c.name}

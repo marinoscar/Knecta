@@ -95,6 +95,9 @@ function problemText(field: ReviewField, problems: AnswerReviewProblem[]): strin
       return 'The SQL must be one read-only statement (SELECT or WITH).';
     case 'SQL_CHECK_FAILED':
       return first.message ? `The dry run on the warehouse failed: ${first.message}` : 'The dry run on the warehouse failed.';
+    // Only of a model with several connections (#648).
+    case 'SQL_CROSS_SOURCE':
+      return 'This SQL reads tables of several connections, and no one connection can run it. Use tables of only one, or leave the SQL out.';
     default:
       return first.message ?? (field === 'correctedSql' ? 'This SQL was not accepted.' : 'This value was not accepted.');
   }

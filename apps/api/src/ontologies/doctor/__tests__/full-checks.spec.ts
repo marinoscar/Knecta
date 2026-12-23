@@ -43,7 +43,7 @@ async function proofs(
 ) {
   const before = hash(input.model);
   const ctx = examination(client);
-  const result = await runRelationshipProofs(ctx, { model: input.model, elements, index: indexOf(input), known, max, orphanWarnPercent });
+  const result = await runRelationshipProofs(ctx, { model: input.model, elements, index: indexOf(input), known, max, orphanWarnPercent, crossSource: { prove: () => Promise.reject(new Error('one source')) } });
   ctx.gate.close();
   expect(hash(input.model)).toBe(before);
   expectClean(result);

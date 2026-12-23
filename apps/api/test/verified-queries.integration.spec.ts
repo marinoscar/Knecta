@@ -20,7 +20,12 @@ describe('Verified queries (Integration)', () => {
 
   const ontologyRow = {
     id: ontologyId,
-    semanticModel: { connectionId: '33333333-3333-4333-8333-333333333333', databaseName: 'shop', connection: { dbType: 'postgresql' } },
+    semanticModel: {
+      model: {},
+      sources: [
+        { key: 'shop', connectionId: '33333333-3333-4333-8333-333333333333', databaseName: 'shop', connection: { name: 'Shop', dbType: 'postgresql' } },
+      ],
+    },
   };
   const row = {
     id: queryId,
@@ -111,7 +116,7 @@ describe('Verified queries (Integration)', () => {
       const contributor = await createMockContributorUser(context);
       const res = await request(server()).post(base).set(authHeader(contributor.accessToken)).send(body).expect(201);
       expect(res.body.data.id).toBe(queryId);
-      expect(dryRunSpy).toHaveBeenCalledWith(ontologyRow.semanticModel.connectionId, body.sql, 'shop');
+      expect(dryRunSpy).toHaveBeenCalledWith(ontologyRow.semanticModel.sources[0].connectionId, body.sql, 'shop');
       expect(context.prismaMock.dataAgentVerifiedQuery.create.mock.calls[0][0].data).toMatchObject({
         status: 'active',
         createdByUserId: contributor.id,

@@ -2439,7 +2439,7 @@ The name check is made here only, against existing models. There is no database 
 | 422 `SELECTION_TOO_LARGE` | Over 2,000 tables or 20 connections (`details: { limit: tables\|connections, max }`) |
 | 422 `SOURCE_NOT_DISCOVERABLE` | A connection cannot list tables, or was never tested successfully (`details: { connectionId, reason: no_discovery\|not_tested }`). A data import connection needs no test |
 
-A run over more than one source (connection and database) produces one model. Each table is read on its own connection; a source that cannot be read fails only its own tables (`discovery_failed`). With several sources, `report.sources` is `[{ sourceKey, tables, failedTables, durationMs }]`, failed tables and progress events carry `sourceKey`, and a metric over several sources is kept as `not_checked` with `cross_source_metric`. Relationships between connections are found and proven by their own step, with the stream event `relationship_checked`, `progress.relationships` and `report.relationships.crossSource` ([spec](specs/SEMANTIC-MODELS.md#relationships-between-connections-645)). Parts of Knecta still read only the first source: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#generation-over-several-sources-644).
+A run over more than one source (connection and database) produces one model. Each table is read on its own connection; a source that cannot be read fails only its own tables (`discovery_failed`). With several sources, `report.sources` is `[{ sourceKey, tables, failedTables, durationMs }]`, failed tables and progress events carry `sourceKey`, and a metric over several sources is kept as `not_checked` with `cross_source_metric`. Relationships between connections are found and proven by their own step, with the stream event `relationship_checked`, `progress.relationships` and `report.relationships.crossSource` ([spec](specs/SEMANTIC-MODELS.md#relationships-between-connections-645)). The Data Agent and the benchmark suite of an ontology still read only the first source: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#generation-over-several-sources-644).
 
 A route that needs the connection of a model (rechecks, remap, drafts, drift, regeneration, verified queries and the like) answers 409 `MODEL_SOURCE_MISSING` when the model has none.
 
@@ -2591,7 +2591,7 @@ Regenerate datasets, retry failed tables or add new tables of an existing model 
 | Method | Path | Permission | Notes |
 |--------|------|------------|-------|
 | POST | `/semantic-models/:id/runs` | `semantic_models:generate` | Body `{ scope: datasets\|failed_tables\|new_tables, datasets? (1-200 names; required for datasets), tables? (1-200, each `schema.table` (first source), `{ sourceKey, schema, table }` or `{ connectionId, database, schema, table }`; required for new_tables, optional for failed_tables), instructions? (any length), includeMetrics? (default false), contextMode? (model\|override, default model), context? (any length; required with override, refused otherwise), saveContext? (default false; only with override) }`; optional `If-Match`. `model` reads the saved generation context, `override` reads `context` for this run only, and `saveContext` also saves it to the model (audited `semantic_model.context_updated`, raises the model version). The run's `instructions` holds the context, a blank line, then the one-off instructions; without a context, the instructions unchanged. 201 the run (same shape as `GET /semantic-models/runs/:runId`, `status: pending`, `semanticModelId` set, `plan: { kind: "regeneration", scope, datasets, tables, includeMetrics, baseModelVersion }`). Execute it with `POST /semantic-models/runs/:runId/stream`. 409 `MODEL_EMPTY`, `MODEL_VERSION_STALE`, `RUN_IN_PROGRESS` (`details.runId`), `NO_FAILED_TABLES`, `TABLES_IN_MODEL` (`details.keys`); 400 `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `UNKNOWN_SOURCE`, `NOT_FAILED_TABLES` (`details.keys`); 403 a table names a `connectionId` without `connections:read`; 404 unknown model or new connection; 422 `SOURCE_NOT_DISCOVERABLE` (a new source; `details: { connectionId, reason }`), `SELECTION_TOO_LARGE`. A new source is stored when the run is merged; 400 text that cannot be stored; 413 `PAYLOAD_TOO_LARGE` (20 MB transport limit) |
-| GET | `/semantic-models/:id/drift` | `semantic_models:read` | 200 `{ semanticModelId, modelVersion, checkedAt, status: checked\|partial\|inconclusive, schemas, newTables[{ table, type, previouslyFailed }], removedTables[{ dataset, table }], newColumns[{ dataset, table, column, dataType }], removedColumns[{ dataset, table, field, column }], changedTypes[{ dataset, table, field, column, modelType, liveType }], inconclusiveTables[{ dataset, table, reasonCode }], uncheckedFields, counts, failedTables }`. Each source is read on its own connection, in parallel. With several sources the response adds `sources[{ key, status: checked\|partial\|unavailable, reasonCode? }]` and every entry of `schemas`, `newTables`, `removedTables`, `newColumns`, `removedColumns`, `changedTypes` and `inconclusiveTables` has `sourceKey` (and `database` where the source has several); with one source neither appears. The datasets of an `unavailable` source are in `inconclusiveTables`, never reported as unchanged or removed. A dataset whose source cannot be told is there with `reasonCode: source_unknown`. Read-only catalog reads, no model call, no values; 409 `MODEL_EMPTY` or `MODEL_SOURCE_MISSING` |
+| GET | `/semantic-models/:id/drift` | `semantic_models:read` | 200 `{ semanticModelId, modelVersion, checkedAt, status: checked\|partial\|inconclusive, schemas, newTables[{ table, type, previouslyFailed }], removedTables[{ dataset, table }], newColumns[{ dataset, table, column, dataType }], removedColumns[{ dataset, table, field, column }], changedTypes[{ dataset, table, field, column, modelType, liveType }], inconclusiveTables[{ dataset, table, reasonCode }], uncheckedFields, counts, failedTables }`. Each source is read on its own connection, in parallel. With several sources the response adds `sources[{ key, status: checked\|partial\|unavailable, reasonCode? }]` (a source with nothing to read, that is no schema of it was to be read, is left out, not reported as `checked`) and every entry of `schemas`, `newTables`, `removedTables`, `newColumns`, `removedColumns`, `changedTypes` and `inconclusiveTables` has `sourceKey` (and `database` where the source has several); with one source neither appears. The datasets of an `unavailable` source are in `inconclusiveTables`, never reported as unchanged or removed. A dataset whose source cannot be told is there with `reasonCode: source_unknown`. Read-only catalog reads, no model call, no values; 409 `MODEL_EMPTY` or `MODEL_SOURCE_MISSING` |
 | GET | `/semantic-models/:id/elements/:elementId` | `semantic_models:read` | 200 the element row with `fragment` (as in the model, or a rejected element's stored fragment), `regeneratedProposal: { runId, fragment } \| null` and `modelVersion`. List items also carry `regeneratedProposal: { runId, summary } \| null` |
 | POST | `/semantic-models/:id/elements/:elementId/proposal` | `semantic_models:write` | `If-Match` required. Body `{ action: apply\|dismiss }`; 200 `{ action, modelVersion, element }`. `apply` puts the regenerated version in the model (row `accepted`, not edited); `dismiss` keeps the model. A regenerated relationship follows the proof rule: with the same join (datasets and columns) as a relationship whose check is `failed`, `apply` is 409 `RELATIONSHIP_NOT_PROVEN` (`details.keys`); with another join it is accepted and its check goes back to `not_checked`. 409 `NO_PROPOSAL`, `ELEMENT_CONFLICT`, `MODEL_VERSION_STALE`; 422 `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`; 503 `BULK_TIMEOUT`; audited `semantic_model.element_reviewed` (`apply_proposal` / `dismiss_proposal`) |
 
@@ -2811,6 +2811,8 @@ After a successful rebuild every active verified query of the ontology is dry-ru
 "verifiedQueries": { "checked": 4, "disabled": [ { "id": "uuid", "question": "Net revenue by quarter", "error": "column \"net\" does not exist" } ] }
 ```
 
+With several connections, each query is checked on the connection of its tables. One that now reads several, or whose stored `sourceKey` is no longer valid, is disabled. One whose connection cannot be told stays active, is not counted in `checked`, and is listed in `verifiedQueries.notChecked`: `[ { "id", "question", "reason": "source_ambiguous" } ]` (absent when empty). The graph's dataset nodes then carry `sourceKey` and its `RELATES_TO` edges `crossSource` ([spec](specs/ONTOLOGY.md#relates_to)).
+
 The business layer (BO.5) is never deleted or changed by a rebuild. Its mappings are checked against the new semantic model; concepts whose mapping references a dataset or field the model no longer has are listed (and kept), and the projection is refreshed:
 
 ```json
@@ -2869,7 +2871,7 @@ Start a background build of the value index: distinct values of low-cardinality 
 
 #### Verified queries (DA2.15)
 
-A verified query is a question and the SQL that answers it, approved for one ontology. The Data Agent retrieves similar ones as examples (see [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md#verified-examples)). They are created and changed only through these endpoints, by a signed-in user; no agent, MCP tool or job writes them. Audit events (`verified_query.created`, `verified_query.updated`, `verified_query.deleted`) hold ids and field names only.
+A verified query is a question and the SQL that answers it, approved for one ontology. The Data Agent retrieves similar ones as examples (see [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md#verified-examples)). They are created and changed only through these endpoints, by a signed-in user; no agent, MCP tool or job writes them. Audit events (`verified_query.created`, `verified_query.updated`, `verified_query.deleted`) hold ids, field names and source keys only.
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
@@ -2877,7 +2879,7 @@ A verified query is a question and the SQL that answers it, approved for one ont
 | POST | `/ontologies/:id/verified-queries` | `ontologies:write` | 201, the stored query |
 | PATCH | `/ontologies/:id/verified-queries/:queryId` | `ontologies:write` | Any of the create fields; at least one |
 | DELETE | `/ontologies/:id/verified-queries/:queryId` | `ontologies:write` | 204 |
-| POST | `/ontologies/:id/verified-queries/:queryId/validate` | `ontologies:write` | 200, `{ data: { validation, item } }`; a failing active query is disabled |
+| POST | `/ontologies/:id/verified-queries/:queryId/validate` | `ontologies:write` | Optional body `{ sourceKey? }`. 200, `{ data: { validation, item } }`; a failing active query is disabled |
 
 **Create body:**
 ```json
@@ -2886,12 +2888,23 @@ A verified query is a question and the SQL that answers it, approved for one ont
   "sql": "SELECT ...",
   "notes": "Net = gross - discounts",
   "sourceMessageId": "uuid of an assistant message in a chat on this ontology (optional)",
-  "status": "active"
+  "status": "active",
+  "sourceKey": "erp (optional, for a model with several connections)"
 }
 ```
-`question` 3-2000 characters, `sql` 1-20000, `notes` up to 4000 or null, `status` `active` (default) or `disabled`.
+`question` 3-2000 characters, `sql` 1-20000, `notes` up to 4000 or null, `status` `active` (default) or `disabled`, `sourceKey` 1-200 or null.
 
-**Item:** `id`, `ontologyId`, `question`, `sql`, `notes`, `status`, `sourceMessageId`, `lastValidatedAt`, `lastValidationError`, `createdByUserId`, `createdByUser { id, email, displayName }`, `createdAt`, `updatedAt`. The embedding is never returned.
+**Item:** `id`, `ontologyId`, `question`, `sql`, `notes`, `sourceKey`, `status`, `sourceMessageId`, `lastValidatedAt`, `lastValidationError`, `createdByUserId`, `createdByUser { id, email, displayName }`, `createdAt`, `updatedAt`. The embedding is never returned.
+
+**Several connections.** A verified query runs on one connection, the one its tables are in. `sourceKey` says which when the SQL does not (a table name that two connections have). It is stored only when it was needed, else the item's `sourceKey` is null, and every later check uses the stored one. On `PATCH`, another `sourceKey` runs the validation again, `null` clears it, and changed SQL drops the stored one unless the request sends one that is needed. `POST`, a `PATCH` that validates (changed SQL or `sourceKey`, or enabling) and `validate` answer 422, with `details.sourceKeys`:
+
+| Code | When |
+|---|---|
+| `VERIFIED_QUERY_CROSS_SOURCE` | The SQL reads tables of more than one connection |
+| `VERIFIED_QUERY_SOURCE_AMBIGUOUS` | It does not tell which connection it reads; name the schema or database, or send `sourceKey` |
+| `VERIFIED_QUERY_SOURCE_INVALID` | `sourceKey` is not in the model, or does not hold the tables |
+
+`validate` stores the failure and disables an active query before answering 422 when the query itself is at fault: across connections, or a stored `sourceKey` that is no longer valid and none sent. Nothing is stored for any other 422. A successful `validate` keeps a sent `sourceKey` that was needed.
 
 **Validation:** the SQL must pass the read-only validator for the connection's dialect, then a dry run on the connection. `validation` is `{ ok: true, stage: "dry_run", method: "explain", skipped? }` (`skipped` when the driver cannot dry-run) or `{ ok: false, stage: "read_only" | "dry_run" | "connection", error }`.
 
@@ -2899,6 +2912,8 @@ A verified query is a question and the SQL that answers it, approved for one ont
 - 400 Bad Request - Invalid body; an active query that fails validation (`details: { stage, error }`); `sourceMessageId` not an assistant message of this ontology
 - 403 Forbidden - Missing `ontologies:write` (writes) or `ontologies:read` (list)
 - 404 Not Found - Ontology or verified query not found
+- 409 Conflict - `MODEL_SOURCE_MISSING`: the model has no connection (writes)
+- 422 - The three codes above
 - 502 Bad Gateway - The question could not be embedded
 
 #### Answer feedback review queue (DA4.18)
@@ -2991,7 +3006,8 @@ A reviewer records what the right answer was and why the agent missed it: one re
 **Checks.** Only what differs from the stored review is checked, so a dataset renamed later does not block saving another field.
 
 - Corrected SQL goes through the read-only validator and the warehouse dry run, the same two calls a verified query passes on save. It is never executed in full, no row is read or stored, and no model repairs it.
-- `correctedSqlCheckedAt` is when the dry run accepted the SQL. It is null without SQL, and when the engine cannot dry-run the statement.
+- `correctedSqlCheckedAt` is when the dry run accepted the SQL. It is null without SQL, when the engine cannot dry-run the statement, and when a model with several connections cannot tell from the SQL which one it reads (it is then saved after the read-only check only).
+- With several connections the dry run is on the connection of the SQL's tables. SQL across connections gives `SQL_CROSS_SOURCE` and is not saved.
 - An unreachable warehouse gives `SQL_CHECK_FAILED`: the SQL is not saved.
 
 **422 `REVIEW_INVALID`:** `details.problems` lists every problem; nothing is saved.
@@ -3000,7 +3016,7 @@ A reviewer records what the right answer was and why the agent missed it: one re
 |---|---|---|
 | `expectedDatasets` | `UNKNOWN_DATASET` | `value`: the name |
 | `expectedConcepts` | `UNKNOWN_CONCEPT` | `value`: the name |
-| `correctedSql` | `SQL_NOT_READ_ONLY`, `SQL_CHECK_FAILED` | `message` (at most 1,000 characters) for the reviewer only; it can quote the SQL and is never logged or audited |
+| `correctedSql` | `SQL_NOT_READ_ONLY`, `SQL_CHECK_FAILED`, `SQL_CROSS_SOURCE` | `message` (at most 1,000 characters) for the reviewer only; it can quote the SQL and is never logged or audited |
 
 **Error Cases:**
 - **400** invalid body, an id that is not a UUID, or a user message.

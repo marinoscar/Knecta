@@ -170,8 +170,6 @@ describeDoctorPg('DoctorInputsService on PostgreSQL (integration)', () => {
     expect(inputs.ontology).toEqual({ id: ids.ontology, status: 'ready', sourceModelHash: 'stale-hash' });
     expect(inputs.semanticModel).toEqual({
       id: ids.model,
-      connectionId: ids.connection,
-      databaseName: 'warehouse',
       modelVersion: 3,
       model,
       sources: [{ key: 'od5', connectionId: ids.connection, connectionName: 'od5', dbType: 'postgresql', databaseName: 'warehouse' }],

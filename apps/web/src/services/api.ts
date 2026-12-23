@@ -635,9 +635,12 @@ export async function deleteVerifiedQuery(ontologyId: string, queryId: string): 
 export async function validateVerifiedQuery(
   ontologyId: string,
   queryId: string,
+  /** The connection to check it on, when its SQL does not tell (#648). */
+  sourceKey?: string,
 ): Promise<{ validation: VerifiedQueryValidation; item: VerifiedQuery }> {
   return api.post<{ validation: VerifiedQueryValidation; item: VerifiedQuery }>(
     `/ontologies/${ontologyId}/verified-queries/${queryId}/validate`,
+    sourceKey ? { sourceKey } : undefined,
   );
 }
 

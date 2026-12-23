@@ -32,18 +32,40 @@ export interface FullCheckResult extends DoctorCheckResult {
 /** The warehouse calls of the full examination. `DiscoveryService` has them all. */
 export type ExaminationClient = Pick<DiscoveryService, 'runRelationshipProof' | 'validateQuery' | 'executeQuery'>;
 
+/** One source of the model, as the checks query it. */
 export interface ExaminationWarehouse {
   discovery: ExaminationClient;
+  /** Set for a model with several sources. Each has its own connection breaker, and a finding names it. */
+  sourceKey?: string;
   connectionId: string;
   databaseName: string;
   /** The connection's `dbType`. */
   databaseType: string;
 }
 
+/** Why an element is not tested on one source of the model. `not_needed`: what is stored already decides it. */
+export type NoWarehouse = 'cross_source' | 'source_unresolved' | 'not_needed';
+
+/** The source all of these datasets are in. The database is that of the first one, as in a generation run. */
+export function warehouseOfDatasets(ctx: Pick<FullCheckContext, 'warehouse' | 'warehouseOf'>, datasets: readonly string[]): ExaminationWarehouse | NoWarehouse {
+  if (!ctx.warehouseOf || datasets.length === 0) return ctx.warehouse;
+  const found = datasets.map(ctx.warehouseOf);
+  const placed = found.filter((w) => w !== null);
+  if (new Set(placed.map((w) => w.sourceKey)).size > 1) return 'cross_source';
+  return placed.length === found.length ? placed[0] : 'source_unresolved';
+}
+
+/** What a finding says about where it was tested; nothing with one source. */
+export const testedOn = (warehouse: ExaminationWarehouse | null): { sourceKey?: string } =>
+  warehouse?.sourceKey ? { sourceKey: warehouse.sourceKey } : {};
+
 /** What every full-tier check takes beside its own elements. */
 export interface FullCheckContext {
   gate: ExaminationGate;
+  /** The only source, or the first one. */
   warehouse: ExaminationWarehouse;
+  /** Where each dataset is, for a model with several sources (or databases); null when that cannot be told. */
+  warehouseOf?: (dataset: string) => ExaminationWarehouse | null;
   /** Called after each element that was looked at. A rejection ends the check with that error. */
   onProgress?: (done: number, total: number) => void | Promise<void>;
 }
@@ -66,7 +88,8 @@ export interface ExaminationGateOptions {
 
 /**
  * One per run, shared by its three checks, so that the limits hold for the run
- * and a warehouse found down by one check is not tried again by the next.
+ * and a warehouse found down by one check is not tried again by the next. With
+ * several sources, one that is down stops its own elements only.
  * Call `close` at the end.
  */
 export class ExaminationGate {
@@ -76,7 +99,9 @@ export class ExaminationGate {
   private readonly onRunEnded = () => this.fail(this.options.signal.reason);
   /** Set when the run itself ends, which counts for more than an earlier limit. */
   private ended: { error: unknown } | null = null;
-  private failuresInARow = 0;
+  private readonly failuresInARow = new Map<string | undefined, number>();
+  /** Sources that are down, of a model with several. */
+  private readonly lost = new Map<string, AbortController>();
 
   constructor(private readonly options: ExaminationGateOptions) {
     this.limit = createConcurrencyLimiter(Math.max(1, options.concurrency));
@@ -100,15 +125,32 @@ export class ExaminationGate {
     return this.halt.signal;
   }
 
+  /** Aborted when the elements of this source have to stop. */
+  signalOf({ sourceKey }: Pick<ExaminationWarehouse, 'sourceKey'>): AbortSignal {
+    return sourceKey === undefined ? this.signal : AbortSignal.any([this.signal, this.laneOf(sourceKey).signal]);
+  }
+
+  /** Why the elements of this source are not examined (any more); null while they are. */
+  stoppedByAt({ sourceKey }: Pick<ExaminationWarehouse, 'sourceKey'>): NotCheckedReason | null {
+    return this.stoppedBy ?? (sourceKey !== undefined && this.laneOf(sourceKey).signal.aborted ? 'connection_lost' : null);
+  }
+
+  private laneOf(sourceKey: string): AbortController {
+    const lane = this.lost.get(sourceKey) ?? new AbortController();
+    this.lost.set(sourceKey, lane);
+    return lane;
+  }
+
   /** Why the examination stopped early; null while it goes on, and when the run itself ended. */
   get stoppedBy(): NotCheckedReason | null {
     const reason: unknown = this.halt.signal.aborted && !this.ended ? this.halt.signal.reason : null;
     return reason instanceof ExaminationStopped ? reason.reason : null;
   }
 
-  /** The warehouse is known to be down (the quick checks could not open the connection): nothing is tried. */
-  connectionLost(): void {
-    this.halt.abort(new ExaminationStopped('connection_lost'));
+  /** The warehouse (or this source) is known to be down, as when the quick checks could not open it: nothing is tried there. */
+  connectionLost(sourceKey?: string): void {
+    const stop = sourceKey === undefined ? this.halt : this.laneOf(sourceKey);
+    stop.abort(new ExaminationStopped('connection_lost'));
   }
 
   /** Ends every check of the run with `error`, also after a limit stopped the examination. The first error counts. */
@@ -122,16 +164,21 @@ export class ExaminationGate {
     if (this.ended) throw this.ended.error;
   }
 
-  /** What one statement showed about the connection. */
-  observe(failure: WarehouseFailure | null): void {
-    this.failuresInARow = failure?.class === 'connection' ? this.failuresInARow + 1 : 0;
-    if (this.failuresInARow >= MAX_CONNECTION_FAILURES) this.connectionLost();
+  /** What one statement showed about the connection (of this source). */
+  observe(failure: WarehouseFailure | null, sourceKey?: string): void {
+    const inARow = failure?.class === 'connection' ? (this.failuresInARow.get(sourceKey) ?? 0) + 1 : 0;
+    this.failuresInARow.set(sourceKey, inARow);
+    if (inARow >= MAX_CONNECTION_FAILURES) this.connectionLost(sourceKey);
   }
 }
 
 /** The warehouse as one element's checks see it: watched for failures, and closed once the examination stops. */
 export interface WatchedWarehouse {
+  /** Where the element is tested. */
+  warehouse: ExaminationWarehouse;
   client: ExaminationClient;
+  /** Runs a read of this warehouse that `client` does not have, watched in the same way. */
+  watch<T>(statement: () => Promise<T>): Promise<T>;
   /** Failure of the last statement; null when it succeeded, or none was sent. */
   lastFailure(): WarehouseFailure | null;
 }
@@ -144,30 +191,32 @@ export interface ElementOutcome {
   connectionFailed?: boolean;
 }
 
-type Examined = ElementOutcome | { notChecked: NotCheckedReason };
+/** `failedOn`: the source whose connection failed. */
+type Examined = (ElementOutcome & { failedOn?: string }) | { notChecked: NotCheckedReason };
 
-async function examineElement(ctx: FullCheckContext, examine: (watched: WatchedWarehouse) => Promise<ElementOutcome>): Promise<Examined> {
-  const { gate, warehouse } = ctx;
+/** One warehouse, or the two that a relationship between sources joins. */
+type Warehouses = readonly [ExaminationWarehouse, ...ExaminationWarehouse[]];
+type WatchedWarehouses = [WatchedWarehouse, ...WatchedWarehouse[]];
+
+function watchWarehouse(gate: ExaminationGate, warehouse: ExaminationWarehouse, signal: AbortSignal, onCutShort: () => void): WatchedWarehouse {
   let failure: WarehouseFailure | null = null;
-  let cutShort = false;
-
   const watch = async <T>(
     statement: () => Promise<T>,
     classify: (error: unknown) => WarehouseFailure = classifyWarehouseError,
     failureOf: (value: T) => WarehouseFailure | null = () => null,
   ): Promise<T> => {
     try {
-      gate.signal.throwIfAborted();
-      const value = await orAborted(statement(), gate.signal);
+      signal.throwIfAborted();
+      const value = await orAborted(statement(), signal);
       failure = failureOf(value);
-      gate.observe(failure);
+      gate.observe(failure, warehouse.sourceKey);
       return value;
     } catch (error) {
       // The helpers take any error for an inconclusive statement; this one says the element was not checked
-      if (gate.signal.aborted) cutShort = true;
+      if (signal.aborted) onCutShort();
       else {
         failure = classify(error);
-        gate.observe(failure);
+        gate.observe(failure, warehouse.sourceKey);
       }
       throw error;
     }
@@ -183,12 +232,32 @@ async function examineElement(ctx: FullCheckContext, examine: (watched: WatchedW
         ({ data }) => (data.ok ? null : classifyWarehouseError({ code: data.code, message: data.error })),
       ),
   };
+  return { warehouse, client, watch: (statement) => watch(statement), lastFailure: () => failure };
+}
+
+/** An element on two warehouses is examined only while both are reachable. */
+async function examineElement(gate: ExaminationGate, warehouses: Warehouses, examine: (...watched: WatchedWarehouses) => Promise<ElementOutcome>): Promise<Examined> {
+  const signal = AbortSignal.any(warehouses.map((w) => gate.signalOf(w)));
+  const stopped = () => warehouses.map((w) => gate.stoppedByAt(w)).find((reason) => reason !== null) ?? null;
+  let cutShort = false;
+  const watched = warehouses.map((w) => watchWarehouse(gate, w, signal, () => (cutShort = true))) as WatchedWarehouses;
 
   gate.throwIfEnded();
-  if (gate.stoppedBy) return { notChecked: gate.stoppedBy };
-  const outcome = await examine({ client, lastFailure: () => failure });
+  const before = stopped();
+  if (before) return { notChecked: before };
+  let outcome: ElementOutcome = { finding: null };
+  try {
+    outcome = await examine(...watched);
+  } catch (error) {
+    // A check that takes the signal rejects with its reason
+    if (!signal.aborted) throw error;
+    cutShort = true;
+  }
   gate.throwIfEnded();
-  return cutShort && gate.stoppedBy ? { notChecked: gate.stoppedBy } : outcome;
+  const stoppedBy = stopped();
+  if (cutShort && stoppedBy) return { notChecked: stoppedBy };
+  const failed = watched.find((w) => w.lastFailure()?.class === 'connection') ?? watched[0];
+  return { ...outcome, failedOn: failed.warehouse.sourceKey };
 }
 
 export interface ExamineElementsInput<T> {
@@ -197,7 +266,12 @@ export interface ExamineElementsInput<T> {
   elements: readonly T[];
   /** Most elements examined; the rest is `over_limit`. */
   max: number;
-  examine: (element: T, watched: WatchedWarehouse) => Promise<ElementOutcome>;
+  /** Where an element is tested (in two places: a relationship between sources), or why it cannot be. Absent: on `ctx.warehouse`. */
+  place?: (element: T) => ExaminationWarehouse | Warehouses | NoWarehouse;
+  /** Takes one watched warehouse for each that `place` gave. */
+  examine: (element: T, ...watched: WatchedWarehouses) => Promise<ElementOutcome>;
+  /** The outcome of an element that `place` puts on no source. */
+  unplaced?: (element: T, why: NoWarehouse) => ElementOutcome;
 }
 
 /**
@@ -218,12 +292,21 @@ export async function examineElements<T>(
   };
   skip('over_limit', input.elements.length - selected.length);
 
+  const places = selected.map((element) => input.place?.(element) ?? ctx.warehouse);
+  const outcomeOf = async (element: T, i: number): Promise<Examined> => {
+    const place = places[i];
+    if (typeof place !== 'string') return examineElement(gate, 'discovery' in place ? [place] : place, (...watched) => input.examine(element, ...watched));
+    gate.throwIfEnded();
+    if (gate.stoppedBy) return { notChecked: gate.stoppedBy };
+    return input.unplaced!(element, place);
+  };
+
   let done = 0;
   const outcomes = await Promise.all(
-    selected.map((element) =>
+    selected.map((element, i) =>
       gate.limit(async () => {
         try {
-          const outcome = await examineElement(ctx, (watched) => input.examine(element, watched));
+          const outcome = await outcomeOf(element, i);
           done += 1;
           if (!('notChecked' in outcome)) await ctx.onProgress?.(done, selected.length);
           return outcome;
@@ -238,18 +321,17 @@ export async function examineElements<T>(
   gate.throwIfEnded();
 
   // With the warehouse down one finding shows how it failed; the others would repeat it
-  const connectionLost = gate.stoppedBy === 'connection_lost';
-  let shown = false;
+  const shown = new Set<string | undefined>();
   const findings: RawFinding[] = [];
   const judged: number[] = [];
   const examined: number[] = [];
   for (const [i, outcome] of outcomes.entries()) {
     if ('notChecked' in outcome) {
       skip(outcome.notChecked);
-    } else if (connectionLost && outcome.connectionFailed && shown) {
+    } else if (outcome.connectionFailed && shown.has(outcome.failedOn) && gate.stoppedByAt({ sourceKey: outcome.failedOn }) === 'connection_lost') {
       skip('connection_lost');
     } else {
-      if (outcome.connectionFailed) shown = true;
+      if (outcome.connectionFailed) shown.add(outcome.failedOn);
       if (outcome.finding) findings.push(outcome.finding);
       examined.push(i);
       if (outcome.finding?.severity !== 'inconclusive') judged.push(i);
