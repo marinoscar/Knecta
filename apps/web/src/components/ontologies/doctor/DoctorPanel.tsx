@@ -22,7 +22,7 @@ import { refreshOntologyValueIndex } from '../../../services/api';
 import type { OntologyDoctorState } from '../../../hooks/useOntologyDoctor';
 import { useDoctorFindings } from '../../../hooks/useDoctorFindings';
 import type { DoctorRunSummary, DoctorTier } from '../../../services/ontologyDoctor';
-import { CardSkeleton, EmptyState, ErrorBanner } from '../../../ui';
+import { CardSkeleton, EmptyState, ErrorBanner, useConfirm } from '../../../ui';
 import { RemapFieldDialog } from '../../semantic-models/RemapFieldDialog';
 import { DoctorExportButton } from './DoctorExportButton';
 import { DoctorExportSection } from './DoctorExportSection';
@@ -147,7 +147,17 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
   const live = overview?.live ?? null;
   const running = busy || !!live;
 
-  const run = (tier: DoctorTier) => void doctor.start(tier);
+  const confirm = useConfirm();
+  // A full examination costs warehouse compute, so it is confirmed wherever it is started from.
+  const startFull = async () => {
+    const ok = await confirm({
+      title: 'Run a full examination?',
+      body: 'Runs read-only queries on your warehouse and uses its compute. It can take several minutes, and you can cancel it. Nothing is changed.',
+      confirmLabel: 'Run examination',
+    });
+    if (ok) await doctor.start('full');
+  };
+  const run = (tier: DoctorTier) => void (tier === 'full' ? startFull() : doctor.start(tier));
 
   const [refreshingValues, setRefreshingValues] = useState(false);
   const refreshValues = async () => {
@@ -190,7 +200,7 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
         <Box sx={{ '& > .MuiAlert-root': { mb: 0 } }}>
           <ErrorBanner
             error={`${runErrorText(overview.previousFailure.errorCode)}${latest ? ' The diagnosis below is from the check-up before it.' : ''}`}
-            onRetry={canRun && !busy ? () => run('quick') : undefined}
+            onRetry={canRun && !busy ? () => run(overview.previousFailure?.tier ?? 'quick') : undefined}
             retryLabel="Run again"
           />
         </Box>

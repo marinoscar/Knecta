@@ -10,7 +10,6 @@ import { Link as RouterLink } from 'react-router-dom';
 import { useDoctorSchedule } from '../../../hooks/useDoctorSchedule';
 import type { DoctorSchedule, DoctorScheduleSwitches } from '../../../services/ontologyDoctor';
 import { CardSkeleton, ErrorBanner } from '../../../ui';
-import { FULL_EXAMINATION_AVAILABLE } from './doctorFeatures';
 import { dailyText, utcClock, weeklyText } from './doctorScheduleTime';
 import { formatWhen } from './doctorTime';
 
@@ -46,10 +45,7 @@ export function scheduleRows(s: DoctorSchedule, doctorEnabled: boolean): Row[] {
       key: 'fullEnabled',
       title: `Full examination, ${weeklyText(s.fullWeekday, s.fullTimeUtc)}`,
       body: 'Also proves every relationship and dry-runs every metric and verified query. Read-only, but it uses warehouse compute.',
-      note:
-        !FULL_EXAMINATION_AVAILABLE && !s.nextFullAt
-          ? 'Full examinations are not available yet. This choice is kept and applies when they are.'
-          : next(s.fullEnabled, s.nextFullAt),
+      note: next(s.fullEnabled, s.nextFullAt),
     },
     {
       key: 'onChangeEnabled',

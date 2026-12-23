@@ -27,7 +27,7 @@ export function mergeAffects(all: readonly Affects[]): Affects {
  * `inconclusive` when something in it could not be checked (`incomplete`, or an
  * inconclusive finding); `info` findings alone leave it `ok`.
  */
-function layerStatus(findings: readonly RawFinding[], incomplete: boolean): DoctorLayerStatus {
+export function layerStatus(findings: readonly RawFinding[], incomplete: boolean): DoctorLayerStatus {
   if (findings.some((f) => f.severity === 'breaking' || f.severity === 'degraded')) return 'issues';
   return incomplete || findings.some((f) => f.severity === 'inconclusive') ? 'inconclusive' : 'ok';
 }

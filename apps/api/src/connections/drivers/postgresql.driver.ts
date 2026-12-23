@@ -65,7 +65,15 @@ export class PostgreSQLDriver implements DiscoveryDriver {
       connectionTimeoutMillis: 10000,
       query_timeout: 30000,
     });
-    await client.connect();
+    try {
+      await client.connect();
+    } catch (error) {
+      // A login that fails on this side (no password for a server that wants
+      // one) leaves the socket open, and the server keeps the half-open login
+      // until its authentication timeout. Not awaited: the server may not answer.
+      void client.end().catch(() => undefined);
+      throw error;
+    }
     return client;
   }
 

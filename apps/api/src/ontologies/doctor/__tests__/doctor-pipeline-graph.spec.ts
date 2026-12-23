@@ -28,6 +28,7 @@ async function runStage(over: { state?: () => Promise<DoctorGraphState>; read?: 
   const pipeline = new DoctorPipeline(
     { loadGraphState: over.state ?? (async () => STATE) } as unknown as DoctorInputsService,
     {} as CatalogReader,
+    {} as never,
     { read } as unknown as GraphCountReader,
   );
   const ctx = pipeline.createContext({

@@ -253,7 +253,7 @@ describe('One finding: per kind', () => {
     expect(region('What it affects, layer by layer')).toHaveTextContent('The whole ontology.');
   });
 
-  it('a full-examination finding says where it came from and offers no quick confirmation', async () => {
+  it('a full-examination finding says where it came from and is confirmed by another full one', async () => {
     const { container } = show(
       detail({
         code: 'relationship_proof_failed',
@@ -266,8 +266,8 @@ describe('One finding: per kind', () => {
     );
     expect(await article()).toHaveTextContent('Found by the full examination on');
     const confirm = steps(container).at(-1)!;
-    expect(confirm).toHaveTextContent('Only a full examination tests this again. It is not available yet.');
-    expect(within(confirm).queryByRole('button')).not.toBeInTheDocument();
+    expect(confirm).toHaveTextContent('Only a full examination tests this again. It runs read-only queries on your warehouse.');
+    expect(within(confirm).getAllByRole('button').map((b) => b.textContent)).toEqual(['Run full examination']);
   });
 
   it('shows 20 fields of a long row, then all', async () => {
