@@ -8,7 +8,7 @@ import { validateAndFixModel } from '../../../semantic-models/agent/validation/s
 import { definitionOf, metricKey } from '../../../semantic-models/elements/element-document';
 import { fieldColumn } from '../../../semantic-models/regeneration/merge-regeneration';
 import { schemaTableOf } from '../../../semantic-models/regeneration/regeneration-types';
-import type { CatalogResult } from '../catalog-reader.service';
+import { CatalogResult, isHiddenColumn } from '../catalog-reader.service';
 import type { DependencyIndex } from '../dependency-index';
 import {
   Affects,
@@ -45,6 +45,9 @@ export interface ModelCheckInput {
 type Obj = Record<string, any>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const named = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter((o): o is Obj => isObj(o) && typeof o.name === 'string' && o.name !== '') : []);
+
+/** The code of `code` or `code: explanation`: an explanation can quote the expression, so it never reaches evidence. */
+const reasonCode = (reason: string): string => reason.split(':', 1)[0].trim();
 
 /** `Dataset[2] "orders".fields[0] "id": ...`: the element by its place in the document, and the rest of the message. */
 const ISSUE_LABEL = /^(Dataset|Relationship|Metric)\[(\d+)\](?: ".*?")?(?:\.fields\[(\d+)\](?: ".*?")?)?: /;
@@ -110,10 +113,10 @@ export function runModelChecks({ model, catalog, index, elements }: ModelCheckIn
 
   // Expressions that could not be read: unknown, never "fine"
   for (const u of index.unresolved) {
-    if (u.kind === 'metric') add('metric_unresolved', 'inconclusive', doctorSubject.metric(u.key), { reason: u.reason });
+    if (u.kind === 'metric') add('metric_unresolved', 'inconclusive', doctorSubject.metric(u.key), { reason: reasonCode(u.reason) });
     if (u.kind === 'computed_field') {
       const subject = computedFieldSubject(def, u.key);
-      if (subject) add('computed_field_unresolved', 'inconclusive', subject, { reason: u.reason });
+      if (subject) add('computed_field_unresolved', 'inconclusive', subject, { reason: reasonCode(u.reason) });
     }
   }
 
@@ -145,7 +148,7 @@ export function runModelChecks({ model, catalog, index, elements }: ModelCheckIn
         const table = tableOf.get(c.dataset) ?? '';
         const live = liveColumns.get(table);
         const column = c.column.toLowerCase();
-        if (!live || catalog?.hiddenColumns.get(table)?.includes(column)) unread = true;
+        if (!live || (catalog && isHiddenColumn(catalog, table, column))) unread = true;
         else if (!live.has(column)) missing.push(`${c.dataset}.${c.column}`);
       }
       if (missing.length > 0) {
@@ -167,7 +170,7 @@ export function runModelChecks({ model, catalog, index, elements }: ModelCheckIn
   return checkResult('semantic_model', findings, {
     checked: datasets.length + fields + named(def?.relationships).length + metricKeys.length - unread - notCompared,
     incomplete: notCompared > 0,
-    notes: notCompared > 0 ? [`Computed fields not compared with the catalog, their table or a column could not be read: ${notCompared}`] : [],
+    notes: notCompared > 0 ? [`computed_fields_not_compared:${notCompared}`] : [],
   });
 }
 

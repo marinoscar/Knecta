@@ -50,9 +50,10 @@ export interface CatalogResult {
   /** Model tables that could not be checked, and why. */
   unreadable: { source: string; reason: CatalogReadReason }[];
   /**
-   * Columns that exist and the login may not read, in lower case, per table of
-   * `tables`. The listing leaves most of them out: they are not removed, and
-   * `computeSchemaDrift` over `drift` does not know it.
+   * Columns that exist and the login may not read, in the warehouse's letter
+   * case, per table of `tables` (compare with `isHiddenColumn`). The listing
+   * leaves most of them out: they are not removed, and `computeSchemaDrift`
+   * over `drift` does not know it.
    */
   hiddenColumns: Map<string, string[]>;
   /** Schemas whose tables could not be listed: new tables are unknown there. */
@@ -63,6 +64,12 @@ export interface CatalogResult {
   otherTables: TableInfo[];
   /** The same reads as `computeSchemaDrift` takes them; an unreadable table is `inconclusive` here too. */
   drift: DriftCatalog;
+}
+
+/** Whether the column (any letter case) exists and the login may not read it. `table` is a key of `tables`. */
+export function isHiddenColumn(catalog: Pick<CatalogResult, 'hiddenColumns'>, table: string, column: string): boolean {
+  const name = column.toLowerCase();
+  return catalog.hiddenColumns.get(table)?.some((c) => c.toLowerCase() === name) ?? false;
 }
 
 const notRead = (over: Partial<CatalogResult>): CatalogResult => ({
@@ -182,7 +189,7 @@ export class CatalogReader {
       } else if (!row.readable) {
         columns.set(table, { status: 'inconclusive', reasonCode: 'permission_denied' });
       } else if (row.unreadableColumns.length > 0 && columns.get(table)?.status === 'checked') {
-        hidden.set(table, row.unreadableColumns.map((c) => c.toLowerCase()));
+        hidden.set(table, row.unreadableColumns);
       }
     }
     return hidden;
