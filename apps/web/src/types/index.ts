@@ -690,6 +690,8 @@ export interface VerifiedQuery {
   question: string;
   sql: string;
   notes: string | null;
+  /** The source of the model a person chose for it (#648); null or absent when its tables tell. */
+  sourceKey?: string | null;
   sourceMessageId: string | null;
   createdByUserId: string | null;
   createdByUser?: { id: string; email: string; displayName: string | null } | null;
@@ -711,17 +713,21 @@ export interface VerifiedQueryPayload {
   notes?: string | null;
   sourceMessageId?: string | null;
   status?: VerifiedQueryStatus;
+  /** Sent only when a person chooses a connection (#648); null clears the stored choice. */
+  sourceKey?: string | null;
 }
 
 export type VerifiedQueryValidation =
   | { ok: true; stage: 'dry_run'; skipped?: boolean; method: 'explain' }
-  | { ok: false; stage: 'read_only' | 'dry_run' | 'connection'; error: string };
+  | { ok: false; stage: 'read_only' | 'dry_run' | 'connection' | 'source'; error: string };
 
 /** The rebuild response: the ontology plus the verified queries re-validated after it. */
 export interface OntologyRebuildResult extends Ontology {
   verifiedQueries?: {
     checked: number;
     disabled: Array<{ id: string; question: string; error: string }>;
+    /** Still active but not checked: the SQL does not tell which connection it reads (#648). Absent when there is none. */
+    notChecked?: Array<{ id: string; question: string; reason: string }>;
   };
 }
 
@@ -740,6 +746,7 @@ export interface OntologyValueIndexStatus {
     field: string;
     indexed: boolean;
     distinctCount: number | null;
+    /** A code; `source_unavailable` and `source_unresolved` only for a model with several connections (#648). */
     reasonSkipped: string | null;
     refreshedAt: string;
   }>;
@@ -1516,7 +1523,7 @@ export interface AnswerReview extends AnswerReviewPayload {
 export interface AnswerReviewProblem {
   /** The body field the problem is about. */
   field: string;
-  /** `UNKNOWN_DATASET`, `UNKNOWN_CONCEPT`, `SQL_NOT_READ_ONLY` or `SQL_CHECK_FAILED`. */
+  /** `UNKNOWN_DATASET`, `UNKNOWN_CONCEPT`, `SQL_NOT_READ_ONLY`, `SQL_CHECK_FAILED` or `SQL_CROSS_SOURCE`. */
   code: string;
   /** The name that is not known. */
   value?: string;
