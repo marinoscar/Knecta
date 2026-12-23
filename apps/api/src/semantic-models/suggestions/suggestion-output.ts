@@ -13,6 +13,7 @@ import {
   MAX_DESCRIPTION_LENGTH,
   MAX_REASON_LENGTH,
   Suggestion,
+  SuggestionConflict,
   SuggestionKind,
   SuggestionMode,
 } from './suggestion-types';
@@ -76,7 +77,7 @@ export interface SynonymFinalizeOptions {
   existing: string[];
   /** Conflict index of the model and the element the suggestions are for. */
   index?: ModelTermIndex;
-  own: { kind: 'dataset' | 'field'; key: string };
+  own: { kind: SuggestionConflict['kind']; key: string };
 }
 
 /** Kept synonym suggestions, grounded first, with conflicts flagged. Pure. */

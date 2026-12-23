@@ -392,6 +392,7 @@ phases?: Partial<Record<
 - The provider is the one of the run; when none is passed the default provider is used (`azure` and `azure_openai` are the same key).
 - Graph nodes map to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `verify_model` to `verifier`, `repair_model` to `repair` (SMQ.9, #317). `metrics` is used by `propose_metrics`, and `domains` by `suggest_domains` (SMQ.19, #482).
 - On Anthropic, extended thinking is off for `relationships`, `domains` and `suggest` (structured output).
+- `POST /api/semantic-models/:id/elements/draft` (SMA.4, #622) uses `describe`, `relationships` or `metrics` by the kind drafted; its creative mode raises the temperature by 0.4, capped at 1 (see `docs/specs/SEMANTIC-MODELS.md`, "AI drafts (SMA.4)").
 - `suggest` (SMS.2, #461) is not a graph node: it is the model of `POST /api/semantic-models/:id/elements/:elementId/suggestions` (synonym and description suggestions, on the default provider) and of the bulk synonym suggestions of SMS.4. Same rules as the other phases (no default effort; the provider-level values when the entry is absent). **Creative** suggestions raise its temperature by 0.4 (the phase or provider temperature, else 0, plus 0.4, capped at 1; `SUGGEST_CREATIVE_TEMPERATURE_BOOST` in `apps/api/src/llm/phase-defaults.ts`); grounded ones use it unchanged. A model that accepts no temperature (OpenAI reasoning models above effort `none`, Anthropic with thinking) is sent none in either mode. See `docs/specs/SEMANTIC-MODELS.md`, "Suggestions (SMS.2)".
 - PATCH replaces `phases` as a whole for the provider it is sent for, as for the Data Agent.
 
@@ -499,7 +500,7 @@ The switch covers downloads only. `metadata.diagnostics` is recorded on each run
 | `diagnostics.retentionDays` | `90` | `0`, or 7-3650 (whole days) | DIAG.5, #519 | A daily job deletes the LLM traces of Data Agent answers that are older than this. `0` keeps everything. Another value is refused (400). |
 
 - **Deleted:** `llm_traces` rows with a `message_id` (web chat, MCP and benchmark trial answers), and `metadata.activity` of the same messages.
-- **Kept:** the messages, the rest of their metadata (context, signals, checks, SQL), feedback, benchmark trial rows and scorecards. Traces of semantic model runs and suggestions are never deleted.
+- **Kept:** the messages, the rest of their metadata (context, signals, checks, SQL), feedback, benchmark trial rows and scorecards. Traces of semantic model runs, suggestions and drafts are never deleted.
 - **Exempt:** an answer whose review keeps its traces (`keep_traces`, DIAG2.3) until that is turned off or the review removed.
 - Retention runs whether `diagnostics.enabled` is on or off. That switch covers downloads only.
 - A change applies from the next run. Raising the value does not bring deleted traces back.

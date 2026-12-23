@@ -1,6 +1,6 @@
 /**
  * SMS.2 (#461): AI suggestions of synonyms and descriptions for a dataset or
- * a field of a semantic model. Types and limits shared by the single-element
+ * a field (SMA.4: also a relationship or a metric) of a semantic model. Types and limits shared by the single-element
  * route and the bulk synonym suggestions of SMS.4 (#463).
  *
  * A suggestion never changes the model: it only fills the reviewer's form.
@@ -36,8 +36,8 @@ export type ContextUsed = 'model' | 'override' | 'none';
  * name, label or synonym. The web shows such a suggestion disabled.
  */
 export interface SuggestionConflict {
-  kind: 'dataset' | 'field';
-  /** Element key: `orders` or `orders.order_date`. */
+  kind: 'dataset' | 'field' | 'metric';
+  /** Element key: `orders`, `orders.order_date` or `return_rate`. */
   name: string;
   /** What of that element the suggestion equals. */
   matchedOn: 'name' | 'label' | 'synonym';
@@ -94,6 +94,27 @@ export interface DatasetFacts {
   rowCountEstimate?: number | null;
   sampledRows?: number | null;
   fieldNames: string[];
+}
+
+/** What the prompt knows about one relationship (SMA.4). Never a value. */
+export interface RelationshipFacts {
+  name: string;
+  from: { name: string; label?: string; description?: string };
+  to: { name: string; label?: string; description?: string };
+  columns: Array<{ from: string; fromType?: string; to: string; toType?: string }>;
+  cardinality?: string;
+  /** `ai_context.instructions`: the 0.1.1 relationship has no `description`. */
+  description?: string;
+}
+
+/** What the prompt knows about one metric (SMA.4). Never a value. */
+export interface MetricFacts {
+  name: string;
+  label?: string;
+  expression: string;
+  description?: string;
+  question?: string;
+  synonyms: string[];
 }
 
 /** Synonym suggestions for one field of a bulk request (SMS.4). */
