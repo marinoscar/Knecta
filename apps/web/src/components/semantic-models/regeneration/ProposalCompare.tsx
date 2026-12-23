@@ -44,6 +44,7 @@ import {
   type ProposalAction,
 } from '../../../services/semanticModelRegeneration';
 import { ErrorBanner, ListSkeleton, useBreakpoint } from '../../../ui';
+import { problemsOf } from '../review/ossieProblems';
 import { diffCounts, diffLines, fragmentYaml, sideBySide, type DiffLine } from './fragmentDiff';
 
 /** "New version available": a regeneration produced a different version of this element. */
@@ -296,21 +297,19 @@ export function ProposalCompareDialog({
           stale: true,
         });
       else if (err instanceof ApiError && err.status === 422) {
-        const problems = (
-          (
-            err.details as
-              | { problems?: { pointer?: string; message: string }[]; fatalIssues?: string[] }
-              | undefined
-          )?.problems ?? []
-        ).map((p) => (p.pointer ? `${p.pointer}: ${p.message}` : p.message));
-        const fatal = (err.details as { fatalIssues?: string[] } | undefined)?.fatalIssues ?? [];
         setWriteError({
           message: 'The new version would make the model invalid, so it was not applied.',
-          problems: [...fatal, ...problems],
+          problems: problemsOf(err),
         });
       } else if (err instanceof ApiError && err.code === 'ELEMENT_CONFLICT')
         setWriteError({
           message: `${err.message}. The element can no longer be replaced; edit it by hand instead.`,
+        });
+      else if (err instanceof ApiError && err.code === 'RELATIONSHIP_NOT_PROVEN')
+        // Applying accepts the element, and its join is the one whose proof failed
+        setWriteError({
+          message:
+            'The new version has the same join as yours, and the data does not support it, so it cannot be applied. Keep the current version, change its columns and check it again.',
         });
       else setWriteError({ message: writeErrorMessage(err) });
       setBusy(null);

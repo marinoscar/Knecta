@@ -100,6 +100,9 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   low_containment: 'Fewer than half of the source values are found in the target.',
   no_decoy_columns: 'The target has no other column of the same type to compare against, and neither a declared key nor the column names support the join.',
   unsupported_engine: 'The proof cannot run on this type of database.',
+  // A draft relationship of a dataset that is not stored yet (#624)
+  no_table: 'The source of the new dataset does not name a table.',
+  SOURCE_NOT_FOUND: 'The table of the new dataset was not found on the data source.',
   // Profiling and failed tables (SMQ.2, SMQ.6)
   no_rows: 'The table has no rows, so nothing could be checked.',
   query_failed: 'A query on the warehouse failed, so the check could not run.',
