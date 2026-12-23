@@ -36,7 +36,7 @@ const SCHEMA = 'smc640_fixture';
 const BIG_SCHEMA = 'smc640_big';
 const BIG_TABLES = 1000;
 const ROLE = 'smc640_reader';
-const ROLE_PASSWORD = 'smc640_reader_pw';
+const ROLE_PASSWORD = randomUUID();
 
 const DROP_SCHEMAS = `DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE; DROP SCHEMA IF EXISTS ${BIG_SCHEMA} CASCADE;`;
 const DROP_ROLE = `DO $$ BEGIN
