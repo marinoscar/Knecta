@@ -250,27 +250,6 @@ function setText(element: Obj, key: string, value: string): void {
 
 const copyOf = (doc: unknown): Obj => JSON.parse(JSON.stringify(doc)) as Obj;
 
-export interface DatasetEdit {
-  label: string;
-  description: string;
-  synonyms: string[];
-  instructions: string;
-}
-
-/** A copy of the document with the dataset's display name, description, synonyms and instructions changed. */
-export function applyDatasetEdit(doc: unknown, key: string, edit: DatasetEdit): Obj {
-  const copy = copyOf(doc);
-  const at = locate(copy, key, 'dataset');
-  if (!at) throw new Error(`Dataset ${key} is not in the model`);
-  const ds = definition(copy)!.datasets[at.datasetIndex] as Obj;
-  // The dataset label lives in the Knecta extension (Ossie 0.1.1 has no key for it)
-  delete ds.label;
-  setKnectaValue(ds, 'label', edit.label.trim() || undefined);
-  setText(ds, 'description', edit.description);
-  writeContext(ds, { synonyms: edit.synonyms, instructions: edit.instructions });
-  return copy;
-}
-
 /**
  * A copy of the document with the field changed. The name stays (it is the
  * column); the datatype is written only when the catalog gave none.

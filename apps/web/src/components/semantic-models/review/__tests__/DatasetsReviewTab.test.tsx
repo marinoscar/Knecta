@@ -504,10 +504,14 @@ describe('DatasetsReviewTab', () => {
     viewport(1400);
     const user = userEvent.setup();
     let body: any = null;
+    let ifMatch: string | null = null;
     server.use(
-      http.patch('*/api/semantic-models/:id', async ({ request }) => {
+      http.put('*/api/semantic-models/:id/elements/:elementId', async ({ request, params }) => {
         body = await request.json();
-        return HttpResponse.json({ data: { id: MODEL, modelVersion: VERSION + 1 } });
+        ifMatch = request.headers.get('If-Match');
+        return HttpResponse.json({
+          data: { modelVersion: VERSION + 1, element: { id: params.elementId, kind: 'dataset', key: 'orders', name: 'orders', reviewStatus: 'needs_review', checkStatus: 'not_checked' }, dependents: [] },
+        });
       }),
     );
     const { onChanged } = renderTab();
@@ -515,11 +519,12 @@ describe('DatasetsReviewTab', () => {
     await user.click(within(detail).getByRole('button', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit orders' });
     const synonyms = within(dialog).getByLabelText('Synonyms');
-    await user.clear(synonyms);
-    await user.type(synonyms, 'purchases, tickets');
+    await user.type(synonyms, 'tickets, returns desk{Enter}');
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
-    expect(body.model.semantic_model[0].datasets[0].ai_context).toEqual({ synonyms: ['purchases', 'tickets'], instructions: 'Count orders, not lines.' });
+    expect(ifMatch).toBe('"7"');
+    expect(body.fragment.name).toBe('orders');
+    expect(body.fragment.ai_context).toEqual({ synonyms: ['purchases', 'sales orders', 'tickets', 'returns desk'], instructions: 'Count orders, not lines.' });
   });
 
   it('on a phone shows the list, then the dataset with its fields as cards, and the field full screen', async () => {

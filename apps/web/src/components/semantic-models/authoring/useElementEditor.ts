@@ -42,6 +42,12 @@ export interface ElementEditorOptions<R extends CheckElementResult = CheckElemen
   fallbackName: string;
   /** What is still missing before the draft can be saved, in a sentence; null when nothing. `stored`: see `editor.stored`. */
   missing?: (fragment: Fragment, stored: StoredElement | null) => string | null;
+  /**
+   * The draft as it is checked and stored (a formula without the spaces around
+   * it). The form keeps what was typed; a draft that differs from the stored
+   * element only by this is not a change. Pure, and the same function on every render.
+   */
+  prepare?: (fragment: Fragment) => Fragment;
   /** The dataset of a new field. */
   dataset?: string;
   /** With a relationship: a dataset that is not stored yet, used as one side. */
@@ -158,7 +164,7 @@ function saveErrorMessage(err: unknown): string {
 }
 
 export function useElementEditor<R extends CheckElementResult = CheckElementResult>(options: ElementEditorOptions<R>): ElementEditor<R> {
-  const { canWrite, kind, modelId, modelVersion, initialFragment } = options;
+  const { canWrite, kind, modelId, modelVersion, initialFragment, prepare } = options;
   const confirm = useConfirm();
   const opts = useRef(options);
   opts.current = options;
@@ -195,7 +201,10 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
 
   const isNew = element === null;
   const name = typeof fragment.name === 'string' && fragment.name.trim() !== '' ? fragment.name : options.fallbackName;
-  const dirty = useMemo(() => touched || yamlInvalid || JSON.stringify(fragment) !== JSON.stringify(base.fragment), [touched, yamlInvalid, fragment, base.fragment]);
+  /** What a check and a save send. */
+  const prepared = useMemo(() => (prepare ? prepare(fragment) : fragment), [prepare, fragment]);
+  const unchanged = useMemo(() => JSON.stringify(prepare ? prepare(base.fragment) : base.fragment), [prepare, base.fragment]);
+  const dirty = useMemo(() => touched || yamlInvalid || JSON.stringify(prepared) !== unchanged, [touched, yamlInvalid, prepared, unchanged]);
   const missing = options.missing?.(fragment, stored) ?? null;
 
   /** What every change of the draft does. */
@@ -359,7 +368,7 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
     async (document: Fragment) => {
       const mine = revision.current;
       try {
-        const r = await runCheck(document, false);
+        const r = await runCheck(prepare ? prepare(document) : document, false);
         // A full check of the same draft says more: keep it
         if (mine === revision.current) setResult((cur) => cur ?? r);
         return { valid: r.valid, problems: yamlProblems(r, opts.current.fallbackName) };
@@ -374,7 +383,7 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
         if (mine === revision.current) setYamlPending(false);
       }
     },
-    [runCheck],
+    [runCheck, prepare],
   );
 
   const switchTab = async (next: EditorTab) => {
@@ -409,7 +418,7 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
     setBusy('check');
     setError(null);
     try {
-      const r = await runCheck(fragment, true);
+      const r = await runCheck(prepared, true);
       if (mine !== revision.current) return;
       setResult(r);
       setCheckedAt(new Date());
@@ -432,14 +441,14 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
     setBusy(accept ? 'accept' : 'save');
     setError(null);
     const write = async (version: number): Promise<WrittenElements> => {
-      if (o.write) return o.write(fragment, version);
-      if (element) return replaceElement(modelId, element.id, { fragment }, version);
-      return createElement(modelId, { kind, fragment, ...(o.dataset ? { dataset: o.dataset } : {}) }, version);
+      if (o.write) return o.write(prepared, version);
+      if (element) return replaceElement(modelId, element.id, { fragment: prepared }, version);
+      return createElement(modelId, { kind, fragment: prepared, ...(o.dataset ? { dataset: o.dataset } : {}) }, version);
     };
     const writes = isNew || dirty;
     let outcome: SaveOutcome;
     try {
-      if (writes && o.beforeSave && !(await o.beforeSave(fragment, base.version, stored))) {
+      if (writes && o.beforeSave && !(await o.beforeSave(prepared, base.version, stored))) {
         setBusy(null);
         return;
       }
@@ -530,7 +539,7 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
     save,
     applyLabel: options.apply?.label ?? null,
     apply: () => {
-      if (ready) opts.current.apply?.onApply(fragment, checkedAt ? (result as R) : null);
+      if (ready) opts.current.apply?.onApply(prepared, checkedAt ? (result as R) : null);
     },
     error,
     clearError: () => setError(null),

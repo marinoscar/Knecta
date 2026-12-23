@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { reasonSentence, reviewChip, REASON_SENTENCES } from '../reasonSentences';
 import { dryRunText, metricChecks, metricDoesNotRun, metricDryRun, metricEvidenceText, metricReasonParams, metricVerdictSentence } from '../metricEvidence';
-import { applyMetricEdit, findMetric, metricEditValues } from '../metricDocument';
+import { findMetric, metricValues, withMetricValue } from '../metricDocument';
 
 describe('reason sentences (one map for every review tab)', () => {
   it('gives the plain sentence of a code, with the values it names', () => {
@@ -149,8 +149,9 @@ describe('metric document edits', () => {
     expect(findMetric(doc(), 'total_revenue')?.description).toBe('Revenue');
     expect(findMetric(doc(), 'orders::avg_amount')?.name).toBe('avg_amount');
     expect(findMetric(doc(), 'orders::missing')).toBeNull();
-    expect(metricEditValues(findMetric(doc(), 'total_revenue'), 'x')).toEqual({
+    expect(metricValues(findMetric(doc(), 'total_revenue')!)).toEqual({
       name: 'total_revenue',
+      label: '',
       expression: 'SUM(orders.amount)',
       description: 'Revenue',
       question: 'What was revenue?',
@@ -158,25 +159,19 @@ describe('metric document edits', () => {
     });
   });
 
-  it('writes the edit into a copy and keeps every other property', () => {
-    const original = doc();
-    const next = applyMetricEdit(original, 'total_revenue', {
-      name: 'net_revenue',
-      expression: 'SUM(orders.amount) - SUM(orders.refund)',
-      description: '',
-      question: 'What was net revenue last quarter?',
-      synonyms: ['net sales', ' '],
-    });
-    const m = next.semantic_model[0].metrics[0];
+  it('writes one value into a copy and keeps every other property', () => {
+    const original = findMetric(doc(), 'total_revenue')!;
+    let m = withMetricValue(original, 'name', 'net_revenue');
+    m = withMetricValue(m, 'expression', 'SUM(orders.amount) - SUM(orders.refund)');
+    m = withMetricValue(m, 'description', '');
+    m = withMetricValue(m, 'question', 'What was net revenue last quarter?');
+    m = withMetricValue(m, 'synonyms', ['net sales']);
     expect(m).toEqual({
       name: 'net_revenue',
       expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'SUM(orders.amount) - SUM(orders.refund)' }] },
       ai_context: { synonyms: ['net sales'], examples: ['What was net revenue last quarter?', 'Revenue by month'], instructions: 'Gross' },
     });
-    expect(original.semantic_model[0].metrics[0].name).toBe('total_revenue');
-
-    const ds = applyMetricEdit(original, 'orders::avg_amount', { name: 'avg_amount', expression: 'AVG(orders.amount)', description: 'Mean', question: 'How big is an order?', synonyms: [] });
-    expect(ds.semantic_model[0].datasets[0].metrics[0]).toMatchObject({ description: 'Mean', ai_context: { examples: ['How big is an order?'] } });
-    expect(() => applyMetricEdit(original, 'nope', { name: 'a', expression: 'b', description: '', question: '', synonyms: [] })).toThrow();
+    expect(original.name).toBe('total_revenue');
+    expect(metricValues(withMetricValue(m, 'label', 'Net revenue')).label).toBe('Net revenue');
   });
 });
