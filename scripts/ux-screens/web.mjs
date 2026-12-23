@@ -516,6 +516,24 @@ const od16DoctorRespond = (method, path) => {
   if (/\/elements\/fc-9$/.test(p)) return { ...OD16_DOCTOR_FIELD, fragment: null, modelVersion: 7 };
   return /\/semantic-models\/m-1$/.test(p) ? { ...smModel(models[0]), model: OD16_DOCTOR_MODEL } : undefined;
 };
+// #648: the ontology's model reads two connections, and finance could not be opened in the last check-up.
+const TWO_SOURCES = [
+  { key: 'analytics', connectionId: 'c-1', connectionName: 'Production warehouse', dbType: 'snowflake', databaseName: 'ANALYTICS' },
+  { key: 'finance', connectionId: 'c-3', connectionName: 'Finance SQL Server', dbType: 'sqlserver', databaseName: 'gl' },
+];
+const twoSourcesRespond = (method, path) => {
+  const p = path.split('?')[0];
+  if (method !== 'GET') return undefined;
+  if (/\/semantic-models\/m-1$/.test(p)) return { ...smModel(models[0]), sources: TWO_SOURCES };
+  if (/\/verified-queries$/.test(p)) return { items: verifiedQueries.map((q, i) => (i === 1 ? { ...q, sourceKey: 'finance' } : q)), total: verifiedQueries.length };
+  const own = DOCTOR.diagnosis(method, path);
+  if (!/\/findings\/f-6$/.test(p) || !own) return own;
+  return {
+    ...own, code: 'connection_unavailable', subject: { kind: 'ontology', key: 'ontology' },
+    evidence: { sourceKey: 'finance', count: 3, datasets: ['invoices', 'payments', 'ledger_entries'] },
+    treatment: { action: 'test_connection', params: {}, alternatives: [] },
+  };
+};
 // SMQ.16: schema drift of the model against the live catalog (names and types only, never a value).
 const SM16_DRIFT = {
   semanticModelId: 'm-1', modelVersion: 7, checkedAt: ago(1), status: 'partial',
@@ -2180,6 +2198,7 @@ const SHOTS = [
   { name: 'home-research', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'home-first-run', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: (method, path) => (method === 'GET' && /\/api\/home\/summary$/.test(path.split('?')[0]) ? HOME_SUMMARY_FIRST_RUN : undefined) },
   { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light'] },
+  { name: 'connections-linked', path: '/connections?connection=c-3', viewports: ['desktop', 'phone'], modes: ['dark'] },
   { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop'], modes: ['light', 'dark'] },
   { name: 'semantic-model-detail', path: '/semantic-models/m-1', viewports: ['desktop'], modes: ['light'] },
   // SMQ.11: the metrics review (mock 1) with the panel of a metric the checks rejected; on a phone the panel is a full-screen drawer.
@@ -2565,6 +2584,22 @@ const SHOTS = [
   { name: 'agent-answer-card', path: '/agent/ch-5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'answer-card') },
   { name: 'agent-answer-card-table', path: '/agent/ch-5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'result-table') },
   { name: 'ontology-verified-queries', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p) => { await p.getByRole('tab', { name: 'Verified queries' }).click(); await p.waitForTimeout(600); } },
+  // #648: a model over two connections: the stored one in the list, and the choice when the SQL does not tell.
+  { name: 'ontology-verified-queries-sources', path: '/ontologies/o-1?section=verified', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: twoSourcesRespond },
+  {
+    name: 'verified-query-source-choice', path: '/ontologies/o-1?section=verified', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: twoSourcesRespond,
+    mock: (m, p) => (m === 'PATCH' && /\/verified-queries\/vq-1$/.test(p)
+      ? { status: 422, json: { code: 'VERIFIED_QUERY_SOURCE_AMBIGUOUS', message: 'Choose the connection', details: { sourceKeys: ['analytics', 'finance'] } } } : undefined),
+    action: async (p) => {
+      await p.getByRole('button', { name: /^edit net revenue/i }).first().click();
+      const dialog = p.getByRole('dialog');
+      await dialog.getByRole('button', { name: 'Save' }).click();
+      await dialog.getByText(/does not tell which connection/).waitFor();
+      await dialog.getByRole('combobox', { name: /connection/i }).click();
+      await p.getByRole('option', { name: /Finance SQL Server/ }).waitFor();
+      await p.waitForTimeout(500);
+    },
+  },
   { name: 'verified-query-dialog', path: '/agent/ch-3', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /save as verified query/i }).first().click(); await p.waitForTimeout(500); } },
   // DA4.20 (#353): the SQL queries at the top of the Insights panel, with Copy and Copy all.
   { name: 'agent-insights', path: '/agent/ch-6', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: openInsights },
@@ -2594,6 +2629,7 @@ const SHOTS = [
   { name: 'ontology-doctor-remap', path: '/ontologies/o-1?section=doctor&finding=f-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: (m, p) => od16DoctorRespond(m, p) ?? DOCTOR.diagnosis(m, p), action: async (p) => { await p.getByRole('button', { name: 'Review and apply remap' }).click(); await p.getByRole('region', { name: 'Still to edit by hand' }).waitFor(); await p.waitForTimeout(500); } },
   { name: 'ontology-doctor-finding-table', path: '/ontologies/o-1?section=doctor&finding=f-3', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
   { name: 'ontology-doctor-finding-unreadable', path: '/ontologies/o-1?section=doctor&finding=f-6', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
+  { name: 'ontology-doctor-finding-connection', path: '/ontologies/o-1?section=doctor&finding=f-6', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: twoSourcesRespond },
   { name: 'ontology-doctor-finding-missing', path: '/ontologies/o-1?section=doctor&finding=f-99', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.diagnosis, mock: (m, p) => (/\/findings\/f-99$/.test(p) ? { status: 404, json: { message: 'Finding not found' } } : undefined) },
   // OD.12 (#580): the export menu of the diagnosis, and the Export section with its sample open.
   { name: 'ontology-doctor-export-menu', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.diagnosis, action: async (p) => { const b = p.getByRole('button', { name: 'Export report' }); await b.evaluate((el) => el.scrollIntoView({ block: 'center' })); await b.click(); await p.waitForTimeout(400); } },
