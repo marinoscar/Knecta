@@ -1008,6 +1008,66 @@ describe('DataAgentAgentService', () => {
         expect(JSON.stringify(diagnostics)).not.toMatch(/PRIVATE_QUESTION|PRIVATE_ANSWER/);
       });
 
+      it('stores the grounding decisions and the versions, and keeps the decisions out of discovery_complete (DIAG2.1, #543)', async () => {
+        finished();
+        const decisions: ContextPack['decisions'] = {
+          datasets: [{ name: 'Dataset1', role: 'candidate', score: 0.03, reasons: ['retrieved'], matchedFields: ['id'] }],
+          omittedDatasets: [{ name: 'Dataset3', score: 0.01, rank: 2, reason: 'over_dataset_cap' }],
+          concepts: [],
+          matchedConceptCount: 0,
+          metrics: [],
+          caps: { maxDatasets: 1, maxConcepts: 8, maxConceptDatasets: 4 },
+          trimming: { applied: false, budgetTokens: 1, estimatedTokensBefore: 1, estimatedTokensAfter: 1, trimmedDatasets: [] },
+        };
+        mockGroundingService.buildContextPack.mockResolvedValue(makePack({ decisions }));
+        const model = { semantic_model: [] };
+        mockPrisma.dataChat.findFirst.mockResolvedValue({
+          ...mockChat,
+          ontology: {
+            ...mockChat.ontology,
+            sourceModelHash: 'sha256:older',
+            semanticModel: { ...mockChat.ontology.semanticModel, modelVersion: 3 },
+          },
+        } as any);
+        mockPrisma.semanticModel.findUnique.mockResolvedValue({ model, modelVersion: 3 } as any);
+        const onEvent = jest.fn();
+        await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent);
+
+        const metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+        expect(metadata.discovery.decisions).toEqual(decisions);
+        expect(metadata.diagnostics.context.versions).toEqual({
+          semanticModelId: 'model-123',
+          semanticModelVersion: 3,
+          ontologySourceModelHash: 'sha256:older',
+          ontologyOutOfDate: true,
+          businessLayerVersion: null,
+          graphVersion: 1,
+        });
+        const event = onEvent.mock.calls.map((c) => c[0]).find((e) => e.type === 'discovery_complete');
+        expect(event).toHaveProperty('packDatasets');
+        expect(event).not.toHaveProperty('decisions');
+      });
+
+      it('a failed version read leaves nulls and the answer completes', async () => {
+        finished();
+        mockPrisma.dataChat.findFirst.mockResolvedValue({ ...mockChat, ontology: { ...mockChat.ontology, sourceModelHash: 'sha256:x' } } as any);
+        mockPrisma.semanticModel.findUnique.mockRejectedValue(new Error('db down'));
+        await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+        const [, content, metadata, status] = mockDataAgentService.updateAssistantMessage.mock.calls[0] as any;
+        expect([content, status]).toEqual(['PRIVATE_ANSWER', 'complete']);
+        expect(metadata.diagnostics.context.versions).toMatchObject({ semanticModelVersion: null, ontologyOutOfDate: null, businessLayerVersion: null });
+      });
+
+      it('a version read that never ends does not hold the answer back', async () => {
+        finished();
+        mockPrisma.dataChat.findFirst.mockResolvedValue({ ...mockChat, ontology: { ...mockChat.ontology, sourceModelHash: 'sha256:x' } } as any);
+        mockPrisma.semanticModel.findUnique.mockReturnValue(new Promise(() => undefined) as any);
+        await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+        const [, , metadata, status] = mockDataAgentService.updateAssistantMessage.mock.calls[0] as any;
+        expect(status).toBe('complete');
+        expect(metadata.diagnostics.context.versions.ontologyOutOfDate).toBeNull();
+      });
+
       it('does not fail the answer when the diagnostics cannot be built: the metadata is stored without them', async () => {
         finished();
         const spy = (buildRunContext as jest.Mock).mockImplementationOnce(() => {

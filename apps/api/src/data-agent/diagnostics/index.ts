@@ -1,5 +1,6 @@
 export * from './types';
 export { buildRunContext, snapshotSettings, type RunContextInput } from './build-run-context';
+export { AnswerVersionReader, type AnswerVersionsInput } from './answer-versions';
 export { deriveSignals, type ActivityEventLike, type DeriveSignalsInput } from './derive-signals';
 export { summarizeTraces, type TraceLike } from './trace-summary';
 export * from './bundle.types';

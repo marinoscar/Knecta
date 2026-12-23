@@ -162,6 +162,50 @@ export interface ContextPackTrimming {
  */
 export type RetrievalMode = 'fields' | 'datasets' | 'lexical';
 
+/** Why a matched dataset is not in the pack (DIAG2.1). */
+export type OmittedDatasetReason = 'over_dataset_cap' | 'over_concept_cap' | 'not_found';
+
+/**
+ * Why grounding chose what the pack holds and what it left out (DIAG2.1,
+ * #543). Built in code by `buildGroundingDecisions` from values the pack
+ * assembly already computed. Names, scores and codes only: never a
+ * definition, a rule, a value-index value, a phrase of the question or SQL.
+ * For diagnostics only: no prompt reads it.
+ */
+export interface GroundingDecisions {
+  /** Every pack dataset, in pack order. */
+  datasets: Array<Pick<ContextPackDataset, 'name' | 'role' | 'score' | 'reasons' | 'matchedFields'>>;
+  /**
+   * The best-ranked datasets that matched but are not in the pack.
+   * `over_concept_cap`: a matched concept maps to it, but the concepts had
+   * already added their most; `over_dataset_cap`: ranked below `maxDatasets`;
+   * `not_found`: the graph has no such dataset. `rank` is the position among
+   * all matched datasets (1 is best); null for a dataset that was selected
+   * without matching the question itself and was not found.
+   */
+  omittedDatasets: Array<{ name: string; score: number; rank: number | null; reason: OmittedDatasetReason }>;
+  /**
+   * Matched business concepts, best first. `inPack: false`: cut by the pack's
+   * concept limit or token budget. `source: 'brief'`: a Deep research
+   * concept the brief named and the text did not match (its score is a fixed one).
+   */
+  concepts: Array<{
+    name: string;
+    score: number;
+    source: RetrievalSource | 'brief';
+    status: ContextPackConceptStatus;
+    mapsTo: string[];
+    inPack: boolean;
+  }>;
+  /** All matched concepts, those beyond the listed ones included. */
+  matchedConceptCount: number;
+  /** Matched metrics, best first. */
+  metrics: Array<{ name: string; score: number; source: RetrievalSource }>;
+  /** The limits in force. */
+  caps: { maxDatasets: number; maxConcepts: number; maxConceptDatasets: number };
+  trimming: ContextPackTrimming;
+}
+
 export interface ContextPack {
   ontologyId: string;
   datasets: ContextPackDataset[];
@@ -207,6 +251,8 @@ export interface ContextPack {
   retrieval: RetrievalHit[];
   retrievalMode: RetrievalMode;
   trimming: ContextPackTrimming;
+  /** Why the pack holds what it holds (DIAG2.1); always set by `GroundingService`, read by diagnostics only. */
+  decisions?: GroundingDecisions;
   /** Number of datasets in the ontology (0 means the graph is empty). */
   ontologyDatasetCount: number;
   /** Things the agent should surface as caveats (fallbacks, missing embeddings). */

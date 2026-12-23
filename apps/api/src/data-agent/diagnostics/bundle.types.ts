@@ -80,7 +80,7 @@ const HeaderSchema = z.object({
   createdAt: strOrNull,
   /** True for a benchmark trial chat. */
   benchmark: bool,
-  /** `metadata.diagnostics.context` (DIAG.1): commit, mode, provider, models, settings. Null on older messages. */
+  /** `metadata.diagnostics.context` (DIAG.1): commit, mode, provider, models, settings, versions (DIAG2.1). Null on older messages. */
   context: z.record(z.string(), z.unknown()).nullable(),
 });
 
@@ -201,6 +201,28 @@ const JoinEdgeSchema = z.object({
   toColumns: names,
 });
 
+/** Why a pack holds its datasets and concepts and what it left out (DIAG2.1): names, scores and codes only. */
+const DecisionsSchema = z.object({
+  datasets: z.array(z.object({ name: str, role: strOrNull, score: numOrNull, reasons: names, matchedFields: names })),
+  omittedDatasets: z.array(z.object({ name: str, score: numOrNull, rank: numOrNull, reason: str })),
+  concepts: z.array(
+    z.object({ name: str, score: numOrNull, source: strOrNull, status: strOrNull, mapsTo: names, inPack: boolOrNull }),
+  ),
+  matchedConceptCount: numOrNull,
+  metrics: z.array(z.object({ name: str, score: numOrNull, source: strOrNull })),
+  caps: z.object({ maxDatasets: numOrNull, maxConcepts: numOrNull, maxConceptDatasets: numOrNull }),
+  trimming: z
+    .object({
+      applied: boolOrNull,
+      budgetTokens: numOrNull,
+      estimatedTokensBefore: numOrNull,
+      estimatedTokensAfter: numOrNull,
+      trimmedDatasets: names,
+    })
+    .nullable(),
+});
+export type DiagnosticDecisions = z.infer<typeof DecisionsSchema>;
+
 const GroundingSchema = z.object({
   /** `metadata.discovery`. Null on messages that never reached grounding. */
   discovery: z
@@ -218,6 +240,8 @@ const GroundingSchema = z.object({
       warnings: z.array(Text),
     })
     .nullable(),
+  /** `metadata.discovery.decisions`. Null on older messages. */
+  decisions: DecisionsSchema.nullable(),
   /** `metadata.joinPlan`: per step, the datasets, the join tree or alternatives and the warnings. */
   joinPlan: z
     .object({
@@ -440,6 +464,8 @@ const ResearchSchema = z
             notAnswerable: z.object({ reason: strOrNull, detail: TextOrNull }).nullable(),
           })
           .nullable(),
+        /** Grounding decisions of the sub-question's pack. Null when it had none and on older messages. */
+        decisions: DecisionsSchema.nullable(),
         finding: z
           .object({
             id: strOrNull,

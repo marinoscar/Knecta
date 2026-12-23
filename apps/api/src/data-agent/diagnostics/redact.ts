@@ -6,6 +6,7 @@ import {
   type DiagnosticLlmCall,
   type RedactionReason,
 } from './bundle.types';
+import { copyDecisions } from './decisions';
 import { emptyRedactionCounts } from './build-bundle';
 import { DIAGNOSTIC_FALLBACK_NAMES, DIAGNOSTIC_GUARD_NAMES, DIAGNOSTIC_SIGNAL_CODES } from './types';
 
@@ -1141,6 +1142,8 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
       discovery: bundle.grounding.discovery
         ? { ...bundle.grounding.discovery, warnings: bundle.grounding.discovery.warnings.map(derivedText) }
         : null,
+      // Names, scores and codes, copied field by field: kept at both levels (DIAG2.1)
+      decisions: copyDecisions(bundle.grounding.decisions),
       joinPlan: bundle.grounding.joinPlan
         ? {
             ...bundle.grounding.joinPlan,
@@ -1290,6 +1293,7 @@ function redactResearch(
                 : null,
             }
           : null,
+        decisions: copyDecisions(s.decisions),
         finding: s.finding
           ? {
               ...s.finding,

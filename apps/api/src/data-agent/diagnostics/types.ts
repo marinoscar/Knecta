@@ -105,6 +105,23 @@ export interface DiagnosticPhaseModel {
 /** A settings snapshot: switches, numbers and short names only; a list is stored as `<key>Count`. */
 export type DiagnosticSettingsValue = boolean | number | string | null | { [key: string]: DiagnosticSettingsValue };
 
+/**
+ * What the answer was grounded on (DIAG2.1, #543), captured when grounding
+ * starts, so an edit made during the run is not attributed to it. A value
+ * that could not be read is null.
+ */
+export interface AnswerVersions {
+  semanticModelId: string | null;
+  semanticModelVersion: number | null;
+  /** Hash of the semantic model the ontology's graph was last built from; null when none was recorded. */
+  ontologySourceModelHash: string | null;
+  /** The semantic model changed after the graph was built; null when it cannot be told (no recorded hash, a failed read). */
+  ontologyOutOfDate: boolean | null;
+  /** Version of the business layer; 0 before its first write. */
+  businessLayerVersion: number | null;
+  graphVersion: number | null;
+}
+
 export interface DiagnosticRunContext {
   schemaVersion: typeof DIAGNOSTICS_SCHEMA_VERSION;
   /** The deployed commit (`KNECTA_GIT_SHA`, as the About page reads it); null when not recorded. */
@@ -114,6 +131,8 @@ export interface DiagnosticRunContext {
   provider: string | null;
   /** Phase key (`default`, `router`, `planner`, ...) to the model its calls used; empty when the run ended before the models were built. */
   modelsByPhase: Record<string, DiagnosticPhaseModel>;
+  /** Versions the answer was grounded on (DIAG2.1). Absent on messages recorded before it. */
+  versions?: AnswerVersions;
   settings: {
     /** The effective `dataAgent` block (defaults filled in). `valueIndex.denyPatterns` is `denyPatternsCount`. */
     dataAgent: { [key: string]: DiagnosticSettingsValue };
