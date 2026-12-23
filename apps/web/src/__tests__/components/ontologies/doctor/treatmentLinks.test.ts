@@ -124,6 +124,13 @@ describe('treatmentTarget: rerun_checkup by the tier that tests the finding', ()
     expect(treatmentTarget(rerun, finding({ code }), ctx()).button).toEqual({ kind: 'action', label: 'Run check-up', action: 'rerun_checkup' });
   });
 
+  it('offers no examination when it would end the same way', () => {
+    const proof = (reason: string) => finding({ code: 'relationship_proof_inconclusive', evidence: { reason } });
+    expect(treatmentTarget(rerun, proof('no_decoy_columns'), ctx())).toEqual({ button: null, missing: null });
+    expect(treatmentTarget(rerun, proof('no_decoy_columns'), ctx({ hasPermission: () => false }))).toEqual({ button: null, missing: null });
+    expect(treatmentTarget(rerun, proof('timeout'), ctx()).button).toMatchObject({ action: 'full_examination' });
+  });
+
   it('knows every code of the full tier', () => {
     expect(full).toHaveLength(FULL.length);
   });

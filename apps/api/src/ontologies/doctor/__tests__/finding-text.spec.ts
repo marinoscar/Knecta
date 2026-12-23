@@ -54,6 +54,12 @@ describe('server finding text', () => {
     },
   );
 
+  it('does not ask for another examination of a relationship that has nothing to compare against', () => {
+    const text = (reason: string) => treatmentText({ action: 'rerun_checkup', params: {} }, { ...bare('relationship_proof_inconclusive'), evidence: { reason } });
+    expect(text('no_decoy_columns')).toMatch(/gives the same result.*Check by hand/);
+    for (const reason of ['timeout', 'no_rows', 'dense_integer_keys']) expect(text(reason)).toBe('Run the full examination again.');
+  });
+
   it('reads no layer note from the prototype', () => {
     expect(parseLayerNote('constructor')).toBeNull();
     expect(parseLayerNote('toString:1')).toBeNull();
@@ -146,7 +152,8 @@ describe('the web says the same', () => {
       { datasets: ['customers', 'orders'], fields: ['name', 'email'], concepts: ['Customer', 'Order'], dependents: '6', tables: ['crm.leads', 'crm.visits'], statement: 'Ask for access' },
     ];
     for (const code of CODES) {
-      const some = inputsOf(code).filter((f) => !('reason' in f.evidence));
+      // Only this treatment reads the reason
+      const some = inputsOf(code).filter((f) => action === 'rerun_checkup' || !('reason' in f.evidence));
       const texts = ({ treatmentText: text }: typeof server) => some.flatMap((f) => PARAMS.map((params) => text({ action, params }, f)));
       expect({ code, texts: texts(web) }).toEqual({ code, texts: texts(server) });
     }
