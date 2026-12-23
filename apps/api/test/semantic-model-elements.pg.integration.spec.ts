@@ -58,7 +58,12 @@ describeIfDb('Semantic model elements on PostgreSQL (integration)', () => {
   });
 
   afterAll(async () => {
-    if (connectionId) await prisma.dataConnection.delete({ where: { id: connectionId } }).catch(() => undefined);
+    if (connectionId) {
+      // The connection FKs are ON DELETE RESTRICT: models and runs go first
+      await prisma.semanticModelRun.deleteMany({ where: { connectionId } }).catch(() => undefined);
+      await prisma.semanticModel.deleteMany({ where: { connectionId } }).catch(() => undefined);
+      await prisma.dataConnection.delete({ where: { id: connectionId } }).catch(() => undefined);
+    }
     if (userId) await prisma.user.delete({ where: { id: userId } }).catch(() => undefined);
     await prisma?.$disconnect();
   });
@@ -169,7 +174,7 @@ describeIfDb('Semantic model elements on PostgreSQL (integration)', () => {
     }
     validateAndFixModel(raw);
     const model = checkOssieDocument(raw).document as any;
-    // Removed with the connection (cascade) in afterAll
+    // Removed by connectionId in afterAll
     await prisma.semanticModel.create({ data: { id: bigId, name: 'i533', connectionId, databaseName: 'db', model } });
     await service.summary(bigId);
     const where = { semanticModelId: bigId, kind: { in: ['dataset' as const, 'field' as const] } };

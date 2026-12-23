@@ -126,6 +126,8 @@ describeIfDb('Regeneration and schema drift on PostgreSQL (integration, no model
     if (!prisma) return;
     await prisma.semanticModel.deleteMany({ where: { id: modelId } });
     await prisma.auditEvent.deleteMany({ where: { actorUserId: userId } });
+    await prisma.semanticModelRun.deleteMany({ where: { connectionId } });
+    await prisma.semanticModel.deleteMany({ where: { connectionId } });
     await prisma.dataConnection.deleteMany({ where: { id: connectionId } });
     await prisma.user.deleteMany({ where: { id: userId } });
     await prisma.$disconnect();

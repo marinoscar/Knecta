@@ -116,7 +116,7 @@ describeIf('Public pack install (PostgreSQL integration)', () => {
     };
     const config: any = { get: (k: string) => values[k] };
     const suites: any = { assertNoLiveBenchmark: jest.fn(), assertNotGenerating: jest.fn(), removeGeneratedVariant: jest.fn(async () => false) };
-    const connections: any = { create: jest.fn(async () => ({ id: 'conn-it' })), update: jest.fn(), delete: jest.fn() };
+    const connections: any = { create: jest.fn(async () => ({ id: 'conn-it' })), update: jest.fn(), delete: jest.fn(), assertNotInUse: jest.fn() };
     registry = new SuiteRegistry();
     service = new PublicPackService(prisma, config, registry, suites, connections, [BIRD_MINIDEV_PACK]);
     fetched = [];
