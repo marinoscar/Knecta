@@ -12,7 +12,9 @@
  *     npx jest --config ./test/jest.config.js semantic-model-authoring-tables.pg
  */
 import { Client } from 'pg';
+import { randomBytes } from 'crypto';
 import { encrypt, getEncryptionKey } from '../src/common/utils/encryption.util';
+import { PostgreSQLDriver } from '../src/connections/drivers/postgresql.driver';
 import { DiscoveryService } from '../src/discovery/discovery.service';
 import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-document';
 import { validateAndFixModel } from '../src/semantic-models/agent/validation/structural-validator';
@@ -155,5 +157,72 @@ describeIfDb('Catalog reads for a dataset from a table (PostgreSQL integration)'
     const { fragment } = await service.datasetFromTable('model-it', 'sma_tables_b.orders');
     expect(fragment.name).toBe('sma_tables_b_orders');
     expect(fragment.fields!.map((f) => f.name)).toEqual(['id', 'order_id', 'placed']);
+  });
+});
+
+/**
+ * #657: a login with only USAGE and SELECT, the one Knecta recommends, must see
+ * the primary keys. `information_schema.table_constraints` hides them from it,
+ * so a superuser connection cannot prove this. The login is created with a
+ * random password and dropped afterwards.
+ */
+const DROP_KEYS = 'DROP SCHEMA IF EXISTS sma_keys_a CASCADE; DROP SCHEMA IF EXISTS sma_keys_b CASCADE;';
+const SETUP_KEYS = `${DROP_KEYS}
+  CREATE SCHEMA sma_keys_a; CREATE SCHEMA sma_keys_b;
+  CREATE TABLE sma_keys_a.single (id int PRIMARY KEY, label text);
+  CREATE TABLE sma_keys_a.composite (line int, note text, invoice int, PRIMARY KEY (invoice, line));
+  CREATE TABLE sma_keys_a.keyless (id int, code text UNIQUE);
+  CREATE VIEW sma_keys_a.single_v AS SELECT * FROM sma_keys_a.single;
+  CREATE TABLE sma_keys_a.shared (a_id int, b_id int, CONSTRAINT shared_pkey PRIMARY KEY (a_id));
+  CREATE TABLE sma_keys_b.shared (a_id int, b_id int, CONSTRAINT shared_pkey PRIMARY KEY (b_id));`;
+
+/** Table, and its columns in table order with whether each is in the primary key. */
+const EXPECTED_KEYS: Array<[string, string, Array<[string, boolean]>]> = [
+  ['a single key', 'sma_keys_a.single', [['id', true], ['label', false]]],
+  ['a composite key, columns still in table order', 'sma_keys_a.composite', [['line', true], ['note', false], ['invoice', true]]],
+  ['a table with no key', 'sma_keys_a.keyless', [['id', false], ['code', false]]],
+  ['a view', 'sma_keys_a.single_v', [['id', false], ['label', false]]],
+  ['a table whose name another schema has', 'sma_keys_a.shared', [['a_id', true], ['b_id', false]]],
+  ['its namesake in the other schema', 'sma_keys_b.shared', [['a_id', false], ['b_id', true]]],
+];
+
+describeIfDb('Primary keys for a login that can only read (PostgreSQL integration)', () => {
+  jest.setTimeout(60000);
+  const driver = new PostgreSQLDriver();
+  const reader = `sma_keys_reader_${randomBytes(6).toString('hex')}`;
+  const readerPassword = randomBytes(24).toString('hex');
+
+  const run = async (sql: string) => {
+    const client = new Client({ ...pg, database });
+    await client.connect();
+    try {
+      await client.query(sql);
+    } finally {
+      await client.end();
+    }
+  };
+
+  const keys = async (user: string, password: string, source: string) => {
+    const [schema, table] = source.split('.');
+    const params = { host: pg.host, port: pg.port, username: user, password, databaseName: database, useSsl: false };
+    const columns = await driver.listColumns(params, database!, schema, table);
+    return columns.map((c) => [c.name, c.isPrimaryKey]);
+  };
+
+  beforeAll(async () => {
+    await run(SETUP_KEYS);
+    await run(`CREATE ROLE ${reader} LOGIN PASSWORD '${readerPassword}';
+      GRANT USAGE ON SCHEMA sma_keys_a, sma_keys_b TO ${reader};
+      GRANT SELECT ON ALL TABLES IN SCHEMA sma_keys_a, sma_keys_b TO ${reader};`);
+  });
+
+  // Runs also when a test or the setup failed; the grants go with the schemas.
+  afterAll(async () => {
+    await run(`${DROP_KEYS} DROP ROLE IF EXISTS ${reader};`);
+  });
+
+  it.each(EXPECTED_KEYS)('reports %s to the read-only login as to the owner', async (_case, source, expected) => {
+    expect(await keys(reader, readerPassword, source)).toEqual(expected);
+    expect(await keys(pg.user, pg.password, source)).toEqual(expected);
   });
 });
