@@ -13,10 +13,11 @@ import { DoctorRunService } from './doctor-run.service';
 import { DoctorScheduleService } from './doctor-schedule.service';
 import { DoctorScheduleTask } from './doctor-schedule.task';
 import { DoctorTriggerService } from './doctor-trigger.service';
+import { GraphCountReader } from './graph-count-reader.service';
 
 /**
- * The Ontology Doctor (epic #565). It reads an ontology, its semantic model
- * and the catalog of the warehouse, and writes only its own reports.
+ * The Ontology Doctor (epic #565). It reads an ontology, its semantic model,
+ * its graph and the catalog of the warehouse, and writes only its own reports.
  * OntologiesModule gives it the read service of the business layer. What it
  * checks after a change reaches it as events, so no module imports this one.
  */
@@ -25,6 +26,7 @@ import { DoctorTriggerService } from './doctor-trigger.service';
   controllers: [DoctorController],
   providers: [
     CatalogReader,
+    GraphCountReader,
     DoctorInputsService,
     DoctorPipeline,
     DoctorRunService,

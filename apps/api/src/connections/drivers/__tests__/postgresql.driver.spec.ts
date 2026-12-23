@@ -258,3 +258,33 @@ describe('PostgreSQLSession', () => {
     expect(await session.isAlive()).toBe(false);
   });
 });
+
+describe('PostgreSQLDriver when the login fails', () => {
+  const refused = new Error('client password must be a string');
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockConnect.mockRejectedValue(refused);
+  });
+
+  it.each<[string, (driver: PostgreSQLDriver) => Promise<unknown>]>([
+    ['a listing', (driver) => driver.listDatabases(params)],
+    ['a session', (driver) => driver.openSession(params)],
+  ])('ends the client of %s, so no half-open login stays on the server', async (_label, call) => {
+    mockEnd.mockResolvedValue(undefined);
+
+    await expect(call(new PostgreSQLDriver())).rejects.toBe(refused);
+
+    expect(mockEnd).toHaveBeenCalledTimes(1);
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => Promise<void>]>([
+    ['does not finish', () => new Promise<void>(() => undefined)],
+    ['fails', () => Promise.reject(new Error('socket closed'))],
+  ])('still reports the login error when ending the client %s', async (_label, end) => {
+    mockEnd.mockImplementation(end);
+
+    await expect(new PostgreSQLDriver().listDatabases(params)).rejects.toBe(refused);
+  });
+});

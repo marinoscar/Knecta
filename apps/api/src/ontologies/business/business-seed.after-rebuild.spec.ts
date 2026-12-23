@@ -1,0 +1,39 @@
+import { Logger } from '@nestjs/common';
+import type { PrismaService } from '../../prisma/prisma.service';
+import type { BusinessOntologyService } from './business-ontology.service';
+import type { BusinessOntologyReadService } from './business-ontology-read.service';
+import type { BusinessProjectionService } from './business-projection.service';
+import { BusinessSeedService } from './business-seed.service';
+
+/** A rebuild re-projects an ontology without concepts too, so that nodes left behind are removed (#586). */
+describe('BusinessSeedService.afterRebuild without concepts', () => {
+  const layer = { concepts: [], mappings: [], ontology: { semanticModel: null } };
+
+  function setup(refresh: jest.Mock) {
+    const reader = { loadLayer: jest.fn().mockResolvedValue(layer) };
+    return new BusinessSeedService(
+      {} as PrismaService,
+      {} as BusinessOntologyService,
+      reader as unknown as BusinessOntologyReadService,
+      { refresh } as unknown as BusinessProjectionService,
+    );
+  }
+
+  it('refreshes the whole projection', async () => {
+    const refresh = jest.fn().mockResolvedValue(null);
+
+    const report = await setup(refresh).afterRebuild('onto-1');
+
+    expect(report).toEqual({ checked: true, concepts: 0, mappings: 0, gaps: [] });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveBeenCalledWith('onto-1');
+  });
+
+  it('still reports when the refresh fails', async () => {
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const refresh = jest.fn().mockRejectedValue(new Error('down'));
+
+    await expect(setup(refresh).afterRebuild('onto-1')).resolves.toMatchObject({ checked: true, concepts: 0 });
+    error.mockRestore();
+  });
+});

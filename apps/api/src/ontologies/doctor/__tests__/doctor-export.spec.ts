@@ -592,7 +592,7 @@ describe('a diagnosis of the fixture, exported (OD.12 redaction)', () => {
       verifiedQueries: [{ ...input.verifiedQueries[0], hasValidationError: false }],
       elements: [],
     };
-    const pipeline = new DoctorPipeline({ load: async () => inputs } as never, catalogReader(warehouse).reader);
+    const pipeline = new DoctorPipeline({ load: async () => inputs } as never, catalogReader(warehouse).reader, { read: async () => { throw new Error('the graph is out of date and is not read'); } } as never);
     const ctx = pipeline.createContext({
       run: { id: run().id, ontologyId: ONTOLOGY.id, tier: 'quick', trigger: 'manual' },
       settings: { renameSuggestion: { enabled: true } } as never,
