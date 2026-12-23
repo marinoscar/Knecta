@@ -23,6 +23,7 @@ import { DiscoveryService } from '../src/discovery/discovery.service';
 import { AgentService } from '../src/semantic-models/agent/agent.service';
 import { stubLlm } from '../src/semantic-models/agent/__tests__/helpers/generation-stubs';
 import { validateOssieDocument } from '../src/semantic-models/agent/osi/ossie-schema-validator';
+import { readKnectaExtension } from '../src/semantic-models/agent/osi/knecta-extensions';
 import { MetricRecheckService } from '../src/semantic-models/elements/metric-recheck.service';
 import { createRegenerationRunSchema } from '../src/semantic-models/dto/create-regeneration-run.dto';
 import { SemanticModelRegenerationService } from '../src/semantic-models/regeneration/regeneration.service';
@@ -189,12 +190,17 @@ describeSourcesPg('Generation over two PostgreSQL databases (integration, #644, 
     it('proves each relationship in its own database', async () => {
       const where = new Set(calls.proof.map(([connectionId, database]) => `${connectionId} ${database}`));
       expect(where).toEqual(new Set([`${connA} ${DB_A}`, `${connB} ${DB_B}`]));
-      expect(definition(result.model).relationships.map((r: any) => [r.from, r.to]).sort()).toEqual([
+      // Those between the two databases are compared on sampled keys, and too small here to prove (#645)
+      const between = definition(result.model).relationships.filter((r: any) => readKnectaExtension(r).cross_source === true);
+      const inside = definition(result.model).relationships.filter((r: any) => !between.includes(r));
+      expect(inside.map((r: any) => [r.from, r.to]).sort()).toEqual([
         ['orders', 'customers'],
         ['shop_orders', 'shop_customers'],
       ]);
       const rows = await prisma.semanticModelElement.findMany({ where: { semanticModelId: result.model!.id, kind: 'relationship' } });
-      expect(rows.map((r) => r.checkStatus)).toEqual(['passed', 'passed']);
+      const statusOf = (r: any) => rows.find((row) => row.key === r.name)!;
+      expect(inside.map((r: any) => statusOf(r).checkStatus)).toEqual(['passed', 'passed']);
+      for (const r of between) expect(statusOf(r)).toMatchObject({ checkStatus: 'inconclusive', reasonCode: 'sample_too_small' });
     });
 
     it('keeps the cross-source metric unchecked and runs only the two others, each in its database', async () => {
