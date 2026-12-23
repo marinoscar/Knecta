@@ -54,7 +54,7 @@ export function doctorFixtures({ ago }) {
       code: 'relationship_orphan_rows', severity: 'degraded', layer: 'semantic_model', concepts: ['Order', 'Customer'],
       carriedFromRunId: 'dr-full', carriedFromCheckedAt: ago(60 * 24 * 3),
       subject: { kind: 'relationship', key: 'orders_to_customers' },
-      evidence: { orphanRows: 1240, percentage: 4 },
+      evidence: { orphanRows: 1240, orphanPercent: 4 },
       affects: { relationships: ['orders_to_customers'] },
       treatment: treatment('review_relationship', { relationship: 'orders_to_customers' }),
     }),
@@ -107,14 +107,15 @@ export function doctorFixtures({ ago }) {
     layers: run.layers.map((l) => ({ ...l, status: 'ok', openFindings: countsOf([]) })),
   };
 
-  // Nothing found, and one layer only partly examined.
+  // Nothing found, one layer only partly examined, and the model changed since the last full examination.
   const partialRun = {
     ...healthyRun, id: 'dr-4', verdict: 'needs_attention',
-    layers: healthyRun.layers.map((l) => (l.layer === 'warehouse' ? { ...l, status: 'inconclusive', notes: ['schemas_not_listed:1', 'types_not_compared:12'] } : l)),
+    layers: healthyRun.layers.map((l) => (l.layer === 'warehouse' ? { ...l, status: 'inconclusive', notes: ['schemas_not_listed:1', 'types_not_compared:12'] } : l.layer === 'semantic_model' ? { ...l, notes: ['full_results_stale'] } : l)),
   };
 
   const overview = (o = {}) => ({ enabled: true, latest: null, previousFailure: null, live: null, nextRunAt: null, ...o });
   const live = { runId: 'dr-3', tier: 'quick', trigger: 'manual', status: 'running', progress: { stage: 'semantic_model', done: 3, total: 6 }, startedAt: ago(0) };
+  const liveFull = { ...live, runId: 'dr-5', tier: 'full', progress: { stage: 'proving_relationships', done: 12, total: 40 }, startedAt: ago(2) };
   const never = overview();
 
   /** Answers the Doctor's routes from one state of the tab; undefined for any other request. */
@@ -151,6 +152,7 @@ export function doctorFixtures({ ago }) {
     partial: respond(overview({ latest: partialRun })),
     healthy: respond(overview({ latest: healthyRun })),
     running: respond(overview({ latest: run, live })),
+    runningFull: respond(overview({ latest: run, live: liveFull })),
     failed: respond(overview({ previousFailure: { runId: 'dr-0', errorCode: 'timeout', finishedAt: ago(20) } })),
     disabled: respond(overview({ enabled: false, latest: run })),
   };
