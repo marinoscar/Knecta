@@ -41,6 +41,16 @@ export interface DoctorInputs {
   elements: DoctorElementRow[];
 }
 
+/** What PostgreSQL says the graph should hold, read next to the graph itself. */
+export interface DoctorGraphState {
+  status: string;
+  sourceModelHash: string | null;
+  model: unknown;
+  projectionStale: boolean;
+  /** Rows of `ontology_concepts` and `ontology_concept_relationships`, by the label of their nodes. */
+  business: { Concept: number; ConceptRelationship: number };
+}
+
 /** The input of `buildDependencyIndex`. */
 export function dependencyInputOf(inputs: DoctorInputs): DependencyInput {
   return {
@@ -63,6 +73,35 @@ export class DoctorInputsService {
     private readonly prisma: PrismaService,
     private readonly business: BusinessOntologyReadService,
   ) {}
+
+  /**
+   * Read again after `load` for the graph check (OD.18, #586): the catalog read
+   * between the two takes long enough for a concept edit or a rebuild. Throws
+   * 404 when the ontology does not exist.
+   */
+  async loadGraphState(ontologyId: string): Promise<DoctorGraphState> {
+    const [row, concepts, relationships] = await this.prisma.$transaction([
+      this.prisma.ontology.findUnique({
+        where: { id: ontologyId },
+        select: {
+          status: true,
+          sourceModelHash: true,
+          semanticModel: { select: { model: true } },
+          businessModel: { select: { projectionStale: true } },
+        },
+      }),
+      this.prisma.ontologyConcept.count({ where: { ontologyId } }),
+      this.prisma.ontologyConceptRelationship.count({ where: { ontologyId } }),
+    ]);
+    if (!row) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    return {
+      status: row.status,
+      sourceModelHash: row.sourceModelHash,
+      model: row.semanticModel.model,
+      projectionStale: row.businessModel?.projectionStale ?? false,
+      business: { Concept: concepts, ConceptRelationship: relationships },
+    };
+  }
 
   /** Throws 404 when the ontology does not exist. */
   async load(ontologyId: string): Promise<DoctorInputs> {

@@ -1,10 +1,12 @@
-import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { checkMetric, createValidatedMetricDryRunner } from '../agent/metrics/metric-checks';
+import { announceModelChange } from '../semantic-model-events';
 import { ElementProposal, extractElements, replaceElementFragment, splitChildKey } from './element-document';
 import { fragmentAfterMetricCheck, metricCheckContext, metricProposalFromFragment, otherFormulas, rowAfterMetricCheck } from './metric-recheck';
 import { recheckedElement } from './recheck-response';
@@ -34,6 +36,7 @@ export class MetricRecheckService {
     private readonly prisma: PrismaService,
     private readonly discovery: DiscoveryService,
     private readonly systemSettings: SystemSettingsService,
+    @Optional() private readonly events?: EventEmitter2,
   ) {}
 
   /** Whether this element of this model is a metric. */
@@ -99,6 +102,7 @@ export class MetricRecheckService {
       });
     });
     const newVersion = version + 1;
+    announceModelChange(this.events, semanticModelId, userId);
 
     await this.prisma.auditEvent.create({
       data: {

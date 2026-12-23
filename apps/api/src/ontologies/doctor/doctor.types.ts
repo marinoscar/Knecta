@@ -132,7 +132,8 @@ export type DoctorSubjectKind =
  * table = its source string; dataset, relationship, concept = the name; metric =
  * the name, or `dataset::name` when it is declared on a dataset;
  * column = `dataset.column`; field = `dataset.field`; verified query = its id;
- * ontology = `ontology`. Build one with `doctorSubject`.
+ * ontology = `ontology`, or for the graph check `graph` (not readable),
+ * `graph:physical` and `graph:business` (one finding per part). Build one with `doctorSubject`.
  */
 export interface DoctorSubject {
   kind: DoctorSubjectKind;

@@ -7,9 +7,10 @@
  */
 import type { DoctorFinding, TreatmentOption } from '../../../services/ontologyDoctor';
 import { addTablesLink, regenerateLink } from '../../semantic-models/regeneration/regenerationLinks';
+import { FULL_EXAMINATION_AVAILABLE, needsFullExamination } from './doctorFeatures';
 import { joinNames, metricName, paramList, paramText } from './findingText';
 
-export type DoctorAction = 'rebuild_ontology' | 'refresh_value_index' | 'rerun_checkup';
+export type DoctorAction = 'rebuild_ontology' | 'refresh_value_index' | 'rerun_checkup' | 'full_examination';
 
 export type TreatmentButton =
   | { kind: 'link'; label: string; to: string }
@@ -48,11 +49,11 @@ export function doctorPath(ontologyId: string, params: Record<string, string | n
 }
 
 /** A metric or relationship in the semantic model's review tab, with its panel open. */
-const elementPath = (modelId: string, tab: 'metrics' | 'relationships', key: string) =>
+export const elementPath = (modelId: string, tab: 'metrics' | 'relationships', key: string) =>
   `/semantic-models/${modelId}/${tab}?element=${encodeURIComponent(key)}`;
 
 /** A dataset, or one of its fields, in the Datasets tab. */
-function datasetPath(modelId: string, dataset: string | null, field: string | null): string {
+export function datasetPath(modelId: string, dataset: string | null, field: string | null): string {
   if (!dataset) return `/semantic-models/${modelId}/datasets`;
   const q = new URLSearchParams({ dataset });
   if (field) q.set('field', field.startsWith(`${dataset}.`) ? field : `${dataset}.${field}`);
@@ -73,7 +74,8 @@ export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding,
 
   switch (option.action) {
     case 'remap_field':
-      // Until the remap dialog exists (OD.16) the finding's page explains it, and links to the field.
+      // The one place that decides what a remap button does. Until the remap dialog exists (OD.16) the
+      // finding's page explains the change, and its button links to the field.
       return ctx.onFindingPage
         ? needs('semantic_models:write', { kind: 'link', label: 'Open the field', to: datasetPath(modelId, dataset, field) })
         : free({ kind: 'link', label: 'See impact and treatment', to: doctorPath(ontologyId, { severity: ctx.severity, finding: finding.id }) });
@@ -106,10 +108,11 @@ export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding,
       return needs('semantic_models:generate', { kind: 'link', label: tables.length === 1 ? 'Add the new table' : 'Add the new tables', to: addTablesLink(modelId, tables) });
     }
     case 'review_relationship': {
-      const key = paramText(option, 'relationship') ?? (subject.kind === 'relationship' ? subject.key : finding.affects.relationships[0]?.key);
+      const affected = finding.affects.relationships;
+      const key = paramText(option, 'relationship') ?? (subject.kind === 'relationship' ? subject.key : affected.length === 1 ? affected[0].key : null);
       return needs('semantic_models:write', {
         kind: 'link',
-        label: 'Review relationship',
+        label: key ? 'Review relationship' : 'Open the relationships',
         to: key ? elementPath(modelId, 'relationships', key) : `/semantic-models/${modelId}/relationships`,
       });
     }
@@ -140,6 +143,10 @@ export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding,
     case 'open_model_validation':
       return needs('semantic_models:write', { kind: 'link', label: 'Open the semantic model', to: `/semantic-models/${modelId}` });
     case 'rerun_checkup':
+      // A quick check-up repeats what only the full examination tests, so it is not offered for it.
+      if (needsFullExamination(finding.code)) {
+        return FULL_EXAMINATION_AVAILABLE ? needs('ontologies:write', { kind: 'action', label: 'Run full examination', action: 'full_examination' }) : free(null);
+      }
       return needs('ontologies:write', { kind: 'action', label: 'Run check-up', action: 'rerun_checkup' });
     default:
       return free(null);

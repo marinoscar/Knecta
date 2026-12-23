@@ -971,6 +971,12 @@ const systemSettings = {
   agents: {},
   // Semantic models card (SMQ.21, #484): the domain suggestion, as the API defaults it.
   semanticModel: { domains: { enabled: true, max: 12 } },
+  // Ontology Doctor card (OD.13, #581), as the API defaults it.
+  ontologyDoctor: {
+    enabled: true, schedule: { enabled: true, quickTimeUtc: '06:00', fullWeekday: 0, fullTimeUtc: '02:00' }, quick: { timeoutSeconds: 120 },
+    full: { timeoutSeconds: 900, maxRelationships: 200, maxMetrics: 200, maxVerifiedQueries: 200, concurrency: 2, orphanWarnPercent: 1 },
+    retention: { runsPerOntology: 200 }, renameSuggestion: { enabled: true },
+  },
   // Deep research card (DRD.1, #447): a few limits changed from the defaults.
   dataAgent: {
     research: { maxSubQuestions: 6, maxQueries: 24, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 420, maxParallel: 3, budgetUsd: 1.5, intermediateRowCap: 10000 },
@@ -1968,16 +1974,30 @@ const SHOTS = [
   { name: 'ontology-review-form', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: reviewRespond(answerReview), action: (p) => openReviewForm(p) },
   { name: 'ontology-review-form-end', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: reviewRespond(answerReview), action: async (p) => { await openReviewForm(p); await p.getByLabel('Keep the AI traces of this answer').evaluate((el) => el.closest('.MuiDialogContent-root').scrollTo({ top: 99999 })); await p.waitForTimeout(400); } },
   { name: 'ontology-review-causes', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: reviewRespond(answerReview), action: async (p) => { await openReviewForm(p); await p.getByRole('combobox', { name: /what went wrong/i }).click(); await p.waitForTimeout(500); } },
-  // OD.8 (#576, mocks 01 and 04 of docs/ux/mocks/ontology-doctor/): the Doctor tab with findings, one finding with its
-  // other options, and the tab's other states.
+  // OD.8 (#576, mocks 01 and 04 of docs/ux/mocks/ontology-doctor/): the Doctor tab with findings and in its other
+  // states.
   { name: 'ontology-doctor', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
-  { name: 'ontology-doctor-finding', path: '/ontologies/o-1?section=doctor&finding=f-1', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
+  // OD.9 (#577, mock 02): one finding with its impact and treatment steps: a rename, a removed table with a long list
+  // of fields, a table that could not be read, and an address whose finding is gone.
+  { name: 'ontology-doctor-finding', path: '/ontologies/o-1?section=doctor&finding=f-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
+  { name: 'ontology-doctor-finding-table', path: '/ontologies/o-1?section=doctor&finding=f-3', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
+  { name: 'ontology-doctor-finding-unreadable', path: '/ontologies/o-1?section=doctor&finding=f-6', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
+  { name: 'ontology-doctor-finding-missing', path: '/ontologies/o-1?section=doctor&finding=f-99', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.diagnosis, mock: (m, p) => (/\/findings\/f-99$/.test(p) ? { status: 404, json: { message: 'Finding not found' } } : undefined) },
+  // OD.12 (#580): the export menu of the diagnosis, and the Export section with its sample open.
+  { name: 'ontology-doctor-export-menu', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.diagnosis, action: async (p) => { const b = p.getByRole('button', { name: 'Export report' }); await b.evaluate((el) => el.scrollIntoView({ block: 'center' })); await b.click(); await p.waitForTimeout(400); } },
+  { name: 'ontology-doctor-export', path: '/ontologies/o-1?section=doctor&view=export', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis, action: async (p) => { await p.getByRole('button', { name: 'Sample of the JSON' }).click(); await p.waitForTimeout(400); } },
   { name: 'ontology-doctor-healthy', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.healthy },
   { name: 'ontology-doctor-partial', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.partial },
   { name: 'ontology-doctor-first-run', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.respondNever },
   { name: 'ontology-doctor-running', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.running },
   { name: 'ontology-doctor-failed', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.failed },
   { name: 'ontology-doctor-disabled', path: '/ontologies/o-1?section=doctor', viewports: ['desktop'], modes: ['dark'], settle: 1200, respond: DOCTOR.disabled },
+  // OD.13 (#581, mock 03): the schedule in a time zone behind UTC; read-only for a reader; the Doctor switched off.
+  { name: 'ontology-doctor-schedule', path: '/ontologies/o-1?section=doctor&view=schedule', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, timezoneId: 'America/Costa_Rica', respond: DOCTOR.diagnosis },
+  {
+    name: 'ontology-doctor-schedule-readonly', path: '/ontologies/o-1?section=doctor&view=schedule', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, timezoneId: 'America/Costa_Rica',
+    respond: (m, p) => (/\/auth\/me$/.test(p) ? { ...me, id: 'u-8', email: 'lucia.fernandez@example.com', displayName: 'Lucía Fernández', roles: [{ name: 'viewer' }], permissions: ['ontologies:read', 'user_settings:read'], isSuperAdmin: false } : DOCTOR.disabled(m, p)),
+  },
   { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'w900', 'w1024', 'desktop'], modes: ['light'], action: askStreamingQuestion },
   { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['dark'], action: askStreamingQuestion },
   // DA5.2 (#472): the activity line while the agent works, its log open, a slow model call
@@ -2017,6 +2037,7 @@ const SHOTS = [
   { name: 'admin-llm-providers', path: '/admin/settings/llm-providers', viewports: ['desktop'], modes: ['light'] },
   // Deep research card and the research phases in Agent configuration (DRD.1, #447).
   { name: 'admin-semantic-models', path: '/admin/settings/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  { name: 'admin-ontology-doctor', path: '/admin/settings/ontology-doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, timezoneId: 'America/Costa_Rica' },
   { name: 'admin-deep-research', path: '/admin/settings/deep-research', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   // DA5.2 (#472): the Live activity section of the Agent configuration page.
   { name: 'admin-agents-live-activity', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Live activity' }).evaluate((el) => el.scrollIntoView({ block: 'start' })); await p.waitForTimeout(400); } },
@@ -2094,7 +2115,7 @@ try {
   for (const shot of SHOTS.filter((s) => only.length === 0 || only.includes(s.name))) {
     for (const vp of shot.viewports) {
       for (const mode of shot.modes) {
-        const context = await browser.newContext({ viewport: VIEWPORTS[vp], deviceScaleFactor: 2, colorScheme: mode, isMobile: vp === 'phone', hasTouch: vp === 'phone' });
+        const context = await browser.newContext({ viewport: VIEWPORTS[vp], deviceScaleFactor: 2, colorScheme: mode, isMobile: vp === 'phone', hasTouch: vp === 'phone', timezoneId: shot.timezoneId });
         // Each shot has its own context, so what is seeded here never reaches another shot.
         await context.addInitScript(([m, chatListHidden]) => {
           localStorage.setItem('theme_mode', m);

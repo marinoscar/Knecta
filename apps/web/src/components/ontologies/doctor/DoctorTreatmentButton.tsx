@@ -20,7 +20,13 @@ export function DoctorTreatmentButton({
   onAction,
   actionsDisabled,
   onNotify,
-}: DoctorTreatmentHandlers & { option: TreatmentOption; finding: DoctorFinding }) {
+  primary = false,
+}: DoctorTreatmentHandlers & {
+  option: TreatmentOption;
+  finding: DoctorFinding;
+  /** The first step of a treatment on the finding's page. */
+  primary?: boolean;
+}) {
   const { button, missing } = treatmentTarget(option, finding, context);
   if (missing) {
     return (
@@ -36,11 +42,12 @@ export function DoctorTreatmentButton({
       await navigator.clipboard.writeText(text);
       onNotify('Copied to the clipboard', 'success');
     } catch {
-      // No clipboard (a page served without HTTPS): show the text, so it can still be taken over.
-      onNotify(`The clipboard is not available. The text is: ${text}`, 'error');
+      // No clipboard (a page served without HTTPS). A template can be shown; a statement with the role filled in
+      // names a login of the warehouse, which is never put on the screen.
+      onNotify(text.includes('<role>') ? `The clipboard is not available. The text is: ${text}` : 'The clipboard is not available. Copying needs a page served over HTTPS.', 'error');
     }
   };
-  const look = { variant: 'outlined' as const, sx: { minHeight: 44, maxWidth: '100%', overflowWrap: 'anywhere' } };
+  const look = { variant: primary ? ('contained' as const) : ('outlined' as const), disableElevation: true, sx: { minHeight: 44, maxWidth: '100%', overflowWrap: 'anywhere' } };
 
   if (button.kind === 'link') {
     return (

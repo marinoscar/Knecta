@@ -4,7 +4,9 @@
  * recommended treatment, and the words for layers, stages, notes and error
  * codes. Pure functions of codes, names and counts. Of the evidence only the
  * keys named here are read (names, type names, reason codes and counts), so a
- * value that slipped into another key is never printed.
+ * value that slipped into another key is never printed. The finding page adds
+ * the steps of the treatment (`treatmentSteps.ts`) and the change and impact
+ * (`findingImpact.ts`).
  */
 import type {
   DoctorAffects,
@@ -18,6 +20,7 @@ import type {
   TreatmentOption,
 } from '../../../services/ontologyDoctor';
 import { DOCTOR_SEVERITIES } from '../../../services/ontologyDoctor';
+import { needsFullExamination } from './doctorFeatures';
 
 export interface FindingText {
   title: string;
@@ -52,12 +55,12 @@ function words(code: string): string {
 
 const isCode = (s: unknown): s is string => typeof s === 'string' && /^[a-z][a-z0-9_]*$/.test(s);
 
-function evidenceNumber(e: DoctorEvidence, ...keys: string[]): number | null {
+export function evidenceNumber(e: DoctorEvidence, ...keys: string[]): number | null {
   for (const k of keys) if (typeof e[k] === 'number' && Number.isFinite(e[k])) return e[k] as number;
   return null;
 }
 
-function evidenceText(e: DoctorEvidence, ...keys: string[]): string | null {
+export function evidenceText(e: DoctorEvidence, ...keys: string[]): string | null {
   for (const k of keys) if (typeof e[k] === 'string' && e[k] !== '') return e[k] as string;
   return null;
 }
@@ -398,6 +401,9 @@ export function affectsText(f: Pick<DoctorFinding, 'affects' | 'severity' | 'sub
   return `${parts.join(', ')}${f.severity === 'inconclusive' ? ' (not checked)' : ''}`;
 }
 
+/** "Sales domain"; a domain that already says so is left as it is. */
+export const domainText = (domain: string) => (/\bdomain$/i.test(domain) ? domain : `${domain} domain`);
+
 // ---------------------------------------------------------------- treatment
 
 type TreatmentText = (option: TreatmentOption, f: FindingTextInput) => string;
@@ -448,7 +454,7 @@ const TREATMENT: Record<TreatmentAction, TreatmentText> = {
     }`,
   test_connection: () => 'Test the connection and correct its settings, then run the check-up again.',
   open_model_validation: () => 'Open the semantic model and choose “Validate against Ossie” to see each problem.',
-  rerun_checkup: () => 'Run the check-up again.',
+  rerun_checkup: (_, f) => (needsFullExamination(f.code) ? 'Run the full examination again.' : 'Run the check-up again.'),
   none: () => 'No treatment is needed.',
 };
 
