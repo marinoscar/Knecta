@@ -17,6 +17,7 @@
 import { ConsoleLogger, Logger } from '@nestjs/common';
 import Ajv2020 from 'ajv/dist/2020';
 import addFormats from 'ajv-formats';
+import { randomBytes } from 'crypto';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import request from 'supertest';
@@ -38,7 +39,7 @@ const DB = process.env.SMC_SOURCES_DB || `od_648_sources_${process.pid}`;
 const OPS_DB = `${DB}_ops`;
 const SHOP_ROLE = `od648_shop_${process.pid}`;
 const OPS_ROLE = `od648_ops_${process.pid}`;
-const PASSWORD = 'od-648-reader';
+const PASSWORD = randomBytes(16).toString('hex');
 /** A value of the warehouse, a word of a statement and a host: none may be written down. */
 const VALUE = 'Lucía Hernández';
 const SQL_MARK = 'od648_sqlmark';
