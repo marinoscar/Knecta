@@ -43,7 +43,9 @@ export const seedBusinessSchema = z.preprocess((v) => v ?? {}, z.object({
   /**
    * `initial` (default): seed an ontology that has no business model (409 when
    * one exists). `add_missing`: add concepts only for datasets that no
-   * concept maps to. `fill_domains` (SMQ.20): give concepts without a domain
+   * concept maps to; a dataset whose concept exists without a mapping gets
+   * no second concept and is reported as `unmapped_concept` (#510).
+   * `fill_domains` (SMQ.20): give concepts without a domain
    * the domain of their one mapped dataset; nothing else changes.
    * `map_unmapped` (#508): give entity concepts that have no mapping the
    * mapping the seed produces for them; nothing else changes.

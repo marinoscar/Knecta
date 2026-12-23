@@ -212,6 +212,49 @@ describe('Business seed (Integration)', () => {
       expect(ret.body.data.links.map((l: any) => l.concepts)).toEqual([['Order']]);
       expect(store.concepts.find((c) => c.name === 'Return')).toMatchObject({ origin: 'seeded', reviewStatus: 'draft' });
     });
+    it('add_missing adds no second concept for a dataset whose concept has no mapping (#510)', async () => {
+      const contributor = await createMockContributorUser(context);
+      const created = await createOntology(contributor.accessToken);
+      const auth = authHeader(contributor.accessToken);
+      const base = `/api/ontologies/${created.id}/business`;
+      // Product and Customer lose their mapping; every other dataset stays mapped.
+      await request(server()).put(`${base}/concepts/Product/mapping`).set(auth).send({}).expect(200);
+      await request(server()).put(`${base}/concepts/Customer/mapping`).set(auth).send({}).expect(200);
+      const concepts = JSON.stringify(store.concepts.map(({ updatedAt, ...c }) => c));
+      const mappings = store.mappings.length;
+      const version = store.models[0].version;
+
+      const res = await request(server()).post(`${base}/seed`).set(auth).send({ mode: 'add_missing' }).expect(201);
+
+      expect(res.body.data).toMatchObject({ mode: 'add_missing', added: [], warnings: [], layerVersion: version });
+      const outcomes = res.body.data.datasets as Array<{ dataset: string; skipped?: string }>;
+      expect(outcomes.filter((d) => d.skipped === 'unmapped_concept')).toEqual([
+        { dataset: 'products', concept: 'Product', mapped: false, skipped: 'unmapped_concept' },
+        { dataset: 'customers', concept: 'Customer', mapped: false, skipped: 'unmapped_concept' },
+      ]);
+      expect(outcomes.filter((d) => d.skipped === 'already_mapped')).toHaveLength(11);
+      // Nothing was written: no Product2, no new mapping, same layer version.
+      expect(JSON.stringify(store.concepts.map(({ updatedAt, ...c }) => c))).toBe(concepts);
+      expect(store.mappings).toHaveLength(mappings);
+      expect(store.models[0].version).toBe(version);
+
+      // A dataset that has neither a mapping nor a concept is still seeded beside them.
+      const def = currentModel.semantic_model[0];
+      def.datasets.push({
+        name: 'returns',
+        source: 'knecta_bench.returns',
+        label: 'returns',
+        primary_key: ['return_id'],
+        fields: [{ name: 'return_id', expression: { dialects: [] } }, { name: 'product_id', expression: { dialects: [] } }],
+      });
+      def.relationships.push({ name: 'returns_to_products', from: 'returns', to: 'products', from_columns: ['product_id'], to_columns: ['product_id'] });
+      const again = await request(server()).post(`${base}/seed`).set(auth).send({ mode: 'add_missing' }).expect(201);
+      expect(again.body.data.added.sort()).toEqual(['Return', 'ReturnId', 'ReturnProductId']);
+      expect(again.body.data.datasets.filter((d: any) => d.skipped === 'unmapped_concept').map((d: any) => d.concept)).toEqual(['Product', 'Customer']);
+      expect(store.concepts.filter((c) => c.name.startsWith('Product') && c.type === 'entity').map((c) => c.name).sort()).toEqual(['Product', 'ProductPromotion']);
+      const ret = await request(server()).get(`${base}/concepts/Return`).set(auth).expect(200);
+      expect(ret.body.data.links.map((l: any) => l.concepts)).toEqual([['Product']]);
+    });
   });
 
   describe('POST /business/seed mode map_unmapped (#508)', () => {

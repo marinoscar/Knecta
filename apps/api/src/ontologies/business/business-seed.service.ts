@@ -59,7 +59,7 @@ export interface SeedOutcome {
   mode: SeedMode;
   /** Concepts added (entity and value types). */
   added: string[];
-  /** Per dataset of the semantic model: the seeded concept, or why it was skipped. */
+  /** Per dataset of the semantic model: the seeded concept, or why it was skipped (`already_mapped`, `unmapped_concept`). */
   datasets: SeedDatasetOutcome[];
   /** Warnings of the validator on the stored result. */
   warnings: BusinessProblem[];
@@ -127,7 +127,10 @@ export class BusinessSeedService {
    * Seed an ontology's business layer from its semantic model.
    * `initial`: 409 when a business model exists. `add_missing`: adds concepts
    * only for datasets that no stored mapping references (a full seed when no
-   * model exists yet). 400 when the semantic model has no data.
+   * model exists yet), and none for a dataset whose concept exists without a
+   * mapping (#510): `datasets` reports it as `skipped: "unmapped_concept"`
+   * with the stored concept, for `map_unmapped` to repair. 400 when the
+   * semantic model has no data.
    */
   async seedOntology(ontologyId: string, mode: SeedMode, userId: string | null): Promise<SeedOutcome> {
     const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
@@ -149,7 +152,7 @@ export class BusinessSeedService {
       ...(addMissing ? { existing: { concepts: layer.document.concepts, mappings: layer.mappings } } : {}),
     });
     if (addMissing && seed.ontology.concepts.length === 0) {
-      // Every dataset is mapped already: nothing to write.
+      // Every dataset is mapped or has its concept already: nothing to write, the outcomes say which.
       return { mode, added: [], datasets: seed.datasets, warnings: [], layerVersion: layer.model?.version ?? 0 };
     }
     const result = await this.writer.seed(

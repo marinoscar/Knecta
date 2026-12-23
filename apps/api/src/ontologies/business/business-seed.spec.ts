@@ -472,7 +472,14 @@ describe('business seed: keys without a primary key (#508)', () => {
       mapped: true,
       skipped: 'already_mapped',
     });
-    expect(again.datasets.filter((d) => !d.skipped).map((d) => d.dataset)).toEqual(['empty_table']);
+    // The concept of the dataset without fields exists and can have no mapping: no second one (#510).
+    expect(again.datasets.find((d) => d.dataset === 'empty_table')).toEqual({
+      dataset: 'empty_table',
+      concept: 'EmptyTable',
+      mapped: false,
+      skipped: 'unmapped_concept',
+    });
+    expect(again.ontology.concepts).toEqual([]);
   });
 });
 
@@ -608,5 +615,115 @@ describe('planMappingRepair (#508)', () => {
       semanticModel,
     });
     expect(problems.filter((p) => p.severity === 'error')).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #510: add_missing never adds a second concept beside one that has no mapping
+// ---------------------------------------------------------------------------
+
+describe('add_missing with stored concepts that have no mapping (#510)', () => {
+  /** The layer as the seed before #508 left a keyless model: concepts and links, no identify_by, no mapping. */
+  const unmappedConcepts = (): ConceptDocument[] =>
+    seedModel(keylessModel()).ontology.concepts.map((c) => {
+      const { identify_by: _key, ...document } = JSON.parse(JSON.stringify(c)) as ConceptDocument;
+      for (const r of document.relationships ?? []) r.multiplicity = 'ManyToOne';
+      return document;
+    });
+  const addMissing = (concepts: ConceptDocument[], mappings: ConceptMapping[], semanticModel: unknown = keylessModel()) =>
+    seedBusinessModel({ semanticModel, ontologyName: 'AW', existing: { concepts, mappings } });
+  const belongsTo = (entity: string, fresh: ReturnType<typeof seedModel>) => {
+    const doc = concept(fresh.ontology.concepts, entity);
+    return new Set([entity, ...(doc.relationships ?? []).flatMap((r) => (r.roles ?? []).map((role) => role.concept))]);
+  };
+
+  it('adds nothing when every dataset has its concept, mapped or not, and names each stored concept', () => {
+    const seed = addMissing(unmappedConcepts(), []);
+
+    expect(seed.ontology.concepts).toEqual([]);
+    expect(seed.mapping.concept_mappings).toEqual([]);
+    expect(seed.datasets).toEqual([
+      { dataset: 'product', concept: 'Product', mapped: false, skipped: 'unmapped_concept' },
+      { dataset: 'address', concept: 'Address', mapped: false, skipped: 'unmapped_concept' },
+      { dataset: 'salesperson', concept: 'Salesperson', mapped: false, skipped: 'unmapped_concept' },
+      { dataset: 'salesorderdetail', concept: 'Salesorderdetail', mapped: false, skipped: 'unmapped_concept' },
+      { dataset: 'salesterritoryhistory', concept: 'Salesterritoryhistory', mapped: false, skipped: 'unmapped_concept' },
+      { dataset: 'empty_table', concept: 'EmptyTable', mapped: false, skipped: 'unmapped_concept' },
+    ]);
+  });
+
+  it('tells a mapped dataset, an unmapped concept and a missing dataset apart, and seeds only the last', () => {
+    const fresh = seedModel(keylessModel());
+    // Stored: Product with its mapping, Address without one, nothing for salesorderdetail.
+    const gone = belongsTo('Salesorderdetail', fresh);
+    gone.delete('Product');
+    const stored = unmappedConcepts().filter((c) => !gone.has(c.name));
+    const mappings = fresh.mapping.concept_mappings.filter((m) => m.concept === 'Product');
+
+    const seed = addMissing(stored, mappings);
+
+    const outcome = (name: string) => seed.datasets.find((d) => d.dataset === name);
+    expect(outcome('product')).toEqual({ dataset: 'product', mapped: true, skipped: 'already_mapped' });
+    expect(outcome('address')).toEqual({ dataset: 'address', concept: 'Address', mapped: false, skipped: 'unmapped_concept' });
+    expect(outcome('salesorderdetail')).toEqual({ dataset: 'salesorderdetail', concept: 'Salesorderdetail', mapped: true, keySource: 'row' });
+
+    // Only the missing dataset's concept and value types, under the names of a first seed.
+    const names = seed.ontology.concepts.map((c) => c.name);
+    expect(names).toEqual(['Salesorderdetail', 'SalesorderdetailSalesorderid', 'SalesorderdetailProductid', 'SalesorderdetailOrderqty']);
+    expect(names.some((n) => /\d$/.test(n))).toBe(false);
+    expect(seed.mapping.concept_mappings.map((m) => m.concept)).toEqual(['Salesorderdetail']);
+    expect(seed.mapping.concept_mappings[0]).toEqual(fresh.mapping.concept_mappings.find((m) => m.concept === 'Salesorderdetail'));
+
+    // The stored layer with the additions is valid.
+    const { problems } = validateBusinessModel({
+      ontology: { name: 'AW', concepts: [...stored, ...seed.ontology.concepts] },
+      mapping: { ...seed.mapping, concept_mappings: [...mappings, ...seed.mapping.concept_mappings] },
+      semanticModel: keylessModel(),
+    });
+    expect(problems.filter((p) => p.severity === 'error')).toEqual([]);
+  });
+
+  it('links a seeded concept to the stored concept without a mapping, by its stored name', () => {
+    const fresh = seedModel(keylessModel());
+    const gone = belongsTo('Salesorderdetail', fresh);
+    gone.delete('Product');
+    const stored = unmappedConcepts().filter((c) => !gone.has(c.name));
+
+    const seed = addMissing(stored, []);
+
+    expect(seed.datasets.find((d) => d.dataset === 'product')!.skipped).toBe('unmapped_concept');
+    const detail = concept(seed.ontology.concepts, 'Salesorderdetail');
+    expect(detail.relationships!.find((r) => r.name === 'salesorderdetail_to_product')!.roles).toEqual([{ concept: 'Product' }]);
+    expect(seed.ontology.concepts.map((c) => c.name)).not.toContain('Product');
+    expect(seed.ontology.concepts.map((c) => c.name)).not.toContain('Product2');
+    const { problems } = validateBusinessModel({
+      ontology: { name: 'AW', concepts: [...stored, ...seed.ontology.concepts] },
+      mapping: seed.mapping,
+      semanticModel: keylessModel(),
+    });
+    expect(problems.filter((p) => p.severity === 'error')).toEqual([]);
+  });
+
+  it('pairs by the name of a first seed: a renamed unmapped concept does not stand for its dataset', () => {
+    const stored = unmappedConcepts().map((c) => (c.name === 'Address' ? { ...c, name: 'Location' } : c));
+
+    const seed = addMissing(stored, []);
+
+    expect(seed.datasets.find((d) => d.dataset === 'address')).toMatchObject({ concept: 'Address', mapped: true, keySource: 'unique_key' });
+    expect(seed.ontology.concepts.filter((c) => c.type === 'EntityType').map((c) => c.name)).toEqual(['Address']);
+  });
+
+  it('a value type or a mapped concept of the same name does not stand for the dataset', () => {
+    const semanticModel = { semantic_model: [{ name: 'm', datasets: [dataset('things', ['id'], { primary_key: ['id'] })] }] };
+    const valueType: ConceptDocument = { name: 'Thing', type: 'ValueType', extends: ['String'] };
+
+    const seed = addMissing([valueType], [], semanticModel);
+
+    expect(seed.datasets).toEqual([{ dataset: 'things', concept: 'Things', mapped: true, keySource: 'primary_key' }]);
+  });
+
+  it('is deterministic', () => {
+    const run = () => JSON.stringify(addMissing(unmappedConcepts().filter((c) => !c.name.startsWith('Address')), []));
+    expect(run()).toBe(run());
   });
 });
