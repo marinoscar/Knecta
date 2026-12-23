@@ -472,7 +472,7 @@ The step runs in generation and regeneration with several sources. It is skipped
 
 Only the key columns are read, and for the decoy check other columns of the target, which return a count only. Every statement is built in code, has a `LIMIT`, passes `validateReadOnly` and takes the driver's read-only path, with 60 s per statement. Key values are never stored, logged or audited.
 
-**Coercions**, listed in the evidence: every key is compared as text (`text_cast`); text is trimmed (`trim`) and lower-cased (`case`), and empty text is no key; a number with an empty fraction is written as an integer (`integral_numbers`); the columns of a composite key are joined (`composite_key`). A float with a fraction is `unsupported_type`.
+**Coercions**, listed in the evidence: every key is compared as text (`text_cast`); text is trimmed (`trim`) and lower-cased (`case`), and empty text is no key; a number with an empty fraction is written as an integer (`integral_numbers`); the columns of a composite key are joined (`composite_key`). A float with a fraction is `unsupported_type`. A decimal with a fraction keeps its scale in the key text (`0.50` and `0.5000` do not match).
 
 **Zero-padding hint.** When a proof fails, one side is a number, the other is text and every sampled key is digits, `zeroPaddingMatchRate` gives the match rate with leading zeros removed. It is never applied.
 
@@ -497,8 +497,10 @@ The thresholds are those of the proof inside one source ([Relationship proof](#r
 | Otherwise | `passed` | |
 
 - **Serial numbers.** Two systems number unrelated things 1, 2, 3, so a name is not enough: only a link in the context proves such a pair. The density is the share of the integers between the lowest and highest target key that the column holds.
-- A decoy column can hold dense integers itself, such as a surrogate id. An integer decoy that would fail the proof, and whose share does not beat the density of its own range by 0.2, is left out and counted in `decoys.denseLeftOut`. If none is left, the row for no decoy column applies.
-- **Limits.** The serial-number rule does not cover a target key stored as text digits or as a numeric type without a stated scale. Lower-casing accented letters depends on the database's locale.
+- A target column used as a decoy can be a dense run of integers itself, such as a surrogate id. An integer decoy that would fail the proof, and whose share does not beat the density of its own range by 0.2, is left out and counted in `decoys.denseLeftOut`. If none is left, the row for no decoy column applies.
+- The scale of a decimal column is read from the catalog, because recorded types leave it out. This is one more catalog read, which every Snowflake integer key needs (listed as `NUMBER`).
+- Two connections with the same schema give an `id` to `id` candidate for each pair of same-named tables. One that ends `inconclusive` is kept for review.
+- **Limits.** Digits stored as text and `numeric` keys without a stated scale are not recognised as serial numbers. Lower-casing of accented letters follows the collation of the PostgreSQL column or database ("C" lower-cases ASCII only), so such keys can fail to match but never match wrongly.
 
 A `failed` pair is stored `rejected`, outside the model, with its proposal. A `passed` or `inconclusive` one is in the model as `needs_review`; none is accepted automatically. Cardinality is `one_to_one` when the `from` keys are unique, else `many_to_one`.
 
