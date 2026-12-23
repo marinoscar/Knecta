@@ -339,7 +339,7 @@ const StepSchema = z.object({
   failedStage: strOrNull,
   error: TextOrNull,
   errorInfo: ErrorInfoOrNull,
-  /** The error of the first attempt of a repaired step; null when no repair ran and on messages recorded before DIAG2.2. */
+  /** The error of the first attempt of a repaired step; null when no repair ran and on messages recorded before DIAG2.2. A simple tier repair is a `simple_query` entry of `sqlErrors` instead. */
   firstErrorInfo: ErrorInfoOrNull,
   /** Result shape only: never a row or a cell value. */
   rowCount: numOrNull,
