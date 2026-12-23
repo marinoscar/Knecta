@@ -1,0 +1,147 @@
+/**
+ * From a recommended treatment to the one button that carries it out: a link
+ * to the screen that has the action, an action of this page (rebuild, refresh
+ * the stored values, run the check-up) or a copied text. The Doctor itself
+ * changes nothing: each target keeps its own confirmation and its own
+ * permission, and a reader without that permission gets no button.
+ */
+import type { DoctorFinding, TreatmentOption } from '../../../services/ontologyDoctor';
+import { addTablesLink, regenerateLink } from '../../semantic-models/regeneration/regenerationLinks';
+import { joinNames, metricName, paramList, paramText } from './findingText';
+
+export type DoctorAction = 'rebuild_ontology' | 'refresh_value_index' | 'rerun_checkup';
+
+export type TreatmentButton =
+  | { kind: 'link'; label: string; to: string }
+  | { kind: 'action'; label: string; action: DoctorAction }
+  | { kind: 'copy'; label: string; text: string };
+
+export interface TreatmentTarget {
+  /** null: there is nothing to press, or the reader may not. */
+  button: TreatmentButton | null;
+  /** The permission the reader lacks for it, in words; null when none is missing. */
+  missing: string | null;
+}
+
+export interface TreatmentContext {
+  ontologyId: string;
+  semanticModelId: string;
+  hasPermission: (permission: string) => boolean;
+  /** The severity filter of the list, kept in the address so that Back returns to it. */
+  severity?: string | null;
+  /** On the finding's own page: a link back to it would go nowhere. */
+  onFindingPage?: boolean;
+}
+
+const PERMISSION_WORDS: Record<string, string> = {
+  'semantic_models:write': 'edit semantic models',
+  'semantic_models:generate': 'generate semantic models',
+  'ontologies:write': 'edit ontologies',
+  'connections:test': 'test connections',
+};
+
+/** The address of the Doctor tab, with its state. */
+export function doctorPath(ontologyId: string, params: Record<string, string | null | undefined> = {}): string {
+  const q = new URLSearchParams({ section: 'doctor' });
+  for (const [k, v] of Object.entries(params)) if (v) q.set(k, v);
+  return `/ontologies/${ontologyId}?${q.toString()}`;
+}
+
+/** A metric or relationship in the semantic model's review tab, with its panel open. */
+const elementPath = (modelId: string, tab: 'metrics' | 'relationships', key: string) =>
+  `/semantic-models/${modelId}/${tab}?element=${encodeURIComponent(key)}`;
+
+/** A dataset, or one of its fields, in the Datasets tab. */
+function datasetPath(modelId: string, dataset: string | null, field: string | null): string {
+  if (!dataset) return `/semantic-models/${modelId}/datasets`;
+  const q = new URLSearchParams({ dataset });
+  if (field) q.set('field', field.startsWith(`${dataset}.`) ? field : `${dataset}.${field}`);
+  return `/semantic-models/${modelId}/datasets?${q.toString()}`;
+}
+
+export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding, ctx: TreatmentContext): TreatmentTarget {
+  const { ontologyId, semanticModelId: modelId } = ctx;
+  const { subject } = finding;
+  const needs = (permission: string, button: TreatmentButton): TreatmentTarget =>
+    ctx.hasPermission(permission) ? { button, missing: null } : { button: null, missing: PERMISSION_WORDS[permission] ?? permission };
+  const free = (button: TreatmentButton | null): TreatmentTarget => ({ button, missing: null });
+
+  const dataset = paramText(option, 'dataset') ?? subject.dataset ?? null;
+  // A column subject names the source column, which can differ from the field that reads it.
+  const field = paramText(option, 'field') ?? finding.affects.fields[0]?.key ?? (subject.kind === 'field' ? subject.key : null);
+  const concept = paramText(option, 'concept') ?? (subject.kind === 'concept' ? subject.key : (finding.concepts[0] ?? null));
+
+  switch (option.action) {
+    case 'remap_field':
+      // Until the remap dialog exists (OD.16) the finding's page explains it, and links to the field.
+      return ctx.onFindingPage
+        ? needs('semantic_models:write', { kind: 'link', label: 'Open the field', to: datasetPath(modelId, dataset, field) })
+        : free({ kind: 'link', label: 'See impact and treatment', to: doctorPath(ontologyId, { severity: ctx.severity, finding: finding.id }) });
+    case 'remove_field':
+    case 'edit_field':
+      return needs('semantic_models:write', { kind: 'link', label: 'Open the field', to: datasetPath(modelId, dataset, field) });
+    case 'remove_dataset':
+      return needs('semantic_models:write', { kind: 'link', label: 'Open the dataset', to: datasetPath(modelId, dataset, null) });
+    case 'edit_metric': {
+      const key = paramText(option, 'metric') ?? (subject.kind === 'metric' ? subject.key : finding.affects.metrics[0]?.key);
+      return needs('semantic_models:write', {
+        kind: 'link',
+        label: key ? `Edit ${metricName(key)}` : 'Open the metrics',
+        to: key ? elementPath(modelId, 'metrics', key) : `/semantic-models/${modelId}/metrics`,
+      });
+    }
+    case 'edit_model':
+      return needs('semantic_models:write', { kind: 'link', label: 'Edit the semantic model', to: `/semantic-models/${modelId}/yaml` });
+    case 'regenerate_datasets': {
+      const datasets = paramList(option, 'datasets');
+      const names = datasets.length > 0 ? datasets : dataset ? [dataset] : [];
+      return needs('semantic_models:generate', {
+        kind: 'link',
+        label: names.length > 0 ? `Regenerate ${joinNames(names)}` : 'Open the datasets',
+        to: regenerateLink(modelId, names),
+      });
+    }
+    case 'add_tables': {
+      const tables = paramList(option, 'tables');
+      return needs('semantic_models:generate', { kind: 'link', label: tables.length === 1 ? 'Add the new table' : 'Add the new tables', to: addTablesLink(modelId, tables) });
+    }
+    case 'review_relationship': {
+      const key = paramText(option, 'relationship') ?? (subject.kind === 'relationship' ? subject.key : finding.affects.relationships[0]?.key);
+      return needs('semantic_models:write', {
+        kind: 'link',
+        label: 'Review relationship',
+        to: key ? elementPath(modelId, 'relationships', key) : `/semantic-models/${modelId}/relationships`,
+      });
+    }
+    case 'rebuild_ontology':
+      return needs('ontologies:write', { kind: 'action', label: 'Rebuild ontology', action: 'rebuild_ontology' });
+    case 'open_concept_mapping':
+      return needs('ontologies:write', {
+        kind: 'link',
+        label: 'Open concept mapping',
+        to: concept ? `/ontologies/${ontologyId}?${new URLSearchParams({ concept, tab: 'data' }).toString()}` : `/ontologies/${ontologyId}`,
+      });
+    case 'edit_verified_query':
+    case 'revalidate_verified_query': {
+      const id = paramText(option, 'queryId') ?? paramText(option, 'verifiedQueryId') ?? (subject.kind === 'verified_query' ? subject.key : null);
+      const edit = option.action === 'edit_verified_query';
+      const q = new URLSearchParams({ section: 'verified', ...(id ? { query: id, ...(edit ? { edit: '1' } : {}) } : {}) });
+      return needs('ontologies:write', { kind: 'link', label: edit ? 'Edit verified query' : 'Open verified query', to: `/ontologies/${ontologyId}?${q.toString()}` });
+    }
+    case 'refresh_value_index':
+      return needs('ontologies:write', { kind: 'action', label: 'Refresh stored values', action: 'refresh_value_index' });
+    case 'grant_read_access': {
+      const text = paramText(option, 'statement');
+      // A data lake has no GRANT: the text is then a sentence for its administrator.
+      return free(text ? { kind: 'copy', label: /^\s*grant\s/i.test(text) ? 'Copy the grant statement' : 'Copy the request', text } : null);
+    }
+    case 'test_connection':
+      return needs('connections:test', { kind: 'link', label: 'Open connections', to: '/connections' });
+    case 'open_model_validation':
+      return needs('semantic_models:write', { kind: 'link', label: 'Open the semantic model', to: `/semantic-models/${modelId}` });
+    case 'rerun_checkup':
+      return needs('ontologies:write', { kind: 'action', label: 'Run check-up', action: 'rerun_checkup' });
+    default:
+      return free(null);
+  }
+}
