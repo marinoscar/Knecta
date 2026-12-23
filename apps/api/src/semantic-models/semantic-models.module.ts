@@ -24,6 +24,8 @@ import { GenerationContextController } from './context/generation-context.contro
 import { GenerationContextService } from './context/generation-context.service';
 import { SuggestionsController } from './suggestions/suggestions.controller';
 import { SuggestionsService } from './suggestions/suggestions.service';
+import { DraftsController } from './drafts/drafts.controller';
+import { DraftsService } from './drafts/drafts.service';
 import { AuthoringTablesController } from './authoring-tables/authoring-tables.controller';
 import { AuthoringTablesService } from './authoring-tables/authoring-tables.service';
 import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
@@ -40,6 +42,7 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     SemanticModelDomainsController,
     GenerationContextController,
     SuggestionsController,
+    DraftsController,
     AuthoringTablesController,
   ],
   providers: [
@@ -55,6 +58,7 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     SemanticModelDomainsService,
     GenerationContextService,
     SuggestionsService,
+    DraftsService,
     AuthoringTablesService,
     TimeFlagFixService,
   ],
