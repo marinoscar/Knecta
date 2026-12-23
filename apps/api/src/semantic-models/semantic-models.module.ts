@@ -37,6 +37,7 @@ import { AuthoringTablesService } from './authoring-tables/authoring-tables.serv
 import { SemanticModelSourcesService } from './sources/semantic-model-sources.service';
 import { DatasetQueryTestController } from './dataset-queries/dataset-query-test.controller';
 import { DatasetQueryTestService } from './dataset-queries/dataset-query-test.service';
+import { DatasetQueryCheckService } from './dataset-queries/dataset-query-check.service';
 import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
 
 @Module({
@@ -76,6 +77,7 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     DraftsService,
     AuthoringTablesService,
     DatasetQueryTestService,
+    DatasetQueryCheckService,
     TimeFlagFixService,
     SemanticModelSourcesService,
   ],
