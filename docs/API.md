@@ -3016,7 +3016,7 @@ All routes are under `/ontologies/{id}/doctor`. Responses use the usual `{ data 
 #### GET /ontologies/{id}/doctor
 **Permission:** `ontologies:read`
 
-**Response (200):** `{ enabled, latest, previousFailure, live }`. `latest` is the latest completed run or `null`. `previousFailure` is `{ runId, errorCode, finishedAt }` when the newest ended run failed, else `null`. `live` is `{ runId, tier, trigger, status, progress, startedAt }` for the queued or running run, else `null`. `progress` is `{ stage, done, total }` or `null` before the first stage; in the warehouse stages of a full examination `done` counts their elements, and `total` is 0 until it is known.
+**Response (200):** `{ enabled, latest, previousFailure, live }`. `latest` is the latest completed run or `null`. `previousFailure` is `{ runId, tier, errorCode, finishedAt }` when the newest ended run failed, else `null`. `live` is `{ runId, tier, trigger, status, progress, startedAt }` for the queued or running run, else `null`. `progress` is `{ stage, done, total }` or `null` before the first stage; in the warehouse stages of a full examination `done` counts their elements, and `total` is 0 until it is known.
 
 #### POST /ontologies/{id}/doctor/runs
 Start a check-up in the background. **Permission:** `ontologies:write`

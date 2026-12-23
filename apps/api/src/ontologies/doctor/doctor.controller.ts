@@ -26,7 +26,7 @@ export class DoctorController {
   @ApiOperation({
     summary: 'The latest check-up of an ontology and the one in progress',
     description:
-      '`{ enabled, latest, previousFailure, live }`. `latest` is the latest completed run; `previousFailure` is set when the newest ended run failed after it; `live` is the queued or running one. Requires ontologies:read.',
+      '`{ enabled, latest, previousFailure, live }`. `latest` is the latest completed run; `previousFailure` (`{ runId, tier, errorCode, finishedAt }`) is set when the newest ended run failed after it; `live` is the queued or running one. Requires ontologies:read.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'The overview' })

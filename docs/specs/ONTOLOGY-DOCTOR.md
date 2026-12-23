@@ -258,6 +258,8 @@ All under `/api/ontologies/:id/doctor`. No new permission: reads need `ontologie
 | `GET /doctor/runs/:runId/findings` | `ontologies:read` |
 | `GET /doctor/runs/:runId/findings/:findingId` | `ontologies:read` |
 
+In the answer of `GET /doctor`, `previousFailure` is `{ runId, tier, errorCode, finishedAt }` when the newest ended run failed, else `null`.
+
 | Error | Status | When |
 |-------|--------|------|
 | `DOCTOR_DISABLED` | 403 | `ontologyDoctor.enabled` is off |

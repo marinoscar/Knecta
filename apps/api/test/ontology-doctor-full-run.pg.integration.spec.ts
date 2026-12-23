@@ -518,6 +518,15 @@ describeDoctorPg('The full examination end to end (OD.10, #578)', () => {
     expect(await prisma.ontologyDoctorFinding.count({ where: { runId: held.id } })).toBe(0);
   });
 
+  it('names the tier of a failed run in the overview', async () => {
+    spy(provider('../src/ontologies/doctor/catalog-reader.service', 'CatalogReader'), 'read').mockRejectedValue(new Error('boom'));
+    for (const tier of ['full', 'quick'] as const) {
+      const id = await start(tier);
+      await runs.waitForIdle(id);
+      expect((await data('')).previousFailure).toEqual({ runId: id, tier, errorCode: 'internal_error', finishedAt: expect.any(String) });
+    }
+  });
+
   it('reports nothing as failed when the warehouse is lost in the middle of a run, and disables no query', async () => {
     await failedCheck('orders_to_customers');
     const rowsBefore = await untouched();
