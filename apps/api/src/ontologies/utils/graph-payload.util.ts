@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import * as yaml from 'js-yaml';
 import type { OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import { withKnectaInline } from '../../semantic-models/agent/osi/knecta-extensions';
+import { sourceColumnsOf } from '../../semantic-models/elements/source-columns';
 import {
   ONTOLOGY_GRAPH_VERSION,
   expressionsByDialect,
@@ -147,13 +148,18 @@ export function buildGraphPayload(model: unknown): GraphPayload {
   const relationships = (definition.relationships || []).map((r) => withKnectaInline(r, 'relationship'));
   const relationshipEdges: GraphRelationshipRow[] = [];
 
+  // Every reader of the edge joins on these names in SQL, so they are source
+  // columns; the document names fields, which differ once one is remapped (#584)
+  const joinColumns = (dataset: string, columns: unknown) =>
+    JSON.stringify(sourceColumnsOf(datasets.find((d) => d.name === dataset), asStringArray(columns)));
+
   for (const rel of relationships) {
     relationshipEdges.push({
       name: rel.name || '',
       fromDataset: rel.from || '',
       toDataset: rel.to || '',
-      fromColumns: JSON.stringify(rel.from_columns || []),
-      toColumns: JSON.stringify(rel.to_columns || []),
+      fromColumns: joinColumns(rel.from, rel.from_columns),
+      toColumns: joinColumns(rel.to, rel.to_columns),
       yaml: yaml.dump(rel, YAML_OPTIONS),
       from: rel.from || '',
       to: rel.to || '',

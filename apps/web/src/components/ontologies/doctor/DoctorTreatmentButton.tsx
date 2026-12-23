@@ -1,12 +1,16 @@
 import { Button, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import type { DoctorFinding, TreatmentOption } from '../../../services/ontologyDoctor';
-import { treatmentTarget, type DoctorAction, type TreatmentContext } from './treatmentLinks';
+import { treatmentTarget, type DoctorAction, type RemapRequest, type TreatmentContext } from './treatmentLinks';
 
 export interface DoctorTreatmentHandlers {
   context: TreatmentContext;
   /** Rebuild, refresh the stored values, or run the check-up. */
   onAction: (action: DoctorAction) => void;
+  /** Open the remap dialog for a field. */
+  onRemap: (request: RemapRequest) => void;
+  /** The field of a remap is being looked up: its buttons wait. */
+  remapPending: boolean;
   /** An action of this page is running: its buttons wait. */
   actionsDisabled: boolean;
   onNotify: (message: string, severity: 'success' | 'error') => void;
@@ -18,6 +22,8 @@ export function DoctorTreatmentButton({
   finding,
   context,
   onAction,
+  onRemap,
+  remapPending,
   actionsDisabled,
   onNotify,
   primary = false,
@@ -52,6 +58,14 @@ export function DoctorTreatmentButton({
   if (button.kind === 'link') {
     return (
       <Button {...look} component={RouterLink} to={button.to}>
+        {button.label}
+      </Button>
+    );
+  }
+  if (button.kind === 'remap') {
+    const { remap } = button;
+    return (
+      <Button {...look} disabled={remapPending} onClick={() => onRemap(remap)}>
         {button.label}
       </Button>
     );

@@ -21,6 +21,7 @@ import type { OntologyDoctorState } from '../../../hooks/useOntologyDoctor';
 import { useDoctorFindings } from '../../../hooks/useDoctorFindings';
 import { DOCTOR_SEVERITIES, type DoctorCounts, type DoctorRunSummary, type DoctorTier } from '../../../services/ontologyDoctor';
 import { CardSkeleton, EmptyState, ErrorBanner, useConfirm } from '../../../ui';
+import { RemapFieldDialog } from '../../semantic-models/RemapFieldDialog';
 import { DoctorAcknowledgedGroup } from './DoctorAcknowledgedGroup';
 import { DoctorExportButton } from './DoctorExportButton';
 import { DoctorExportSection } from './DoctorExportSection';
@@ -37,6 +38,7 @@ import type { DoctorTreatmentHandlers } from './DoctorTreatmentButton';
 import { DoctorVerdictCard } from './DoctorVerdictCard';
 import { runErrorText } from './findingText';
 import { doctorPath, type DoctorAction } from './treatmentLinks';
+import { useRemapTreatment } from './useRemapTreatment';
 
 export interface DoctorPanelProps {
   ontologyId: string;
@@ -195,9 +197,13 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
     else if (action === 'refresh_value_index') void refreshValues();
     else run(action === 'full_examination' ? 'full' : 'quick');
   };
+  // The dialog lives here, not on the finding, so that it stays open when the finding is read again.
+  const remap = useRemapTreatment({ modelId: semanticModelId, onError: (message) => onNotify(message, 'error') });
   const handlers: DoctorTreatmentHandlers = {
     context: { ontologyId, semanticModelId, hasPermission, severity: parseSeverity(params.get('severity')) },
     onAction,
+    onRemap: remap.start,
+    remapPending: remap.pending,
     actionsDisabled: running || rebuilding || refreshingValues,
     onNotify,
   };
@@ -288,6 +294,20 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
           onNotify={onNotify}
         />
       ) : null}
+      {remap.target && (
+        <RemapFieldDialog
+          open
+          modelId={semanticModelId}
+          elementId={remap.target.elementId}
+          fieldLabel={remap.target.fieldKey}
+          currentColumn={remap.target.column}
+          suggestedColumn={remap.target.toColumn}
+          onClose={remap.close}
+          // The dialog stays open with what is left to do. The finding is the last check-up's and does not change.
+          onApplied={() => undefined}
+          onRunCheckup={canRun && !running && !rebuilding ? () => run('quick') : undefined}
+        />
+      )}
     </Box>
   );
 }

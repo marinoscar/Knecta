@@ -36,7 +36,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { Close as CloseIcon } from '@mui/icons-material';
+import { Close as CloseIcon, SwapHoriz as RemapIcon } from '@mui/icons-material';
 import { ApiError, getSemanticModel, updateSemanticModel, validateSemanticModel } from '../../../services/api';
 import { STALE_VERSION_MESSAGE, isStaleVersion, reviewElement, writeErrorMessage, type ModelElement } from '../../../services/semanticModelElements';
 import { YamlCodeEditor, useConfirm } from '../../../ui';
@@ -74,6 +74,8 @@ export interface FieldPanelProps {
   onClose: () => void;
   /** Unsaved changes in the form or the YAML. */
   onDirtyChange: (dirty: boolean) => void;
+  /** OD.16: change the column the field reads; absent for a computed field and without write permission. */
+  onRemap?: () => void;
   /** The heading's id, for the drawer's accessible name. */
   headingId?: string;
 }
@@ -127,7 +129,7 @@ function EvidenceBox({ field, fragment }: { field: ModelElement; fragment: Recor
   );
 }
 
-export function FieldPanel({ modelId, document, modelVersion, field, canWrite, onSaved, onReload, onClose, onDirtyChange, headingId }: FieldPanelProps) {
+export function FieldPanel({ modelId, document, modelVersion, field, canWrite, onSaved, onReload, onClose, onDirtyChange, onRemap, headingId }: FieldPanelProps) {
   const confirm = useConfirm();
   const fragment = useMemo(() => findField(document, field.key), [document, field.key]);
   const stored = useMemo(() => fieldValues(fragment), [fragment]);
@@ -429,6 +431,11 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
             helperText={!readOnly && expressionMissing ? 'A field needs an expression' : 'SQL over the columns of the dataset'}
             InputProps={{ ...inputProps, sx: { fontFamily: 'monospace' } }}
           />
+          {onRemap && (
+            <Button startIcon={<RemapIcon aria-hidden />} onClick={onRemap} sx={{ alignSelf: 'flex-start', minHeight: 44, mt: -1 }}>
+              Change source column
+            </Button>
+          )}
           <PanelField
             label={
               <Box component="span" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>

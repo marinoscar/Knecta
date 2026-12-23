@@ -2089,6 +2089,32 @@ The same `POST .../elements/:elementId/recheck` also takes a metric (datasets an
 - A recorded `dry_run_failed` is lifted only by a dry run that ran: when it could not run, or an earlier check failed, the row stays `dry_run_failed` (evidence `earlierDryRunFailed: true`).
 - Audit `semantic_model.metric_rechecked`: ids, key, check status, reason code, dry-run outcome, ms, `formulaChanged`, `documentChanged`, model version. Logs and audit never hold the formula, SQL, a value or a warehouse error.
 
+### Point a field at another column (OD.16, #584)
+
+`POST /semantic-models/:id/elements/:elementId/remap` (`semantic_models:write`, `If-Match`), body `{ toColumn, dryRun? }`. It follows a column that was renamed in the warehouse without generating the dataset again. Code: `elements/field-remap.ts` (pure: the new document), `elements/source-columns.ts` (pure: field name to source column), `field-remap.service.ts` / `.controller.ts`, and `ontologies/field-dependents.ts` (read-only: what depends on the field in every ontology of the model).
+
+**Checks.** The live columns of the table are read first (names and types only, never a value). When they cannot be read the answer is 503 `CATALOG_UNAVAILABLE` and nothing is written. The column must exist (409 `COLUMN_NOT_FOUND`), no other field of the dataset may use it (409 `COLUMN_IN_USE`), and its type must fit the stored one (422 `TYPE_INCOMPATIBLE`). A computed field is refused (400 `COMPUTED_FIELD`): its expression is edited instead.
+
+**What changes.** One transaction, one step of `modelVersion`:
+
+- The field: every dialect that is a plain column gets the new name, and `data_type` and `is_primary_key` come from the live column. The name, label, description, synonyms and `review_status` stay; the row is marked edited. A name is quoted only when the engine would read it as another name (a space, a reserved word, a letter case it folds). `is_time` changes only when the type changed. `sample_data` is dropped when the old column still exists, because the field then reads another column and not a renamed one.
+- Relationships, `primary_key`, `unique_keys` and concept mappings name the *field*, so they follow and their text does not change.
+- Metrics: a formula goes to the warehouse as it is written, so it names the *column*. It is rewritten in all its dialects, or in none when the meaning is not certain; the metric is then left as it is and returned with `needsEdit: true`. This is the case for: a formula Knecta cannot parse that holds the old column's name as a word, or the field's name together with its dataset or table; a bare column in a metric of the model; two fields that read the old column; a table shared by several datasets and named by the table; a bare date word (`month`) that is also the column's name; a field name that is also the name of a live column; a new name that Knecta could not read back.
+- Every dependent relationship and metric, rewritten or not, goes back to `check_status: not_checked` with evidence `{ fieldRemapped: true }`. Run its check again.
+
+**What does not change.** These are listed or left, never rewritten:
+
+- Computed fields that use the field (`dependents.fields`).
+- Verified queries, which hold literal SQL. `unread: true` marks one whose SQL could not be read with certainty and holds the old column's name.
+- Rejected elements and regenerated versions waiting for a decision keep the old column. Check them when you accept or apply one.
+- The graph of an ontology built from the model, until the ontology is rebuilt.
+
+**Field name and column name.** After a remap a field and its column can have different names. Whatever turns the document into SQL reads the column: the relationship proof, the metric checks and the `fromColumns` / `toColumns` of the ontology graph (`sourceColumnsOf`, `withSourceColumns`). A model whose fields are named like their columns gives the same result as before.
+
+**Dry run.** `dryRun: true` returns the same response and writes nothing. `If-Match` is then optional, but a stale one is still 409.
+
+**Audit** `semantic_model.field_remapped`: model and element ids, dataset, field, the two column names and the model version. Logs hold ids, names and counts. Neither holds a formula, SQL or a question.
+
 **Review and repair evidence (SMQ.9).** At generation, an element with a verifier finding gets `evidence.review` (`{ source, kind, message, status, pass }`, the short message only, never the suggested fix) and a repaired or refused repair gets `evidence.repair` (`{ applied, fields, reason, notAppliedFields }`: property names and reason codes, never the new text; `notAppliedFields` names the refused properties of an edit that was otherwise applied). An element with an open finding (not an informational one) is `needs_review`, and takes the reason code `review_<kind>` when it has none (a check reason such as `no_better_than_chance` is kept). Code: `elements/review-elements.ts`.
 
 Endpoints: see `docs/API.md`, "Element review". Tests: `elements/__tests__/` and `apps/api/test/semantic-model-elements*.integration.spec.ts`.

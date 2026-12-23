@@ -1014,7 +1014,7 @@ export class SemanticModelElementsService {
    * it is stored (422 MODEL_INVALID or OSSIE_SCHEMA_INVALID); returns the
    * normalized copy to store.
    */
-  private checkForStore(semanticModelId: string, doc: unknown, what: string): CheckedOssieDocument {
+  checkForStore(semanticModelId: string, doc: unknown, what: string): CheckedOssieDocument {
     const copy = JSON.parse(JSON.stringify(doc));
     const validation = validateAndFixModel(copy);
     if (!validation.isValid) {

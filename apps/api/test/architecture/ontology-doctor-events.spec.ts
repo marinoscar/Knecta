@@ -7,7 +7,10 @@ import { join, relative } from 'path';
  * semantic-models/ or ontologies/ (outside ontologies/doctor/) imports
  * ontologies/doctor. Outside it, AppModule registers it, and home reads which
  * ontologies need treatment (OD.14, #582) through its read service.
+ * One exception: `field-dependents.ts` (OD.16, #584) uses the dependency index,
+ * a pure function that knows neither a run nor a finding.
  */
+const ALLOWED: Readonly<Record<string, string>> = { 'ontologies/field-dependents.ts': 'ontologies/doctor/dependency-index' };
 const SRC = join(__dirname, '..', '..', 'src');
 const DOCTOR = 'ontologies/doctor/';
 
@@ -32,7 +35,7 @@ function importsDoctor({ path, text }: SourceFile): boolean {
   return specifiers.some((specifier) => {
     if (!specifier.startsWith('.') && !specifier.startsWith('@/')) return false;
     const target = specifier.startsWith('@/') ? specifier.slice(2) : join(path, '..', specifier).replace(/\\/g, '/');
-    return `${target}/`.startsWith(DOCTOR);
+    return `${target}/`.startsWith(DOCTOR) && ALLOWED[path] !== target;
   });
 }
 
@@ -59,8 +62,10 @@ describe('a change reaches the Doctor as an event only (architecture)', () => {
         { path: 'ontologies/ontologies.service.ts', text: "import { DoctorTriggerService } from './doctor/doctor-trigger.service';" },
         { path: 'semantic-models/elements/x.service.ts', text: "import { X } from '../../ontologies/doctor/doctor-run.service';" },
         { path: 'semantic-models/x.module.ts', text: "const m = await import('../ontologies/doctor/ontology-doctor.module');" },
+        { path: 'ontologies/other.ts', text: "import { buildDependencyIndex } from './doctor/dependency-index';" },
+        { path: 'ontologies/field-dependents.ts', text: "import { buildDependencyIndex } from './doctor/dependency-index';" },
         { path: 'ontologies/fine.ts', text: "import { X } from './doctor-free'; // the doctor listens" },
       ]),
-    ).toEqual(['ontologies/ontologies.service.ts', 'semantic-models/elements/x.service.ts', 'semantic-models/x.module.ts']);
+    ).toEqual(['ontologies/ontologies.service.ts', 'semantic-models/elements/x.service.ts', 'semantic-models/x.module.ts', 'ontologies/other.ts']);
   });
 });

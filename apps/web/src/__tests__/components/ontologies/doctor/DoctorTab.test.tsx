@@ -576,6 +576,73 @@ describe('Doctor tab: the tab, its badge and its addresses', () => {
     expect(await verdict()).toBeInTheDocument();
   });
 
+  describe('the remap treatment', () => {
+    const remapped = {
+      modelVersion: 4, field: { elementId: 'el-1', key: 'orders.amount', dataset: 'orders', name: 'amount' }, from: 'amt', to: 'total', typeFrom: 'numeric', typeTo: 'numeric', typeChange: 'compatible',
+      dependents: { relationships: [], metrics: [], fields: [], concepts: [], conceptCount: 0, verifiedQueries: [], verifiedQueryCount: 0 },
+    };
+    const element = { id: 'el-1', kind: 'field', key: 'orders.amount', name: 'amount' };
+    let elements: unknown[];
+    let applied: unknown[];
+
+    beforeEach(() => {
+      elements = [{ ...element, id: 'el-0', key: 'orders.amount_net' }, element];
+      applied = [];
+      const detail = finding({
+        id: 'b',
+        code: 'column_removed',
+        subject: { kind: 'column', key: 'orders.amt', dataset: 'orders', field: 'amt' },
+        treatment: { action: 'remap_field', params: { dataset: 'orders', field: 'amount', toColumn: 'total' }, alternatives: [] },
+      });
+      const document = { semantic_model: [{ name: 'm', datasets: [{ name: 'orders', source: 'db.public.orders', fields: [{ name: 'amount', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'amt' }] } }] }] }] };
+      server.use(
+        http.get('*/api/ontologies/:id/doctor/runs/:runId/findings/:findingId', () => HttpResponse.json({ data: { ...detail, folded: [], domain: null, resolved: { verifiedQueries: [], concepts: [] } } })),
+        http.get('*/api/semantic-models/:id/elements', () => HttpResponse.json({ data: { items: elements, total: elements.length, page: 1, pageSize: 100, totalPages: 1, modelVersion: 3 } })),
+        http.get('*/api/semantic-models/:id/elements/el-1', () => HttpResponse.json({ data: { ...element, fragment: null } })),
+        http.get('*/api/semantic-models/:id', () => HttpResponse.json({ data: { id: 'sm-1', connectionId: 'c-1', databaseName: 'db', model: document, modelVersion: 3 } })),
+        http.get('*/api/connections/c-1/databases/db/schemas/public/tables/orders/columns', () => HttpResponse.json({ data: [{ name: 'total', dataType: 'numeric' }] })),
+        http.post('*/api/semantic-models/:id/elements/el-1/remap', async ({ request }) => {
+          const body = (await request.json()) as { dryRun?: boolean };
+          if (!body.dryRun) applied.push(body);
+          return HttpResponse.json({ data: remapped });
+        }),
+      );
+    });
+    const open = () => renderTab('/ontologies/onto-1?section=doctor&finding=b');
+
+    it('opens the dialog on the suggested column, stays after the change, and starts a quick check-up', async () => {
+      const { user } = open();
+      await user.click(await screen.findByRole('button', { name: 'Review and apply remap' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Change source column' });
+      expect(await within(dialog).findByRole('combobox', { name: 'New column' })).toHaveTextContent('total');
+      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Apply' })).toBeEnabled());
+      expect(applied).toEqual([]);
+      await user.click(within(dialog).getByRole('button', { name: 'Apply' }));
+      const done = await screen.findByRole('dialog', { name: 'Source column changed' });
+      expect(applied).toEqual([{ toColumn: 'total' }]);
+      expect(done).toHaveTextContent('Rebuild the ontology');
+      await user.click(within(done).getByRole('button', { name: 'Run a check-up' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      await waitFor(() => expect(posted).toEqual([{ tier: 'quick' }]));
+    });
+
+    it('says when the field is gone, and opens nothing', async () => {
+      elements = [{ ...element, id: 'el-0', key: 'orders.amount_net' }];
+      const { user } = open();
+      await user.click(await screen.findByRole('button', { name: 'Review and apply remap' }));
+      expect(await screen.findByText('The field orders.amount is not in this model any more')).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('says who can do it without semantic_models:write', async () => {
+      denied = ['semantic_models:write'];
+      open();
+      const steps = await screen.findByRole('region', { name: 'Recommended treatment' });
+      expect(steps).toHaveTextContent('This needs someone who may edit semantic models.');
+      expect(within(steps).queryByRole('button', { name: 'Review and apply remap' })).not.toBeInTheDocument();
+    });
+  });
+
   it('keeps the severity filter in the link to a finding', async () => {
     serveFindings([finding({ id: 'r', treatment: { action: 'remap_field', params: {}, alternatives: [] } })]);
     renderTab('/ontologies/onto-1?section=doctor&severity=breaking');

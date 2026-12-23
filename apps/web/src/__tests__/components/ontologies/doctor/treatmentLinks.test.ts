@@ -78,14 +78,38 @@ describe('treatmentTarget', () => {
     }
   });
 
-  it('links to the field from the finding page for a remap, with the write permission', () => {
+  it('opens the remap dialog from the finding page, with the write permission', () => {
     const on = ctx({ onFindingPage: true });
-    expect(treatmentTarget({ action: 'remap_field', params: { field: 'amount' } }, column, on).button).toEqual({
+    expect(treatmentTarget({ action: 'remap_field', params: { dataset: 'orders', field: 'amount', toColumn: 'total' } }, column, on).button).toEqual({
+      kind: 'remap',
+      label: 'Review and apply remap',
+      remap: { fieldKey: 'orders.amount', column: 'amt', toColumn: 'total' },
+    });
+    // Two fields cannot be pointed at the same column.
+    expect(treatmentTarget({ action: 'remap_field', params: { dataset: 'orders', fields: ['amount', 'net'], toColumn: 'total' } }, column, on).button).toEqual({
       kind: 'link',
-      label: 'Open the field',
-      to: '/semantic-models/sm-1/datasets?dataset=orders&field=orders.amount',
+      label: 'Open the dataset',
+      to: '/semantic-models/sm-1/datasets?dataset=orders',
     });
     expect(treatmentTarget({ action: 'remap_field', params: {} }, column, { ...on, hasPermission: () => false }).missing).toBe('edit semantic models');
+  });
+
+  it('never opens the remap dialog from a past check-up: its button leads to the field', () => {
+    const option = { action: 'remap_field' as const, params: { dataset: 'orders', field: 'amount', toColumn: 'total' } };
+    const past = ctx({ onFindingPage: true, runId: 'run-0' });
+    expect(treatmentTarget(option, column, past)).toEqual({
+      button: { kind: 'link', label: 'Open the field', to: '/semantic-models/sm-1/datasets?dataset=orders&field=orders.amount' },
+      missing: null,
+    });
+    expect(treatmentTarget(option, column, { ...past, hasPermission: () => false })).toEqual({ button: null, missing: 'edit semantic models' });
+  });
+
+  it('keeps the past check-up and the filter in "See impact and treatment"', () => {
+    expect(treatmentTarget({ action: 'remap_field', params: {} }, column, ctx({ runId: 'run-0', severity: 'breaking' })).button).toEqual({
+      kind: 'link',
+      label: 'See impact and treatment',
+      to: '/ontologies/onto-1?section=doctor&severity=breaking&run=run-0&finding=f-9',
+    });
   });
 
   it('labels a data lake request as a request, and shows no button without a statement', () => {
