@@ -80,6 +80,7 @@ A note is `code` or `code:<count>`, never a sentence or a name. A new note that 
 |------|-------|---------|----------------------------|
 | `schemas_not_listed:<n>` | warehouse | Schemas whose tables could not be listed; new tables there are unknown | yes |
 | `dataset_without_table:<n>` | warehouse | Datasets whose source is not a `schema.table` name | yes |
+| `datasets_in_other_source:<n>` | warehouse | Datasets that are not in the source that is read, or whose source cannot be told | yes |
 | `types_not_compared:<n>` | warehouse | Fields with no stored type; a type change is not checked | yes |
 | `computed_fields_not_compared:<n>` | semantic_model | Computed fields whose table or a column could not be read | yes |
 | `full_results_stale` | semantic_model | Quick check-up: the model changed since the last full examination, so its results were not kept. They held no known failure | no |
@@ -118,6 +119,8 @@ The treatment is `{ action, params, alternatives }`. `treatments.ts` (`buildTrea
 The stored statement always has the placeholder `<role>`, never a user or role name. The findings routes replace it only for a caller with `connections:read`, from the connection as it is now: its user name on PostgreSQL, `options.role` on Snowflake, where a user is not a role. The placeholder stays when that name is not set. The result is not stored or logged.
 
 ### Warehouse
+
+The catalog is read from the semantic model's first source only (reading each source is #648). A dataset of another source, one whose source cannot be told, or one whose `schema.table` is in two databases of a source and not in the one that is read, is not looked up ([Dataset source](SEMANTIC-MODELS.md#dataset-source-639)). It gets no warehouse finding, neither removed nor healthy: the layer has the note `datasets_in_other_source:<n>`, so it is `inconclusive` unless it has issues, and the verdict is `needs_attention` at best. A verified query that reads such a dataset is not compared with the catalog for that table.
 
 | Code | Severity | Subject | Evidence | Treatment |
 |------|----------|---------|----------|-----------|

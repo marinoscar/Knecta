@@ -370,6 +370,43 @@ Two kinds of connection need no test: one made by a data import (Knecta writes i
 
 **Removing a connection.** `DELETE /connections/:id` is refused with 409 `CONNECTION_IN_USE` while a model reads the connection through any source or has a run on it, or while a live run names it anywhere in its `selection`. Ended runs without a model whose first source is the connection are deleted with it. An ended run that names it only further down its `selection` stays. See [DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md).
 
+### Dataset source (#639)
+
+Only `semantic-models/sources/dataset-source.ts` parses or writes a dataset `source`. `apps/api/test/architecture/dataset-source.spec.ts` fails when another file cuts up a `.source` or declares a parser of one; a file that splits some other dotted text is listed there with what it splits.
+
+**Writing.** `source` is `database.schema.table`. A part is bare unless it contains `.` or `"`, starts with a backtick or `[`, or starts or ends with white space. Such a part is in double quotes, with each `"` doubled: `shop.public."order.items"`.
+
+**Reading.**
+
+- A part that **starts** with `"`, a backtick or `[` is quoted: it ends at the matching character, and a doubled closing character is one literal character. A quote character inside a bare part is literal.
+- Three parts are database, schema and table. Two are schema and table, and the database is that of the dataset's source.
+- More than three bare parts (an older name with a dot in it): when the text starts with the database of one of the model's sources, the next part is the schema and the rest is the table.
+- Anything else names no table: one part, an empty part, an unclosed quote, a query (text that starts with `(`, `select` or `with`). It is reported as not checkable, never guessed.
+
+Names keep their letter case and are compared without it.
+
+**Which source a dataset belongs to.** With one source, that one. With several:
+
+1. The Knecta extension value `source_key` of the dataset (`custom_extensions`, `vendor_name: COMMON` in storage, `KNECTA` in the 0.3 export). A key that names no source of the model resolves to none.
+2. Without it, the database in `source`: the source with exactly that database, else the source that covers every database of its connection. None, or more than one, is unresolved.
+
+`source_key` is part of the model hash and of an element's content (another source is another table), and it is never merged into `ai_context`. The connection id, host and credentials never enter the document. Replacing a dataset with a fragment that states no `source_key` keeps the stored one, and so does a regeneration. A dataset added from a table of a model with several sources gets the first source's key.
+
+**Names of new datasets.** The table name; when taken (letter case ignored), `<schema>_<table>`, then `<source_key>_<table>` (when known), then `<schema>_<table>_2`, `_3`, and so on. A dot in a generated name becomes `_`, because element keys join `dataset.field` with a dot. `source` keeps the real name.
+
+**Reads of the first source only, for now.** These read the catalog of the first source, and never look up a dataset of another source (or one whose source cannot be told) in it. Reading each source is #647, and #648 for the Doctor.
+
+| Read | A dataset that is not read |
+|------|----------------------------|
+| Schema drift | `inconclusiveTables`, `reasonCode: other_source` |
+| `elements/check` of a dataset or field | `inconclusive`, `other_source` |
+| Field remap | 503 `CATALOG_UNAVAILABLE`, `details.reason: other_source` |
+| Import and validate source check | `sources.unchecked`, `reason: other_source`; the check is `inconclusive` |
+| `tables/available`, `elements/from-table` | Does not count as a table already in the model |
+| Ontology Doctor | Warehouse note `datasets_in_other_source:<n>` ([ONTOLOGY-DOCTOR.md](ONTOLOGY-DOCTOR.md)) |
+
+Schema drift and the Doctor also leave out a dataset whose `schema.table` is in two databases of one source when it is not in the database that is read.
+
 ---
 
 ## API Endpoints
@@ -552,6 +589,7 @@ Headers: `X-Ossie-Spec-Version`, `X-Ossie-Spec-Status` (`development` for 0.3, `
 
 | 0.1.1 (stored) | 0.3.0.dev0 (export) | Findings |
 |---|---|---|
+| dataset `source` (`database.schema.table`) | `source: { kind: "table", identifier: [database, schema, table] }`, names without quoting; a `source` that names no table stays a string | none |
 | `semantic_model[0]` wrapper | flat root with `version: "0.3.0.dev0"` | `extra_semantic_model_dropped` |
 | `custom_extensions` (data as a JSON string) | `nonportable_extensions` (data as an object); Knecta's entry under `vendor_name: "KNECTA"` | `extension_data_not_json`, `extension_data_not_object` |
 | expression `dialects[ANSI_SQL]` | `expression.sql` only when it passes the portable SQL check; otherwise `nonportable_dialects`, never silently in `sql`. Other dialects go to `nonportable_dialects` unchanged | `expression_not_portable`, `expression_no_ansi_sql`, `expression_missing` |
@@ -638,14 +676,15 @@ POST /api/semantic-models/:id/validate    (semantic_models:write)
 GET  /api/semantic-models/:id/export      (semantic_models:read; audited semantic_model.exported)
 ```
 
-**Code.** `apps/api/src/semantic-models/interchange/`: `import-document.ts` is pure (parse, locate problems, merge, diff, sources) and `semantic-model-interchange.service.ts` reads and writes. Export stays in `SemanticModelsService.exportDocument`; `GET /:id/yaml` delegates to it.
+**Code.** `apps/api/src/semantic-models/interchange/`: `import-document.ts` is pure (parse, locate problems, map sources, merge, diff) and `semantic-model-interchange.service.ts` reads and writes. Export stays in `SemanticModelsService.exportDocument`; `GET /:id/yaml` delegates to it.
 
 **Import pipeline.**
 1. **Parse.** Text is read as YAML with the core schema (a date-like value stays a string) or, with `format: json`, as strict JSON; an object is taken as is. A parse error gives a line and column, never a snippet. A document that expands past 200,000 values (YAML aliases) is refused. A root `version` other than `0.1.1` is refused with `OSSIE_VERSION_UNSUPPORTED`: importing the 0.3 shape is a later decision.
 2. **Check.** The same steps as a PATCH: the structural validator on a copy (auto-fixes recorded in `fixedIssues`), normalization, then the pinned Ossie 0.1.1 schema. Structural messages are turned into JSON Pointers (`Dataset[i].fields[j]` → `/semantic_model/0/datasets/i/fields/j`); every problem carries the element it falls in, so a screen can jump to it.
+   **Map sources** (both modes, before the merge). Each dataset of the imported document goes to a source of the model: by its `source_key`, else by the database its `source` names, both looked up in the request's `sourceMap` (`{ "<database or source_key>": "<source key of the model>" }`, letter case ignored) first. With one source, a database that the stored document already names is that source's, and a dataset with no database and no key goes to it. A dataset that no source covers, or more than one, is 422 `IMPORT_SOURCE_UNMAPPED` with `details.unmapped: [{ dataset, source }]`, on a dry run too (other problems are reported first). `source_key` is rewritten to the model's key: on every dataset of a model with several sources, and with one source only where the document states a key. The text of `source` does not change. A dry run returns `sourceMapping: [{ dataset, sourceKey }]` (#639). The web import dialog sends no `sourceMap` yet (#647).
 3. **Merge** (mode `merge`). The imported document must pass the schema on its own; it is merged into the stored (normalized) document by name and the result must pass both checks. Merge never removes an element: model-level and dataset properties given replace the stored ones and those left out stay; fields, dataset metrics, relationships and model metrics are replaced whole by name; new names are appended in import order.
 4. **Diff.** Per kind (`dataset`, `field`, `relationship`, `metric`) the added, changed and removed element keys, with the same keys and content comparison as the element rows (SMQ.5; Knecta values compared in one shape, key order ignored), plus `modelChanged` (model-level properties) and `documentChanged`.
-5. **Sources.** Each dataset `source` is looked up on the model's connection through the discovery service (catalog listing, read-only, one call per database and schema, at most 20). Missing: warning `SOURCE_NOT_FOUND`. A lookup that cannot run: `inconclusive`, never passed.
+5. **Source check.** Each dataset `source` of the first source is looked up on its connection (others are unchecked with `other_source`, #647) through the discovery service (catalog listing, read-only, one call per database and schema, at most 20). Missing: warning `SOURCE_NOT_FOUND`. A lookup that cannot run: `inconclusive`, never passed.
 6. **Apply** (not on a dry run; `If-Match` required). In one transaction the version is compared and set (409 when another write came first), the document, stats and Ossie columns are stored, and `syncElements` reconciles the rows (origin `imported` for new rows; renames keep their row). Rows of added and changed elements are then reset to `origin: imported`, `needs_review`, `not_checked`, with evidence and decision cleared. A no-op import writes nothing and keeps the version.
 
 **Validate.** Without a body the stored model is checked and its Ossie columns (`spec_*`) are updated; with a document, that document is checked and nothing is stored. The answer separates `ossie` (the schema, with its version) and `knecta` (structural and reference checks and the sources).
@@ -2281,8 +2320,8 @@ The table is split at the first dot and matched ignoring letter case. `fragment`
 
 | Part | Source |
 |---|---|
-| `name` | Table name; `schema_table`, then `schema_table_2`, ... when a dataset has the name (ignoring letter case) |
-| `source` | `database.schema.table` |
+| `name` | Table name, made unique as in [Dataset source](#dataset-source-639) |
+| `source` | `database.schema.table`, parts quoted as needed; `source_key` is added for a model with several sources |
 | `fields` | One per column: `expression`, `label` from the name, empty synonyms, time flag for temporal types, data type in the Knecta extension |
 | `primary_key`, `unique_keys` | Catalog (`primary_key` is `[]` without one) |
 | Descriptions | Table and column comments |
@@ -2633,7 +2672,7 @@ A regeneration run's report adds a `regeneration` block: `semanticModelId`, `sco
   "newColumns": [{ "dataset": "orders", "table": "knecta_bench.orders", "column": "channel", "dataType": "character varying" }],
   "removedColumns": [{ "dataset": "orders", "table": "knecta_bench.orders", "field": "orders.employee_id", "column": "employee_id" }],
   "changedTypes": [{ "dataset": "orders", "table": "knecta_bench.orders", "field": "orders.status", "column": "status", "modelType": "character varying", "liveType": "text" }],
-  "inconclusiveTables": [{ "dataset": "…", "table": "…", "reasonCode": "discovery_failed | permission_denied" }],
+  "inconclusiveTables": [{ "dataset": "…", "table": "…", "reasonCode": "discovery_failed | permission_denied | other_source" }],
   "uncheckedFields": 2,
   "counts": { "newTables": 1, "removedTables": 0, "newColumns": 1, "removedColumns": 1, "changedTypes": 1 },
   "failedTables": [{ "table": "knecta_bench.returns", "reasonCode": "llm_error", "message": "…", "runId": "…" }]

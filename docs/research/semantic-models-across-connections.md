@@ -269,7 +269,7 @@ Source rows are written with the model at persist. Until #644, a run with more t
 
 `POST /api/semantic-models/:id/import` adds `sourceMap: { "<database or source_key>": "<source key of the model>" }`.
 
-- A dataset is resolved by its `source_key`, else by its database, through the map first.
+- A dataset is resolved by its `source_key`, else by its database, through the map first. With one source, a database the stored document already names is that source's, and a dataset with no database and no key goes to it.
 - A dataset whose database no source of the model covers: 422 `IMPORT_SOURCE_UNMAPPED` with `details.unmapped: [{ dataset, source }]`, on a dry run too.
 - A dry run also returns `sourceMapping: [{ dataset, sourceKey }]`, the mapping it would use.
 - The source check looks up each dataset on its own source (#647).
@@ -611,3 +611,4 @@ What #618 does not touch, and so cannot conflict: the Prisma schema, `NewSemanti
 | 12 | Cross-source verified queries | No stored form; stay refused (section 13) |
 | 13 | #643 asks for a unique model name check; names are not unique today | 409 `SEMANTIC_MODEL_NAME_TAKEN` on run creation only, no constraint (section 8.2) |
 | 14 | #646 needs the relationships found while a run is going; no route or event gives them | Section 8.7a |
+| 15 | An import into a one-source model may name a database that no source covers but the stored document already uses, which would break a re-import of its own export (#639) | With one source, a database the stored document names is that source's (section 8.3) |
