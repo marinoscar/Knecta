@@ -3,9 +3,6 @@ import type { HttpAdapterHost } from '@nestjs/core';
 import type { Prisma } from '@prisma/client';
 import type { PrismaService } from '../../prisma/prisma.service';
 
-/** Injection token of the clock (`() => Date`); tests provide a fixed one. */
-export const DOCTOR_CLOCK = 'DOCTOR_CLOCK';
-
 /** Limit of a start decision, the wait for the lock included. */
 const START_DECISION_TIMEOUT_MS = 30_000;
 
