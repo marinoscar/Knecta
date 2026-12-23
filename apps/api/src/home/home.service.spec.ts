@@ -100,7 +100,7 @@ describe('HomeService sections without permission', () => {
     };
     const llm: any = { getEnabledProviders: jest.fn().mockResolvedValue([]) };
     const settings: any = { getSettings: jest.fn().mockResolvedValue({}) };
-    return { prisma, llm, service: new HomeService(prisma, llm, settings) };
+    return { prisma, llm, service: new HomeService(prisma, llm, settings, { needingTreatment: jest.fn().mockResolvedValue([]) } as any) };
   };
 
   it('a user with no permissions gets null sections, no attention and no queries on them', async () => {

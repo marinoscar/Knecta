@@ -233,6 +233,23 @@ describe('HomePage, ready to ask', () => {
     expect(screen.queryByText(/shown to people who build/i)).not.toBeInTheDocument();
   });
 
+  it.each([
+    [2, '2 breaking changes in the source. Open the Doctor.'],
+    [1, '1 breaking change in the source. Open the Doctor.'],
+    [null, 'Breaking changes in the source. Open the Doctor.'],
+  ])('links an ontology that needs treatment to its Doctor (count %s)', (count, detail) => {
+    mockSummary(readySummary({
+      attention: [
+        { kind: 'ontology_needs_treatment', severity: 'error', entityId: 'ont-field', entityName: 'Field operations', at: minutesAgo(30), count },
+      ],
+    }));
+    renderAs();
+
+    const link = within(screen.getByTestId('home-attention')).getByRole('link', { name: /Field operations needs treatment/ });
+    expect(link).toHaveAttribute('href', '/ontologies/ont-field?section=doctor');
+    expect(within(link).getByText(detail)).toBeInTheDocument();
+  });
+
   it('shows the data counts and "Add data" in the footer', () => {
     renderAs();
 

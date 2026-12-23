@@ -1965,6 +1965,7 @@ export interface HomeRecentChat {
 export type HomeAttentionKind =
   | 'no_llm_provider'
   | 'semantic_model_run_failed'
+  | 'ontology_needs_treatment'
   | 'ontology_failed'
   | 'ontology_out_of_date'
   | 'draft_concepts';

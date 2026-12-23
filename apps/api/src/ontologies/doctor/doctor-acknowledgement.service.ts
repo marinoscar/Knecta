@@ -81,11 +81,21 @@ export class DoctorAcknowledgementService {
   }
 
   async inForce(ontologyId: string): Promise<AcknowledgementsInForce> {
+    return (await this.inForceByOntology([ontologyId])).get(ontologyId) ?? new Map();
+  }
+
+  /** In one query. An ontology that has none is left out. */
+  async inForceByOntology(ontologyIds: string[]): Promise<ReadonlyMap<string, AcknowledgementsInForce>> {
     const rows = await this.prisma.ontologyDoctorAcknowledgement.findMany({
-      where: { ontologyId, snoozedUntil: { gt: this.now() } },
-      select: { fingerprint: true, snoozedUntil: true, acknowledgedByUserId: true },
+      where: { ontologyId: { in: ontologyIds }, snoozedUntil: { gt: this.now() } },
+      select: { ontologyId: true, fingerprint: true, snoozedUntil: true, acknowledgedByUserId: true },
     });
-    return new Map(rows.map((r) => [r.fingerprint, { until: r.snoozedUntil, byUserId: r.acknowledgedByUserId }]));
+    const byOntology = new Map<string, Map<string, AcknowledgementInForce>>();
+    for (const row of rows) {
+      const own = byOntology.get(row.ontologyId) ?? new Map<string, AcknowledgementInForce>();
+      byOntology.set(row.ontologyId, own.set(row.fingerprint, { until: row.snoozedUntil, byUserId: row.acknowledgedByUserId }));
+    }
+    return byOntology;
   }
 
   private async codeInLatestRun(ontologyId: string, fingerprint: string): Promise<string | null> {
