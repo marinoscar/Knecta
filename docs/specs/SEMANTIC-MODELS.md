@@ -43,6 +43,7 @@ The Semantic Models feature enables users to automatically generate semantic mod
 ### Current Limitations
 
 - **Discovery drivers**: schema discovery is implemented for PostgreSQL, Snowflake, S3 and Azure Blob (`getDiscoveryDriver`, `apps/api/src/connections/drivers/index.ts`). Other connection types (MySQL, SQL Server, Databricks) answer 400 "Schema discovery not yet implemented" and are deferred
+- **One source per generation:** a model has a list of [sources](#sources-of-a-model-638), but generation reads one. A run over more than one source is stored and then fails with `MULTI_SOURCE_NOT_SUPPORTED`
 
 ---
 
@@ -174,8 +175,8 @@ model SemanticModel {
   id                  String               @id @default(uuid()) @db.Uuid
   name                String
   description         String?
-  connectionId        String               @map("connection_id") @db.Uuid
-  databaseName        String               @map("database_name")
+  connectionId        String?              @map("connection_id") @db.Uuid   // deprecated: first source
+  databaseName        String?              @map("database_name")            // deprecated: first source
   status              SemanticModelStatus  @default(draft)
   model               Json?                // OSI-compliant JSON model
   modelVersion        String?              @map("model_version")
@@ -196,7 +197,8 @@ model SemanticModel {
   updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
-  connection    DataConnection @relation("SemanticModelConnection", fields: [connectionId], references: [id], onDelete: Restrict)
+  connection    DataConnection? @relation("SemanticModelConnection", fields: [connectionId], references: [id], onDelete: Restrict)
+  sources       SemanticModelSource[]
   createdByUser User?          @relation("UserSemanticModels", fields: [createdByUserId], references: [id], onDelete: SetNull)
   runs          SemanticModelRun[] @relation("SemanticModelRuns")
 
@@ -214,8 +216,8 @@ model SemanticModel {
 | `id` | UUID | Yes | Primary key |
 | `name` | String | Yes | User-defined model name |
 | `description` | String | No | Optional model description |
-| `connectionId` | UUID | Yes | Foreign key to data_connections.id |
-| `databaseName` | String | Yes | Database name used for generation |
+| `connectionId` | UUID | No | Deprecated: the connection of the first [source](#sources-of-a-model-638) |
+| `databaseName` | String | No | Deprecated: the database of the first source |
 | `status` | Enum | Yes | Generation status (draft, generating, ready, failed) |
 | `model` | JSONB | No | OSI-compliant semantic model JSON |
 | `modelVersion` | String | No | OSI specification version (e.g., "1.0") |
@@ -252,10 +254,11 @@ enum SemanticModelRunStatus {
 model SemanticModelRun {
   id              String                    @id @default(uuid()) @db.Uuid
   semanticModelId String?                   @map("semantic_model_id") @db.Uuid
-  connectionId    String                    @map("connection_id") @db.Uuid
-  databaseName    String                    @map("database_name")
+  connectionId    String?                   @map("connection_id") @db.Uuid  // deprecated: first source
+  databaseName    String?                   @map("database_name")           // deprecated: first source
   selectedSchemas String[]                  @map("selected_schemas")
   selectedTables  String[]                  @map("selected_tables")
+  selection       Json?                     // [{ connectionId, database, schema, table }]
   status          SemanticModelRunStatus    @default(pending)
   plan            Json?                     // Agent's discovery plan
   progress        Json?                     // Real-time progress updates
@@ -275,7 +278,7 @@ model SemanticModelRun {
 
   // Relations
   semanticModel SemanticModel? @relation("SemanticModelRuns", fields: [semanticModelId], references: [id], onDelete: SetNull)
-  connection    DataConnection @relation("SemanticModelRunConnection", fields: [connectionId], references: [id], onDelete: Restrict)
+  connection    DataConnection? @relation("SemanticModelRunConnection", fields: [connectionId], references: [id], onDelete: Restrict)
   createdByUser User?          @relation("UserSemanticModelRuns", fields: [createdByUserId], references: [id], onDelete: SetNull)
 
   @@index([createdByUserId])
@@ -291,12 +294,13 @@ model SemanticModelRun {
 |-------|------|----------|-------------|
 | `id` | UUID | Yes | Primary key |
 | `semanticModelId` | UUID | No | Foreign key to semantic_models.id (nullable, set after completion) |
-| `connectionId` | UUID | Yes | Foreign key to data_connections.id |
-| `databaseName` | String | Yes | Target database name |
-| `selectedSchemas` | String[] | Yes | User-selected schemas for discovery |
-| `selectedTables` | String[] | Yes | User-selected tables for model generation |
+| `connectionId` | UUID | No | Deprecated: the connection of the first source of the run |
+| `databaseName` | String | No | Deprecated: the database of the first source |
+| `selectedSchemas` | String[] | Yes | Schema names of the selected tables, derived from them |
+| `selectedTables` | String[] | Yes | The selected tables as `schema.table` |
+| `selection` | JSONB | No | `[{ connectionId, database, schema, table }]`, the tables of the run. Null on older runs and on regeneration runs; the API then derives it from the columns above |
 | `status` | Enum | Yes | Run status (pending, planning, executing, completed, failed, cancelled) |
-| `plan` | JSONB | No | Reserved for future use (unused in current implementation) |
+| `plan` | JSONB | No | What the run was asked to do beyond its tables: the scope of a regeneration run, or `{ kind: "generation", description }` when the creator gave a model description. Null otherwise |
 | `progress` | JSONB | No | Per-table progress: `{ completedTables, totalTables, percentComplete, partialModel, tableStatus[], tokensUsed, elapsedMs }` |
 | `errorMessage` | String | No | Error details if status is failed |
 | `report` | JSONB | No | Run report (SMQ.2), see "Run report". Written when the run ends, whatever the outcome; null on runs recorded before SMQ.2 |
@@ -321,6 +325,49 @@ model SemanticModelRun {
 
 ---
 
+## Sources of a model (#638)
+
+A **source** is one connection and database that a model reads. A model has a list of sources in `semantic_model_sources`. The design is in [semantic-models-across-connections.md](../research/semantic-models-across-connections.md).
+
+| Column | Rules |
+|--------|-------|
+| `semantic_model_id` | Cascade with the model |
+| `connection_id` | Restrict |
+| `database_name` | Null means whatever database the dataset's `source` names |
+| `key` | Slug of at most 40 characters, `[a-z0-9-]`, unique in the model. It does not change when the connection is renamed |
+| `position` | Order of the sources; 0 is the first source |
+
+One connection and database appears once per model. With a null database, one connection appears once.
+
+**Key.** The slug of the connection name (accents removed, lower case, other characters become `-`; `source` when nothing is left). When the key is taken, the database name is added, then a number.
+
+**The first source and the deprecated pair.** `semantic_models.connection_id` and `database_name`, and the same pair on a run, are deprecated and nullable. They are kept filled with the first source for one release. Every writer of a model writes its sources in the same write. The migration gave every existing model one source from its pair.
+
+**Who reads the sources.**
+
+- `SemanticModelSourcesService` (`apps/api/src/semantic-models/sources/`) reads them: `sourcesOf(modelId)`, `sourceOfDataset(model, dataset)` and `connectionFor(model, dataset)`. With several sources, a dataset is matched by the database in its `source`. No match, or more than one, gives no source (`connectionFor` throws 422 `SOURCE_REQUIRED`); it is never guessed.
+- Code that still works on one connection reads the deprecated pair through the legacy shim, `sources/legacy-source.ts`. A model or run with no connection there is 409 `MODEL_SOURCE_MISSING`. The architecture spec `apps/api/test/architecture/semantic-model-sources.spec.ts` lists every user of the shim with the issue that moves it, fails on a new direct read, and allows only `semantic-models/sources/` to touch the table.
+- New code uses the service, never the pair.
+
+**Reading a model.** `GET /semantic-models` and `GET /semantic-models/:id` return `sources: [{ key, connectionId, connectionName, dbType, databaseName }]`, first source first, and keep `connectionId` and `databaseName` (deprecated). The list filter `connectionId` matches any source.
+
+**Tables of a run.** `selection` is a list of `{ connectionId, database, schema, table }`, names as the catalog gives them. Duplicates are dropped. Two databases of one connection are two sources.
+
+| Rule | Error |
+|------|-------|
+| At most 2,000 tables and 20 connections per run | 422 `SELECTION_TOO_LARGE`, `details: { limit: tables\|connections, max }` |
+| Every connection exists | 404 |
+| Every connection can list its tables | 422 `SOURCE_NOT_DISCOVERABLE`, `details: { connectionId, reason: "no_discovery" }` |
+| Every connection was tested successfully | 422 `SOURCE_NOT_DISCOVERABLE`, `reason: "not_tested"` |
+
+Two kinds of connection need no test: one made by a data import (Knecta writes its files and never tests it), and the suite connection that a benchmark uses to build its generated variant. Both must still be able to list their tables.
+
+**Runs over several sources.** The run is created and stored. Its stream route marks it `failed` and answers 422 `MULTI_SOURCE_NOT_SUPPORTED` as JSON, not as a stream, before any warehouse or model call. It is never generated from the first source alone.
+
+**Removing a connection.** `DELETE /connections/:id` is refused with 409 `CONNECTION_IN_USE` while a model reads the connection through any source or has a run on it, or while a live run names it anywhere in its `selection`. Ended runs without a model whose first source is the connection are deleted with it. An ended run that names it only further down its `selection` stays. See [DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md).
+
+---
+
 ## API Endpoints
 
 All endpoints require authentication. Base path: `/api/semantic-models`
@@ -338,7 +385,7 @@ GET /api/semantic-models
 - `pageSize` (number, default: 20) - Items per page
 - `search` (string, optional) - Search in name/description
 - `status` (enum, optional) - Filter by status (draft, generating, ready, failed)
-- `connectionId` (UUID, optional) - Filter by connection
+- `connectionId` (UUID, optional) - Models with any [source](#sources-of-a-model-638) on this connection
 - `sortBy` (enum, default: 'createdAt') - Sort field (name, status, createdAt, tableCount)
 - `sortOrder` (enum, default: 'desc') - Sort direction (asc, desc)
 
@@ -355,6 +402,9 @@ GET /api/semantic-models
         "description": "Semantic model for sales data",
         "connectionId": "uuid",
         "databaseName": "sales_db",
+        "sources": [
+          { "key": "sales", "connectionId": "uuid", "connectionName": "Sales", "dbType": "postgresql", "databaseName": "sales_db" }
+        ],
         "status": "ready",
         "modelVersion": "1.0",
         "tableCount": 8,
@@ -615,36 +665,32 @@ GET  /api/semantic-models/:id/export      (semantic_models:read; audited semanti
 POST /api/semantic-models/runs
 ```
 
-**Permission:** `semantic_models:generate`
+**Permissions:** `semantic_models:generate` and `connections:read`
 
 **Request Body:**
 ```json
 {
-  "connectionId": "uuid",
-  "databaseName": "sales_db",
-  "selectedSchemas": ["public"],
-  "selectedTables": ["public.customers", "public.orders", "public.products"]
+  "name": "Sales Analytics Model",
+  "description": "Orders and customers",
+  "selection": [
+    { "connectionId": "uuid", "database": "sales_db", "schema": "public", "table": "orders" }
+  ],
+  "instructions": "Amounts are in euros"
 }
 ```
 
 **Validation Rules:**
-- `connectionId`: Required, must be a valid accessible connection
-- `databaseName`: Required, must exist in connection
-- `selectedSchemas`: Optional array of schema names
-- `selectedTables`: Required array of qualified table names (schema.table)
+- `name`: Required, at most 255 characters
+- `selection`: The tables, see [Sources of a model](#sources-of-a-model-638)
+- `description`: Optional, at most 1,000 characters. It becomes the model's description; without one the generated description is stored
+- `instructions`: Optional, at most 2,000 characters
+- `dataImportId`: Optional. The import must be `ready` and its connection must be one of the selected ones (400)
 
-**Response (201):**
-```json
-{
-  "data": {
-    "id": "uuid",
-    "status": "pending",
-    "createdAt": "2024-01-15T10:00:00Z"
-  }
-}
-```
+The older body (`connectionId`, `databaseName`, `selectedSchemas`, `selectedTables` as `schema.table`, all four required) is deprecated, still accepted and converted to a `selection`. Each table name splits at its first dot. A body with `selection` and any of the four is 400.
 
-**Response (404):** Connection not found or not accessible
+**Response (201):** the run, with `selection`, `description` (null when none was given), `status: "pending"` and the deprecated `connectionId` and `databaseName` of its first source.
+
+**Errors:** 400 invalid body; 403 missing permission; 404 connection or data import not found; 422 `SELECTION_TOO_LARGE` or `SOURCE_NOT_DISCOVERABLE`.
 
 **Side Effects:**
 - Creates `SemanticModelRun` record with status "pending"
@@ -685,6 +731,8 @@ GET /api/semantic-models/runs/:runId
   }
 }
 ```
+
+Every run response carries `selection` (derived for runs that stored none) and `description`.
 
 Once the run has ended it also carries `report` (the run report, `null` on runs recorded before SMQ.2). The same field is returned by the run list of a model (`GET /semantic-models/:id/runs`).
 

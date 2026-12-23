@@ -7,6 +7,8 @@ import { buildGenerationRows, writeGenerationRows } from '../../elements/generat
 import { withMetricOutcomes } from '../../elements/metric-elements';
 import { BULK_TRANSACTION_OPTIONS } from '../../elements/element-batch';
 import { RunCancelledError } from '../run-cancellation';
+import { newModelSources } from '../../sources/source-rows';
+import { plannedDescription } from '../../sources/generation-plan';
 import { withReviewFindings } from '../../elements/review-elements';
 import { GENERATION_CONTEXT_MAX_LENGTH, normalizeGenerationContext } from '../../context/generation-context';
 
@@ -61,16 +63,20 @@ export function createPersistNode(prisma: PrismaService) {
     try {
       persisted = await prisma.$transaction(async (tx) => {
         // SMQ.14: a run cancelled meanwhile stores nothing and stays cancelled
+        let givenDescription: string | null = null;
         if (state.runId) {
-          const current = await tx.semanticModelRun.findUnique({ where: { id: state.runId }, select: { status: true } });
+          const current = await tx.semanticModelRun.findUnique({ where: { id: state.runId }, select: { status: true, plan: true } });
           if (current?.status === 'cancelled') throw new RunCancelledError(state.runId);
+          givenDescription = plannedDescription(current?.plan);
         }
         const created = await tx.semanticModel.create({
           data: {
             name,
-            description,
+            description: givenDescription ?? description,
             connectionId: state.connectionId,
             databaseName: state.databaseName,
+            // #638: one source until the agent reads several (#644)
+            sources: await newModelSources(tx, [{ connectionId: state.connectionId, databaseName: state.databaseName }]),
             status: 'ready',
             model: state.semanticModel as any,
             tableCount: stats.tableCount,

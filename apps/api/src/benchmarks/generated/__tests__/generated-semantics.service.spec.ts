@@ -77,6 +77,22 @@ describe('generationCacheKey', () => {
 });
 
 describe('GeneratedSemanticsService', () => {
+  it('creates its run trusting the connection the suite install made (#638)', async () => {
+    const { service, semanticModels, suites } = make(readyRow());
+    Object.assign(suites, { assertEmbeddingsAvailable: jest.fn(), deleteGeneratedArtifacts: jest.fn().mockResolvedValue(undefined) });
+    semanticModels.createRun.mockRejectedValue(new Error('stop after the run request'));
+
+    await expect(
+      service.runGeneration(registry.load(KEY), readyRow() as any, settingsFor() as any, 'key', admin.id),
+    ).rejects.toThrow('stop after the run request');
+
+    expect(semanticModels.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({ connectionId: 'c1', databaseName: 'knecta_benchmark' }),
+      admin.id,
+      { trustedConnections: true },
+    );
+  });
+
   it('reuses a variant generated with the current settings: no agent run, nothing spent', async () => {
     const { service, semanticModels, prisma } = make(readyRow());
     const res = await service.generate(KEY, admin);

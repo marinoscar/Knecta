@@ -7,6 +7,7 @@ import type { ProfileSettings } from '../agent/profile/table-profile';
 import { planTimeFlags, type TimeFlagDecision, type TimeFlagReason } from '../agent/utils/time-flag-plan';
 import { SemanticModelElementsService } from '../elements/semantic-model-elements.service';
 import { probeTimeFlag } from './time-flag-probe';
+import { withFirstSource } from '../sources/legacy-source';
 
 export interface TimeFlagField {
   /** `dataset.field` */
@@ -79,7 +80,7 @@ export class TimeFlagFixService {
         fields.push({ key: planned.key, decision: planned.decision, reason: planned.reason! });
         continue;
       }
-      const probe = await probeTimeFlag(this.discovery, model, planned, settings);
+      const probe = await probeTimeFlag(this.discovery, withFirstSource(model), planned, settings);
       if (probe.error) this.logger.warn(`Model ${modelId}: ${planned.key} could not be probed (${probe.error})`);
       fields.push({ key: planned.key, decision: probe.decision, reason: probe.reason });
     }

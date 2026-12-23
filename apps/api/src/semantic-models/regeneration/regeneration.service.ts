@@ -20,6 +20,7 @@ import {
 } from './regeneration-types';
 import { DriftCatalog, computeSchemaDrift, modelTables } from './schema-drift';
 import { CatalogReadOptions, catalogSchemas, readModelColumns, readSchemaTables } from '../catalog/catalog-listing';
+import { withFirstSource } from '../sources/legacy-source';
 
 /** Statuses of a run that is not over. */
 const LIVE_RUN_STATUSES = ['pending', 'planning', 'executing'] as const;
@@ -93,11 +94,12 @@ export class SemanticModelRegenerationService {
       includeMetrics: body.includeMetrics ?? false,
       baseModelVersion,
     };
+    const source = withFirstSource(model);
     const run = await this.prisma.semanticModelRun.create({
       data: {
         semanticModelId: modelId,
-        connectionId: model.connectionId,
-        databaseName: model.databaseName,
+        connectionId: source.connectionId,
+        databaseName: source.databaseName,
         selectedSchemas: [...new Set(tables.map((t) => t.split('.')[0]))],
         selectedTables: tables,
         name: model.name,
@@ -228,15 +230,16 @@ export class SemanticModelRegenerationService {
       throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     }
 
+    const source = withFirstSource(model);
     const runs = await this.prisma.semanticModelRun.findMany({ where: { semanticModelId: modelId }, select: { selectedSchemas: true }, take: 50 });
     const schemas = catalogSchemas(model.model, runs.flatMap((r) => r.selectedSchemas ?? []));
     const options: CatalogReadOptions = {
       onReadFailed: (errorName, reason) => this.logger.warn(`Drift catalog read failed (${errorName}, ${reason})`),
     };
-    const schemaReads = await readSchemaTables(this.discovery, model, schemas, options);
+    const schemaReads = await readSchemaTables(this.discovery, source, schemas, options);
     const catalog: DriftCatalog = {
       schemas: schemaReads,
-      columns: await readModelColumns(this.discovery, model, model.model, schemaReads, options),
+      columns: await readModelColumns(this.discovery, source, model.model, schemaReads, options),
     };
 
     const failed = await this.failedTables(modelId, model.model);

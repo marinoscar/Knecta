@@ -21,6 +21,7 @@ import type {
   VerifiedQueryRevalidation,
   VerifiedQueryValidation,
 } from './verified-query.types';
+import { firstSourceType, withFirstSource } from '../../semantic-models/sources/legacy-source';
 
 /** Columns returned to clients: never the embedding. */
 const PUBLIC_SELECT = {
@@ -357,11 +358,11 @@ export class VerifiedQueriesService {
       },
     });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
-    const sm = ontology.semanticModel;
+    const source = withFirstSource(ontology.semanticModel);
     return {
-      connectionId: sm?.connectionId ?? '',
-      databaseName: sm?.databaseName ?? '',
-      dbType: String(sm?.connection?.dbType ?? ''),
+      connectionId: source.connectionId,
+      databaseName: source.databaseName,
+      dbType: String(firstSourceType(ontology.semanticModel) ?? ''),
     };
   }
 

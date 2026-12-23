@@ -10,6 +10,7 @@ import type { LastFullRun, StoredFinding } from './carry-forward';
 import type { ValueIndexFieldStat } from './checks/ontology-checks';
 import type { VerifiedQueryRow } from './checks/verified-query-checks';
 import type { DependencyConceptMapping, DependencyInput } from './dependency-index';
+import { firstSourceConnection, withFirstSource } from '../../semantic-models/sources/legacy-source';
 
 /** A `semantic_model_elements` row, as the semantic model checks take it (OD.4). */
 export interface DoctorElementRow {
@@ -128,7 +129,8 @@ export class DoctorInputsService {
       },
     });
     if (!row) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
-    const { connection, ...semanticModel } = row.semanticModel;
+    const { connection: _, ...semanticModel } = withFirstSource(row.semanticModel);
+    const connection = firstSourceConnection(row.semanticModel);
 
     const [layer, stats, queries, elements] = await Promise.all([
       this.business.loadLayer(ontologyId),

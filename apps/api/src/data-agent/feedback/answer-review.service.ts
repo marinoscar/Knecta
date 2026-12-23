@@ -20,6 +20,7 @@ import {
   REVIEW_INVALID,
   datasetNamesOf,
 } from './answer-review.types';
+import { firstSourceType, withFirstSource } from '../../semantic-models/sources/legacy-source';
 
 /** Longest check message returned to the reviewer. */
 const MAX_MESSAGE_LENGTH = 1000;
@@ -265,12 +266,12 @@ export class AnswerReviewService {
       },
     });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
-    const sm = ontology.semanticModel;
+    const source = withFirstSource(ontology.semanticModel);
     return {
-      connectionId: sm?.connectionId ?? '',
-      databaseName: sm?.databaseName ?? '',
-      dbType: String(sm?.connection?.dbType ?? ''),
-      model: sm?.model ?? null,
+      connectionId: source.connectionId,
+      databaseName: source.databaseName,
+      dbType: String(firstSourceType(ontology.semanticModel) ?? ''),
+      model: ontology.semanticModel.model,
     };
   }
 

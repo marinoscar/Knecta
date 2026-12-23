@@ -195,6 +195,8 @@ export function stubDiscovery() {
 
 export function stubPrisma() {
   const self: any = {
+    // #638: the source row takes its key from the connection name
+    dataConnection: { findMany: async ({ where }: any) => where.id.in.map((id: string) => ({ id, name: 'Shop' })) },
     semanticModel: { create: jest.fn(async (args: any) => ({ id: 'model-1', ...args.data })) },
     semanticModelRun: {
       update: jest.fn(async (_args: any) => ({})),
