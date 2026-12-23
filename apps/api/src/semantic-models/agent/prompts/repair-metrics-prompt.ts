@@ -3,15 +3,19 @@
  * the formulas the warehouse refused, with its error. The errors can quote a
  * warehouse value, so the prompt is stored on the LLM trace only.
  */
+import { contextBlock } from '../../context/context-block';
+
 export interface RepairMetricsPromptParams {
   /** The engine in plain words, or null when unknown. */
   engine: string | null;
   metrics: { name: string; expression: string; error: string }[];
+  /** The generation context (and run instructions): first in the prompt, whole. */
+  instructions?: string;
 }
 
 export function buildRepairMetricsPrompt(p: RepairMetricsPromptParams): string {
   const engine = p.engine ?? 'the source database';
-  return `These metric formulas of a semantic model do not run on ${engine}. Correct the SQL of each one so that ${engine} runs it and it means exactly the same.
+  return `${contextBlock(p.instructions)}These metric formulas of a semantic model do not run on ${engine}. Correct the SQL of each one so that ${engine} runs it and it means exactly the same.
 
 ## Metrics
 ${p.metrics.map((m) => `### ${m.name}\nFormula: ${m.expression}\nError from the database: ${m.error}`).join('\n\n')}

@@ -13,6 +13,8 @@ import { SemanticModelTracer } from './utils/semantic-model-tracer';
 import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import type { RegenerationContext } from '../regeneration/regeneration-types';
 import { resolveSemanticModelAgentConfig } from '../domains/domains-llm';
+import { modelWindowTokens } from '../../llm/model-windows';
+import { PhaseWindows, checkContextAlone } from './context-check';
 
 @Injectable()
 export class AgentService {
@@ -79,6 +81,9 @@ export class AgentService {
     // Profiling and describe settings (SMQ.6); deny patterns of the value index
     const systemSettings = await this.systemSettingsService.getSettings();
     const semanticModelSettings = resolveSemanticModelSettings(systemSettings?.semanticModel);
+    const windows = Object.fromEntries(
+      Object.entries(info ?? {}).map(([phase, i]) => [phase, { phase, model: i.model, windowTokens: modelWindowTokens(provider, i.model) }]),
+    ) as PhaseWindows;
     const generationSettings = {
       sampleRows: semanticModelSettings.profiling.sampleRows,
       maxSampleValues: semanticModelSettings.profiling.maxSampleValues,
@@ -96,7 +101,15 @@ export class AgentService {
       // SMQ.19: suggest_domains switch and the most domains it may suggest
       domainsEnabled: semanticModelSettings.domains.enabled,
       domainsMax: semanticModelSettings.domains.max,
+      // SMC.7: checked before the first model call and at each call
+      windows,
     };
+    // Before the tables are read: a context that cannot fit a phase on its own
+    checkContextAlone(instructions, generationSettings, {
+      tables: selectedTables.length,
+      includeMetrics: !regeneration || regeneration.includeMetrics,
+      isRegeneration: !!regeneration,
+    });
 
     // Fetch OSI spec text before building graph
     const osiSpecText = await this.osiSpecService.getSpecText();

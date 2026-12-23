@@ -20,6 +20,7 @@ import { countFieldsWithoutSynonyms } from '../describe/describe-output';
 import { tableConcurrency } from './profile-tables';
 import type { ColumnInfo } from '../../../connections/drivers/driver.interface';
 import type { TableProfile } from '../profile/table-profile';
+import { ContextExceedsModelWindowError, PhaseWindow, usesMarkedCache } from '../../context/context-window';
 
 const logger = new Logger('DescribeDatasets');
 
@@ -49,7 +50,11 @@ export function createDescribeDatasetsNode(
   databaseName: string,
   runId: string,
   emitProgress: (event: object) => void,
-  settings: { columnsPerCall: number },
+  settings: {
+    columnsPerCall: number;
+    /** The model of the `describe` phase and its context window. */
+    window?: PhaseWindow;
+  },
 ) {
   return async (state: AgentStateType) => {
     const profiles = state.tableProfiles ?? [];
@@ -86,10 +91,19 @@ export function createDescribeDatasetsNode(
         })
         .catch(() => {});
 
+    let tooLarge: ContextExceedsModelWindowError | null = null;
+    // The provider keeps the context for the next calls once the first one has
+    // answered: describe one table, then the others at the same time
+    const cacheContext = profiles.length > 1 && usesMarkedCache(llm, state.instructions);
+    let cacheWritten: Promise<unknown> | null = null;
     const limit = createConcurrencyLimiter(tableConcurrency());
     await Promise.allSettled(
-      profiles.map((profile, i) =>
-        limit(async () => {
+      profiles.map((profile, i) => {
+        const before = cacheContext ? cacheWritten : null;
+        const described = limit(async () => {
+          await before;
+          // The context fits no other call either: the run fails
+          if (tooLarge) return;
           tableStatus[i].status = 'generating';
           tableStatus[i].startedAt = new Date().toISOString();
           emitProgress({
@@ -108,8 +122,14 @@ export function createDescribeDatasetsNode(
               modelName,
               instructions: state.instructions ?? undefined,
               columnsPerCall: settings.columnsPerCall,
+              window: settings.window,
+              cacheContext,
             });
           } catch (err) {
+            if (err instanceof ContextExceedsModelWindowError) {
+              tooLarge ??= err;
+              return;
+            }
             result = {
               ok: false as const,
               reasonCode: 'llm_error' as const,
@@ -163,9 +183,12 @@ export function createDescribeDatasetsNode(
             logger.warn(`Failed to describe ${profile.table} (${result.reasonCode})`);
           }
           await persistProgress();
-        }),
-      ),
+        });
+        cacheWritten ??= described.catch(() => undefined);
+        return described;
+      }),
     );
+    if (tooLarge) throw tooLarge;
 
     return {
       datasets: results.filter((d): d is OSIDataset => d !== null),

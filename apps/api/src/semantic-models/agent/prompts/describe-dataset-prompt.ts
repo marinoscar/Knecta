@@ -13,6 +13,7 @@
  * stored in the run's LLM traces and never logged.
  */
 import type { ColumnProfile, TableProfile } from '../profile/table-profile';
+import { contextBlock } from '../../context/context-block';
 
 export interface DescribeBatch {
   /** 1-based batch number and batch count */
@@ -26,6 +27,9 @@ export interface DescribePromptParams {
   databaseName: string;
   modelName: string;
   batch: DescribeBatch;
+  /** The generation context (and run instructions): first in the prompt, whole. */
+  context?: string | null;
+  /** Notes for this call only (a draft request). */
   instructions?: string;
   /** Validation error of the previous answer, for the one retry */
   previousError?: string;
@@ -99,7 +103,7 @@ export function buildDescribeDatasetPrompt(params: DescribePromptParams): string
     ? `\n\nThis table is wide and is described in ${batch.count} parts. This is part ${batch.index} of ${batch.count}: describe only the ${batch.columns.length} columns listed below. All column names of the table, for context: ${profile.columns.map((c) => c.name).join(', ')}`
     : '';
 
-  return `You describe one database table for a semantic model, from the evidence below.
+  return `${contextBlock(params.context)}You describe one database table for a semantic model, from the evidence below.
 
 ## Table
 ${header}${summary}

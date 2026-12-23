@@ -14,6 +14,9 @@ import type { PrismaService } from '../../prisma/prisma.service';
 import { extractTextContent } from '../../data-agent/agent/utils/content-extractor';
 import { invokeStructured } from '../agent/nodes/verify-model';
 import { extractTokenUsage } from '../agent/utils';
+import { modelWindowTokens } from '../../llm/model-windows';
+import { ContextCall, ContextExceedsModelWindowError, assertContextFits } from '../context/context-window';
+import { lengthWithoutContext } from '../context/context-block';
 
 export interface StructuredCallResult {
   candidate: unknown;
@@ -33,25 +36,43 @@ export interface TracedCallInput {
   purpose: string;
   schema: ZodTypeAny;
   prompt: string;
+  /** The generation context the prompt starts with. */
+  context?: string | null;
   /** Position among the calls of one request; default 0. */
   callIndex?: number;
   /** What the call is, for the log line when its trace cannot be stored. */
   what: string;
 }
 
+/**
+ * Throws `ContextExceedsModelWindowError` (422) when the context does not fit
+ * the model: before the call when its window is known, else when the provider
+ * refuses the prompt. Any other provider error is returned.
+ */
 export async function tracedStructuredCall(
   prisma: Pick<PrismaService, 'llmTrace'>,
   logger: Pick<Logger, 'warn'>,
   input: TracedCallInput,
 ): Promise<StructuredCallResult> {
   const { modelId, llm, provider, info, phase, purpose, schema, prompt } = input;
+  const contextCall: ContextCall = {
+    phase,
+    model: info?.model,
+    windowTokens: modelWindowTokens(provider, info?.model),
+    context: input.context,
+    // A person asks for suggestions and drafts one after the other
+    cache: true,
+  };
+  assertContextFits(contextCall, input.context, lengthWithoutContext(prompt, input.context));
   const startedAt = Date.now();
+  let tooLarge: ContextExceedsModelWindowError | null = null;
   let candidate: unknown = null;
   let raw: any = null;
   let error: string | undefined;
   try {
-    ({ candidate, raw } = await invokeStructured(llm, schema, purpose, prompt));
+    ({ candidate, raw } = await invokeStructured(llm, schema, purpose, prompt, contextCall));
   } catch (err) {
+    if (err instanceof ContextExceedsModelWindowError) tooLarge = err;
     error = err instanceof Error ? err.message : String(err);
   }
   const completedAt = Date.now();
@@ -88,5 +109,6 @@ export async function tracedStructuredCall(
     // Ids only: the row holds the prompt
     logger.warn(`Could not store the LLM trace of a ${input.what} call on model ${modelId}: ${err?.code ?? err?.name ?? 'error'}`);
   }
+  if (tooLarge) throw tooLarge;
   return { candidate, traceId, ...(error ? { error } : {}) };
 }

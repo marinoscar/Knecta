@@ -23,6 +23,7 @@ import type { RunDomainsReport } from '../report/run-report';
 import { domainDatasets, domainRelationshipPairs, readDomains } from '../../domains/domain-document';
 import type { DomainAssignments, DomainEntry } from '../../domains/domain-document';
 import { suggestDomains } from '../../domains/suggest-domains';
+import type { PhaseWindow } from '../../context/context-window';
 
 const logger = new Logger('SuggestDomains');
 
@@ -31,6 +32,8 @@ export interface SuggestDomainsSettings {
   enabled: boolean;
   /** `semanticModel.domains.max` */
   max: number;
+  /** The model of the `domains` phase and its context window. */
+  window?: PhaseWindow;
 }
 
 /** What `suggest_domains` leaves in the state for `assemble_model` and the run report. */
@@ -103,6 +106,7 @@ export function createSuggestDomainsNode(
       datasets,
       relationships: domainRelationshipPairs(runDocument),
       instructions: state.instructions,
+      window: settings.window,
       max: settings.max,
       allDatasets,
       existingDomains,

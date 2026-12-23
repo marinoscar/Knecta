@@ -28,6 +28,7 @@ import {
 
 import { SemanticModelsService } from './semantic-models.service';
 import { Auth } from '../auth/decorators/auth.decorator';
+import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../common/body-limit/large-body';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { ModelQueryDto } from './dto/model-query.dto';
@@ -66,9 +67,17 @@ export class SemanticModelsController {
 
   @Post('runs')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
-  @ApiOperation({ summary: 'Create a new semantic model run' })
+  @AcceptsLargeBody()
+  @ApiOperation({
+    summary: 'Create a new semantic model run',
+    description:
+      'The generation context is given as `contextParts` ([{ kind: text|file, title, text }], read in order), or as one text in `context` or ' +
+      '`instructions` (the older name): at most one of the three. Every AI step reads all of it, first in its prompt, and it becomes the ' +
+      `generation context of the model. ${LARGE_BODY_DESCRIPTION}`,
+  })
   @ApiResponse({ status: 201, description: 'Run created' })
-  @ApiResponse({ status: 400, description: 'Invalid request data' })
+  @ApiResponse({ status: 400, description: 'Invalid request data, or more than one of contextParts, context and instructions' })
+  @ApiResponse({ status: 413, description: LARGE_BODY_413 })
   async createRun(
     @Body() dto: CreateRunDto,
     @CurrentUser('id') userId: string,

@@ -12,6 +12,8 @@ import { BaseCallbackHandler } from '@langchain/core/callbacks/base';
 export interface CallTokens {
   promptTokens: number;
   completionTokens: number;
+  /** Prompt tokens read from the provider's cache (part of `promptTokens`); null when it reports none. */
+  cachedTokens: number | null;
   at: Date;
 }
 
@@ -19,6 +21,8 @@ export interface RunUsageTotals {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  /** Null when no call reported cached tokens. */
+  cachedTokens: number | null;
   llmCalls: number;
 }
 
@@ -52,6 +56,22 @@ export function usageOfLlmOutput(output: any): { promptTokens: number; completio
   return { promptTokens: 0, completionTokens: 0 };
 }
 
+/**
+ * Prompt tokens one call read from the provider's prompt cache (SMC.7, #642);
+ * null when the provider says nothing about a cache. They are part of the
+ * prompt tokens of `usageOfLlmOutput`, never added to them.
+ */
+export function cachedTokensOfLlmOutput(output: any): number | null {
+  let cached: number | null = null;
+  for (const batch of (output?.generations ?? []) as any[]) {
+    for (const g of (Array.isArray(batch) ? batch : [batch]) as any[]) {
+      const read = g?.message?.usage_metadata?.input_token_details?.cache_read;
+      if (typeof read === 'number' && Number.isFinite(read)) cached = (cached ?? 0) + n(read);
+    }
+  }
+  return cached;
+}
+
 /** Counts every chat-model call of a run. Pass it in the graph's `callbacks`. */
 export class RunUsageCounter extends BaseCallbackHandler {
   name = 'RunUsageCounter';
@@ -59,12 +79,14 @@ export class RunUsageCounter extends BaseCallbackHandler {
 
   async handleLLMEnd(output: any): Promise<void> {
     const usage = usageOfLlmOutput(output);
-    this.calls.push({ ...usage, at: new Date() });
+    this.calls.push({ ...usage, cachedTokens: cachedTokensOfLlmOutput(output), at: new Date() });
   }
 
   totals(): RunUsageTotals {
     const promptTokens = this.calls.reduce((a, c) => a + c.promptTokens, 0);
     const completionTokens = this.calls.reduce((a, c) => a + c.completionTokens, 0);
-    return { promptTokens, completionTokens, totalTokens: promptTokens + completionTokens, llmCalls: this.calls.length };
+    const reported = this.calls.flatMap((c) => (c.cachedTokens === null ? [] : [c.cachedTokens]));
+    const cachedTokens = reported.length > 0 ? reported.reduce((a, c) => a + c, 0) : null;
+    return { promptTokens, completionTokens, totalTokens: promptTokens + completionTokens, cachedTokens, llmCalls: this.calls.length };
   }
 }

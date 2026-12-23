@@ -72,7 +72,7 @@ describe('GenerationContextService', () => {
 
   it('saves the context, raises the version, names the author and audits ids and length only', async () => {
     const { service, model, audits } = setup();
-    const out = await service.put(MODEL_ID, `  ${SECRET_TEXT}  `, 1, USER);
+    const out = await service.put(MODEL_ID, { context: `  ${SECRET_TEXT}  ` }, 1, USER);
     expect(out).toMatchObject({
       context: SECRET_TEXT, length: SECRET_TEXT.length, changed: true, modelVersion: 2,
       createdBy: { id: USER, name: 'Lucía Fernández' }, updatedBy: { id: USER, name: 'Lucía Fernández' },
@@ -91,9 +91,9 @@ describe('GenerationContextService', () => {
   it('keeps the first author when another user edits, and saving the same text changes nothing', async () => {
     const { service, model, audits } = setup();
     await service.put(MODEL_ID, SECRET_TEXT, 1, USER);
-    const out = await service.put(MODEL_ID, 'Revenue excludes refunds.', 2, OTHER);
+    const out = await service.put(MODEL_ID, { context: 'Revenue excludes refunds.' }, 2, OTHER);
     expect(out).toMatchObject({ createdBy: { id: USER }, updatedBy: { id: OTHER, name: 'Mateo Rojas' }, modelVersion: 3 });
-    const same = await service.put(MODEL_ID, 'Revenue excludes refunds.', 3, OTHER);
+    const same = await service.put(MODEL_ID, { context: 'Revenue excludes refunds.' }, 3, OTHER);
     expect(same).toMatchObject({ changed: false, modelVersion: 3 });
     expect(model().modelVersion).toBe(3);
     expect(audits()).toHaveLength(2);
@@ -102,7 +102,7 @@ describe('GenerationContextService', () => {
   it('an empty string clears the context', async () => {
     const { service, model, audits } = setup();
     await service.put(MODEL_ID, SECRET_TEXT, 1, USER);
-    const out = await service.put(MODEL_ID, '', 2, USER);
+    const out = await service.put(MODEL_ID, { context: '' }, 2, USER);
     expect(out).toMatchObject({ context: null, length: 0, changed: true, modelVersion: 3 });
     expect(model().generationContext).toBeNull();
     expect(audits()[1].meta).toMatchObject({ cleared: true, length: 0, previousLength: SECRET_TEXT.length });

@@ -10,6 +10,7 @@ import { SemanticModelsService } from './semantic-models.service';
 import { RunUsageCounter } from './utils/run-usage';
 import { SemanticModelRegenerationService } from './regeneration/regeneration.service';
 import { CANCEL_POLL_MS } from './agent/run-cancellation';
+import { ContextExceedsModelWindowError } from './context/context-window';
 
 /**
  * Step labels for UI display
@@ -188,7 +189,7 @@ class SSEStreamHandler extends BaseCallbackHandler {
  * - table_error: A table failed to process
  * - token_update: Cumulative token usage update
  * - run_complete: Agent execution completed (with semanticModelId, tokensUsed, failedTables, report, duration)
- * - run_error: Agent execution failed (with error message; with the run report when the model failed validation)
+ * - run_error: Agent execution failed (with error message; with the run report when the model failed validation; with `code` and `details` when the context does not fit the model)
  */
 @ApiTags('Semantic Models')
 @Controller('semantic-models')
@@ -426,6 +427,8 @@ export class AgentStreamController {
         emit({
           type: 'run_error',
           message: error.message || 'Agent execution failed',
+          // SMC.7: CONTEXT_EXCEEDS_MODEL_WINDOW with the numbers
+          ...(error instanceof ContextExceedsModelWindowError ? { code: error.code, details: error.details } : {}),
         });
 
         raw.end();
