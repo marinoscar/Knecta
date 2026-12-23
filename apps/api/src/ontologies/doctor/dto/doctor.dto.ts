@@ -42,7 +42,15 @@ export const doctorFindingsQuerySchema = z.object({
   ),
   layer: z.enum(LAYERS).optional(),
   concept: z.string().min(1).max(500).optional(),
+  // Not z.coerce.boolean(): it reads "false" as true
+  acknowledged: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional(),
   ...paging,
 });
 export class DoctorFindingsQueryDto extends createZodDto(doctorFindingsQuerySchema) {}
 export type DoctorFindingsQuery = z.infer<typeof doctorFindingsQuerySchema>;
+
+export const acknowledgeFindingSchema = z.object({ days: z.number().int().min(1).max(30) });
+export class AcknowledgeFindingDto extends createZodDto(acknowledgeFindingSchema) {}

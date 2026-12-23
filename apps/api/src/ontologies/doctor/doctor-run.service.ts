@@ -35,7 +35,7 @@ import { DoctorPipeline, type DoctorRunContext } from './doctor-pipeline.service
 import { DoctorRunStop, LIVE_RUN_STATUSES, isLiveRun, type DoctorProgress, type DoctorRunStatus, type DoctorTrigger } from './doctor-run.types';
 import type { DoctorTier } from './doctor.types';
 import { prepareFindings, type PreparedFinding } from './prepare-findings';
-import { countAffectedConcepts, countFindings, hasUnreportedGap, layerResults, verdictOf, type DoctorCounts, type DoctorLayerResult, type DoctorVerdict } from './verdict';
+import { judgeRun, type DoctorJudgement } from './verdict';
 
 const tracer = trace.getTracer('enterprise-app-api');
 
@@ -58,13 +58,6 @@ export interface StartDoctorRunInput {
 interface StartedRun extends StartDoctorRunInput {
   id: string;
   ontologyId: string;
-}
-
-interface RunResult {
-  verdict: DoctorVerdict;
-  counts: DoctorCounts;
-  affectedConcepts: number;
-  layers: DoctorLayerResult[];
 }
 
 interface ActiveRun {
@@ -256,7 +249,7 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
     if (count === 0) throw new DoctorRunStop('not_live');
   }
 
-  private async examine(run: StartedRun, ctx: DoctorRunContext, attributes: Attributes): Promise<RunResult> {
+  private async examine(run: StartedRun, ctx: DoctorRunContext, attributes: Attributes): Promise<DoctorJudgement> {
     const stages = this.pipeline.stagesOf(run.tier);
     const total = stages.length + 1;
     for (const [done, stage] of stages.entries()) {
@@ -292,15 +285,17 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
 
   // ─── End ──────────────────────────────────────────────────────────────────
 
-  private async save(run: StartedRun, ctx: DoctorRunContext): Promise<RunResult> {
+  private async save(run: StartedRun, ctx: DoctorRunContext): Promise<DoctorJudgement> {
     const now = new Date();
     const firstSeen = await this.firstSeenOfPreviousRun(run.ontologyId);
-    const findings = prepareFindings({ findings: ctx.findings, firstSeen, now });
-    const open = findings.filter((f) => f.causedBy === null);
-    const counts = countFindings(open);
-    const affectedConcepts = countAffectedConcepts(open);
-    const layers = layerResults([...ctx.layers.values()], open);
-    const verdict = verdictOf(counts, hasUnreportedGap(layers, findings));
+    const findings = prepareFindings({
+      findings: ctx.findings,
+      firstSeen,
+      now,
+      treatment: ctx.source && { index: ctx.source.index, connection: { dbType: ctx.source.inputs.dbType } },
+    });
+    const result = judgeRun([...ctx.layers.values()], findings);
+    const { verdict, counts, affectedConcepts, layers } = result;
 
     await this.prisma.$transaction(
       async (tx) => {
@@ -326,7 +321,7 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
       },
       { timeout: SAVE_TIMEOUT_MS },
     );
-    return { verdict, counts, affectedConcepts, layers };
+    return result;
   }
 
   private modelOf(ctx: DoctorRunContext) {
@@ -368,7 +363,7 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
   }
 
   /** The run is completed: what fails from here on is logged and changes nothing. */
-  private async afterCompletion(run: StartedRun, result: RunResult, durationMs: number, settings: OntologyDoctorSettings): Promise<void> {
+  private async afterCompletion(run: StartedRun, result: DoctorJudgement, durationMs: number, settings: OntologyDoctorSettings): Promise<void> {
     try {
       await this.audit(run, 'ontology.doctor_run_completed', { runId: run.id, verdict: result.verdict, counts: result.counts, durationMs });
     } catch (error) {

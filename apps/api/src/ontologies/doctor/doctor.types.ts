@@ -249,5 +249,6 @@ export interface DoctorFinding extends RawFinding {
   carriedFromCheckedAt: string | null;
   treatment: Treatment;
   firstSeenAt: string;
-  acknowledged: { until: string; byUserId: string } | null;
+  /** Set while an acknowledgement is in force; `byUserId` is null once that user was deleted. */
+  acknowledged: { until: string; byUserId: string | null } | null;
 }

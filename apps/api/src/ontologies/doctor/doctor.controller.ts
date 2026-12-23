@@ -1,18 +1,20 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { DoctorAcknowledgementService } from './doctor-acknowledgement.service';
 import { DoctorReadService } from './doctor-read.service';
 import { DoctorRunService } from './doctor-run.service';
 import { DoctorScheduleService } from './doctor-schedule.service';
-import { DoctorFindingsQueryDto, DoctorRunsQueryDto, DoctorScheduleDto, StartDoctorRunDto } from './dto/doctor.dto';
+import { AcknowledgeFindingDto, DoctorFindingsQueryDto, DoctorRunsQueryDto, DoctorScheduleDto, StartDoctorRunDto } from './dto/doctor.dto';
 
 /**
- * The Ontology Doctor (OD.6, #574): start a check-up, follow it and read its
- * findings. Every read needs `ontologies:read`; starting and cancelling a run
- * need `ontologies:write`, and so does changing the schedule. A check-up changes nothing but its own report.
+ * The Ontology Doctor (OD.6, #574): start a check-up, follow it, read its
+ * findings, acknowledge them (OD.11, #579) and set the schedule (OD.13, #581).
+ * Every read needs `ontologies:read`; the other routes need
+ * `ontologies:write`. A check-up changes nothing but its own report.
  */
 @ApiTags('Ontology Doctor')
 @Controller('ontologies/:id/doctor')
@@ -21,6 +23,7 @@ export class DoctorController {
     private readonly runs: DoctorRunService,
     private readonly read: DoctorReadService,
     private readonly schedule: DoctorScheduleService,
+    private readonly acknowledgements: DoctorAcknowledgementService,
   ) {}
 
   @Get()
@@ -28,7 +31,7 @@ export class DoctorController {
   @ApiOperation({
     summary: 'The latest check-up of an ontology and the one in progress',
     description:
-      '`{ enabled, latest, previousFailure, live, nextRunAt }`. `latest` is the latest completed run; `previousFailure` is set when the newest ended run failed after it; `live` is the queued or running one; `nextRunAt` is the next scheduled check-up, or null. Requires ontologies:read.',
+      '`{ enabled, latest, previousFailure, live, nextRunAt }`. `latest` is the latest completed run; `previousFailure` is set when the newest ended run failed after it; `live` is the queued or running one; `nextRunAt` is the next scheduled check-up, or null. The verdict and counts of `latest` leave out the findings acknowledged now. Requires ontologies:read.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'The overview' })
@@ -91,7 +94,11 @@ export class DoctorController {
 
   @Get('runs')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
-  @ApiOperation({ summary: 'List the check-ups of an ontology, newest first', description: 'Requires ontologies:read.' })
+  @ApiOperation({
+    summary: 'List the check-ups of an ontology, newest first',
+    description:
+      '`startedBy` is the person who started the run, or `{ id: null, name: "Schedule" }`. The verdict and counts of the latest completed run leave out the findings acknowledged now; older runs are as recorded. Requires ontologies:read.',
+  })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number, description: '1-100, default 50' })
@@ -136,13 +143,14 @@ export class DoctorController {
   @ApiOperation({
     summary: 'The findings of a check-up, the worst first',
     description:
-      'A finding that another one explains is not listed: its cause has `foldedCount`, and the finding route returns it under `folded`. `counts` is for the whole run; `groups` counts by business concept under the severity and layer filters (concept null = the whole ontology). Findings hold ids, names, codes and counts, never a data value, question text or SQL. Requires ontologies:read.',
+      'A finding that another one explains is not listed: its cause has `foldedCount`, and the finding route returns it under `folded`. `counts` is for the whole run; `groups` counts by business concept under the severity, layer and acknowledged filters (concept null = the whole ontology). `isNew` marks a finding the previous completed run does not have. In the latest completed run a finding acknowledged now has `acknowledged` and is not in `counts`; an older run is as recorded. Findings hold ids, names, codes and counts, never a data value, question text or SQL. Requires ontologies:read.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiQuery({ name: 'severity', required: false, isArray: true, enum: ['breaking', 'degraded', 'inconclusive', 'info'] })
   @ApiQuery({ name: 'layer', required: false, enum: ['warehouse', 'semantic_model', 'business_ontology', 'verified_queries'] })
   @ApiQuery({ name: 'concept', required: false, type: String, description: 'A business concept, or `~whole` for the findings of the whole ontology' })
+  @ApiQuery({ name: 'acknowledged', required: false, enum: ['true', 'false'], description: 'Only the acknowledged findings, or only the others' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number, description: '1-100, default 50' })
   @ApiResponse({ status: 200, description: '`{ items, total, page, pageSize, counts, groups }`' })
@@ -177,5 +185,44 @@ export class DoctorController {
     @CurrentUser() user: RequestUser,
   ) {
     return this.read.getFinding(id, runId, findingId, user);
+  }
+
+  @Put('acknowledgements/:fingerprint')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @ApiOperation({
+    summary: 'Acknowledge a finding for a number of days',
+    description:
+      'Until then the finding does not count in the verdict and counts of the latest check-up. Replaces the acknowledgement it has. The finding must be in the latest completed run. No stored run changes. Requires ontologies:write. Audited as ontology.doctor_finding_acknowledged (fingerprint, code and days only).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'fingerprint', type: String, description: 'The `fingerprint` of the finding (64 hex characters)' })
+  @ApiBody({ schema: { type: 'object', required: ['days'], properties: { days: { type: 'integer', minimum: 1, maximum: 30 } } } })
+  @ApiResponse({ status: 200, description: '`{ fingerprint, until }`' })
+  @ApiResponse({ status: 400, description: '`days` is not a whole number from 1 to 30' })
+  @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
+  @ApiResponse({ status: 404, description: 'Ontology not found, or its latest completed run has no such finding' })
+  async acknowledge(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('fingerprint') fingerprint: string,
+    @Body() dto: AcknowledgeFindingDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.acknowledgements.acknowledge(id, fingerprint, dto.days, userId);
+  }
+
+  @Delete('acknowledgements/:fingerprint')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Remove the acknowledgement of a finding',
+    description: 'The finding counts again. Also 204 when it has none. Requires ontologies:write.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'fingerprint', type: String, description: 'The `fingerprint` of the finding' })
+  @ApiResponse({ status: 204, description: 'Removed' })
+  @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  async removeAcknowledgement(@Param('id', ParseUUIDPipe) id: string, @Param('fingerprint') fingerprint: string): Promise<void> {
+    await this.acknowledgements.remove(id, fingerprint);
   }
 }
