@@ -73,15 +73,21 @@ export class ExaminationGate {
   readonly limit: ReturnType<typeof createConcurrencyLimiter>;
   private readonly halt = new AbortController();
   private readonly timer: NodeJS.Timeout;
-  private readonly onRunEnded = () => this.halt.abort(this.options.signal.reason);
+  private readonly onRunEnded = () => this.fail(this.options.signal.reason);
+  /** Set when the run itself ends, which counts for more than an earlier limit. */
+  private ended: { error: unknown } | null = null;
   private failuresInARow = 0;
 
   constructor(private readonly options: ExaminationGateOptions) {
     this.limit = createConcurrencyLimiter(Math.max(1, options.concurrency));
-    this.timer = setTimeout(() => this.halt.abort(new ExaminationStopped('time_limit')), Math.max(0, options.deadlineAt - Date.now()));
+    const left = options.deadlineAt - Date.now();
+    const onDeadline = () => this.halt.abort(new ExaminationStopped('time_limit'));
+    this.timer = setTimeout(onDeadline, Math.max(0, left));
     this.timer.unref?.();
     if (options.signal.aborted) this.onRunEnded();
     else options.signal.addEventListener('abort', this.onRunEnded, { once: true });
+    // A timer of 0 ms would let the first statements start
+    if (left <= 0) onDeadline();
   }
 
   close(): void {
@@ -94,9 +100,9 @@ export class ExaminationGate {
     return this.halt.signal;
   }
 
-  /** Why the examination stopped early; null while it goes on. */
+  /** Why the examination stopped early; null while it goes on, and when the run itself ended. */
   get stoppedBy(): NotCheckedReason | null {
-    const reason: unknown = this.halt.signal.aborted ? this.halt.signal.reason : null;
+    const reason: unknown = this.halt.signal.aborted && !this.ended ? this.halt.signal.reason : null;
     return reason instanceof ExaminationStopped ? reason.reason : null;
   }
 
@@ -105,9 +111,15 @@ export class ExaminationGate {
     this.halt.abort(new ExaminationStopped('connection_lost'));
   }
 
-  /** Ends every check of the run with `error`. */
+  /** Ends every check of the run with `error`, also after a limit stopped the examination. The first error counts. */
   fail(error: unknown): void {
+    this.ended ??= { error };
     this.halt.abort(error);
+  }
+
+  /** Throws the error the run ended with. */
+  throwIfEnded(): void {
+    if (this.ended) throw this.ended.error;
   }
 
   /** What one statement showed about the connection. */
@@ -172,12 +184,11 @@ async function examineElement(ctx: FullCheckContext, examine: (watched: WatchedW
       ),
   };
 
+  gate.throwIfEnded();
   if (gate.stoppedBy) return { notChecked: gate.stoppedBy };
-  gate.signal.throwIfAborted();
   const outcome = await examine({ client, lastFailure: () => failure });
-  if (!cutShort) return outcome;
-  if (gate.stoppedBy) return { notChecked: gate.stoppedBy };
-  throw gate.signal.reason;
+  gate.throwIfEnded();
+  return cutShort && gate.stoppedBy ? { notChecked: gate.stoppedBy } : outcome;
 }
 
 export interface ExamineElementsInput<T> {
@@ -189,8 +200,12 @@ export interface ExamineElementsInput<T> {
   examine: (element: T, watched: WatchedWarehouse) => Promise<ElementOutcome>;
 }
 
-/** Examines the elements within the limits of the run. Rejects only when the run itself ends. */
-export async function examineElements<T>(ctx: FullCheckContext, input: ExamineElementsInput<T>): Promise<FullCheckResult> {
+/**
+ * Examines the elements within the limits of the run. Rejects only when the run
+ * itself ends. `judged` holds the positions of the elements the warehouse gave a
+ * result for: positions, because an element can hold SQL.
+ */
+export async function examineElements<T>(ctx: FullCheckContext, input: ExamineElementsInput<T>): Promise<FullCheckResult & { judged: number[] }> {
   const { gate } = ctx;
   const selected = input.elements.slice(0, Math.max(0, input.max));
   const notChecked: NotChecked = {};
@@ -203,24 +218,27 @@ export async function examineElements<T>(ctx: FullCheckContext, input: ExamineEl
   const examined = await Promise.all(
     selected.map((element) =>
       gate.limit(async () => {
-        const outcome = await examineElement(ctx, (watched) => input.examine(element, watched));
-        done += 1;
-        if (!('notChecked' in outcome)) await ctx.onProgress?.(done, selected.length);
-        return outcome;
+        try {
+          const outcome = await examineElement(ctx, (watched) => input.examine(element, watched));
+          done += 1;
+          if (!('notChecked' in outcome)) await ctx.onProgress?.(done, selected.length);
+          return outcome;
+        } catch (error) {
+          // Before this place is free, so that no element still waiting for its turn starts
+          gate.fail(error);
+          throw error;
+        }
       }),
     ),
-  ).catch((error) => {
-    // No element still waiting for its turn starts
-    gate.fail(error);
-    throw error;
-  });
+  );
+  gate.throwIfEnded();
 
   // With the warehouse down one finding shows how it failed; the others would repeat it
   const connectionLost = gate.stoppedBy === 'connection_lost';
   let shown = false;
   const findings: RawFinding[] = [];
-  let checked = 0;
-  for (const outcome of examined) {
+  const judged: number[] = [];
+  for (const [i, outcome] of examined.entries()) {
     if ('notChecked' in outcome) {
       skip(outcome.notChecked);
     } else if (connectionLost && outcome.connectionFailed && shown) {
@@ -228,12 +246,13 @@ export async function examineElements<T>(ctx: FullCheckContext, input: ExamineEl
     } else {
       if (outcome.connectionFailed) shown = true;
       if (outcome.finding) findings.push(outcome.finding);
-      if (outcome.finding?.severity !== 'inconclusive') checked += 1;
+      if (outcome.finding?.severity !== 'inconclusive') judged.push(i);
     }
   }
   return {
-    ...checkResult(input.layer, findings, { checked, incomplete: Object.keys(notChecked).length > 0, notes: [] }),
+    ...checkResult(input.layer, findings, { checked: judged.length, incomplete: Object.keys(notChecked).length > 0, notes: [] }),
     notChecked,
+    judged,
   };
 }
 
@@ -266,7 +285,7 @@ const WORST_FIRST: readonly DoctorLayerStatus[] = ['issues', 'inconclusive', 'ok
  * A layer of the quick checks with what the full tier found in it. `checked`
  * stays: the same elements were tested once more, not others.
  */
-export function withFullChecks(layer: DoctorLayerSummary, results: readonly FullCheckResult[]): DoctorLayerSummary {
+export function withFullChecks(layer: DoctorLayerSummary, results: readonly Pick<FullCheckResult, 'layer'>[]): DoctorLayerSummary {
   const statuses = [layer.status, ...results.map((r) => r.layer.status)];
   return { ...layer, status: WORST_FIRST.find((s) => statuses.includes(s)) ?? layer.status };
 }

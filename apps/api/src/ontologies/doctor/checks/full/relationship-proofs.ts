@@ -60,14 +60,17 @@ function hasOrphans({ evidence }: RelationshipProof, warnPercent: number): boole
   return orphans > 0 && orphans * 100 >= warnPercent * fromRows;
 }
 
-export function runRelationshipProofs(ctx: FullCheckContext, input: RelationshipProofInput): Promise<FullCheckResult> {
+/** `judged`: keys of the relationships the proof decided on, whichever way. */
+export async function runRelationshipProofs(ctx: FullCheckContext, input: RelationshipProofInput): Promise<FullCheckResult & { judged: string[] }> {
   // A key that is only declared proves nothing about the rows: without it the proof counts them
   const datasets = documentDatasets(input.model).map((ds): OSIDataset => ({ ...ds, primary_key: undefined }));
   const { connectionId, databaseName } = ctx.warehouse;
 
-  return examineElements(ctx, {
+  const elements = elementsToExamine(input.model, input.elements, 'relationship', input.known);
+
+  const result = await examineElements(ctx, {
     layer: 'semantic_model',
-    elements: elementsToExamine(input.model, input.elements, 'relationship', input.known),
+    elements,
     max: input.max,
     examine: async ({ element, origin }, { client, lastFailure }) => {
       const proof = await proveRelationship(
@@ -97,4 +100,5 @@ export function runRelationshipProofs(ctx: FullCheckContext, input: Relationship
       return { finding: finding('relationship_proof_inconclusive', 'inconclusive', { reason, ...evidenceOf(proof) }), connectionFailed };
     },
   });
+  return { ...result, judged: result.judged.map((i) => elements[i].element.key) };
 }

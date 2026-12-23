@@ -6,6 +6,7 @@ import { BusinessOntologyReadService } from '../business/business-ontology-read.
 import { mappingFieldRefs } from '../business/business-seed';
 import { knectaAnnotations } from '../business/business-validator';
 import type { ConceptMapping } from '../business/business.types';
+import type { LastFullRun, StoredFinding } from './carry-forward';
 import type { ValueIndexFieldStat } from './checks/ontology-checks';
 import type { VerifiedQueryRow } from './checks/verified-query-checks';
 import type { DependencyConceptMapping, DependencyInput } from './dependency-index';
@@ -18,6 +19,9 @@ export interface DoctorElementRow {
   reasonCode: string | null;
   reviewStatus: string;
   inModel: boolean;
+  origin: string;
+  /** Last change of the row: a new check result, a decision or an edit. */
+  updatedAt: Date;
 }
 
 /**
@@ -28,13 +32,15 @@ export interface DoctorElementRow {
 export interface DoctorInputs {
   ontology: { id: string; status: string; sourceModelHash: string | null };
   semanticModel: { id: string; connectionId: string; databaseName: string; modelVersion: number; model: unknown };
+  /** The engine of the model's connection. */
+  dbType: string;
   dialect: SqlDialect | null;
   conceptMappings: ConceptMapping[];
   /** The same mappings as the dependency index takes them. */
   dependencyConcepts: DependencyConceptMapping[];
   projectionStale: boolean;
   valueIndexStats: ValueIndexFieldStat[];
-  verifiedQueries: (VerifiedQueryRow & { sql: string })[];
+  verifiedQueries: (VerifiedQueryRow & { sql: string; updatedAt: Date })[];
   /** In-model relationships and metrics that are not rejected; [] when the model has no element rows yet. */
   elements: DoctorElementRow[];
 }
@@ -94,7 +100,7 @@ export class DoctorInputsService {
       }),
       this.prisma.dataAgentVerifiedQuery.findMany({
         where: { ontologyId },
-        select: { id: true, sql: true, status: true, lastValidationError: true },
+        select: { id: true, sql: true, status: true, lastValidationError: true, updatedAt: true },
         orderBy: { id: 'asc' },
       }),
       this.prisma.semanticModelElement.findMany({
@@ -104,7 +110,7 @@ export class DoctorInputsService {
           inModel: true,
           reviewStatus: { not: 'rejected' },
         },
-        select: { kind: true, key: true, checkStatus: true, reasonCode: true, reviewStatus: true, inModel: true },
+        select: { kind: true, key: true, checkStatus: true, reasonCode: true, reviewStatus: true, inModel: true, origin: true, updatedAt: true },
         orderBy: [{ kind: 'asc' }, { key: 'asc' }],
       }),
     ]);
@@ -112,6 +118,7 @@ export class DoctorInputsService {
     return {
       ontology: { id: row.id, status: row.status, sourceModelHash: row.sourceModelHash },
       semanticModel,
+      dbType: connection.dbType,
       dialect: sqlDialectOf(connection.dbType),
       conceptMappings: layer.mappings,
       dependencyConcepts: layer.concepts.flatMap((c) => {
@@ -122,8 +129,28 @@ export class DoctorInputsService {
       }),
       projectionStale: layer.model?.projectionStale ?? false,
       valueIndexStats: stats.map((s) => ({ dataset: s.datasetName, field: s.fieldName, indexed: s.indexed, reasonSkipped: s.reasonSkipped })),
-      verifiedQueries: queries.map((q) => ({ id: q.id, sql: q.sql, status: q.status, hasValidationError: !!q.lastValidationError })),
+      verifiedQueries: queries.map((q) => ({ id: q.id, sql: q.sql, status: q.status, hasValidationError: !!q.lastValidationError, updatedAt: q.updatedAt })),
       elements,
+    };
+  }
+
+  /** The latest completed full examination with everything it found; null when there was none. */
+  async loadLastFullRun(ontologyId: string): Promise<{ run: LastFullRun; findings: StoredFinding[] } | null> {
+    const run = await this.prisma.ontologyDoctorRun.findFirst({
+      where: { ontologyId, tier: 'full', status: 'completed' },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, modelHash: true, startedAt: true, finishedAt: true, createdAt: true },
+    });
+    if (!run) return null;
+    const rows = await this.prisma.ontologyDoctorFinding.findMany({
+      where: { runId: run.id },
+      select: { code: true, severity: true, layer: true, subject: true, concepts: true, affects: true, evidence: true, fingerprint: true, firstSeenAt: true },
+      orderBy: { fingerprint: 'asc' },
+    });
+    const startedAt = run.startedAt ?? run.createdAt;
+    return {
+      run: { id: run.id, modelHash: run.modelHash, startedAt, finishedAt: run.finishedAt ?? startedAt },
+      findings: rows as unknown as StoredFinding[],
     };
   }
 }

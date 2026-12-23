@@ -181,8 +181,7 @@ describe('ExaminationGate and examineElements', () => {
     await expect(run(ctx, ids(4))).rejects.toThrow('progress not saved');
     await later(5);
     ctx.gate.close();
-    // Today the next element in the queue starts before the failure stops the gate, so one more statement may be sent
-    expect(client.validateQuery.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(client.validateQuery).toHaveBeenCalledTimes(1);
   });
 
   it('close removes its timer and its listener on the run signal', async () => {

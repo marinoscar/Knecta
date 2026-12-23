@@ -2,12 +2,16 @@
  * From what the checks raised to what is stored (OD.6, #574): identity,
  * folding, first-seen date and treatment. Pure.
  */
+import type { CarriedFinding } from './carry-forward';
 import type { DoctorEvidence, RawFinding, Treatment } from './doctor.types';
 import { findingFingerprint } from './fingerprint';
 import { foldFindings } from './fold-findings';
 
+/** A finding of the run: raised by it, or carried from the last full examination. */
+export type RunFinding = RawFinding & Partial<Pick<CarriedFinding, 'firstSeenAt' | 'carriedFromRunId' | 'carriedFromCheckedAt'>>;
+
 /** A finding of the run, before it has a row id. */
-export interface PreparedFinding extends RawFinding {
+export interface PreparedFinding extends RunFinding {
   fingerprint: string;
   causedBy: string | null;
   treatment: Treatment;
@@ -15,7 +19,7 @@ export interface PreparedFinding extends RawFinding {
 }
 
 export interface PrepareFindingsInput {
-  findings: readonly RawFinding[];
+  findings: readonly RunFinding[];
   /** When the previous completed run's findings were first seen, by fingerprint. */
   firstSeen: ReadonlyMap<string, Date>;
   now: Date;
@@ -44,6 +48,6 @@ export function prepareFindings({ findings, firstSeen, now }: PrepareFindingsInp
   return foldFindings(findings.map((f) => ({ ...f, evidence: evidenceOf(f.evidence), fingerprint: findingFingerprint(f) }))).map((f) => ({
     ...f,
     treatment: treatmentOf(),
-    firstSeenAt: firstSeen.get(f.fingerprint) ?? now,
+    firstSeenAt: f.firstSeenAt ?? firstSeen.get(f.fingerprint) ?? now,
   }));
 }

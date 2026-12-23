@@ -13,6 +13,8 @@ export const FULL_RESULTS_STALE = 'full_results_stale';
 export interface LastFullRun {
   id: string;
   modelHash: string | null;
+  /** What changed after this it did not see. */
+  startedAt?: Date;
   finishedAt: Date;
 }
 
@@ -87,4 +89,31 @@ export function carryForward({ fullRun, findings, modelHash, current }: CarryFor
       })),
     staleNote: null,
   };
+}
+
+export interface SupersededInput extends Pick<CarryForwardInput, 'fullRun' | 'findings' | 'modelHash'> {
+  /** The element rows this check-up read. */
+  elements: readonly { kind: string; key: string; updatedAt: Date }[];
+}
+
+/**
+ * Relationships whose stored failed check the last full examination replaced by
+ * a proof of its own. It raises `relationship_check_failed` itself for every
+ * one it could not decide on, so one it does not list was decided:
+ *
+ * - The proof failed too: one finding is enough, and the proof says more.
+ * - It passed, or found orphan rows: that counts only when the row did not
+ *   change since, because a newer check may have failed.
+ */
+export function relationshipsJudgedByFullRun({ fullRun, findings, modelHash, elements }: SupersededInput): Set<string> {
+  if (!fullRun || fullRun.modelHash !== modelHash) return new Set();
+  const keysOf = (code: RawFinding['code']) => new Set(findings.filter((f) => f.code === code).map((f) => f.subject.key));
+  const undecided = keysOf('relationship_check_failed');
+  const failed = keysOf('relationship_proof_failed');
+  const seenUntil = (fullRun.startedAt ?? fullRun.finishedAt).getTime();
+  return new Set(
+    elements
+      .filter((e) => e.kind === 'relationship' && !undecided.has(e.key) && (failed.has(e.key) || e.updatedAt.getTime() <= seenUntil))
+      .map((e) => e.key),
+  );
 }
