@@ -5,6 +5,9 @@ import { KNECTA_SCALE_PACK } from '../packs/knecta-scale/pack';
 import { readOnlyRoleName } from './suite-database';
 import { SuiteRegistry } from './suite-registry';
 import { BusinessOntologyController } from '../../ontologies/business/business-ontology.controller';
+import { syncElements } from '../../semantic-models/elements/element-sync';
+
+jest.mock('../../semantic-models/elements/element-sync', () => ({ syncElements: jest.fn() }));
 
 const admin = { id: 'u1', email: 'a@x', roles: ['Admin'], isActive: true, permissions: ['benchmarks:run', 'ontologies:write'] };
 
@@ -89,5 +92,59 @@ describe('SuiteInstallService', () => {
     importer.import.mockClear();
     await (service as any).importBusinessLayer(registry.load('knecta-scale'), 'onto-2', 'u1');
     expect(importer.import).not.toHaveBeenCalled();
+  });
+
+  it('records the pack version on the install row after a restore (#551)', async () => {
+    const version = new SuiteRegistry().load('knecta-fixture').manifest.version;
+    const row = {
+      id: 'r',
+      suiteKey: 'knecta-fixture',
+      suiteVersion: String(Number(version) - 1),
+      status: 'ready',
+      ontologyId: 'o',
+      semanticModelId: 's',
+      connectionId: 'c',
+    };
+    const update = jest.fn().mockResolvedValue(row);
+    const prisma = {
+      benchmarkSuiteInstall: {
+        findUnique: jest.fn().mockResolvedValue(row),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        update,
+      },
+      benchmark: { count: jest.fn().mockResolvedValue(0) },
+      semanticModel: { findUnique: jest.fn().mockResolvedValue({ model: {} }), update: jest.fn().mockResolvedValue({}) },
+    };
+    const ontologies = { rebuild: jest.fn().mockResolvedValue({ status: 'ready' }) };
+    const service = new SuiteInstallService(prisma as any, { get: jest.fn() } as any, new SuiteRegistry(), {} as any, ontologies as any, {} as any, {} as any, {} as any, {} as any);
+    // Warehouse, Neo4j, embedding and value index steps are not under test
+    const internals = service as any;
+    jest.spyOn(internals, 'database').mockReturnValue({
+      assertPrivileges: jest.fn(),
+      ensureDatabase: jest.fn(),
+      loadData: jest.fn(),
+      grantSelect: jest.fn(),
+      fingerprint: jest.fn().mockResolvedValue('fp'),
+    });
+    for (const step of [
+      'assertEmbeddingsAvailable',
+      'assertOntologyEmbedded',
+      'importBusinessLayer',
+      'lastValueIndexRefresh',
+      'waitForValueIndex',
+      'syncExamples',
+      'audit',
+    ]) {
+      jest.spyOn(internals, step).mockImplementation(() => undefined);
+    }
+
+    await service.restore('knecta-fixture', admin);
+    await internals.jobs.get('knecta-fixture');
+
+    expect(syncElements).toHaveBeenCalled();
+    expect(update).toHaveBeenLastCalledWith({
+      where: { id: 'r' },
+      data: expect.objectContaining({ status: 'ready', restoredAt: expect.any(Date), suiteVersion: String(version) }),
+    });
   });
 });
