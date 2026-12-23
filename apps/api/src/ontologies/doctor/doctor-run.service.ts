@@ -295,7 +295,12 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
   private async save(run: StartedRun, ctx: DoctorRunContext): Promise<RunResult> {
     const now = new Date();
     const firstSeen = await this.firstSeenOfPreviousRun(run.ontologyId);
-    const findings = prepareFindings({ findings: ctx.findings, firstSeen, now });
+    const findings = prepareFindings({
+      findings: ctx.findings,
+      firstSeen,
+      now,
+      treatment: ctx.source && { index: ctx.source.index, connection: { dbType: ctx.source.inputs.dbType } },
+    });
     const open = findings.filter((f) => f.causedBy === null);
     const counts = countFindings(open);
     const affectedConcepts = countAffectedConcepts(open);

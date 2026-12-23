@@ -222,12 +222,19 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
       })
     ).id;
     model = require('../src/benchmarks/packs/knecta-fixture/osi-model').buildOsiModel();
-    // The fixture stores no column types, and without one no rename is suggested
+    // The fixture stores no column types, and types that are not compared are a gap: give the model the warehouse's
+    await client.query(readFileSync(WAREHOUSE_SQL, 'utf8'));
+    const { rows } = await client.query(
+      `SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema = 'knecta_bench'`,
+    );
+    const types = new Map(rows.map((r) => [`${r.table_name}.${r.column_name}`, r.data_type as string]));
     const { setKnectaValues } = require('../src/semantic-models/agent/osi/knecta-extensions');
-    const fieldOf = (dataset: string, name: string) =>
-      model.semantic_model[0].datasets.find((d: any) => d.name === dataset).fields.find((f: any) => f.name === name);
-    setKnectaValues(fieldOf('orders', 'store_id'), { data_type: 'integer' });
-    setKnectaValues(fieldOf('order_items', 'line_total'), { data_type: 'numeric' });
+    for (const dataset of model.semantic_model[0].datasets) {
+      for (const field of dataset.fields ?? []) {
+        const type = types.get(`${String(dataset.source).split('.').pop()}.${field.name}`);
+        if (type) setKnectaValues(field, { data_type: type });
+      }
+    }
   });
 
   beforeEach(async () => {
@@ -331,6 +338,23 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
       expect((await runData(runId)).status).toBe('completed');
     });
 
+    it('needs attention, never healthy, when the model stores no type for a field', async () => {
+      const untyped = structuredClone(model);
+      const field = untyped.semantic_model[0].datasets
+        .find((d: any) => d.name === 'orders')
+        .fields.find((f: any) => f.name === 'status');
+      delete field.custom_extensions;
+      const { hashSemanticModel } = require('../src/semantic-models/utils/semantic-model-hash');
+      await prisma.semanticModel.update({ where: { id: modelId }, data: { model: untyped } });
+      await prisma.ontology.update({ where: { id: ontologyId }, data: { sourceModelHash: hashSemanticModel(untyped) } });
+
+      const run = await runData(await check());
+
+      expect(run).toMatchObject({ status: 'completed', verdict: 'needs_attention', counts: zero });
+      expect(run.layers[0]).toMatchObject({ layer: 'warehouse', status: 'inconclusive', notes: ['types_not_compared:1'] });
+      expect(run.layers.slice(1).map((l: any) => l.status)).toEqual(['ok', 'ok', 'ok']);
+    });
+
     it('needs attention when something could not be checked and no finding says so', async () => {
       await addQuery('Unreadable', 'SELECT FROM WHERE (');
 
@@ -404,7 +428,12 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
       expect(lineTotal.affects.metrics.map((r: any) => r.key)).toContain('gross_margin');
       expect(storeId.affects.relationships.map((r: any) => r.key)).toContain('orders_to_stores');
       expect(storeId.affects.verifiedQueries.map((r: any) => r.key)).toEqual([query.id]);
-      expect(storeId.treatment).toEqual({ action: 'none', params: {}, alternatives: [] });
+      const storeIdParams = { dataset: 'orders', field: 'store_id', dependents: expect.stringMatching(/^[1-9]\d*$/) };
+      expect(storeId.treatment).toEqual({
+        action: 'remap_field',
+        params: { ...storeIdParams, toColumn: 'shop_id' },
+        alternatives: [{ action: 'remove_field', params: storeIdParams }],
+      });
       expect(storeId.acknowledged).toBeNull();
       expect(page.counts).toEqual(counts({ breaking: 2 }));
 

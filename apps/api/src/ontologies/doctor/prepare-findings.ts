@@ -5,6 +5,7 @@
 import type { DoctorEvidence, RawFinding, Treatment } from './doctor.types';
 import { findingFingerprint } from './fingerprint';
 import { foldFindings } from './fold-findings';
+import { buildTreatment, type TreatmentContext } from './treatments';
 
 /** A finding of the run, before it has a row id. */
 export interface PreparedFinding extends RawFinding {
@@ -19,6 +20,8 @@ export interface PrepareFindingsInput {
   /** When the previous completed run's findings were first seen, by fingerprint. */
   firstSeen: ReadonlyMap<string, Date>;
   now: Date;
+  /** Of the model the checks read; null when the run loaded none, and no treatment can then be told. */
+  treatment: TreatmentContext | null;
 }
 
 export const NO_TREATMENT: Treatment = { action: 'none', params: {}, alternatives: [] };
@@ -27,7 +30,8 @@ export const NO_TREATMENT: Treatment = { action: 'none', params: {}, alternative
  * The treatment of every finding is decided here and nowhere else. A folded
  * finding has none of its own: treating its cause treats it.
  */
-function treatmentOf(): Treatment {
+function treatmentOf(finding: RawFinding & { causedBy: string | null }, ctx: TreatmentContext | null): Treatment {
+  if (ctx && finding.causedBy === null) return buildTreatment(finding, ctx);
   return { ...NO_TREATMENT, params: {}, alternatives: [] };
 }
 
@@ -40,10 +44,10 @@ function evidenceOf({ reason, ...evidence }: DoctorEvidence): DoctorEvidence {
   return /^[a-z0-9_]+$/.test(code) ? { ...evidence, reason: code } : evidence;
 }
 
-export function prepareFindings({ findings, firstSeen, now }: PrepareFindingsInput): PreparedFinding[] {
+export function prepareFindings({ findings, firstSeen, now, treatment }: PrepareFindingsInput): PreparedFinding[] {
   return foldFindings(findings.map((f) => ({ ...f, evidence: evidenceOf(f.evidence), fingerprint: findingFingerprint(f) }))).map((f) => ({
     ...f,
-    treatment: treatmentOf(),
+    treatment: treatmentOf(f, treatment),
     firstSeenAt: firstSeen.get(f.fingerprint) ?? now,
   }));
 }
