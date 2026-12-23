@@ -336,6 +336,68 @@ app data-agent diagnostics export --ontology <ontologyId> --from 2026-12-01 \
 
 `diagnostics.jsonl` holds one answer per line. `shareable` removes SQL literals and values of the data, but it does not prove that none is left (`docs/specs/DATA_AGENT.md` §17, "Residual risk"): read the file before you send it outside your organisation.
 
+### Ontology Doctor
+
+Check from a terminal or a pipeline that an ontology still matches its data (design record: `docs/research/ontology-doctor.md`). The CLI signs in only through `app auth login`; the API routes accept a personal access token, the CLI does not take one. Reading needs `ontologies:read`; `run` needs `ontologies:write`. The CLI prints what the API returns; it works out no verdict and no count.
+
+| Command | Description |
+|---------|-------------|
+| `app doctor run --ontology <id>` | Start a check-up; with `--wait`, wait for it and print the result |
+| `app doctor status --ontology <id>` | Latest completed check-up (verdict, counts, layers), the next one, and a run that is queued or running |
+| `app doctor history --ontology <id>` | Table of runs, newest first |
+| `app doctor report --ontology <id>` | Write the report of a run, as the API sends it |
+
+**Options**
+
+Every command needs `--ontology <id>`.
+
+| Option | Commands | Meaning and default |
+|--------|----------|---------------------|
+| `--full` | `run` | Full examination: also tests relationships, metrics and verified queries (up to 2 hours). Without it, a check-up |
+| `--wait` | `run` | Poll until the run ends, then print the verdict, the counts, the layers and the open breaking findings (code, subject, treatment action; at most 50) |
+| `--fail-on <level>` | `run` | With `--wait`, exit 1 on open findings of this level: `breaking` (default), or `degraded` (which includes breaking). Without `--wait` it is a usage error |
+| `--interval <seconds>` | `run` | Seconds between two polls with `--wait`, a whole number of 1 or more. Default 5 |
+| `--json` | `run`, `status`, `history` | Print JSON. `run` prints the started run, or with `--wait` the ended run (its findings are not included: use `report`) |
+| `--limit <n>` | `history` | How many runs to list. Default 20 |
+| `--run <id>` | `report` | The run to report. Default: the latest completed run |
+| `--format <format>` | `report` | `json` (default) or `md` |
+| `--out <file>` | `report` | File to write, byte for byte what the API sends; an existing file is replaced. Without it, or with `-`, the report goes to stdout |
+
+**Exit codes**
+
+| Code | Meaning |
+|------|---------|
+| 0 | Done. With `run --wait`: the run completed and nothing of the `--fail-on` level is open. Without `--wait`, `run` exits 0 as soon as the run has started |
+| 1 | `run --wait` only: the `--fail-on` level is open, or the run failed or was cancelled |
+| 2 | Usage or API error: a wrong option, not signed in, a refused request, a run already in progress on the ontology, or the wait gave up |
+| 130 | Ctrl-C while waiting. The CLI stops waiting; the run goes on on the server |
+
+`status`, `history` and `report` exit 0 or 2: the verdict does not change their exit code. Errors go to stderr.
+
+**Waiting.** A failed poll (network, API restart, rate limit) is tried again, up to 30 in a row. The wait also gives up after 3 hours. In both cases the exit code is 2 and the run is not touched.
+
+**Inconclusive results.** A check that could not run is never a pass. The counts show how many checks were inconclusive, the layer table marks the layer, and a line says so: "Warning: 1 check could not be decided; not fully examined: business ontology. This is not a clean result." Neither `--fail-on` level counts inconclusive checks, so the exit code can be 0 while the warning is shown: read it, or read `counts.inconclusive` and the `layers` of the `--json` output. With `run --wait --json` the warning goes to stderr.
+
+**In a pipeline**
+
+`--fail-on` needs `--wait`: without it there is no result to fail on, so the command is refused with exit code 2 and nothing is started. This step stops the pipeline when the ontology is broken and keeps the report of that run:
+
+```bash
+#!/usr/bin/env bash
+# The machine has signed in with `app auth login` and the session is still valid.
+app doctor run --ontology "$ONTOLOGY_ID" --wait --fail-on degraded --json > doctor-run.json
+code=$?
+
+# Keep the report of this run. --run matters: after a failed run,
+# the default is the older, latest completed run.
+if [ "$code" -le 1 ] && [ "$(jq -r .status doctor-run.json)" = completed ]; then
+  app doctor report --ontology "$ONTOLOGY_ID" --run "$(jq -r .id doctor-run.json)" \
+    --format md --out doctor-report.md
+fi
+
+exit "$code"
+```
+
 ## Configuration
 
 The CLI can be configured to work with any deployed instance of the application, not just localhost.

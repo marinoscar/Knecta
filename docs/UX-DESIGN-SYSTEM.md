@@ -2136,7 +2136,7 @@ npm -w tools/app run build
 xvfb-run -a node scripts/ux-screens/cli.mjs
 ```
 
-Output: `cli-help.png`, `cli-menu.png`, `cli-output.png`, `cli-connection-box.png`, `cli-menu-narrow.png` in `docs/ux/screenshots/`.
+Output: `cli-help.png`, `cli-menu.png`, `cli-output.png`, `cli-connection-box.png`, `cli-diagnostics-list.png`, `cli-diagnostics-export.png`, `cli-doctor-run.png`, `cli-doctor-status.png`, `cli-doctor-history.png`, `cli-menu-narrow.png` in `docs/ux/screenshots/`. The diagnostics and Ontology Doctor shots come from the demo's `--screen` modes, with made-up data.
 
 ### 13.4 Do / Don't
 
