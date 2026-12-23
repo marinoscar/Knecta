@@ -185,8 +185,8 @@ describeDoctorPg('DoctorInputsService on PostgreSQL (integration)', () => {
       { dataset: 'sales_regions', field: 'region_name', indexed: true, reasonSkipped: null },
     ]);
     expect([...inputs.verifiedQueries].sort((a, b) => a.status.localeCompare(b.status))).toEqual([
-      { id: ids.activeQuery, sql: SQL, status: 'active', hasValidationError: false },
-      { id: ids.disabledQuery, sql: SQL, status: 'disabled', hasValidationError: true },
+      { id: ids.activeQuery, sql: SQL, status: 'active', hasValidationError: false, updatedAt: expect.any(Date) },
+      { id: ids.disabledQuery, sql: SQL, status: 'disabled', hasValidationError: true, updatedAt: expect.any(Date) },
     ]);
     expect(inputs.elements).toEqual([
       {
@@ -195,9 +195,11 @@ describeDoctorPg('DoctorInputsService on PostgreSQL (integration)', () => {
         checkStatus: 'failed',
         reasonCode: 'join_empty',
         reviewStatus: 'needs_review',
+        origin: 'generated',
+        updatedAt: expect.any(Date),
         inModel: true,
       },
-      { kind: 'metric', key: 'Revenue by region', checkStatus: 'passed', reasonCode: null, reviewStatus: 'accepted', inModel: true },
+      { kind: 'metric', key: 'Revenue by region', checkStatus: 'passed', reasonCode: null, reviewStatus: 'accepted', origin: 'generated', updatedAt: expect.any(Date), inModel: true },
     ]);
     // Neither question text, error text nor value-index values are loaded
     expect(JSON.stringify(inputs)).not.toMatch(/QUESTION_TEXT|ERROR_TEXT|INDEXED_VALUE/);

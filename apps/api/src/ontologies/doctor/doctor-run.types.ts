@@ -24,7 +24,7 @@ export type DoctorStageName =
   | 'dry_running_verified_queries'
   | 'saving';
 
-/** `done` of `total` stages, or of the stage's own items when it counts them. */
+/** `done` of `total` stages, or of the stage's own items when it counts them (0 of 0 until it knows how many). */
 export interface DoctorProgress {
   stage: DoctorStageName;
   done: number;

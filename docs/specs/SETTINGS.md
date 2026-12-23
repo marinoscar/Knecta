@@ -575,12 +575,12 @@ The password policy and the lockout read the block through `PasswordSettingsServ
 
 ### Ontology Doctor (`ontologyDoctor`, epic #565)
 
-The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds the switches and limits of the Ontology Doctor, which checks an ontology against its warehouse, semantic model, business ontology and verified queries ([design record](../research/ontology-doctor.md), section 6.11). The quick check-up uses `enabled`, `quick.timeoutSeconds`, `retention.runsPerOntology` and `renameSuggestion.enabled` ([specification](ONTOLOGY-DOCTOR.md)). The `schedule` and `full` keys are accepted and stored, and nothing reads them yet.
+The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds the switches and limits of the Ontology Doctor, which checks an ontology against its warehouse, semantic model, business ontology and verified queries ([design record](../research/ontology-doctor.md), section 6.11). The quick check-up uses `enabled`, `quick.timeoutSeconds`, `retention.runsPerOntology` and `renameSuggestion.enabled`; the scheduler uses the `schedule` keys ([specification](ONTOLOGY-DOCTOR.md), section 10.1); a full examination uses the `full` keys. An administrator edits the block in Administration > Ontology Doctor (`/admin/settings/ontology-doctor`).
 
 | Key | Default | Range | Meaning |
 |-----|---------|-------|---------|
-| `enabled` | `true` | boolean | The Doctor as a whole; off, a check-up cannot be started |
-| `schedule.enabled` | `true` | boolean | Scheduled check-ups |
+| `enabled` | `true` | boolean | The Doctor as a whole; off, no check-up can be started, by a person, the schedule or a change |
+| `schedule.enabled` | `true` | boolean | Scheduled check-ups; off, check-ups after a change still run |
 | `schedule.quickTimeUtc` | `"06:00"` | `HH:mm`, 00:00-23:59 (UTC) | Time of the daily quick check-up |
 | `schedule.fullWeekday` | `0` | integer 0-6, 0 is Sunday | Day of the weekly full examination |
 | `schedule.fullTimeUtc` | `"02:00"` | `HH:mm` (UTC) | Time of the full examination on that day |
@@ -591,12 +591,13 @@ The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsS
 | `full.maxVerifiedQueries` | `200` | integer 1-2000 | Most verified queries one full examination dry-runs |
 | `full.concurrency` | `2` | integer 1-8 | Warehouse checks run at once in a full examination |
 | `full.orphanWarnPercent` | `1` | 0.1-50 (percent) | Share of from-side rows with no match at or above which a relationship is reported |
-| `retention.runsPerOntology` | `200` | integer 10-5000 | Check-ups kept per ontology |
+| `retention.runsPerOntology` | `200` | integer 10-5000 | Check-ups kept per ontology; the latest completed full examination is always kept |
 | `renameSuggestion.enabled` | `true` | boolean | Suggest the likely new name of a missing column |
 
 - Every key has a default, so stored settings without the block keep working. `GET /api/system-settings` always returns the block filled with defaults; an invalid stored block is read as all defaults (`resolveOntologyDoctorSettings`).
 - PATCH merges per sub-block (`mergeOntologyDoctorSettings`): a patch of one key keeps the other keys. A value outside its range is refused (400). As with the other optional blocks, a PUT that omits `ontologyDoctor` returns it to the defaults.
-- The switches of one ontology (quick, full, on change, email) are not system settings: they are stored in the `ontology_doctor_schedules` table.
+- The switches of one ontology (quick, full, on change, email) are not system settings: they are stored in the `ontology_doctor_schedules` table and changed with `PUT /api/ontologies/{id}/doctor/schedule`.
+- A changed schedule applies at the next tick, at most 15 minutes later. When the new time has already passed today and no quick check-up has run since, one starts at that tick.
 - No new permission: the Doctor uses `ontologies:read` and `ontologies:write`.
 
 ```json

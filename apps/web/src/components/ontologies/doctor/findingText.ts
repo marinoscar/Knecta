@@ -4,7 +4,9 @@
  * recommended treatment, and the words for layers, stages, notes and error
  * codes. Pure functions of codes, names and counts. Of the evidence only the
  * keys named here are read (names, type names, reason codes and counts), so a
- * value that slipped into another key is never printed.
+ * value that slipped into another key is never printed. The finding page adds
+ * the steps of the treatment (`treatmentSteps.ts`) and the change and impact
+ * (`findingImpact.ts`).
  */
 import type {
   DoctorAffects,
@@ -12,12 +14,14 @@ import type {
   DoctorFinding,
   DoctorFindingCode,
   DoctorLayer,
+  DoctorProgress,
   DoctorRunSummary,
   DoctorSubject,
   TreatmentAction,
   TreatmentOption,
 } from '../../../services/ontologyDoctor';
 import { DOCTOR_SEVERITIES } from '../../../services/ontologyDoctor';
+import { needsFullExamination } from './doctorFeatures';
 
 export interface FindingText {
   title: string;
@@ -52,12 +56,12 @@ function words(code: string): string {
 
 const isCode = (s: unknown): s is string => typeof s === 'string' && /^[a-z][a-z0-9_]*$/.test(s);
 
-function evidenceNumber(e: DoctorEvidence, ...keys: string[]): number | null {
+export function evidenceNumber(e: DoctorEvidence, ...keys: string[]): number | null {
   for (const k of keys) if (typeof e[k] === 'number' && Number.isFinite(e[k])) return e[k] as number;
   return null;
 }
 
-function evidenceText(e: DoctorEvidence, ...keys: string[]): string | null {
+export function evidenceText(e: DoctorEvidence, ...keys: string[]): string | null {
   for (const k of keys) if (typeof e[k] === 'string' && e[k] !== '') return e[k] as string;
   return null;
 }
@@ -122,6 +126,7 @@ const REASONS: Record<string, string> = {
   connection_failed: 'The connection was refused or its settings are wrong.',
   time_limit: 'The time limit of the examination was reached.',
   over_limit: 'There are more of them than one examination checks.',
+  connection_lost: 'The connection to the warehouse was lost.',
   query_failed: 'A query on the warehouse failed.',
   unsupported_engine: 'This check does not run on this type of database.',
   no_rows: 'The table has no rows.',
@@ -132,13 +137,20 @@ const REASONS: Record<string, string> = {
   no_decoy_columns: 'The target has no other column of the same type to compare against.',
   dense_integer_keys: 'Both sides are small runs of whole numbers, so a match proves nothing.',
   dry_run_failed: 'The dry run on the warehouse failed.',
+  dry_run_error: 'The dry run did not finish.',
+  dry_run_not_built: 'No test query could be built for it from the model.',
   returns_null: 'The dry run returned nothing.',
   skipped: 'The dry run was skipped.',
+  dry_run_skipped: 'The dry run was skipped.',
+  read_only_violation: 'Its SQL is not read-only, so it was not run.',
+  no_expression: 'It has no formula to run.',
+  warehouse_unavailable: 'The warehouse answered that it cannot run queries now.',
   transient: 'The warehouse was not available.',
   stats_failed: 'Counting its values failed.',
   values_failed: 'Reading its values failed.',
   unknown_dataset: 'It names a dataset that is not in the model.',
   unknown_field: 'It names a field that is not in the model.',
+  no_join_path: 'The datasets it uses are not joined by relationships of the model.',
   column_missing: 'A column it names does not exist.',
   parse_error: 'Its expression cannot be read.',
 };
@@ -343,17 +355,17 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
     title: `Relationship ${f.subject.key} could not be proved`,
     sentence: `The proof did not finish, so the relationship is not reported as healthy.${reason(f.evidence)}`,
   }),
-  metric_dry_run_failed: (f) => ({
-    title: `Metric ${subjectName(f.subject)} does not run`,
-    sentence: `The warehouse refused its query, so answers that use it fail.${reason(f.evidence)}`,
-  }),
+  metric_dry_run_failed: (f) =>
+    evidenceText(f.evidence, 'reason') === 'returns_null'
+      ? { title: `Metric ${subjectName(f.subject)} returns nothing`, sentence: 'It runs on the warehouse and has no result, so answers that use it are empty.' }
+      : { title: `Metric ${subjectName(f.subject)} does not run`, sentence: `Answers that use it fail.${reason(f.evidence)}` },
   metric_dry_run_inconclusive: (f) => ({
     title: `Metric ${subjectName(f.subject)} could not be tested`,
     sentence: `Its dry run did not finish, so it is not reported as healthy.${reason(f.evidence)}`,
   }),
   verified_query_dry_run_failed: (f) => ({
     title: 'A verified query does not run',
-    sentence: `The warehouse refused it in a dry run.${reason(f.evidence)}`,
+    sentence: `It cannot be used as an example until it is corrected. It stays active: the Doctor disables nothing.${reason(f.evidence)}`,
   }),
   verified_query_dry_run_inconclusive: (f) => ({
     title: 'A verified query could not be tested',
@@ -397,6 +409,9 @@ export function affectsText(f: Pick<DoctorFinding, 'affects' | 'severity' | 'sub
   }
   return `${parts.join(', ')}${f.severity === 'inconclusive' ? ' (not checked)' : ''}`;
 }
+
+/** "Sales domain"; a domain that already says so is left as it is. */
+export const domainText = (domain: string) => (/\bdomain$/i.test(domain) ? domain : `${domain} domain`);
 
 // ---------------------------------------------------------------- treatment
 
@@ -448,7 +463,7 @@ const TREATMENT: Record<TreatmentAction, TreatmentText> = {
     }`,
   test_connection: () => 'Test the connection and correct its settings, then run the check-up again.',
   open_model_validation: () => 'Open the semantic model and choose “Validate against Ossie” to see each problem.',
-  rerun_checkup: () => 'Run the check-up again.',
+  rerun_checkup: (_, f) => (needsFullExamination(f.code) ? 'Run the full examination again.' : 'Run the check-up again.'),
   none: () => 'No treatment is needed.',
 };
 
@@ -549,6 +564,20 @@ const STAGES: Record<string, string> = {
   dry_running_verified_queries: 'Testing the verified queries on the warehouse',
   saving: 'Saving the diagnosis',
 };
+
+/** What the stages of the full examination count; the other stages count stages. */
+const STAGE_UNIT: Record<string, [string, string]> = {
+  proving_relationships: ['relationship', 'relationships'],
+  dry_running_metrics: ['metric', 'metrics'],
+  dry_running_verified_queries: ['verified query', 'verified queries'],
+};
+
+/** "12 of 40 relationships", "3 of 7"; '' while the total is not known. */
+export function progressText(p: DoctorProgress | null): string {
+  if (!p || p.total <= 0) return '';
+  const unit = STAGE_UNIT[p.stage];
+  return `${num(p.done)} of ${unit ? plural(p.total, ...unit) : num(p.total)}`;
+}
 
 export const stageText = (stage: string | null | undefined): string => (stage ? (STAGES[stage] ?? words(stage)) : 'Waiting to start');
 

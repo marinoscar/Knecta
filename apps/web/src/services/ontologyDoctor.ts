@@ -196,7 +196,7 @@ export interface DoctorOverview {
   /** The latest completed run. */
   latest: DoctorRunSummary | null;
   /** The newest ended run, when it failed after `latest`. */
-  previousFailure: { runId: string; errorCode: string | null; finishedAt: string | null } | null;
+  previousFailure: { runId: string; tier?: DoctorTier; errorCode: string | null; finishedAt: string | null } | null;
   live: DoctorLiveRun | null;
   nextRunAt?: string | null;
 }
@@ -280,13 +280,42 @@ export function getDoctorFinding(ontologyId: string, runId: string, findingId: s
   return api.get<DoctorFindingDetailResponse>(`${base(ontologyId)}/runs/${runId}/findings/${findingId}`);
 }
 
+/** The check-ups of one ontology that start by themselves (OD.13). */
+export interface DoctorScheduleSwitches {
+  quickEnabled: boolean;
+  fullEnabled: boolean;
+  onChangeEnabled: boolean;
+  emailEnabled: boolean;
+}
+
+export interface DoctorSchedule extends DoctorScheduleSwitches {
+  /** Whether this deployment can send email. */
+  emailAvailable: boolean;
+  /** `HH:mm` in UTC, a system setting: the same for every ontology. */
+  quickTimeUtc: string;
+  /** 0 is Sunday, in UTC. */
+  fullWeekday: number;
+  fullTimeUtc: string;
+  /** null: none is planned. */
+  nextQuickAt: string | null;
+  nextFullAt: string | null;
+}
+
+export function getDoctorSchedule(ontologyId: string): Promise<DoctorSchedule> {
+  return api.get<DoctorSchedule>(`${base(ontologyId)}/schedule`);
+}
+
+/** Takes all four switches. */
+export function putDoctorSchedule(ontologyId: string, switches: DoctorScheduleSwitches): Promise<DoctorSchedule> {
+  return api.put<DoctorSchedule>(`${base(ontologyId)}/schedule`, switches);
+}
+
 /** Words for a run that could not be started or cancelled, by the API's code. */
 export function doctorErrorMessage(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.code === 'DOCTOR_RUNNING') return 'A check-up of this ontology is already running.';
     if (err.code === 'ONTOLOGY_BUILDING') return 'The ontology is being built. Run the check-up when it is ready.';
     if (err.code === 'DOCTOR_DISABLED') return 'The Doctor is switched off in Administration.';
-    if (err.code === 'TIER_NOT_AVAILABLE') return 'The full examination is not available yet.';
     if (err.code === 'DOCTOR_NOT_LIVE') return 'This check-up has already ended.';
   }
   return err instanceof Error ? err.message : 'The check-up could not be started.';

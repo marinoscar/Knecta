@@ -1,0 +1,173 @@
+/** OD.12 (#580, epic #565): the server copy of the sentences of the diagnosis page. */
+import { readFileSync } from 'fs';
+import { basename, dirname, join } from 'path';
+import * as ts from 'typescript';
+import {
+  DOCTOR_LAYERS,
+  FINDING_CATALOGUE,
+  doctorSubject,
+  emptyAffects,
+  type DoctorEvidence,
+  type DoctorFindingCode,
+  type DoctorSubject,
+  type TreatmentAction,
+  type TreatmentOption,
+} from '../doctor.types';
+import * as server from '../finding-text';
+import { DOCTOR_SEVERITIES } from '../verdict';
+
+const { FINDING_TEXT, findingText, parseLayerNote, treatmentText } = server;
+type FindingTextInput = server.FindingTextInput;
+
+const CODES = Object.keys(FINDING_CATALOGUE).sort() as DoctorFindingCode[];
+
+const SERVER_FILE = join(__dirname, '../finding-text.ts');
+const WEB_FILE = join(__dirname, '../../../../../web/src/components/ontologies/doctor/findingText.ts');
+
+const bare = (code: DoctorFindingCode): FindingTextInput => ({
+  code,
+  severity: FINDING_CATALOGUE[code].defaultSeverity,
+  subject: { kind: 'ontology', key: 'ontology' },
+  evidence: {},
+  concepts: [],
+  affects: emptyAffects(),
+});
+
+describe('server finding text', () => {
+  it('has a sentence for exactly the finding codes', () => {
+    expect(Object.keys(FINDING_TEXT).sort()).toEqual(CODES);
+  });
+
+  it.each(CODES)('says something about %s without any evidence', (code) => {
+    const { title, sentence } = findingText(bare(code));
+    for (const text of [title, sentence]) {
+      expect(text.trim()).not.toBe('');
+      expect(text).not.toMatch(/undefined|null|NaN|\[object/);
+    }
+  });
+
+  // As the web says it (`needsFullExamination`): a quick check-up only repeats the last result
+  it.each(['metric_dry_run_inconclusive', 'relationship_proof_inconclusive', 'verified_query_dry_run_inconclusive', 'examination_incomplete'] as const)(
+    'asks for a full examination again for %s',
+    (code) => {
+      expect(treatmentText({ action: 'rerun_checkup', params: {} }, bare(code))).toBe('Run the full examination again.');
+    },
+  );
+
+  it('reads no layer note from the prototype', () => {
+    expect(parseLayerNote('constructor')).toBeNull();
+    expect(parseLayerNote('toString:1')).toBeNull();
+  });
+});
+
+/** The web module, with what it imports from its own folder and the Doctor service. The API client is left out. */
+function loadWeb(file: string): Record<string, unknown> {
+  const options = { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 };
+  const code = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: options }).outputText;
+  const exports: Record<string, unknown> = {};
+  const load = (name: string) => (basename(name) === 'api' ? {} : loadWeb(join(dirname(file), `${name}.ts`)));
+  new Function('exports', 'require', code)(exports, load);
+  return exports;
+}
+
+/** The keys of `const <name> = { … };` in a source file. */
+function keysOf(file: string, name: string): string[] {
+  const source = readFileSync(file, 'utf8');
+  const start = source.search(new RegExp(`const ${name}\\b`));
+  expect(start).toBeGreaterThan(-1);
+  const body = source.slice(start, source.indexOf('\n};', start));
+  return [...body.matchAll(/^ {2}([a-z][a-z0-9_]*):/gm)].map((m) => m[1]).sort();
+}
+
+describe('the web says the same', () => {
+  const web = loadWeb(WEB_FILE) as unknown as typeof server;
+  const REASON_CODES = keysOf(SERVER_FILE, 'REASONS');
+  const NOTE_CODES = keysOf(SERVER_FILE, 'NOTES');
+
+  const SUBJECTS: DoctorSubject[] = [
+    { kind: 'ontology', key: 'ontology' },
+    { kind: 'table', key: 'crm.customers', source: 'warehouse.crm.customers' },
+    { kind: 'field', key: 'customers.region_code', dataset: 'customers', field: 'region_code' },
+    doctorSubject.relationship('orders_to_customers'),
+    doctorSubject.metric('orders::Revenue'),
+    doctorSubject.verifiedQuery('11111111-1111-4111-8111-111111111111'),
+  ];
+  const LISTS = ['tables', 'columns', 'datasets', 'fields', 'missing', 'missingDatasets', 'missingFields', 'missingTables', 'missingColumns', 'renameCandidates', 'hiddenColumns'];
+  const evidenceWith = (names: string[], n: number): DoctorEvidence => ({
+    ...Object.fromEntries(LISTS.map((key) => [key, names])),
+    count: n,
+    notChecked: n,
+    orphanRows: n,
+    orphanPercent: n / 7,
+    storedType: 'integer',
+    liveType: 'text',
+  });
+  const EVIDENCE: DoctorEvidence[] = [
+    {},
+    evidenceWith(['one'], 1),
+    evidenceWith(['one', 'two'], 2),
+    { ...evidenceWith(['one', 'two', 'three', 'four'], 1234), partial: true, existenceConfirmed: false },
+    { orphanRows: 1 },
+    ...REASON_CODES.map((reason) => ({ reason })),
+    { reason: 'parse_error: near something' },
+    { reason: 'a_code_without_a_sentence' },
+    { reason: 'timeout', partial: true, count: 2 },
+  ];
+  const REF = { key: 'customers.region_code', name: 'region_code' };
+  const AFFECTED = [emptyAffects(), { ...emptyAffects(), fields: [REF], metrics: [REF, REF], verifiedQueries: [REF] }];
+
+  /** Every combination that can change a sentence of the code. */
+  const inputsOf = (code: DoctorFindingCode): FindingTextInput[] =>
+    DOCTOR_SEVERITIES.flatMap((severity) =>
+      SUBJECTS.flatMap((subject) =>
+        EVIDENCE.map((evidence, i) => ({ code, severity, subject, evidence, concepts: i % 2 ? ['Customer'] : [], affects: AFFECTED[i % 2] })),
+      ),
+    );
+
+  it('has the same codes, reasons, notes and actions', () => {
+    expect(keysOf(WEB_FILE, 'TEXT')).toEqual(CODES);
+    expect(REASON_CODES.length).toBeGreaterThan(30);
+    expect(keysOf(WEB_FILE, 'REASONS')).toEqual(REASON_CODES);
+    expect(NOTE_CODES).toContain('full_results_stale');
+    expect(keysOf(WEB_FILE, 'NOTES')).toEqual(NOTE_CODES);
+    expect(keysOf(WEB_FILE, 'TREATMENT')).toEqual(keysOf(SERVER_FILE, 'TREATMENT'));
+  });
+
+  it.each(CODES)('the title, the sentence and what is affected of %s', (code) => {
+    const all = inputsOf(code);
+    expect(all.map((f) => web.findingText(f))).toEqual(all.map((f) => server.findingText(f)));
+    expect(all.map((f) => web.affectsText(f))).toEqual(all.map((f) => server.affectsText(f)));
+  });
+
+  it.each(keysOf(SERVER_FILE, 'TREATMENT') as TreatmentAction[])('the treatment %s for every code', (action) => {
+    const PARAMS: TreatmentOption['params'][] = [
+      {},
+      { dataset: 'customers', field: 'region_code', toColumn: 'region_id', metric: 'orders::Revenue', concept: 'Customer', dependents: '1', tables: ['crm.leads'], statement: 'GRANT SELECT ON "a" TO <role>;' },
+      { datasets: ['customers', 'orders'], fields: ['name', 'email'], concepts: ['Customer', 'Order'], dependents: '6', tables: ['crm.leads', 'crm.visits'], statement: 'Ask for access' },
+    ];
+    for (const code of CODES) {
+      const some = inputsOf(code).filter((f) => !('reason' in f.evidence));
+      const texts = ({ treatmentText: text }: typeof server) => some.flatMap((f) => PARAMS.map((params) => text({ action, params }, f)));
+      expect({ code, texts: texts(web) }).toEqual({ code, texts: texts(server) });
+    }
+  });
+
+  it('the verdict, the counts and the layers', () => {
+    const numbers = [0, 1, 1200];
+    for (const verdict of ['needs_treatment', 'needs_attention', 'healthy'] as const) {
+      for (const breaking of numbers) for (const degraded of numbers) for (const inconclusive of numbers) for (const info of numbers) {
+        const run = { verdict, counts: { breaking, degraded, inconclusive, info }, affectedConcepts: info };
+        expect(web.verdictText(run)).toEqual(server.verdictText(run));
+        expect(web.countsText(run.counts)).toBe(server.countsText(run.counts));
+      }
+    }
+    for (const layer of DOCTOR_LAYERS) {
+      expect(web.LAYER_LABEL[layer]).toBe(server.LAYER_LABEL[layer]);
+      for (const n of numbers) expect(web.checkedText(layer, n)).toBe(server.checkedText(layer, n));
+    }
+  });
+
+  it.each(NOTE_CODES)('the note %s', (code) => {
+    for (const note of [code, `${code}:1`, `${code}:1200`]) expect(web.layerNoteText(note)).toBe(server.layerNoteText(note));
+  });
+});

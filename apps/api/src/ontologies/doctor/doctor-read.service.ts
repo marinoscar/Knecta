@@ -62,7 +62,7 @@ export interface DoctorOverview {
   /** The latest completed run. */
   latest: DoctorRunSummary | null;
   /** The newest ended run, when it failed after `latest`. */
-  previousFailure: { runId: string; errorCode: DoctorRunErrorCode | null; finishedAt: string | null } | null;
+  previousFailure: { runId: string; tier: DoctorTier; errorCode: DoctorRunErrorCode | null; finishedAt: string | null } | null;
   live: {
     runId: string;
     tier: DoctorTier;
@@ -250,7 +250,7 @@ export class DoctorReadService {
       latest: latest ? runView(latest) : null,
       previousFailure:
         ended?.status === 'failed'
-          ? { runId: ended.id, errorCode: ended.errorCode as DoctorRunErrorCode | null, finishedAt: iso(ended.finishedAt) }
+          ? { runId: ended.id, tier: ended.tier, errorCode: ended.errorCode as DoctorRunErrorCode | null, finishedAt: iso(ended.finishedAt) }
           : null,
       live: live
         ? { runId: live.id, tier: live.tier, trigger: live.trigger, status: live.status, progress: progressView(live), startedAt: iso(live.startedAt) }
@@ -369,6 +369,23 @@ export class DoctorReadService {
     ]);
     const domain = concepts.find((c) => c.name === finding.concepts[0])?.domain ?? null;
     return { ...finding, folded, domain, resolved: { verifiedQueries, concepts } };
+  }
+
+  /**
+   * A run with all of its findings, folded ones included, for the export. No
+   * connection is given: a file is shared, so a grant template stays as
+   * stored, with the role placeholder, whoever downloads it.
+   */
+  async getRunWithFindings(ontologyId: string, runId: string): Promise<{ ontology: { id: string; name: string }; run: DoctorRunSummary; findings: DoctorFinding[] }> {
+    const run = await this.prisma.ontologyDoctorRun.findFirst({
+      where: { id: runId, ontologyId },
+      include: { ...RUN_INCLUDE, ontology: { select: { id: true, name: true } }, findings: true },
+    });
+    if (!run) throw new NotFoundException(`Doctor run with ID ${runId} not found`);
+    const { ontology, findings, ...row } = run;
+    const foldedCount = new Map<string, number>();
+    for (const { causedBy } of findings) if (causedBy) foldedCount.set(causedBy, (foldedCount.get(causedBy) ?? 0) + 1);
+    return { ontology, run: runView(row), findings: findings.map((f) => findingView(f, foldedCount.get(f.fingerprint) ?? 0, null)) };
   }
 
   /** In the order of `ids`; an id of another run is left out. */

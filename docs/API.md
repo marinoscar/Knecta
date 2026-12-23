@@ -3011,21 +3011,42 @@ All routes are under `/ontologies/{id}/doctor`. Responses use the usual `{ data 
   "affectedConcepts": 1
 }
 ```
-`status` is `queued`, `running`, `completed`, `failed` or `cancelled`. `verdict` is `healthy`, `needs_attention`, `needs_treatment`, or `null` for a run without a result. `errorCode` of a failed run is `timeout`, `interrupted`, `model_unreadable` or `internal_error`. A layer may carry `notes` (codes such as `types_not_compared:3`).
+`status` is `queued`, `running`, `completed`, `failed` or `cancelled`. `verdict` is `healthy`, `needs_attention`, `needs_treatment`, or `null` for a run without a result. `errorCode` of a failed run is `timeout`, `interrupted`, `model_unreadable` or `internal_error`. A layer may carry `notes` (codes such as `types_not_compared:3`, or `full_results_stale` when the model changed since the last full examination).
 
 #### GET /ontologies/{id}/doctor
 **Permission:** `ontologies:read`
 
-**Response (200):** `{ enabled, latest, previousFailure, live }`. `latest` is the latest completed run or `null`. `previousFailure` is `{ runId, errorCode, finishedAt }` when the newest ended run failed, else `null`. `live` is `{ runId, tier, trigger, status, progress, startedAt }` for the queued or running run, else `null`. `progress` is `{ stage, done, total }` or `null` before the first stage.
+**Response (200):** `{ enabled, latest, previousFailure, live, nextRunAt }`. `latest` is the latest completed run or `null`. `previousFailure` is `{ runId, tier, errorCode, finishedAt }` when the newest ended run failed, else `null`. `live` is `{ runId, tier, trigger, status, progress, startedAt }` for the queued or running run, else `null`. `progress` is `{ stage, done, total }` or `null` before the first stage; in the warehouse stages of a full examination `done` counts their elements, and `total` is 0 until it is known. `nextRunAt` is the time of the next scheduled check-up, or `null` when none is scheduled.
+
+#### GET /ontologies/{id}/doctor/schedule
+**Permission:** `ontologies:read`
+
+**Response (200):**
+```json
+{
+  "quickEnabled": true, "fullEnabled": false, "onChangeEnabled": true, "emailEnabled": false,
+  "emailAvailable": false,
+  "quickTimeUtc": "06:00", "fullWeekday": 0, "fullTimeUtc": "02:00",
+  "nextQuickAt": "2026-12-24T06:00:00.000Z", "nextFullAt": null
+}
+```
+The four switches belong to the ontology. The times are the system settings `ontologyDoctor.schedule` (UTC, weekday 0 is Sunday). `nextQuickAt` and `nextFullAt` are `null` when that check-up is not scheduled; for one that is due now they are the next tick of the scheduler (every 15 minutes). `onChangeEnabled` runs a quick check-up after a change of the semantic model or a rebuild. `emailAvailable` is `false`: no email is sent yet. 404 ontology not found.
+
+#### PUT /ontologies/{id}/doctor/schedule
+**Permission:** `ontologies:write`. Audited `ontology.doctor_schedule_changed` when a switch changed.
+
+**Request Body:** all four switches: `{ "quickEnabled": true, "fullEnabled": true, "onChangeEnabled": true, "emailEnabled": false }`.
+
+**Response (200):** the schedule, as above. 400 invalid body, 404 ontology not found.
 
 #### POST /ontologies/{id}/doctor/runs
 Start a check-up in the background. **Permission:** `ontologies:write`
 
-**Request Body (optional):** `{ "tier": "quick" }` (default `quick`).
+**Request Body (optional):** `{ "tier": "quick" }` or `{ "tier": "full" }` (default `quick`). The quick check-up runs no query on warehouse data. The full examination also proves the relationships and dry-runs the metrics and active verified queries, with read-only queries that use the warehouse's compute.
 
 **Response (202):** `{ "runId": "uuid", "status": "queued" }`. Poll the run until it is `completed`, `failed` or `cancelled`.
 
-**Error Cases:** 400 `TIER_NOT_AVAILABLE` (`tier: "full"`), 403 `DOCTOR_DISABLED` or missing permission, 404 ontology not found, 409 `DOCTOR_RUNNING` or `ONTOLOGY_BUILDING`.
+**Error Cases:** 400 unknown tier, 403 `DOCTOR_DISABLED` or missing permission, 404 ontology not found, 409 `DOCTOR_RUNNING` or `ONTOLOGY_BUILDING`.
 
 #### GET /ontologies/{id}/doctor/runs
 **Permission:** `ontologies:read`. Query: `page` (default 1), `pageSize` (default 50, at most 100).
@@ -3075,6 +3096,8 @@ Start a check-up in the background. **Permission:** `ontologies:write`
 }
 ```
 
+`carriedFromRunId` and `carriedFromCheckedAt` are set on a finding that a quick check-up kept from the last full examination: that run and its date. `carriedFromRunId` is `null` once that run is deleted; the date stays.
+
 `treatment` is the recommended action; Knecta does not apply it. The grant statement of `grant_read_access` names the connection's user or role only for a caller with `connections:read`; others get the placeholder `<role>` ([specification](specs/ONTOLOGY-DOCTOR.md#4-finding-catalogue)).
 
 404 run not found.
@@ -3083,6 +3106,39 @@ Start a check-up in the background. **Permission:** `ontologies:write`
 **Permission:** `ontologies:read`
 
 **Response (200):** the finding, plus `folded` (the findings it explains), `domain` (of its first concept) and `resolved`: `{ verifiedQueries: [{ id, question }], concepts: [{ name, domain }] }`, read at request time; what was deleted since is left out. 404 run or finding not found.
+
+#### GET /ontologies/{id}/doctor/runs/{runId}/export
+Download a completed check-up. **Permission:** `ontologies:read`. 20 exports per user per minute.
+
+**Query:** `format` = `json` (default) or `md`.
+
+**Response (200):** an attachment, `ontology-doctor-<ontology-slug>-<date>.json` or `.md`, not in the `{ data }` envelope. The JSON is the versioned document `knecta.doctor.report/v1` ([JSON Schema](specs/schemas/doctor-report-v1.schema.json)) with every finding of the run, folded ones included. The Markdown is the same report as text, by business concept.
+
+```json
+{
+  "schema": "knecta.doctor.report/v1",
+  "ontology": { "id": "uuid", "name": "Commercial operations" },
+  "run": { "id": "uuid", "tier": "quick", "trigger": "manual", "checkedAt": "2026-12-23T06:12:00.000Z", "durationMs": 41000 },
+  "verdict": "needs_treatment",
+  "counts": { "breaking": 1, "degraded": 0, "inconclusive": 0, "info": 0 },
+  "layers": [{ "layer": "warehouse", "status": "issues", "checked": 12, "notes": [], "openFindings": { "breaking": 1, "degraded": 0, "inconclusive": 0, "info": 0 } }],
+  "findings": [
+    {
+      "id": "uuid", "fingerprint": "<64 hex>", "code": "column_removed", "severity": "breaking", "layer": "warehouse",
+      "subject": { "kind": "column", "key": "customers.region_code", "dataset": "customers", "field": "region_code", "source": "public.customers" },
+      "concepts": ["Customer"], "firstSeenAt": "2026-12-23T06:12:00.000Z",
+      "causedBy": null, "carriedFromRunId": null, "carriedFromCheckedAt": null, "acknowledged": null,
+      "affects": { "fields": [{ "key": "customers.region", "name": "region" }], "relationships": [], "metrics": [], "concepts": [], "verifiedQueries": [{ "key": "uuid" }], "valueIndexFields": [] },
+      "evidence": { "fields": ["region"], "storedType": "text", "renameCandidates": ["sales_region"] },
+      "treatment": { "action": "none", "params": {}, "alternatives": [] }
+    }
+  ]
+}
+```
+
+It holds ids, names, codes and counts only: a verified query by its id, a grant template with its `<role>` placeholder, never a data value or question text. Within v1 fields and codes may be added; ignore what you do not know. Audited `ontology.doctor_exported` (run id, format, finding count).
+
+**Error Cases:** 400 unknown format, 404 run not found, 409 `DOCTOR_NOT_COMPLETED` (the run is live, failed or was cancelled), 429 `TOO_MANY_REQUESTS` with `Retry-After`.
 
 ---
 
@@ -4287,7 +4343,7 @@ Audit: `auth.password_sign_in_switched` (`enabled`, `previous`), when the value 
 | `INVALID_BENCHMARK` | 400 | Invalid benchmark body, unknown question or category, duplicate arm label, too many arms |
 | `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |
 | `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
-| `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, password sign-in, diagnostics download); see `Retry-After` |
+| `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, Ontology Doctor export, password sign-in, diagnostics download); see `Retry-After` |
 | `INVALID_CREDENTIALS` | 401 | Password sign-in failed (unknown email, wrong password, disabled user, not on the allowlist, no password set; one answer for all) |
 | `INVALID_CURRENT_PASSWORD` | 401 | The current password in `POST /auth/password/change` is wrong |
 | `REAUTH_REQUIRED` | 401 | A password change without the current password, from a session that signed in more than 10 minutes ago |
@@ -4313,11 +4369,11 @@ Audit: `auth.password_sign_in_switched` (`enabled`, `previous`), when the value 
 | `DOMAIN_UNCHANGED` | 400 | `domains/rename` with the same name twice |
 | `LLM_NOT_CONFIGURED` | 409 | `domains/suggest` needs a model call and no LLM provider is configured |
 | `RATE_LIMITED` | 429 | More than 10 domain suggestions a minute by one user; `details.retryAfterSeconds` |
-| `TIER_NOT_AVAILABLE` | 400 | Ontology Doctor: the full examination is not available |
 | `DOCTOR_DISABLED` | 403 | `ontologyDoctor.enabled` is off in the system settings |
 | `ONTOLOGY_BUILDING` | 409 | The ontology is being built (check-up start, ontology delete) |
 | `DOCTOR_RUNNING` | 409 | A check-up of the ontology is already queued or running |
 | `DOCTOR_NOT_LIVE` | 409 | The check-up has already ended (cancel) |
+| `DOCTOR_NOT_COMPLETED` | 409 | The check-up is live, failed or was cancelled, so it cannot be exported |
 
 ---
 
