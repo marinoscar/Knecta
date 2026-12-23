@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Semantic model authoring: dataset editor, relationships of a new dataset (design mock)</title>
+<link rel="stylesheet" href="mocks.css">
+</head>
+<body>
+<div id="root"></div>
+<script src="shared.js"></script>
+<script>
+// Static design mock with invented people and data. Not application code. Captured by capture.mjs.
+const m = (t) => `<code>${t}</code>`;
+// src: [chip class, label, icon]; st: check status chip; o.why: reason of an AI candidate; o.count: counts of a failed check; o.warn: a warning on a passed check (rows without a match never fail a check); o.acts: edit and remove.
+const rel = (to, col, src, st, o = {}) => `<div class="rl ${o.count ? 'bad' : ''}">
+  <span class="cb on" title="Save with the dataset">${ic('cbOn')}</span>
+  <div>
+    <div class="t">returns ${ic('arrow')} ${to} <span class="chip sm ${src[0]}">${src[2] ? ic(src[2]) : ''}${src[1]}</span></div>
+    <div class="d">${m(`${col} = ${col}`)} · Many to one${o.note ? ` · ${o.note}` : ''}</div>
+    ${o.why ? `<div class="why">${ic('spark')}<span>${o.why}</span></div>` : ''}
+  </div>
+  <div class="st">${st}${o.count ? `<span class="cnt">${o.count}</span>` : ''}${o.warn ? `<span class="cnt warn">${o.warn}</span>` : ''}</div>
+  <div class="act">${o.acts ? `<span class="iconbtn" title="Edit relationship">${ic('edit')}</span><span class="iconbtn" title="Remove relationship">${ic('delo')}</span>` : ''}</div>
+</div>`;
+const dlg = `<div class="dlg ed">
+  ${edHead('New dataset', 'From the table <code>shop.public.returns</code> · filled from the database catalog, no AI call', NEEDS, FAILED)}
+  ${edTabs('Form', aiBtn('Draft descriptions with AI'))}
+  <div class="edbody">
+    <div class="g2">
+      <div>${tf('Name *', 'returns', 'mono')}${helpText('Used in formulas and relationships')}</div>
+      <div>${tf('Source *', 'shop.public.returns', 'mono')}${helpText('database.schema.table')}</div>
+    </div>
+    <div class="collapsed"><h3>Fields <span class="muted" style="font-weight:400">· 8</span></h3>
+      <span class="sum mono" style="font-size:12.5px">return_id, order_id, order_item_id, product_id, returned_at, reason_code, quantity, refund_amount</span>
+      <span class="xs muted" style="white-space:nowrap">Primary key ${m('return_id')}</span>
+      <span class="iconbtn" title="Show the fields">${ic('caret')}</span></div>
+    <div class="col" style="gap:10px">
+      <div class="sech"><h3>Relationships <span class="muted" style="font-weight:400">· 3</span></h3>
+        <span class="btn sm o">${ic('add','s')}Add relationship</span><span class="btn sm cu">${ic('spark','s')}Discover with AI</span></div>
+      <div class="small muted" style="margin-top:-4px">Saved together with the dataset. Each starts as Needs review.</div>
+      <div class="rels">
+        ${rel('orders', 'order_id', ['oi', 'Database key', 'storage'], PASSED, { note: 'Declared foreign key, no AI', warn: '1,204 rows without a match' })}
+        ${rel('products', 'product_id', ['ai', 'AI', 'spark'], PASSED, { why: 'Same column name, and product_id is the primary key of products.' })}
+        ${rel('order_items', 'order_item_id', ['ol', 'By hand', 'edit'], FAILED, { count: 'Only 38% of the ids found', acts: 1 })}
+      </div>
+      <div class="xs muted">A check is read-only and shows counts only. Untick a relationship to leave it out of the save.</div>
+    </div>
+  </div>
+  ${edFoot(`${ic('info','s')}<span>Saves the dataset and 3 relationships. The failed one can be saved, not accepted.</span>`, { saveLabel: 'Save dataset and 3 relationships' })}
+</div>`;
+render(frame('09', 'Dataset editor, relationships of a new dataset: from a database key, found by AI or added by hand, saved with the dataset',
+  datasetsPage(`<div class="scrim" style="padding-top:36px">${dlg}</div>`), '', 'min-height:900px'));
+</script>
+</body>
+</html>

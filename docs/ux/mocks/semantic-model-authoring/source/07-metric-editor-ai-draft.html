@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Semantic model authoring: metric editor with an AI draft and its check (design mock)</title>
+<link rel="stylesheet" href="mocks.css">
+</head>
+<body>
+<div id="root"></div>
+<script src="shared.js"></script>
+<script src="metric.js"></script>
+<script>
+// Static design mock with invented people and data. Not application code. Captured by capture.mjs.
+const dlg = `<div class="dlg w2">
+  ${edHead('New metric', 'Saved at model level · <code>return_rate</code>', NEEDS, PASSED)}
+  ${edTabs('Form')}
+  <div class="split">
+    <div class="edbody">
+      <div class="sugg">
+        <div class="hd">${ic('spark')}<span>What should this metric measure?</span></div>
+        <div class="row" style="gap:10px;align-items:stretch">
+          <div class="tf grow" style="background:rgba(11,18,32,.55)">Share of orders that were returned</div>
+          <div style="width:190px">${`<div class="tf sel" style="height:100%"><label style="background:#152033">Dataset (optional)</label><span>Any</span>${ic('caret')}</div>`}</div>
+          <span class="btn cu" style="height:auto">${ic('spark','s')}Draft with AI</span>
+        </div>
+      </div>
+      ${aiNote}
+      <div class="g2">
+        <div>${tf('Name *', 'return_rate', 'mono')}</div>
+        ${tf('Display name', 'Return rate')}
+      </div>
+      <div><div class="code"><label>Formula *</label>${formula}</div>
+        <div class="help"><span>ANSI SQL over <code style="font-size:11.5px">dataset.field</code></span><a class="row" style="gap:4px;font-size:12px">${ic('add','s')}Insert a field</a></div></div>
+      ${tf('Description', 'Share of orders with at least one return.')}
+      ${tf('Business question', 'What share of orders were returned?')}
+      <div class="tf chips"><label>Synonyms</label>${chipX('returns rate')}${chipX('share of returned orders')}<span class="ph" style="margin-left:4px">Add a synonym</span></div>
+    </div>
+    <aside class="side">
+      <div class="res ok" style="gap:4px"><div class="hd">${ic('ok')}Check passed</div>
+        <div class="small muted" style="margin-bottom:4px">Just now, on this draft · 5 of 5</div>
+        ${checkList()}</div>
+      <div class="note">The dry run proves the formula runs. It never shows a value from your data.</div>
+    </aside>
+  </div>
+  ${edFoot(`${ic('ok','s')}<span>The check passed on this draft. Save keeps it as Needs review.</span>`, { accept: true })}
+</div>`;
+render(frame('07', 'Metric editor: drafted by AI from one sentence, then checked; no result value is shown',
+  page('Metrics', metricsTab, `<div class="scrim" style="padding-top:50px">${dlg}</div>`), '', 'min-height:950px'));
+</script>
+</body>
+</html>

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Semantic model authoring: dataset editor, YAML tab with a schema problem (design mock)</title>
+<link rel="stylesheet" href="mocks.css">
+</head>
+<body>
+<div id="root"></div>
+<script src="shared.js"></script>
+<script>
+// Static design mock with invented people and data. Not application code. Captured by capture.mjs.
+const K = (k) => `<span class="k">${k}</span>:`;
+const S = (s) => `<span class="s">${s}</span>`;
+const fld = (n, desc, time) => [
+  `  - ${K('name')} ${n}`,
+  `    ${K('expression')}`,
+  `      ${K('dialects')}`,
+  `        - ${K('dialect')} ANSI_SQL`,
+  `          ${K('expression')} ${n}`,
+  ...(desc ? [`    ${K('description')} ${S(desc)}`] : []),
+  ...(time ? [`    ${K('dimension')}`, `      ${K('is_time')} true`] : []),
+];
+const lines = [
+  `${K('name')} returns`,
+  `${K('source')} shop.public.returns`,
+  `${K('primary_key')} [return_id]`,
+  `${K('description')} ${S('Items customers sent back, one row per returned order line.')}`,
+  `BAD<span class="sq">${K('owner')} support-team</span>`,
+  `${K('ai_context')}`,
+  `  ${K('synonyms')}`,
+  `    - ${S('refunds')}`,
+  `    - ${S('sent back items')}`,
+  `${K('fields')}`,
+  ...fld('return_id', 'Identifier of the return.'),
+  ...fld('order_id', 'Order the return belongs to.'),
+  ...fld('returned_at', 'When the shop received the return.', true),
+  `<span class="c">  # 5 more fields</span>`,
+];
+const yaml = `<div class="yaml">${lines.map((l, i) => { const bad = l.startsWith('BAD'); return `<div class="yl ${bad?'bad':''}"><span class="n">${i + 1}</span><span>${bad ? l.slice(3) : l}</span></div>`; }).join('')}</div>`;
+const dlg = `<div class="dlg ed">
+  ${edHead('New dataset', 'From the table <code>shop.public.returns</code> · the YAML is the same draft as the form', NEEDS, NOT_CHECKED)}
+  ${edTabs('YAML', aiBtn('Draft descriptions with AI'))}
+  <div class="edbody" style="gap:12px">
+    <div class="row sp"><span class="small muted">One dataset in Ossie 0.1.1. A change here is also in the form.</span><span class="chip er sm">${ic('err')}1 problem</span></div>
+    ${yaml}
+    <div class="probs"><div class="hd">${ic('err')}1 problem</div>
+      <div class="it"><span class="ln">Line 5</span><span>A dataset has no property <code>owner</code> in Ossie 0.1.1. Remove it, or keep the value in the description.</span></div>
+      <div class="small muted">Save is off until it is fixed.</div></div>
+  </div>
+  ${edFoot(`${ic('err','s')}<span>Fix the problem on line 5 to save.</span>`, { save: false })}
+</div>`;
+render(frame('04', 'Dataset editor, YAML tab: a schema problem is marked on its line and blocks Save',
+  datasetsPage(`<div class="scrim" style="padding-top:36px">${dlg}</div>`), '', 'min-height:1210px'));
+</script>
+</body>
+</html>

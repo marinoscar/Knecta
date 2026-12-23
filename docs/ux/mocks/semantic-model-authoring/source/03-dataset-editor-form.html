@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Semantic model authoring: dataset editor, Form tab (design mock)</title>
+<link rel="stylesheet" href="mocks.css">
+</head>
+<body>
+<div id="root"></div>
+<script src="shared.js"></script>
+<script>
+// Static design mock with invented people and data. Not application code. Captured by capture.mjs.
+const fields = [
+  ['return_id','integer','Key','Identifier of the return.'],
+  ['order_id','integer','','Order the return belongs to.'],
+  ['order_item_id','integer','',''],
+  ['product_id','integer','',''],
+  ['returned_at','timestamp','Time','When the shop received the return.'],
+  ['reason_code','varchar(20)','','Reason the customer gave.'],
+  ['quantity','integer','',''],
+  ['refund_amount','numeric(12,2)','',''],
+];
+const dlg = `<div class="dlg ed">
+  ${edHead('New dataset', 'From the table <code>shop.public.returns</code> · filled from the database catalog, no AI call', NEEDS, NOT_CHECKED)}
+  ${edTabs('Form', aiBtn('Draft descriptions with AI'))}
+  <div class="edbody">
+    <div class="g2">
+      <div>${tf('Name *', 'returns', 'mono')}${helpText('Used in formulas and relationships')}</div>
+      ${tf('Display name', 'Returns')}
+    </div>
+    <div class="g2">
+      <div>${tf('Source *', 'shop.public.returns', 'mono')}${helpText('database.schema.table')}</div>
+      <div>${tf('Description', 'Items customers sent back, one row per returned order line.')}${helpText('From the table comment')}</div>
+    </div>
+    <div class="g2">
+      <div>${`<div class="tf chips sel"><label>Primary key</label><span class="row wrap" style="gap:6px">${chipX('return_id', 1)}</span>${ic('caret')}</div>`}${helpText('Chosen from the fields')}</div>
+      <div>${`<div class="tf chips sel"><label>Unique keys</label><span class="ph">None</span>${ic('caret')}</div>`}</div>
+    </div>
+    <div class="g2">
+      <div>${`<div class="tf chips"><label>Synonyms</label>${chipX('refunds')}${chipX('sent back items')}<span class="ph" style="margin-left:4px">Add a synonym</span></div>`}</div>
+      ${tf('Instructions for AI', '<span class="ph">Optional. For example: a return can cover part of an order line.</span>')}
+    </div>
+    <div class="col" style="gap:10px">
+      <div class="sech"><h3>Fields <span class="muted" style="font-weight:400">· 8, one per column</span></h3>
+        <span class="xs muted">4 have no description</span>
+        <span class="btn sm o">${ic('add','s')}Add field</span><span class="btn sm o">${ic('cols','s')}Add from columns</span></div>
+      <div class="ft"><table>
+        <tr><th style="width:230px">Field</th><th style="width:150px">Data type</th><th>Description</th><th></th></tr>
+        ${fields.map(([f,t,tag,d]) => `<tr><td><b class="mono" style="font-size:13px">${f}</b>${tag?` <span class="chip oi sm">${tag}</span>`:''}</td><td class="mono" style="font-size:12.5px">${t}</td><td>${d || '<span class="nodesc">No description</span>'}</td>
+          <td class="act"><span class="iconbtn" title="Edit field">${ic('edit')}</span><span class="iconbtn" title="Remove field">${ic('delo')}</span></td></tr>`).join('')}
+      </table></div>
+    </div>
+  </div>
+  ${edFoot(`${ic('info','s')}<span>Not checked yet. Check looks at the Ossie schema, the model’s rules, and the source and columns on the connection.</span>`)}
+</div>`;
+render(frame('03', 'Dataset editor, Form tab: filled from the table returns; fields can be added, edited and removed',
+  datasetsPage(`<div class="scrim" style="padding-top:36px">${dlg}</div>`), '', 'min-height:1160px'));
+</script>
+</body>
+</html>

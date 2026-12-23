@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Semantic model authoring: relationship editor, check passed (design mock)</title>
+<link rel="stylesheet" href="mocks.css">
+</head>
+<body>
+<div id="root"></div>
+<script src="shared.js"></script>
+<script src="rel.js"></script>
+<script>
+// Static design mock with invented people and data. Not application code. Captured by capture.mjs.
+const dlg = `<div class="dlg rel">
+  ${edHead('New relationship', '<code>returns</code> to <code>orders</code>', NEEDS, PASSED)}
+  ${edTabs('Form', aiBtn('Suggest with AI'))}
+  <div class="edbody">
+    ${relForm}
+    <div class="res ok"><div class="hd">${ic('ok')}Check passed<span class="when">Checked just now on the warehouse, read-only</span></div>
+      <div class="stats">${stat('17,036', 'Distinct order ids in returns')}${stat('17,036 <span class="pc">(100%)</span>', 'Found in orders')}${stat('0', 'Rows without a match')}${stat('0', 'Duplicates on the “one” side')}</div>
+      <div class="small muted">Every order id in returns exists in orders, and <code>orders.order_id</code> is unique.</div></div>
+  </div>
+  ${edFoot(`${ic('ok','s')}<span>The check passed on this draft. Save keeps it as Needs review.</span>`, { accept: true })}
+</div>`;
+render(frame('05', 'Relationship editor: the check passed, so “Save and accept” is on',
+  page('Relationships', relationshipsTab, `<div class="scrim main-c" style="padding-top:60px">${dlg}</div>`), '', 'min-height:940px'));
+</script>
+</body>
+</html>
