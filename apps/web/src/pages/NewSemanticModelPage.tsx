@@ -70,6 +70,9 @@ function firstNames(names: string[], max = 3): string {
 }
 
 
+/** Only a stated `false` blocks a connection: an answer without capabilities keeps it selectable. */
+const canListTables = (conn: DataConnection) => conn.capabilities?.discovery !== false;
+
 const BACK = { to: '/semantic-models', label: 'Semantic models' };
 
 export default function NewSemanticModelPage() {
@@ -167,7 +170,7 @@ export default function NewSemanticModelPage() {
     const retryRun = retryRef.current;
     if (!retryRun || retryApplied.current || connections.length === 0) return;
     const conn = connections.find((c) => c.id === retryRun.connectionId);
-    if (!conn) return;
+    if (!conn || !canListTables(conn)) return;
     retryApplied.current = true;
     setModelName(retryRun.name ?? '');
     setModelInstructions(retryRun.instructions ?? '');
@@ -488,11 +491,24 @@ export default function NewSemanticModelPage() {
                           label="Connection"
                         >
                           {testedConnections.map((conn) => (
-                            <MenuItem key={conn.id} value={conn.id}>
-                              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                {conn.name}
-                                <Chip label={conn.dbType} size="small" />
-                                <Chip label="Connected" color="success" size="small" />
+                            <MenuItem
+                              key={conn.id}
+                              value={conn.id}
+                              disabled={!canListTables(conn)}
+                              // The reason has to stay readable, so the row is greyed by colour, not by opacity
+                              sx={{ whiteSpace: 'normal', '&.Mui-disabled': { opacity: 1, color: 'text.secondary' } }}
+                            >
+                              <Box sx={{ minWidth: 0 }}>
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                  {conn.name}
+                                  <Chip label={conn.dbType} size="small" />
+                                  <Chip label="Connected" color="success" size="small" />
+                                </Box>
+                                {!canListTables(conn) && (
+                                  <Typography variant="caption" component="div">
+                                    Knecta cannot list tables for this type yet
+                                  </Typography>
+                                )}
                               </Box>
                             </MenuItem>
                           ))}

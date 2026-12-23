@@ -179,7 +179,7 @@ model DataConnection {
 | `dbType` | Enum | Yes | Database type (postgresql, mysql, sqlserver, databricks, snowflake) |
 | `host` | String | Yes | Hostname or IP address (max 255 chars) |
 | `port` | Integer | Yes | Port number (1-65535) |
-| `databaseName` | String | No | Database/catalog name (max 255 chars) |
+| `databaseName` | String | No | Database/catalog name (max 255 chars). Optional: empty means no database is fixed (see "Schema discovery without a database") |
 | `username` | String | No | Authentication username (max 255 chars) |
 | `encryptedCredential` | String | No | AES-256-GCM encrypted password/token |
 | `useSsl` | Boolean | Yes | Enable SSL/TLS (default: false) |
@@ -290,6 +290,14 @@ GET /api/connections
 
 **Note:** Passwords are never returned. The `hasCredential` boolean indicates if a password is stored.
 
+**Capabilities.** Every connection returned by the list and get endpoints also carries `capabilities`, taken from the driver registry:
+
+```json
+"capabilities": { "discovery": true }
+```
+
+`discovery` says whether the driver can list databases, schemas, tables and columns: `true` for `postgresql`, `snowflake`, `s3` and `azure_blob`; `false` for `mysql`, `sqlserver` and `databricks`, whose discovery routes answer 400. The New semantic model wizard offers only connections that can be discovered.
+
 ---
 
 ### 2. Get Connection by ID
@@ -372,6 +380,12 @@ PATCH /api/connections/:id
 }
 ```
 
+**Clearing a field:** send `null` (or a blank string) for `databaseName`, `description` or `username` to remove the stored value. An omitted field is left unchanged. On create, a blank string is stored as no value. The edit dialog sends `null` for a field the user empties.
+
+```json
+{ "databaseName": null }
+```
+
 **Password Handling:**
 - `password` not provided: Existing credential preserved
 - `password: ""` (empty string): Credential removed
@@ -396,6 +410,18 @@ DELETE /api/connections/:id
 **Response (204):** No content (success)
 
 **Response (404):** Connection not found
+
+**Response (409) `CONNECTION_IN_USE`:** a semantic model uses the connection (it is built on it, or has a run on it), or a generation run without a model is still live (`pending`, `planning` or `executing`). Nothing is deleted; `details` names the models and counts those live runs:
+
+```json
+{
+  "code": "CONNECTION_IN_USE",
+  "message": "...",
+  "details": { "semanticModels": [{ "id": "uuid", "name": "Sales" }], "activeRuns": 0 }
+}
+```
+
+Delete those semantic models first, or wait for the live run to end (or cancel it). The web app lists the models in a "Connection not deleted" dialog. Ended runs left over without a model (deleting a model keeps its runs) are deleted with the connection, in the same transaction. The database enforces the same rule: the foreign keys from `semantic_models` and `semantic_model_runs` to `data_connections` are `ON DELETE RESTRICT`.
 
 **Audit Event:** `connections:delete` logged
 
@@ -431,6 +457,8 @@ POST /api/connections/test
   }
 }
 ```
+
+A successful PostgreSQL test (this route and `POST /api/connections/:id/test`) also returns `database`, the database it opened, and names it in `message` when the connection has none set.
 
 **Note:** This endpoint does NOT save the connection. Use it to validate credentials before creating.
 
@@ -813,6 +841,13 @@ All drivers follow the same pattern:
 - Row counts come from the `rows` column of `SHOW TABLES`. Views have none.
 
 **Known limit.** Snowflake returns at most 10,000 rows per `SHOW` statement. A schema with more than 10,000 tables, or more than 10,000 views, is listed in part.
+
+### Schema discovery without a database
+
+`databaseName` is optional. When it is empty, the database list holds the databases the login can read (PostgreSQL: those it has the `CONNECT` privilege on), and the caller picks one.
+
+- **PostgreSQL** must open a session on some database. Without `databaseName`, the connection test and the database list connect to the login's default database; if that one does not exist or the login may not connect to it, they try `postgres` before failing. The test reports the database it used. Agent SQL never uses this fallback.
+- **Listing tables (PostgreSQL)** is one query for the names, types and row estimates of a schema, whatever the number of tables. A partitioned table's estimate is the sum of its leaf partitions. A view, or a table that has never been analysed, has no estimate: `rowCountEstimate` is left out, never negative.
 
 ### Troubleshooting: the table step is empty for a Snowflake database
 

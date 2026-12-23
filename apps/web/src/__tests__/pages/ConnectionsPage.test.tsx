@@ -11,12 +11,15 @@ import ConnectionsPage from '../../pages/ConnectionsPage';
 // The page asks through useConfirm(), so it needs a ConfirmProvider above it.
 const render = (ui: React.ReactElement) => baseRender(<ConfirmProvider>{ui}</ConfirmProvider>);
 
+/** Permissions a test adds to the connection ones. */
+let extraPermissions: string[] = [];
+
 // Mock usePermissions to control permissions
 vi.mock('../../hooks/usePermissions', () => ({
   usePermissions: () => ({
     hasPermission: (perm: string) => {
       // Give all permissions by default
-      return ['connections:read', 'connections:write', 'connections:delete', 'connections:test'].includes(perm);
+      return ['connections:read', 'connections:write', 'connections:delete', 'connections:test', ...extraPermissions].includes(perm);
     },
     isAdmin: true,
     permissions: new Set(['connections:read', 'connections:write', 'connections:delete', 'connections:test']),
@@ -41,6 +44,7 @@ vi.mock('../../components/connections/ConnectionDialog', () => ({
 describe('ConnectionsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    extraPermissions = [];
   });
 
   describe('Page Layout', () => {
@@ -283,6 +287,103 @@ describe('ConnectionsPage', () => {
 
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
       expect(deleted).toBe(false);
+    });
+  });
+
+  describe('Deleting a connection in use (#637)', () => {
+    const refuseDelete = () =>
+      server.use(
+        http.delete('*/api/connections/:id', () =>
+          HttpResponse.json(
+            {
+              statusCode: 409,
+              code: 'CONNECTION_IN_USE',
+              message: 'Connection is used by semantic models',
+              details: {
+                semanticModels: [
+                  { id: 'sm-1', name: 'Retail sales' },
+                  { id: 'sm-2', name: 'Finance' },
+                ],
+              },
+            },
+            { status: 409 },
+          ),
+        ),
+      );
+
+    const deleteAndGetDialog = async () => {
+      render(<ConnectionsPage />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Delete connection Test PostgreSQL' }));
+      await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+      return screen.findByRole('dialog', { name: 'Connection not deleted' });
+    };
+
+    it('names the semantic models with links to them', async () => {
+      extraPermissions = ['semantic_models:read'];
+      refuseDelete();
+
+      const dialog = await deleteAndGetDialog();
+
+      expect(dialog).toHaveAccessibleDescription(
+        '2 semantic models use “Test PostgreSQL”. Delete them first, then delete the connection.',
+      );
+      expect(within(dialog).getByRole('link', { name: 'Retail sales' })).toHaveAttribute('href', '/semantic-models/sm-1');
+      expect(within(dialog).getByRole('link', { name: 'Finance' })).toHaveAttribute('href', '/semantic-models/sm-2');
+    });
+
+    it('names them in plain text without semantic_models:read', async () => {
+      refuseDelete();
+
+      const dialog = await deleteAndGetDialog();
+
+      expect(within(dialog).getByText('Retail sales')).toBeInTheDocument();
+      expect(within(dialog).getByText('Finance')).toBeInTheDocument();
+      expect(within(dialog).queryByRole('link')).not.toBeInTheDocument();
+    });
+
+    it('says a model is being generated when only a live run uses the connection', async () => {
+      extraPermissions = ['semantic_models:read'];
+      server.use(
+        http.delete('*/api/connections/:id', () =>
+          HttpResponse.json(
+            { code: 'CONNECTION_IN_USE', message: 'In use', details: { semanticModels: [], activeRuns: 1 } },
+            { status: 409 },
+          ),
+        ),
+      );
+
+      const dialog = await deleteAndGetDialog();
+
+      expect(dialog).toHaveAccessibleDescription(
+        'A semantic model is being generated on “Test PostgreSQL”. Wait for the run to end, or cancel it from the Runs tab of Semantic models, then delete the connection.',
+      );
+      expect(within(dialog).getByRole('link', { name: 'Open Semantic models' })).toHaveAttribute('href', '/semantic-models');
+    });
+
+    it('shows no error banner or message, and keeps the connection listed', async () => {
+      refuseDelete();
+
+      const dialog = await deleteAndGetDialog();
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByText('Connection is used by semantic models')).not.toBeInTheDocument();
+      expect(screen.getByText('Test PostgreSQL')).toBeInTheDocument();
+    });
+
+    it('still reports any other refusal as an error, without the dialog', async () => {
+      server.use(
+        http.delete('*/api/connections/:id', () =>
+          HttpResponse.json({ code: 'CONFLICT', message: 'Delete refused' }, { status: 409 }),
+        ),
+      );
+      render(<ConnectionsPage />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Delete connection Test PostgreSQL' }));
+      await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+
+      expect((await screen.findAllByText('Delete refused')).length).toBeGreaterThan(0);
+      expect(screen.queryByText('Connection not deleted')).not.toBeInTheDocument();
     });
   });
 

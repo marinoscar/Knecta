@@ -90,7 +90,12 @@ describeIfDb('Semantic model import, validate and export on PostgreSQL (integrat
   });
 
   afterAll(async () => {
-    if (connectionId) await prisma.dataConnection.delete({ where: { id: connectionId } }).catch(() => undefined);
+    if (connectionId) {
+      // The connection FKs are ON DELETE RESTRICT: models and runs go first
+      await prisma.semanticModelRun.deleteMany({ where: { connectionId } }).catch(() => undefined);
+      await prisma.semanticModel.deleteMany({ where: { connectionId } }).catch(() => undefined);
+      await prisma.dataConnection.delete({ where: { id: connectionId } }).catch(() => undefined);
+    }
     if (userId) {
       await prisma.auditEvent.deleteMany({ where: { actorUserId: userId } }).catch(() => undefined);
       await prisma.user.delete({ where: { id: userId } }).catch(() => undefined);

@@ -12,6 +12,8 @@ export interface ConnectionTestResult {
   success: boolean;
   message: string;
   latencyMs: number;
+  /** The database a successful test opened, when the driver tells (PostgreSQL). */
+  database?: string;
 }
 
 export interface DatabaseDriver {

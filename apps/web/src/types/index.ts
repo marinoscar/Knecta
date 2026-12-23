@@ -348,9 +348,18 @@ export interface DataConnection {
   lastTestedAt: string | null;
   lastTestResult: boolean | null;
   lastTestMessage: string | null;
+  /** What Knecta can do with this connection type; `discovery` false: it cannot list databases and tables. */
+  capabilities?: { discovery: boolean };
   createdByUserId: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** `details` of the 409 `CONNECTION_IN_USE` that refuses a delete. */
+export interface ConnectionInUseDetails {
+  semanticModels: { id: string; name: string }[];
+  /** Live generation runs on the connection that have no semantic model yet. */
+  activeRuns: number;
 }
 
 export interface CreateConnectionPayload {
@@ -366,14 +375,15 @@ export interface CreateConnectionPayload {
   options?: Record<string, unknown>;
 }
 
+/** `null` clears a stored value; an absent key keeps it. */
 export interface UpdateConnectionPayload {
   name?: string;
-  description?: string;
+  description?: string | null;
   dbType?: DatabaseType;
   host?: string;
   port?: number;
-  databaseName?: string;
-  username?: string;
+  databaseName?: string | null;
+  username?: string | null;
   password?: string;
   useSsl?: boolean;
   options?: Record<string, unknown>;

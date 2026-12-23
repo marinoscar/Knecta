@@ -8,6 +8,7 @@ import type {
   ConnectionTestResult,
 } from '../types';
 import {
+  ApiError,
   getConnections as getConnectionsApi,
   createConnection as createConnectionApi,
   updateConnection as updateConnectionApi,
@@ -120,6 +121,8 @@ export function useConnections(): UseConnectionsResult {
         // Refresh the list
         await fetchConnections({ page, pageSize });
       } catch (err) {
+        // In use: the page explains it in a dialog; it is not a failure of the list.
+        if (err instanceof ApiError && err.code === 'CONNECTION_IN_USE') throw err;
         const message =
           err instanceof Error ? err.message : 'Failed to delete connection';
         setError(message);

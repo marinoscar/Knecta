@@ -196,7 +196,7 @@ model SemanticModel {
   updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
-  connection    DataConnection @relation("SemanticModelConnection", fields: [connectionId], references: [id], onDelete: Cascade)
+  connection    DataConnection @relation("SemanticModelConnection", fields: [connectionId], references: [id], onDelete: Restrict)
   createdByUser User?          @relation("UserSemanticModels", fields: [createdByUserId], references: [id], onDelete: SetNull)
   runs          SemanticModelRun[] @relation("SemanticModelRuns")
 
@@ -275,7 +275,7 @@ model SemanticModelRun {
 
   // Relations
   semanticModel SemanticModel? @relation("SemanticModelRuns", fields: [semanticModelId], references: [id], onDelete: SetNull)
-  connection    DataConnection @relation("SemanticModelRunConnection", fields: [connectionId], references: [id], onDelete: Cascade)
+  connection    DataConnection @relation("SemanticModelRunConnection", fields: [connectionId], references: [id], onDelete: Restrict)
   createdByUser User?          @relation("UserSemanticModelRuns", fields: [createdByUserId], references: [id], onDelete: SetNull)
 
   @@index([createdByUserId])

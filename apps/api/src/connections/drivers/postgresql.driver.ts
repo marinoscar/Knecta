@@ -22,39 +22,132 @@ import { validationFailure, isDryRunnable } from './query-helpers';
 /** Statement timeout for agent SQL, in milliseconds. */
 export const PG_STATEMENT_TIMEOUT_MS = 30000;
 
+/** The maintenance database every PostgreSQL server is created with. */
+const PG_FALLBACK_DATABASE = 'postgres';
+
+/**
+ * The login was accepted but the database cannot be opened: it does not exist
+ * (3D000), or the login has no CONNECT privilege on it (42501).
+ */
+function isDatabaseUnavailable(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === '3D000' || code === '42501';
+}
+
+export interface TableListingRow {
+  name: string;
+  schema: string;
+  type: 'TABLE' | 'VIEW';
+  /** bigint as text; negative or null when unknown. */
+  estimate: string | null;
+}
+
+/**
+ * Tables and views of a schema with their row estimates, in one query.
+ * `information_schema.tables` decides what is listed (what the login has a
+ * privilege on); `pg_class` gives the estimate. Autovacuum never analyses a
+ * partitioned table itself, so its estimate is the sum of its leaf partitions:
+ * unknown when one of them is, unless that one is empty.
+ */
+export function buildListTablesQuery(schema: string): { text: string; values: string[] } {
+  return {
+    text: `WITH RECURSIVE parts AS (
+           SELECT c.oid AS root, c.oid AS relid, c.relkind, c.reltuples
+           FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = $1 AND c.relkind = 'p'
+           UNION ALL
+           SELECT p.root, c.oid, c.relkind, c.reltuples
+           FROM parts p
+           JOIN pg_inherits i ON i.inhparent = p.relid
+           JOIN pg_class c ON c.oid = i.inhrelid
+           WHERE p.relkind = 'p'
+         ), leaves AS (
+           SELECT root,
+                  CASE WHEN reltuples >= 0 THEN reltuples
+                       WHEN relkind = 'r' AND pg_relation_size(relid) = 0 THEN 0
+                  END AS estimate
+           FROM parts WHERE relkind <> 'p'
+         ), partitioned AS (
+           SELECT root, CASE WHEN count(*) = count(estimate) THEN sum(estimate) END AS estimate
+           FROM leaves GROUP BY root
+         )
+         SELECT t.table_name::text AS name, t.table_schema::text AS "schema",
+                CASE WHEN t.table_type = 'BASE TABLE' THEN 'TABLE' ELSE 'VIEW' END AS type,
+                CASE WHEN c.relkind = 'p' THEN COALESCE(pt.estimate, NULLIF(c.reltuples, 0))
+                     WHEN c.relkind = 'r' THEN c.reltuples
+                END::bigint AS estimate
+         FROM information_schema.tables t
+         JOIN pg_namespace n ON n.nspname = t.table_schema
+         JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = t.table_name
+         LEFT JOIN partitioned pt ON pt.root = c.oid
+         WHERE t.table_schema = $1 AND t.table_type IN ('BASE TABLE', 'VIEW')
+         ORDER BY t.table_name`,
+    values: [schema],
+  };
+}
+
+/** `rowCountEstimate` is absent when PostgreSQL has none (a view, a table never analysed: -1). */
+export function toTableInfo(row: TableListingRow, database: string): TableInfo {
+  const estimate = row.estimate === null ? -1 : Number(row.estimate);
+  return {
+    name: row.name,
+    schema: row.schema,
+    database,
+    type: row.type,
+    ...(estimate >= 0 ? { rowCountEstimate: estimate } : {}),
+  };
+}
+
 export class PostgreSQLDriver implements DiscoveryDriver {
   async testConnection(params: ConnectionParams): Promise<ConnectionTestResult> {
     const start = Date.now();
-    const client = new Client({
-      host: params.host,
-      port: params.port,
-      database: params.databaseName || undefined,
-      user: params.username || undefined,
-      password: params.password || undefined,
-      ssl: params.useSsl ? { rejectUnauthorized: false } : undefined,
-      connectionTimeoutMillis: 10000,
-      query_timeout: 10000,
-    });
+    let client: Client | undefined;
 
     try {
-      await client.connect();
-      await client.query('SELECT 1');
-      const latencyMs = Date.now() - start;
-      return { success: true, message: 'Connection successful', latencyMs };
+      client = await this.connectToServer(params, 10000);
+      const result = await client.query('SELECT current_database()::text AS database');
+      const database: string | undefined = result.rows[0]?.database;
+      const message = params.databaseName || !database
+        ? 'Connection successful'
+        : `Connection successful. No database is set, so Knecta connected to "${database}".`;
+      return { success: true, message, latencyMs: Date.now() - start, database };
     } catch (error) {
       const latencyMs = Date.now() - start;
       const message = error instanceof Error ? error.message : 'Unknown error';
       return { success: false, message, latencyMs };
     } finally {
       try {
-        await client.end();
+        await client?.end();
       } catch {
         // Ignore cleanup errors
       }
     }
   }
 
-  private async createClient(params: ConnectionParams, database?: string): Promise<Client> {
+  /**
+   * A client for work on the server as a whole (test, list databases). With no
+   * database set, PostgreSQL opens the one named after the login; when that one
+   * cannot be opened, `postgres` is tried. Not for agent SQL: it must never run
+   * on a database nobody chose.
+   */
+  private async connectToServer(params: ConnectionParams, queryTimeoutMs?: number): Promise<Client> {
+    try {
+      return await this.createClient(params, undefined, queryTimeoutMs);
+    } catch (error) {
+      if (params.databaseName || !isDatabaseUnavailable(error)) throw error;
+      try {
+        return await this.createClient(params, PG_FALLBACK_DATABASE, queryTimeoutMs);
+      } catch (fallbackError) {
+        if (!isDatabaseUnavailable(fallbackError)) throw fallbackError;
+        throw new Error(
+          `No database is set, and neither the login's default nor "${PG_FALLBACK_DATABASE}" could be opened ` +
+            `(${(error as Error).message}; ${(fallbackError as Error).message}). Set a database on the connection.`,
+        );
+      }
+    }
+  }
+
+  private async createClient(params: ConnectionParams, database?: string, queryTimeoutMs = 30000): Promise<Client> {
     const client = new Client({
       host: params.host,
       port: params.port,
@@ -63,7 +156,7 @@ export class PostgreSQLDriver implements DiscoveryDriver {
       password: params.password || undefined,
       ssl: params.useSsl ? { rejectUnauthorized: false } : undefined,
       connectionTimeoutMillis: 10000,
-      query_timeout: 30000,
+      query_timeout: queryTimeoutMs,
     });
     try {
       await client.connect();
@@ -83,11 +176,12 @@ export class PostgreSQLDriver implements DiscoveryDriver {
   }
 
   async listDatabases(params: ConnectionParams): Promise<DatabaseInfo[]> {
-    const client = await this.createClient(params);
+    const client = await this.connectToServer(params);
     try {
       const result = await client.query(
         `SELECT datname AS name FROM pg_database
          WHERE datistemplate = false AND datallowconn = true
+           AND has_database_privilege(oid, 'CONNECT')
          ORDER BY datname`
       );
       return result.rows;
@@ -122,46 +216,8 @@ export class PostgreSQLDriver implements DiscoveryDriver {
   async listTables(params: ConnectionParams, database: string, schema: string): Promise<TableInfo[]> {
     const client = await this.createClient(params, database);
     try {
-      const result = await client.query(
-        `SELECT table_name AS name, table_schema AS "schema",
-                CASE WHEN table_type = 'BASE TABLE' THEN 'TABLE' ELSE 'VIEW' END AS type
-         FROM information_schema.tables
-         WHERE table_schema = $1 AND table_type IN ('BASE TABLE', 'VIEW')
-         ORDER BY table_name`,
-        [schema]
-      );
-
-      const tables: TableInfo[] = [];
-      for (const row of result.rows) {
-        let rowCountEstimate: number | undefined;
-
-        // Get row count estimate for tables (not views)
-        if (row.type === 'TABLE') {
-          try {
-            const countResult = await client.query(
-              `SELECT reltuples::bigint AS estimate
-               FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-               WHERE n.nspname = $1 AND c.relname = $2`,
-              [schema, row.name]
-            );
-            if (countResult.rows.length > 0) {
-              rowCountEstimate = parseInt(countResult.rows[0].estimate, 10);
-            }
-          } catch {
-            // Ignore errors getting row count estimate
-          }
-        }
-
-        tables.push({
-          name: row.name,
-          schema: row.schema,
-          database,
-          type: row.type,
-          rowCountEstimate,
-        });
-      }
-
-      return tables;
+      const result = await client.query<TableListingRow>(buildListTablesQuery(schema));
+      return result.rows.map((row) => toTableInfo(row, database));
     } finally {
       try {
         await client.end();

@@ -1013,6 +1013,77 @@ describe('NewSemanticModelPage', () => {
     });
   });
 
+  describe('Connections that cannot list tables (#637)', () => {
+    const REASON = 'Knecta cannot list tables for this type yet';
+    const useConnectionList = (items: ReturnType<typeof buildConnectionItem>[]) =>
+      server.use(
+        http.get('*/api/connections', () =>
+          HttpResponse.json({ data: { items, total: items.length, page: 1, pageSize: 100, totalPages: 1 } }),
+        ),
+      );
+
+    it('disables a connection without discovery and says why', async () => {
+      const user = userEvent.setup();
+      useConnectionList([
+        buildConnectionItem({ id: 'conn-my', name: 'Old MySQL', dbType: 'mysql', capabilities: { discovery: false } }),
+        buildConnectionItem({ capabilities: { discovery: true } }),
+      ]);
+      render(<NewSemanticModelPage />);
+
+      await user.click(await screen.findByRole('combobox'));
+
+      const blocked = await screen.findByRole('option', { name: /Old MySQL/ });
+      expect(blocked).toHaveAttribute('aria-disabled', 'true');
+      expect(blocked).toHaveTextContent(REASON);
+      const open = screen.getByRole('option', { name: /My PG Connection/ });
+      expect(open).not.toHaveAttribute('aria-disabled', 'true');
+      expect(open).not.toHaveTextContent(REASON);
+    });
+
+    it('keeps a connection selectable when the answer has no capabilities', async () => {
+      const user = userEvent.setup();
+      useConnectionList([buildConnectionItem()]);
+      render(<NewSemanticModelPage />);
+
+      await user.click(await screen.findByRole('combobox'));
+      const option = await screen.findByRole('option', { name: /My PG Connection/ });
+      expect(option).not.toHaveAttribute('aria-disabled', 'true');
+      expect(screen.queryByText(REASON)).not.toBeInTheDocument();
+      await user.click(option);
+
+      expect(screen.getByRole('button', { name: /next/i })).toBeEnabled();
+    });
+
+    it('leaves a retried run on the first step when its connection is blocked', async () => {
+      mockLocationState = {
+        retryRun: {
+          connectionId: 'conn-tested',
+          databaseName: 'retail',
+          selectedSchemas: ['public'],
+          selectedTables: ['public.orders'],
+          name: 'Retail sales',
+          instructions: 'Amounts are in cents.',
+        },
+      };
+      let discoveryRequests = 0;
+      useConnectionList([buildConnectionItem({ capabilities: { discovery: false } })]);
+      server.use(
+        http.get('*/api/connections/:id/databases', () => {
+          discoveryRequests += 1;
+          return HttpResponse.json({ data: [{ name: 'retail' }] });
+        }),
+      );
+      render(<NewSemanticModelPage />);
+
+      // The list has answered once the selector shows
+      expect(await screen.findByRole('combobox')).toBeInTheDocument();
+      expect(screen.getByText(/choose a tested connection/i)).toBeInTheDocument();
+      expect(screen.queryByRole('textbox', { name: /model name/i })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /next/i })).toBeDisabled();
+      expect(discoveryRequests).toBe(0);
+    });
+  });
+
   describe('Permission guard', () => {
     it('shows permission error when user lacks semantic_models:generate', async () => {
       // Temporarily override the module mock for this test only
