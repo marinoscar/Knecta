@@ -12,6 +12,7 @@ import { DataAgentTracer, traceStructured } from '../utils/data-agent-tracer';
 import { ChartIntentSchema } from '../charts/build-chart-spec';
 import { applyUsedJoins, joinCheckReport, QueryJoinCheck } from '../utils/join-check';
 import { sqlDialectOf } from '../sql/sql-analysis';
+import { PLACEHOLDER_FEEDBACK, stepValueProblems } from '../sql/step-values';
 import { buildVerifiedExamplesSection } from '../prompts/verified-examples.prompt';
 import {
   acceptedUnmetKeys,
@@ -224,8 +225,11 @@ export function createSqlBuilderNode(
       let joinReport = joinCheckReport(querySpecs, enrichedJoinPlan, joinCheckOptions);
       let joinChecks: QueryJoinCheck[] = joinReport.checks;
       let violations = joinReport.violations;
-      if (violations.length > 0 || requirementsSentBack) {
-        // The one regeneration: join violations, unmet requirements, or both
+      // ── References to earlier steps and placeholders (#558): what nothing can fill is sent back once.
+      //    One that is left does not cost the answer: the executor stops only that step. ──
+      const placeholderProblems = stepValueProblems({ steps: plan.steps, querySpecs, dialect: joinCheckOptions.dialect });
+      if (violations.length > 0 || requirementsSentBack || placeholderProblems.length > 0) {
+        // The one regeneration: join violations, unmet requirements, placeholders, or several of them
         const joinFailed = violations.length > 0;
         const originalSpecs = querySpecs;
         if (joinFailed) emit({ type: 'join_check_failed', phase: 'sql_builder', attempt: 1, violations });
@@ -233,6 +237,9 @@ export function createSqlBuilderNode(
           ...(joinFailed ? ['Your previous queries were rejected by the join check:\n' + violations.map((v) => `- ${v}`).join('\n')] : []),
           ...(requirementsSentBack
             ? ['Your previous queries do not do what the question explicitly states:\n' + requirementViolations.map((v) => `- ${v}`).join('\n')]
+            : []),
+          ...(placeholderProblems.length > 0
+            ? ['Your previous queries hold values that cannot be filled in:\n' + placeholderProblems.map((v) => `- ${v}`).join('\n') + `\n${PLACEHOLDER_FEEDBACK}`]
             : []),
         ].join('\n\n');
         const retryMessages = [
@@ -251,7 +258,11 @@ export function createSqlBuilderNode(
           const { response } = await traceStructured<any>(tracer, 
             {
               phase: 'sql_builder',
-              purpose: joinFailed ? 'query_generation_join_check_retry' : 'query_generation_requirements_retry',
+              purpose: joinFailed
+                ? 'query_generation_join_check_retry'
+                : requirementsSentBack
+                  ? 'query_generation_requirements_retry'
+                  : 'query_generation_placeholder_retry',
               structuredOutput: true,
             },
             retryMessages,
@@ -275,9 +286,9 @@ export function createSqlBuilderNode(
           violations = [...violations, 'Regeneration produced no queries.'];
         }
 
-        // Sent back for requirements only (DA3.3): a regeneration that failed or broke
-        // the join check does not cost the answer; the original queries stand, and
-        // their unmet requirements are stated as caveats.
+        // Sent back for requirements (DA3.3) or placeholders (#558) only: a regeneration that
+        // failed or broke the join check does not cost the answer; the original queries stand,
+        // their unmet requirements are stated as caveats, and the executor stops a step it cannot fill.
         if (!joinFailed && (violations.length > 0 || regenerated.length === 0)) {
           querySpecs = originalSpecs;
           violations = [];
