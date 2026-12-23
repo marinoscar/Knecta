@@ -581,3 +581,17 @@ describe('MetricsReviewTab', () => {
     });
   });
 });
+
+// OD.8: the Ontology Doctor links to one metric.
+describe('MetricsReviewTab with ?element=', () => {
+  beforeEach(() => serveList());
+
+  it('opens the panel of the linked dataset metric by its key', async () => {
+    render(
+      <MetricsReviewTab modelId={MODEL} document={DOCUMENT} modelVersion={VERSION} counts={COUNTS} canWrite onChanged={vi.fn()} onReload={vi.fn()} />,
+      { wrapperOptions: { route: '/x?element=orders%3A%3Asum_store_id' } },
+    );
+    const panel = await screen.findByRole('complementary');
+    expect(within(panel).getByRole('heading', { name: 'sum_store_id' })).toBeInTheDocument();
+  });
+});

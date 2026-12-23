@@ -1,0 +1,132 @@
+// Fixtures of the Ontology Doctor (epic #565, issue #576) for web.mjs.
+//
+// The findings of mock 1 (docs/ux/mocks/ontology-doctor/) on the sales
+// ontology o-1. Shapes follow apps/web/src/services/ontologyDoctor.ts, and the
+// counts and groups are computed from the findings, so the page is consistent
+// with itself. Names, codes and counts only, as the API returns.
+const SEVERITIES = ['breaking', 'degraded', 'inconclusive', 'info'];
+const DOMAINS = { Customer: 'Sales', Order: 'Sales', Shipment: 'Logistics' };
+
+const refs = (kind, keys) => keys.map((key) => ({ kind, key, name: key.split(/::|\./).pop() }));
+const affects = (a = {}) => ({
+  fields: refs('field', a.fields ?? []),
+  relationships: refs('relationship', a.relationships ?? []),
+  metrics: refs('metric', a.metrics ?? []),
+  concepts: refs('concept', a.concepts ?? []),
+  verifiedQueries: refs('verified_query', a.verifiedQueries ?? []),
+  valueIndexFields: refs('field', a.valueIndexFields ?? []),
+});
+const option = (action, params = {}) => ({ action, params });
+const treatment = (action, params = {}, alternatives = []) => ({ ...option(action, params), alternatives });
+
+export function doctorFixtures({ ago }) {
+  const finding = (id, f) => ({
+    id, fingerprint: `fp-${id}`, concepts: [], evidence: {}, causedBy: null, carriedFromRunId: null, carriedFromCheckedAt: null,
+    firstSeenAt: ago(60 * 24), acknowledged: null, foldedCount: 0, ...f, affects: affects(f.affects),
+  });
+
+  const findings = [
+    finding('f-1', {
+      code: 'column_removed', severity: 'breaking', layer: 'warehouse', concepts: ['Customer'], foldedCount: 4,
+      subject: { kind: 'column', key: 'customers.region_code', dataset: 'customers', field: 'region_code', source: 'sales.customers' },
+      evidence: { fields: ['region'], storedType: 'varchar(20)', renameCandidates: ['sales_region'] },
+      affects: { fields: ['customers.region'], relationships: ['customers_to_regions'], metrics: ['Revenue by region', 'Active customers'], concepts: ['Customer'], verifiedQueries: ['vq-1', 'vq-2'] },
+      treatment: treatment('remap_field', { dataset: 'customers', field: 'region', toColumn: 'sales_region', dependents: '6' }, [option('remove_field', { dataset: 'customers', field: 'region', dependents: '6' })]),
+    }),
+    finding('f-2', {
+      code: 'column_type_changed', severity: 'breaking', layer: 'warehouse', concepts: ['Order'], foldedCount: 1,
+      subject: { kind: 'column', key: 'orders.total_amount', dataset: 'orders', field: 'total_amount', source: 'sales.orders' },
+      evidence: { fields: ['total_amount'], storedType: 'numeric', liveType: 'text', change: 'breaking' },
+      affects: { fields: ['orders.total_amount'], metrics: ['Revenue', 'Average order value', 'Revenue per customer'], verifiedQueries: ['vq-3'] },
+      treatment: treatment('regenerate_datasets', { datasets: ['orders'] }),
+    }),
+    finding('f-3', {
+      code: 'table_removed', severity: 'breaking', layer: 'warehouse', concepts: ['Shipment'], foldedCount: 1,
+      subject: { kind: 'table', key: 'logistics.shipments_legacy', dataset: 'shipments_legacy', source: 'logistics.shipments_legacy' },
+      evidence: { existenceConfirmed: true, datasets: ['shipments_legacy'] },
+      affects: { fields: ['id', 'order_id', 'carrier', 'shipped_at', 'delivered_at', 'status'].map((f) => `shipments_legacy.${f}`), relationships: ['shipments_to_orders'], concepts: ['Shipment'] },
+      treatment: treatment('open_concept_mapping', { concept: 'Shipment' }, [option('remove_dataset', { dataset: 'shipments_legacy' })]),
+    }),
+    finding('f-4', {
+      code: 'relationship_orphan_rows', severity: 'degraded', layer: 'semantic_model', concepts: ['Order', 'Customer'],
+      carriedFromRunId: 'dr-full', carriedFromCheckedAt: ago(60 * 24 * 3),
+      subject: { kind: 'relationship', key: 'orders_to_customers' },
+      evidence: { orphanRows: 1240, percentage: 4 },
+      affects: { relationships: ['orders_to_customers'] },
+      treatment: treatment('review_relationship', { relationship: 'orders_to_customers' }),
+    }),
+    finding('f-5', {
+      code: 'ontology_out_of_date', severity: 'degraded', layer: 'business_ontology', subject: { kind: 'ontology', key: 'ontology' }, treatment: treatment('rebuild_ontology'),
+    }),
+    finding('f-6', {
+      code: 'table_unreadable', severity: 'inconclusive', layer: 'warehouse',
+      subject: { kind: 'table', key: 'finance.invoices', dataset: 'invoices', source: 'finance.invoices' },
+      evidence: { reason: 'permission_denied', datasets: ['invoices'] },
+      affects: { fields: Array.from({ length: 14 }, (_, i) => `invoices.column_${i + 1}`), metrics: ['Invoiced amount', 'Overdue amount'] },
+      treatment: treatment('grant_read_access', { source: 'finance.invoices', statement: 'GRANT USAGE ON SCHEMA "finance" TO <role>;\nGRANT SELECT ON "finance"."invoices" TO <role>;' }),
+    }),
+    finding('f-7', {
+      code: 'new_table', severity: 'info', layer: 'warehouse', subject: { kind: 'table', key: 'sales.*', source: 'sales.*' },
+      evidence: { count: 2, tables: ['sales.return_items', 'sales.returns'] },
+      treatment: treatment('add_tables', { tables: ['sales.return_items', 'sales.returns'] }),
+    }),
+  ];
+
+  const countsOf = (list) => Object.fromEntries(SEVERITIES.map((s) => [s, list.filter((f) => f.severity === s).length]));
+  const run = {
+    id: 'dr-1', tier: 'quick', trigger: 'schedule', status: 'completed', verdict: 'needs_treatment', counts: countsOf(findings),
+    layers: [
+      { layer: 'warehouse', status: 'issues', checked: 17 },
+      { layer: 'semantic_model', status: 'issues', checked: 212 },
+      { layer: 'business_ontology', status: 'issues', checked: 38 },
+      { layer: 'verified_queries', status: 'issues', checked: 24 },
+    ].map((l) => ({ ...l, openFindings: countsOf(findings.filter((f) => f.layer === l.layer)) })),
+    errorCode: null, startedBy: null, createdAt: ago(181), startedAt: ago(181), finishedAt: ago(180), durationMs: 41_000, affectedConcepts: 3,
+  };
+  const healthyRun = {
+    ...run, id: 'dr-2', trigger: 'manual', verdict: 'healthy', counts: countsOf([]), affectedConcepts: 0, startedBy: { id: 'u-1', name: 'María López' },
+    layers: run.layers.map((l) => ({ ...l, status: 'ok', openFindings: countsOf([]) })),
+  };
+
+  // Nothing found, and one layer only partly examined.
+  const partialRun = {
+    ...healthyRun, id: 'dr-4', verdict: 'needs_attention',
+    layers: healthyRun.layers.map((l) => (l.layer === 'warehouse' ? { ...l, status: 'inconclusive', notes: ['schemas_not_listed:1', 'types_not_compared:12'] } : l)),
+  };
+
+  const overview = (o = {}) => ({ enabled: true, latest: null, previousFailure: null, live: null, nextRunAt: null, ...o });
+  const live = { runId: 'dr-3', tier: 'quick', trigger: 'manual', status: 'running', progress: { stage: 'semantic_model', done: 3, total: 6 }, startedAt: ago(0) };
+  const never = overview();
+
+  /** Answers the Doctor's routes from one state of the tab; undefined for any other request. */
+  const respond = (state) => (method, path) => {
+    const m = /\/ontologies\/[^/]+\/doctor(\/[^?]*)?(?:\?(.*))?$/.exec(path);
+    if (method !== 'GET' || !m) return undefined;
+    if (!m[1]) return state;
+    const list = state.latest?.id !== run.id ? [] : findings;
+    const one = /\/findings\/([^/]+)$/.exec(m[1]);
+    if (one) {
+      const f = list.find((x) => x.id === one[1]);
+      return f && { ...f, folded: [], domain: DOMAINS[f.concepts[0]] ?? null, resolved: { verifiedQueries: [], concepts: [] } };
+    }
+    if (!/\/findings$/.test(m[1])) return undefined;
+    const severity = new URLSearchParams(m[2] ?? '').getAll('severity');
+    const items = list.filter((f) => severity.length === 0 || severity.includes(f.severity));
+    const concepts = [...new Set(items.map((f) => f.concepts[0] ?? null))];
+    return {
+      items, total: items.length, page: 1, pageSize: 50, counts: countsOf(items),
+      groups: concepts.map((c) => ({ concept: c, domain: DOMAINS[c] ?? null, count: items.filter((f) => (f.concepts[0] ?? null) === c).length })),
+    };
+  };
+
+  return {
+    /** For every other ontology shot: never examined, so the tab has no badge. */
+    respondNever: respond(never),
+    diagnosis: respond(overview({ latest: run, nextRunAt: ago(-60 * 24) })),
+    partial: respond(overview({ latest: partialRun })),
+    healthy: respond(overview({ latest: healthyRun })),
+    running: respond(overview({ latest: run, live })),
+    failed: respond(overview({ previousFailure: { runId: 'dr-0', errorCode: 'timeout', finishedAt: ago(20) } })),
+    disabled: respond(overview({ enabled: false, latest: run })),
+  };
+}
