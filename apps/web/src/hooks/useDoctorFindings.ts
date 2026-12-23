@@ -7,6 +7,7 @@ import { listDoctorFindings, type DoctorCounts, type DoctorFinding, type DoctorF
 export interface DoctorFindingsState {
   items: DoctorFinding[];
   total: number;
+  /** The groups of the pages read so far: every concept of `items` is in it. */
   groups: DoctorFindingGroup[];
   /** Open findings of the whole run, whatever the filters; null before the first answer. */
   counts: DoctorCounts | null;
@@ -19,6 +20,11 @@ export interface DoctorFindingsState {
 }
 
 const EMPTY = { items: [] as DoctorFinding[], total: 0, page: 0, groups: [] as DoctorFindingGroup[], counts: null as DoctorCounts | null, shown: null as DoctorFindingsState['shown'] };
+
+/** A page brings only the groups of its own findings. A group on both sides takes the newer answer and keeps its place. */
+function mergeGroups(before: DoctorFindingGroup[], added: DoctorFindingGroup[]): DoctorFindingGroup[] {
+  return [...new Map([...before, ...added].map((g) => [g.concept, g])).values()];
+}
 
 export function useDoctorFindings(ontologyId: string, runId: string | null, severity: DoctorSeverity | null, acknowledged?: boolean): DoctorFindingsState {
   const [data, setData] = useState(EMPTY);
@@ -41,7 +47,7 @@ export function useDoctorFindings(ontologyId: string, runId: string | null, seve
             items: page === 1 ? result.items : [...prev.items, ...result.items.filter((f) => !seen.has(f.id))],
             total: result.total,
             page,
-            groups: result.groups,
+            groups: page === 1 ? result.groups : mergeGroups(prev.groups, result.groups),
             counts: result.counts,
             shown: { runId, severity },
           };

@@ -163,7 +163,7 @@ export class DoctorController {
   @ApiOperation({
     summary: 'The findings of a check-up, the worst first',
     description:
-      'A finding that another one explains is not listed: its cause has `foldedCount`, and the finding route returns it under `folded`. `counts` is for the whole run; `groups` counts by business concept under the severity, layer and acknowledged filters (concept null = the whole ontology). `isNew` marks a finding the previous completed run does not have. In the latest completed run a finding acknowledged now has `acknowledged` and is not in `counts`; an older run is as recorded. Findings hold ids, names, codes and counts, never a data value, question text or SQL. Requires ontologies:read.',
+      'A finding that another one explains is not listed: its cause has `foldedCount`, and the finding route returns it under `folded`. `counts` is for the whole run; `groups` has only the business concepts that the findings of this page belong to (concept null = the whole ontology), each with its count over all pages under the severity, layer and acknowledged filters: collect them page by page. `isNew` marks a finding the previous completed run does not have. In the latest completed run a finding acknowledged now has `acknowledged` and is not in `counts`; an older run is as recorded. Findings hold ids, names, codes and counts, never a data value, question text or SQL. Requires ontologies:read.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
