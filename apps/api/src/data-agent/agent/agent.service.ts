@@ -5,6 +5,7 @@ import { NeoOntologyService } from '../../ontologies/neo-ontology.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { SandboxService } from '../../sandbox/sandbox.service';
 import { DataAgentService } from '../data-agent.service';
+import { MESSAGES_NEWEST_FIRST } from '../message-order';
 import { buildDataAgentGraph } from './graph';
 import { semanticContextFromPack } from './utils/semantic-context-from-pack';
 import { createWebSearchTool } from './tools';
@@ -243,7 +244,7 @@ export class DataAgentAgentService {
     // ── Step 2: Load conversation history (last 10 messages) ──
     const previousMessages = await this.prisma.dataChatMessage.findMany({
       where: { chatId, status: { in: ['complete', 'clarification_needed'] } },
-      orderBy: { createdAt: 'desc' },
+      orderBy: MESSAGES_NEWEST_FIRST,
       take: 10,
     });
     previousMessages.reverse();
