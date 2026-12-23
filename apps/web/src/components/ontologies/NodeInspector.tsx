@@ -16,7 +16,7 @@ import { ArrowBack as BackIcon, Close as CloseIcon } from '@mui/icons-material';
 import CodeMirror from '@uiw/react-codemirror';
 import { yaml } from '@codemirror/lang-yaml';
 import type { GraphNode, OntologyGraph } from '../../types';
-import { fieldsByDataset, relatedDatasets } from './graph/graphModel';
+import { datasetSources, fieldsByDataset, hasSeveralSources, relatedDatasets } from './graph/graphModel';
 import type { RelatedDataset } from './graph/graphModel';
 import type { MetricGroupSelection } from './OntologyGraph';
 
@@ -30,18 +30,23 @@ interface NodeInspectorProps {
   group?: MetricGroupSelection | null;
   /** "Related datasets": select (and centre) that dataset in the graph. */
   onSelectNode?: (node: GraphNode) => void;
+  /** The connection's name for a source key (#648); the key itself without it. */
+  connectionName?: (sourceKey: string) => string;
 }
 
 /**
  * The inspector of the Physical view. A dataset lists its fields; a metric
  * group lists its metrics; a row opens that node, with a back action.
  */
-export function NodeInspector({ node: rootNode, open, onClose, graph, group, onSelectNode }: NodeInspectorProps) {
+export function NodeInspector({ node: rootNode, open, onClose, graph, group, onSelectNode, connectionName }: NodeInspectorProps) {
   const [stack, setStack] = useState<GraphNode[]>([]);
   useEffect(() => setStack([]), [rootNode, group]);
   const node = stack.length > 0 ? stack[stack.length - 1] : rootNode;
   const fields = useMemo(() => (graph && node?.label === 'Dataset' ? (fieldsByDataset(graph).get(node.id) ?? []) : []), [graph, node]);
   const related = useMemo(() => (graph && node?.label === 'Dataset' ? relatedDatasets(graph, node.id) : []), [graph, node]);
+  // Named only when the datasets are on several connections; an older graph does not say.
+  const sources = useMemo(() => datasetSources(graph), [graph]);
+  const sourceKey = node?.label === 'Dataset' && hasSeveralSources(sources) ? sources.get(node.name) : undefined;
   const back = stack.length > 0 ? () => setStack((s) => s.slice(0, -1)) : undefined;
 
   if (!node && group) {
@@ -83,6 +88,7 @@ export function NodeInspector({ node: rootNode, open, onClose, graph, group, onS
       onOpenField={(f) => setStack((s) => [...s, f])}
       related={related}
       onSelectRelated={onSelectNode}
+      connection={sourceKey ? (connectionName?.(sourceKey) ?? sourceKey) : null}
     />
   );
 }
@@ -96,6 +102,7 @@ function NodeDetails({
   onOpenField,
   related = [],
   onSelectRelated,
+  connection = null,
 }: {
   node: GraphNode;
   open: boolean;
@@ -105,6 +112,8 @@ function NodeDetails({
   onOpenField: (field: GraphNode) => void;
   related?: RelatedDataset[];
   onSelectRelated?: (node: GraphNode) => void;
+  /** The connection a dataset is on; null when there is only one. */
+  connection?: string | null;
 }) {
   const theme = useTheme();
 
@@ -171,6 +180,16 @@ function NodeDetails({
                   </Typography>
                   <Typography variant="body2">
                     {asString(node.properties.label)}
+                  </Typography>
+                </Box>
+              ) : null}
+              {connection ? (
+                <Box>
+                  <Typography variant="caption" color="text.secondary">
+                    Connection
+                  </Typography>
+                  <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+                    {connection}
                   </Typography>
                 </Box>
               ) : null}
@@ -286,7 +305,14 @@ function NodeDetails({
               <ListItemButton key={`${r.edgeId}:${r.node.id}`} onClick={() => onSelectRelated?.(r.node)} disabled={!onSelectRelated}>
                 <ListItemText
                   primary={r.displayLabel}
-                  secondary={r.join ? <Box component="span" sx={{ fontFamily: 'monospace' }}>{r.join}</Box> : undefined}
+                  secondary={
+                    r.join || r.crossSource ? (
+                      <>
+                        {r.join ? <Box component="span" sx={{ fontFamily: 'monospace' }}>{r.join}</Box> : null}
+                        {r.crossSource ? <Box component="span" sx={{ display: 'block' }}>Links two connections</Box> : null}
+                      </>
+                    ) : undefined
+                  }
                 />
               </ListItemButton>
             ))}

@@ -220,7 +220,49 @@ describe('OntologyDetailPage — Verified queries (DA2.15)', () => {
     await user.click(await screen.findByRole('button', { name: /^rebuild$/i }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /^rebuild$/i }));
     expect(await screen.findByText(/1 verified query no longer runs and was disabled/i)).toBeInTheDocument();
+    expect(screen.queryByText(/not checked/i)).not.toBeInTheDocument();
   });
+
+  it.each([
+    ['alone', [], /^Ontology graph rebuilt\. 2 verified queries were not checked, because their SQL does not tell/],
+    ['beside a disabled one', [{ id: 'vq-2', question: 'Orders by channel', error: 'column gone' }], /was disabled: see Verified queries\. 2 verified queries were not checked/],
+  ])('says that a rebuild did not check a verified query, %s (#648)', async (_name, disabled, text) => {
+    const user = userEvent.setup();
+    const notChecked = ['vq-3', 'vq-4'].map((id) => ({ id, question: 'Invoices', reason: 'source_ambiguous' }));
+    server.use(http.post('*/api/ontologies/:id/rebuild', () => HttpResponse.json({ data: { ...rebuilt, verifiedQueries: { checked: 1, disabled, notChecked } } })));
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: /^rebuild$/i }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /^rebuild$/i }));
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['one connection', 'crm', 0],
+    ['two connections', 'lake', 1],
+  ])('with datasets on %s reads the model to name them only when needed (#648)', async (_name, other, reads) => {
+    let modelReads = 0;
+    server.use(
+      http.get('*/api/ontologies/:id/graph', () =>
+        HttpResponse.json({
+          data: {
+            nodes: [
+              { id: '1', label: 'Dataset', name: 'orders', properties: { sourceKey: 'crm' } },
+              { id: '2', label: 'Dataset', name: 'invoices', properties: { sourceKey: other } },
+            ],
+            edges: [],
+          },
+        }),
+      ),
+      http.get('*/api/semantic-models/:id', () => {
+        modelReads += 1;
+        return HttpResponse.json({ data: { id: 'sm-1', sources: [] } });
+      }),
+    );
+    renderPage('/ontologies/onto-1?view=physical');
+    await waitFor(() => expect(cyInstances.length).toBeGreaterThan(0), { timeout: 10_000 });
+    await waitFor(() => expect(lastCy().nodeIds()).toContain('2'));
+    await waitFor(() => expect(modelReads).toBe(reads));
+  }, 20_000);
 });
 
 describe('OntologyDetailPage — Available in the Data Agent', () => {
