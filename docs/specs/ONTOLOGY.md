@@ -988,6 +988,8 @@ A verified query runs on one connection. With several sources (#648, `verified-q
 
 `data_agent_verified_queries.source_key` holds the `sourceKey` only when the tables alone do not tell the source, and every later check uses it. A rebuild disables an active query that is now across sources or whose stored key is no longer valid. One whose source cannot be told stays active, is not checked and is listed in `verifiedQueries.notChecked`. With one source every statement runs on it. Routes: [`docs/API.md`](../API.md#verified-queries-da215).
 
+On screen, the add or edit dialog shows a **Connection** choice when the SQL does not tell which connection it reads, or when one is already stored. **Validate** and **Enable** on a stored query ask for it in a "Choose the connection" dialog.
+
 ---
 
 ## Business layer

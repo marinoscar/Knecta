@@ -181,7 +181,7 @@ Datasets whose connection Knecta cannot tell are listed under **Connection not k
 
 <img src="../ux/screenshots/web-semantic-model-drift-connections-desktop-dark.png" alt="Schema changes dialog with one group for each connection, each with its own result" width="100%">
 
-A link from the Ontology Doctor that adds new tables does not say which connection they are on. Knecta looks for them in the model's first connection. For a table of another connection, use **Schema changes** on the model page.
+A link from the Ontology Doctor that adds new tables says which connection they are on. If Knecta cannot tell the connection or the database, it opens **Schema changes** on the model page. Choose the tables there.
 
 ### Import a file
 

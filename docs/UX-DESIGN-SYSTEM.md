@@ -1322,11 +1322,11 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 | `/ontologies/:id?section=doctor` | The Doctor tab; `&view=history\|schedule\|export` (`&page=<n>` in History), `&severity=breaking\|degraded\|inconclusive\|info`, `&finding=<id>`, `&run=<id>` (a past check-up, alone, with `finding`, or with `view=export` to export it) |
 | `/ontologies/:id?section=verified&query=<id>` | Verified queries with that query first and marked; `&edit=1` also opens its edit dialog (`ontologies:write`) |
 | `/semantic-models/:id/datasets?regenerate=<dataset>` (repeated) | The regenerate dialog for those datasets (`semantic_models:generate`) |
-| `/semantic-models/:id?addTables=<schema.table>` (repeated) | The dialog that adds tables (`semantic_models:generate`) |
+| `/semantic-models/:id?addTables=<schema.table>` (repeated), with `&source=<key>` in a model with several connections and `&database=<name>` when that source covers several databases | The dialog that adds tables (`semantic_models:generate`); "Schema changes" when the source or database cannot be told |
 | `/semantic-models/:id?changes=1` | The "Schema changes" dialog (used instead of `addTables` for more than 20 tables) |
 | `/semantic-models/:id/metrics?element=<key>`, `.../relationships?element=<key>` | That element's detail panel |
 
-`regenerate`, `addTables`, `changes` and `element` are removed from the address once read, so a reload or Back does not open the dialog again.
+`regenerate`, `addTables` (with its `source` and `database`), `changes` and `element` are removed from the address once read, so a reload or Back does not open the dialog again.
 
 **Graph canvas (ontology detail, Data Agent join graph).** The graph is drawn with Cytoscape in `apps/web/src/components/ontologies/graph/` (the canvas, layout, card text, the dataset view) and `apps/web/src/components/ontologies/business/` (the business view), each loaded as its own chunk (`React.lazy`; the fallback is a centred `CircularProgress`). `GraphCanvas` knows nothing about what it draws; each view supplies elements, stylesheet, layout, legend, toolbar and an optional overlay.
 

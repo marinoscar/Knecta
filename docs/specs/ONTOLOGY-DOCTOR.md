@@ -605,7 +605,7 @@ While a run is live the state is read every 2 seconds, each read after the one b
 | `edit_metric` | Edit &lt;metric&gt; | `/semantic-models/:m/metrics?element=<key>` | `semantic_models:write` |
 | `edit_model` | Edit the semantic model | `/semantic-models/:m/yaml` | `semantic_models:write` |
 | `regenerate_datasets` | Regenerate &lt;datasets&gt; | `/semantic-models/:m/datasets?regenerate=<dataset>` | `semantic_models:generate` |
-| `add_tables` | Add the new table(s) | `/semantic-models/:m?addTables=<schema.table>`, or `?changes=1` for more than 20 | `semantic_models:generate` |
+| `add_tables` | Add the new table(s) | `/semantic-models/:m?addTables=<schema.table>` (repeated), with `&source=<key>` in a model with several connections and `&database=<name>` when that source covers several databases; `?changes=1` for more than 20. The page opens "Schema changes" when the source or database cannot be told | `semantic_models:generate` |
 | `review_relationship` | Review relationship | `/semantic-models/:m/relationships?element=<key>` | `semantic_models:write` |
 | `open_model_validation` | Open the semantic model | `/semantic-models/:m` | `semantic_models:write` |
 | `open_concept_mapping` | Open concept mapping | `/ontologies/:id?concept=<name>&tab=data` | `ontologies:write` |
