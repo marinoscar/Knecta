@@ -1,0 +1,100 @@
+/**
+ * Proves the relationships of the stored model again on the warehouse (OD.10,
+ * #578). It calls the proof itself and not the recheck service, which writes
+ * to the model: nothing is stored here.
+ */
+import type { OSIDataset } from '../../../../semantic-models/agent/osi/types';
+import {
+  DEFAULT_PROOF_TIMEOUT_MS,
+  proveRelationship,
+  type ProofReasonCode,
+  type RelationshipProof,
+} from '../../../../semantic-models/agent/relationships/prove-relationship';
+import { documentDatasets, proposalFromFragment } from '../../../../semantic-models/elements/relationship-recheck';
+import type { DependencyIndex } from '../../dependency-index';
+import { doctorSubject, emptyAffects, type DoctorEvidence, type DoctorFindingCode, type DoctorSeverity, type RawFinding } from '../../doctor.types';
+import { examineElements, type FullCheckContext, type FullCheckResult } from './examination';
+import { elementsToExamine, type ExaminedElementRow } from './model-elements';
+
+export interface RelationshipProofInput {
+  /** The stored document; never changed. */
+  model: unknown;
+  elements: readonly ExaminedElementRow[];
+  index: DependencyIndex;
+  /** Relationships whose failure is known (`knownFailures`): not proved, and not counted as unchecked. */
+  known: ReadonlySet<string>;
+  /** `ontologyDoctor.full.maxRelationships`. */
+  max: number;
+  /** `ontologyDoctor.full.orphanWarnPercent`. */
+  orphanWarnPercent: number;
+}
+
+/** The proof ran and speaks against the join. Every other reason means it could not decide. */
+const FAILED: Partial<Record<ProofReasonCode, DoctorSeverity>> = {
+  join_empty: 'breaking',
+  target_not_unique: 'degraded',
+  low_containment: 'degraded',
+  no_better_than_chance: 'degraded',
+};
+
+const percent = (part: number, whole: number): number => Math.round((part / whole) * 10_000) / 100;
+
+/** Counts of the steps that ran. */
+function evidenceOf({ evidence: e }: RelationshipProof): DoctorEvidence {
+  const c = e.containment;
+  return {
+    ...(c ? { fromRows: c.fromRows, fromDistinct: c.fromDistinct, matchedDistinct: c.matchedDistinct } : {}),
+    ...(c && e.orphanRows !== null ? { orphanRows: e.orphanRows } : {}),
+    ...(c && e.orphanRows !== null && c.fromRows > 0 ? { orphanPercent: percent(e.orphanRows, c.fromRows) } : {}),
+    ...(e.uniqueness.keyRows !== undefined ? { toKeyRows: e.uniqueness.keyRows } : {}),
+    ...(e.uniqueness.keyDistinct !== undefined ? { toKeyDistinct: e.uniqueness.keyDistinct } : {}),
+    ...(e.decoys.status === 'failed' && e.decoys.bestContainment !== undefined ? { otherColumnMatchPercent: percent(e.decoys.bestContainment, 1) } : {}),
+    ...(e.castUsed ? { comparedAsText: true } : {}),
+  };
+}
+
+/** `fromRows` leaves out rows with an empty key: they join nothing by design and are no orphans. */
+function hasOrphans({ evidence }: RelationshipProof, warnPercent: number): boolean {
+  const fromRows = evidence.containment?.fromRows ?? 0;
+  const orphans = evidence.orphanRows ?? 0;
+  return orphans > 0 && orphans * 100 >= warnPercent * fromRows;
+}
+
+export function runRelationshipProofs(ctx: FullCheckContext, input: RelationshipProofInput): Promise<FullCheckResult> {
+  // A key that is only declared proves nothing about the rows: without it the proof counts them
+  const datasets = documentDatasets(input.model).map((ds): OSIDataset => ({ ...ds, primary_key: undefined }));
+  const { connectionId, databaseName } = ctx.warehouse;
+
+  return examineElements(ctx, {
+    layer: 'semantic_model',
+    elements: elementsToExamine(input.model, input.elements, 'relationship', input.known),
+    max: input.max,
+    examine: async ({ element, origin }, { client, lastFailure }) => {
+      const proof = await proveRelationship(
+        proposalFromFragment(element.key, origin, element.fragment, datasets),
+        { connectionId, database: databaseName, datasets, profiles: [], timeoutMs: DEFAULT_PROOF_TIMEOUT_MS },
+        client,
+      );
+      const subject = doctorSubject.relationship(element.key);
+      const finding = (code: DoctorFindingCode, severity: DoctorSeverity, evidence: DoctorEvidence): RawFinding => ({
+        code,
+        severity,
+        layer: 'semantic_model',
+        subject,
+        concepts: input.index.conceptsOf(subject),
+        affects: emptyAffects(),
+        evidence,
+      });
+
+      if (proof.checkStatus === 'passed') {
+        return { finding: hasOrphans(proof, input.orphanWarnPercent) ? finding('relationship_orphan_rows', 'degraded', evidenceOf(proof)) : null };
+      }
+      const severity = proof.reasonCode && FAILED[proof.reasonCode];
+      if (severity) return { finding: finding('relationship_proof_failed', severity, { reason: proof.reasonCode!, ...evidenceOf(proof) }) };
+      // The proof takes a lost connection for a failed query
+      const connectionFailed = lastFailure()?.class === 'connection';
+      const reason = connectionFailed ? 'connection_failed' : (proof.reasonCode ?? 'query_failed');
+      return { finding: finding('relationship_proof_inconclusive', 'inconclusive', { reason, ...evidenceOf(proof) }), connectionFailed };
+    },
+  });
+}
