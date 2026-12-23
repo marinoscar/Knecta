@@ -2,6 +2,7 @@
  * The read-access template of the `grant_read_access` treatment (OD.7, #575).
  * Pure: text for a person to read, change and run. Knecta never runs it.
  */
+import { sourceNames } from '../../semantic-models/sources/dataset-source';
 import { quoteIdent } from '../../discovery/table-profile-sql';
 
 /** Stands for a role Knecta does not know. Never quoted, so the statement fails until a person replaces it. */
@@ -22,28 +23,6 @@ export interface GrantInput {
   source: string;
   /** Only these columns are hidden; empty or absent = the whole table. */
   hiddenColumns?: readonly string[];
-}
-
-/** One name of a source: wholly quoted (`"a.b"`, `` `a` ``, `[a]`), or everything up to the next dot. */
-const SOURCE_PART = /"((?:[^"]|"")*)"(?=\.|$)|`((?:[^`]|``)*)`(?=\.|$)|\[((?:[^\]]|\]\])*)\](?=\.|$)|([^.]+)(?=\.|$)/y;
-
-/**
- * The names of a source, last one the table. Unlike `splitSource` it keeps a
- * quote character that is part of a name. Null when it is not one to three
- * names: which dots separate names is then unknown.
- */
-function sourceNames(source: string): string[] | null {
-  const text = source.trim();
-  const names: string[] = [];
-  for (let at = 0; at <= text.length; ) {
-    SOURCE_PART.lastIndex = at;
-    const m = SOURCE_PART.exec(text);
-    const name = m && (m[1]?.replace(/""/g, '"') ?? m[2]?.replace(/``/g, '`') ?? m[3]?.replace(/\]\]/g, ']') ?? m[4]);
-    if (!m || !name) return null;
-    names.push(name);
-    at += m[0].length + 1;
-  }
-  return names.length <= 3 ? names : null;
 }
 
 const quoted = (names: readonly string[]) => names.map(quoteIdent).join('.');

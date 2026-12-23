@@ -7,7 +7,7 @@ import { checkOssieDocument } from '../../../semantic-models/agent/osi/ossie-doc
 import { validateAndFixModel } from '../../../semantic-models/agent/validation/structural-validator';
 import { definitionOf, extractElements, metricKey } from '../../../semantic-models/elements/element-document';
 import { fieldColumn } from '../../../semantic-models/regeneration/merge-regeneration';
-import { schemaTableOf } from '../../../semantic-models/regeneration/regeneration-types';
+import { modelTables } from '../../../semantic-models/regeneration/schema-drift';
 import { CatalogResult, isHiddenColumn } from '../catalog-reader.service';
 import type { DependencyIndex } from '../dependency-index';
 import {
@@ -136,7 +136,7 @@ export function runModelChecks({ model, catalog, index, elements }: ModelCheckIn
   // Computed fields: the columns their expression names, against the live catalog
   const liveColumns = new Map<string, Set<string>>();
   for (const [table, columns] of catalog?.tables ?? []) liveColumns.set(table, new Set(columns.map((c) => c.name.toLowerCase())));
-  const tableOf = new Map(datasets.map((ds) => [ds.name as string, schemaTableOf(ds.source)]));
+  const tableOf = new Map(modelTables(model, catalog?.drift.notRead).map((t) => [t.dataset, t.table]));
   let fields = 0;
   let notCompared = 0;
   for (const ds of datasets) {

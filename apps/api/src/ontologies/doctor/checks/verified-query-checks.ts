@@ -10,6 +10,7 @@
  * note and an `inconclusive` layer; the full examination dry-runs it.
  */
 import { definitionOf } from '../../../semantic-models/elements/element-document';
+import { databaseOfSource } from '../../../semantic-models/sources/dataset-source';
 import type { DependencyIndex, VerifiedQueryReferences, VerifiedQueryTable } from '../dependency-index';
 import { DoctorCheckResult, DoctorEvidence, DoctorFindingCode, FINDING_CATALOGUE, RawFinding, doctorSubject, emptyAffects } from '../doctor.types';
 import { checkResult, sortedNames } from './check-helpers';
@@ -29,6 +30,8 @@ export interface VerifiedQueryCatalog {
   missingIsCertain: boolean;
   /** Columns that exist and the login may not read, in any letter case. */
   hiddenColumns: ReadonlyMap<string, readonly string[]>;
+  /** Datasets of another source, which were not read. */
+  datasetsNotRead?: readonly string[];
 }
 
 /** A stored query as the check needs it; its SQL is read through the index only. */
@@ -74,6 +77,7 @@ class CatalogComparison {
   private readonly columns = new Map<string, Set<string>>();
   private readonly hidden = new Map<string, Set<string>>();
   private readonly missing: Set<string>;
+  private readonly notRead: Set<string>;
   /** The database a dataset's source names, where it names one. */
   private readonly databaseOf = new Map<string, string>();
 
@@ -84,12 +88,13 @@ class CatalogComparison {
   ) {
     for (const [table, columns] of catalog.tables) this.columns.set(table, lowerSet(columns.map((c) => c.name)));
     for (const [table, columns] of catalog.hiddenColumns) this.hidden.set(table, lowerSet(columns));
+    this.notRead = new Set(catalog.datasetsNotRead);
     this.missing = new Set(catalog.missingIsCertain ? catalog.missingTables : []);
     const datasets: unknown = definitionOf(model)?.datasets;
     for (const ds of Array.isArray(datasets) ? datasets : []) {
       if (typeof ds?.name !== 'string' || typeof ds.source !== 'string') continue;
-      const parts = ds.source.trim().toLowerCase().replace(/["`[\]]/g, '').split('.');
-      if (parts.length > 2) this.databaseOf.set(ds.name, parts[parts.length - 3]);
+      const database = databaseOfSource(ds.source)?.toLowerCase();
+      if (database) this.databaseOf.set(ds.name, database);
     }
   }
 
@@ -118,6 +123,8 @@ class CatalogComparison {
   /** `unknown` for a table that was not read, may exist without a grant, or is in another database. */
   private stateOf(t: VerifiedQueryTable): 'read' | 'missing' | 'unknown' {
     if (t.catalogKey === null || !(t.databases ?? []).every((db) => this.isReadDatabase(db, t.datasets))) return 'unknown';
+    // It may be the table of that name in the other source
+    if (t.datasets.some((d) => this.notRead.has(d))) return 'unknown';
     if (this.columns.has(t.catalogKey)) return 'read';
     return this.missing.has(t.catalogKey) ? 'missing' : 'unknown';
   }
