@@ -1398,7 +1398,7 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 
 Screenshots: `docs/ux/screenshots/web-agent-activity-{line,log,slow,done,research}-{desktop,phone}-{light,dark}.png`. The switches and limits are in Administration > Agent configuration, **Live activity** (`web-admin-agents-live-activity-{desktop,phone}-{light,dark}.png`).
 
-**A data answer as a card** (DA4.21, #355; `docs/specs/DATA_AGENT.md`, "Frontend"): an outlined card the width of the thread, in this order: headline (`h6` size) and the rest of the narrative; "How I read your question" (measure, grouping, period, filters, data, from the evidence receipt; open from `sm`, collapsed on a phone; the full receipt behind **Details**); the chart with its type switch (only valid types), **Table** and **Download PNG**; the result table (business labels, sortable, first column fixed, scrolling inside its own box) with **Copy** and **Download CSV**; the limitations; the status row (verification, datasets, verified-query badge, **View SQL**, **Mark as verified**, then answer actions on the right). Buttons are 44 px high. Conversational answers and messages stored before the card keep the bubble.
+**A data answer as a card** (DA4.21, #355; `docs/specs/DATA_AGENT.md`, "Frontend"): an outlined card the width of the thread, in this order: headline (`h6` size) and the rest of the narrative; "How I read your question" (measure, grouping, period, filters, data, from the evidence receipt; open from `sm`, collapsed on a phone; the full receipt behind **Details**); the chart with its type switch (only valid types), **Table** and **Download PNG**; the result table (business labels, sortable, first column fixed, scrolling inside its own box) with **Copy** and **Download CSV**; the limitations; the status row (verification, datasets, verified-query badge, **View SQL**, **Save as verified query**, then answer actions on the right). **Save as verified query** has a save icon, not the verified badge, so it does not read as a status; users with `ontologies:write` get it unless verification failed (old `passed: false` messages included). Buttons are 44 px high. Conversational answers and messages stored before the card keep the bubble.
 
 <table>
 <tr>
@@ -2060,7 +2060,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `agent-answer-card` | `/agent/ch-5` (the answer card) | desktop, phone | light, dark |
 | `agent-answer-card-table` | `/agent/ch-5` (the result table of the card) | desktop, phone | light, dark |
 | `ontology-verified-queries` | `/ontologies/o-1 (Verified queries tab)` | desktop, phone | light, dark |
-| `verified-query-dialog` | `/agent/ch-3` (opens "Mark as verified") | desktop | light |
+| `verified-query-dialog` | `/agent/ch-3` (opens "Save as verified query") | desktop | light |
 | `agent-insights` | `/agent/ch-6` (opens Insights) | desktop, phone | light, dark |
 | `agent-insights-research` | `/agent/ch-7` (Insights of a research answer) | desktop, phone | light, dark |
 | `agent-research-toggle` | `/agent/ch-6` (chooses Deep research in the composer) | desktop, phone | light, dark |
