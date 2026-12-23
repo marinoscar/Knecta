@@ -147,7 +147,7 @@ describe('Tables of a semantic model (Integration, SMA.3)', () => {
     }));
     (context.prismaMock.semanticModel.findUnique as jest.Mock).mockImplementation(async ({ where }: any) =>
       where.id === MODEL_ID
-        ? { id: MODEL_ID, connectionId: CONNECTION_ID, databaseName: 'db', model: document, connection: { dbType: 'postgresql' } }
+        ? { id: MODEL_ID, model: document, sources: [{ key: 'shop', connectionId: CONNECTION_ID, databaseName: 'db', connection: { name: 'shop', dbType: 'postgresql' } }] }
         : null,
     );
     auth = authHeader((await createMockContributorUser(context)).accessToken);

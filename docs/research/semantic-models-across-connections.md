@@ -337,7 +337,7 @@ Every existing list stays, and each entry gains `sourceKey`. `sources[].status` 
 |---|---|
 | `GET /:id/tables/available` | Takes `sourceKey`, or `connectionId` and `database`. Default: the first source |
 | `POST /:id/elements/from-table` | Takes the same, with `table` |
-| `POST /:id/elements` and `POST /:id/elements/check` | For a dataset, take `datasetSource: { sourceKey } | { connectionId, database }`. A new connection adds the source in the same write. With several sources and no way to tell which: 422 `SOURCE_REQUIRED` |
+| `POST /:id/elements` and `POST /:id/elements/check` | For a dataset (`check`: a new one, or the `datasetFragment` of a relationship), take `datasetSource: { sourceKey } | { connectionId, database }`. A new connection adds the source in the same write. With several sources and no way to tell which: 422 `SOURCE_REQUIRED` |
 | `POST /:id/elements/check`, kind relationship | Across sources it runs the proof of section 12. `RELATIONSHIP_NOT_PROVEN` is unchanged: `failed` blocks accept, `inconclusive` does not |
 
 `datasetSource` is request data; it is never written into the document except as `source_key`.
@@ -554,7 +554,7 @@ No other setting and no environment variable is added. The limits of decision 4 
 
 ## 18. Relation to semantic model authoring (epic #618)
 
-[semantic-model-authoring.md](semantic-model-authoring.md) is binding for epic #618 (PR [#633](https://github.com/marinoscar/knecta/pull/633)), which builds on one connection per model. **#618 finishes and merges to `main` first.** Only #636 and #637 start before that; this epic is not branched from the #618 branch. #647 amends the authoring record after the merge.
+[semantic-model-authoring.md](semantic-model-authoring.md) is binding for epic #618 (PR [#633](https://github.com/marinoscar/knecta/pull/633)), which was written for a single connection. **#618 finishes and merges to `main` first.** Only #636 and #637 start before that; this epic is not branched from the #618 branch. #647 amends the authoring record after the merge.
 
 | # | Area | What #618 adds | What this epic changes | Handled in |
 |---|---|---|---|---|
@@ -564,13 +564,13 @@ No other setting and no environment variable is added. The limits of decision 4 
 | 4 | Relationship check | `POST elements/check` proves on one connection; `RELATIONSHIP_NOT_PROVEN` (#620) | The same check proves a cross-connection pair in DuckDB | SMC.10 |
 | 5 | Model tabs | New dataset, relationship and metric editors (#623 to #625) | Source chips and filters on the same Datasets and Relationships tabs | SMC.11, built on the merged editors |
 | 6 | Table picker | A single-select picker for one connection (#623) | The cross-connection picker | SMC.6: one shared component, not two pickers |
-| 7 | Design record | `docs/research/semantic-model-authoring.md` is binding and says one connection per model | Amended to point to this epic's record | SMC.12, after #633 merges; **not** in SMC.1 |
+| 7 | Design record | `docs/research/semantic-model-authoring.md` is binding and says one connection per model | Points to this record for sources | SMC.12, after #633 merges; **not** in SMC.1 |
 | 8 | Shared docs | `docs/specs/SEMANTIC-MODELS.md`, `docs/API.md`, `AGENTS.md` | The same files | Each issue rebases on `main` after #633 |
 | 9 | PostgreSQL driver | Fix in the column listing (`postgresql.driver.ts`) | New table listing in the same file | SMC.2: different function; rebase if #633 merges first |
 
 What #618 does not touch, and so cannot conflict: the Prisma schema, `NewSemanticModelPage.tsx`, the Data Agent, ontologies and the Ontology Doctor.
 
-**Shim (#638).** `SemanticModelSourcesService` (`semantic-models/sources/`: `sourcesOf`, `sourceOfDataset`, `connectionFor`) is the only reader of the sources. `authoring-tables.service.ts`, `table-dataset.ts`, `drafts.service.ts` and the services of #620 are named exceptions of the architecture spec until #647 migrates them.
+**Shim (#638).** Only `semantic-models/sources/` reads the sources table. The services of #618 read the sources through it; the remaining users of the legacy pair are the Ontology Doctor, value index and verified queries (#648) and the Data Agent side (#649), named in the architecture spec.
 
 ## 19. Plan and out of scope
 
@@ -589,7 +589,7 @@ What #618 does not touch, and so cannot conflict: the Prisma schema, `NewSemanti
 
 **Closing (#650).** An end-to-end test (two PostgreSQL databases as two connections, from wizard API path to a Standard mode and a Deep research answer, stating which model calls were stubbed), the guide `docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md`, one pass over the specs and `AGENTS.md`, new screenshots (three steps, run page, Relationships tab; desktop and phone, dark and light; old wizard shots removed), and a check of the data lake note of section 1.2: fix it or file a bug with a reproduction.
 
-**Legacy columns.** #647 removes every read of `connection_id` and `database_name` and the shim. The columns (on models and runs), and the `generation_context` column, are dropped by a later migration, one release after.
+**Legacy columns.** #648 and #649 remove the last reads of `connection_id` and `database_name`, and the shim goes with them. The columns (on models and runs), and the `generation_context` column, are dropped by a later migration, one release after.
 
 **Out of scope**
 

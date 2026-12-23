@@ -17,17 +17,17 @@ import {
   outstandingFailedTables,
   tableNameKey,
 } from './regeneration-types';
-import { DriftCatalog, computeSchemaDrift, modelTables } from './schema-drift';
-import { CatalogReadOptions, catalogSchemas, readModelColumns, readSchemaTables } from '../catalog/catalog-listing';
-import { withFirstSource } from '../sources/legacy-source';
-import { SourceRef, TableKeys, datasetsNotRead, parseDatasetSource, sourceOfDataset } from '../sources/dataset-source';
-import { MODEL_SOURCES_INCLUDE, toModelSources } from '../sources/source-rows';
+import { readModelDrift } from './source-drift';
+import { SourceRef, TableKeys, parseDatasetSource, sourceOfDataset } from '../sources/dataset-source';
+import { MODEL_SOURCES_INCLUDE, sourcesToRead, toModelSources } from '../sources/source-rows';
+import { unknownSource } from '../sources/source-choice';
 import { runTableName, sourceOfPair } from '../sources/run-sources';
 import {
   TableReference,
   assertSelectionSize,
   normalizeSelection,
   runSelectionColumns,
+  schemasOfRun,
   selectionOfLegacyBody,
   sourcesOfSelection,
 } from '../sources/run-selection';
@@ -87,8 +87,6 @@ export class SemanticModelRegenerationService {
       select: {
         id: true,
         name: true,
-        connectionId: true,
-        databaseName: true,
         model: true,
         modelVersion: true,
         generationContext: true,
@@ -118,10 +116,7 @@ export class SemanticModelRegenerationService {
       });
     }
 
-    const { connectionId, databaseName } = withFirstSource(model);
-    const stored = toModelSources(model.sources);
-    // A model stored without a source row reads its legacy pair; the run adds the row
-    const sources: SourceRef[] = stored.length > 0 ? stored : [{ key: '', connectionId, databaseName }];
+    const sources: SourceRef[] = sourcesToRead(model);
     const { datasets, selection } = await this.resolveScope(modelId, model.model, body, sources);
     assertSelectionSize(selection);
     const added = sourcesOfSelection(selection).filter((pair) => !sourceOfPair(pair, sources));
@@ -261,9 +256,7 @@ export class SemanticModelRegenerationService {
     if (typeof table === 'string') return tableNamed(sources[0], table);
     if ('connectionId' in table) return table;
     const source = sources.find((s) => s.key === table.sourceKey);
-    if (!source) {
-      throw new BadRequestException({ code: 'UNKNOWN_SOURCE', message: 'The model has no such source', details: { keys: [table.sourceKey] } });
-    }
+    if (!source) throw unknownSource(table.sourceKey);
     return tableIn(source, table.schema, table.table);
   }
 
@@ -313,38 +306,30 @@ export class SemanticModelRegenerationService {
 
   /**
    * `GET /api/semantic-models/:id/drift`: the model against the live catalog.
-   * Read-only discovery calls (table and column listings), no model call. A
-   * listing that fails is `inconclusive` with a reason code, never "no drift".
+   * Read-only discovery calls (table and column listings) on each source of the
+   * model, no model call. A listing that fails is `inconclusive` with a reason
+   * code, and a source that cannot be read `unavailable`, never "no drift".
    */
   async drift(modelId: string) {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: modelId },
-      select: { id: true, connectionId: true, databaseName: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
+      select: { id: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
     if (!model.model || !definitionOf(model.model)) {
       throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     }
 
-    const source = withFirstSource(model);
-    const runs = await this.prisma.semanticModelRun.findMany({ where: { semanticModelId: modelId }, select: { selectedSchemas: true }, take: 50 });
-    const sources = toModelSources(model.sources);
-    const notRead = datasetsNotRead(definitionOf(model.model)!.datasets ?? [], sources);
-    const schemas = catalogSchemas(model.model, runs.flatMap((r) => r.selectedSchemas ?? []), notRead);
-    const options: CatalogReadOptions = {
-      onReadFailed: (errorName, reason) => this.logger.warn(`Drift catalog read failed (${errorName}, ${reason})`),
-    };
-    const schemaReads = await readSchemaTables(this.discovery, source, schemas, options);
-    const catalog: DriftCatalog = {
-      schemas: schemaReads,
-      columns: await readModelColumns(this.discovery, source, model.model, schemaReads, options, notRead),
-      notRead,
-    };
-
+    const sources = sourcesToRead(model);
+    const runs = await this.prisma.semanticModelRun.findMany({
+      where: { semanticModelId: modelId },
+      select: { selection: true, connectionId: true, databaseName: true, selectedSchemas: true },
+      take: 50,
+    });
     const failed = await this.failedTables(modelId, model.model, sources);
-    // The drift is that of the first source (#647)
-    const failedHere = failed.filter((f) => !f.sourceKey || f.sourceKey === sources[0].key);
-    const drift = computeSchemaDrift(model.model, catalog, failedHere.map((f) => f.table));
+    const drift = await readModelDrift(this.discovery, model.model, sources, runs.flatMap(schemasOfRun), failed, {
+      onReadFailed: (errorName, reason) => this.logger.warn(`Drift catalog read failed (${errorName}, ${reason})`),
+    });
     this.logger.log(`Drift of model ${modelId}: ${drift.status} ${JSON.stringify(drift.counts)}`);
     return {
       semanticModelId: modelId,

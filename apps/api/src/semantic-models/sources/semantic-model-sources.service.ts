@@ -1,6 +1,7 @@
-import { Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { definitionOf } from '../elements/element-document';
+import { sourceRequired } from './source-choice';
 import { databaseOfSource, sourceOfDataset as resolveSource } from './dataset-source';
 import { MODEL_SOURCES_INCLUDE, ModelSource, toModelSources } from './source-rows';
 
@@ -47,13 +48,7 @@ export class SemanticModelSourcesService {
   /** The connection of a dataset; 422 `SOURCE_REQUIRED` when its source cannot be told. */
   async connectionFor(model: ModelDocument, datasetName: string): Promise<DatasetConnection> {
     const source = await this.sourceOfDataset(model, datasetName);
-    if (!source) {
-      throw new UnprocessableEntityException({
-        code: 'SOURCE_REQUIRED',
-        message: `The model does not tell which of its connections the dataset ${datasetName} belongs to`,
-        details: { dataset: datasetName },
-      });
-    }
+    if (!source) throw sourceRequired(datasetName);
     return {
       connectionId: source.connectionId,
       databaseName: source.databaseName ?? databaseOfSource(datasetNamed(model, datasetName).source),

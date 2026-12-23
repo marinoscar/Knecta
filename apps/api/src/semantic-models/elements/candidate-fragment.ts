@@ -10,7 +10,7 @@
 import { copyKnectaDisplayOnly, knectaValue, setKnectaValues } from '../agent/osi/knecta-extensions';
 import { CheckedOssieDocument, checkOssieDocument } from '../agent/osi/ossie-document';
 import { validateAndFixModel } from '../agent/validation/structural-validator';
-import { TableKeys, parseDatasetSource, sameSourceText, setSourceKey, statedSourceKey } from '../sources/dataset-source';
+import { SourceRef, TableKeys, parseDatasetSource, sameSourceText, setSourceKey, statedSourceKey } from '../sources/dataset-source';
 import { ElementDocumentError, ElementKind, definitionOf, elementPointer, extractElements, metricKey } from './element-document';
 import { planElementReplace, sameJoin } from './element-replace';
 
@@ -41,6 +41,8 @@ export interface Candidate {
   relationships?: Obj[];
   /** A dataset that is not stored, used as one side of a relationship. */
   datasetFragment?: Obj;
+  /** The sources of the model, to tell the tables of its datasets apart. */
+  sources?: readonly SourceRef[];
 }
 
 /** Where a part of the candidate sits in the spliced document. */
@@ -135,7 +137,7 @@ export function candidateConflicts(document: unknown, c: Candidate): { key: stri
   let sourceDataset: string | null = null;
   if (c.kind === 'dataset' && typeof c.fragment.source === 'string') {
     const stored = elements.find((e) => e.kind === 'dataset' && e.key === c.replaceKey);
-    const keys = new TableKeys([...elements.filter((e) => e.kind === 'dataset').map((e) => e.fragment), c.fragment]);
+    const keys = new TableKeys([...elements.filter((e) => e.kind === 'dataset').map((e) => e.fragment), c.fragment], c.sources);
     if (!stored || !sameSource(stored.fragment, c.fragment, keys)) {
       const other = elements.find((e) => e.kind === 'dataset' && e.key !== c.replaceKey && sameSource(e.fragment, c.fragment, keys));
       sourceDataset = other?.key ?? null;

@@ -26,7 +26,7 @@ import { definitionOf, extractElements, splitChildKey, summarizeFragment } from 
 import { fieldsOf } from '../suggestions/suggestion-input';
 import { tracedStructuredCall, type StructuredCallResult } from '../utils/traced-structured-call';
 import { applyDescribeAnswer, profileFromFragment, readDescribeAnswer } from './dataset-draft';
-import { readsStoredSource, resolveDataset, text, withUnsavedDataset } from './draft-document';
+import { readsStoredSource, resolveDataset, text, withStatedSource, withUnsavedDataset } from './draft-document';
 import {
   DESCRIBE_CONCURRENCY,
   DRAFT_DATASETS_TOKEN_BUDGET,
@@ -56,8 +56,11 @@ import {
   relationshipPromptDatasets,
   type RelationshipScope,
 } from './relationship-draft';
-import { withFirstSource } from '../sources/legacy-source';
-import { MODEL_SOURCES_INCLUDE, type ModelSource, toModelSources } from '../sources/source-rows';
+import { sourceOfDataset } from '../sources/dataset-source';
+import { RunSource, connectionOfDataset, promptConnection, severalSources } from '../sources/run-sources';
+import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
+import { requireSources } from '../sources/source-rows';
+import { engineOfMetric } from '../elements/metric-source';
 
 /** Phase of `agentConfigs.semanticModel` each kind runs on. */
 const PHASE_OF = { dataset: 'describe', relationship: 'relationships', metric: 'metrics' } as const;
@@ -65,11 +68,9 @@ const PHASE_OF = { dataset: 'describe', relationship: 'relationships', metric: '
 interface LoadedModel {
   id: string;
   name: string;
-  databaseName: string;
-  connectionId: string;
+  sources: readonly RunSource[];
   model: unknown;
   generationContext: string | null;
-  sources: ModelSource[];
 }
 
 /** The stored element a draft is for. `fragment` is null when a rejection took it out of the document. */
@@ -134,6 +135,7 @@ export class DraftsService {
     private readonly llmService: LlmService,
     private readonly agentService: AgentService,
     private readonly systemSettingsService: SystemSettingsService,
+    private readonly sources: SemanticModelSourcesService,
   ) {}
 
   /** Counts one draft request for the user; 429 over the limit. */
@@ -218,8 +220,9 @@ export class DraftsService {
    * request fails.
    */
   private async draftDataset(job: DraftJob): Promise<DraftResult> {
-    const { model, req, stored } = job;
+    const { req, stored } = job;
     const dataset = job.form!;
+    const model = withStatedSource(job.model, dataset, stored?.fragment);
     const storedName = stored?.key ?? dataset.name;
     const settings = await this.systemSettingsService.getSettings();
     const { profiling, describe } = resolveSemanticModelSettings(settings.semanticModel);
@@ -230,6 +233,7 @@ export class DraftsService {
       facts: { maxSampleValues: profiling.maxSampleValues, denyPatterns: resolveDataAgentSettings(settings.dataAgent).valueIndex.denyPatterns },
       maxFields: MAX_DRAFT_FIELDS,
     });
+    const at = connectionOfDataset(dataset, model.sources);
     const batches = batchColumns(profile.columns, describe.columnsPerCall);
 
     const run = async (i: number) => {
@@ -237,7 +241,8 @@ export class DraftsService {
       const columns = batch.columns.map((c) => c.name);
       const prompt = buildDatasetDraftPrompt({
         profile,
-        databaseName: model.databaseName,
+        databaseName: at?.database ?? '',
+        connection: promptConnection(at?.sourceKey, model.sources),
         modelName: model.name,
         batch,
         mode: req.mode,
@@ -277,7 +282,8 @@ export class DraftsService {
   // ── Relationship ───────────────────────────────────────────────────────────
 
   private async draftRelationship(job: DraftJob): Promise<DraftResult> {
-    const { model, req, stored, form } = job;
+    const { req, stored, form } = job;
+    const model = withStatedSource(job.model, req.datasetFragment);
     const doc = withUnsavedDataset(model.model, req.datasetFragment);
     const scope = this.relationshipScope(doc, req, form);
     const max = 'pair' in scope ? 1 : MAX_RELATIONSHIP_CANDIDATES;
@@ -340,14 +346,17 @@ export class DraftsService {
   private async draftMetric(job: DraftJob): Promise<DraftResult> {
     const { model, req, stored, form } = job;
     const dataset = req.dataset ? this.datasetName(model.model, req.dataset) : null;
-    const connection = await this.prisma.dataConnection.findUnique({ where: { id: model.connectionId }, select: { dbType: true } });
-    const databaseType = connection?.dbType ?? null;
+    const { sources } = model;
+    const connectionOf = (d: unknown) => promptConnection(sourceOfDataset(d, sources)?.key, sources);
+    // With several, the prompt names the engine of each dataset, not one for the model
+    const engine = severalSources(sources) ? null : sources[0].dbType;
+    const databaseType = form ? engineOfMetric(model.model, { name: text(form.name), fragment: form, dataset: stored?.dataset }, sources) : engine;
     const request = text(req.request);
-    const { datasets, relationships, omitted } = metricPromptScope(model.model, { dataset, request, budget: DRAFT_DATASETS_TOKEN_BUDGET });
+    const { datasets, relationships, omitted } = metricPromptScope(model.model, { dataset, request, budget: DRAFT_DATASETS_TOKEN_BUDGET, connectionOf });
 
     const prompt = buildMetricDraftPrompt({
       modelName: model.name,
-      engine: warehouseEngineName(databaseType),
+      engine: warehouseEngineName(engine),
       datasets,
       relationships,
       mode: req.mode,
@@ -376,11 +385,11 @@ export class DraftsService {
   private async loadModel(modelId: string): Promise<LoadedModel> {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: modelId },
-      select: { id: true, name: true, databaseName: true, connectionId: true, model: true, generationContext: true, sources: MODEL_SOURCES_INCLUDE },
+      select: { id: true, name: true, model: true, generationContext: true },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
     if (!definitionOf(model.model)) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
-    return { ...withFirstSource(model), sources: toModelSources(model.sources) };
+    return { ...model, sources: requireSources(await this.sources.sourcesOf(modelId)) };
   }
 
   private async loadElement(model: LoadedModel, kind: DraftKind, elementId: string): Promise<StoredElement> {

@@ -1,7 +1,8 @@
 import { HttpException, Logger } from '@nestjs/common';
-import { knectaValue } from '../../agent/osi/knecta-extensions';
+import { knectaValue, setKnectaValues } from '../../agent/osi/knecta-extensions';
 import { inMemoryProofRunner, Rows } from '../../agent/__tests__/helpers/in-memory-proof-runner';
 import { checkElementSchema } from '../../dto/elements.dto';
+import { SourceChoiceService } from '../../sources/source-choice';
 import { ElementCheckService } from '../element-check.service';
 import { SemanticModelElementsService } from '../semantic-model-elements.service';
 import { createFakePrisma } from './fake-prisma';
@@ -57,7 +58,7 @@ async function setup(opts: { dryRun?: boolean } = {}) {
   await new SemanticModelElementsService(prisma).ensureRows(model.id);
   const discovery = warehouse();
   const settings: any = { getSettings: async () => ({ semanticModel: { metrics: { dryRun: { enabled: opts.dryRun ?? true } } } }) };
-  const service = new ElementCheckService(prisma, discovery as any, settings);
+  const service = new ElementCheckService(prisma, discovery as any, settings, new SourceChoiceService(prisma, {} as never));
   const id = model.id as string;
   const row = (kind: string, key: string) => prisma.elements.find((e: any) => e.kind === kind && e.key === key);
   const def = () => prisma.models[0].model.semantic_model[0];
@@ -75,6 +76,13 @@ async function refusal(p: Promise<unknown>): Promise<any> {
 }
 
 const metric = (expression: string, name = 'm') => ({ kind: 'metric', fragment: { name, expression: expr(expression) } });
+
+/** The unsaved dataset as `from-table` gives it for another connection: it names its source. */
+const inSource = (key: string, extra: Record<string, unknown> = {}) => {
+  const d = returnsDataset(extra);
+  setKnectaValues(d, { source_key: key });
+  return d;
+};
 
 describe('ElementCheckService (#620)', () => {
   let logs: string[];
@@ -170,6 +178,76 @@ describe('ElementCheckService (#620)', () => {
     const inconclusive = await t.check({ kind: 'relationship', fragment: returnsToOrders(), datasetFragment: returnsDataset({ source: 'db.public.gone' }) });
     expect(inconclusive.check).toMatchObject({ status: 'inconclusive', reasonCode: 'SOURCE_NOT_FOUND', evidence: { dataset: 'returns' } });
     expect(t.discovery.runRelationshipProof.mock.calls.length).toBe(calls);
+  });
+
+  describe('relationship with an unsaved dataset of another connection (#647)', () => {
+    const LAKE = '00000000-0000-4000-8000-0000000000aa';
+    const candidate = (datasetFragment: unknown, extra: Record<string, unknown> = {}) => ({
+      kind: 'relationship',
+      fragment: returnsToOrders(),
+      datasetFragment,
+      ...extra,
+    });
+    /** Both connections have `public.returns`; only the model's own one is a source of it. */
+    async function withLake() {
+      const t = await setup();
+      t.prisma.dataConnection = { findMany: jest.fn(async () => [{ id: LAKE, name: 'Lake', dbType: 's3' }]) };
+      const assertNewSources = jest.fn(async () => undefined);
+      const readKeys = jest.fn(async (..._at: unknown[]) => Promise.reject(new Error('timeout')));
+      const settings: any = { getSettings: async () => ({}) };
+      const discovery = Object.assign(t.discovery, { readKeys });
+      const service = new ElementCheckService(t.prisma, discovery as any, settings, new SourceChoiceService(t.prisma, { assertNewSources } as never));
+      const check = (body: unknown) => service.check(t.id, checkElementSchema.parse(body), undefined, USER);
+      return { ...t, check, readKeys, assertNewSources };
+    }
+
+    it('datasetSource names a connection the model does not have: read there, proven across sources, nothing stored', async () => {
+      const t = await withLake();
+      const before = t.snapshot();
+      const r = await t.check(candidate(returnsDataset({ source: 'lake.public.returns' }), { datasetSource: { connectionId: LAKE, database: 'lake' } }));
+      expect(r).toMatchObject({ valid: true, check: { status: 'inconclusive', evidence: { kind: 'cross_source' } } });
+      expect(t.assertNewSources).toHaveBeenCalledWith([LAKE]);
+      expect(t.discovery.listTables.mock.calls).toEqual([[LAKE, 'lake', 'public']]);
+      // The proof samples the keys of `returns` first; no statement joins it on the connection of the model
+      expect(t.readKeys.mock.calls[0].slice(0, 2)).toEqual([LAKE, 'lake']);
+      expect(t.discovery.runRelationshipProof).not.toHaveBeenCalled();
+      expect(t.snapshot()).toBe(before);
+    });
+
+    it('datasetSource wins over the key the fragment states', async () => {
+      const t = await withLake();
+      expect((await t.check(candidate(inSource('lake'), { datasetSource: { sourceKey: 'main' } }))).check).toMatchObject({ status: 'passed' });
+      expect(new Set(t.discovery.runRelationshipProof.mock.calls.map(([c]) => c))).toEqual(new Set(['conn-1']));
+      expect(await refusal(t.check(candidate(returnsDataset(), { datasetSource: { sourceKey: 'lake' } })))).toMatchObject({ status: 400, code: 'UNKNOWN_SOURCE' });
+    });
+
+    it('422 SOURCE_REQUIRED for a stated key the model does not have, before any statement', async () => {
+      const t = await withLake();
+      expect(await refusal(t.check(candidate(inSource('lake'))))).toMatchObject({ status: 422, code: 'SOURCE_REQUIRED', details: { dataset: 'returns' } });
+      expect(t.statements()).toBe(0);
+      expect(t.prisma.audits).toEqual([]);
+    });
+
+    it('a model with one source: no key, or its own, is that source', async () => {
+      const t = await withLake();
+      for (const fragment of [returnsDataset(), inSource('main')]) {
+        expect((await t.check(candidate(fragment))).check).toMatchObject({ status: 'passed' });
+      }
+      expect(new Set(t.discovery.runRelationshipProof.mock.calls.map(([c]) => c))).toEqual(new Set(['conn-1']));
+      expect(t.readKeys).not.toHaveBeenCalled();
+    });
+
+    it('datasetSource needs an unsaved dataset', () => {
+      const ok = (body: object) => checkElementSchema.safeParse({ datasetSource: { sourceKey: 'main' }, ...body }).success;
+      const elementId = LAKE;
+      expect(ok(candidate(returnsDataset()))).toBe(true);
+      expect(ok(candidate(returnsDataset(), { elementId }))).toBe(true);
+      expect(ok({ kind: 'dataset', fragment: returnsDataset() })).toBe(true);
+      expect(ok(candidate(null))).toBe(false);
+      expect(ok({ kind: 'relationship', fragment: returnsToOrders() })).toBe(false);
+      expect(ok({ kind: 'dataset', fragment: returnsDataset(), elementId })).toBe(false);
+      expect(ok(metric('COUNT(*)'))).toBe(false);
+    });
   });
 
   it('metric: the dry run; a plain aggregate is a warning, not a failure', async () => {

@@ -175,7 +175,7 @@ describeDoctorPg('Remap a field on PostgreSQL (integration, OD.16)', () => {
         name: 'sales',
         connectionId: connection.id,
         databaseName: WAREHOUSE_DB,
-        sources: { create: { connectionId: connection.id, databaseName: WAREHOUSE_DB, key: 'main', position: 0 } },
+        sources: { create: { connectionId: connection.id, databaseName: WAREHOUSE_DB, key: 'shop', position: 0 } },
         status: 'ready',
         model: checked.document as any,
         createdByUserId: userId,

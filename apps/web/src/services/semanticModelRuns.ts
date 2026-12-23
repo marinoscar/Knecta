@@ -56,7 +56,7 @@ export interface RegenerationReport {
 export interface SemanticModelRunReport {
   version: 1;
   outcome: RunReportOutcome;
-  datasets: { selected: number; generated: number; failed: { table: string; reasonCode: string; message: string }[] };
+  datasets: { selected: number; generated: number; failed: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string }[] };
   relationships: {
     kept: number;
     rejected: number;

@@ -23,15 +23,6 @@ import * as ts from 'typescript';
 const SRC = join(__dirname, '../../src');
 
 const LEGACY_READERS: Record<string, string> = {
-  'semantic-models/authoring-tables/authoring-tables.service.ts': '#647',
-  'semantic-models/drafts/drafts.service.ts': '#647',
-  'semantic-models/elements/element-authoring.service.ts': '#647',
-  'semantic-models/elements/element-check.service.ts': '#647',
-  'semantic-models/elements/field-remap.service.ts': '#647',
-  'semantic-models/elements/metric-recheck.service.ts': '#647',
-  'semantic-models/interchange/semantic-model-interchange.service.ts': '#647',
-  'semantic-models/regeneration/regeneration.service.ts': '#647',
-  'semantic-models/time-flags/time-flag-fix.service.ts': '#647',
   'ontologies/doctor/doctor-inputs.service.ts': '#648',
   'ontologies/doctor/doctor-read.service.ts': '#648',
   'ontologies/value-index/value-index.service.ts': '#648',

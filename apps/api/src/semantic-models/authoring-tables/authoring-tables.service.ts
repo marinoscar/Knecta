@@ -16,6 +16,7 @@ import { createConcurrencyLimiter } from '../agent/utils/concurrency';
 import {
   CATALOG_CONCURRENCY,
   CatalogReadOptions,
+  CatalogTarget,
   catalogSchemas,
   catalogUnavailable,
   matchName,
@@ -25,13 +26,15 @@ import {
   readTables,
   rowEstimateOf,
 } from '../catalog/catalog-listing';
-import type { AvailableTablesQuery } from '../dto/authoring-tables.dto';
+import type { AvailableTablesQuery, DatasetFromTableBody } from '../dto/authoring-tables.dto';
 import { definitionOf } from '../elements/element-document';
-import { datasetNameFor, datasetsNotRead, parseDatasetSource, tableKey } from '../sources/dataset-source';
-import { MODEL_SOURCES_INCLUDE, toModelSources } from '../sources/source-rows';
+import { datasetNameFor, parseDatasetSource, tableKey } from '../sources/dataset-source';
+import { ChosenSource, SourceChoice, SourceChoiceService } from '../sources/source-choice';
+import { sourceChoiceOf } from '../sources/source-choice.dto';
+import { connectionOfDataset, severalSources } from '../sources/run-sources';
+import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../sources/source-rows';
 import type { CatalogRead } from '../regeneration/schema-drift';
 import { datasetFromCatalog, relationshipsFromForeignKeys } from './table-dataset';
-import { firstSourceType, withFirstSource } from '../sources/legacy-source';
 
 /** Requests per user and minute, for each of the two routes. */
 export const AUTHORING_TABLES_RATE_LIMIT = 60;
@@ -55,14 +58,14 @@ export interface DatasetFromTableResponse {
 
 interface LoadedModel {
   id: string;
-  connectionId: string;
-  databaseName: string;
+  /** The source and database that are read. */
+  at: CatalogTarget;
   model: unknown;
   datasets: OSIDataset[];
   relationshipNames: string[];
-  /** Datasets of the sources the catalog is not read from. */
+  /** Datasets that are not in the source and database the catalog is read from. */
   notRead: ReadonlySet<string>;
-  /** The source the catalog is read from; only for a model with several. */
+  /** The source the catalog is read from; only when the model has, or is about to get, several. */
   sourceKey?: string;
 }
 
@@ -80,6 +83,7 @@ export class AuthoringTablesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly discovery: DiscoveryService,
+    private readonly sourceChoice: SourceChoiceService,
   ) {}
 
   /** Counts one request of the route for the user; 429 (details.retryAfterSeconds) over 60 per minute. */
@@ -99,7 +103,7 @@ export class AuthoringTablesService {
 
   /** `GET /api/semantic-models/:id/tables/available`. */
   async listAvailable(modelId: string, query: AvailableTablesQuery): Promise<AvailableTablesResponse> {
-    const model = await this.loadModel(modelId);
+    const model = await this.loadModel(modelId, sourceChoiceOf(query));
     const modelSchemas = catalogSchemas(model.model, [], model.notRead);
     const names = this.itemsOf(await this.readSchemas(model)).map((s) => s.name);
     const schemas = names.map((name) => ({ name, inModel: modelSchemas.has(name.toLowerCase()) }));
@@ -128,19 +132,19 @@ export class AuthoringTablesService {
   }
 
   /** `POST /api/semantic-models/:id/elements/from-table`; `table` is `schema.table`. */
-  async datasetFromTable(modelId: string, table: string): Promise<DatasetFromTableResponse> {
-    const model = await this.loadModel(modelId);
+  async datasetFromTable(modelId: string, { table, ...at }: DatasetFromTableBody): Promise<DatasetFromTableResponse> {
+    const model = await this.loadModel(modelId, sourceChoiceOf(at));
     if (modelTableKeys(model).has(table.trim().toLowerCase())) {
       throw new ConflictException({ code: 'TABLE_IN_MODEL', message: 'The table is already a dataset of the semantic model' });
     }
     const source = await this.findTable(model, table);
-    const at = [model.connectionId, model.databaseName, source.schema, source.table] as const;
+    const place = [model.at.connectionId, model.at.databaseName, source.schema, source.table] as const;
     const warnings: DatasetFromTableResponse['warnings'] = [];
 
     const [columnsRead, comment, uniqueKeys, foreignKeys] = await Promise.all([
-      readTableColumns(this.discovery, model, source, this.readOptions(modelId)),
-      readCatalog(async () => ({ data: [(await this.discovery.getTableComment(...at)).data] }), this.readOptions(modelId)),
-      readCatalog(() => this.discovery.listUniqueConstraints(...at), this.readOptions(modelId)),
+      readTableColumns(this.discovery, model.at, source, this.readOptions(modelId)),
+      readCatalog(async () => ({ data: [(await this.discovery.getTableComment(...place)).data] }), this.readOptions(modelId)),
+      readCatalog(() => this.discovery.listUniqueConstraints(...place), this.readOptions(modelId)),
       this.readForeignKeys(model, source.schema),
     ]);
     const columns = this.itemsOf(columnsRead);
@@ -167,7 +171,7 @@ export class AuthoringTablesService {
         comment: comment.status === 'checked' ? comment.items[0] : null,
         uniqueKeys: uniqueKeys.status === 'checked' ? uniqueKeys.items : [],
       },
-      model.databaseName,
+      model.at.databaseName,
       datasetNameFor({ ...source, sourceKey: model.sourceKey }, model.datasets.map((d) => d.name)),
     );
     const relationships = relationshipsFromForeignKeys(foreignKeys.items, fragment, datasetsRead(model), model.relationshipNames);
@@ -178,29 +182,35 @@ export class AuthoringTablesService {
     return { fragment, warnings, relationships: relationships.map((r) => ({ fragment: r, source: 'foreign_key' as const })) };
   }
 
-  private async loadModel(id: string): Promise<LoadedModel> {
+  /** The model and the source to read; without a choice, its first source. */
+  private async loadModel(id: string, choice: SourceChoice | undefined): Promise<LoadedModel> {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id },
-      select: { id: true, connectionId: true, databaseName: true, model: true, connection: { select: { dbType: true } }, sources: MODEL_SOURCES_INCLUDE },
+      select: { id: true, model: true, sources: MODEL_SOURCES_INCLUDE },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${id} not found`);
     const def = definitionOf(model.model);
     if (!def) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
-    const { connectionId, databaseName } = withFirstSource(model);
-    if (!(await this.discovery.supportsCatalog(connectionId))) {
-      throw new BadRequestException(`Schema discovery not yet implemented for ${firstSourceType(model)}`);
+    const stored = sourcesToRead(model);
+    const { source, database, sources }: Omit<ChosenSource, 'added'> = choice
+      ? await this.sourceChoice.choose(stored, choice)
+      : { source: stored[0], database: stored[0].databaseName ?? '', sources: stored };
+    if (!(await this.discovery.supportsCatalog(source.connectionId))) {
+      throw new BadRequestException(`Schema discovery not yet implemented for ${source.dbType}`);
     }
     const named = (list: unknown): any[] => (Array.isArray(list) ? list.filter((x) => typeof x?.name === 'string') : []);
     const datasets = named(def.datasets);
-    const sources = toModelSources(model.sources);
+    const inSource = datasets.map((d) => ({ name: d.name as string, at: connectionOfDataset(d, sources) })).filter((d) => d.at?.sourceKey === source.key);
+    // A source of the whole connection is read in the database of its datasets, unless the request names one
+    const databaseName = database || inSource.find((d) => d.at!.database)?.at!.database || '';
+    const read = new Set(inSource.filter((d) => d.at!.database.toLowerCase() === databaseName.toLowerCase()).map((d) => d.name));
     return {
       id,
-      connectionId,
-      databaseName,
+      at: { connectionId: source.connectionId, databaseName },
       model: model.model,
       datasets,
-      notRead: datasetsNotRead(datasets, sources),
-      ...(sources.length > 1 ? { sourceKey: sources[0].key } : {}),
+      notRead: new Set(datasets.map((d) => d.name).filter((name) => !read.has(name))),
+      ...(severalSources(sources) ? { sourceKey: source.key } : {}),
       relationshipNames: named(def.relationships).map((r) => r.name),
     };
   }
@@ -226,11 +236,11 @@ export class AuthoringTablesService {
   }
 
   private readSchemas(model: LoadedModel) {
-    return readSchemas(this.discovery, model, this.readOptions(model.id));
+    return readSchemas(this.discovery, model.at, this.readOptions(model.id));
   }
 
   private readTables(model: LoadedModel, schema: string) {
-    return readTables(this.discovery, model, schema, this.readOptions(model.id));
+    return readTables(this.discovery, model.at, schema, this.readOptions(model.id));
   }
 
   /**
@@ -244,7 +254,7 @@ export class AuthoringTablesService {
     const limit = createConcurrencyLimiter(CATALOG_CONCURRENCY);
     const reads = await Promise.all(
       [...schemas.values()].map((s) =>
-        limit(() => readCatalog(() => this.discovery.getForeignKeys(model.connectionId, model.databaseName, s), this.readOptions(model.id))),
+        limit(() => readCatalog(() => this.discovery.getForeignKeys(model.at.connectionId, model.at.databaseName, s), this.readOptions(model.id))),
       ),
     );
     return {

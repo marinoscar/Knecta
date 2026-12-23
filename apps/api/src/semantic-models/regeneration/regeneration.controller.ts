@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, Headers, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import { ApiHeader, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../../common/body-limit/large-body';
@@ -7,6 +7,7 @@ import { PERMISSIONS } from '../../common/constants/roles.constants';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { CreateRegenerationRunDto } from '../dto/create-regeneration-run.dto';
 import { parseModelVersion } from '../elements/semantic-model-elements.service';
+import { assertMayNameConnection } from '../sources/source-choice';
 import { SemanticModelRegenerationService } from './regeneration.service';
 
 /** SMQ.16 (#324): regenerate part of a semantic model, and its schema drift. */
@@ -58,9 +59,7 @@ export class SemanticModelRegenerationController {
     @Headers('if-match') ifMatch?: string,
   ) {
     const namesConnection = (body.tables ?? []).some((t) => typeof t !== 'string' && 'connectionId' in t);
-    if (namesConnection && !user.permissions.includes(PERMISSIONS.CONNECTIONS_READ)) {
-      throw new ForbiddenException('Naming a connection needs the permission connections:read');
-    }
+    assertMayNameConnection(user, namesConnection);
     return this.service.createRun(id, body as any, user.id, parseModelVersion(ifMatch));
   }
 
@@ -70,12 +69,14 @@ export class SemanticModelRegenerationController {
     summary: 'Compare a semantic model with the live catalog (semantic_models:read)',
     description:
       'New tables in the model schemas, removed tables, new columns, removed columns and changed column types. ' +
-      'Read-only catalog listings, no model call. A listing that fails is reported inconclusive with a reason code.',
+      'Read-only catalog listings, no model call. A listing that fails is reported inconclusive with a reason code. ' +
+      'Each source of the model is read on its own connection. With several, every entry has its `sourceKey`, and `sources` says per source ' +
+      '`checked`, `partial` or `unavailable`; the datasets of an unavailable source are in `inconclusiveTables`.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'The drift report' })
   @ApiResponse({ status: 404, description: 'Model not found' })
-  @ApiResponse({ status: 409, description: 'MODEL_EMPTY' })
+  @ApiResponse({ status: 409, description: 'MODEL_EMPTY or MODEL_SOURCE_MISSING' })
   async drift(@Param('id', ParseUUIDPipe) id: string) {
     return this.service.drift(id);
   }

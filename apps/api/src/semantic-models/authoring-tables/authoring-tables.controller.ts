@@ -2,8 +2,10 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post
 import { ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { AvailableTablesQueryDto, DatasetFromTableDto } from '../dto/authoring-tables.dto';
+import { assertMayNameConnection } from '../sources/source-choice';
 import { AuthoringTablesService } from './authoring-tables.service';
 
 /** SMA.3 (#621): add a dataset from a table of the connection, without a model call. */
@@ -17,10 +19,13 @@ export class AuthoringTablesController {
   @ApiOperation({
     summary: 'List the tables of the connection that are not in the semantic model',
     description:
-      'Reads the live catalog of the model\'s database, one schema at a time: `schemas` has every schema and whether the model uses it, `items` the tables and views of `schema` that no dataset has as its source. ' +
+      'Reads the live catalog of one source of the model (`sourceKey`, default the first), or of a connection and database the model may not have yet, one schema at a time: `schemas` has every schema and whether the model uses it, `items` the tables and views of `schema` that no dataset has as its source. ' +
       '50 per page, at most 100. Requires `semantic_models:write`; 60 per user per minute; not audited.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiQuery({ name: 'sourceKey', required: false, type: String, description: 'A source of the model' })
+  @ApiQuery({ name: 'connectionId', required: false, type: String, description: 'Instead of sourceKey, with database; needs connections:read' })
+  @ApiQuery({ name: 'database', required: false, type: String })
   @ApiQuery({ name: 'schema', required: false, type: String, description: 'Default: the first schema the model uses' })
   @ApiQuery({ name: 'q', required: false, type: String, description: 'Text in the table name' })
   @ApiQuery({ name: 'page', required: false, type: Number })
@@ -29,7 +34,9 @@ export class AuthoringTablesController {
     status: 200,
     description: '{ schemas: [{ name, inModel }], schema, items: [{ schema, table, type: TABLE|VIEW, rowCountEstimate? }], total }',
   })
-  @ApiResponse({ status: 400, description: 'Invalid query, or a connection type without schema discovery' })
+  @ApiResponse({ status: 400, description: 'Invalid query, UNKNOWN_SOURCE (details.keys), or a connection type without schema discovery' })
+  @ApiResponse({ status: 403, description: 'Missing semantic_models:write, or connections:read with connectionId' })
+  @ApiResponse({ status: 422, description: 'SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason }) for a connection the model does not have' })
   @ApiResponse({ status: 404, description: 'Model not found, or SCHEMA_NOT_FOUND' })
   @ApiResponse({ status: 409, description: 'MODEL_EMPTY' })
   @ApiResponse({ status: 429, description: 'TOO_MANY_REQUESTS (details.retryAfterSeconds)' })
@@ -37,9 +44,10 @@ export class AuthoringTablesController {
   async available(
     @Param('id', ParseUUIDPipe) id: string,
     @Query() query: AvailableTablesQueryDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    this.service.checkRateLimit('list', userId);
+    assertMayNameConnection(user, !!query.connectionId);
+    this.service.checkRateLimit('list', user.id);
     return this.service.listAvailable(id, query as any);
   }
 
@@ -49,7 +57,7 @@ export class AuthoringTablesController {
   @ApiOperation({
     summary: 'Build the dataset of a table from the catalog',
     description:
-      'Body { table: "schema.table" }. One field per column with its data type, time flag and comment; keys and the table comment from the catalog. The name is the table name, with the schema in front when it is taken. ' +
+      'Body { table: "schema.table", sourceKey? | connectionId? + database? }; without a source, the first one of the model. In a model with several sources the fragment names its `source_key`; send the same source as `datasetSource` when you save it. One field per column with its data type, time flag and comment; keys and the table comment from the catalog. The name is the table name, with the schema in front when it is taken. ' +
       '`relationships` holds the declared foreign keys, in both directions, whose other table is a dataset of the model and whose columns are all fields. ' +
       'Writes nothing, calls no model and reads no row; save the fragment with `POST elements`. Something that could not be read is in `warnings` (`table_comment_unreadable`, `unique_keys_unreadable`, `foreign_keys_unreadable`). ' +
       'Requires `semantic_models:write`; 60 per user per minute; not audited.',
@@ -59,7 +67,9 @@ export class AuthoringTablesController {
     status: 200,
     description: '{ fragment, warnings: [{ code, message }], relationships: [{ fragment, source: "foreign_key" }] }',
   })
-  @ApiResponse({ status: 400, description: 'Invalid body, or a connection type without schema discovery' })
+  @ApiResponse({ status: 400, description: 'Invalid body, UNKNOWN_SOURCE (details.keys), or a connection type without schema discovery' })
+  @ApiResponse({ status: 403, description: 'Missing semantic_models:write, or connections:read with connectionId' })
+  @ApiResponse({ status: 422, description: 'SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason }) for a connection the model does not have' })
   @ApiResponse({ status: 404, description: 'Model not found, or TABLE_NOT_FOUND' })
   @ApiResponse({ status: 409, description: 'TABLE_IN_MODEL or MODEL_EMPTY' })
   @ApiResponse({ status: 429, description: 'TOO_MANY_REQUESTS (details.retryAfterSeconds)' })
@@ -67,9 +77,10 @@ export class AuthoringTablesController {
   async fromTable(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: DatasetFromTableDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    this.service.checkRateLimit('fromTable', userId);
-    return this.service.datasetFromTable(id, body.table);
+    assertMayNameConnection(user, !!body.connectionId);
+    this.service.checkRateLimit('fromTable', user.id);
+    return this.service.datasetFromTable(id, body);
   }
 }

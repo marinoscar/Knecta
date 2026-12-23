@@ -35,6 +35,7 @@ import { DraftsService } from './drafts/drafts.service';
 import { AuthoringTablesController } from './authoring-tables/authoring-tables.controller';
 import { AuthoringTablesService } from './authoring-tables/authoring-tables.service';
 import { SemanticModelSourcesService } from './sources/semantic-model-sources.service';
+import { SourceChoiceService } from './sources/source-choice';
 import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
 
 @Module({
@@ -74,6 +75,7 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     AuthoringTablesService,
     TimeFlagFixService,
     SemanticModelSourcesService,
+    SourceChoiceService,
   ],
   exports: [SemanticModelsService, AgentService, SemanticModelElementsService, SemanticModelSourcesService],
 })

@@ -51,7 +51,7 @@ export interface SourceCheck {
   status: 'checked' | 'inconclusive' | 'skipped';
   checked: number;
   missing: { dataset: string; source: string; pointer: string }[];
-  unchecked: { dataset: string; source: string; pointer: string; reason: 'unparsed_source' | 'listing_failed' | 'limit' }[];
+  unchecked: { dataset: string; source: string; pointer: string; reason: 'unparsed_source' | 'source_unknown' | 'listing_failed' | 'limit' }[];
   reason?: 'discovery_unavailable' | 'no_datasets';
 }
 
@@ -60,6 +60,8 @@ export interface ImportBody {
   format?: InterchangeFormat;
   mode: ImportMode;
   dryRun?: boolean;
+  /** #647: a database or source key of the document to a source key of the model. */
+  sourceMap?: Record<string, string>;
 }
 
 export interface ImportResult {
@@ -74,6 +76,8 @@ export interface ImportResult {
   modelChanged: boolean;
   documentChanged: boolean;
   sources: SourceCheck;
+  /** Dry run: the source of the model each dataset goes to. */
+  sourceMapping?: { dataset: string; sourceKey: string }[];
   specVersion: string;
   modelVersion: number;
   elements?: { created: number; removed: number; renamed: number; reinstated: number; reset: number };
@@ -167,14 +171,17 @@ export function elementLink(modelId: string, element: { kind: ElementKind; key: 
 }
 
 /** Words for the source check: never "passed" unless every source was looked up and found. */
-export function sourceCheckSentence(s: SourceCheck): { severity: 'success' | 'warning' | 'info'; text: string } {
+export function sourceCheckSentence(s: SourceCheck, several = false): { severity: 'success' | 'warning' | 'info'; text: string } {
   const n = (k: number, word: string) => `${k.toLocaleString('en-US')} ${word}${k === 1 ? '' : 's'}`;
+  const where = several ? 'the connections' : 'the connection';
   if (s.status === 'skipped') {
     const why =
       s.reason === 'no_datasets'
         ? 'the document has no datasets'
         : s.reason === 'discovery_unavailable'
-          ? 'the connection could not be reached'
+          ? several
+            ? 'the connections could not be reached'
+            : 'the connection could not be reached'
           : 'the structure is not valid';
     return { severity: 'info', text: `Dataset sources were not checked: ${why}.` };
   }
@@ -185,6 +192,6 @@ export function sourceCheckSentence(s: SourceCheck): { severity: 'success' | 'wa
       text: `Source check inconclusive: ${n(s.unchecked.length, 'source')} could not be looked up${s.missing.length ? `, ${n(s.missing.length, 'source')} not found` : ''}${found > 0 ? `, ${found.toLocaleString('en-US')} found` : ''}.`,
     };
   }
-  if (s.missing.length > 0) return { severity: 'warning', text: `${n(s.missing.length, 'dataset source')} not found on the connection.` };
-  return { severity: 'success', text: `All ${n(s.checked, 'dataset source')} found on the connection.` };
+  if (s.missing.length > 0) return { severity: 'warning', text: `${n(s.missing.length, 'dataset source')} not found on ${where}.` };
+  return { severity: 'success', text: `All ${n(s.checked, 'dataset source')} found on ${where}.` };
 }

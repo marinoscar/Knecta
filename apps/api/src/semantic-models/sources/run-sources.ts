@@ -148,6 +148,11 @@ export function connectionOfDataset(dataset: unknown, sources: readonly RunSourc
   return { sourceKey: source.key, connectionId: source.connectionId, database };
 }
 
+/** The engine of a dataset's connection, for a dialect only: null when it is not known. */
+export function engineOfDataset(dataset: unknown, sources: readonly RunSource[]): string | null {
+  return sourceOfDataset(dataset, sources)?.dbType ?? null;
+}
+
 /** The databases of a run, for a name or a description. */
 export function databasesLabel(sources: readonly RunSource[]): string {
   return [...new Set(sources.map((s) => s.databaseName ?? '').filter(Boolean))].join(', ');

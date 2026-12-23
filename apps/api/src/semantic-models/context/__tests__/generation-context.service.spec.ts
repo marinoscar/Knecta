@@ -36,6 +36,9 @@ function setup(extra: Record<string, unknown> = {}) {
     ),
   };
   store.semanticModel.rows.push({ id: MODEL_ID, name: 'shop', connectionId: 'conn', databaseName: 'db', model: shopModel(), modelVersion: 1, ...extra });
+  store.sources.push({
+    id: 'source-1', semanticModelId: MODEL_ID, key: 'shop', connectionId: 'conn', databaseName: 'db', position: 0, connection: { name: 'Shop', dbType: 'postgresql' },
+  });
   const service = new GenerationContextService(store);
   return { store, service, model: () => store.semanticModel.rows[0], audits: () => store.auditEvent.rows };
 }

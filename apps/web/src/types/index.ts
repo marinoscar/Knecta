@@ -437,6 +437,26 @@ export type SemanticModelStatus = 'draft' | 'generating' | 'ready' | 'failed';
 
 export type RunStatus = 'pending' | 'planning' | 'executing' | 'completed' | 'failed' | 'cancelled';
 
+/** Where tables of a model are (#639): one database of one connection, or all of them. */
+export interface SemanticModelSource {
+  /** Stable within the model: a dataset, a drift entry and a request name the source by it. */
+  key: string;
+  connectionId: string;
+  connectionName: string;
+  dbType: DatabaseType;
+  /** Null: every database of the connection. */
+  databaseName: string | null;
+}
+
+/** Where the table of a new dataset is, as the authoring routes take it. */
+export type SourceChoice = { sourceKey: string } | { connectionId: string; database: string };
+
+/** A table of a regeneration. `schema.table` alone is in the model's first source. */
+export type TableRequest =
+  | string
+  | { sourceKey: string; schema: string; table: string }
+  | { connectionId: string; database: string; schema: string; table: string };
+
 export interface SemanticModel {
   id: string;
   name: string;
@@ -457,6 +477,8 @@ export interface SemanticModel {
     name: string;
     dbType: DatabaseType;
   };
+  /** Every source of the model; the first is `connectionId` with `databaseName`. */
+  sources?: SemanticModelSource[];
   /** Ossie spec version of the stored document (SMQ.4); null before the first validation. */
   specVersion?: string | null;
   /** Result of the Ossie schema check; null before the first validation. */
@@ -466,7 +488,7 @@ export interface SemanticModel {
   /** Outcome and failed tables of the newest generation run (SMQ.2); null without a run. */
   lastRun?: SemanticModelLastRun | null;
   /** Failed tables of every completed run that no later run recovered (SMQ.16), newest first. */
-  failedTables?: { table: string; reasonCode: string; message: string; runId: string }[];
+  failedTables?: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string; runId: string }[];
   /** SMS.1: the model has a saved generation context (the text is read from `GET .../context`). */
   hasGenerationContext?: boolean;
 }
@@ -480,7 +502,7 @@ export interface OssieSchemaProblem {
 export interface SemanticModelLastRun {
   id: string;
   outcome: 'completed' | 'completed_with_warnings' | 'failed' | null;
-  failedTables: { table: string; reasonCode: string; message: string }[];
+  failedTables: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string }[];
 }
 
 /** `POST /semantic-models/validate`: structural checks and the Ossie schema; nothing is saved. */

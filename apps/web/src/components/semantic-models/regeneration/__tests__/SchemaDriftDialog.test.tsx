@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../../../__tests__/mocks/server';
 import { render } from '../../../../__tests__/utils/test-utils';
-import { SchemaDriftDialog, driftHeadline } from '../SchemaDriftDialog';
+import { SchemaDriftDialog, driftHeadline, sourceDriftSentence } from '../SchemaDriftDialog';
 import type { SchemaDrift } from '../../../../services/semanticModelRegeneration';
 
 const EMPTY: SchemaDrift = {
@@ -105,5 +105,86 @@ describe('SchemaDriftDialog', () => {
     await screen.findByText('6 changes found');
     expect(screen.queryByRole('button', { name: /Add / })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Regenerate/ })).not.toBeInTheDocument();
+  });
+});
+
+/** #647: a model with several sources. The same table name is on two of them. */
+describe('SchemaDriftDialog, several connections', () => {
+  const SOURCES = [
+    { key: 'sales', connectionId: 'c-1', connectionName: 'Sales Postgres', dbType: 'postgresql', databaseName: 'retail' },
+    { key: 'ops', connectionId: 'c-2', connectionName: 'Operations Snowflake', dbType: 'snowflake', databaseName: 'OPS' },
+    { key: 'lake', connectionId: 'c-3', connectionName: 'Data lake', dbType: 's3', databaseName: null },
+  ];
+  const SEVERAL: SchemaDrift = {
+    ...EMPTY,
+    status: 'partial',
+    sources: [
+      { key: 'sales', status: 'checked' },
+      { key: 'ops', status: 'unavailable', reasonCode: 'connection_failed' },
+      { key: 'lake', status: 'partial', reasonCode: 'permission_denied' },
+    ],
+    schemas: [{ sourceKey: 'sales', schema: 'public', status: 'checked' }],
+    newTables: [
+      { sourceKey: 'sales', table: 'public.returns', type: 'TABLE', previouslyFailed: false },
+      { sourceKey: 'lake', database: 'files', table: 'public.returns', type: 'TABLE', previouslyFailed: false },
+    ],
+    inconclusiveTables: [{ dataset: 'orphan', table: 'public.orphan', reasonCode: 'source_unknown' }],
+    counts: { ...EMPTY.counts, newTables: 2 },
+  };
+  function openSeveral(drift = SEVERAL) {
+    serve(drift);
+    const spies = { onClose: vi.fn(), onRegenerate: vi.fn(), onAddDataset: vi.fn() };
+    render(<SchemaDriftDialog open modelId="model-1" sources={SOURCES} canGenerate {...spies} />);
+    return spies;
+  }
+
+  it('groups by connection and never reads a connection that was not checked as "no changes"', async () => {
+    openSeveral();
+    const sales = await screen.findByRole('region', { name: 'Sales Postgres' });
+    expect(sales).toHaveTextContent('1 change found.');
+    expect(sales).toHaveTextContent('public.returns');
+    const ops = screen.getByRole('region', { name: 'Operations Snowflake' });
+    expect(ops).toHaveTextContent('This connection could not be checked, so its changes are not known.');
+    expect(ops).not.toHaveTextContent(/no changes?/i);
+    const lake = screen.getByRole('region', { name: 'Data lake' });
+    expect(lake).toHaveTextContent('Only part of this connection was checked. There may be more changes than those below.');
+    expect(lake).toHaveTextContent('files.public.returns');
+    const unknown = screen.getByRole('region', { name: 'Connection not known' });
+    expect(unknown).toHaveTextContent('public.orphan');
+    expect(screen.queryByText('No changes found')).not.toBeInTheDocument();
+  });
+
+  it('keeps two tables of the same name apart and sends the source of each', async () => {
+    const user = userEvent.setup();
+    const { onRegenerate } = openSeveral();
+    const lake = await screen.findByRole('region', { name: 'Data lake' });
+    const sales = screen.getByRole('region', { name: 'Sales Postgres' });
+    await user.click(within(lake).getByRole('checkbox', { name: /returns/ }));
+    expect(within(sales).getByRole('checkbox', { name: /returns/ })).toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Add 1 selected' }));
+    expect(onRegenerate).toHaveBeenCalledWith({ scope: 'new_tables', tables: [{ sourceKey: 'sales', schema: 'public', table: 'returns' }] });
+  });
+
+  it('names the database of a source that covers all of a connection', async () => {
+    const user = userEvent.setup();
+    const { onRegenerate } = openSeveral();
+    await user.click(await screen.findByRole('button', { name: 'Add the new tables' }));
+    expect(onRegenerate.mock.calls[0][0].tables).toEqual([
+      { sourceKey: 'sales', schema: 'public', table: 'returns' },
+      { connectionId: 'c-3', database: 'files', schema: 'public', table: 'returns' },
+    ]);
+  });
+
+  it('hands over where the table is with "Add without AI"', async () => {
+    const user = userEvent.setup();
+    const { onAddDataset } = openSeveral();
+    await user.click(await screen.findByRole('button', { name: 'Add public.returns of Data lake without AI' }));
+    expect(onAddDataset).toHaveBeenCalledWith('public.returns', { sourceKey: 'lake', database: 'files' });
+  });
+
+  it('says that nothing changed only for a connection that was read in full', () => {
+    expect(sourceDriftSentence({ key: 'sales', status: 'checked' }, 0).text).toBe('No changes found.');
+    expect(sourceDriftSentence({ key: 'sales', status: 'partial' }, 0).text).toContain('the rest is not known');
+    expect(sourceDriftSentence({ key: 'sales', status: 'unavailable' }, 0).text).toContain('are not known');
   });
 });

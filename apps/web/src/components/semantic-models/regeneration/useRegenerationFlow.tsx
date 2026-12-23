@@ -6,6 +6,7 @@
  * tables, schema changes) calls the same `start`.
  */
 import { useCallback, useState, type ReactNode } from 'react';
+import type { SemanticModelSource } from '../../../types';
 import { createRegenerationRun, type OutstandingFailedTable, type RegenerationRequest } from '../../../services/semanticModelRegeneration';
 import { RegenerateDialog, regenerationTitle, type RegenerationTarget } from './RegenerateDialog';
 import { RegenerationRunDialog } from './RegenerationRunDialog';
@@ -14,6 +15,7 @@ export interface RegenerationFlowOptions {
   modelId: string;
   modelVersion: number;
   failedTables: OutstandingFailedTable[];
+  sources?: readonly SemanticModelSource[];
   /** After the run view closes: reload the model and its counts. */
   onFinished: () => void;
 }
@@ -24,7 +26,7 @@ export interface RegenerationFlow {
   dialogs: ReactNode;
 }
 
-export function useRegenerationFlow({ modelId, modelVersion, failedTables, onFinished }: RegenerationFlowOptions): RegenerationFlow {
+export function useRegenerationFlow({ modelId, modelVersion, failedTables, sources, onFinished }: RegenerationFlowOptions): RegenerationFlow {
   const [target, setTarget] = useState<RegenerationTarget | null>(null);
   const [run, setRun] = useState<{ id: string; title: string } | null>(null);
 
@@ -33,16 +35,16 @@ export function useRegenerationFlow({ modelId, modelVersion, failedTables, onFin
   const confirm = useCallback(
     async (request: RegenerationRequest) => {
       const created = await createRegenerationRun(modelId, request, modelVersion);
-      const title = target ? regenerationTitle(target) : 'Regenerating';
+      const title = target ? regenerationTitle(target, sources) : 'Regenerating';
       setTarget(null);
       setRun({ id: created.id, title });
     },
-    [modelId, modelVersion, target],
+    [modelId, modelVersion, target, sources],
   );
 
   const dialogs = (
     <>
-      <RegenerateDialog modelId={modelId} target={target} failedTables={failedTables} onClose={() => setTarget(null)} onConfirm={confirm} />
+      <RegenerateDialog modelId={modelId} target={target} failedTables={failedTables} sources={sources} onClose={() => setTarget(null)} onConfirm={confirm} />
       <RegenerationRunDialog
         runId={run?.id ?? null}
         title={run?.title ?? ''}
