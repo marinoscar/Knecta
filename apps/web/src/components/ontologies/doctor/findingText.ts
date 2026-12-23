@@ -14,6 +14,7 @@ import type {
   DoctorFinding,
   DoctorFindingCode,
   DoctorLayer,
+  DoctorLayerSummary,
   DoctorRunSummary,
   DoctorSubject,
   TreatmentAction,
@@ -468,8 +469,17 @@ export function treatmentText(option: TreatmentOption, f: FindingTextInput): str
 
 // ---------------------------------------------------------------- verdict
 
+/**
+ * A layer has problems and no open finding: without any other open finding to
+ * explain them, somebody acknowledged them. Acknowledging changes `openFindings`,
+ * never the status of a layer.
+ */
+function hasOnlyAcknowledged(layers: DoctorLayerSummary[] | undefined, statuses: DoctorLayerSummary['status'][]): boolean {
+  return (layers ?? []).some((l) => statuses.includes(l.status) && !!l.openFindings && DOCTOR_SEVERITIES.every((s) => !l.openFindings?.[s]));
+}
+
 /** The headline and the sentence under it, from the counts and the affected concepts. */
-export function verdictText(run: Pick<DoctorRunSummary, 'verdict' | 'counts' | 'affectedConcepts'>): FindingText {
+export function verdictText(run: Pick<DoctorRunSummary, 'verdict' | 'counts' | 'affectedConcepts'> & Partial<Pick<DoctorRunSummary, 'layers'>>): FindingText {
   const { breaking, degraded, inconclusive, info } = run.counts;
   const affected = run.affectedConcepts > 0 ? `, ${plural(run.affectedConcepts, 'business concept')} affected` : '';
   if (run.verdict === 'needs_treatment') {
@@ -481,7 +491,7 @@ export function verdictText(run: Pick<DoctorRunSummary, 'verdict' | 'counts' | '
   if (run.verdict === 'needs_attention') {
     // The API also gives this verdict when a layer was only partly examined and has no finding.
     if (degraded === 0 && inconclusive === 0) {
-      return { title: 'Some things could not be checked', sentence: 'No problem was found in what was examined. The rest is unknown, so the ontology is not reported as healthy.' };
+      return { title: 'Some things could not be checked', sentence: hasOnlyAcknowledged(run.layers, ['issues']) ? 'No open problem was found in what was examined; the acknowledged ones are still there. The rest is unknown, so the ontology is not reported as healthy.' : 'No problem was found in what was examined. The rest is unknown, so the ontology is not reported as healthy.' };
     }
     const unknown = `${plural(inconclusive, 'check')} could not finish`;
     if (degraded === 0) return { title: `${unknown}${affected}`, sentence: 'What was not checked is unknown, so the ontology is not reported as healthy.' };
@@ -489,6 +499,9 @@ export function verdictText(run: Pick<DoctorRunSummary, 'verdict' | 'counts' | '
       title: `${plural(degraded, 'problem')} found${affected}`,
       sentence: `Questions still get answers, but some may be incomplete or out of date.${inconclusive > 0 ? ` ${unknown}.` : ''}`,
     };
+  }
+  if (hasOnlyAcknowledged(run.layers, ['issues', 'inconclusive'])) {
+    return { title: 'No open problems', sentence: 'Acknowledged findings are still there. They do not count until their date.' };
   }
   return {
     title: 'No problems found',
@@ -565,8 +578,20 @@ const RUN_ERRORS: Record<string, string> = {
   internal_error: 'something went wrong inside Knecta',
 };
 
+/** "it took longer than its time limit"; null for an unknown code. */
+export const runFailureReason = (errorCode: string | null): string | null => (errorCode ? (RUN_ERRORS[errorCode] ?? null) : null);
+
+/** Who or what started a check-up, for a table: a name, "Schedule", "Model edit by Javier Castillo". */
+export function runStarterText(run: Pick<DoctorRunSummary, 'trigger' | 'startedBy'>): string {
+  const name = run.startedBy?.name;
+  if (run.trigger === 'schedule') return 'Schedule';
+  if (run.trigger === 'model_change') return name ? `Model edit by ${name}` : 'Model edit';
+  if (run.trigger === 'rebuild') return name ? `Rebuild by ${name}` : 'Rebuild';
+  return name ?? 'A deleted user';
+}
+
 /** Why the last run failed, with its code. */
 export function runErrorText(errorCode: string | null): string {
-  const why = errorCode ? (RUN_ERRORS[errorCode] ?? null) : null;
+  const why = runFailureReason(errorCode);
   return `The last check-up did not finish${why ? `: ${why}` : ''}${errorCode ? ` (${errorCode})` : ''}.`;
 }

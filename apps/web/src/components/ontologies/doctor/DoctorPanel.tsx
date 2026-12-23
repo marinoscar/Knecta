@@ -7,7 +7,8 @@
  *
  * State in the URL: `?section=doctor`, `view` (`history`, `schedule`,
  * `export`; the diagnosis when absent), `severity`, `finding` and `run` (the
- * check-up the finding belongs to; the latest when absent).
+ * check-up on screen, or the one the finding belongs to; the latest when
+ * absent).
  * The page owns the Doctor's state (`useOntologyDoctor`), because the tab's
  * badge needs it too.
  */
@@ -16,19 +17,21 @@ import { Alert, Box, LinearProgress, Typography } from '@mui/material';
 import {
   EventRepeatOutlined as ScheduleIcon,
   FileDownloadOutlined as ExportIcon,
-  History as HistoryIcon,
   MonitorHeartOutlined as DoctorIcon,
 } from '@mui/icons-material';
 import { useSearchParams } from 'react-router-dom';
 import { refreshOntologyValueIndex } from '../../../services/api';
 import type { OntologyDoctorState } from '../../../hooks/useOntologyDoctor';
 import { useDoctorFindings } from '../../../hooks/useDoctorFindings';
-import type { DoctorRunSummary, DoctorTier } from '../../../services/ontologyDoctor';
+import { DOCTOR_SEVERITIES, type DoctorCounts, type DoctorRunSummary, type DoctorTier } from '../../../services/ontologyDoctor';
 import { CardSkeleton, EmptyState, ErrorBanner } from '../../../ui';
+import { DoctorAcknowledgedGroup } from './DoctorAcknowledgedGroup';
 import { DoctorFindingDetail } from './DoctorFindingDetail';
 import { DoctorFindingFilters, parseSeverity } from './DoctorFindingFilters';
 import { DoctorFindingList } from './DoctorFindingList';
+import { DoctorHistory } from './DoctorHistory';
 import { DoctorLayerCards, tallyLayers, type LayerTally } from './DoctorLayerCards';
+import { DoctorPastRun } from './DoctorPastRun';
 import { DoctorProgressCard } from './DoctorProgressCard';
 import { DoctorSectionBar, parseDoctorView, type DoctorView } from './DoctorSectionBar';
 import type { DoctorTreatmentHandlers } from './DoctorTreatmentButton';
@@ -47,8 +50,7 @@ export interface DoctorPanelProps {
   onNotify: (message: string, severity: 'success' | 'error') => void;
 }
 
-const COMING: Record<Exclude<DoctorView, 'diagnosis'>, { Icon: typeof HistoryIcon; title: string; body: string }> = {
-  history: { Icon: HistoryIcon, title: 'History is not available yet', body: 'Coming with OD.11: every check-up of this ontology, with its result.' },
+const COMING: Record<Exclude<DoctorView, 'diagnosis' | 'history'>, { Icon: typeof ScheduleIcon; title: string; body: string }> = {
   schedule: { Icon: ScheduleIcon, title: 'The schedule is not available yet', body: 'Coming with OD.13: check-ups that run by themselves.' },
   export: { Icon: ExportIcon, title: 'Export is not available yet', body: 'Coming with OD.12: the diagnosis as a file you can share.' },
 };
@@ -60,6 +62,7 @@ function Diagnosis({
   running,
   onRun,
   nextRunAt,
+  past = false,
   handlers,
 }: {
   ontologyId: string;
@@ -68,15 +71,24 @@ function Diagnosis({
   running: boolean;
   onRun: (tier: DoctorTier) => void;
   nextRunAt?: string | null;
+  /** An older check-up than the latest. */
+  past?: boolean;
   handlers: DoctorTreatmentHandlers;
 }) {
   const [params, setParams] = useSearchParams();
   const severity = parseSeverity(params.get('severity'));
   const findings = useDoctorFindings(ontologyId, run.id, severity);
+  // The API lists acknowledged findings too, and leaves them out of `counts`. They get a group of their own.
+  const open = findings.items.filter((f) => !f.acknowledged);
   // The layer cards count findings only when the whole list is known; a filter keeps the last count.
   const [tally, setTally] = useState<{ runId: string; value: LayerTally } | null>(null);
   const complete = findings.shown?.runId === run.id && findings.shown.severity === null && findings.items.length === findings.total;
-  if (complete && tally?.runId !== run.id) setTally({ runId: run.id, value: tallyLayers(findings.items) });
+  if (complete && tally?.runId !== run.id) setTally({ runId: run.id, value: tallyLayers(open) });
+  const loadedAll = findings.items.length >= findings.total;
+  const openTotal = findings.counts ? (severity ? findings.counts[severity] : countsTotal(findings.counts)) : 0;
+  const acknowledged = Math.max(findings.items.length - open.length, loadedAll ? 0 : findings.total - openTotal);
+  const onlyAcknowledged = open.length === 0 && loadedAll && acknowledged > 0;
+  const checkup = past ? 'This check-up' : 'The last check-up';
 
   const setSeverity = (next: string | null) =>
     setParams(
@@ -93,7 +105,7 @@ function Diagnosis({
   const refreshing = findings.loading && !firstLoad;
   return (
     <>
-      <DoctorVerdictCard run={run} canRun={canRun} running={running} onRun={onRun} nextRunAt={nextRunAt} />
+      <DoctorVerdictCard run={run} canRun={canRun} running={running} onRun={onRun} nextRunAt={nextRunAt} past={past} />
       <DoctorLayerCards layers={run.layers} tally={tally?.runId === run.id ? tally.value : null} />
       <Box component="section" aria-labelledby="doctor-findings">
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, mb: 2 }}>
@@ -105,24 +117,28 @@ function Diagnosis({
         <ErrorBanner error={findings.error} onRetry={findings.retry} />
         {refreshing && <LinearProgress aria-label="Loading findings" sx={{ mb: 1 }} />}
         {firstLoad && !findings.error && <CardSkeleton rows={3} />}
-        {!firstLoad && findings.items.length === 0 && !findings.loading && !findings.error && (
+        {!firstLoad && open.length === 0 && loadedAll && !findings.loading && !findings.error && (
           <EmptyState
             Icon={DoctorIcon}
-            title={severity ? 'No findings of this severity' : 'No findings'}
-            body={severity ? 'Choose another severity, or show all findings.' : run.verdict === 'healthy' ? 'The last check-up found nothing to report.' : 'The last check-up found no problem, but it could not check everything. “What was examined” says what is missing.'}
+            title={onlyAcknowledged ? 'No open findings' : severity ? 'No findings of this severity' : 'No findings'}
+            body={onlyAcknowledged ? 'What was found is acknowledged and listed below.' : severity ? 'Choose another severity, or show all findings.' : run.verdict === 'healthy' ? `${checkup} found nothing to report.` : `${checkup} found no problem, but it could not check everything. “What was examined” says what is missing.`}
             action={severity ? { key: 'all', label: 'Show all', onClick: () => setSeverity(null) } : undefined}
           />
         )}
         {findings.items.length > 0 && (
           <Box sx={{ opacity: refreshing ? 0.6 : 1 }}>
             <DoctorFindingList
-              findings={findings.items}
+              findings={open}
+              loaded={findings.items.length}
               groups={findings.groups}
               total={findings.total}
               loadingMore={findings.loading}
               onShowMore={findings.loadMore}
               {...handlers}
             />
+            {acknowledged > 0 && findings.shown && (
+              <DoctorAcknowledgedGroup key={findings.shown.runId} runId={findings.shown.runId} severity={findings.shown.severity} count={acknowledged} {...handlers} />
+            )}
           </Box>
         )}
       </Box>
@@ -134,6 +150,8 @@ function Diagnosis({
     </>
   );
 }
+
+const countsTotal = (counts: DoctorCounts) => DOCTOR_SEVERITIES.reduce((sum, s) => sum + counts[s], 0);
 
 export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission, onRebuild, rebuilding, onNotify }: DoctorPanelProps) {
   const [params] = useSearchParams();
@@ -172,6 +190,10 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
   };
 
   const latest = overview?.latest ?? null;
+  // Any check-up but the latest: the one on screen, or the one of the finding.
+  const runParam = params.get('run');
+  const pastRunId = overview && runParam && runParam !== latest?.id ? runParam : null;
+  const pastHandlers = { ...handlers, context: { ...handlers.context, runId: pastRunId } };
   const diagnosis = overview && (
     <>
       {!overview.enabled && (
@@ -193,11 +215,12 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
         findingId ? (
           <DoctorFindingDetail
             ontologyId={ontologyId}
-            runId={params.get('run') ?? latest.id}
+            runId={pastRunId ?? latest.id}
             latest={latest}
             findingId={findingId}
-            backTo={doctorPath(ontologyId, { severity: params.get('severity') })}
-            {...handlers}
+            backTo={doctorPath(ontologyId, { severity: params.get('severity'), run: pastRunId })}
+            onAcknowledgementChanged={() => void doctor.reload()}
+            {...pastHandlers}
           />
         ) : (
           <Diagnosis ontologyId={ontologyId} run={latest} canRun={canRun} running={running} onRun={run} nextRunAt={overview.nextRunAt} handlers={handlers} />
@@ -229,8 +252,16 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
           <ErrorBanner error={error} onRetry={() => void doctor.reload()} />
           {actionError && <ErrorBanner error={actionError} onClose={doctor.clearActionError} />}
           {!overview && loading && <CardSkeleton rows={3} />}
-          {diagnosis}
+          {pastRunId && !findingId ? (
+            <DoctorPastRun ontologyId={ontologyId} runId={pastRunId} hasLatest={!!latest}>
+              {(pastRun) => <Diagnosis ontologyId={ontologyId} run={pastRun} canRun={false} running={running} onRun={run} past handlers={pastHandlers} />}
+            </DoctorPastRun>
+          ) : (
+            diagnosis
+          )}
         </>
+      ) : view === 'history' ? (
+        <DoctorHistory ontologyId={ontologyId} overview={overview} />
       ) : (
         <EmptyState {...COMING[view]} />
       )}

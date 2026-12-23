@@ -8,7 +8,7 @@
  * then shows it as the new check-up sees it, or says that it is gone.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Box, Button, Typography } from '@mui/material';
+import { Alert, Box, Button, Link, Typography } from '@mui/material';
 import { ArrowBack as BackIcon, SearchOff as MissingIcon, TaskAlt as GoneIcon } from '@mui/icons-material';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../../../services/api';
@@ -20,6 +20,8 @@ import {
   type DoctorRunSummary,
 } from '../../../services/ontologyDoctor';
 import { CardSkeleton, EmptyState, ErrorBanner, StatusChip } from '../../../ui';
+import { DoctorAcknowledgement } from './DoctorAcknowledgement';
+import { DoctorFindingMarks } from './DoctorFindingMarks';
 import { DoctorImpact } from './DoctorImpact';
 import { DoctorSourceChanges } from './DoctorSourceChanges';
 import type { DoctorTreatmentHandlers } from './DoctorTreatmentButton';
@@ -27,6 +29,7 @@ import { DoctorTreatmentPlan } from './DoctorTreatmentPlan';
 import { formatDay, formatWhen } from './doctorTime';
 import { impactOf, sourceChanges } from './findingImpact';
 import { LAYER_LABEL, domainText, findingText, joinNames } from './findingText';
+import { doctorPath } from './treatmentLinks';
 
 export interface DoctorFindingDetailProps extends DoctorTreatmentHandlers {
   ontologyId: string;
@@ -34,6 +37,8 @@ export interface DoctorFindingDetailProps extends DoctorTreatmentHandlers {
   latest: DoctorRunSummary;
   findingId: string;
   backTo: string;
+  /** The finding was acknowledged, or its acknowledgement removed: the verdict and the badge change. */
+  onAcknowledgementChanged: () => void;
 }
 
 /** The finding last shown, to recognise it in a newer check-up. */
@@ -61,7 +66,7 @@ function wasExamined(run: DoctorRunSummary, layer: DoctorLayer): boolean {
   return !!summary && (summary.status === 'ok' || summary.status === 'issues') && !summary.openFindings?.inconclusive;
 }
 
-function Header({ finding, title }: { finding: DoctorFindingDetailResponse; title: string }) {
+function Header({ ontologyId, finding, title }: { ontologyId: string; finding: DoctorFindingDetailResponse; title: string }) {
   const { concepts, domain, subject } = finding;
   const question = subject.kind === 'verified_query' ? finding.resolved.verifiedQueries.find((q) => q.id === subject.key)?.question : undefined;
   const facts = [
@@ -75,6 +80,7 @@ function Header({ finding, title }: { finding: DoctorFindingDetailResponse; titl
     <Box>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
         <StatusChip status={finding.severity} />
+        <DoctorFindingMarks finding={finding} />
         <Typography variant="body2" color="text.secondary" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
           {facts.join(' · ')}
         </Typography>
@@ -92,7 +98,11 @@ function Header({ finding, title }: { finding: DoctorFindingDetailResponse; titl
       )}
       {finding.carriedFromRunId && finding.carriedFromCheckedAt && (
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-          Found by the full examination on {formatDay(finding.carriedFromCheckedAt)}.
+          Found by the{' '}
+          <Link component={RouterLink} to={doctorPath(ontologyId, { run: finding.carriedFromRunId })}>
+            full examination on {formatDay(finding.carriedFromCheckedAt)}
+          </Link>
+          .
         </Typography>
       )}
     </Box>
@@ -104,7 +114,7 @@ function nothingText(f: DoctorFindingDetailResponse): string {
   return f.subject.kind === 'ontology' ? 'The whole ontology.' : 'The check-up found nothing else that depends on it.';
 }
 
-export function DoctorFindingDetail({ ontologyId, runId, latest, findingId, backTo, ...handlers }: DoctorFindingDetailProps) {
+export function DoctorFindingDetail({ ontologyId, runId, latest, findingId, backTo, onAcknowledgementChanged, ...handlers }: DoctorFindingDetailProps) {
   const [, setParams] = useSearchParams();
   const [finding, setFinding] = useState<DoctorFindingDetailResponse | null>(null);
   /** `gone`: a newer check-up no longer lists the finding that was on screen. */
@@ -210,7 +220,7 @@ export function DoctorFindingDetail({ ontologyId, runId, latest, findingId, back
       {!finding && !missing && !error && <CardSkeleton rows={3} />}
       {finding && (
         <Box component="article" aria-label={title} data-severity={finding.severity} sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
-          <Header finding={finding} title={title} />
+          <Header ontologyId={ontologyId} finding={finding} title={title} />
           {runId !== latest.id && <Alert severity="info">This finding is from an earlier check-up. The latest one may say something else.</Alert>}
           {stillThere === finding.id && <Alert severity="warning">The latest check-up still sees this finding.</Alert>}
           <Box sx={{ display: 'grid', gap: 2.5, alignItems: 'start', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) minmax(320px, 35%)' } }}>
@@ -218,7 +228,21 @@ export function DoctorFindingDetail({ ontologyId, runId, latest, findingId, back
               {source && <DoctorSourceChanges {...source} />}
               <DoctorImpact {...impactOf(finding, handlers.context)} nothing={nothingText(finding)} />
             </Box>
-            <DoctorTreatmentPlan finding={finding} {...own} />
+            <Box sx={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+              <DoctorTreatmentPlan finding={finding} {...own} />
+              {/* A finding that another one explains does not count, so there is nothing to snooze. */}
+              {runId === latest.id && handlers.context.hasPermission('ontologies:write') && (!finding.causedBy || finding.acknowledged) && (
+                <DoctorAcknowledgement
+                  ontologyId={ontologyId}
+                  finding={finding}
+                  onNotify={handlers.onNotify}
+                  onChanged={(acknowledged) => {
+                    setFinding((cur) => (cur?.id === finding.id ? { ...cur, acknowledged } : cur));
+                    onAcknowledgementChanged();
+                  }}
+                />
+              )}
+            </Box>
           </Box>
         </Box>
       )}

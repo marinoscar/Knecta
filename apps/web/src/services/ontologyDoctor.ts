@@ -152,7 +152,10 @@ export interface DoctorFinding {
   carriedFromCheckedAt: string | null;
   treatment: Treatment;
   firstSeenAt: string;
-  acknowledged: { until: string; byUserId: string } | null;
+  /** In force now, on a finding of the latest completed run; `byUserId` is null once that user was deleted. */
+  acknowledged: { until: string; byUserId: string | null } | null;
+  /** The completed run before this one does not have it. */
+  isNew?: boolean;
   /** Findings this one explains; they are not listed on their own. */
   foldedCount: number;
 }
@@ -168,7 +171,8 @@ export interface DoctorRunSummary {
   counts: DoctorCounts;
   layers: DoctorLayerSummary[];
   errorCode: string | null;
-  startedBy: { id: string; name: string } | null;
+  /** `{ id: null, name: "Schedule" }` for a scheduled run; null for another automatic run, and once the person was deleted. */
+  startedBy: { id: string | null; name: string } | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -278,6 +282,21 @@ export function listDoctorFindings(ontologyId: string, runId: string, query: Doc
 
 export function getDoctorFinding(ontologyId: string, runId: string, findingId: string): Promise<DoctorFindingDetailResponse> {
   return api.get<DoctorFindingDetailResponse>(`${base(ontologyId)}/runs/${runId}/findings/${findingId}`);
+}
+
+/** Leaves a finding of the latest completed run out of the verdict and the counts for 1 to 30 days. */
+export function acknowledgeDoctorFinding(ontologyId: string, fingerprint: string, days: number): Promise<{ fingerprint: string; until: string }> {
+  return api.put<{ fingerprint: string; until: string }>(`${base(ontologyId)}/acknowledgements/${encodeURIComponent(fingerprint)}`, { days });
+}
+
+export function removeDoctorAcknowledgement(ontologyId: string, fingerprint: string): Promise<void> {
+  return api.delete<void>(`${base(ontologyId)}/acknowledgements/${encodeURIComponent(fingerprint)}`);
+}
+
+/** Words for an acknowledgement that could not be changed. */
+export function acknowledgementErrorMessage(err: unknown): string {
+  if (err instanceof ApiError && err.status === 404) return 'The latest check-up no longer lists this finding.';
+  return err instanceof Error ? err.message : 'The acknowledgement could not be changed.';
 }
 
 /** Words for a run that could not be started or cancelled, by the API's code. */

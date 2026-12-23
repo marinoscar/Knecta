@@ -30,6 +30,8 @@ export interface TreatmentContext {
   hasPermission: (permission: string) => boolean;
   /** The severity filter of the list, kept in the address so that Back returns to it. */
   severity?: string | null;
+  /** The check-up on screen, when it is not the latest. */
+  runId?: string | null;
   /** On the finding's own page: a link back to it would go nowhere. */
   onFindingPage?: boolean;
 }
@@ -78,7 +80,7 @@ export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding,
       // finding's page explains the change, and its button links to the field.
       return ctx.onFindingPage
         ? needs('semantic_models:write', { kind: 'link', label: 'Open the field', to: datasetPath(modelId, dataset, field) })
-        : free({ kind: 'link', label: 'See impact and treatment', to: doctorPath(ontologyId, { severity: ctx.severity, finding: finding.id }) });
+        : free({ kind: 'link', label: 'See impact and treatment', to: doctorPath(ontologyId, { severity: ctx.severity, run: ctx.runId, finding: finding.id }) });
     case 'remove_field':
     case 'edit_field':
       return needs('semantic_models:write', { kind: 'link', label: 'Open the field', to: datasetPath(modelId, dataset, field) });
