@@ -74,6 +74,9 @@ type Hint = { text: string; tone: 'info' | 'passed' | 'problem' };
 /** The footer's sentence: what stands between this draft and a save or an acceptance. */
 function hintOf<R extends CheckElementResult>(e: ElementEditor<R>, notCheckedHint: string): Hint {
   if (e.step) return { text: STEP_TEXT[e.step], tone: 'info' };
+  if (e.gone) return { text: `This ${e.kind} is no longer in the model, so it cannot be saved.`, tone: 'problem' };
+  if (e.reloading) return { text: 'Loading the latest version...', tone: 'info' };
+  if (e.stale) return { text: 'Load the latest version to save.', tone: 'problem' };
   if (e.busy === 'check') return { text: 'Checking the draft. Nothing is stored.', tone: 'info' };
   if (e.yamlInvalid) return { text: 'The YAML cannot be read. Fix it to save.', tone: 'problem' };
   if (e.result && !e.result.valid) {
@@ -87,6 +90,7 @@ function hintOf<R extends CheckElementResult>(e: ElementEditor<R>, notCheckedHin
   // PUT keeps the review status, so only a waiting element "stays" Needs review
   const keeps = !e.element || e.element.reviewStatus === 'needs_review' ? 'Save keeps it as Needs review.' : 'Save keeps its review status.';
   const status = e.result?.check?.status;
+  if (status === 'passed' && !e.dirty && e.element?.reviewStatus === 'accepted') return { text: `The check passed. This ${e.kind} is already accepted, and nothing changed.`, tone: 'passed' };
   if (status === 'passed') return { text: `The check passed on this draft. ${keeps}`, tone: 'passed' };
   if (status === 'failed') return { text: 'Can be saved, cannot be accepted until the check passes.', tone: 'problem' };
   if (status === 'inconclusive') return { text: 'Could not be checked. It can be saved, and accepted later from the review list.', tone: 'problem' };
@@ -112,6 +116,7 @@ export function ElementEditorDialog<R extends CheckElementResult = CheckElementR
   const { isPhone, isDesktop } = useBreakpoint();
   const titleId = useId();
   const tabId = useId();
+  const hintId = useId();
   const saving = e.busy === 'save' || e.busy === 'accept';
 
   const chips = (
@@ -130,7 +135,17 @@ export function ElementEditorDialog<R extends CheckElementResult = CheckElementR
   const lines = e.result && !e.result.valid ? problemLines(e.result) : [];
   const alerts = (
     <>
-      {e.stale && (
+      {e.gone && (
+        <Alert severity="error" role="alert" sx={{ overflowWrap: 'anywhere' }}>
+          {e.gone} Your draft cannot be saved. Copy what you need from it, then close the editor.
+        </Alert>
+      )}
+      {e.renamed && !e.gone && (
+        <Alert severity="info" role="status" sx={{ overflowWrap: 'anywhere' }}>
+          {e.renamed}
+        </Alert>
+      )}
+      {e.stale && !e.gone && (
         <Alert
           severity="warning"
           role="alert"
@@ -230,11 +245,17 @@ export function ElementEditorDialog<R extends CheckElementResult = CheckElementR
     </Button>
   );
   const primary = e.applyLabel ? (
-    <Button variant="contained" onClick={e.apply} disabled={!e.canSave}>
+    <Button variant="contained" onClick={e.apply} disabled={!e.canSave} aria-describedby={e.canSave ? undefined : hintId}>
       {e.applyLabel}
     </Button>
   ) : (
-    <Button variant="contained" startIcon={e.busy === 'accept' ? spinner : <AcceptIcon aria-hidden />} onClick={() => void e.save(true)} disabled={!e.canAccept}>
+    <Button
+      variant="contained"
+      startIcon={e.busy === 'accept' ? spinner : <AcceptIcon aria-hidden />}
+      onClick={() => void e.save(true)}
+      disabled={!e.canAccept}
+      aria-describedby={e.canAccept ? undefined : hintId}
+    >
       Save and accept
     </Button>
   );
@@ -316,7 +337,7 @@ export function ElementEditorDialog<R extends CheckElementResult = CheckElementR
           '& .MuiButton-root': { minHeight: 44, textTransform: 'none' },
         }}
       >
-        <Box aria-live="polite" sx={{ flex: '1 1 0', minWidth: 0 }}>
+        <Box id={hintId} aria-live="polite" sx={{ flex: '1 1 0', minWidth: 0 }}>
           {!e.canWrite ? (
             <Typography variant="body2" color="text.secondary">
               You can read this {e.kind}. Changing it needs the semantic model write permission.

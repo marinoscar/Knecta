@@ -8,13 +8,14 @@
  *
  * Writes (`semantic_models:write` only) send `If-Match` with the model
  * version: Accept and Reject one metric, "Accept all that passed" and
- * "Delete rejected" (each behind `useConfirm` with the count), Edit, and
+ * "Delete rejected" (each behind `useConfirm` with the count), "Add metric"
+ * and Edit (`authoring/MetricEditor`, #625; View YAML opens it on its YAML
+ * tab, read-only without write permission), and
  * "Check again" (#563, `POST /elements/:id/recheck`), which updates the
  * formula, the evidence and the status in place.
  * A 409 for a stale version says so and offers Reload.
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import * as jsYaml from 'js-yaml';
 import {
   Alert,
   Box,
@@ -22,10 +23,6 @@ import {
   Card,
   CardActionArea,
   CardContent,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   Drawer,
   InputAdornment,
   Pagination,
@@ -36,7 +33,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from '@mui/material';
-import { Search as SearchIcon, Functions as MetricIcon } from '@mui/icons-material';
+import { Add as AddIcon, Search as SearchIcon, Functions as MetricIcon } from '@mui/icons-material';
 import {
   bulkElements,
   isStaleVersion,
@@ -51,13 +48,16 @@ import {
   type ModelElement,
   type ReviewStatus,
 } from '../../../services/semanticModelElements';
-import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, YamlCodeEditor, useBreakpoint, useConfirm, type Column } from '../../../ui';
+import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useBreakpoint, useConfirm, type Column } from '../../../ui';
 import { CodeText, decisionMessage, ReviewStatusChip } from './ReviewParts';
 import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
 import { MetricPanel, metricScope } from './MetricPanel';
-import { MetricEditDialog } from './MetricEditDialog';
-import { metricEvidenceText, recheckMessage } from './metricEvidence';
+import { MetricEditor } from '../authoring/MetricEditor';
+import type { SaveOutcome } from '../authoring/saveSequence';
+import type { StoredElement } from '../authoring/storedElement';
+import type { EditorTab } from '../authoring/useElementEditor';
 import { findMetric } from './metricDocument';
+import { metricEvidenceText, recheckMessage } from './metricEvidence';
 import { useElementLink } from './useElementLink';
 
 export type MetricFilter = 'all' | 'needs_review' | 'rejected_by_checks' | 'accepted';
@@ -109,8 +109,8 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
   const [recheckingId, setRecheckingId] = useState<string | null>(null);
   const [writeError, setWriteError] = useState<{ message: string; stale: boolean } | null>(null);
   const [toast, setToast] = useState<{ text: string; severity: 'success' | 'info' | 'warning' } | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [yamlOpen, setYamlOpen] = useState(false);
+  /** The open editor: a stored metric with its fragment, or a new one. */
+  const [editor, setEditor] = useState<{ opened: StoredElement | null; tab: EditorTab } | null>(null);
   const request = useRef(0);
 
   useElementLink({ modelId, kind: 'metric', onFound: setSelected, onMissing: (text) => setToast({ text, severity: 'info' }) });
@@ -149,14 +149,27 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
   }, [modelId, query, reloadKey, modelVersion]);
 
   const afterWrite = useCallback(
-    (message: string) => {
-      setToast({ text: message, severity: 'success' });
+    (message: string, severity: 'success' | 'warning' = 'success') => {
+      setToast({ text: message, severity });
       setWriteError(null);
       setReloadKey((k) => k + 1);
       onChanged();
     },
     [onChanged],
   );
+
+  const editorSaved = (outcome: SaveOutcome) => {
+    setEditor(null);
+    setSelected(outcome.element);
+    afterWrite(outcome.message, outcome.complete ? 'success' : 'warning');
+  };
+
+  const openEditor = (element: ModelElement, tab: EditorTab) => {
+    const fragment = findMetric(document, element.key);
+    if (fragment) setEditor({ opened: { element, fragment }, tab });
+    // The list is newer than the loaded document: a blank editor would replace the metric with nothing
+    else setWriteError({ message: STALE_VERSION_MESSAGE, stale: true });
+  };
 
   const failWrite = (err: unknown) => setWriteError({ message: writeErrorMessage(err), stale: isStaleVersion(err) });
 
@@ -325,9 +338,9 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
       onAccept={() => void decide(selected, 'accepted')}
       onReject={() => void decide(selected, 'rejected')}
       onReopen={() => void decide(selected, 'needs_review')}
-      onEdit={() => setEditing(true)}
+      onEdit={() => openEditor(selected, 'form')}
       onRecheck={() => void recheck(selected)}
-      onViewYaml={() => setYamlOpen(true)}
+      onViewYaml={() => openEditor(selected, 'yaml')}
       onClose={() => setSelected(null)}
       proposalSlot={
         <ProposalNotice modelId={modelId} element={selected} modelVersion={modelVersion} canWrite={canWrite} onResolved={afterWrite} onReload={onReload} />
@@ -337,11 +350,7 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
 
   const items = data?.items ?? [];
   const searching = q.length > 0 || filter !== 'all';
-  const selectedYaml = useMemo(() => {
-    if (!yamlOpen || !selected) return '';
-    const fragment = findMetric(document, selected.key);
-    return fragment ? jsYaml.dump(fragment, { indent: 2, lineWidth: 120, noRefs: true }) : '';
-  }, [yamlOpen, selected, document]);
+  const addMetric = () => setEditor({ opened: null, tab: 'form' });
 
   return (
     <Box>
@@ -387,6 +396,9 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
             </Button>
             <Button variant="outlined" color="error" onClick={() => void deleteRejected()} disabled={busy || recheckingId !== null || (counts?.rejected ?? 0) === 0}>
               Delete rejected
+            </Button>
+            <Button variant="outlined" startIcon={<AddIcon aria-hidden />} onClick={addMetric} disabled={busy || recheckingId !== null}>
+              Add metric
             </Button>
           </Box>
         )}
@@ -438,6 +450,7 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
               Icon={MetricIcon}
               title={searching ? 'No metrics match' : 'This model has no metrics'}
               body={searching ? 'Try another filter or search.' : 'Metrics appear here when the model is generated or a person adds them.'}
+              action={canWrite && !searching ? { key: 'add', label: 'Add metric', Icon: AddIcon, onClick: addMetric } : undefined}
             />
           ) : (
             <Paper variant="outlined" sx={{ overflow: 'hidden', border: isDesktop ? undefined : 0, bgcolor: isDesktop ? undefined : 'transparent' }}>
@@ -486,43 +499,20 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
         </Drawer>
       )}
 
-      {editing && selected && (
-        <MetricEditDialog
-          open={editing}
+      {editor && (
+        <MetricEditor
+          key={editor.opened?.element.id ?? 'new'}
           modelId={modelId}
           document={document}
           modelVersion={modelVersion}
-          metricKey={selected.key}
-          metricName={selected.name}
-          onClose={() => setEditing(false)}
-          onSaved={() => {
-            setEditing(false);
-            afterWrite(`${selected.name} saved`);
-          }}
-          onReload={() => {
-            setEditing(false);
-            onReload();
-          }}
+          opened={editor.opened}
+          canWrite={canWrite}
+          initialTab={editor.tab}
+          onSaved={editorSaved}
+          onClose={() => setEditor(null)}
+          onReload={onReload}
         />
       )}
-
-      <Dialog open={yamlOpen && selected !== null} onClose={() => setYamlOpen(false)} fullWidth maxWidth="sm" fullScreen={isPhone} aria-labelledby="metric-yaml-title">
-        <DialogTitle id="metric-yaml-title" sx={{ overflowWrap: 'anywhere' }}>
-          {selected?.name} in YAML
-        </DialogTitle>
-        <DialogContent>
-          {selectedYaml ? (
-            <YamlCodeEditor value={selectedYaml} readOnly height="320px" aria-label={`YAML of ${selected?.name ?? 'the metric'}`} />
-          ) : (
-            <Typography color="text.secondary">This metric is not in the model document.</Typography>
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setYamlOpen(false)} sx={{ minHeight: 44 }}>
-            Close
-          </Button>
-        </DialogActions>
-      </Dialog>
 
       <Snackbar open={toast !== null} autoHideDuration={5000} onClose={() => setToast(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
         <Alert severity={toast?.severity ?? 'success'} onClose={() => setToast(null)} sx={{ width: '100%' }}>

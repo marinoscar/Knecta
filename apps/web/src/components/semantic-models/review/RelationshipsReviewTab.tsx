@@ -491,7 +491,7 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
           modelVersion={modelVersion}
           document={document}
           element={editing.element}
-          initialFragment={editing.element ? findRelationship(document, editing.element.key) ?? editing.fragment : undefined}
+          initialFragment={editing.fragment}
           canWrite={canWrite}
           onClose={() => setEditing(null)}
           onSaved={afterEditor}

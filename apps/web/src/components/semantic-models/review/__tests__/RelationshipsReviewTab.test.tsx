@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -367,6 +368,42 @@ describe('RelationshipsReviewTab', () => {
     expect(await screen.findByText('orders_to_stores saved')).toBeInTheDocument();
   });
 
+  it('after a stale save, Reload shows a relationship renamed elsewhere as it is now, and does not undo the rename', async () => {
+    const user = userEvent.setup();
+    const renamed = { ...DOCUMENT.semantic_model[0].relationships[0], name: 'sales_by_store', ai_context: 'Theirs' };
+    const { name: _name, summary: _summary, ...row } = stores;
+    const sent: { name: string; ifMatch: string | null }[] = [];
+    server.use(
+      http.get('*/api/semantic-models/:id/elements/r-2', () => HttpResponse.json({ data: { ...row, key: 'sales_by_store', fragment: renamed, regeneratedProposal: null, modelVersion: 8 } })),
+      http.put('*/api/semantic-models/:id/elements/r-2', async ({ request }) => {
+        const body = (await request.json()) as { fragment: { name: string } };
+        sent.push({ name: body.fragment.name, ifMatch: request.headers.get('if-match') });
+        return HttpResponse.json({ code: 'MODEL_VERSION_STALE', message: 'stale' }, { status: 409 });
+      }),
+    );
+    const latest = { ...DOCUMENT, semantic_model: [{ ...DOCUMENT.semantic_model[0], relationships: [renamed] }] };
+    function Page() {
+      const [version, setVersion] = useState(VERSION);
+      return (
+        <RelationshipsReviewTab modelId={MODEL} document={version === VERSION ? DOCUMENT : latest} modelVersion={version} counts={COUNTS} canWrite onChanged={vi.fn()} onReload={() => setVersion(8)} />
+      );
+    }
+    render(<Page />);
+    await user.click(await screen.findByText('orders.store_code → stores.code'));
+    await user.click(within(await screen.findByRole('complementary')).getByRole('button', { name: 'Edit' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit orders_to_stores' });
+    const description = () => within(dialog).getByRole('textbox', { name: /Description/ });
+    await user.type(description(), '!');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await user.click(await within(dialog).findByRole('button', { name: 'Reload' }));
+    await waitFor(() => expect(description()).toHaveValue('Theirs'));
+    expect(screen.getByRole('dialog', { name: 'Edit sales_by_store' })).toBe(dialog);
+    await user.type(description(), '!');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual({ name: 'sales_by_store', ifMatch: '"8"' });
+  });
+
   it('asks before "Accept all proven" with the count from the API', async () => {
     const user = userEvent.setup();
     serveList(ALL, 3);
@@ -439,5 +476,47 @@ describe('relationship words', () => {
     expect(new Set(Object.values(ORIGIN_LABEL)).size).toBe(Object.keys(ORIGIN_LABEL).length);
     expect(proofSentence({ checkStatus: 'failed', reasonCode: 'join_empty', evidence: {} })).toBe('Join returned no rows');
     expect(proofSentence({ checkStatus: 'inconclusive', reasonCode: 'timeout', evidence: {} })).toBe('Not proven: the warehouse did not answer in time');
+  });
+});
+
+describe('RelationshipsReviewTab: Add relationship (#624)', () => {
+  beforeEach(() => serveList());
+
+  it('is offered to writers only', async () => {
+    renderTab({ canWrite: false });
+    await screen.findByText('orders.store_code → stores.code');
+    expect(screen.queryByRole('button', { name: 'Add relationship' })).not.toBeInTheDocument();
+  });
+
+  it('adds one by hand, and keeps a warning when its check could not be stored', async () => {
+    const user = userEvent.setup();
+    let body: any = null;
+    server.use(
+      http.post('*/api/semantic-models/:id/elements', async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ data: { modelVersion: VERSION + 1, element: rel({ id: 'r-9', name: 'customers_to_stores_2', checkStatus: 'not_checked' }) } });
+      }),
+      http.post('*/api/semantic-models/:id/elements/:elementId/recheck', () =>
+        HttpResponse.json({ code: 'MODEL_VERSION_STALE', message: 'stale' }, { status: 409 }),
+      ),
+    );
+    const { onChanged } = renderTab();
+    await screen.findByText('orders.store_code → stores.code');
+    await user.click(screen.getByRole('button', { name: 'Add relationship' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New relationship' });
+    for (const [box, option] of [
+      [/From dataset/, 'customers'],
+      [/To dataset/, 'stores'],
+      [/Column of customers/, 'region_id'],
+      [/Column of stores/, 'region_id'],
+    ] as const) {
+      await user.click(within(dialog).getByRole('combobox', { name: box }));
+      await user.click(within(await screen.findByRole('listbox')).getByRole('option', { name: option }));
+    }
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/was saved\. The check result of customers_to_stores_2 could not be stored/)).toBeInTheDocument();
+    expect(body).toMatchObject({ kind: 'relationship', fragment: { from: 'customers', to: 'stores' } });
+    expect(onChanged).toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'New relationship' })).not.toBeInTheDocument();
   });
 });

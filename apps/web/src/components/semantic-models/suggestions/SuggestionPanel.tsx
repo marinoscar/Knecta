@@ -445,6 +445,8 @@ export function SuggestionPanel({
           anchor="bottom"
           open
           onClose={onClose}
+          // The editors are dialogs: at the drawer's own layer it would open behind them
+          sx={{ zIndex: 'modal' }}
           PaperProps={{
             'aria-label': title,
             sx: { maxHeight: '88vh', borderTopLeftRadius: 16, borderTopRightRadius: 16, display: 'flex', flexDirection: 'column' },

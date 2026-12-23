@@ -7,6 +7,10 @@
  * - The draft is based on the model version of the moment it was opened; a
  *   newer version in the props does not slip into `If-Match`. After a 409 the
  *   person reloads, and then keeps the draft or takes the stored element.
+ * - Reload reads a stored element again by its id (`readStoredElement`): row,
+ *   fragment and version from one answer. The `element` and `initialFragment`
+ *   props are read when the editor opens, never on a newer version: a caller
+ *   that looks them up by name would miss a rename made elsewhere.
  * - Mount it when the editor opens and unmount it when it closes (give it a
  *   `key` per element): the state starts at mount.
  */
@@ -18,6 +22,7 @@ import { isStaleVersion, writeErrorMessage, type CheckStatus, type ElementKind, 
 import { checkElement, checkErrorMessage, createElement, replaceElement, type CheckElementResult, type Fragment, type FragmentProblem } from '../../../services/semanticModelAuthoring';
 import { useConfirm } from '../../../ui';
 import { problemsAt, refusedResult, yamlProblems } from './draftProblems';
+import { readStoredElement, renameInYaml, type StoredElement, type StoredRead } from './storedElement';
 import { runSaveSequence, type SaveOutcome, type SaveStep, type WrittenElements } from './saveSequence';
 
 export type EditorTab = 'form' | 'yaml';
@@ -28,15 +33,21 @@ export interface ElementEditorOptions<R extends CheckElementResult = CheckElemen
   /** The version of the loaded model. */
   modelVersion: number;
   kind: ElementKind;
-  /** The stored element being edited; null for a new one. */
+  /** The stored element being edited; null for a new one. Read when the editor opens: use `editor.element` afterwards. */
   element: ModelElement | null;
-  /** What the draft starts from: the stored fragment, or a prefilled new one. */
+  /** What the draft starts from: the stored fragment, or a prefilled new one. Read when the editor opens. */
   initialFragment: Fragment;
   canWrite: boolean;
   /** Names the draft in messages while it has no name ("the new relationship"). */
   fallbackName: string;
-  /** What is still missing before the draft can be saved, in a sentence; null when nothing. */
-  missing?: (fragment: Fragment) => string | null;
+  /** What is still missing before the draft can be saved, in a sentence; null when nothing. `stored`: see `editor.stored`. */
+  missing?: (fragment: Fragment, stored: StoredElement | null) => string | null;
+  /**
+   * The draft as it is checked and stored (a formula without the spaces around
+   * it). The form keeps what was typed; a draft that differs from the stored
+   * element only by this is not a change. Pure, and the same function on every render.
+   */
+  prepare?: (fragment: Fragment) => Fragment;
   /** The dataset of a new field. */
   dataset?: string;
   /** With a relationship: a dataset that is not stored yet, used as one side. */
@@ -50,8 +61,12 @@ export interface ElementEditorOptions<R extends CheckElementResult = CheckElemen
   runCheck?: (fragment: Fragment, options: { run: boolean; modelVersion: number }) => Promise<R>;
   /** Replaces the default create or replace (a dataset sent with its relationships). */
   write?: (fragment: Fragment, modelVersion: number) => Promise<WrittenElements>;
-  /** Runs before the write (a rename's dry run and confirmation); false stops the save. A thrown error is shown. */
-  beforeSave?: (fragment: Fragment, modelVersion: number) => Promise<boolean>;
+  /**
+   * Runs before the write (a rename's dry run and confirmation); false stops
+   * the save. A thrown error is shown. Compare names with `stored`, which is
+   * what the save replaces, not with the element the editor opened on.
+   */
+  beforeSave?: (fragment: Fragment, modelVersion: number, stored: StoredElement | null) => Promise<boolean>;
   /** Passed to `runSaveSequence`. */
   acceptIds?: (written: WrittenElements) => string[];
   /**
@@ -62,18 +77,21 @@ export interface ElementEditorOptions<R extends CheckElementResult = CheckElemen
   /** The element is stored. `outcome.complete` false: show `outcome.message` as a warning. Close the editor. */
   onSaved: (outcome: SaveOutcome) => void;
   onClose: () => void;
-  /** Load the latest model; the new `modelVersion` and `initialFragment` arrive as props. */
+  /** Load the latest model; the new `modelVersion` arrives as a prop. The editor reads its own element. */
   onReload: () => void;
 }
 
 export interface ElementEditor<R extends CheckElementResult = CheckElementResult> {
   kind: ElementKind;
+  /** The row the draft replaces, as last read; null for a new element. */
   element: ModelElement | null;
+  /** That row with its fragment: what a save replaces, under its current name. */
+  stored: StoredElement | null;
   isNew: boolean;
   /** The name in the draft, or the fallback. */
   name: string;
   canWrite: boolean;
-  /** The form takes no input: no permission, or a save is under way. */
+  /** The form takes no input: no permission, a save or a reload is under way, or the element is gone. */
   readOnly: boolean;
 
   fragment: Fragment;
@@ -125,6 +143,12 @@ export interface ElementEditor<R extends CheckElementResult = CheckElementResult
   error: string | null;
   clearError: () => void;
   stale: boolean;
+  /** Waiting for the latest model and the stored element. */
+  reloading: boolean;
+  /** Why the stored element cannot be saved any more (rejected, removed), found on a reload. */
+  gone: string | null;
+  /** Someone else renamed the element, and the draft was kept: what a save does to the name. */
+  renamed: string | null;
   /** After a stale version: load the latest model, then keep this draft or start from what is stored. */
   reload: (keepDraft: boolean) => void;
   /** Close, asking first when there are unsaved changes. */
@@ -140,12 +164,14 @@ function saveErrorMessage(err: unknown): string {
 }
 
 export function useElementEditor<R extends CheckElementResult = CheckElementResult>(options: ElementEditorOptions<R>): ElementEditor<R> {
-  const { element, canWrite, kind, modelId, modelVersion, initialFragment } = options;
+  const { canWrite, kind, modelId, modelVersion, initialFragment, prepare } = options;
   const confirm = useConfirm();
   const opts = useRef(options);
   opts.current = options;
 
-  const [base, setBase] = useState({ version: modelVersion, fragment: initialFragment });
+  const [base, setBase] = useState({ version: modelVersion, fragment: initialFragment, element: options.element });
+  const { element } = base;
+  const stored = useMemo(() => (base.element ? { element: base.element, fragment: base.fragment } : null), [base]);
   const [fragment, setFragment] = useState<Fragment>(initialFragment);
   const [tab, setTab] = useState<EditorTab>('form');
   // The text as typed, so comments and layout survive a look at the form; null: written from the fragment
@@ -162,6 +188,8 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const [rebase, setRebase] = useState<'keep' | 'discard' | null>(null);
+  const [gone, setGone] = useState<string | null>(null);
+  const [renamedElsewhere, setRenamedElsewhere] = useState<{ from: string; to: string } | null>(null);
   /** Raised by every change: an answer for an older draft is dropped. */
   const revision = useRef(0);
   useEffect(
@@ -173,8 +201,11 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
 
   const isNew = element === null;
   const name = typeof fragment.name === 'string' && fragment.name.trim() !== '' ? fragment.name : options.fallbackName;
-  const dirty = useMemo(() => touched || yamlInvalid || JSON.stringify(fragment) !== JSON.stringify(base.fragment), [touched, yamlInvalid, fragment, base.fragment]);
-  const missing = options.missing?.(fragment) ?? null;
+  /** What a check and a save send. */
+  const prepared = useMemo(() => (prepare ? prepare(fragment) : fragment), [prepare, fragment]);
+  const unchanged = useMemo(() => JSON.stringify(prepare ? prepare(base.fragment) : base.fragment), [prepare, base.fragment]);
+  const dirty = useMemo(() => touched || yamlInvalid || JSON.stringify(prepared) !== unchanged, [touched, yamlInvalid, prepared, unchanged]);
+  const missing = options.missing?.(fragment, stored) ?? null;
 
   /** What every change of the draft does. */
   const changed = useCallback(() => {
@@ -217,21 +248,76 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
     setTouched(true);
   }, [changed]);
 
-  // The latest model arrived after a stale answer
-  useEffect(() => {
-    if (!rebase || modelVersion === base.version) return;
-    setBase((b) => ({ version: modelVersion, fragment: opts.current.element ? opts.current.initialFragment : b.fragment }));
-    if (rebase === 'discard') {
-      replaceDraft(opts.current.initialFragment);
-      setAiDrafted(false);
-      setTouched(false);
-    } else changed();
+  /** The stored element was read again: go on from it, with the draft or without. */
+  const onStored = (read: StoredRead, keepDraft: boolean) => {
     setStale(false);
     setRebase(null);
-  }, [rebase, modelVersion, base.version, replaceDraft, changed]);
+    if (!read.found) {
+      // The draft stays on the screen, to be read or copied, but there is nothing to save it over
+      changed();
+      setGone(read.reason);
+      if (read.element) setBase((b) => ({ ...b, element: read.element }));
+      return;
+    }
+    const from = base.fragment.name;
+    const to = read.stored.fragment.name;
+    setBase({ version: read.version, ...read.stored });
+    if (!keepDraft) {
+      replaceDraft(read.stored.fragment);
+      setAiDrafted(false);
+      setTouched(false);
+      setRenamedElsewhere(null);
+      return;
+    }
+    changed();
+    if (typeof from !== 'string' || typeof to !== 'string' || from === to) return;
+    setRenamedElsewhere({ from, to });
+    // A name the person did not touch follows the rename; a name they chose is theirs, and `renamed` says so
+    if (fragment.name !== from) return;
+    setFragment((f) => ({ ...f, name: to }));
+    if (yamlText === null) setYamlKey((k) => k + 1);
+    else {
+      const text = renameInYaml(yamlText, from, to);
+      // Unreadable text is never thrown away; `renamed` follows the name it ends up with
+      if (text !== null || !yamlInvalid) {
+        setYamlText(text);
+        setYamlKey((k) => k + 1);
+      }
+    }
+  };
+  const arrived = useRef(onStored);
+  arrived.current = onStored;
+
+  // The latest model arrived after a stale answer
+  useEffect(() => {
+    if (!rebase || modelVersion === base.version) return undefined;
+    if (!base.element) {
+      setBase((b) => ({ ...b, version: modelVersion }));
+      changed();
+      setStale(false);
+      setRebase(null);
+      return undefined;
+    }
+    let live = true;
+    readStoredElement(modelId, base.element)
+      .then((read) => {
+        if (live) arrived.current(read, rebase === 'keep');
+      })
+      .catch((err) => {
+        if (!live) return;
+        // Without the stored element there is no safe base: stay stale, and offer the reload again
+        setError(`The stored ${kind} could not be read, so nothing was loaded. ${err instanceof Error ? err.message : ''}`.trim());
+        setStale(true);
+        setRebase(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [rebase, modelVersion, modelId, kind, base.version, base.element, changed]);
 
   const reload = useCallback((keepDraft: boolean) => {
     setRebase(keepDraft ? 'keep' : 'discard');
+    setError(null);
     opts.current.onReload();
   }, []);
 
@@ -253,14 +339,14 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
           kind,
           fragment: draft,
           run,
-          ...(o.element ? { elementId: o.element.id } : {}),
+          ...(base.element ? { elementId: base.element.id } : {}),
           ...(o.dataset ? { dataset: o.dataset } : {}),
           ...(o.datasetFragment ? { datasetFragment: o.datasetFragment } : {}),
         },
         base.version,
       );
     },
-    [modelId, kind, base.version],
+    [modelId, kind, base.version, base.element],
   );
 
   const onYamlChange = useCallback(
@@ -282,13 +368,14 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
     async (document: Fragment) => {
       const mine = revision.current;
       try {
-        const r = await runCheck(document, false);
+        const r = await runCheck(prepare ? prepare(document) : document, false);
         // A full check of the same draft says more: keep it
         if (mine === revision.current) setResult((cur) => cur ?? r);
         return { valid: r.valid, problems: yamlProblems(r, opts.current.fallbackName) };
       } catch (err) {
         if (isStaleVersion(err)) {
-          setStale(true);
+          // A late answer for the version before a reload says nothing about this one
+          if (mine === revision.current) setStale(true);
           return { valid: true, problems: [] };
         }
         throw new Error(checkErrorMessage(err));
@@ -296,7 +383,7 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
         if (mine === revision.current) setYamlPending(false);
       }
     },
-    [runCheck],
+    [runCheck, prepare],
   );
 
   const switchTab = async (next: EditorTab) => {
@@ -323,14 +410,15 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
     else setError(checkErrorMessage(err));
   };
 
-  const canCheck = canWrite && busy === null && !stale && !yamlInvalid;
+  const blocked = stale || gone !== null || rebase !== null;
+  const canCheck = canWrite && busy === null && !blocked && !yamlInvalid;
   const check = async () => {
     if (!canCheck) return;
     const mine = revision.current;
     setBusy('check');
     setError(null);
     try {
-      const r = await runCheck(fragment, true);
+      const r = await runCheck(prepared, true);
       if (mine !== revision.current) return;
       setResult(r);
       setCheckedAt(new Date());
@@ -343,7 +431,7 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
   };
 
   const invalid = result !== null && !result.valid;
-  const ready = canWrite && busy === null && !stale && !yamlInvalid && !yamlPending && missing === null && !invalid;
+  const ready = canWrite && busy === null && !blocked && !yamlInvalid && !yamlPending && missing === null && !invalid;
   const canSave = ready && (isNew || dirty);
   const canAccept = ready && result?.check?.status === 'passed' && (dirty || element?.reviewStatus !== 'accepted');
 
@@ -353,14 +441,14 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
     setBusy(accept ? 'accept' : 'save');
     setError(null);
     const write = async (version: number): Promise<WrittenElements> => {
-      if (o.write) return o.write(fragment, version);
-      if (o.element) return replaceElement(modelId, o.element.id, { fragment }, version);
-      return createElement(modelId, { kind, fragment, ...(o.dataset ? { dataset: o.dataset } : {}) }, version);
+      if (o.write) return o.write(prepared, version);
+      if (element) return replaceElement(modelId, element.id, { fragment: prepared }, version);
+      return createElement(modelId, { kind, fragment: prepared, ...(o.dataset ? { dataset: o.dataset } : {}) }, version);
     };
     const writes = isNew || dirty;
     let outcome: SaveOutcome;
     try {
-      if (writes && o.beforeSave && !(await o.beforeSave(fragment, base.version))) {
+      if (writes && o.beforeSave && !(await o.beforeSave(prepared, base.version, stored))) {
         setBusy(null);
         return;
       }
@@ -368,7 +456,7 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
         modelId,
         modelVersion: base.version,
         ...(writes ? { write } : {}),
-        ...(o.element ? { element: o.element } : {}),
+        ...(element ? { element } : {}),
         accept,
         ...(o.acceptIds ? { acceptIds: o.acceptIds } : {}),
         onStep: setStep,
@@ -410,15 +498,21 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
     return found.length > 0 ? { error: true, helperText: found.map((p) => p.message).join(' ') } : { error: false, helperText };
   };
   const shownYamlProblems = useMemo(() => (result ? yamlProblems(result, name) : []), [result, name]);
+  const renamed = renamedElsewhere
+    ? `This ${kind} was renamed from ${renamedElsewhere.from} to ${renamedElsewhere.to} in the meantime. ${
+        fragment.name === renamedElsewhere.to ? 'Your draft uses the new name.' : `Your draft names it ${name}, so saving renames it again.`
+      }`
+    : null;
   const text = useMemo(() => yamlText ?? dumpFragment(fragment), [yamlText, fragment]);
 
   return {
     kind,
     element,
+    stored,
     isNew,
     name,
     canWrite,
-    readOnly: !canWrite || busy === 'save' || busy === 'accept',
+    readOnly: !canWrite || busy === 'save' || busy === 'accept' || rebase === 'discard' || gone !== null,
     fragment,
     update,
     applyAiDraft,
@@ -445,11 +539,14 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
     save,
     applyLabel: options.apply?.label ?? null,
     apply: () => {
-      if (ready) opts.current.apply?.onApply(fragment, checkedAt ? (result as R) : null);
+      if (ready) opts.current.apply?.onApply(prepared, checkedAt ? (result as R) : null);
     },
     error,
     clearError: () => setError(null),
     stale,
+    reloading: rebase !== null,
+    gone,
+    renamed,
     reload,
     requestClose,
   };
