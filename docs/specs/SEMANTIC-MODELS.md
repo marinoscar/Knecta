@@ -2776,7 +2776,7 @@ File: `apps/web/src/pages/NewSemanticModelPage.tsx` (the permission gate, `seman
 
 **Purpose:** create a semantic model from tables of one or several connections, data imports included. There is no source, database or schema step. The state of step 1 is kept while moving between the steps.
 
-> A run over more than one source (a connection and database) is created, but it fails with `MULTI_SOURCE_NOT_SUPPORTED` until #644 (see [Sources of a model](#sources-of-a-model-638)). This also applies to two databases of one connection. The wizard does not block it.
+A run over more than one source (a connection and database, so also two databases of one connection) produces one model, with each table read on its own connection; see [Generation over several sources](#generation-over-several-sources-644).
 
 #### Step 1: Choose tables
 
