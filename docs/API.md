@@ -3030,7 +3030,7 @@ All routes are under `/ontologies/{id}/doctor`. Responses use the usual `{ data 
   "nextQuickAt": "2026-12-24T06:00:00.000Z", "nextFullAt": null
 }
 ```
-The four switches belong to the ontology. The times are the system settings `ontologyDoctor.schedule` (UTC, weekday 0 is Sunday). `nextQuickAt` and `nextFullAt` are `null` when that check-up is not scheduled; for one that is due now they are the next tick of the scheduler (every 15 minutes). `onChangeEnabled` runs a quick check-up after a change of the semantic model or a rebuild. `emailAvailable` is `false`: no email is sent yet. 404 ontology not found.
+The four switches belong to the ontology. The times are the system settings `ontologyDoctor.schedule` (UTC, weekday 0 is Sunday). `nextQuickAt` and `nextFullAt` are `null` when that check-up is not scheduled; for one that is due now they are the next tick of the scheduler (every 15 minutes). `onChangeEnabled` runs a quick check-up after a change of the semantic model or a rebuild. `emailEnabled` emails every active administrator when a scheduled or triggered check-up has a new breaking finding. `emailAvailable` says whether the deployment can send an email; it is `false` while no email channel is enabled, and `emailEnabled` then has no effect. 404 ontology not found.
 
 #### PUT /ontologies/{id}/doctor/schedule
 **Permission:** `ontologies:write`. Audited `ontology.doctor_schedule_changed` when a switch changed.
@@ -4062,7 +4062,7 @@ Everything the home page shows, in one request. **Any signed-in user** (JWT or p
 | `state` | none | - |
 | `ontologies` | `data_agent:read` and `ontologies:read` | `null` |
 | `recentChats` | `data_agent:read` | `null` |
-| `attention` | per kind, see below | `[]` when the caller can fix no kind |
+| `attention` | per kind, see below | `[]` when the caller holds none of the permissions |
 | `counts.connections` | `connections:read` | `null` |
 | `counts.semanticModels` | `semantic_models:read` | `null` |
 | `counts.ontologies` | `ontologies:read` | `null` |
@@ -4071,17 +4071,18 @@ Everything the home page shows, in one request. **Any signed-in user** (JWT or p
 
 ##### Attention kinds
 
-Each kind is returned only to a caller holding the permission that can fix it, so a Viewer gets `[]`.
+Each kind is returned only to a caller holding its permission. That is the permission that can fix it, except for `ontology_needs_treatment`, which everyone who can open the ontology sees; it is the only kind a Viewer gets.
 
 | kind | severity | When | Permission |
 |------|----------|------|------------|
 | `no_llm_provider` | `error` | No enabled LLM provider | `llm_providers:write` |
 | `semantic_model_run_failed` | `error` | The latest run of a semantic model is `failed`, and it started within the last 7 days | `semantic_models:generate` |
 | `ontology_failed` | `error` | An ontology has status `failed` | `ontologies:write` |
-| `ontology_out_of_date` | `warning` | A ready ontology is out of date (as `outOfDate` above) | `ontologies:write` |
+| `ontology_needs_treatment` | `error` | The latest completed [check-up](#ontology-doctor) of a ready ontology has the verdict `needs_treatment`, acknowledged findings left out. Not while `ontologyDoctor.enabled` is off | `ontologies:read` |
+| `ontology_out_of_date` | `warning` | A ready ontology is out of date (as `outOfDate` above). Not returned beside `ontology_needs_treatment` for the same ontology | `ontologies:write` |
 | `draft_concepts` | `info` | An ontology has business concepts in review status `draft` | `ontologies:write` |
 
-Item fields: `kind`, `severity`, `entityId` (the semantic model or ontology to fix), `entityName`, `at` (when it happened or last changed) and `count`. `entityId`, `entityName`, `at` and `count` are nullable: `no_llm_provider` has no entity, so all four are `null`; `count` is set only for `draft_concepts` (the number of draft concepts) and is `null` for every other kind.
+Item fields: `kind`, `severity`, `entityId` (the semantic model or ontology to fix), `entityName`, `at` (when it happened or last changed) and `count`. `entityId`, `entityName`, `at` and `count` are nullable: `no_llm_provider` has no entity, so all four are `null`; `count` is set for `draft_concepts` (the number of draft concepts) and `ontology_needs_treatment` (the number of open breaking findings; `at` is when that check-up ended), and is `null` for every other kind.
 
 ##### lastAnswer
 
