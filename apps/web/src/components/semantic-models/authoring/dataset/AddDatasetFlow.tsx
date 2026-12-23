@@ -11,7 +11,6 @@ import { datasetFromTable, tablesErrorMessage } from '../../../../services/seman
 import { ErrorBanner, ListSkeleton, useBreakpoint } from '../../../../ui';
 import type { SaveOutcome } from '../saveSequence';
 import { DatasetEditor, type TableDraft } from './DatasetEditor';
-import { emptyDataset } from './datasetDraft';
 import type { ModelSource } from './modelSource';
 import { TablePicker } from './TablePicker';
 
@@ -44,8 +43,8 @@ export function AddDatasetFlow({ modelId, modelVersion, document, modelName, sou
         modelVersion={modelVersion}
         document={document}
         source={source}
-        element={null}
-        initialFragment={step.draft?.fragment ?? emptyDataset()}
+        opened={null}
+        initialFragment={step.draft?.fragment}
         fromTable={step.draft ?? undefined}
         canWrite
         onSaved={onSaved}

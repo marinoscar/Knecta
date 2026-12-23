@@ -12,10 +12,13 @@
  * (`PUT` on the field, the only place it is renamed), the removal of one (the
  * review action "reject") and its relationships. Each write makes a new model
  * version, so the dataset must have no unsaved edits, and is loaded again.
+ *
+ * Everything shown of a stored dataset comes from `editor.element` and
+ * `editor.stored`: a reload can bring another name and other fields.
  */
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Alert, Box, Button, Typography } from '@mui/material';
-import { isStaleVersion, reviewElement, writeErrorMessage, type ModelElement } from '../../../../services/semanticModelElements';
+import { STALE_VERSION_MESSAGE, isStaleVersion, reviewElement, writeErrorMessage, type ModelElement } from '../../../../services/semanticModelElements';
 import {
   MAX_DATASET_RELATIONSHIPS,
   createElement,
@@ -28,12 +31,13 @@ import { ElementEditorDialog } from '../ElementEditorDialog';
 import { RelationshipEditor } from '../RelationshipEditor';
 import { newRelationshipFragment } from '../relationshipFragment';
 import type { SaveOutcome } from '../saveSequence';
+import type { StoredElement } from '../storedElement';
 import { useAiAvailable, useAiDraft } from '../useAiDraft';
 import { useElementEditor } from '../useElementEditor';
 import { AddColumnsDialog } from './AddColumnsDialog';
 import { DatasetCheckView } from './DatasetCheckView';
 import { DatasetForm } from './DatasetForm';
-import { addFields, datasetMissing, fieldNames, fieldsOf, nameOf, removeFieldAt, replaceFieldAt } from './datasetDraft';
+import { addFields, datasetMissing, emptyDataset, fieldNames, fieldsOf, nameOf, removeFieldAt, replaceFieldAt } from './datasetDraft';
 import {
   checkDataset,
   draftRelationship,
@@ -63,10 +67,10 @@ export interface DatasetEditorProps {
   document: Record<string, unknown> | null;
   /** Null when the connection is gone: the columns of a table cannot be read then. */
   source: ModelSource | null;
-  /** The stored dataset; null for a new one. */
-  element: ModelElement | null;
-  /** The stored fragment, the draft of a table, or `emptyDataset()`. Read once. */
-  initialFragment: Fragment;
+  /** The stored dataset and its fragment; null for a new one. Read when the editor opens. */
+  opened: StoredElement | null;
+  /** What a new dataset starts from (the draft of a table); default empty. Read when the editor opens. */
+  initialFragment?: Fragment;
   fromTable?: TableDraft;
   canWrite: boolean;
   onSaved: (outcome: SaveOutcome) => void;
@@ -78,9 +82,9 @@ const count = (n: number, one: string, many: string) => `${n.toLocaleString('en-
 
 /** What is open on top of the dataset. `stored`: a field or relationship the model has, saved by its own editor. */
 type Open =
-  | { kind: 'field'; index: number | null; stored: ModelElement | null }
+  | { kind: 'field'; index: number | null; stored: StoredElement | null }
   | { kind: 'columns' }
-  | { kind: 'relationship'; row: DraftRelationship | null; stored: ModelElement | null }
+  | { kind: 'relationship'; row: DraftRelationship | null; stored: StoredElement | null }
   | null;
 
 /** A field and a relationship are written on their own, and a write takes the whole dataset's draft along: save that first. */
@@ -93,40 +97,37 @@ function storedFieldGone(fragment: Fragment, stored: string[]): string | null {
   return gone === undefined ? null : `The stored field ${gone} is missing from the draft. Put it back: rename or remove it with its own buttons in the Fields list.`;
 }
 
-/** The stored fragment of a field, from the loaded model. */
-const storedFragment = (dataset: Fragment, name: string): Fragment => fieldsOf(dataset).find((f) => nameOf(f) === name) ?? { name };
-
-export function DatasetEditor({ modelId, modelVersion, document, source, element, initialFragment, fromTable, canWrite, onSaved, onClose, onReload }: DatasetEditorProps) {
+export function DatasetEditor({ modelId, modelVersion, document, source, opened, initialFragment: newFragment, fromTable, canWrite, onSaved, onClose, onReload }: DatasetEditorProps) {
   const confirm = useConfirm();
+  const [initialFragment] = useState<Fragment>(() => opened?.fragment ?? newFragment ?? emptyDataset());
   const [rows, setRows] = useState<DraftRelationship[]>(() =>
     fromTable ? foreignKeyRows(fromTable.relationships.map((r) => r.fragment), nameOf(initialFragment)) : [],
   );
   const [open, setOpen] = useState<Open>(null);
   const [compact, setCompact] = useState(false);
-  const [notice, setNotice] = useState<{ text: string; severity: 'info' | 'success' | 'warning' | 'error' } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; severity: 'info' | 'success' | 'warning' | 'error'; reload?: boolean } | null>(null);
   /** The model version a write of a field or relationship made; until it is loaded the form shows the one before. */
   const [awaited, setAwaited] = useState(0);
   const loading = modelVersion < awaited;
   /** The row of a stored field is being asked for, or the field is being rejected. */
   const [fieldBusy, setFieldBusy] = useState(false);
-  const storedFields = useMemo(() => (element ? fieldNames(initialFragment) : []), [element, initialFragment]);
   const ticked = rows.filter((r) => r.ticked);
 
   const editor = useElementEditor<DatasetCheckResult>({
     modelId,
     modelVersion,
     kind: 'dataset',
-    element,
+    element: opened?.element ?? null,
     initialFragment,
     canWrite,
     fallbackName: 'the new dataset',
-    missing: (f) =>
+    missing: (f, stored) =>
       datasetMissing(f) ??
-      storedFieldGone(f, storedFields) ??
+      storedFieldGone(f, stored ? fieldNames(stored.fragment) : []) ??
       (ticked.length > MAX_DATASET_RELATIONSHIPS ? `One save takes at most ${MAX_DATASET_RELATIONSHIPS} relationships. Untick some to save.` : null),
-    ...(element
+    ...(opened
       ? {
-          beforeSave: (f: Fragment, version: number) => confirmRename(confirm, modelId, element, f, version),
+          beforeSave: (f: Fragment, version: number, stored: StoredElement | null) => confirmRename(confirm, modelId, stored?.element ?? opened.element, f, version),
         }
       : {
           runCheck: (f: Fragment, o: { run: boolean; modelVersion: number }) => checkDataset(modelId, f, rows, o),
@@ -139,7 +140,9 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
     onClose,
     onReload,
   });
-  const { fragment } = editor;
+  // A reload can bring another row and fragment: a new name, status or list of fields
+  const { fragment, element, stored } = editor;
+  const storedFields = useMemo(() => (stored ? fieldNames(stored.fragment) : []), [stored]);
   const name = nameOf(fragment);
   const result = editor.result as DatasetCheckResult | null;
 
@@ -206,6 +209,9 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
     } else setNotice({ text: writeErrorMessage(err), severity: 'error' });
   };
 
+  /** What was asked for is not in the loaded model as it is listed: a blank editor would replace it with nothing. */
+  const refuse = () => setNotice({ text: STALE_VERSION_MESSAGE, severity: 'warning', reload: true });
+
   const editField = async (index: number) => {
     const field = nameOf(fieldsOf(fragment)[index] ?? {});
     // With unsaved edits (an AI draft of the descriptions, for one) a stored field is edited as part of the draft, without its name
@@ -213,7 +219,10 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
     setNotice(null);
     setFieldBusy(true);
     try {
-      setOpen({ kind: 'field', index, stored: await findStoredField(modelId, element.key, field) });
+      const row = await findStoredField(modelId, element.key, field);
+      const own = stored && fieldsOf(stored.fragment).find((f) => nameOf(f) === field);
+      if (row && own) setOpen({ kind: 'field', index, stored: { element: row, fragment: own } });
+      else refuse();
     } catch (err) {
       storedFailed(err);
     } finally {
@@ -235,6 +244,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
     setFieldBusy(true);
     try {
       const row = await findStoredField(modelId, element.key, field);
+      if (!row) return refuse();
       const { modelVersion: version } = await reviewElement(modelId, row.id, 'rejected', modelVersion);
       goOn(version, `${field} was rejected. The review list keeps it, and can restore it.`, true);
     } catch (err) {
@@ -245,7 +255,6 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
   };
 
   // ---------------------------------------------------------------- relationships
-  const [ownRelationship] = useState(() => newRelationshipFragment(element ? { from: element.key } : {}));
   const otherDrafts = useMemo(
     () => (open?.kind === 'relationship' ? rows.filter((r) => r.id !== open.row?.id).map((r) => rowFragment(r, name)) : []),
     [open, rows, name],
@@ -254,11 +263,17 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
     if (!element) setCompact(true);
     setOpen({ kind: 'relationship', row: null, stored: null });
   };
+  const editRelationship = (row: ModelElement) => {
+    const own = findRelationship(document, row.key);
+    if (own) setOpen({ kind: 'relationship', row: null, stored: { element: row, fragment: own } });
+    else refuse();
+  };
   const close = useCallback(() => setOpen(null), []);
 
   const status = result?.check?.status;
   const failed = ticked.filter((r) => result?.rows?.[r.id]?.check?.status === 'failed').length;
-  const settled = !element && ticked.length > 0 && result?.valid === true && editor.busy === null && editor.step === null && editor.missing === null && !editor.yamlInvalid;
+  const blocked = editor.stale || editor.reloading || editor.gone !== null;
+  const settled = !blocked && !element && ticked.length > 0 && result?.valid === true && editor.busy === null && editor.step === null && editor.missing === null && !editor.yamlInvalid;
   const saves = `Saves the dataset and ${count(ticked.length, 'relationship', 'relationships')}.`;
   const footerHint =
     settled && status === 'failed'
@@ -296,7 +311,22 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
           severity={notice.severity}
           {...(loading
             ? { action: <Button color="inherit" size="small" onClick={() => editor.reload(false)}>Load again</Button> }
-            : { onClose: () => setNotice(null) })}
+            : notice.reload
+              ? {
+                  action: (
+                    <Button
+                      color="inherit"
+                      size="small"
+                      onClick={() => {
+                        setNotice(null);
+                        editor.reload(false);
+                      }}
+                    >
+                      Reload
+                    </Button>
+                  ),
+                }
+              : { onClose: () => setNotice(null) })}
         >
           {notice.text}
         </Alert>
@@ -329,7 +359,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
           modelId={modelId}
           dataset={element.key}
           modelVersion={modelVersion}
-          {...(locked ? {} : { onAdd: addRelationship, onEdit: (stored: ModelElement) => setOpen({ kind: 'relationship', row: null, stored }) })}
+          {...(locked ? {} : { onAdd: addRelationship, onEdit: editRelationship })}
           blocked={storedBlocked}
         />
       ) : (
@@ -376,7 +406,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
           takenNames={fieldNames(fragment)}
           {...(open.stored
             ? {
-                stored: { element: open.stored, fragment: storedFragment(initialFragment, open.stored.name) },
+                stored: open.stored,
                 onSaved: (o: SaveOutcome) => goOn(o.modelVersion, o.message, o.complete),
               }
             : {
@@ -401,7 +431,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
       )}
       {open?.kind === 'relationship' && (
         <RelationshipEditor
-          key={open.row?.id ?? open.stored?.id ?? 'new'}
+          key={open.row?.id ?? open.stored?.element.id ?? 'new'}
           modelId={modelId}
           modelVersion={modelVersion}
           document={document}
@@ -409,8 +439,8 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
           onClose={close}
           {...(element
             ? {
-                element: open.stored,
-                initialFragment: ((open.stored && findRelationship(document, open.stored.key)) ?? ownRelationship) as Fragment,
+                element: open.stored?.element ?? null,
+                initialFragment: open.stored?.fragment ?? newRelationshipFragment({ from: element.key }),
                 onSaved: (o: SaveOutcome) => goOn(o.modelVersion, o.message, o.complete),
                 // Nothing is unsaved in the dataset, so it goes to the new version with the relationship
                 onReload: () => editor.reload(false),

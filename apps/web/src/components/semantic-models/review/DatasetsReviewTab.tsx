@@ -87,6 +87,7 @@ import { DatasetDetail, type FailedTable } from './DatasetDetail';
 import { DatasetEditor, FieldEditor, type ModelSource } from '../authoring/dataset';
 import { fieldNames } from '../authoring/dataset/datasetDraft';
 import type { SaveOutcome } from '../authoring';
+import type { StoredElement } from '../authoring/storedElement';
 import type { Fragment } from '../../../services/semanticModelAuthoring';
 import { AcceptAllDialog } from './AcceptAllDialog';
 import { BulkSynonymsDialog } from './BulkSynonymsDialog';
@@ -198,12 +199,12 @@ export function DatasetsReviewTab({
   const [selectedField, setSelectedField] = useState<ModelElement | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   /** #623: the stored dataset open in the editor. Kept apart from the selection, which reloads after every write. */
-  const [editingDataset, setEditingDataset] = useState<ModelElement | null>(null);
+  const [editingDataset, setEditingDataset] = useState<StoredElement | null>(null);
   const [addingField, setAddingField] = useState(false);
   const [toast, setToast] = useState<{ text: string; severity: 'success' | 'warning' } | null>(null);
-  /** SMS.7: a dataset reopen in flight, and the error of the last one. */
+  /** SMS.7: a dataset reopen in flight, and the error of the last action on the open dataset. */
   const [reopening, setReopening] = useState(false);
-  const [reopenError, setReopenError] = useState<{ message: string; stale: boolean } | null>(null);
+  const [datasetError, setDatasetError] = useState<{ message: string; stale: boolean } | null>(null);
   /** #466: the "Accept all" confirmation, for every dataset (`all`) or the open one. */
   const [acceptAll, setAcceptAll] = useState<'all' | 'dataset' | null>(null);
   /** SMS.4: the bulk synonym dialog, and the banner hidden for this visit. */
@@ -400,17 +401,17 @@ export function DatasetsReviewTab({
     [onChanged, select],
   );
 
-  // A reopen error belongs to the dataset it was about
-  useEffect(() => setReopenError(null), [datasetKey]);
+  // The error belongs to the dataset it was about
+  useEffect(() => setDatasetError(null), [datasetKey]);
 
   const reopenDataset = async (row: ModelElement) => {
     setReopening(true);
-    setReopenError(null);
+    setDatasetError(null);
     try {
       await reviewElement(modelId, row.id, 'needs_review', modelVersion);
       afterWrite(decisionMessage(row.key, 'needs_review'));
     } catch (err) {
-      setReopenError({ message: writeErrorMessage(err), stale: isStaleVersion(err) });
+      setDatasetError({ message: writeErrorMessage(err), stale: isStaleVersion(err) });
     } finally {
       setReopening(false);
     }
@@ -583,6 +584,20 @@ export function DatasetsReviewTab({
   /** #623: the editors open over the tab, so an unsaved field is asked about first. */
   const openEditor = async (start: () => void) => {
     if (await guard()) start();
+  };
+  const editDataset = async (key: string) => {
+    setDatasetError(null);
+    try {
+      // The row of the open dataset can still be on its way, or be gone: renamed elsewhere since the document was loaded
+      const row =
+        selectedRow?.key === key ? selectedRow : (await listElements(modelId, { kind: 'dataset', dataset: key, pageSize: 1 })).items.find((d) => d.key === key);
+      const fragment = findDataset(document, key);
+      if (row?.inModel && fragment) setEditingDataset({ element: row, fragment });
+      // The list and the document are of different versions: a blank editor would replace the dataset with nothing
+      else setDatasetError({ message: STALE_VERSION_MESSAGE, stale: true });
+    } catch (err) {
+      setDatasetError({ message: err instanceof Error ? err.message : 'The dataset could not be loaded', stale: false });
+    }
   };
   /** A save that stopped half way is a warning. */
   const afterEditor = (outcome: SaveOutcome, newKey?: string) => afterWrite(outcome.message, newKey, outcome.complete ? 'success' : 'warning');
@@ -759,7 +774,7 @@ export function DatasetsReviewTab({
         element={selectedRow}
         failed={failedSelected}
         canWrite={canWrite}
-        onEdit={() => void openEditor(() => setEditingDataset(selectedRow))}
+        onEdit={() => void openEditor(() => void editDataset(datasetKey))}
         canGenerate={canGenerate && !!onRegenerate}
         onRegenerate={() => onRegenerate?.({ scope: 'datasets', datasets: [datasetKey] })}
         onRetry={failedSelected ? () => onRegenerate?.({ scope: 'failed_tables', tables: [failedSelected.table] }) : undefined}
@@ -768,19 +783,18 @@ export function DatasetsReviewTab({
         onReopen={selectedRow && selectedRow.key === datasetKey ? () => void reopenDataset(selectedRow) : undefined}
         reopening={reopening}
         errorSlot={
-          reopenError ? (
+          datasetError ? (
             <Alert
-              severity={reopenError.stale ? 'warning' : 'error'}
-              onClose={() => setReopenError(null)}
+              severity={datasetError.stale ? 'warning' : 'error'}
+              onClose={() => setDatasetError(null)}
               action={
-                reopenError.stale ? (
+                datasetError.stale ? (
                   <Button
                     color="inherit"
                     size="small"
                     onClick={() => {
-                      setReopenError(null);
-                      setReloadKey((k) => k + 1);
-                      onReload();
+                      setDatasetError(null);
+                      reloadModel();
                     }}
                   >
                     Reload
@@ -788,7 +802,7 @@ export function DatasetsReviewTab({
                 ) : undefined
               }
             >
-              {reopenError.stale ? STALE_VERSION_MESSAGE : reopenError.message}
+              {datasetError.stale ? STALE_VERSION_MESSAGE : datasetError.message}
             </Alert>
           ) : null
         }
@@ -866,17 +880,16 @@ export function DatasetsReviewTab({
 
       {editingDataset && (
         <DatasetEditor
-          key={editingDataset.id}
+          key={editingDataset.element.id}
           modelId={modelId}
           modelVersion={modelVersion}
           document={document}
           source={source}
-          element={editingDataset}
-          initialFragment={(findDataset(document, editingDataset.key) ?? { name: editingDataset.key }) as Fragment}
+          opened={editingDataset}
           canWrite={canWrite}
           onSaved={(outcome) => {
             setEditingDataset(null);
-            if (outcome.element.key !== editingDataset.key) select({ dataset: outcome.element.key, field: null });
+            if (outcome.element.key !== editingDataset.element.key) select({ dataset: outcome.element.key, field: null });
             afterEditor(outcome);
           }}
           onClose={() => setEditingDataset(null)}

@@ -84,6 +84,7 @@ export interface DraftRelationshipsProps {
 
 export function DraftRelationships({ rows, dataset, result, readOnly, onTick, onAdd, onEdit, onRemove, onDiscover, blocked, ai }: DraftRelationshipsProps) {
   const ticked = rows.filter((r) => r.ticked).length;
+  const over = ticked - MAX_DATASET_RELATIONSHIPS;
   const keys = rows.filter((r) => r.source === 'foreign_key').length;
   return (
     <Box component="section" aria-label="Relationships" sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, minWidth: 0 }}>
@@ -111,9 +112,9 @@ export function DraftRelationships({ rows, dataset, result, readOnly, onTick, on
           Relationships tab afterwards.
         </Alert>
       )}
-      {ticked > MAX_DATASET_RELATIONSHIPS && (
+      {over > 0 && (
         <Alert severity="warning" role="alert">
-          {ticked.toLocaleString('en-US')} relationships are ticked and one save takes at most {MAX_DATASET_RELATIONSHIPS}. Untick {plural(ticked - MAX_DATASET_RELATIONSHIPS, 'one', 'of them')} to save.
+          {ticked.toLocaleString('en-US')} relationships are ticked and one save takes at most {MAX_DATASET_RELATIONSHIPS}. Untick {over === 1 ? 'one' : over.toLocaleString('en-US')} of them to save.
         </Alert>
       )}
       {ai.error && <Alert severity="error">{ai.error}</Alert>}

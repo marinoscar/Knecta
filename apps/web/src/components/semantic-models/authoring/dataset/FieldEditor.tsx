@@ -13,7 +13,6 @@
  */
 import { useState } from 'react';
 import { Alert } from '@mui/material';
-import type { ModelElement } from '../../../../services/semanticModelElements';
 import { checkElement, type CheckElementResult, type ElementCheck, type Fragment } from '../../../../services/semanticModelAuthoring';
 import { useConfirm } from '../../../../ui';
 import { fieldSourceColumn } from '../../review/datasetDocument';
@@ -21,6 +20,7 @@ import { reasonSentence } from '../../review/reasonSentences';
 import { ElementEditorDialog } from '../ElementEditorDialog';
 import { CheckResultCard } from '../EditorParts';
 import type { SaveOutcome } from '../saveSequence';
+import type { StoredElement } from '../storedElement';
 import { useElementEditor } from '../useElementEditor';
 import { addFields, emptyField, fieldsOf, nameOf, replaceFieldAt } from './datasetDraft';
 import { FieldForm } from './FieldForm';
@@ -42,8 +42,8 @@ export interface FieldEditorProps {
   dataset: string;
   takenNames: string[];
   draft?: FieldDraft;
-  /** The row and the fragment of the field the model has. The fragment follows the loaded model. */
-  stored?: { element: ModelElement; fragment: Fragment };
+  /** The row and the fragment of the field the model has. Read when the editor opens. */
+  stored?: StoredElement;
   /** Why the name cannot change now. */
   nameLocked?: string | null;
   canWrite: boolean;
@@ -66,24 +66,25 @@ export function fieldResult(result: CheckElementResult, index: number, field: Fr
   return { ...own, check: result.check };
 }
 
-export function FieldEditor({ modelId, modelVersion, dataset, takenNames, draft, stored, nameLocked = null, canWrite, onSaved, onClose, onReload }: FieldEditorProps) {
+export function FieldEditor({ modelId, modelVersion, dataset, takenNames, draft, stored: opened, nameLocked = null, canWrite, onSaved, onClose, onReload }: FieldEditorProps) {
   const confirm = useConfirm();
   const [start] = useState<Fragment>(() => (draft && draft.index !== null ? fieldsOf(draft.dataset)[draft.index] : emptyField()));
-  const own = stored ? stored.element.name : draft && draft.index !== null ? nameOf(start) : null;
-  const taken = takenNames.filter((n) => n !== own).map((n) => n.toLowerCase());
+  /** The name the field has before this edit, as last read; null for a new one. */
+  const ownName = (stored: StoredElement | null) => stored?.element.name ?? (draft && draft.index !== null ? nameOf(start) : null);
 
   const editor = useElementEditor({
     modelId,
     modelVersion,
     kind: 'field',
-    element: stored?.element ?? null,
-    initialFragment: stored?.fragment ?? start,
+    element: opened?.element ?? null,
+    initialFragment: opened?.fragment ?? start,
     canWrite,
     fallbackName: 'the new field',
-    missing: (f) => {
+    missing: (f, stored) => {
       const name = nameOf(f).trim();
       if (!name) return 'Give the field a name.';
-      if (taken.includes(name.toLowerCase())) return `The dataset already has a field named ${name}.`;
+      const own = ownName(stored);
+      if (takenNames.some((n) => n !== own && n.toLowerCase() === name.toLowerCase())) return `The dataset already has a field named ${name}.`;
       return null;
     },
     ...(draft
@@ -101,13 +102,18 @@ export function FieldEditor({ modelId, modelVersion, dataset, takenNames, draft,
           },
           apply: { label: draft.index === null ? 'Add to the dataset' : 'Apply', onApply: draft.onApply },
         }
-      : stored
-        ? { beforeSave: (field: Fragment, version: number) => confirmRename(confirm, modelId, stored.element, field, version) }
+      : opened
+        ? {
+            beforeSave: (field: Fragment, version: number, stored: StoredElement | null) =>
+              confirmRename(confirm, modelId, stored?.element ?? opened.element, field, version),
+          }
         : { dataset }),
     onSaved: (outcome) => onSaved?.(outcome),
     onClose,
     onReload,
   });
+  // A reload can bring another row: a new name
+  const own = ownName(editor.stored);
 
   return (
     <ElementEditorDialog
