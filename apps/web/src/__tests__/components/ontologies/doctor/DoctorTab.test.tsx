@@ -1,0 +1,452 @@
+/**
+ * The Doctor tab on the ontology page (OD.8): states, filters, grouping,
+ * paging, permissions, the tab's badge and the address of its state.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { useLocation } from 'react-router-dom';
+import { server } from '../../../mocks/server';
+import { render } from '../../../utils/test-utils';
+import OntologyDetailPage from '../../../../pages/OntologyDetailPage';
+import { ConfirmProvider } from '../../../../ui';
+import type { DoctorFinding, DoctorOverview } from '../../../../services/ontologyDoctor';
+import { finding, overview, run } from './fixtures';
+
+let denied: string[] = [];
+
+vi.mock('react-router-dom', async () => {
+  const actual = await vi.importActual('react-router-dom');
+  return { ...actual, useNavigate: () => vi.fn(), useParams: () => ({ id: 'onto-1' }) };
+});
+vi.mock('../../../../hooks/usePermissions', () => ({
+  usePermissions: () => ({ hasPermission: (perm: string) => !denied.includes(perm) }),
+}));
+vi.mock('cytoscape', () => import('../../../helpers/cytoscapeMock').then((m) => m.cytoscapeModule()));
+vi.mock('cytoscape-dagre', () => import('../../../helpers/cytoscapeMock').then((m) => m.dagreModule()));
+
+const FINDINGS: DoctorFinding[] = [
+  finding({ id: 'a', fingerprint: 'a', code: 'ontology_out_of_date', severity: 'breaking', layer: 'business_ontology', subject: { kind: 'ontology', key: 'ontology' }, treatment: { action: 'rebuild_ontology', params: {}, alternatives: [] } }),
+  finding({ id: 'b', fingerprint: 'b', concepts: ['Customer', 'Order'], treatment: { action: 'remove_dataset', params: { dataset: 'orders' }, alternatives: [] }, foldedCount: 2 }),
+  finding({ id: 'c', fingerprint: 'c', code: 'graph_unreachable', severity: 'inconclusive', layer: 'business_ontology', concepts: ['Customer'], subject: { kind: 'ontology', key: 'ontology' } }),
+];
+
+let state: DoctorOverview;
+let requests: URLSearchParams[];
+let posted: unknown[];
+let overviewReads: number;
+
+function serveFindings(items: DoctorFinding[] = FINDINGS) {
+  server.use(
+    http.get('*/api/ontologies/:id/doctor/runs/:runId/findings', ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      requests.push(params);
+      const severity = params.getAll('severity');
+      const rows = severity.length ? items.filter((f) => severity.includes(f.severity)) : items;
+      const page = Number(params.get('page'));
+      return HttpResponse.json({
+        data: {
+          items: rows.slice((page - 1) * 50, page * 50),
+          total: rows.length,
+          page,
+          pageSize: 50,
+          counts: run().counts,
+          groups: [{ concept: 'Customer', domain: 'Sales', count: 2 }, { concept: null, domain: null, count: 1 }],
+        },
+      });
+    }),
+  );
+}
+
+beforeEach(() => {
+  denied = [];
+  state = overview();
+  requests = [];
+  posted = [];
+  overviewReads = 0;
+  server.use(
+    http.get('*/api/ontologies/:id/doctor', () => {
+      overviewReads += 1;
+      return HttpResponse.json({ data: state });
+    }),
+    http.post('*/api/ontologies/:id/doctor/runs', async ({ request }) => {
+      posted.push(await request.json());
+      state = overview({ live: { runId: 'run-2', tier: 'quick', trigger: 'manual', status: 'running', progress: { stage: 'catalog', done: 1, total: 4 }, startedAt: null } });
+      return HttpResponse.json({ data: { runId: 'run-2', status: 'queued' } }, { status: 202 });
+    }),
+  );
+  serveFindings();
+});
+
+function Address() {
+  return <output data-testid="address">{useLocation().search}</output>;
+}
+const address = () => new URLSearchParams(screen.getByTestId('address').textContent ?? '');
+
+function renderTab(route = '/ontologies/onto-1?section=doctor') {
+  const user = userEvent.setup();
+  const view = render(
+    <ConfirmProvider>
+      <OntologyDetailPage />
+      <Address />
+    </ConfirmProvider>,
+    { wrapperOptions: { route } },
+  );
+  return { user, ...view };
+}
+
+const verdict = () => screen.findByRole('region', { name: 'Verdict' });
+
+describe('Doctor tab: verdict, layers and findings', () => {
+  it.each([
+    ['needs_treatment', 'Needs treatment', '2 breaking problems found, 2 business concepts affected'],
+    ['needs_attention', 'Needs attention', '1 problem found, 2 business concepts affected'],
+  ] as const)('shows the %s verdict', async (v, label, title) => {
+    state = overview({ latest: run({ verdict: v }) });
+    renderTab();
+    const card = await verdict();
+    expect(within(card).getByText(label)).toBeInTheDocument();
+    expect(within(card).getByRole('heading', { level: 2, name: title })).toBeInTheDocument();
+    expect(card).toHaveTextContent(/started by María López, quick check-up, 41 seconds/);
+  });
+
+  it('shows a healthy ontology', async () => {
+    state = overview({ latest: run({ verdict: 'healthy', counts: { breaking: 0, degraded: 0, inconclusive: 0, info: 0 }, affectedConcepts: 0 }) });
+    serveFindings([]);
+    renderTab();
+    expect(within(await verdict()).getByText('Healthy')).toBeInTheDocument();
+    expect(await screen.findByText('The last check-up found nothing to report.')).toBeInTheDocument();
+  });
+
+  it('shows the four layers in order, and never an unfinished or skipped one as healthy', async () => {
+    const { container } = renderTab();
+    await verdict();
+    const cards = [...container.querySelectorAll<HTMLElement>('li[data-layer]')];
+    expect(cards.map((c) => c.dataset.layer)).toEqual(['warehouse', 'semantic_model', 'business_ontology', 'verified_queries']);
+    expect(cards[2]).toHaveTextContent('The graph was not compared with the ontology.');
+    expect(cards[2]).not.toHaveTextContent('No problems');
+    expect(cards[3]).toHaveTextContent('Not examined');
+    expect(cards[3]).not.toHaveTextContent('No problems');
+    await waitFor(() => expect(cards[0]).toHaveTextContent('1 finding'));
+  });
+
+  it('counts a layer from its open findings, also under a severity filter', async () => {
+    const none = { breaking: 0, degraded: 0, inconclusive: 0, info: 0 };
+    state = overview({
+      latest: run({
+        layers: [
+          { layer: 'warehouse', status: 'issues', checked: 12, openFindings: { ...none, breaking: 2, info: 1 }, notes: ['types_not_compared:2'] },
+          { layer: 'semantic_model', status: 'issues', checked: 40, openFindings: none },
+        ],
+      }),
+    });
+    const { container } = renderTab('/ontologies/onto-1?section=doctor&severity=info');
+    await verdict();
+    const [warehouse, model] = [...container.querySelectorAll<HTMLElement>('li[data-layer]')];
+    expect(warehouse).toHaveTextContent('3 findings');
+    expect(warehouse).toHaveTextContent('2 breaking, 1 info.');
+    expect(warehouse).toHaveTextContent('2 column types were not compared.');
+    expect(model).toHaveTextContent('Affected');
+    expect(model).toHaveTextContent('Explained by another layer, or acknowledged.');
+  });
+
+  it('does not say that nothing was found wrong to report when the check-up was incomplete', async () => {
+    state = overview({ latest: run({ verdict: 'needs_attention', counts: { breaking: 0, degraded: 0, inconclusive: 0, info: 0 }, affectedConcepts: 0 }) });
+    serveFindings([]);
+    renderTab();
+    expect(await screen.findByText(/it could not check everything/)).toBeInTheDocument();
+    expect(screen.queryByText('Healthy')).not.toBeInTheDocument();
+    expect(screen.queryByText('The last check-up found nothing to report.')).not.toBeInTheDocument();
+  });
+
+  it('shows a layer the run says nothing about as not examined', async () => {
+    state = overview({ latest: run({ layers: [] }) });
+    const { container } = renderTab();
+    await verdict();
+    for (const card of container.querySelectorAll('li[data-layer]')) expect(card).toHaveTextContent('Not examined');
+  });
+
+  it('groups findings by their first business concept, "Whole ontology" last, with a severity word on each', async () => {
+    renderTab();
+    const customer = await screen.findByRole('region', { name: 'Customer' });
+    const whole = screen.getByRole('region', { name: 'Whole ontology' });
+    expect(within(customer).getByRole('heading', { level: 3, name: 'Customer' })).toBeInTheDocument();
+    expect(within(customer).getByText('Sales domain')).toBeInTheDocument();
+    expect(within(customer).getAllByRole('article')).toHaveLength(2);
+    expect(within(customer).getByText('Also touches Order.')).toBeInTheDocument();
+    expect(within(customer).getByText(/Explains 2 other findings/)).toBeInTheDocument();
+    expect(within(customer).getByText('Breaking')).toBeInTheDocument();
+    expect(within(customer).getByText('Inconclusive')).toBeInTheDocument();
+    // The whole-ontology finding is the worst one, and still comes last.
+    expect(customer.compareDocumentPosition(whole) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Order' })).not.toBeInTheDocument();
+  });
+
+  it('filters by severity, keeps it in the address and asks the API for it', async () => {
+    const { user } = renderTab();
+    await screen.findByRole('region', { name: 'Customer' });
+    const filters = screen.getByRole('group', { name: 'Filter findings by severity' });
+    expect(within(filters).getAllByRole('button').map((b) => b.textContent)).toEqual(['All · 4', 'Breaking · 2', 'Degraded · 1', 'Inconclusive · 1', 'Info · 0']);
+    await user.click(within(filters).getByRole('button', { name: 'Inconclusive · 1' }));
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1));
+    expect(address().get('severity')).toBe('inconclusive');
+    expect(address().get('section')).toBe('doctor');
+    expect(requests.at(-1)?.getAll('severity')).toEqual(['inconclusive']);
+    expect(within(filters).getByRole('button', { name: 'Inconclusive · 1' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(within(filters).getByRole('button', { name: 'Info · 0' }));
+    expect(await screen.findByText('No findings of this severity')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show all' }));
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(3));
+    expect(address().has('severity')).toBe(false);
+  });
+
+  it('reads one page of 50 and adds the next on "Show more"', async () => {
+    serveFindings(Array.from({ length: 60 }, (_, i) => finding({ id: `f${i}`, fingerprint: `f${i}`, concepts: [i % 2 ? 'Order' : 'Customer'] })));
+    const { user } = renderTab();
+    expect(await screen.findByText('50 of 60 findings')).toBeInTheDocument();
+    expect(screen.getAllByRole('article')).toHaveLength(50);
+    expect(requests.map((p) => [p.get('page'), p.get('pageSize')])).toEqual([['1', '50']]);
+    await user.click(screen.getByRole('button', { name: 'Show more' }));
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(60));
+    expect(requests.at(-1)?.get('page')).toBe('2');
+    expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
+  }, 30_000);
+
+  it('shows the error of the findings with a retry', async () => {
+    server.use(http.get('*/api/ontologies/:id/doctor/runs/:runId/findings', () => HttpResponse.json({ message: 'Findings broke' }, { status: 500 }), { once: true }));
+    const { user } = renderTab();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Findings broke');
+    await user.click(within(alert).getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('region', { name: 'Customer' })).toBeInTheDocument();
+  });
+});
+
+describe('Doctor tab: states', () => {
+  it('offers the first check-up, starts a quick one and shows its progress', async () => {
+    state = overview({ latest: null });
+    const { user } = renderTab();
+    expect(await screen.findByText('No check-up yet')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Run check-up' }));
+    const progress = await screen.findByRole('region', { name: 'Check-up in progress' });
+    expect(posted).toEqual([{ tier: 'quick' }]);
+    expect(within(progress).getByRole('status')).toHaveTextContent('Reading the tables and columns of the source · 1 of 4');
+    expect(within(progress).getByRole('progressbar', { name: 'Progress of the check-up' })).toHaveAttribute('aria-valuenow', '25');
+    expect(within(progress).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+  });
+
+  it('polls while the run is live, shows the result when it ends and stops polling', async () => {
+    state = overview({ latest: null, live: { runId: 'run-1', tier: 'quick', trigger: 'manual', status: 'queued', progress: null, startedAt: null } });
+    renderTab();
+    const progress = await screen.findByRole('region', { name: 'Check-up in progress' });
+    expect(progress).toHaveTextContent('Waiting to start');
+    state = overview();
+    expect(await screen.findByRole('region', { name: 'Verdict' }, { timeout: 5000 })).toBeInTheDocument();
+    const reads = overviewReads;
+    await new Promise((r) => setTimeout(r, 2500));
+    expect(overviewReads).toBe(reads);
+  }, 15_000);
+
+  it('stops polling when the page is left', async () => {
+    state = overview({ live: { runId: 'run-2', tier: 'quick', trigger: 'manual', status: 'running', progress: null, startedAt: null } });
+    const { unmount } = renderTab();
+    await screen.findByRole('region', { name: 'Check-up in progress' });
+    unmount();
+    const reads = overviewReads;
+    await new Promise((r) => setTimeout(r, 2500));
+    expect(overviewReads).toBe(reads);
+  }, 10_000);
+
+  it('keeps the older diagnosis beside a failed run, with its error code and "Run again"', async () => {
+    state = overview({ previousFailure: { runId: 'run-2', errorCode: 'timeout', finishedAt: '2026-12-21T06:00:00Z' } });
+    const { user } = renderTab();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('it took longer than its time limit (timeout). The diagnosis below is from the check-up before it.');
+    expect(await verdict()).toBeInTheDocument();
+    await user.click(within(alert).getByRole('button', { name: 'Run again' }));
+    await waitFor(() => expect(posted).toEqual([{ tier: 'quick' }]));
+  });
+
+  it('shows a failed first run without calling the ontology healthy or never run', async () => {
+    state = overview({ latest: null, previousFailure: { runId: 'run-2', errorCode: 'interrupted', finishedAt: null } });
+    renderTab();
+    expect(await screen.findByRole('alert')).toHaveTextContent('(interrupted)');
+    expect(screen.queryByText('No check-up yet')).not.toBeInTheDocument();
+    expect(screen.queryByText('Healthy')).not.toBeInTheDocument();
+  });
+
+  it('says that the Doctor is off and shows no run button', async () => {
+    state = overview({ enabled: false });
+    renderTab();
+    expect(await screen.findByText(/switched off in Administration.*This is the last diagnosis it made/)).toBeInTheDocument();
+    expect(await verdict()).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /run check-up|full examination/i })).not.toBeInTheDocument();
+  });
+
+  it('shows no first-run offer while off', async () => {
+    state = overview({ enabled: false, latest: null });
+    renderTab();
+    expect(await screen.findByText(/switched off in Administration/)).toBeInTheDocument();
+    expect(screen.queryByText('No check-up yet')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /run check-up/i })).not.toBeInTheDocument();
+  });
+
+  it('shows a load error with a retry, and no verdict', async () => {
+    server.use(http.get('*/api/ontologies/:id/doctor', () => HttpResponse.json({ message: 'Doctor broke' }, { status: 500 }), { once: true }));
+    const { user } = renderTab();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Doctor broke');
+    expect(screen.queryByRole('region', { name: 'Verdict' })).not.toBeInTheDocument();
+    expect(screen.queryByText('No check-up yet')).not.toBeInTheDocument();
+    await user.click(within(alert).getByRole('button', { name: 'Retry' }));
+    expect(await verdict()).toBeInTheDocument();
+  });
+
+  it('explains a refused start', async () => {
+    server.use(http.post('*/api/ontologies/:id/doctor/runs', () => HttpResponse.json({ code: 'DOCTOR_RUNNING', message: 'x' }, { status: 409 })));
+    const { user } = renderTab();
+    await user.click(within(await verdict()).getByRole('button', { name: 'Run check-up' }));
+    expect(await screen.findByText('A check-up of this ontology is already running.')).toBeInTheDocument();
+  });
+
+  it('keeps Full examination disabled until it exists', async () => {
+    renderTab();
+    expect(within(await verdict()).getByRole('button', { name: 'Full examination' })).toBeDisabled();
+  });
+});
+
+describe('Doctor tab: permissions', () => {
+  it('shows the diagnosis and no run button without ontologies:write', async () => {
+    denied = ['ontologies:write'];
+    renderTab();
+    expect(await verdict()).toBeInTheDocument();
+    const customer = await screen.findByRole('region', { name: 'Customer' });
+    expect(screen.queryByRole('button', { name: /run check-up|full examination|rebuild/i })).not.toBeInTheDocument();
+    expect(screen.getByText('This needs someone who may edit ontologies.')).toBeInTheDocument();
+    expect(within(customer).getByRole('link', { name: 'Open the dataset' })).toBeInTheDocument();
+  });
+
+  it('offers no run and no cancel of a live run without ontologies:write', async () => {
+    denied = ['ontologies:write'];
+    state = overview({ latest: null, live: { runId: 'run-2', tier: 'quick', trigger: 'manual', status: 'running', progress: null, startedAt: null } });
+    renderTab();
+    const progress = await screen.findByRole('region', { name: 'Check-up in progress' });
+    expect(within(progress).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('says who can run the first check-up', async () => {
+    denied = ['ontologies:write'];
+    state = overview({ latest: null });
+    renderTab();
+    expect(await screen.findByText('Someone who may edit ontologies has to run the first one.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Run check-up' })).not.toBeInTheDocument();
+  });
+
+  it('has no Doctor tab, and reads nothing, without ontologies:read', async () => {
+    denied = ['ontologies:read'];
+    renderTab();
+    await screen.findByRole('tab', { name: 'Graph' });
+    expect(screen.queryByRole('tab', { name: /doctor/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Graph' })).toHaveAttribute('aria-selected', 'true');
+    expect(overviewReads).toBe(0);
+  });
+});
+
+describe('Doctor tab: the tab, its badge and its addresses', () => {
+  it('shows the count of breaking findings on the tab, named for a screen reader, before the tab is opened', async () => {
+    const { user } = renderTab('/ontologies/onto-1?section=verified');
+    const tab = await screen.findByRole('tab', { name: 'Doctor, 2 breaking findings' });
+    expect(tab).toHaveTextContent('2');
+    await user.click(tab);
+    expect(address().get('section')).toBe('doctor');
+    expect(await verdict()).toBeInTheDocument();
+  });
+
+  it('shows no badge without a breaking finding', async () => {
+    state = overview({ latest: run({ counts: { breaking: 0, degraded: 3, inconclusive: 0, info: 0 }, verdict: 'needs_attention' }) });
+    renderTab();
+    await verdict();
+    const tab = screen.getByRole('tab', { name: /^Doctor/ });
+    expect(tab).not.toHaveAccessibleName(/breaking/);
+    expect(tab.textContent).not.toMatch(/[1-9]/);
+  });
+
+  it('keeps the section of the Doctor in the address, with "Coming with" notices for the others', async () => {
+    const { user } = renderTab();
+    await verdict();
+    const nav = screen.getByRole('navigation', { name: 'Doctor sections' });
+    expect(within(nav).getByRole('link', { name: 'Diagnosis' })).toHaveAttribute('aria-current', 'page');
+    for (const [name, view, issue] of [['History', 'history', 'OD.11'], ['Schedule', 'schedule', 'OD.13'], ['Export', 'export', 'OD.12']] as const) {
+      await user.click(within(nav).getByRole('link', { name }));
+      expect(address().get('view')).toBe(view);
+      expect(address().get('section')).toBe('doctor');
+      expect(screen.getByText(new RegExp(`Coming with ${issue}`))).toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: 'Verdict' })).not.toBeInTheDocument();
+    }
+    await user.click(within(nav).getByRole('link', { name: 'Diagnosis' }));
+    expect(address().has('view')).toBe(false);
+    expect(await verdict()).toBeInTheDocument();
+  });
+
+  it('opens one finding from ?finding=, with its other options, and goes back', async () => {
+    const detail = finding({
+      id: 'b',
+      code: 'column_removed',
+      subject: { kind: 'column', key: 'orders.amt', dataset: 'orders', field: 'amt' },
+      treatment: { action: 'remap_field', params: { field: 'amt', toColumn: 'amount' }, alternatives: [{ action: 'remove_field', params: { field: 'amt' } }] },
+    });
+    server.use(http.get('*/api/ontologies/:id/doctor/runs/:runId/findings/:findingId', () => HttpResponse.json({ data: { ...detail, folded: [], domain: null, resolved: { verifiedQueries: [], concepts: [] } } })));
+    const { user } = renderTab('/ontologies/onto-1?section=doctor&finding=b');
+    expect(await screen.findByRole('article', { name: 'Column orders.amt no longer exists' })).toBeInTheDocument();
+    const options = screen.getByRole('region', { name: 'Other options' });
+    expect(within(options).getByRole('link', { name: 'Open the field' })).toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: 'Back to the diagnosis' }));
+    expect(address().has('finding')).toBe(false);
+    expect(await verdict()).toBeInTheDocument();
+  });
+
+  it('keeps the severity filter in the link to a finding', async () => {
+    serveFindings([finding({ id: 'r', treatment: { action: 'remap_field', params: {}, alternatives: [] } })]);
+    renderTab('/ontologies/onto-1?section=doctor&severity=breaking');
+    expect(await screen.findByRole('link', { name: 'See impact and treatment' })).toHaveAttribute('href', '/ontologies/onto-1?section=doctor&severity=breaking&finding=r');
+  });
+
+  it('drops edit=1 from the address once the linked verified query is read', async () => {
+    server.use(http.get('*/api/ontologies/:id/verified-queries', () => HttpResponse.json({ data: { items: [], total: 0 } })));
+    renderTab('/ontologies/onto-1?section=verified&query=q-1&edit=1');
+    await waitFor(() => expect(address().has('edit')).toBe(false));
+    expect(address().get('query')).toBe('q-1');
+    expect(await screen.findByText('That verified query no longer exists')).toBeInTheDocument();
+  });
+
+  it('says that a finding of an old link is gone', async () => {
+    server.use(http.get('*/api/ontologies/:id/doctor/runs/:runId/findings/:findingId', () => HttpResponse.json({ message: 'Not found' }, { status: 404 })));
+    renderTab('/ontologies/onto-1?section=doctor&finding=old');
+    expect(await screen.findByText('This finding is not in the latest check-up')).toBeInTheDocument();
+  });
+
+  it('rebuilds through the page confirmation from a treatment', async () => {
+    const { user } = renderTab();
+    const whole = await screen.findByRole('region', { name: 'Whole ontology' });
+    await user.click(within(whole).getByRole('button', { name: 'Rebuild ontology' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Rebuild ontology graph?');
+  });
+});
+
+describe('Doctor tab: accessibility', () => {
+  it('names every control and keeps the heading levels in order', async () => {
+    const { container } = renderTab();
+    await screen.findByRole('region', { name: 'Customer' });
+    expect(screen.getByRole('heading', { level: 2, name: 'What was examined' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Diagnosis, by business concept' })).toBeInTheDocument();
+    for (const control of container.querySelectorAll<HTMLElement>('button, a[href], [role="tab"]')) {
+      expect(control.getAttribute('aria-label') || control.textContent?.trim(), control.outerHTML).toBeTruthy();
+    }
+    const levels = [...container.querySelectorAll('h1,h2,h3,h4,h5,h6')].map((h) => Number(h.tagName[1]));
+    levels.reduce((prev, level) => {
+      expect(level).toBeLessThanOrEqual(prev + 1);
+      return level;
+    }, 0);
+  });
+});
