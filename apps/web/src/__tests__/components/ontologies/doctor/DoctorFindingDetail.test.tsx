@@ -332,13 +332,22 @@ describe('One finding: states', () => {
     expect(listReads).toEqual([]);
   });
 
-  it('reads an older check-up with ?run=, says so, and drops it on the way back', async () => {
+  it('reads an older check-up with ?run=, says so, and keeps it on the way back', async () => {
     runs['run-0'] = [column(['amount'])];
     const { user } = open('finding=f-1&run=run-0');
     await article();
     expect(screen.getByText('This finding is from an earlier check-up. The latest one may say something else.')).toBeInTheDocument();
     expect(detailReads).toEqual(['run-0/f-1']);
     await user.click(screen.getByRole('link', { name: 'Back to the diagnosis' }));
+    expect(address().has('finding')).toBe(false);
+    expect(address().get('run')).toBe('run-0');
+  });
+
+  it.each(['finding=f-1', 'finding=f-1&run=run-1'])('goes back from a finding of the latest check-up without `run` (%s)', async (query) => {
+    const { user } = open(query);
+    await article();
+    await user.click(screen.getByRole('link', { name: 'Back to the diagnosis' }));
+    expect(address().has('finding')).toBe(false);
     expect(address().has('run')).toBe(false);
   });
 
