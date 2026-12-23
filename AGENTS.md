@@ -818,7 +818,7 @@ Read `docs/specs/ONTOLOGY-DOCTOR.md` before changing anything under `apps/api/sr
 - **A stored run is never rewritten.** An acknowledgement applies when the latest completed run is read, while it is in force.
 - **No model (LLM) call.**
 - **No values.** Findings, logs, audit rows and exports hold ids, names, codes, counts and timings only: never a data value, question text, SQL, description or expression.
-- **Automatic check-ups** start only in `doctor-schedule.task.ts` (every 15 minutes, one run per slot, one retry after a failure) and `DoctorTriggerService` (after a rebuild or a model change; at most one per ontology in 5 minutes). Ontologies of a benchmark suite get none.
+- **Automatic check-ups** start only in `doctor-schedule.task.ts` (every 15 minutes, one run per slot, one retry after a failure) and `DoctorTriggerService` (after a rebuild or a model change; in 5 minutes at most one after a rebuild, and none after a model change that follows either). Ontologies of a benchmark suite get none.
 - **An email** is sent only by `DoctorAlertService`, once per active administrator, after a scheduled or triggered run with a breaking finding that the previous completed run lacks and nobody acknowledged. It holds the ontology name, a count and codes, goes through `NotificationsService`, and never blocks or fails a run.
 - **A write that raises a semantic model's `modelVersion`** calls `announceModelChange` (`apps/api/src/semantic-models/semantic-model-events.ts`) after its transaction. `semantic-models/` and `ontologies/` never import the Doctor: they emit events, and it listens.
 - **A new finding code** goes into `FINDING_CATALOGUE` and into the catalogue of the spec, with its severity, evidence and treatment.

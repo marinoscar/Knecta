@@ -74,7 +74,7 @@ A full examination does not change `checked`: it tests the same elements again.
 
 ### Layer note codes
 
-A note is `code` or `code:<count>`, never a sentence or a name. A new note that does not make its layer incomplete must be added to `INFORMATIVE_NOTES` in `verdict.ts`; any other note counts as a gap in the verdict (section 9).
+A note is `code` or `code:<count>`, never a sentence or a name. A new note that does not make its layer incomplete must be added to `INFORMATIVE_NOTES` in `verdict.ts`, as it is written; any other note, also a listed one with a count, counts as a gap in the verdict (section 9).
 
 | Note | Layer | Meaning | Makes the layer incomplete |
 |------|-------|---------|----------------------------|
@@ -82,7 +82,8 @@ A note is `code` or `code:<count>`, never a sentence or a name. A new note that 
 | `dataset_without_table:<n>` | warehouse | Datasets whose source is not a `schema.table` name | yes |
 | `types_not_compared:<n>` | warehouse | Fields with no stored type; a type change is not checked | yes |
 | `computed_fields_not_compared:<n>` | semantic_model | Computed fields whose table or a column could not be read | yes |
-| `full_results_stale` | semantic_model | Quick check-up: the model changed since the last full examination, so its results were not kept | no |
+| `full_results_stale` | semantic_model | Quick check-up: the model changed since the last full examination, so its results were not kept. They held no known failure | no |
+| `full_results_stale:<n>` | semantic_model | The same, and they held `n` open `breaking` or `degraded` findings that nothing has tested since (section 8) | yes |
 | `ontology_building` | business_ontology | The graph is being built; "out of date" is not judged | yes |
 | `build_state_unknown` | business_ontology | No hash of the built model is recorded | yes |
 | `mappings_not_checked:<n>` | business_ontology | The model's datasets cannot be read, so the mappings were not compared | yes |
@@ -127,6 +128,8 @@ The stored statement always has the placeholder `<role>`, never a user or role n
 | `connection_unavailable` | inconclusive | ontology | `reason` (`credentials_unreadable`, `authentication_failed`, `permission_denied`, `timeout`, `unreachable`, `connection_failed`) | `test_connection` |
 | `new_table` | info | one per schema | `count`, `tables` | `add_tables` |
 | `new_column` | info | dataset | `count`, `columns` | `regenerate_datasets` |
+
+The column of a field is read as the SQL builders read it (`sourceColumnOf` in `semantic-models/elements/source-columns.ts`), and compared without letter case: a plain identifier, any quoted name, or an expression that equals the field's name, which is how the generator stores a column such as `Customer Name`, `order-id` or `2023_total`. Any other expression makes a computed field.
 
 A removed column is reported once per dataset and column, also when only a computed field reads it. With `renameSuggestion.enabled`, `renameCandidates` lists the columns of the same table that no field uses and whose type is compatible with the stored type, closest name first; a field with no stored type gets no candidate. A column listed there, or read by a computed field, is not reported as new.
 
@@ -236,6 +239,12 @@ A quick check-up copies the full-tier findings of the ontology's latest complete
 
 When the hash differs nothing is copied and the semantic model layer has the note `full_results_stale`. A full examination copies nothing.
 
+**A known failure is not lost.** When the results left behind held open `breaking` or `degraded` full-tier findings, the note has their number, `full_results_stale:<n>`. That is a gap: the layer is `inconclusive` unless it has issues, and the verdict is `needs_attention` at best until a full examination has tested the edited model. So an edit alone never makes such an ontology `healthy`.
+
+- Findings on verified queries count here too, although the note is on the semantic model layer.
+- Open means not folded and not acknowledged. The acknowledgements are those in force when the check-up runs. The finding is not in the new run, so one that ends later counts from the next check-up on.
+- A failure of an element that is no longer in the model counts, because the element may only have another name. A finding on a verified query that is not active, or was saved since, does not count, as above.
+
 **Stored checks.** A relationship can also have a failed check stored on its element. When a full examination decided on that relationship, only its result counts: `relationship_check_failed` is dropped, in that run and in the quick check-ups that keep its results. A stored check that changed after the examination started counts again, unless the examination found the relationship failing too. When the proof was inconclusive or did not run, the stored check stays.
 
 ## 9. Verdict and counts
@@ -295,11 +304,18 @@ The time comes from the `DOCTOR_CLOCK` provider (`doctor-clock.ts`), which the s
 `DoctorTriggerService.requestCheckup(ontologyId, trigger, userId?)` starts a quick check-up after:
 
 - a successful **rebuild** (`trigger: rebuild`), announced by `OntologiesService.rebuild` as `ontology.rebuilt` (`ontologies/ontology-events.ts`);
-- a write that raises a **semantic model's version** (`trigger: model_change`), announced as `semantic_model.changed` (`semantic-models/semantic-model-events.ts`) once the write has committed: an edit, an import, a regeneration that was merged, a review decision, a bulk action, applying or dismissing a regenerated version, "check again" of a relationship or metric, domains, the generation context. Every ontology built on the model is checked, one after the other. The context a regeneration run saves is not announced: the merge at its end is.
+- a write that raises a **semantic model's version** (`trigger: model_change`), announced as `semantic_model.changed` (`semantic-models/semantic-model-events.ts`) once the write has committed: an edit, an import, a remapped field (not its dry run), a regeneration that was merged, a review decision, a bulk action, applying or dismissing a regenerated version, "check again" of a relationship or metric, domains, the generation context. Every ontology built on the model is checked, one after the other. The context a regeneration run saves is not announced: the merge at its end is.
 
-The events are in-process. The code that makes the change waits for nothing, and a failure is logged with ids only. A new write path that raises `modelVersion` must call `announceModelChange` after its transaction.
+The events are in-process. The code that makes the change waits for nothing, and a failure is logged with ids only. A new write path that raises `modelVersion` must call `announceModelChange` after its transaction, in the same file. One file is an exception: `regeneration/persist-regeneration.ts` raises the version and calls the `onMerged` callback that `agent/agent.service.ts` passes it, which announces the change.
 
-A request is dropped, not queued, when the Doctor or the ontology's `onChangeEnabled` is off, the ontology belongs to a benchmark suite or is being built, a run is live, or a triggered run of the ontology was created less than 5 minutes ago (in any process). The run records the person who made the change as `startedBy`.
+A request is dropped, not queued, when the Doctor or the ontology's `onChangeEnabled` is off, the ontology belongs to a benchmark suite or is being built, a run is live, or a recent run holds it back (in any process). The run records the person who made the change as `startedBy`.
+
+| Request | Held back by a run created less than 5 minutes ago with trigger |
+|---------|------------------------------------------------------------------|
+| `model_change` | `model_change` or `rebuild` |
+| `rebuild` | `rebuild` |
+
+A rebuild normally follows an edit, and the check-up after the edit has reported the ontology as out of date, so that check-up does not hold the rebuild back. When a run is still live as the rebuild ends, it may have read the ontology before the rebuild: if this API process holds the run, the request waits for its end and is then tried once more. Several rebuilds that wait for the same run are one request.
 
 A maintenance command (`src/cli/`) loads the application without a server; it starts no check-up and does not run the start-up sweep of section 11.
 
@@ -412,7 +428,7 @@ A run has a span `ontology.doctor.run` and one `ontology.doctor.<stage>` span pe
 | Finding | The fields in the schema. A finding whose code this version does not know is left out and counted in `omittedFindings` |
 | `evidence` | The keys listed for the finding's code. `reason` only when it is a known code; a type name only when it is a plain one (not an enum with its values); not the validator messages of `model_rule_broken` |
 | `treatment` | The known actions with the parameters listed for each |
-| Layer `notes` | The codes of section 3 and `full_results_stale` |
+| Layer `notes` | The codes of section 3 |
 | Verified queries | The id, never the question |
 | `acknowledged` | `{ until }`, never the person |
 
@@ -422,7 +438,7 @@ A new finding field, evidence key, reason, note or parameter is not exported unt
 
 ## 16. Known limits
 
-- A change made within 5 minutes after a triggered check-up, or while one runs, is not checked until the next scheduled or manual check-up. A model edit followed at once by a rebuild is such a case.
+- A model change made within 5 minutes after a triggered check-up, or while a check-up runs, is not checked until the next check-up. The same holds for a second rebuild within 5 minutes, and for a rebuild that ends while another API process runs a check-up of the ontology.
 - The limit of 2 scheduled runs is per API process. A long full examination holds one of the two places, and other check-ups that are due wait for it.
 - A cancel handled by another API process during the `saving` stage, or by the same one after the last check before commit, answers 202 and the run still completes.
 - The start-up sweep marks every live run, so with several API processes a restart of one also ends the runs of the others.
