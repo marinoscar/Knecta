@@ -229,7 +229,15 @@ export interface DataAgentSystemSettings {
   activity?: ActivitySettings;
   llm?: DataAgentLlmSettings;
   diagnostics?: DiagnosticsSettings;
+  /** Answer-time guards; only the one the web edits is typed. */
+  guards?: { sourceChanges?: SourceChangesGuardSettings; [key: string]: unknown };
   [key: string]: unknown;
+}
+
+/** `dataAgent.guards.sourceChanges` (OD.17): default off; a check-up older than `maxAgeHours` (1 to 720) is not used. */
+export interface SourceChangesGuardSettings {
+  enabled: boolean;
+  maxAgeHours: number;
 }
 
 /**

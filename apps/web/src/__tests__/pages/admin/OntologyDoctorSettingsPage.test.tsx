@@ -46,7 +46,30 @@ const concurrency = () => screen.getByRole('spinbutton', { name: 'Warehouse chec
 const save = () => screen.getByRole('button', { name: 'Save Changes' });
 const change = (value: string) => fireEvent.change(concurrency(), { target: { value } });
 
+const guardSwitch = () => screen.getByRole('switch', { name: 'Refuse questions that need broken data' });
+const saveGuard = () => screen.getByRole('button', { name: 'Save the Data Agent setting' });
+
 describe('OntologyDoctorSettingsPage', () => {
+  it('saves only dataAgent.guards.sourceChanges from its card, and keeps an unsaved edit of the rest', async () => {
+    const user = await setup();
+    change('4');
+    await user.click(guardSwitch());
+    await user.click(saveGuard());
+    expect(await screen.findByText('Settings saved')).toBeInTheDocument();
+    expect(patches).toEqual([{ ifMatch: '4', body: { dataAgent: { guards: { sourceChanges: { enabled: true, maxAgeHours: 48 } } } } }]);
+    expect(concurrency()).toHaveValue(4);
+  });
+
+  it('keeps an unsaved edit of the card when the rest is saved', async () => {
+    const user = await setup();
+    await user.click(guardSwitch());
+    change('4');
+    await user.click(save());
+    expect(await screen.findByText('Settings saved')).toBeInTheDocument();
+    expect(guardSwitch()).toBeChecked();
+    expect(saveGuard()).toBeEnabled();
+  });
+
   it('is an AI card in Administration, readable with system_settings:read', async () => {
     const card = ADMIN_SECTIONS.find((s) => s.label === 'AI')!.cards.find((c) => c.title === 'Ontology Doctor');
     expect(card).toMatchObject({ path: '/admin/settings/ontology-doctor', permission: 'system_settings:read' });
@@ -108,6 +131,7 @@ describe('OntologyDoctorSettingsPage', () => {
     expect(concurrency()).toBeDisabled();
     for (const control of screen.getAllByRole('switch')) expect(control).toBeDisabled();
     expect(save()).toBeDisabled();
+    expect(saveGuard()).toBeDisabled();
     expect(patches).toEqual([]);
   });
 });
