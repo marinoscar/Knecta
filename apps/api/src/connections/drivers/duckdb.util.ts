@@ -390,6 +390,16 @@ export class DuckDBSession {
   // Lifecycle
   // ----------------------------------------
 
+  /** Asks DuckDB to stop the running statement (#669). Never throws; a build without `interrupt` does nothing. */
+  interrupt(): void {
+    try {
+      if (typeof this.conn?.interrupt === 'function') this.conn.interrupt();
+      else if (typeof this.db?.interrupt === 'function') this.db.interrupt();
+    } catch {
+      // The statement is abandoned either way
+    }
+  }
+
   /**
    * Closes the DuckDB instance.  Safe to call multiple times.
    */

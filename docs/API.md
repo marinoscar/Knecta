@@ -2568,6 +2568,46 @@ Catalog reads only: no model call, no row read, nothing written; spec: [`SEMANTI
 | GET | `/semantic-models/:id/tables/available?schema=&q=&page=&pageSize=` | `semantic_models:write` | 200 `{ schemas: [{ name, inModel }], schema (string or null), items: [{ schema, table, type: TABLE\|VIEW, rowCountEstimate? }], total }`: the tables of `schema` that are no dataset's source. `schema` defaults to the first schema the model uses; `q` matches the table name; 50 per page, at most 100. 400, 404 (model, or `SCHEMA_NOT_FOUND`), 409 `MODEL_EMPTY`, 503 `CATALOG_UNAVAILABLE` |
 | POST | `/semantic-models/:id/elements/from-table` | `semantic_models:write` | Body `{ table: "schema.table" }`; 200 `{ fragment, warnings: [{ code, message }], relationships: [{ fragment, source: "foreign_key" }] }`. Warning codes `table_comment_unreadable`, `unique_keys_unreadable`, `foreign_keys_unreadable`. `relationships` can hold more than the 20 that `POST elements` takes with a dataset. 400, 404 (model, or `TABLE_NOT_FOUND`), 409 `TABLE_IN_MODEL` or `MODEL_EMPTY`, 503 `CATALOG_UNAVAILABLE` |
 
+#### Test a dataset query (QDS.3)
+
+Runs the query of a dataset read-only and returns its columns, first rows and row count. Stores nothing, calls no model. Spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#testing-a-dataset-query-669) (check order, codes, engines).
+
+| Method | Path | Permission | Notes |
+|--------|------|------------|-------|
+| POST | `/semantic-models/:id/dataset-queries/test` | `semantic_models:write` | Body `{ sql (1-100,000 characters), sourceKeys? }`, no other key. 20 per user per minute. Audited `semantic_model.dataset_query_tested` (source key, status, counts, duration) |
+
+200, whatever the query does:
+
+```json
+{ "status": "passed",
+  "checks": [ { "name": "read_only", "outcome": "passed" },
+              { "name": "tables_exist", "outcome": "passed" },
+              { "name": "runs", "outcome": "passed" },
+              { "name": "column_names", "outcome": "passed" } ],
+  "problems": [],
+  "columns": [ { "name": "customer_id", "dataType": "integer", "fromTable": "shop.public.customers" },
+               { "name": "email", "dataType": "character varying", "hidden": true } ],
+  "reads": [ { "sourceKey": "shop-warehouse", "database": "shop", "schema": "public", "table": "customers" } ],
+  "rows": [ [1042, "[hidden]"] ],
+  "rowCount": 1284, "rowCountReason": null, "truncated": true, "durationMs": 412,
+  "readOnlyLogin": true, "readOnlySession": "in_place" }
+```
+
+| Field | Values |
+|-------|--------|
+| `status` | `passed`, `failed`, `blocked` (not read-only), `inconclusive` (a check could not run) |
+| `checks[]` | `{ name, outcome: passed\|failed\|not_run\|inconclusive, code? }` |
+| `problems[]` | `{ code, line?, column?, table?, columnName?, suggestion?, engineCode? }`; never a database message |
+| `columns[]` | `{ name, dataType, fromTable?, hidden? }` |
+| `rows`, `rowCount`, `truncated` | Only when `passed`; otherwise `[]`, `null`, `false`. At most `semanticModel.queryDatasets.testRowLimit` rows |
+| `rowCountReason` | `timeout`, `unavailable` or `null` |
+| `readOnlyLogin` | `true`, `false`, `"unknown"` |
+| `readOnlySession` | `in_place`, `not_offered`, `not_checked` |
+
+Values of a column whose name matches `dataAgent.valueIndex.denyPatterns` are `"[hidden]"`; an aliased column is not hidden.
+
+Errors: 400 invalid body; 403 `QUERY_DATASETS_DISABLED`, or the permission is missing; 404 unknown model; 422 `QUERY_TOO_LONG` (`details: { length, maxQueryLength }`), `SOURCE_REQUIRED` (several sources or none; `details.sourceKeys`), `SOURCE_NOT_FOUND` (`details.sourceKey`), `MULTI_SOURCE_NOT_SUPPORTED`, `SOURCE_NOT_DISCOVERABLE` (`details: { connectionId, reason: "no_discovery" }`); 429 `RATE_LIMITED` (`details.retryAfterSeconds`). The route does not answer 503: a connection that is down is a 200 `inconclusive`.
+
 #### Regenerating part of a model and schema drift (SMQ.16)
 
 Regenerate datasets, retry failed tables or add new tables of an existing model without losing review work; spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#regenerating-part-of-a-model-smq16).
@@ -4671,7 +4711,7 @@ Audit: `auth.password_sign_in_switched` (`enabled`, `previous`), when the value 
 | `DOMAIN_NOT_FOUND` | 404 | `domains/rename` or `domains/remove` names a domain no concept has |
 | `DOMAIN_UNCHANGED` | 400 | `domains/rename` with the same name twice |
 | `LLM_NOT_CONFIGURED` | 409 | `domains/suggest` needs a model call and no LLM provider is configured |
-| `RATE_LIMITED` | 429 | More than 10 domain suggestions a minute by one user; `details.retryAfterSeconds` |
+| `RATE_LIMITED` | 429 | More than 10 domain suggestions or 20 dataset query tests a minute by one user; `details.retryAfterSeconds` |
 | `DOCTOR_DISABLED` | 403 | `ontologyDoctor.enabled` is off in the system settings |
 | `ONTOLOGY_BUILDING` | 409 | The ontology is being built (check-up start, ontology delete) |
 | `DOCTOR_RUNNING` | 409 | A check-up of the ontology is already queued or running |

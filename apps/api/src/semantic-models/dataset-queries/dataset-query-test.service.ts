@@ -1,0 +1,565 @@
+import {
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  NotFoundException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
+import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
+import { supportsDiscovery } from '../../connections/drivers';
+import type { QueryColumn, WarehouseSession } from '../../connections/drivers/driver.interface';
+import { classifyThrownDryRunError, classifyWarehouseError, type WarehouseFailure } from '../../connections/drivers/warehouse-error';
+import { sourceNotDiscoverable } from '../../connections/source-discoverable';
+import type { SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import { DiscoveryService } from '../../discovery/discovery.service';
+import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { compileDenyPatterns } from '../../ontologies/value-index/field-selection';
+import { PrismaService } from '../../prisma/prisma.service';
+import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import type { DatasetQueryTestBody } from '../dto/dataset-query-test.dto';
+import { definitionOf } from '../elements/element-document';
+import { analyzeDatasetQuery, datasetQueryBody, type DatasetQueryRead } from '../sources/dataset-query';
+import { formatDatasetSource } from '../sources/dataset-source';
+import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
+import type { ModelSource } from '../sources/source-rows';
+import {
+  columnNameProblems,
+  inconclusiveCode,
+  maskRows,
+  nearestName,
+  problemOfSqlError,
+  statusOf,
+  TEST_PROBLEM_CODES,
+  type DatasetQueryCheckName,
+  type DatasetQueryTestCheck,
+  type DatasetQueryTestColumn,
+  type DatasetQueryTestProblem,
+  type DatasetQueryTestResponse,
+  type SentStatement,
+} from './dataset-query-test';
+
+/** Tests per user and minute. */
+export const DATASET_QUERY_TEST_RATE_LIMIT = 20;
+const RATE_WINDOW_MS = 60_000;
+
+/** Tables whose columns are read to suggest a name for an unknown column. */
+const MAX_TABLES_FOR_SUGGESTION = 20;
+
+/** What stands before the query in every statement of the test; the query follows on its own lines. */
+const RELATION_PREFIX = 'SELECT * FROM (\n';
+const COUNT_PREFIX = 'SELECT COUNT(*) AS n FROM (\n';
+const RELATION_SUFFIX = '\n) AS q';
+
+type Checks = Record<DatasetQueryCheckName, DatasetQueryTestCheck>;
+
+/** A table the query reads, with the database it is in. */
+type CatalogTable = DatasetQueryRead & { database: string };
+
+/** The answer while it is put together. */
+interface Draft {
+  checks: Checks;
+  problems: DatasetQueryTestProblem[];
+  columns: DatasetQueryTestColumn[];
+  reads: DatasetQueryRead[];
+  rows: unknown[][];
+  rowCount: number | null;
+  rowCountReason: DatasetQueryTestResponse['rowCountReason'];
+  truncated: boolean;
+  readOnlyLogin: DatasetQueryTestResponse['readOnlyLogin'];
+  readOnlySession: DatasetQueryTestResponse['readOnlySession'];
+}
+
+const lower = (text: string): string => text.toLowerCase();
+const sameTable = (a: { schema: string; table: string }, b: { schema: string; table: string }): boolean =>
+  lower(a.schema) === lower(b.schema) && lower(a.table) === lower(b.table);
+
+/** The SQL dialect of an engine with a catalog (the only engines a dataset query runs on); file connections are read by DuckDB. */
+function dialectOf(dbType: string): SqlDialect {
+  if (dbType === 's3' || dbType === 'azure_blob') return 'duckdb';
+  return dbType === 'snowflake' ? 'snowflake' : 'postgresql';
+}
+
+/**
+ * #669: runs the query of a dataset the way a query dataset would be read and
+ * tells whether it works, which columns it gives and its first rows. Nothing
+ * is stored.
+ *
+ * Order: the read-only rules, with no connection opened when they refuse;
+ * the tables against the live catalog; the columns by a zero-row run; the
+ * first rows; the row count. Every statement runs on the driver's read-only
+ * path with the time limit of `semanticModel.queryDatasets.testTimeoutSeconds`.
+ *
+ * Privacy: the rows go into the response and nowhere else. No log line, audit
+ * row or error of this service holds the query text, a row value or a message
+ * of the database: a failure is a code, a position and a name of the query.
+ */
+@Injectable()
+export class DatasetQueryTestService {
+  private readonly logger = new Logger(DatasetQueryTestService.name);
+  readonly limiter = new InMemoryRateLimiter(DATASET_QUERY_TEST_RATE_LIMIT, RATE_WINDOW_MS);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly discovery: DiscoveryService,
+    private readonly sources: SemanticModelSourcesService,
+    private readonly systemSettingsService: SystemSettingsService,
+  ) {}
+
+  /** Counts one test for the user; 429 `RATE_LIMITED` over 20 per minute. */
+  checkRateLimit(userId: string): void {
+    const hit = this.limiter.hit(userId);
+    if (!hit.allowed) {
+      throw new HttpException(
+        {
+          code: 'RATE_LIMITED',
+          message: 'Too many query tests; try again later',
+          details: { retryAfterSeconds: hit.retryAfterSeconds },
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+  }
+
+  /** `POST /api/semantic-models/:id/dataset-queries/test`. */
+  async test(modelId: string, body: DatasetQueryTestBody, userId: string): Promise<DatasetQueryTestResponse> {
+    const started = Date.now();
+    const settings = await this.systemSettingsService.getSettings();
+    const limits = resolveSemanticModelSettings(settings.semanticModel).queryDatasets;
+    if (!limits.enabled) {
+      throw new ForbiddenException({ code: 'QUERY_DATASETS_DISABLED', message: 'Datasets from a query are switched off' });
+    }
+    const sql = body.sql;
+    if (sql.length > limits.maxQueryLength) {
+      throw new UnprocessableEntityException({
+        code: 'QUERY_TOO_LONG',
+        message: `The query is longer than ${limits.maxQueryLength} characters`,
+        details: { length: sql.length, maxQueryLength: limits.maxQueryLength },
+      });
+    }
+
+    const model = await this.prisma.semanticModel.findUnique({ where: { id: modelId }, select: { id: true, model: true } });
+    if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    const sources = await this.sources.sourcesOf(model.id);
+    const source = this.sourceOf(sources, body.sourceKeys);
+    if (!supportsDiscovery(source.dbType)) throw sourceNotDiscoverable(source.connectionId, 'no_discovery');
+    const dialect = dialectOf(source.dbType);
+
+    const draft: Draft = {
+      checks: {
+        read_only: { name: 'read_only', outcome: 'not_run' },
+        tables_exist: { name: 'tables_exist', outcome: 'not_run' },
+        runs: { name: 'runs', outcome: 'not_run' },
+        column_names: { name: 'column_names', outcome: 'not_run' },
+      },
+      problems: [],
+      columns: [],
+      reads: [],
+      rows: [],
+      rowCount: null,
+      rowCountReason: null,
+      truncated: false,
+      readOnlyLogin: 'unknown',
+      readOnlySession: 'not_checked',
+    };
+
+    // 1. The rules, before any connection
+    const datasets = definitionOf(model.model)?.datasets;
+    const analysis = analyzeDatasetQuery(sql, dialect, {
+      maxQueryLength: limits.maxQueryLength,
+      sources,
+      sourceKeys: [source.key],
+      datasets: Array.isArray(datasets) ? datasets : [],
+    });
+    draft.reads = analysis.reads;
+    if (!analysis.ok) {
+      draft.problems = analysis.problems.map((p) => ({ ...p }));
+      // A table the rules cannot place is a table problem; anything else is a read-only problem
+      const other = analysis.problems.find((p) => p.code !== TEST_PROBLEM_CODES.unknownTable);
+      if (other) {
+        this.fail(draft, 'read_only', other.code);
+      } else {
+        draft.checks.read_only.outcome = 'passed';
+        this.fail(draft, 'tables_exist', TEST_PROBLEM_CODES.unknownTable);
+      }
+      return this.finish(draft, { modelId, userId, source, started });
+    }
+    draft.checks.read_only.outcome = 'passed';
+
+    // 2. The tables, against the live catalog
+    const tables = await this.tablesExist(draft, source, analysis.reads);
+    if (tables) {
+      // 3 to 5. Columns, first rows and the row count, in one read-only session
+      const denyPatterns = resolveDataAgentSettings(settings.dataAgent).valueIndex.denyPatterns;
+      await this.run(draft, { sql, dialect, source, tables, limits, denyPatterns });
+      if (draft.readOnlySession !== 'not_checked') draft.readOnlyLogin = await this.readOnlyLogin(source, tables);
+    }
+    return this.finish(draft, { modelId, userId, source, started });
+  }
+
+  // ─── The source ────────────────────────────────────────────────────────────
+
+  /** The one source the query reads; several sources come with #676. */
+  private sourceOf(sources: readonly ModelSource[], sourceKeys: readonly string[] | undefined): ModelSource {
+    const keys = [...new Set(sourceKeys ?? [])];
+    if (keys.length > 1) {
+      throw new UnprocessableEntityException({
+        code: 'MULTI_SOURCE_NOT_SUPPORTED',
+        message: 'A query over several sources of a model is not supported yet',
+      });
+    }
+    if (keys.length === 1) {
+      const source = sources.find((s) => s.key === keys[0]);
+      if (!source) {
+        throw new UnprocessableEntityException({
+          code: 'SOURCE_NOT_FOUND',
+          message: 'The semantic model has no source with that key',
+          details: { sourceKey: keys[0] },
+        });
+      }
+      return source;
+    }
+    if (sources.length !== 1) {
+      throw new UnprocessableEntityException({
+        code: 'SOURCE_REQUIRED',
+        message:
+          sources.length === 0
+            ? 'The semantic model has no source to run the query on'
+            : 'The semantic model has several sources: say which one the query reads',
+        details: { sourceKeys: sources.map((s) => s.key) },
+      });
+    }
+    return sources[0];
+  }
+
+  // ─── Step 2: the catalog ───────────────────────────────────────────────────
+
+  /**
+   * Checks every table the query reads against the live catalog. Returns the
+   * tables when all exist; otherwise the check has failed (`unknown_table`,
+   * with the nearest table name of the schema) or could not run.
+   */
+  private async tablesExist(draft: Draft, source: ModelSource, reads: readonly DatasetQueryRead[]): Promise<CatalogTable[] | null> {
+    const tables: CatalogTable[] = [];
+    for (const read of reads) {
+      const database = read.database ?? source.databaseName;
+      if (!database) {
+        this.inconclusive(draft, 'tables_exist', 'database_unknown');
+        return null;
+      }
+      tables.push({ ...read, database });
+    }
+
+    const missing: CatalogTable[] = [];
+    try {
+      for (const database of new Set(tables.map((t) => t.database))) {
+        const wanted = tables.filter((t) => t.database === database);
+        const existing = await this.existingTables(source.connectionId, database, wanted);
+        missing.push(...wanted.filter((t) => !existing.some((e) => sameTable(e, t))));
+      }
+    } catch (error) {
+      this.inconclusive(draft, 'tables_exist', inconclusiveCode(classifyThrownDryRunError(error)));
+      return null;
+    }
+    if (missing.length === 0) {
+      draft.checks.tables_exist.outcome = 'passed';
+      return tables;
+    }
+    for (const table of missing) {
+      const suggestion = await this.nearestTable(source.connectionId, table);
+      draft.problems.push({
+        code: TEST_PROBLEM_CODES.unknownTable,
+        table: formatDatasetSource({ schema: table.schema, table: table.table }),
+        ...(suggestion ? { suggestion } : {}),
+      });
+    }
+    this.fail(draft, 'tables_exist', TEST_PROBLEM_CODES.unknownTable);
+    return null;
+  }
+
+  /** The tables of one database that exist: from the catalog whatever the login was granted, else from the listing. */
+  private async existingTables(
+    connectionId: string,
+    database: string,
+    wanted: readonly CatalogTable[],
+  ): Promise<{ schema: string; table: string }[]> {
+    const access = await this.discovery.listTableAccess(connectionId, database, wanted);
+    if (access) return access;
+    const existing: { schema: string; table: string }[] = [];
+    for (const schema of new Set(wanted.map((t) => t.schema))) {
+      const { data } = await this.discovery.listTables(connectionId, database, schema);
+      existing.push(...data.map((t) => ({ schema, table: t.name })));
+    }
+    return existing;
+  }
+
+  /** `schema.table` of the table of the schema with the nearest name; none when the schema cannot be listed. */
+  private async nearestTable(connectionId: string, table: CatalogTable): Promise<string | undefined> {
+    try {
+      const { data } = await this.discovery.listTables(connectionId, table.database, table.schema);
+      const nearest = nearestName(
+        table.table,
+        data.map((t) => t.name),
+      );
+      return nearest ? formatDatasetSource({ schema: table.schema, table: nearest }) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  // ─── Steps 3 to 5: the run ─────────────────────────────────────────────────
+
+  private async run(
+    draft: Draft,
+    input: {
+      sql: string;
+      dialect: SqlDialect;
+      source: ModelSource;
+      tables: readonly CatalogTable[];
+      limits: { testRowLimit: number; testTimeoutSeconds: number };
+      denyPatterns: string[];
+    },
+  ): Promise<void> {
+    const { sql, source, tables, limits } = input;
+    const body = datasetQueryBody(sql, input.dialect);
+    const bodyStart = Math.max(0, sql.search(/\S/));
+    const sent = (prefix: string, suffix: string): SentStatement => ({
+      text: `${prefix}${body}${suffix}`,
+      prefixLength: prefix.length,
+      bodyStart,
+      bodyLength: body.length,
+    });
+    const describe = sent(RELATION_PREFIX, `${RELATION_SUFFIX} LIMIT 0`);
+    const first = sent(RELATION_PREFIX, `${RELATION_SUFFIX} LIMIT ${limits.testRowLimit + 1}`);
+    const count = sent(COUNT_PREFIX, RELATION_SUFFIX);
+    const database = source.databaseName ?? tables[0]?.database;
+
+    let session: WarehouseSession;
+    try {
+      session = await this.discovery.openReadOnlySession(source.connectionId, database ?? undefined, {
+        statementTimeoutMs: limits.testTimeoutSeconds * 1000,
+      });
+    } catch (error) {
+      this.inconclusive(draft, 'runs', inconclusiveCode(classifyThrownDryRunError(error)));
+      return;
+    }
+    try {
+      draft.readOnlySession = session.readOnlySession ? 'in_place' : 'not_offered';
+
+      // 3. Columns and types: a zero-row run
+      let described: QueryColumn[] | null = null;
+      if (session.describe) {
+        try {
+          described = await session.describe(describe.text);
+        } catch (error) {
+          await this.statementFailed(draft, error, sql, describe, source, tables);
+          return;
+        }
+        if (!this.columnNamesPass(draft, described.map((c) => c.name))) {
+          // The query runs, but its columns cannot become fields: no row is read
+          draft.checks.runs.outcome = 'passed';
+          draft.columns = this.columnsOf(described, tables, []);
+          return;
+        }
+      }
+
+      // 4. The first rows
+      let result;
+      try {
+        result = await session.query(first.text, limits.testRowLimit);
+      } catch (error) {
+        await this.statementFailed(draft, error, sql, first, source, tables);
+        return;
+      }
+      draft.checks.runs.outcome = 'passed';
+      const columns: QueryColumn[] = described ?? result.columns.map((name) => ({ name, dataType: 'unknown' }));
+      if (!described) {
+        // No engine metadata: the names of the result are all there is, and an empty result has none
+        if (result.columns.length === 0) this.inconclusive(draft, 'column_names', 'columns_unknown');
+        else if (!this.columnNamesPass(draft, result.columns)) {
+          draft.columns = this.columnsOf(columns, tables, []);
+          return;
+        }
+      }
+      const masked = maskRows(columns, result.rows, compileDenyPatterns(input.denyPatterns));
+      draft.columns = this.columnsOf(columns, tables, masked.hidden);
+      draft.rows = masked.rows;
+      draft.truncated = result.truncated;
+
+      // 5. The row count, under the same time limit
+      try {
+        const counted = await session.query(count.text, 1);
+        const n = Number(counted.rows[0]?.[0]);
+        if (counted.rows.length === 1 && Number.isFinite(n)) {
+          draft.rowCount = n;
+          draft.truncated = result.truncated || n > draft.rows.length;
+        } else {
+          draft.rowCountReason = 'unavailable';
+        }
+      } catch (error) {
+        draft.rowCountReason = classifyWarehouseError(error).class === 'timeout' ? 'timeout' : 'unavailable';
+      }
+    } finally {
+      await session.close();
+    }
+  }
+
+  /** The `column_names` check; false when a name is empty or used twice. */
+  private columnNamesPass(draft: Draft, names: readonly string[]): boolean {
+    const problems = columnNameProblems(names);
+    if (problems.length === 0) {
+      draft.checks.column_names.outcome = 'passed';
+      return true;
+    }
+    draft.problems.push(...problems);
+    this.fail(draft, 'column_names', problems[0].code);
+    return false;
+  }
+
+  private columnsOf(columns: readonly QueryColumn[], tables: readonly CatalogTable[], hidden: readonly boolean[]): DatasetQueryTestColumn[] {
+    return columns.map((column, i) => {
+      // Only a table the query itself reads, as the engine reported it
+      const from = column.fromTable && tables.find((t) => sameTable(t, column.fromTable!));
+      return {
+        name: column.name,
+        dataType: column.dataType,
+        ...(from ? { fromTable: formatDatasetSource({ database: from.database, schema: from.schema, table: from.table }) } : {}),
+        ...(hidden[i] ? { hidden: true as const } : {}),
+      };
+    });
+  }
+
+  /**
+   * A statement of the run failed. Only a refusal of the statement itself is
+   * a failure of the query; a lost connection, the time limit or a missing
+   * permission leave the check inconclusive.
+   */
+  private async statementFailed(
+    draft: Draft,
+    error: unknown,
+    sql: string,
+    sent: SentStatement,
+    source: ModelSource,
+    tables: readonly CatalogTable[],
+  ): Promise<void> {
+    const failure: WarehouseFailure = classifyWarehouseError(error);
+    if (failure.class === 'read_only') {
+      // The drivers' validator refused what the rules let through: nothing reached the database
+      draft.problems.push({ code: TEST_PROBLEM_CODES.writeRefused });
+      this.fail(draft, 'read_only', TEST_PROBLEM_CODES.writeRefused);
+      return;
+    }
+    if (failure.class !== 'sql') {
+      this.inconclusive(draft, 'runs', inconclusiveCode(failure));
+      return;
+    }
+    const problem = problemOfSqlError(error, failure, sql, sent);
+    if (problem.code === TEST_PROBLEM_CODES.unknownColumn && problem.columnName) {
+      const suggestion = nearestName(problem.columnName, await this.columnNames(source.connectionId, tables));
+      if (suggestion) problem.suggestion = suggestion;
+    }
+    draft.problems.push(problem);
+    this.fail(draft, 'runs', problem.code);
+    // The database's read-only session refused a write: the query is not read-only
+    if (problem.code === TEST_PROBLEM_CODES.writeRefused) this.fail(draft, 'read_only', problem.code);
+  }
+
+  /** The column names of the tables the query reads, for a suggestion; what cannot be read is left out. */
+  private async columnNames(connectionId: string, tables: readonly CatalogTable[]): Promise<string[]> {
+    const names: string[] = [];
+    for (const table of tables.slice(0, MAX_TABLES_FOR_SUGGESTION)) {
+      try {
+        const { data } = await this.discovery.listColumns(connectionId, table.database, table.schema, table.table);
+        names.push(...data.map((c) => c.name));
+      } catch {
+        // No suggestion from this table
+      }
+    }
+    return names;
+  }
+
+  /** Layer 3: whether the login can only read the tables of the query; `unknown` where the engine cannot tell. */
+  private async readOnlyLogin(source: ModelSource, tables: readonly CatalogTable[]): Promise<DatasetQueryTestResponse['readOnlyLogin']> {
+    if (tables.length === 0) return 'unknown';
+    try {
+      for (const database of new Set(tables.map((t) => t.database))) {
+        const writable = await this.discovery.canWriteTables(
+          source.connectionId,
+          database,
+          tables.filter((t) => t.database === database),
+        );
+        if (writable === null) return 'unknown';
+        if (writable) return false;
+      }
+      return true;
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  // ─── The answer ────────────────────────────────────────────────────────────
+
+  private fail(draft: Draft, name: DatasetQueryCheckName, code: string): void {
+    draft.checks[name] = { name, outcome: 'failed', code };
+  }
+
+  private inconclusive(draft: Draft, name: DatasetQueryCheckName, code: string): void {
+    draft.checks[name] = { name, outcome: 'inconclusive', code };
+  }
+
+  private async finish(
+    draft: Draft,
+    context: { modelId: string; userId: string; source: ModelSource; started: number },
+  ): Promise<DatasetQueryTestResponse> {
+    const checks = [draft.checks.read_only, draft.checks.tables_exist, draft.checks.runs, draft.checks.column_names];
+    const status = statusOf(checks);
+    const passed = status === 'passed';
+    const response: DatasetQueryTestResponse = {
+      status,
+      checks,
+      problems: draft.problems,
+      columns: draft.columns,
+      reads: draft.reads,
+      // Rows only of a query that passed: a dataset cannot be made of any other
+      rows: passed ? draft.rows : [],
+      rowCount: passed ? draft.rowCount : null,
+      rowCountReason: passed ? draft.rowCountReason : null,
+      truncated: passed ? draft.truncated : false,
+      durationMs: Date.now() - context.started,
+      readOnlyLogin: draft.readOnlyLogin,
+      readOnlySession: draft.readOnlySession,
+    };
+    const codes = checks.filter((c) => c.code).map((c) => `${c.name}:${c.code}`);
+    this.logger.log(
+      `Tested a dataset query on semantic model ${context.modelId}: ${status}` +
+        `${codes.length ? ` (${codes.join(', ')})` : ''}, ${response.columns.length} columns, ${response.rows.length} rows, ${response.durationMs} ms`,
+    );
+    await this.audit(context.userId, context.modelId, {
+      sourceKeys: [context.source.key],
+      status,
+      columnCount: response.columns.length,
+      rowCount: response.rowCount,
+      durationMs: response.durationMs,
+    });
+    return response;
+  }
+
+  /** `semantic_model.dataset_query_tested`: ids, status, counts and duration. Never the query or a value. */
+  private async audit(userId: string, modelId: string, meta: Record<string, unknown>): Promise<void> {
+    try {
+      await this.prisma.auditEvent.create({
+        data: {
+          actorUserId: userId,
+          action: 'semantic_model.dataset_query_tested',
+          targetType: 'semantic_model',
+          targetId: modelId,
+          meta: meta as Prisma.InputJsonValue,
+        },
+      });
+    } catch {
+      this.logger.warn(`The audit row of a dataset query test on semantic model ${modelId} could not be written`);
+    }
+  }
+}
