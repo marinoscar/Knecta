@@ -929,6 +929,7 @@ A read that does not finish in time has the reason `timeout`. A read that fails 
 - Snowflake, S3 and Azure Blob table listings have no time limit of their own. Snowflake limits only the connect (15 s). After 60 s the slot is free, but the driver call may still be running.
 - Tables added after a connection was listed (for example by a data import or a benchmark data load) show after up to 5 minutes, or at once with `refresh=true`.
 - A PostgreSQL host that does not answer may show as `timeout` or `discovery_failed`: the connect limit (10 s) is longer than the 8 s of a search.
+- The nginx access log leaves out query strings. The nginx error log, whose format is fixed, prints the full URL (search text included) when the API cannot be reached.
 - The Snowflake limit of 10,000 rows per `SHOW` statement applies ([above](#snowflake-schema-discovery)).
 
 ---
