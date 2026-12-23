@@ -313,6 +313,15 @@ export function setQuerySources(dataset: object, keys: readonly string[]): void 
   setKnectaValues(dataset as Obj, { [SOURCE_KIND_VALUE]: 'query', [SOURCE_KEYS_VALUE]: [...new Set(keys)], [SOURCE_KEY_VALUE]: undefined });
 }
 
+/**
+ * Makes a dataset a query dataset (mutates it): the query becomes its `source`
+ * as written, and the extension says so (`setQuerySources`).
+ */
+export function setDatasetQuery(dataset: object, sql: string, keys: readonly string[]): void {
+  (dataset as Obj).source = sql;
+  setQuerySources(dataset, keys);
+}
+
 // ─── Comparing tables ────────────────────────────────────────────────────────
 
 /** Source key, database, schema and table in lower case, as one text. */
