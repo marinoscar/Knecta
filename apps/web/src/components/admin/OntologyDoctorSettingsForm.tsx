@@ -5,7 +5,6 @@
 import { Box, Button, FormControlLabel, FormHelperText, MenuItem, Switch, TextField, Typography } from '@mui/material';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import type { OntologyDoctorSystemSettings } from '../../types';
-import { FULL_EXAMINATION_AVAILABLE } from '../ontologies/doctor/doctorFeatures';
 import { dailyText, weeklyText } from '../ontologies/doctor/doctorScheduleTime';
 
 export const DOCTOR_DEFAULTS: OntologyDoctorSystemSettings = {
@@ -266,10 +265,7 @@ export function OntologyDoctorSettingsForm({ settings, onSave, disabled }: Ontol
 
       <Section title="Limits and history">{limits(['quick', 'retention'])}</Section>
 
-      <Section
-        title="Full examination"
-        intro={`Proves relationships and dry-runs metrics and verified queries with read-only queries on the warehouse.${FULL_EXAMINATION_AVAILABLE ? '' : ' Not available yet: these limits are kept and apply when it is.'}`}
-      >
+      <Section title="Full examination" intro="Proves relationships and dry-runs metrics and verified queries with read-only queries on the warehouse.">
         {limits(['full'])}
       </Section>
 

@@ -402,6 +402,15 @@ describe('Doctor tab: states', () => {
 });
 
 describe('Doctor tab: full examination', () => {
+  it('stands beside the next check-up on the verdict card', async () => {
+    state = overview({ nextRunAt: '2026-12-24T06:00:00Z' });
+    renderTab();
+    const card = within(await verdict());
+    expect(card.getByRole('button', { name: 'Run check-up' })).toBeEnabled();
+    expect(card.getByRole('button', { name: 'Full examination' })).toBeEnabled();
+    expect(card.getByRole('link', { name: /^Next check-up / })).toBeInTheDocument();
+  });
+
   const confirmFull = async (user: ReturnType<typeof userEvent.setup>) => {
     await user.click(within(await verdict()).getByRole('button', { name: 'Full examination' }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Run examination' }));
