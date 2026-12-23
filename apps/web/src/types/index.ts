@@ -1338,6 +1338,71 @@ export interface AnswerFeedbackQueueItem {
   messageCreatedAt: string;
   createdAt: string;
   updatedAt: string;
+  /** The reviewers' record of the right answer (DIAG2.3); null when there is none. */
+  review: AnswerReview | null;
+  /** The answer's AI traces were already deleted by retention. */
+  tracesPurged: boolean;
+}
+
+// ─── Answer reviews (DIAG2.3, #545): one per assistant message, shared by all reviewers ───
+
+export type AnswerReviewCause =
+  | 'wrong_dataset'
+  | 'missing_concept'
+  | 'wrong_concept_mapping'
+  | 'missing_join'
+  | 'wrong_join'
+  | 'wrong_metric'
+  | 'wrong_filter_or_date'
+  | 'wrong_sql'
+  | 'wrong_explanation'
+  | 'should_have_refused'
+  | 'should_have_asked'
+  | 'data_problem'
+  | 'other';
+
+export type AnswerReviewOutcome = 'answer' | 'clarification' | 'cannot_answer';
+
+/**
+ * Body of PUT /api/ontologies/:id/answer-reviews/:messageId. The API replaces
+ * the whole review and clears an absent field, so every field is required here.
+ */
+export interface AnswerReviewPayload {
+  rootCause: AnswerReviewCause;
+  expectedOutcome: AnswerReviewOutcome | null;
+  /** Dataset names of the ontology, at most 20. */
+  expectedDatasets: string[];
+  /** Business concept names, at most 20. */
+  expectedConcepts: string[];
+  /** At most 20,000 characters. */
+  correctedSql: string | null;
+  /** At most 2,000 characters. */
+  note: string | null;
+  keepTraces: boolean;
+}
+
+export interface AnswerReview extends AnswerReviewPayload {
+  messageId: string;
+  chatId: string;
+  ontologyId: string;
+  correctedSqlCheckedAt: string | null;
+  keepTracesSetAt: string | null;
+  createdBy: { id: string; displayName: string | null } | null;
+  updatedBy: { id: string; displayName: string | null } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** One entry of `details.problems` of a 422 `REVIEW_INVALID`. */
+export interface AnswerReviewProblem {
+  /** The body field the problem is about. */
+  field: string;
+  /** `UNKNOWN_DATASET`, `UNKNOWN_CONCEPT`, `SQL_NOT_READ_ONLY` or `SQL_CHECK_FAILED`. */
+  code: string;
+  /** The name that is not known. */
+  value?: string;
+  /** Why the warehouse refused the SQL. */
+  message?: string;
 }
 
 export interface AnswerFeedbackQueueResponse {

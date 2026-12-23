@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Box,
   Button,
@@ -14,15 +14,18 @@ import {
   Typography,
 } from '@mui/material';
 import {
+  FactCheckOutlined as RecordIcon,
   RateReviewOutlined as ReviewIcon,
   ThumbDownOutlined as ThumbDownIcon,
   ThumbUpOutlined as ThumbUpIcon,
   Verified as VerifiedIcon,
 } from '@mui/icons-material';
-import { createVerifiedQuery, getAnswerFeedbackQueue, updateAnswerFeedbackReview } from '../../services/api';
-import type { AnswerEvidenceSummary, AnswerFeedbackQueueItem, AnswerFeedbackRating, AnswerFeedbackReviewStatus } from '../../types';
+import { createVerifiedQuery, getAnswerFeedbackQueue, getAnswerReview, updateAnswerFeedbackReview } from '../../services/api';
+import type { AnswerEvidenceSummary, AnswerFeedbackQueueItem, AnswerFeedbackRating, AnswerFeedbackReviewStatus, AnswerReview } from '../../types';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, StatusChip, type Column } from '../../ui';
 import { FEEDBACK_REASONS } from '../data-agent/AnswerFeedback';
+import { AnswerReviewDialog } from './AnswerReviewDialog';
+import { AnswerReviewSummary } from './AnswerReviewSummary';
 import { VerifiedQueryDialog, type VerifiedQueryFormValues } from './VerifiedQueryDialog';
 
 export interface AnswerFeedbackReviewPanelProps {
@@ -91,6 +94,8 @@ function evidenceText(summary: AnswerEvidenceSummary | null): string | null {
  * this ontology, for users with `ontologies:write`. A reviewer sets the review
  * status and can turn a question and its SQL into a verified query through the
  * existing verified-query dialog and endpoint; nothing is created automatically.
+ * A reviewer can also record the correct answer and the cause (DIAG2.3), which
+ * changes neither the review status nor a verified query.
  */
 export function AnswerFeedbackReviewPanel({ ontologyId, onNotify, onVerifiedQuerySaved }: AnswerFeedbackReviewPanelProps) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('open');
@@ -103,6 +108,9 @@ export function AnswerFeedbackReviewPanel({ ontologyId, onNotify, onVerifiedQuer
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [verifyFrom, setVerifyFrom] = useState<AnswerFeedbackQueueItem | null>(null);
+  const [recordFor, setRecordFor] = useState<AnswerFeedbackQueueItem | null>(null);
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  const opening = useRef(false);
 
   const load = useCallback(async () => {
     setError(null);
@@ -147,6 +155,33 @@ export function AnswerFeedbackReviewPanel({ ontologyId, onNotify, onVerifiedQuer
     }
   };
 
+  /** Reviews belong to the answer: every item of the same message shows the change. */
+  const showReview = (messageId: string, review: AnswerReview | null) =>
+    setItems((list) => list.map((i) => (i.messageId === messageId ? { ...i, review } : i)));
+
+  // A save replaces the whole shared review, so the form starts from the latest one, not from the loaded list.
+  const openRecord = async (item: AnswerFeedbackQueueItem) => {
+    if (opening.current) return;
+    opening.current = true;
+    setOpeningId(item.id);
+    try {
+      const review = await getAnswerReview(ontologyId, item.messageId);
+      showReview(item.messageId, review);
+      setRecordFor({ ...item, review });
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'Failed to open the review', 'error');
+    } finally {
+      opening.current = false;
+      setOpeningId(null);
+    }
+  };
+
+  const closeRecord = (message: string, messageId: string, review: AnswerReview | null) => {
+    showReview(messageId, review);
+    setRecordFor(null);
+    onNotify?.(message, 'success');
+  };
+
   const handleSaveVerified = async (values: VerifiedQueryFormValues) => {
     await createVerifiedQuery(ontologyId, { question: values.question, sql: values.sql, notes: values.notes || null });
     setVerifyFrom(null);
@@ -158,6 +193,9 @@ export function AnswerFeedbackReviewPanel({ ontologyId, onNotify, onVerifiedQuer
     const busy = busyId === item.id;
     return (
       <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+        <Button size="small" startIcon={<RecordIcon />} disabled={busy} aria-busy={openingId === item.id || undefined} onClick={() => void openRecord(item)} sx={{ minHeight: { xs: 44, sm: 32 } }}>
+          {item.review ? 'Edit review' : 'Record the correct answer'}
+        </Button>
         {item.sql && (
           <Button size="small" startIcon={<VerifiedIcon />} disabled={busy} onClick={() => setVerifyFrom(item)} sx={{ minHeight: { xs: 44, sm: 32 } }}>
             Save as verified query
@@ -213,6 +251,7 @@ export function AnswerFeedbackReviewPanel({ ontologyId, onNotify, onVerifiedQuer
             {item.sql}
           </Typography>
         )}
+        {item.review && <AnswerReviewSummary review={item.review} />}
       </Box>
     );
   };
@@ -337,6 +376,16 @@ export function AnswerFeedbackReviewPanel({ ontologyId, onNotify, onVerifiedQuer
         onSubmit={handleSaveVerified}
         onClose={() => setVerifyFrom(null)}
       />
+      {recordFor && (
+        <AnswerReviewDialog
+          key={recordFor.id}
+          ontologyId={ontologyId}
+          item={recordFor}
+          onSaved={(review) => closeRecord('Review saved', recordFor.messageId, review)}
+          onRemoved={() => closeRecord('Review removed', recordFor.messageId, null)}
+          onClose={() => setRecordFor(null)}
+        />
+      )}
     </Box>
   );
 }

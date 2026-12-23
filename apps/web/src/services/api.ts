@@ -259,6 +259,8 @@ import type {
   AnswerFeedbackQueueResponse,
   AnswerFeedbackRating,
   AnswerFeedbackReviewStatus,
+  AnswerReview,
+  AnswerReviewPayload,
   OntologyValueIndexStatus,
   DataChatsResponse,
   DataChat,
@@ -673,6 +675,25 @@ export async function updateAnswerFeedbackReview(
   reviewStatus: AnswerFeedbackReviewStatus,
 ): Promise<AnswerFeedbackQueueItem> {
   return api.patch<AnswerFeedbackQueueItem>(`/ontologies/${ontologyId}/answer-feedback/${feedbackId}`, { reviewStatus });
+}
+
+/** The review of one answer (DIAG2.3, `ontologies:write`); null when there is none. */
+export async function getAnswerReview(ontologyId: string, messageId: string): Promise<AnswerReview | null> {
+  try {
+    return await api.get<AnswerReview>(`/ontologies/${ontologyId}/answer-reviews/${messageId}`);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null;
+    throw err;
+  }
+}
+
+/** Replaces the whole review: a field left out would be cleared. 422 `REVIEW_INVALID` names the fields. */
+export async function putAnswerReview(ontologyId: string, messageId: string, data: AnswerReviewPayload): Promise<AnswerReview> {
+  return api.put<AnswerReview>(`/ontologies/${ontologyId}/answer-reviews/${messageId}`, data);
+}
+
+export async function deleteAnswerReview(ontologyId: string, messageId: string): Promise<void> {
+  await api.delete(`/ontologies/${ontologyId}/answer-reviews/${messageId}`);
 }
 
 export async function getOntologyValueIndex(id: string): Promise<OntologyValueIndexStatus> {
