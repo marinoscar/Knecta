@@ -712,6 +712,10 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `ontology_concepts` - Business concepts (entity or value type, extends, identifiers, rules, iri, annotations; read copies of `knecta:domain`/`display_name`/`synonyms`; origin, review status; unique name per ontology)
 - `ontology_concept_relationships` - Relationships grouped under the concept that plays the first role (roles, multiplicity, verbalizations; cascade with the concept)
 - `ontology_concept_mappings` - One Ossie concept mapping per concept (object and link mappings over `dataset.field` of the semantic model)
+- `ontology_doctor_runs` - Ontology Doctor check-ups of an ontology (tier `quick|full`, trigger, status, verdict, counts, layers, progress, error code, model version and hash, who started it; at most one `queued` or `running` run per ontology, by a partial unique index added by hand in the migration; cascade with the ontology)
+- `ontology_doctor_findings` - Findings of a run (fingerprint, code, severity, layer, subject, concepts, `caused_by`, affects, evidence, treatment, `first_seen_at`, the full run a finding was carried from; ids, names, codes, counts and timings only, never a data value, question text, SQL, description or expression; cascade with the run and the ontology)
+- `ontology_doctor_acknowledgements` - A finding snoozed by a person, by ontology and fingerprint, with its end time (cascade with the ontology)
+- `ontology_doctor_schedules` - Per-ontology check-up switches: quick, full, on change, email (a missing row means the defaults: quick and on change on, full and email off; cascade with the ontology)
 - `data_chats` - Data Agent chat conversations (owner, ontology, LLM provider; `benchmark_id` marks a benchmark trial chat, never listed)
 - `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification)
 - `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)
@@ -982,6 +986,13 @@ Both are set when a session opens, before its configuration is locked, and passe
 **Auth system settings** (block `auth`; defaults in `settings.schema.ts`; Google and Microsoft are environment variables, not settings):
 - `auth.password.enabled` (false) - Email and password sign-in; changed only by the super administrator through `PUT /api/admin/auth/password-sign-in` (the generic routes answer 400 `USE_SIGN_IN_METHOD_ROUTE`)
 - `auth.password.minLength` (12, 8-128), `blockCommon` (true), `lockoutThreshold` (5, 3-20), `lockoutMinutes` (15, 1-1440) - Password policy and lockout; read through `PasswordSettingsService` (`apps/api/src/auth/password/`)
+
+**Ontology Doctor system settings** (block `ontologyDoctor`, epic #565; defaults in `settings.schema.ts`; meaning of each key in `docs/specs/SETTINGS.md`):
+- `ontologyDoctor.enabled` (true) and `renameSuggestion.enabled` (true) - The Doctor as a whole, and the rename suggestion for a missing column
+- `ontologyDoctor.schedule.enabled` (true), `schedule.quickTimeUtc` ("06:00"), `fullWeekday` (0 = Sunday, 0-6), `fullTimeUtc` ("02:00") - Scheduled check-ups, UTC, `HH:mm`
+- `ontologyDoctor.quick.timeoutSeconds` (120, 30-900), `full.timeoutSeconds` (900, 60-7200) - Time limit of a run
+- `ontologyDoctor.full.maxRelationships`, `maxMetrics`, `maxVerifiedQueries` (200 each, 1-2000), `concurrency` (2, 1-8), `orphanWarnPercent` (1, 0.1-50) - Full examination limits
+- `ontologyDoctor.retention.runsPerOntology` (200, 10-5000) - Check-ups kept per ontology
 
 **Build info (build args, not runtime env):**
 - `GIT_SHA` / `GIT_REF` / `BUILD_TIME` - Docker build args set by `infra/deploy/update.sh` and CI; the API image exposes them as `KNECTA_GIT_SHA` / `KNECTA_GIT_REF` / `KNECTA_BUILD_TIME`, the web build as `VITE_GIT_SHA` / `VITE_GIT_REF` / `VITE_BUILD_TIME`. They feed the About page and the user menu commit line; unset shows "Not recorded".
