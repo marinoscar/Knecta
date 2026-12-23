@@ -25,6 +25,9 @@ import { problemsAt, refusedResult, yamlProblems } from './draftProblems';
 import { readStoredElement, renameInYaml, type StoredElement, type StoredRead } from './storedElement';
 import { runSaveSequence, type SaveOutcome, type SaveStep, type WrittenElements } from './saveSequence';
 
+/** How long a reload may take to bring a newer model version. The caller loads it, and does not say when that failed. */
+export const RELOAD_TIMEOUT_MS = 15_000;
+
 export type EditorTab = 'form' | 'yaml';
 export type EditorBusy = 'check' | 'save' | 'accept' | null;
 
@@ -288,9 +291,18 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
   const arrived = useRef(onStored);
   arrived.current = onStored;
 
-  // The latest model arrived after a stale answer
+  // The latest model arrived after a stale answer, or it did not in time
   useEffect(() => {
-    if (!rebase || modelVersion === base.version) return undefined;
+    if (!rebase) return undefined;
+    if (modelVersion === base.version) {
+      const timer = setTimeout(() => {
+        // Also for a reload of an editor that was not stale: its base may be an old one, and the banner offers the reload again
+        setError('The latest version could not be loaded, so the editor still shows the one before it. Try again.');
+        setStale(true);
+        setRebase(null);
+      }, RELOAD_TIMEOUT_MS);
+      return () => clearTimeout(timer);
+    }
     if (!base.element) {
       setBase((b) => ({ ...b, version: modelVersion }));
       changed();

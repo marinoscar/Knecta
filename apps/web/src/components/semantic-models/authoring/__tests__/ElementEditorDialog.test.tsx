@@ -3,7 +3,7 @@
  * `beforeSave`), as the dataset and metric editors use it.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 
@@ -21,7 +21,7 @@ import { ApiError } from '../../../../services/api';
 import type { ModelElement } from '../../../../services/semanticModelElements';
 import type { CheckElementResult } from '../../../../services/semanticModelAuthoring';
 import { ElementEditorDialog } from '../ElementEditorDialog';
-import { useElementEditor, type ElementEditorOptions } from '../useElementEditor';
+import { RELOAD_TIMEOUT_MS, useElementEditor, type ElementEditorOptions } from '../useElementEditor';
 
 const PASSED: CheckElementResult = { valid: true, problems: [], documentProblems: [], warnings: [], check: { status: 'passed', reasonCode: null, evidence: {} } };
 const stored = { id: 'e1', kind: 'metric', key: 'total', name: 'total', reviewStatus: 'needs_review', checkStatus: 'not_checked' } as ModelElement;
@@ -318,6 +318,94 @@ describe('ElementEditorDialog (shell)', () => {
       await user.click(btn('Reload'));
       await waitFor(() => expect(description()).toHaveValue('theirs'));
       expect(within(dialog()).queryByRole('alert')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('a reload that brings no newer version', () => {
+    const NOT_LOADED = /The latest version could not be loaded, so the editor still shows the one before it/;
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const press = (name: string) => fireEvent.click(btn(name));
+    beforeEach(() => void vi.useFakeTimers({ shouldAdvanceTime: true }));
+    afterEach(() => void vi.useRealTimers());
+
+    /** A stored metric with a draft whose save was stale. */
+    const stale = async () => {
+      const write = vi.fn().mockRejectedValueOnce(STALE()).mockImplementation(async (_f, v: number) => written(v));
+      const props = { element: stored, write, initialFragment: { name: 'total', description: 'old' } };
+      const view = render(<Harness {...props} />);
+      fireEvent.change(description(), { target: { value: 'mine' } });
+      press('Save');
+      await within(dialog()).findByRole('button', { name: 'Keep my draft' });
+      return { write, load: (modelVersion: number) => view.rerender(<Harness {...props} modelVersion={modelVersion} />), view };
+    };
+
+    it.each(['after the second press', 'before the second press'])('keeps the draft and offers both reloads again; a retry works when the version arrives %s', async (when) => {
+      serveStored({ name: 'total', description: 'theirs' });
+      const { write, load } = await stale();
+      press('Keep my draft');
+      announced(/Loading the latest version/);
+      await wait(RELOAD_TIMEOUT_MS + 100);
+      expect(within(dialog()).getByText(NOT_LOADED)).toBeInTheDocument();
+      announced(/Load the latest version to save/);
+      expect(btn('Reload')).toBeInTheDocument();
+      expect(description()).toHaveValue('mine');
+      expect(btn('Save')).toBeDisabled();
+
+      if (when === 'before the second press') load(5);
+      press('Keep my draft');
+      expect(within(dialog()).queryByText(NOT_LOADED)).not.toBeInTheDocument();
+      if (when === 'after the second press') load(5);
+      await waitFor(() => expect(btn('Save')).toBeEnabled());
+      expect(spies.onReload).toHaveBeenCalledTimes(2);
+      expect(within(dialog()).queryByRole('alert')).not.toBeInTheDocument();
+      expect(description()).toHaveValue('mine');
+      press('Save');
+      await waitFor(() => expect(write).toHaveBeenLastCalledWith({ name: 'total', description: 'mine' }, 5));
+    });
+
+    it('gives the form back after a failed "Reload", with the draft', async () => {
+      await stale();
+      press('Reload');
+      expect(description()).toBeDisabled();
+      await wait(RELOAD_TIMEOUT_MS + 100);
+      expect(description()).toBeEnabled();
+      expect(description()).toHaveValue('mine');
+    });
+
+    it('says nothing when the version arrives in time, however long the stored element takes to read', async () => {
+      let answer!: () => void;
+      server.use(
+        http.get('*/api/semantic-models/m/elements/e1', async () => {
+          await new Promise<void>((resolve) => (answer = resolve));
+          const { name: _name, ...rest } = stored;
+          return HttpResponse.json({ data: { ...rest, inModel: true, fragment: { name: 'total', description: 'theirs' }, regeneratedProposal: null, modelVersion: 5 } });
+        }),
+      );
+      const { load } = await stale();
+      press('Keep my draft');
+      await wait(RELOAD_TIMEOUT_MS - 5000);
+      load(5);
+      await waitFor(() => expect(answer).toBeDefined());
+      await wait(RELOAD_TIMEOUT_MS * 2);
+      expect(within(dialog()).queryByText(NOT_LOADED)).not.toBeInTheDocument();
+      announced(/Loading the latest version/);
+      answer();
+      await waitFor(() => expect(btn('Save')).toBeEnabled());
+      await wait(RELOAD_TIMEOUT_MS * 2);
+      expect(within(dialog()).queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('leaves no timer behind when the editor closes', async () => {
+      const { view } = await stale();
+      const clear = vi.spyOn(globalThis, 'clearTimeout');
+      const set = vi.spyOn(globalThis, 'setTimeout');
+      press('Keep my draft');
+      const at = set.mock.calls.findIndex(([, ms]) => ms === RELOAD_TIMEOUT_MS);
+      expect(at).toBeGreaterThanOrEqual(0);
+      view.unmount();
+      expect(clear).toHaveBeenCalledWith(set.mock.results[at].value);
+      clear.mockRestore();
+      set.mockRestore();
     });
   });
 

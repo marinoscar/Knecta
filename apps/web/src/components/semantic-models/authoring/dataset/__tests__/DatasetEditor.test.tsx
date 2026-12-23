@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 // CodeMirror measures text, which jsdom cannot: an editable textarea stands in.
@@ -15,6 +15,7 @@ vi.mock('@codemirror/lang-yaml', () => ({ yaml: () => [] }));
 
 import { mockViewportWidth } from '../../../../../__tests__/utils/viewport';
 import { ConfirmProvider } from '../../../../../ui';
+import { RELOAD_TIMEOUT_MS } from '../../useElementEditor';
 import { DatasetEditor } from '../DatasetEditor';
 import { MODEL, SOURCE, VERSION, button, dataset, detail, fail, field, gone, input, makeDocument, ok, pick, relationship, row, serve, type, type Call, type Route } from './datasetKit';
 
@@ -23,6 +24,8 @@ const STORED = relationship('items_to_orders', 'items', 'order_id', 'orders', 'i
 
 /** What the model holds after a reload; the dataset keeps its id under another name. */
 let next: { name: string; fields: string[] };
+/** The next reload fails: the page keeps the version it has. */
+let failReload = false;
 
 function Host({ canWrite = true, spies }: { canWrite?: boolean; spies: Record<'onSaved' | 'onClose' | 'onReload', ReturnType<typeof vi.fn>> }) {
   const [model, setModel] = useState({ version: VERSION, name: 'orders', fields: ['id', 'status'] });
@@ -42,7 +45,8 @@ function Host({ canWrite = true, spies }: { canWrite?: boolean; spies: Record<'o
           onClose={spies.onClose}
           onReload={() => {
             spies.onReload();
-            setTimeout(() => setModel({ version: model.version + 1, ...next }), 20);
+            if (failReload) failReload = false;
+            else setTimeout(() => setModel({ version: model.version + 1, ...next }), 20);
           }}
         />
       </ConfirmProvider>
@@ -85,6 +89,8 @@ let restoreViewport: (() => void) | null = null;
 afterEach(() => {
   restoreViewport?.();
   restoreViewport = null;
+  failReload = false;
+  vi.useRealTimers();
 });
 
 describe('name, source and keys of a stored dataset', () => {
@@ -330,6 +336,28 @@ describe('stored fields', () => {
     expect(await screen.findByRole('button', { name: 'Edit state' })).toBeInTheDocument();
     expect(screen.queryByText(/Someone changed this model/)).not.toBeInTheDocument();
     expect(api.writes()).toEqual([]);
+  }, 20000);
+
+  it('after its own write, a reload that failed can be tried again, and blames nobody', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { onReload } = open({ 'PATCH elements/id-orders.status': () => ok({ changed: 1, modelVersion: 8, keys: [] }) }, { fields: ['id'] });
+    failReload = true;
+    fireEvent.click(button('Remove status'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Reject field' }));
+    expect(await screen.findByText(/status was rejected/)).toBeInTheDocument();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(RELOAD_TIMEOUT_MS + 100)));
+    expect(screen.getByText(/The latest version could not be loaded, so the editor still shows the one before it/)).toBeInTheDocument();
+    expect(screen.getByText(/This is not the latest version of the model. Reload to load it/)).toBeInTheDocument();
+    expect(screen.queryByText(/Someone changed/)).not.toBeInTheDocument();
+    // Nothing is unsaved, and keeping the old fields would put the rejected one back
+    expect(screen.queryByRole('button', { name: 'Keep my draft' })).not.toBeInTheDocument();
+    fireEvent.click(button('Reload'));
+    await gone('Reload');
+    // The form is open again, on the fields of the new version
+    expect(await screen.findByRole('button', { name: 'Remove id' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove status' })).not.toBeInTheDocument();
+    expect(onReload).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
   }, 20000);
 
   it('loads the model again when a field write it asked for itself is stale', async () => {
