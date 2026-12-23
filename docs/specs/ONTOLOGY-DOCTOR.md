@@ -90,7 +90,7 @@ The treatment column is what `treatments.ts` (`buildTreatment`) computes for the
 | `new_table` | info | one per schema | `count`, `tables` | `add_tables` |
 | `new_column` | info | dataset | `count`, `columns` | `regenerate_datasets` |
 
-A removed column is reported once per dataset and column, also when only a computed field reads it. With `renameSuggestion.enabled`, `renameCandidates` lists the columns of the same table that no field uses and whose type is compatible with the stored type, closest name first; a column listed there, or read by a computed field, is not reported as new.
+A removed column is reported once per dataset and column, also when only a computed field reads it. With `renameSuggestion.enabled`, `renameCandidates` lists the columns of the same table that no field uses and whose type is compatible with the stored type, closest name first; a field with no stored type gets no candidate. A column listed there, or read by a computed field, is not reported as new.
 
 ### Semantic model
 
