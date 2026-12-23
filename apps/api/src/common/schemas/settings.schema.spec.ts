@@ -78,6 +78,7 @@ const guards = {
   answerNumbers: { enabled: false },
   information: { enabled: true },
   metricConformance: { enabled: true, repair: false },
+  sourceChanges: { enabled: false, maxAgeHours: 48 },
 };
 
 const research = {
@@ -295,6 +296,40 @@ describe('dataAgent guards settings (epic #166)', () => {
       emptyResultProbe: { enabled: false, maxFilters: 3 },
     });
     expect(mergeGuardSettings(current, undefined)).toEqual(current);
+  });
+});
+
+describe('source changes guard settings (OD.17, #585)', () => {
+  const patch = (sourceChanges: unknown) => dataAgentSettingsPatchSchema.safeParse({ guards: { sourceChanges } });
+
+  it('is off by default with a diagnosis age limit of 48 hours', () => {
+    expect(resolveDataAgentSettings(undefined).guards.sourceChanges).toEqual({ enabled: false, maxAgeHours: 48 });
+    expect(resolveDataAgentSettings({ guards: { sourceChanges: { enabled: true } } }).guards.sourceChanges).toEqual({
+      enabled: true,
+      maxAgeHours: 48,
+    });
+  });
+
+  it.each([1, 48, 720])('accepts maxAgeHours %s', (maxAgeHours) => {
+    expect(guardsSettingsSchema.safeParse({ sourceChanges: { maxAgeHours } }).success).toBe(true);
+    expect(patch({ maxAgeHours }).success).toBe(true);
+  });
+
+  it.each([0, -1, 721, 2.5, '48', null])('refuses maxAgeHours %s', (maxAgeHours) => {
+    expect(guardsSettingsSchema.safeParse({ sourceChanges: { maxAgeHours } }).success).toBe(false);
+    expect(patch({ maxAgeHours }).success).toBe(false);
+  });
+
+  it('refuses a switch that is not a boolean', () => {
+    expect(guardsSettingsSchema.safeParse({ sourceChanges: { enabled: 'yes' } }).success).toBe(false);
+    expect(patch({ enabled: 1 }).success).toBe(false);
+  });
+
+  it('a patch of one key fills no default and keeps the other key when merged', () => {
+    const parsed = dataAgentSettingsPatchSchema.parse({ guards: { sourceChanges: { maxAgeHours: 6 } } });
+    expect(parsed.guards).toEqual({ sourceChanges: { maxAgeHours: 6 } });
+    const current = { ...guards, sourceChanges: { enabled: true, maxAgeHours: 48 } };
+    expect(mergeGuardSettings(current, parsed.guards)).toEqual({ ...guards, sourceChanges: { enabled: true, maxAgeHours: 6 } });
   });
 });
 

@@ -365,6 +365,21 @@ describe('research report node (DA4.14)', () => {
     expect(out.llmCalls).toBe(0);
   });
 
+  it('every part refused by the source changes guard (OD.17): the reason is source_changed, in plain words, no model call', async () => {
+    const llm = { stream: jest.fn(), invoke: jest.fn() };
+    const out = await createResearchReportNode({ llm, emit, tracer })(
+      input({
+        findings: [{ ...F2, reason: 'source_changed' }],
+        findingsRaw: [{ ...RAW2, reason: 'source_changed' }],
+      }),
+    );
+    expect(llm.stream).not.toHaveBeenCalled();
+    expect(llm.invoke).not.toHaveBeenCalled();
+    expect(out.cannotAnswer).toMatchObject({ reason: 'source_changed' });
+    expect(out.report.answer).toContain('a data element it needs changed in the source or no longer works');
+    expect(out.report.answer).not.toContain('source_changed');
+  });
+
   it('a failed report call shows the rows (one attempt only)', async () => {
     const llm = {
       stream: jest.fn(async () => {

@@ -746,6 +746,34 @@ describe('McpToolsService', () => {
       expect(result.content[0].text).toContain('The business model defines Supplier');
     });
 
+    it('carries the source_changed reason of the source changes guard (OD.17)', async () => {
+      const content = 'I cannot answer this now: amount on orders changed in the source (the column was removed). An administrator can see it in the Ontology Doctor.';
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({
+          type: 'message_complete',
+          status: 'complete',
+          content,
+          metadata: {
+            cannotAnswer: {
+              reason: 'source_changed',
+              detail: content,
+              changedElements: [{ kind: 'column', name: 'orders.amount', findingCode: 'column_removed' }],
+            },
+            guards: { sourceChanges: { checked: true, matched: ['orders.amount'], findingCodes: ['column_removed'], runId: 'run-1', ageHours: 1 } },
+            caveats: ['The Ontology Doctor reports a breaking problem on data this question needs, so it was not used: orders.amount (column_removed).'],
+            followUps: [{ text: 'By month?', kind: 'drill' }],
+          },
+        });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Revenue?' }, {});
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toEqual(
+        expect.objectContaining({ status: 'cannot_answer', reason: 'source_changed', answer: content }),
+      );
+      expect(result.structuredContent).not.toHaveProperty('followUps');
+      expect(result.structuredContent).not.toHaveProperty('evidence');
+    });
+
     it('returns the evidence receipt of a data answer next to the lineage (DA4.4)', async () => {
       const evidence = {
         concepts: [], path: [], mappings: [],
