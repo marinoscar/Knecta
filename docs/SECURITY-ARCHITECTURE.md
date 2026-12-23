@@ -1562,7 +1562,7 @@ The owner of a chat can download the diagnostics of one answer or of the whole c
 LLM traces hold prompts, which can hold value-index values and result rows. The traces of Data Agent answers are not kept for ever: a daily job deletes them after `dataAgent.diagnostics.retentionDays` (default 90; `0` keeps everything; otherwise 7-3650), with `metadata.activity` of the same messages (DIAG.5, #519).
 
 - **Exemption.** A reviewer can keep the traces of one answer (off by default, audited, reversible; see "Answer reviews"). That answer keeps its traces and `metadata.activity` until then.
-- **What stays.** The answer text and the rest of the message metadata (including SQL and filter values) stay until the chat is deleted. Traces of semantic model runs and suggestions are not deleted by this job. Retention does not reach files that were already downloaded, or database backups.
+- **What stays.** The answer text and the rest of the message metadata (including SQL and filter values) stay until the chat is deleted. Traces of semantic model runs, suggestions and drafts are not deleted by this job. Retention does not reach files that were already downloaded, or database backups.
 - **Audit.** A run that deleted rows writes `data_agent.traces_purged` with no actor and counts, the cut-off, the period, the batch count and `complete` only. Logs hold the same kind of figures, never a prompt, a response, a question or a message id.
 
 Details: [`specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 17.

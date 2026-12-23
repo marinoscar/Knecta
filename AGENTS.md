@@ -764,6 +764,13 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `benchmark_trials` - One trial per question, arm and trial index (verdict, final SQL, per-trial metrics; chat and message links set null on delete)
 - `benchmark_check_runs` - Component-check runs (per check and per question results)
 
+## Semantic model authoring rules
+
+Read `docs/specs/SEMANTIC-MODELS.md` ("Authoring by hand") before changing `elements/`, `drafts/` or `authoring-tables/` under `apps/api/src/semantic-models/`, or the web editors.
+
+- **Only a person adds or replaces an element.** No MCP tool and no Data Agent code reaches the authoring or check services (`apps/api/test/architecture/semantic-model-authoring.spec.ts`).
+- **A draft, a suggestion, `from-table` and `check` store no element.** The web never saves an AI draft without the person's click, and a check that cannot run is `inconclusive`.
+
 ## MCP and OAuth rules
 
 Read `docs/specs/MCP.md` before changing anything under `apps/api/src/oauth/` or `apps/api/src/mcp/`.

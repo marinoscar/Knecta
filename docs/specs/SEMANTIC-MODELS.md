@@ -10,7 +10,7 @@
 6. [RBAC Permissions](#rbac-permissions)
 7. [LLM Provider Configuration](#llm-provider-configuration)
 8. [Agent Architecture](#agent-architecture)
-9. [Frontend Components](#frontend-components)
+9. [Frontend Components](#frontend-components), and [Authoring by hand](#authoring-by-hand)
 10. [Key Patterns for Reuse](#key-patterns-for-reuse)
 11. [File Inventory](#file-inventory)
 12. [Testing](#testing)
@@ -2071,44 +2071,7 @@ Generation persists the model, the spec columns, the element rows and the run re
 - **`ids` cap.** `ids` takes at most 1,000. A filter with no `ids` has no such cap. **Accept all** in the web app sends a filter.
 - **Reject.** A bulk reject still writes one row for each rejected element in the model, because each keeps its own `proposal`. These writes must finish within the 60 s.
 
-### Create, replace and check (SMA.2)
-
-A person adds, replaces or checks one element without sending the whole document. Routes, bodies and error codes: `docs/API.md`, "Create, replace and check an element". All need `semantic_models:write`. Code, in `elements/`: `candidate-fragment.ts` (pure: the fragment in a copy of the model, its problems), `element-replace.ts` (pure: the replacement and its references), `element-authoring.service.ts`, `element-check.service.ts`, `element-authoring.controller.ts`. No agent, tool or MCP code uses these services.
-
-**The fragment** is the Ossie 0.1.1 object of the element. Values the schema has no key for are moved into the Knecta extension (`data_type` of a field, `label` of a metric, `cardinality` of a relationship); a relationship's string `ai_context` or `notes` becomes `ai_context.instructions`. `check_status` in a fragment is ignored: the stored one is kept only while the join is the same. A dataset keeps its stored domain. The fragment is then put into a copy of the model, which must pass the structural rules and the Ossie schema. Each problem has a JSON Pointer into the fragment (`/relationships/<i>` for a relationship sent with a dataset); the others are `documentProblems`.
-
-**Create** (`POST .../elements`). One transaction: the document, the model version, the rows (origin `user`, `needs_review`, `not_checked`) and the audit row. A dataset creates its field rows and can bring up to 20 relationships, each with the new dataset as `from` or `to`; one bad relationship stores nothing. A metric belongs to the model. A name in use is 409 `ELEMENT_EXISTS`, and so is a second dataset on the same table (`schema.table`).
-
-**A rejected key that is used again** starts as a new element: the row is reset (origin `user`, `needs_review`, `not_checked`, no reason, evidence, proposal, decision or run). This also covers the field rows of a dataset created again. A field or metric row left over from the earlier dataset that the new fragment does not hold, and that has no stored proposal, is deleted: nothing could restore it.
-
-**Replace** (`PUT .../elements/:elementId`). The name comes from the fragment. The row, its id and its review status stay, also when the source, expression or join change in the same write (the service passes a rename hint to the reconcile). A dataset fragment may change and add fields, but a stored field missing from it is 422 `FIELDS_REMOVED`; without `metrics` it keeps its metrics.
-
-| Change | What follows |
-|---|---|
-| Dataset renamed | `from` and `to` of relationships; the dataset name in front of a column in metric formulas; the keys of its field and dataset metric rows |
-| Field renamed | `primary_key`, `unique_keys` and relationship columns. Metric formulas name the source column, so a new name on the same column leaves them alone |
-| Source column of a field changed | Metric formulas are rewritten, as for a remap |
-
-- A formula is rewritten in every dialect or in none. When the reference cannot be told, it is left as it is and listed with `needsEdit: true`.
-- `dependents[].change`: `rewritten` (a relationship or dataset reference followed, the check stays), `check_reset` (back to `not_checked` with evidence `{ referenceChanged: true }`: a relationship whose joined column or table changed, or a metric whose formula was rewritten or whose data changed) or `none` (a metric left for a person, with `needsEdit`).
-- A changed join or formula of the replaced element itself also goes back to `not_checked`. The review status is kept, so an accepted element stays accepted until someone decides otherwise.
-- Rejected fields and metrics of a renamed dataset move to the new name; rows outside the model that an earlier dataset of the new name left are deleted. Rejected relationships, and waiting regenerated versions of relationships and of the renamed dataset, follow the new names, so accepting one later finds them. Other stored fragments (rejected metrics, for one) keep their text.
-- Renaming onto the key of a rejected element drops that row.
-- **Business concept mappings and verified queries are neither changed nor listed.**
-- `dryRun: true` returns `dependents` and writes nothing.
-
-**Check** (`POST .../elements/check`, 30 per user per minute). Nothing is stored except the audit row. When the fragment is valid and `run` is not false, the check of its kind runs, read-only:
-
-| Kind | Check |
-|---|---|
-| dataset | The table exists and every field that is not computed names one of its columns (`SOURCE_NOT_FOUND`, `COLUMN_NOT_FOUND` with `missingColumns`) |
-| field | Its column exists; the evidence holds the column and its catalog type. A computed field is `not_checked` (`computed_field`) |
-| relationship | The SMQ.7 proof. With `datasetFragment`, the unsaved dataset's table is looked up first. A passed proof with rows without a match adds the `rows_without_match` warning |
-| metric | The checks of generation and the dry run (`semanticModel.metrics.dryRun.enabled`). A plain single-column aggregate is the `plain_aggregate` warning, not a failure. With `elementId`, the duplicate check leaves out the stored metric |
-
-A check that cannot run (no table in the source, unsupported engine, unreadable catalog, a table hidden from the login) is `inconclusive`, never `passed`.
-
-**Audit and logs.** `semantic_model.element_created`, `element_replaced` and `candidate_checked` hold ids, kinds, keys, counts and outcomes: never a description, formula or other value of a fragment. Create and replace announce the model change (`announceModelChange`); check does not.
+A person can also write elements by hand: see [Authoring by hand](#authoring-by-hand).
 
 ### Run the proof of a relationship again (SMQ.13, #321)
 
@@ -2159,6 +2122,95 @@ The same `POST .../elements/:elementId/recheck` also takes a metric (datasets an
 
 Endpoints: see `docs/API.md`, "Element review". Tests: `elements/__tests__/` and `apps/api/test/semantic-model-elements*.integration.spec.ts`.
 
+## Authoring by hand
+
+A person with `semantic_models:write` adds or edits a dataset, field, relationship or metric without a generation run and without sending the whole document. The AI can draft texts, relationships and metrics, but only into the editor's form. User guide: [SEMANTIC-MODEL-AUTHORING.md](../guides/SEMANTIC-MODEL-AUTHORING.md). Design record: [semantic-model-authoring.md](../research/semantic-model-authoring.md) (epic #618).
+
+This section has: [Routes](#routes), [Element states](#element-states-and-what-each-write-does), [What the AI may fill](#what-the-ai-may-fill-and-never-does), the API in detail ([create, replace and check](#create-replace-and-check-sma2), [from a table](#add-a-dataset-from-a-table-sma3), [drafts](#ai-drafts-sma4)), the [web editors](#web-editors) and the [differences from the design record](#differences-from-the-design-record).
+
+### Routes
+
+All are under `/api/semantic-models/:id` and need `semantic_models:write`. Request and response bodies: [API.md](../API.md#create-replace-and-check-an-element-sma2). Every route also answers 400 for an invalid body or query and 404 for an unknown model.
+
+| Route | Does | Stores | `If-Match` | Limit per user per minute | Error codes |
+|---|---|---|---|---|---|
+| `POST elements` | Add one element; a dataset with up to 20 relationships | the element | required | none | 400 `METRIC_SCOPE_NOT_SUPPORTED`, `INVALID_IF_MATCH`; 404 `DATASET_NOT_FOUND`; 409 `ELEMENT_EXISTS`, `MODEL_EMPTY`, `MODEL_VERSION_STALE`; 422 `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`; 428; 503 `BULK_TIMEOUT` |
+| `PUT elements/:elementId` | Replace one element, rename included; `dryRun` | the element (not on `dryRun`) | required, also on `dryRun` | none | 400 `INVALID_IF_MATCH`; 404 `ELEMENT_NOT_FOUND`; 409 `ELEMENT_EXISTS`, `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`, `MODEL_VERSION_STALE`; 422 `FIELDS_REMOVED`, `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`; 428; 503 `BULK_TIMEOUT` |
+| `POST elements/check` | Check a fragment that is not stored | the audit row only | optional | 30 | 404 `ELEMENT_NOT_FOUND`, `DATASET_NOT_FOUND`; 409 `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`, `MODEL_VERSION_STALE`; 429. An invalid fragment is 200 `valid: false` |
+| `GET tables/available` | Tables that are not in the model | nothing | none | 60 | 404 `SCHEMA_NOT_FOUND`; 409 `MODEL_EMPTY`; 429; 503 `CATALOG_UNAVAILABLE` |
+| `POST elements/from-table` | Dataset fragment of one table from the catalog | nothing | none | 60 | 404 `TABLE_NOT_FOUND`; 409 `TABLE_IN_MODEL`, `MODEL_EMPTY`; 429; 503 `CATALOG_UNAVAILABLE` |
+| `POST elements/draft` | AI draft of a dataset's texts, a relationship or a metric | the trace and audit rows | none | 20 | 400 `ELEMENT_KIND_MISMATCH`; 404 `DATASET_NOT_FOUND` or unknown element; 409 `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`, `LLM_NOT_CONFIGURED`; 429; 502 `DRAFT_FAILED`, `DRAFT_INVALID_RESPONSE` |
+| `POST elements/:elementId/suggestions` | Synonym or description suggestions, also for relationships (description) and metrics ([Suggestions](#suggestions-sms2)) | the trace and audit rows | none | 30 | 400 `SUGGESTIONS_NOT_SUPPORTED`; 404 unknown element; 409 `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`; 429; 502 `SUGGESTIONS_FAILED`, `SUGGESTIONS_INVALID_RESPONSE` |
+
+The editors also use the older routes for review and checks: `PATCH elements/:elementId` and `elements/bulk` ([Review](#review)), `elements/:elementId/recheck` ([relationship](#run-the-proof-of-a-relationship-again-smq13-321), [metric](#check-a-metric-again-563)) and `GET elements/:elementId`.
+
+### Element states and what each write does
+
+| Write | Review status | Check status | Also |
+|---|---|---|---|
+| `POST elements` | `needs_review` | `not_checked` | Origin `user`. A rejected key used again starts over. Runs nothing on the data source |
+| `PUT elements/:elementId` | unchanged | unchanged, but a changed join or formula goes back to `not_checked` | Origin unchanged; marked edited. Dependents: see below |
+| `elements/check`, `tables/available`, `from-table`, `draft`, `suggestions` | unchanged | unchanged | Store no element |
+| `recheck` (relationship or metric) | unchanged | `passed`, `failed` or `inconclusive` | Writes the proof's cardinality, or the portable formula that passed; raises the model version |
+| Accept (`PATCH`, `bulk`) | `accepted` | unchanged | 409 `RELATIONSHIP_NOT_PROVEN` for a relationship whose check `failed`; 409 `METRIC_DOES_NOT_RUN` for a metric whose dry run failed |
+| Reject (`PATCH`, `bulk`) | `rejected` | unchanged | The element leaves the document and is kept as a proposal |
+
+Datasets and fields have no stored check: `recheck` does not take them, so their rows stay `not_checked` and can be accepted. A dataset and each field are separate rows. `inconclusive` can be accepted through the API. The editors are stricter: **Save and accept** needs a passed check.
+
+What each check runs is in the table under [Create, replace and check](#create-replace-and-check-sma2); what a rename does to dependents is there too.
+
+### What the AI may fill and never does
+
+| Kind | May fill | Never changes or invents |
+|---|---|---|
+| Dataset | Description, display name, synonyms and instructions of the dataset; display name, description and synonyms of its fields | Name, source, keys, expressions, data types, time flags, the list of fields |
+| Relationship | Name, both datasets, column pairs, cardinality, a description, with a reason | A dataset or column that the model (or the unsaved dataset) lacks; a copy of an existing or excluded relationship |
+| Metric | Name (a name in the form is kept), formula, description, display name, business question, synonyms | A dataset or column that the model lacks |
+
+- A draft or suggestion is never stored, never accepted and never counts as a check. A person presses **Save**, and the element stays "Needs review" until a person accepts it.
+- The web saves no AI draft without that click. A dataset draft replaces the texts it gives in the form (synonyms are added). It is left out when the person changed the draft while the AI was writing. A relationship candidate that is applied on its own never replaces columns, a description or a cardinality the person set. A metric draft asks before it replaces text the person wrote.
+- What names something missing is listed in `dropped`, not in `drafts`. Sample values of deny-pattern columns are not sent, and the warehouse is not queried.
+- `from-table` is not AI: it reads the catalog only.
+
+### Create, replace and check (SMA.2)
+
+A person adds, replaces or checks one element without sending the whole document. Routes, bodies and error codes: `docs/API.md`, "Create, replace and check an element". All need `semantic_models:write`. Code, in `elements/`: `candidate-fragment.ts` (pure: the fragment in a copy of the model, its problems), `element-replace.ts` (pure: the replacement and its references), `element-authoring.service.ts`, `element-check.service.ts`, `element-authoring.controller.ts`. No agent, tool or MCP code uses these services.
+
+**The fragment** is the Ossie 0.1.1 object of the element. Values the schema has no key for are moved into the Knecta extension (`data_type` of a field, `label` of a metric, `cardinality` of a relationship); a relationship's string `ai_context` or `notes` becomes `ai_context.instructions`. `check_status` in a fragment is ignored: the stored one is kept only while the join is the same. A dataset keeps its stored domain. The fragment is then put into a copy of the model, which must pass the structural rules and the Ossie schema. Each problem has a JSON Pointer into the fragment (`/relationships/<i>` for a relationship sent with a dataset); the others are `documentProblems`.
+
+**Create** (`POST .../elements`). One transaction: the document, the model version, the rows (origin `user`, `needs_review`, `not_checked`) and the audit row. A dataset creates its field rows and can bring up to 20 relationships, each with the new dataset as `from` or `to`; one bad relationship stores nothing. A metric belongs to the model. A name in use is 409 `ELEMENT_EXISTS`, and so is a second dataset on the same table (`schema.table`).
+
+**A rejected key that is used again** starts as a new element: the row is reset (origin `user`, `needs_review`, `not_checked`, no reason, evidence, proposal, decision or run). This also covers the field rows of a dataset created again. A field or metric row left over from the earlier dataset that the new fragment does not hold, and that has no stored proposal, is deleted: nothing could restore it.
+
+**Replace** (`PUT .../elements/:elementId`). The name comes from the fragment. The row, its id and its review status stay, also when the source, expression or join change in the same write (the service passes a rename hint to the reconcile). A dataset fragment may change and add fields, but a stored field missing from it is 422 `FIELDS_REMOVED`; without `metrics` it keeps its metrics.
+
+| Change | What follows |
+|---|---|
+| Dataset renamed | `from` and `to` of relationships; the dataset name in front of a column in metric formulas; the keys of its field and dataset metric rows |
+| Field renamed | `primary_key`, `unique_keys` and relationship columns. Metric formulas name the source column, so a new name on the same column leaves them alone |
+| Source column of a field changed | Metric formulas are rewritten, as for a remap |
+
+- A formula is rewritten in every dialect or in none. When the reference cannot be told, it is left as it is and listed with `needsEdit: true`.
+- `dependents[].change`: `rewritten` (a relationship or dataset reference followed, the check stays), `check_reset` (back to `not_checked` with evidence `{ referenceChanged: true }`: a relationship whose joined column or table changed, or a metric whose formula was rewritten or whose data changed) or `none` (a metric left for a person, with `needsEdit`).
+- A changed join or formula of the replaced element itself also goes back to `not_checked`. The review status is kept, so an accepted element stays accepted until someone decides otherwise.
+- Rejected fields and metrics of a renamed dataset move to the new name; rows outside the model that an earlier dataset of the new name left are deleted. Rejected relationships, and waiting regenerated versions of relationships and of the renamed dataset, follow the new names, so accepting one later finds them. Other stored fragments (rejected metrics, for one) keep their text.
+- Renaming onto the key of a rejected element drops that row.
+- **Business concept mappings and verified queries are neither changed nor listed.**
+- `dryRun: true` returns `dependents` and writes nothing.
+
+**Check** (`POST .../elements/check`, 30 per user per minute). Nothing is stored except the audit row. When the fragment is valid and `run` is not false, the check of its kind runs, read-only:
+
+| Kind | Check |
+|---|---|
+| dataset | The table exists and every field that is not computed names one of its columns (`SOURCE_NOT_FOUND`, `COLUMN_NOT_FOUND` with `missingColumns`) |
+| field | Its column exists; the evidence holds the column and its catalog type. A computed field is `not_checked` (`computed_field`) |
+| relationship | The SMQ.7 proof. With `datasetFragment`, the unsaved dataset's table is looked up first. A passed proof with rows without a match adds the `rows_without_match` warning |
+| metric | The checks of generation and the dry run (`semanticModel.metrics.dryRun.enabled`). A plain single-column aggregate is the `plain_aggregate` warning, not a failure. With `elementId`, the duplicate check leaves out the stored metric |
+
+A check that cannot run (no table in the source, unsupported engine, unreadable catalog, a table hidden from the login) is `inconclusive`, never `passed`.
+
+**Audit and logs.** `semantic_model.element_created`, `element_replaced` and `candidate_checked` hold ids, kinds, keys, counts and outcomes: never a description, formula or other value of a fragment. Create and replace announce the model change (`announceModelChange`); check does not.
+
 ### Add a dataset from a table (SMA.3)
 
 Two routes build a dataset without an AI run. Both need `semantic_models:write` and read the catalog only: no model call, no row is sampled, nothing is written, nothing is audited. Each route takes 60 requests per user per minute (429 `TOO_MANY_REQUESTS`, `details.retryAfterSeconds`). Code: `apps/api/src/semantic-models/authoring-tables/`, DTOs in `dto/authoring-tables.dto.ts`.
@@ -2199,6 +2251,99 @@ The table is split at the first dot and matched ignoring letter case. `fragment`
 | 409 `TABLE_IN_MODEL` | The table is already a dataset |
 | 503 `CATALOG_UNAVAILABLE` | Schemas, tables or columns could not be read, or no column was listed (`details.reason`) |
 
+### AI drafts (SMA.4)
+
+`POST /api/semantic-models/:id/elements/draft` (`semantic_models:write`) asks the AI to draft the descriptive content of a dataset, a relationship or a metric, for a new or a stored element. A draft only fills the editor's form. The route never writes the model or an element and runs no warehouse statement: the client checks a draft with `elements/check`, and a person saves it. Design: [semantic-model-authoring.md](../research/semantic-model-authoring.md), sections 5.6 and 7.
+
+Body (strict; members that do not apply may be absent or null): `{ kind: dataset|relationship|metric, fragment?, elementId?, request? (≤ 1,000), from?, to?, dataset?, datasetFragment?, exclude? (≤ 200 relationship fragments already in the editor), mode?: grounded|creative (default grounded), context? (≤ 8,000) }`. `fragment` is the form state and may be partial; without it the stored fragment of `elementId` is read. `context` replaces the saved generation context for this request only (`""` means none; `contextUsed` is `override`, `model` or `none`).
+
+- **Required.** A dataset needs `fragment` or `elementId`; a fragment needs a name, and every field a name. A new metric needs `request`. A new relationship needs `from`, `to`, `dataset` or `datasetFragment`.
+- **200** `{ drafts: [{ fragment, reason }], dropped: [{ what, reason }], contextUsed, traceId }`. `fragment` is Ossie 0.1.1.
+- **Dataset** (one draft). Drafts the description, display name, synonyms (added to the current ones, at most 10) and instructions of the dataset, and the display name, description and synonyms of its fields. Name, source, keys, expressions, data types, time flags and the list of fields never change, and a text the model does not give keeps the current one. It reuses the describe prompt of generation, with stored profile counts and at most `semanticModel.profiling.maxSampleValues` stored sample values, both only while the fragment reads the source of the stored dataset. A column matching `dataAgent.valueIndex.denyPatterns` (also a renamed or computed field that reads one) sends no sample value.
+- **Batching.** Fields go in batches of `semanticModel.describe.columnsPerCall` (40), two calls at a time, one trace each. At most **400 fields** are described; the rest are listed in `dropped`. A failed batch lists its fields in `dropped` and the others go on.
+- **Relationship.** `from` and `to` give one draft; otherwise up to **5 candidates** that touch `datasetFragment`, `dataset`, `from` or `to`; a stored relationship with none of these keeps its two ends. It has its own prompt builder (`drafts/prompts/relationship-draft.prompt.ts`): fields that are columns, keys, data types and stored profile counts, never a sample value. A draft whose join differs from the one in the form is marked `model_suggested` and loses the earlier proof data.
+- **Metric** (at most one draft). Reuses the metrics prompt of generation for one metric; `dataset` narrows it to that dataset and the ones joined to it. Fills the name (a name in the form is kept), formula, description, display name, business question and synonyms. No sample value is sent.
+- **Token budget.** The datasets of a relationship or metric prompt are kept within an estimated **30,000 tokens**. The datasets asked for are always sent; each dataset left out is listed in `dropped`.
+- **`dropped`** is everything asked for or answered that is in no draft: `what` is an element, field or column name (never a formula or a value) and `reason` a sentence (`DROP_REASONS`, `drafts/draft-types.ts`). Examples: a dataset, field or column the model lacks; columns that do not pair up; a relationship that exists, is in `exclude`, is repeated or is over the limit; a formula that cannot be read; data that does not answer the request. A response can be 200 with `drafts: []`. A taken name gets a suffix (`_2`).
+- **Model.** Phase `describe`, `relationships` or `metrics` of `agentConfigs.semanticModel` (default provider); creative adds 0.4 to the temperature, capped at 1.
+- **Traces.** One `llm_traces` row per call with `semantic_model_id`, that phase and purpose `draft_dataset`, `draft_relationship` or `draft_metric`; `traceId` names the first. The prompt holds the context, the person's sentence and possibly sample values: sensitive, never logged.
+- **Audit.** `semantic_model.draft_requested`: `{ semanticModelId, kind, elementId?, mode, contextUsed, outcome (ok, llm_error, invalid_response), calls, draftCount, droppedCount, traceId }`. A request refused before the model call is not audited.
+
+| Status and code | When |
+|---|---|
+| 400 (validation) | Invalid body |
+| 400 `ELEMENT_KIND_MISMATCH` | `elementId` is an element of another kind |
+| 404 | Unknown model or element |
+| 404 `DATASET_NOT_FOUND` | A relationship or metric request names a dataset the model (with `datasetFragment`) lacks |
+| 409 `ELEMENT_NOT_IN_MODEL` | `elementId` is not in the document (rejected) and no `fragment` is sent |
+| 409 `MODEL_EMPTY`, `LLM_NOT_CONFIGURED` | No stored document; no LLM provider |
+| 429 `TOO_MANY_REQUESTS` | Over 20 per user per minute (`details.retryAfterSeconds`; in memory, per API process) |
+| 502 `DRAFT_FAILED` | The model call failed (a dataset: every call failed) |
+| 502 `DRAFT_INVALID_RESPONSE` | The answer could not be read (a dataset: no batch could be read) |
+
+Code: `apps/api/src/semantic-models/drafts/` and `dto/drafts.dto.ts`; the traced call shared with suggestions is `utils/traced-structured-call.ts`.
+
+### Web editors
+
+Each editor is a dialog (full screen on a phone) with a Form tab and a YAML tab over one draft, in `apps/web/src/components/semantic-models/authoring/`: relationship and metric editors, and the dataset and field editors in `dataset/`, all on one shared shell.
+
+#### Relationship editor (`RelationshipEditor`, #624)
+
+A dialog (full screen on a phone) for a new or a stored relationship, in `components/semantic-models/authoring/`. API calls are in `services/semanticModelAuthoring.ts`.
+
+- **Form and YAML** tabs edit one draft, the relationship as an Ossie 0.1.1 fragment. **Form** (`RelationshipForm`): name (proposed from the two datasets on a new one), from and to dataset with a swap button, one or more column pairs picked from the datasets' fields, cardinality (many to one, one to one) and description (`ai_context.instructions`). Typed YAML is checked after a 1.5 s pause against the schema and rules only (no warehouse query). Leaving unreadable YAML, or closing with unsaved changes, asks first.
+- **Check** (`POST elements/check`) stores nothing and shows counts only (`RelationshipCheckView`): distinct values, how many are found on the other side, rows without a match and duplicates on the "one" side. A passed check with rows without a match is a warning. Any change to the draft clears the result.
+- **Save** creates (`POST elements`) or replaces (`PUT elements/:elementId`) the relationship, then runs its check again (`recheck`) so the row holds the result. **Save and accept** needs a passed check of the draft on screen, and accepts only if the check run after the save passes too. A draft with a failed or unfinished check can be saved, but not accepted from the editor. If a step after the write fails, a warning says what was saved and what was not done. Every write sends `If-Match`; after a stale version, **Reload** takes the stored relationship and **Keep my draft** keeps the draft on the new version (a new relationship offers only Reload, and keeps the draft).
+- **After a stale version** both answers read the stored relationship again by its id (`GET elements/:elementId`: row, fragment and model version together), so a rename made elsewhere is not lost. **Keep my draft** takes the new name when the person had not changed it; a name they typed stays, and a notice says that saving renames it again. A relationship that was rejected or is no longer in the model cannot be saved: the editor says so and keeps the draft on the screen. When it cannot be read, saving stays blocked and Reload can be pressed again.
+- **Suggest with AI** (hidden when no AI provider is configured) asks for one relationship between two chosen datasets, or candidates that touch one (`RelationshipCandidates`, each with its reason; what was left out is listed). A candidate only fills the form, marked **Drafted by AI** until edited. With two datasets, a single candidate goes in directly when no column was chosen yet.
+- **Read-only** without `semantic_models:write`: form and YAML take no input, and only **Close** is offered.
+
+**Shared shell.** `ElementEditorDialog` (header chips, Form and YAML tabs, side panel, Check / Save / Save and accept footer), `useElementEditor` (the draft, check and save state), `runSaveSequence` (write, check, accept), `useAiDraft`, `CheckResultCard` and `AiButton` are built for the dataset (#623) and metric (#625) editors too; each kind supplies its own form, check view and side panel. The `element` and `initialFragment` options are read when the editor opens; after that a kind uses `editor.stored` (`{ element, fragment }`), which `missing` and `beforeSave` also receive. An element that the list shows but the loaded document no longer holds does not open: the page shows the stale-version message with **Reload**. The dataset editor can open `RelationshipEditor` on an unsaved dataset (`datasetFragment`) and take the draft back instead of saving it (`apply`).
+
+**Screenshots** (dark and light, desktop and phone): `docs/ux/screenshots/web-semantic-model-relationship-editor-*.png` (passed check), and `-warning-`, `-failed-`, `-ai-` and `-yaml-` variants.
+
+#### Metric editor (`MetricEditor`, #625)
+
+A dialog for a new or a stored metric, built on the relationship editor's **Shared shell** above: Form and YAML over one draft (here the Ossie metric fragment), Check, Save, Save and accept, stale versions, reload by id, unsaved changes and read-only work as described there. A new metric is saved at model level and has no dataset scope. The dialog replaces the former metric edit dialog, whose YAML could not be edited.
+
+- **Form** (`MetricForm`): name, display name (Knecta `label`), formula, description, business question (the first of `ai_context.examples`; further examples are kept) and synonyms. The formula (`FormulaInput`) is a monospace ANSI SQL field with **Insert a field**, a searchable list of the model's fields by dataset that writes `dataset.field` (quoted where needed) at the caret; the list shows at most 100 matches. A name and a formula are needed to save.
+- **AI.** A new metric offers **Draft with AI** (`MetricDraftPanel`; on a phone it opens from the header): a sentence ("What should this metric measure?") and an optional dataset, sent to `POST elements/draft`. The draft fills the form, marked **Drafted by AI** until edited; the name and synonyms a person entered are kept. It asks before replacing a formula, description or business question a person wrote, is not applied if the form changed while the AI was writing, and lists what was left out. A stored metric has **Suggest** on description and synonyms instead. Both are hidden when no AI provider is configured.
+- **Check** (`POST elements/check`, stores nothing) shows all eight checks by name (`MetricCheckList`), each with its outcome and a sentence: parses, columns exist, join path, not a key, not a code, not a plain aggregate, not a duplicate and dry run. No value from the data is shown. A plain aggregate of one column is a **warning** here and counts as passed. A stored metric that is unchanged shows its stored checks ("When it was last checked"). The checks sit beside the form on a desktop and below it on narrower screens; on a phone the footer also shows the count and **See the checks**.
+- **Save** creates (`POST elements`) or replaces (`PUT elements/:elementId`) the metric, then runs `recheck`. **Save and accept** needs a passed check, so from the editor every failed or unfinished check blocks acceptance, not only a failed dry run. Elsewhere the accept rule is narrower: the API refuses only a metric that failed its dry run (409 `METRIC_DOES_NOT_RUN`), so one with another failed or an unfinished check can still be accepted from the panel. A plain Save keeps the review status, also of an accepted metric whose new formula then fails.
+- **Read-only** (reached by **View YAML**): no Insert a field, Suggest or Draft with AI.
+
+**Screenshots** (dark; desktop and phone unless noted): `docs/ux/screenshots/web-semantic-model-metric-editor-*.png` (AI draft with a passed check), and `-warning-`, `-failed-` (desktop), `-insert-`, `-suggest-`, `-ask-` and `-checks-` (both phone) variants.
+
+#### Adding and editing datasets: web (SMA.5, #623)
+
+Code: `apps/web/src/components/semantic-models/authoring/dataset/`, on the shared element editor of `authoring/`. Everything here needs `semantic_models:write`.
+
+- **Where it starts.** **Add dataset** above the dataset list, **Edit** on a dataset, **Add field** above the fields table, and **Add without AI** on a new table of the schema changes dialog. `?addDataset=1` on the datasets tab opens the flow.
+- **Choice and tables** (`AddDatasetFlow`, `TablePicker`). "From a table" lists the tables that are not in the model (`GET .../tables/available`, by schema, with search, 50 per page) and fills the draft from the catalog with `POST .../elements/from-table`: no AI call. "By hand" starts from an empty dataset.
+- **Editor** (`DatasetEditor`). Form and YAML are two views of one draft. The form holds the name, display name, source, description, primary key, unique keys, synonyms, instructions for AI and the fields; a field opens in `FieldEditor`, and **Add from columns** adds columns the draft lacks. A field of a new dataset is part of the draft (**Apply**).
+- **AI is optional.** **Draft descriptions with AI** and, for a new dataset, **Discover with AI** change the draft only. Discovered relationships are listed unticked.
+- **Fields of a stored dataset** are written on their own (`FieldEditor` with `stored`, `PUT .../elements/:elementId` on the field), which is the only place one is renamed. A rename keeps the expression, so the field still reads its column. The trash action asks first and then rejects the field (`PATCH`, 409 `ELEMENT_REFERENCED` names what uses it); it can be restored from the review list. With unsaved dataset edits a stored field can be edited in the draft without its name, and not removed ("Save the dataset first"). The dataset is not saved while its YAML lacks a stored field.
+- **Relationships of a new dataset.** **Add relationship** opens the relationship editor (`RelationshipEditor`) on the draft: nothing is stored until the dataset is. Rows from foreign keys arrive ticked, the first 20 at most: one save takes at most 20, and with more ticked saving is blocked. **Check** checks the dataset, then each ticked relationship. A row whose check could not run is shown as not proven, never as passed. The save writes the dataset and its ticked relationships in one request; a relationship that failed can be saved, not accepted.
+- **Relationships of a stored dataset** are listed with their review and check status. **Add relationship** and the edit action open the relationship editor, which saves by itself; both need a dataset without unsaved edits. After such a write, or one of a field, the editor loads the new model version and stays open.
+- **Saving a stored dataset** replaces it (`PUT`). **Save and accept** then accepts the dataset row only: the answer of a replace holds no field rows. A new dataset accepts its own row, its fields and the relationships whose check passed.
+- **After a stale version** the dataset and field editors reload by id as the relationship editor does (**Reload**, **Keep my draft**; a rejected or removed element blocks saving). A stored element that the loaded document no longer holds does not open: the page offers **Reload**.
+- **Renaming a stored dataset or field** (`confirmRename`) first asks the API what depends on it (dry run) and, when something does, shows it before saving.
+
+**Screenshots:** `docs/ux/screenshots/web-semantic-model-add-dataset-{choice,tables,form,yaml,relationships}-{desktop,phone}-dark.png`, `web-semantic-model-edit-dataset-{desktop,phone}-dark.png`, and the same with `edit-dataset-field` and `edit-dataset-rename`.
+
+### Differences from the design record
+
+The record stays as written. What was built differs in these points:
+
+- **Codes the record does not list:** 404 `SCHEMA_NOT_FOUND` (table list); 400 `ELEMENT_KIND_MISMATCH` and 404 `DATASET_NOT_FOUND`, 409 `ELEMENT_NOT_IN_MODEL` and `MODEL_EMPTY` on drafts; 503 `BULK_TIMEOUT` on create and replace.
+- **Foreign keys:** when only some schemas can be read, the readable keys are returned with a warning, not an empty list. A key from a table to itself is left out. The list from `from-table` is not capped, and the web ticks the first 20.
+- **503 `CATALOG_UNAVAILABLE`** also covers a table whose columns are not listed.
+- **Computed field:** its check is `not_checked` (`computed_field`).
+- **Drafts:** a dataset draft covers at most 400 fields; relationship and metric prompts are held to about 30,000 tokens of datasets; a draft that changes the join loses the earlier proof data.
+- **Save and accept** in the web needs a passed check, which is stricter than the accept rule of the API. With metric dry runs switched off a metric cannot pass, so its editor never offers it. A replace keeps the review status, so an accepted metric saved with a failing formula stays accepted.
+- **Stored dataset:** **Save and accept** accepts the dataset row only.
+- **Draft with AI** is offered for new metrics only.
+
 ## Generation context (SMS.1)
 
 Each semantic model can hold a **generation context**: text written by a person (business definitions, naming rules, what to ignore) that every AI run on the model reads. It is read in the same prompt block as the run instructions ("Instructions from the user" in describe, "Business Context" in relationships, "Business context from the user" in metrics, and the verifier's instructions block), context first, then the run's one-off instructions, separated by a blank line (`context/generation-context.ts`, `effectiveRunInstructions`). With no context the prompts are byte-identical to before. The Data Agent never reads it.
@@ -2218,7 +2363,7 @@ Each semantic model can hold a **generation context**: text written by a person 
 
 ## Suggestions (SMS.2)
 
-A reviewer can ask the AI for **synonyms** or **description** alternatives for one dataset, field or metric, or **description** alternatives for one relationship (SMA.4). Suggestions only fill the reviewer's form: the endpoint never writes the model or the element. A kept suggestion is saved through the normal edit path (`PATCH /api/semantic-models/:id`), which marks the element edited, so a later regeneration keeps it and offers its own version as a proposal.
+A reviewer can ask the AI for **synonyms** or **description** alternatives for one dataset, field or metric, or **description** alternatives for one relationship (SMA.4). Suggestions only fill the reviewer's form: the endpoint never writes the model or the element. A kept suggestion is saved through the normal edit path (`PATCH /api/semantic-models/:id`, or `PUT .../elements/:elementId` from the dataset and metric editors), which marks the element edited, so a later regeneration keeps it and offers its own version as a proposal.
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
@@ -2268,38 +2413,6 @@ The Datasets tab offers synonyms for every field that has none, in one review di
 - **Response.** `{ action: "add_synonyms", changed, modelVersion, keys, counts: { dataset: 0, field, relationship: 0, metric: 0, total }, synonyms: { requested, added, duplicates, overCap }, fields: [{ elementId, key, added, synonyms }] }` (`synonyms` per field is the whole list after the change).
 - **Audit.** `semantic_model.element_reviewed` with `{ action: add_synonyms, count, elementIds, keys (at most 50), requested, added, duplicates, overCap, documentChanged: true, modelVersion }`; never a synonym. Logs hold counts only.
 - Code: `suggestions/suggestions.service.ts` (`suggestSynonymsBulk`), `suggestions/suggestions.controller.ts`, `dto/suggestions.dto.ts`, `elements/semantic-model-elements.service.ts` (`addSynonyms`), `dto/elements.dto.ts`. Tests: `suggestions/__tests__/suggestions-bulk.service.spec.ts`, `elements/__tests__/add-synonyms.service.spec.ts`, `apps/api/test/semantic-model-bulk-synonyms.integration.spec.ts`, and the PostgreSQL case in `apps/api/test/semantic-model-elements.pg.integration.spec.ts`.
-
-## AI drafts (SMA.4)
-
-`POST /api/semantic-models/:id/elements/draft` (`semantic_models:write`) asks the AI to draft the descriptive content of a dataset, a relationship or a metric, for a new or a stored element. A draft only fills the editor's form. The route never writes the model or an element and runs no warehouse statement: the client checks a draft with `elements/check`, and a person saves it. Design: [semantic-model-authoring.md](../research/semantic-model-authoring.md), sections 5.6 and 7.
-
-Body (strict; members that do not apply may be absent or null): `{ kind: dataset|relationship|metric, fragment?, elementId?, request? (≤ 1,000), from?, to?, dataset?, datasetFragment?, exclude? (≤ 200 relationship fragments already in the editor), mode?: grounded|creative (default grounded), context? (≤ 8,000) }`. `fragment` is the form state and may be partial; without it the stored fragment of `elementId` is read. `context` replaces the saved generation context for this request only (`""` means none; `contextUsed` is `override`, `model` or `none`).
-
-- **Required.** A dataset needs `fragment` or `elementId`; a fragment needs a name, and every field a name. A new metric needs `request`. A new relationship needs `from`, `to`, `dataset` or `datasetFragment`.
-- **200** `{ drafts: [{ fragment, reason }], dropped: [{ what, reason }], contextUsed, traceId }`. `fragment` is Ossie 0.1.1.
-- **Dataset** (one draft). Drafts the description, display name, synonyms (added to the current ones, at most 10) and instructions of the dataset, and the display name, description and synonyms of its fields. Name, source, keys, expressions, data types, time flags and the list of fields never change, and a text the model does not give keeps the current one. It reuses the describe prompt of generation, with stored profile counts and at most `semanticModel.profiling.maxSampleValues` stored sample values, both only while the fragment reads the source of the stored dataset. A column matching `dataAgent.valueIndex.denyPatterns` (also a renamed or computed field that reads one) sends no sample value.
-- **Batching.** Fields go in batches of `semanticModel.describe.columnsPerCall` (40), two calls at a time, one trace each. At most **400 fields** are described; the rest are listed in `dropped`. A failed batch lists its fields in `dropped` and the others go on.
-- **Relationship.** `from` and `to` give one draft; otherwise up to **5 candidates** that touch `datasetFragment`, `dataset`, `from` or `to`; a stored relationship with none of these keeps its two ends. It has its own prompt builder (`drafts/prompts/relationship-draft.prompt.ts`): fields that are columns, keys, data types and stored profile counts, never a sample value. A draft whose join differs from the one in the form is marked `model_suggested` and loses the earlier proof data.
-- **Metric** (at most one draft). Reuses the metrics prompt of generation for one metric; `dataset` narrows it to that dataset and the ones joined to it. Fills the name (a name in the form is kept), formula, description, display name, business question and synonyms. No sample value is sent.
-- **Token budget.** The datasets of a relationship or metric prompt are kept within an estimated **30,000 tokens**. The datasets asked for are always sent; each dataset left out is listed in `dropped`.
-- **`dropped`** is everything asked for or answered that is in no draft: `what` is an element, field or column name (never a formula or a value) and `reason` a sentence (`DROP_REASONS`, `drafts/draft-types.ts`). Examples: a dataset, field or column the model lacks; columns that do not pair up; a relationship that exists, is in `exclude`, is repeated or is over the limit; a formula that cannot be read; data that does not answer the request. A response can be 200 with `drafts: []`. A taken name gets a suffix (`_2`).
-- **Model.** Phase `describe`, `relationships` or `metrics` of `agentConfigs.semanticModel` (default provider); creative adds 0.4 to the temperature, capped at 1.
-- **Traces.** One `llm_traces` row per call with `semantic_model_id`, that phase and purpose `draft_dataset`, `draft_relationship` or `draft_metric`; `traceId` names the first. The prompt holds the context, the person's sentence and possibly sample values: sensitive, never logged.
-- **Audit.** `semantic_model.draft_requested`: `{ semanticModelId, kind, elementId?, mode, contextUsed, outcome (ok, llm_error, invalid_response), calls, draftCount, droppedCount, traceId }`. A request refused before the model call is not audited.
-
-| Status and code | When |
-|---|---|
-| 400 (validation) | Invalid body |
-| 400 `ELEMENT_KIND_MISMATCH` | `elementId` is an element of another kind |
-| 404 | Unknown model or element |
-| 404 `DATASET_NOT_FOUND` | A relationship or metric request names a dataset the model (with `datasetFragment`) lacks |
-| 409 `ELEMENT_NOT_IN_MODEL` | `elementId` is not in the document (rejected) and no `fragment` is sent |
-| 409 `MODEL_EMPTY`, `LLM_NOT_CONFIGURED` | No stored document; no LLM provider |
-| 429 `TOO_MANY_REQUESTS` | Over 20 per user per minute (`details.retryAfterSeconds`; in memory, per API process) |
-| 502 `DRAFT_FAILED` | The model call failed (a dataset: every call failed) |
-| 502 `DRAFT_INVALID_RESPONSE` | The answer could not be read (a dataset: no batch could be read) |
-
-Code: `apps/api/src/semantic-models/drafts/` and `dto/drafts.dto.ts`; the traced call shared with suggestions is `utils/traced-structured-call.ts`.
 
 ## Regenerating part of a model (SMQ.16)
 
@@ -2578,7 +2691,7 @@ Components in `apps/web/src/components/semantic-models/runs/`. It reads the mode
 
 - **Filters with counts**: All, Needs review, Rejected by checks, Accepted (counts from `elements/summary`), plus a search over name and question (`q`). The list is paged (50) and sorted by the API; on a phone it is a list of cards, on desktop a table with a status chip (`ReviewStatusChip`: review status and check status).
 - **Accept all that passed**: `POST .../elements/bulk` with `action: accept`, `kind: metric` and a filter and no ids, so only metrics whose checks `passed` are accepted. **Delete rejected**: `action: delete_rejected`. Each asks for confirmation with the count (`useConfirm`).
-- **Metric panel** (`MetricPanel`; a side panel on desktop, full screen on a phone): name and status, **expression** (with "Formula corrected for the data source" when `evidence.repaired`), **question it answers**, **dry run on the warehouse**, the **checks list** (each check `Passed`, `Warning`, `Failed` or `Not checked`; a plain aggregate a person wrote is a warning and counts as passed; `metricEvidence.ts` reads the evidence), the **reason sentence**, **synonyms** (`ai_context.synonyms`), and the buttons **Accept**, **Reject**, **Check again** (#563, the recheck endpoint), **Edit** and **View YAML** (both open the metric editor below, on its Form or its YAML tab; both are off for a metric that is not in the model, and without `semantic_models:write` only View YAML is shown, read-only). **Add metric** above the list (writers only) opens the same editor on a new one. For a metric that does not run, Accept and restoring a rejected one are disabled and a note says why.
+- **Metric panel** (`MetricPanel`; a side panel on desktop, full screen on a phone): name and status, **expression** (with "Formula corrected for the data source" when `evidence.repaired`), **question it answers**, **dry run on the warehouse**, the **checks list** (each check `Passed`, `Warning`, `Failed` or `Not checked`; a plain aggregate a person wrote is a warning and counts as passed; `metricEvidence.ts` reads the evidence), the **reason sentence**, **synonyms** (`ai_context.synonyms`), and the buttons **Accept**, **Reject**, **Check again** (#563, the recheck endpoint), **Edit** and **View YAML** (both open the [metric editor](#metric-editor-metriceditor-625), on its Form or its YAML tab; both are off for a metric that is not in the model, and without `semantic_models:write` only View YAML is shown, read-only). **Add metric** above the list (writers only) opens the same editor on a new one. For a metric that does not run, Accept and restoring a rejected one are disabled and a note says why.
 - **Reason sentences** come from one map, `reasonSentences.ts`, shared by every review screen. An unknown code reads "Reason: <code in words>", never hidden. Evidence holds names and counts only; the screen never shows a warehouse value.
 
 #### Dataset and field editor (`DatasetsReviewTab`, SMQ.12, #320)
@@ -2587,7 +2700,7 @@ Every Ossie property of a dataset and its fields, visible and editable through f
 
 - **Layout.** Three columns from `lg` (1200 px): the dataset list, the dataset detail with its fields, the field panel. Below `lg` the field panel is a drawer (full screen on a phone). On a phone the dataset list and the dataset are one screen at a time ("All datasets" goes back). The open dataset and field are in the address (`?dataset=orders&field=orders.order_date`).
 - **Dataset list.** `GET .../elements?kind=dataset&q=&page=`, one page of 50. The search runs on the server over dataset and field names, display names, descriptions and synonyms (a matching field finds its dataset). A chip per dataset from `reviewCounts` (the dataset and its fields together): "N to review" or "Reviewed"; "Failed" for a table of the last run's failed list (`lastRun.failedTables`). A failed table that has no dataset is listed under the datasets (first page, no search) and opens its reason sentence.
-- **Dataset detail** (`DatasetDetail`): name and display name, description, source, primary key, unique keys with **Proven unique** (a declared unique constraint) or **Unique in sampled rows** (only the sample says so) from the dataset element's evidence, synonyms, instructions for AI. **Edit** opens the dataset editor (see "Adding and editing datasets: web" below). **Regenerate this dataset** (needs `semantic_models:generate`, shown only for a dataset with a `schema.table` source) starts a regeneration of that dataset; a failed table shows **Retry this table**, and the list column ends with **Retry N failed tables** (see "Regenerating part of a model: web" below). The "Failed" chips use the model's outstanding `failedTables` (SMQ.16), falling back to `lastRun.failedTables`.
+- **Dataset detail** (`DatasetDetail`): name and display name, description, source, primary key, unique keys with **Proven unique** (a declared unique constraint) or **Unique in sampled rows** (only the sample says so) from the dataset element's evidence, synonyms, instructions for AI. **Edit** opens the dataset editor ([Adding and editing datasets: web](#adding-and-editing-datasets-web-sma5-623)). **Regenerate this dataset** (needs `semantic_models:generate`, shown only for a dataset with a `schema.table` source) starts a regeneration of that dataset; a failed table shows **Retry this table**, and the list column ends with **Retry N failed tables** (see "Regenerating part of a model: web" below). The "Failed" chips use the model's outstanding `failedTables` (SMQ.16), falling back to `lastRun.failedTables`.
 - **Fields table:** Field (with **Key** and **Time** chips), Datatype, Description, Status; `GET .../elements?kind=field&dataset=`, one page of 50; cards on a phone.
 - **Field panel** (`FieldPanel`), tabs **Form** and **YAML**.
   - Form: display name (`label`), description, datatype (Knecta `data_type`; read-only when the catalog gave it, editable only when none is recorded), time dimension (`dimension.is_time`), expression (ANSI_SQL dialect), synonyms as chips with Add and remove (`ai_context.synonyms`), instructions for AI (`ai_context.instructions`), examples (`ai_context.examples`, one per line), and **Evidence from the data**: distinct values, empty share, unique on the sample, a detected date format and the rows profiled, from the field element's evidence, plus the sample data the document already stores. No minimum, maximum or other profile value is shown or stored.
@@ -2608,37 +2721,10 @@ Every Ossie property of a dataset and its fields, visible and editable through f
 - **A failed check blocks acceptance.** The panel's **Accept** is off while the check is `failed` (the verdict says why); the API answers 409 `RELATIONSHIP_NOT_PROVEN`. A check that could not be finished (`inconclusive`) does not block it.
 - **Panel** (`RelationshipPanel`; beside the list from `md`, full screen on a phone): the join (`from_columns`, `to_columns`), cardinality, how it was found, the proof list (values found in the target, join probe, better than a decoy column, target unique, the dense-integer guard when it applied, rows with no match; a step that did not run says "Not run" or "Not checked"), a plain sentence that explains the verdict, the note for AI (`ai_context`), and **Accept**, **Reject**, **Reopen**, **Run the proof again** and **Edit** (off for a relationship that is not in the model).
 - **Run the proof again** calls the recheck endpoint and puts the returned element in the panel and the row at once; the list and counts follow the new model version.
-- **Add relationship** (above the list, writers only) and **Edit** (in the panel) open the relationship editor below.
+- **Add relationship** (above the list, writers only) and **Edit** (in the panel) open the [relationship editor](#relationship-editor-relationshipeditor-624).
 - **Accept all proven**: `bulk` `accept` with `kind: relationship`, `filter: { status: needs_review }` (only `passed` checks are accepted), behind a confirmation with the count.
 
 **Screenshots**: `docs/ux/screenshots/web-semantic-model-relationships-desktop-*.png`, `web-semantic-model-relationships-phone-*.png` (the panel full screen) and `web-semantic-model-relationships-list-phone-*.png`.
-
-#### Relationship editor (`RelationshipEditor`, #624)
-
-A dialog (full screen on a phone) for a new or a stored relationship, in `components/semantic-models/authoring/`. API calls are in `services/semanticModelAuthoring.ts`.
-
-- **Form and YAML** tabs edit one draft, the relationship as an Ossie 0.1.1 fragment. **Form** (`RelationshipForm`): name (proposed from the two datasets on a new one), from and to dataset with a swap button, one or more column pairs picked from the datasets' fields, cardinality (many to one, one to one) and description (`ai_context.instructions`). Typed YAML is checked after a 1.5 s pause against the schema and rules only (no warehouse query). Leaving unreadable YAML, or closing with unsaved changes, asks first.
-- **Check** (`POST elements/check`) stores nothing and shows counts only (`RelationshipCheckView`): distinct values, how many are found on the other side, rows without a match and duplicates on the "one" side. A passed check with rows without a match is a warning. Any change to the draft clears the result.
-- **Save** creates (`POST elements`) or replaces (`PUT elements/:elementId`) the relationship, then runs its check again (`recheck`) so the row holds the result. **Save and accept** needs a passed check of the draft on screen, and accepts only if the check run after the save passes too. A draft with a failed or unfinished check can be saved, but not accepted from the editor. If a step after the write fails, a warning says what was saved and what was not done. Every write sends `If-Match`; after a stale version, **Reload** takes the stored relationship and **Keep my draft** keeps the draft on the new version (a new relationship offers only Reload, and keeps the draft).
-- **After a stale version** both answers read the stored relationship again by its id (`GET elements/:elementId`: row, fragment and model version together), so a rename made elsewhere is not lost. **Keep my draft** takes the new name when the person had not changed it; a name they typed stays, and a notice says that saving renames it again. A relationship that was rejected or is no longer in the model cannot be saved: the editor says so and keeps the draft on the screen. When it cannot be read, saving stays blocked and Reload can be pressed again.
-- **Suggest with AI** (hidden when no AI provider is configured) asks for one relationship between two chosen datasets, or candidates that touch one (`RelationshipCandidates`, each with its reason; what was left out is listed). A candidate only fills the form, marked **Drafted by AI** until edited. With two datasets, a single candidate goes in directly when no column was chosen yet.
-- **Read-only** without `semantic_models:write`: form and YAML take no input, and only **Close** is offered.
-
-**Shared shell.** `ElementEditorDialog` (header chips, Form and YAML tabs, side panel, Check / Save / Save and accept footer), `useElementEditor` (the draft, check and save state), `runSaveSequence` (write, check, accept), `useAiDraft`, `CheckResultCard` and `AiButton` are built for the dataset (#623) and metric (#625) editors too; each kind supplies its own form, check view and side panel. The `element` and `initialFragment` options are read when the editor opens; after that a kind uses `editor.stored` (`{ element, fragment }`), which `missing` and `beforeSave` also receive. The dataset editor can open `RelationshipEditor` on an unsaved dataset (`datasetFragment`) and take the draft back instead of saving it (`apply`).
-
-**Screenshots** (dark and light, desktop and phone): `docs/ux/screenshots/web-semantic-model-relationship-editor-*.png` (passed check), and `-warning-`, `-failed-`, `-ai-` and `-yaml-` variants.
-
-#### Metric editor (`MetricEditor`, #625)
-
-A dialog for a new or a stored metric, built on the relationship editor's **Shared shell** above: Form and YAML over one draft (here the Ossie metric fragment), Check, Save, Save and accept, stale versions, unsaved changes and read-only work as described there. A new metric is saved at model level and has no dataset scope. The dialog replaces the former metric edit dialog, whose YAML could not be edited.
-
-- **Form** (`MetricForm`): name, display name (Knecta `label`), formula, description, business question (the first of `ai_context.examples`; further examples are kept) and synonyms. The formula (`FormulaInput`) is a monospace ANSI SQL field with **Insert a field**, a searchable list of the model's fields by dataset that writes `dataset.field` (quoted where needed) at the caret; the list shows at most 100 matches. A name and a formula are needed to save.
-- **AI.** A new metric offers **Draft with AI** (`MetricDraftPanel`; on a phone it opens from the header): a sentence ("What should this metric measure?") and an optional dataset, sent to `POST elements/draft`. The draft fills the form, marked **Drafted by AI** until edited; the name and synonyms a person entered are kept. It asks before replacing a formula, description or business question a person wrote, is not applied if the form changed while the AI was writing, and lists what was left out. A stored metric has **Suggest** on description and synonyms instead. Both are hidden when no AI provider is configured.
-- **Check** (`POST elements/check`, stores nothing) shows all eight checks by name (`MetricCheckList`), each with its outcome and a sentence: parses, columns exist, join path, not a key, not a code, not a plain aggregate, not a duplicate and dry run. No value from the data is shown. A plain aggregate of one column is a **warning** here and counts as passed. A stored metric that is unchanged shows its stored checks ("When it was last checked"). The checks sit beside the form on a desktop and below it on narrower screens; on a phone the footer also shows the count and **See the checks**.
-- **Save** creates (`POST elements`) or replaces (`PUT elements/:elementId`) the metric, then runs `recheck`. **Save and accept** needs a passed check, so from the editor every failed or unfinished check blocks acceptance, not only a failed dry run. Elsewhere the accept rule is narrower: the API refuses only a metric that failed its dry run (409 `METRIC_DOES_NOT_RUN`), so one with another failed or an unfinished check can still be accepted from the panel. A plain Save keeps the review status, also of an accepted metric whose new formula then fails.
-- **Read-only** (reached by **View YAML**): no Insert a field, Suggest or Draft with AI.
-
-**Screenshots** (dark; desktop and phone unless noted): `docs/ux/screenshots/web-semantic-model-metric-editor-*.png` (AI draft with a passed check), and `-warning-`, `-failed-` (desktop), `-insert-`, `-suggest-`, `-ask-` and `-checks-` (both phone) variants.
 
 #### Regenerating part of a model: web (SMQ.16, #324)
 
@@ -2655,24 +2741,9 @@ Components in `apps/web/src/components/semantic-models/regeneration/`; API calls
 
 **Permissions.** Reading needs `semantic_models:read`. Accept, Reject, Reopen, Edit, Run the proof again, the bulk buttons, Delete and the YAML save need `semantic_models:write`; without it those controls are not shown (YAML is read-only) and the API answers 403.
 
-**Endpoints used:** `GET /semantic-models/:id`, `GET /semantic-models/:id/elements`, `GET /semantic-models/:id/elements/summary`, `PATCH /semantic-models/:id/elements/:elementId` (`{ reviewStatus }`), `POST /semantic-models/:id/elements/bulk`, `POST /semantic-models/:id/elements/:elementId/recheck`, `PATCH /semantic-models/:id`, `GET /semantic-models/:id/yaml`. Every change sends `If-Match` (see "Element review state"). Spec of the endpoints: `docs/API.md`, "Element review".
+**Endpoints used:** `GET /semantic-models/:id`, `GET /semantic-models/:id/elements`, `GET /semantic-models/:id/elements/summary`, `PATCH /semantic-models/:id/elements/:elementId` (`{ reviewStatus }`), `POST /semantic-models/:id/elements/bulk`, `GET /semantic-models/:id/elements/:elementId`, `POST /semantic-models/:id/elements`, `PUT /semantic-models/:id/elements/:elementId`, `POST /semantic-models/:id/elements/check`, `POST /semantic-models/:id/elements/draft`, `POST /semantic-models/:id/elements/:elementId/suggestions`, `GET /semantic-models/:id/tables/available`, `POST /semantic-models/:id/elements/from-table`, `POST /semantic-models/:id/elements/:elementId/recheck`, `PATCH /semantic-models/:id`, `GET /semantic-models/:id/yaml`. Every change sends `If-Match` (see "Element review state"). Spec of the endpoints: `docs/API.md`, "Element review".
 
 **Screenshots** (dark and light, from `scripts/ux-screens/web.mjs`): `docs/ux/screenshots/web-semantic-model-metrics-desktop-dark.png`, `web-semantic-model-metrics-desktop-light.png`, `web-semantic-model-metrics-list-phone-*.png` (list on a phone) and `web-semantic-model-metrics-phone-*.png` (the panel full screen).
-
-### Adding and editing datasets: web (SMA.5, #623)
-
-Code: `apps/web/src/components/semantic-models/authoring/dataset/`, on the shared element editor of `authoring/`. Everything here needs `semantic_models:write`.
-
-- **Where it starts.** **Add dataset** above the dataset list, **Edit** on a dataset, **Add field** above the fields table, and **Add without AI** on a new table of the schema changes dialog. `?addDataset=1` on the datasets tab opens the flow.
-- **Choice and tables** (`AddDatasetFlow`, `TablePicker`). "From a table" lists the tables that are not in the model (`GET .../tables/available`, by schema, with search, 50 per page) and fills the draft from the catalog with `POST .../elements/from-table`: no AI call. "By hand" starts from an empty dataset.
-- **Editor** (`DatasetEditor`). Form and YAML are two views of one draft. The form holds the name, display name, source, description, primary key, unique keys, synonyms, instructions for AI and the fields; a field opens in `FieldEditor`, and **Add from columns** adds columns the draft lacks. A field of a new dataset is part of the draft (**Apply**).
-- **AI is optional.** **Draft descriptions with AI** and, for a new dataset, **Discover with AI** change the draft only. Discovered relationships are listed unticked.
-- **Fields of a stored dataset** are written on their own (`FieldEditor` with `stored`, `PUT .../elements/:elementId` on the field), which is the only place one is renamed. A rename keeps the expression, so the field still reads its column. The trash action asks first and then rejects the field (`PATCH`, 409 `ELEMENT_REFERENCED` names what uses it); it can be restored from the review list. With unsaved dataset edits a stored field can be edited in the draft without its name, and not removed ("Save the dataset first"). The dataset is not saved while its YAML lacks a stored field.
-- **Relationships of a new dataset.** **Add relationship** opens the relationship editor (`RelationshipEditor`) on the draft: nothing is stored until the dataset is. Rows from foreign keys arrive ticked, the first 20 at most: one save takes at most 20, and with more ticked saving is blocked. **Check** checks the dataset, then each ticked relationship. A row whose check could not run is shown as not proven, never as passed. The save writes the dataset and its ticked relationships in one request; a relationship that failed can be saved, not accepted.
-- **Relationships of a stored dataset** are listed with their review and check status. **Add relationship** and the edit action open the relationship editor, which saves by itself; both need a dataset without unsaved edits. After such a write, or one of a field, the editor loads the new model version and stays open.
-- **Renaming a stored dataset or field** (`confirmRename`) first asks the API what depends on it (dry run) and, when something does, shows it before saving.
-
-**Screenshots:** `docs/ux/screenshots/web-semantic-model-add-dataset-{choice,tables,form,yaml,relationships}-{desktop,phone}-dark.png`, `web-semantic-model-edit-dataset-{desktop,phone}-dark.png`, and the same with `edit-dataset-field` and `edit-dataset-rename`.
 
 ### Web: suggestions, context, bulk synonyms and Accept all (SMS.3, SMS.4, #466)
 
@@ -3333,7 +3404,7 @@ apps/web/
     ├── components/
     │   └── semantic-models/
     │       ├── AgentLog.tsx                    # Log-style SSE progress viewer
-    │       ├── authoring/                      # Editor of one element: shared shell, relationship (#624) and metric (#625) editors
+    │       ├── authoring/                      # Editors of one element: shared shell, relationship, metric, dataset and field editors
     │       └── review/                         # Review screens: metrics (SMQ.11), datasets and fields (SMQ.12), relationships (SMQ.13)
     ├── hooks/
     │   ├── useSemanticModels.ts                # State + API integration
