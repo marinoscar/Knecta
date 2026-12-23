@@ -100,6 +100,7 @@ describe('RemapFieldDialog', () => {
     expect(edits).toHaveTextContent('region_share');
     expect(edits).toHaveTextContent('customers.region_label');
     expect(edits).toHaveTextContent('Customers per region');
+    expect(screen.getByText('Rejected elements, and new versions still waiting for a decision, keep the old column.')).toBeInTheDocument();
     const follows = screen.getByRole('region', { name: 'Follows the field' });
     expect(follows).toHaveTextContent('customers_to_regions');
     expect(follows).toHaveTextContent('1 metric rewritten');
@@ -128,6 +129,7 @@ describe('RemapFieldDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     expect(await screen.findByText('Rebuild the ontology')).toBeInTheDocument();
     expect(calls[1]).toEqual({ dryRun: false, toColumn: 'sales_region', ifMatch: '"7"' });
+    expect(screen.getByText('Rejected elements, and new versions still waiting for a decision, keep the old column.')).toBeInTheDocument();
     expect(onApplied).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('link', { name: 'Customers per region' })).toHaveAttribute('href', '/ontologies/o-1?section=verified');
     await user.click(screen.getByRole('button', { name: 'Run a check-up' }));
@@ -170,6 +172,17 @@ describe('RemapFieldDialog', () => {
     open();
     expect(await screen.findByText(/The columns of the table could not be read/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+  });
+
+  it('says what keeps the old column even when nothing is left to edit', async () => {
+    server.use(
+      http.post('*/api/semantic-models/m-1/elements/f-1/remap', () =>
+        HttpResponse.json({ data: result('sales_region', { metrics: [], fields: [], verifiedQueries: [], verifiedQueryCount: 0 }) }),
+      ),
+    );
+    open({ suggestedColumn: 'sales_region' });
+    expect(await screen.findByText('Rejected elements, and new versions still waiting for a decision, keep the old column.')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Still to edit by hand' })).not.toBeInTheDocument();
   });
 
   it('counts what the person may not see', async () => {

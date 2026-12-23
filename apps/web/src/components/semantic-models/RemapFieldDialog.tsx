@@ -163,6 +163,15 @@ function GroupList({ title, children }: { title: string; children: React.ReactNo
 
 const HIDDEN_NAMES = 'You need the ontology read permission to see which.';
 
+/** Always shown: the API does not count what keeps the old column. */
+function KeepsOldColumn() {
+  return (
+    <Typography variant="body2" color="text.secondary">
+      Rejected elements, and new versions still waiting for a decision, keep the old column.
+    </Typography>
+  );
+}
+
 /** What needs a person: never changed by the remap. Links only once it is applied, so a click does not lose the preview. */
 function StillToEdit({ modelId, result, applied, onOpen }: { modelId: string; result: FieldRemapResult; applied: boolean; onOpen: () => void }) {
   const { metrics, fields, verifiedQueries, verifiedQueryCount } = result.dependents;
@@ -392,6 +401,7 @@ export function RemapFieldDialog({
               The Data Agent uses the new column only after each ontology built from this model is rebuilt.
             </Alert>
             <StillToEdit modelId={modelId} result={applied} applied onOpen={onClose} />
+            <KeepsOldColumn />
             <Follows result={applied} applied />
           </>
         ) : (
@@ -476,6 +486,7 @@ export function RemapFieldDialog({
                       <Alert severity="warning">Knecta cannot tell whether the two types mean the same. Check that the new column holds the same kind of data.</Alert>
                     )}
                     <StillToEdit modelId={modelId} result={preview} applied={false} onOpen={onClose} />
+                    <KeepsOldColumn />
                     <Follows result={preview} applied={false} />
                   </>
                 )}
