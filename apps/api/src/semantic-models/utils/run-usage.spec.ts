@@ -1,4 +1,4 @@
-import { RunUsageCounter, usageOfLlmOutput } from './run-usage';
+import { RunUsageCounter, cachedTokensOfLlmOutput, usageOfLlmOutput } from './run-usage';
 
 describe('usageOfLlmOutput', () => {
   it('sums the usage_metadata of every generation', () => {
@@ -41,6 +41,45 @@ describe('RunUsageCounter', () => {
     await counter.handleLLMEnd({ generations: [[{ message: { usage_metadata: { input_tokens: 30, output_tokens: 8 } } }]] });
     expect(counter.calls).toHaveLength(2);
     expect(counter.calls[0].at).toBeInstanceOf(Date);
-    expect(counter.totals()).toEqual({ promptTokens: 40, completionTokens: 10, totalTokens: 50, llmCalls: 2 });
+    expect(counter.totals()).toEqual({ promptTokens: 40, completionTokens: 10, totalTokens: 50, cachedTokens: null, llmCalls: 2 });
+  });
+});
+
+describe('cached prompt tokens (SMC.7)', () => {
+  const output = (cacheRead?: unknown) => ({
+    generations: [
+      [
+        {
+          message: {
+            usage_metadata: {
+              input_tokens: 100,
+              output_tokens: 10,
+              ...(cacheRead === undefined ? {} : { input_token_details: { cache_read: cacheRead } }),
+            },
+          },
+        },
+      ],
+    ],
+  });
+
+  it('is null when the provider says nothing, and 0 when it reports 0', () => {
+    expect(cachedTokensOfLlmOutput(output())).toBeNull();
+    expect(cachedTokensOfLlmOutput(undefined)).toBeNull();
+    expect(cachedTokensOfLlmOutput(output('12'))).toBeNull();
+    expect(cachedTokensOfLlmOutput(output(0))).toBe(0);
+    expect(cachedTokensOfLlmOutput(output(80))).toBe(80);
+  });
+
+  it('sums over the calls that report it, without adding to the prompt tokens', async () => {
+    const counter = new RunUsageCounter();
+    for (const o of [output(), output(80), output(0), output(15)]) await counter.handleLLMEnd(o);
+    expect(counter.calls.map((c) => c.cachedTokens)).toEqual([null, 80, 0, 15]);
+    expect(counter.totals()).toMatchObject({ promptTokens: 400, totalTokens: 440, cachedTokens: 95 });
+  });
+
+  it('a run whose calls all report 0 totals 0, not null', async () => {
+    const counter = new RunUsageCounter();
+    await counter.handleLLMEnd(output(0));
+    expect(counter.totals().cachedTokens).toBe(0);
   });
 });

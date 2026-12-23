@@ -3,7 +3,7 @@
  * the prompts that read them. Without a context every prompt is byte-identical
  * to a run without the feature.
  */
-import { effectiveRunInstructions, normalizeGenerationContext, GENERATION_CONTEXT_MAX_LENGTH } from '../generation-context';
+import { effectiveRunInstructions, normalizeGenerationContext } from '../generation-context';
 import { createRegenerationRunSchema } from '../../dto/create-regeneration-run.dto';
 import { updateGenerationContextSchema } from '../../dto/generation-context.dto';
 import { batchColumns, buildDescribeDatasetPrompt } from '../../agent/prompts/describe-dataset-prompt';
@@ -50,8 +50,8 @@ function prompts(instructions: string | undefined): string[] {
 }
 
 describe('normalizeGenerationContext', () => {
-  it('trims and turns empty text into null', () => {
-    expect(normalizeGenerationContext('  Fiscal year starts in July.  ')).toBe('Fiscal year starts in July.');
+  it('keeps the text as written and turns blank text into null', () => {
+    expect(normalizeGenerationContext('  Fiscal year starts in July.  ')).toBe('  Fiscal year starts in July.  ');
     expect(normalizeGenerationContext('')).toBeNull();
     expect(normalizeGenerationContext('   \n ')).toBeNull();
     expect(normalizeGenerationContext(null)).toBeNull();
@@ -69,8 +69,10 @@ describe('effectiveRunInstructions', () => {
 
   it('puts the context first, then the instructions, separated by a blank line', () => {
     expect(effectiveRunInstructions('Fiscal year starts in July.', 'Keep labels short')).toBe('Fiscal year starts in July.\n\nKeep labels short');
-    expect(effectiveRunInstructions(' Fiscal year starts in July. ', undefined)).toBe('Fiscal year starts in July.');
+    // The context is never trimmed; the one-off instructions are
+    expect(effectiveRunInstructions(' Fiscal year starts in July. ', undefined)).toBe(' Fiscal year starts in July. ');
     expect(effectiveRunInstructions('Fiscal year starts in July.', '   ')).toBe('Fiscal year starts in July.');
+    expect(effectiveRunInstructions('Fiscal year starts in July.', '  Keep labels short ')).toBe('Fiscal year starts in July.\n\nKeep labels short');
   });
 });
 
@@ -92,9 +94,8 @@ describe('prompts with the generation context', () => {
 });
 
 describe('request schemas', () => {
-  it('PUT context: at most 8,000 characters, empty allowed, nothing else', () => {
-    expect(updateGenerationContextSchema.safeParse({ context: 'x'.repeat(GENERATION_CONTEXT_MAX_LENGTH) }).success).toBe(true);
-    expect(updateGenerationContextSchema.safeParse({ context: 'x'.repeat(GENERATION_CONTEXT_MAX_LENGTH + 1) }).success).toBe(false);
+  it('PUT context: no length limit, empty allowed, nothing else', () => {
+    expect(updateGenerationContextSchema.safeParse({ context: 'x'.repeat(500_000) }).success).toBe(true);
     expect(updateGenerationContextSchema.safeParse({ context: '' }).success).toBe(true);
     expect(updateGenerationContextSchema.safeParse({}).success).toBe(false);
     expect(updateGenerationContextSchema.safeParse({ context: 'a', extra: 1 }).success).toBe(false);
@@ -110,8 +111,7 @@ describe('request schemas', () => {
     expect(createRegenerationRunSchema.safeParse({ ...base, contextMode: 'override', context: 'x', saveContext: true }).success).toBe(true);
     expect(createRegenerationRunSchema.safeParse({ ...base, context: 'x' }).success).toBe(false);
     expect(createRegenerationRunSchema.safeParse({ ...base, saveContext: true }).success).toBe(false);
-    expect(
-      createRegenerationRunSchema.safeParse({ ...base, contextMode: 'override', context: 'x'.repeat(GENERATION_CONTEXT_MAX_LENGTH + 1) }).success,
-    ).toBe(false);
+    expect(createRegenerationRunSchema.safeParse({ ...base, contextMode: 'override', context: 'x'.repeat(500_000) }).success).toBe(true);
+    expect(createRegenerationRunSchema.safeParse({ ...base, instructions: 'x'.repeat(500_000) }).success).toBe(true);
   });
 });
