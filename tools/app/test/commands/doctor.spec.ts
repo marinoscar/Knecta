@@ -371,15 +371,28 @@ describe('doctor commands', () => {
       expect(printed()).toContain('2 of these are from the full examination of 2026-12-20 02:09 UTC. The next full examination tests them again.');
     });
 
-    it('does not ask for another examination of a relationship that has nothing to compare against', () => {
-      const proof = (n: number, reason: string) => ({ ...finding(n), code: 'relationship_proof_inconclusive', evidence: { reason }, treatment: { action: 'rerun_checkup' } });
-      cmd.printFindings('inconclusive', [proof(1, 'no_decoy_columns')], 1);
-      expect(printed()).toContain('another examination gives the same result');
-      expect(printed()).not.toContain('rerun_checkup');
-      logs.length = 0;
-      cmd.printFindings('inconclusive', [proof(1, 'timeout')], 1);
-      expect(printed()).toContain('rerun_checkup');
-      expect(printed()).not.toContain('check by hand');
+    it('does not ask for another examination that would end the same way', () => {
+      const item = (code: string, reason: string) => ({ ...finding(1), code, evidence: { reason }, treatment: { action: 'rerun_checkup' } });
+      for (const [code, reasons] of Object.entries(cmd.SAME_RESULT)) {
+        for (const reason of reasons) {
+          logs.length = 0;
+          cmd.printFindings('inconclusive', [item(code, reason)], 1);
+          expect(printed()).toContain('by hand: another examination gives the same result');
+          expect(printed()).not.toContain('rerun_checkup');
+        }
+        logs.length = 0;
+        cmd.printFindings('inconclusive', [item(code, 'timeout')], 1);
+        expect(printed()).toContain('rerun_checkup');
+        expect(printed()).not.toContain('by hand');
+      }
+    });
+
+    it('knows the same reasons as the API', () => {
+      const source = readFileSync(new URL('../../../../apps/api/src/ontologies/doctor/finding-text.ts', import.meta.url), 'utf8');
+      const start = source.indexOf('export const SAME_RESULT');
+      const table = source.slice(start, source.indexOf('\n};', start));
+      const listed = [...table.matchAll(/^ {2}([a-z_]+): \{\n([\s\S]*?)^ {2}\},/gm)].map((m) => [m[1], [...m[2].matchAll(/^ {4}([a-z_]+):/gm)].map((r) => r[1])]);
+      expect(Object.fromEntries(listed)).toEqual(cmd.SAME_RESULT);
     });
 
     it('says "This one" when the only finding listed is from an earlier full examination', () => {

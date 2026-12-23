@@ -7,7 +7,7 @@
  */
 import type { DoctorFinding, TreatmentOption } from '../../../services/ontologyDoctor';
 import { addTablesLink, regenerateLink } from '../../semantic-models/regeneration/regenerationLinks';
-import { needsFullExamination, rerunCannotHelp } from './doctorFeatures';
+import { needsFullExamination, sameResultText } from './doctorFeatures';
 import { joinNames, metricName, paramList, paramText } from './findingText';
 
 export type DoctorAction = 'rebuild_ontology' | 'refresh_value_index' | 'rerun_checkup' | 'full_examination';
@@ -172,7 +172,7 @@ export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding,
     case 'open_model_validation':
       return needs('semantic_models:write', { kind: 'link', label: 'Open the semantic model', to: `/semantic-models/${modelId}` });
     case 'rerun_checkup':
-      if (rerunCannotHelp(finding)) return free(null);
+      if (sameResultText(finding)) return free(null);
       // A quick check-up repeats what only the full examination tests, so it is not offered for it.
       if (needsFullExamination(finding.code)) {
         return act('Run full examination', 'full_examination');

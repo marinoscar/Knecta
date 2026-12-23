@@ -492,11 +492,11 @@ const CODE_SENTENCES: Record<string, string> = {
   verified_query_disabled: 'The query failed its last validation, so the Data Agent does not use it as an example.',
   relationship_proof_failed: 'The proof on the warehouse failed, so answers that join these datasets may be wrong or empty.',
   relationship_orphan_rows: 'Some rows have no match on the other side, so answers that join these datasets may miss them.',
-  relationship_proof_inconclusive: 'The proof did not finish, so the relationship is not reported as healthy.',
+  relationship_proof_inconclusive: 'The proof did not finish or could not decide, so the relationship is not reported as healthy.',
   metric_dry_run_failed: 'The metric does not run on the warehouse, or returns nothing, so answers that use it fail or are empty.',
-  metric_dry_run_inconclusive: 'The dry run did not finish, so the metric is not reported as healthy.',
+  metric_dry_run_inconclusive: 'The dry run did not finish or was not possible, so the metric is not reported as healthy.',
   verified_query_dry_run_failed: 'The query does not run on the warehouse, so it cannot be used as an example until it is corrected.',
-  verified_query_dry_run_inconclusive: 'The dry run did not finish, so the query is not reported as healthy.',
+  verified_query_dry_run_inconclusive: 'The dry run did not finish or was not possible, so the query is not reported as healthy.',
   examination_incomplete: 'The examination did not cover everything. What was not checked is not reported as healthy.',
 };
 
@@ -505,13 +505,21 @@ export function codeSentence(code: string): string | null {
   return Object.prototype.hasOwnProperty.call(CODE_SENTENCES, code) ? CODE_SENTENCES[code] : null;
 }
 
-/** The proof ran and has nothing to compare against: the API's `rerun_checkup` would end the same way. */
-const rerunCannotHelp = (f: DoctorFinding) => f.code === 'relationship_proof_inconclusive' && f.evidence?.reason === 'no_decoy_columns';
+/** Reasons for which the API's `rerun_checkup` would end the same way: the codes of `SAME_RESULT` in its `finding-text.ts`. */
+export const SAME_RESULT: Readonly<Record<string, readonly string[]>> = {
+  relationship_proof_inconclusive: ['no_decoy_columns', 'dense_integer_keys', 'unsupported_engine', 'no_rows', 'column_missing'],
+  metric_dry_run_inconclusive: ['no_expression', 'parse_error', 'dry_run_not_built', 'unsupported_engine'],
+  verified_query_dry_run_inconclusive: ['dry_run_skipped', 'unsupported_engine'],
+  examination_incomplete: ['over_limit'],
+};
+
+const rerunCannotHelp = (f: DoctorFinding) =>
+  Object.prototype.hasOwnProperty.call(SAME_RESULT, f.code) && SAME_RESULT[f.code].includes(String(f.evidence?.reason));
 
 /** The findings of one severity as a table; `total` is the API's count, so what is left out is said. */
 export function printFindings(severity: string, findings: DoctorFinding[], total: number): void {
   output.header(`${words(severity)} findings`);
-  const rows = findings.map((f) => [f.code, `${f.subject.kind.replace(/_/g, ' ')} ${f.subject.key}`, rerunCannotHelp(f) ? 'check by hand' : f.treatment.action]);
+  const rows = findings.map((f) => [f.code, `${f.subject.kind.replace(/_/g, ' ')} ${f.subject.key}`, rerunCannotHelp(f) ? 'by hand' : f.treatment.action]);
   const columns = ['CODE', 'SUBJECT', 'TREATMENT'];
   // As wide as the longest value: a shortened name would not say what is broken.
   const widths = columns.map((name, i) => Math.max(name.length, ...rows.map((row) => row[i].length)));
@@ -524,7 +532,7 @@ export function printFindings(severity: string, findings: DoctorFinding[], total
     return sentence ? [`${code}: ${sentence}`] : [];
   });
   if (findings.some(rerunCannotHelp)) {
-    meanings.push('check by hand: the target has no other column of the same type to compare against, so another examination gives the same result.');
+    meanings.push('by hand: another examination gives the same result. The report (app doctor report --format md) says what to do instead.');
   }
   // A check-up does not test a carried finding again, so a correction may not show yet.
   const carried = findings.filter((f) => f.carriedFromCheckedAt);
