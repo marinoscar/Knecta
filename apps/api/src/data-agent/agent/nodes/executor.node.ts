@@ -1,6 +1,6 @@
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
 import { DataAgentStateType } from '../state';
-import { StepResult, StepResultData, TrackedToolCall } from '../types';
+import { QuerySpec, StepResult, StepResultData, TrackedToolCall } from '../types';
 import { EmitFn } from '../graph';
 import { buildExecutorRepairPrompt, buildPythonGenerationPrompt } from '../prompts/executor.prompt';
 import { DiscoveryService } from '../../../discovery/discovery.service';
@@ -9,6 +9,8 @@ import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
 import { runValidatedQuery } from '../utils/validated-query';
+import { sqlDialectOf } from '../sql/sql-analysis';
+import { fillStepRefs, findStepRefs, StepValueUse } from '../sql/step-values';
 import type { SqlErrorContext, SqlErrorLog, SqlFailure } from '../../diagnostics/sql-error-log';
 import { dialectOf, ExecutedQueryRecorder } from '../executed-queries/recorder';
 import type { ExecutedQuery } from '../executed-queries/types';
@@ -99,6 +101,28 @@ export function stripAddedLimit(originalSql: string, repairedSql: string): strin
   return repairedSql.replace(TRAILING_LIMIT, '').trim();
 }
 
+/** Limits of the earlier results given to a repair call (#558). */
+const REPAIR_CONTEXT_ROWS = 50;
+const REPAIR_CONTEXT_CHARS = 6000;
+
+/** The results of earlier steps for a repair call: the first rows of each, bounded. */
+export function buildEarlierResults(results: StepResult[]): string {
+  return results
+    .filter((r) => r.sqlResult || r.pythonResult)
+    .map((r) => {
+      const lines = [`Step ${r.stepId} (${r.description}):`];
+      if (r.sqlResult) {
+        // `data` is the header, the separator, then one line per row
+        lines.push(...r.sqlResult.data.split('\n').slice(0, REPAIR_CONTEXT_ROWS + 2));
+        if (r.sqlResult.rowCount > REPAIR_CONTEXT_ROWS) lines.push(`(first ${REPAIR_CONTEXT_ROWS} of ${r.sqlResult.rowCount} rows)`);
+      }
+      if (r.pythonResult) lines.push(r.pythonResult.stdout);
+      const text = lines.join('\n');
+      return text.length > REPAIR_CONTEXT_CHARS ? `${text.slice(0, REPAIR_CONTEXT_CHARS)}\n(cut)` : text;
+    })
+    .join('\n\n');
+}
+
 /**
  * Empty-result probe settings (DA3.2): `dataAgent.guards.emptyResultProbe`
  * plus the value index deny patterns. Absent or disabled: no probe.
@@ -149,6 +173,10 @@ export function createExecutorNode(
     let columnLabels: Map<string, string> | null = null;
     const labelsOf = () =>
       (columnLabels ??= buildColumnLabelIndex(state.contextPack?.datasets ?? state.joinPlan?.relevantDatasets ?? []));
+    // #558: the queries with the values of earlier steps filled in; what ran is what the later phases read
+    const filledSpecs = new Map<number, QuerySpec>();
+    const filledQuerySpecs = (): Partial<DataAgentStateType> =>
+      filledSpecs.size > 0 ? { querySpecs: (state.querySpecs ?? []).map((q) => filledSpecs.get(q.stepId) ?? q) } : {};
     // DA4.20: every statement this attempt sends to the warehouse, in run order (never logged)
     const recorder = new ExecutedQueryRecorder(dialectOf(state.databaseType), queryIds);
 
@@ -176,6 +204,7 @@ export function createExecutorNode(
       sql: string,
       stepId: number,
       origin: 'model' | 'repaired',
+      filledLiterals: ReadonlySet<string>,
     ): Promise<NonNullable<StepResult['reconcile']>> => {
       const failures: SqlFailure[] = [];
       let reconcileQueryId: string | null = null;
@@ -185,6 +214,7 @@ export function createExecutorNode(
         databaseName,
         sql,
         maxRows: 2,
+        filledLiterals,
         repair: async () => null,
         onExecuted: recorder.hook({ kind: 'reconcile', origin, repairedOrigin: false, stepId }, (q) => {
           reconcileQueryId = q.id;
@@ -227,13 +257,55 @@ export function createExecutorNode(
 
         // ── SQL Execution ──
         if (step.strategy === 'sql' || step.strategy === 'sql_then_python') {
-          const querySpec = state.querySpecs?.find((q) => q.stepId === step.id);
-          if (!querySpec) {
-            stepResult.error = 'No SQL query was generated for this step (SQL Builder may have failed)';
+          let querySpec = state.querySpecs?.find((q) => q.stepId === step.id);
+          // ── Values of earlier steps (#558): filled in before anything is sent; no guess when they cannot be ──
+          const dialect = sqlDialectOf(state.databaseType);
+          const filledLiterals = new Set<string>();
+          const dependencyIds = new Set<number>(step.dependsOn);
+          let fillError: string | null = null;
+          let reconcileFillError: string | null = null;
+          const recordFill = (used: StepValueUse[], literals: string[]) => {
+            for (const l of literals) filledLiterals.add(l);
+            const known = stepResult.stepValues ?? [];
+            const added = used.filter((u) => !known.some((k) => k.stepId === u.stepId && k.column === u.column));
+            if (added.length > 0) stepResult.stepValues = [...known, ...added];
+          };
+          if (querySpec) {
+            const spec: QuerySpec = { ...querySpec };
+            const refs = findStepRefs(spec.fullSql, dialect);
+            const reconcileRefs = findStepRefs(spec.reconcileSql, dialect);
+            for (const r of refs) dependencyIds.add(r.stepId);
+            if (refs.length > 0) {
+              const filled = fillStepRefs(spec.fullSql, structuredResults, dialect);
+              if (filled.ok) {
+                spec.fullSql = filled.sql;
+                recordFill(filled.used, filled.literals);
+              } else {
+                fillError = filled.error;
+              }
+            }
+            if (reconcileRefs.length > 0 && !fillError) {
+              // A reconcile query that cannot be filled is never sent; the reason is recorded where it would have run
+              const filled = fillStepRefs(spec.reconcileSql!, structuredResults, dialect);
+              if (filled.ok) {
+                spec.reconcileSql = filled.sql;
+                recordFill(filled.used, filled.literals);
+              } else {
+                reconcileFillError = filled.error;
+              }
+            }
+            if (!fillError && (refs.length > 0 || reconcileRefs.length > 0)) {
+              querySpec = spec;
+              filledSpecs.set(step.id, spec);
+            }
+          }
+          if (!querySpec || fillError) {
+            stepResult.error = fillError ?? 'No SQL query was generated for this step (SQL Builder may have failed)';
             emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: stepResult.error });
           } else {
+            const spec: QuerySpec = querySpec;
             // Validate then full (DA2.11): dry run, one repair on failure (DA2.2 rules), then execute once.
-            emit({ type: 'tool_start', phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: querySpec.fullSql } });
+            emit({ type: 'tool_start', phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: spec.fullSql } });
             // Metric conformance repair (DA4.4): a pack metric named but not applied as defined is sent back once
             let conformanceMetrics: string[] = [];
             const packMetrics = state.contextPack?.metrics ?? [];
@@ -252,10 +324,11 @@ export function createExecutorNode(
               discoveryService,
               connectionId,
               databaseName,
-              sql: querySpec.fullSql,
+              sql: spec.fullSql,
               maxRows: rowCap,
               // Simple tier (DA2.13): the validate phase already dry-ran this SQL
-              skipDryRun: querySpec.dryRunPassed === true,
+              skipDryRun: spec.dryRunPassed === true,
+              filledLiterals,
               ...(conformance ? { conformance } : {}),
               onValidationError: (errMsg) =>
                 emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: errMsg }),
@@ -271,7 +344,7 @@ export function createExecutorNode(
                   error: errMsg,
                   databaseType: state.databaseType,
                   datasets: state.contextPack?.datasets ?? joinPlan?.relevantDatasets ?? [],
-                  datasetsUsed: querySpec.datasetsUsed ?? groundedById.get(step.id)?.datasets ?? [],
+                  datasetsUsed: spec.datasetsUsed ?? groundedById.get(step.id)?.datasets ?? [],
                 });
                 if (named) stepResult.repairSuggestions = named.suggestions;
                 const repairPrompt = buildExecutorRepairPrompt(
@@ -281,6 +354,8 @@ export function createExecutorNode(
                   dialectType,
                   datasetSchemas,
                   named ? formatNameSuggestions(named) : undefined,
+                  // #558: the model wrote this query before the earlier steps ran
+                  buildEarlierResults(stepResults.filter((r) => dependencyIds.has(r.stepId))) || undefined,
                 );
                 const repairMessages = [
                   new SystemMessage('You are a SQL repair expert. Fix the broken SQL query and return ONLY the corrected SQL.'),
@@ -292,11 +367,19 @@ export function createExecutorNode(
                   () => repairInvoker.invoke(repairMessages),
                 );
                 nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(repairResponse));
-                const repairedSql = stripAddedLimit(
+                let repairedSql = stripAddedLimit(
                   failedSql,
                   stripSqlFences(extractTextContent(repairResponse.content)),
                 );
                 if (!repairedSql) return null;
+                if (findStepRefs(repairedSql, dialect).length > 0) {
+                  const filled = fillStepRefs(repairedSql, structuredResults, dialect);
+                  // Not filled: the placeholder check of the dry run stops it
+                  if (filled.ok) {
+                    repairedSql = filled.sql;
+                    recordFill(filled.used, filled.literals);
+                  }
+                }
                 emit({ type: 'tool_start', phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: repairedSql } });
                 return repairedSql;
               },
@@ -312,7 +395,7 @@ export function createExecutorNode(
             if (outcome.repaired) {
               // A conformance repair is not a failed query: it has its own caveat (metricRepair)
               if (conformanceRepair !== 'repaired') stepResult.repaired = true;
-              stepResult.originalSql = querySpec.fullSql;
+              stepResult.originalSql = spec.fullSql;
               stepResult.repairedSql = outcome.sql;
             }
 
@@ -320,14 +403,14 @@ export function createExecutorNode(
               let data = outcome.result;
               let ranSql = outcome.sql;
               let ranMetrics: typeof outcome.metrics & { probeMs?: number } = outcome.metrics;
-              let reconcileSql = querySpec.reconcileSql;
+              let reconcileSql = spec.reconcileSql;
 
               // ── Empty-result probe (DA3.2): is a filter literal wrong, or is the slice really empty? ──
               if (
                 emptyResultProbe?.enabled &&
                 !data.truncated &&
                 /\b(WHERE|HAVING)\b/i.test(outcome.sql) &&
-                isEmptyResult(outcome.sql, data.rows, querySpec.groupByColumns ?? [])
+                isEmptyResult(outcome.sql, data.rows, spec.groupByColumns ?? [])
               ) {
                 emit({ type: 'tool_start', phase: 'executor', stepId: step.id, name: 'empty_result_probe', args: {} });
                 let probeRepairQuery: ExecutedQuery | null = null;
@@ -337,12 +420,13 @@ export function createExecutorNode(
                   databaseName,
                   databaseType: state.databaseType,
                   sql: outcome.sql,
+                  filledLiterals,
                   maxFilters: emptyResultProbe.maxFilters,
                   denyPatterns: emptyResultProbe.denyPatterns,
-                  datasets: probeDatasetsFor(state, querySpec.datasetsUsed, groundedById.get(step.id)),
+                  datasets: probeDatasetsFor(state, spec.datasetsUsed, groundedById.get(step.id)),
                   fieldValues: state.contextPack?.fieldValues,
                   valueMatches: state.contextPack?.valueMatches,
-                  groupByColumns: querySpec.groupByColumns ?? [],
+                  groupByColumns: spec.groupByColumns ?? [],
                   maxRows: rowCap,
                   // DA4.20: probe and evidence queries are code-built; the literal repair is the model's, repaired
                   onExecuted: (role, record) => {
@@ -382,7 +466,7 @@ export function createExecutorNode(
                       if (original) recorder.relabel(original.id, 'probe');
                       answerQuery = kept;
                     }
-                    if (reconcileSql) reconcileSql = applyLiteralChanges(reconcileSql, probe.info.changes ?? []);
+                    if (reconcileSql && !reconcileFillError) reconcileSql = applyLiteralChanges(reconcileSql, probe.info.changes ?? []);
                   }
                   ranMetrics = { ...ranMetrics, probeMs: probe.info.probeMs };
                   // Counts and column names only: no literal or stored value in the event
@@ -449,11 +533,14 @@ export function createExecutorNode(
               // ── Fan-out reconcile query (DA2.8): the measure on its own dataset, same filters ──
               const fanOut = groundedById.get(step.id)?.fanOut;
               if (fanOut && fanOut.classification !== 'safe' && reconcileSql) {
-                stepResult.reconcile = await runReconcileQuery(
-                  reconcileSql,
-                  step.id,
-                  reconcileSql === querySpec.reconcileSql ? 'model' : 'repaired',
-                );
+                stepResult.reconcile = reconcileFillError
+                  ? { sql: reconcileSql, columns: [], row: null, error: reconcileFillError }
+                  : await runReconcileQuery(
+                      reconcileSql,
+                      step.id,
+                      reconcileSql === spec.reconcileSql ? 'model' : 'repaired',
+                      filledLiterals,
+                    );
                 trackedToolCalls.push({
                   phase: 'executor',
                   stepId: step.id,
@@ -598,6 +685,7 @@ export function createExecutorNode(
 
       return {
         stepResults,
+        ...filledQuerySpecs(),
         resultData: resultDataOf(),
         executedQueries: recorder.list(),
         currentPhase: 'executor',
@@ -609,6 +697,7 @@ export function createExecutorNode(
       emit({ type: 'phase_complete', phase: 'executor' });
       return {
         stepResults,
+        ...filledQuerySpecs(),
         resultData: resultDataOf(),
         executedQueries: recorder.list(),
         currentPhase: 'executor',

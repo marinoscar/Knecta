@@ -89,6 +89,7 @@ export function runStepCodeChecks(state: DataAgentStateType): CodeCheckResult[] 
       truncated: data.truncated,
       classification,
       reconcile,
+      reconcileError: r.reconcile?.error,
     });
     // DA3.2: the empty-result probe's outcome, when the Executor probed the step's filters
     if (r.emptyResultProbe) checks.push(checkEmptyResultProbe(r.emptyResultProbe));
