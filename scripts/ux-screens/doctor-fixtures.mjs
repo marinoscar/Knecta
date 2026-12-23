@@ -126,8 +126,8 @@ export function doctorFixtures({ ago }) {
     return d.toISOString();
   };
   const schedule = {
-    quickEnabled: true, fullEnabled: false, onChangeEnabled: true, emailEnabled: false, emailAvailable: false,
-    quickTimeUtc: '06:00', fullWeekday: 0, fullTimeUtc: '02:00', nextQuickAt: nextUtc(6), nextFullAt: null,
+    quickEnabled: true, fullEnabled: true, onChangeEnabled: true, emailEnabled: false, emailAvailable: false,
+    quickTimeUtc: '06:00', fullWeekday: 0, fullTimeUtc: '02:00', nextQuickAt: nextUtc(6), nextFullAt: nextUtc(2, 0),
   };
 
   /** Answers the Doctor's routes from one state of the tab; undefined for any other request. */
@@ -135,7 +135,7 @@ export function doctorFixtures({ ago }) {
     const m = /\/ontologies\/[^/]+\/doctor(\/[^?]*)?(?:\?(.*))?$/.exec(path);
     if (method !== 'GET' || !m) return undefined;
     if (!m[1]) return state;
-    if (m[1] === '/schedule') return state.enabled ? schedule : { ...schedule, nextQuickAt: null };
+    if (m[1] === '/schedule') return state.enabled ? schedule : { ...schedule, nextQuickAt: null, nextFullAt: null };
     const list = state.latest?.id !== run.id ? [] : findings;
     const one = /\/findings\/([^/]+)$/.exec(m[1]);
     if (one) {
@@ -166,7 +166,7 @@ export function doctorFixtures({ ago }) {
     healthy: respond(overview({ latest: healthyRun })),
     running: respond(overview({ latest: run, live })),
     runningFull: respond(overview({ latest: run, live: liveFull })),
-    failed: respond(overview({ previousFailure: { runId: 'dr-0', errorCode: 'timeout', finishedAt: ago(20) } })),
+    failed: respond(overview({ previousFailure: { runId: 'dr-0', tier: 'quick', errorCode: 'timeout', finishedAt: ago(20) } })),
     disabled: respond(overview({ enabled: false, latest: run })),
   };
 }

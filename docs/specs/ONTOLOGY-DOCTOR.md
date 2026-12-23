@@ -356,7 +356,7 @@ A new finding field, evidence key, reason, note or parameter is not exported unt
 ## 15. Known limits
 
 - A change made within 5 minutes after a triggered check-up, or while one runs, is not checked until the next scheduled or manual check-up. A model edit followed at once by a rebuild is such a case.
-- The limit of 2 scheduled runs is per API process.
+- The limit of 2 scheduled runs is per API process. A long full examination holds one of the two places, and other check-ups that are due wait for it.
 - A cancel handled by another API process during the `saving` stage, or by the same one after the last check before commit, answers 202 and the run still completes.
 - The start-up sweep marks every live run, so with several API processes a restart of one also ends the runs of the others.
 - On engines other than PostgreSQL a table the login may not read can be reported as removed (`existenceConfirmed: false`).
@@ -486,7 +486,7 @@ A reader without the permission sees "This needs someone who may ..." in place o
 | Switch | Note under it |
 |---|---|
 | Quick check-up, every day at the set time | The next time |
-| Full examination, every week at the set day and time | The next time. While the tier is not available: that the choice is kept and applies later |
+| Full examination, every week at the set day and time | The next time |
 | Quick check-up after a model edit, an import or a rebuild | none |
 | Email administrators when a breaking finding appears | While `emailAvailable` is `false`: "Email is not configured on this deployment", and the switch is disabled |
 
@@ -507,7 +507,7 @@ Administration → **Ontology Doctor** (`/admin/settings/ontology-doctor`, `Onto
 - **Ontology Doctor:** allow check-ups, suggest a rename for a missing column.
 - **Schedule:** scheduled check-ups, the quick check-up time, the full examination day and time. All are entered in UTC, with "For you: ..." in local time under each time field.
 - **Limits and history:** the quick check-up time limit and the check-ups kept per ontology.
-- **Full examination:** its time limit, warehouse checks at once, most relationships, metrics and verified queries, and the share of rows without a match to report. While the tier is not available the section says so.
+- **Full examination:** its time limit, warehouse checks at once, most relationships, metrics and verified queries, and the share of rows without a match to report.
 
 A number out of range is marked and blocks saving.
 
