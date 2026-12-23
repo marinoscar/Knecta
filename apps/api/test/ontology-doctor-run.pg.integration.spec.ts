@@ -222,12 +222,19 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
       })
     ).id;
     model = require('../src/benchmarks/packs/knecta-fixture/osi-model').buildOsiModel();
-    // The fixture stores no column types, and without one no rename is suggested
+    // The fixture stores no column types: without them no rename is suggested, and the warehouse
+    // layer stays inconclusive
     const { setKnectaValues } = require('../src/semantic-models/agent/osi/knecta-extensions');
-    const fieldOf = (dataset: string, name: string) =>
-      model.semantic_model[0].datasets.find((d: any) => d.name === dataset).fields.find((f: any) => f.name === name);
-    setKnectaValues(fieldOf('orders', 'store_id'), { data_type: 'integer' });
-    setKnectaValues(fieldOf('order_items', 'line_total'), { data_type: 'numeric' });
+    await client.query(readFileSync(WAREHOUSE_SQL, 'utf8'));
+    const { rows: columns } = await client.query(
+      `SELECT table_name AS t, column_name AS c, data_type AS d FROM information_schema.columns WHERE table_schema = 'knecta_bench'`,
+    );
+    for (const dataset of model.semantic_model[0].datasets) {
+      for (const field of dataset.fields) {
+        const column = columns.find((x) => x.t === dataset.name && x.c === field.name);
+        if (column) setKnectaValues(field, { data_type: column.d });
+      }
+    }
   });
 
   beforeEach(async () => {
@@ -404,7 +411,7 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
       expect(lineTotal.affects.metrics.map((r: any) => r.key)).toContain('gross_margin');
       expect(storeId.affects.relationships.map((r: any) => r.key)).toContain('orders_to_stores');
       expect(storeId.affects.verifiedQueries.map((r: any) => r.key)).toEqual([query.id]);
-      expect(storeId.treatment).toEqual({ action: 'none', params: {}, alternatives: [] });
+      expect(storeId.treatment).toMatchObject({ action: 'remap_field', params: { dataset: 'orders', field: 'store_id', toColumn: 'shop_id' } });
       expect(storeId.acknowledged).toBeNull();
       expect(page.counts).toEqual(counts({ breaking: 2 }));
 
@@ -611,10 +618,7 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
       expect(await prisma.ontologyDoctorRun.count()).toBe(0);
     });
 
-    it('refuses the full tier and an unknown tier', async () => {
-      const full = await post(`${doctor()}/runs`, { tier: 'full' });
-
-      expect([full.status, full.body.code]).toEqual([400, 'TIER_NOT_AVAILABLE']);
+    it('refuses an unknown tier', async () => {
       expect((await post(`${doctor()}/runs`, { tier: 'deep' })).status).toBe(400);
       expect(await prisma.ontologyDoctorRun.count()).toBe(0);
     });

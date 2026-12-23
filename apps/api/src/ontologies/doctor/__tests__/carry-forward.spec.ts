@@ -1,5 +1,5 @@
 /** OD.10 (#578): which findings of the last full examination a quick check-up keeps. */
-import { carryForward, FULL_RESULTS_STALE, type CarryForwardInput, type StoredFinding } from '../carry-forward';
+import { carryForward, FULL_RESULTS_STALE, relationshipsJudgedByFullRun, type CarryForwardInput, type StoredFinding } from '../carry-forward';
 import { emptyAffects, type DoctorFindingCode, type DoctorSubject, doctorSubject } from '../doctor.types';
 import { doctorFixture, VERIFIED_QUERY_IDS } from './doctor-fixture';
 
@@ -90,5 +90,43 @@ describe('carryForward', () => {
     const result = carryForward(input({ current: { model: doctorFixture().model, verifiedQueries } }));
     expect(keys(result)).not.toContain(query);
     expect(result.carried).toHaveLength(3);
+  });
+});
+
+describe('relationshipsJudgedByFullRun', () => {
+  const startedAt = new Date('2026-12-01T09:50:00Z');
+  const before = new Date(startedAt.getTime() - 1);
+  const after = new Date(startedAt.getTime() + 1);
+  const row = (key: string, updatedAt: Date = before, kind = 'relationship') => ({ kind, key, updatedAt });
+  const about = (code: DoctorFindingCode, key: string) => stored(code, doctorSubject.relationship(key));
+
+  const judged = (elements: ReturnType<typeof row>[], findings: StoredFinding[] = [], over: object = {}) => [
+    ...relationshipsJudgedByFullRun({ fullRun: { ...fullRun, startedAt }, findings, modelHash: 'hash-1', elements, ...over }),
+  ];
+
+  it('judges nothing without a full run or when the model changed since', () => {
+    expect(judged([row('a')], [], { fullRun: null })).toEqual([]);
+    expect(judged([row('a')], [], { modelHash: 'hash-2' })).toEqual([]);
+  });
+
+  it('replaces the stored check of a relationship the run passed or found orphan rows in', () => {
+    expect(judged([row('a'), row('b', startedAt)], [about('relationship_orphan_rows', 'b')])).toEqual(['a', 'b']);
+  });
+
+  it('keeps a stored check the run repeated, because it could not decide', () => {
+    expect(judged([row('a'), row('b')], [about('relationship_check_failed', 'a')])).toEqual(['b']);
+  });
+
+  it('lets a check stored after the run started count again, unless the run found it failing too', () => {
+    const elements = [row('a', after), row('b', after), row('c', after)];
+    expect(judged(elements, [about('relationship_proof_failed', 'b'), about('relationship_orphan_rows', 'c')])).toEqual(['b']);
+  });
+
+  it('judges relationships only', () => {
+    expect(judged([row('a', before, 'metric'), row('b', before, 'field')])).toEqual([]);
+  });
+
+  it('counts from the end of the run when its start is not known', () => {
+    expect(judged([row('a', after), row('b', new Date(finishedAt.getTime() + 1))], [], { fullRun })).toEqual(['a']);
   });
 });

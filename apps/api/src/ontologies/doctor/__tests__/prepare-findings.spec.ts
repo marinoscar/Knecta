@@ -16,7 +16,7 @@ const raw = (over: Partial<RawFinding> = {}): RawFinding => ({
   ...over,
 });
 
-const prepare = (findings: RawFinding[], firstSeen = new Map<string, Date>()) => prepareFindings({ findings, firstSeen, now: NOW });
+const prepare = (findings: RawFinding[], firstSeen = new Map<string, Date>()) => prepareFindings({ findings, firstSeen, now: NOW, treatment: null });
 
 describe('prepareFindings (OD.6)', () => {
   it.each<[string, string, string | undefined]>([
@@ -96,5 +96,34 @@ describe('prepareFindings (OD.6)', () => {
 
   it('returns nothing for no findings', () => {
     expect(prepare([])).toEqual([]);
+  });
+
+  it('keeps the first sighting and the source run of a carried finding, over the previous run', () => {
+    const carried = {
+      ...raw(),
+      firstSeenAt: BEFORE,
+      carriedFromRunId: 'run-full',
+      carriedFromCheckedAt: new Date('2026-12-01T10:00:00Z'),
+    };
+
+    const [out] = prepare([carried], new Map([[findingFingerprint(carried), new Date('2026-12-20T00:00:00Z')]]));
+
+    expect(out).toMatchObject({ firstSeenAt: BEFORE, carriedFromRunId: 'run-full', carriedFromCheckedAt: carried.carriedFromCheckedAt });
+    expect(out.fingerprint).toBe(findingFingerprint(carried));
+  });
+
+  it('folds a carried finding under a cause this run found', () => {
+    const cause = raw({
+      code: 'column_removed',
+      severity: 'breaking',
+      layer: 'warehouse',
+      subject: doctorSubject.column('orders', 'amount'),
+      affects: { ...emptyAffects(), metrics: [{ kind: 'metric', key: 'revenue', name: 'revenue' }] },
+    });
+    const carried = { ...raw({ code: 'metric_dry_run_failed', severity: 'breaking' }), firstSeenAt: BEFORE, carriedFromRunId: 'run-full' };
+
+    const [root, child] = prepare([cause, carried]);
+
+    expect(child).toMatchObject({ causedBy: root.fingerprint, carriedFromRunId: 'run-full' });
   });
 });
