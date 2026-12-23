@@ -1259,6 +1259,15 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 </tr>
 </table>
 
+**Export a diagnosis** (OD.12; `DoctorExportButton`, `DoctorExportSection`). **Export report** above the findings opens a menu with JSON and Markdown and downloads the check-up on the screen. The **Export** pill (`&view=export`, optional `&run=<id>`) has **Download JSON**, **Copy JSON** and **Download Markdown**, says what the file holds and keeps a sample of the JSON collapsed. Only a completed check-up can be exported. One export runs at a time, and a snackbar says how it ended: too many exports, a check-up without a result and a missing clipboard each have their own words.
+
+<table>
+<tr>
+<td align="center"><b>Export, dark</b><br><img src="ux/screenshots/web-ontology-doctor-export-desktop-dark.png" width="420" alt="Export section of the Ontology Doctor, dark"></td>
+<td align="center"><b>Export, phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-export-phone-dark.png" width="200" alt="Export section of the Ontology Doctor on a phone, dark"></td>
+</tr>
+</table>
+
 **One finding** (OD.9; `DoctorFindingDetail`, `?section=doctor&finding=<id>`, optional `&run=<id>` for a check-up other than the latest). Opened from **See details** or **See impact and treatment** on a card; **Back to the diagnosis** keeps the severity filter. Under a header (severity chip, concept, domain, layer, first seen, title) there are two columns from `lg` and one below it:
 
 - **What changed in the source** (warehouse findings only): one box per object with its word, Removed, New, Changed, Not visible or Not readable. A single rename candidate is called "likely a rename", always as a suggestion the person confirms.
@@ -2123,6 +2132,8 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `ontology-doctor-finding-table` | `/ontologies/o-1?section=doctor&finding=f-3` (a removed table, with a long list of fields) | desktop, phone | dark |
 | `ontology-doctor-finding-unreadable` | `/ontologies/o-1?section=doctor&finding=f-6` (a table that could not be read) | desktop, phone | dark |
 | `ontology-doctor-finding-missing` | `/ontologies/o-1?section=doctor&finding=f-99` (a finding that is not in the check-up) | desktop, phone | dark |
+| `ontology-doctor-export-menu` | `/ontologies/o-1?section=doctor` (the **Export report** menu) | desktop, phone | dark |
+| `ontology-doctor-export` | `/ontologies/o-1?section=doctor&view=export` (the Export section, sample open) | desktop, phone | light, dark |
 | `ontology-doctor-healthy` | `/ontologies/o-1?section=doctor` (a healthy verdict) | desktop, phone | light, dark |
 | `ontology-doctor-partial` | `/ontologies/o-1?section=doctor` (nothing found, one layer partly examined, full results older than the model) | desktop, phone | dark |
 | `ontology-doctor-first-run` | `/ontologies/o-1?section=doctor` (no check-up yet) | desktop, phone | dark |
