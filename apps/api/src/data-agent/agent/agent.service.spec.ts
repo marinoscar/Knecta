@@ -575,7 +575,7 @@ describe('DataAgentAgentService', () => {
       });
     });
 
-    it('should load conversation history and format context', async () => {
+    it('should load conversation history, keeping each question before its answer on equal timestamps', async () => {
       const onEvent = jest.fn();
 
       await service.executeAgent(
@@ -589,7 +589,7 @@ describe('DataAgentAgentService', () => {
       // First call: load conversation history (complete + clarification_needed)
       expect(mockPrisma.dataChatMessage.findMany).toHaveBeenCalledWith({
         where: { chatId: mockChatId, status: { in: ['complete', 'clarification_needed'] } },
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { role: 'asc' }],
         take: 10,
       });
 
