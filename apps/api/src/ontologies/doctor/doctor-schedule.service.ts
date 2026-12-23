@@ -8,6 +8,7 @@ import type { OntologyDoctorSettings } from '../../common/schemas/settings.schem
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { NOT_A_BENCHMARK_ONTOLOGY } from './automatic-start';
+import { DoctorAlertService } from './doctor-alert.service';
 import { DOCTOR_CLOCK, type DoctorClock } from './doctor-clock';
 import { DoctorPipeline } from './doctor-pipeline.service';
 import { isDue, nextTick, slotOf } from './doctor-schedule';
@@ -25,7 +26,7 @@ export const DEFAULT_DOCTOR_SWITCHES: DoctorScheduleSwitches = {
 export const SWITCH_COLUMNS = { quickEnabled: true, fullEnabled: true, onChangeEnabled: true, emailEnabled: true } as const;
 
 export interface DoctorScheduleView extends DoctorScheduleSwitches {
-  /** Whether this deployment can email a finding. No email is sent yet. */
+  /** Whether this deployment can send an email. When false, `emailEnabled` is stored and has no effect. */
   emailAvailable: boolean;
   quickTimeUtc: string;
   /** 0 is Sunday. */
@@ -43,6 +44,7 @@ export class DoctorScheduleService {
     private readonly prisma: PrismaService,
     private readonly systemSettings: SystemSettingsService,
     private readonly pipeline: DoctorPipeline,
+    private readonly alerts: DoctorAlertService,
     @Optional() @Inject(DOCTOR_CLOCK) private readonly clock: DoctorClock = () => new Date(),
   ) {}
 
@@ -52,7 +54,7 @@ export class DoctorScheduleService {
     const { quickTimeUtc, fullWeekday, fullTimeUtc } = settings.schedule;
     return {
       ...switches,
-      emailAvailable: false,
+      emailAvailable: this.alerts.emailAvailable(),
       quickTimeUtc,
       fullWeekday,
       fullTimeUtc,

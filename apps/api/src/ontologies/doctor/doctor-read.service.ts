@@ -17,6 +17,7 @@ import { LIVE_RUN_STATUSES, isLiveRun, type DoctorProgress, type DoctorRunErrorC
 import type { DoctorFinding, DoctorLayer, DoctorSeverity, DoctorTier, Treatment } from './doctor.types';
 import { WHOLE_ONTOLOGY, type DoctorFindingsQuery } from './dto/doctor.dto';
 import type { GrantConnection } from './grant-statements';
+import { previousCompletedRunId } from './previous-run';
 import { withGrantRole } from './treatments';
 import { DOCTOR_SEVERITIES, emptyCounts, judgeRun, type DoctorJudgement, type DoctorCounts, type DoctorLayerResult, type DoctorVerdict } from './verdict';
 
@@ -79,6 +80,14 @@ export interface FindingDetail extends FindingView {
   resolved: { verifiedQueries: { id: string; question: string }[]; concepts: { name: string; domain: string | null }[] };
 }
 
+/** An ontology whose latest check-up says it needs treatment. */
+export interface OntologyNeedingTreatment {
+  ontologyId: string;
+  /** Open breaking findings: not folded, not acknowledged. At least one. */
+  breaking: number;
+  checkedAt: Date;
+}
+
 /** Who reads the findings: what a treatment may show depends on it. */
 export interface FindingReader {
   permissions: readonly string[];
@@ -113,6 +122,15 @@ function progressView(run: { status: string; progress: Prisma.JsonValue }): Doct
   if (!isLiveRun(run.status) || !p?.stage) return null;
   return { stage: p.stage, done: p.done ?? 0, total: p.total ?? 0 };
 }
+
+/** What a verdict is worked out from. */
+const JUDGED_COLUMNS = { fingerprint: true, severity: true, layer: true, concepts: true, causedBy: true } as const;
+
+const judgedFinding = <T extends { severity: string; layer: string }>(row: T) => ({
+  ...row,
+  severity: row.severity as DoctorSeverity,
+  layer: row.layer as DoctorLayer,
+});
 
 /** What the run stored, as it was when it completed. */
 function storedJudgement(run: Pick<RunRow, 'counts' | 'layers' | 'verdict'>): Omit<DoctorJudgement, 'verdict'> & { verdict: DoctorVerdict | null } {
@@ -218,6 +236,43 @@ export class DoctorReadService {
         ? { runId: live.id, tier: live.tier, trigger: live.trigger, status: live.status, progress: progressView(live), startedAt: iso(live.startedAt) }
         : null,
     };
+  }
+
+  /**
+   * Which of these ontologies need treatment now: the latest completed run of
+   * each, without the acknowledged findings. At most four queries, whatever
+   * the number of ontologies. None while the Doctor is switched off: no
+   * check-up can then show that the source was repaired.
+   */
+  async needingTreatment(ontologyIds: readonly string[]): Promise<OntologyNeedingTreatment[]> {
+    if (ontologyIds.length === 0) return [];
+    const latest = await this.prisma.$queryRaw<{ id: string; ontologyId: string; finishedAt: Date; verdict: DoctorVerdict; counts: Prisma.JsonValue }[]>(Prisma.sql`
+      SELECT DISTINCT ON (r.ontology_id)
+        r.id, r.ontology_id AS "ontologyId", COALESCE(r.finished_at, r.created_at) AS "finishedAt", r.verdict::text AS verdict, r.counts
+      FROM ontology_doctor_runs r
+      WHERE r.status = 'completed' AND r.ontology_id = ANY(${[...ontologyIds]}::uuid[])
+      ORDER BY r.ontology_id, r.created_at DESC, r.id DESC`);
+    // An acknowledgement only takes findings away, so no other run can need treatment now
+    const candidates = latest.filter((run) => run.verdict === 'needs_treatment');
+    if (candidates.length === 0 || !(await this.systemSettings.getSettings()).ontologyDoctor.enabled) return [];
+
+    const inForce = await this.acknowledgements.inForceByOntology(candidates.map((run) => run.ontologyId));
+    const acknowledgedRuns = candidates.filter((run) => inForce.has(run.ontologyId));
+    // Only breaking findings make an ontology need treatment
+    const rows =
+      acknowledgedRuns.length > 0
+        ? await this.prisma.ontologyDoctorFinding.findMany({
+            where: { runId: { in: acknowledgedRuns.map((run) => run.id) }, severity: 'breaking' satisfies DoctorSeverity },
+            select: { runId: true, ...JUDGED_COLUMNS },
+          })
+        : [];
+    return candidates.flatMap((run) => {
+      const acknowledged = inForce.get(run.ontologyId);
+      const { breaking } = acknowledged
+        ? judgeRun([], rows.filter((r) => r.runId === run.id).map(judgedFinding), (fingerprint) => acknowledged.has(fingerprint)).counts
+        : countsView(run.counts);
+      return breaking > 0 ? [{ ontologyId: run.ontologyId, breaking, checkedAt: run.finishedAt }] : [];
+    });
   }
 
   async listRuns(ontologyId: string, { page, pageSize }: { page: number; pageSize: number }) {
@@ -333,23 +388,18 @@ export class DoctorReadService {
     if (acknowledgements.size === 0) return stored;
     const rows = await this.prisma.ontologyDoctorFinding.findMany({
       where: { runId: run.id },
-      select: { fingerprint: true, severity: true, layer: true, concepts: true, causedBy: true },
+      select: JUDGED_COLUMNS,
     });
-    const findings = rows.map((r) => ({ ...r, severity: r.severity as DoctorSeverity, layer: r.layer as DoctorLayer }));
-    return judgeRun(stored.layers, findings, (fingerprint) => acknowledgements.has(fingerprint));
+    return judgeRun(stored.layers, rows.map(judgedFinding), (fingerprint) => acknowledgements.has(fingerprint));
   }
 
   private async contextOf(run: Pick<RunRow, 'id' | 'ontologyId' | 'createdAt'>): Promise<FindingContext> {
-    const [latestId, previous] = await Promise.all([
+    const [latestId, previousRunId] = await Promise.all([
       this.acknowledgements.latestCompletedRunId(run.ontologyId),
-      this.prisma.ontologyDoctorRun.findFirst({
-        where: { ontologyId: run.ontologyId, status: 'completed', id: { not: run.id }, createdAt: { lt: run.createdAt } },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        select: { id: true },
-      }),
+      previousCompletedRunId(this.prisma, run),
     ]);
     const acknowledgements = run.id === latestId ? await this.acknowledgements.inForce(run.ontologyId) : NONE_IN_FORCE;
-    return { runId: run.id, previousRunId: previous?.id ?? null, acknowledgements };
+    return { runId: run.id, previousRunId, acknowledgements };
   }
 
   /** In the order of `ids`; an id of another run is left out. */

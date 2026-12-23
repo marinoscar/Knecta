@@ -31,6 +31,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { orAborted } from '../../semantic-models/catalog/catalog-listing';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { servesRequests } from './automatic-start';
+import { DoctorAlertService } from './doctor-alert.service';
 import { DoctorPipeline, type DoctorRunContext } from './doctor-pipeline.service';
 import { DoctorRunStop, LIVE_RUN_STATUSES, isLiveRun, type DoctorProgress, type DoctorRunStatus, type DoctorTrigger } from './doctor-run.types';
 import type { DoctorTier } from './doctor.types';
@@ -84,6 +85,7 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
     private readonly systemSettings: SystemSettingsService,
     private readonly pipeline: DoctorPipeline,
     @Optional() private readonly host?: HttpAdapterHost,
+    @Optional() private readonly alerts?: DoctorAlertService,
   ) {}
 
   // ─── Lifecycle ────────────────────────────────────────────────────────────
@@ -373,6 +375,11 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
       await this.prune(run.ontologyId, settings.retention.runsPerOntology);
     } catch (error) {
       this.logger.warn(`Could not prune the doctor runs of ontology ${run.ontologyId} (${errorLabel(error)})`);
+    }
+    try {
+      await this.alerts?.announce(run);
+    } catch (error) {
+      this.logger.warn(`Could not announce doctor run ${run.id} of ontology ${run.ontologyId} (${errorLabel(error)})`);
     }
   }
 

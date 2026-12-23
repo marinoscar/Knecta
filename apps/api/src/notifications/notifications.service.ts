@@ -38,7 +38,7 @@ export class NotificationsService implements OnModuleInit {
       const result = results[i];
       if (result.status === 'rejected') {
         this.logger.warn(
-          `Notification channel '${enabledChannels[i].name}' failed: ${result.reason?.message || result.reason}`,
+          `Notification channel '${enabledChannels[i].name}' failed (module=${payload.module}, user=${payload.userId}): ${result.reason?.message || result.reason}`,
         );
       }
     }
