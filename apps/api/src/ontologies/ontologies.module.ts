@@ -49,7 +49,6 @@ import { StarterQuestionsService } from './suggestions/starter-questions.service
     BusinessSlicesService,
     BusinessSearchService,
     DomainSuggestionService,
-    // What the Ontology Doctor's checks read from PostgreSQL (OD.5, #573); reads only
   ],
   exports: [
     OntologiesService,
