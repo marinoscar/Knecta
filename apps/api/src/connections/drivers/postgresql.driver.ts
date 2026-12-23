@@ -186,8 +186,9 @@ export class PostgreSQLDriver implements DiscoveryDriver {
                 col_description(pgc.oid, c.ordinal_position) AS comment,
                 CASE WHEN pk.column_name IS NOT NULL THEN true ELSE false END AS "isPrimaryKey"
          FROM information_schema.columns c
-         LEFT JOIN pg_class pgc ON pgc.relname = c.table_name
-           LEFT JOIN pg_namespace pgn ON pgn.oid = pgc.relnamespace AND pgn.nspname = c.table_schema
+         -- Joined as one: a table of the same name in another schema must not repeat the columns
+         LEFT JOIN (pg_class pgc JOIN pg_namespace pgn ON pgn.oid = pgc.relnamespace)
+           ON pgc.relname = c.table_name AND pgn.nspname = c.table_schema
          LEFT JOIN (
            SELECT kcu.column_name, kcu.table_schema, kcu.table_name
            FROM information_schema.table_constraints tc

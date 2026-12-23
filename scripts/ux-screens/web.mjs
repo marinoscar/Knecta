@@ -622,6 +622,72 @@ const smModel = (m) => (m.id === 'm-1'
   ? { ...m, model: SM_DOCUMENT, modelVersion: 7, specVersion: '0.1.1', specValid: true, specProblems: [], lastRun: { id: 'r-1', outcome: 'completed_with_warnings', failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out' }, { table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out' }] }, failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out', runId: 'r-1' }, { table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out', runId: 'r-1' }] }
   : m);
 
+// #624: the relationship editor (mocks 05 and 06, docs/ux/mocks/semantic-model-authoring). A document with the fields of
+// four datasets, a check result per shot and three AI candidates.
+const SMA6_FIELD = (name) => ({ name, expression: { dialects: [{ dialect: 'ANSI_SQL', expression: name }] } });
+const SMA6_MODEL = { version: '0.1.1', semantic_model: [{ name: 'sales', relationships: [], metrics: [], datasets: Object.entries({
+  orders: ['order_id', 'customer_id', 'store_code', 'ordered_at', 'status', 'total_amount'],
+  order_items: ['order_item_id', 'order_id', 'product_id', 'quantity', 'unit_price'],
+  products: ['product_id', 'product_name', 'category_code'],
+  returns: ['return_id', 'order_id', 'order_item_id', 'product_id', 'returned_at', 'reason_code', 'refund_amount'],
+}).map(([name, fields]) => ({ name, source: `shop.public.${name}`, fields: fields.map(SMA6_FIELD) })) }] };
+const SMA6_CHECK = (status, reasonCode, { distinct, matched, rows, orphans }) => ({
+  valid: true, problems: [], documentProblems: [],
+  warnings: status === 'passed' && orphans > 0 ? [{ code: 'rows_without_match', message: `${orphans.toLocaleString('en-US')} rows without a match`, count: orphans }] : [],
+  check: { status, reasonCode, evidence: {
+    uniqueness: { status: 'unique', keyRows: 55_640, keyDistinct: 55_640 }, probe: { status: 'hit', castToText: false },
+    containment: { ratio: matched / distinct, fromRows: rows, fromDistinct: distinct, matchedDistinct: matched }, orphanRows: orphans,
+    decoys: { status: status === 'passed' ? 'passed' : 'not_run', count: 2, bestContainment: 0.03, requiredMargin: 0.2 }, denseIntegers: { status: 'not_applicable' },
+  } },
+});
+const SMA6_PASSED = SMA6_CHECK('passed', null, { distinct: 17_036, matched: 17_036, rows: 17_410, orphans: 0 });
+const SMA6_WARNING = SMA6_CHECK('passed', null, { distinct: 17_036, matched: 16_201, rows: 17_410, orphans: 1_204 });
+const SMA6_FAILED = SMA6_CHECK('failed', 'low_containment', { distinct: 9_120, matched: 2_827, rows: 17_300, orphans: 11_930 });
+const SMA6_DRAFT = (to, column, reason) => ({ reason, fragment: {
+  name: `returns_to_${to}`, from: 'returns', to, from_columns: [column], to_columns: [column],
+  custom_extensions: [{ vendor_name: 'COMMON', data: JSON.stringify({ knecta: { source: 'model_suggested', cardinality: 'many_to_one' } }) }],
+} });
+const SMA6_CANDIDATES = {
+  drafts: [
+    SMA6_DRAFT('orders', 'order_id', 'Same column name, and order_id is the primary key of orders.'),
+    SMA6_DRAFT('order_items', 'order_item_id', 'order_item_id is the primary key of order_items.'),
+    SMA6_DRAFT('products', 'product_id', 'Same column name, and product_id is the primary key of products.'),
+  ],
+  dropped: [], contextUsed: 'model', traceId: 'tr-sma-6',
+};
+const sma6Respond = (check) => (method, path) => {
+  const p = path.split('?')[0];
+  if (/\/semantic-models\/m-1$/.test(p)) return { ...smModel(models[0]), model: SMA6_MODEL };
+  if (method === 'POST' && /\/elements\/check$/.test(p)) return check;
+  return method === 'POST' && /\/elements\/draft$/.test(p) ? SMA6_CANDIDATES : undefined;
+};
+const sma6Pick = async (p, label, option) => {
+  await p.getByRole('combobox', { name: label }).click();
+  await p.getByRole('option', { name: option, exact: true }).click();
+};
+/** "Add relationship", with both datasets, the column pair and a description, as a person fills it in. */
+const sma6Fill = async (p) => {
+  await p.getByRole('button', { name: 'Add relationship' }).click();
+  await sma6Pick(p, /From dataset/, 'returns');
+  await sma6Pick(p, /To dataset/, 'orders');
+  await sma6Pick(p, /Column of returns/, 'order_id');
+  await sma6Pick(p, /Column of orders/, 'order_id');
+  await p.getByLabel('Description').fill('Each return belongs to one order.');
+};
+const sma6Check = async (p) => {
+  await p.getByRole('button', { name: 'Check', exact: true }).click();
+  await p.getByRole('region', { name: 'Check result' }).scrollIntoViewIfNeeded();
+  await p.waitForTimeout(600);
+};
+/** "Suggest with AI" with one dataset chosen, then the first candidate into the form. */
+const sma6Candidates = async (p) => {
+  await p.getByRole('button', { name: 'Add relationship' }).click();
+  await sma6Pick(p, /From dataset/, 'returns');
+  await p.getByRole('button', { name: 'Suggest with AI' }).click();
+  await p.getByRole('button', { name: 'Use returns to orders', exact: true }).click();
+  await p.waitForTimeout(600);
+};
+
 const ontologies = [
   { id: 'o-1', name: 'Sales knowledge graph', description: 'Customers, orders, products and territories', semanticModelId: 'm-1', semanticModel: { name: 'Sales and customers', status: 'ready' }, status: 'ready', nodeCount: 232, relationshipCount: 268, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(80), updatedAt: ago(80) },
   { id: 'o-2', name: 'Asset maintenance graph', description: 'Wells, equipment, work orders and crews', semanticModelId: 'm-2', semanticModel: { name: 'Asset maintenance', status: 'ready' }, status: 'ready', nodeCount: 152, relationshipCount: 171, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(60 * 6), updatedAt: ago(60 * 6) },
@@ -1914,6 +1980,12 @@ const SHOTS = [
     name: 'semantic-model-metric-editor-suggest', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: smsSuggest(SMS_SYNONYMS),
     action: async (p) => { await p.getByText('total_revenue', { exact: true }).first().click(); await p.getByRole('button', { name: 'Edit', exact: true }).click(); await p.getByRole('button', { name: 'Suggest synonyms' }).click(); await p.waitForTimeout(900); },
   },
+  // #624: the relationship editor: a check that passed (mock 05), one with rows without a match, one that failed and the AI candidates (mock 06), and the YAML
+  { name: 'semantic-model-relationship-editor', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: sma6Respond(SMA6_PASSED), action: async (p) => { await sma6Fill(p); await sma6Check(p); } },
+  { name: 'semantic-model-relationship-editor-warning', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: sma6Respond(SMA6_WARNING), action: async (p) => { await sma6Fill(p); await sma6Check(p); } },
+  { name: 'semantic-model-relationship-editor-failed', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: sma6Respond(SMA6_FAILED), action: async (p) => { await sma6Fill(p); await sma6Check(p); } },
+  { name: 'semantic-model-relationship-editor-ai', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: sma6Respond(SMA6_PASSED), action: sma6Candidates },
+  { name: 'semantic-model-relationship-editor-yaml', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: sma6Respond({ ...SMA6_PASSED, check: null }), action: async (p) => { await sma6Fill(p); await p.getByRole('tab', { name: 'YAML' }).click(); await p.waitForTimeout(800); } },
   { name: 'semantic-model-metrics-list', path: '/semantic-models/m-1/metrics', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
   // SMQ.14: the run report (mock 4), a run that is still going (reopened, polled), the Runs list, the wizard's table step with its search, and the run view.
   { name: 'semantic-model-run-report', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },

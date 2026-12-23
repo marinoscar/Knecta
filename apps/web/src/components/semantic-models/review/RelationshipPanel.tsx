@@ -2,10 +2,13 @@
  * The side panel of one relationship (SMQ.13, mock 3): the join, cardinality,
  * how it was found, the proof list run against the warehouse, a plain
  * sentence that explains the verdict, the note for AI (`ai_context`), and
- * Accept, Reject, Reopen (SMS.7), Edit and "Run the proof again". Write buttons only with
+ * Accept, Reject, Reopen (SMS.7), Edit and "Run the proof again". A relationship
+ * whose proof failed cannot be accepted (409 `RELATIONSHIP_NOT_PROVEN`), so its
+ * Accept is off and the verdict says why. Write buttons only with
  * `semantic_models:write`. Beside the list from `md` up, a full-screen drawer
  * on a phone.
  */
+import { useId } from 'react';
 import { Box, Button, Chip, CircularProgress, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import {
   CheckCircleOutline as PassedIcon,
@@ -68,6 +71,8 @@ export function RelationshipPanel({ relationship: r, canWrite, busy = false, rec
   const steps = proofSteps(r);
   const ev = relationshipEvidence(r);
   const notInModel = !r.inModel;
+  const notProven = r.checkStatus === 'failed';
+  const verdictId = useId();
 
   return (
     <Stack spacing={2} sx={{ p: { xs: 2, sm: 2.5 }, minWidth: 0 }} aria-busy={rechecking}>
@@ -132,7 +137,7 @@ export function RelationshipPanel({ relationship: r, canWrite, busy = false, rec
         )}
       </PanelField>
 
-      <Box role="note" data-reason={r.reasonCode ?? undefined} sx={{ bgcolor: 'action.hover', border: 1, borderColor: 'divider', borderRadius: 1, px: 1.5, py: 1 }}>
+      <Box id={verdictId} role="note" data-reason={r.reasonCode ?? undefined} sx={{ bgcolor: 'action.hover', border: 1, borderColor: 'divider', borderRadius: 1, px: 1.5, py: 1 }}>
         <Typography variant="body2">{relationshipVerdict(r)}</Typography>
       </Box>
 
@@ -145,7 +150,7 @@ export function RelationshipPanel({ relationship: r, canWrite, busy = false, rec
       {canWrite && (
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, '& .MuiButton-root': { minHeight: 44 } }}>
           {r.reviewStatus !== 'accepted' && (
-            <Button variant="contained" onClick={onAccept} disabled={busy || rechecking}>
+            <Button variant="contained" onClick={onAccept} disabled={busy || rechecking || notProven} aria-describedby={notProven ? verdictId : undefined}>
               Accept
             </Button>
           )}
@@ -163,7 +168,7 @@ export function RelationshipPanel({ relationship: r, canWrite, busy = false, rec
           >
             {rechecking ? 'Running the proof…' : 'Run the proof again'}
           </Button>
-          <Tooltip title={notInModel ? 'A rejected relationship is not in the model. Accept it before editing.' : ''}>
+          <Tooltip title={notInModel ? 'A rejected relationship is not in the model. Reopen it before editing.' : ''}>
             <span>
               <Button variant="outlined" onClick={onEdit} disabled={busy || rechecking || notInModel}>
                 Edit
