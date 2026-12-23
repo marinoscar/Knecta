@@ -28,6 +28,8 @@ export interface DoctorElementRow {
 export interface DoctorInputs {
   ontology: { id: string; status: string; sourceModelHash: string | null };
   semanticModel: { id: string; connectionId: string; databaseName: string; modelVersion: number; model: unknown };
+  /** The engine of the model's connection. */
+  dbType: string;
   dialect: SqlDialect | null;
   conceptMappings: ConceptMapping[];
   /** The same mappings as the dependency index takes them. */
@@ -112,6 +114,7 @@ export class DoctorInputsService {
     return {
       ontology: { id: row.id, status: row.status, sourceModelHash: row.sourceModelHash },
       semanticModel,
+      dbType: connection.dbType,
       dialect: sqlDialectOf(connection.dbType),
       conceptMappings: layer.mappings,
       dependencyConcepts: layer.concepts.flatMap((c) => {
