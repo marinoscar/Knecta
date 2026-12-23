@@ -196,7 +196,7 @@ export interface DoctorOverview {
   /** The latest completed run. */
   latest: DoctorRunSummary | null;
   /** The newest ended run, when it failed after `latest`. */
-  previousFailure: { runId: string; errorCode: string | null; finishedAt: string | null } | null;
+  previousFailure: { runId: string; tier?: DoctorTier; errorCode: string | null; finishedAt: string | null } | null;
   live: DoctorLiveRun | null;
   nextRunAt?: string | null;
 }

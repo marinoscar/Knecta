@@ -342,7 +342,7 @@ While a run is live the state is read every 2 seconds, each read after the one b
 
 ### Full examination on the tab
 
-**Button.** The verdict card has **Full examination** under **Run check-up**, with the line "Also tests joins, metrics and verified queries on your warehouse. It uses its compute and can take several minutes." It is shown with `ontologies:write` while the Doctor is on, and is disabled while a run is live or starting. The first-run state offers only **Run check-up**, and **Run again** after a failure starts a quick check-up.
+**Button.** The verdict card has **Full examination** under **Run check-up**, with the line "Also tests joins, metrics and verified queries on your warehouse. It uses its compute and can take several minutes." It is shown with `ontologies:write` while the Doctor is on, and is disabled while a run is live or starting. The first-run state offers only **Run check-up**, and **Run again** after a failure repeats the tier of the check-up that failed, a full examination only after a confirmation.
 
 **Confirmation.** Only the full tier is confirmed, from the button or from a treatment: "Run a full examination?", "Runs read-only queries on your warehouse and uses its compute. It can take several minutes, and you can cancel it. Nothing is changed.", with **Run examination**. A quick check-up starts at once.
 

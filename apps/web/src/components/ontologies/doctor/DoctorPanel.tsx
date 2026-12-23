@@ -194,7 +194,7 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
         <Box sx={{ '& > .MuiAlert-root': { mb: 0 } }}>
           <ErrorBanner
             error={`${runErrorText(overview.previousFailure.errorCode)}${latest ? ' The diagnosis below is from the check-up before it.' : ''}`}
-            onRetry={canRun && !busy ? () => run('quick') : undefined}
+            onRetry={canRun && !busy ? () => run(overview.previousFailure?.tier ?? 'quick') : undefined}
             retryLabel="Run again"
           />
         </Box>

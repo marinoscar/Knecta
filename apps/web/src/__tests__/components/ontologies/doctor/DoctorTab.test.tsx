@@ -268,6 +268,24 @@ describe('Doctor tab: states', () => {
     await waitFor(() => expect(posted).toEqual([{ tier: 'quick' }]));
   });
 
+  it('runs a failed quick check-up again without a question', async () => {
+    state = overview({ previousFailure: { runId: 'run-2', tier: 'quick', errorCode: 'timeout', finishedAt: '2026-12-21T06:00:00Z' } });
+    const { user } = renderTab();
+    await user.click(await screen.findByRole('button', { name: 'Run again' }));
+    await waitFor(() => expect(posted).toEqual([{ tier: 'quick' }]));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('runs a failed full examination again as a full one, after asking', async () => {
+    state = overview({ previousFailure: { runId: 'run-2', tier: 'full', errorCode: 'timeout', finishedAt: '2026-12-21T06:00:00Z' } });
+    const { user } = renderTab();
+    await user.click(await screen.findByRole('button', { name: 'Run again' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Run a full examination?' });
+    expect(posted).toEqual([]);
+    await user.click(within(dialog).getByRole('button', { name: 'Run examination' }));
+    await waitFor(() => expect(posted).toEqual([{ tier: 'full' }]));
+  });
+
   it('shows a failed first run without calling the ontology healthy or never run', async () => {
     state = overview({ latest: null, previousFailure: { runId: 'run-2', errorCode: 'interrupted', finishedAt: null } });
     renderTab();
