@@ -97,8 +97,9 @@ export interface SeedInput {
   semanticModelName?: string | null;
   /**
    * `add_missing`: the stored layer. Only datasets that no stored mapping
-   * references are seeded; names never clash with stored concepts; stored
-   * concepts are never changed (no link is added to them).
+   * references are seeded, and not a dataset whose concept exists without a
+   * mapping (#510); names never clash with stored concepts; stored concepts
+   * are never changed (no link is added to them).
    */
   existing?: { concepts: ConceptDocument[]; mappings: ConceptMapping[] };
 }
@@ -114,14 +115,18 @@ export type SeedKeySource = 'primary_key' | 'unique_key' | 'relationship' | 'row
 
 export interface SeedDatasetOutcome {
   dataset: string;
-  /** The concept seeded for the dataset; absent when skipped. */
+  /** The concept seeded for the dataset, or with `unmapped_concept` the stored concept that has no mapping; absent when `already_mapped`. */
   concept?: string;
   /** True when the concept is mapped to the dataset: every key source but `none`. */
   mapped: boolean;
   /** How the concept's key was chosen; absent when the dataset was skipped. */
   keySource?: SeedKeySource;
-  /** Why the dataset was not seeded (`already_mapped`: add_missing). */
-  skipped?: 'already_mapped';
+  /**
+   * Why the dataset was not seeded (add_missing). `already_mapped`: a stored
+   * mapping references it. `unmapped_concept` (#510): its concept exists but
+   * has no concept mapping; `map_unmapped` gives it one.
+   */
+  skipped?: 'already_mapped' | 'unmapped_concept';
 }
 
 export interface SeedResult {
@@ -439,7 +444,11 @@ function chooseKey(ds: Dataset, relationships: Relationship[]): { key: string[];
 /**
  * Build the draft ontology and mapping documents for a semantic model. With
  * `existing` (add_missing), only datasets no stored mapping references are
- * seeded and links to stored concepts use their stored names.
+ * seeded and links to stored concepts use their stored names. A dataset is
+ * also left alone when the concept a fresh seed would give it (the name
+ * `planMappingRepair` pairs by) is a stored entity concept without a concept
+ * mapping (#510): it is reported as `unmapped_concept` and nothing is
+ * produced for it, so no second concept appears beside the stored one.
  */
 export function seedBusinessModel(input: SeedInput): SeedResult {
   const { datasets, relationships, description } = readModel(input.semanticModel);
@@ -457,12 +466,32 @@ export function seedBusinessModel(input: SeedInput): SeedResult {
     }
   }
 
+  // The entity name a seed without `existing` gives each dataset, and the stored
+  // entity concepts that have no concept mapping (#510).
+  const freshName = new Map<string, string>();
+  const unmappedStored = new Set<string>();
+  if (input.existing) {
+    const fresh = new Set<string>(BUILT_IN_CONCEPTS);
+    for (const ds of datasets) freshName.set(ds.name.toLowerCase(), claim(fresh, [conceptNameFor(ds.name), pascalCase(ds.name)]));
+    const withMapping = new Set(existingMappings.map((cm) => cm.concept));
+    for (const c of existingConcepts) if (c.type === 'EntityType' && !withMapping.has(c.name)) unmappedStored.add(c.name);
+  }
+  /** Stored concept without a mapping per dataset it stands for. */
+  const unmappedByDataset = new Map<string, string>();
+
   const outcomes: SeedDatasetOutcome[] = [];
   const planned: Planned[] = [];
   // Entity names first, so a value type never takes a dataset's name.
   for (const ds of datasets) {
     if (alreadyMapped.has(ds.name.toLowerCase())) {
       outcomes.push({ dataset: ds.name, mapped: true, skipped: 'already_mapped' });
+      continue;
+    }
+    const storedName = freshName.get(ds.name.toLowerCase());
+    if (storedName !== undefined && unmappedStored.has(storedName)) {
+      // Its concept exists without a mapping: `map_unmapped` repairs it, a second concept never helps.
+      unmappedByDataset.set(ds.name.toLowerCase(), storedName);
+      outcomes.push({ dataset: ds.name, concept: storedName, mapped: false, skipped: 'unmapped_concept' });
       continue;
     }
     const singular = conceptNameFor(ds.name);
@@ -485,7 +514,7 @@ export function seedBusinessModel(input: SeedInput): SeedResult {
   const target = (dataset: string): { concept: string; attributes: string[] } | undefined => {
     const seeded = seededByDataset.get(dataset.toLowerCase());
     if (seeded) return { concept: seeded.concept, attributes: seeded.dataset.fields.map((f) => f.name) };
-    const stored = storedByDataset.get(dataset.toLowerCase());
+    const stored = storedByDataset.get(dataset.toLowerCase()) ?? unmappedByDataset.get(dataset.toLowerCase());
     if (!stored) return undefined;
     const doc = existingByName.get(stored);
     return { concept: stored, attributes: (doc?.relationships ?? []).map((r) => r.name) };
