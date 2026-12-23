@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router-dom';
 import { render } from '../utils/test-utils';
@@ -19,7 +19,7 @@ vi.mock('../../services/api', () => ({
   getHomeSummary: vi.fn(),
   getDataChats: vi.fn(),
   getDataAgentFeatures: vi.fn(() =>
-    Promise.resolve({ webSearch: { enabled: false }, research: { enabled: false }, suggestions: { enabled: true } }),
+    Promise.resolve({ webSearch: { enabled: false }, suggestions: { enabled: true } }),
   ),
 }));
 // The thread and the panel are tested on their own; the frame is under test here.
@@ -27,12 +27,13 @@ vi.mock('../../services/api', () => ({
 vi.mock('../../components/data-agent/ChatView', async () => {
   const { ShowChatListButton } = await import('../../components/data-agent/ChatHeader');
   return {
-    ChatView: ({ chat, chatListCollapsed, onShowChatList, showChatListButtonRef }: ChatViewStubProps) => (
+    ChatView: ({ chat, chatListCollapsed, onShowChatList, showChatListButtonRef, onInvestigateFurther }: ChatViewStubProps) => (
       <div data-testid="chat-view">
         {chatListCollapsed && onShowChatList && (
           <ShowChatListButton ref={showChatListButtonRef} onClick={onShowChatList} />
         )}
         {chat?.name}
+        {onInvestigateFurther && <button onClick={() => onInvestigateFurther('Why?')}>Investigate further</button>}
       </div>
     ),
   };
@@ -52,6 +53,7 @@ interface ChatViewStubProps {
   chatListCollapsed?: boolean;
   onShowChatList?: () => void;
   showChatListButtonRef?: Ref<HTMLButtonElement>;
+  onInvestigateFurther?: (question: string) => void;
 }
 
 const chats: DataChat[] = [
@@ -253,21 +255,51 @@ describe('DataAgentPage, the first question from home (HOME.10)', () => {
 });
 
 describe('DataAgentPage, the composer mode control (HOME.10)', () => {
-  it('is absent while Deep research is off', async () => {
+  function expectStandardPreselected() {
+    const group = screen.getByRole('group', { name: 'Answer mode' });
+    expect(within(group).getByRole('button', { name: 'Standard' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(group).getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'false');
+  }
+
+  it('is there with Standard preselected when the features response has no research switch', async () => {
     renderAt('/agent/chat-1');
-    await waitFor(() => expect(getDataAgentFeatures).toHaveBeenCalled());
-    expect(screen.queryByRole('group', { name: 'Answer mode' })).not.toBeInTheDocument();
+    await act(async () => {
+      await vi.mocked(getDataAgentFeatures).mock.results[0].value;
+    });
+    expectStandardPreselected();
+    expect(screen.getByRole('button', { name: 'Investigate further' })).toBeInTheDocument();
   });
 
-  it('is in the chat composer while Deep research is on', async () => {
-    vi.mocked(getDataAgentFeatures).mockResolvedValue({
-      webSearch: { enabled: false },
-      research: { enabled: true },
-      suggestions: { enabled: true },
-    });
+  it('is there while the features call is loading', () => {
+    vi.mocked(getDataAgentFeatures).mockReturnValueOnce(new Promise(() => {}));
     renderAt('/agent/chat-1');
-    const group = await screen.findByRole('group', { name: 'Answer mode' });
-    expect(within(group).getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'false');
+    expectStandardPreselected();
+    expect(screen.getByRole('button', { name: 'Investigate further' })).toBeInTheDocument();
+  });
+
+  it('is there when the features call fails', async () => {
+    vi.mocked(getDataAgentFeatures).mockRejectedValueOnce(new Error('offline'));
+    renderAt('/agent/chat-1');
+    await act(async () => {
+      await vi.mocked(getDataAgentFeatures).mock.results[0].value.catch(() => undefined);
+    });
+    expectStandardPreselected();
+    expect(screen.getByRole('button', { name: 'Investigate further' })).toBeInTheDocument();
+  });
+
+  it('"Investigate further" sends the question in Deep research', async () => {
+    const user = userEvent.setup();
+    renderAt('/agent/chat-1');
+    const { sendMessage } = vi.mocked(useDataChat).mock.results[0].value as { sendMessage: ReturnType<typeof vi.fn> };
+    await user.click(screen.getByRole('button', { name: 'Investigate further' }));
+    expect(sendMessage).toHaveBeenCalledWith('Why?', 'deep_research');
+  });
+
+  it('offers no "Investigate further" when the ontology is not available', () => {
+    const state = vi.mocked(useDataChat)('chat-1');
+    vi.mocked(useDataChat).mockReturnValue({ ...state, ontologyUnavailable: true });
+    renderAt('/agent/chat-1');
+    expect(screen.queryByRole('button', { name: 'Investigate further' })).not.toBeInTheDocument();
   });
 });
 

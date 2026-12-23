@@ -2043,6 +2043,13 @@ Generation persists the model, the spec columns, the element rows and the run re
 - Audit `semantic_model.element_reviewed`: ids, keys (at most 50), action and counts only; never a description, expression or value.
 - **Filters** (SMQ.13): `check` and `origin` take one value or a comma list; `q` also finds a relationship by the datasets and columns it joins.
 
+#### Large models
+
+- **Batching.** Rows that take the same data are written in one statement. Id lists are split into sets of 5,000 (`elements/element-batch.ts`).
+- **Time limit.** A bulk transaction has 60 s, and 10 s to start. A timeout rolls back the whole write and answers 503 `{ code: "BULK_TIMEOUT" }`: nothing is changed. This applies to `elements/bulk`, `PATCH .../elements/:elementId`, `POST .../elements/:elementId/proposal`, `PATCH /semantic-models/:id` with a `model`, and import.
+- **`ids` cap.** `ids` takes at most 1,000. A filter with no `ids` has no such cap. **Accept all** in the web app sends a filter.
+- **Reject.** A bulk reject still writes one row for each rejected element in the model, because each keeps its own `proposal`. These writes must finish within the 60 s.
+
 ### Run the proof of a relationship again (SMQ.13, #321)
 
 `POST /semantic-models/:id/elements/:elementId/recheck` (`semantic_models:write`, `If-Match`). Code: `elements/relationship-recheck.ts` (pure: the stored fragment as a `ProposedRelationship`, the row and fragment after the proof) and `relationship-recheck.service.ts` / `.controller.ts`.

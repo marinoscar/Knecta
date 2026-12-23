@@ -207,6 +207,39 @@ describe('Benchmark trial traces (Integration)', () => {
     }
   });
 
+  it('DIAG.5 (#519): a purged trial answers an empty list with meta.purged', async () => {
+    const admin = await createMockAdminUser(context);
+    const { benchmarkId, trial, message } = seed();
+    (message as Row).metadata = {
+      diagnostics: { tracesPurgedAt: '2026-12-19T05:00:00.000Z', tracesRetentionDays: 90 },
+    };
+    traces.length = 0;
+
+    const res = await request(server()).get(url(benchmarkId, trial.id)).set(authHeader(admin.accessToken)).expect(200);
+
+    expect(res.body.data).toEqual([]);
+    expect(res.body.meta).toEqual({
+      timestamp: expect.any(String),
+      purged: true,
+      purgedAt: '2026-12-19T05:00:00.000Z',
+      retentionDays: 90,
+    });
+    expect(audits()).toHaveLength(1);
+    expect(audits()[0].meta).toMatchObject({ traceCount: 0 });
+  });
+
+  it('DIAG.5 (#519): an unmarked trial answers the bare list, with no purge keys', async () => {
+    const admin = await createMockAdminUser(context);
+    const { benchmarkId, trial, message } = seed();
+    (message as Row).metadata = { diagnostics: { signals: [] } };
+
+    const res = await request(server()).get(url(benchmarkId, trial.id)).set(authHeader(admin.accessToken)).expect(200);
+
+    expect(res.body.data).toHaveLength(2);
+    expect(Object.keys(res.body).sort()).toEqual(['data', 'meta']);
+    expect(Object.keys(res.body.meta)).toEqual(['timestamp']);
+  });
+
   it('the Data Agent traces route stays owner-only: an admin cannot read a benchmark chat there', async () => {
     const admin = await createMockAdminUser(context);
     const { chat, message } = seed();

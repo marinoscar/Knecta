@@ -68,6 +68,9 @@ model User {
   conceptMappingsUpdated      OntologyConceptMapping[]      @relation("UserConceptMappingsUpdated")
   answerFeedback              DataAgentAnswerFeedback[]     @relation("UserAnswerFeedback")
   answerFeedbackResolved      DataAgentAnswerFeedback[]     @relation("UserAnswerFeedbackResolved")
+  answerReviewsCreated        DataAgentAnswerReview[]       @relation("UserAnswerReviewsCreated")
+  answerReviewsUpdated        DataAgentAnswerReview[]       @relation("UserAnswerReviewsUpdated")
+  answerReviewsKeptTraces     DataAgentAnswerReview[]       @relation("UserAnswerReviewsKeptTraces")
   credential                  UserCredential?               @relation("UserCredentialOwner")
   credentialsSet              UserCredential[]              @relation("UserCredentialSetBy")
 
@@ -782,6 +785,7 @@ model Ontology {
   conceptRelationships OntologyConceptRelationship[] @relation("OntologyConceptRelationships")
   conceptMappings      OntologyConceptMapping[]      @relation("OntologyConceptMappings")
   answerFeedback       DataAgentAnswerFeedback[]     @relation("OntologyAnswerFeedback")
+  answerReviews        DataAgentAnswerReview[]       @relation("OntologyAnswerReviews")
 
   @@index([createdByUserId])
   @@index([semanticModelId])
@@ -1006,6 +1010,7 @@ model DataChat {
   shares   DataChatShare[]
   benchmarkTrials BenchmarkTrial[] @relation("BenchmarkTrialChat")
   answerFeedback  DataAgentAnswerFeedback[] @relation("ChatAnswerFeedback")
+  answerReviews   DataAgentAnswerReview[]   @relation("ChatAnswerReviews")
 
   @@index([ownerId])
   @@index([ontologyId])
@@ -1027,8 +1032,11 @@ model DataChatMessage {
   llmTraces LlmTrace[]
   benchmarkTrials BenchmarkTrial[] @relation("BenchmarkTrialMessage")
   answerFeedback  DataAgentAnswerFeedback[] @relation("MessageAnswerFeedback")
+  answerReview    DataAgentAnswerReview?    @relation("MessageAnswerReview")
 
   @@index([chatId])
+  // Administrator diagnostics list: assistant messages of an ontology's chats in a time range
+  @@index([chatId, role, createdAt])
   @@map("data_chat_messages")
 }
 
@@ -1094,6 +1102,78 @@ model DataAgentAnswerFeedback {
   @@map("data_agent_answer_feedback")
 }
 
+// =============================================================================
+// Answer review (DIAG2.3, #545)
+// =============================================================================
+// A reviewer's diagnosis of one assistant message: one row per message, shared
+// by all reviewers (last write wins). Separate from the owner's feedback above.
+// Written only through the answer-review endpoints (ontologies:write); never
+// creates or changes a verified query. The note, corrected SQL and expected
+// names are never logged or audited. Deleted with the message, chat or ontology
+// (cascade); deleting a user keeps the review and clears the reference.
+// No partial index for keepTraces: the unique index on message_id already
+// serves the retention job's anti-join (at most one row per message).
+
+enum AnswerReviewCause {
+  wrong_dataset
+  missing_concept
+  wrong_concept_mapping
+  missing_join
+  wrong_join
+  wrong_metric
+  wrong_filter_or_date
+  wrong_sql
+  wrong_explanation
+  should_have_refused
+  should_have_asked
+  data_problem
+  other
+}
+
+enum AnswerReviewOutcome {
+  answer
+  clarification
+  cannot_answer
+}
+
+model DataAgentAnswerReview {
+  id                    String               @id @default(uuid()) @db.Uuid
+  messageId             String               @unique @map("message_id") @db.Uuid
+  chatId                String               @map("chat_id") @db.Uuid
+  ontologyId            String               @map("ontology_id") @db.Uuid
+  rootCause             AnswerReviewCause    @map("root_cause")
+  expectedOutcome       AnswerReviewOutcome? @map("expected_outcome")
+  /// At most 20 names (validated by the API)
+  expectedDatasets      String[]             @default([]) @map("expected_datasets")
+  /// At most 20 names (validated by the API)
+  expectedConcepts      String[]             @default([]) @map("expected_concepts")
+  /// At most 20,000 characters (validated by the API)
+  correctedSql          String?              @map("corrected_sql") @db.Text
+  correctedSqlCheckedAt DateTime?            @map("corrected_sql_checked_at") @db.Timestamptz
+  /// At most 2,000 characters (validated by the API)
+  note                  String?              @db.VarChar(2000)
+  /// The retention job keeps the message's traces and activity while true
+  keepTraces            Boolean              @default(false) @map("keep_traces")
+  keepTracesSetById     String?              @map("keep_traces_set_by") @db.Uuid
+  keepTracesSetAt       DateTime?            @map("keep_traces_set_at") @db.Timestamptz
+  createdById           String?              @map("created_by") @db.Uuid
+  updatedById           String?              @map("updated_by") @db.Uuid
+  createdAt             DateTime             @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt             DateTime             @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  message          DataChatMessage @relation("MessageAnswerReview", fields: [messageId], references: [id], onDelete: Cascade)
+  chat             DataChat        @relation("ChatAnswerReviews", fields: [chatId], references: [id], onDelete: Cascade)
+  ontology         Ontology        @relation("OntologyAnswerReviews", fields: [ontologyId], references: [id], onDelete: Cascade)
+  keepTracesSetBy  User?           @relation("UserAnswerReviewsKeptTraces", fields: [keepTracesSetById], references: [id], onDelete: SetNull)
+  createdBy        User?           @relation("UserAnswerReviewsCreated", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy        User?           @relation("UserAnswerReviewsUpdated", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([ontologyId, rootCause])
+  @@index([chatId])
+  @@map("data_agent_answer_reviews")
+}
+
 model LlmTrace {
   id               String   @id @default(uuid()) @db.Uuid
   // SMQ.3: a trace belongs to a Data Agent message, a semantic model run or
@@ -1135,6 +1215,7 @@ model LlmTrace {
   @@index([semanticModelRunId])
   @@index([semanticModelRunId, phase])
   @@index([semanticModelId])
+  @@index([createdAt])
   @@map("llm_traces")
 }
 

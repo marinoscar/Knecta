@@ -11,7 +11,6 @@ import {
 import type { ResearchSettings } from '../../../types';
 
 const settings: ResearchSettings = {
-  enabled: false,
   maxSubQuestions: 8,
   maxQueries: 20,
   maxLlmCalls: 40,
@@ -38,8 +37,7 @@ describe('DeepResearchSettingsForm (DRD.1)', () => {
   }
 
   it('shows the stored settings and explains the feature', () => {
-    renderForm({ settings: { ...settings, enabled: true, maxQueries: 30, budgetUsd: 1.5 } });
-    expect(screen.getByLabelText('Offer Deep research in the chat')).toBeChecked();
+    renderForm({ settings: { ...settings, maxQueries: 30, budgetUsd: 1.5 } });
     expect(screen.getByLabelText('Most sub-questions')).toHaveValue(8);
     expect(screen.getByLabelText('Most queries')).toHaveValue(30);
     expect(screen.getByLabelText('Most model calls')).toHaveValue(40);
@@ -50,29 +48,39 @@ describe('DeepResearchSettingsForm (DRD.1)', () => {
     expect(screen.getByLabelText('Most rows per step')).toHaveValue(10000);
     expect(screen.getByText(/writes a report with the evidence/)).toBeInTheDocument();
     expect(screen.getByText(/choose Standard or Deep research for each question/)).toBeInTheDocument();
-    expect(screen.getByText(/not yet been measured by a benchmark, so it ships switched off/)).toBeInTheDocument();
+    expect(screen.getByText(/not yet been measured by a benchmark/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
   });
 
-  it('uses the API defaults when the block is missing (off)', () => {
+  it('uses the API defaults when the block is missing', () => {
     renderForm({ settings: undefined });
-    expect(screen.getByLabelText('Offer Deep research in the chat')).not.toBeChecked();
     expect(screen.getByLabelText('Most sub-questions')).toHaveValue(RESEARCH_DEFAULTS.maxSubQuestions);
-    expect(RESEARCH_DEFAULTS.enabled).toBe(false);
   });
 
-  it('saves the whole research block when switched on', async () => {
+  it('saves the whole research block', async () => {
     const user = userEvent.setup();
     renderForm();
-    await user.click(screen.getByLabelText('Offer Deep research in the chat'));
     const field = screen.getByLabelText('Most queries');
     await user.clear(field);
     await user.type(field, '40');
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
     const payload = onSave.mock.calls[0][0];
-    expect(payload).toEqual({ ...settings, enabled: true, maxQueries: 40 });
+    expect(payload).toEqual({ ...settings, maxQueries: 40 });
     expect(Object.keys(payload).sort()).toEqual(Object.keys(RESEARCH_DEFAULTS).sort());
+  });
+
+  it('has no on/off switch, and drops a leftover "enabled" of older settings on save (#540)', async () => {
+    const user = userEvent.setup();
+    renderForm({ settings: { ...settings, enabled: false } as ResearchSettings });
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
+    const field = screen.getByLabelText('Most queries');
+    await user.clear(field);
+    await user.type(field, '40');
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ ...settings, maxQueries: 40 }));
   });
 
   it('saves a decimal spend limit', async () => {
@@ -139,7 +147,6 @@ describe('DeepResearchSettingsForm (DRD.1)', () => {
 
   it('is read-only without write permission', () => {
     renderForm({ disabled: true });
-    expect(screen.getByLabelText('Offer Deep research in the chat')).toBeDisabled();
     for (const limit of RESEARCH_LIMITS) expect(screen.getByLabelText(limit.label)).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
   });

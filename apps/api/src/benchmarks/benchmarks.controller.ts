@@ -203,7 +203,7 @@ export class BenchmarksController {
   @ApiOperation({
     summary: 'The full LLM trace of one trial (benchmarks:read and data_agent:read)',
     description:
-      "Same shape as GET /api/data-agent/chats/:chatId/messages/:messageId/traces, for the trial's own chat and message only. 404 when the trial is unknown, has no chat, or its chat is not a chat of this benchmark. Prompts can hold value-index values. Audited as benchmark.trace_viewed (ids only).",
+      "Same shape as GET /api/data-agent/chats/:chatId/messages/:messageId/traces, for the trial's own chat and message only. 404 when the trial is unknown, has no chat, or its chat is not a chat of this benchmark. Prompts can hold value-index values. Once trace retention (dataAgent.diagnostics.retentionDays) has deleted the traces, the list is empty and meta carries purged: true, purgedAt and retentionDays. Audited as benchmark.trace_viewed (ids only).",
   })
   @ApiParam(ID_PARAM)
   @ApiParam({ name: 'trialId', type: String, format: 'uuid' })

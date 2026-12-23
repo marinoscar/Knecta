@@ -13,6 +13,7 @@ import type { JoinTreeEdge } from '../../ontologies/join-paths/join-path-resolve
 import type {
   ContextPackJoins,
   ContextPackTimings,
+  GroundingDecisions,
   RetrievalHit,
   RetrievalMode,
 } from '../../ontologies/grounding/grounding.types';
@@ -24,6 +25,7 @@ import type { Evidence, MessageGuardOutcomes, MetricConformanceOutcome } from '.
 import type { FollowUp } from './suggestions/follow-ups';
 import type { ExecutedQuery } from './executed-queries/types';
 import type { ActivityEvent } from './utils/activity';
+import type { MessageDiagnostics } from '../diagnostics/types';
 
 // ─── Planner Artifacts ───
 
@@ -285,6 +287,11 @@ export interface StepResult {
    * query was kept (`repaired`) or the original ran (`kept_original`).
    */
   metricRepair?: { metrics: string[]; outcome: 'repaired' | 'kept_original' };
+  /**
+   * Values of earlier steps filled into the step's SQL (#558): the step, the
+   * result column and how many distinct values. Never the values.
+   */
+  stepValues?: Array<{ stepId: number; column: string; count: number }>;
 }
 
 /** A step's query result as data (DA2.8), bounded by the row cap. */
@@ -625,6 +632,12 @@ export interface DiscoveryResult {
   joinStatus?: ContextPackJoins['status'];
   trimmed?: boolean;
   warnings?: string[];
+  /**
+   * Why the pack holds its datasets and concepts and what it left out
+   * (DIAG2.1, #543): names, scores and codes. Stored in `metadata.discovery`
+   * only, never in the `discovery_complete` event. Absent on older messages.
+   */
+  decisions?: GroundingDecisions;
 }
 
 // ─── Message Metadata ───
@@ -695,6 +708,13 @@ export interface DataAgentMessageMetadata {
    * Owner only: not in shared chats, MCP answers or benchmark trials.
    */
   activity?: ActivityEvent[];
+  /**
+   * Diagnostics of the run (DIAG.1, #515): the context it ran in (commit,
+   * mode, provider, models, effective settings) and signals derived in code.
+   * Codes, names defined in code, numbers and switches only: never a value, a
+   * phrase, SQL or a secret. Also stored on benchmark trial chats.
+   */
+  diagnostics?: MessageDiagnostics;
 }
 
 // ─── LLM Tracing ───

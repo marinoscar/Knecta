@@ -9,6 +9,11 @@
  * toolbar wraps the same way at every phone width. Every button has an accessible name and a tooltip, and is reachable
  * by keyboard with the theme's focus ring.
  *
+ * A view can add choices of its own (`choices`: the Overview's Arrange and
+ * Show, #512): segmented switches on a wide screen, sections of the overflow
+ * menu on a phone. An action marked `prominent` is an outlined button with
+ * its label where there is room.
+ *
  * Inside the graph panel the last button enters full screen (#467); in full
  * screen the same tools float over the canvas (`FullscreenToolbar`).
  */
@@ -16,6 +21,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   Box,
+  Button,
   Divider,
   IconButton,
   InputAdornment,
@@ -39,6 +45,10 @@ import {
 } from '@mui/icons-material';
 import { useBreakpoint } from '../../../ui';
 import { EnterFullscreenButton, FullscreenToolbar } from './FullscreenToolbar';
+import { ChoiceSwitch, choiceMenuItems } from './ToolbarChoices';
+import type { ToolbarChoice } from './ToolbarChoices';
+
+export type { ToolbarChoice } from './ToolbarChoices';
 import { useGraphFullscreenContext } from './graphFullscreen';
 
 export type GraphViewMode = 'business' | 'mapping' | 'physical';
@@ -58,6 +68,8 @@ export interface ToolbarAction {
   /** A toggle: shown pressed (aria-pressed) when true. */
   pressed?: boolean;
   disabled?: boolean;
+  /** An outlined button with its label where there is room (a wide toolbar, full screen). */
+  prominent?: boolean;
 }
 
 export interface GraphToolbarProps {
@@ -77,6 +89,8 @@ export interface GraphToolbarProps {
   onZoomOut?: () => void;
   /** More buttons after zoom (re-layout, join labels). */
   actions?: ToolbarAction[];
+  /** Choices of the view itself (the Overview's Arrange and Show). */
+  choices?: ToolbarChoice[];
   countText?: string;
 }
 
@@ -100,6 +114,20 @@ function InertSearch() {
 }
 
 function ToolButton({ action }: { action: ToolbarAction }) {
+  if (action.prominent) {
+    return (
+      <Button
+        size="small"
+        variant="outlined"
+        onClick={action.onClick}
+        disabled={action.disabled}
+        startIcon={<action.Icon fontSize="small" />}
+        sx={{ textTransform: 'none', whiteSpace: 'nowrap', flex: 'none' }}
+      >
+        {action.label}
+      </Button>
+    );
+  }
   return (
     <Tooltip title={action.label}>
       <span>
@@ -131,6 +159,7 @@ export function GraphToolbar({
   onZoomIn,
   onZoomOut,
   actions = [],
+  choices = [],
   countText,
 }: GraphToolbarProps) {
   const { isPhone } = useBreakpoint();
@@ -184,6 +213,7 @@ export function GraphToolbar({
         search={search ?? <InertSearch />}
         viewSwitch={viewSwitch}
         actions={actions.filter((a) => !isZoom(a))}
+        choices={choices}
         zoomActions={[zoomIn, zoomOut, fit, ...actions.filter(isZoom)].filter((a): a is ToolbarAction => a !== null)}
         countText={countText}
         entry={entry}
@@ -250,6 +280,7 @@ export function GraphToolbar({
               <ListItemText>{a.label}</ListItemText>
             </MenuItem>
           ))}
+          {choiceMenuItems(choices, () => setMenuAnchor(null))}
         </Menu>
         {countText && (
           <Typography variant="caption" color="text.secondary" sx={{ width: '100%' }}>
@@ -269,9 +300,19 @@ export function GraphToolbar({
       {fit && <ToolButton action={fit} />}
       {zoomIn && <ToolButton action={zoomIn} />}
       {zoomOut && <ToolButton action={zoomOut} />}
-      {actions.map((a) => (
-        <ToolButton key={a.key} action={a} />
+      {actions
+        .filter((a) => !a.prominent)
+        .map((a) => (
+          <ToolButton key={a.key} action={a} />
+        ))}
+      {choices.map((choice) => (
+        <ChoiceSwitch key={choice.key} choice={choice} />
       ))}
+      {actions
+        .filter((a) => a.prominent)
+        .map((a) => (
+          <ToolButton key={a.key} action={a} />
+        ))}
       {countText && (
         <Typography variant="body2" color="text.secondary" aria-live="polite" sx={{ ml: 'auto', pl: 1, whiteSpace: 'nowrap' }}>
           {countText}

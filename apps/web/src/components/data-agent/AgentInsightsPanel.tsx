@@ -61,6 +61,7 @@ import { LlmTracesSection } from './LlmTracesSection';
 import type { PhaseDetailWithTiming } from './traceInsightsParser';
 import { VERIFICATION_STATUS_DISPLAY, verificationStatusOf } from './verificationStatus';
 import { useInsightsSections, type InsightsSectionKey } from './insightsPrefs';
+import { MessageDiagnosticsButton } from '../diagnostics/MessageDiagnosticsButton';
 
 type InsightsSections = ReturnType<typeof useInsightsSections>;
 
@@ -183,6 +184,11 @@ interface AgentInsightsPanelProps {
   onClose: () => void;
   selectedMessageId?: string;
   chatId?: string;
+  /**
+   * Offer "Download diagnostics" for the answer shown (DIAG.6): the owner's
+   * chat, with `features.diagnostics.enabled` on. Never on a shared view.
+   */
+  diagnosticsEnabled?: boolean;
 }
 
 export function AgentInsightsPanel({
@@ -192,6 +198,7 @@ export function AgentInsightsPanel({
   onClose,
   selectedMessageId,
   chatId,
+  diagnosticsEnabled = false,
 }: AgentInsightsPanelProps) {
   // Resolve target message: selected or last assistant message
   const lastAssistantMessage = messages.filter((m) => m.role === 'assistant').pop();
@@ -329,6 +336,11 @@ export function AgentInsightsPanel({
   // Requirements and grounding
   const hasGrounding = Boolean(metadata?.requirements) || Boolean(routing) || joinPlan?.version === 2 || Boolean(discovery);
 
+  const diagnosticsChatId = chatId ?? targetMessage?.chatId;
+  // Set by the retention job once the model traces of the answer are deleted (DIAG.5)
+  const purged = !isLiveMode ? targetMessage?.metadata?.diagnostics : undefined;
+  const tracesPurged = purged?.tracesPurgedAt ? { retentionDays: purged.tracesRetentionDays } : undefined;
+
   // Filter phases for display
   const visiblePhases = phaseDetails.filter((pd) =>
     isLiveMode
@@ -379,9 +391,13 @@ export function AgentInsightsPanel({
           bgcolor: 'background.paper',
         }}
       >
-        <Typography variant="subtitle1" component="h2" fontWeight={600}>
+        <Typography variant="subtitle1" component="h2" fontWeight={600} sx={{ flex: 1, minWidth: 0 }}>
           Insights
         </Typography>
+        {/* A finished assistant message only: a running one has no bundle yet */}
+        {diagnosticsEnabled && !isLiveMode && targetMessage.role === 'assistant' && targetMessage.status !== 'generating' && diagnosticsChatId && (
+          <MessageDiagnosticsButton chatId={diagnosticsChatId} messageId={targetMessage.id} />
+        )}
         <IconButton onClick={onClose} aria-label="Close insights" sx={{ width: 44, height: 44, mr: -1 }}>
           {isPhone ? <Close /> : <ChevronRight />}
         </IconButton>
@@ -966,6 +982,7 @@ export function AgentInsightsPanel({
             chatId={chatId ?? targetMessage?.chatId}
             messageId={targetMessage?.id}
             historyTraces={!isLiveMode ? traces : undefined}
+            tracesPurged={tracesPurged}
           />
         </Box>
       </InsightsGroup>

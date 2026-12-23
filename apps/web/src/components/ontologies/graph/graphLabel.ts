@@ -109,6 +109,11 @@ function withEllipsis(line: string, maxWidth: number, measure: MeasureText): str
   return text + ELLIPSIS;
 }
 
+/** One line cut at the character that no longer fits, as CSS `text-overflow: ellipsis` does. */
+export function ellipsize(text: string, maxWidth: number, measure: MeasureText): string {
+  return measure(text) <= maxWidth ? text : withEllipsis(text, maxWidth, measure);
+}
+
 /**
  * Greedy word wrap to `maxWidth`, at most `maxLines` lines. When text is left
  * over, the last line ends with an ellipsis. Whitespace collapses.

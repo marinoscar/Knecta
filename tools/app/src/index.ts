@@ -13,6 +13,7 @@ import { registerConfigCommands } from './commands/config.js';
 import { registerStorageCommands } from './commands/storage.js';
 import { registerSyncCommands } from './commands/sync.js';
 import { registerBenchmarkCommands } from './commands/benchmarks.js';
+import { registerDataAgentCommands } from './commands/data-agent.js';
 import { showMainMenu } from './interactive/main-menu.js';
 import { helpBanner, isColorEnabled, isTopLevelHelp } from './utils/brand.js';
 import { cliVersion } from './utils/output.js';
@@ -51,6 +52,7 @@ registerConfigCommands(program);
 registerStorageCommands(program);
 registerSyncCommands(program);
 registerBenchmarkCommands(program);
+registerDataAgentCommands(program);
 
 // Add help examples
 program.addHelpText(
@@ -110,6 +112,12 @@ Examples:
     $ app benchmarks show <id>               # Status and scorecard
     $ app benchmarks compare <id> --baseline <id>
     $ app benchmarks export <id> --format csv
+
+  Data Agent diagnostics:
+    $ app data-agent diagnostics show <chatId> <messageId>
+    $ app data-agent diagnostics chat <chatId> --out chat.jsonl
+    $ app data-agent diagnostics list --ontology <id> --outcome error
+    $ app data-agent diagnostics export --ontology <id> --from 2026-01-01
 
   Interactive:
     $ app                    # Launch interactive menu

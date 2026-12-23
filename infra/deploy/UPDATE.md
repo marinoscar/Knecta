@@ -45,13 +45,13 @@ The server runs its own copies of `update.sh`, `rollback.sh` and `compose.yml`, 
 
 ## Updating to the Deep research release
 
-Deep research (epic #333) ships **switched off**. Updating changes nothing for users until an administrator turns it on.
+Deep research (epic #333) is **always available** (#540). After the update, users can choose it per question in the question box, and connected AI clients can ask for it; Standard stays the default. A run can take minutes and spend up to `dataAgent.research.budgetUsd` (default USD 2), so review the limits on the **Deep research** card in Administration.
 
 **What the update does by itself**
 
 - **Migrations.** The database migrations of epics #333 (Deep research) and #381 (password sign-in) apply automatically in step 3 of `update.sh`. They only add tables and columns.
 - **Proxy.** `knecta.conf` already has the long-timeout, unbuffered locations for the chat stream and `/api/data-agent/mcp`; nothing changes there. "Answer now" is a normal short request.
-- **Memory limit.** `compose.yml` raises the API container limit from 512M to 1536M, caps each DuckDB session at 512MB (`DUCKDB_MEMORY_LIMIT`, 2 threads) and the Node heap at 1024 MB. Without this the API can be killed for running out of memory (exit code 137) while combining results.
+- **Memory limit.** `compose.yml` raises the API container limit from 512M to 1536M, caps each DuckDB session at 512MB (`DUCKDB_MEMORY_LIMIT`, 2 threads) and the Node heap at 1024 MB. Without this the API can be killed for running out of memory (exit code 137) while combining results. To check which limit is in force, see [API runs out of memory](#api-runs-out-of-memory-check-the-limit-in-force).
 
 **Check before you update**
 
@@ -76,20 +76,19 @@ If you raise `DUCKDB_MEMORY_LIMIT`, raise the memory limit in `compose.yml` by t
 
 1. **Version.** Open Administration, About. The commit must match `git -C repo rev-parse HEAD`. Check `curl https://knecta.marin.cr/api/health/ready`.
 2. **Provider.** Administration, LLM providers: make sure one provider is enabled and its test passes.
-3. **Switch on.** Administration, the **Deep research** card: turn it on and save. (Until that card is available, use Advanced (JSON) with `{"dataAgent":{"research":{"enabled":true}}}`.)
-4. **Ask.** In Data Agent pick an ontology, choose **Deep research** and ask a multi-part question, for example:
+3. **Ask.** In Data Agent pick an ontology, choose **Deep research** and ask a multi-part question, for example:
    - "Compare revenue by region for the last two years, and say which product categories drove the change."
    - "Which customers ordered less this year than last year, and what did they buy before?"
-5. **Progress.** The progress feed shows the plan, then each sub-question and its query. It should keep updating without freezing for minutes.
-6. **Answer now.** On a second run, press **Answer now** while it works. It should stop and write a report from what it already found.
-7. **Report.** Open the report: summary, findings, evidence and the executed queries. Every number should trace to a query.
-8. **Rate it** with thumbs up or down and a reason.
-9. **Share.** Create a share link and open it in a private window; the report shows without signing in. Revoke the link afterwards.
-10. **MCP.** From a connected AI client, call `ask_question` with `mode: "deep_research"`. It waits up to 230 seconds and returns a report; a longer run returns `partial` with the chat id, and the report appears in that Knecta chat. Check the **Deep research** card is on, or the call returns `RESEARCH_DISABLED`.
-11. **Logs.** Run `docker compose logs --tail 200 api`. Lines must hold ids, counts and timings only: no question text, SQL, result rows, tokens or passwords.
-12. **Memory.** Run `docker stats --no-stream` during a run: `knecta-api` should stay under 1.5 GiB, and `docker inspect knecta-api --format '{{.State.OOMKilled}}'` should print `false`.
+4. **Progress.** The progress feed shows the plan, then each sub-question and its query. It should keep updating without freezing for minutes.
+5. **Answer now.** On a second run, press **Answer now** while it works. It should stop and write a report from what it already found.
+6. **Report.** Open the report: summary, findings, evidence and the executed queries. Every number should trace to a query.
+7. **Rate it** with thumbs up or down and a reason.
+8. **Share.** Create a share link and open it in a private window; the report shows without signing in. Revoke the link afterwards.
+9. **MCP.** From a connected AI client, call `ask_question` with `mode: "deep_research"`. It waits up to 230 seconds and returns a report; a longer run returns `partial` with the chat id, and the report appears in that Knecta chat.
+10. **Logs.** Run `docker compose logs --tail 200 api`. Lines must hold ids, counts and timings only: no question text, SQL, result rows, tokens or passwords.
+11. **Memory.** Run `docker stats --no-stream` during a run: `knecta-api` should stay under 1.5 GiB, and `docker inspect knecta-api --format '{{.State.OOMKilled}}'` should print `false`.
 
-**Switch it off again.** Turn the Deep research card off (or PATCH `{"dataAgent":{"research":{"enabled":false}}}`). New Deep research questions are then refused with `RESEARCH_DISABLED`; earlier chats stay readable. To go back to the old memory limit, restore `compose.yml` from the previous commit and run `docker compose up -d`.
+**Rolling back the memory limit.** To go back to the old memory limit, restore `compose.yml` from the previous commit and run `docker compose up -d`.
 
 ---
 
@@ -245,6 +244,29 @@ docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revis
 - **They differ**: a previous update did not finish (build, migration or health check failed). Run `./update.sh` again: it rebuilds because the deployed commit is not `origin/main`. Read the step that fails and fix it.
 - **The About page shows no commit**: the images were built without `GIT_SHA` (for example by a manual `docker compose build`). Run `./update.sh --force` so they are rebuilt with the commit recorded.
 - **They match but the page still looks old**: the browser cached the old bundle (hard refresh), or Docker reused stale layers. Rebuild from scratch with `./update.sh --force --no-cache`.
+
+### API runs out of memory (check the limit in force)
+
+The file in the repository is not proof of what the container runs with. Check:
+
+```bash
+docker inspect knecta-api --format '{{.HostConfig.Memory}}'
+# expect 1610612736 (1536M); 536870912 is the old 512M limit
+```
+
+**Symptom of the old limit:** building a large ontology fails, the API log shows `JavaScript heap out of memory`, and the container restarts. The ontology is then marked `failed`; delete it and create it again after the fix.
+
+**Cause:** if `/opt/infra/apps/knecta` is tracked by git (an infrastructure repository), `update.sh` does not copy `compose.yml`. It only warns that the file differs.
+
+**Fix:** take `compose.yml` from `repo/infra/deploy/` into the infrastructure repository by hand (keep your local changes), then recreate the API and check again:
+
+```bash
+cd /opt/infra/apps/knecta
+diff compose.yml repo/infra/deploy/compose.yml
+docker compose up -d api
+```
+
+Take `knecta.conf` the same way if the script warns about it.
 
 ### API health check fails after update
 

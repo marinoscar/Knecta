@@ -27,6 +27,7 @@ import {
   AccountTree as AccountTreeIcon,
 } from '@mui/icons-material';
 import { useOntologies } from '../hooks/useOntologies';
+import { useOntologyBuildPolling } from '../hooks/useOntologyBuildPolling';
 import { usePermissions } from '../hooks/usePermissions';
 import { BenchmarkSuiteChip } from '../components/ontologies/BenchmarkSuiteChip';
 import { CreateOntologyDialog } from '../components/ontologies/CreateOntologyDialog';
@@ -76,7 +77,7 @@ export default function OntologiesPage() {
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
-    severity: 'success' | 'error';
+    severity: 'success' | 'error' | 'info';
   }>({ open: false, message: '', severity: 'success' });
 
   const filters = useCallback(
@@ -91,6 +92,13 @@ export default function OntologiesPage() {
 
   const refetch = () => fetchOntologies({ page, pageSize, ...filters() });
 
+  // An ontology is built in the background (#535): while one on this page is
+  // `creating`, the list is refreshed silently (the rows stay on screen).
+  const anyCreating = ontologies.some((o) => o.status === 'creating');
+  useOntologyBuildPolling(anyCreating, () =>
+    fetchOntologies({ page, pageSize, ...filters() }, { silent: true }),
+  );
+
   const handlePageChange = (_: unknown, newPage: number) => {
     fetchOntologies({ page: newPage + 1, pageSize, ...filters() });
   };
@@ -104,7 +112,12 @@ export default function OntologiesPage() {
   };
 
   const handleCreateSuccess = async () => {
-    setSnackbar({ open: true, message: 'Ontology created successfully', severity: 'success' });
+    // The API answers as soon as the build has started, not when it ends.
+    setSnackbar({
+      open: true,
+      message: 'Creating the ontology. This can take a few minutes for a large model.',
+      severity: 'info',
+    });
     await refetch();
   };
 

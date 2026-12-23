@@ -80,7 +80,6 @@ describe('McpToolsService', () => {
       createChat: jest.fn().mockResolvedValue({ id: 'chat-1' }),
       createMessagePair: jest.fn().mockResolvedValue({ assistantMessage: { id: 'msg-1' } }),
       claimMessage: jest.fn().mockResolvedValue(true),
-      isResearchEnabled: jest.fn().mockResolvedValue(true),
     };
     agent = { executeAgent: jest.fn() };
     userSettings = { getSettings: jest.fn().mockResolvedValue({ defaultProvider: 'openai' }) };
@@ -318,6 +317,27 @@ describe('McpToolsService', () => {
       expect(result.structuredContent).toEqual({ chatId: 'chat-1', answer: 'Revenue grew 10%.', status: 'complete' });
       expect(JSON.stringify(result)).not.toMatch(/PRIVATE_THINKING|activity/);
       expect(JSON.stringify(notifications)).not.toContain('PRIVATE_THINKING');
+    });
+
+    it('returns no diagnostics: metadata.diagnostics never reaches the MCP answer (DIAG.1, #515)', async () => {
+      const diagnostics = {
+        context: { schemaVersion: 1, commit: 'PRIVATE_COMMIT', settings: {} },
+        signals: [{ code: 'repair_used' }],
+        sqlErrors: [{ kind: 'answer', attempt: 'first', category: 'unknown_column', engineCode: '42703', identifiers: ['PRIVATE_FIELD'] }],
+      };
+      for (const metadata of [
+        { diagnostics, dataLineage: { datasets: ['orders'], joins: [], timeWindow: null, filters: [], grain: '', rowCount: 1 } },
+        { diagnostics, clarificationQuestions: [{ question: 'Which year?', assumption: '2026' }] },
+        { diagnostics, cannotAnswer: { reason: 'no_matching_data' } },
+        { diagnostics, mode: 'deep_research', research: { report: { answer: 'EU', findings: [], unanswered: [], assumptions: [], stoppedBy: null } } },
+      ]) {
+        agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+          onEvent({ type: 'message_complete', status: 'complete', content: 'Ten.', metadata });
+        });
+        const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Ten?' }, {});
+        expect(result.isError).toBeUndefined();
+        expect(JSON.stringify(result)).not.toMatch(/diagnostics|PRIVATE_COMMIT|repair_used|sqlErrors|unknown_column|42703|PRIVATE_FIELD/);
+      }
     });
 
     it('creates a chat named with the client, sends progress and returns the answer', async () => {
@@ -611,17 +631,31 @@ describe('McpToolsService', () => {
         expect(agent.executeAgent.mock.calls[0]).toHaveLength(7);
         expect(result.structuredContent).not.toHaveProperty('report');
         expect(result.structuredContent).not.toHaveProperty('mode');
-        expect(dataAgent.isResearchEnabled).not.toHaveBeenCalled();
       });
 
-      it('answers a tool error RESEARCH_DISABLED while research is switched off, before creating a chat', async () => {
-        dataAgent.isResearchEnabled.mockResolvedValue(false);
+      it.each([
+        ['default settings', undefined],
+        ['a stored research.enabled: false (#540)', { research: { enabled: false } }],
+      ])('accepts deep_research with %s', async (_name, stored) => {
+        systemSettings.getSettings.mockResolvedValue({ agentConfigs: {}, dataAgent: stored });
+        agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+          onEvent(researchMessage([finding()]));
+        });
         const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Why?', mode: 'deep_research' }, {});
-        expect(result.isError).toBe(true);
-        expect(result.content[0].text).toContain('RESEARCH_DISABLED');
-        expect(dataAgent.createChat).not.toHaveBeenCalled();
-        expect(agent.executeAgent).not.toHaveBeenCalled();
-        expect(metrics.toolCalled).toHaveBeenCalledWith('ask_question', 'error');
+        expect(result.isError).toBeUndefined();
+        expect(result.structuredContent).toEqual(expect.objectContaining({ status: 'complete', mode: 'deep_research' }));
+        expect(dataAgent.createMessagePair).toHaveBeenCalledWith('chat-1', 'Why?', 'user-1', { mode: 'deep_research' });
+        expect(agent.executeAgent.mock.calls[0][8]).toEqual({ mode: 'deep_research' });
+      });
+
+      it('describes deep_research as slower and more expensive, with no administrator switch (#540)', () => {
+        const { config } = register().ask_question;
+        const mode = config.inputSchema.mode.description;
+        for (const text of [config.description, mode]) {
+          expect(text).toContain('minutes');
+          expect(text).toMatch(/cost/);
+          expect(text).not.toMatch(/administrator|RESEARCH_DISABLED/);
+        }
       });
 
       it('carries the options of a research clarification', async () => {

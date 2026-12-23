@@ -137,10 +137,9 @@ export interface BuildEvidenceInput {
    */
   analysis?: Map<number, SqlAnalysisResult>;
   /**
-   * Fill `concepts`, `path` and `mappings`: true when
-   * `dataAgent.businessOntology.enabled` is on or the run is a research run.
-   * Defaults to whether the pack carries business concepts (it does only
-   * when the business layer is on).
+   * Fill `concepts`, `path` and `mappings`: a research run passes true.
+   * Defaults to whether the pack carries business concepts (it does whenever
+   * the ontology has a business layer that could be read).
    */
   includeConcepts?: boolean;
   /** Fallback `executedAt` for a step that did not record one. */

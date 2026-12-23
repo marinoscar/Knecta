@@ -21,6 +21,7 @@ import { AnswerFeedbackReviewPanel } from '../components/ontologies/AnswerFeedba
 import { ValueIndexStatus } from '../components/ontologies/ValueIndexStatus';
 import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/ontologies/OntologyAvailabilitySwitch';
 import { usePermissions } from '../hooks/usePermissions';
+import { useOntologyBuildPolling } from '../hooks/useOntologyBuildPolling';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
 import { ImportBusinessDialog } from '../components/ontologies/business/ImportBusinessDialog';
 import type { MetricGroupSelection } from '../components/ontologies/OntologyGraph';
@@ -109,6 +110,21 @@ export default function OntologyDetailPage() {
 
     fetchOntology();
   }, [id]);
+
+  // The ontology is built in the background (#535): while it is `creating`,
+  // ask again silently. Once it is `ready` the effect below loads the graph;
+  // once `failed` the page shows its error message. A failed refresh is
+  // ignored and tried again.
+  useOntologyBuildPolling(Boolean(id) && ontology?.status === 'creating', async () => {
+    if (!id) return;
+    try {
+      const result = await getOntology(id);
+      // Ignore an answer for an ontology the page has since left.
+      setOntology((prev) => (prev && prev.id === result.id ? result : prev));
+    } catch {
+      // Keep the creating state; the next tick asks again.
+    }
+  });
 
   // Fetch graph data (only if ontology is ready)
   useEffect(() => {
@@ -346,7 +362,7 @@ export default function OntologyDetailPage() {
 
       {ontology.status === 'creating' && (
         <Alert severity="info" sx={{ mb: 2 }}>
-          Ontology is being created. This may take a few moments.
+          The ontology is being built. This can take a few minutes for a large model. This page updates when it is ready.
         </Alert>
       )}
 

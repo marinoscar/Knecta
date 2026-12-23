@@ -24,6 +24,10 @@ export const NEIGHBOURHOOD_MAX_DEPTH = 3;
 export const LIST_DEFAULT_PAGE_SIZE = 50;
 export const LIST_MAX_PAGE_SIZE = 100;
 export const HIERARCHY_DEFAULT_LIMIT = 1000;
+/** Most concepts one `attributes` request names (#512). */
+export const ATTRIBUTES_MAX_CONCEPTS = 100;
+/** Most attributes returned per concept by the `attributes` slice; `total` has the full count. */
+export const ATTRIBUTES_PER_CONCEPT = 8;
 
 /**
  * `overview.status` codes. -1 is "no status" (calculated concepts).
@@ -257,6 +261,23 @@ export interface NeighbourhoodQuery {
   expand?: string[];
 }
 
+/** One attribute of a concept as a card of the "every concept" view shows it (#512). */
+export interface ConceptAttribute {
+  name: string;
+  /** The concept of the one additional role (a value type or built-in). */
+  valueType: string | null;
+  /** The concept's `identify_by` names this attribute. */
+  identifier: boolean;
+}
+
+export interface ConceptAttributes {
+  concept: string;
+  /** Attributes the concept owns (the list slice's `attributeCount`). */
+  total: number;
+  /** At most 8: identifiers first, then the rest, each by name. */
+  attributes: ConceptAttribute[];
+}
+
 /** One row of `GET /business/hierarchy`. */
 export interface HierarchyRow {
   name: string;
@@ -375,6 +396,55 @@ function domainOf(c: Pick<SliceConceptRow, 'domain'>): string {
 
 function emptyStatus(): StatusCounts {
   return { mapped: 0, partial: 0, conflicting: 0, none: 0 };
+}
+
+// ---------------------------------------------------------------------------
+// Attributes of many concepts (#512)
+// ---------------------------------------------------------------------------
+
+/**
+ * The first attributes of one concept: identifiers first, then the rest, each
+ * group by name, at most `cap`. `identifiers` is the concept's `identify_by`
+ * (relationship names); a name that is not an owned attribute is ignored.
+ */
+export function pickAttributes(
+  owned: ReadonlyArray<Pick<SliceRelationshipRow, 'name' | 'kind' | 'roles'>>,
+  identifiers: Iterable<string> = [],
+  cap: number = ATTRIBUTES_PER_CONCEPT,
+): ConceptAttribute[] {
+  const ids = new Set(identifiers);
+  return owned
+    .filter((r) => r.kind === 'attribute')
+    .map((r) => ({
+      name: r.name,
+      valueType: r.roles.find((x) => x.position === 1)?.concept ?? null,
+      identifier: ids.has(r.name),
+    }))
+    .sort((a, b) => (a.identifier === b.identifier ? byName(a.name, b.name) : a.identifier ? -1 : 1))
+    .slice(0, Math.max(0, cap));
+}
+
+/**
+ * Attributes of the named concepts, in the order asked. Duplicates collapse
+ * and a name that is not a concept of the ontology is left out.
+ * `identifiersOf` gives the `identify_by` of a concept.
+ */
+export function conceptAttributes(
+  index: SliceIndex,
+  names: readonly string[],
+  identifiersOf: (concept: string) => Iterable<string> | undefined = () => undefined,
+): ConceptAttributes[] {
+  const out: ConceptAttributes[] = [];
+  for (const name of new Set(names)) {
+    const concept = index.byName.get(name);
+    if (!concept) continue;
+    out.push({
+      concept: concept.name,
+      total: concept.attributeCount,
+      attributes: pickAttributes(index.ownedOf.get(concept.name) ?? [], identifiersOf(concept.name) ?? []),
+    });
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------

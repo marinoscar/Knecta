@@ -35,8 +35,10 @@ import {
   countBusinessElements,
 } from './businessGraphModel';
 import type { BusinessView } from './businessGraphModel';
-import { FAR_ZOOM, buildBusinessLegend, buildBusinessStylesheet, toBusinessCardElements } from './businessGraphStyle';
+import { CARD, FAR_ZOOM, buildBusinessLegend, buildBusinessStylesheet, toBusinessCardElements } from './businessGraphStyle';
+import { useGraphPng } from '../graph/useGraphPng';
 import { CardLabelLayer } from './CardLabelLayer';
+import { conceptCardPainter } from './conceptCardPaint';
 import { GraphToolbar } from './GraphToolbar';
 import type { GraphEntry, GraphViewMode, ToolbarAction } from './GraphToolbar';
 
@@ -282,6 +284,17 @@ export function BusinessGraph({
   const counts = countBusinessElements(model);
   const countText = countTextOverride ?? businessCountText(counts, view, neighbourhood.truncated);
 
+  const png = useGraphPng({
+    cy,
+    view,
+    viewLabel: view === 'mapping' ? 'Mapping view' : 'Business view',
+    stylesheet,
+    legend,
+    ready: elements.some((el) => el.group === 'nodes'),
+    smallestText: view === 'mapping' ? CARD.source.size : CARD.body.size,
+    prepare: () => ({ painter: conceptCardPainter(theme) }),
+  });
+
   const handleCy = useCallback((instance: Core | null) => {
     setCy(instance);
     if (!instance) return;
@@ -386,6 +399,7 @@ export function BusinessGraph({
                   : []),
                 { key: 'relayout', label: 'Re-arrange', Icon: RelayoutIcon, onClick: relayout },
                 ...toolbarActions,
+                png.action,
               ]}
               countText={countText}
             />
@@ -435,6 +449,7 @@ export function BusinessGraph({
           emptyState={<EmptyState Icon={GraphIcon} title="Nothing to draw" body="This concept has nothing around it to show." />}
         />
       </Box>
+      {png.dialog}
       {unconnected && unconnected.total > 0 && !hideShelf && (
         <Shelf shelf={unconnected} onOpen={onRecentre} onShowAll={onShowAllUnconnected} />
       )}

@@ -152,12 +152,11 @@ export interface BenchmarksSystemSettings {
 }
 
 /**
- * Deep research mode (epic #333, DRD.1 #447): `dataAgent.research` in the
+ * Limits of a Deep research run (epic #333, DRD.1 #447): `dataAgent.research` in the
  * system settings. Ranges and defaults follow `researchSettingsSchema` in
  * apps/api/src/common/schemas/settings.schema.ts.
  */
 export interface ResearchSettings {
-  enabled: boolean;
   maxSubQuestions: number;
   maxQueries: number;
   maxLlmCalls: number;
@@ -205,7 +204,20 @@ export interface DataAgentSystemSettings {
   research?: ResearchSettings;
   activity?: ActivitySettings;
   llm?: DataAgentLlmSettings;
+  diagnostics?: DiagnosticsSettings;
   [key: string]: unknown;
+}
+
+/**
+ * `dataAgent.diagnostics` (epic #514): the downloads switch (DIAG.3) and how
+ * long model traces are kept (DIAG.5). Defaults in
+ * apps/api/src/common/schemas/settings.schema.ts.
+ */
+export interface DiagnosticsSettings {
+  /** Diagnostics downloads; default true. */
+  enabled: boolean;
+  /** Days model traces are kept: 0 keeps everything, else 7 to 3650; default 90. */
+  retentionDays: number;
 }
 
 export interface AuthProvider {
@@ -930,9 +942,9 @@ export type AgentMode = 'standard' | 'deep_research';
 /** `GET /api/data-agent/features`: switches the chat needs (any user with `data_agent:read`). */
 export interface DataAgentFeatures {
   webSearch: { enabled: boolean };
-  /** `dataAgent.research.enabled`: hide the Deep research toggle when false. */
-  research: { enabled: boolean };
   suggestions: { enabled: boolean };
+  /** `dataAgent.diagnostics.enabled` (DIAG.3): hide the diagnostics downloads when false. Absent on an older API: off. */
+  diagnostics?: { enabled: boolean };
 }
 
 /** Phases of a research run (`phase_start` / `phase_complete` / `token_update`). */
@@ -1207,6 +1219,18 @@ export interface DataChatMessage {
     guards?: { metricConformance?: MetricConformanceOutcome };
     /** Next questions built in code from the evidence and the context pack (DA4.22); absent when none or the setting is off. */
     followUps?: FollowUp[];
+    /**
+     * What the run used and what happened (DIAG.1, docs/specs/DATA_AGENT.md section 17).
+     * `tracesPurgedAt` is set once the model traces were deleted after the retention period (DIAG.5);
+     * such a message can lack `context` and `signals`, and its traces route returns what is left.
+     */
+    diagnostics?: {
+      context?: unknown;
+      signals?: Array<{ code: string; phase?: string; stepId?: number; count?: number; name?: string }>;
+      tracesPurgedAt?: string;
+      /** The retention period, in days, that deleted them. */
+      tracesRetentionDays?: number;
+    };
     cannotAnswer?: {
       reason: string;
       /** Concepts of the question the ontology has no match for (reason 'no_matching_data'). */
@@ -1314,6 +1338,71 @@ export interface AnswerFeedbackQueueItem {
   messageCreatedAt: string;
   createdAt: string;
   updatedAt: string;
+  /** The reviewers' record of the right answer (DIAG2.3); null when there is none. */
+  review: AnswerReview | null;
+  /** The answer's AI traces were already deleted by retention. */
+  tracesPurged: boolean;
+}
+
+// ─── Answer reviews (DIAG2.3, #545): one per assistant message, shared by all reviewers ───
+
+export type AnswerReviewCause =
+  | 'wrong_dataset'
+  | 'missing_concept'
+  | 'wrong_concept_mapping'
+  | 'missing_join'
+  | 'wrong_join'
+  | 'wrong_metric'
+  | 'wrong_filter_or_date'
+  | 'wrong_sql'
+  | 'wrong_explanation'
+  | 'should_have_refused'
+  | 'should_have_asked'
+  | 'data_problem'
+  | 'other';
+
+export type AnswerReviewOutcome = 'answer' | 'clarification' | 'cannot_answer';
+
+/**
+ * Body of PUT /api/ontologies/:id/answer-reviews/:messageId. The API replaces
+ * the whole review and clears an absent field, so every field is required here.
+ */
+export interface AnswerReviewPayload {
+  rootCause: AnswerReviewCause;
+  expectedOutcome: AnswerReviewOutcome | null;
+  /** Dataset names of the ontology, at most 20. */
+  expectedDatasets: string[];
+  /** Business concept names, at most 20. */
+  expectedConcepts: string[];
+  /** At most 20,000 characters. */
+  correctedSql: string | null;
+  /** At most 2,000 characters. */
+  note: string | null;
+  keepTraces: boolean;
+}
+
+export interface AnswerReview extends AnswerReviewPayload {
+  messageId: string;
+  chatId: string;
+  ontologyId: string;
+  correctedSqlCheckedAt: string | null;
+  keepTracesSetAt: string | null;
+  createdBy: { id: string; displayName: string | null } | null;
+  updatedBy: { id: string; displayName: string | null } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** One entry of `details.problems` of a 422 `REVIEW_INVALID`. */
+export interface AnswerReviewProblem {
+  /** The body field the problem is about. */
+  field: string;
+  /** `UNKNOWN_DATASET`, `UNKNOWN_CONCEPT`, `SQL_NOT_READ_ONLY` or `SQL_CHECK_FAILED`. */
+  code: string;
+  /** The name that is not known. */
+  value?: string;
+  /** Why the warehouse refused the SQL. */
+  message?: string;
 }
 
 export interface AnswerFeedbackQueueResponse {
@@ -1353,29 +1442,19 @@ export interface SharedChatData {
   sharedAt: string;
 }
 
+/** One model call in a public share: what ran, how long and how many tokens. It has no prompt, reply or id. */
 export interface SharedLlmTrace {
-  phase: string;
   callIndex: number;
-  stepId: number | null;
-  purpose: string;
+  phase: string;
+  stepId?: number | null;
+  purpose?: string;
   provider: string;
   model: string;
-  temperature: number | null;
-  /** Effort sent (OpenAI) or thinking setting (Anthropic); null when none. Absent on older traces. */
-  reasoningEffort?: string | null;
-  /** The provider's reasoning summary of the call (DA5.1, #471); null or absent when none. */
-  reasoningSummary?: string | null;
-  structuredOutput: boolean;
-  promptMessages: Array<{ role: string; content: string }>;
-  responseContent: string;
-  toolCalls: Array<{ name: string; args: Record<string, unknown> }> | null;
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
-  startedAt: string;
-  completedAt: string;
   durationMs: number;
-  error: string | null;
+  timeToFirstTokenMs?: number | null;
 }
 
 export interface SharedChatMessage {

@@ -10,6 +10,10 @@
  *   import { cyInstances, lastCy, resetCytoscapeMock } from '../helpers/cytoscapeMock';
  *
  * Shared by the graph renderer (#196) and the business graph (#211).
+ *
+ * For the PNG download (#537) it also takes `options.elements`, has
+ * `viewport` and `png` (see `pngControl`), and element handles answer
+ * `isNode`, `classes` and `position`.
  */
 import { vi } from 'vitest';
 
@@ -28,6 +32,9 @@ export interface FakeElementHandle {
   id: () => string;
   data: () => Record<string, unknown>;
   hasClass: (name: string) => boolean;
+  classes: () => string[];
+  isNode: () => boolean;
+  position: () => { x: number; y: number };
   renderedBoundingBox: () => { x1: number; y1: number; x2: number; y2: number; w: number; h: number };
 }
 
@@ -53,6 +60,52 @@ function sizeOf(el: FakeElement): { w: number; h: number } {
   const h = Number(el.data.cardHeight ?? DEFAULT_H);
   return { w: Number.isFinite(w) ? w : DEFAULT_W, h: Number.isFinite(h) ? h : DEFAULT_H };
 }
+
+interface ElementInput {
+  group?: string;
+  data: object;
+  classes?: string;
+  position?: { x: number; y: number };
+}
+
+function toFakeElement(d: ElementInput): FakeElement {
+  return {
+    group: d.group === 'edges' ? 'edges' : 'nodes',
+    data: { ...(d.data as Record<string, unknown>) },
+    classes: d.classes,
+    selected: false,
+    position: { ...(d.position ?? { x: 0, y: 0 }) },
+  };
+}
+
+export interface PngOptions {
+  output?: string;
+  full?: boolean;
+  bg?: string;
+  maxWidth?: number;
+  maxHeight?: number;
+  scale?: number;
+}
+
+/** A fake drawing: a blob that carries the pixel size the library would give it. */
+export type SizedBlob = Blob & { pixelSize?: { width: number; height: number } };
+
+/**
+ * What `cy.png` of the library does without `full`: the container, scaled to
+ * fit within `maxWidth` x `maxHeight`, whatever the pixel ratio.
+ */
+export function drawPng(cy: FakeCy, options: PngOptions): Promise<Blob> {
+  const container = cy.options.container as HTMLElement | undefined;
+  const w = parseFloat(container?.style.width ?? '') || cy.viewWidth;
+  const h = parseFloat(container?.style.height ?? '') || cy.viewHeight;
+  const ratio = Math.min((options.maxWidth ?? w) / w, (options.maxHeight ?? h) / h);
+  const blob: SizedBlob = new Blob(['png'], { type: 'image/png' });
+  blob.pixelSize = { width: Math.round(w * ratio), height: Math.round(h * ratio) };
+  return Promise.resolve(blob);
+}
+
+/** Tests replace `draw` to make a drawing fail or wait; `resetCytoscapeMock` restores it. */
+export const pngControl = { draw: drawPng };
 
 export class FakeCollection {
   constructor(
@@ -172,6 +225,21 @@ export class FakeCollection {
     return this;
   }
 
+  /** Position of the first node. */
+  position(): { x: number; y: number } {
+    return { ...(this.items[0]?.position ?? { x: 0, y: 0 }) };
+  }
+
+  /** Jumps to the end of a node animation, then fires its `position` handlers. */
+  animate(props: { position?: { x: number; y: number } }): this {
+    for (const el of this.nodes().items) {
+      if (!props.position) continue;
+      this.cy.calls.nodeAnimate.push(String(el.data.id));
+      this.cy.moveNode(String(el.data.id), props.position);
+    }
+    return this;
+  }
+
   /** Rendered box of the first element: model box × zoom + pan. */
   renderedBoundingBox() {
     const bb = this.boundingBox();
@@ -205,8 +273,12 @@ export class FakeCy {
   readonly calls = {
     zoom: [] as unknown[],
     animate: [] as Record<string, unknown>[],
+    /** Ids of the nodes a node animation moved. */
+    nodeAnimate: [] as string[],
     center: [] as unknown[],
     add: [] as Record<string, unknown>[][],
+    png: [] as PngOptions[],
+    viewport: [] as { zoom: number; pan: { x: number; y: number } }[],
     layout: [] as { options: Record<string, unknown>; ids: string[] }[],
     fit: [] as unknown[][],
     style: [] as unknown[],
@@ -217,6 +289,9 @@ export class FakeCy {
 
   constructor(readonly options: Record<string, unknown>) {
     if (options.style) this.calls.style.push(options.style);
+    // Elements given at creation are not an `add` call.
+    const initial = (options.elements ?? []) as ElementInput[];
+    this.store.push(...initial.map(toFakeElement));
   }
 
   on(event: string, selectorOrHandler: string | Handler, maybeHandler?: Handler): this {
@@ -239,15 +314,9 @@ export class FakeCy {
     fn();
   }
 
-  add(defs: { group?: string; data: Record<string, unknown>; classes?: string }[]): FakeCollection {
-    this.calls.add.push(defs as Record<string, unknown>[]);
-    const added = defs.map<FakeElement>((d) => ({
-      group: d.group === 'edges' ? 'edges' : 'nodes',
-      data: { ...d.data },
-      classes: d.classes,
-      selected: false,
-      position: { x: 0, y: 0 },
-    }));
+  add(defs: ElementInput[]): FakeCollection {
+    this.calls.add.push(defs as unknown as Record<string, unknown>[]);
+    const added = defs.map(toFakeElement);
     this.store.push(...added);
     return new FakeCollection(this, added);
   }
@@ -322,6 +391,7 @@ export class FakeCy {
   animate(opts: Record<string, unknown>): this {
     this.calls.animate.push(opts);
     if (typeof opts.zoom === 'number') this.zoomLevel = opts.zoom;
+    if (opts.pan) this.panPos = { ...(opts.pan as { x: number; y: number }) };
     return this;
   }
 
@@ -336,8 +406,23 @@ export class FakeCy {
       id: () => String(el.data.id),
       data: () => el.data,
       hasClass: (name: string) => String(el.classes ?? '').split(/\s+/).includes(name),
+      classes: () => String(el.classes ?? '').split(/\s+/).filter(Boolean),
+      isNode: () => el.group === 'nodes',
+      position: () => ({ ...el.position }),
       renderedBoundingBox: () => new FakeCollection(this, [el]).renderedBoundingBox(),
     };
+  }
+
+  viewport(opts: { zoom: number; pan: { x: number; y: number } }): this {
+    this.calls.viewport.push(opts);
+    this.zoomLevel = opts.zoom;
+    this.panPos = { ...opts.pan };
+    return this;
+  }
+
+  png(options: PngOptions): Promise<Blob> {
+    this.calls.png.push(options);
+    return pngControl.draw(this, options);
   }
 
   destroy(): void {
@@ -395,6 +480,19 @@ export class FakeCy {
     }
   }
 
+  /** Move a node, as a drag or a node animation does: fires the `position` handlers. */
+  moveNode(id: string, position: { x: number; y: number }): void {
+    const el = this.node(id);
+    if (!el) throw new Error(`no node ${id}`);
+    el.position = { ...position };
+    const target = {
+      id: () => id,
+      data: (key?: string) => (key === undefined ? el.data : el.data[key]),
+      position: () => ({ ...el.position }),
+    };
+    for (const h of this.handlers) if (h.event === 'position') h.handler({ target });
+  }
+
   /** Fire a core event such as 'scrollzoom' (handlers may listen to several, space-separated). */
   emit(event: string): void {
     for (const h of this.handlers) if (!h.selector && h.event.split(/\s+/).includes(event)) h.handler({ target: this });
@@ -419,6 +517,7 @@ export function lastCy(): FakeCy {
 
 export function resetCytoscapeMock(): void {
   cyInstances.length = 0;
+  pngControl.draw = drawPng;
 }
 
 /** The module object for `vi.mock('cytoscape', ...)`. */

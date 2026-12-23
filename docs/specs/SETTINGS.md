@@ -466,14 +466,6 @@ What each key does:
 
 `requirementsCheck`, `answerNumbers` and `metricConformance.repair` are **off** and stay off until the benchmark has measured them (false alarms, rewrites and fallbacks; `answerNumbers` also needs a manual review of 20 answers; `metricConformance.repair` changes answers). `metricConformance.enabled` is on: it only detects and states. No run has been made yet (see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)), so the defaults of the other guards are proposals, not measured choices. A guard's behaviour is described in [DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166). PATCH merges `guards` one guard at a time (`mergeGuardSettings`): `{ "dataAgent": { "guards": { "emptyResultProbe": { "maxFilters": 3 } } } }` changes `maxFilters` and keeps the stored `enabled` and every other guard.
 
-### Business ontology in the Data Agent (`dataAgent.businessOntology`, BO.13)
-
-| Key | Default | Issue | When on | When off |
-|-----|---------|-------|---------|----------|
-| `businessOntology.enabled` | `false` | BO.13, #215 | Grounding also matches business concepts (name, display name, synonyms, sentences; lexical and vector) and brings the datasets they map to into the pack with the reason `concept:<name>`; the pack carries `concepts` and `conceptRelationships` inside `grounding.schemaTokenBudget`; the Router, Planner and SQL Builder prompts get a "Business terms" block; a question about a concept with no data mapped yet is refused with `no_data_yet`; the information route quotes concept definitions, sentences and rules labelled by source. | No change: the pack and every prompt are byte-identical to before, and no business query runs. |
-
-It stays **off** until the Data Agent benchmark has run with it on (not run yet: no LLM key; see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)). PATCH merges the block: `{ "dataAgent": { "businessOntology": { "enabled": true } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#business-concepts-bo13-215).
-
 ### Evidence in the Explainer prompt (`dataAgent.evidence`, DA4.4)
 
 | Key | Default | Issue | When on | When off |
@@ -490,15 +482,35 @@ The evidence receipt itself (`metadata.evidence`) is always built for a data ans
 
 No model call and no prompt change, so answers are the same either way and no benchmark is needed. Fields that `valueIndex.denyPatterns` matches are never used as a suggestion's dimension or `detail` filter. PATCH merges the block: `{ "dataAgent": { "suggestions": { "enabled": false } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#suggested-questions-da422-356).
 
+### Diagnostics downloads and trace retention (`dataAgent.diagnostics`, DIAG.3, DIAG.5)
+
+| Key | Default | Issue | When on | When off |
+|-----|---------|-------|---------|----------|
+| `diagnostics.enabled` | `true` | DIAG.3, #517 | The owner of a chat can download the diagnostics of one answer or of the whole chat, and `GET /api/data-agent/features` reports `diagnostics: { enabled: true }`. Edited in the web at Administration > Agent configuration, **Diagnostics**, with `retentionDays` (DIAG.6, #520). | Both download routes answer 404 and `features` reports `false`. |
+
+The switch covers downloads only. `metadata.diagnostics` is recorded on each run whether it is on or off. PATCH merges the block: `{ "dataAgent": { "diagnostics": { "enabled": false } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#17-diagnostics).
+
+| Key | Default | Range | Issue | Meaning |
+|-----|---------|-------|-------|---------|
+| `diagnostics.retentionDays` | `90` | `0`, or 7-3650 (whole days) | DIAG.5, #519 | A daily job deletes the LLM traces of Data Agent answers that are older than this. `0` keeps everything. Another value is refused (400). |
+
+- **Deleted:** `llm_traces` rows with a `message_id` (web chat, MCP and benchmark trial answers), and `metadata.activity` of the same messages.
+- **Kept:** the messages, the rest of their metadata (context, signals, checks, SQL), feedback, benchmark trial rows and scorecards. Traces of semantic model runs and suggestions are never deleted.
+- **Exempt:** an answer whose review keeps its traces (`keep_traces`, DIAG2.3) until that is turned off or the review removed.
+- Retention runs whether `diagnostics.enabled` is on or off. That switch covers downloads only.
+- A change applies from the next run. Raising the value does not bring deleted traces back.
+- PATCH merges the block: `{ "dataAgent": { "diagnostics": { "retentionDays": 180 } } }`. A stored block without the key uses 90. Details: [DATA_AGENT.md](DATA_AGENT.md#retention).
+
+**Operator note.** Retention is on by default: after an upgrade, the first run deletes message traces older than 90 days. To keep them, set `retentionDays` to `0` before that run. The migration `20261222100000_add_llm_traces_created_at_index` creates its index with a plain `CREATE INDEX`. This blocks writes to `llm_traces` while the index builds, which can take a while on a large table. Plan the upgrade for a quiet time.
+
 ### Deep research (`dataAgent.research`, epic #333)
 
-The caps of a Deep research run (`researchSettingsSchema`, added by DA4.8, #341). Every key has a default, so stored settings without `research` keep working; a value outside its range is refused (400). A run reads the block once at its start, so a change does not affect a running research run. Behaviour: [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#6-settings).
+The caps of a Deep research run (`researchSettingsSchema`, added by DA4.8, #341). Every key has a default, so stored settings without `research` keep working; a value outside its range is refused (400). A run reads the block once at its start, so a change does not affect a running research run. Behaviour: [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#6-settings). Deep research itself has no switch (#540): it is always available and chosen per question. A leftover `enabled` key in stored settings is ignored.
 
-The **Deep research** card in Administration (`/admin/settings/deep-research`; DRD.1, #447) edits this block: the switch, a field per cap with its range (out-of-range values are refused in the form), and a save that sends `PATCH /api/system-settings` with `{ "dataAgent": { "research": { ... } } }` only. Viewing needs `system_settings:read`, saving `system_settings:write`.
+The **Deep research** card in Administration (`/admin/settings/deep-research`; DRD.1, #447) edits this block: a field per cap with its range (out-of-range values are refused in the form), and a save that sends `PATCH /api/system-settings` with `{ "dataAgent": { "research": { ... } } }` only. Viewing needs `system_settings:read`, saving `system_settings:write`.
 
 | Key | Default | Range | Meaning |
 |-----|---------|-------|---------|
-| `research.enabled` | `false` | | Deep research exists. Off hides the toggle and refuses `mode: deep_research` with 409 `RESEARCH_DISABLED` |
 | `research.maxSubQuestions` | `8` | 1-20 | Sub-questions per run, planned and added by reflection together |
 | `research.maxQueries` | `20` | 1-100 | Warehouse and DuckDB statements per run |
 | `research.maxLlmCalls` | `40` | 5-200 | Model calls per run, all phases |
@@ -508,7 +520,7 @@ The **Deep research** card in Administration (`/admin/settings/deep-research`; D
 | `research.budgetUsd` | `2` | 0.05-100 | Spend cap per run, priced with `apps/api/src/llm/pricing.ts` |
 | `research.intermediateRowCap` | `10000` | 100-50000 | Rows of a result that feeds another step (the warehouse aggregates first; it bounds what enters API memory). Over it the dependent step is refused with `input_truncated` and never combined (#345) |
 
-PATCH merges the block key by key: `{ "dataAgent": { "research": { "maxConceptToolCalls": 5 } } }` changes that cap and keeps the others. Every cap is read once at the start of a research run (`research/budget.ts`, #348) and recorded at `metadata.research.limits`; `maxConceptToolCalls` also bounds the concept tools of the scope stage (#341). Defaults, as decided in #352: **every switch stays at its current default because its effect on answers is unmeasured** (`research.enabled` `false`, `guards.metricConformance.repair` `false`, `evidence.inPrompt` `false`; `metricConformance.enabled` and `suggestions.enabled` `true` because neither changes a prompt or the SQL), and the caps are the design values above, not tuned. No paid benchmark has run ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#defaults-decided-in-352)).
+PATCH merges the block key by key: `{ "dataAgent": { "research": { "maxConceptToolCalls": 5 } } }` changes that cap and keeps the others. Every cap is read once at the start of a research run (`research/budget.ts`, #348) and recorded at `metadata.research.limits`; `maxConceptToolCalls` also bounds the concept tools of the scope stage (#341). Defaults, as decided in #352: **every switch stays at its current default because its effect on answers is unmeasured** (`guards.metricConformance.repair` `false`, `evidence.inPrompt` `false`; `metricConformance.enabled` and `suggestions.enabled` `true` because neither changes a prompt or the SQL), and the caps are the design values above, not tuned. No paid benchmark has run ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#defaults-decided-in-352)).
 
 ### Activity and model call time limit (`dataAgent.activity`, `dataAgent.llm`, DA5.1, #471)
 

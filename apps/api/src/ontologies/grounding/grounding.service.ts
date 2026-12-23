@@ -22,6 +22,7 @@ import {
 import { FusedHit, reciprocalRankFusion, RRF_K, rollUpToDatasets, selectCandidates } from './fusion';
 import { LexicalCandidate, questionTerms, rankLexical } from './lexical';
 import { trimToBudget } from './trim';
+import { buildGroundingDecisions } from './decisions';
 import { BusinessTermsReader } from './business-terms.reader';
 import {
   BUSINESS_TERMS_BUDGET_SHARE,
@@ -30,6 +31,7 @@ import {
   conceptDatasets,
   matchBusinessTerms,
   MAX_CONCEPT_DATASETS,
+  MAX_PACK_CONCEPTS,
   type BusinessTermMatches,
   type BusinessTermsCatalog,
   type BusinessTermsPack,
@@ -68,7 +70,7 @@ export interface SubQuestionPackInput {
   contextConcepts?: string[];
   /** Datasets of the findings the sub-question depends on (`dependency`), kept whatever the budget. */
   carryDatasets: string[];
-  /** Grounding overrides (dialect, budget, caps); `businessOntology` is ignored: research always uses the layer. */
+  /** Grounding overrides (dialect, budget, caps). */
   settings?: GroundingOptions;
   /** The business catalog, when the caller already read it (one read per run). */
   businessCatalog?: BusinessTermsCatalog;
@@ -105,7 +107,6 @@ export const CATALOG_CACHE_SIZE = 50;
 
 const DEFAULT_GROUNDING = dataAgentSettingsSchema.parse({}).grounding;
 const DEFAULT_VERIFIED = dataAgentSettingsSchema.parse({}).verifiedQueries;
-const DEFAULT_BUSINESS = dataAgentSettingsSchema.parse({}).businessOntology;
 const FIELD_KEY_SEP = '\u0000';
 
 interface ResolvedGroundingSettings {
@@ -113,8 +114,6 @@ interface ResolvedGroundingSettings {
   schemaTokenBudget: number;
   verifiedQueryThreshold: number;
   maxVerifiedExamples: number;
-  /** `dataAgent.businessOntology.enabled` (BO.13). */
-  businessOntology: boolean;
 }
 
 /** What grounding caches per ontology: names and metrics, no YAML. */
@@ -188,8 +187,8 @@ export class GroundingService {
   /**
    * The context pack of one Deep research sub-question (#343, Locate). The
    * normal retrieval for `text` (one embedding call, no chat model), plus the
-   * datasets each of `concepts` maps to (`MAPS_TO`, reason `concept:<name>`)
-   * whatever `dataAgent.businessOntology.enabled` says, plus `carryDatasets`
+   * datasets each of `concepts` maps to (`MAPS_TO`, reason `concept:<name>`),
+   * beyond the cap of a matched concept's datasets, plus `carryDatasets`
    * (reason `dependency`). Both are added beyond the caps and stay in the pack
    * when the schemas are trimmed. Bridges, value matches, verified examples,
    * trimming and the budget are the Standard code; the Business terms block
@@ -278,11 +277,13 @@ export class GroundingService {
       options.excludeVerifiedQueryIds,
     );
 
-    // ── Business concepts (BO.13): only with dataAgent.businessOntology.enabled, always in research ──
-    const business = research
-      ? await this.retrieveBusinessTerms(ontologyId, question, queryEmbedding, warnings, research)
-      : settings.businessOntology
-        ? await this.retrieveBusinessTerms(ontologyId, question, queryEmbedding, warnings)
+    // ── Business concepts (BO.13): always read (#538). A Standard pack of an ontology with no
+    // business layer (no concept, no relationship) is built without it: no `concepts` keys,
+    // no `conceptsMs`, the budget reported as without the layer, so its prompts carry no block ──
+    const retrieved = await this.retrieveBusinessTerms(ontologyId, question, queryEmbedding, warnings, research ?? undefined);
+    const business =
+      research || !retrieved || retrieved.catalog.concepts.length > 0 || retrieved.catalog.relationships.length > 0
+        ? retrieved
         : null;
     // The research sub-question's own concepts: their datasets are required, the others' capped (BO.13)
     const requiredConcepts = new Set(research?.concepts ?? []);
@@ -358,6 +359,15 @@ export class GroundingService {
     }
     let valuesMs = Date.now() - valuesStart;
 
+    // Datasets of the matched concepts, added beyond the cap up to MAX_CONCEPT_DATASETS (BO.13)
+    const matchedConceptDatasets = business
+      ? conceptDatasets(
+          business.matches.concepts.filter((h) => !requiredConcepts.has(h.key)),
+          business.catalog,
+          known,
+        )
+      : [];
+
     const candidates = selectCandidates({
       ranked: rollup,
       maxDatasets: settings.maxDatasets,
@@ -367,11 +377,7 @@ export class GroundingService {
       verifiedDatasets: [...new Set(verifiedExamples.flatMap((e) => e.datasets))],
       ...(business
         ? {
-            conceptDatasets: conceptDatasets(
-              business.matches.concepts.filter((h) => !requiredConcepts.has(h.key)),
-              business.catalog,
-              known,
-            ),
+            conceptDatasets: matchedConceptDatasets,
             maxConceptDatasets: MAX_CONCEPT_DATASETS,
           }
         : {}),
@@ -469,7 +475,7 @@ export class GroundingService {
           ...(research ? mappedFieldsOf(research.mappingFields, d.name) : []),
         ],
       })),
-      // Business terms take their share of the same budget (BO.13; 0 when off)
+      // Business terms take their share of the same budget (BO.13; 0 without a business layer)
       settings.schemaTokenBudget - (terms?.estimatedTokens ?? 0),
     );
     if (terms) trimming.budgetTokens = settings.schemaTokenBudget;
@@ -520,6 +526,25 @@ export class GroundingService {
       retrieval: retrievalReport(fusedDatasets, fusedFields, fusedMetrics),
       retrievalMode: mode,
       trimming,
+      // Why the pack holds what it holds (DIAG2.1): from the values above, for diagnostics only
+      decisions: buildGroundingDecisions({
+        datasets,
+        ranked: rollup,
+        known,
+        selected: packNames,
+        conceptDatasets: matchedConceptDatasets.map((c) => c.dataset),
+        concepts: business?.matches.concepts ?? [],
+        briefConcepts: business?.briefOnly,
+        conceptCatalog: business?.catalog.concepts ?? [],
+        packConcepts: (terms?.concepts ?? []).map((c) => c.name),
+        metrics: matchedMetrics,
+        caps: {
+          maxDatasets: settings.maxDatasets,
+          maxConcepts: MAX_PACK_CONCEPTS,
+          maxConceptDatasets: MAX_CONCEPT_DATASETS,
+        },
+        trimming,
+      }),
       ontologyDatasetCount: catalog.datasets.length,
       warnings,
     };
@@ -576,20 +601,17 @@ export class GroundingService {
   private async resolveSettings(options: GroundingOptions): Promise<ResolvedGroundingSettings> {
     let grounding = DEFAULT_GROUNDING;
     let verified = DEFAULT_VERIFIED;
-    let business = DEFAULT_BUSINESS;
     const needsStored =
       options.maxDatasets === undefined ||
       options.schemaTokenBudget === undefined ||
       options.verifiedQueryThreshold === undefined ||
-      options.maxVerifiedExamples === undefined ||
-      options.businessOntology === undefined;
+      options.maxVerifiedExamples === undefined;
     if (this.systemSettingsService && needsStored) {
       try {
         const settings: any = await this.systemSettingsService.getSettings();
         const dataAgent = resolveDataAgentSettings(settings?.dataAgent);
         grounding = dataAgent.grounding;
         verified = dataAgent.verifiedQueries;
-        business = dataAgent.businessOntology;
       } catch (error) {
         this.logger.warn(`Could not read grounding settings, using defaults: ${errorText(error)}`);
       }
@@ -599,7 +621,6 @@ export class GroundingService {
       schemaTokenBudget: options.schemaTokenBudget ?? grounding.schemaTokenBudget,
       verifiedQueryThreshold: options.verifiedQueryThreshold ?? verified.threshold,
       maxVerifiedExamples: options.maxVerifiedExamples ?? verified.maxExamples,
-      businessOntology: options.businessOntology ?? business.enabled,
     };
   }
 
@@ -607,8 +628,8 @@ export class GroundingService {
    * Business concepts and relationships that match the question (BO.13):
    * lexical over names, display names, synonyms and sentences, fused with
    * cosine similarity over their embeddings. Read-only Cypher filtered by the
-   * ontology. A failure is a warning, never an error: the pack is built as
-   * if the switch were off. Never lets a model navigate the business layer.
+   * ontology. A failure is a warning, never an error: the pack is built
+   * without concepts. Never lets a model navigate the business layer.
    */
   private async retrieveBusinessTerms(
     ontologyId: string,
@@ -616,7 +637,13 @@ export class GroundingService {
     embedding: number[] | null,
     warnings: string[],
     research?: ResearchPackExtras,
-  ): Promise<{ catalog: BusinessTermsCatalog; matches: BusinessTermMatches; ms: number } | null> {
+  ): Promise<{
+    catalog: BusinessTermsCatalog;
+    matches: BusinessTermMatches;
+    ms: number;
+    /** Research concepts put first although the text did not match them (recorded in the decisions). */
+    briefOnly?: Set<string>;
+  } | null> {
     if (!this.businessTermsReader && !research?.businessCatalog) {
       warnings.push('business_terms_unavailable');
       return null;
@@ -643,18 +670,20 @@ export class GroundingService {
       }
     }
     const matches = matchBusinessTerms(question, catalog, vector);
+    let briefOnly: Set<string> | undefined;
     if (research) {
       // The sub-question's concepts, then the brief's context concepts, lead the matches whatever the text says
       const forced = [...research.concepts, ...research.contextConcepts].filter((name) =>
         catalog.concepts.some((c) => c.name === name),
       );
       const textHit = new Map(matches.concepts.map((h) => [h.key, h]));
+      briefOnly = new Set(forced.filter((name) => !textHit.has(name)));
       const lead: FusedHit[] = forced.map(
         (key) => textHit.get(key) ?? { key, score: 1 / (RRF_K + 1), source: 'lexical' as const },
       );
       matches.concepts = [...lead, ...matches.concepts.filter((h) => !forced.includes(h.key))];
     }
-    return { catalog, matches, ms: Date.now() - started };
+    return { catalog, matches, ms: Date.now() - started, ...(briefOnly ? { briefOnly } : {}) };
   }
 
   /** The pack's business terms within their share of the schema budget, with the matched concepts' rules. */

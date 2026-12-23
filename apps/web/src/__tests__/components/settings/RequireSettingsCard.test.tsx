@@ -91,6 +91,16 @@ describe('RequireSettingsCard', () => {
       expect(screen.getByText('home at /')).toBeInTheDocument();
     });
 
+    it('opens Diagnostics with data_agent:diagnostics', () => {
+      renderAt('/admin/settings/diagnostics', withPermissions('data_agent:diagnostics'), ADMIN_SECTIONS, '/admin/settings');
+      expect(screen.getByText('page at /admin/settings/diagnostics')).toBeInTheDocument();
+    });
+
+    it('sends an administrator without data_agent:diagnostics from Diagnostics to the hub', () => {
+      renderAt('/admin/settings/diagnostics', mockAdminUser, ADMIN_SECTIONS, '/admin/settings');
+      expect(screen.getByText('hub at /admin/settings')).toBeInTheDocument();
+    });
+
     it('denies a viewer without users:read the users page', () => {
       renderAt('/admin/settings/users', withPermissions('user_settings:read'), ADMIN_SECTIONS, '/admin/settings');
       expect(screen.getByText('home at /')).toBeInTheDocument();

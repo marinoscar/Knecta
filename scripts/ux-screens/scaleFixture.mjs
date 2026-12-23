@@ -219,6 +219,32 @@ function overview() {
   };
 }
 
+// #512: the first attributes of the concepts a card view names (`GET /business/attributes?concept=...`,
+// at most 8 each, identifiers first). The overview names concepts by display name here.
+const ATTRIBUTE_POOL = [
+  ['name', 'Text'], ['status', 'Status Code'], ['start date', 'Date'], ['end date', 'Date'], ['description', 'Text'], ['owner', 'Party Name'],
+  ['region', 'Region Code'], ['cost', 'Money'], ['quantity', 'Quantity'], ['category', 'Category Code'], ['depth', 'Length'], ['pressure', 'Pressure'],
+  ['recorded at', 'Timestamp'], ['source system', 'Text'], ['comment', null],
+];
+function attributes(q) {
+  const items = [];
+  for (const asked of q.getAll('concept').slice(0, 100)) {
+    const c = ENTITY.find((x) => x.displayName === asked || x.name === asked);
+    if (!c) continue;
+    const n = S.idx.get(c.name);
+    const total = c.attributeCount;
+    const all = [{ name: `${c.displayName.toLowerCase()} id`, valueType: 'Identifier', identifier: true }];
+    if (n % 5 === 0) all.push({ name: 'site code', valueType: 'Site Code', identifier: true });
+    for (let k = 0; all.length < total; k += 1) {
+      const [name, valueType] = ATTRIBUTE_POOL[(n + k * 3) % ATTRIBUTE_POOL.length];
+      if (!all.some((x) => x.name === name)) all.push({ name, valueType, identifier: false });
+      if (k > 60) break;
+    }
+    items.push({ concept: asked, total, attributes: all.slice(0, 8) });
+  }
+  return { items, layerVersion: SCALE_MODEL.version };
+}
+
 function list(q) {
   let items = ENTITY.map(row);
   const text = (q.get('q') ?? '').toLowerCase();
@@ -365,6 +391,7 @@ export function scaleRespond(p, q) {
   if (rest === '/summary') return summary();
   if (rest === '/domains') return SCALE_DOMAINS();
   if (rest === '/overview') return overview();
+  if (rest === '/attributes') return attributes(q);
   if (rest === '/concepts') return list(q);
   if (rest === '/hierarchy') return hierarchy(q.get('parent'));
   if (rest === '/search') return SEARCH;

@@ -16,6 +16,54 @@ const columns = Number(process.env.COLUMNS) || output.terminalColumns();
 const color = colorEnabled({ isTTY: true }, process.env, argv);
 const print = (lines) => lines.forEach((line) => console.log(line));
 
+// `--screen diagnostics`: only the Data Agent diagnostics screens (list and
+// export), drawn by the command's own print functions from sample data.
+const screenAt = argv.indexOf('--screen');
+if (screenAt !== -1 && argv[screenAt + 1] === 'diagnostics') {
+  const { printSummaryPage, reportExport } = await import('../dist/commands/data-agent.js');
+  const ontology = '5c1e7a90-2d3f-4b6a-8c11-9e0f4a7b2d55';
+  // Chats of María López, Javier Castillo and Lucía Hernández (sample users).
+  const maria = 'a3f1c2d4-5b6e-4f70-8a91-b2c3d4e5f601';
+  const javier = '7d2b9e10-4c5a-4e8f-9b12-c3d4e5f6a702';
+  const lucia = 'e84c0f23-6a7b-4d9c-8e13-d4e5f6a7b803';
+  const row = (n, userId, createdAt, rest) => ({
+    messageId: `0f9a${n}b21-7c3d-4e5f-a6b7-c8d9e0f1a2b${n}`,
+    chatId: `41c7${n}e02-9a8b-4c7d-b6e5-f4a3b2c1d0e${n}`,
+    userId,
+    createdAt,
+    status: 'complete',
+    reviewRequested: false,
+    ...rest,
+  });
+  printSummaryPage(
+    {
+      items: [
+        row(1, maria, '2026-12-21T16:42:10.000Z', { mode: 'standard', outcome: 'answer', tier: 'simple', durationMs: 6400, llmCalls: 3, costUsd: 0.0123, rating: 'up', signals: [] }),
+        row(2, javier, '2026-12-21T15:07:55.000Z', { mode: 'deep_research', outcome: 'answer', tier: 'research', durationMs: 148200, llmCalls: 27, costUsd: 1.42, rating: null, signals: ['slow_call', 'result_truncated'] }),
+        row(3, lucia, '2026-12-21T14:31:02.000Z', { mode: 'standard', outcome: 'cannot_answer', tier: 'analytical', durationMs: 11900, llmCalls: 5, costUsd: 0.0318, rating: 'down', reviewRequested: true, signals: ['cannot_answer', 'guard_fired'] }),
+        row(4, maria, '2026-12-21T13:58:40.000Z', { mode: 'standard', outcome: 'clarification', tier: null, durationMs: 2100, llmCalls: 1, costUsd: 0.0041, rating: null, signals: ['clarification_asked'] }),
+        row(5, javier, '2026-12-21T11:20:17.000Z', { mode: 'standard', outcome: 'error', status: 'failed', tier: 'analytical', durationMs: 120400, llmCalls: 4, costUsd: null, rating: null, signals: ['llm_retry', 'llm_timeout'] }),
+        row(6, lucia, '2026-12-20T22:03:29.000Z', { mode: 'standard', outcome: 'answer', tier: 'analytical', durationMs: 18700, llmCalls: 6, costUsd: 0.0467, rating: 'up', signals: ['repair_used'] }),
+      ],
+      total: 1284,
+      page: 1,
+      pageSize: 6,
+      totalPages: 214,
+    },
+    ontology,
+  );
+
+  output.header('Export');
+  reportExport({
+    path: `/home/maria/diagnostics-ontology-${ontology}-shareable.jsonl`,
+    bytes: 4812330,
+    count: 500,
+    total: 1284,
+    truncated: true,
+  });
+  process.exit(0);
+}
+
 // 1. The banner, at the terminal's width.
 console.log('');
 print(colorBanner(brandBanner(columns), color, process.env));

@@ -149,8 +149,7 @@ describe('research Locate (DA4.10)', () => {
     const embedding: any = { getProvider: () => ({ generateEmbedding }) };
     const resolver = new JoinPathResolverService({} as any);
     jest.spyOn(resolver, 'getTopology').mockResolvedValue(TOPOLOGY);
-    // The Standard switch is off: a research run uses the business layer anyway
-    const settings: any = { getSettings: jest.fn().mockResolvedValue({ dataAgent: { businessOntology: { enabled: false } } }) };
+    const settings: any = { getSettings: jest.fn().mockResolvedValue({ dataAgent: {} }) };
     reader = {
       loadCatalog: jest.fn().mockResolvedValue(BUSINESS),
       searchVector: jest.fn().mockResolvedValue({ concepts: [], relationships: [] }),
@@ -187,9 +186,21 @@ describe('research Locate (DA4.10)', () => {
     expect(located.contextConcepts).toEqual(['Customer']);
   });
 
+  it('records the grounding decisions of the pack; a concept only the brief named says so (DIAG2.1, #543)', async () => {
+    const b = brief([sq('sq1', ['Revenue'])]);
+    const { located, pack } = await locateSubQuestion(deps, { brief: b, subQuestion: b.subQuestions[0] });
+    expect(located.decisions).toEqual(pack!.decisions);
+    expect(located.decisions!.datasets.find((d) => d.name === 'orders')!.reasons).toContain('concept:Revenue');
+    expect(located.decisions!.concepts[0]).toMatchObject({ name: 'Revenue', source: 'brief', status: 'conflicting', inPack: true });
+    // What the pack itself says is unchanged
+    expect(pack!.concepts![0].matchedBy).toBe('lexical');
+    expect(JSON.stringify(located.decisions)).not.toContain('definition');
+  });
+
   it('an unmapped concept gives no_data_yet and the sub-question is not grounded', async () => {
     const b = brief([sq('sq1', ['Revenue', 'Carrier'])]);
     const { located, pack } = await locateSubQuestion(deps, { brief: b, subQuestion: b.subQuestions[0] });
+    expect(located).not.toHaveProperty('decisions');
 
     expect(pack).toBeNull();
     expect(located.notAnswerable).toEqual({ reason: 'no_data_yet', detail: 'No data is mapped yet to: Carrier' });

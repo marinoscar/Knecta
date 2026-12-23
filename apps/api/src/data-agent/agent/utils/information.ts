@@ -304,7 +304,7 @@ export function buildInformationPrompt(input: InformationPromptInput): string {
   sections.push(
     `## Relationships among these datasets\n${relationships.length ? relationships.map(relationshipLine).join('\n') : 'None declared among these datasets.'}${pack ? joinStatusLine(pack) : ''}`,
   );
-  // Business definitions (BO.13): only while dataAgent.businessOntology.enabled puts concepts in the pack
+  // Business definitions (BO.13): from the concepts grounding put in the pack (none without a business layer)
   const business = buildBusinessDefinitionsSection(pack);
   if (business) sections.push(business);
   if (fieldValues.length) {

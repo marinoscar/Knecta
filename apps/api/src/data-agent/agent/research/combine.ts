@@ -9,6 +9,7 @@ import { executedSqlByStep } from '../sql/sql-lineage';
 import type { StepResultData } from '../types';
 import type { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTokenUsage } from '../utils/token-tracker';
+import type { SqlErrorLog, SqlFailure } from '../../diagnostics/sql-error-log';
 import { ResearchBudgetStopError, type BudgetCounter, type ResearchBudget } from './budget';
 import type {
   ResearchCombine,
@@ -380,6 +381,8 @@ export interface CombineDeps {
   counter: BudgetCounter;
   /** Opens the in-memory session with its limits (`DuckDBSession.createInMemory`); tests pass a stub. */
   openSession?: () => Promise<CombineSession>;
+  /** DIAG2.2: categories of the combine statement's errors; never changes the combine. */
+  sqlErrors?: SqlErrorLog | null;
   /**
    * Dry run of `standaloneSql` on the warehouse (the budget-wrapped discovery
    * service; a dry run is not counted). Absent: no `standaloneSql`.
@@ -505,7 +508,10 @@ export async function combineFindings(req: CombineRequest, deps: CombineDeps): P
     let sql = sqlFromReply(reply);
     let origin: ResearchCombineQuery['origin'] = 'model';
     let problem = await check(sql);
+    const recordFailure = (attempt: SqlFailure['attempt'], stage: SqlFailure['stage'], message: string) =>
+      deps.sqlErrors?.record({ kind: 'combine', engine: 'duckdb', subQuestionId: id }, [{ attempt, stage, message }]);
     if (problem !== null) {
+      const firstProblem = problem;
       emit({ type: 'tool_error', phase: 'research_combine', name: 'combine_findings', error: problem });
       const fixedReply = await call(deps.repairLlm, 'research_combine_repair', [
         new SystemMessage(system),
@@ -517,6 +523,7 @@ export async function combineFindings(req: CombineRequest, deps: CombineDeps): P
       if (fixed && fixed !== sql) {
         sql = fixed;
         origin = 'repaired';
+        recordFailure('first', 'validate', firstProblem);
         problem = await check(sql);
       }
     }
@@ -536,6 +543,7 @@ export async function combineFindings(req: CombineRequest, deps: CombineDeps): P
     combine.query = query;
     if (problem !== null) {
       query.error = problem;
+      recordFailure('final', 'validate', problem);
       emit({ type: 'tool_error', phase: 'research_combine', name: 'combine_findings', error: problem });
       return finish({ data: null, error: `the combine statement failed validation twice: ${problem}` });
     }
@@ -552,6 +560,7 @@ export async function combineFindings(req: CombineRequest, deps: CombineDeps): P
     } catch (err) {
       query.durationMs = Date.now() - ranAt;
       query.error = messageOf(err);
+      recordFailure('final', 'execute', query.error);
       emit({ type: 'tool_error', phase: 'research_combine', name: 'combine_findings', error: query.error });
       return finish({ data: null, error: `the combine statement failed: ${query.error}` });
     }

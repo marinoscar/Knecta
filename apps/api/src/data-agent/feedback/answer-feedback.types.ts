@@ -13,6 +13,8 @@
  * The web types mirror these in apps/web/src/types/index.ts.
  */
 
+import type { AnswerReviewView } from './answer-review.types';
+
 export const ANSWER_FEEDBACK_RATINGS = ['up', 'down'] as const;
 export type AnswerFeedbackRating = (typeof ANSWER_FEEDBACK_RATINGS)[number];
 
@@ -83,6 +85,10 @@ export interface AnswerFeedbackQueueItem {
   user: { id: string; displayName: string | null } | null;
   resolvedBy: { id: string; displayName: string | null } | null;
   resolvedAt: Date | null;
+  /** The reviewers' diagnosis of the answer (DIAG2.3); null when there is none. */
+  review: AnswerReviewView | null;
+  /** Retention already deleted the answer's traces: keeping them now has nothing to keep. */
+  tracesPurged: boolean;
   messageCreatedAt: Date;
   createdAt: Date;
   updatedAt: Date;

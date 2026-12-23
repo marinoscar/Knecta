@@ -1,6 +1,6 @@
 /**
  * The Deep research branch of `DataAgentAgentService.executeAgent` (DA4.15,
- * #348): refused while `dataAgent.research.enabled` is off, the research
+ * #348): run with default settings (#540), the research
  * graph's events streamed in order, `metadata.research` stored, "Answer now"
  * reaching the run's signal, and Standard untouched.
  */
@@ -132,12 +132,12 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
   let service: DataAgentAgentService;
   let registry: ResearchRunRegistry;
   let dataAgentService: { updateAssistantMessage: jest.Mock; getEffectivePreferences: jest.Mock; createPreference: jest.Mock; persistTraces: jest.Mock };
-  let researchEnabled: boolean;
+  let storedSettings: Record<string, unknown>;
   let researchDeps: any;
   let invoke: jest.Mock;
 
   beforeEach(async () => {
-    researchEnabled = true;
+    storedSettings = {}; // default settings
     const prisma = createMockPrismaService();
     prisma.dataChat.findFirst.mockResolvedValue(chat as any);
     prisma.dataChatMessage.findMany.mockResolvedValue([] as any);
@@ -154,7 +154,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
       resolveModelName: jest.fn().mockResolvedValue('m'),
     };
     const settings = {
-      getSettings: jest.fn(async () => ({ dataAgent: { research: { enabled: researchEnabled } } })),
+      getSettings: jest.fn(async () => storedSettings),
     };
     registry = new ResearchRunRegistry();
     invoke = jest.fn(async () => {
@@ -193,7 +193,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
         { provide: SandboxService, useValue: {} },
         { provide: DataAgentService, useValue: dataAgentService },
         { provide: SystemSettingsService, useValue: settings },
-        { provide: BusinessOntologyReadService, useValue: {} },
+        { provide: BusinessOntologyReadService, useValue: { getLayerVersion: jest.fn().mockResolvedValue(9) } },
         { provide: BusinessSlicesService, useValue: {} },
         { provide: BusinessSearchService, useValue: {} },
         { provide: ResearchRunRegistry, useValue: registry },
@@ -244,6 +244,41 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(registry.size).toBe(0);
   });
 
+  it('stores metadata.diagnostics with context and signals on a finished research answer (DIAG.1, #515)', async () => {
+    invoke.mockResolvedValueOnce(
+      runResult({ report: { ...runResult().report, report: { ...report, stoppedBy: 'maxQueries' } } }),
+    );
+    await run('deep_research');
+    const [, , metadata, status] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
+    expect(status).toBe('complete');
+    expect(metadata.diagnostics.context).toMatchObject({
+      schemaVersion: 1,
+      mode: 'deep_research',
+      provider: 'openai',
+      modelsByPhase: { default: { model: 'm' } },
+      settings: { dataAgent: { research: { maxQueries: 20, budgetUsd: 2 } } },
+    });
+    expect(metadata.diagnostics.signals).toContainEqual({ code: 'budget_exhausted', name: 'maxQueries' });
+  });
+
+  it('stores the decisions of each located sub-question and the versions, and sends neither in an event before the answer (DIAG2.1, #543)', async () => {
+    const located = [{ subQuestionId: 'sq1', concepts: [], mappings: [], datasets: ['orders'], metrics: [], joinStatus: 'none_needed', warnings: [], decisions: { datasets: [{ name: 'orders', reasons: ['retrieved'] }] } }];
+    invoke.mockResolvedValueOnce(runResult({ located }));
+    const events: any[] = [];
+    await run('deep_research', events);
+    const metadata = dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2];
+    expect(metadata.research.located).toEqual(located);
+    expect(metadata.diagnostics.context.versions).toEqual({
+      semanticModelId: 'sm-1',
+      semanticModelVersion: null,
+      ontologySourceModelHash: null,
+      ontologyOutOfDate: null,
+      businessLayerVersion: 9,
+      graphVersion: 1,
+    });
+    expect(JSON.stringify(events.filter((e) => e.type !== 'message_complete'))).not.toContain('decisions');
+  });
+
   it('registers the run so "Answer now" aborts its signal', async () => {
     invoke.mockImplementationOnce(async () => {
       expect(researchDeps.signal.aborted).toBe(false);
@@ -257,20 +292,18 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(registry.size).toBe(0);
   });
 
-  it('refuses a deep_research message while dataAgent.research.enabled is off, without building any graph', async () => {
-    researchEnabled = false;
+  it('a stored research.enabled: false does not turn the mode off, and the stored caps still apply (#540)', async () => {
+    storedSettings = { dataAgent: { research: { enabled: false, maxQueries: 7, budgetUsd: 0.5 } } };
     const events: any[] = [];
     await run('deep_research', events);
 
-    expect(buildResearchGraph).not.toHaveBeenCalled();
+    expect(buildResearchGraph).toHaveBeenCalledTimes(1);
     expect(buildDataAgentGraph).not.toHaveBeenCalled();
-    expect(dataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
-      messageId,
-      expect.stringContaining('Deep research is switched off'),
-      { error: 'RESEARCH_DISABLED', mode: 'deep_research' },
-      'failed',
-    );
-    expect(events.at(-1)).toMatchObject({ type: 'message_error', code: 'RESEARCH_DISABLED' });
+    const [, , metadata, status] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
+    expect(status).toBe('complete');
+    expect(metadata.research.limits).toMatchObject({ maxQueries: 7, budgetUsd: 0.5 });
+    expect(events.map((e) => e.type)).not.toContain('message_error');
+    expect(events.at(-1)).toMatchObject({ type: 'message_complete' });
   });
 
   it('stores a research clarification with its options and status clarification_needed', async () => {
@@ -316,6 +349,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(content).toContain('while scoping the research');
     expect(metadata).toMatchObject({ mode: 'deep_research', error: 'llm_timeout', reason: 'llm_timeout', failedPhase: 'research_scope' });
     expect(events.at(-1)).toMatchObject({ type: 'message_error', code: 'llm_timeout', phase: 'research_scope' });
+    expect((metadata as any).diagnostics.signals).toContainEqual({ code: 'llm_timeout', phase: 'research_scope' });
     expect(events.filter((e) => e.type === 'activity').map((e) => e.kind)).toEqual(
       expect.arrayContaining(['llm_sent', 'llm_timeout']),
     );

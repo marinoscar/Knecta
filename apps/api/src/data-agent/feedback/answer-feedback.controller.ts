@@ -89,7 +89,7 @@ export class AnswerFeedbackReviewController {
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiQuery({ name: 'reviewStatus', required: false, enum: ['none', 'open', 'resolved', 'dismissed'] })
   @ApiQuery({ name: 'rating', required: false, enum: ['up', 'down'] })
-  @ApiResponse({ status: 200, description: '{ items, total, page, pageSize, totalPages }' })
+  @ApiResponse({ status: 200, description: '{ items, total, page, pageSize, totalPages }. Each item carries `review` (the answer review, or null) and `tracesPurged` (retention already deleted the traces of the answer)' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async list(@Param('id', ParseUUIDPipe) id: string, @Query() query: AnswerFeedbackQueueQueryDto) {

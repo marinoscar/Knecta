@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -668,6 +668,311 @@ describe('NewSemanticModelPage', () => {
           screen.getByText(/no bucket configured.*re-run the import/i),
         ).toBeInTheDocument();
       });
+    });
+  });
+
+  // ================================================================
+  // Database Connection flow — Select Tables step (#527)
+  // ================================================================
+
+  describe('Database Connection flow — Select Tables step', () => {
+    /** A response held back until the test releases it. */
+    function gate() {
+      let release!: () => void;
+      const opened = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return { opened, release };
+    }
+
+    let schemaRequests: number;
+
+    /** Serves one Snowflake connection with one database, `retail`, and the given schemas and tables. */
+    function serveDiscovery(options: {
+      schemas?: string[];
+      tables?: Record<string, string[]>;
+      failTablesOf?: string[];
+      schemasGate?: Promise<void>;
+      tablesGates?: Record<string, Promise<void>>;
+      dbType?: string;
+    } = {}) {
+      const { schemas = [], tables = {}, failTablesOf = [], schemasGate, tablesGates = {}, dbType = 'snowflake' } = options;
+      server.use(
+        http.get('*/api/connections', () =>
+          HttpResponse.json({
+            data: { items: [buildConnectionItem({ dbType })], total: 1, page: 1, pageSize: 100, totalPages: 1 },
+          }),
+        ),
+        http.get('*/api/connections/:id/databases', () => HttpResponse.json({ data: [{ name: 'retail' }] })),
+        http.get('*/api/connections/:id/databases/:db/schemas', async () => {
+          schemaRequests += 1;
+          await schemasGate;
+          return HttpResponse.json({ data: schemas.map((name) => ({ name, database: 'retail' })) });
+        }),
+        http.get('*/api/connections/:id/databases/:db/schemas/:schema/tables', async ({ params }) => {
+          const schema = String(params.schema);
+          await tablesGates[schema];
+          if (failTablesOf.includes(schema)) {
+            return HttpResponse.json({ message: `Cannot list ${schema}` }, { status: 500 });
+          }
+          return HttpResponse.json({
+            data: (tables[schema] ?? []).map((name) => ({ name, schema, database: 'retail', type: 'TABLE' })),
+          });
+        }),
+      );
+    }
+
+    async function advanceToTablesStep() {
+      const user = userEvent.setup();
+      render(<NewSemanticModelPage />);
+
+      await user.click(await screen.findByRole('combobox'));
+      await user.click(await screen.findByRole('option', { name: /My PG Connection/ }));
+      await user.click(screen.getByRole('button', { name: /next/i }));
+
+      await user.click(await screen.findByRole('combobox'));
+      await user.click(await screen.findByRole('option', { name: 'retail' }));
+      await user.click(screen.getByRole('button', { name: /next/i }));
+
+      await screen.findByRole('heading', { name: 'Select Schemas and Tables' });
+      return user;
+    }
+
+    function expectNoEmptyState() {
+      expect(screen.queryByText(/No schemas visible in/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/No tables or views in/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+    }
+
+    beforeEach(() => {
+      schemaRequests = 0;
+    });
+
+    it('shows the spinner and no empty state while the schema list is pending', async () => {
+      const held = gate();
+      serveDiscovery({ schemasGate: held.opened });
+      await advanceToTablesStep();
+
+      expect(screen.getByRole('progressbar', { name: 'Loading tables' })).toBeInTheDocument();
+      expectNoEmptyState();
+
+      held.release();
+      expect(await screen.findByText('No schemas visible in retail')).toBeInTheDocument();
+    });
+
+    it('shows the spinner and no empty state while one schema is still pending', async () => {
+      const held = gate();
+      let answered = 0;
+      serveDiscovery({ schemas: ['FAST', 'SLOW'], tables: { SLOW: ['ORDERS'] }, tablesGates: { SLOW: held.opened } });
+      server.events.on('response:mocked', ({ request }) => {
+        if (request.url.endsWith('/schemas/FAST/tables')) answered += 1;
+      });
+      await advanceToTablesStep();
+      await waitFor(() => expect(answered).toBeGreaterThan(0));
+
+      expect(screen.getByRole('progressbar', { name: 'Loading tables' })).toBeInTheDocument();
+      expectNoEmptyState();
+
+      held.release();
+      expect(await screen.findByText('ORDERS')).toBeInTheDocument();
+      expect(screen.queryByRole('progressbar', { name: 'Loading tables' })).not.toBeInTheDocument();
+      server.events.removeAllListeners();
+    });
+
+    it('says no schema is visible in the database and what to grant', async () => {
+      serveDiscovery({ schemas: [] });
+      await advanceToTablesStep();
+
+      expect(await screen.findByText('No schemas visible in retail')).toBeInTheDocument();
+      expect(screen.getByText(/Grant it USAGE on the schemas and SELECT on their tables/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+      expect(screen.queryByText(/No tables or views in/)).not.toBeInTheDocument();
+    });
+
+    it('names the schema found when it has no table or view', async () => {
+      serveDiscovery({ schemas: ['PUBLIC'] });
+      await advanceToTablesStep();
+
+      expect(await screen.findByText('No tables or views in retail')).toBeInTheDocument();
+      expect(screen.getByText(/found 1 schema \(PUBLIC\) but no table or view it can read/)).toBeInTheDocument();
+      expect(screen.queryByText(/No schemas visible in/)).not.toBeInTheDocument();
+    });
+
+    it('counts the schemas found and names the first three', async () => {
+      serveDiscovery({ schemas: ['PUBLIC', 'SALES', 'HR', 'OPS', 'RAW'] });
+      await advanceToTablesStep();
+
+      expect(await screen.findByText('No tables or views in retail')).toBeInTheDocument();
+      expect(screen.getByText(/found 5 schemas \(PUBLIC, SALES, HR and 2 more\)/)).toBeInTheDocument();
+    });
+
+    it('shows the discovery error and no empty state when there is no table', async () => {
+      serveDiscovery({ schemas: ['PUBLIC', 'LOCKED'], failTablesOf: ['LOCKED'] });
+      await advanceToTablesStep();
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Cannot list LOCKED');
+      expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+      expect(screen.queryByText(/No schemas visible in/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/No tables or views in/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('progressbar', { name: 'Loading tables' })).not.toBeInTheDocument();
+    });
+
+    it('keeps the tables of the other schemas next to the error of one', async () => {
+      serveDiscovery({ schemas: ['PUBLIC', 'LOCKED'], tables: { PUBLIC: ['ORDERS'] }, failTablesOf: ['LOCKED'] });
+      await advanceToTablesStep();
+
+      expect(await screen.findByText('ORDERS')).toBeInTheDocument();
+      expect(await screen.findByText('Cannot list LOCKED')).toBeInTheDocument();
+    });
+
+    it.each([
+      ['no schema', [] as string[], 'No schemas visible in retail'],
+      ['no table', ['PUBLIC'], 'No tables or views in retail'],
+    ])('requests the schemas again on "Try again" (%s)', async (_label, schemas, title) => {
+      serveDiscovery({ schemas });
+      const user = await advanceToTablesStep();
+      await screen.findByText(title);
+      expect(schemaRequests).toBe(1);
+
+      serveDiscovery({ schemas: ['PUBLIC'], tables: { PUBLIC: ['ORDERS'] } });
+      await user.click(screen.getByRole('button', { name: 'Try again' }));
+
+      expect(await screen.findByText('ORDERS')).toBeInTheDocument();
+      expect(schemaRequests).toBe(2);
+    });
+
+    it('clears the error and loads the tables on "Try again" after a failure', async () => {
+      serveDiscovery({ schemas: ['PUBLIC'], failTablesOf: ['PUBLIC'] });
+      const user = await advanceToTablesStep();
+      await screen.findByText('Cannot list PUBLIC');
+
+      serveDiscovery({ schemas: ['PUBLIC'], tables: { PUBLIC: ['ORDERS'] } });
+      await user.click(await screen.findByRole('button', { name: 'Try again' }));
+
+      expect(await screen.findByText('ORDERS')).toBeInTheDocument();
+      expect(screen.queryByText('Cannot list PUBLIC')).not.toBeInTheDocument();
+      expect(schemaRequests).toBe(2);
+    });
+
+    it('keeps the import text for an import without tables', async () => {
+      server.use(
+        http.get('*/api/data-imports', () =>
+          HttpResponse.json({
+            data: { items: [buildImportItem({ outputTables: [] })], total: 1, page: 1, pageSize: 100, totalPages: 1 },
+          }),
+        ),
+      );
+      const user = userEvent.setup();
+      render(<NewSemanticModelPage />);
+
+      await user.click(screen.getByRole('button', { name: 'Data Import' }));
+      await user.click(await screen.findByRole('combobox'));
+      await user.click(await screen.findByRole('option', { name: /Sales Import/i }));
+      await user.click(screen.getByRole('button', { name: /next/i }));
+
+      expect(await screen.findByText('No tables found in the selected import.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+    });
+  });
+
+  // ================================================================
+  // Database Connection flow — changing the database or the connection (#527)
+  // ================================================================
+
+  describe('Database Connection flow — changing the selection', () => {
+    // Each connection has its own databases; each database has one schema with one table.
+    const databasesOf: Record<string, string[]> = { 'conn-tested': ['ONE', 'TWO'], 'conn-b': ['THREE'] };
+    let databaseRequests: string[];
+    let schemaRequests: string[];
+    let tableRequests: string[];
+
+    beforeEach(() => {
+      databaseRequests = [];
+      schemaRequests = [];
+      tableRequests = [];
+      server.use(
+        http.get('*/api/connections', () =>
+          HttpResponse.json({
+            data: {
+              items: [
+                buildConnectionItem({ name: 'Connection A', dbType: 'snowflake' }),
+                buildConnectionItem({ id: 'conn-b', name: 'Connection B', dbType: 'snowflake' }),
+              ],
+              total: 2,
+              page: 1,
+              pageSize: 100,
+              totalPages: 1,
+            },
+          }),
+        ),
+        http.get('*/api/connections/:id/databases', ({ params }) => {
+          const id = String(params.id);
+          databaseRequests.push(id);
+          return HttpResponse.json({ data: databasesOf[id].map((name) => ({ name })) });
+        }),
+        http.get('*/api/connections/:id/databases/:db/schemas', ({ params }) => {
+          const db = String(params.db);
+          schemaRequests.push(`${String(params.id)}.${db}`);
+          return HttpResponse.json({ data: [{ name: `S_${db}`, database: db }] });
+        }),
+        http.get('*/api/connections/:id/databases/:db/schemas/:schema/tables', ({ params }) => {
+          const db = String(params.db);
+          const schema = String(params.schema);
+          tableRequests.push(`${String(params.id)}.${db}.${schema}`);
+          if (schema !== `S_${db}`) {
+            return HttpResponse.json({ message: `Schema ${db}.${schema} does not exist` }, { status: 500 });
+          }
+          return HttpResponse.json({ data: [{ name: `T_${db}`, schema, database: db, type: 'TABLE' }] });
+        }),
+      );
+    });
+
+    /** Picks connection A and database ONE, and waits for its table on the table step. */
+    async function listTablesOfDatabaseOne() {
+      const user = userEvent.setup();
+      render(<NewSemanticModelPage />);
+
+      await user.click(await screen.findByRole('combobox'));
+      await user.click(await screen.findByRole('option', { name: /Connection A/ }));
+      await user.click(screen.getByRole('button', { name: /next/i }));
+
+      await user.click(await screen.findByRole('combobox'));
+      await user.click(await screen.findByRole('option', { name: 'ONE' }));
+      await user.click(screen.getByRole('button', { name: /next/i }));
+
+      expect(await screen.findByText('T_ONE')).toBeInTheDocument();
+      return user;
+    }
+
+    it('requests only the schemas of the second database after going back to choose it', async () => {
+      const user = await listTablesOfDatabaseOne();
+
+      await user.click(screen.getByRole('button', { name: 'Back' }));
+      await user.click(await screen.findByRole('combobox'));
+      await user.click(await screen.findByRole('option', { name: 'TWO' }));
+      await user.click(screen.getByRole('button', { name: /next/i }));
+
+      expect(await screen.findByText('T_TWO')).toBeInTheDocument();
+      expect(tableRequests).toEqual(['conn-tested.ONE.S_ONE', 'conn-tested.TWO.S_TWO']);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByText('T_ONE')).not.toBeInTheDocument();
+    });
+
+    it('asks nothing of a new connection about the database of the previous one', async () => {
+      const user = await listTablesOfDatabaseOne();
+
+      await user.click(screen.getByRole('button', { name: 'Back' }));
+      await user.click(screen.getByRole('button', { name: 'Back' }));
+      await user.click(await screen.findByRole('combobox'));
+      await user.click(await screen.findByRole('option', { name: /Connection B/ }));
+      await user.click(screen.getByRole('button', { name: /next/i }));
+
+      // The new connection's databases have answered, so any request made with them is recorded
+      await user.click(await screen.findByRole('combobox'));
+      expect(await screen.findByRole('option', { name: 'THREE' })).toBeInTheDocument();
+      expect(databaseRequests).toEqual(['conn-tested', 'conn-b']);
+      expect(schemaRequests).toEqual(['conn-tested.ONE']);
+      expect(tableRequests).toEqual(['conn-tested.ONE.S_ONE']);
     });
   });
 

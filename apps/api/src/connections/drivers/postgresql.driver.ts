@@ -16,7 +16,7 @@ import {
   QueryValidationResult,
   WarehouseSession,
 } from './driver.interface';
-import { errorMessage, isDryRunnable } from './query-helpers';
+import { validationFailure, isDryRunnable } from './query-helpers';
 
 /** Statement timeout for agent SQL, in milliseconds. */
 export const PG_STATEMENT_TIMEOUT_MS = 30000;
@@ -563,7 +563,7 @@ export class PostgreSQLSession implements WarehouseSession {
       return { ok: true };
     } catch (error) {
       if (this.broken) throw error; // a dropped connection is not a SQL error
-      return { ok: false, error: errorMessage(error) };
+      return validationFailure(error);
     }
   }
 

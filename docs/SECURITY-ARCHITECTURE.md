@@ -505,6 +505,7 @@ erDiagram
 | `users:read` | View user list and details | ✅ | ❌ | ❌ |
 | `users:write` | Modify user accounts (activate/deactivate, assign roles) | ✅ | ❌ | ❌ |
 | `rbac:manage` | Assign roles to users | ✅ | ❌ | ❌ |
+| `data_agent:diagnostics` | Read and export Data Agent diagnostics of all users (see "Diagnostics downloads") | ✅ | ❌ | ❌ |
 | `allowlist:read` | View allowlisted email addresses | ✅ | ❌ | ❌ |
 | `allowlist:write` | Add/remove emails from allowlist | ✅ | ❌ | ❌ |
 | `user_settings:read` | View own user settings | ✅ | ✅ | ✅ |
@@ -1072,6 +1073,9 @@ The `audit_events` table provides a comprehensive audit trail for compliance and
 - Allowlist entry claims (when user first logs in)
 - Authentication events (login, logout, token refresh)
 - Data Agent answers (`data_agent.answer_completed`) and answer feedback (`data_agent.feedback_recorded`, `.feedback_removed`, `.feedback_reviewed`), with ids, outcomes and ratings only (see "Answer feedback and the review queue")
+- Answer reviews (`data_agent.answer_reviewed`, `.answer_review_removed`) and keeping traces (`data_agent.traces_kept`, `.traces_keep_removed`), with ids, codes, counts and booleans only (see "Answer reviews")
+- Data Agent diagnostics downloads (`data_agent.diagnostics_exported`, and `data_agent.diagnostics_viewed` when an administrator downloads one answer), with ids, enumerated filter values, times, level, format, counts and scope only (see "Diagnostics downloads")
+- Trace retention (`data_agent.traces_purged`): system actor (no user), with counts, the cut-off, the period, the batch count and whether the run was complete (see "Trace retention")
 
 **Audit Event Structure:**
 ```typescript
@@ -1506,9 +1510,62 @@ Users can rate a Data Agent answer (DA4.18, `apps/api/src/data-agent/feedback/`)
 - **No automatic change.** Feedback is a signal. Nothing creates a verified query from it: "Save as verified query" opens the existing verified-query dialog prefilled, and the reviewer saves it through `POST /api/ontologies/:id/verified-queries` with the same validation as any other. `apps/api/test/architecture/verified-queries.spec.ts` is unchanged, and `apps/api/test/architecture/answer-feedback.spec.ts` checks that only the feedback service writes the table, that the feedback code never touches verified queries, and that no MCP, OAuth or job code reaches it. No MCP tool reads or writes feedback.
 - **Audited with ids only.** `data_agent.feedback_recorded` (ids, the rating, whether a review was asked), `data_agent.feedback_removed` (ids) and `data_agent.feedback_reviewed` (ids, old and new review status). Never the comment, the question, SQL or a value.
 
+### Answer reviews
+
+A reviewer can record the cause of a failed answer and what was right (DIAG2.3, `apps/api/src/data-agent/feedback/answer-review.*`), one row per message in `data_agent_answer_reviews`, deleted with the message, chat or ontology.
+
+- **Who writes and reads it.** A signed-in user with `ontologies:write` (web session or personal access token), through `GET`, `PUT` and `DELETE /api/ontologies/:id/answer-reviews/:messageId`. No agent node or tool, MCP tool, OAuth code or job writes one (`apps/api/test/architecture/answer-review.spec.ts`). It never creates or changes a verified query.
+- **Access is not widened.** Only an answer that has feedback (it is already in the review queue) or a review can be reviewed; any other answer is 404. Benchmark trial chats take none (409). The review routes return no chat content, and the review is not in the share view, `GET /chats/:id` or any MCP result.
+- **Corrected SQL** is checked read-only and dry-run on the warehouse and never executed in full; no row is stored. A check message can quote the SQL: it goes to the reviewer only.
+- **Retention exemption.** `keepTraces` keeps the answer's traces, which can hold data values, past `retentionDays`. It is off by default, set per answer, audited when it changes, and reversible (turn it off or remove the review). Deleting the chat still removes everything.
+- **In diagnostics.** A bundle has a `review` section with no person. `full` holds the SQL and note as written, so the owner of the chat can read them in their own download. `shareable` keeps the cause, the outcome, dataset and concept names, `tracesKept` and `reviewedAt`, replaces the SQL's literals and omits the note.
+- **Never logged or audited:** the note, the SQL, a name, the question or a check message. Audit meta holds ids, the cause and outcome codes, counts and booleans.
+
 ### Answer audit
 
 Every assistant message that ends writes `data_agent.answer_completed` to `audit_events`, from the web chat and from the MCP `ask_question` tool alike (it is written where the message is finalised, `DataAgentService.updateAssistantMessage`). Meta: `chatId`, `messageId`, `ontologyId`, `mode`, `outcome` (`answer`, `clarification`, `cannot_answer`, `error`), routing `tier`, `llmCalls` and `durationMs`. Never the question, the answer, SQL or a value. Benchmark trial chats are not audited, and a failed audit write never fails the answer.
+
+### Public share view
+
+`GET /api/data-agent/share/:shareToken` needs no sign-in: anyone with the link can read the chat, including the stored first rows of each step result. Traces and the top-level metadata keys are allowlists: **a new trace column or metadata key is not public until it is added there.** The content of an allowed key, such as `stepResults` or `plan`, is shared as stored, so treat a new field inside one as public.
+
+Each entry of a message's `traces` holds only `callIndex`, `phase`, `stepId`, `purpose`, `provider`, `model`, `promptTokens`, `completionTokens`, `totalTokens`, `durationMs`, `timeToFirstTokenMs`. Prompts, replies, tool calls, errors, ids and reasoning summaries are not returned. The shared page lists the steps without a detail view. The message metadata is sanitized as described in [`specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 11.
+
+### Diagnostics downloads
+
+The owner of a chat can download the diagnostics of one answer or of the whole chat (`GET /api/data-agent/chats/:chatId/messages/:messageId/diagnostics` and `GET /api/data-agent/chats/:chatId/diagnostics`; DIAG.3, `apps/api/src/data-agent/diagnostics/`).
+
+- **Access.** `data_agent:read` and ownership of the chat. Another user's chat, an unknown chat and a benchmark trial chat answer 404. A personal access token may use both routes. With `dataAgent.diagnostics.enabled` off both answer 404.
+- **Levels.** `full` is the stored record unchanged and can hold data values (prompts, model replies, the answer text): treat the file as sensitive. `shareable` (the default) is redacted and fails closed: a text that cannot be cleaned is replaced by a marker. It still can hold information about the data. Rules and residual risk: [`specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 17.
+- **What `shareable` keeps about removed texts (#544).** Error messages, and the prompts and replies of calls that read result rows, stay removed. Next to them:
+  - `errorInfo` and `sqlErrors[]`: a category from a fixed list, the engine's error code (checked for shape) and dataset, table and field names. A message is matched only at its start. A name is taken only from the position where the engine prints an identifier, only when it exists in the semantic model, and is written as the model spells it.
+  - `llmCalls[].structure`: roles, lengths, counts, codes and schema keys defined in code, and only those lines that equal a fixed line of the prompt template.
+  - No part of either is free text copied from a message, so a value quoted in an error or printed in a prompt is not carried over. Lengths and names still say something about the data.
+  - Categories also appear for older messages, because they are derived at download time. First-attempt errors exist only for answers given after #544 shipped; they are stored without their text.
+- **Limits.** 20 downloads per user per minute across both routes. Responses carry `Cache-Control: no-store`, and file names hold ids only.
+- **Not elsewhere.** No MCP tool returns diagnostics (`apps/api/test/architecture/diagnostics-not-mcp.spec.ts`), and the public share view never includes them.
+- **Audited with ids only.** `data_agent.diagnostics_exported`: `chatId`, `messageId` (one answer), `level`, `format`, `messageCount` and `scope`. Never a question, SQL, a prompt, a value or a bundle. A failed audit write never fails the download.
+
+#### Administrator access to every user's diagnostics
+
+**`data_agent:diagnostics` (Admin only) lets an administrator read every user's Data Agent questions, SQL and, at level `full`, prompts with data values, for an ontology.** It is a separate permission, seeded for the Admin role only. `data_agent:read` is unchanged, and the traces route stays owner-only.
+
+- **Routes.** `GET /api/ontologies/:id/diagnostics` (list), `.../diagnostics/export` and `.../diagnostics/:messageId` (DIAG.4). A web session or a personal access token may use them. Benchmark trial chats are excluded. With `dataAgent.diagnostics.enabled` off all three answer 404.
+- **List.** Ids, times, codes and numbers only: no question, SQL, prompt or answer. It is not audited.
+- **Downloads.** Same levels and redaction as for the owner. `shareable` is the default; `full` is for use inside the deployment.
+- **Limits.** 10 exports and 20 single-answer downloads per user per minute. An export holds at most 500 answers. Responses carry `Cache-Control: no-store`, and file names hold ids only.
+- **No MCP.** There is no MCP scope for this permission and no MCP tool that returns diagnostics.
+- **Audited.** `data_agent.diagnostics_exported` with `scope: ontology`, `ontologyId`, `level`, `format`, `count`, `truncated` and `filters` (codes, ids and times; there is no free-text filter). `data_agent.diagnostics_viewed` for one answer: `ontologyId`, `messageId`, `chatId`, `level` and `format`. Never a question, SQL, a prompt, a value or a bundle. A failed audit write never fails the download.
+
+### Trace retention
+
+LLM traces hold prompts, which can hold value-index values and result rows. The traces of Data Agent answers are not kept for ever: a daily job deletes them after `dataAgent.diagnostics.retentionDays` (default 90; `0` keeps everything; otherwise 7-3650), with `metadata.activity` of the same messages (DIAG.5, #519).
+
+- **Exemption.** A reviewer can keep the traces of one answer (off by default, audited, reversible; see "Answer reviews"). That answer keeps its traces and `metadata.activity` until then.
+- **What stays.** The answer text and the rest of the message metadata (including SQL and filter values) stay until the chat is deleted. Traces of semantic model runs and suggestions are not deleted by this job. Retention does not reach files that were already downloaded, or database backups.
+- **Audit.** A run that deleted rows writes `data_agent.traces_purged` with no actor and counts, the cut-off, the period, the batch count and `complete` only. Logs hold the same kind of figures, never a prompt, a response, a question or a message id.
+
+Details: [`specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 17.
 
 ### Stored warehouse values (the value index)
 
@@ -1517,7 +1574,7 @@ The value index (DA2.14, `apps/api/src/ontologies/value-index/`) copies the dist
 - **Read-only collection.** Values are read with `DiscoveryService.getColumnStats` / `getDistinctColumnValues`, which go through the read-only driver path above.
 - **What is never collected.** Keys (primary and unique keys, id-like names), time fields, non-text and calculated fields; fields whose `ai_context` or custom extensions mark them sensitive (`sensitive`, `pii`, a `classification` or `tags` naming PII, confidential, restricted, secret or personal data, on the field or its dataset); fields whose names match the deny patterns (`dataAgent.valueIndex.denyPatterns`, by default e-mail, phone, national ids, passwords, tokens and secrets, addresses, names of people, birth dates, card and account numbers, IP addresses); fields with more than `maxValuesPerField` values; values longer than 200 characters.
 - **Access.** Values are read only through the ontology: the Data Agent's context pack for a question on that ontology. `GET /api/ontologies/:id/values` (`ontologies:read`) returns counts and per-field outcomes, never values. `POST /api/ontologies/:id/values/refresh` needs `ontologies:write`. No MCP tool returns them.
-- **Never logged or audited.** Build and matching logs carry ontology ids, field names, counts and timings only; no audit entry holds a value; the `discovery_complete` event carries no values. **LLM traces store the prompts sent to the model, and those prompts contain the values the context pack listed** (the Column Values section); traces are readable by whoever can read the chat's traces.
+- **Never logged or audited.** Build and matching logs carry ontology ids, field names, counts and timings only; no audit entry holds a value; the `discovery_complete` event carries no values. **LLM traces store the prompts sent to the model, and those prompts contain the values the context pack listed** (the Column Values section); traces are readable by whoever can read the chat's traces. Traces of Data Agent answers are deleted after the retention period (see "Trace retention").
 - **Deletion.** Deleting an ontology deletes its values (foreign key cascade). Turning `dataAgent.valueIndex.enabled` off (PUT or PATCH `/api/system-settings`, or the **Value index** admin card) deletes every stored value and field statistic at once, and matching stops.
 
 ---

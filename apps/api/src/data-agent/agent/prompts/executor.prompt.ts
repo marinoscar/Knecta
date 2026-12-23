@@ -10,7 +10,12 @@ export function buildExecutorRepairPrompt(
   datasetSchemas?: string,
   /** DA3.5: the unknown-name line (`formatNameSuggestions`); omitted when the error names no unknown table or column. */
   nameSuggestions?: string,
+  /** #558: the results of the steps this one depends on; omitted when there are none. */
+  earlierResults?: string,
 ): string {
+  const earlierSection = earlierResults
+    ? `\n## Results of Earlier Steps\nUse the actual values below in place of any placeholder or bind variable, written as SQL literals.\n\n${earlierResults}\n`
+    : '';
   const suggestionSection = nameSuggestions ? `\n## Unknown Name\n${nameSuggestions}\n` : '';
   const schemaSection = datasetSchemas
     ? `\n## Dataset Schemas (from semantic model)\n\nUse these column names and types to fix the SQL. CRITICAL: Use ONLY column names that appear in these schemas. Do NOT invent or guess column names.\n\n${datasetSchemas}\n`
@@ -29,7 +34,7 @@ ${failedSql}
 
 ## Error Message
 ${errorMessage}
-${suggestionSection}
+${suggestionSection}${earlierSection}
 ## Rules
 - Fix only what the error requires. Keep the query's meaning, filters, grouping and joins.
 - Do NOT reduce the size of the result set: do not add a LIMIT, TOP, FETCH FIRST or sampling clause, and do not lower an existing one.

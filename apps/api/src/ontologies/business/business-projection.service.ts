@@ -34,11 +34,16 @@ const AWAIT_INDEXES = 'CALL db.awaitIndexes(300)';
 
 const EMBEDDING_BATCH_SIZE = 100;
 
-type EmbeddingAction = 'keep' | 'set' | 'clear';
-interface EmbeddingChange {
-  action: EmbeddingAction;
-  embedding: number[] | null;
-  embeddingHash: string | null;
+/** What the main write does to a node's vector: leave it, or remove it (and its hash). */
+type EmbeddingAction = 'keep' | 'clear';
+
+/** A node whose text is new or changed: embedded after the main write, one batch at a time. */
+interface PendingEmbedding {
+  kind: 'concept' | 'relationship';
+  /** Concept name or relationship key. */
+  key: string;
+  text: string;
+  hash: string;
 }
 
 /** What one refresh did; returned for tests and logs. */
@@ -48,7 +53,7 @@ export interface ProjectionRefreshResult {
   projected: string[];
   /** Concepts whose nodes were removed (partial refresh only; a full refresh removes by difference). */
   removed: string[];
-  /** Texts sent to the embedding provider. */
+  /** Vectors stored (texts embedded and written to their nodes). */
   embedded: number;
 }
 
@@ -67,7 +72,11 @@ export interface ProjectionRefreshResult {
 // rather than MERGE, because MERGE takes no hint. Dataset nodes are written
 // in an earlier transaction, so their statistics are current and the planner
 // finds their index without a hint (which would fail on a graph that lacks
-// the index). The statements of one refresh are pipelined (see write()).
+// the index). The statements of one transaction are pipelined (see write()).
+//
+// Memory (#535): the main write carries no vector. setConceptEmbeddings and
+// setRelationshipEmbeddings store the vectors of one embedding batch, in a
+// transaction of their own (see storeEmbeddings()).
 // ---------------------------------------------------------------------------
 
 export const PROJECTION_CYPHER = {
@@ -150,6 +159,14 @@ export const PROJECTION_CYPHER = {
     UNWIND $rows AS row
     MATCH (c:Concept {ontologyId: $ontologyId, name: row.name}) USING INDEX SEEK c:Concept(ontologyId, name)
     SET c.linkCount = row.linkCount, c.degree = row.degree`,
+  setConceptEmbeddings: `
+    UNWIND $rows AS row
+    MATCH (c:Concept {ontologyId: $ontologyId, name: row.name}) USING INDEX SEEK c:Concept(ontologyId, name)
+    SET c.embedding = row.embedding, c.embeddingHash = row.embeddingHash`,
+  setRelationshipEmbeddings: `
+    UNWIND $rows AS row
+    MATCH (r:ConceptRelationship {ontologyId: $ontologyId, key: row.key}) USING INDEX SEEK r:ConceptRelationship(ontologyId, key)
+    SET r.embedding = row.embedding, r.embeddingHash = row.embeddingHash`,
   removeAll: `
     CALL { MATCH (r:ConceptRelationship {ontologyId: $ontologyId}) DETACH DELETE r }
     CALL { MATCH (c:Concept {ontologyId: $ontologyId}) DETACH DELETE c }`,
@@ -194,33 +211,34 @@ function relationshipProps(r: ProjectedRelationship): Record<string, unknown> {
 }
 
 /**
- * One row of upsertConcepts or upsertRelationships: the embedding change is
- * folded into the SET map (a null removes the property). `action` and
- * `embeddingHash` repeat the change for tests; Cypher reads only `props`.
+ * One row of upsertConcepts or upsertRelationships. It never carries a
+ * vector (#535): when the node's text is new, changed or empty, the old
+ * vector and hash are removed by nulls folded into the SET map (a null
+ * removes the property); otherwise they are left as they are. `action`
+ * repeats that for tests; Cypher reads only `props`.
  */
 function upsertRow<K extends Record<string, string>>(
   id: K,
   props: Record<string, unknown>,
-  change: EmbeddingChange | undefined,
-): K & { props: Record<string, unknown>; action: EmbeddingAction; embeddingHash: string | null } {
-  const action = change?.action ?? 'keep';
-  const embedding =
-    action === 'set'
-      ? { embedding: change!.embedding, embeddingHash: change!.embeddingHash }
-      : action === 'clear'
-        ? { embedding: null, embeddingHash: null }
-        : {};
-  return { ...id, props: { ...props, ...embedding }, action, embeddingHash: change?.embeddingHash ?? null };
+  clear: boolean,
+): K & { props: Record<string, unknown>; action: EmbeddingAction } {
+  if (!clear) return { ...id, props, action: 'keep' };
+  return { ...id, props: { ...props, embedding: null, embeddingHash: null }, action: 'clear' };
 }
 
 /**
  * The Neo4j projection of the business layer (epic #202, 4.4; BO.6).
  *
  * Postgres is the source of truth; the projection is rebuilt from it, never
- * edited in place. One refresh is one Neo4j write transaction: a failure
- * leaves the previous projection and marks the business model
- * `projection_stale`, so the next refresh or read re-projects the whole
- * layer. Refreshes of one ontology run one at a time.
+ * edited in place. A refresh is one main Neo4j write transaction (nodes,
+ * properties and edges, no vector), then one small write transaction per
+ * embedding batch: the memory a refresh needs for vectors is one batch, not
+ * the whole layer (#535). A refresh that writes sets `projection_stale` on
+ * the business model before its slow work and clears it once the main write
+ * has committed and the embedding batches are done: a refresh that fails, or
+ * whose process is killed, leaves the flag set, so the next refresh or read
+ * re-projects the whole layer (and embeds only the nodes that still have no
+ * matching hash). Refreshes of one ontology run one at a time.
  */
 @Injectable()
 export class BusinessProjectionService {
@@ -247,7 +265,7 @@ export class BusinessProjectionService {
    * (its document or mapping names one of them). Names may include concepts
    * that no longer exist (deleted, the old name of a rename): their nodes are
    * removed. Without names, or while the projection is stale, the whole
-   * ontology. Throws after marking the projection stale when Neo4j fails.
+   * ontology. Throws, leaving the projection marked stale, when it fails.
    */
   async refresh(ontologyId: string, conceptNames?: string[]): Promise<ProjectionRefreshResult | null> {
     return this.serialize(ontologyId, () => this.doRefresh(ontologyId, conceptNames));
@@ -264,11 +282,14 @@ export class BusinessProjectionService {
   }
 
   /**
-   * Re-project the whole layer when the last refresh failed. Never throws.
-   * Pass `stale` when the caller already read the flag (saves a query).
-   * Returns true when a retry ran and succeeded.
+   * Re-project the whole layer when the last refresh failed or was cut short.
+   * Never throws. Pass `stale` when the caller already read the flag (saves a
+   * query). Returns true when a retry ran and succeeded. While a refresh of
+   * the ontology is queued or running the flag is its in-progress mark, not a
+   * failure: nothing is queued behind it and the answer is false.
    */
   async retryIfStale(ontologyId: string, stale?: boolean): Promise<boolean> {
+    if (this.isRefreshing(ontologyId)) return false;
     try {
       let isStale = stale;
       if (isStale === undefined) {
@@ -333,7 +354,19 @@ export class BusinessProjectionService {
       return { full, projected: [], removed: [], embedded: 0 };
     }
 
+    // True once this refresh has set the flag itself (it was not set before).
+    let marked = false;
     try {
+      // Mark the projection stale before the slow work and clear it after
+      // the write commits and the embedding batches are done: a process
+      // killed in between never reaches the catch below, and the mark is what
+      // makes the next refresh or read re-project the whole layer. `full` was decided from `wasStale`, read
+      // before this mark, so a partial refresh stays partial. Without a
+      // business model row the UPDATE changes nothing.
+      if (!wasStale) {
+        await this.setStale(ontologyId, true);
+        marked = true;
+      }
       await this.ensureRangeIndexes();
       const projectSet = new Set(project);
       // A partial refresh builds only what it writes: the re-projected concepts
@@ -374,21 +407,30 @@ export class BusinessProjectionService {
 
       const provider = this.provider();
       if (provider) await this.ensureVectorIndexes(provider);
-      const { changes, embedded } = await this.embeddingChanges(ontologyId, plan, full, project, provider);
+      const { clear, pending } = await this.embeddingPlan(ontologyId, plan, full, project, provider);
 
+      // The main write: no vector in it. A node whose text is new or changed
+      // loses its old vector and hash here and gets the new ones below.
       await this.neoGraph.writeTransaction(async (tx) => {
-        await this.write(tx, ontologyId, { full, project, removed, keep: allNames, plan, counts, changes });
+        await this.write(tx, ontologyId, { full, project, removed, keep: allNames, plan, counts, clear });
       });
 
-      if (wasStale) await this.setStale(ontologyId, false);
+      // Never throws: a batch that fails leaves its nodes without a vector,
+      // and without a hash they are pending again at the next refresh.
+      const embedded = provider ? await this.storeEmbeddings(ontologyId, provider, pending) : 0;
+
+      await this.setStale(ontologyId, false);
       this.logger.log(
         `Projected business layer of ontology ${ontologyId}: ${full ? 'full' : 'partial'}, ${project.length} concepts, ${removed.length} removed, ${embedded} embedded`,
       );
       return { full, projected: project, removed, embedded };
     } catch (error) {
-      await this.setStale(ontologyId, true).catch((e) =>
-        this.logger.error(`Could not mark the business projection of ontology ${ontologyId} stale: ${message(e)}`),
-      );
+      // Already set by the mark above; written again only when that did not happen.
+      if (!marked) {
+        await this.setStale(ontologyId, true).catch((e) =>
+          this.logger.error(`Could not mark the business projection of ontology ${ontologyId} stale: ${message(e)}`),
+        );
+      }
       throw error;
     }
   }
@@ -404,10 +446,11 @@ export class BusinessProjectionService {
       plan: BusinessProjection;
       /** Concepts not re-projected whose linkCount and degree are rewritten. */
       counts: ProjectedConcept[];
-      changes: Map<string, EmbeddingChange>;
+      /** Ids (`c:<name>`, `r:<key>`) of the nodes whose vector and hash are removed. */
+      clear: Set<string>;
     },
   ): Promise<void> {
-    const { full, project, removed, keep, plan, counts, changes } = args;
+    const { full, project, removed, keep, plan, counts, clear } = args;
     const p = { ontologyId };
 
     // No statement reads what an earlier one returns, so they are sent
@@ -435,20 +478,22 @@ export class BusinessProjectionService {
 
     // Create the missing nodes, then set every property in one SET: an
     // embedding of null removes the property ('clear'); 'keep' leaves it.
+    // No row holds a vector, so the rows cost little beyond the plan they
+    // are built from (the strings are shared).
     if (plan.concepts.length > 0) {
       // Distinct: MATCH-then-CREATE, unlike MERGE, would create a repeated name twice.
       send(PROJECTION_CYPHER.createConcepts, { names: [...new Set(plan.concepts.map((c) => c.name))] });
     }
     sendRows(
       PROJECTION_CYPHER.upsertConcepts,
-      plan.concepts.map((c) => upsertRow({ name: c.name }, conceptProps(c), changes.get(`c:${c.name}`))),
+      plan.concepts.map((c) => upsertRow({ name: c.name }, conceptProps(c), clear.has(`c:${c.name}`))),
     );
     if (plan.relationships.length > 0) {
       send(PROJECTION_CYPHER.createRelationships, { keys: [...new Set(plan.relationships.map((r) => r.key))] });
     }
     sendRows(
       PROJECTION_CYPHER.upsertRelationships,
-      plan.relationships.map((r) => upsertRow({ key: r.key }, relationshipProps(r), changes.get(`r:${r.key}`))),
+      plan.relationships.map((r) => upsertRow({ key: r.key }, relationshipProps(r), clear.has(`r:${r.key}`))),
     );
     sendRows(
       PROJECTION_CYPHER.createPlays,
@@ -463,16 +508,22 @@ export class BusinessProjectionService {
     await Promise.all(sent);
   }
 
-  /** Which nodes get a new embedding, keep theirs, or lose it. Never throws. */
-  private async embeddingChanges(
+  /**
+   * Which nodes lose their vector in the main write (`clear`: text new,
+   * changed or empty) and which are embedded after it (`pending`: text new
+   * or changed). A node whose stored hash matches its text is in neither and
+   * keeps its vector. Calls no embedding provider.
+   */
+  private async embeddingPlan(
     ontologyId: string,
     plan: BusinessProjection,
     full: boolean,
     names: string[],
     provider: EmbeddingProvider | null,
-  ): Promise<{ changes: Map<string, EmbeddingChange>; embedded: number }> {
-    const changes = new Map<string, EmbeddingChange>();
-    if (!provider) return { changes, embedded: 0 };
+  ): Promise<{ clear: Set<string>; pending: PendingEmbedding[] }> {
+    const clear = new Set<string>();
+    const pending: PendingEmbedding[] = [];
+    if (!provider) return { clear, pending };
     const providerName = provider.getProviderName();
     const dims = provider.getDimensions();
 
@@ -486,33 +537,76 @@ export class BusinessProjectionService {
       existing.set(record.get('id') as string, (record.get('hash') as string | null) ?? null);
     }
 
-    const pending: Array<{ id: string; text: string; hash: string }> = [];
-    const consider = (id: string, text: string) => {
+    const consider = (kind: PendingEmbedding['kind'], key: string, text: string) => {
+      const id = `${kind === 'concept' ? 'c' : 'r'}:${key}`;
       if (!text.trim()) {
-        if (existing.get(id)) changes.set(id, { action: 'clear', embedding: null, embeddingHash: null });
+        if (existing.get(id)) clear.add(id);
         return;
       }
       const hash = embeddingHash(text, providerName, dims);
       if (existing.get(id) === hash) return; // unchanged: keep
-      pending.push({ id, text, hash });
+      // A stale vector would mislead search: it goes in the main write.
+      clear.add(id);
+      pending.push({ kind, key, text, hash });
     };
-    for (const c of plan.concepts) consider(`c:${c.name}`, c.embeddingText);
-    for (const r of plan.relationships) consider(`r:${r.key}`, r.embeddingText);
+    for (const c of plan.concepts) consider('concept', c.name, c.embeddingText);
+    for (const r of plan.relationships) consider('relationship', r.key, r.embeddingText);
+    return { clear, pending };
+  }
 
-    let embedded = 0;
+  /**
+   * Embed the pending texts one batch at a time and store each batch's
+   * vectors and hashes in a write transaction of its own, before the next
+   * batch is embedded: the vectors held in memory are those of one batch
+   * (#535). A batch whose embedding call or write fails is skipped: its nodes
+   * have no vector and no hash (the main write removed them), so the next
+   * refresh embeds them again. Never throws. Returns the vectors stored.
+   */
+  private async storeEmbeddings(
+    ontologyId: string,
+    provider: EmbeddingProvider,
+    pending: PendingEmbedding[],
+  ): Promise<number> {
+    let stored = 0;
+    let failedBatches = 0;
     for (let i = 0; i < pending.length; i += EMBEDDING_BATCH_SIZE) {
       const chunk = pending.slice(i, i + EMBEDDING_BATCH_SIZE);
       try {
         const vectors = await provider.generateEmbeddings(chunk.map((x) => x.text));
-        chunk.forEach((x, j) => changes.set(x.id, { action: 'set', embedding: vectors[j], embeddingHash: x.hash }));
-        embedded += chunk.length;
+        if (vectors.length !== chunk.length) {
+          throw new Error(`the provider returned ${vectors.length} vectors for ${chunk.length} texts`);
+        }
+        const concepts: Array<{ name: string; embedding: number[]; embeddingHash: string }> = [];
+        const relationships: Array<{ key: string; embedding: number[]; embeddingHash: string }> = [];
+        chunk.forEach((x, j) => {
+          if (x.kind === 'concept') concepts.push({ name: x.key, embedding: vectors[j], embeddingHash: x.hash });
+          else relationships.push({ key: x.key, embedding: vectors[j], embeddingHash: x.hash });
+        });
+        await this.neoGraph.writeTransaction(async (tx) => {
+          const sent: Array<Promise<unknown>> = [];
+          if (concepts.length > 0) {
+            sent.push(tx.run(PROJECTION_CYPHER.setConceptEmbeddings, { ontologyId, rows: concepts }));
+          }
+          if (relationships.length > 0) {
+            sent.push(tx.run(PROJECTION_CYPHER.setRelationshipEmbeddings, { ontologyId, rows: relationships }));
+          }
+          await Promise.all(sent);
+        });
+        stored += chunk.length;
       } catch (error) {
-        // A stale vector would mislead search; drop it, the next refresh retries.
-        this.logger.warn(`Embedding ${chunk.length} business texts of ontology ${ontologyId} failed: ${message(error)}`);
-        chunk.forEach((x) => changes.set(x.id, { action: 'clear', embedding: null, embeddingHash: null }));
+        failedBatches += 1;
+        // Counts and the kind of error only: a provider may echo its input in the message.
+        this.logger.warn(
+          `Embedding batch of ${chunk.length} business texts of ontology ${ontologyId} failed (${errorKind(error)}); the next refresh retries them`,
+        );
       }
     }
-    return { changes, embedded };
+    if (failedBatches > 0) {
+      this.logger.warn(
+        `Business projection of ontology ${ontologyId}: ${failedBatches} embedding batches failed, ${pending.length - stored} of ${pending.length} nodes left without a vector`,
+      );
+    }
+    return stored;
   }
 
   private provider(): EmbeddingProvider | null {
@@ -563,4 +657,11 @@ export class BusinessProjectionService {
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** The class and code of an error, never its message (which may repeat an embedding text). */
+function errorKind(error: unknown): string {
+  if (!(error instanceof Error)) return typeof error;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' ? `${error.name} ${code}` : error.name;
 }

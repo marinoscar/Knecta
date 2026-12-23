@@ -14,6 +14,8 @@ import { DataAgentTracer } from './utils/data-agent-tracer';
 import { PhaseModelMap, resolveGraphModels } from './phase-models';
 import { DEFAULT_GUARD_SETTINGS, DEFAULT_VALUE_INDEX_DENY_PATTERNS, GuardSettings } from '../../common/schemas/settings.schema';
 
+import type { SqlErrorLog } from '../diagnostics/sql-error-log';
+
 // ─── Event emitter type ───
 export type EmitFn = (event: { type: string; [key: string]: any }) => void;
 
@@ -58,6 +60,12 @@ export interface DataAgentGraphDeps {
    * gains the "Definitions used" block. Absent or false: the prompt is unchanged.
    */
   evidenceInPrompt?: boolean;
+  /**
+   * DIAG2.2 (#544): collects safe descriptions of the run's SQL errors for
+   * `metadata.diagnostics.sqlErrors`; the sub-runs of a research run share it.
+   * It changes nothing of the run. Absent: nothing is collected.
+   */
+  sqlErrors?: SqlErrorLog | null;
   /**
    * Research sub-runs only (DA4.12, #345). `sqlOnly`: the Planner offers only
    * the "sql" strategy and turns a python step into a sql step (Python is not
@@ -206,8 +214,8 @@ export function createDataPathNodes(deps: DataAgentGraphDeps, options: DataPathN
     // Metric conformance repair (DA4.4): only with the guard on and its repair switch on
     const conformanceRepair = guards.metricConformance?.enabled === true && guards.metricConformance?.repair === true;
     return options.executorRowCap === undefined
-      ? createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, probe, conformanceRepair)
-      : createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, probe, conformanceRepair, options.executorRowCap, deps.research?.queryIds ?? null);
+      ? createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, probe, conformanceRepair, undefined, undefined, deps.sqlErrors ?? null)
+      : createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, probe, conformanceRepair, options.executorRowCap, deps.research?.queryIds ?? null, deps.sqlErrors ?? null);
   };
   const core = {
     planner: deps.research
@@ -231,7 +239,7 @@ export function createDataPathNodes(deps: DataAgentGraphDeps, options: DataPathN
   const fast = options.fastPath
     ? {
         router: createRouterNode(m.router, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.ambiguousDate, guards.requirementsCheck.enabled, guards.information.enabled),
-        validate: createValidateNode(m.repair, joinPathResolver, neoOntologyService, discoveryService, ontologyId, connectionId, databaseName, emit, tracer, guards.requirementsCheck.enabled),
+        validate: createValidateNode(m.repair, joinPathResolver, neoOntologyService, discoveryService, ontologyId, connectionId, databaseName, emit, tracer, guards.requirementsCheck.enabled, deps.sqlErrors ?? null),
       }
     : null;
   return { ...core, router: fast?.router ?? null, validate: fast?.validate ?? null };

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Box, Paper, Typography, IconButton, useTheme, Chip, Button, Tooltip, type Theme } from '@mui/material';
 import type { Components } from 'react-markdown';
-import { ContentCopy as CopyIcon, Verified as VerifiedIcon } from '@mui/icons-material';
+import { BookmarkAddOutlined as SaveQueryIcon, ContentCopy as CopyIcon } from '@mui/icons-material';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
@@ -11,6 +11,7 @@ import { getDataTableComponents } from './DataTable';
 import { ClarificationCard } from './ClarificationCard';
 import { ChartRenderer } from './ChartRenderer';
 import { VERIFICATION_STATUS_DISPLAY, verificationStatusOf } from './verificationStatus';
+import { verifiedQueryLabelOf } from './verifiedQuery';
 import { StatusChip } from '../../ui';
 import { AnswerFeedback } from './AnswerFeedback';
 import { AnswerLimitations } from './AnswerLimitations';
@@ -28,7 +29,7 @@ interface ChatMessageProps {
   onClarificationAnswer?: (response: string) => void;
   onProceedWithAssumptions?: () => void;
   isStreaming?: boolean;
-  /** "Mark as verified" (DA2.15); given only to users with ontologies:write, for answers that ran SQL. */
+  /** "Save as verified query" (DA2.15); given only to users with ontologies:write, for answers that ran SQL and did not fail verification. */
   onMarkVerified?: () => void;
   /** "View SQL" of a data answer (DA4.21): opens the Insights panel at its SQL section. */
   onViewSql?: () => void;
@@ -304,6 +305,7 @@ export function ChatMessage({
   const showTyping = message.status === 'generating' && !message.content;
   // A completed data answer with stored rows reads as a card (DA4.21); others keep the bubble
   const card = isCardAnswer(message);
+  const verifiedQueryLabel = verifiedQueryLabelOf(message);
   const steps = card ? message.metadata?.stepResults ?? [] : [];
   const rowsByStep = card ? new Map(tableSteps(message).map((t) => [t.stepId, t])) : new Map();
   const multiStep = rowsByStep.size > 1;
@@ -497,10 +499,10 @@ export function ChatMessage({
             )}
 
             {/* Verified query label and action (DA2.15) */}
-            {message.status === 'complete' && (message.metadata?.verifiedQueryUsed || onMarkVerified) && (
+            {message.status === 'complete' && (verifiedQueryLabel || onMarkVerified) && (
               <Box sx={{ mt: 1, display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
-                {message.metadata?.verifiedQueryUsed && (
-                  <Tooltip title={`Follows the verified query “${message.metadata.verifiedQueryUsed.question}”`}>
+                {verifiedQueryLabel && (
+                  <Tooltip title={`Follows the verified query “${verifiedQueryLabel.question}”`}>
                     <span>
                       <StatusChip status="succeeded" label="Based on a verified query" />
                     </span>
@@ -510,13 +512,13 @@ export function ChatMessage({
                   <Button
                     size="small"
                     variant="text"
-                    startIcon={<VerifiedIcon />}
+                    startIcon={<SaveQueryIcon />}
                     onClick={(e) => {
                       e.stopPropagation();
                       onMarkVerified();
                     }}
                   >
-                    Mark as verified
+                    Save as verified query
                   </Button>
                 )}
               </Box>

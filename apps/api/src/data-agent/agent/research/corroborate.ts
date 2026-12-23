@@ -6,6 +6,7 @@ import type { EmitFn } from '../graph';
 import { sqlDialectOf } from '../sql/sql-analysis';
 import type { StepResultData } from '../types';
 import { runValidatedQuery } from '../utils/validated-query';
+import type { SqlErrorLog } from '../../diagnostics/sql-error-log';
 import type { ResearchBudget } from './budget';
 import { buildSecondRoute, buildTotalCheck, type CorroborationBuild } from './corroboration-sql';
 import type {
@@ -56,6 +57,8 @@ export interface ResearchCorroborateDeps {
   emit?: EmitFn;
   /** Called with each corroboration statement as it ends (the research graph records it, #353). */
   onQuery?: (query: CorroborationQuery) => void;
+  /** DIAG2.2: categories of the statements that failed; never changes a check. */
+  sqlErrors?: SqlErrorLog | null;
   /** Clock (tests). */
   now?: () => Date;
 }
@@ -220,6 +223,11 @@ async function runCorroborationQuery(
     sql,
     maxRows: 1,
     repair: async () => null,
+    onFailure: (f) =>
+      r.deps.sqlErrors?.record(
+        { kind: 'corroboration', engine: r.deps.databaseType, subQuestionId: raw.subQuestionId, datasets: raw.pack?.datasets ?? raw.joinPlan?.relevantDatasets ?? [] },
+        [f],
+      ),
   });
   // A statement refused at its dry run never reached the warehouse: it is not an executed query
   if (executed) {

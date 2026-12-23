@@ -39,6 +39,7 @@ describe('Business slice endpoints (Integration)', () => {
     (context.module.get(NeoGraphService).readTransaction as jest.Mock).mockImplementation(graph.readTransaction);
     context.prismaMock.ontology.findUnique.mockImplementation(async ({ where }: any) => (where.id === ontologyId ? { id: ontologyId } : null));
     context.prismaMock.ontologyBusinessModel.findUnique.mockResolvedValue({ version: 2, projectionStale: false });
+    context.prismaMock.ontologyConcept.findMany.mockResolvedValue([{ name: 'Well', identifyBy: ['name'] }] as any);
   });
 
   const paths = [
@@ -47,6 +48,7 @@ describe('Business slice endpoints (Integration)', () => {
     'concepts',
     'concepts/Well/neighbourhood',
     'hierarchy',
+    'attributes?concept=Well',
   ];
 
   it('answers 401 without a token', async () => {
@@ -95,5 +97,52 @@ describe('Business slice endpoints (Integration)', () => {
     await request(server()).get(other).set(authHeader(viewer.accessToken)).expect(404);
     await request(server()).get(`${base}/concepts/Nope/neighbourhood`).set(authHeader(viewer.accessToken)).expect(404);
     await request(server()).get(`${base}/hierarchy?parent=Nope`).set(authHeader(viewer.accessToken)).expect(404);
+  });
+
+  it('refuses the attributes slice to a user without ontologies:read', async () => {
+    const viewer = await createMockViewerUser(context);
+    const user: any = await context.prismaMock.user.findUnique({ where: { id: viewer.id } });
+    for (const { role } of user.userRoles) {
+      role.rolePermissions = role.rolePermissions.filter((rp: any) => rp.permission.name !== 'ontologies:read');
+    }
+    await request(server()).get(`${base}/attributes?concept=Well`).set(authHeader(viewer.accessToken)).expect(403);
+    expect(context.prismaMock.ontologyConcept.findMany).not.toHaveBeenCalled();
+  });
+
+  it('serves attributes for one or several repeated concept parameters', async () => {
+    const viewer = await createMockViewerUser(context);
+    const get = (q: string) => request(server()).get(`${base}/attributes?${q}`).set(authHeader(viewer.accessToken)).expect(200);
+
+    const one = (await get('concept=Well')).body.data;
+    expect(one).toEqual({
+      layerVersion: 2,
+      items: [
+        {
+          concept: 'Well',
+          total: 2,
+          attributes: [
+            { name: 'name', valueType: 'String', identifier: true },
+            { name: 'depth', valueType: 'Depth', identifier: false },
+          ],
+        },
+      ],
+    });
+    const many = (await get('concept=Lonely&concept=Nope&concept=Well&concept=Lonely')).body.data;
+    expect(many.items.map((i: any) => i.concept)).toEqual(['Lonely', 'Well']);
+    // A comma is part of the name, not a separator.
+    expect((await get('concept=Well,Lonely')).body.data.items).toEqual([]);
+  });
+
+  it('validates the attributes query and answers 404 for an unknown ontology', async () => {
+    const viewer = await createMockViewerUser(context);
+    const get = (p: string) => request(server()).get(p).set(authHeader(viewer.accessToken));
+    const names = (n: number) => Array.from({ length: n }, (_, i) => `concept=C${i}`).join('&');
+
+    await get(`${base}/attributes`).expect(400);
+    await get(`${base}/attributes?concept=`).expect(400);
+    await get(`${base}/attributes?${names(101)}`).expect(400);
+    await get(`${base}/attributes?${names(100)}`).expect(200);
+    await get('/api/ontologies/66666666-6666-4666-8666-666666666666/business/attributes?concept=Well').expect(404);
+    await get('/api/ontologies/not-a-uuid/business/attributes?concept=Well').expect(400);
   });
 });

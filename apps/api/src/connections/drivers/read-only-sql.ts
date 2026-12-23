@@ -124,6 +124,23 @@ const isDigit = (c: string) => c >= '0' && c <= '9';
  * MySQL executable comment.
  */
 export function tokenizeSql(sql: string, rules: LexicalRules = STANDARD_RULES): SqlToken[] {
+  return scanSql(sql, rules).tokens;
+}
+
+/** A token with its position in the text (`end` exclusive). */
+export interface SqlTokenSpan extends SqlToken {
+  start: number;
+  end: number;
+}
+
+/** `tokenizeSql` with the position of each token (#558). Throws in the same cases. */
+export function tokenizeSqlSpans(sql: string, rules: LexicalRules = STANDARD_RULES): SqlTokenSpan[] {
+  const { tokens, spans } = scanSql(sql, rules);
+  return tokens.map((t, i) => ({ ...t, ...spans[i] }));
+}
+
+function scanSql(sql: string, rules: LexicalRules): { tokens: SqlToken[]; spans: Array<{ start: number; end: number }> } {
+  const spans: Array<{ start: number; end: number }> = [];
   const tokens: SqlToken[] = [];
   const n = sql.length;
   let i = 0;
@@ -149,7 +166,15 @@ export function tokenizeSql(sql: string, rules: LexicalRules = STANDARD_RULES): 
     throw new TokenizeError('unterminated string or identifier');
   };
 
+  // Each pass of the loop reads one token or one space: a token added by the last pass ends at `i`
+  let passStart = 0;
+  const closeSpan = () => {
+    if (spans.length < tokens.length) spans.push({ start: passStart, end: i });
+    passStart = i;
+  };
+
   while (i < n) {
+    closeSpan();
     const c = sql[i];
     const next = sql[i + 1];
 
@@ -270,8 +295,9 @@ export function tokenizeSql(sql: string, rules: LexicalRules = STANDARD_RULES): 
     }
     i++;
   }
+  closeSpan();
 
-  return tokens;
+  return { tokens, spans };
 }
 
 // ==========================================
@@ -498,11 +524,19 @@ const DIALECT_RULES: Record<SqlDialect, Partial<LexicalRules>> = {
 };
 
 /**
+ * The lexical rules of a dialect with each ambiguous rule off, except
+ * backslash escapes on MySQL, which are on by default there (#558).
+ */
+export function defaultLexicalRules(dialect: SqlDialect): LexicalRules {
+  return { ...STANDARD_RULES, ...(dialect === 'mysql' ? { backslashEscapes: true } : {}), ...DIALECT_RULES[dialect] };
+}
+
+/**
  * Lists every combination of the lexical rules that the text could depend
  * on. Rules fixed by the dialect are not varied; rules whose trigger
  * character is absent from the text do not matter and are left off.
  */
-function ruleVariants(sql: string, dialect: SqlDialect): LexicalRules[] {
+export function ruleVariants(sql: string, dialect: SqlDialect): LexicalRules[] {
   const fixed = DIALECT_RULES[dialect];
   const triggers: Array<[keyof LexicalRules, boolean]> = [
     ['backslashEscapes', sql.includes('\\')],

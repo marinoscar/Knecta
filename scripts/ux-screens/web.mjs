@@ -49,7 +49,7 @@ const ADMIN_PERMISSIONS = [
   'semantic_models:read', 'semantic_models:write', 'semantic_models:delete', 'semantic_models:generate', 'ontologies:read', 'ontologies:write',
   'ontologies:delete', 'data_agent:read', 'data_agent:write', 'data_agent:delete', 'data_imports:read', 'data_imports:write', 'data_imports:delete',
   'llm_providers:read', 'llm_providers:write', 'llm_providers:delete', 'storage:read', 'storage:write',
-  'oauth_clients:read', 'oauth_clients:write', 'benchmarks:read', 'benchmarks:run',
+  'oauth_clients:read', 'oauth_clients:write', 'benchmarks:read', 'benchmarks:run', 'data_agent:diagnostics',
 ];
 const me = {
   id: 'u-1', email: 'maria.lopez@example.com', displayName: 'Maria Lopez', profileImageUrl: null,
@@ -812,6 +812,23 @@ const answerFeedback = [
   { id: 'fb-2', messageId: 'msg-7', chatId: 'ch-9', ontologyId: 'o-2', question: 'Average time to close a work order per crew last quarter', sql: "SELECT c.name, AVG(w.closed_at - w.opened_at) AS avg_close\nFROM work_orders w\nJOIN crews c ON c.id = w.crew_id\nGROUP BY c.name", evidenceSummary: { datasets: ['Work orders', 'Crews'], concepts: [], metrics: [], queryCount: 1, rowCount: 14, timeWindow: null, grain: null, verification: 'passed', findings: [] }, outcome: 'answer', user: { id: 'u-7', displayName: 'Javier Castillo' }, resolvedBy: null, messageCreatedAt: ago(60 * 10), rating: 'down', reason: 'misunderstood', comment: 'I meant business days, not calendar days.', reviewRequested: true, reviewStatus: 'open', resolvedAt: null, createdAt: ago(60 * 9), updatedAt: ago(60 * 9) },
   { id: 'fb-3', messageId: 'msg-8', chatId: 'ch-10', ontologyId: 'o-2', question: 'Wells with more than three failures this year', sql: null, evidenceSummary: null, outcome: 'cannot_answer', user: { id: 'u-6', displayName: 'Lucía Fernández' }, resolvedBy: null, messageCreatedAt: ago(60 * 27), rating: 'down', reason: 'incomplete', comment: null, reviewRequested: true, reviewStatus: 'open', resolvedAt: null, createdAt: ago(60 * 26), updatedAt: ago(60 * 26) },
 ];
+// DIAG2.3 (#545): the queue with a recorded review, and the review form with an unknown dataset kept from before a rename.
+const answerReview = {
+  messageId: 'msg-6', chatId: 'ch-2', ontologyId: 'o-2', rootCause: 'wrong_filter_or_date', expectedOutcome: 'answer',
+  expectedDatasets: ['work_orders', 'assets', 'work_permits'], expectedConcepts: ['WorkOrder', 'Permit'],
+  correctedSql: "SELECT a.region, COUNT(*) AS overdue_orders\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.status NOT IN ('completed', 'on_hold')\n  AND w.due_date < CURRENT_DATE\nGROUP BY a.region\nORDER BY overdue_orders DESC",
+  correctedSqlCheckedAt: ago(40), note: 'Orders on hold for a permit are not overdue. Confirmed with Lucía Fernández.', keepTraces: true, keepTracesSetAt: ago(40),
+  createdBy: { id: 'u-1', displayName: 'María López' }, updatedBy: { id: 'u-7', displayName: 'Javier Castillo' }, createdAt: ago(60), updatedAt: ago(40),
+};
+const reviewDataset = (name, label) => ({ id: `rd-${name}`, label: 'Dataset', name, properties: { label } });
+const reviewRespond = (stored) => (method, path) => {
+  const p = path.replace(/^\/api/, '').split('?')[0];
+  if (/\/answer-feedback$/.test(p)) return page(answerFeedback.map((f) => ({ ...f, review: f.id === 'fb-1' ? answerReview : null, tracesPurged: f.id === 'fb-3' })));
+  if (/\/answer-reviews\//.test(p)) return stored;
+  if (/\/ontologies\/o-2\/graph$/.test(p)) return { nodes: [reviewDataset('work_orders', 'Work orders'), reviewDataset('assets', 'Assets'), reviewDataset('crews', 'Crews'), reviewDataset('permits', 'Permits')], edges: [] };
+  if (/\/business\/attributes$/.test(p)) return { items: answerReview.expectedConcepts.map((concept) => ({ concept, total: 0, attributes: [] })), layerVersion: 7 };
+  return undefined;
+};
 // DA4.5 (#338): an answer with limitations and its evidence receipt (built in code by the API).
 const evidenceOverdueSql = "SELECT a.region, COUNT(*) AS overdue_orders\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.status <> 'completed'\n  AND w.due_date < CURRENT_DATE\n  AND w.due_date >= DATE '2026-12-01'\nGROUP BY a.region\nORDER BY overdue_orders DESC";
 const evidenceChatDetail = {
@@ -953,12 +970,14 @@ const systemSettings = {
   agents: {},
   // Semantic models card (SMQ.21, #484): the domain suggestion, as the API defaults it.
   semanticModel: { domains: { enabled: true, max: 12 } },
-  // Deep research card (DRD.1, #447): switched on, a few limits changed from the defaults.
+  // Deep research card (DRD.1, #447): a few limits changed from the defaults.
   dataAgent: {
-    research: { enabled: true, maxSubQuestions: 6, maxQueries: 24, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 420, maxParallel: 3, budgetUsd: 1.5, intermediateRowCap: 10000 },
+    research: { maxSubQuestions: 6, maxQueries: 24, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 420, maxParallel: 3, budgetUsd: 1.5, intermediateRowCap: 10000 },
     // DA5.1/DA5.2 (#471, #472): live activity and the model call time limit
     activity: { enabled: true, slowCallSeconds: 30, reasoningSummary: { enabled: false } },
     llm: { callTimeoutSeconds: 120 },
+    // DIAG.3/DIAG.5 (#517, #519): diagnostics downloads and how long model traces are kept
+    diagnostics: { enabled: true, retentionDays: 90 },
   },
   mcp: { enabled: true, allowDynamicRegistration: true, acceptClientMetadataDocuments: true, redirectHostAllowlist: ['chatgpt.com', 'claude.ai'], sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 120 },
   updatedAt: ago(60 * 24), updatedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, version: 7,
@@ -1330,6 +1349,41 @@ const UNCONNECTED = [
   concept('TaxJurisdiction', 'Tax Jurisdiction', 'An authority that taxes sales in an area', 'mapped', ['tax_rates'], { linkCount: 0 }),
 ];
 
+// #512: "Show every concept" of o-1, a small ontology (13 concepts in 3 domains, two of them not connected),
+// and the attributes its cards ask for (`GET /business/attributes?concept=...`).
+const SMALL_CONCEPTS = [
+  // [name, domain index, attributes: [name, value type, identifier]]
+  ['Customer', 0, [['account number', 'Account Number', true], ['name', 'Text', false], ['segment', 'Segment Code', false], ['billing address', 'Address', false], ['credit limit', 'Money', false], ['is active', 'Flag', false]]],
+  ['Invoice', 2, [['invoice number', 'Document Number', true], ['issued on', 'Date', false], ['amount due', 'Money', false], ['due date', 'Date', false], ['currency', 'Currency Code', false]]],
+  ['Order', 0, [['order number', 'Document Number', true], ['ordered on', 'Date', false], ['status', 'Status Code', false], ['total amount', 'Money', false], ['channel', 'Channel Code', false], ['discount', 'Percent', false], ['note', null, false]]],
+  ['Payment', 2, [['payment reference', 'Text', true], ['paid on', 'Date', false], ['amount', 'Money', false], ['method', 'Method Code', false]]],
+  ['Product', 1, [['sku', 'Product Code', true], ['name', 'Text', false], ['list price', 'Money', false], ['category', 'Category Code', false]]],
+  ['Promotion', 0, [['promotion code', 'Text', true], ['starts on', 'Date', false], ['ends on', 'Date', false]]],
+  ['Return', 0, [['return number', 'Document Number', true], ['returned on', 'Date', false], ['reason', 'Reason Code', false], ['refund amount', 'Money', false]]],
+  ['SalesRep', 0, [['employee number', 'Text', true], ['name', 'Text', false], ['quota', 'Money', false]]],
+  ['Store', 1, [['store code', 'Site Code', true], ['name', 'Text', false], ['city', 'Text', false], ['opened on', 'Date', false], ['floor area', 'Area', false]]],
+  ['Supplier', 1, [['supplier number', 'Text', true], ['name', 'Text', false], ['country', 'Country Code', false], ['lead time', 'Duration', false], ['rating', 'Score', false], ['payment terms', 'Text', false], ['contact', 'Text', false], ['website', 'Text', false], ['tax number', 'Text', false]]],
+  ['TaxJurisdiction', 2, [['jurisdiction code', 'Text', true], ['tax rate', 'Percent', false]]],
+  ['Territory', 0, [['territory code', 'Region Code', true], ['name', 'Text', false], ['annual target', 'Money', false]]],
+  ['WeatherReading', 1, [['station', 'Text', true], ['read at', 'Timestamp', true], ['wind speed', 'Speed', false], ['temperature', 'Temperature', false], ['humidity', 'Percent', false]]],
+];
+const SMALL_LINKS = [['Customer', 'Territory'], ['SalesRep', 'Territory'], ['Customer', 'Order'], ['SalesRep', 'Order'], ['Order', 'Product'], ['Order', 'Return'], ['Supplier', 'Product'], ['Order', 'Invoice'], ['Invoice', 'Payment'], ['Customer', 'Invoice'], ['Order', 'Promotion'], ['Store', 'Order'], ['Store', 'Product']];
+const SMALL_OVERVIEW = (() => {
+  const names = SMALL_CONCEPTS.map((c) => c[0]);
+  const links = SMALL_LINKS.map(([a, b]) => [names.indexOf(a), names.indexOf(b)].sort((x, y) => x - y));
+  const degree = names.map((_, i) => links.filter((l) => l.includes(i)).length);
+  return { names, domain: SMALL_CONCEPTS.map((c) => c[1]), degree, status: names.map(() => 3), domains: ['Sales', 'Stores and products', 'Finance'], links: links.flat() };
+})();
+const smallAttributes = (q) => ({
+  layerVersion: 4,
+  items: q.getAll('concept').flatMap((name) => {
+    const c = SMALL_CONCEPTS.find((x) => x[0] === name);
+    if (!c) return [];
+    const all = c[2].map(([n, valueType, identifier]) => ({ name: n, valueType, identifier }));
+    return [{ concept: name, total: all.length, attributes: all.slice(0, 8) }];
+  }),
+});
+
 /** Open "How this was answered" and bring the limitations note to the top of the chat (DA4.5 shot). */
 async function openEvidenceReceipt(p) {
   await p.getByRole('button', { name: /how this was answered/i }).click();
@@ -1387,6 +1441,19 @@ async function enterFullscreen(p) {
     await p.keyboard.press('f');
   }
   await p.waitForTimeout(1200);
+}
+
+// #537: "Download PNG" opens its dialog. On a phone the action sits in the toolbar's menu.
+async function openDownloadPng(p, vp) {
+  if (vp === 'phone') {
+    await p.getByRole('button', { name: 'More graph tools' }).click();
+    await p.getByRole('menuitem', { name: 'Download PNG' }).click();
+  } else {
+    await p.getByRole('button', { name: 'Download PNG' }).click();
+  }
+  await p.getByRole('dialog', { name: 'Download PNG' }).waitFor();
+  // The small-text notice comes after the whole diagram is measured.
+  await p.waitForTimeout(1500);
 }
 
 async function editYamlWithProblem(p, vp) {
@@ -1495,6 +1562,35 @@ const CONCEPT_MAPPINGS = {
   },
 };
 
+// DIAG.6 (#520): Administration > Diagnostics. Rows in the shape of `GET /api/ontologies/:id/diagnostics`
+// (apps/web/src/types/diagnostics.ts): ids, outcome, timing, cost, rating and signal codes. The people
+// are the users fixture (Daniel Rojas, Ana Jiménez, Javier Castillo, Paola Vargas).
+const diagRow = (n, userId, minutes, mode, outcome, { status = 'complete', tier = 'simple', durationMs = 8400, llmCalls = 2, costUsd = 0.012, rating = null, reviewRequested = false, signals = [] } = {}) => ({
+  messageId: `dm-${n}`, chatId: `dc-${n}`, userId, createdAt: ago(minutes), mode, outcome, status, tier, durationMs, llmCalls, costUsd, rating, reviewRequested, signals,
+});
+const DIAGNOSTICS_ROWS = [
+  diagRow(1, 'u-2', 14, 'standard', 'answer', { durationMs: 7200, rating: 'up' }),
+  diagRow(2, 'u-3', 52, 'standard', 'answer', { tier: 'analytical', durationMs: 31400, llmCalls: 6, costUsd: 0.084, signals: ['repair_used', 'slow_call'] }),
+  diagRow(3, 'u-5', 95, 'deep_research', 'answer', { tier: null, durationMs: 214000, llmCalls: 27, costUsd: 0.91, rating: 'down', reviewRequested: true, signals: ['budget_exhausted', 'check_inconclusive', 'result_truncated'] }),
+  diagRow(4, 'u-6', 60 * 3, 'standard', 'clarification', { durationMs: 3100, llmCalls: 1, costUsd: 0.004, signals: ['clarification_asked'] }),
+  diagRow(5, 'u-2', 60 * 5, 'standard', 'cannot_answer', { durationMs: 5600, costUsd: 0.009, signals: ['cannot_answer', 'guard_fired'] }),
+  diagRow(6, 'u-3', 60 * 8, 'standard', 'error', { status: 'failed', tier: 'analytical', durationMs: 124000, llmCalls: 4, costUsd: null, signals: ['llm_timeout', 'llm_retry'] }),
+  diagRow(7, 'u-5', 60 * 26, 'standard', 'answer', { durationMs: 9800, rating: 'up', signals: ['fallback_taken'] }),
+  diagRow(8, 'u-6', 60 * 30, 'standard', 'answer', { tier: 'analytical', durationMs: 18700, llmCalls: 5, costUsd: 0.051, signals: ['stream_fallback'] }),
+];
+function diagnosticsList(q) {
+  const items = DIAGNOSTICS_ROWS.filter((r) => (!q.get('outcome') || r.outcome === q.get('outcome')) && (!q.get('mode') || r.mode === q.get('mode'))
+    && (!q.get('rating') || r.rating === q.get('rating')) && (!q.get('signal') || r.signals.includes(q.get('signal'))));
+  return { items, total: items.length, page: 1, pageSize: Number(q.get('pageSize') ?? 25), totalPages: 1 };
+}
+/** Open the Insights panel's "Download diagnostics" menu and choose "Full", so its warning shows. */
+const openDiagnosticsMenu = async (p) => {
+  await openInsights(p);
+  await p.getByRole('button', { name: 'Download diagnostics' }).click();
+  await p.getByRole('menuitemradio', { name: /^Full/ }).click();
+  await p.waitForTimeout(400);
+};
+
 /** The response for one request, or `undefined` for the generic fallback. */
 function respond(method, path) {
   const bench = BENCH.respond(method, path);
@@ -1559,6 +1655,9 @@ function respond(method, path) {
     // SMQ.21: the domains the drawer's picker and "Assign domain…" offer, with the layer version the writes send.
     [/^\/ontologies\/([^/]+)\/business\/domains$/, () => ({ layerVersion: BUSINESS_MODEL.version, domains: BUSINESS_SUMMARY.domains.map((d) => ({ name: d.name, concepts: d.concepts })), unassigned: 0 })],
     [/^\/ontologies\/([^/]+)\/business\/hierarchy$/, () => []],
+    // #512: every concept of the small ontology, and the attributes its cards show.
+    [/^\/ontologies\/([^/]+)\/business\/overview$/, () => SMALL_OVERVIEW],
+    [/^\/ontologies\/([^/]+)\/business\/attributes$/, () => smallAttributes(q)],
     [/^\/ontologies\/([^/]+)\/business\/concepts$/, () => {
       // The most connected concept (Explore's default centre) is Order; Browse lists them all.
       const all = [...BUSINESS_CONCEPTS, ...UNCONNECTED].map(listRow).sort((a, b) => a.displayName.localeCompare(b.displayName));
@@ -1575,6 +1674,8 @@ function respond(method, path) {
     [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)\/mapping$/, (m) => ({ concept: decodeURIComponent(m[2]), version: 7, mapping: CONCEPT_MAPPINGS[decodeURIComponent(m[2])] ?? null })],
     [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)$/, (m) => conceptDetail(decodeURIComponent(m[2]))],
     [/^\/ontologies\/([^/]+)\/verified-queries(\?.*)?$/, () => ({ items: verifiedQueries, total: verifiedQueries.length })],
+    // DIAG.6 (#520): the administrator's list of answers; never a question.
+    [/^\/ontologies\/([^/]+)\/diagnostics$/, () => diagnosticsList(q)],
     [/^\/ontologies\/([^/]+)\/answer-feedback$/, () => page(answerFeedback.filter((f) => (!q.get('reviewStatus') || f.reviewStatus === q.get('reviewStatus')) && (!q.get('rating') || f.rating === q.get('rating'))))],
     [/^\/ontologies\/([^/]+)$/, (m) => ontologies.find((x) => x.id === m[1]) ?? ontologies[0]],
     [/^\/data-imports$/, () => page(imports)],
@@ -1633,10 +1734,16 @@ async function fillFeedbackForm(p) {
   await p.waitForTimeout(400);
 }
 
+/** DIAG2.3: opens the recorded review of the first queue item. */
+async function openReviewForm(p) {
+  await p.getByRole('button', { name: 'Edit review' }).first().click();
+  await p.getByRole('dialog').waitFor();
+  await p.waitForTimeout(900);
+}
 const SHOTS = [
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
-  // HOME.10 (#452): Deep research switched on, so the composer offers the mode; starter questions under the status line.
-  { name: 'home-research', path: '/', research: true, settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  // HOME.10 (#452): the composer offers the Deep research mode; starter questions under the status line.
+  { name: 'home-research', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'home-first-run', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: (method, path) => (method === 'GET' && /\/api\/home\/summary$/.test(path.split('?')[0]) ? HOME_SUMMARY_FIRST_RUN : undefined) },
   { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop'], modes: ['light', 'dark'] },
@@ -1755,6 +1862,17 @@ const SHOTS = [
   // BO.12: the scale views on the 412-concept ontology, and the Glossary.
   { name: 'ontology-domains', phoneScroll: true, path: '/ontologies/o-2', phonePath: '/ontologies/o-2?entry=domains', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-overview', phoneScroll: true, path: '/ontologies/o-2?entry=overview', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000 },
+  // #512: Show (dots, names, attributes) and Arrange (domain, flow, grid). The small ontology (13 concepts) opens on
+  // names; the large one on dots, where pills become blocks with the names that fit and cards wait for 60 or fewer in view.
+  { name: 'ontology-overview-names', phoneScroll: true, path: '/ontologies/o-1?entry=overview', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000 },
+  { name: 'ontology-overview-attributes', phoneScroll: true, path: '/ontologies/o-1?entry=overview&show=attributes', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3500 },
+  { name: 'ontology-overview-flow', phoneScroll: true, path: '/ontologies/o-1?entry=overview&arrange=flow', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000 },
+  { name: 'ontology-overview-grid', path: '/ontologies/o-1?entry=overview&arrange=grid&show=dots', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3000 },
+  { name: 'ontology-overview-scale-names', path: '/ontologies/o-2?entry=overview&show=names', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3500 },
+  { name: 'ontology-overview-scale-attributes', path: '/ontologies/o-2?entry=overview&show=attributes', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3500 },
+  { name: 'ontology-overview-scale-flow', path: '/ontologies/o-2?entry=overview&arrange=flow', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3500 },
+  // After "Zoom in" of the notice: 60 or fewer cards in view, each with its attributes.
+  { name: 'ontology-overview-scale-cards', path: '/ontologies/o-2?entry=overview&show=attributes', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3500, action: async (p) => { await p.getByRole('status').getByRole('button', { name: 'Zoom in' }).click(); await p.waitForTimeout(1500); } },
   { name: 'ontology-explore-search', phoneScroll: true, path: '/ontologies/o-2?entry=explore&centre=Well&q=what+do+we+produce+from+a+well', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000 },
   { name: 'ontology-browse', phoneScroll: true, path: '/ontologies/o-2?entry=browse', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000, action: async (p) => { const open = p.getByRole('button', { name: 'Open Asset' }); if (await open.isVisible()) { await open.click(); await p.waitForTimeout(400); const well = p.getByRole('button', { name: 'Open Well' }); if (await well.isVisible()) { await well.click(); await p.waitForTimeout(600); } } } },
   // SMQ.21: editing domains in the ontology. A domain's menu (from "Edit domains" beside the bubbles, from the row
@@ -1807,6 +1925,9 @@ const SHOTS = [
   { name: 'ontology-fullscreen-search', path: '/ontologies/o-2?entry=explore&centre=Well&q=what+do+we+produce+from+a+well', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3000, action: enterFullscreen },
   { name: 'ontology-fullscreen-physical', path: '/ontologies/o-1?view=physical', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: enterFullscreen },
   { name: 'ontology-fullscreen-view-menu', path: '/ontologies/o-2?entry=explore&centre=Well', viewports: ['phone'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await enterFullscreen(p); await p.getByRole('button', { name: /^View menu/ }).click(); await p.waitForTimeout(500); } },
+  // #537: the "Download PNG" dialog, and on the large ontology what it says before the download (at 4K).
+  { name: 'ontology-download-png', phoneScroll: true, path: '/ontologies/o-1?entry=explore', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: openDownloadPng },
+  { name: 'ontology-download-png-large', path: '/ontologies/o-2?entry=overview&show=attributes', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3500, action: async (p, vp) => { await openDownloadPng(p, vp); await p.getByRole('radio', { name: '4K (3840 px)' }).check(); await p.waitForTimeout(500); } },
   // HOME.8 (#405, mock 6): `/agent` with no chat open is the Chats history page on every
   // width (it replaces HOME.7's `agent-chats` shot of the rail and "Pick a chat").
   { name: 'chats', path: '/agent', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
@@ -1814,6 +1935,9 @@ const SHOTS = [
   // #501: the chat list beside the chat hidden (the choice is kept per browser; desktop only, phones have no list beside a chat).
   { name: 'agent-list-hidden', path: '/agent/ch-1', chatListHidden: true, viewports: ['desktop'], modes: ['light', 'dark'] },
   { name: 'agent-more-menu', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: 'More actions', exact: true }).click(); await p.waitForTimeout(400); } },
+  // DIAG.6 (#520): "Download chat diagnostics" in the More menu, and the format and level menu of one answer.
+  { name: 'agent-chat-diagnostics-menu', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: 'More actions', exact: true }).click(); await p.getByRole('menuitem', { name: 'Download chat diagnostics' }).click(); await p.waitForTimeout(400); } },
+  { name: 'agent-diagnostics-menu', path: '/agent/ch-6', settle: 1500, viewports: ['desktop', 'phone'], modes: ['dark'], action: openDiagnosticsMenu },
   { name: 'agent-verified', path: '/agent/ch-3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // DA4.5: limitations under the answer and the "How this was answered" receipt, opened.
   { name: 'agent-evidence', path: '/agent/ch-4', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: openEvidenceReceipt },
@@ -1821,20 +1945,25 @@ const SHOTS = [
   { name: 'agent-answer-card', path: '/agent/ch-5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'answer-card') },
   { name: 'agent-answer-card-table', path: '/agent/ch-5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'result-table') },
   { name: 'ontology-verified-queries', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p) => { await p.getByRole('tab', { name: 'Verified queries' }).click(); await p.waitForTimeout(600); } },
-  { name: 'verified-query-dialog', path: '/agent/ch-3', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /mark as verified/i }).first().click(); await p.waitForTimeout(500); } },
+  { name: 'verified-query-dialog', path: '/agent/ch-3', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /save as verified query/i }).first().click(); await p.waitForTimeout(500); } },
   // DA4.20 (#353): the SQL queries at the top of the Insights panel, with Copy and Copy all.
   { name: 'agent-insights', path: '/agent/ch-6', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: openInsights },
   { name: 'agent-insights-research', path: '/agent/ch-7', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await openInsights(p); await p.getByText('Finding 3', { exact: true }).click(); await p.waitForTimeout(500); await p.getByText(/^This step ran on combined results/).scrollIntoViewIfNeeded(); await p.waitForTimeout(400); } },
   // DA4.18: the feedback row on an answer, the "Not right" form and the ontology's Review tab.
-  // DA4.16 (#349): Deep research switched on (`research` answers the features route with it on).
-  { name: 'agent-research-toggle', path: '/agent/ch-6', research: true, settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: chooseDeepResearch },
-  { name: 'agent-research-running', path: '/agent/ch-8', research: true, stream: 'research', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askResearchQuestion },
-  { name: 'agent-research-report', path: '/agent/ch-9', research: true, settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'research-report-card') },
-  { name: 'agent-research-findings', path: '/agent/ch-9', research: true, settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'report-findings') },
-  { name: 'agent-research-queries', path: '/agent/ch-9', research: true, settle: 1500, viewports: ['desktop'], modes: ['light', 'dark'], action: viewFindingQueries },
+  // DA4.16 (#349): Deep research, always available (#540).
+  { name: 'agent-research-toggle', path: '/agent/ch-6', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: chooseDeepResearch },
+  { name: 'agent-research-running', path: '/agent/ch-8', stream: 'research', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askResearchQuestion },
+  { name: 'agent-research-report', path: '/agent/ch-9', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'research-report-card') },
+  { name: 'agent-research-findings', path: '/agent/ch-9', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'report-findings') },
+  { name: 'agent-research-queries', path: '/agent/ch-9', settle: 1500, viewports: ['desktop'], modes: ['light', 'dark'], action: viewFindingQueries },
   { name: 'agent-feedback', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: scrollToFeedback },
   { name: 'agent-feedback-form', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: fillFeedbackForm },
   { name: 'ontology-review', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500 },
+  // DIAG2.3 (#545): a queue item with a recorded review; the form (its end on the second shot); the list of causes.
+  { name: 'ontology-review-recorded', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: reviewRespond(answerReview), action: async (p, vp) => { if (vp === 'phone') { await p.getByRole('group', { name: 'Recorded review' }).evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(400); } } },
+  { name: 'ontology-review-form', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: reviewRespond(answerReview), action: (p) => openReviewForm(p) },
+  { name: 'ontology-review-form-end', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: reviewRespond(answerReview), action: async (p) => { await openReviewForm(p); await p.getByLabel('Keep the AI traces of this answer').evaluate((el) => el.closest('.MuiDialogContent-root').scrollTo({ top: 99999 })); await p.waitForTimeout(400); } },
+  { name: 'ontology-review-causes', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: reviewRespond(answerReview), action: async (p) => { await openReviewForm(p); await p.getByRole('combobox', { name: /what went wrong/i }).click(); await p.waitForTimeout(500); } },
   { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'w900', 'w1024', 'desktop'], modes: ['light'], action: askStreamingQuestion },
   { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['dark'], action: askStreamingQuestion },
   // DA5.2 (#472): the activity line while the agent works, its log open, a slow model call
@@ -1843,7 +1972,7 @@ const SHOTS = [
   { name: 'agent-activity-log', path: '/agent/ch-1', stream: 'activity', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askForActivity('14 lines so far', { open: true }) },
   { name: 'agent-activity-slow', path: '/agent/ch-1', stream: 'activity-slow', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askForActivity('attempt 2 of 2', { open: true }) },
   { name: 'agent-activity-done', path: '/agent/ch-1', stream: 'activity-done', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askForActivity('Answered in') },
-  { name: 'agent-activity-research', path: '/agent/ch-8', research: true, stream: 'research-activity', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askResearchActivity },
+  { name: 'agent-activity-research', path: '/agent/ch-8', stream: 'research-activity', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askResearchActivity },
   // DA4.23 (#357): the answered message with its folded progress feed, and a result table that scrolls in its own box.
   { name: 'agent-answered', path: '/agent/ch-1', stream: 'done', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['light', 'dark'], action: askAndWaitForAnswer },
   // The Insights panel as a full-height sheet on a phone.
@@ -1881,6 +2010,11 @@ const SHOTS = [
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'settings-connected-apps', path: '/settings/connected-apps', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-ai-clients', path: '/admin/settings/ai-clients', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
+  // DIAG.6 (#520): Administration > Diagnostics, its export menu, and the retention setting.
+  { name: 'admin-diagnostics', path: '/admin/settings/diagnostics?ontology=o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, tall: true },
+  { name: 'admin-diagnostics-empty', path: '/admin/settings/diagnostics', viewports: ['desktop', 'phone'], modes: ['dark'] },
+  { name: 'admin-diagnostics-export', path: '/admin/settings/diagnostics?ontology=o-1&outcome=answer', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Export' }).click(); await p.getByRole('menuitemradio', { name: /^Full/ }).click(); await p.waitForTimeout(400); } },
+  { name: 'admin-agents-diagnostics', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Diagnostics', exact: true }).evaluate((el) => el.scrollIntoView({ block: 'start' })); await p.waitForTimeout(400); } },
   { name: 'admin-about', path: '/admin/settings/about', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
   { name: 'rail-collapsed', path: '/semantic-models', viewports: ['tablet'], modes: ['light'] },
   { name: 'phone-more-sheet', path: '/', viewports: ['phone'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /more destinations/i }).click(); await p.waitForTimeout(400); } },
@@ -1957,9 +2091,8 @@ try {
           const req = route.request();
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
-          // Deep research (DA4.16) is off unless the shot turns it on, as in the product
           if (/\/data-agent\/features$/.test(path)) {
-            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, research: { enabled: Boolean(shot.research) }, suggestions: { enabled: true } } } });
+            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, suggestions: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false } } } });
           }
           const own = shot.mock?.(req.method(), new URL(req.url()).pathname);
           if (own) return route.fulfill(own);

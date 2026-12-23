@@ -15,6 +15,7 @@ import { buildErrorRunReport, mergeRunReport, summarizeStoredReport } from './ag
 import { computeModelStats } from './utils/compute-model-stats';
 import { toYaml } from './agent/osi/yaml-serializer';
 import { syncElements } from './elements/element-sync';
+import { runBulkTransaction } from './elements/element-batch';
 import { checkOssieDocument, CheckedOssieDocument, ossieSpecColumns } from './agent/osi/ossie-document';
 import {
   OSSIE_03_IS_DEVELOPMENT_VERSION,
@@ -234,7 +235,7 @@ export class SemanticModelsService {
     const model =
       data.model === undefined
         ? await this.prisma.semanticModel.update({ where: { id }, data, include })
-        : await this.prisma.$transaction(async (tx) => {
+        : await runBulkTransaction(this.prisma, async (tx) => {
             if (expectedVersion !== undefined) {
               const bumped = await tx.semanticModel.updateMany({
                 where: { id, modelVersion: existing.modelVersion },

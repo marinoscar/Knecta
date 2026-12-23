@@ -1,6 +1,8 @@
 import type { DiscoveryService } from '../../../discovery/discovery.service';
 import type { QueryResult } from '../../../connections/drivers';
 import { FULL_QUERY_ROW_CAP } from './result-caveats';
+import { findPlaceholders, placeholderError, UNFILLED_PLACEHOLDER } from '../sql/step-values';
+import type { SqlFailure } from '../../diagnostics/sql-error-log';
 
 /** Rows a step's full query may return; the warehouse sends at most one more. */
 export const EXECUTOR_ROW_CAP = FULL_QUERY_ROW_CAP;
@@ -94,6 +96,12 @@ export interface RunValidatedQueryOptions {
    */
   skipDryRun?: boolean;
   /**
+   * String literals that code wrote into the SQL from data (#558): a stored
+   * value that looks like a placeholder is not one. Read at each check, so a
+   * repair can add to it.
+   */
+  filledLiterals?: ReadonlySet<string>;
+  /**
    * Metric conformance (DA4.4, `dataAgent.guards.metricConformance.repair`):
    * called once on SQL whose dry run passed (or was skipped); a non-null
    * message (the metric definitions to apply) is sent to `repair` as the
@@ -108,6 +116,18 @@ export interface RunValidatedQueryOptions {
    * stopped at its dry run. Never logs.
    */
   onExecuted?: (record: QueryExecutionRecord) => void;
+  /**
+   * Called for the error a repair replaced (`first`) and for the error the
+   * query ended with (`final`), with the driver's code when it set one
+   * (DIAG2.2, #544). For diagnostics only: it never changes the outcome.
+   */
+  onFailure?: (failure: SqlFailure) => void;
+}
+
+/** The code a driver or our validator set on an error. */
+export function errorCodeOf(err: unknown): string | number | undefined {
+  const code = (err as { code?: unknown } | null | undefined)?.code;
+  return typeof code === 'string' || typeof code === 'number' ? code : undefined;
 }
 
 function messageOf(err: unknown): string {
@@ -117,7 +137,8 @@ function messageOf(err: unknown): string {
 /**
  * "Validate then full" (DA2.11): replaces the executor's "pilot then full".
  *
- * 1. Dry run (EXPLAIN) of the full SQL. The read-only validator runs first.
+ * 1. Dry run (EXPLAIN) of the full SQL. The placeholder check (#558) and the
+ *    read-only validator run first.
  * 2. On failure, one repair call, then a dry run of the repaired SQL. If that
  *    fails too, stop with the error: the query is never run unvalidated.
  * 3. Execute once, with the row cap pushed to the warehouse.
@@ -145,8 +166,28 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
     metrics.reused = metrics.reused && timings.reused;
   };
 
+  const fail = (attempt: SqlFailure['attempt'], stage: SqlFailure['stage'], message: string, code: string | number | undefined) => {
+    try {
+      opts.onFailure?.({ attempt, stage, message, ...(code !== undefined ? { code } : {}) });
+    } catch {
+      // Recording never changes the query's outcome
+    }
+  };
+  /** The driver's code of the last failed dry run. */
+  let dryRunCode: string | number | undefined;
+
+  /** SQL with a placeholder nothing fills is a failed validation (#558): it never reaches the warehouse. */
+  const checkPlaceholders = (sql: string): string | null => {
+    const found = findPlaceholders(sql, { filled: opts.filledLiterals });
+    if (found.length === 0) return null;
+    dryRunCode = UNFILLED_PLACEHOLDER;
+    return placeholderError(found);
+  };
+
   /** Dry run; returns the error text or null. Throws on a connection failure. */
   const dryRun = async (sql: string): Promise<string | null> => {
+    const placeholders = checkPlaceholders(sql);
+    if (placeholders !== null) return placeholders;
     const started = Date.now();
     try {
       const { data, timings } = await opts.discoveryService.validateQuery(opts.connectionId, sql, opts.databaseName);
@@ -156,9 +197,11 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
         metrics.validateSkipped = data.skipped === true;
         return null;
       }
+      dryRunCode = errorCodeOf(data);
       return data.error;
     } catch (err) {
       metrics.validateMs += Date.now() - started;
+      dryRunCode = undefined;
       if ((err as { code?: string })?.code === 'READ_ONLY_VIOLATION') return messageOf(err);
       throw err;
     }
@@ -168,8 +211,9 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
   let repaired = false;
   let conformanceRepair: 'repaired' | 'kept_original' | undefined;
   try {
-    const firstError = opts.skipDryRun ? null : await dryRun(sql);
+    const firstError = opts.skipDryRun ? checkPlaceholders(sql) : await dryRun(sql);
     if (firstError !== null) {
+      const firstCode = dryRunCode;
       opts.onValidationError?.(firstError, sql);
       let fixed: string | null = null;
       try {
@@ -178,13 +222,16 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
         fixed = null;
       }
       if (!fixed || !fixed.trim()) {
+        fail('final', 'validate', firstError, firstCode);
         return { ok: false, sql, error: firstError, stage: 'validate', repaired, metrics };
       }
+      fail('first', 'validate', firstError, firstCode);
       sql = fixed.trim();
       repaired = true;
       metrics.repaired = true;
       const secondError = await dryRun(sql);
       if (secondError !== null) {
+        fail('final', 'validate', secondError, dryRunCode);
         return { ok: false, sql, error: secondError, stage: 'validate', repaired, metrics };
       }
     } else if (opts.conformance) {
@@ -217,6 +264,7 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
       }
     }
   } catch (err) {
+    fail('final', 'execute', messageOf(err), errorCodeOf(err));
     return { ok: false, sql, error: messageOf(err), stage: 'execute', repaired, metrics };
   }
 
@@ -240,6 +288,7 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
   } catch (err) {
     metrics.executeMs = Date.now() - started;
     report({ ok: false, rowCount: null, truncated: false, durationMs: metrics.executeMs, error: messageOf(err) });
+    fail('final', 'execute', messageOf(err), errorCodeOf(err));
     return { ok: false, sql, error: messageOf(err), stage: 'execute', repaired, metrics };
   }
 }

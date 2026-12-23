@@ -20,9 +20,9 @@ export interface BusinessVectorHit {
  * `MAPS_TO`) with read transactions, always filtered by `ontologyId`, and the
  * concepts' rules (`requires`) from PostgreSQL. It never writes: the write
  * surface (`BusinessOntologyService`) is not imported here
- * (`test/architecture/business-ontology.spec.ts`). Called while
- * `dataAgent.businessOntology.enabled` is on, and by the Locate stage of a
- * Deep research run whatever that switch says (#343).
+ * (`test/architecture/business-ontology.spec.ts`). Called for every
+ * context pack (grounding always reads the business layer, #538) and by the
+ * Locate stage of a Deep research run (#343).
  */
 @Injectable()
 export class BusinessTermsReader {
