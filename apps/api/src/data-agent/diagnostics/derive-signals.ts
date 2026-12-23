@@ -39,7 +39,18 @@ const phaseOf = (value: unknown): string | undefined =>
   typeof value === 'string' && /^[a-z_]{1,40}$/.test(value) ? value : undefined;
 
 /** `cannotAnswer.reason` values that are codes; any other reason is free text and is never copied. */
-const CANNOT_ANSWER_CODES: ReadonlySet<string> = new Set(['sql_generation_failed', 'no_matching_data', 'no_data_yet', 'source_changed']);
+const CANNOT_ANSWER_CODES: ReadonlySet<string> = new Set([
+  'sql_generation_failed',
+  'no_matching_data',
+  'no_data_yet',
+  'source_changed',
+  // Data in several connections (#649)
+  'several_connections',
+  'connections_not_related',
+  'connection_link_not_checked',
+  'connection_unknown',
+  'cross_source_metric',
+]);
 
 /** `research.report.stoppedBy` values that are caps of `dataAgent.research` (not `user`, `enough_evidence` or `refused`). */
 const RESEARCH_CAPS: ReadonlySet<string> = new Set([

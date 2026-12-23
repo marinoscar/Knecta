@@ -33,7 +33,7 @@ describe('template lines (DIAG2.2, #544)', () => {
   });
 
   it('the texts the nodes write around the prompts stand in the node sources', () => {
-    const source = ['nodes/executor.node.ts', 'nodes/verifier.node.ts', 'nodes/validate.node.ts', 'utils/empty-result-probe.ts', 'research/reflect.node.ts', 'research/report.node.ts', 'research/combine.ts']
+    const source = ['nodes/executor.node.ts', 'nodes/verifier.node.ts', 'nodes/validate.node.ts', 'utils/empty-result-probe.ts', 'research/reflect.node.ts', 'research/report.node.ts', 'combine/locked-combine.ts']
       .map((f) => readFileSync(join(__dirname, '../agent', f), 'utf8'))
       .join('\n')
       .replace(/' \+\s*'/g, '')
