@@ -73,7 +73,7 @@ export function createSqlBuilderNode(
   llm: any,
   neoOntologyService: NeoOntologyService,
   ontologyId: string,
-  databaseType: string,
+  runDatabaseType: string,
   emit: EmitFn,
   tracer: DataAgentTracer,
   webSearchTool: Record<string, unknown> | null = null,
@@ -114,6 +114,8 @@ export function createSqlBuilderNode(
 
     try {
       const plan = state.plan!;
+      // #649: with several connections, the type of the one the answer was routed to
+      const databaseType = state.sources ? state.databaseType : runDatabaseType;
       const joinPlan = state.joinPlan ?? { relevantDatasets: [], joinPaths: [], notes: '' };
 
       // A plan with no SQL step needs no query (python-only analysis)

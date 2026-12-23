@@ -15,6 +15,8 @@ import type {
   OntologyTopology,
 } from '../../../ontologies/join-paths/join-path-resolver';
 import { DEFAULT_MAX_DEPTH } from '../../../ontologies/join-paths/join-path-resolver';
+import type { AnswerSources } from '../../../ontologies/sources/answer-sources';
+import { isSourceRefusal, metricRefusal, routeSteps, stateSource, type AnswerRoute } from '../utils/source-routing';
 import { classifyFanOut, FanOutResolver, pureFanOutResolver, worseFanOut } from '../utils/fan-out';
 
 /**
@@ -34,7 +36,8 @@ import { classifyFanOut, FanOutResolver, pureFanOutResolver, worseFanOut } from 
 /** What the node needs from `JoinPathResolverService`. */
 export interface GroundingJoinResolver {
   getTopology(ontologyId: string): Promise<OntologyTopology>;
-  resolve(ontologyId: string, requiredDatasets: string[]): Promise<JoinResolution>;
+  /** `sources`: the connections of the model, when it has several (#649). */
+  resolve(ontologyId: string, requiredDatasets: string[], options?: { sources?: AnswerSources }): Promise<JoinResolution>;
   /** Direction labels for the fan-out guard (DA2.8); the pure resolver is used when absent. */
   labelDirections?: FanOutResolver['labelDirections'];
 }
@@ -49,7 +52,7 @@ export interface GroundingDatasetSource {
 
 type DatasetDetail = { name: string; description: string; source: string; yaml: string };
 
-const isSqlStep = (step: PlanStep): boolean =>
+const isSqlStep = (step: Pick<PlanStep, 'strategy'>): boolean =>
   step.strategy === 'sql' || step.strategy === 'sql_then_python';
 
 /** Maximum dataset names listed in a "cannot answer" artifact. */
@@ -163,6 +166,8 @@ export async function groundStep(
   resolveName: (name: string) => string | null,
   resolver: GroundingJoinResolver,
   ontologyId: string,
+  /** The connections of the model, when it has several (#649). */
+  sources?: AnswerSources | null,
 ): Promise<GroundedStep> {
   const datasets: string[] = [];
   const droppedDatasets: string[] = [];
@@ -198,7 +203,7 @@ export async function groundStep(
     grounded.status = 'single';
     grounded.tree = { datasets: [...datasets], bridgeDatasets: [], edges: [] };
   } else {
-    const resolution = await resolver.resolve(ontologyId, datasets);
+    const resolution = await (sources ? resolver.resolve(ontologyId, datasets, { sources }) : resolver.resolve(ontologyId, datasets));
     switch (resolution.status) {
       case 'ok':
         grounded.status = 'ok';
@@ -217,6 +222,7 @@ export async function groundStep(
       case 'not_connected':
         grounded.status = 'not_connected';
         grounded.disconnected = resolution.disconnected ?? [];
+        if (resolution.blocked) grounded.blocked = resolution.blocked;
         break;
       case 'unknown_dataset':
       default:
@@ -282,6 +288,25 @@ export function cannotAnswerFromSteps(
   }
 
   return null;
+}
+
+/**
+ * The one connection of a plan (#649), for a model with several: it holds
+ * every dataset the steps name, their bridges and the datasets of the results
+ * the answer builds on. Otherwise the refusal: nothing is answered from one
+ * connection when the question needs two.
+ */
+function routePlan(sources: AnswerSources, plan: PlanArtifact, steps: GroundedStep[], state: DataAgentStateType): AnswerRoute {
+  const named = new Set((plan.metrics ?? []).map((m) => m.trim().toLowerCase()));
+  const crossing = (state.contextPack?.metrics ?? []).filter(
+    (m) => m.crossSource && [m.name, ...m.synonyms].some((n) => named.has(n.trim().toLowerCase())),
+  );
+  if (crossing.length > 0) return { status: 'refused', cannotAnswer: metricRefusal(crossing.map((m) => m.name)) };
+  const needs = steps.map((s) => ({
+    datasets: stepDatasetScope(s),
+    resolution: { status: s.status === 'not_connected' ? ('not_connected' as const) : ('ok' as const), blocked: s.blocked, disconnected: s.disconnected },
+  }));
+  return routeSteps(sources, needs, state.carriedDatasets);
 }
 
 /** Version 1 join paths (for the web panel and lineage): every tree and alternative, de-duplicated. */
@@ -361,7 +386,7 @@ export function createGroundingNode(
       const resolveStart = Date.now();
       const steps: GroundedStep[] = [];
       for (const step of plan.steps) {
-        steps.push(await groundStep(step, resolveName, joinPathResolver, ontologyId));
+        steps.push(await groundStep(step, resolveName, joinPathResolver, ontologyId, state.sources));
       }
       const resolveMs = Date.now() - resolveStart;
       // DA5.1: how many joins the resolver returned for the plan's steps (a count only)
@@ -379,13 +404,19 @@ export function createGroundingNode(
         planWarnings.push('Some join alternatives were not listed (too many equally short paths).');
       }
 
-      const cannotAnswer = cannotAnswerFromSteps(steps, topology.datasets);
+      // #649: a dataset the ontology does not have comes first; then the connections, which also say why a join is missing
+      const missingDatasets = cannotAnswerFromSteps(steps.filter((s) => s.status === 'no_datasets'), topology.datasets);
+      const route = state.sources && !missingDatasets ? routePlan(state.sources, plan, steps, state) : null;
+      if (route?.status === 'source') {
+        for (const step of steps) if (isSqlStep(step)) step.sourceKey = route.source.sourceKey;
+      }
+      const cannotAnswer = route?.status === 'refused' ? route.cannotAnswer : cannotAnswerFromSteps(steps, topology.datasets);
       if (cannotAnswer) {
         const joinPlan: JoinPlanArtifact = {
           version: 2,
           relevantDatasets: [],
           joinPaths: [],
-          notes: `Cannot answer: ${cannotAnswer.reason}`,
+          notes: `Cannot answer: ${isSourceRefusal(cannotAnswer) ? cannotAnswer.detail : cannotAnswer.reason}`,
           steps,
           warnings: planWarnings,
           timings: { resolveMs, totalMs: Date.now() - started },
@@ -439,6 +470,7 @@ export function createGroundingNode(
       return {
         plan: groundedPlan,
         joinPlan,
+        ...(route?.status === 'source' ? stateSource(route.source) : {}),
         currentPhase: 'grounding',
         tokensUsed: noTokens,
       };

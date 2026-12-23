@@ -9,6 +9,7 @@ import { extractTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
 import { buildResultCaveats, buildAnswerCheckCaveats, businessTermsCaveats, joinCheckCaveats, metricConformanceCaveats, sourceChangesCaveats, sqlAnalysisReasonText } from '../utils/result-caveats';
+import { isSourceRefusal } from '../utils/source-routing';
 import { SOURCE_CHANGED, sourceChangedText, type SourceChangeGuard } from '../utils/source-changes';
 import { buildDataLineage } from '../sql/sql-lineage';
 import { buildEvidence, conformanceEvidenceCheck, executedStatements, metricConformanceOutcome, metricUsage } from '../evidence/build-evidence';
@@ -195,6 +196,26 @@ export function createExplainerNode(
           narrative,
           dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
           caveats: sourceChangesCaveats(guardOptions.sourceChanges?.outcome()),
+          charts: [],
+        };
+        emit({ type: 'phase_artifact', phase: 'explainer', artifact: output });
+        emit({ type: 'text', content: narrative });
+        emit({ type: 'phase_complete', phase: 'explainer' });
+        return {
+          explainerOutput: output,
+          currentPhase: 'explainer',
+          tokensUsed: { prompt: 0, completion: 0, total: 0 },
+        };
+      }
+
+      // Several connections (#649): the reason is written in code, no LLM call
+      if (state.cannotAnswer && isSourceRefusal(state.cannotAnswer)) {
+        const why = state.cannotAnswer.detail ?? state.cannotAnswer.reason;
+        const narrative = `I cannot answer this question.\n\n${why}`;
+        const output: ExplainerOutput = {
+          narrative,
+          dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
+          caveats: [why],
           charts: [],
         };
         emit({ type: 'phase_artifact', phase: 'explainer', artifact: output });

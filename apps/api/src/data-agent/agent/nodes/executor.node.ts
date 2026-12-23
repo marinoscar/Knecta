@@ -3,6 +3,7 @@ import { DataAgentStateType } from '../state';
 import { CannotAnswerArtifact, QuerySpec, StepResult, StepResultData, TrackedToolCall } from '../types';
 import { EmitFn } from '../graph';
 import { neededByStatements, type SourceChangeGuard } from '../utils/source-changes';
+import { statementRoute, type StatementRoute } from '../utils/source-routing';
 import { buildExecutorRepairPrompt, buildPythonGenerationPrompt } from '../prompts/executor.prompt';
 import { DiscoveryService } from '../../../discovery/discovery.service';
 import { SandboxService } from '../../../sandbox/sandbox.service';
@@ -171,6 +172,14 @@ export function createExecutorNode(
     const structuredResults = new Map<number, StepResultData>();
     // OD.17: set when a failed query needs an element the Ontology Doctor reports as broken
     const sourceChanged: { refusal: CannotAnswerArtifact | null } = { refusal: null };
+    const notRouted: { refusal: CannotAnswerArtifact | null } = { refusal: null };
+    // #649: with several connections, each step's statements run on its own and are refused when they read another
+    const placeOf = (stepId: number): { databaseType: string; route?: StatementRoute; dialect?: string } => {
+      if (!state.sources) return { databaseType: state.databaseType };
+      const sourceKey = groundedById.get(stepId)?.sourceKey ?? null;
+      const databaseType = state.sources.databaseTypeOf(sourceKey) ?? state.databaseType;
+      return { databaseType, dialect: dialectOf(databaseType), route: statementRoute(state.sources, sourceKey, state.contextPack?.metrics) };
+    };
     const groundedById = new Map((state.joinPlan?.steps ?? []).map((g) => [g.stepId, g]));
     const resultDataOf = (): Record<number, StepResultData> => Object.fromEntries(structuredResults);
     // Business labels of result columns (DA4.21): field labels of the pack's dataset YAML
@@ -195,7 +204,7 @@ export function createExecutorNode(
       sqlErrors?.record(
         {
           kind,
-          engine: state.databaseType,
+          engine: placeOf(stepId).databaseType,
           stepId,
           queryId,
           datasets: state.contextPack?.datasets ?? state.joinPlan?.relevantDatasets ?? [],
@@ -212,15 +221,17 @@ export function createExecutorNode(
     ): Promise<NonNullable<StepResult['reconcile']>> => {
       const failures: SqlFailure[] = [];
       let reconcileQueryId: string | null = null;
+      const { route, dialect } = placeOf(stepId);
       const outcome = await runValidatedQuery({
         discoveryService,
         connectionId,
         databaseName,
+        ...(route ? { route } : {}),
         sql,
         maxRows: 2,
         filledLiterals,
         repair: async () => null,
-        onExecuted: recorder.hook({ kind: 'reconcile', origin, repairedOrigin: false, stepId }, (q) => {
+        onExecuted: recorder.hook({ kind: 'reconcile', origin, repairedOrigin: false, stepId, ...(dialect ? { dialect } : {}) }, (q) => {
           reconcileQueryId = q.id;
         }),
         onFailure: (f) => failures.push(f),
@@ -263,7 +274,10 @@ export function createExecutorNode(
         if (step.strategy === 'sql' || step.strategy === 'sql_then_python') {
           let querySpec = state.querySpecs?.find((q) => q.stepId === step.id);
           // ── Values of earlier steps (#558): filled in before anything is sent; no guess when they cannot be ──
-          const dialect = sqlDialectOf(state.databaseType);
+          const place = placeOf(step.id);
+          const dialect = sqlDialectOf(place.databaseType);
+          const at = place.dialect ? { dialect: place.dialect } : {};
+          const routed = place.route ? { route: place.route } : {};
           const filledLiterals = new Set<string>();
           const dependencyIds = new Set<number>(step.dependsOn);
           let fillError: string | null = null;
@@ -328,6 +342,7 @@ export function createExecutorNode(
               discoveryService,
               connectionId,
               databaseName,
+              ...routed,
               sql: spec.fullSql,
               maxRows: rowCap,
               // Simple tier (DA2.13): the validate phase already dry-ran this SQL
@@ -347,16 +362,16 @@ export function createExecutorNode(
               onValidationError: (errMsg) =>
                 emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: errMsg }),
               // DA4.20: the text that ran, `repaired` after a dry-run or conformance repair
-              onExecuted: recorder.hook({ kind: 'answer', origin: 'model', stepId: step.id }, (q) => {
+              onExecuted: recorder.hook({ kind: 'answer', origin: 'model', stepId: step.id, ...at }, (q) => {
                 answerQuery = q;
               }),
               onFailure: (f) => failures.push(f),
               repair: async (failedSql, errMsg) => {
-                const dialectType = (state.databaseType === 's3' || state.databaseType === 'azure_blob') ? 'DuckDB' : state.databaseType;
+                const dialectType = (place.databaseType === 's3' || place.databaseType === 'azure_blob') ? 'DuckDB' : place.databaseType;
                 // DA3.5: closest real names for an unknown table or column, from the context pack in state only
                 const named = suggestRepairNames({
                   error: errMsg,
-                  databaseType: state.databaseType,
+                  databaseType: place.databaseType,
                   datasets: state.contextPack?.datasets ?? joinPlan?.relevantDatasets ?? [],
                   datasetsUsed: spec.datasetsUsed ?? groundedById.get(step.id)?.datasets ?? [],
                 });
@@ -432,7 +447,8 @@ export function createExecutorNode(
                   discoveryService,
                   connectionId,
                   databaseName,
-                  databaseType: state.databaseType,
+                  ...routed,
+                  databaseType: place.databaseType,
                   sql: outcome.sql,
                   filledLiterals,
                   maxFilters: emptyResultProbe.maxFilters,
@@ -445,7 +461,7 @@ export function createExecutorNode(
                   // DA4.20: probe and evidence queries are code-built; the literal repair is the model's, repaired
                   onExecuted: (role, record) => {
                     const q = recorder.record(
-                      { kind: 'probe', origin: role === 'repair' ? 'repaired' : 'code', repairedOrigin: false, stepId: step.id },
+                      { kind: 'probe', origin: role === 'repair' ? 'repaired' : 'code', repairedOrigin: false, stepId: step.id, ...at },
                       record,
                     );
                     if (role === 'repair') probeRepairQuery = q;
@@ -566,6 +582,8 @@ export function createExecutorNode(
             } else {
               stepResult.error = `SQL Error: ${outcome.error}`;
               stepResult.failedStage = outcome.stage;
+              // #649: the statement was not sent, because it does not read the one connection of its step
+              if (outcome.notRouted) notRouted.refusal = outcome.notRouted;
               // A statement that reached the warehouse and failed is still listed (DA4.20)
               const failedQuery = answerQuery as ExecutedQuery | null;
               if (failedQuery) stepResult.queryId = failedQuery.id;
@@ -691,9 +709,10 @@ export function createExecutorNode(
 
         stepResults.push(stepResult);
         emit({ type: 'step_complete', stepId: step.id });
-        if (sourceChanged.refusal) break; // the question is refused: the other steps would not answer it
+        if (sourceChanged.refusal ?? notRouted.refusal) break; // the question is refused: the other steps would not answer it
       }
 
+      const refusal = sourceChanged.refusal ?? notRouted.refusal;
       emit({ type: 'phase_artifact', phase: 'executor', artifact: stepResults });
       emit({ type: 'token_update', phase: 'executor', tokensUsed: nodeTokens });
       emit({ type: 'phase_complete', phase: 'executor' });
@@ -703,7 +722,7 @@ export function createExecutorNode(
         ...filledQuerySpecs(),
         resultData: resultDataOf(),
         executedQueries: recorder.list(),
-        ...(sourceChanged.refusal ? { cannotAnswer: sourceChanged.refusal } : {}),
+        ...(refusal ? { cannotAnswer: refusal } : {}),
         currentPhase: 'executor',
         toolCalls: trackedToolCalls,
         tokensUsed: nodeTokens,

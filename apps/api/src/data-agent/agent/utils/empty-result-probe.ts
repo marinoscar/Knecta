@@ -45,6 +45,8 @@ export interface EmptyResultProbeOptions {
   discoveryService: RunValidatedQueryOptions['discoveryService'];
   connectionId: string;
   databaseName?: string;
+  /** Where each statement runs, for a model with several connections (#649); see `runValidatedQuery`. */
+  route?: RunValidatedQueryOptions['route'];
   /** Connection type (`postgresql`, `sqlserver`, ...): row limit syntax and text cast. */
   databaseType: string;
   /** The SQL that ran and returned nothing. */
@@ -117,6 +119,7 @@ export async function runEmptyResultProbe(opts: EmptyResultProbeOptions): Promis
       discoveryService: opts.discoveryService,
       connectionId: opts.connectionId,
       databaseName: opts.databaseName,
+      ...(opts.route ? { route: opts.route } : {}),
       sql,
       maxRows,
       repair: async () => null, // probes are never repaired

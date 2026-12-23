@@ -5,6 +5,7 @@ import type { ContextPack } from '../../../ontologies/grounding/grounding.types'
 import { metricUsage } from '../evidence/build-evidence';
 import type { SourceChangesOutcome } from '../evidence/types';
 import { analyzeSql, datasetOfTable, sqlDialectOf, tableKey } from '../sql/sql-analysis';
+import type { AnswerSources } from '../../../ontologies/sources/answer-sources';
 import type { DataAgentStateType } from '../state';
 import type { CannotAnswerArtifact, GroundedStep, JoinPlanArtifact, QuerySpec, RequiredConcept } from '../types';
 import { checkConceptCoverage } from './concept-coverage';
@@ -84,10 +85,16 @@ export function neededByStatements(
     datasets: queries.flatMap((q) => q.datasetsUsed ?? []),
     relationships: queries.flatMap((q) => q.relationshipsUsed ?? []),
     statements: queries.flatMap((q) => [q.sql, q.reconcileSql ?? '']).filter((s) => s.trim() !== ''),
-    databaseType: state.databaseType,
+    // Before the answer is routed to one of several connections (#649), the statement's own
+    databaseType: state.databaseType || (state.sources ? databaseTypeOf(state.sources, queries) : state.databaseType),
     schemas: schemasOf(state, joinPlan),
     packMetrics: state.contextPack?.metrics ?? [],
   };
+}
+
+function databaseTypeOf(sources: AnswerSources, queries: ReadonlyArray<{ sql: string }>): string {
+  const at = queries.length > 0 ? sources.forSql(queries[0].sql) : null;
+  return at?.status === 'source' ? at.source.databaseType : '';
 }
 
 /** The pack objects the plan maps the question's concepts to. A concept matched by words only is not taken as named. */

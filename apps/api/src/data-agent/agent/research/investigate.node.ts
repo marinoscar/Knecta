@@ -4,6 +4,7 @@ import type { DataAgentGraphDeps } from '../graph';
 import { resolveGraphModels } from '../phase-models';
 import { FULL_QUERY_ROW_CAP } from '../utils/result-caveats';
 import { SOURCE_CHANGED } from '../utils/source-changes';
+import { isSourceRefusal, routeSteps, unknownConnection, type AnswerRoute } from '../utils/source-routing';
 import { ResearchBudget, emitResearchActivity, runInSubQuestion, type BudgetCounter } from './budget';
 import {
   buildDependencyContext,
@@ -18,7 +19,7 @@ import {
 import type { LocateResult, LocateSubQuestionInput } from './locate';
 import { createResearchReflectNode } from './reflect.node';
 import { runSubQuestion, type SubRunResult } from './sub-run';
-import type { StepResult } from '../types';
+import type { CannotAnswerArtifact, StepResult } from '../types';
 import type {
   FindingStatus,
   LocatedSubQuestion,
@@ -170,6 +171,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
     const caveats: string[] = [];
     let stoppedBy: ResearchStop | null = null;
     let reflectStop = false;
+    let refusedAcross = false;
 
     const record = (raw: ResearchFindingRaw) => {
       findings.set(raw.subQuestionId, raw);
@@ -229,6 +231,39 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
       return out;
     };
 
+    /** The sub-question needs data that no single connection holds (#649): nothing of it is shown as an answer. */
+    const refuseAcross = (raw: ResearchFindingRaw, refusal: CannotAnswerArtifact) => {
+      raw.outcome = 'not_answerable';
+      raw.reason = refusal.reason;
+      raw.cannotAnswer = refusal;
+      raw.resultData = {};
+      raw.truncated = false;
+      if (refusal.detail) raw.caveats = [...raw.caveats, refusal.detail];
+    };
+
+    /** Every dataset behind the results of `sq`'s dependencies, theirs included. */
+    const datasetsBehind = (sq: ResearchSubQuestion): string[] => {
+      const seen = new Set<string>();
+      const visit = (q: ResearchSubQuestion): string[] => {
+        if (seen.has(q.id)) return [];
+        seen.add(q.id);
+        const deps_ = q.dependsOn.flatMap((d) => findings.get(d)?.subQuestion ?? []);
+        return [...carryDatasets(q), ...deps_.flatMap(visit)];
+      };
+      return [...new Set(visit(sq))];
+    };
+
+    /**
+     * The connection that holds the inputs of a combine and what the
+     * sub-question itself reads (#649); null when the model has one. Results
+     * of several connections are not combined yet.
+     */
+    const combineRoute = (sq: ResearchSubQuestion, loc: LocatedSubQuestion): AnswerRoute | null => {
+      const sources = deps.graph.sources;
+      if (!sources) return null;
+      return routeSteps(sources, [{ datasets: [...new Set([...datasetsBehind(sq), ...loc.mappings.map((m) => m.dataset)])] }]);
+    };
+
     /**
      * DuckDB combine (#345, rule 2) of a dependent sub-question; the outcome
      * goes on `raw`. Returns true when the combine produced a result.
@@ -238,7 +273,14 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
       raw: ResearchFindingRaw,
       inputs: CombineDependency[],
       reason: 'dependency_from_duckdb' | 'push_down_failed_validation',
-    ): Promise<CombineOutcome> => {
+      loc: LocatedSubQuestion,
+    ): Promise<CombineOutcome | null> => {
+      const route = combineRoute(sq, loc);
+      if (route && route.status !== 'source') {
+        refuseAcross(raw, route.status === 'refused' ? route.cannotAnswer : unknownConnection());
+        return null;
+      }
+      const at = route?.source ?? deps.graph;
       const counter: BudgetCounter = { queries: 0, llmCalls: 0 };
       emitResearchActivity(deps.graph.tracer, sq.id, 'research_investigate', 'combine_started', { inputs: inputs.length, engine: 'duckdb' });
       const models = resolveGraphModels(deps.graph);
@@ -256,8 +298,8 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
             ...(deps.openCombineSession ? { openSession: deps.openCombineSession } : {}),
             warehouse: {
               discoveryService: budget.wrapDiscovery(deps.graph.discoveryService, counter),
-              connectionId: deps.graph.connectionId,
-              databaseName: deps.graph.databaseName,
+              connectionId: at.connectionId,
+              databaseName: at.databaseName,
             },
           },
         ),
@@ -351,6 +393,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
       if (loc.located.notAnswerable || truncatedDeps.length > 0) {
         raw.outcome = 'not_answerable';
         raw.reason = loc.located.notAnswerable?.reason ?? 'input_truncated';
+        if (isSourceRefusal(loc.located.notAnswerable)) raw.cannotAnswer = loc.located.notAnswerable;
         raw.caveats = [
           loc.located.notAnswerable?.detail ??
             `The result of ${truncatedDeps.join(', ')} was cut at its row cap, so it cannot feed this sub-question.`,
@@ -380,7 +423,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
       const allInputs = inputs.length > 0 && inputs.length === sq.dependsOn.length && raw.dependencyIssues.length === 0;
       if (allInputs && inputs.some((d) => d.engine === 'duckdb')) {
         // Rule 2: a result produced by DuckDB cannot be pushed down to the warehouse
-        await runCombine(sq, raw, inputs, 'dependency_from_duckdb');
+        await runCombine(sq, raw, inputs, 'dependency_from_duckdb', loc.located);
         raw.durationMs = Date.now() - sqStarted;
         return raw;
       }
@@ -403,6 +446,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         },
         conversationContext: input.conversationContext,
         ...(pushDown.length > 0 ? { dependencyContext: buildDependencyContext(pushDown) } : {}),
+        ...(deps.graph.sources ? { carriedDatasets: datasetsBehind(sq) } : {}),
       });
       Object.assign(raw, {
         querySpecs: result.querySpecs,
@@ -434,6 +478,12 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         raw.durationMs = Date.now() - sqStarted;
         return raw;
       }
+      if (isSourceRefusal(result.cannotAnswer)) {
+        // It needs data of several connections: a step that ran on one of them is no answer
+        refuseAcross(raw, result.cannotAnswer);
+        raw.durationMs = Date.now() - sqStarted;
+        return raw;
+      }
       const hasResult = result.stepResults.some((s) => !!s.sqlResult);
       if (hasResult) raw.engine = 'warehouse';
       const stepError = result.stepResults.find((s) => s.error)?.error;
@@ -461,7 +511,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
       // Rule 2: the push-down statement failed validation twice; combine the complete results in DuckDB
       if (!hasResult && allInputs && pushDownFailedValidation(result)) {
         raw.caveats = [...raw.caveats, `One database statement over the results of ${inputs.map((d) => d.subQuestionId).join(', ')} failed validation twice.`];
-        await runCombine(sq, raw, inputs, 'push_down_failed_validation');
+        await runCombine(sq, raw, inputs, 'push_down_failed_validation', loc.located);
       }
       raw.durationMs = Date.now() - sqStarted;
       return raw;
@@ -495,6 +545,12 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
       );
       if (budget.stopped) {
         stopWith(budget.stopped);
+        break;
+      }
+
+      // The question needs data of several connections: the run ends in `cannotAnswer`, so nothing more is run for it
+      if (ended.some((r) => isSourceRefusal(r.cannotAnswer))) {
+        refusedAcross = true;
         break;
       }
 
@@ -612,7 +668,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
     // ── What is still planned when the loop stops ──
     for (const sq of pending()) {
       const raw = baseRaw(sq, FULL_QUERY_ROW_CAP);
-      raw.reason = stoppedBy ? (stoppedBy as ResearchStop).cap : reflectStop ? 'enough_evidence' : 'dependency_not_run';
+      raw.reason = stoppedBy ? (stoppedBy as ResearchStop).cap : refusedAcross ? 'not_run' : reflectStop ? 'enough_evidence' : 'dependency_not_run';
       record(raw);
       complete(raw);
     }

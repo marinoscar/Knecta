@@ -14,6 +14,8 @@ import { DataAgentTracer } from './utils/data-agent-tracer';
 import { PhaseModelMap, resolveGraphModels } from './phase-models';
 import { DEFAULT_GUARD_SETTINGS, DEFAULT_VALUE_INDEX_DENY_PATTERNS, GuardSettings } from '../../common/schemas/settings.schema';
 
+import type { AnswerSources } from '../../ontologies/sources/answer-sources';
+import { isSourceRefusal } from './utils/source-routing';
 import { neededByStatements, SOURCE_CHANGED, type SourceChangeGuard } from './utils/source-changes';
 import type { SqlErrorLog } from '../diagnostics/sql-error-log';
 
@@ -35,6 +37,12 @@ export interface DataAgentGraphDeps {
   connectionId: string;
   databaseName: string;
   databaseType: string;
+  /**
+   * The connections of the model, when it has several (#649). The Standard
+   * run takes them from its state; a research run gives them to its sub-runs,
+   * corroboration and combine. Then `connectionId` and `databaseName` are empty.
+   */
+  sources?: AnswerSources;
   emit: EmitFn;
   tracer: DataAgentTracer;
   webSearchTool: Record<string, unknown> | null; // null = disabled
@@ -168,8 +176,9 @@ function routeAfterSqlBuilder(state: DataAgentStateType): 'executor' | 'explaine
 
 // ─── Conditional routing after the executor ───
 function routeAfterExecutor(state: DataAgentStateType): 'verifier' | 'explainer' {
-  // Source changes guard (OD.17): a failed query needs a broken element; there is nothing to verify or revise
-  if (state.cannotAnswer?.reason === SOURCE_CHANGED) return 'explainer';
+  // Source changes guard (OD.17): a failed query needs a broken element; there is nothing to verify or revise.
+  // #649: neither when a query was not sent because it reads another connection than its step
+  if (state.cannotAnswer?.reason === SOURCE_CHANGED || isSourceRefusal(state.cannotAnswer)) return 'explainer';
   return 'verifier';
 }
 

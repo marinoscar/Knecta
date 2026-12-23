@@ -78,6 +78,8 @@ export interface SubRunDeps {
    * Builder's prompt. Absent for a sub-question with no answered dependency.
    */
   dependencyContext?: string;
+  /** Datasets of the results the sub-question builds on (#649): they must be in the connection the sub-run uses. */
+  carriedDatasets?: string[];
 }
 
 export interface SubRunResult {
@@ -222,6 +224,7 @@ export async function runSubQuestion(
         connectionId: base.connectionId,
         databaseName: base.databaseName,
         databaseType: base.databaseType,
+        ...(base.sources ? { sources: base.sources, carriedDatasets: deps.carriedDatasets ?? [] } : {}),
         conversationContext: [deps.conversationContext ?? '', deps.dependencyContext ?? ''].filter((t) => t.trim()).join('\n\n'),
         previousTurn: null,
         relevantDatasets: pack.datasets.map((d) => d.name),

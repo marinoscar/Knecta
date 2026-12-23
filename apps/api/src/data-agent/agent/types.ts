@@ -135,10 +135,14 @@ export interface GroundedStep {
   alternativesTruncated?: boolean;
   /** Pairs with no declared path (status `not_connected`). */
   disconnected?: Array<[string, string]>;
+  /** Relationships between connections that would connect them but may not be used (status `not_connected`, #649). */
+  blocked?: GroundedJoinTree['edges'];
   /** Plan dataset names that are not in the ontology (dropped). */
   droppedDatasets: string[];
   /** Explicit warnings for the SQL Builder prompt. */
   warnings: string[];
+  /** The connection the step runs on (#649). Absent while the model has one connection. */
+  sourceKey?: string;
   /** Relationship names the generated query used (set by the SQL Builder's join check). */
   relationshipsUsed?: string[];
   /**
@@ -446,6 +450,8 @@ export interface CannotAnswerArtifact {
    * data is mapped to yet (reason `no_data_yet`, BO.13).
    */
   concepts?: CannotAnswerConcept[];
+  /** Connections of the model the question needs, by source key (reasons of `utils/source-routing.ts`, #649). */
+  sourceKeys?: string[];
   /** Elements the Ontology Doctor reports as broken, with the finding's code (reason `source_changed`, OD.17). */
   changedElements?: Array<{ kind: 'dataset' | 'field' | 'column' | 'relationship' | 'metric'; name: string; findingCode: string }>;
 }

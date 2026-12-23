@@ -10,7 +10,9 @@ export const MAX_OTHER_DATASET_NAMES = 150;
  * Declared relationships among the context pack's datasets, one per line.
  * `fromDataset` is the many side.
  */
-export function buildPlannerRelationshipsSection(relationships: TopologyEdge[]): string {
+export function buildPlannerRelationshipsSection(declared: TopologyEdge[]): string {
+  // One between two connections is no join in SQL (#649); the Connections block names it
+  const relationships = declared.filter((r) => !r.crossSource);
   if (relationships.length === 0) return '';
   const lines = relationships.map((r) => {
     const on = r.fromColumns

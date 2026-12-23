@@ -17,10 +17,18 @@ export type { DatasetTableRef };
 
 const lower = (s: string) => s.toLowerCase();
 
-/** Every relationship the step allows: its tree, or all its alternatives. */
+const stepEdges = (step: GroundedStep): JoinTreeEdge[] => [...(step.tree?.edges ?? []), ...step.alternatives.flatMap((a) => a.edges)];
+
+/**
+ * Every relationship the step allows as a join in SQL: its tree, or all its
+ * alternatives, without those between two connections (#649).
+ */
 function allowedEdges(step: GroundedStep): JoinTreeEdge[] {
-  return [...(step.tree?.edges ?? []), ...step.alternatives.flatMap((a) => a.edges)];
+  return stepEdges(step).filter((e) => !e.crossSource);
 }
+
+const betweenConnections = (names: string[]): string =>
+  `${names.map((n) => `"${n}"`).join(', ')} ${names.length === 1 ? 'connects' : 'connect'} datasets of different connections and cannot be joined in SQL.`;
 
 /** SQL analysis input of the join check (DA4.3): the dialect and the datasets the tables map to. */
 export interface SqlJoinCheckInput {
@@ -95,7 +103,10 @@ function declaredViolations(spec: QuerySpec, step: GroundedStep | undefined): st
     );
   }
 
-  const unknownRelationships = relationshipsUsed.filter((r) => !allowedNames.includes(r));
+  const crossing = relationshipsUsed.filter((r) => !allowedNames.includes(r) && stepEdges(step).some((e) => e.crossSource && e.relationshipName === r));
+  if (crossing.length > 0) violations.push(`${prefix}: ${betweenConnections(crossing)}`);
+
+  const unknownRelationships = relationshipsUsed.filter((r) => !allowedNames.includes(r) && !crossing.includes(r));
   if (unknownRelationships.length > 0) {
     violations.push(
       allowedNames.length > 0
@@ -246,6 +257,11 @@ function parsedJoinViolations(
       ? `ON ${join.on.map((p) => `${left}.${p.leftColumn} = ${right}.${p.rightColumn}`).join(' AND ')}`
       : 'without a column equality';
     const matches = matchingEdges(left, right, join.on, edges);
+    const crossed = matches.length === 0 ? matchingEdges(left, right, join.on, stepEdges(step).filter((e) => e.crossSource)) : [];
+    if (crossed.length > 0) {
+      violations.push(`${prefix}: the SQL joins ${left} and ${right}, but ${betweenConnections([...new Set(crossed[0].map((e) => e.relationshipName))])}`);
+      continue;
+    }
     if (matches.length === 0) {
       const declaredForPair = edges.filter(
         (e) => (e.fromDataset === left && e.toDataset === right) || (e.fromDataset === right && e.toDataset === left),

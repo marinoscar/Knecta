@@ -64,12 +64,14 @@ describe('DataAgentAgentService', () => {
       semanticModelId: 'model-123',
       semanticModel: {
         id: 'model-123',
-        connectionId: mockConnectionId,
-        databaseName: 'warehouse',
-        connection: {
-          id: mockConnectionId,
-          dbType: 'postgresql',
-        },
+        sources: [
+          {
+            key: 'main',
+            connectionId: mockConnectionId,
+            databaseName: 'warehouse',
+            connection: { name: 'Main', dbType: 'postgresql' },
+          },
+        ],
       },
     },
   };

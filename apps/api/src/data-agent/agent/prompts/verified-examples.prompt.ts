@@ -11,11 +11,12 @@ import type { VerifiedExample } from '../../../ontologies/verified-queries/verif
  * unchanged.
  */
 export function buildVerifiedExamplesSection(
-  examples: ReadonlyArray<Pick<VerifiedExample, 'question' | 'sql' | 'notes'>> | null | undefined,
+  examples: ReadonlyArray<Pick<VerifiedExample, 'question' | 'sql' | 'notes' | 'sourceKey'>> | null | undefined,
 ): string {
   if (!examples || examples.length === 0) return '';
   const entries = examples.map((e, i) => {
     const lines = [`### Example ${i + 1}`, `Question: ${e.question}`];
+    if (e.sourceKey) lines.push(`Connection: ${e.sourceKey}`);
     if (e.notes) lines.push(`Notes: ${e.notes}`);
     lines.push('```sql', e.sql.trim(), '```');
     return lines.join('\n');
