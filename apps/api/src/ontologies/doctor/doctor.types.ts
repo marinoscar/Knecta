@@ -23,7 +23,7 @@ export interface DoctorLayerSummary {
   status: DoctorLayerStatus;
   /** How many things were really checked (tables, elements, concepts, queries). */
   checked: number;
-  /** Codes or short sentences for the reader; never a data value, SQL or question text. */
+  /** Codes, `code` or `code:<count>`; never a name, a data value, SQL or question text. */
   notes?: string[];
 }
 
