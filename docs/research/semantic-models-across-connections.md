@@ -276,6 +276,8 @@ The run stores `selection`. Source rows are written with the model at persist. U
 
 `PUT /api/semantic-models/:id/context` takes `{ parts: [{ id?, kind, title, text }] }` or `{ context }` (one text part; `""` or `[]` clears). A part sent with the id of a stored one keeps its `addedBy` and `addedAt`. `If-Match` as today: 428 absent, 409 `MODEL_VERSION_STALE`. A change raises the model version and calls `announceModelChange`. Audit: ids and length, never the text.
 
+A `title` is at most 500 characters. Text is stored as sent; a part with only white space is left out. Text with a NUL character or half of a surrogate pair is 400.
+
 ### 8.5 Measure (#642)
 
 `POST /api/semantic-models/context/measure` (`semantic_models:read`; stores nothing, calls no model; not audited)
@@ -293,6 +295,7 @@ Response:
 - `tokensEstimate` uses the provider's tokenizer where one is available, else characters ÷ 4. Knecta ships no tokenizer today, so it is characters ÷ 4, and the web says "about".
 - `modelWindowTokens` comes from a new table of context windows beside `llm/model-capabilities.ts`. No such table exists today. For an unknown model it is null, and so are `share` and `fitsOneCall`; the web shows the tokens without a bar and nothing is blocked.
 - `perRunCalls` is computed only when `tables` and `columns` are sent: the describe calls (`semanticModel.describe.columnsPerCall`) plus one call for each other phase that is on. `perRunTokensEstimate` is `perRunCalls × tokensEstimate`: the context part of the run only.
+- `modelWindowTokens` is the smallest known window among the models of the phases that are on. `fitsOneCall` compares the context alone with it, and is null when it fits but another model's window is unknown.
 
 ### 8.6 Context on other routes (#642)
 

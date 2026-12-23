@@ -227,7 +227,7 @@ model SemanticModel {
 | `specValid` | Boolean | No | Whether the stored document passed the vendored Ossie JSON Schema at its last validation; null before the first |
 | `specProblems` | JSONB | No | `[{ pointer, message }]` (JSON Pointer into the document), capped; messages never carry field values |
 | `specValidatedAt` | Timestamp | No | When the last validation ran |
-| `generationContext` | Text | No | Generation context (SMS.1): text every AI run on the model reads with the run instructions; at most 8,000 characters (checked in the API); null when none. Never logged or audited, and not returned by the list or detail routes (they carry `hasGenerationContext`) |
+| `generationContext` | Text | No | The joined text of the context parts ([Generation context](#generation-context-sms1)), kept for one release; no length limit; null when none. Never logged or audited, and not returned by the list or detail (`hasGenerationContext` is) |
 | `generationContextCreatedById` | UUID | No | Who first wrote the context (users.id, set null on delete) |
 | `generationContextUpdatedById` | UUID | No | Who last changed it (users.id, set null on delete) |
 | `generationContextUpdatedAt` | Timestamp | No | When it last changed |
@@ -267,6 +267,8 @@ model SemanticModelRun {
   llmCalls         Int?                     @map("llm_calls")
   llmProvider      String?                  @map("llm_provider") @db.VarChar(50)
   llmModel         String?                  @map("llm_model") @db.VarChar(200)
+  cachedTokens     Int?                     @map("cached_tokens")
+  contextParts     Json?                    @map("context_parts")
   startedAt       DateTime?                 @map("started_at") @db.Timestamptz
   completedAt     DateTime?                 @map("completed_at") @db.Timestamptz
   createdByUserId String?                   @map("created_by_user_id") @db.Uuid
@@ -306,6 +308,8 @@ model SemanticModelRun {
 | `llmCalls` | Int | No | Number of chat-model calls of the run |
 | `llmProvider` | String | No | Provider type the run used (the default provider unless one was given) |
 | `llmModel` | String | No | Model the run used, so its tokens can be priced (`src/llm/pricing.ts`) |
+| `cachedTokens` | Int | No | Prompt tokens read from the provider's prompt cache, part of `promptTokens`; null when the provider reports none |
+| `contextParts` | JSONB | No | Context parts of a run whose model does not exist yet; `persist_model` copies them to the model. Not returned by the run list or run status |
 | `startedAt` | Timestamp | No | When agent execution began |
 | `completedAt` | Timestamp | No | When agent execution finished |
 | `createdByUserId` | UUID | No | Foreign key to users.id (nullable, for audit tracking) |
@@ -562,7 +566,9 @@ A domain is identified by its name, unique without regard to letter case, at mos
 | PUT | `/api/semantic-models/:id/domains` | `semantic_models:write` | The whole wanted state in one validated write; `If-Match` model version required |
 | POST | `/api/semantic-models/:id/domains/suggest` | `semantic_models:generate` | Suggests with the `domains` model and writes nothing; 10 per user per minute |
 
-Errors: 404 unknown model; 428 `PRECONDITION_REQUIRED` (no `If-Match` on `PUT`); 409 `MODEL_VERSION_STALE`, `MODEL_EMPTY` (no document, `PUT` and `suggest`), `LLM_NOT_CONFIGURED` (`suggest`); 422 `DOMAINS_INVALID` with `problems` (`[{ pointer, message }]`) or `OSSIE_SCHEMA_INVALID`; 429 `RATE_LIMITED` with `details.retryAfterSeconds` (`suggest`); 400 for a bad body.
+The suggestion call reads the model's saved generation context, first in its prompt.
+
+Errors: 404 unknown model; 428 `PRECONDITION_REQUIRED` (no `If-Match` on `PUT`); 409 `MODEL_VERSION_STALE`, `MODEL_EMPTY` (no document, `PUT` and `suggest`), `LLM_NOT_CONFIGURED` (`suggest`); 422 `CONTEXT_EXCEEDS_MODEL_WINDOW` (`suggest`); 422 `DOMAINS_INVALID` with `problems` (`[{ pointer, message }]`) or `OSSIE_SCHEMA_INVALID`; 429 `RATE_LIMITED` with `details.retryAfterSeconds` (`suggest`); 400 for a bad body.
 
 `PUT` replaces the whole state: a domain of the model that the body does not list is removed (its datasets become unassigned unless the body reassigns them, which is how two domains merge), and `previousName` renames a domain (its datasets follow). A dataset the body does not list keeps its domain. A new domain gets origin `user` and status `edited`, or, sent with `origin: "ai"` (a suggestion the user applies), origin `ai` and status `accepted`; no other origin is accepted from a client, and the origin of an existing domain cannot be changed (422 `DOMAINS_INVALID`). A changed domain becomes `edited`; `status: "accepted"` accepts an unchanged `suggested` domain. An assignment may carry a `reason` (trimmed, at most 200 characters, `MAX_DOMAIN_REASON`, longer is a 422 problem): when it sets a domain the reason is stored as `domain_reason`; without one, a moved dataset keeps no reason. A body that changes nothing writes nothing and keeps the version. A write bumps `modelVersion` and re-checks the document against the Ossie schema (a document that was valid must stay valid), but it changes no element row and no ontology hash.
 
@@ -649,7 +655,7 @@ POST /api/semantic-models/runs
 **Side Effects:**
 - Creates `SemanticModelRun` record with status "pending"
 - Agent execution happens asynchronously via SSE streaming endpoint
-- The model the run creates stores the run's `instructions` as its generation context (SMS.1, see [Generation context](#generation-context-sms1))
+- The model the run creates stores the run's context (`contextParts`, `context` or `instructions`) as its generation context (see [Generation context](#generation-context-sms1))
 
 ---
 
@@ -946,7 +952,7 @@ POST /api/semantic-models/runs/:runId/stream
 | `text` | `{ content }` | Step description or LLM-generated text |
 | `token_update` | `{ tokensUsed: { prompt, completion, total } }` | Cumulative token usage update |
 | `run_complete` | `{ semanticModelId, tokensUsed, failedTables, report, duration }` | Agent execution completed (with or without warnings); `failedTables` lists table names, `report` is the run report |
-| `run_error` | `{ message, report? }` | Agent execution failed; `report` (outcome `failed`) is present when the generated model failed validation and was not saved |
+| `run_error` | `{ message, report?, code?, details? }` | Agent execution failed; `report` (outcome `failed`) is present when the generated model failed validation and was not saved; `code` `CONTEXT_EXCEEDS_MODEL_WINDOW` with `details` when the context does not fit the model (see [Context size and the model window](#context-size-and-the-model-window)) |
 | `run_cancelled` | `{ message }` | The run was cancelled (SMQ.14); no model was saved |
 
 **Error Responses:**
@@ -1455,7 +1461,7 @@ These two nodes replace `discover_and_generate`. Design: `docs/research/semantic
 Metrics are no longer produced by `describe_datasets` or `generate_relationships`. Two nodes run after `prove_relationships` (SMQ.7), before `assemble_model`, so they see only the relationships that were kept: `no_join_path` uses only proven (or, with the proof off, `not_checked`) relationships. Design: `docs/research/semantic-model-quality.md` section 5.
 
 **propose_metrics** (`agent/nodes/propose-metrics.ts`, `agent/prompts/propose-metrics-prompt.ts`, `agent/metrics/propose-metrics-output.ts`; phase `metrics`):
-- One structured-output call per model, over the described datasets, their relationships and the profile evidence. A model above about 30k prompt tokens is split per connected group of datasets (one call per group).
+- One structured-output call per model, over the described datasets, their relationships and the profile evidence. A prompt above about 30k estimated tokens, the generation context not counted, is split per connected group of datasets (one call per group).
 - At most `semanticModel.metrics.maxPerModel` metrics (default 15; 0 turns proposing off; excess entries are counted as `truncated`). Zero metrics is a valid answer.
 - The prompt names the source engine (from the connection's `dbType`, `agent/metrics/warehouse-engine.ts`; data lakes are DuckDB), asks for SQL that it runs, and forbids `FILTER (WHERE ...)`; a condition goes inside the aggregate as `CASE WHEN` (#563).
 - Each metric carries a name, a description, an expression and a business question, stored in `ai_context.examples`. Entries without a usable name, expression or question are dropped and counted. Names are made snake_case and unique.
@@ -1630,7 +1636,7 @@ Evidence on the fixture: all 18 gold relationships passed and the planted wrong 
 
 **Deterministic checks** (`agent/verify/verify-findings.ts`, no model call): a dataset or field with no description (`missing_description`); a field description that only repeats its name (`description_repeats_name`); two datasets with the same description (`duplicate_description`); a time field whose profile shows no date (`time_without_date`); a dataset with no key and no unique column (`no_key`); a dataset connected to no relationship (`isolated_dataset`, reported only, never repaired). Without a profile the check is `inconclusive` (counted in `inconclusiveChecks`), never passed.
 
-**Reviewer call:** one structured-output call over the model; findings the model returns for an element key that is not in the document are dropped and counted (`droppedFindings`); entries that do not fit the schema are counted (`invalidFindings`). Above `semanticModel.verifier.tokenBudget` the call is made once per connected group of datasets; if a group is still over budget the review is skipped (`model_too_large`). A provider error is `review_error`; a malformed answer is `invalid_response`. With `semanticModel.verifier.enabled` off only the structural and Ossie checks run and the review is recorded as `verifier_disabled`.
+**Reviewer call:** one structured-output call over the model; findings the model returns for an element key that is not in the document are dropped and counted (`droppedFindings`); entries that do not fit the schema are counted (`invalidFindings`). Above `semanticModel.verifier.tokenBudget` (the generation context not counted) the call is made once per connected group of datasets; if a group is still over budget the review is skipped (`model_too_large`). A provider error is `review_error`; a malformed answer is `invalid_response`. With `semanticModel.verifier.enabled` off only the structural and Ossie checks run and the review is recorded as `verifier_disabled`.
 
 **Routing** (`routeAfterVerify`): fatal or no model, `fail_run`; first pass with at least one open finding that is repairable (element kind dataset, field or metric, a suggested fix, not informational), `repair_model`; otherwise `persist_model`.
 
@@ -2255,7 +2261,7 @@ The table is split at the first dot and matched ignoring letter case. `fragment`
 
 `POST /api/semantic-models/:id/elements/draft` (`semantic_models:write`) asks the AI to draft the descriptive content of a dataset, a relationship or a metric, for a new or a stored element. A draft only fills the editor's form. The route never writes the model or an element and runs no warehouse statement: the client checks a draft with `elements/check`, and a person saves it. Design: [semantic-model-authoring.md](../research/semantic-model-authoring.md), sections 5.6 and 7.
 
-Body (strict; members that do not apply may be absent or null): `{ kind: dataset|relationship|metric, fragment?, elementId?, request? (≤ 1,000), from?, to?, dataset?, datasetFragment?, exclude? (≤ 200 relationship fragments already in the editor), mode?: grounded|creative (default grounded), context? (≤ 8,000) }`. `fragment` is the form state and may be partial; without it the stored fragment of `elementId` is read. `context` replaces the saved generation context for this request only (`""` means none; `contextUsed` is `override`, `model` or `none`).
+Body (strict; members that do not apply may be absent or null): `{ kind: dataset|relationship|metric, fragment?, elementId?, request? (≤ 1,000), from?, to?, dataset?, datasetFragment?, exclude? (≤ 200 relationship fragments already in the editor), mode?: grounded|creative (default grounded), context? (any length) }`. `fragment` is the form state and may be partial; without it the stored fragment of `elementId` is read. `context` replaces the saved generation context for this request only (`""` means none; `contextUsed` is `override`, `model` or `none`).
 
 - **Required.** A dataset needs `fragment` or `elementId`; a fragment needs a name, and every field a name. A new metric needs `request`. A new relationship needs `from`, `to`, `dataset` or `datasetFragment`.
 - **200** `{ drafts: [{ fragment, reason }], dropped: [{ what, reason }], contextUsed, traceId }`. `fragment` is Ossie 0.1.1.
@@ -2277,6 +2283,8 @@ Body (strict; members that do not apply may be absent or null): `{ kind: dataset
 | 404 `DATASET_NOT_FOUND` | A relationship or metric request names a dataset the model (with `datasetFragment`) lacks |
 | 409 `ELEMENT_NOT_IN_MODEL` | `elementId` is not in the document (rejected) and no `fragment` is sent |
 | 409 `MODEL_EMPTY`, `LLM_NOT_CONFIGURED` | No stored document; no LLM provider |
+| 413 `PAYLOAD_TOO_LARGE` | Body over the 20 MB transport limit |
+| 422 `CONTEXT_EXCEEDS_MODEL_WINDOW` | The context does not fit the model |
 | 429 `TOO_MANY_REQUESTS` | Over 20 per user per minute (`details.retryAfterSeconds`; in memory, per API process) |
 | 502 `DRAFT_FAILED` | The model call failed (a dataset: every call failed) |
 | 502 `DRAFT_INVALID_RESPONSE` | The answer could not be read (a dataset: no batch could be read) |
@@ -2346,20 +2354,96 @@ The record stays as written. What was built differs in these points:
 
 ## Generation context (SMS.1)
 
-Each semantic model can hold a **generation context**: text written by a person (business definitions, naming rules, what to ignore) that every AI run on the model reads. It is read in the same prompt block as the run instructions ("Instructions from the user" in describe, "Business Context" in relationships, "Business context from the user" in metrics, and the verifier's instructions block), context first, then the run's one-off instructions, separated by a blank line (`context/generation-context.ts`, `effectiveRunInstructions`). With no context the prompts are byte-identical to before. The Data Agent never reads it.
+Each semantic model can hold a **generation context**: text written by a person (business definitions, naming rules, what to ignore) that every AI step on the model reads, whole. The Data Agent never reads it.
 
-- **Created by the wizard.** A model created by `POST /api/semantic-models/runs` stores the run's `instructions` (trimmed) as its context, with the run's user as author (`persist_model`).
+### Parts
+
+The context is an ordered list of parts in `semantic_model_context_parts` (cascade with the model; positions are unique per model).
+
+| Field | Notes |
+|---|---|
+| `kind` | `text` or `file` |
+| `title` | The file name, or empty; at most 500 characters |
+| `text` | No length limit; stored as sent, not trimmed and never cut. A part with only white space is left out |
+| `addedBy`, `addedAt` | Set by the server. A part sent again with its `id` keeps both |
+
+A `file` part holds the text of a file; no file is stored.
+
+**Joined text** (`context/context-parts.ts`, `joinContextParts`): the parts in order, separated by a blank line. A `file` part is preceded by the line `### File: <title>`. One text part joins to exactly its own text. `semantic_models.generation_context` keeps the joined text for one release.
+
+A context given as one text (`{ context }`) is one untitled `text` part. Text with a NUL character or half of a surrogate pair cannot be stored and is refused with 400.
+
+- **Created by the wizard.** `POST /api/semantic-models/runs` takes at most one of `contextParts`, `context` and `instructions` (the older name). The run keeps the joined text in `instructions` and the parts in `context_parts`; `persist_model` stores the parts on the new model, with the run's user as their author.
 - **Read and edited** through `GET` and `PUT /api/semantic-models/:id/context`:
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
-| GET | `/api/semantic-models/:id/context` | `semantic_models:read` | 200 `{ semanticModelId, context, length, createdBy: { id, name } \| null, updatedBy: { id, name } \| null, updatedAt, modelVersion }`; 404 unknown model |
-| PUT | `/api/semantic-models/:id/context` | `semantic_models:write` | Body `{ context }` (string, at most 8,000 characters, trimmed; an empty string clears it to null). `If-Match: <modelVersion>` required: 428 absent, 409 `MODEL_VERSION_STALE`, 400 unreadable. 200 the same shape plus `changed` |
+| GET | `/api/semantic-models/:id/context` | `semantic_models:read` | 200 `{ semanticModelId, context (the joined text, or null), parts: [{ id, kind, title, text, addedBy: { id, name } \| null, addedAt }], length, createdBy: { id, name } \| null, updatedBy: { id, name } \| null, updatedAt, modelVersion }`; 404 unknown model |
+| PUT | `/api/semantic-models/:id/context` | `semantic_models:write` | Body `{ parts: [{ id?, kind, title, text }] }` (the whole list, in order) or `{ context }`, not both; `[]` or `""` clears. `If-Match: <modelVersion>` required: 428 absent, 409 `MODEL_VERSION_STALE`. 200 the same shape plus `changed` |
 
-- **Model version.** A change of the context raises `modelVersion`, like every other `If-Match` guarded write of the model: the version is the model's one concurrency token, so two people editing the context cannot overwrite each other. Saving the text already stored changes nothing (`changed: false`, same version, no audit).
-- **Audit and logs.** Audited `semantic_model.context_updated` with `{ semanticModelId, source: context_route | regeneration_run, length, previousLength, cleared, modelVersion }`. The text is never logged or audited. `GET /api/semantic-models` and `GET /api/semantic-models/:id` carry only `hasGenerationContext`.
+- **Model version.** A change of the context raises `modelVersion`, like every other `If-Match` guarded write of the model, so two people editing the context cannot overwrite each other. Nothing changes (`changed: false`, same version, no audit) when the parts sent have the same kinds, titles and texts in the same order, or when `{ context }` equals the joined text already stored. Any other `{ context }` replaces all parts with one.
+- **Audit and logs.** Audited `semantic_model.context_updated` with `{ semanticModelId, source: context_route | regeneration_run, parts, length, previousLength, cleared, modelVersion, runId? }`. The run create audit holds the number of parts and the length. The text is never logged or audited. `GET /api/semantic-models` and `GET /api/semantic-models/:id` carry only `hasGenerationContext`.
 - **Regeneration** reads the saved context unless the request overrides it; see `contextMode` under [Starting a run](#starting-a-run).
-- Code: `apps/api/src/semantic-models/context/` (`generation-context.ts`, `generation-context.service.ts`, `generation-context.controller.ts`); tests `context/__tests__/` and `apps/api/test/semantic-model-context.integration.spec.ts`.
+
+### Transport limit
+
+The context has no length limit. The request body of the routes that carry one is at most 20 MB (a transport limit; other JSON routes keep 1 MB). A larger body is 413 `PAYLOAD_TOO_LARGE`. The routes, all `POST` unless said:
+
+- `/api/semantic-models/runs`
+- `/api/semantic-models/context/measure`
+- `PUT /api/semantic-models/:id/context`
+- `/api/semantic-models/:id/runs`
+- `/api/semantic-models/:id/elements/draft`
+- `/api/semantic-models/:id/elements/:elementId/suggestions`
+- `/api/semantic-models/:id/suggestions/synonyms`
+
+Each is marked `@AcceptsLargeBody()` (`common/body-limit/`) and listed in `infra/nginx/nginx.conf`. A proxy in front of the stack must allow the same size.
+
+### Every AI step reads it
+
+Describe, relationships, metrics (and the metric formula repair), verifier, repair, domains, suggestions and drafts all get the whole context. It is the first block of the prompt, under `## Instructions and Business Context from the user`, followed by `## Task` (`context/context-block.ts`). Without a context the prompt has no such block. A generation run's text is the context, then its one-off `instructions` if any (`effectiveRunInstructions`).
+
+The token budgets that split a prompt (metrics, verifier) and that trim the datasets of a draft do not count the context.
+
+**Prompt caching.** The context comes first so a provider can cache it.
+
+| Provider | Behaviour |
+|---|---|
+| Anthropic | The block is marked for the cache (`cache_control: ephemeral`) when it has at least 2,048 characters and more calls with it are expected: describe with several tables or batches, split metrics and verifier calls, suggestions and drafts. With several tables, describe lets the first table finish before the others start |
+| OpenAI | Caches a repeated prefix by itself; nothing is marked |
+| Others | Plain text; nothing is marked |
+
+A run records `cachedTokens`, the prompt tokens the provider reports as read from its cache (part of `promptTokens`; null when it reports none).
+
+### Context size and the model window
+
+Knecta never cuts the context. When it does not fit, the step fails with `CONTEXT_EXCEEDS_MODEL_WINDOW` (422 on a request; `run_error` with `code` and `details` on a run). `details`: `{ phase, model, contextTokens, promptTokens, modelWindowTokens, refusedByProvider }`. Tokens are an estimate, characters divided by 4 (Knecta ships no tokenizer).
+
+**Windows** are listed in `llm/model-windows.ts`, only for models of the Anthropic API (200,000 or 1,000,000 tokens) and the OpenAI API (128,000 to 1,050,000 tokens), by name, with or without a snapshot date. Every other model, including any Azure OpenAI, Snowflake Cortex or Databricks deployment, has an unknown window. An unknown window is never checked or blocked in advance.
+
+**When a generation run is checked** (only against known windows):
+
+1. Before the tables are read: the context alone, against the model of each phase that is on.
+2. After profiling, before the first model call: context plus prompt. The describe prompts are exact. The relationships, domains, metrics and verifier prompts are built from names and types, so their size is a lower bound.
+3. At every call: context plus the prompt as sent.
+
+A later phase can therefore still fail after earlier calls have run. Suggestions, drafts and domain suggestions are checked at their call. A prompt that is over the window without the context is not reported as a context error.
+
+With an unknown window, or when the estimate was too low, a provider's refusal for size becomes the same error with `refusedByProvider: true` (when the context is at least a tenth of the prompt).
+
+### Measure
+
+`POST /api/semantic-models/context/measure` (`semantic_models:read`; stores nothing, calls no model, not audited). Body `{ parts }` or `{ text }`, with `provider?` (default: the default provider), `tables?` and `columns?` (of the run to be started). 200 `{ characters, tokensEstimate, estimateMethod: "characters_per_4", modelWindowTokens, share, fitsOneCall, perRunCalls, perRunTokensEstimate }`.
+
+- `modelWindowTokens` is the smallest known window among the models of the phases that are on. `share` is the context's part of it. Both are null when no window is known.
+- `fitsOneCall` compares the context alone with that window. It is null when no window is known, or when it fits the known ones and another model's window is unknown.
+- `perRunCalls` (describe calls plus one for each other phase that is on) and `perRunTokensEstimate` (`perRunCalls × tokensEstimate`, the context part only) are answered only with `tables` and `columns`.
+
+### Privacy
+
+The context is never logged or audited: ids, counts and lengths only. LLM traces store the prompts, and so the context; treat them as sensitive.
+
+Code: `apps/api/src/semantic-models/context/` and `agent/context-check.ts`; tests `context/__tests__/` and `apps/api/test/semantic-model-context.integration.spec.ts`.
 
 ## Suggestions (SMS.2)
 
@@ -2367,13 +2451,13 @@ A reviewer can ask the AI for **synonyms** or **description** alternatives for o
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
-| POST | `/api/semantic-models/:id/elements/:elementId/suggestions` | `semantic_models:write` (it spends tokens) | Body `{ target: synonyms\|description, mode?: grounded\|creative (default grounded), context? (≤ 8,000), count? (1-8) }`. 200 `{ suggestions: [{ text, kind: grounded\|creative, reason, conflict?: { kind: dataset\|field\|metric, name, matchedOn: name\|label\|synonym } }], contextUsed: model\|override\|none, traceId }` |
+| POST | `/api/semantic-models/:id/elements/:elementId/suggestions` | `semantic_models:write` (it spends tokens) | Body `{ target: synonyms\|description, mode?: grounded\|creative (default grounded), context? (any length), count? (1-8) }`. 200 `{ suggestions: [{ text, kind: grounded\|creative, reason, conflict?: { kind: dataset\|field\|metric, name, matchedOn: name\|label\|synonym } }], contextUsed: model\|override\|none, traceId }` |
 
 - **Elements and targets.** Datasets, fields and metrics take `synonyms` and `description`; a relationship takes `description` only (the client saves it as `ai_context.instructions`), and synonyms of a relationship are 400 `SUGGESTIONS_NOT_SUPPORTED`. An unknown model or element is 404; an element not in the document (a rejected one) is 409 `ELEMENT_NOT_IN_MODEL`.
 - **Relationship and metric input** (SMA.4). Relationship: its name, the names, display names and descriptions of both datasets, the joined columns with their data types, cardinality and current description. Metric: name, display name, formula, business question, synonyms and description. Both add the context. No sample value is sent for either.
 - **Counts.** Synonyms: at most 8 (default 8, `count` lowers it). Descriptions: 3 alternatives (a larger `count` is capped at 3).
 - **Input, built in code** (`suggestions/suggestion-input.ts`): dataset name, label, source table, description, synonyms, primary key, row estimate and field names; for a field also its name, label, data type, description, synonyms, primary key and time flags, the profile counts stored on its element row (distinct count, empty share, sampled rows, unique, all empty, date format; SMQ.12) and at most `semanticModel.profiling.maxSampleValues` of the sample values already stored in the document (none for a column matching `dataAgent.valueIndex.denyPatterns`), the names of the other fields of its dataset, and the context. **The warehouse is not queried.**
-- **Context.** `context` present: used instead of the saved generation context for this request only (`contextUsed: override`; an empty string means none). Absent: the saved context (`model`), or `none`. Never saved by this route.
+- **Context.** `context` present: used instead of the saved generation context for this request only (`contextUsed: override`; an empty string means none). Absent: the saved context (`model`), or `none`. Never saved by this route. A context that does not fit the model is 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`.
 - **Modes.** `grounded` keeps the describe phase's rule: a suggestion must be supported by the name, a comment or description, the profile, the values or the context, and the reason says which. `creative` adds plausible business terms (`kind: creative`, the reason says they are not shown by the evidence) to the grounded ones, never instead of them: grounded come first and creative ones get the free places, at least half of `count` when the model offers them (`splitCount`).
 - **Code, not the model, decides what is kept** (`suggestions/suggestion-output.ts`): texts are trimmed and cut (100 characters for a synonym, 2,000 for a description); a synonym equal to the raw name, an existing synonym or another suggestion (`synonymKey`: case, spaces, underscores and hyphens ignored) is dropped; a description equal to the current one or another suggestion is dropped; creative items are dropped in grounded mode. The label stays a valid synonym (SMS.5).
 - **Conflicts.** A suggested synonym that another field of the model (same or another dataset) already uses as its name, label or synonym carries `conflict` (for a dataset: another dataset; for a metric: another metric). The web shows it disabled with the reason. The element's own name, label and synonyms are not conflicts.
@@ -2390,7 +2474,7 @@ The Datasets tab offers synonyms for every field that has none, in one review di
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
-| POST | `/api/semantic-models/:id/suggestions/synonyms` | `semantic_models:write` | Body `{ elementIds?: uuid[] (1-200), datasets?: string[] (1-200), mode?: grounded\|creative (default grounded), context? (≤ 8,000), countPerField? (1-8, default 5) }`. 200 `{ items: [{ elementId, dataset, field, suggestions[] }], skipped: [{ elementId?, dataset, field?, reason }], contextUsed, traceIds, truncated, batches, fieldCount }` |
+| POST | `/api/semantic-models/:id/suggestions/synonyms` | `semantic_models:write` | Body `{ elementIds?: uuid[] (1-200), datasets?: string[] (1-200), mode?: grounded\|creative (default grounded), context? (any length), countPerField? (1-8, default 5) }`. 200 `{ items: [{ elementId, dataset, field, suggestions[] }], skipped: [{ elementId?, dataset, field?, reason }], contextUsed, traceIds, truncated, batches, fieldCount }` |
 | POST | `/api/semantic-models/:id/elements/bulk` | `semantic_models:write` | Action `add_synonyms`: `{ action: "add_synonyms", items: [{ elementId, synonyms: string[] }] }` with `If-Match` |
 
 **Suggesting** (`SuggestionsService.suggestSynonymsBulk`):
@@ -2398,7 +2482,7 @@ The Datasets tab offers synonyms for every field that has none, in one review di
 - **Targets.** With `elementIds`: those field elements, whether or not they have synonyms. Without: every field element that is in the model, not rejected and whose synonym list is empty. `datasets` narrows either to fields of those datasets. Ordered as in the document. At most 200 fields (`MAX_BULK_SYNONYM_TARGETS`); when more match, the first 200 are covered and `truncated` is true (the rest are not listed). An older model without element rows gets them first (`ensureRows`), so every item has an `elementId`.
 - **Skipped, not refused.** An unknown id (`not_found`), a dataset, relationship or metric id (`not_a_field`), a rejected or out-of-model field (`not_in_model`) and an unknown dataset name (`dataset_not_found`) are listed in `skipped`; the request goes on. Only a bad body is 400, an unknown model 404, a model with no document 409 `MODEL_EMPTY`.
 - **Batches.** Fields are grouped by dataset and sent in batches of at most min(40, `semanticModel.describe.columnsPerCall`) fields, one `suggestFieldSynonyms`-style call each (same prompt, dedupe and conflict rules as SMS.2; one `llm_traces` row each, purpose `suggest_synonyms_bulk`, ids in `traceIds` in batch order). At most two batches run at a time (`BULK_SYNONYM_CONCURRENCY`).
-- **Failures.** A batch whose call fails or answers outside the schema puts each of its fields in `skipped` with reason `llm_error` or `invalid_response`; the other batches go on and the answer is 200. When every batch fails: 502 `SUGGESTIONS_FAILED` with `details.traceIds` and `details.batches`. No target at all: 200 with empty lists and no model call.
+- **Failures.** A batch whose call fails or answers outside the schema puts each of its fields in `skipped` with reason `llm_error` or `invalid_response`; the other batches go on and the answer is 200. A context that does not fit the model is not a batch failure: the request is 422 `CONTEXT_EXCEEDS_MODEL_WINDOW` and no further batch starts. When every batch fails: 502 `SUGGESTIONS_FAILED` with `details.traceIds` and `details.batches`. No target at all: 200 with empty lists and no model call.
 - **Never writes** the model, an element or the saved context; `context` overrides the saved one for this request only.
 - **Rate limit.** 5 bulk requests per user per minute (`BULK_SUGGESTIONS_RATE_LIMIT`, in memory, per API process), separate from the 30 of the one-element route: a bulk request can run up to five model calls per 200 fields, so counting it as one of the 30 would under-count, and counting each batch would let one dialog exhaust the single-element budget. 429 with `details.retryAfterSeconds`.
 - **Audit.** One `semantic_model.suggestions_requested` entry per request: `{ semanticModelId, target: synonyms, mode, bulk: true, contextUsed, outcome (ok, partial, failed), fieldCount, datasetCount, batches, failedBatches, skippedCount, truncated, count, conflicts, traceIds (at most 20) }`. The batches add no entries of their own (the service's internal batch call does not audit), so one request is one entry. Never a prompt, context, suggestion or sample value; logs hold ids and counts.
@@ -2427,7 +2511,7 @@ A person can regenerate one or more datasets of a stored model, retry the tables
 | `scope` | `datasets` \| `failed_tables` \| `new_tables` | Required |
 | `datasets` | string[] (1-200) | Required for `datasets`: dataset names of the model. Each must name a `schema.table` source |
 | `tables` | string[] (1-200, `schema.table`) | Required for `new_tables` (tables not in the model). Optional for `failed_tables` (default: every outstanding failed table) |
-| `instructions` | string (at most 2000) | Passed to the model calls like a new run's instructions |
+| `instructions` | string (any length) | One-off instructions of this run, read after the context |
 | `includeMetrics` | boolean (default `false`) | Propose and check metrics again; off, `propose_metrics` is skipped with `metrics.answerReason: not_in_scope` |
 
 The scope is stored in the run's `plan` column: `{ kind: "regeneration", scope, datasets, tables, includeMetrics, baseModelVersion }`; `selectedTables` holds the tables. An optional `If-Match: <modelVersion>` is checked (409 `MODEL_VERSION_STALE`). Errors: 404 unknown model; 409 `MODEL_EMPTY` (no document), `RUN_IN_PROGRESS` (`details.runId`: a run of this model is `pending`, `planning` or `executing`), `NO_FAILED_TABLES`, `TABLES_IN_MODEL` (`details.keys`); 400 `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES` (`details.keys`), or a body that fails validation. Audited `semantic_models:run:create` with `{ semanticModelId, scope, datasets, tables, includeMetrics, baseModelVersion }` (counts, not names).
@@ -2437,7 +2521,7 @@ The scope is stored in the run's `plan` column: `{ kind: "regeneration", scope, 
 | Field | Type | Notes |
 |---|---|---|
 | `contextMode` | `model` \| `override` (default `model`) | `model` reads the model's saved generation context; `override` reads `context` for this run only |
-| `context` | string (at most 8,000) | Required with `override` (an empty string runs without a context); refused with `model` |
+| `context` | string (any length) | Required with `override` (an empty string runs without a context); refused with `model` |
 | `saveContext` | boolean (default `false`) | Only with `override`: also save `context` as the model's generation context (same write as `PUT /:id/context`: audited `semantic_model.context_updated` with `source: "regeneration_run"`, raises the model version; the plan's `baseModelVersion` is the version after it) |
 
 The run's `instructions` column stores what the run reads: the context, a blank line, then the one-off `instructions` (either may be absent). Without a context it holds the one-off instructions unchanged, so every prompt is byte-identical to a run without the feature. The audit meta of `semantic_models:run:create` adds `contextMode`, `contextLength` and `contextSaved` (never the text).
@@ -2731,7 +2815,7 @@ Every Ossie property of a dataset and its fields, visible and editable through f
 Components in `apps/web/src/components/semantic-models/regeneration/`; API calls in `apps/web/src/services/semanticModelRegeneration.ts`.
 
 - **One flow** (`useRegenerationFlow`), owned by the page: every entry point (Regenerate this dataset, Retry this table, Retry failed tables, Add the new tables, Regenerate the datasets whose columns changed) opens the same confirm dialog.
-- **Confirm dialog** (`RegenerateDialog`; full screen on a phone): what the run covers, and what happens to the review: accepted or edited elements are kept and a different new version waits as a proposal; unedited elements still waiting for review are replaced; rejected elements stay rejected; nothing is deleted (an element no longer generated, or a field whose column is gone, stays flagged). Optional instructions (at most 2,000 characters, counted) and **Propose metrics again** (`includeMetrics`, off by default). For failed tables, each outstanding table with its reason sentence and a checkbox (all ticked). It sends `POST /semantic-models/:id/runs` with `If-Match: <modelVersion>`; a refusal is shown in words by code (`RUN_IN_PROGRESS`, `MODEL_VERSION_STALE`, `NO_FAILED_TABLES`, `TABLES_IN_MODEL`, `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES`, `MODEL_EMPTY`) and the dialog stays open.
+- **Confirm dialog** (`RegenerateDialog`; full screen on a phone): what the run covers, and what happens to the review: accepted or edited elements are kept and a different new version waits as a proposal; unedited elements still waiting for review are replaced; rejected elements stay rejected; nothing is deleted (an element no longer generated, or a field whose column is gone, stays flagged). Optional instructions (no length limit) and **Propose metrics again** (`includeMetrics`, off by default). For failed tables, each outstanding table with its reason sentence and a checkbox (all ticked). It sends `POST /semantic-models/:id/runs` with `If-Match: <modelVersion>`; a refusal is shown in words by code (`RUN_IN_PROGRESS`, `MODEL_VERSION_STALE`, `NO_FAILED_TABLES`, `TABLES_IN_MODEL`, `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES`, `MODEL_EMPTY`) and the dialog stays open.
 - **Run view** (`RegenerationRunDialog`): the existing `AgentLog` streams `POST /semantic-models/runs/:runId/stream` (new optional props `onFinished`, called with `completed`, `error` or `cancelled`, `onViewModel` and `viewModelLabel`; with `onViewModel` it stays on the model page instead of moving to the Run report tab, and a cancelled run says the model was not changed). When the run ends, `GET /semantic-models/runs/:runId` gives the report and its `regeneration` block is shown as `RegenerationSummary`. Closing before the end says the run keeps working on the server; closing reloads the model and the counts.
 - **Merge report** (`RegenerationSummary`): scope and version (`base → new`), counts per outcome (added, replaced, unchanged, new versions to compare, kept rejected, no longer generated, column missing, not regenerated), a "Needs your attention" list for the outcomes that ask for it, renamed datasets, the ontologies now out of date (links), and the element ids of each outcome on demand. The Run report tab renders the same component for a regeneration run.
 - **Schema changes** (`SchemaDriftDialog`, from the header and the Overview card): `GET /semantic-models/:id/drift`. A headline that never says "No changes found" unless `status` is `checked`; `inconclusive` reads "Could not check the database", `partial` says the changes cover only what was read; a **Not checked** list names each schema or table that could not be read with its reason sentence. Then new tables (checkboxes, "Failed in an earlier run" chip, **Add the new tables** → scope `new_tables`), tables no longer in the database, column changes (new, removed, changed type) with **Regenerate** for the datasets they touch (scope `datasets`), and the count of computed fields not compared. Add and Regenerate need `semantic_models:generate`.
@@ -2751,7 +2835,8 @@ How a reviewer uses these is in [docs/guides/SEMANTIC-MODEL-REVIEW.md](../guides
 
 - **Suggest** (`SuggestButton`, `SuggestionPanel`): next to Description and Synonyms in the field panel (hidden when read-only), in the dataset editor for a stored dataset and in the metric editor for a stored metric. It asks at once, and again on **Again** or a change of Grounded/Creative or context. Synonyms: one checkbox each, none ticked at first; a conflict or a synonym already in the form is disabled. Descriptions: three cards, the chosen one editable (2,000 characters). The result only fills the form; the form's Save writes the model (`PATCH`, or `PUT elements/:elementId` from the dataset and metric editors; the element is marked edited, its review status unchanged). Bottom sheet on a phone.
 - **Context** (`ContextButton`, `GenerationContextDialog`): in the model header (`ModelContextButton`), the suggestion panel, the regenerate dialog and the bulk dialog. In the header it reads the saved text, its authors and count, and **Edit** saves with `PUT .../context` and `If-Match`. In a request it offers **Use for this request only** or **Save as the model's context**: suggestions save at once, a regeneration sends `contextMode: override`, `context` and `saveContext` with the run. A copper dot marks an override. A context write raises the model version without reloading the document, so unsaved form edits are kept (`modelContextInfo.tsx`).
-- **Wizard**: the last step has **Generation context (optional)** (at most 2,000 characters), sent as the run's `instructions` and stored as the model's context.
+- **Wizard**: the last step has **Generation context (optional)**, with no length limit, sent as the run's `instructions` and stored as the model's context. The web does not add files and does not call `measure`; a 413 or `CONTEXT_EXCEEDS_MODEL_WINDOW` answer is shown in words.
+- **Several parts**: a context with more than one part, a file or a title is shown joined. The model's Context dialog shows it read-only and does not offer **Save as the model's context**; a request can still change the text for that request.
 - **Regenerate dialog**: one line names the context the run reads (`contextSummary`), next to the Context button.
 - **Bulk synonyms** (`DatasetsReviewTab` banner, `BulkSynonymsDialog`): with write access, a banner counts the fields with no synonym from the model document (`review/synonymCoverage.ts`; **Hide for now** lasts for the visit). Grounded suggestions start ticked, creative ones unticked; choices are kept when asking again. **Save N synonyms** sends one `add_synonyms` request (at most 10 per field). Full screen on a phone.
 - **Accept all** (`AcceptAllDialog`): **Accept all (N)** above the dataset list and **Accept all in this dataset (N)** on a dataset, both asking for unsaved changes first. The dialog shows the counts of a `dryRun`, with **Include elements whose checks failed** off by default, then applies with `If-Match`. It covers datasets and fields only.
