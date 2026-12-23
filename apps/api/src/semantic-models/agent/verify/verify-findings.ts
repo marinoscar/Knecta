@@ -138,7 +138,8 @@ export function normaliseText(s: unknown): string {
     .trim();
 }
 
-function schemaTable(source: unknown): string {
+/** `schema.table` of a dataset source, lower case and unquoted: the key a table profile is found by. */
+export function schemaTable(source: unknown): string {
   return lc(source)
     .split('.')
     .map((p) => p.replace(/^"|"$/g, ''))

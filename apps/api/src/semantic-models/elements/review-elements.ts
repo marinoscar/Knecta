@@ -48,6 +48,7 @@ export function withReviewFindings(
         applied: repair.status === 'applied',
         fields: repair.fields,
         ...(repair.reason ? { reason: repair.reason } : {}),
+        ...(repair.notAppliedFields?.length ? { notAppliedFields: repair.notAppliedFields } : {}),
       };
     }
     const open = list.find((f) => f.status === 'open' && !f.informational);

@@ -2,7 +2,8 @@
  * `repair_model` (SMQ.9, #317): at most one pass, after the first
  * `verify_model` raised open findings with a suggested fix. One structured
  * call (phase `repair`) proposes edits; code applies them (`applyRepairEdits`):
- * only description, label, synonyms, instructions and `is_time`, each edit
+ * only description, label, synonyms, instructions and `is_time` (only when it
+ * agrees with the column's data type or detected date format, #511), each edit
  * checked against the structural validator and the Ossie schema, keys,
  * relationships and metric expressions never changed. An edit that is not
  * applied leaves its finding open. Every outcome is recorded (`repairs` on the
@@ -95,7 +96,7 @@ export function createRepairModelNode(
         total: tokensUsed.total + usage.total,
       };
       if (candidate == null) throw Object.assign(new Error('invalid repair answer'), { name: 'InvalidResponse' });
-      const result = applyRepairEdits(doc, candidate, index, targets);
+      const result = applyRepairEdits(doc, candidate, index, targets, state.tableProfiles ?? []);
       const records = [...result.records, ...overLimit];
       semanticModel = result.document;
       updated = markRepaired(findings, records);
