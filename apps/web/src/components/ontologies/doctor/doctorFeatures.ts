@@ -1,8 +1,5 @@
 import type { DoctorFindingCode } from '../../../services/ontologyDoctor';
 
-/** The full examination (OD.10, #578). Set to `true` when the API accepts `tier: "full"`. */
-export const FULL_EXAMINATION_AVAILABLE: boolean = false;
-
 const FULL_EXAMINATION_CODES: ReadonlySet<DoctorFindingCode> = new Set<DoctorFindingCode>([
   'relationship_proof_failed',
   'relationship_orphan_rows',

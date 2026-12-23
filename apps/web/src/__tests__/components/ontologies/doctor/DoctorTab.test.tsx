@@ -310,10 +310,49 @@ describe('Doctor tab: states', () => {
     expect(await screen.findByText('A check-up of this ontology is already running.')).toBeInTheDocument();
   });
 
-  it('keeps Full examination disabled until it exists', async () => {
-    renderTab();
-    expect(within(await verdict()).getByRole('button', { name: 'Full examination' })).toBeDisabled();
+  it('asks before a full examination, and starts it only when confirmed', async () => {
+    const { user } = renderTab();
+    const button = within(await verdict()).getByRole('button', { name: 'Full examination' });
+    expect(button).toHaveAccessibleDescription(/uses its compute and can take several minutes/);
+    await user.click(button);
+    const dialog = await screen.findByRole('dialog', { name: 'Run a full examination?' });
+    expect(dialog).toHaveTextContent('Runs read-only queries on your warehouse and uses its compute.');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(posted).toEqual([]);
+    await user.click(button);
+    await user.click(await screen.findByRole('button', { name: 'Run examination' }));
+    await waitFor(() => expect(posted).toEqual([{ tier: 'full' }]));
   });
+
+  it('asks too when a treatment starts it, and dates a finding kept from the last one', async () => {
+    serveFindings([
+      finding({
+        id: 'p', code: 'relationship_proof_inconclusive', severity: 'inconclusive', layer: 'semantic_model', subject: { kind: 'relationship', key: 'orders_to_customers' },
+        carriedFromRunId: null, carriedFromCheckedAt: '2026-12-13T12:00:00Z', treatment: { action: 'rerun_checkup', params: {}, alternatives: [] },
+      }),
+    ]);
+    const { user } = renderTab();
+    const card = await screen.findByRole('article');
+    expect(card).toHaveTextContent(/Found by the full examination on .*13/);
+    await user.click(within(card).getByRole('button', { name: 'Run full examination' }));
+    expect(posted).toEqual([]);
+    await user.click(await screen.findByRole('button', { name: 'Run examination' }));
+    await waitFor(() => expect(posted).toEqual([{ tier: 'full' }]));
+  });
+
+  it('counts the items of a full stage once their number is known', async () => {
+    const live = (done: number, total: number) => ({ runId: 'run-2', tier: 'full' as const, trigger: 'manual' as const, status: 'running' as const, progress: { stage: 'proving_relationships', done, total }, startedAt: null });
+    state = overview({ live: live(0, 0) });
+    renderTab();
+    const progress = await screen.findByRole('region', { name: 'Check-up in progress' });
+    expect(progress).toHaveTextContent('The full examination is running');
+    expect(progress).not.toHaveTextContent(/\d of \d/);
+    expect(within(progress).getByRole('progressbar')).not.toHaveAttribute('aria-valuenow');
+    state = overview({ live: live(12, 40) });
+    await waitFor(() => expect(progress).toHaveTextContent('12 of 40 relationships'), { timeout: 5000 });
+    expect(within(progress).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '30');
+  }, 10_000);
 });
 
 describe('Doctor tab: permissions', () => {

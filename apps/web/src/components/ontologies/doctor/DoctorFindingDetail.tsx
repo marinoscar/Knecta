@@ -90,7 +90,7 @@ function Header({ finding, title }: { finding: DoctorFindingDetailResponse; titl
           {findingText(finding).sentence}
         </Typography>
       )}
-      {finding.carriedFromRunId && finding.carriedFromCheckedAt && (
+      {finding.carriedFromCheckedAt && (
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
           Found by the full examination on {formatDay(finding.carriedFromCheckedAt)}.
         </Typography>
