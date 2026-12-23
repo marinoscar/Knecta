@@ -141,7 +141,9 @@ The **Schedule** section has four switches for each ontology:
 | Quick check-up after a model edit, an import or a rebuild | On | Right after the change |
 | Email administrators when a breaking finding appears | Off | After a scheduled or automatic check-up (see [Limits](#limits-to-know)) |
 
-Times are shown in your time zone, with UTC in brackets. An automatic check-up after a change is skipped while another runs, or if one started that way in the last 5 minutes; the next scheduled one covers it. Ontologies that belong to a benchmark are not checked automatically.
+Times are shown in your time zone, with UTC in brackets. Edits made within 5 minutes of an automatic check-up do not start another one: the next scheduled check-up covers them. A rebuild does start one, after a running check-up has ended, unless another rebuild started one in the last 5 minutes.
+
+If you edit the model after a full examination found a breaking or degraded problem, the ontology stays at "Needs attention" until the next full examination, because only that examination can confirm the problem is gone. Ontologies that belong to a benchmark are not checked automatically.
 
 <p align="center">
   <img src="../ux/screenshots/web-ontology-doctor-schedule-desktop-dark.png" alt="Schedule with four switches for check-ups and email" width="80%">
