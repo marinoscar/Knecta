@@ -99,3 +99,75 @@ describe('a change reaches the Doctor as an event only (architecture)', () => {
     ).toEqual(['ontologies/ontologies.service.ts', 'semantic-models/elements/x.service.ts', 'semantic-models/x.module.ts', 'ontologies/other.ts']);
   });
 });
+
+/**
+ * #614: a change that is not announced gets no check-up until the next
+ * scheduled one. So every file under semantic-models/ that raises
+ * `modelVersion` also announces the change.
+ */
+const RAISES: readonly RegExp[] = [
+  /\bmodelVersion\s*:\s*\{\s*increment\b/g,
+  // `data.modelVersion = (…) + 1`
+  /\.modelVersion\s*=(?!=)[^;\n]*\+\s*1\b/g,
+  // `const newVersion = existing.modelVersion + 1`, written as `modelVersion: newVersion`
+  /\bnewVersion\s*=\s*[\w.]*modelVersion\s*\+\s*1\b/g,
+  /\bmodelVersion\s*:\s*[^,;\n{}]*modelVersion\b[^,;\n{}]*\+\s*1\b/g,
+];
+const ANNOUNCES = /(?<!function )\bannounceModelChange\(/g;
+/** Announced by a callback, which `agent/agent.service.ts` passes (checked below). */
+const ANNOUNCED_ELSEWHERE: readonly string[] = ['semantic-models/regeneration/persist-regeneration.ts'];
+
+const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\/|(?<![:'"`])\/\/.*$/gm, '');
+
+function writers(list: SourceFile[]) {
+  return list
+    .map((f) => ({
+      path: f.path,
+      raises: RAISES.reduce((n, pattern) => n + (code(f.text).match(pattern)?.length ?? 0), 0),
+      announces: code(f.text).match(ANNOUNCES)?.length ?? 0,
+    }))
+    .filter((f) => f.raises > 0)
+    .sort((a, b) => a.path.localeCompare(b.path));
+}
+
+const silent = (list: SourceFile[]) => writers(list).filter((f) => f.announces === 0).map((f) => f.path);
+
+describe('a change of a semantic model is announced (architecture)', () => {
+  it('every file that raises modelVersion announces it, with one documented exception', () => {
+    expect(silent(files)).toEqual(ANNOUNCED_ELSEWHERE);
+  });
+
+  it('pins the writes and announcements of each file, so that a new writer in a file that announces is looked at', () => {
+    // A new row or number: check that the new write is announced after its commit, then update it
+    const table = Object.fromEntries(writers(files).map((f) => [f.path.replace('semantic-models/', ''), [f.raises, f.announces]]));
+    expect(table).toEqual({
+      'context/generation-context.service.ts': [1, 1],
+      'domains/semantic-model-domains.service.ts': [1, 1],
+      'elements/field-remap.service.ts': [1, 1],
+      'elements/metric-recheck.service.ts': [1, 1],
+      'elements/relationship-recheck.service.ts': [1, 1],
+      // Four writes, one of them a helper that two methods use
+      'elements/semantic-model-elements.service.ts': [4, 5],
+      'interchange/semantic-model-interchange.service.ts': [1, 1],
+      'regeneration/persist-regeneration.ts': [1, 0],
+      'semantic-models.service.ts': [2, 1],
+    });
+  });
+
+  it('a regeneration announces its merge through the callback of the agent service', () => {
+    const text = (path: string) => code(files.find((f) => f.path === `semantic-models/${path}`)!.text);
+    expect(text('agent/agent.service.ts')).toMatch(/buildAgentGraph\([\s\S]*?=>\s*announceModelChange\(this\.events, semanticModelId, userId\)/);
+    expect(text('agent/graph.ts')).toMatch(/createRegenerationPersistNode\(prisma, onModelMerged\)/);
+    expect(text('regeneration/persist-regeneration.ts')).toMatch(/\bonMerged\?\.\(modelId\)/);
+  });
+
+  it.each([
+    ['an increment', 'data: { modelVersion: { increment: 1 } }'],
+    ['a version set on the data', 'data.modelVersion = (existing.modelVersion || 1) + 1;'],
+    ['a new version', 'const newVersion = existing.modelVersion + 1;'],
+    ['a sum in the data', 'data: { modelVersion: row.modelVersion + 1 }'],
+  ])('finds a writer that forgot to announce: %s (self-test)', (_name, text) => {
+    const planted = { path: 'semantic-models/new/x.service.ts', text: `// announceModelChange(a)\n${text}` };
+    expect(silent([...files, planted])).toEqual([...ANNOUNCED_ELSEWHERE, planted.path].sort());
+  });
+});

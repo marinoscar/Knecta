@@ -256,6 +256,20 @@ describeDoctorPg('Remap a field on PostgreSQL (integration, OD.16)', () => {
     expect(((await stored()).model as any).semantic_model[0].relationships[0].to_columns).toEqual(['region_code']);
   });
 
+  it('announces an applied remap when the new version is readable, and a dry run not at all (#614)', async () => {
+    const seen: Promise<unknown>[] = [];
+    const events = { emit: jest.fn(() => (seen.push(stored().then((m) => m.modelVersion)), true)) };
+    const announcing = new FieldRemapService(prisma as unknown as PrismaService, discovery, elements, events as never);
+    const target = await row('field', 'regions.region_code');
+
+    await announcing.remap(modelId, target.id, { toColumn: 'sales_region', dryRun: true }, undefined, user());
+    expect(events.emit).not.toHaveBeenCalled();
+    await announcing.remap(modelId, target.id, { toColumn: 'sales_region' }, 1, user());
+
+    expect(events.emit.mock.calls).toEqual([['semantic_model.changed', { semanticModelId: modelId, userId }]]);
+    expect(await Promise.all(seen)).toEqual([2]);
+  });
+
   it('two applies on the same version have one winner', async () => {
     const target = await row('field', 'regions.region_code');
 

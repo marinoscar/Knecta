@@ -1,5 +1,7 @@
 /** OD.4 (#572): every finding of the source warehouse layer, on the fixture ontology. */
 import { createHash } from 'crypto';
+import { computeSchemaDrift } from '../../../semantic-models/regeneration/schema-drift';
+import { runModelChecks } from '../checks/model-checks';
 import { runWarehouseChecks } from '../checks/warehouse-checks';
 import type { DependencyInput } from '../dependency-index';
 import type { RawFinding } from '../doctor.types';
@@ -298,5 +300,76 @@ describe('runWarehouseChecks', () => {
     expect(hash(input.model)).toBe(before);
     expect(result.findings.length).toBeGreaterThan(3);
     expect(JSON.stringify(result)).not.toMatch(/Lucía|María|concat|SELECT/);
+  });
+});
+
+describe('column names that need quoting in SQL (#614)', () => {
+  /** As the warehouse writes them; the generator stores each one as it is. */
+  const NAMES = ['Customer Name', 'unit-price', '2024_total'];
+  const FORMS: [string, (column: string) => string][] = [
+    ['as they are', (c) => c],
+    ['in double quotes', (c) => `"${c}"`],
+    ['in backticks', (c) => `\`${c}\``],
+    ['in brackets', (c) => `[${c}]`],
+  ];
+  const withColumns = (write: (column: string) => string) =>
+    doctorFixture((i) => datasetIn(i, 'customers').fields!.push(...NAMES.map((n) => plainField(n, write(n)))));
+
+  /** Both layers and the drift. The warehouse columns are written here, never derived from the model. */
+  async function examine(input: DependencyInput, live: string[], type: (name: string) => string = () => 'text') {
+    const catalog = await readCatalog(
+      input,
+      warehouseOf(input, (w) =>
+        w.tables.set('crm.customers', [
+          column('customer_id', 'integer'),
+          ...['name', 'email', 'region_code'].map((n) => column(n)),
+          ...live.map((n) => column(n, type(n))),
+        ]),
+      ),
+    );
+    const index = indexOf(input);
+    return {
+      warehouse: runWarehouseChecks({ model: input.model, catalog, index, renameSuggestion: true }),
+      model: runModelChecks({ model: input.model, catalog, index, elements: [] }),
+      drift: computeSchemaDrift(input.model, catalog.drift),
+    };
+  }
+
+  it.each(FORMS)('raises nothing on an unchanged catalog, the names written %s', async (_form, write) => {
+    const { warehouse, model, drift } = await examine(withColumns(write), NAMES);
+    expect(warehouse.findings).toEqual([]);
+    expect(warehouse.layer).toEqual({ layer: 'warehouse', status: 'ok', checked: 5 });
+    expect(model.findings).toEqual([]);
+    expect(model.layer.status).toBe('ok');
+    expect(drift).toMatchObject({ removedColumns: [], newColumns: [], changedTypes: [], uncheckedFields: 0 });
+  });
+
+  it.each(FORMS)('finds a removal and a type change, the names written %s', async (_form, write) => {
+    const { warehouse, drift } = await examine(withColumns(write), ['unit-price', '2024_total'], (n) => (n === '2024_total' ? 'integer' : 'text'));
+    expect(lines(warehouse.findings)).toEqual([
+      'column_removed breaking customers.customer name',
+      'column_type_changed breaking customers.2024_total',
+    ]);
+    expect(drift.removedColumns).toEqual([expect.objectContaining({ field: 'customers.Customer Name', column: 'customer name' })]);
+    expect(drift.newColumns).toEqual([]);
+  });
+
+  it('suggests a new name for such a column and never one the model already reads', async () => {
+    const { warehouse } = await examine(withColumns((c) => `"${c}"`), ['Customer Nm', 'unit-price', '2024_total']);
+    expect(lines(warehouse.findings)).toEqual(['column_removed breaking customers.customer name']);
+    expect(warehouse.findings[0].evidence.renameCandidates).toEqual(['Customer Nm']);
+  });
+
+  it.each([
+    ['double quotes', '"Customer Name"'],
+    ['backticks', '`Customer Name`'],
+  ])('still compares the type of a field remapped to such a column, written in %s', async (_form, expression) => {
+    const input = doctorFixture((i) => datasetIn(i, 'customers').fields!.push(plainField('customer_name', expression)));
+    const same = await examine(input, ['Customer Name']);
+    expect([same.warehouse.findings, same.model.findings]).toEqual([[], []]);
+
+    const changed = await examine(input, ['Customer Name'], () => 'integer');
+    expect(lines(changed.warehouse.findings)).toEqual(['column_type_changed breaking customers.customer name']);
+    expect(changed.warehouse.findings[0].evidence).toMatchObject({ fields: ['customers.customer_name'], storedType: 'text', liveType: 'integer' });
   });
 });

@@ -145,6 +145,88 @@ describe('DoctorTriggerService', () => {
     expect(runs.mostInFlight).toBe(1);
   });
 
+  describe('a rebuild (#614)', () => {
+    const tick = () => new Promise((resolve) => setImmediate(resolve));
+    const rebuilt = (service: DoctorTriggerService, ontologyId: string) => service.onOntologyRebuilt({ ontologyId, userId: USER });
+    const rebuildRun = (ontologyId: string) => ({ ontologyId, tier: 'quick', trigger: 'rebuild', userId: USER });
+
+    it('starts after a recent check-up after a model change', async () => {
+      const { store, service, later } = setup();
+      const id = store.addOntology();
+      store.addRun(id, { trigger: 'model_change' });
+      later(1000);
+      await rebuilt(service, id);
+      expect(store.started).toEqual([rebuildRun(id)]);
+    });
+
+    it('is held back by a recent check-up after a rebuild, until the debounce time is over', async () => {
+      const { store, service, later } = setup();
+      const id = store.addOntology();
+      store.addRun(id, { trigger: 'rebuild' });
+      later(TRIGGER_DEBOUNCE_MS - 1);
+      await rebuilt(service, id);
+      expect(store.started).toEqual([]);
+      later(1);
+      await rebuilt(service, id);
+      expect(store.started).toEqual([rebuildRun(id)]);
+    });
+
+    it.each(['model_change', 'rebuild'] as const)('a model change is held back by a recent %s run', async (trigger) => {
+      const { store, service } = setup();
+      const id = store.addOntology();
+      store.addRun(id, { trigger });
+      expect(await service.requestCheckup(id, 'model_change')).toBeNull();
+      expect(store.started).toEqual([]);
+    });
+
+    it('waits for a live run and tries once more when it ends; two waiting rebuilds give one run', async () => {
+      const { store, runs, service } = setup();
+      const id = store.addOntology();
+      const live = store.addRun(id, { trigger: 'model_change', status: 'running' });
+      runs.hold = true;
+      const first = rebuilt(service, id);
+      await tick();
+      const second = rebuilt(service, id);
+      await tick();
+      expect(store.started).toEqual([]);
+      runs.finish();
+      await Promise.all([first, second]);
+      expect(store.started).toEqual([rebuildRun(id)]);
+      expect(runs.waitForIdle.mock.calls).toEqual([[live.id]]);
+    });
+
+    it('decides after the request of an edit made at the same moment', async () => {
+      const { store, service } = setup();
+      const id = store.addOntology();
+      await Promise.all([service.requestCheckup(id, 'model_change', USER), rebuilt(service, id)]);
+      expect(store.started.map((s) => s.trigger)).toEqual(['model_change', 'rebuild']);
+    });
+
+    it('is dropped when another process holds the live run', async () => {
+      const { store, runs, service } = setup();
+      const id = store.addOntology();
+      store.addRun(id, { trigger: 'manual', status: 'running' });
+      // A run of another process: there is nothing to wait for, and it is still live
+      runs.waitForIdle.mockResolvedValue(undefined);
+      await rebuilt(service, id);
+      expect(store.started).toEqual([]);
+      expect(runs.waitForIdle).toHaveBeenCalledTimes(1);
+    });
+
+    it('starts nothing when the module closes while it waits', async () => {
+      const { store, runs, service } = setup();
+      const id = store.addOntology();
+      store.addRun(id, { trigger: 'manual', status: 'running' });
+      runs.hold = true;
+      const done = rebuilt(service, id);
+      await tick();
+      service.onModuleDestroy();
+      runs.finish();
+      await done;
+      expect(store.started).toEqual([]);
+    });
+  });
+
   it('a model change never rejects', async () => {
     const { store, service } = setup();
     store.prisma.ontology.findMany.mockRejectedValueOnce(new Error('SECRET'));

@@ -4,6 +4,7 @@
  * semantic model and element tables are served by an in-memory store so that
  * the services run their real logic. The catalog calls of discovery are stubbed.
  */
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import request from 'supertest';
 import { randomBytes, randomUUID } from 'crypto';
 import { TestContext, createTestApp, closeTestApp } from './helpers/test-app.helper';
@@ -258,6 +259,53 @@ describe('Remap a field (Integration, OD.16)', () => {
       store.models[0].model.semantic_model[0].datasets[1].source = 'orders';
       const res = await remap(user, fieldId(), { toColumn: 'amount_total' }, '1').expect(503);
       expect(res.body.details).toEqual({ reason: 'no_table' });
+    });
+  });
+
+  describe('announcing the change (#614)', () => {
+    let emit: jest.SpyInstance;
+    let committed: number;
+    /** How many transactions had committed at each announcement. */
+    let announcedAfter: number[];
+
+    beforeEach(() => {
+      committed = 0;
+      announcedAfter = [];
+      (context.prismaMock.$transaction as jest.Mock).mockImplementation(async (fn: any) => {
+        const out = await store.$transaction(fn);
+        committed += 1;
+        return out;
+      });
+      // The listeners are not part of this spec
+      emit = jest.spyOn(context.module.get(EventEmitter2), 'emit').mockImplementation(() => {
+        announcedAfter.push(committed);
+        return true;
+      });
+    });
+    afterEach(() => emit.mockRestore());
+
+    const announced = () => emit.mock.calls.filter(([name]) => name === 'semantic_model.changed');
+
+    it('once, after the commit, with the person who applied it', async () => {
+      const user = await contributor();
+      committed = 0;
+      await remap(user, fieldId(), { toColumn: 'amount_total' }, '1').expect(200);
+      expect(announced()).toEqual([['semantic_model.changed', { semanticModelId: MODEL_ID, userId: user.id }]]);
+      expect(announcedAfter).toEqual([1]);
+    });
+
+    it('not on a dry run and not for a stale version', async () => {
+      const user = await contributor();
+      await remap(user, fieldId(), { toColumn: 'amount_total', dryRun: true }).expect(200);
+      await remap(user, fieldId(), { toColumn: 'amount_total' }, '7').expect(409);
+      expect(announced()).toEqual([]);
+    });
+
+    it('not when the transaction fails', async () => {
+      const user = await contributor();
+      (context.prismaMock.$transaction as jest.Mock).mockRejectedValue(new Error('could not commit'));
+      await remap(user, fieldId(), { toColumn: 'amount_total' }, '1').expect(500);
+      expect(announced()).toEqual([]);
     });
   });
 
