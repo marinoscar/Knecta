@@ -52,6 +52,12 @@ export function joinKey(j: RelationshipPromptJoin): string {
   return pairs.sort().join('&');
 }
 
+/** `joinKey` with the direction kept: a proof measures the "from" side against the "to" side. */
+function directedJoinKey(j: RelationshipPromptJoin): string {
+  const pairs = j.fromColumns.map((c, i) => `${norm(c)}=${norm(j.toColumns[i])}`).sort();
+  return [norm(j.from), norm(j.to), ...pairs].join('&');
+}
+
 /** The relationships of the document, without the one being edited. */
 export function otherRelationships(doc: unknown, ownKey: string | null): RelationshipPromptJoin[] {
   const list: unknown[] = definitionOf(doc)?.relationships ?? [];
@@ -206,7 +212,7 @@ export function finalizeRelationshipDrafts(candidate: unknown, ctx: Relationship
     };
     if (text(r.description)) setRelationshipDescription(fragment, text(r.description));
     const current = joinOf(ctx.form);
-    if (current && joinKey(current) === key) {
+    if (current && directedJoinKey(current) === directedJoinKey({ from: from.name, fromColumns, to: to.name, toColumns })) {
       // The same join: where it came from and what was proven about it still hold
       setKnectaValues(fragment, { cardinality: knectaValue(fragment, 'cardinality') ?? r.cardinality });
     } else {
