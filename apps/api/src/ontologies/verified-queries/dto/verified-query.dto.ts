@@ -12,7 +12,8 @@ const sql = z.string().trim().min(1).max(VERIFIED_QUERY_LIMITS.sql);
 const notes = z.string().trim().max(VERIFIED_QUERY_LIMITS.notes);
 /**
  * The connection of the model that the SQL runs on, by its source key: only
- * needed when a table of the SQL could be of several (#648). It is not stored.
+ * needed when a table of the SQL could be of several (#648). It is stored with
+ * the query only when it was needed.
  */
 const sourceKey = z.string().trim().min(1).max(200);
 
@@ -24,7 +25,7 @@ export const createVerifiedQuerySchema = z.object({
   sourceMessageId: z.string().uuid().optional().nullable(),
   /** `active` (default) must pass the read-only validator and the dry run. */
   status: z.enum(VERIFIED_QUERY_STATUSES).optional(),
-  sourceKey: sourceKey.optional(),
+  sourceKey: sourceKey.optional().nullable(),
 });
 
 export const updateVerifiedQuerySchema = z
@@ -33,9 +34,10 @@ export const updateVerifiedQuerySchema = z
     sql: sql.optional(),
     notes: notes.optional().nullable(),
     status: z.enum(VERIFIED_QUERY_STATUSES).optional(),
-    sourceKey: sourceKey.optional(),
+    /** Null clears the stored one. Changed SQL without it is decided by its tables alone. */
+    sourceKey: sourceKey.optional().nullable(),
   })
-  .refine(({ sourceKey: _, ...v }) => Object.values(v).some((x) => x !== undefined), { message: 'Nothing to update' });
+  .refine((v) => Object.values(v).some((x) => x !== undefined), { message: 'Nothing to update' });
 
 /** The body of `validate` is optional. */
 export const validateVerifiedQuerySchema = z.object({ sourceKey: sourceKey.optional() });

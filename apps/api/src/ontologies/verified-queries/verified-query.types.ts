@@ -47,7 +47,7 @@ export interface VerifiedQueryRevalidation {
   disabled: DisabledVerifiedQuery[];
   /**
    * Still active but not checked: the SQL does not tell which connection of
-   * the model it reads (#648). Absent when there is none.
+   * the model it reads, and nobody said it (#648). Absent when there is none.
    */
   notChecked?: Array<{ id: string; question: string; reason: 'source_ambiguous' }>;
 }

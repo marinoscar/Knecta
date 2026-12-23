@@ -104,7 +104,11 @@ function decide<S extends RunSource>(sql: string, dialect: SqlDialect, model: re
   return { status: 'source' as const, source, database: source.databaseName ?? (databases.size === 1 ? first!.database! : '') };
 }
 
-/** The source of a statement over a model. `sourceKey` is what the request says, for a table that two sources could hold. */
+/**
+ * The source of a statement over a model. `sourceKey` is what a person said,
+ * in the request or stored with the query, for a table that two sources could
+ * hold. One the model does not have is refused, also when only one is left.
+ */
 export function decideQuerySource<S extends RunSource>(
   model: unknown,
   sources: readonly S[],
@@ -129,6 +133,12 @@ export function decideQuerySource<S extends RunSource>(
   // Not readable, or no table of the model in it: only the request can say
   if (stated) return { status: 'source', source: stated, database: stated.databaseName ?? '' };
   return { status: 'ambiguous', sourceKeys: sources.map((s) => s.key) };
+}
+
+/** What to store of the source key given with a statement: nothing when its tables tell the source alone, or when it was refused. */
+export function sourceKeyToStore(model: unknown, sources: readonly RunSource[], sql: string, sourceKey: string | null | undefined): string | null {
+  if (!sourceKey || decideQuerySource(model, sources, sql, sourceKey).status !== 'source') return null;
+  return decideQuerySource(model, sources, sql).status === 'source' ? null : sourceKey;
 }
 
 export function connectionOfDecision(decision: Extract<QuerySourceDecision, { status: 'source' }>): VerifiedQueryConnection {

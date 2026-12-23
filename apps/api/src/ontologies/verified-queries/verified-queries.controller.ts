@@ -33,7 +33,7 @@ const SOURCE_REFUSED = {
     '(sourceKey is not in the model, or does not hold the tables); details.sourceKeys',
 };
 const SOURCE_RULE =
-  ' It runs on the connection its tables are in; with several connections in the model, sourceKey says which when the SQL does not (never stored).';
+  ' It runs on the connection its tables are in; with several connections in the model, sourceKey says which when the SQL does not. It is stored only when it was needed, and used by every later check.';
 
 /**
  * Verified question and SQL pairs of an ontology (DA2.15).
@@ -63,7 +63,7 @@ export class VerifiedQueriesController {
   @ApiOperation({
     summary: 'Create a verified query (ontologies:write)',
     description:
-      'Saves a question and its SQL as verified for the ontology. An active verified query must pass the read-only validator and a warehouse dry run (400 otherwise). The question is embedded for retrieval. Audited as verified_query.created (ids only).' + SOURCE_RULE,
+      'Saves a question and its SQL as verified for the ontology. An active verified query must pass the read-only validator and a warehouse dry run (400 otherwise). The question is embedded for retrieval. Audited as verified_query.created (ids and the source key only).' + SOURCE_RULE,
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 201, description: 'Verified query created' })
@@ -84,7 +84,7 @@ export class VerifiedQueriesController {
   @ApiOperation({
     summary: 'Update a verified query (ontologies:write)',
     description:
-      'Edit the question, SQL or notes, or enable/disable it. Changed SQL, or enabling, runs the validator and dry run again. Audited as verified_query.updated (ids and field names only).' + SOURCE_RULE,
+      'Edit the question, SQL or notes, or enable/disable it. Changed SQL, or enabling, runs the validator and dry run again; so does another sourceKey (null clears it). Changed SQL drops the stored sourceKey unless the request sends one that is needed. Audited as verified_query.updated (ids, field names and the source key only).' + SOURCE_RULE,
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'queryId', type: String, format: 'uuid' })
@@ -125,7 +125,7 @@ export class VerifiedQueriesController {
   @ApiOperation({
     summary: 'Dry-run a verified query now and store the result (ontologies:write)',
     description:
-      'A failing active verified query is disabled with the error; so is one across connections, and the answer is then 422. Nothing is stored for the other two 422 codes.' +
+      'A failing active verified query is disabled with the error; so is one across connections, or whose stored sourceKey is no longer valid, and the answer is then 422. Nothing is stored for any other 422.' +
       SOURCE_RULE,
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
