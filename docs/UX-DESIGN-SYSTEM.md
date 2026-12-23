@@ -2128,6 +2128,11 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `semantic-model-edit-dataset-rename` | `/semantic-models/m-1/datasets?dataset=orders` (what the rename changes in the model) | desktop, phone | dark |
 | `semantic-model-regenerate` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
 | `semantic-model-drift` | `/semantic-models/m-1` | desktop, phone | light, dark |
+| `semantic-model-drift-connections` | `/semantic-models/m-1` (schema changes of a model over several connections, full height) | desktop, phone | dark |
+| `semantic-model-dataset-connection` | `/semantic-models/m-1/datasets?dataset=orders` (the connection in the dataset list and detail, full height) | desktop, phone | dark |
+| `semantic-model-add-dataset-connection` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (which connection the table is on) | desktop, phone | dark |
+| `semantic-model-import-connections` | `/semantic-models/m-1` (import: a connection chosen for each source of the document) | desktop, phone | dark |
+| `semantic-model-import-connections-checked` | `/semantic-models/m-1` (import: the dry run, per connection) | desktop, phone | dark |
 | `semantic-model-proposal` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.status` | desktop, phone | light, dark |
 | `semantic-model-datasets-field` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | phone | light, dark |
 | `ontologies` | `/ontologies` | desktop, phone | light |

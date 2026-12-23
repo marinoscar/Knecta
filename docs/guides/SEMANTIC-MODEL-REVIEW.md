@@ -1,6 +1,6 @@
 # Review a semantic model: synonyms, descriptions and context
 
-This guide is for the person who reviews a semantic model. It covers five things: AI suggestions for one dataset or field, synonyms for many fields at once, the model's generation context, relationships between connections (with importing and schema changes), and **Accept all**.
+This guide is for the person who reviews a semantic model. It covers six things: AI suggestions for one dataset or field, synonyms for many fields at once, the model's generation context, relationships between connections, models over several connections (datasets, schema changes and importing), and **Accept all**.
 
 To add or edit a dataset, relationship or metric yourself, see [Add and edit a semantic model by hand](SEMANTIC-MODEL-AUTHORING.md).
 
@@ -159,11 +159,41 @@ Then press **Regenerate** for those datasets. **Run the proof again** does not r
 
 A regeneration keeps what you already accepted or edited, and what you rejected stays rejected. If you already know a **Not proven** relationship is right, you can simply accept it.
 
-When you import a file into such a model, Knecta matches each table of the file to one of the model's connections by its database name. If a name matches none, the import stops and lists those tables. Knecta then checks that each table exists in its own connection.
-
-**Schema changes** looks at every connection. If one cannot be reached, it says so; that does not mean nothing changed there.
-
 Some values look different in the two systems, such as `00042` and `42`. Knecta does not remove leading zeros to make them match. Make the values the same in one of the sources, then regenerate.
+
+## Models over several connections
+
+On the **Datasets** tab, each dataset shows the connection it is on, in the list and on its card. **Not known** means Knecta cannot tell which of the model's connections it is.
+
+<img src="../ux/screenshots/web-semantic-model-dataset-connection-desktop-dark.png" alt="Datasets tab of a model over two connections, with the connection under each dataset name and on the dataset card" width="100%">
+
+When you retry a failed table or add a new one, Knecta names the connection with the table and reads it there.
+
+### Schema changes
+
+**Schema changes** shows one group for each connection. Read the message at the top of each group:
+
+- **No changes found** means all of that connection was read.
+- **Only part of this connection was checked** means there may be more changes.
+- **This connection could not be checked** means nothing is known about it. It does not mean nothing changed. Check the connection and try again.
+
+Datasets whose connection Knecta cannot tell are listed under **Connection not known**.
+
+<img src="../ux/screenshots/web-semantic-model-drift-connections-desktop-dark.png" alt="Schema changes dialog with one group for each connection, each with its own result" width="100%">
+
+A link from the Ontology Doctor that adds new tables does not say which connection they are on. Knecta looks for them in the model's first connection. For a table of another connection, use **Schema changes** on the model page.
+
+### Import a file
+
+Knecta matches each dataset of the file to one of the model's connections, mostly by its database name. When the file names a database the model does not have, the dry run asks **Which connection is each source?** Choose a connection for each and press **Dry run** again. The names in the file stay as they are.
+
+<img src="../ux/screenshots/web-semantic-model-import-connections-desktop-dark.png" alt="Import dialog asking which connection of the model each source of the document is" width="100%">
+
+A dataset whose source names no database cannot be placed in the dialog. Write its source as `database.schema.table` in the file and import it again.
+
+The preview then shows how many datasets go to each connection, and which tables were not found, by connection.
+
+<img src="../ux/screenshots/web-semantic-model-import-connections-checked-desktop-dark.png" alt="Dry run preview with the datasets per connection and the source check grouped by connection" width="100%">
 
 ## Accept all
 
