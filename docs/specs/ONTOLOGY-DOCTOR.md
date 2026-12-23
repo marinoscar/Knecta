@@ -21,13 +21,20 @@ A run lives in the API process that started it and runs in the background, in th
 | `catalog` | | Reads the live catalog of the model's tables |
 | `warehouse` | `warehouse` | Compares the model with the catalog |
 | `semantic_model` | `semantic_model` | Checks the stored model |
-| `business_ontology` | `business_ontology` | Checks the ontology's state, mappings and value index |
+| `business_ontology` | `business_ontology` | Checks the ontology's state, mappings and value index, and that the graph in Neo4j matches PostgreSQL |
 | `verified_queries` | `verified_queries` | Compares the tables and columns of active queries with the catalog |
 | `saving` | | Folds, fingerprints, judges and stores |
 
 `progress` is `{ stage, done, total }`, where `done` counts finished stages of `total` (7).
 
 **Catalog read.** The schemas listed are those of the model's datasets and those selected by up to 50 of its generation runs, 4 reads at a time, with the same listing code as the drift route. PostgreSQL, Snowflake, S3 and Azure Blob connections have a catalog read; other engines give `catalog_unsupported_engine`. When nothing could be listed, the connection is probed, and a connection that does not open gives `connection_unavailable`. On PostgreSQL an extra existence lookup tells a table or column the login may not read from one that is gone. Without it (other engines, or a failed lookup) a missing table may only lack a grant (`existenceConfirmed: false`). A table that lists no column is treated as unreadable, not as emptied.
+
+**Graph check.** The ontology's status, model, stale flag and concept counts are read from PostgreSQL again, right before the counts in Neo4j, so an edit during the catalog read is not a difference. Two parts are compared by number of nodes and relationships, not by their properties:
+
+- physical: `Dataset`, `Field`, `Metric` and `OntologyMeta` nodes and `HAS_FIELD`, `RELATES_TO` and `USES` relationships, against what the graph builder writes for the stored model
+- business: `Concept` and `ConceptRelationship` nodes, against the rows of `ontology_concepts` and `ontology_concept_relationships`
+
+Both are skipped, with the note `graph_check_skipped`, unless the ontology is `ready` and its graph was built from the current model; only the business part while the projection is stale. The read is one read-only query with a limit of 10 seconds (connecting and retries included) and stops when the run is cancelled.
 
 ## 3. Layers
 
@@ -43,7 +50,7 @@ Each layer of a run is `{ layer, status, checked, notes?, openFindings }`.
 |-------|------------------|
 | `warehouse` | Model tables read, plus tables confirmed missing |
 | `semantic_model` | Datasets, fields, relationships and metrics, less those that could not be read or compared |
-| `business_ontology` | Concept mappings compared with the model |
+| `business_ontology` | Concept mappings compared with the model, plus the parts of the graph compared (0 to 2) |
 | `verified_queries` | Active queries compared with the catalog |
 
 `openFindings` is `{ breaking, degraded, inconclusive, info }` over the layer's findings that are not folded (section 7). The status is set before folding, so a layer can be `issues` with no open finding of its own.
@@ -61,6 +68,7 @@ A note is `code` or `code:<count>`, never a sentence or a name.
 | `ontology_building` | business_ontology | The graph is being built; "out of date" is not judged | yes |
 | `build_state_unknown` | business_ontology | No hash of the built model is recorded | yes |
 | `mappings_not_checked:<n>` | business_ontology | The model's datasets cannot be read, so the mappings were not compared | yes |
+| `graph_check_skipped` | business_ontology | The graph, or its business part, was not compared (section 2) | yes |
 | `queries_catalog_unread:<n>` | verified_queries | No catalog; active queries not compared | yes |
 | `queries_sql_unread:<n>` | verified_queries | Queries whose SQL could not be parsed | yes |
 | `queries_not_compared:<n>` | verified_queries | Queries that could only be compared in part | yes |
@@ -69,7 +77,7 @@ A note is `code` or `code:<count>`, never a sentence or a name.
 
 A finding is `{ id, fingerprint, code, severity, layer, subject, concepts, affects, evidence, causedBy, treatment, firstSeenAt, ... }`. Severities, worst first: `breaking`, `degraded`, `inconclusive`, `info`.
 
-`subject` is `{ kind, key, dataset?, field?, source? }`. The key is the source string for a table (`<schema>.*` for new tables), `dataset.column` or `dataset.field`, the name of a dataset, relationship or concept, the metric name (`dataset::name` for a dataset metric), the verified query id, or `ontology`.
+`subject` is `{ kind, key, dataset?, field?, source? }`. The key is the source string for a table (`<schema>.*` for new tables), `dataset.column` or `dataset.field`, the name of a dataset, relationship or concept, the metric name (`dataset::name` for a dataset metric), the verified query id, or `ontology`. The graph findings are about the ontology too, with the keys `graph:physical`, `graph:business` and `graph`.
 
 `concepts` are the business concepts the finding belongs to (empty: the whole ontology). `affects` is `{ fields, relationships, metrics, concepts, verifiedQueries, valueIndexFields }`, each a sorted list of `{ kind, key, name }`; findings of the business ontology and verified query layers have empty lists.
 
@@ -114,6 +122,8 @@ The last two come from a stored failed check on an element that is in the model 
 | `concept_mapping_broken` | breaking | concept | `missingDatasets`, `missingFields` | `open_concept_mapping` |
 | `projection_stale` | degraded | ontology | none | `rebuild_ontology` |
 | `value_index_field_failed` | info | field | `reason` (`stats_failed`, `values_failed`) | `refresh_value_index` |
+| `graph_out_of_sync` | degraded; `inconclusive` when the stored model cannot be read as a graph | ontology, one per part | `part` (`physical`, `business`), `expected`, `actual` (totals of the part), `labels` (those that differ) and `<label>_expected`, `<label>_actual` for each; or `part` and `reason: model_unreadable` | `rebuild_ontology` |
+| `graph_unreachable` | inconclusive | ontology | `reason` (`timeout`, `unavailable`, `access_denied`, `query_failed`) | `rerun_checkup` |
 
 `ontology_not_ready` is a graph in status `failed`. `ontology_out_of_date` means the model changed since the graph was built from it (the same rule the home page uses); it is not judged while the graph is being built.
 
