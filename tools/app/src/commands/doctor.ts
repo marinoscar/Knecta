@@ -92,6 +92,8 @@ export interface DoctorFinding {
   severity: string;
   subject: { kind: string; key: string };
   treatment: { action: string };
+  /** Set on a finding a check-up kept from the last full examination. */
+  carriedFromCheckedAt?: string | null;
 }
 
 interface Page<T> {
@@ -108,7 +110,7 @@ export type ReportFormat = (typeof REPORT_FORMATS)[number];
 
 /** Statuses after which a run no longer changes. */
 export const ENDED_STATUSES: readonly DoctorRunStatus[] = ['completed', 'failed', 'cancelled'];
-/** Most breaking findings `run --wait` prints; the report has them all. */
+/** Most findings of one severity that `run --wait` prints; the report has them all. */
 export const MAX_PRINTED_FINDINGS = 50;
 /** Failed polls in a row after which `run --wait` gives up (2.5 minutes at the default interval). */
 export const MAX_POLL_FAILURES = 30;
@@ -282,9 +284,23 @@ export function countsText(counts: DoctorCounts): string {
   ].join(separator);
 }
 
+/** The stages of a run, in the words of the web app (`findingText.ts`). */
+const STAGES: Record<string, string> = {
+  loading: 'Reading the ontology',
+  catalog: 'Reading the tables and columns of the source',
+  warehouse: 'Examining the source warehouse',
+  semantic_model: 'Examining the semantic model',
+  business_ontology: 'Examining the business ontology',
+  verified_queries: 'Examining the verified queries',
+  proving_relationships: 'Proving the relationships on the warehouse',
+  dry_running_metrics: 'Testing the metrics on the warehouse',
+  dry_running_verified_queries: 'Testing the verified queries on the warehouse',
+  saving: 'Saving the diagnosis',
+};
+
 function progressText(progress: DoctorProgress | null | undefined): string {
   if (!progress) return '';
-  return `${words(progress.stage)}${progress.total > 0 ? ` ${progress.done}/${progress.total}` : ''}`;
+  return `${STAGES[progress.stage] ?? words(progress.stage)}${progress.total > 0 ? ` ${progress.done}/${progress.total}` : ''}`;
 }
 
 const FAILURE_REASONS: Record<string, string> = {
@@ -411,13 +427,13 @@ export async function waitForRun(ontologyId: string, runId: string, options: Wai
   }
 }
 
-/** Prints a line when the stage changes, and at most once a minute within a stage. */
+/** Prints a line when the stage changes or first has a count, and then at most once a minute within the stage. */
 function progressPrinter(): (run: DoctorRunDetail) => void {
   let stage = '';
   let line = '';
   let printedAt = 0;
   return (run) => {
-    const nextStage = `${run.status} ${run.progress?.stage ?? ''}`;
+    const nextStage = `${run.status} ${run.progress?.stage ?? ''} ${(run.progress?.total ?? 0) > 0}`;
     const nextLine = [words(run.status), progressText(run.progress)].filter(Boolean).join(` ${GLYPHS.dot} `);
     if (nextLine === line || (nextStage === stage && Date.now() - printedAt < PROGRESS_EVERY_MS)) return;
     stage = nextStage;
@@ -427,12 +443,12 @@ function progressPrinter(): (run: DoctorRunDetail) => void {
   };
 }
 
-/** Up to `limit` open breaking findings of a run, in the API's order. */
-export async function readBreakingFindings(ontologyId: string, runId: string, limit = MAX_PRINTED_FINDINGS): Promise<DoctorFinding[]> {
+/** Up to `limit` open findings of one severity, in the API's order. */
+export async function readFindings(ontologyId: string, runId: string, severity: FailOn, limit = MAX_PRINTED_FINDINGS): Promise<DoctorFinding[]> {
   const found: DoctorFinding[] = [];
   for (let page = 1; found.length < limit; page++) {
     const query = new URLSearchParams({
-      severity: 'breaking',
+      severity,
       acknowledged: 'false',
       page: String(page),
       pageSize: String(Math.min(limit, MAX_PAGE_SIZE)),
@@ -444,9 +460,53 @@ export async function readBreakingFindings(ontologyId: string, runId: string, li
   return found.slice(0, limit);
 }
 
-/** The breaking findings as a table; `total` is the API's count, so what is left out is said. */
-export function printBreakingFindings(findings: DoctorFinding[], total: number): void {
-  output.header('Breaking findings');
+/**
+ * What each finding code means, whatever its evidence: the web app
+ * (`findingText.ts`) and the report also name what is missing. A new code of
+ * the API gets a sentence here.
+ */
+const CODE_SENTENCES: Record<string, string> = {
+  table_removed: 'The warehouse no longer has the table, or Knecta lost access to it.',
+  column_removed: 'The model uses the column and the warehouse no longer has it.',
+  column_type_changed: 'The column has another type now, so metrics and filters that use it can fail.',
+  table_unreadable: 'The table could not be read, so nothing that depends on it was checked.',
+  catalog_unsupported_engine: 'Knecta cannot read the tables and columns of this type of database.',
+  connection_unavailable: 'The warehouse connection could not be opened, so the source was not checked.',
+  new_table: 'The warehouse has a table that the model does not have. Nothing is broken.',
+  new_column: 'The table has a column that the model does not have. Nothing is broken.',
+  model_schema_invalid: 'The semantic model does not follow its specification, so exports and other tools may not accept it.',
+  model_rule_broken: 'Something in the semantic model is missing or names what the model does not have.',
+  metric_unresolved: 'The formula names a dataset or field that the model does not have.',
+  computed_field_unresolved: 'The formula names a column that does not exist, so queries that use the field fail.',
+  relationship_check_failed: 'The relationship failed its last proof, so answers that join these datasets may be wrong or miss rows.',
+  metric_check_failed: 'The metric failed its last check, so answers that use it may fail or be wrong.',
+  ontology_not_ready: 'The last build of the ontology failed, so the Data Agent cannot use it.',
+  ontology_out_of_date: 'The semantic model changed after the ontology was built, so the Data Agent works from the older version.',
+  concept_mapping_broken: 'The data mapping of the concept names a dataset or field that the model no longer has.',
+  projection_stale: 'The last copy of the concepts to the graph did not finish, so the Data Agent may miss recent changes to them.',
+  value_index_field_failed: 'The stored values of the field are missing, so the Data Agent cannot match the words of a question to it.',
+  graph_out_of_sync: 'The graph does not match the ontology, so the Data Agent may work from an incomplete copy.',
+  graph_unreachable: 'The graph database did not answer, so the graph was not compared with the ontology.',
+  verified_query_will_fail: 'The SQL names a table or column that the warehouse no longer has.',
+  verified_query_disabled: 'The query failed its last validation, so the Data Agent does not use it as an example.',
+  relationship_proof_failed: 'The proof on the warehouse failed, so answers that join these datasets may be wrong or empty.',
+  relationship_orphan_rows: 'Some rows have no match on the other side, so answers that join these datasets may miss them.',
+  relationship_proof_inconclusive: 'The proof did not finish, so the relationship is not reported as healthy.',
+  metric_dry_run_failed: 'The metric does not run on the warehouse, or returns nothing, so answers that use it fail or are empty.',
+  metric_dry_run_inconclusive: 'The dry run did not finish, so the metric is not reported as healthy.',
+  verified_query_dry_run_failed: 'The query does not run on the warehouse, so it cannot be used as an example until it is corrected.',
+  verified_query_dry_run_inconclusive: 'The dry run did not finish, so the query is not reported as healthy.',
+  examination_incomplete: 'The examination did not cover everything. What was not checked is not reported as healthy.',
+};
+
+/** What a finding code means, or null for a code this CLI does not know. */
+export function codeSentence(code: string): string | null {
+  return Object.prototype.hasOwnProperty.call(CODE_SENTENCES, code) ? CODE_SENTENCES[code] : null;
+}
+
+/** The findings of one severity as a table; `total` is the API's count, so what is left out is said. */
+export function printFindings(severity: string, findings: DoctorFinding[], total: number): void {
+  output.header(`${words(severity)} findings`);
   const rows = findings.map((f) => [f.code, `${f.subject.kind.replace(/_/g, ' ')} ${f.subject.key}`, f.treatment.action]);
   const columns = ['CODE', 'SUBJECT', 'TREATMENT'];
   // As wide as the longest value: a shortened name would not say what is broken.
@@ -454,6 +514,21 @@ export function printBreakingFindings(findings: DoctorFinding[], total: number):
   output.tableHeader(columns, widths);
   for (const row of rows) output.tableRow(row, widths);
   if (total > rows.length) output.dim(`and ${total - rows.length} more`);
+
+  const meanings = [...new Set(findings.map((f) => f.code))].flatMap((code) => {
+    const sentence = codeSentence(code);
+    return sentence ? [`${code}: ${sentence}`] : [];
+  });
+  // A check-up does not test a carried finding again, so a correction may not show yet.
+  const carried = findings.filter((f) => f.carriedFromCheckedAt);
+  if (carried.length > 0) {
+    const one = carried.length === 1;
+    const subject = carried.length === findings.length ? (one ? 'This one is' : 'These are') : `${carried.length} of these ${one ? 'is' : 'are'}`;
+    meanings.push(`${subject} from the full examination of ${when(carried[0].carriedFromCheckedAt)}. The next full examination tests ${one ? 'it' : 'them'} again.`);
+  }
+  if (meanings.length === 0) return;
+  output.blank();
+  for (const line of meanings) output.dim(line);
 }
 
 /** An ended run: the verdict with its counts and layers, or why there is none. */
@@ -528,12 +603,14 @@ export async function runDoctor(options: RunOptions): Promise<{ runId: string; r
   }
   printRunResult(run);
   if (run.status === 'completed') {
-    if (run.counts.breaking > 0) {
+    // What can make the run exit 1 is named.
+    for (const severity of options.failOn === 'degraded' ? FAIL_ON_LEVELS : (['breaking'] as const)) {
+      if (run.counts[severity] === 0) continue;
       try {
-        printBreakingFindings(await readBreakingFindings(ontology, runId), run.counts.breaking);
+        printFindings(severity, await readFindings(ontology, runId, severity), run.counts[severity]);
       } catch (error) {
         // The verdict is known, so the exit code stands; only the list is missing.
-        output.warnStderr(`Could not list the breaking findings: ${(error as Error).message}`);
+        output.warnStderr(`Could not list the ${severity} findings: ${(error as Error).message}`);
       }
     }
     output.blank();

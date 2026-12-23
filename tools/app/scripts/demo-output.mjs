@@ -67,7 +67,7 @@ if (screenAt !== -1 && argv[screenAt + 1] === 'diagnostics') {
 // `--screen doctor`: the Ontology Doctor screens (run --wait, status and
 // history), drawn by the command's own functions from faked API answers.
 if (screenAt !== -1 && argv[screenAt + 1] === 'doctor') {
-  const { printBreakingFindings, printHistory, printRunResult, printStatus } = await import('../dist/commands/doctor.js');
+  const { printFindings, printHistory, printRunResult, printStatus } = await import('../dist/commands/doctor.js');
   const run = (n, rest) => ({
     id: `6b2e${n}f10-3a4d-4c5b-8e21-a7b8c9d0e1f${n}`,
     tier: 'quick',
@@ -99,7 +99,8 @@ if (screenAt !== -1 && argv[screenAt + 1] === 'doctor') {
   const finding = (id, code, kind, key, action) => ({ id, code, severity: 'breaking', subject: { kind, key }, treatment: { action } });
 
   printRunResult(latest);
-  printBreakingFindings(
+  printFindings(
+    'breaking',
     [
       finding('1', 'column_removed', 'column', 'customers.region_code', 'remap_field'),
       finding('2', 'table_removed', 'table', 'sales.public.returns', 'remove_dataset'),

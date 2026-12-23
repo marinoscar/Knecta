@@ -354,7 +354,7 @@ Every command needs `--ontology <id>`.
 | Option | Commands | Meaning and default |
 |--------|----------|---------------------|
 | `--full` | `run` | Full examination: also tests relationships, metrics and verified queries (up to 2 hours). Without it, a check-up |
-| `--wait` | `run` | Poll until the run ends, then print the verdict, the counts, the layers and the open breaking findings (code, subject, treatment action; at most 50) |
+| `--wait` | `run` | Poll until the run ends, then print the verdict, the counts, the layers and the open breaking findings (code, subject, treatment action; at most 50), then what each code means. With `--fail-on degraded` the degraded findings follow, also at most 50, so an exit 1 always names a finding. A finding that a check-up kept from the last full examination is marked: the next full examination tests it again |
 | `--fail-on <level>` | `run` | With `--wait`, exit 1 on open findings of this level: `breaking` (default), or `degraded` (which includes breaking). Without `--wait` it is a usage error |
 | `--interval <seconds>` | `run` | Seconds between two polls with `--wait`, a whole number of 1 or more. Default 5 |
 | `--json` | `run`, `status`, `history` | Print JSON. `run` prints the started run, or with `--wait` the ended run (its findings are not included: use `report`) |

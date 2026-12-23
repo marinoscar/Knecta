@@ -307,7 +307,7 @@ describe('doctor commands', () => {
       expect(api.count('GET', RUN)).toBe(2);
       expect(api.calls[1].signal).toBeInstanceOf(AbortSignal);
       expect(api.count('GET', FINDINGS)).toBe(0);
-      expect(printed()).toContain('Running · Catalog 1/4');
+      expect(printed()).toContain('Running · Reading the tables and columns of the source 1/4');
       expect(printed()).toContain('Healthy');
       expect(printed()).toContain('0 breaking · 0 degraded · 0 inconclusive · 0 info');
       expect(printed()).toContain('2026-12-22 06:01 UTC (check-up, 1m 4s)');
@@ -338,9 +338,74 @@ describe('doctor commands', () => {
       expect(printed()).toContain('and 70 more');
     });
 
+    it('names the degraded findings after the breaking ones with --fail-on degraded, and only then', async () => {
+      const bySeverity: Handler = (_init, url) => {
+        const severity = url.searchParams.get('severity');
+        const item = severity === 'breaking' ? finding(1) : { ...finding(2), code: 'graph_out_of_sync', severity, subject: { kind: 'ontology', key: 'graph:physical' }, treatment: { action: 'rebuild_ontology' } };
+        return { body: { data: { items: [item], total: 1, page: 1, pageSize: 50 } } };
+      };
+      started(ok(broken({ counts: counts({ breaking: 1, degraded: 3 }) }))).on('GET', FINDINGS, bySeverity);
+      expect(await cli(['run', '--ontology', 'o1', '--wait'])).toBe(1);
+      expect(printed()).not.toContain('Degraded findings');
+      expect(api.count('GET', FINDINGS)).toBe(1);
+
+      logs = [];
+      expect(await cli(['run', '--ontology', 'o1', '--wait', '--fail-on', 'degraded'])).toBe(1);
+      expect(printed()).toMatch(/Breaking findings[\s\S]*orders\.column_1[\s\S]*Degraded findings[\s\S]*graph_out_of_sync\s+ontology graph:physical\s+rebuild_ontology\nand 2 more/);
+      expect(printed()).toContain('graph_out_of_sync: The graph does not match the ontology, so the Data Agent may work from an incomplete copy.');
+    });
+
+    it('has no empty breaking table when only degraded findings are open', async () => {
+      started(ok(run({ verdict: 'needs_attention', counts: counts({ degraded: 1 }) }))).on('GET', FINDINGS, page([finding(1)]));
+      expect(await cli(['run', '--ontology', 'o1', '--wait', '--fail-on', 'degraded'])).toBe(1);
+      expect(printed()).toContain('Degraded findings');
+      expect(printed()).not.toContain('Breaking findings');
+    });
+
+    it('explains each code once and says which findings are from an earlier full examination', () => {
+      const item = (n: number, code: string, carriedFromCheckedAt: string | null) => ({ ...finding(n), code, carriedFromCheckedAt });
+      const at = '2026-12-20T02:09:00Z';
+      cmd.printFindings('degraded', [item(1, 'relationship_orphan_rows', at), item(2, 'relationship_orphan_rows', at), item(3, 'something_new', null)], 3);
+      expect(logs.filter((l) => l.startsWith('relationship_orphan_rows: '))).toHaveLength(1);
+      expect(printed()).not.toContain('something_new:');
+      expect(printed()).toContain('2 of these are from the full examination of 2026-12-20 02:09 UTC. The next full examination tests them again.');
+    });
+
+    it('says "This one" when the only finding listed is from an earlier full examination', () => {
+      cmd.printFindings('breaking', [{ ...finding(1), carriedFromCheckedAt: '2026-12-20T02:09:00Z' }], 1);
+      expect(printed()).toContain('This one is from the full examination of 2026-12-20 02:09 UTC. The next full examination tests it again.');
+    });
+
+    it('prints the stages of a full examination, and the count of a stage as soon as there is one', async () => {
+      started(
+        ok(running('proving_relationships', 0, 0)),
+        ok(running('proving_relationships', 2, 18)),
+        ok(running('proving_relationships', 9, 18)),
+        ok(running('dry_running_metrics', 0, 0)),
+        ok(running('dry_running_metrics', 1, 7)),
+        ok(running('dry_running_verified_queries', 1, 2)),
+        ok(run({ tier: 'full' }))
+      );
+      expect((await wait({ full: true })).exitCode).toBe(0);
+      expect(logs.filter((l) => l.startsWith('Running'))).toEqual([
+        'Running · Proving the relationships on the warehouse',
+        'Running · Proving the relationships on the warehouse 2/18',
+        'Running · Testing the metrics on the warehouse',
+        'Running · Testing the metrics on the warehouse 1/7',
+        'Running · Testing the verified queries on the warehouse 1/2',
+      ]);
+    });
+
+    it('has a sentence for every finding code of the API', () => {
+      const source = readFileSync(new URL('../../../../apps/api/src/ontologies/doctor/doctor.types.ts', import.meta.url), 'utf8');
+      const codes = [...source.matchAll(/^ {2}([a-z_]+): \{ layer: '/gm)].map((m) => m[1]);
+      expect(codes.length).toBeGreaterThanOrEqual(31);
+      expect(codes.filter((code) => cmd.codeSentence(code) === null)).toEqual([]);
+    });
+
     it('stops paging when a page is empty', async () => {
       api.on('GET', FINDINGS, [page([finding(1)], 9), page([], 9, 2)]);
-      expect(await cmd.readBreakingFindings('o1', 'r1')).toHaveLength(1);
+      expect(await cmd.readFindings('o1', 'r1', 'breaking')).toHaveLength(1);
       expect(api.calls).toHaveLength(2);
     });
 
@@ -359,9 +424,9 @@ describe('doctor commands', () => {
     });
 
     it('--fail-on degraded exits 1 on a degraded finding, and on a breaking one', async () => {
-      started(ok(run({ verdict: 'needs_attention', counts: counts({ degraded: 2 }) })));
+      started(ok(run({ verdict: 'needs_attention', counts: counts({ degraded: 2 }) }))).on('GET', FINDINGS, page([finding(1), finding(2)]));
       expect(await cli(['run', '--ontology', 'o1', '--wait', '--fail-on', 'degraded'])).toBe(1);
-      expect(api.count('GET', FINDINGS)).toBe(0);
+      expect(api.count('GET', FINDINGS)).toBe(1);
       api.on('GET', RUN, ok(broken())).on('GET', FINDINGS, page([finding(1)]));
       expect(await cli(['run', '--ontology', 'o1', '--wait', '--fail-on', 'degraded'])).toBe(1);
     });
@@ -483,7 +548,7 @@ describe('doctor commands', () => {
       // The second poll is 30 s after the first line, the third 60 s after it.
       await wait({ intervalMs: 30_000, sleep: async (ms) => void (now += ms) });
       const lines = logs.filter((l) => l.startsWith('Running'));
-      expect(lines).toEqual(['Running · Catalog 1/4', 'Running · Catalog 3/4', 'Running · Saving']);
+      expect(lines).toEqual(['Running · Reading the tables and columns of the source 1/4', 'Running · Reading the tables and columns of the source 3/4', 'Running · Saving the diagnosis']);
     });
 
     describe('when polls fail', () => {
@@ -635,7 +700,7 @@ describe('doctor commands', () => {
       await cmd.showStatus({ ontology: 'o1' });
       expect(printed()).toContain('The Ontology Doctor is switched off.');
       expect(printed()).toContain('not scheduled');
-      expect(printed()).toContain('Full examination r2 · Running · Proving relationships 2/9 · since 2026-12-22 07:00 UTC');
+      expect(printed()).toContain('Full examination r2 · Running · Proving the relationships on the warehouse 2/9 · since 2026-12-22 07:00 UTC');
       expect(printed()).toContain('the last run failed (2026-12-22 06:30 UTC): the API restarted while it ran [interrupted].');
       expect(printed()).toContain('The verdict above is older.');
     });
