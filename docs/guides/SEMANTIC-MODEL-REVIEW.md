@@ -1,6 +1,6 @@
 # Review a semantic model: synonyms, descriptions and context
 
-This guide is for the person who reviews a semantic model. It covers four things: AI suggestions for one dataset or field, synonyms for many fields at once, the model's generation context, and **Accept all**.
+This guide is for the person who reviews a semantic model. It covers five things: AI suggestions for one dataset or field, synonyms for many fields at once, the model's generation context, relationships between connections, and **Accept all**.
 
 To add or edit a dataset, relationship or metric yourself, see [Add and edit a semantic model by hand](SEMANTIC-MODEL-AUTHORING.md).
 
@@ -111,6 +111,31 @@ An empty text means no context for that request. A copper dot on the button show
 The **Regenerate** dialog names the context the run will read, for example who saved or edited the model's context, or **Your context for this request**. If you choose to save it, it is saved when the run starts. **Instructions for this run** are separate and are used once.
 
 <img src="../ux/screenshots/web-semantic-model-regenerate-context-desktop-dark.png" alt="Regenerate dialog with a line naming the context the run reads and a Context button" width="100%">
+
+## Relationships between connections
+
+A model can use tables from more than one connection, for example customers from your sales system and invoices from your accounting system. No database holds both, so nothing says how they are linked. Knecta looks for keys that may be the same, then compares a sample of their values. It stores counts, never the values.
+
+In the **Relationships** tab, such a relationship can end up like this:
+
+- **Proven:** the values match well enough. You still decide whether to accept it.
+- **Not proven:** Knecta could not tell. This does not mean the link is wrong. It is in the model and waits for your review.
+- **Failed:** the values do not match. It is left out of the model.
+
+The most common reason for **Not proven** is numbering. If both systems number their records 1, 2, 3 and so on, customer 57 in one "matches" record 57 in the other, even when they have nothing to do with each other. The same column name in both is not enough. Only you can say whether they are the same key.
+
+### Help Knecta
+
+Write it in the [generation context](#generation-context), in plain words, and name the tables or columns on both sides.
+
+- Same key: "The column client_code in invoices is the same as customer_number in customers."
+- Not the same key: "The id in tickets and the id in orders are unrelated."
+
+Then press **Regenerate** for those datasets. **Run the proof again** does not read the context, so on its own it gives the same answer.
+
+A regeneration keeps what you already accepted or edited, and what you rejected stays rejected. If you already know a **Not proven** relationship is right, you can simply accept it.
+
+Some values look different in the two systems, such as `00042` and `42`. Knecta does not remove leading zeros to make them match. Make the values the same in one of the sources, then regenerate.
 
 ## Accept all
 

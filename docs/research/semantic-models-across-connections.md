@@ -468,9 +468,9 @@ The thresholds are those of the in-source proof (`agent/relationships/prove-rela
 | Sample size | fewer than 20 distinct `from` keys | `inconclusive`, `sample_too_small` (`no_rows` when there are none) |
 | Join | no key matches | `failed`, `join_empty` |
 | Containment: matched ÷ sampled | below `MIN_CONTAINMENT` 0.5 | `failed`, `low_containment` |
-| Better than chance: the same lookup against up to `MAX_DECOYS` 2 other columns of the target with its type family, returning a count only | the candidate does not beat the best decoy by `DECOY_MARGIN` 0.2 | `failed`, `no_better_than_chance` |
+| Better than chance: the same lookup against up to `MAX_DECOYS` 2 other columns of the target with its type family, returning a count only. An integer decoy whose own range explains its share (it does not beat that density by `DECOY_MARGIN`) is left out, because any serial key matches such a column and it would reject a true relationship | the candidate does not beat the best decoy by `DECOY_MARGIN` 0.2 | `failed`, `no_better_than_chance` |
 | Target uniqueness: declared, else the existing count query in the `to` source | not unique | `inconclusive`, `target_not_unique` |
-| Dense integers: both sides fill at least `DENSE_MIN_DENSITY` 0.9 of a span of at most `DENSE_MAX_SPAN` 100,000 | no name evidence and no link in the context | `inconclusive`, `dense_integer_keys` |
+| Dense integers: the target key is an integer, and the match rate does not beat the density of its range by `DECOY_MARGIN` 0.2. Stricter than in one source, because two systems give the same names to unrelated serial numbers | no link in the context; a name is not enough | `inconclusive`, `dense_integer_keys` |
 | No decoy column, or a composite key | no name evidence and no link in the context | `inconclusive`, `no_decoy_columns` |
 | A side cannot be read, or DuckDB fails | | `inconclusive`: `timeout`, `permission_denied`, `unsupported_engine`, `query_failed`, `duckdb_failed` |
 
