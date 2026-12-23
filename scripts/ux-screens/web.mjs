@@ -262,6 +262,46 @@ const smElementDetail = (elementId) => {
   const fragment = SM12_ORDER_FIELDS.find((f) => `orders.${f.name}` === row.key) ?? null;
   return { ...row, fragment, regeneratedProposal: row.key === 'orders.status' ? { runId: 'r-2', fragment: SM16_STATUS_PROPOSAL } : null, modelVersion: 7 };
 };
+// OD.16 (#584): orders.status was renamed to order_status in the warehouse. The live columns, and the dry run and the
+// apply of the remap (the same shape; the request body is not seen here).
+const OD16_COLUMNS = [
+  ['order_id', 'integer'], ['order_date', 'date'], ['customer_id', 'integer'], ['order_status', 'character varying'], ['payment_status', 'character varying'],
+  ['tax_amount', 'numeric'], ['legacy_flag', 'character varying'], ['shipped_at', 'timestamp without time zone'],
+].map(([name, dataType]) => ({ name, dataType, nativeType: dataType, isNullable: name !== 'order_id', isPrimaryKey: name === 'order_id' }));
+const OD16_REMAP = {
+  modelVersion: 8, field: { elementId: 'fd-3', key: 'orders.status', dataset: 'orders', name: 'status' },
+  from: 'status', to: 'order_status', typeFrom: 'varchar', typeTo: 'character varying', typeChange: 'compatible',
+  dependents: {
+    relationships: [{ elementId: 'rel-9', key: 'orders_to_order_statuses' }],
+    metrics: [
+      { elementId: 'me-21', key: 'delivered_orders', rewritten: true, needsEdit: false },
+      { elementId: 'me-22', key: 'return_rate', rewritten: true, needsEdit: false },
+      { elementId: 'me-23', key: 'late_order_share', rewritten: false, needsEdit: true },
+    ],
+    fields: [{ elementId: 'fd-7', key: 'orders.is_open', needsEdit: true }],
+    concepts: [{ id: 'co-1', ontologyId: 'o-1', name: 'Order' }], conceptCount: 1,
+    verifiedQueries: [
+      { id: 'vq-1', ontologyId: 'o-1', question: 'How many orders were returned last month?' },
+      { id: 'vq-2', ontologyId: 'o-1', question: 'Delivered orders by store', unread: true },
+    ],
+    verifiedQueryCount: 2,
+  },
+};
+const od16Respond = (method, path) => {
+  const p = path.split('?')[0];
+  if (method === 'GET' && /\/tables\/[^/]+\/columns$/.test(p)) return OD16_COLUMNS;
+  return method === 'POST' && /\/elements\/[^/]+\/remap$/.test(p) ? OD16_REMAP : undefined;
+};
+const od16Choose = async (p) => {
+  await p.getByRole('button', { name: 'Change source column of status' }).click();
+  await p.getByRole('combobox', { name: 'New column' }).click();
+  await p.getByRole('option', { name: /^order_status/ }).click();
+};
+const od16Open = async (p) => {
+  await od16Choose(p);
+  await p.getByRole('region', { name: 'Still to edit by hand' }).waitFor();
+  await p.waitForTimeout(500);
+};
 // SMQ.16: schema drift of the model against the live catalog (names and types only, never a value).
 const SM16_DRIFT = {
   semanticModelId: 'm-1', modelVersion: 7, checkedAt: ago(1), status: 'partial',
@@ -1807,6 +1847,15 @@ const SHOTS = [
     },
   },
   { name: 'semantic-model-proposal', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.status', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Compare' }).click(); await p.waitForTimeout(800); } },
+  // OD.16 (#584): change the source column of a field from its row: the row action, the preview, then what is left after Apply
+  { name: 'semantic-model-remap-row', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  { name: 'semantic-model-remap', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: od16Respond, action: od16Open },
+  { name: 'semantic-model-remap-applied', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: od16Respond, action: async (p) => { await od16Open(p); await p.getByRole('button', { name: 'Apply', exact: true }).click(); await p.getByText('Source column changed').waitFor(); await p.waitForTimeout(500); } },
+  {
+    name: 'semantic-model-remap-stale', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: od16Respond,
+    mock: (method, p) => (method === 'POST' && /\/remap$/.test(p) ? { status: 409, json: { code: 'MODEL_VERSION_STALE', message: 'The semantic model changed since you loaded it; reload and try again' } } : undefined),
+    action: async (p) => { await od16Choose(p); await p.getByRole('button', { name: 'Reload' }).waitFor(); await p.waitForTimeout(500); },
+  },
   // #466 (mocks 08-10 of docs/ux/mocks/semantic-model-suggestions/): Accept all, for every dataset and for one
   { name: 'semantic-model-accept-all', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smAcceptAll(SM466_ALL), action: async (p) => { await p.getByRole('button', { name: /^Accept all \(/ }).click(); await p.waitForTimeout(800); } },
   { name: 'semantic-model-accept-all-dataset', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smAcceptAll(SM466_ORDERS), action: async (p) => { await p.getByRole('button', { name: /^Accept all in this dataset/ }).click(); await p.waitForTimeout(800); } },
