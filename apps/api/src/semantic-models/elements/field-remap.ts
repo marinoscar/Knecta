@@ -194,7 +194,8 @@ function rewriteFormula(text: string, own: Obj | null, dialect: unknown, ctx: Me
   } catch {
     const table = schemaTableOf(ctx.dataset.source).split('.').pop() ?? '';
     const about = own ? own === ctx.dataset : [ctx.dataset.name, table].some((n) => n !== '' && mentions(text, n));
-    return about && (mentions(text, ctx.from) || mentions(text, ctx.field.name)) ? null : text;
+    // Listed whenever it has the old column's name, also bare: which dataset it means cannot be read
+    return mentions(text, ctx.from) || (about && mentions(text, ctx.field.name)) ? null : text;
   }
   let out = text;
   // From the end, so the earlier positions stay right
@@ -224,7 +225,8 @@ function readReference(parts: string[], own: Obj | null, ctx: MetricRewrite): Re
   if (dataset !== 'ours') return dataset;
   if (isColumn) {
     // Two fields on the old column: only the one that is remapped moves, and the formula does not say which it means
-    return name !== field && fieldsOnColumn(ctx.dataset, ctx.from, ctx.field).length > 0 ? 'unsure' : parts.length === 1 && DATE_WORDS.has(name) ? 'unsure' : 'ours';
+    if (fieldsOnColumn(ctx.dataset, ctx.from, ctx.field).length > 0) return 'unsure';
+    return parts.length === 1 && DATE_WORDS.has(name) ? 'unsure' : 'ours';
   }
   // Named by the field's name: ours, unless a column of that name exists, which is what the warehouse reads
   return ctx.live.has(name) || fieldsOnColumn(ctx.dataset, name, ctx.field).length > 0 ? 'unsure' : 'ours';

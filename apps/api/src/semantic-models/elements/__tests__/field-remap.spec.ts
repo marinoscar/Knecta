@@ -287,6 +287,15 @@ describe('planFieldRemap: what cannot be told is reported and left as it is (nee
     expectToEdit(doc([metric('odd', 'SUM(orders.amount) OVER (PARTITION BY orders.order_id)')]), 'odd');
   });
 
+  it('an unparsable formula that names the column bare, in a model-level metric', () => {
+    expectToEdit(doc([metric('median', 'PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY amount)')]), 'median');
+  });
+
+  it('an unparsable formula without the old column name as a word is in neither list', () => {
+    const out = plan(doc([metric('median', 'PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY amount_net)')]));
+    expect(out).toMatchObject({ rewrittenMetrics: [], metricsToEdit: [] });
+  });
+
   it('one unreadable dialect keeps every dialect as it was (all or none)', () => {
     expectToEdit(
       doc([metric('mix', 'SUM(orders.amount)', [{ dialect: 'DATABRICKS', expression: 'SUM(`orders`.`amount`)' }])]),
@@ -303,6 +312,10 @@ describe('planFieldRemap: what cannot be told is reported and left as it is (nee
     Object.assign(model(input).datasets[0].fields[0], { name: 'net_amount' });
 
     expectToEdit(input, 'two', { key: 'orders.net_amount' });
+  });
+
+  it('two fields on the old column, also when the remapped field is named like the column', () => {
+    expectToEdit(doc([metric('two', 'SUM(orders.amount)')], [field('amount_again', 'amount')]), 'two');
   });
 
   it('a table shared by several datasets, referenced by the table name', () => {

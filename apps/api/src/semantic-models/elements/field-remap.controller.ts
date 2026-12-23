@@ -23,6 +23,7 @@ export class FieldRemapController {
       'Reads the live columns of the table (names and types, never a value), then changes the source column and the stored type of the field; its name, label, description, synonyms and review status stay, and it is marked edited. ' +
       'Relationships and concept mappings name the field, so they follow. A metric names the column in its formula, so the formula is rewritten in the same write; one that cannot be rewritten safely is left as it is, with `needsEdit: true`. The relationships and metrics go back to `not_checked`. ' +
       'Computed fields that use this field are listed in `dependents.fields` and not changed. Verified queries hold literal SQL: they are listed and not changed (`unread: true` when the SQL could not be read with certainty and holds the column name). ' +
+      'Rejected elements and regenerated versions waiting for a decision keep the old column. ' +
       '`concepts` and `verifiedQueries` come from every ontology on the model and are empty without `ontologies:read`; `conceptCount` and `verifiedQueryCount` are always given. ' +
       '`dryRun: true` returns the same and writes nothing; If-Match is then optional, but a stale one is 409. ' +
       'Requires `semantic_models:write`; audited `semantic_model.field_remapped` (ids and dataset, field and column names).',
