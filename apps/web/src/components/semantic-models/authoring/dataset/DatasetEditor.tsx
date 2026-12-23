@@ -7,20 +7,26 @@
  * not in it: the YAML tab shows the dataset alone. A stored dataset is
  * replaced (`PUT`); when its name changes, a dry run first says what changes
  * with it.
+ *
+ * What a stored dataset already has is written on its own: one of its fields
+ * (`PUT` on the field, the only place it is renamed), the removal of one (the
+ * review action "reject") and its relationships. Each write makes a new model
+ * version, so the dataset must have no unsaved edits, and is loaded again.
  */
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { Alert, Box, Typography } from '@mui/material';
-import type { ModelElement } from '../../../../services/semanticModelElements';
+import { Alert, Box, Button, Typography } from '@mui/material';
+import { isStaleVersion, reviewElement, writeErrorMessage, type ModelElement } from '../../../../services/semanticModelElements';
 import {
   MAX_DATASET_RELATIONSHIPS,
   createElement,
-  replaceElement,
   type DatasetFromTable,
-  type ElementDependent,
   type Fragment,
 } from '../../../../services/semanticModelAuthoring';
 import { useConfirm } from '../../../../ui';
+import { findRelationship } from '../../review/relationshipDocument';
 import { ElementEditorDialog } from '../ElementEditorDialog';
+import { RelationshipEditor } from '../RelationshipEditor';
+import { newRelationshipFragment } from '../relationshipFragment';
 import type { SaveOutcome } from '../saveSequence';
 import { useAiAvailable, useAiDraft } from '../useAiDraft';
 import { useElementEditor } from '../useElementEditor';
@@ -41,7 +47,8 @@ import {
 import { DraftRelationships, StoredRelationships } from './DatasetRelationshipsSection';
 import { FieldEditor } from './FieldEditor';
 import type { ModelSource } from './modelSource';
-import { RELATIONSHIP_EDITOR } from './relationshipEditorSlot';
+import { confirmRename } from './RenameDependents';
+import { findStoredField } from './storedField';
 
 /** A table of the catalog and the draft made from it. */
 export interface TableDraft extends DatasetFromTable {
@@ -69,35 +76,25 @@ export interface DatasetEditorProps {
 
 const count = (n: number, one: string, many: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
-const CHANGE_TEXT: Record<ElementDependent['change'], string> = {
-  rewritten: 'is rewritten for the new name',
-  check_reset: 'has to be checked again',
-  none: 'does not change',
-};
+/** What is open on top of the dataset. `stored`: a field or relationship the model has, saved by its own editor. */
+type Open =
+  | { kind: 'field'; index: number | null; stored: ModelElement | null }
+  | { kind: 'columns' }
+  | { kind: 'relationship'; row: DraftRelationship | null; stored: ModelElement | null }
+  | null;
 
-/** What a rename changes elsewhere in the model. */
-function Dependents({ items }: { items: ElementDependent[] }) {
-  return (
-    <>
-      <Typography variant="body2" sx={{ mb: 1 }}>
-        The model uses this dataset in {count(items.length, 'other place', 'other places')}:
-      </Typography>
-      <Box component="ul" sx={{ m: 0, pl: 2.5, maxHeight: 280, overflowY: 'auto' }}>
-        {items.map((d) => (
-          <Typography component="li" variant="body2" key={`${d.kind}:${d.key}`} sx={{ overflowWrap: 'anywhere' }}>
-            {d.kind}{' '}
-            <Box component="span" sx={{ fontFamily: 'monospace' }}>
-              {d.key}
-            </Box>{' '}
-            {d.needsEdit ? 'has to be edited by hand afterwards' : CHANGE_TEXT[d.change]}
-          </Typography>
-        ))}
-      </Box>
-    </>
-  );
+/** A field and a relationship are written on their own, and a write takes the whole dataset's draft along: save that first. */
+const SAVE_FIRST = 'Save the dataset first';
+
+/** A name typed over in the YAML would rename or remove a stored field with the dataset, which the API refuses. */
+function storedFieldGone(fragment: Fragment, stored: string[]): string | null {
+  const names = fieldNames(fragment);
+  const gone = stored.find((n) => !names.includes(n));
+  return gone === undefined ? null : `The stored field ${gone} is missing from the draft. Put it back: rename or remove it with its own buttons in the Fields list.`;
 }
 
-type Open = { kind: 'field'; index: number | null } | { kind: 'columns' } | { kind: 'relationship'; row: DraftRelationship | null } | null;
+/** The stored fragment of a field, from the loaded model. */
+const storedFragment = (dataset: Fragment, name: string): Fragment => fieldsOf(dataset).find((f) => nameOf(f) === name) ?? { name };
 
 export function DatasetEditor({ modelId, modelVersion, document, source, element, initialFragment, fromTable, canWrite, onSaved, onClose, onReload }: DatasetEditorProps) {
   const confirm = useConfirm();
@@ -106,7 +103,13 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
   );
   const [open, setOpen] = useState<Open>(null);
   const [compact, setCompact] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; severity: 'info' | 'success' | 'warning' | 'error' } | null>(null);
+  /** The model version a write of a field or relationship made; until it is loaded the form shows the one before. */
+  const [awaited, setAwaited] = useState(0);
+  const loading = modelVersion < awaited;
+  /** The row of a stored field is being asked for, or the field is being rejected. */
+  const [fieldBusy, setFieldBusy] = useState(false);
+  const storedFields = useMemo(() => (element ? fieldNames(initialFragment) : []), [element, initialFragment]);
   const ticked = rows.filter((r) => r.ticked);
 
   const editor = useElementEditor<DatasetCheckResult>({
@@ -117,16 +120,13 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
     initialFragment,
     canWrite,
     fallbackName: 'the new dataset',
-    missing: (f) => datasetMissing(f) ?? (ticked.length > MAX_DATASET_RELATIONSHIPS ? `One save takes at most ${MAX_DATASET_RELATIONSHIPS} relationships. Untick some to save.` : null),
+    missing: (f) =>
+      datasetMissing(f) ??
+      storedFieldGone(f, storedFields) ??
+      (ticked.length > MAX_DATASET_RELATIONSHIPS ? `One save takes at most ${MAX_DATASET_RELATIONSHIPS} relationships. Untick some to save.` : null),
     ...(element
       ? {
-          beforeSave: async (f: Fragment, version: number) => {
-            const name = nameOf(f);
-            if (name === element.key) return true;
-            const { dependents } = await replaceElement(modelId, element.id, { fragment: f, dryRun: true }, version);
-            if (dependents.length === 0) return true;
-            return confirm({ title: `Rename ${element.key} to ${name}?`, body: <Dependents items={dependents} />, confirmLabel: 'Rename' });
-          },
+          beforeSave: (f: Fragment, version: number) => confirmRename(confirm, modelId, element, f, version),
         }
       : {
           runCheck: (f: Fragment, o: { run: boolean; modelVersion: number }) => checkDataset(modelId, f, rows, o),
@@ -163,8 +163,8 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
     const answer = await describe.ask({ kind: 'dataset', fragment: asked, ...(element ? { elementId: element.id } : {}) });
     if (!answer) return;
     // Typed over in the YAML while the AI was answering: what a person wrote stays
-    if (latest.current !== asked) setNotice('The draft changed while the AI was answering, so its answer was left out. Ask again to use it.');
-    else if (answer.drafts.length === 0) setNotice('The AI proposed nothing for this dataset.');
+    if (latest.current !== asked) setNotice({ text: 'The draft changed while the AI was answering, so its answer was left out. Ask again to use it.', severity: 'info' });
+    else if (answer.drafts.length === 0) setNotice({ text: 'The AI proposed nothing for this dataset.', severity: 'info' });
     else editor.applyAiDraft(answer.drafts[0].fragment);
   };
 
@@ -177,8 +177,8 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
   };
 
   // ---------------------------------------------------------------- fields
-  const locked = editor.readOnly || describe.loading;
-  const storedFields = useMemo(() => (element ? fieldNames(initialFragment) : []), [element, initialFragment]);
+  const locked = editor.readOnly || describe.loading || loading || fieldBusy;
+  const storedBlocked = editor.dirty ? SAVE_FIRST : null;
   const [tableFields] = useState(() => (fromTable ? fieldNames(initialFragment) : null));
   const onePerColumn = tableFields !== null && JSON.stringify(tableFields) === JSON.stringify(fieldNames(fragment));
 
@@ -190,11 +190,69 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
     if (before && before !== nameOf(field)) setRows((cur) => cur.map((r) => renameRowField(r, before, nameOf(field))));
   };
 
+  /** A field or relationship was stored on its own: the dataset goes on from the version it made. */
+  const goOn = (version: number, text: string, complete: boolean) => {
+    setOpen(null);
+    setNotice({ text, severity: complete ? 'success' : 'warning' });
+    setAwaited(version);
+    editor.reload(false);
+  };
+
+  /** The model has a newer version than this editor. There is nothing unsaved here, so it is simply loaded. */
+  const storedFailed = (err: unknown) => {
+    if (isStaleVersion(err)) {
+      setNotice({ text: 'The model changed in the meantime and was loaded again. Look at it, then try again.', severity: 'warning' });
+      editor.reload(false);
+    } else setNotice({ text: writeErrorMessage(err), severity: 'error' });
+  };
+
+  const editField = async (index: number) => {
+    const field = nameOf(fieldsOf(fragment)[index] ?? {});
+    // With unsaved edits (an AI draft of the descriptions, for one) a stored field is edited as part of the draft, without its name
+    if (!element || !storedFields.includes(field) || editor.dirty) return setOpen({ kind: 'field', index, stored: null });
+    setNotice(null);
+    setFieldBusy(true);
+    try {
+      setOpen({ kind: 'field', index, stored: await findStoredField(modelId, element.key, field) });
+    } catch (err) {
+      storedFailed(err);
+    } finally {
+      setFieldBusy(false);
+    }
+  };
+
+  const removeField = async (index: number) => {
+    const field = nameOf(fieldsOf(fragment)[index] ?? {});
+    if (!element || !storedFields.includes(field)) return editor.update((f) => removeFieldAt(f, index));
+    const ok = await confirm({
+      title: `Reject ${field}?`,
+      body: 'The model already has this field, so removing it rejects it. It leaves the model now, not when you save the dataset. It stays in the review list as Rejected, where you can restore it.',
+      confirmLabel: 'Reject field',
+      destructive: true,
+    });
+    if (!ok) return;
+    setNotice(null);
+    setFieldBusy(true);
+    try {
+      const row = await findStoredField(modelId, element.key, field);
+      const { modelVersion: version } = await reviewElement(modelId, row.id, 'rejected', modelVersion);
+      goOn(version, `${field} was rejected. The review list keeps it, and can restore it.`, true);
+    } catch (err) {
+      storedFailed(err);
+    } finally {
+      setFieldBusy(false);
+    }
+  };
+
   // ---------------------------------------------------------------- relationships
-  const RelationshipEditor = RELATIONSHIP_EDITOR;
+  const [ownRelationship] = useState(() => newRelationshipFragment(element ? { from: element.key } : {}));
+  const otherDrafts = useMemo(
+    () => (open?.kind === 'relationship' ? rows.filter((r) => r.id !== open.row?.id).map((r) => rowFragment(r, name)) : []),
+    [open, rows, name],
+  );
   const addRelationship = () => {
     if (!element) setCompact(true);
-    setOpen({ kind: 'relationship', row: null });
+    setOpen({ kind: 'relationship', row: null, stored: null });
   };
   const close = useCallback(() => setOpen(null), []);
 
@@ -234,8 +292,13 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
       )}
       {describe.error && <Alert severity="error">{describe.error}</Alert>}
       {notice && (
-        <Alert severity="info" onClose={() => setNotice(null)}>
-          {notice}
+        <Alert
+          severity={notice.severity}
+          {...(loading
+            ? { action: <Button color="inherit" size="small" onClick={() => editor.reload(false)}>Load again</Button> }
+            : { onClose: () => setNotice(null) })}
+        >
+          {notice.text}
         </Alert>
       )}
       {describe.loading && (
@@ -254,19 +317,20 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
         onePerColumn={onePerColumn}
         compact={compact}
         onExpand={() => setCompact(false)}
-        onAddField={() => setOpen({ kind: 'field', index: null })}
+        onAddField={() => setOpen({ kind: 'field', index: null, stored: null })}
         onAddColumns={source ? () => setOpen({ kind: 'columns' }) : null}
-        onEditField={(index) => setOpen({ kind: 'field', index })}
-        onRemoveField={(index) => editor.update((f) => removeFieldAt(f, index))}
+        onEditField={(index) => void editField(index)}
+        onRemoveField={(index) => void removeField(index)}
         storedFields={storedFields}
+        storedBlocked={storedBlocked}
       />
       {element ? (
         <StoredRelationships
           modelId={modelId}
           dataset={element.key}
           modelVersion={modelVersion}
-          onAdd={RelationshipEditor && !locked ? addRelationship : undefined}
-          addBlocked={editor.dirty ? 'Save the dataset first' : null}
+          {...(locked ? {} : { onAdd: addRelationship, onEdit: (stored: ModelElement) => setOpen({ kind: 'relationship', row: null, stored }) })}
+          blocked={storedBlocked}
         />
       ) : (
         <DraftRelationships
@@ -275,8 +339,8 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
           result={result}
           readOnly={locked}
           onTick={(id, on) => changeRows((cur) => cur.map((r) => (r.id === id ? { ...r, ticked: on } : r)))}
-          onAdd={RelationshipEditor ? addRelationship : undefined}
-          onEdit={RelationshipEditor ? (row) => setOpen({ kind: 'relationship', row }) : undefined}
+          onAdd={addRelationship}
+          onEdit={(row) => setOpen({ kind: 'relationship', row, stored: null })}
           onRemove={(row) => changeRows((cur) => cur.filter((r) => r.id !== row.id))}
           onDiscover={aiAvailable ? () => void askRelationships() : null}
           blocked={unnamed}
@@ -310,11 +374,18 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
           modelVersion={modelVersion}
           dataset={name}
           takenNames={fieldNames(fragment)}
-          draft={{ dataset: fragment, index: open.index, ...(element ? { datasetElementId: element.id } : {}), onApply: (f) => applyField(open.index, f) }}
-          nameLocked={open.index !== null && storedFields.includes(nameOf(fieldsOf(fragment)[open.index] ?? {}))}
+          {...(open.stored
+            ? {
+                stored: { element: open.stored, fragment: storedFragment(initialFragment, open.stored.name) },
+                onSaved: (o: SaveOutcome) => goOn(o.modelVersion, o.message, o.complete),
+              }
+            : {
+                draft: { dataset: fragment, index: open.index, ...(element ? { datasetElementId: element.id } : {}), onApply: (f: Fragment) => applyField(open.index, f) },
+                nameLocked: open.index !== null && storedFields.includes(nameOf(fieldsOf(fragment)[open.index] ?? {})) ? `${SAVE_FIRST} to rename this field` : null,
+              })}
           canWrite={canWrite}
           onClose={close}
-          onReload={onReload}
+          onReload={open.stored ? () => editor.reload(false) : onReload}
         />
       )}
       {open?.kind === 'columns' && source && (
@@ -328,29 +399,27 @@ export function DatasetEditor({ modelId, modelVersion, document, source, element
           onClose={close}
         />
       )}
-      {open?.kind === 'relationship' && RelationshipEditor && (
+      {open?.kind === 'relationship' && (
         <RelationshipEditor
-          key={open.row?.id ?? 'new'}
+          key={open.row?.id ?? open.stored?.id ?? 'new'}
           modelId={modelId}
           modelVersion={modelVersion}
           document={document}
           canWrite={canWrite}
           onClose={close}
-          onReload={onReload}
           {...(element
             ? {
-                initialFragment: { name: '', from: element.key, to: '', from_columns: [''], to_columns: [''] },
-                onSaved: (outcome: SaveOutcome) => {
-                  setOpen(null);
-                  if (!outcome.complete) setNotice(outcome.message);
-                  // The model has a new version: the next save of the dataset needs it
-                  editor.reload(false);
-                },
+                element: open.stored,
+                initialFragment: ((open.stored && findRelationship(document, open.stored.key)) ?? ownRelationship) as Fragment,
+                onSaved: (o: SaveOutcome) => goOn(o.modelVersion, o.message, o.complete),
+                // Nothing is unsaved in the dataset, so it goes to the new version with the relationship
+                onReload: () => editor.reload(false),
               }
             : {
                 ...(open.row ? { initialFragment: rowFragment(open.row, name) } : {}),
                 datasetFragment: fragment,
-                otherDrafts: rows.filter((r) => r.id !== open.row?.id).map((r) => rowFragment(r, name)),
+                otherDrafts,
+                onReload,
                 apply: {
                   label: open.row ? 'Apply' : 'Add to the dataset',
                   onApply: (f: Fragment) => {

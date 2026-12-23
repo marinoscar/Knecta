@@ -72,9 +72,8 @@ export interface DraftRelationshipsProps {
   result: DatasetCheckResult | null;
   readOnly: boolean;
   onTick: (id: string, ticked: boolean) => void;
-  /** Absent while there is no editor for a draft relationship. */
-  onAdd?: () => void;
-  onEdit?: (row: DraftRelationship) => void;
+  onAdd: () => void;
+  onEdit: (row: DraftRelationship) => void;
   onRemove: (row: DraftRelationship) => void;
   /** Null without an AI provider. */
   onDiscover: (() => void) | null;
@@ -91,7 +90,7 @@ export function DraftRelationships({ rows, dataset, result, readOnly, onTick, on
       <Heading count={rows.length}>
         {!readOnly && (
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-            {onAdd && <AddButton onClick={onAdd} blocked={blocked} />}
+            <AddButton onClick={onAdd} blocked={blocked} />
             {onDiscover && (
               <Tooltip title={blocked ?? ''}>
                 <span>
@@ -207,13 +206,11 @@ function Row({ row, rows, dataset, result, readOnly, onTick, onEdit, onRemove }:
         <Box sx={{ gridColumn: { xs: 2, sm: 'auto' }, display: 'flex', width: { sm: 88 }, ...(row.source === 'user' ? {} : { display: { xs: 'none', sm: 'flex' } }) }}>
           {row.source === 'user' && (
             <>
-              {onEdit && (
-                <Tooltip title="Edit relationship">
-                  <IconButton aria-label={`Edit relationship ${ends}`} onClick={() => onEdit(row)} sx={{ width: 44, height: 44 }}>
-                    <EditIcon fontSize="small" />
-                  </IconButton>
-                </Tooltip>
-              )}
+              <Tooltip title="Edit relationship">
+                <IconButton aria-label={`Edit relationship ${ends}`} onClick={() => onEdit(row)} sx={{ width: 44, height: 44 }}>
+                  <EditIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
               <Tooltip title="Remove relationship">
                 <IconButton aria-label={`Remove relationship ${ends}`} onClick={() => onRemove(row)} sx={{ width: 44, height: 44 }}>
                   <RemoveIcon fontSize="small" />
@@ -236,12 +233,14 @@ export interface StoredRelationshipsProps {
   dataset: string;
   /** A newer version lists them again. */
   modelVersion: number;
+  /** Absent without the permission to write. */
   onAdd?: () => void;
-  /** Why one cannot be added now. */
-  addBlocked: string | null;
+  onEdit?: (relationship: ModelElement) => void;
+  /** Why none can be added or edited now. */
+  blocked: string | null;
 }
 
-export function StoredRelationships({ modelId, dataset, modelVersion, onAdd, addBlocked }: StoredRelationshipsProps) {
+export function StoredRelationships({ modelId, dataset, modelVersion, onAdd, onEdit, blocked }: StoredRelationshipsProps) {
   const [page, setPage] = useState<{ items: ModelElement[]; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -258,7 +257,7 @@ export function StoredRelationships({ modelId, dataset, modelVersion, onAdd, add
 
   return (
     <Box component="section" aria-label="Relationships" sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, minWidth: 0 }}>
-      <Heading count={page?.total ?? null}>{onAdd && <AddButton onClick={onAdd} blocked={addBlocked} />}</Heading>
+      <Heading count={page?.total ?? null}>{onAdd && <AddButton onClick={onAdd} blocked={blocked} />}</Heading>
       {error ? (
         <ErrorBanner error={error} onRetry={() => setAttempt((a) => a + 1)} />
       ) : !page ? (
@@ -284,6 +283,15 @@ export function StoredRelationships({ modelId, dataset, modelVersion, onAdd, add
               </Box>
               <ReviewStatusChip reviewStatus={r.reviewStatus} checkStatus={r.checkStatus} />
               {r.inModel ? <CheckChip status={r.checkStatus} /> : <StatusChip status="inconclusive" label="Not in the model" />}
+              {onEdit && r.inModel && (
+                <Tooltip title={blocked ?? 'Edit relationship'}>
+                  <span>
+                    <IconButton aria-label={`Edit relationship ${r.name}`} onClick={() => onEdit(r)} disabled={blocked !== null} sx={{ width: 44, height: 44 }}>
+                      <EditIcon fontSize="small" />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+              )}
             </Box>
           ))}
         </Box>

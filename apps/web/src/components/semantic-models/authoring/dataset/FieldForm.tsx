@@ -1,7 +1,7 @@
 /**
- * The form of one field that is a draft (#623). `FieldPanel` edits a stored
- * field and writes at once; this one only changes the fragment it is given,
- * for a field of an unsaved dataset and for a new field of a stored one.
+ * The form of one field in the field editor (#623). It only changes the
+ * fragment it is given; `FieldEditor` applies or stores it. (`FieldPanel` of
+ * the review list edits a stored field without its name.)
  */
 import { Box, FormControlLabel, Switch } from '@mui/material';
 import type { Fragment } from '../../../../services/semanticModelAuthoring';
@@ -13,17 +13,19 @@ import { ChipsInput, DraftText } from './DraftInputs';
 export interface FieldFormProps {
   fragment: Fragment;
   onChange: (next: (current: Fragment) => Fragment) => void;
-  /** A stored field: its name cannot change inside its dataset. */
-  nameLocked: boolean;
+  /** Why the name cannot change now; null when it can. */
+  nameLocked: string | null;
+  /** A new field: its expression is the column of its name until a person writes another one. */
+  isNew: boolean;
   readOnly: boolean;
   fieldProps: ElementEditor['fieldProps'];
 }
 
-export function FieldForm({ fragment, onChange, nameLocked, readOnly, fieldProps }: FieldFormProps) {
+export function FieldForm({ fragment, onChange, nameLocked, isNew, readOnly, fieldProps }: FieldFormProps) {
   const v = fieldValues(fragment);
   const name = nameOf(fragment);
-  /** The expression is the column's name until a person writes another one. */
-  const follows = v.expression === '' || v.expression === name;
+  // Renaming a field that exists must not move it to another column
+  const follows = isNew && (v.expression === '' || v.expression === name);
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 2, pt: 0.5, alignItems: 'start' }}>
       <DraftText
@@ -31,9 +33,9 @@ export function FieldForm({ fragment, onChange, nameLocked, readOnly, fieldProps
         required
         mono
         value={name}
-        readOnly={readOnly || nameLocked}
+        readOnly={readOnly || nameLocked !== null}
         onValue={(s) => onChange((f) => (follows ? withExpression(withText(f, 'name', s), s) : withText(f, 'name', s)))}
-        {...fieldProps('/name', nameLocked ? 'The name of a stored field cannot be changed here' : 'Used in formulas and relationships')}
+        {...fieldProps('/name', nameLocked ?? 'Used in formulas and relationships')}
       />
       <DraftText label="Display name" value={v.label} readOnly={readOnly} onValue={(s) => onChange((f) => withText(f, 'label', s))} {...fieldProps('/label')} />
       <DraftText

@@ -36,7 +36,9 @@ export interface DatasetFormProps {
   onAddColumns: (() => void) | null;
   onEditField: (index: number) => void;
   onRemoveField: (index: number) => void;
-  /** Names of the fields the model already has: one is removed by rejecting it, not here. */
+  /** Why a field the model has cannot be removed now; null when it can. */
+  storedBlocked: string | null;
+  /** Names of the fields the model already has: removing one rejects it. */
   storedFields: string[];
 }
 
@@ -205,7 +207,7 @@ function Count({ n, more }: { n: number; more?: string }) {
   );
 }
 
-function Fields({ rows, fragment, readOnly, fieldProps, onePerColumn, onAddField, onAddColumns, onEditField, onRemoveField, storedFields }: DatasetFormProps & { rows: FieldRow[] }) {
+function Fields({ rows, fragment, readOnly, fieldProps, onePerColumn, onAddField, onAddColumns, onEditField, onRemoveField, storedFields, storedBlocked }: DatasetFormProps & { rows: FieldRow[] }) {
   const undescribed = rows.filter((r) => !fieldValues(r.fragment).description.trim()).length;
 
   const nameCell = (r: FieldRow) => {
@@ -242,6 +244,7 @@ function Fields({ rows, fragment, readOnly, fieldProps, onePerColumn, onAddField
   };
   const actions = (r: FieldRow) => {
     const name = nameOf(r.fragment) || `field ${r.index + 1}`;
+    const stored = storedFields.includes(nameOf(r.fragment));
     return (
       <Box sx={{ display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
         <Tooltip title="Edit field">
@@ -249,13 +252,13 @@ function Fields({ rows, fragment, readOnly, fieldProps, onePerColumn, onAddField
             <EditIcon fontSize="small" />
           </IconButton>
         </Tooltip>
-        {!storedFields.includes(nameOf(r.fragment)) && (
-          <Tooltip title="Remove field">
-            <IconButton aria-label={`Remove ${name}`} onClick={() => onRemoveField(r.index)} sx={{ width: 44, height: 44 }}>
+        <Tooltip title={(stored && storedBlocked) || (stored ? 'Remove from the model (reject)' : 'Remove field')}>
+          <span>
+            <IconButton aria-label={`Remove ${name}`} onClick={() => onRemoveField(r.index)} disabled={stored && storedBlocked !== null} sx={{ width: 44, height: 44 }}>
               <RemoveIcon fontSize="small" />
             </IconButton>
-          </Tooltip>
-        )}
+          </span>
+        </Tooltip>
       </Box>
     );
   };
@@ -325,7 +328,7 @@ function Fields({ rows, fragment, readOnly, fieldProps, onePerColumn, onAddField
       )}
       {!readOnly && storedFields.length > 0 && (
         <Typography variant="caption" color="text.secondary">
-          To remove a field the model already has, reject it in the review list.
+          {storedBlocked ? `${storedBlocked} to rename or remove a field the model already has.` : 'A field the model already has is saved on its own. Removing one rejects it: it leaves the model and stays in the review list.'}
         </Typography>
       )}
     </Box>

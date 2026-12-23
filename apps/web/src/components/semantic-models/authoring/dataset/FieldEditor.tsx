@@ -5,12 +5,17 @@
  *   handed back with "Apply"; nothing is stored. The API checks a field only
  *   inside a stored dataset, so the check sends the dataset with this field
  *   in it and keeps what concerns the field.
- * - Without `draft`: a new field of a stored dataset, saved by itself
- *   (`POST elements`, `kind: field`).
+ * - `stored`: a field the model has, saved by itself (`PUT` on the field).
+ *   Only here can it get another name: a dataset is never saved with a stored
+ *   field renamed. The dependents of a rename are shown first.
+ * - Neither: a new field of a stored dataset, saved by itself (`POST
+ *   elements`, `kind: field`).
  */
 import { useState } from 'react';
 import { Alert } from '@mui/material';
+import type { ModelElement } from '../../../../services/semanticModelElements';
 import { checkElement, type CheckElementResult, type ElementCheck, type Fragment } from '../../../../services/semanticModelAuthoring';
+import { useConfirm } from '../../../../ui';
 import { fieldSourceColumn } from '../../review/datasetDocument';
 import { reasonSentence } from '../../review/reasonSentences';
 import { ElementEditorDialog } from '../ElementEditorDialog';
@@ -19,6 +24,7 @@ import type { SaveOutcome } from '../saveSequence';
 import { useElementEditor } from '../useElementEditor';
 import { addFields, emptyField, fieldsOf, nameOf, replaceFieldAt } from './datasetDraft';
 import { FieldForm } from './FieldForm';
+import { confirmRename } from './RenameDependents';
 
 export interface FieldDraft {
   dataset: Fragment;
@@ -36,7 +42,10 @@ export interface FieldEditorProps {
   dataset: string;
   takenNames: string[];
   draft?: FieldDraft;
-  nameLocked?: boolean;
+  /** The row and the fragment of the field the model has. The fragment follows the loaded model. */
+  stored?: { element: ModelElement; fragment: Fragment };
+  /** Why the name cannot change now. */
+  nameLocked?: string | null;
   canWrite: boolean;
   onSaved?: (outcome: SaveOutcome) => void;
   onClose: () => void;
@@ -57,17 +66,18 @@ export function fieldResult(result: CheckElementResult, index: number, field: Fr
   return { ...own, check: result.check };
 }
 
-export function FieldEditor({ modelId, modelVersion, dataset, takenNames, draft, nameLocked = false, canWrite, onSaved, onClose, onReload }: FieldEditorProps) {
+export function FieldEditor({ modelId, modelVersion, dataset, takenNames, draft, stored, nameLocked = null, canWrite, onSaved, onClose, onReload }: FieldEditorProps) {
+  const confirm = useConfirm();
   const [start] = useState<Fragment>(() => (draft && draft.index !== null ? fieldsOf(draft.dataset)[draft.index] : emptyField()));
-  const own = draft && draft.index !== null ? nameOf(start) : null;
+  const own = stored ? stored.element.name : draft && draft.index !== null ? nameOf(start) : null;
   const taken = takenNames.filter((n) => n !== own).map((n) => n.toLowerCase());
 
   const editor = useElementEditor({
     modelId,
     modelVersion,
     kind: 'field',
-    element: null,
-    initialFragment: start,
+    element: stored?.element ?? null,
+    initialFragment: stored?.fragment ?? start,
     canWrite,
     fallbackName: 'the new field',
     missing: (f) => {
@@ -91,7 +101,9 @@ export function FieldEditor({ modelId, modelVersion, dataset, takenNames, draft,
           },
           apply: { label: draft.index === null ? 'Add to the dataset' : 'Apply', onApply: draft.onApply },
         }
-      : { dataset }),
+      : stored
+        ? { beforeSave: (field: Fragment, version: number) => confirmRename(confirm, modelId, stored.element, field, version) }
+        : { dataset }),
     onSaved: (outcome) => onSaved?.(outcome),
     onClose,
     onReload,
@@ -102,7 +114,7 @@ export function FieldEditor({ modelId, modelVersion, dataset, takenNames, draft,
       editor={editor}
       title={own === null ? 'New field' : `Edit ${own}`}
       subtitle={`Dataset ${dataset || 'without a name yet'}`}
-      form={<FieldForm fragment={editor.fragment} onChange={editor.update} nameLocked={nameLocked} readOnly={editor.readOnly} fieldProps={editor.fieldProps} />}
+      form={<FieldForm fragment={editor.fragment} onChange={editor.update} nameLocked={nameLocked} isNew={own === null} readOnly={editor.readOnly} fieldProps={editor.fieldProps} />}
       checkView={editor.result?.check ? <FieldCheckView check={editor.result.check} column={fieldSourceColumn(editor.fragment)} /> : null}
       ai={null}
       notCheckedHint="Check looks for the column on the connection."
