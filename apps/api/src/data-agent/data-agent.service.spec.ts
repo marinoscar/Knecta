@@ -505,7 +505,7 @@ describe('DataAgentService', () => {
   });
 
   describe('findChatById', () => {
-    it('should return chat with messages', async () => {
+    it('should return chat with messages, the question before its answer on equal timestamps', async () => {
       const chatWithMessages = {
         ...mockChat,
         messages: [mockMessage],
@@ -524,9 +524,7 @@ describe('DataAgentService', () => {
         },
         include: {
           messages: {
-            orderBy: {
-              createdAt: 'asc',
-            },
+            orderBy: [{ createdAt: 'asc' }, { role: 'desc' }],
           },
           ontology: {
             select: {
@@ -905,7 +903,7 @@ describe('DataAgentService', () => {
   });
 
   describe('getChatMessages', () => {
-    it('should return messages in order', async () => {
+    it('should return messages in order, the question before its answer on equal timestamps', async () => {
       const messages = [
         { ...mockMessage, id: 'msg-1', createdAt: new Date('2024-01-01') },
         { ...mockMessage, id: 'msg-2', createdAt: new Date('2024-01-02') },
@@ -918,8 +916,38 @@ describe('DataAgentService', () => {
       expect(result).toEqual(messages);
       expect(mockPrisma.dataChatMessage.findMany).toHaveBeenCalledWith({
         where: { chatId: mockChatId },
-        orderBy: { createdAt: 'asc' },
+        orderBy: [{ createdAt: 'asc' }, { role: 'desc' }],
       });
+    });
+  });
+
+  describe('getSharedChat', () => {
+    it('loads the shared messages with the question before its answer on equal timestamps', async () => {
+      mockPrisma.dataChatShare.findFirst.mockResolvedValue({
+        id: 'share-1',
+        chatId: mockChatId,
+        isActive: true,
+        expiresAt: null,
+        createdAt: new Date('2024-01-01'),
+      } as any);
+      mockPrisma.dataChatShare.update.mockResolvedValue({} as any);
+      mockPrisma.dataChat.findUnique.mockResolvedValue({
+        name: 'Shared chat',
+        messages: [],
+        ontology: { name: 'Test Ontology' },
+      } as any);
+
+      await service.getSharedChat('token');
+
+      expect(mockPrisma.dataChat.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({
+          select: expect.objectContaining({
+            messages: expect.objectContaining({
+              orderBy: [{ createdAt: 'asc' }, { role: 'desc' }],
+            }),
+          }),
+        }),
+      );
     });
   });
 
