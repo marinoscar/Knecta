@@ -1,0 +1,182 @@
+/**
+ * OD.4 (#572): the semantic model layer of a check-up, from the stored model,
+ * its element rows and the live catalog. Pure: no query, no model call, and
+ * the stored document is never changed. Names, counts and codes only.
+ */
+import { checkOssieDocument } from '../../../semantic-models/agent/osi/ossie-document';
+import { validateAndFixModel } from '../../../semantic-models/agent/validation/structural-validator';
+import { definitionOf, metricKey } from '../../../semantic-models/elements/element-document';
+import { fieldColumn } from '../../../semantic-models/regeneration/merge-regeneration';
+import { schemaTableOf } from '../../../semantic-models/regeneration/regeneration-types';
+import type { CatalogResult } from '../catalog-reader.service';
+import type { DependencyIndex } from '../dependency-index';
+import {
+  Affects,
+  DoctorCheckResult,
+  DoctorEvidence,
+  DoctorFindingCode,
+  DoctorSeverity,
+  DoctorSubject,
+  RawFinding,
+  doctorSubject,
+  emptyAffects,
+} from '../doctor.types';
+import { checkResult, firstNames, sortedNames } from './check-helpers';
+
+/** The columns of `semantic_model_elements` the checks read. */
+export interface ModelElementRow {
+  kind: string;
+  key: string;
+  checkStatus: string;
+  reasonCode: string | null;
+  reviewStatus: string;
+  inModel: boolean;
+}
+
+export interface ModelCheckInput {
+  /** The stored document; never changed. */
+  model: unknown;
+  /** Null when it was not read: computed fields are then not compared with it. */
+  catalog: CatalogResult | null;
+  index: DependencyIndex;
+  elements: readonly ModelElementRow[];
+}
+
+type Obj = Record<string, any>;
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+const named = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter((o): o is Obj => isObj(o) && typeof o.name === 'string' && o.name !== '') : []);
+
+/** `Dataset[2] "orders".fields[0] "id": ...`: the element by its place in the document, and the rest of the message. */
+const ISSUE_LABEL = /^(Dataset|Relationship|Metric)\[(\d+)\](?: ".*?")?(?:\.fields\[(\d+)\](?: ".*?")?)?: /;
+
+/** What a message of `validateAndFixModel` is about, and the message without its place in the document. */
+function subjectOfIssue(def: Obj | null, issue: string): { subject: DoctorSubject; text: string } {
+  const m = ISSUE_LABEL.exec(issue);
+  if (!m || !def) return { subject: doctorSubject.ontology(), text: issue };
+  const text = issue.slice(m[0].length);
+  const nameAt = (list: unknown, i: string): string | null => {
+    const name = Array.isArray(list) ? list[Number(i)]?.name : null;
+    return typeof name === 'string' && name !== '' ? name : null;
+  };
+  const list = { Dataset: def.datasets, Relationship: def.relationships, Metric: def.metrics }[m[1] as 'Dataset' | 'Relationship' | 'Metric'];
+  const name = nameAt(list, m[2]);
+  if (!name) return { subject: doctorSubject.ontology(), text: `${m[1]} ${Number(m[2]) + 1}: ${text}` };
+  if (m[1] === 'Relationship') return { subject: doctorSubject.relationship(name), text };
+  if (m[1] === 'Metric') return { subject: doctorSubject.metric(name), text };
+  if (m[3] === undefined) return { subject: doctorSubject.dataset(name), text };
+  const field = nameAt(def.datasets[Number(m[2])].fields, m[3]);
+  return field ? { subject: doctorSubject.field(name, field), text } : { subject: doctorSubject.dataset(name), text: `Field ${Number(m[3]) + 1}: ${text}` };
+}
+
+export function runModelChecks({ model, catalog, index, elements }: ModelCheckInput): DoctorCheckResult {
+  const findings: RawFinding[] = [];
+  const impactOf = (s: DoctorSubject): Affects => {
+    if (s.kind === 'dataset') return index.impactOfDataset(s.key);
+    if (s.kind === 'field' && s.dataset && s.field) return index.impactOfField(s.dataset, s.field);
+    return emptyAffects();
+  };
+  const add = (code: DoctorFindingCode, severity: DoctorSeverity, subject: DoctorSubject, evidence: DoctorEvidence) =>
+    findings.push({ code, severity, layer: 'semantic_model', subject, concepts: index.conceptsOf(subject), affects: impactOf(subject), evidence });
+
+  const def = definitionOf(model);
+
+  // The Ossie schema, as `POST /semantic-models/:id/validate` checks it (on a normalized copy)
+  const { schema } = checkOssieDocument(model);
+  if (!schema.valid) {
+    add('model_schema_invalid', 'degraded', doctorSubject.ontology(), {
+      count: schema.problems.length,
+      truncated: schema.truncated,
+      pointers: firstNames(schema.problems.map((p) => p.pointer || '/')),
+    });
+  }
+
+  // Knecta's structural rules. The validator repairs what it is given, so it gets a copy
+  try {
+    const bySubject = new Map<string, { subject: DoctorSubject; issues: string[] }>();
+    for (const issue of validateAndFixModel(structuredClone(model) as Record<string, unknown>).fatalIssues) {
+      const { subject, text } = subjectOfIssue(def, issue);
+      const key = `${subject.kind}\u0000${subject.key}`;
+      const at = bySubject.get(key) ?? { subject, issues: [] };
+      at.issues.push(text);
+      bySubject.set(key, at);
+    }
+    for (const { subject, issues } of bySubject.values()) {
+      add('model_rule_broken', 'breaking', subject, { count: issues.length, issues: firstNames(issues) });
+    }
+  } catch {
+    // The document is too malformed for the validator to walk
+    add('model_rule_broken', 'inconclusive', doctorSubject.ontology(), { reason: 'check_failed' });
+  }
+
+  // Expressions that could not be read: unknown, never "fine"
+  for (const u of index.unresolved) {
+    if (u.kind === 'metric') add('metric_unresolved', 'inconclusive', doctorSubject.metric(u.key), { reason: u.reason });
+    if (u.kind === 'computed_field') {
+      const subject = computedFieldSubject(def, u.key);
+      if (subject) add('computed_field_unresolved', 'inconclusive', subject, { reason: u.reason });
+    }
+  }
+
+  const datasets = named(def?.datasets);
+  const metricKeys = [
+    ...named(def?.metrics).map((m) => metricKey(m.name)),
+    ...datasets.flatMap((ds) => named(ds.metrics).map((m) => metricKey(m.name, ds.name))),
+  ];
+  for (const key of new Set(metricKeys)) {
+    const missing = index.referencesOfMetric(key)?.missing ?? [];
+    if (missing.length > 0) add('metric_unresolved', 'breaking', doctorSubject.metric(key), { count: missing.length, missing: firstNames(missing) });
+  }
+
+  // Computed fields: the columns their expression names, against the live catalog
+  const liveColumns = new Map<string, Set<string>>();
+  for (const [table, columns] of catalog?.tables ?? []) liveColumns.set(table, new Set(columns.map((c) => c.name.toLowerCase())));
+  const tableOf = new Map(datasets.map((ds) => [ds.name as string, schemaTableOf(ds.source)]));
+  let fields = 0;
+  let notCompared = 0;
+  for (const ds of datasets) {
+    for (const f of named(ds.fields)) {
+      fields += 1;
+      if (fieldColumn(f)) continue;
+      const refs = index.referencesOfComputedField(ds.name, f.name);
+      if (!refs) continue; // in `unresolved`
+      const missing = [...refs.missing];
+      let unread = false;
+      for (const c of refs.columns) {
+        const table = tableOf.get(c.dataset) ?? '';
+        const live = liveColumns.get(table);
+        const column = c.column.toLowerCase();
+        if (!live || catalog?.hiddenColumns.get(table)?.includes(column)) unread = true;
+        else if (!live.has(column)) missing.push(`${c.dataset}.${c.column}`);
+      }
+      if (missing.length > 0) {
+        const names = sortedNames(missing);
+        add('computed_field_unresolved', 'breaking', doctorSubject.field(ds.name, f.name), { count: names.length, missing: firstNames(names) });
+      } else if (unread) notCompared += 1;
+    }
+  }
+
+  // Checks that ran before and failed; their result is stored on the element
+  for (const e of elements) {
+    if (e.checkStatus !== 'failed' || !e.inModel || e.reviewStatus === 'rejected') continue;
+    const evidence: DoctorEvidence = e.reasonCode ? { reason: e.reasonCode } : {};
+    if (e.kind === 'relationship') add('relationship_check_failed', 'degraded', doctorSubject.relationship(e.key), evidence);
+    if (e.kind === 'metric') add('metric_check_failed', 'degraded', doctorSubject.metric(e.key), evidence);
+  }
+
+  const unread = index.unresolved.filter((u) => u.kind !== 'verified_query').length;
+  return checkResult('semantic_model', findings, {
+    checked: datasets.length + fields + named(def?.relationships).length + metricKeys.length - unread - notCompared,
+    incomplete: notCompared > 0,
+    notes: notCompared > 0 ? [`Computed fields not compared with the catalog, their table or a column could not be read: ${notCompared}`] : [],
+  });
+}
+
+/** The field of an element key `dataset.field`; either name may hold a dot. */
+function computedFieldSubject(def: Obj | null, key: string): DoctorSubject | null {
+  for (const ds of named(def?.datasets)) {
+    if (!key.startsWith(`${ds.name}.`)) continue;
+    const name = key.slice(ds.name.length + 1);
+    if (named(ds.fields).some((f) => f.name === name)) return doctorSubject.field(ds.name, name);
+  }
+  return null;
+}
