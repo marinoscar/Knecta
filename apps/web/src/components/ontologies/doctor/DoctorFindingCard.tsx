@@ -2,10 +2,12 @@ import { Box, Button, Card, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import type { DoctorFinding } from '../../../services/ontologyDoctor';
 import { StatusChip } from '../../../ui';
+import { DoctorConnectionLine } from './DoctorConnectionLine';
 import { DoctorFindingMarks } from './DoctorFindingMarks';
 import { DoctorTreatmentButton, type DoctorTreatmentHandlers } from './DoctorTreatmentButton';
 import { formatDay } from './doctorTime';
 import { doctorPath } from './treatmentLinks';
+import { useFindingConnection } from './useFindingConnection';
 import { LAYER_LABEL, affectsText, findingText, joinNames, plural, treatmentText } from './findingText';
 
 export interface DoctorFindingCardProps extends DoctorTreatmentHandlers {
@@ -17,6 +19,7 @@ export interface DoctorFindingCardProps extends DoctorTreatmentHandlers {
 /** One finding: what happened, what it affects, and the recommended treatment with one action. */
 export function DoctorFindingCard({ finding, groupConcept = null, ...handlers }: DoctorFindingCardProps) {
   const { title, sentence } = findingText(finding);
+  const connection = useFindingConnection(finding, handlers.context);
   const others = finding.concepts.filter((c) => c !== groupConcept);
   return (
     <Card
@@ -37,6 +40,7 @@ export function DoctorFindingCard({ finding, groupConcept = null, ...handlers }:
         <Typography variant="subtitle1" component="h4" sx={{ mt: 1, fontWeight: 600, overflowWrap: 'anywhere' }}>
           {title}
         </Typography>
+        <DoctorConnectionLine connection={connection} />
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, maxWidth: '80ch', overflowWrap: 'anywhere' }}>
           {sentence}
           {finding.carriedFromCheckedAt ? ` Found by the full examination on ${formatDay(finding.carriedFromCheckedAt)}.` : ''}

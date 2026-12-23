@@ -745,10 +745,33 @@ describe('a check-up over several connections (#648)', () => {
     expect(await screen.findByRole('link', { name: 'Open connection Billing lake' })).toHaveAttribute('href', '/connections?connection=c-2');
   });
 
+  it('names the connection on every finding that names its key, with one read', async () => {
+    const at = { evidence: { sourceKey: 'billing' } };
+    serveFindings([lost(at), finding({ id: 'y', fingerprint: 'y', ...at }), finding({ id: 'z', fingerprint: 'z', evidence: { sourceKey: 'unknown' } })]);
+    renderTab();
+    await waitFor(() => expect(screen.getAllByText('Connection: Billing lake')).toHaveLength(2));
+    expect(screen.getAllByText(/^Connection:/)).toHaveLength(2);
+    expect(modelReads).toBe(1);
+  });
+
+  it('names the connection on the page of the finding', async () => {
+    const f = lost({ evidence: { sourceKey: 'billing' } });
+    server.use(
+      http.get('*/api/ontologies/:id/doctor/runs/:runId/findings/:findingId', () =>
+        HttpResponse.json({ data: { ...f, folded: [], domain: null, resolved: { verifiedQueries: [], concepts: [] } } }),
+      ),
+    );
+    renderTab('/ontologies/onto-1?section=doctor&finding=x');
+    expect(await screen.findByText('Connection: Billing lake')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Test the connection Billing lake/ })).toBeInTheDocument();
+    expect(modelReads).toBe(1);
+  });
+
   it('with one connection opens the list, and reads no model', async () => {
     serveFindings([lost()]);
     renderTab();
     expect(await screen.findByRole('link', { name: 'Open connections' })).toHaveAttribute('href', '/connections');
+    expect(screen.queryByText(/^Connection:/)).not.toBeInTheDocument();
     expect(modelReads).toBe(0);
   });
 });

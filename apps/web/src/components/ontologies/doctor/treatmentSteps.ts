@@ -65,10 +65,10 @@ function storedMetricBody(f: DoctorFinding): string {
 }
 
 /** Title and explanation of an action as a step; the button follows them. */
-function actionText(o: TreatmentOption, f: DoctorFinding): Pick<TreatmentStep, 'title' | 'body'> {
+function actionText(o: TreatmentOption, f: DoctorFinding, connectionName?: string): Pick<TreatmentStep, 'title' | 'body'> {
   const field = named(o, 'field', 'fields', f.affects.fields[0]?.name ?? (f.subject.kind === 'field' ? f.subject.field : null));
   const dataset = named(o, 'dataset', 'datasets', f.subject.dataset);
-  const source = evidenceText(f.evidence, 'sourceKey');
+  const source = connectionName ?? evidenceText(f.evidence, 'sourceKey');
   switch (o.action) {
     case 'remap_field':
       return {
@@ -186,8 +186,8 @@ function confirmStep(f: DoctorFinding, first: TreatmentAction): TreatmentStep {
   };
 }
 
-/** The steps of the recommended treatment; [] when there is nothing to do. */
-export function treatmentSteps(f: DoctorFinding): TreatmentStep[] {
+/** The steps of the recommended treatment; [] when there is nothing to do. `connectionName`: of the connection the finding names, when it is known. */
+export function treatmentSteps(f: DoctorFinding, connectionName?: string): TreatmentStep[] {
   const { action, params } = f.treatment;
   if (action === 'none') return [];
   const option: TreatmentOption = { action, params };
@@ -199,7 +199,7 @@ export function treatmentSteps(f: DoctorFinding): TreatmentStep[] {
     return [{ id: 'treat', title: full ? 'Run the full examination again' : 'Run the check-up again', body: full ? confirmStep(f, action).body : 'This part could not be checked last time.', option }];
   }
   return [
-    { id: 'treat', ...actionText(option, f), option },
+    { id: 'treat', ...actionText(option, f, connectionName), option },
     ...(KEEPS_RELATIONSHIPS.has(action) && f.affects.relationships.length > 0 ? [proveStep(f)] : []),
     ...(CHANGES_MODEL.has(action) ? [rebuildStep(f)] : []),
     confirmStep(f, action),

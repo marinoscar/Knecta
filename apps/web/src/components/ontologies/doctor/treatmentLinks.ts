@@ -5,6 +5,7 @@
  * changes nothing: each target keeps its own confirmation and its own
  * permission, and a reader without that permission gets no button.
  */
+import type { ModelSources } from '../../../hooks/useModelSources';
 import type { DoctorFinding, TreatmentOption } from '../../../services/ontologyDoctor';
 import { addTablesLink, regenerateLink } from '../../semantic-models/regeneration/regenerationLinks';
 import { needsFullExamination, sameResultText } from './doctorFeatures';
@@ -46,7 +47,9 @@ export interface TreatmentContext {
   /** On the finding's own page: a link back to it would go nowhere. */
   onFindingPage?: boolean;
   /** The connection the finding names, in a model with several (#648); null or absent when it names none or it is not known. */
-  connection?: { id: string; name: string } | null;
+  connection?: { id: string; name: string; sourceKey: string } | null;
+  /** The connections of the model, read once for all findings on the page and only when one names a connection. */
+  sources?: ModelSources;
 }
 
 const PERMISSION_WORDS: Record<string, string> = {

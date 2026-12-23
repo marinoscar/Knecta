@@ -163,7 +163,7 @@ describe('a finding that names a connection (#648)', () => {
   const test = { action: 'test_connection' as const, params: {} };
 
   it('opens that connection, and the list while it is not known', () => {
-    expect(treatmentTarget(test, f, ctx({ connection: { id: 'c 2', name: 'Billing lake' } })).button).toEqual({
+    expect(treatmentTarget(test, f, ctx({ connection: { id: 'c 2', name: 'Billing lake', sourceKey: 'billing' } })).button).toEqual({
       kind: 'link',
       label: 'Open connection Billing lake',
       to: '/connections?connection=c+2',

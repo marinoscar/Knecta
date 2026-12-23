@@ -1,9 +1,8 @@
 import { Button, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import type { DoctorFinding, TreatmentOption } from '../../../services/ontologyDoctor';
-import { sourceName, useModelSources } from '../../../hooks/useModelSources';
-import { evidenceText } from './findingText';
 import { treatmentTarget, type DoctorAction, type RemapRequest, type TreatmentContext } from './treatmentLinks';
+import { useFindingConnection } from './useFindingConnection';
 
 export interface DoctorTreatmentHandlers {
   context: TreatmentContext;
@@ -35,11 +34,7 @@ export function DoctorTreatmentButton({
   /** The first step of a treatment on the finding's page. */
   primary?: boolean;
 }) {
-  // Only a finding of a model with several connections names one, so nothing else reads them.
-  const sourceKey = option.action === 'test_connection' ? evidenceText(finding.evidence, 'sourceKey') : null;
-  const { sources } = useModelSources(context.semanticModelId, sourceKey !== null);
-  const source = sourceKey ? sources?.find((s) => s.key === sourceKey) : undefined;
-  const connection = source ? { id: source.connectionId, name: sourceName([source], source.key) } : null;
+  const connection = useFindingConnection(finding, context);
   const { button, missing } = treatmentTarget(option, finding, { ...context, connection });
   if (missing) {
     return (

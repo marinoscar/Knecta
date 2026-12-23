@@ -196,6 +196,7 @@ describe('a model with several connections (#648)', () => {
     const test = { action: 'test_connection' as const, params: {}, alternatives: [] };
     expect(treatmentSteps(finding({ code: 'connection_unavailable', treatment: test }))[0].title).toBe('Test the connection');
     expect(treatmentSteps(finding({ code: 'connection_unavailable', treatment: test, evidence: { sourceKey: 'billing' } }))[0].title).toBe('Test the connection billing');
+    expect(treatmentSteps(finding({ code: 'connection_unavailable', treatment: test, evidence: { sourceKey: 'billing' } }), 'Billing lake')[0].title).toBe('Test the connection Billing lake');
     const [state] = treatmentSteps(
       finding({ code: 'table_unreadable', evidence: { reason: 'source_unresolved' }, treatment: { action: 'edit_model', params: { dataset: 'invoices' }, alternatives: [] } }),
     );
