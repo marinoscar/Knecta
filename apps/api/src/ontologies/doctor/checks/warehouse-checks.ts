@@ -5,7 +5,7 @@
  * 6.5 and 6.6.
  */
 import type { ColumnInfo } from '../../../connections/drivers/driver.interface';
-import { TypeChange, classifyTypeChange, columnTypeLabel } from '../../../semantic-models/catalog/type-compatibility';
+import { TypeChange, classifyTypeChange, columnTypeLabel, isSameType } from '../../../semantic-models/catalog/type-compatibility';
 import { definitionOf } from '../../../semantic-models/elements/element-document';
 import { knectaValue } from '../../../semantic-models/agent/osi/knecta-extensions';
 import { fieldColumn } from '../../../semantic-models/regeneration/merge-regeneration';
@@ -195,8 +195,7 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: 
     const live = catalog.tables.get(c.table)?.find((x) => x.name.toLowerCase() === c.column);
     if (!live) continue;
     const change = classifyTypeChange(c.modelType, live);
-    // Compatible both ways: the same type under another name (`varchar(20)`, `character varying`)
-    if (change === 'compatible' && classifyTypeChange(live, c.modelType) === 'compatible') continue;
+    if (isSameType(c.modelType, live)) continue;
     const key = `${c.dataset}\u0000${c.column}`;
     const at = changed.get(key);
     if (!at) {
@@ -242,9 +241,9 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: 
 
   const notes: string[] = [];
   const { unreadableSchemas, datasetsWithoutTable } = catalog;
-  if (unreadableSchemas.length > 0) notes.push(`Schemas not listed, so new tables there are unknown: ${firstNames(unreadableSchemas.map((s) => s.schema)).join(', ')}`);
-  if (datasetsWithoutTable.length > 0) notes.push(`Datasets not checked, their source is not a schema and table name: ${datasetsWithoutTable.length}`);
-  if (untyped > 0) notes.push(`Fields with no stored type, so a type change is not checked: ${untyped}`);
+  if (unreadableSchemas.length > 0) notes.push(`schemas_not_listed:${unreadableSchemas.length}`);
+  if (datasetsWithoutTable.length > 0) notes.push(`dataset_without_table:${datasetsWithoutTable.length}`);
+  if (untyped > 0) notes.push(`types_not_compared:${untyped}`);
   return checkResult('warehouse', findings, {
     checked: catalog.tables.size + (catalog.missingIsCertain ? catalog.missingTables.length : 0),
     incomplete: unreadableSchemas.length > 0 || datasetsWithoutTable.length > 0,

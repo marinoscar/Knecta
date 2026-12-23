@@ -75,6 +75,15 @@ export function hashSemanticModel(model: unknown): string {
   return canonicalHash(inlineKnectaDocument(model ?? null));
 }
 
+/**
+ * "Ontology out of date": the model changed since the graph was built from it.
+ * Shared by home, the ontology benchmark suites and the Ontology Doctor. False
+ * when no hash was recorded (an ontology built before hashes were): unknown.
+ */
+export function isOutOfDate(sourceModelHash: string | null, model: unknown): boolean {
+  return !!sourceModelHash && sourceModelHash !== hashSemanticModel(model);
+}
+
 /** A verified example as hashed and compared: question, SQL, notes and status. */
 export interface HashableVerifiedExample {
   question: string;
