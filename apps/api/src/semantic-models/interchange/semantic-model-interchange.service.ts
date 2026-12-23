@@ -33,9 +33,8 @@ import {
   mergeDocuments,
   parseImportDocument,
 } from './import-document';
-import { inFirstSource, parseDatasetSource } from '../sources/dataset-source';
-import { withFirstSource } from '../sources/legacy-source';
-import { MODEL_SOURCES_INCLUDE, ModelSourceRow, toModelSources } from '../sources/source-rows';
+import { parseDatasetSource, sourceOfDataset } from '../sources/dataset-source';
+import { MODEL_SOURCES_INCLUDE, ModelSource, ModelSourceRow, sourcesToRead, toModelSources } from '../sources/source-rows';
 
 /** Most distinct database and schema pairs listed by one source check. */
 export const MAX_SOURCE_CHECK_SCHEMAS = 20;
@@ -55,8 +54,15 @@ export interface SourceCheck {
   status: 'checked' | 'inconclusive' | 'skipped';
   checked: number;
   missing: { dataset: string; source: string; pointer: string }[];
-  unchecked: { dataset: string; source: string; pointer: string; reason: 'unparsed_source' | 'other_source' | 'listing_failed' | 'limit' }[];
+  unchecked: { dataset: string; source: string; pointer: string; reason: 'unparsed_source' | 'source_unknown' | 'listing_failed' | 'limit' }[];
   reason?: 'discovery_unavailable' | 'no_datasets';
+}
+
+/** The datasets that one table listing answers for. */
+interface SchemaGroup {
+  database: string;
+  schema: string;
+  items: { entry: ReturnType<typeof datasetSources>[number]; table: string }[];
 }
 
 export interface ImportResult {
@@ -347,62 +353,65 @@ export class SemanticModelInterchangeService {
   }
 
   /**
-   * Look up every dataset source on the connection: one table listing per
+   * Look up every dataset source on its own connection: one table listing per
    * database and schema (catalog metadata only, read-only), at most
-   * MAX_SOURCE_CHECK_SCHEMAS. A lookup that cannot run leaves its sources
-   * unchecked and the check `inconclusive`, never passed. So does a dataset
-   * outside the first source: its connection is not looked at yet (#647).
+   * MAX_SOURCE_CHECK_SCHEMAS for each source of the model, sources in
+   * parallel. A lookup that cannot run leaves its datasets unchecked and the
+   * check `inconclusive`, never passed.
    */
-  async checkSources(
-    model: { connectionId: string | null; databaseName: string | null; sources?: ModelSourceRow[] },
-    doc: unknown,
-  ): Promise<SourceCheck> {
+  async checkSources(model: { sources: ModelSourceRow[] }, doc: unknown): Promise<SourceCheck> {
     const all = datasetSources(doc);
     const out: SourceCheck = { status: 'checked', checked: 0, missing: [], unchecked: [] };
     if (all.length === 0) return { ...out, status: 'skipped', reason: 'no_datasets' };
     if (!this.discovery) return { ...out, status: 'skipped', reason: 'discovery_unavailable' };
-    const { connectionId, databaseName: defaultDatabase } = withFirstSource(model);
+    const sources = sourcesToRead(model);
+    const datasets = new Map<unknown, unknown>((definitionOf(doc)?.datasets ?? []).map((d: { name?: unknown }) => [d?.name, d]));
 
-    const bySchema = new Map<string, { database: string; schema: string; items: { entry: (typeof all)[number]; table: string }[] }>();
-    const sources = toModelSources(model.sources);
-    const elsewhere = new Set(
-      (definitionOf(doc)?.datasets ?? []).filter((d: unknown) => !inFirstSource(d, sources)).map((d: { name?: unknown }) => d?.name),
-    );
+    const groups = new Map<ModelSource, Map<string, SchemaGroup>>(sources.map((s) => [s, new Map()]));
     for (const entry of all) {
-      if (elsewhere.has(entry.dataset)) {
-        out.unchecked.push({ ...entry, reason: 'other_source' });
+      const dataset = datasets.get(entry.dataset) ?? entry;
+      const source = sourceOfDataset(dataset, sources);
+      const parsed = parseDatasetSource(dataset, sources);
+      if (!parsed || !source) {
+        out.unchecked.push({ ...entry, reason: parsed ? 'source_unknown' : 'unparsed_source' });
         continue;
       }
-      const parsed = parseDatasetSource(entry, sources);
-      if (!parsed) {
-        out.unchecked.push({ ...entry, reason: 'unparsed_source' });
-        continue;
-      }
-      const database = parsed.database ?? defaultDatabase;
+      const database = parsed.database ?? '';
+      const bySchema = groups.get(source)!;
       const k = `${database.toLowerCase()}\u0000${parsed.schema.toLowerCase()}`;
       if (!bySchema.has(k)) bySchema.set(k, { database, schema: parsed.schema, items: [] });
       bySchema.get(k)!.items.push({ entry, table: parsed.table });
     }
-    let listed = 0;
-    for (const group of bySchema.values()) {
-      if (listed >= MAX_SOURCE_CHECK_SCHEMAS) {
-        for (const i of group.items) out.unchecked.push({ ...i.entry, reason: 'limit' });
+    const checks = await Promise.all([...groups].map(([source, bySchema]) => this.checkSource(source.connectionId, [...bySchema.values()])));
+    for (const check of checks) {
+      out.checked += check.checked;
+      out.missing.push(...check.missing);
+      out.unchecked.push(...check.unchecked);
+    }
+    if (out.unchecked.length > 0) out.status = 'inconclusive';
+    return out;
+  }
+
+  /** The tables of one source, one schema after the other. */
+  private async checkSource(connectionId: string, groups: readonly SchemaGroup[]): Promise<Pick<SourceCheck, 'checked' | 'missing' | 'unchecked'>> {
+    const out: Pick<SourceCheck, 'checked' | 'missing' | 'unchecked'> = { checked: 0, missing: [], unchecked: [] };
+    for (const [i, group] of groups.entries()) {
+      if (i >= MAX_SOURCE_CHECK_SCHEMAS) {
+        for (const item of group.items) out.unchecked.push({ ...item.entry, reason: 'limit' });
         continue;
       }
-      listed += 1;
       try {
-        const res = await this.discovery.listTables(connectionId, group.database, group.schema);
+        const res = await this.discovery!.listTables(connectionId, group.database, group.schema);
         const names = new Set((res.data ?? []).map((t) => t.name.toLowerCase()));
-        for (const i of group.items) {
+        for (const item of group.items) {
           out.checked += 1;
-          if (!names.has(i.table.toLowerCase())) out.missing.push(i.entry);
+          if (!names.has(item.table.toLowerCase())) out.missing.push(item.entry);
         }
       } catch (err) {
         this.logger.warn(`Source check: listing a schema of connection ${connectionId} failed (${(err as Error)?.name ?? 'error'})`);
-        for (const i of group.items) out.unchecked.push({ ...i.entry, reason: 'listing_failed' });
+        for (const item of group.items) out.unchecked.push({ ...item.entry, reason: 'listing_failed' });
       }
     }
-    if (out.unchecked.length > 0) out.status = 'inconclusive';
     return out;
   }
 
