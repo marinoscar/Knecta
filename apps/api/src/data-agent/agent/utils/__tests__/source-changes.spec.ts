@@ -77,6 +77,12 @@ describe('matchBreakingSubjects', () => {
       ['renamed on output', 'SELECT c.region_code AS region FROM crm.customers c'],
       ['under its own alias', 'SELECT c.region_code AS region_code FROM crm.customers c'],
       ['inside a function', 'SELECT UPPER(region_code) AS r FROM crm.customers'],
+      ['in a CASE under its own alias', "SELECT CASE WHEN region_code = 'N' THEN 'North' ELSE 'Other' END AS region_code, COUNT(*) FROM crm.customers GROUP BY 1"],
+      ['in WHERE with another output of that name', 'SELECT COUNT(*) AS region_code FROM crm.customers WHERE region_code IS NOT NULL'],
+      ['in a cast under its own alias', 'SELECT region_code::text AS region_code FROM crm.customers'],
+      ['bare under its own alias', 'SELECT region_code AS region_code FROM crm.customers ORDER BY region_code'],
+      ['in an ORDER BY expression', 'SELECT COUNT(*) AS region_code FROM crm.customers ORDER BY LOWER(region_code)'],
+      ['in the ORDER BY of a window', 'SELECT ROW_NUMBER() OVER (ORDER BY region_code) AS region_code FROM crm.customers'],
     ])('matches a column %s', (_label, statement) => {
       expect(names(matchBreakingSubjects([REGION], sql(statement)))).toEqual(['customers.region_code']);
     });
@@ -85,6 +91,10 @@ describe('matchBreakingSubjects', () => {
       ['the column of another table', 'SELECT r.region_code FROM crm.regions r'],
       ['only an output alias of that name', 'SELECT c.customer_id AS region_code FROM crm.customers c'],
       ['an alias of an aggregate', 'SELECT COUNT(*) AS region_code FROM crm.customers'],
+      ['an alias in ORDER BY', 'SELECT COUNT(*) AS region_code FROM crm.customers ORDER BY region_code'],
+      ['an alias in ORDER BY with a direction and a limit', 'SELECT status, COUNT(*) AS region_code FROM crm.customers GROUP BY status ORDER BY status, "region_code" DESC NULLS LAST LIMIT 5'],
+      ['an alias in GROUP BY and ORDER BY', 'SELECT UPPER(status) AS region_code, COUNT(*) FROM crm.customers GROUP BY region_code HAVING COUNT(*) > 1 ORDER BY region_code'],
+      ['an alias in ORDER BY inside a CTE', 'WITH t AS (SELECT COUNT(*) AS region_code FROM crm.customers ORDER BY region_code) SELECT 1 FROM t'],
       ['a string literal', "SELECT customer_id FROM crm.customers WHERE status = 'region_code'"],
       ['a comment', 'SELECT customer_id FROM crm.customers -- region_code is gone'],
     ])('does not match %s', (_label, statement) => {

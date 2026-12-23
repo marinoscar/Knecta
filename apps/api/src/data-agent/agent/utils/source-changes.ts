@@ -103,16 +103,66 @@ export function mappedObjects(
 
 // ─── Matching ───
 
-/** True when an output alias of that name exists and nothing shows that the statement reads the column too. */
+const escaped = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** What ends the list of a GROUP BY or ORDER BY. */
+const LIST_END = /^(?:having|order|limit|offset|fetch|union|intersect|except|window|qualify|for)\b/i;
+
+/** True when the position belongs to a SELECT, not to a window or an aggregate call: there a name is always an input column. */
+function inSelect(sql: string, at: number): boolean {
+  let depth = 0;
+  for (let i = at - 1; i >= 0; i--) {
+    if (sql[i] === ')') depth++;
+    else if (sql[i] === '(' && depth-- === 0) return /^\(\s*(?:select|with)\b/i.test(sql.slice(i));
+  }
+  return true;
+}
+
+/** The statement without the bare names equal to `name` in the GROUP BY and ORDER BY lists of its SELECTs. */
+function withoutAliasReferences(sql: string, name: RegExp): string {
+  let out = '';
+  let from = 0;
+  for (const m of sql.matchAll(/\b(?:group|order)\s+by\b/gi)) {
+    const start = m.index! + m[0].length;
+    if (start < from || !inSelect(sql, m.index!)) continue;
+    out += sql.slice(from, start);
+    let depth = 0;
+    let item = start;
+    let i = start;
+    const close = () => {
+      const text = sql.slice(item, i);
+      out += name.test(text) ? ' ' : text;
+    };
+    for (; i < sql.length; i++) {
+      const c = sql[i];
+      if (c === '(') depth++;
+      else if (c === ')' && depth-- === 0) break;
+      if (depth > 0) continue;
+      if (c === ';' || (/\s/.test(sql[i - 1] ?? '') && LIST_END.test(sql.slice(i, i + 10)))) break;
+      if (c === ',') {
+        close();
+        out += c;
+        item = i + 1;
+      }
+    }
+    close();
+    from = i;
+  }
+  return out + sql.slice(from);
+}
+
+/**
+ * True when the name is only an output alias: nothing is left of it without
+ * `AS <name>` and the bare references to the alias in GROUP BY and ORDER BY.
+ * Every other use counts as a read of the column, so a doubt refuses.
+ */
 function isOnlyAlias(sql: string, column: string): boolean {
-  const name = `["\`\\[]?${column.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["\`\\]]?`;
-  if (!new RegExp(`\\bas\\s+${name}(?![\\w$])`, 'i').test(sql)) return false;
-  const uses = [
-    `[.(+*/-]\\s*${name}(?![\\w$])`, // qualified, in a function or in arithmetic
-    `,\\s*${name}\\s*\\)`, // the last argument of a function
-    `(?<![\\w$])(?<!\\bas\\s+)${name}(?:\\s+as\\s|\\s*[+*/-])`, // renamed, or in arithmetic
-  ];
-  return !new RegExp(uses.join('|'), 'i').test(sql);
+  const name = `(?:"${escaped(column)}"|\`${escaped(column)}\`|\\[${escaped(column)}\\]|(?<![\\w$])${escaped(column)}(?![\\w$]))`;
+  const alias = new RegExp(`\\bas\\s*${name}`, 'gi');
+  const rest = sql.replace(alias, ' ');
+  if (rest === sql) return false;
+  const reference = new RegExp(`^\\s*${name}(?:\\s+(?:asc|desc))?(?:\\s+nulls\\s+(?:first|last))?\\s*$`, 'i');
+  return !new RegExp(name, 'i').test(withoutAliasReferences(rest, reference));
 }
 
 /** The statement without comments and string literals. */
@@ -140,7 +190,7 @@ export function matchBreakingSubjects(subjects: readonly BreakingSubject[], need
   for (const sql of statements) {
     const parsed = dialect ? analyzeSql(sql, dialect) : null;
     if (!parsed?.parsed) {
-      loose.push((column) => new RegExp(`(?<![\\w$])${column.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`, 'i').test(sql) && !isOnlyAlias(sql, column));
+      loose.push((column) => new RegExp(`(?<![\\w$])${escaped(column)}(?![\\w$])`, 'i').test(sql) && !isOnlyAlias(sql, column));
       continue;
     }
     const ofTable = new Map<string, string>();
