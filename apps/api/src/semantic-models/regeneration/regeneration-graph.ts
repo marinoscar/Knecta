@@ -33,7 +33,14 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 export const METRICS_NOT_IN_SCOPE = 'not_in_scope';
 
 /** Nodes that see the other datasets of the model as read-only context. */
-const CONTEXT_NODES = new Set(['discover_relationships', 'generate_relationships', 'prove_relationships', 'propose_metrics', 'check_metrics']);
+const CONTEXT_NODES = new Set([
+  'discover_relationships',
+  'generate_relationships',
+  'prove_relationships',
+  'cross_source_relationships',
+  'propose_metrics',
+  'check_metrics',
+]);
 
 /** Datasets of the stored model the run does not regenerate (context for joins and metrics). */
 export function contextDatasets(state: AgentStateType): OSIDataset[] {
