@@ -349,7 +349,7 @@ jobs:
         run: xvfb-run -a node scripts/e2e-password.mjs --build
 
   web:
-    name: Web Tests (${{ matrix.shard }}/4)
+    name: Web Tests (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
@@ -357,7 +357,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        # To change the number of shards, change only this list.
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -366,7 +367,7 @@ jobs:
         uses: ./.github/actions/setup-node-deps
 
       - name: Run tests
-        run: npm run test:run --workspace=web -- --shard=${{ matrix.shard }}/4
+        run: npm run test:run --workspace=web -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
         env:
           NODE_ENV: test
 
