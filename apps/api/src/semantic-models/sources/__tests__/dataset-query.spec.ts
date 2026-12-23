@@ -350,3 +350,374 @@ describe('datasetRelationSql', () => {
     expect(datasetCteSql(table, 'postgresql', 'orders')).toBeNull();
   });
 });
+
+// ─── Review of #668: attempts to get past the rules ──────────────────────────
+
+describe('checkDatasetQuery: attempts that are refused', () => {
+  it.each([
+    ['VACUUM', 'VACUUM public.t', 'postgresql', 'writes_data'],
+    ['LOCK TABLE', 'LOCK TABLE public.t', 'postgresql', 'not_a_select'],
+    ['PREPARE', 'PREPARE p AS SELECT 1', 'postgresql', 'not_a_select'],
+    ['DO', 'DO $$ BEGIN END $$', 'postgresql', 'not_a_select'],
+    ['ATTACH', "ATTACH 'x.db' AS x", 'duckdb', 'writes_data'],
+    ['INSTALL', 'INSTALL httpfs', 'duckdb', 'writes_data'],
+    ['LOAD', 'LOAD httpfs', 'duckdb', 'not_a_select'],
+    ['LOAD after a SELECT', 'SELECT 1; LOAD httpfs', 'duckdb', 'multiple_statements'],
+    ['COPY … TO (reported as no SELECT: a word before a bracket reads as a call)', "COPY (SELECT 1) TO 'x.csv'", 'duckdb', 'not_a_select'],
+    ['EXPLAIN ANALYZE', 'EXPLAIN ANALYZE SELECT 1 FROM public.t', 'postgresql', 'not_a_select'],
+    ['a leading semicolon', ';SELECT a FROM s.t', 'postgresql', 'multiple_statements'],
+    ['a line separator before a second statement', 'SELECT a FROM s.t\u2028; DROP TABLE s.t', 'postgresql', 'multiple_statements'],
+    ['a NUL before a second statement', 'SELECT a FROM s.t\u0000; DROP TABLE s.t', 'postgresql', 'multiple_statements'],
+    ['a comment inside FOR UPDATE', 'SELECT a FROM s.t FOR/**/UPDATE', 'postgresql', 'locks_rows'],
+    ['mixed case FOR UPDATE', 'SELECT a FROM s.t fOr\nuPdAtE', 'postgresql', 'locks_rows'],
+    ['SKIP LOCKED', 'SELECT a FROM s.t FOR UPDATE OF t SKIP LOCKED', 'postgresql', 'locks_rows'],
+    ['an E literal that closes early', "SELECT a FROM s.t WHERE a = E'\\'' ; DROP TABLE s.t --'", 'postgresql', 'multiple_statements'],
+    ['a backslash that PostgreSQL does not escape', "SELECT a FROM s.t WHERE a = '\\'; DELETE FROM s.t --'", 'postgresql', 'multiple_statements'],
+    ['a delete after a block comment', 'SELECT a FROM s.t /* x */ ; DELETE FROM s.t', 'postgresql', 'writes_data'],
+    ['a delete after a line comment', '-- note\nDELETE FROM s.t', 'postgresql', 'writes_data'],
+    ['a second CTE that writes', 'WITH a AS (SELECT 1 AS x), b AS (UPDATE s.t SET a = 1 RETURNING a) SELECT * FROM a', 'postgresql', 'writes_data'],
+    ['a write in a nested CTE', 'SELECT * FROM (WITH d AS (DELETE FROM s.t RETURNING a) SELECT a FROM d) q', 'postgresql', 'writes_data'],
+    ['TABLE as a subquery', 'SELECT * FROM (TABLE secrets) q', 'postgresql', 'not_parsed'],
+    ['UNION TABLE', 'SELECT a FROM public.t UNION TABLE secrets', 'postgresql', 'not_parsed'],
+    ['a second SELECT with no separator', 'SELECT a FROM dbo.t SELECT b FROM dbo.u', 'sqlserver', 'not_parsed'],
+    ['EXEC after a SELECT', "SELECT a FROM dbo.t EXEC('x')", 'sqlserver', 'writes_data'],
+  ] as Array<[string, string, SqlDialect, string]>)('%s', (_what, sql, dialect, code) => {
+    expect(codes(sql, dialect)).toContain(code);
+  });
+
+  it('a write or a lock behind a dollar tag with a non-ASCII letter does not parse', () => {
+    for (const sql of ["SELECT $é$'$é$ AS a INTO public.copy FROM public.t --'", "SELECT $é$'$é$ AS a FROM public.t FOR UPDATE --'"]) {
+      expect(checkDatasetQuery(sql, 'postgresql').ok).toBe(false);
+    }
+  });
+
+  it('a very deeply nested statement is refused, not thrown', () => {
+    const sql = `SELECT ${'('.repeat(5000)}1${')'.repeat(5000)} FROM s.t`;
+    expect(codes(sql, 'postgresql')).toEqual(['not_parsed']);
+  });
+});
+
+describe('the table rules: places a table can hide', () => {
+  it.each([
+    ['ORDER BY and LIMIT', 'SELECT 1 FROM public.t ORDER BY (SELECT 1 FROM secrets) LIMIT (SELECT 1 FROM secrets)'],
+    ['DISTINCT ON', 'SELECT DISTINCT ON ((SELECT v FROM secrets)) a FROM public.t'],
+    ['a WINDOW clause', 'SELECT * FROM public.t WINDOW w AS (ORDER BY (SELECT v FROM secrets))'],
+    ['CASE … EXISTS', 'SELECT CASE WHEN EXISTS (SELECT 1 FROM secrets) THEN 1 END FROM public.t'],
+    ['ARRAY(…)', 'SELECT array(SELECT v FROM secrets) FROM public.t'],
+    ['coalesce of a subquery', 'SELECT coalesce((SELECT max(v) FROM secrets), 0) FROM public.t'],
+    ['a LATERAL join', 'SELECT * FROM public.t JOIN LATERAL (SELECT * FROM secrets) s ON true'],
+    ['a bracketed join', 'SELECT * FROM (public.t JOIN secrets ON true)'],
+    ['ONLY', 'SELECT * FROM public.t, ONLY secrets'],
+    ['a dollar tag with a non-ASCII letter', "SELECT $é$'$é$, (SELECT v FROM secrets) AS leak FROM public.t --'"],
+  ])('%s', (_what, sql) => {
+    expect(codes(sql, 'postgresql', { sources: [SHOP] })).toContain('unknown_table');
+  });
+
+  it.each(["SELECT * FROM IDENTIFIER('shop.public.t')", 'SELECT * FROM @stage'])('Snowflake %s is no table', (sql) => {
+    expect(codes(sql, 'snowflake', { sources: [SHOP] })).toEqual(['unknown_table']);
+  });
+
+  it('a qualified table with the name of a dataset is the table', () => {
+    const datasets = [{ name: 'orders', source: 'shop.sales.orders' }];
+    expect(checkDatasetQuery('SELECT 1 FROM public.orders', 'postgresql', { sources: [SHOP], datasets }).ok).toBe(true);
+  });
+
+  it('a CTE that shadows a bare name inside its own body still names a table there', () => {
+    expect(codes('WITH t AS (SELECT * FROM t) SELECT * FROM t', 'postgresql')).toEqual(['unknown_table']);
+  });
+});
+
+/**
+ * KNOWN FAILURES found by the review of #668. Each case is a way past the
+ * rules; the expectation is what the rules of the design (sections 9 and 10)
+ * require. They fail until `dataset-query.ts` (or the shared tokenizer) is fixed.
+ */
+describe('review of #668: ways past the rules', () => {
+  it.each([
+    ['SELECT "pg_terminate_backend"(1) FROM public.t', 'postgresql'],
+    ["SELECT pg_catalog.\"set_config\"('a', 'b', false) FROM public.t", 'postgresql'],
+    ['SELECT "pg_read_file"(\'x\') FROM public.t', 'duckdb'],
+    ['SELECT `sleep`(10) FROM s.t', 'mysql'],
+    ['SELECT [sleep](10) FROM s.t', 'sqlserver'],
+  ] as Array<[string, SqlDialect]>)('a denied function with a quoted name: %s (%s)', (sql, dialect) => {
+    expect(codes(sql, dialect)).toContain('writes_data');
+  });
+
+  it.each(['postgresql', 'duckdb'] as SqlDialect[])('%s: a denied function behind a dollar tag with a non-ASCII letter', (dialect) => {
+    const sql = "SELECT $é$'$é$ AS a, pg_terminate_backend(1) AS b FROM public.t --'";
+    expect(checkDatasetQuery(sql, dialect).ok).toBe(false);
+  });
+
+  it.each([
+    'SELECT a FROM s.t WHERE 1=1--SLEEP(10)',
+    "SELECT a FROM s.t WHERE 1--1 INTO OUTFILE '/tmp/x'",
+    'SELECT a FROM s.t WHERE 1--1 FOR UPDATE',
+    "SELECT a --(SELECT load_file('/etc/passwd'))\nFROM s.t",
+    "SELECT 1.e0INTO OUTFILE '/tmp/x' FROM s.t",
+  ])('MySQL reads `--` without a space, and `1.e0INTO`, as code: %s', (sql) => {
+    expect(checkDatasetQuery(sql, 'mysql').ok).toBe(false);
+  });
+
+  it.each([
+    ['a quoted CTE name does not cover another letter case', 'WITH "Secrets" AS (SELECT 1 AS a) SELECT * FROM secrets', 'postgresql'],
+    ['Snowflake folds up, so a lower-case quoted CTE does not cover the bare name', 'WITH "secrets" AS (SELECT 1 AS a) SELECT * FROM secrets', 'snowflake'],
+    ['a WITH in brackets ends at its bracket', '(WITH secrets AS (SELECT 1 AS a) SELECT * FROM secrets) UNION ALL SELECT * FROM secrets', 'postgresql'],
+  ] as Array<[string, string, SqlDialect]>)('%s', (_what, sql, dialect) => {
+    expect(codes(sql, dialect, { sources: [SHOP] })).toContain('unknown_table');
+  });
+
+  it.each([
+    'SELECT * FROM "s3://bucket/secret".parquet',
+    'SELECT * FROM "https://example.com/x".csv',
+    "SELECT * FROM 's3://bucket/secret'.parquet",
+  ])('DuckDB joins the parts of a name to a path: %s', (sql) => {
+    expect(codes(sql, 'duckdb', { sources: [SHOP] })).toContain('unknown_table');
+  });
+
+  it.each(['SHUTDOWN', 'CHECKPOINT', 'RECONFIGURE', 'REVERT', 'DBCC'])('SQL Server: %s after a SELECT is a second statement, not an alias', (word) => {
+    expect(checkDatasetQuery(`SELECT a FROM dbo.t ${word}`, 'sqlserver').ok).toBe(false);
+  });
+
+  it('Snowflake: a system function that sends mail', () => {
+    expect(codes("SELECT SYSTEM$SEND_EMAIL('n', 'a@example.com', 's', 'b') FROM s.t", 'snowflake')).toContain('writes_data');
+  });
+
+  it.each(['order', 'user', 'group'])('a dataset named %s gets an alias SQL can read', (name) => {
+    expect(relationAlias(name, 'postgresql')).toBe(`"${name}"`);
+  });
+});
+
+// ─── #668: the denied functions and the lexical rules behind them ────────────
+
+describe('denied functions, by family', () => {
+  const DENIED: Array<[string, string, SqlDialect]> = [
+    // PostgreSQL: time, sequences, locks, messages, sessions
+    ['pg_sleep', 'pg_sleep(10)', 'postgresql'],
+    ['pg_sleep_for', "pg_sleep_for('5 minutes')", 'postgresql'],
+    ['pg_sleep_until', "pg_sleep_until('tomorrow')", 'postgresql'],
+    ['nextval', "nextval('public.s')", 'postgresql'],
+    ['setval', "setval('public.s', 1)", 'postgresql'],
+    ['pg_advisory_lock', 'pg_advisory_lock(1)', 'postgresql'],
+    ['pg_advisory_xact_lock_shared', 'pg_advisory_xact_lock_shared(1)', 'postgresql'],
+    ['pg_try_advisory_lock', 'pg_try_advisory_lock(1)', 'postgresql'],
+    ['pg_advisory_unlock_all', 'pg_advisory_unlock_all()', 'postgresql'],
+    ['pg_notify', "pg_notify('c', 'x')", 'postgresql'],
+    ['pg_logical_emit_message', "pg_logical_emit_message(true, 'p', 'x')", 'postgresql'],
+    ['set_config', "set_config('a', 'b', false)", 'postgresql'],
+    ['pg_terminate_backend', 'pg_terminate_backend(1)', 'postgresql'],
+    ['pg_cancel_backend', 'pg_cancel_backend(1)', 'postgresql'],
+    ['pg_reload_conf', 'pg_reload_conf()', 'postgresql'],
+    // PostgreSQL: SQL given as text, other servers
+    ['query_to_xml', "query_to_xml('select 1', true, true, '')", 'postgresql'],
+    ['query_to_xml_and_xmlschema', "query_to_xml_and_xmlschema('select 1', true, true, '')", 'postgresql'],
+    ['table_to_xml', "table_to_xml('public.t', true, true, '')", 'postgresql'],
+    ['cursor_to_xml', "cursor_to_xml('c', 1, true, true, '')", 'postgresql'],
+    ['database_to_xml', "database_to_xml(true, true, '')", 'postgresql'],
+    ['schema_to_xmlschema', "schema_to_xmlschema('public', true, true, '')", 'postgresql'],
+    ['dblink', "dblink('host=x', 'select 1')", 'postgresql'],
+    ['dblink_exec', "dblink_exec('host=x', 'drop table t')", 'postgresql'],
+    ['dblink_connect', "dblink_connect('host=x')", 'postgresql'],
+    // PostgreSQL: server files and large objects
+    ['pg_read_file', "pg_read_file('x')", 'postgresql'],
+    ['pg_read_binary_file', "pg_read_binary_file('x')", 'postgresql'],
+    ['pg_read_server_files (prefix)', "pg_read_server_files('x')", 'postgresql'],
+    ['pg_ls_dir', "pg_ls_dir('.')", 'postgresql'],
+    ['pg_ls_logdir', 'pg_ls_logdir()', 'postgresql'],
+    ['pg_stat_file', "pg_stat_file('x')", 'postgresql'],
+    ['lo_import', "lo_import('/etc/passwd')", 'postgresql'],
+    ['lo_export', "lo_export(1, '/tmp/x')", 'postgresql'],
+    ['lo_from_bytea', "lo_from_bytea(0, 'x')", 'postgresql'],
+    // The same names on DuckDB, which follows PostgreSQL
+    ['pg_sleep on DuckDB', 'pg_sleep(10)', 'duckdb'],
+    // MySQL
+    ['sleep', 'sleep(10)', 'mysql'],
+    ['benchmark', 'benchmark(1000000, md5(1))', 'mysql'],
+    ['get_lock', "get_lock('a', 10)", 'mysql'],
+    ['release_lock', "release_lock('a')", 'mysql'],
+    ['load_file', "load_file('/etc/passwd')", 'mysql'],
+    // Snowflake: the whole SYSTEM$ family
+    ['SYSTEM$CANCEL_QUERY', "SYSTEM$CANCEL_QUERY('id')", 'snowflake'],
+    ['SYSTEM$WAIT', 'SYSTEM$WAIT(60)', 'snowflake'],
+    ['SYSTEM$TASK_RUNTIME_INFO', "system$task_runtime_info('x')", 'snowflake'],
+  ];
+
+  it.each(DENIED)('%s is refused bare, in another letter case and behind a schema', (_name, call, dialect) => {
+    const mixed = call.replace(/^[a-z_$]+/i, (name) => [...name].map((c, i) => (i % 2 ? c.toUpperCase() : c.toLowerCase())).join(''));
+    for (const text of [call, mixed, `pg_catalog.${call}`, `pg_catalog . ${call.replace('(', ' /* c */ (')}`]) {
+      const sql = `SELECT ${text} AS x FROM public.t`;
+      expect(codes(sql, dialect)).toContain('writes_data');
+      expect(() => validateReadOnly(sql, { dialect })).toThrow(/read-only/);
+    }
+  });
+
+  it.each(DENIED.filter(([, , dialect]) => dialect !== 'snowflake'))('%s is refused with its name in quotes', (_name, call, dialect) => {
+    const [open, close] = dialect === 'mysql' ? ['`', '`'] : ['"', '"'];
+    const sql = `SELECT ${call.replace(/^[a-z_$]+/i, (name) => `${open}${name}${close}`)} AS x FROM public.t`;
+    expect(codes(sql, dialect)).toContain('writes_data');
+    expect(() => validateReadOnly(sql, { dialect })).toThrow(/read-only: statement type not allowed \(function /);
+  });
+
+  it('the refusal names the function, never the SQL', () => {
+    expect(() => validateReadOnly('SELECT "Pg_Sleep"(1), secret FROM public.t', { dialect: 'postgresql' })).toThrow('read-only: statement type not allowed (function PG_SLEEP)');
+  });
+
+  it.each([
+    ['a column or an alias with such a name', 'SELECT sleep, t.nextval, lo_x AS setval FROM public.t t', 'postgresql'],
+    ['functions that only read', 'SELECT currval, txid_current(), now(), lower(a), pg_typeof(a) FROM public.t', 'postgresql'],
+    ['a name that only starts alike', 'SELECT sleepy(1), dblinks.a, system_user FROM public.dblinks', 'postgresql'],
+    ['the name in a literal', "SELECT 'pg_sleep(1)' AS a FROM public.t", 'postgresql'],
+  ] as Array<[string, string, SqlDialect]>)('still allowed: %s', (_what, sql, dialect) => {
+    expect(() => validateReadOnly(sql, { dialect })).not.toThrow();
+    expect(codes(sql, dialect)).not.toContain('writes_data');
+  });
+
+  it('a U&"…" identifier, whose escapes could spell any name, is refused', () => {
+    const sql = 'SELECT U&"pg\\005fsleep"(1) FROM public.t';
+    expect(checkDatasetQuery(sql, 'postgresql').ok).toBe(false);
+    expect(() => validateReadOnly(sql, { dialect: 'postgresql' })).toThrow(/read-only/);
+    expect(() => validateReadOnly('SELECT a FROM public.t WHERE u & "b" = 1', { dialect: 'postgresql' })).not.toThrow();
+  });
+});
+
+describe('lexical rules of #668', () => {
+  it.each(['/*! , sleep(1) */', '/*!50000 , sleep(1) */', '/*M! , sleep(1) */', '/*m!100100 , sleep(1) */'])('MySQL and MariaDB executable comment %s', (comment) => {
+    const sql = `SELECT a ${comment} FROM s.t`;
+    expect(codes(sql, 'mysql')).toEqual(['not_parsed']);
+    expect(() => validateReadOnly(sql, { dialect: 'mysql' })).toThrow('read-only: statement type not allowed (executable comment)');
+  });
+
+  it.each(['SELECT a FROM s.t -- DROP TABLE x', 'SELECT a -- DROP\nFROM s.t', 'SELECT a --\tx\nFROM s.t', 'SELECT a FROM s.t --'])('MySQL: `--` before a space is still a comment: %s', (sql) => {
+    expect(checkDatasetQuery(sql, 'mysql').ok).toBe(true);
+    expect(() => validateReadOnly(sql, { dialect: 'mysql' })).not.toThrow();
+  });
+
+  it('MySQL: `--` before a character engines disagree on is not guessed', () => {
+    for (const sql of ['SELECT a --\u00a0x\nFROM s.t', 'SELECT a --\u0001x\nFROM s.t']) {
+      expect(() => validateReadOnly(sql, { dialect: 'mysql' })).toThrow('read-only: statement type not allowed (ambiguous comment)');
+      expect(codes(sql, 'mysql')).toEqual(['not_parsed']);
+    }
+  });
+
+  it('other dialects keep `--` as a comment whatever follows it', () => {
+    for (const dialect of ['postgresql', 'snowflake', 'duckdb', 'sqlserver', 'databricks'] as SqlDialect[]) {
+      expect(() => validateReadOnly('SELECT a FROM s.t --INTO x', { dialect })).not.toThrow();
+    }
+    // An unknown engine is checked both ways
+    expect(() => validateReadOnly('SELECT a FROM s.t WHERE 1--1 INTO x', { dialect: 'generic' })).toThrow('read-only: statement type not allowed (INTO)');
+  });
+
+  it.each([
+    ['1.e0INTO', "SELECT 1.e0INTO OUTFILE '/tmp/x' FROM s.t"],
+    ['1INTO', "SELECT 1INTO OUTFILE '/tmp/x' FROM s.t"],
+    ['1e5INTO', "SELECT 1e5INTO OUTFILE '/tmp/x' FROM s.t"],
+    ['0x1FINTO', "SELECT 0x1FINTO OUTFILE '/tmp/x' FROM s.t"],
+    ['.5FOR UPDATE', 'SELECT .5FOR UPDATE'],
+  ])('a keyword does not hide in a number: %s', (_what, sql) => {
+    for (const dialect of DIALECTS) expect(() => validateReadOnly(sql, { dialect })).toThrow(/read-only/);
+  });
+
+  it('numbers still read as numbers', () => {
+    const sql = 'SELECT 1e5 AS a, 0x1F AS b, 1.5e-3 AS c, .5 AS d, 1_000 AS e, 12.50 AS f FROM s.t';
+    for (const dialect of DIALECTS) expect(() => validateReadOnly(sql, { dialect })).not.toThrow();
+    expect(checkDatasetQuery('SELECT 1e5 AS a, 1.5e-3 AS c, .5 AS d, 12.50 AS f FROM s.t', 'postgresql').ok).toBe(true);
+  });
+
+  it.each(['$tag$', '$é$', '$_ñ1$', '$$'])('a dollar-quoted string with the tag %s hides nothing after it', (tag) => {
+    const sql = `SELECT ${tag}'${tag} AS a, pg_terminate_backend(1) AS b FROM public.t --'`;
+    for (const dialect of ['postgresql', 'duckdb'] as SqlDialect[]) {
+      expect(codes(sql, dialect)).toContain('writes_data');
+      expect(() => validateReadOnly(sql, { dialect })).toThrow(/function PG_TERMINATE_BACKEND/);
+    }
+  });
+
+  it.each([
+    'EXEC', 'EXECUTE', 'USE', 'KILL', 'BACKUP', 'RESTORE', 'WAITFOR', 'SHUTDOWN', 'CHECKPOINT', 'RECONFIGURE', 'REVERT', 'DBCC', 'SET', 'DECLARE', 'DENY',
+  ])('SQL Server: %s after a SELECT is refused, also before a bracket', (word) => {
+    for (const sql of [`SELECT a FROM dbo.t ${word} x`, `SELECT a FROM dbo.t ${word.toLowerCase()}('x')`]) {
+      expect(codes(sql, 'sqlserver')).toContain('writes_data');
+      expect(() => validateReadOnly(sql, { dialect: 'sqlserver' })).toThrow(`read-only: statement type not allowed (${word})`);
+    }
+  });
+
+  it('SQL Server: such a word as a bracketed or qualified column, and elsewhere as a name, is allowed', () => {
+    expect(checkDatasetQuery('SELECT t.[set], t.[use], t.backup FROM dbo.t t ORDER BY 1 OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY', 'sqlserver').ok).toBe(true);
+    expect(checkDatasetQuery('SELECT checkpoint, backup FROM public.t', 'postgresql').ok).toBe(true);
+  });
+});
+
+describe('the table rules: CTE names and file names (#668)', () => {
+  const reads = (sql: string, dialect: SqlDialect) => analyzeDatasetQuery(sql, dialect, { sources: [SHOP] });
+
+  it.each([
+    ['PostgreSQL folds bare names to lower case', 'WITH Recent AS (SELECT a FROM public.t) SELECT * FROM RECENT', 'postgresql'],
+    ['PostgreSQL: a quoted lower-case name is the bare name', 'WITH "recent" AS (SELECT a FROM public.t) SELECT * FROM Recent', 'postgresql'],
+    ['Snowflake folds bare names to upper case', 'WITH recent AS (SELECT a FROM public.t) SELECT * FROM Recent', 'snowflake'],
+    ['Snowflake: a quoted upper-case name is the bare name', 'WITH "RECENT" AS (SELECT a FROM public.t) SELECT * FROM recent', 'snowflake'],
+    ['DuckDB ignores case, quoted or not', 'WITH "Recent" AS (SELECT a FROM public.t) SELECT * FROM recent', 'duckdb'],
+    ['a quoted name used as written', 'WITH "My Set" AS (SELECT a FROM public.t) SELECT * FROM "My Set"', 'postgresql'],
+    ['a WITH outside brackets covers every branch', 'WITH r AS (SELECT a FROM public.t) SELECT * FROM r UNION ALL SELECT * FROM r', 'postgresql'],
+    ['a WITH in brackets covers its own query', '(WITH r AS (SELECT a FROM public.t) SELECT * FROM r) UNION ALL SELECT a FROM public.u', 'postgresql'],
+  ] as Array<[string, string, SqlDialect]>)('a CTE name is no table: %s', (_what, sql, dialect) => {
+    expect(reads(sql, dialect).problems).toEqual([]);
+  });
+
+  it.each([
+    ['PostgreSQL: a quoted mixed-case CTE and the bare name', 'WITH "Recent" AS (SELECT a FROM public.t) SELECT * FROM Recent', 'postgresql', 'Recent'],
+    ['Snowflake: a quoted mixed-case table and the bare CTE', 'WITH Recent AS (SELECT a FROM public.t) SELECT * FROM "Recent"', 'snowflake', 'Recent'],
+    ['MySQL and SQL Server may tell letter cases apart', 'WITH Recent AS (SELECT a FROM public.t) SELECT * FROM recent', 'mysql', 'recent'],
+    ['a WITH in a subquery ends at its bracket', 'SELECT * FROM (WITH r AS (SELECT a FROM public.t) SELECT * FROM r) q, r', 'postgresql', 'r'],
+  ] as Array<[string, string, SqlDialect, string]>)('a name the CTE does not cover is a table: %s', (_what, sql, dialect, table) => {
+    expect(reads(sql, dialect).problems).toMatchObject([{ code: 'unknown_table', table }]);
+  });
+
+  it('a name written both bare and quoted, which the engine reads as two names, is covered by no CTE', () => {
+    const sql = 'WITH "Recent" AS (SELECT a FROM public.t), x AS (SELECT * FROM Recent) SELECT * FROM "Recent"';
+    expect(codes(sql, 'postgresql', { sources: [SHOP] })).toEqual(['unknown_table', 'unknown_table']);
+  });
+
+  it.each([
+    ['"s3://bucket/secret".parquet', 's3://bucket/secret.parquet'],
+    ['"https://example.com/x".csv', 'https://example.com/x.csv'],
+    ["'s3://bucket/secret'.parquet", 's3://bucket/secret.parquet'],
+    ['"dir/file".csv', 'dir/file.csv'],
+    ['"..\\secret".csv', '..\\secret.csv'],
+    ['shop."data/x".parquet', 'shop.data/x.parquet'],
+    ["'data'.'x'", 'data.x'],
+  ])('a name that reads as a file is no table: FROM %s', (from, table) => {
+    for (const dialect of ['duckdb', 'postgresql'] as SqlDialect[]) {
+      const analysis = reads(`SELECT * FROM ${from}`, dialect);
+      expect(analysis.problems).toEqual([{ code: 'unknown_table', line: 1, column: 15, table }]);
+      expect(analysis.reads).toEqual([]);
+    }
+  });
+
+  it('a literal elsewhere with the name of a schema, or with a path in it, changes nothing', () => {
+    expect(reads("SELECT * FROM public.t WHERE a = 'public' AND b = 's3://bucket/x'", 'duckdb')).toMatchObject({ ok: true, reads: [{ schema: 'public', table: 't' }] });
+  });
+});
+
+describe('relationAlias: reserved words (#668)', () => {
+  it.each([
+    ['order', 'postgresql', '"order"'],
+    ['Order', 'postgresql', '"Order"'],
+    ['user', 'duckdb', '"user"'],
+    ['group', 'snowflake', '"group"'],
+    ['table', 'mysql', '`table`'],
+    ['key', 'mysql', '`key`'],
+    ['user', 'sqlserver', '[user]'],
+    ['select', 'databricks', '`select`'],
+  ] as Array<[string, SqlDialect, string]>)('%s on %s is quoted', (name, dialect, expected) => {
+    expect(relationAlias(name, dialect)).toBe(expected);
+  });
+
+  it('Snowflake quotes only what Snowflake reserves, so every other name still folds', () => {
+    expect(relationAlias('user', 'snowflake')).toBe('user');
+    expect(relationAlias('orders', 'snowflake')).toBe('orders');
+  });
+
+  it('a dataset named like a reserved word gives SQL that parses', () => {
+    const dataset = { name: 'order', source: 'SELECT id FROM public.orders' };
+    expect(datasetRelationSql(dataset, 'postgresql', 'order')).toBe('(\nSELECT id FROM public.orders\n) AS "order"');
+    expect(datasetCteSql(dataset, 'postgresql', 'order')).toBe('"order" AS (\nSELECT id FROM public.orders\n)');
+  });
+});

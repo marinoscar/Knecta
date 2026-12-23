@@ -67,6 +67,9 @@ describe('parseDatasetSource: a tagged result', () => {
     ['after a block comment', '/* a.b.c */ SELECT * FROM public.orders'],
     ['SELECT*', 'SELECT*FROM public.orders'],
     ['on several lines', '\n  SELECT\n  1'],
+    ['mixed case and a bracket', 'sElEcT(a.b.c)'],
+    ['after a byte order mark', '\uFEFFSELECT a.b.c'],
+    ['after a non-breaking space', 'SELECT\u00a0a.b.c'],
   ])('reads %s as a query', (_what, source) => {
     expect(parseDatasetSource({ name: 'x', source }, [SHOP])).toMatchObject({ kind: 'query', sql: source });
     expect(datasetTable({ name: 'x', source })).toBeNull();
@@ -99,6 +102,17 @@ describe('parseDatasetSource: a tagged result', () => {
     expect(parseDatasetSource({ name: 'x', source: 'selections.public.orders' })).toMatchObject({ kind: 'table', database: 'selections' });
     expect(parseDatasetSource({ name: 'x', source: 'with.public.orders' })).toMatchObject({ kind: 'table', database: 'with' });
     expect(parseDatasetSource({ name: 'x', source: 'select.orders' })).toMatchObject({ kind: 'table', schema: 'select' });
+  });
+
+  it.each([
+    ['a database named select', 'select.public.t', { database: 'select', schema: 'public', table: 't' }],
+    ['a quoted database named select', '"select".public.t', { database: 'select', schema: 'public', table: 't' }],
+    ['a schema named select', 'shop.select.with', { database: 'shop', schema: 'select', table: 'with' }],
+    ['a table named select', 'public.select', { database: 'shop', schema: 'public', table: 'select' }],
+    ['a name that only starts like select', 'select_x.a.b', { database: 'select_x', schema: 'a', table: 'b' }],
+    ['a dollar sign after the word', 'select$.a', { database: 'shop', schema: 'select$', table: 'a' }],
+  ])('%s stays a table', (_what, source, table) => {
+    expect(parseDatasetSource({ name: 'x', source }, [SHOP])).toMatchObject({ kind: 'table', ...table });
   });
 
   it('`database.schema.table` of a database of the model stays a table, unless the extension says query', () => {
