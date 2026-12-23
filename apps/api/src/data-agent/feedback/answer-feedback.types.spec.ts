@@ -45,6 +45,7 @@ describe('answer feedback helpers (DA4.18)', () => {
             { name: 'declared_joins', outcome: 'ok' },
             { name: 'metric_conformance', outcome: 'finding' },
             { name: 'fan_out', outcome: 'not_applicable' },
+            { name: 'Totals agree', outcome: 'passed' },
           ],
         },
       });

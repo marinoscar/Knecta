@@ -3,6 +3,9 @@ import { DataAgentStateType } from '../state';
 import { VerificationReport, VerificationCheck, StepResultData } from '../types';
 import { CodeCheckResult, reconcileTotals, runCodeChecks } from '../verification/checks';
 import { checkEmptyResultProbe } from '../verification/empty-result-check';
+import { metricConformanceCheck } from '../verification/metric-conformance-check';
+import { buildEvidence, metricConformanceOutcome } from '../evidence/build-evidence';
+import type { MetricConformanceOutcome } from '../evidence/types';
 import { EmitFn } from '../graph';
 import { buildVerifierPrompt } from '../prompts/verifier.prompt';
 import { SandboxService } from '../../../sandbox/sandbox.service';
@@ -15,7 +18,7 @@ function inconclusiveReport(checkName: string, message: string): VerificationRep
   return {
     status: 'inconclusive',
     passed: false,
-    checks: [{ name: checkName, passed: false, message }],
+    checks: [{ name: checkName, passed: false, outcome: 'not_checked', message }],
     diagnosis: message,
     recommendedTarget: null,
   };
@@ -36,6 +39,67 @@ const COVERED_BY_CODE = [
 
 export function uncoveredAcceptanceChecks(checks: string[]): string[] {
   return checks.filter((c) => !COVERED_BY_CODE.some((re) => re.test(c)));
+}
+
+/** Words that name a metric's defined formula. */
+const FORMULA_TERM = /\b(semantic[\s-]model|ontology|metric)('s)?\b.*\b(expression|formula|definition)s?\b|\b(expression|formula|definition)s?\b.*\b(semantic[\s-]model|ontology|metric)\b|\bdefined (expression|formula)\b/i;
+/** Signs that the check also asks something about the data. */
+const DATA_QUESTION = /\b(and|while|plus|reconcil\w*|match\w*|equals?|sums?|totals?|counts?|rows?|values?|non-?negative|positive|zero|between|range|within|greater|less|at least|at most|percent\w*|shares?)\b|[<>=;\d]/i;
+
+/**
+ * An acceptance check that asks only whether a metric uses its defined formula
+ * (#564): the metric conformance check decides it. One that also asks about
+ * the data is false here and goes to the model whole.
+ */
+export function isFormulaOnlyCheck(check: string): boolean {
+  return FORMULA_TERM.test(check) && !DATA_QUESTION.test(check);
+}
+
+const LLM_OUTCOMES = ['passed', 'failed', 'not_checked'] as const;
+
+/**
+ * One check of the generated code's output (#564). `outcome` decides; the
+ * older shape has only `passed`. Anything unreadable is `not_checked`, never a
+ * pass or a failure.
+ */
+function readLlmCheck(raw: any): VerificationCheck {
+  const c = raw && typeof raw === 'object' ? raw : {};
+  const outcome =
+    c.outcome !== undefined && c.outcome !== null
+      ? (LLM_OUTCOMES.find((o) => o === c.outcome) ?? 'not_checked')
+      : c.passed === true
+        ? 'passed'
+        : c.passed === false
+          ? 'failed'
+          : 'not_checked';
+  return {
+    name: typeof c.name === 'string' && c.name.trim() ? c.name : 'unknown',
+    passed: outcome === 'passed',
+    outcome,
+    message: typeof c.message === 'string' ? c.message : '',
+  };
+}
+
+/**
+ * The report of the generated code's checks (#564). The status is computed
+ * here, whatever verdict the script printed: any `failed` is failed, else any
+ * `not_checked` is inconclusive, else passed. The diagnosis (what the SQL
+ * Builder gets) holds the failed checks only.
+ */
+export function reportOfLlmChecks(rawChecks: unknown[]): VerificationReport {
+  if (rawChecks.length === 0) {
+    return inconclusiveReport('no_checks', 'The verification code reported no check; the acceptance checks were not verified');
+  }
+  const checks = rawChecks.map(readLlmCheck);
+  const failed = checks.filter((c) => c.outcome === 'failed');
+  const status = failed.length > 0 ? 'failed' : checks.some((c) => c.outcome === 'not_checked') ? 'inconclusive' : 'passed';
+  return {
+    status,
+    passed: status === 'passed',
+    checks,
+    diagnosis: failed.map((c) => c.message || c.name).join('; '),
+    recommendedTarget: status === 'failed' ? 'sql_builder' : null,
+  };
 }
 
 /** JSON for the sandbox: bigint and dates become strings. */
@@ -67,6 +131,26 @@ export function buildResultFilesPrelude(resultData: Record<number, StepResultDat
     '',
     '',
   ].join('\n');
+}
+
+/**
+ * Metric conformance of the statements that ran (DA4.4, #564): the evaluation
+ * of the evidence receipt. The Explainer reuses it from the report.
+ */
+function evaluateMetricConformance(state: DataAgentStateType): MetricConformanceOutcome {
+  return metricConformanceOutcome(
+    buildEvidence({
+      contextPack: state.contextPack,
+      plan: state.plan,
+      querySpecs: state.querySpecs,
+      stepResults: state.stepResults,
+      verificationReport: null,
+      joinPlan: state.joinPlan,
+      caveats: [],
+      databaseType: state.databaseType,
+      includeConcepts: false,
+    }),
+  );
 }
 
 /** Code checks for every step with a structured result (DA2.8). Check messages start with the step. */
@@ -106,6 +190,8 @@ export function createVerifierNode(
   emit: EmitFn,
   tracer: DataAgentTracer,
   webSearchTool: Record<string, unknown> | null = null,
+  /** `dataAgent.guards.metricConformance.enabled`: report metric conformance as a code check (#564) */
+  metricConformanceEnabled: boolean = false,
 ) {
   // Bind web search (server-side) once at node creation time.
   const invoker = webSearchTool ? llm.bindTools([webSearchTool]) : llm;
@@ -151,25 +237,10 @@ export function createVerifierNode(
     const lastLine = lines[lines.length - 1] || '';
     try {
       const parsed = JSON.parse(lastLine);
-      if (!parsed || typeof parsed !== 'object' || !('passed' in parsed)) {
-        throw new Error('Verification output has no "passed" field');
+      if (!Array.isArray(parsed?.checks) && typeof parsed?.passed !== 'boolean') {
+        throw new Error('Verification output has no checks');
       }
-      const checks: VerificationCheck[] = (parsed.checks || []).map((c: any) => ({
-        name: c.name || 'unknown',
-        passed: Boolean(c.passed),
-        message: c.message || '',
-      }));
-      const passed = Boolean(parsed.passed);
-      return {
-        report: {
-          status: passed ? 'passed' : 'failed',
-          passed,
-          checks,
-          diagnosis: passed ? '' : checks.filter((c) => !c.passed).map((c) => c.message).join('; '),
-          recommendedTarget: passed ? null : 'sql_builder',
-        },
-        tokens,
-      };
+      return { report: reportOfLlmChecks(Array.isArray(parsed.checks) ? parsed.checks : []), tokens };
     } catch {
       // JSON parse failed — the checks were not evaluated (no revision)
       return {
@@ -216,6 +287,14 @@ export function createVerifierNode(
 
       // ── Code checks (DA2.8): every tier, full result, no LLM call ──
       const codeChecks = runStepCodeChecks(state);
+      // Whether the defined formulas were applied: decided in code, never a failure (#564)
+      const conformance = metricConformanceEnabled ? evaluateMetricConformance(state) : null;
+      const acceptance = plan.complexity === 'analytical' ? uncoveredAcceptanceChecks(plan.acceptanceChecks ?? []) : [];
+      // Undecided in code (a statement was not parsed, or the guard is off): the check stays, so it is reported as not checked
+      const remaining = conformance?.checked ? acceptance.filter((c) => !isFormulaOnlyCheck(c)) : acceptance;
+      const reportConformance =
+        conformance !== null && ((state.contextPack?.metrics ?? []).length > 0 || remaining.length < acceptance.length);
+      const allCodeChecks: VerificationCheck[] = reportConformance ? [...codeChecks, metricConformanceCheck(conformance)] : codeChecks;
       const codeFailures = codeChecks.filter((c) => c.outcome === 'failed');
       let nodeTokens = { prompt: 0, completion: 0, total: 0 };
       let report: VerificationReport;
@@ -224,21 +303,20 @@ export function createVerifierNode(
         report = {
           status: 'failed',
           passed: false,
-          checks: codeChecks,
+          checks: allCodeChecks,
           diagnosis: codeFailures.map((c) => c.message).join('\n'),
           recommendedTarget: 'sql_builder',
         };
       } else {
         // ── LLM-written Python: analytical tier only, for acceptance checks code does not cover ──
-        const remaining = plan.complexity === 'analytical' ? uncoveredAcceptanceChecks(plan.acceptanceChecks ?? []) : [];
         if (remaining.length === 0) {
           report = codeChecks.length > 0
-            ? { status: 'passed', passed: true, checks: codeChecks, diagnosis: '', recommendedTarget: null }
+            ? { status: 'passed', passed: true, checks: allCodeChecks, diagnosis: '', recommendedTarget: null }
             : inconclusiveReport('no_query_result', 'No query result to check; results were not verified');
         } else {
           let llm: VerificationReport;
           try {
-            const llmOutcome = await runLlmVerification(state, remaining, codeChecks);
+            const llmOutcome = await runLlmVerification(state, remaining, allCodeChecks);
             nodeTokens = llmOutcome.tokens;
             llm = llmOutcome.report;
           } catch (llmError) {
@@ -248,10 +326,12 @@ export function createVerifierNode(
           }
           report = {
             ...llm,
-            checks: [...codeChecks, ...llm.checks.map((c) => ({ ...c, source: 'llm' as const }))],
+            checks: [...allCodeChecks, ...llm.checks.map((c) => ({ ...c, source: 'llm' as const }))],
           };
         }
       }
+
+      if (conformance) report = { ...report, metricConformance: conformance };
 
       emit({ type: 'phase_artifact', phase: 'verifier', artifact: report });
       emit({ type: 'token_update', phase: 'verifier', tokensUsed: nodeTokens });

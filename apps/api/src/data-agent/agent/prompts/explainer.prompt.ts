@@ -1,5 +1,5 @@
 import { PlanArtifact, StepResult, VerificationReport } from '../types';
-import { verificationStatusOf } from '../utils/result-caveats';
+import { uncheckedChecksCaveat, verificationStatusOf } from '../utils/result-caveats';
 import type { EvidenceMetric } from '../evidence/types';
 
 /**
@@ -60,9 +60,15 @@ export function buildExplainerPrompt(
     status === 'passed' ? 'All checks passed.'
       : status === 'failed' ? `ISSUES FOUND: ${verificationReport!.diagnosis}`
         : status === 'skipped' ? 'NOT VERIFIED: verification was skipped for this simple query.'
-          : `NOT VERIFIED: verification could not be completed. ${verificationReport?.diagnosis ?? ''}`.trim();
+          : verificationReport && !verificationReport.diagnosis && uncheckedChecksCaveat(verificationReport)
+            ? `NOT FULLY CHECKED: ${uncheckedChecksCaveat(verificationReport)}`
+            : `NOT VERIFIED: verification could not be completed. ${verificationReport?.diagnosis ?? ''}`.trim();
+  // Metric conformance is worth a line only when a metric was computed differently
+  const reportedChecks = (verificationReport?.checks ?? []).filter((c) => c.name !== 'metric_conformance' || c.outcome === 'finding');
+  const checkLabel = (c: VerificationReport['checks'][number]) =>
+    c.outcome === 'not_checked' ? 'COULD NOT CHECK' : c.outcome === 'finding' ? 'FINDING' : c.passed ? 'PASS' : 'FAIL';
   const verificationSection = verificationReport
-    ? `## Verification\n${statusLine}\n${verificationReport.checks.map((c) => `- ${c.name}: ${c.passed ? 'PASS' : 'FAIL'} — ${c.message}`).join('\n')}`
+    ? `## Verification\n${statusLine}\n${reportedChecks.map((c) => `- ${c.name}: ${checkLabel(c)} — ${c.message}`).join('\n')}`
     : '';
 
   const caveatsNote = resultCaveats.length > 0

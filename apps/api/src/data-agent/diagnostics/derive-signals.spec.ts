@@ -67,7 +67,7 @@ const CASES: Record<DiagnosticSignalCode, [string, DeriveSignalsInput, Record<st
   check_inconclusive: [
     ['verification inconclusive', { metadata: { verificationReport: { status: 'inconclusive' } } }, { code: 'check_inconclusive', phase: 'verifier', name: 'verification' }],
     ['verification skipped', { metadata: { verificationReport: { status: 'skipped' } } }, { code: 'check_inconclusive', phase: 'verifier', name: 'verification_skipped' }],
-    ['evidence checks', { metadata: { evidence: { checks: [{ outcome: 'inconclusive' }, { outcome: 'inconclusive' }] } } }, { code: 'check_inconclusive', name: 'evidence_check', count: 2 }],
+    ['evidence checks', { metadata: { evidence: { checks: [{ outcome: 'inconclusive' }, { outcome: 'not_checked' }, { outcome: 'passed' }] } } }, { code: 'check_inconclusive', name: 'evidence_check', count: 2 }],
     ['finding evidence', { metadata: { research: { report: { findings: [{ evidence: { checks: [{ outcome: 'inconclusive' }] } }] } } } }, { code: 'check_inconclusive', name: 'evidence_check' }],
     ['metric conformance unchecked', { metadata: { guards: { metricConformance: { checked: false } } } }, { code: 'check_inconclusive', name: 'metricConformance' }],
     ['coverage unchecked', { metadata: { routing: { conceptCoverage: { checked: false } } } }, { code: 'check_inconclusive', name: 'conceptCoverage' }],

@@ -351,12 +351,17 @@ export interface ChartSpec {
 
 export interface VerificationCheck {
   name: string;
+  /** False for `not_checked` too: read `outcome` before calling it a failure. */
   passed: boolean;
   message: string;
   /** The step the check ran on (code checks, DA2.8). */
   stepId?: number;
-  /** Code checks (DA2.8): ok, finding (a caveat for the Explainer), failed or not_applicable. */
-  outcome?: 'ok' | 'finding' | 'failed' | 'not_applicable';
+  /**
+   * Code checks (DA2.8): ok, finding (a caveat for the Explainer), failed or not_applicable.
+   * Checks of the LLM-written Python (#564): passed, failed (the data contradicts the check)
+   * or not_checked (the results do not hold what the check needs, or it did not run).
+   */
+  outcome?: 'ok' | 'passed' | 'finding' | 'failed' | 'not_checked' | 'not_applicable';
   /** Who ran the check: code (no LLM call) or the LLM-written Python. */
   source?: 'code' | 'llm';
 }
@@ -366,7 +371,7 @@ export interface VerificationCheck {
  * - passed: checks ran and all passed
  * - failed: checks ran and at least one failed (triggers a revision)
  * - skipped: verification was not run (no longer produced since DA2.8: code checks always run; kept for stored messages)
- * - inconclusive: checks could not be evaluated (no code, unparseable output, error); no revision
+ * - inconclusive: nothing failed, but a check could not be made (not_checked, no code, unparseable output, error); no revision
  */
 export type VerificationStatus = 'passed' | 'failed' | 'skipped' | 'inconclusive';
 
@@ -377,6 +382,8 @@ export interface VerificationReport {
   checks: VerificationCheck[];
   diagnosis: string;
   recommendedTarget: 'sql_builder' | null;
+  /** Metric conformance of the queries that ran (#564), evaluated once here and reused by the Explainer; absent with the guard off. */
+  metricConformance?: MetricConformanceOutcome;
 }
 
 // ─── Explainer Artifacts ───

@@ -22,7 +22,7 @@ import type {
   StepResultData,
   VerificationReport,
 } from '../types';
-import { buildResultCaveats, noDataYetCaveats } from '../utils/result-caveats';
+import { buildResultCaveats, metricConformanceCaveats, noDataYetCaveats } from '../utils/result-caveats';
 import { semanticContextFromPack } from '../utils/semantic-context-from-pack';
 import { ResearchBudget, ResearchBudgetStopError, runInSubQuestion, type BudgetCounter } from './budget';
 import type { LocateResult } from './locate';
@@ -264,7 +264,7 @@ function assemble(
     ...(plan?.ambiguities ?? []).map((a) => a.assumption).filter((a): a is string => !!a),
     ...(clarified ? (plan?.clarificationQuestions ?? []).map((q) => q.assumption) : []),
   ];
-  const caveats = [...buildResultCaveats(stepResults, verificationReport, routing, s.requirementsReport ?? null)];
+  const caveats = [...buildResultCaveats(stepResults, verificationReport, routing, s.requirementsReport ?? null), ...metricConformanceCaveats(verificationReport?.metricConformance, stepResults)];
   for (const r of stepResults) if (r.error) caveats.push(`Step ${r.stepId} error: ${r.error}`);
   caveats.push(...noDataYetCaveats(s.cannotAnswer ?? null));
   if (clarified) caveats.push('A clarifying question is not asked inside a research sub-question; its assumption was used.');

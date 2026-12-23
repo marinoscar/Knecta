@@ -23,6 +23,21 @@ export function verificationStatusOf(
   return report.passed ? 'passed' : 'failed';
 }
 
+/** Names of unmade checks listed in a caveat; the rest are counted. */
+const MAX_UNCHECKED_NAMES = 3;
+
+/**
+ * The checks that could not be made (#564), by name; null when there is none.
+ * The names can be model text: the shareable diagnostics remove this sentence
+ * (`redact.ts`, by its first words).
+ */
+export function uncheckedChecksCaveat(report: Pick<VerificationReport, 'checks'> | null | undefined): string | null {
+  const names = (report?.checks ?? []).filter((c) => c.outcome === 'not_checked').map((c) => truncate(c.name.replace(/\s+/g, ' ').trim(), 120));
+  if (names.length === 0) return null;
+  const more = names.length - MAX_UNCHECKED_NAMES;
+  return `Some checks could not be made from the results, so they do not confirm the answer: ${names.slice(0, MAX_UNCHECKED_NAMES).join('; ')}${more > 0 ? ` and ${more} more` : ''}.`;
+}
+
 /**
  * Caveats about what was changed or not checked while producing the results:
  * an automatic SQL repair, verification that failed, was skipped or was inconclusive,
@@ -79,9 +94,10 @@ export function buildResultCaveats(
   }
 
   // Code check findings (DA2.8): zero rows, many null keys, an undeclared grain.
-  // Truncation is already stated above from the step result.
+  // Truncation is already stated above from the step result; metric conformance has its own caveats
+  // (`metricConformanceCaveats`).
   for (const c of verificationReport?.checks ?? []) {
-    if (c.outcome === 'finding' && c.name !== 'truncated' && !caveats.includes(c.message)) {
+    if (c.outcome === 'finding' && c.name !== 'truncated' && c.name !== 'metric_conformance' && !caveats.includes(c.message)) {
       caveats.push(c.message);
     }
   }
@@ -91,11 +107,14 @@ export function buildResultCaveats(
     caveats.push(`Verification found issues: ${verificationReport!.diagnosis || 'see the verification checks'}`);
   } else if (status === 'skipped') {
     caveats.push('The results were not verified: verification is skipped for simple queries.');
-  } else if (status === 'inconclusive') {
+  } else if (status === 'inconclusive' && (verificationReport!.diagnosis || !uncheckedChecksCaveat(verificationReport))) {
     caveats.push(
       `The results were not verified: verification could not be completed${verificationReport!.diagnosis ? ` (${verificationReport!.diagnosis})` : ''}.`,
     );
   }
+  // Checks the results could not decide (#564). A report with its own diagnosis (no code, an error) states it above.
+  const unchecked = status === 'inconclusive' && verificationReport!.diagnosis ? null : uncheckedChecksCaveat(verificationReport);
+  if (unchecked) caveats.push(unchecked);
 
   // Requirements check (DA3.3): what the question states and the final query does not do
   for (const c of requirementCaveats(requirements)) {

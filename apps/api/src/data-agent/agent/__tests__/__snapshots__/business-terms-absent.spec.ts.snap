@@ -318,7 +318,7 @@ Analyze the question and produce a structured plan with ordered sub-tasks. Each 
 4. Use "sql" for straightforward data retrieval and aggregation.
 5. Order steps so that dependencies are resolved first.
 6. Be specific about what columns, metrics, and dimensions are relevant.
-7. Include acceptance checks that the verifier should run.
+7. Include acceptance checks that the verifier should run. Each must be decidable from the rows the steps return: name the values or totals it compares, and include in a step's expected output every column it needs. Do not ask whether a metric uses its defined formula or how a query counts: code checks that.
 
 ## Visualization — When to Chart and Which Type
 

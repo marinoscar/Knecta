@@ -510,6 +510,7 @@ const CODE_CHECK_NAMES = new Set([
   'no_results',
   'no_query_result',
   'no_code',
+  'no_checks',
   'parse_warning',
   'error_bypass',
 ]);
@@ -517,8 +518,8 @@ const isCodeCheck = (name: string): boolean => CODE_CHECK_NAMES.has(name.replace
 /** What replaces the name of a check the model named. */
 const MODEL_CHECK_NAME = 'llm_check';
 
-/** A caveat that quotes the verification diagnosis, which a model can have written from result rows. */
-const DIAGNOSIS_CAVEAT = /^Verification found issues:|verification could not be completed \(/;
+/** A caveat that quotes the verification diagnosis or names the checks not made, which a model can have written from result rows. */
+const DIAGNOSIS_CAVEAT = /^Verification found issues:|verification could not be completed \(|^Some checks could not be made\b/;
 
 /**
  * The grain check quotes result data in two messages: one duplicated row, cell

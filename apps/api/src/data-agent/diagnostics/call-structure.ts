@@ -94,7 +94,7 @@ function requestedChecks(prompt: string): number {
 }
 
 /** Outcomes of a check: the codes of `CodeCheckOutcome` and the verdict of a check without one. */
-export const CHECK_OUTCOMES: ReadonlySet<string> = new Set(['ok', 'finding', 'failed', 'not_applicable', 'inconclusive', 'passed']);
+export const CHECK_OUTCOMES: ReadonlySet<string> = new Set(['ok', 'finding', 'failed', 'not_applicable', 'inconclusive', 'passed', 'not_checked']);
 
 /** `checkResults`: name (a code, or the placeholder of a model-named check) and outcome, already safe to show. */
 export function describeCall(
