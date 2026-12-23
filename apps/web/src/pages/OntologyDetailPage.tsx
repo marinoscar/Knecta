@@ -1,6 +1,7 @@
 import { useState, useEffect, Suspense, lazy } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  Badge,
   Box,
   Paper,
   Chip,
@@ -24,14 +25,17 @@ import { usePermissions } from '../hooks/usePermissions';
 import { useOntologyBuildPolling } from '../hooks/useOntologyBuildPolling';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
 import { ImportBusinessDialog } from '../components/ontologies/business/ImportBusinessDialog';
+import { DoctorPanel } from '../components/ontologies/doctor/DoctorPanel';
+import { plural } from '../components/ontologies/doctor/findingText';
+import { useOntologyDoctor } from '../hooks/useOntologyDoctor';
 import type { MetricGroupSelection } from '../components/ontologies/OntologyGraph';
 
 // The Glossary tab (BO.12): its own chunk, loaded when opened.
 const GlossaryPanel = lazy(() => import('../components/ontologies/business/GlossaryPanel'));
 
 /** Page sections; the URL's `?section=` (the Graph tab when absent). */
-type Section = 'graph' | 'glossary' | 'verified' | 'review';
-const SECTIONS: Section[] = ['graph', 'glossary', 'verified', 'review'];
+type Section = 'graph' | 'glossary' | 'verified' | 'review' | 'doctor';
+const SECTIONS: Section[] = ['graph', 'glossary', 'verified', 'review', 'doctor'];
 import { APP_BAR_HEIGHT, CardSkeleton, ErrorBanner, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
 
 /** The smallest graph canvas worth drawing; below it the page scrolls instead of squashing the graph. */
@@ -58,6 +62,7 @@ export default function OntologyDetailPage() {
   const { hasPermission } = usePermissions();
   const canDelete = hasPermission('ontologies:delete');
   const canWrite = hasPermission('ontologies:write');
+  const canRead = hasPermission('ontologies:read');
 
   const [ontology, setOntology] = useState<Ontology | null>(null);
   const [graph, setGraph] = useState<OntologyGraph | null>(null);
@@ -73,9 +78,9 @@ export default function OntologyDetailPage() {
   const [deleting, setDeleting] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const sectionParam = searchParams.get('section') as Section | null;
-  // The Review tab (DA4.18) is for users with ontologies:write only.
+  // The Review tab (DA4.18) is for users with ontologies:write only, the Doctor tab (OD.8) needs ontologies:read.
   const tab: Section =
-    sectionParam && SECTIONS.includes(sectionParam) && (sectionParam !== 'review' || canWrite) ? sectionParam : 'graph';
+    sectionParam && SECTIONS.includes(sectionParam) && (sectionParam !== 'review' || canWrite) && (sectionParam !== 'doctor' || canRead) ? sectionParam : 'graph';
   // A section starts clean: the other sections' URL state is dropped.
   const setTab = (next: Section) => setSearchParams(next === 'graph' ? {} : { section: next }, { replace: true });
   const [verifiedReloadKey, setVerifiedReloadKey] = useState(0);
@@ -90,6 +95,10 @@ export default function OntologyDetailPage() {
     message: string;
     severity: 'success' | 'error';
   }>({ open: false, message: '', severity: 'success' });
+
+  // Read with the page, not with the tab: the tab's badge shows the breaking findings.
+  const doctor = useOntologyDoctor(id, canRead && !!ontology && ontology.status !== 'creating');
+  const breaking = doctor.overview?.latest?.counts.breaking ?? 0;
 
   // Fetch ontology details
   useEffect(() => {
@@ -235,6 +244,8 @@ export default function OntologyDetailPage() {
     try {
       const { verifiedQueries, ...result } = await rebuildOntology(ontology.id);
       setOntology(result);
+      // A rebuild can start a check-up of its own.
+      void doctor.reload();
       const disabled = verifiedQueries?.disabled.length ?? 0;
       if (verifiedQueries) setVerifiedReloadKey((k) => k + 1);
       setSnackbar(
@@ -379,6 +390,17 @@ export default function OntologyDetailPage() {
           <Tab value="glossary" label="Glossary" />
           <Tab value="verified" label="Verified queries" />
           {canWrite && <Tab value="review" label="Review" />}
+          {canRead && (
+            <Tab
+              value="doctor"
+              aria-label={breaking > 0 ? `Doctor, ${plural(breaking, 'breaking finding')}` : undefined}
+              label={
+                <Badge badgeContent={breaking} color="error" sx={{ pr: breaking > 0 ? 1.5 : 0 }}>
+                  Doctor
+                </Badge>
+              }
+            />
+          )}
         </Tabs>
       )}
       </Box>
@@ -400,6 +422,8 @@ export default function OntologyDetailPage() {
           ontologyId={ontology.id}
           canWrite={canWrite}
           reloadKey={verifiedReloadKey}
+          linkedId={searchParams.get('query')}
+          editLinked={searchParams.get('edit') === '1'}
           onNotify={(message, severity) => setSnackbar({ open: true, message, severity })}
         />
       )}
@@ -409,6 +433,18 @@ export default function OntologyDetailPage() {
           ontologyId={ontology.id}
           onNotify={(message, severity) => setSnackbar({ open: true, message, severity })}
           onVerifiedQuerySaved={() => setVerifiedReloadKey((k) => k + 1)}
+        />
+      )}
+
+      {tab === 'doctor' && ontology.status !== 'creating' && (
+        <DoctorPanel
+          ontologyId={ontology.id}
+          semanticModelId={ontology.semanticModelId}
+          doctor={doctor}
+          hasPermission={hasPermission}
+          onRebuild={() => void handleRebuild()}
+          rebuilding={rebuilding}
+          onNotify={(message, severity) => setSnackbar({ open: true, message, severity })}
         />
       )}
 

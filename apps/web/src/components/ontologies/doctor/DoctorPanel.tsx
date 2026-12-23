@@ -1,0 +1,237 @@
+/**
+ * The Doctor tab of an ontology (OD.8; design record
+ * docs/research/ontology-doctor.md, section 7): the verdict in business
+ * terms, the four layers that were examined, and the findings grouped by
+ * business concept, each with a recommended treatment. It reads the latest
+ * completed check-up; a user with `ontologies:write` can run a new one.
+ *
+ * State in the URL: `?section=doctor`, `view` (`history`, `schedule`,
+ * `export`; the diagnosis when absent), `severity` and `finding`.
+ * The page owns the Doctor's state (`useOntologyDoctor`), because the tab's
+ * badge needs it too.
+ */
+import { useState } from 'react';
+import { Alert, Box, LinearProgress, Typography } from '@mui/material';
+import {
+  EventRepeatOutlined as ScheduleIcon,
+  FileDownloadOutlined as ExportIcon,
+  History as HistoryIcon,
+  MonitorHeartOutlined as DoctorIcon,
+} from '@mui/icons-material';
+import { useSearchParams } from 'react-router-dom';
+import { refreshOntologyValueIndex } from '../../../services/api';
+import type { OntologyDoctorState } from '../../../hooks/useOntologyDoctor';
+import { useDoctorFindings } from '../../../hooks/useDoctorFindings';
+import type { DoctorRunSummary, DoctorTier } from '../../../services/ontologyDoctor';
+import { CardSkeleton, EmptyState, ErrorBanner } from '../../../ui';
+import { DoctorFindingFilters, parseSeverity } from './DoctorFindingFilters';
+import { DoctorFindingList } from './DoctorFindingList';
+import { DoctorFindingView } from './DoctorFindingView';
+import { DoctorLayerCards, tallyLayers, type LayerTally } from './DoctorLayerCards';
+import { DoctorProgressCard } from './DoctorProgressCard';
+import { DoctorSectionBar, parseDoctorView, type DoctorView } from './DoctorSectionBar';
+import type { DoctorTreatmentHandlers } from './DoctorTreatmentButton';
+import { DoctorVerdictCard } from './DoctorVerdictCard';
+import { runErrorText } from './findingText';
+import { doctorPath, type DoctorAction } from './treatmentLinks';
+
+export interface DoctorPanelProps {
+  ontologyId: string;
+  semanticModelId: string;
+  doctor: OntologyDoctorState;
+  hasPermission: (permission: string) => boolean;
+  /** The page's own rebuild, with its confirmation. */
+  onRebuild: () => void;
+  rebuilding: boolean;
+  onNotify: (message: string, severity: 'success' | 'error') => void;
+}
+
+const COMING: Record<Exclude<DoctorView, 'diagnosis'>, { Icon: typeof HistoryIcon; title: string; body: string }> = {
+  history: { Icon: HistoryIcon, title: 'History is not available yet', body: 'Coming with OD.11: every check-up of this ontology, with its result.' },
+  schedule: { Icon: ScheduleIcon, title: 'The schedule is not available yet', body: 'Coming with OD.13: check-ups that run by themselves.' },
+  export: { Icon: ExportIcon, title: 'Export is not available yet', body: 'Coming with OD.12: the diagnosis as a file you can share.' },
+};
+
+function Diagnosis({
+  ontologyId,
+  run,
+  canRun,
+  running,
+  onRun,
+  nextRunAt,
+  handlers,
+}: {
+  ontologyId: string;
+  run: DoctorRunSummary;
+  canRun: boolean;
+  running: boolean;
+  onRun: (tier: DoctorTier) => void;
+  nextRunAt?: string | null;
+  handlers: DoctorTreatmentHandlers;
+}) {
+  const [params, setParams] = useSearchParams();
+  const severity = parseSeverity(params.get('severity'));
+  const findings = useDoctorFindings(ontologyId, run.id, severity);
+  // The layer cards count findings only when the whole list is known; a filter keeps the last count.
+  const [tally, setTally] = useState<{ runId: string; value: LayerTally } | null>(null);
+  const complete = findings.shown?.runId === run.id && findings.shown.severity === null && findings.items.length === findings.total;
+  if (complete && tally?.runId !== run.id) setTally({ runId: run.id, value: tallyLayers(findings.items) });
+
+  const setSeverity = (next: string | null) =>
+    setParams(
+      (cur) => {
+        const p = new URLSearchParams(cur);
+        if (next) p.set('severity', next);
+        else p.delete('severity');
+        return p;
+      },
+      { replace: true },
+    );
+
+  const firstLoad = findings.shown === null;
+  const refreshing = findings.loading && !firstLoad;
+  return (
+    <>
+      <DoctorVerdictCard run={run} canRun={canRun} running={running} onRun={onRun} nextRunAt={nextRunAt} />
+      <DoctorLayerCards layers={run.layers} tally={tally?.runId === run.id ? tally.value : null} />
+      <Box component="section" aria-labelledby="doctor-findings">
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, mb: 2 }}>
+          <Typography id="doctor-findings" variant="h6" component="h2">
+            Diagnosis, by business concept
+          </Typography>
+          <DoctorFindingFilters counts={run.counts} value={severity} onChange={setSeverity} />
+        </Box>
+        <ErrorBanner error={findings.error} onRetry={findings.retry} />
+        {refreshing && <LinearProgress aria-label="Loading findings" sx={{ mb: 1 }} />}
+        {firstLoad && !findings.error && <CardSkeleton rows={3} />}
+        {!firstLoad && findings.items.length === 0 && !findings.loading && !findings.error && (
+          <EmptyState
+            Icon={DoctorIcon}
+            title={severity ? 'No findings of this severity' : 'No findings'}
+            body={severity ? 'Choose another severity, or show all findings.' : 'The last check-up found nothing to report.'}
+            action={severity ? { key: 'all', label: 'Show all', onClick: () => setSeverity(null) } : undefined}
+          />
+        )}
+        {findings.items.length > 0 && (
+          <Box sx={{ opacity: refreshing ? 0.6 : 1 }}>
+            <DoctorFindingList
+              findings={findings.items}
+              groups={findings.groups}
+              total={findings.total}
+              loadingMore={findings.loading}
+              onShowMore={findings.loadMore}
+              {...handlers}
+            />
+          </Box>
+        )}
+      </Box>
+      <Box sx={{ border: '1px dashed', borderColor: 'divider', borderRadius: 1, p: 2 }}>
+        <Typography variant="body2" color="text.secondary">
+          The Doctor diagnoses and recommends. It never changes the semantic model, the ontology or a verified query. You apply each treatment, and a new check-up confirms that it worked.
+        </Typography>
+      </Box>
+    </>
+  );
+}
+
+export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission, onRebuild, rebuilding, onNotify }: DoctorPanelProps) {
+  const [params] = useSearchParams();
+  const view = parseDoctorView(params.get('view'));
+  const findingId = params.get('finding');
+  const { overview, loading, error, actionError, busy } = doctor;
+  const canWrite = hasPermission('ontologies:write');
+  const canRun = canWrite && !!overview?.enabled;
+  const live = overview?.live ?? null;
+  const running = busy || !!live;
+
+  const run = (tier: DoctorTier) => void doctor.start(tier);
+
+  const [refreshingValues, setRefreshingValues] = useState(false);
+  const refreshValues = async () => {
+    setRefreshingValues(true);
+    try {
+      await refreshOntologyValueIndex(ontologyId);
+      onNotify('The stored values are being refreshed', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to refresh the values', 'error');
+    } finally {
+      setRefreshingValues(false);
+    }
+  };
+  const onAction = (action: DoctorAction) => {
+    if (action === 'rebuild_ontology') onRebuild();
+    else if (action === 'refresh_value_index') void refreshValues();
+    else run('quick');
+  };
+  const handlers: DoctorTreatmentHandlers = {
+    context: { ontologyId, semanticModelId, hasPermission },
+    onAction,
+    actionsDisabled: running || rebuilding || refreshingValues,
+    onNotify,
+  };
+
+  const latest = overview?.latest ?? null;
+  const diagnosis = overview && (
+    <>
+      {!overview.enabled && (
+        <Alert severity="info">
+          The Doctor is switched off in Administration, so no check-up can run.{latest ? ' This is the last diagnosis it made.' : ''}
+        </Alert>
+      )}
+      {live && <DoctorProgressCard live={live} canCancel={canWrite} cancelling={busy} onCancel={() => void doctor.cancel()} />}
+      {!live && overview.previousFailure && (
+        <Box sx={{ '& > .MuiAlert-root': { mb: 0 } }}>
+          <ErrorBanner
+            error={`${runErrorText(overview.previousFailure.errorCode)}${latest ? ' The diagnosis below is from the check-up before it.' : ''}`}
+            onRetry={canRun && !busy ? () => run('quick') : undefined}
+            retryLabel="Run again"
+          />
+        </Box>
+      )}
+      {latest ? (
+        findingId ? (
+          <DoctorFindingView
+            ontologyId={ontologyId}
+            runId={latest.id}
+            findingId={findingId}
+            backTo={doctorPath(ontologyId, { severity: params.get('severity') })}
+            {...handlers}
+          />
+        ) : (
+          <Diagnosis ontologyId={ontologyId} run={latest} canRun={canRun} running={running} onRun={run} nextRunAt={overview.nextRunAt} handlers={handlers} />
+        )
+      ) : (
+        !live &&
+        !overview.previousFailure &&
+        overview.enabled && (
+          <EmptyState
+            Icon={DoctorIcon}
+            title="No check-up yet"
+            body={
+              canRun
+                ? 'A check-up compares the source, the semantic model, the business ontology and the verified queries, and recommends a treatment for each problem. It changes nothing.'
+                : 'Someone who may edit ontologies has to run the first one.'
+            }
+            action={{ key: 'run', label: 'Run check-up', onClick: () => run('quick'), hidden: !canRun, disabled: running }}
+          />
+        )
+      )}
+    </>
+  );
+
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3, pt: 1 }}>
+      <DoctorSectionBar ontologyId={ontologyId} view={view} />
+      {view === 'diagnosis' ? (
+        <>
+          <ErrorBanner error={error} onRetry={() => void doctor.reload()} />
+          {actionError && <ErrorBanner error={actionError} onClose={doctor.clearActionError} />}
+          {!overview && loading && <CardSkeleton rows={3} />}
+          {diagnosis}
+        </>
+      ) : (
+        <EmptyState {...COMING[view]} />
+      )}
+    </Box>
+  );
+}
