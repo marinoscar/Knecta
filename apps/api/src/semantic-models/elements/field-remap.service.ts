@@ -18,8 +18,9 @@ import { ossieSpecColumns } from '../agent/osi/ossie-document';
 import { knectaValue } from '../agent/osi/knecta-extensions';
 import { readTableColumns } from '../catalog/catalog-listing';
 import { TypeChange, classifyTypeChange } from '../catalog/type-compatibility';
+import { DatasetQueryCheckService } from '../dataset-queries/dataset-query-check.service';
 import type { RemapFieldBody } from '../dto/elements.dto';
-import { inFirstSource, datasetTable } from '../sources/dataset-source';
+import { inFirstSource, datasetTable, isQueryDataset } from '../sources/dataset-source';
 import { MODEL_SOURCES_INCLUDE, ModelSource, toModelSources } from '../sources/source-rows';
 import { announceModelChange } from '../semantic-model-events';
 import { computeModelStats } from '../utils/compute-model-stats';
@@ -78,6 +79,7 @@ export class FieldRemapService {
     private readonly discovery: DiscoveryService,
     private readonly elements: SemanticModelElementsService,
     @Optional() private readonly events?: EventEmitter2,
+    @Optional() private readonly queryChecks?: DatasetQueryCheckService,
   ) {}
 
   async remap(
@@ -113,11 +115,17 @@ export class FieldRemapService {
     }
 
     const databaseType = firstSourceType(model);
-    const liveColumns = await this.liveColumns(withFirstSource(model), dataset, toModelSources(model.sources));
+    const sources = toModelSources(model.sources);
+    // #670: a field of a query dataset is pointed at another column of the query's result, not of a table
+    const ofQuery = isQueryDataset(dataset, sources);
+    const liveColumns = ofQuery ? await this.resultColumns(semanticModelId, dataset) : await this.liveColumns(withFirstSource(model), dataset, sources);
     const column =
       liveColumns.find((c) => c.name === body.toColumn) ?? liveColumns.find((c) => c.name.toLowerCase() === body.toColumn.toLowerCase());
     if (!column) {
-      throw new ConflictException({ code: 'COLUMN_NOT_FOUND', message: `The table has no column ${body.toColumn}, or the connection may not read it` });
+      throw new ConflictException({
+        code: 'COLUMN_NOT_FOUND',
+        message: ofQuery ? `The query returns no column ${body.toColumn}` : `The table has no column ${body.toColumn}, or the connection may not read it`,
+      });
     }
     const inUse = fieldsOnColumn(dataset, column.name, element.fragment);
     if (inUse.length > 0) {
@@ -192,6 +200,7 @@ export class FieldRemapService {
               fromColumn: from,
               toColumn: column.name,
               modelVersion,
+              ...(ofQuery ? { sourceKind: 'query' } : {}),
             } as Prisma.InputJsonValue,
           },
         });
@@ -240,6 +249,21 @@ export class FieldRemapService {
     // A table always has columns: an empty listing means it is gone or hidden from this login
     if (read.items.length === 0) this.unavailable('table_not_listed');
     return read.items;
+  }
+
+  /** The columns of the result of a query dataset's query, by a zero-row run in the read-only session; 503 when they cannot be told. */
+  private async resultColumns(semanticModelId: string, dataset: Record<string, any>): Promise<ColumnInfo[]> {
+    if (!this.queryChecks) throw new Error('DatasetQueryCheckService is not provided');
+    const result = await this.queryChecks.columns(semanticModelId, dataset);
+    if (result.status !== 'found') this.unavailable(result.reasonCode);
+    const key = new Set((Array.isArray(dataset.primary_key) ? dataset.primary_key : []).map((k: unknown) => String(k).toLowerCase()));
+    return result.columns.map((c) => ({
+      name: c.name,
+      dataType: c.dataType,
+      nativeType: c.dataType,
+      isNullable: true,
+      isPrimaryKey: key.has(c.name.toLowerCase()),
+    }));
   }
 
   private unavailable(reason: string): never {
