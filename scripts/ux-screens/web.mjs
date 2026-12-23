@@ -201,17 +201,51 @@ const sma5Check = (check, warnings = []) => ({ valid: true, problems: [], docume
 const SMA5_CHECKS = [
   sma5Check({ status: 'passed', reasonCode: null, evidence: { fields: 8, computedFields: 0, tableColumns: 8 } }),
   sma5Check({ status: 'passed', reasonCode: null, evidence: { containment: { ratio: 0.975 } } }, [{ code: 'rows_without_match', message: '1,204 rows without a match', count: 1204 }]),
-  sma5Check({ status: 'failed', reasonCode: 'low_containment', evidence: { containment: { ratio: 0.38 } } }),
   sma5Check({ status: 'passed', reasonCode: null, evidence: { containment: { ratio: 1 } } }),
+  sma5Check({ status: 'failed', reasonCode: 'low_containment', evidence: { containment: { ratio: 0.38 } } }),
 ];
 let sma5Checked = 0;
 const sma5Respond = (check) => (method, path) => {
   const p = path.split('?')[0];
   if (/\/tables\/available$/.test(p)) return { schemas: [{ name: 'public', inModel: true }, { name: 'archive', inModel: false }], schema: 'public', items: SMA5_TABLES, total: SMA5_TABLES.length, page: 1, pageSize: 50 };
-  if (/\/elements\/from-table$/.test(p)) return { fragment: SMA5_DATASET, warnings: [], relationships: [sma5Join('orders', 'order_id'), sma5Join('order_items', 'order_item_id')].map((fragment) => ({ fragment, source: 'foreign_key' })) };
+  if (/\/elements\/from-table$/.test(p)) return { fragment: SMA5_DATASET, warnings: [], relationships: [{ fragment: sma5Join('orders', 'order_id'), source: 'foreign_key' }] };
   if (/\/elements\/draft$/.test(p)) return { drafts: [{ fragment: sma5Join('products', 'product_id'), reason: 'Same column name, and product_id is the primary key of products.' }], dropped: [], contextUsed: true, traceId: 'tr-5' };
   if (/\/elements\/check$/.test(p)) return check();
+  if (method === 'GET' && /\/semantic-models\/m-1$/.test(p)) return sma5Model();
   return undefined;
+};
+/** The model with a column in order_items, so a relationship to it can be filled in by hand. */
+const sma5Model = () => {
+  const model = structuredClone(smModel(models[0]));
+  model.model.semantic_model[0].datasets.find((d) => d.name === 'order_items').fields = [smField('order_item_id', 'Order item id', 'integer', 'Identifier of the order line.', { pk: true })];
+  return model;
+};
+/** A stored dataset or field: what the dry run of a rename answers, and the relationships of orders. */
+const SMA5_DEPENDENTS = [
+  { kind: 'relationship', key: 'orders_to_customers', change: 'check_reset' },
+  { kind: 'metric', key: 'orders_by_month', change: 'rewritten' },
+  { kind: 'metric', key: 'late_order_share', change: 'rewritten', needsEdit: true },
+];
+const SMA5_STORED_JOINS = [['customers', 'customer_id'], ['stores', 'store_code']].map(([to, column], i) => ({
+  ...smRow(`sr-${i}`, 'relationship', `orders_to_${to}`, `orders_to_${to}`, 'orders', { status: i === 0 ? 'accepted' : 'needs_review', summary: { from: 'orders', to, fromColumns: [column], toColumns: [column], cardinality: 'many_to_one' } }), checkStatus: 'passed',
+}));
+const sma5Stored = (method, path) => {
+  const p = path.split('?')[0];
+  if (method === 'PUT' && /\/elements\/[^/]+$/.test(p)) return { modelVersion: 7, element: SM12_FIELD_ROWS[1], dependents: SMA5_DEPENDENTS };
+  if (method === 'GET' && /\/elements$/.test(p) && /kind=relationship/.test(path)) return { items: SMA5_STORED_JOINS, total: 2, page: 1, pageSize: 50, totalPages: 1, modelVersion: 7 };
+  return undefined;
+};
+const sma5OpenStored = async (p) => {
+  await p.getByRole('button', { name: 'Edit', exact: true }).click();
+  await p.getByRole('heading', { name: 'Edit orders' }).waitFor();
+  await p.waitForTimeout(500);
+};
+const sma5OpenStoredField = async (p) => {
+  await sma5OpenStored(p);
+  await p.getByRole('button', { name: 'Edit order_date' }).click();
+  await p.getByRole('heading', { name: 'Edit order_date' }).waitFor();
+  await p.getByRole('dialog', { name: 'Edit order_date' }).getByLabel(/^Name/).fill('ordered_on');
+  await p.waitForTimeout(500);
 };
 const sma5Editor = async (p) => {
   await p.getByRole('radio', { name: /returns/ }).check();
@@ -2030,21 +2064,42 @@ const SHOTS = [
     },
     {
       name: 'relationships', check: () => SMA5_CHECKS[sma5Checked++ % SMA5_CHECKS.length],
-      action: async (p) => {
-        sma5Checked = 0;
+      action: async (p, vp) => {
         await sma5Picker(p);
         await sma5Editor(p);
         await p.getByRole('button', { name: 'Discover with AI' }).click();
         await p.getByRole('checkbox', { name: 'Save returns to products with the dataset' }).check();
+        // By hand, in the relationship editor
+        await p.getByRole('button', { name: 'Add relationship' }).click();
+        await sma6Pick(p, /To dataset/, 'order_items');
+        await sma6Pick(p, /Column of returns/, 'order_item_id');
+        await sma6Pick(p, /Column of order_items/, 'order_item_id');
+        await p.getByRole('button', { name: 'Add to the dataset' }).click();
+        sma5Checked = 0;
         await p.getByRole('button', { name: 'Check', exact: true }).click();
         await p.getByText('1,204 rows without a match').waitFor();
-        await p.getByRole('region', { name: 'Relationships' }).scrollIntoViewIfNeeded();
+        // A phone shows part of the list: the row that failed
+        await (vp === 'phone' ? p.getByText('By hand') : p.getByRole('region', { name: 'Relationships' })).evaluate((el, phone) => el.scrollIntoView({ block: phone ? 'center' : 'nearest' }), vp === 'phone');
         await p.waitForTimeout(500);
       },
     },
   ].map(({ name, check = () => SMA5_CHECKS[0], ...shot }) => ({
     name: `semantic-model-add-dataset-${name}`, path: '/semantic-models/m-1/datasets?dataset=orders&addDataset=1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: sma5Respond(check), ...shot,
   })),
+  // A stored dataset in the editor, one of its fields with a new name, and what a rename changes
+  ...[
+    { name: 'edit-dataset', tall: true, action: sma5OpenStored },
+    { name: 'edit-dataset-field', action: sma5OpenStoredField },
+    {
+      name: 'edit-dataset-rename',
+      action: async (p) => {
+        await sma5OpenStoredField(p);
+        await p.getByRole('button', { name: 'Save', exact: true }).click();
+        await p.getByRole('dialog', { name: 'Rename order_date to ordered_on?' }).waitFor();
+        await p.waitForTimeout(500);
+      },
+    },
+  ].map(({ name, ...shot }) => ({ name: `semantic-model-${name}`, path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: sma5Stored, ...shot })),
   // #466 (mocks 08-10 of docs/ux/mocks/semantic-model-suggestions/): Accept all, for every dataset and for one
   { name: 'semantic-model-accept-all', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smAcceptAll(SM466_ALL), action: async (p) => { await p.getByRole('button', { name: /^Accept all \(/ }).click(); await p.waitForTimeout(800); } },
   { name: 'semantic-model-accept-all-dataset', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smAcceptAll(SM466_ORDERS), action: async (p) => { await p.getByRole('button', { name: /^Accept all in this dataset/ }).click(); await p.waitForTimeout(800); } },
