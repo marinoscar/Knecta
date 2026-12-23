@@ -262,3 +262,52 @@ describe('other words', () => {
     expect(checkedText('verified_queries', 1)).toBe('1 active query checked.');
   });
 });
+
+/** Reason codes the checks of a full examination put in the evidence. */
+describe('reason codes of the full examination', () => {
+  it.each([
+    ['relationship_proof_failed', 'join_empty', 'Joining the two tables returns no rows.'],
+    ['relationship_proof_failed', 'target_not_unique', 'The target columns are not unique, so the join can repeat rows.'],
+    ['relationship_proof_failed', 'low_containment', 'Fewer than half of the source keys are found in the target.'],
+    ['relationship_proof_failed', 'no_better_than_chance', 'It matches no better than an unrelated column of the same type.'],
+    ['relationship_proof_inconclusive', 'dense_integer_keys', 'Both sides are small runs of whole numbers, so a match proves nothing.'],
+    ['relationship_proof_inconclusive', 'no_decoy_columns', 'The target has no other column of the same type to compare against.'],
+    ['relationship_proof_inconclusive', 'no_rows', 'The table has no rows.'],
+    ['relationship_proof_inconclusive', 'column_missing', 'A column it names does not exist.'],
+    ['relationship_proof_inconclusive', 'timeout', 'The warehouse did not answer in time.'],
+    ['relationship_proof_inconclusive', 'permission_denied', 'Permission was denied for the Knecta warehouse role.'],
+    ['relationship_proof_inconclusive', 'unsupported_engine', 'This check does not run on this type of database.'],
+    ['relationship_proof_inconclusive', 'query_failed', 'A query on the warehouse failed.'],
+    ['relationship_proof_inconclusive', 'connection_failed', 'The connection was refused or its settings are wrong.'],
+    ['metric_dry_run_failed', 'column_missing', 'A column it names does not exist.'],
+    ['metric_dry_run_failed', 'dry_run_failed', 'The dry run on the warehouse failed.'],
+    ['metric_dry_run_inconclusive', 'no_expression', 'It has no formula to run.'],
+    ['metric_dry_run_inconclusive', 'parse_error', 'Its expression cannot be read.'],
+    ['metric_dry_run_inconclusive', 'dry_run_error', 'The dry run did not finish.'],
+    ['verified_query_dry_run_failed', 'query_failed', 'A query on the warehouse failed.'],
+    ['verified_query_dry_run_failed', 'read_only_violation', 'Its SQL is not read-only, so it was not run.'],
+    ['verified_query_dry_run_inconclusive', 'dry_run_skipped', 'The dry run was skipped.'],
+    ['examination_incomplete', 'time_limit', 'The time limit of the examination was reached.'],
+    ['examination_incomplete', 'over_limit', 'There are more of them than one examination checks.'],
+    ['examination_incomplete', 'connection_lost', 'The connection to the warehouse was lost.'],
+  ] as const)('%s with %s', (code, reason, words) => {
+    const { sentence } = findingText(finding({ code, evidence: { reason } }));
+    expect(sentence).toContain(words);
+    expect(sentence).not.toContain('Reason:');
+    expectClean(sentence);
+  });
+
+  it('words a metric that returns nothing as such, not as one that fails', () => {
+    expect(findingText(finding({ code: 'metric_dry_run_failed', subject: metric, evidence: { reason: 'returns_null' } }))).toEqual({
+      title: 'Metric net_revenue returns nothing',
+      sentence: 'It runs on the warehouse and has no result, so answers that use it are empty.',
+    });
+  });
+
+  it('says what a failed proof does to answers, by severity', () => {
+    const sentence = (severity: 'breaking' | 'degraded') => findingText(finding({ code: 'relationship_proof_failed', severity, subject: relationship })).sentence;
+    expect(sentence('breaking')).toBe('The proof on the warehouse failed. Answers that join these datasets come back empty.');
+    expect(sentence('degraded')).toBe('The proof on the warehouse failed. Answers that join these datasets may be wrong.');
+  });
+});
+

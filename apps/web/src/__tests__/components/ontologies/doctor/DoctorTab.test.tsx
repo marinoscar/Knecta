@@ -355,6 +355,83 @@ describe('Doctor tab: states', () => {
   }, 10_000);
 });
 
+describe('Doctor tab: full examination', () => {
+  const confirmFull = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(within(await verdict()).getByRole('button', { name: 'Full examination' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Run examination' }));
+  };
+
+  it('asks nothing before a quick check-up', async () => {
+    const { user } = renderTab();
+    await user.click(within(await verdict()).getByRole('button', { name: 'Run check-up' }));
+    await waitFor(() => expect(posted).toEqual([{ tier: 'quick' }]));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('starts nothing when the confirmation is dismissed with Escape', async () => {
+    const { user } = renderTab();
+    await user.click(within(await verdict()).getByRole('button', { name: 'Full examination' }));
+    await screen.findByRole('dialog', { name: 'Run a full examination?' });
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(posted).toEqual([]);
+  });
+
+  it.each([
+    [409, 'DOCTOR_RUNNING', 'A check-up of this ontology is already running.'],
+    [409, 'ONTOLOGY_BUILDING', 'The ontology is being built. Run the check-up when it is ready.'],
+    [403, 'DOCTOR_DISABLED', 'The Doctor is switched off in Administration.'],
+    [403, 'FORBIDDEN', 'Missing required permissions'],
+  ])('explains a full examination refused with %s %s', async (status, code, words) => {
+    server.use(
+      http.post('*/api/ontologies/:id/doctor/runs', async ({ request }) => {
+        posted.push(await request.json());
+        return HttpResponse.json({ code, message: 'Missing required permissions' }, { status });
+      }),
+    );
+    const { user } = renderTab();
+    await confirmFull(user);
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(posted).toEqual([{ tier: 'full' }]);
+    expect(screen.queryByRole('region', { name: 'Check-up in progress' })).not.toBeInTheDocument();
+    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Verdict' })).getByRole('button', { name: 'Full examination' })).toBeEnabled());
+  });
+
+  it('says that the latest diagnosis came from a full examination', async () => {
+    state = overview({ latest: run({ tier: 'full' }) });
+    renderTab();
+    expect(await verdict()).toHaveTextContent(/started by María López, full examination, 41 seconds/);
+  });
+
+  const kept = (over: Partial<DoctorFinding>) =>
+    finding({ id: 'k', code: 'relationship_orphan_rows', severity: 'degraded', layer: 'semantic_model', subject: { kind: 'relationship', key: 'orders_to_customers' }, ...over });
+
+  it.each([
+    ['its run is stored', 'run-0', '2026-12-13T12:00:00Z', true],
+    ['its run was deleted', null, '2026-12-13T12:00:00Z', true],
+    ['it was found by this check-up', null, null, false],
+  ])('dates a finding on its card and page when %s', async (_name, carriedFromRunId, carriedFromCheckedAt, dated) => {
+    const item = kept({ carriedFromRunId, carriedFromCheckedAt });
+    serveFindings([item]);
+    server.use(
+      http.get('*/api/ontologies/:id/doctor/runs/:runId/findings/:findingId', () =>
+        HttpResponse.json({ data: { ...item, folded: [], domain: null, resolved: { verifiedQueries: [], concepts: [] } } }),
+      ),
+    );
+    const words = /Found by the full examination on .*13/;
+    const list = renderTab();
+    const card = await screen.findByRole('article');
+    if (dated) expect(card).toHaveTextContent(words);
+    else expect(card).not.toHaveTextContent('Found by the full examination');
+    list.unmount();
+
+    renderTab('/ontologies/onto-1?section=doctor&finding=k');
+    const page = await screen.findByRole('article', { name: /leaves rows out/ });
+    if (dated) expect(page).toHaveTextContent(words);
+    else expect(page).not.toHaveTextContent('Found by the full examination');
+  });
+});
+
 describe('Doctor tab: permissions', () => {
   it('shows the diagnosis and no run button without ontologies:write', async () => {
     denied = ['ontologies:write'];
