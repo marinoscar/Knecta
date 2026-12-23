@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mock 03: generation across connections</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap">
+<style>
+body{margin:0;background:#0b1220}
+a{color:#6cb4e8}a:hover{color:#9acff2}
+button{font:inherit;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="frame" style="width: 1440px">
+<div style="box-sizing: border-box; background: #0b1220; color: #e8edf5; font-family: Inter, system-ui, sans-serif; font-size: 14px">
+<div style="display: flex; align-items: center; justify-content: space-between; padding: 14px 32px; border-bottom: 1px solid #253047; background: #141d2e">
+<div style="font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; font-size: 22px"><span style="color: #6cb4e8">k</span>necta</div>
+<div style="display: flex; align-items: center; gap: 12px; color: #a0aabb"><span>María López</span><div style="width: 34px; height: 34px; border-radius: 50%; background: #253047; color: #e8edf5; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 13px">ML</div></div>
+</div>
+<div style="max-width: 1376px; margin: 0 auto; padding: 28px 32px 32px; display: flex; flex-direction: column; gap: 20px">
+<div style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
+<div>
+<a href="#models" style="text-decoration: none; font-size: 13px">← Semantic models</a>
+<h1 style="margin: 6px 0 4px; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 30px; font-weight: 700">New semantic model</h1>
+<div style="color: #a0aabb">The agent is building the model across both connections.</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-weight: 500">
+<span style="width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; background: #6cb4e8; color: #0b1220">✓</span><span>Choose tables</span>
+<span style="width: 40px; height: 1px; background: #253047"></span>
+<span style="width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; background: #6cb4e8; color: #0b1220">✓</span><span>Name and context</span>
+<span style="width: 40px; height: 1px; background: #253047"></span>
+<span style="width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; background: #6cb4e8; color: #0b1220">3</span><span>Generate</span>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start">
+<div style="flex: 1 1 340px; display: flex; flex-direction: column; gap: 16px">
+<div style="background: #141d2e; border: 1px solid #253047; border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 10px; color: #a0aabb">
+<div style="font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 600; font-size: 18px; color: #e8edf5">Ventas y operaciones</div>
+<div style="display: flex; justify-content: space-between; gap: 12px"><span>Tables</span><span style="color: #e8edf5; text-align: right">11 in 2 connections</span></div>
+<div style="display: flex; justify-content: space-between; gap: 12px"><span>Context</span><span style="color: #e8edf5; text-align: right">about 82,000 tokens, 2 files</span></div>
+<div style="display: flex; justify-content: space-between; gap: 12px"><span>Started by</span><span style="color: #e8edf5; text-align: right">María López</span></div>
+<div style="display: flex; justify-content: space-between; gap: 12px"><span>Elapsed</span><span style="color: #e8edf5; text-align: right">3 min 12 s</span></div>
+</div>
+<div style="background: #141d2e; border: 1px solid #253047; border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 16px">
+<div style="font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 600; font-size: 18px">Progress</div>
+<div style="display: flex; gap: 12px; align-items: flex-start"><span style="color: #4ade80; width: 18px; text-align: center">✓</span><span style="min-width: 0"><span style="display: block; font-weight: 600; color: #e8edf5">Profile tables</span><span style="display: block; color: #a0aabb; font-size: 13px; margin-top: 2px">Both connections in parallel, read-only · 11 of 11</span></span></div>
+<div style="display: flex; gap: 12px; align-items: flex-start"><span style="color: #4ade80; width: 18px; text-align: center">✓</span><span style="min-width: 0"><span style="display: block; font-weight: 600; color: #e8edf5">Describe tables and fields</span><span style="display: block; color: #a0aabb; font-size: 13px; margin-top: 2px">260 fields, with your context</span></span></div>
+<div style="display: flex; gap: 12px; align-items: flex-start"><span style="color: #4ade80; width: 18px; text-align: center">✓</span><span style="min-width: 0"><span style="display: block; font-weight: 600; color: #e8edf5">Relationships inside each connection</span><span style="display: block; color: #a0aabb; font-size: 13px; margin-top: 2px">7 found, 7 proved in the source</span></span></div>
+<div style="display: flex; gap: 12px; align-items: flex-start"><span style="color: #fb923c; width: 18px; text-align: center">●</span><span style="min-width: 0"><span style="display: block; font-weight: 600; color: #e8edf5">Relationships across connections</span><span style="display: block; color: #a0aabb; font-size: 13px; margin-top: 2px">Comparing keys between Ventas Warehouse and Operaciones · 3 of 5 candidates checked</span></span></div>
+<div style="display: flex; gap: 12px; align-items: flex-start"><span style="color: #a0aabb; width: 18px; text-align: center">○</span><span style="min-width: 0"><span style="display: block; font-weight: 600; color: #a0aabb">Propose metrics</span><span style="display: block; color: #a0aabb; font-size: 13px; margin-top: 2px">Up to 15, each dry-run on its source</span></span></div>
+<div style="display: flex; gap: 12px; align-items: flex-start"><span style="color: #a0aabb; width: 18px; text-align: center">○</span><span style="min-width: 0"><span style="display: block; font-weight: 600; color: #a0aabb">Verify the model</span><span style="display: block; color: #a0aabb; font-size: 13px; margin-top: 2px">One review and one repair pass</span></span></div>
+<button style="height: 44px; border-radius: 8px; border: 1px solid #253047; background: transparent; color: #e8edf5">Cancel run</button>
+</div>
+</div>
+<div style="flex: 999 1 620px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+<div style="background: #141d2e; border: 1px solid #253047; border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 10px"><span style="font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 600; font-size: 18px">Relationships found so far</span><span style="color: #a0aabb">7 inside a connection · 2 across · 1 not added</span></div>
+<div style="overflow-x: auto"><div style="min-width: 700px">
+<div style="display: grid; grid-template-columns: minmax(0,1.6fr) minmax(0,1.6fr) 150px minmax(0,1.5fr); gap: 12px; padding: 8px 10px; font-size: 12px; letter-spacing: 0.06em; color: #a0aabb; font-weight: 600; border-bottom: 1px solid #253047"><span>FROM</span><span>TO</span><span>KIND</span><span>PROOF</span></div>
+<div style="display: grid; grid-template-columns: minmax(0,1.6fr) minmax(0,1.6fr) 150px minmax(0,1.5fr); gap: 12px; padding: 12px 10px; border-bottom: 1px solid #253047; align-items: center"><span style="font-family: ui-monospace, Menlo, monospace; font-size: 13px">ORDER_LINES.ORDER_ID</span><span style="font-family: ui-monospace, Menlo, monospace; font-size: 13px">ORDERS.ORDER_ID</span><span><span style="border: 1px solid #a0aabb; color: #a0aabb; border-radius: 10px; padding: 2px 8px; font-size: 12px">Same connection</span></span><span style="color: #4ade80; font-size: 13px">Proved in Snowflake · 100% match</span></div>
+<div style="display: grid; grid-template-columns: minmax(0,1.6fr) minmax(0,1.6fr) 150px minmax(0,1.5fr); gap: 12px; padding: 12px 10px; border-bottom: 1px solid #253047; align-items: center"><span style="font-family: ui-monospace, Menlo, monospace; font-size: 13px">ORDER_RETURNS.ORDER_LINE_ID</span><span style="font-family: ui-monospace, Menlo, monospace; font-size: 13px">ORDER_LINES.LINE_ID</span><span><span style="border: 1px solid #a0aabb; color: #a0aabb; border-radius: 10px; padding: 2px 8px; font-size: 12px">Same connection</span></span><span style="color: #4ade80; font-size: 13px">Proved in Snowflake · 100% match</span></div>
+<div style="display: grid; grid-template-columns: minmax(0,1.6fr) minmax(0,1.6fr) 150px minmax(0,1.5fr); gap: 12px; padding: 12px 10px; border-bottom: 1px solid #253047; align-items: center"><span style="font-family: ui-monospace, Menlo, monospace; font-size: 13px">purchase_orders.supplier_id</span><span style="font-family: ui-monospace, Menlo, monospace; font-size: 13px">suppliers.id</span><span><span style="border: 1px solid #a0aabb; color: #a0aabb; border-radius: 10px; padding: 2px 8px; font-size: 12px">Same connection</span></span><span style="color: #4ade80; font-size: 13px">Proved in PostgreSQL · 100% match</span></div>
+<div style="display: grid; grid-template-columns: minmax(0,1.6fr) minmax(0,1.6fr) 150px minmax(0,1.5fr); gap: 12px; padding: 12px 10px; border-bottom: 1px solid #253047; align-items: center"><span style="font-family: ui-monospace, Menlo, monospace; font-size: 13px">ORDER_LINES.PRODUCT_SKU</span><span style="font-family: ui-monospace, Menlo, monospace; font-size: 13px">purchase_orders.item_code</span><span><span style="border: 1px solid #fb923c; color: #fb923c; border-radius: 10px; padding: 2px 8px; font-size: 12px">Across connections</span></span><span style="color: #4ade80; font-size: 13px">Proved on 5,000 sampled keys in DuckDB · 98.7% match</span></div>
+<div style="display: grid; grid-template-columns: minmax(0,1.6fr) minmax(0,1.6fr) 150px minmax(0,1.5fr); gap: 12px; padding: 12px 10px; border-bottom: 1px solid #253047; align-items: center"><span style="font-family: ui-monospace, Menlo, monospace; font-size: 13px">ORDERS.WAREHOUSE_CODE</span><span style="font-family: ui-monospace, Menlo, monospace; font-size: 13px">warehouses.code</span><span><span style="border: 1px solid #fb923c; color: #fb923c; border-radius: 10px; padding: 2px 8px; font-size: 12px">Across connections</span></span><span style="color: #4ade80; font-size: 13px">Proved on 212 keys in DuckDB · 100% match</span></div>
+<div style="display: grid; grid-template-columns: minmax(0,1.6fr) minmax(0,1.6fr) 150px minmax(0,1.5fr); gap: 12px; padding: 12px 10px; border-bottom: 1px solid #253047; align-items: center"><span style="font-family: ui-monospace, Menlo, monospace; font-size: 13px">ORDERS.CUSTOMER_KEY</span><span style="font-family: ui-monospace, Menlo, monospace; font-size: 13px">customers.cedula_juridica</span><span><span style="border: 1px solid #fb923c; color: #fb923c; border-radius: 10px; padding: 2px 8px; font-size: 12px">Across connections</span></span><span style="color: #fbbf24; font-size: 13px">Not added · 0.4% match, and your context says these ids differ</span></div>
+</div></div>
+<div style="color: #a0aabb; font-size: 13px">4 more inside a connection are not shown. Every relationship waits for your review before it is used.</div>
+</div>
+<div style="background: #141d2e; border: 1px solid #253047; border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 12px; line-height: 1.55">
+<div style="font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 600; font-size: 18px">How relationships across connections are found</div>
+<div style="display: flex; flex-wrap: wrap; gap: 12px">
+<div style="flex: 1 1 180px; border: 1px solid #253047; border-radius: 8px; padding: 14px"><div style="color: #fb923c; font-weight: 600">1 · Candidates</div><div style="color: #a0aabb; margin-top: 4px">Keys with matching names, types and value patterns, plus the links you wrote in the context.</div></div>
+<div style="flex: 1 1 180px; border: 1px solid #253047; border-radius: 8px; padding: 14px"><div style="color: #fb923c; font-weight: 600">2 · Sample</div><div style="color: #a0aabb; margin-top: 4px">Each source is read with its own read-only query. Only key values are sampled, never whole rows.</div></div>
+<div style="flex: 1 1 180px; border: 1px solid #253047; border-radius: 8px; padding: 14px"><div style="color: #fb923c; font-weight: 600">3 · Prove</div><div style="color: #a0aabb; margin-top: 4px">DuckDB compares the samples. A low match is not added; a check that cannot run is marked inconclusive.</div></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</body>
+</html>
