@@ -222,11 +222,37 @@ describe('runWarehouseChecks', () => {
       expect(result.findings).toEqual([]);
     });
 
-    it('notes a field with no stored type', async () => {
-      const input = doctorFixture((i) => delete datasetIn(i, 'customers').fields![1].custom_extensions);
-      const result = await check((w) => setType(w, 'crm.customers', 'name', 'integer'), { input });
-      expect(result.findings).toEqual([]);
-      expect(result.layer.notes).toEqual(['types_not_compared:1']);
+    describe('a field with no stored type', () => {
+      const untypedName = () => doctorFixture((i) => delete datasetIn(i, 'customers').fields![1].custom_extensions);
+
+      it('makes the layer inconclusive, never healthy', async () => {
+        const result = await check((w) => setType(w, 'crm.customers', 'name', 'integer'), { input: untypedName() });
+        expect(result.findings).toEqual([]);
+        expect(result.layer.notes).toEqual(['types_not_compared:1']);
+        expect(result.layer.status).toBe('inconclusive');
+      });
+
+      it('leaves the layer at issues when a finding is worse', async () => {
+        const result = await check((w) => setType(w, 'sales.orders', 'amount', 'text'), { input: untypedName() });
+        expect(result.layer.notes).toEqual(['types_not_compared:1']);
+        expect(result.layer.status).toBe('issues');
+      });
+
+      it('does not count a column that is gone', async () => {
+        const result = await check((w) => dropColumn(w, 'crm.customers', 'name'), { input: untypedName() });
+        expect(result.layer.notes).toBeUndefined();
+      });
+
+      it('does not count a computed field', async () => {
+        const input = doctorFixture((i) => {
+          const field = computedField('vat', 'amount * 2');
+          delete field.custom_extensions;
+          datasetIn(i, 'orders').fields!.push(field);
+        });
+        const result = await check(undefined, { input });
+        expect(result.layer.notes).toBeUndefined();
+        expect(result.layer.status).toBe('ok');
+      });
     });
   });
 

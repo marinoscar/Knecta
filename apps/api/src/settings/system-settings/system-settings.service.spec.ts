@@ -10,6 +10,7 @@ import {
   DEFAULT_SYSTEM_SETTINGS,
   SystemSettingsValue,
 } from '../../common/types/settings.types';
+import { DEFAULT_ONTOLOGY_DOCTOR_SETTINGS } from '../../common/schemas/settings.schema';
 
 describe('SystemSettingsService', () => {
   let service: SystemSettingsService;
@@ -761,6 +762,136 @@ describe('SystemSettingsService', () => {
           }) as any,
         },
       });
+    });
+  });
+
+  describe('ontologyDoctor block (OD.2, #570)', () => {
+    const stored = (ontologyDoctor?: unknown) => ({
+      ...mockSystemSettings,
+      value: {
+        ...DEFAULT_SYSTEM_SETTINGS,
+        ...(ontologyDoctor === undefined ? {} : { ontologyDoctor }),
+      } as any,
+    });
+    const custom = {
+      enabled: false,
+      schedule: { enabled: false, quickTimeUtc: '07:15', fullWeekday: 3, fullTimeUtc: '03:30' },
+      quick: { timeoutSeconds: 60 },
+      full: {
+        timeoutSeconds: 1200,
+        maxRelationships: 10,
+        maxMetrics: 20,
+        maxVerifiedQueries: 30,
+        concurrency: 5,
+        orphanWarnPercent: 2.5,
+      },
+      retention: { runsPerOntology: 50 },
+      renameSuggestion: { enabled: false },
+    };
+    const written = (): any => (mockPrisma.systemSettings.update.mock.calls[0][0] as any).data.value;
+
+    beforeEach(() => {
+      (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({
+        ...mockSystemSettings,
+        value: data.value,
+        version: 2,
+      }));
+      (mockPrisma.systemSettings.upsert as jest.Mock).mockImplementation(async ({ update }: any) => ({
+        ...mockSystemSettings,
+        value: update.value,
+        version: 2,
+      }));
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+    });
+
+    it('get returns the defaults when nothing is stored', async () => {
+      mockPrisma.systemSettings.findUnique.mockResolvedValue(stored() as any);
+
+      const result = await service.getSettings();
+
+      expect(result.ontologyDoctor).toEqual(DEFAULT_ONTOLOGY_DOCTOR_SETTINGS);
+    });
+
+    it('get returns the stored block, and the defaults for an invalid one', async () => {
+      mockPrisma.systemSettings.findUnique.mockResolvedValue(stored(custom) as any);
+      expect((await service.getSettings()).ontologyDoctor).toEqual(custom);
+
+      mockPrisma.systemSettings.findUnique.mockResolvedValue(
+        stored({ ...custom, quick: { timeoutSeconds: 1 } }) as any,
+      );
+      expect((await service.getSettings()).ontologyDoctor).toEqual(DEFAULT_ONTOLOGY_DOCTOR_SETTINGS);
+    });
+
+    it('patch of one nested key keeps the other stored keys', async () => {
+      mockPrisma.systemSettings.findUnique.mockResolvedValue(stored(custom) as any);
+
+      const result = await service.patchSettings(
+        { ontologyDoctor: { full: { concurrency: 3 } } } as any,
+        mockUserId,
+      );
+
+      const expected = { ...custom, full: { ...custom.full, concurrency: 3 } };
+      expect(written().ontologyDoctor).toEqual(expected);
+      expect(result.ontologyDoctor).toEqual(expected);
+    });
+
+    it('patch over an absent block merges over the defaults', async () => {
+      mockPrisma.systemSettings.findUnique.mockResolvedValue(stored() as any);
+
+      await service.patchSettings({ ontologyDoctor: { schedule: { fullWeekday: 5 } } } as any, mockUserId);
+
+      expect(written().ontologyDoctor).toEqual({
+        ...DEFAULT_ONTOLOGY_DOCTOR_SETTINGS,
+        schedule: { ...DEFAULT_ONTOLOGY_DOCTOR_SETTINGS.schedule, fullWeekday: 5 },
+      });
+    });
+
+    it('patch of another block keeps the stored ontologyDoctor block', async () => {
+      mockPrisma.systemSettings.findUnique.mockResolvedValue(stored(custom) as any);
+
+      await service.patchSettings({ ui: { allowUserThemeOverride: false } } as any, mockUserId);
+
+      expect(written().ontologyDoctor).toEqual(custom);
+    });
+
+    it('patch with a value out of range writes nothing', async () => {
+      mockPrisma.systemSettings.findUnique.mockResolvedValue(stored(custom) as any);
+
+      await expect(
+        service.patchSettings({ ontologyDoctor: { full: { concurrency: 9 } } } as any, mockUserId),
+      ).rejects.toThrow();
+      expect(mockPrisma.systemSettings.update).not.toHaveBeenCalled();
+    });
+
+    it('put stores the block with its defaults filled and returns it', async () => {
+      mockPrisma.systemSettings.findUnique.mockResolvedValue(stored(custom) as any);
+
+      const result = await service.replaceSettings(
+        {
+          ui: { allowUserThemeOverride: true },
+          features: {},
+          ontologyDoctor: { retention: { runsPerOntology: 20 } },
+        } as any,
+        mockUserId,
+      );
+
+      const expected = { ...DEFAULT_ONTOLOGY_DOCTOR_SETTINGS, retention: { runsPerOntology: 20 } };
+      const upsert = (mockPrisma.systemSettings.upsert as jest.Mock).mock.calls[0][0];
+      expect(upsert.update.value.ontologyDoctor).toEqual(expected);
+      expect(result.ontologyDoctor).toEqual(expected);
+    });
+
+    it('put without the block returns the defaults', async () => {
+      mockPrisma.systemSettings.findUnique.mockResolvedValue(stored(custom) as any);
+
+      const result = await service.replaceSettings(
+        { ui: { allowUserThemeOverride: true }, features: {} } as any,
+        mockUserId,
+      );
+
+      const upsert = (mockPrisma.systemSettings.upsert as jest.Mock).mock.calls[0][0];
+      expect(upsert.update.value.ontologyDoctor).toBeUndefined();
+      expect(result.ontologyDoctor).toEqual(DEFAULT_ONTOLOGY_DOCTOR_SETTINGS);
     });
   });
 
