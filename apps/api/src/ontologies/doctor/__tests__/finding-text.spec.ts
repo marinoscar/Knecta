@@ -2,7 +2,8 @@
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { FINDING_CATALOGUE, emptyAffects, type DoctorFindingCode } from '../doctor.types';
-import { FINDING_TEXT, findingText, parseLayerNote, treatmentText, type FindingTextInput } from '../finding-text';
+import { FINDING_TEXT, findingText, parseLayerNote, treatmentText, verdictText, type FindingTextInput } from '../finding-text';
+import { emptyCounts } from '../verdict';
 
 const CODES = Object.keys(FINDING_CATALOGUE).sort() as DoctorFindingCode[];
 
@@ -42,6 +43,17 @@ describe('server finding text', () => {
   it('reads no layer note from the prototype', () => {
     expect(parseLayerNote('constructor')).toBeNull();
     expect(parseLayerNote('toString:1')).toBeNull();
+  });
+
+  // Runs once the web list is in this tree
+  (existsSync(WEB_FILE) ? it : it.skip)('says of acknowledged problems what the web says', () => {
+    const source = readFileSync(WEB_FILE, 'utf8');
+    const layers = [{ layer: 'warehouse' as const, status: 'issues' as const, checked: 1, openFindings: emptyCounts() }];
+    const healthy = verdictText({ verdict: 'healthy', counts: emptyCounts(), affectedConcepts: 0, layers });
+    const attention = verdictText({ verdict: 'needs_attention', counts: emptyCounts(), affectedConcepts: 0, layers });
+
+    expect(healthy.title).toBe('No open problems');
+    for (const said of [healthy.title, healthy.sentence, attention.title, ...attention.sentence.split(/(?<=there\.) /)]) expect(source).toContain(said);
   });
 
   // Runs once the web list is in this tree

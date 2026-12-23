@@ -15,7 +15,8 @@ import { Cron } from '@nestjs/schedule';
 import type { OntologyDoctorSettings } from '../../common/schemas/settings.schema';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
-import { DOCTOR_CLOCK, NOT_A_BENCHMARK_ONTOLOGY, servesRequests, withStartLock } from './automatic-start';
+import { NOT_A_BENCHMARK_ONTOLOGY, servesRequests, withStartLock } from './automatic-start';
+import { DOCTOR_CLOCK, type DoctorClock } from './doctor-clock';
 import { DoctorPipeline } from './doctor-pipeline.service';
 import { DoctorRunService, errorLabel } from './doctor-run.service';
 import { TICK_MINUTES, isDue, slotOf } from './doctor-schedule';
@@ -57,7 +58,7 @@ export class DoctorScheduleTask implements OnModuleDestroy {
     private readonly systemSettings: SystemSettingsService,
     private readonly pipeline: DoctorPipeline,
     private readonly runs: DoctorRunService,
-    @Optional() @Inject(DOCTOR_CLOCK) private readonly clock: () => Date = () => new Date(),
+    @Optional() @Inject(DOCTOR_CLOCK) private readonly clock: DoctorClock = () => new Date(),
     @Optional() private readonly host?: HttpAdapterHost,
   ) {}
 

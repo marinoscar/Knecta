@@ -23,7 +23,7 @@
       }
     },
     "verdict": {
-      "description": "needs_treatment: something is broken. needs_attention: something is degraded or could not be checked. healthy: neither.",
+      "description": "needs_treatment: something is broken. needs_attention: something is degraded or could not be checked. healthy: neither. An acknowledged breaking or degraded finding does not count; what could not be checked always does.",
       "enum": ["healthy", "needs_attention", "needs_treatment"]
     },
     "counts": { "description": "Findings that no other finding explains and nobody acknowledged.", "$ref": "#/$defs/counts" },
@@ -130,6 +130,7 @@
         "carriedFromRunId": { "description": "The full examination that found it, when a quick check-up kept it.", "type": ["string", "null"] },
         "carriedFromCheckedAt": { "anyOf": [{ "$ref": "#/$defs/timestamp" }, { "type": "null" }] },
         "acknowledged": {
+          "description": "Set while somebody has put the finding off, in an export of the latest check-up. It is then not in the counts.",
           "anyOf": [
             { "type": "null" },
             { "type": "object", "required": ["until"], "properties": { "until": { "$ref": "#/$defs/timestamp" } } }

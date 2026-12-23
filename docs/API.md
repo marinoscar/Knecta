@@ -3113,6 +3113,8 @@ Download a completed check-up. **Permission:** `ontologies:read`. 20 exports per
 
 **Response (200):** an attachment, `ontology-doctor-<ontology-slug>-<date>.json` or `.md`, not in the `{ data }` envelope. The JSON is the versioned document `knecta.doctor.report/v1` ([JSON Schema](specs/schemas/doctor-report-v1.schema.json)) with every finding of the run, folded ones included. The Markdown is the same report as text, by business concept.
 
+For the latest completed run, `verdict`, `counts` and `openFindings` are the ones the run routes return at the time of the download: judged with the acknowledgements in force. An acknowledged finding stays in the file with `acknowledged: { "until": "..." }`, never with the person; the Markdown lists it under "Acknowledged findings". An older run is exported as it was recorded, with `acknowledged: null`.
+
 ```json
 {
   "schema": "knecta.doctor.report/v1",

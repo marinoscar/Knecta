@@ -124,6 +124,16 @@ function storedJudgement(run: Pick<RunRow, 'counts' | 'layers' | 'verdict'>): Om
   };
 }
 
+type JudgedRow = Pick<OntologyDoctorFinding, 'fingerprint' | 'severity' | 'layer' | 'concepts' | 'causedBy'>;
+
+/** What the run stored, without the acknowledged ones of its `findings`: pass every finding. */
+function judgementOf(run: Pick<RunRow, 'counts' | 'layers' | 'verdict'>, findings: JudgedRow[], acknowledgements: AcknowledgementsInForce) {
+  const stored = storedJudgement(run);
+  if (acknowledgements.size === 0) return stored;
+  const judged = findings.map((f) => ({ ...f, severity: f.severity as DoctorSeverity, layer: f.layer as DoctorLayer }));
+  return judgeRun(stored.layers, judged, (fingerprint) => acknowledgements.has(fingerprint));
+}
+
 function starterView(run: RunRow): DoctorRunSummary['startedBy'] {
   const user = run.startedByUser;
   if (user) return { id: user.id, name: user.displayName || user.providerDisplayName || user.email };
@@ -159,31 +169,24 @@ function treatmentView(stored: Prisma.JsonValue, connection: GrantConnection | n
   return connection ? withGrantRole(treatment, connection) : treatment;
 }
 
-function findingView(
-  row: OntologyDoctorFinding,
-  { foldedCount, isNew }: Pick<FindingView, 'foldedCount' | 'isNew'>,
-  acknowledgements: AcknowledgementsInForce,
-  connection: GrantConnection | null,
-): FindingView {
+function findingView(row: OntologyDoctorFinding, acknowledgements: AcknowledgementsInForce, connection: GrantConnection | null): DoctorFinding {
   const acknowledged = acknowledgements.get(row.fingerprint);
   return {
     id: row.id,
     fingerprint: row.fingerprint,
-    code: row.code as FindingView['code'],
-    severity: row.severity as FindingView['severity'],
-    layer: row.layer as FindingView['layer'],
-    subject: row.subject as unknown as FindingView['subject'],
+    code: row.code as DoctorFinding['code'],
+    severity: row.severity as DoctorSeverity,
+    layer: row.layer as DoctorLayer,
+    subject: row.subject as unknown as DoctorFinding['subject'],
     concepts: row.concepts,
-    affects: row.affects as unknown as FindingView['affects'],
-    evidence: row.evidence as FindingView['evidence'],
+    affects: row.affects as unknown as DoctorFinding['affects'],
+    evidence: row.evidence as DoctorFinding['evidence'],
     causedBy: row.causedBy,
     carriedFromRunId: row.carriedFromRunId,
     carriedFromCheckedAt: iso(row.carriedFromCheckedAt),
     treatment: treatmentView(row.treatment, connection),
     firstSeenAt: row.firstSeenAt.toISOString(),
     acknowledged: acknowledged ? { until: acknowledged.until.toISOString(), byUserId: acknowledged.byUserId } : null,
-    foldedCount,
-    isNew,
   };
 }
 
@@ -329,31 +332,35 @@ export class DoctorReadService {
 
   /** The stored result without the acknowledged findings. */
   private async judgementNow(run: Pick<RunRow, 'id' | 'counts' | 'layers' | 'verdict'>, acknowledgements: AcknowledgementsInForce) {
-    const stored = storedJudgement(run);
-    if (acknowledgements.size === 0) return stored;
+    if (acknowledgements.size === 0) return storedJudgement(run);
     const rows = await this.prisma.ontologyDoctorFinding.findMany({
       where: { runId: run.id },
       select: { fingerprint: true, severity: true, layer: true, concepts: true, causedBy: true },
     });
-    const findings = rows.map((r) => ({ ...r, severity: r.severity as DoctorSeverity, layer: r.layer as DoctorLayer }));
-    return judgeRun(stored.layers, findings, (fingerprint) => acknowledgements.has(fingerprint));
+    return judgementOf(run, rows, acknowledgements);
   }
 
   private async contextOf(run: Pick<RunRow, 'id' | 'ontologyId' | 'createdAt'>): Promise<FindingContext> {
-    const [latestId, previous] = await Promise.all([
-      this.acknowledgements.latestCompletedRunId(run.ontologyId),
+    const [acknowledgements, previous] = await Promise.all([
+      this.acknowledgementsOf(run),
       this.prisma.ontologyDoctorRun.findFirst({
         where: { ontologyId: run.ontologyId, status: 'completed', id: { not: run.id }, createdAt: { lt: run.createdAt } },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         select: { id: true },
       }),
     ]);
-    const acknowledgements = run.id === latestId ? await this.acknowledgements.inForce(run.ontologyId) : NONE_IN_FORCE;
     return { runId: run.id, previousRunId: previous?.id ?? null, acknowledgements };
   }
 
+  /** Those in force for the latest completed run; none for any other. */
+  private async acknowledgementsOf(run: Pick<RunRow, 'id' | 'ontologyId'>): Promise<AcknowledgementsInForce> {
+    const latestId = await this.acknowledgements.latestCompletedRunId(run.ontologyId);
+    return run.id === latestId ? this.acknowledgements.inForce(run.ontologyId) : NONE_IN_FORCE;
+  }
+
   /**
-   * A run with all of its findings, folded ones included, for the export. No
+   * A run with all of its findings, folded ones included, for the export: the
+   * same verdict, counts and acknowledgements as the page shows. No
    * connection is given: a file is shared, so a grant template stays as
    * stored, with the role placeholder, whoever downloads it.
    */
@@ -364,9 +371,12 @@ export class DoctorReadService {
     });
     if (!run) throw new NotFoundException(`Doctor run with ID ${runId} not found`);
     const { ontology, findings, ...row } = run;
-    const foldedCount = new Map<string, number>();
-    for (const { causedBy } of findings) if (causedBy) foldedCount.set(causedBy, (foldedCount.get(causedBy) ?? 0) + 1);
-    return { ontology, run: runView(row), findings: findings.map((f) => findingView(f, foldedCount.get(f.fingerprint) ?? 0, null)) };
+    const acknowledgements = await this.acknowledgementsOf(row);
+    return {
+      ontology,
+      run: runView(row, judgementOf(row, findings, acknowledgements)),
+      findings: findings.map((f) => findingView(f, acknowledgements, null)),
+    };
   }
 
   /** In the order of `ids`; an id of another run is left out. */
@@ -396,7 +406,7 @@ export class DoctorReadService {
     const byId = new Map(rows.map((r) => [r.id, r]));
     return ids.flatMap((id) => {
       const row = byId.get(id);
-      return row ? [findingView(row, { foldedCount: foldedCount.get(row.fingerprint) ?? 0, isNew: isNew(row) }, acknowledgements, connection)] : [];
+      return row ? [{ ...findingView(row, acknowledgements, connection), foldedCount: foldedCount.get(row.fingerprint) ?? 0, isNew: isNew(row) }] : [];
     });
   }
 

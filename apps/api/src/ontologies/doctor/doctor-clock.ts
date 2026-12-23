@@ -1,4 +1,8 @@
-/** The time the Ontology Doctor judges an acknowledgement by (OD.11, #579). A token, so that a test can move it. */
+/**
+ * The time the Ontology Doctor goes by: whether an acknowledgement is in force
+ * (OD.11, #579), which check-up is due and how long ago one was triggered
+ * (OD.13, #581). A token, so that a test can move it.
+ */
 export const DOCTOR_CLOCK = Symbol('DOCTOR_CLOCK');
 
 export type DoctorClock = () => Date;

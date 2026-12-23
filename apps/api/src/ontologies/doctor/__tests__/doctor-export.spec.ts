@@ -19,7 +19,7 @@ import {
   type TreatmentOption,
 } from '../doctor.types';
 import { prepareFindings } from '../prepare-findings';
-import { countAffectedConcepts, countFindings, emptyCounts, hasUnreportedGap, layerResults, verdictOf } from '../verdict';
+import { emptyCounts, judgeRun } from '../verdict';
 import { doctorFixture } from './doctor-fixture';
 import { catalogReader, dropColumn, warehouseOf } from './fake-warehouse';
 
@@ -542,6 +542,74 @@ describe('doctor report Markdown', () => {
   });
 });
 
+describe('doctor report with acknowledged findings (OD.11)', () => {
+  const PERSON = '33333333-3333-4333-8333-333333333333';
+  const acknowledged = { until: '2027-01-15T00:00:00.000Z', byUserId: PERSON };
+  /** The run as it is read with the acknowledgements in force. */
+  const judged = (findings: DoctorFinding[], notes: string[] = []) => {
+    const layers = DOCTOR_LAYERS.map((layer) => ({
+      layer,
+      status: findings.some((f) => f.layer === layer && f.severity !== 'info') ? ('issues' as const) : ('ok' as const),
+      checked: 3,
+      ...(layer === 'warehouse' ? { notes } : {}),
+    }));
+    return judgeRun(layers, findings, (fingerprint) => findings.some((f) => f.fingerprint === fingerprint && f.acknowledged));
+  };
+  const sectionOf = (text: string, heading: string) => text.split(`\n## ${heading}\n`)[1]?.split('\n## ')[0];
+
+  it('says that no problem is open, not that none was found', () => {
+    const findings = [finding('column_removed', { acknowledged })];
+    const text = markdown(findings, judged(findings));
+
+    expect(text).toContain('**Healthy: No open problems**');
+    expect(text).toContain('Acknowledged findings are still there.');
+    expect(text).not.toContain('No problems found');
+    expect(text).toContain('- Findings: none open\n- Acknowledged: 1 finding, not in the counts above');
+    expect(sectionOf(text, 'Findings')).toContain('No open findings.');
+    expect(sectionOf(text, 'Acknowledged findings')).toContain('- Acknowledged until 2027-01-15');
+    expect(text).toContain('| Affected | Explained by another layer, or acknowledged.');
+  });
+
+  it('says so too when an open finding for information is left in the same layer', () => {
+    const findings = [finding('column_removed', { acknowledged }), finding('new_table', { concepts: [] })];
+    const text = markdown(findings, judged(findings));
+
+    expect(text).toContain('**Healthy: No open problems**');
+    expect(text).toContain('- Findings: 1 info');
+    expect(sectionOf(text, 'Findings')).not.toContain('Breaking');
+  });
+
+  it('does not call an ontology healthy that could not be examined in full', () => {
+    const findings = [finding('column_removed', { acknowledged })];
+    const text = markdown(findings, judged(findings, ['schemas_not_listed:1']));
+
+    expect(text).toContain('**Needs attention: Some things could not be checked**');
+    expect(text).toContain('No open problem was found in what was examined; the acknowledged ones are still there.');
+  });
+
+  it('keeps an open finding apart from an acknowledged one, with what each explains', () => {
+    const cause = finding('table_removed', { acknowledged });
+    const folded = finding('verified_query_will_fail', { subject: { kind: 'verified_query', key: QUERY_ID }, causedBy: cause.fingerprint });
+    const findings = [cause, folded, finding('metric_check_failed', { subject: { kind: 'metric', key: 'Revenue' } })];
+    const text = markdown(findings, judged(findings));
+
+    expect(text).toContain('- Findings: 1 degraded\n- Acknowledged: 1 finding, not in the counts above');
+    expect(sectionOf(text, 'Findings')).toContain('Degraded:');
+    expect(sectionOf(text, 'Findings')).not.toContain('Breaking:');
+    expect(sectionOf(text, 'Acknowledged findings')).toContain('- Explains 1 other finding:');
+  });
+
+  it('writes the end time and never the person', () => {
+    const findings = [finding('column_removed', { acknowledged })];
+    const out = report(findings, judged(findings));
+
+    expect(problems(out)).toEqual([]);
+    expect(out).toMatchObject({ verdict: 'healthy', counts: emptyCounts() });
+    expect(out.findings[0].acknowledged).toEqual({ until: acknowledged.until });
+    expect(`${JSON.stringify(out)}${markdown(findings, judged(findings))}`).not.toContain(PERSON);
+  });
+});
+
 describe('doctor report file name', () => {
   it.each([
     ['Commercial operations', 'ontology-doctor-commercial-operations-2026-12-20.json'],
@@ -607,9 +675,6 @@ describe('a diagnosis of the fixture, exported (OD.12 redaction)', () => {
       now: new Date(AT),
       treatment: { index: ctx.source!.index, connection: { dbType: 'postgresql' } },
     });
-    const open = prepared.filter((f) => f.causedBy === null);
-    const counts = countFindings(open);
-    const layers = layerResults([...ctx.layers.values()], open);
     const findings = prepared.map(
       (f, n): DoctorFinding => ({
         ...f,
@@ -622,12 +687,7 @@ describe('a diagnosis of the fixture, exported (OD.12 redaction)', () => {
     );
     return {
       findings,
-      run: run({
-        counts,
-        layers,
-        verdict: verdictOf(counts, hasUnreportedGap(layers, prepared)),
-        affectedConcepts: countAffectedConcepts(open),
-      }),
+      run: run(judgeRun([...ctx.layers.values()], prepared)),
     };
   }
 
