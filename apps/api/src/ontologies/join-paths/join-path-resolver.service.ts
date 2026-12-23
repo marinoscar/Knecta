@@ -88,7 +88,7 @@ export class JoinPathResolverService {
     options?: ResolveOptions,
   ): Promise<JoinResolution> {
     const topology = await this.getTopology(ontologyId);
-    return resolveJoinTree(topology, requiredDatasets, options);
+    return resolveJoinTree(options?.sources ? options.sources.markTopology(topology) : topology, requiredDatasets, options);
   }
 
   /** Label a tree's edges many-to-one / one-to-many as seen from the measure dataset. */
@@ -111,12 +111,14 @@ export class JoinPathResolverService {
         MATCH (d:Dataset {ontologyId: $ontologyId})
         OPTIONAL MATCH (d)-[r:RELATES_TO]->(t:Dataset {ontologyId: $ontologyId})
         RETURN d.name AS name,
+               d.sourceKey AS sourceKey,
                collect(CASE WHEN r IS NULL THEN null ELSE {
                  name: r.name,
                  to: t.name,
                  fromColumns: r.fromColumns,
                  toColumns: r.toColumns,
-                 aiContext: r.aiContext
+                 aiContext: r.aiContext,
+                 crossSource: r.crossSource
                } END) AS rels
         `,
         { ontologyId },
@@ -124,9 +126,12 @@ export class JoinPathResolverService {
 
       const datasets: string[] = [];
       const edges: TopologyEdge[] = [];
+      const sourceKeys: Record<string, string> = {};
       for (const record of result.records) {
         const name = record.get('name') as string;
         datasets.push(name);
+        const sourceKey = record.get('sourceKey') as unknown;
+        if (typeof sourceKey === 'string' && sourceKey !== '') sourceKeys[name] = sourceKey;
         const rels = (record.get('rels') as Array<Record<string, unknown>>) || [];
         for (const r of rels) {
           if (!r) continue;
@@ -140,10 +145,12 @@ export class JoinPathResolverService {
           if (typeof r.aiContext === 'string' && r.aiContext !== '') {
             edge.aiContext = r.aiContext;
           }
+          // Usable only once the connections of the run and the review state say so (`AnswerSources`)
+          if (r.crossSource === true) Object.assign(edge, { crossSource: true, usable: false, blockedBy: 'not_checked' });
           edges.push(edge);
         }
       }
-      return { datasets: datasets.sort(), edges };
+      return { datasets: datasets.sort(), edges, ...(Object.keys(sourceKeys).length > 0 ? { sourceKeys } : {}) };
     });
 
     this.logger.debug(

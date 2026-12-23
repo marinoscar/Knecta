@@ -132,6 +132,7 @@ export class VerifiedQueriesService {
         question: true,
         sql: true,
         notes: true,
+        sourceKey: true,
         embedding: true,
         // Who saved it and when (DA4.4 evidence receipt); never the email
         createdAt: true,
@@ -150,6 +151,7 @@ export class VerifiedQueriesService {
           score: Math.round(cosineSimilarity(questionEmbedding, r.embedding) * 1e4) / 1e4,
           ...(r.createdByUser !== undefined ? { verifiedBy } : {}),
           ...(r.createdAt ? { verifiedAt: new Date(r.createdAt).toISOString() } : {}),
+          ...(r.sourceKey ? { sourceKey: r.sourceKey } : {}),
         };
       })
       .filter((r) => r.score >= options.threshold)

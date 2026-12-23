@@ -37,6 +37,7 @@ import {
   type BusinessTermsPack,
   type BusinessVectorHits,
 } from './business-terms';
+import type { AnswerSources } from '../sources/answer-sources';
 import { ValueIndexService } from '../value-index/value-index.service';
 import type { FieldValueList, ValueMatch } from '../value-index/value-index.types';
 import { VerifiedQueriesService } from '../verified-queries/verified-queries.service';
@@ -275,6 +276,7 @@ export class GroundingService {
       settings,
       warnings,
       options.excludeVerifiedQueryIds,
+      options.sources,
     );
 
     // ── Business concepts (BO.13): always read (#538). A Standard pack of an ontology with no
@@ -401,8 +403,10 @@ export class GroundingService {
 
     // ── Resolve joins over the candidates ──
     const resolveStart = Date.now();
-    const topology = await this.joinPathResolver.getTopology(ontologyId);
-    const { joins, bridges } = await this.resolveJoins(ontologyId, candidateNames);
+    const { sources } = options;
+    const stored = await this.joinPathResolver.getTopology(ontologyId);
+    const topology = sources ? sources.markTopology(stored) : stored;
+    const { joins, bridges } = await this.resolveJoins(ontologyId, candidateNames, sources);
     const resolveMs = Date.now() - resolveStart;
 
     // ── Fetch YAML of the pack datasets ──
@@ -460,6 +464,7 @@ export class GroundingService {
           score: round(rollupByName.get(name)?.score ?? 0),
           reasons: isCandidate ? [...reasonsByName.get(name)!] : ['bridge'],
           trimmed: false,
+          ...(sources ? { sourceKey: sources.sourceKeyOf(name) } : {}),
         };
       });
 
@@ -494,7 +499,16 @@ export class GroundingService {
       ...catalog.metrics.filter(
         (m) => !matchedNames.has(m.name) && m.datasets.length > 0 && m.datasets.every((d) => packSet.has(d)),
       ),
-    ].map((m) => ({ ...m, expression: pickExpression(m.expressions, dialect), matched: matchedNames.has(m.name) }));
+    ].map((m) => {
+      const matched = matchedNames.has(m.name);
+      if (!sources) return { ...m, expression: pickExpression(m.expressions, dialect), matched };
+      // In the dialect of the metric's own connection: the one formula every prompt then shows
+      const at = sources.forDatasets(m.datasets);
+      const own = osiDialectForDatabaseType(at.status === 'source' ? at.source.databaseType : undefined);
+      const expression = pickExpression(m.expressions, own);
+      const crossSource = sources.isCrossSourceMetric(m.name, m.datasets);
+      return { ...m, expressions: { ANSI_SQL: expression }, expression, matched, ...(crossSource ? { crossSource: true as const } : {}) };
+    });
 
     const retrievalMs = Date.now() - retrievalStart - resolveMs;
     const model = catalog.model && catalog.model.graphVersion >= ONTOLOGY_GRAPH_VERSION ? catalog.model : null;
@@ -512,6 +526,7 @@ export class GroundingService {
       valueMatches,
       ...(fieldValues.length > 0 ? { fieldValues } : {}),
       verifiedExamples,
+      ...(sources ? { connections: sources.describe(datasets.map((d) => d.name), relationships, metrics) } : {}),
       preferences,
       ...(terms ? { concepts: terms.concepts, conceptRelationships: terms.conceptRelationships } : {}),
       timings: {
@@ -725,6 +740,7 @@ export class GroundingService {
     settings: ResolvedGroundingSettings,
     warnings: string[],
     excludeIds?: string[],
+    sources?: AnswerSources,
   ): Promise<VerifiedExample[]> {
     if (!this.verifiedQueriesService || !embedding || settings.maxVerifiedExamples <= 0) return [];
     try {
@@ -733,7 +749,18 @@ export class GroundingService {
         limit: settings.maxVerifiedExamples,
         ...(excludeIds?.length ? { excludeIds } : {}),
       });
-      return similar.map((e) => ({ ...e, datasets: datasetsReferencedBySql(e.sql, catalog.datasets) }));
+      const examples = similar.map((e) => ({ ...e, datasets: datasetsReferencedBySql(e.sql, catalog.datasets) }));
+      if (!sources) return examples;
+      // Of several connections, an example is shown only with the one it runs on
+      const placed = examples.flatMap((e) => {
+        const at = sources.forSql(e.sql, e.sourceKey);
+        return at.status === 'source' ? [{ ...e, sourceKey: at.source.sourceKey }] : [];
+      });
+      if (placed.length < examples.length) {
+        warnings.push('verified_examples_without_connection');
+        this.logger.warn(`${examples.length - placed.length} verified examples of ontology ${ontologyId} left out: their connection cannot be told`);
+      }
+      return placed;
     } catch (error) {
       warnings.push('verified_queries_failed');
       this.logger.warn(`Verified query retrieval failed for ontology ${ontologyId}: ${errorText(error)}`);
@@ -786,10 +813,13 @@ export class GroundingService {
   private async resolveJoins(
     ontologyId: string,
     candidates: string[],
+    sources?: AnswerSources,
   ): Promise<{ joins: ContextPackJoins; bridges: string[] }> {
     if (candidates.length < 2) return { joins: { status: 'single' }, bridges: [] };
 
-    const resolution = await this.joinPathResolver.resolve(ontologyId, candidates);
+    const resolve = (names: string[]) =>
+      sources ? this.joinPathResolver.resolve(ontologyId, names, { sources }) : this.joinPathResolver.resolve(ontologyId, names);
+    const resolution = await resolve(candidates);
     if (resolution.status !== 'not_connected') {
       return { joins: fromResolution(resolution), bridges: bridgesOf([resolution]) };
     }
@@ -800,7 +830,7 @@ export class GroundingService {
       const groupResolution: JoinResolution =
         group.length < 2
           ? { status: 'ok', tree: { datasets: group, bridgeDatasets: [], edges: [] } }
-          : await this.joinPathResolver.resolve(ontologyId, group);
+          : await resolve(group);
       resolvedGroups.push({ datasets: group, resolution: groupResolution });
     }
     const primary = resolvedGroups.find((g) => g.datasets.includes(candidates[0]))?.resolution;
@@ -808,6 +838,7 @@ export class GroundingService {
       joins: {
         status: 'not_connected',
         disconnected: resolution.disconnected,
+        ...(resolution.blocked ? { blocked: resolution.blocked } : {}),
         groups: resolvedGroups,
         ...(primary?.tree ? { tree: primary.tree } : {}),
         ...(primary?.alternatives ? { alternatives: primary.alternatives } : {}),
@@ -844,6 +875,7 @@ function fromResolution(r: JoinResolution): ContextPackJoins {
     ...(r.alternatives ? { alternatives: r.alternatives } : {}),
     ...(r.alternativesTruncated ? { alternativesTruncated: true } : {}),
     ...(r.disconnected ? { disconnected: r.disconnected } : {}),
+    ...(r.blocked ? { blocked: r.blocked } : {}),
   };
 }
 
