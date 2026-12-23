@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Alert, Box, Step, StepLabel, Stepper } from '@mui/material';
-import { createSemanticModelRun } from '../../../services/api';
+import { ApiError, createSemanticModelRun } from '../../../services/api';
 import { selectionOfRetry, type RetryRun } from '../../../services/semanticModelRuns';
 import { PageHeader, useBreakpoint } from '../../../ui';
 import { createContextDraft, draftOfText } from '../context/contextDraft';
@@ -31,6 +31,7 @@ export function NewSemanticModelWizard() {
   const picker = useTablePicker(initial);
   const [step, setStep] = useState(initial.length > 0 ? 1 : 0);
   const [modelName, setModelName] = useState(retry?.name ?? '');
+  const [refusedName, setRefusedName] = useState<string | null>(null);
   const [description, setDescription] = useState(retry?.description ?? '');
   // Above the steps, so going on and back changes nothing. The parts of the retried run when it gives them, else its text
   const [draft] = useState(() => (retry?.contextParts?.length ? createContextDraft(retry.contextParts) : draftOfText(retry?.instructions)));
@@ -67,6 +68,7 @@ export function NewSemanticModelWizard() {
       setRunId(run.id);
     } catch (err) {
       setError(err);
+      if (err instanceof ApiError && err.code === 'SEMANTIC_MODEL_NAME_TAKEN') setRefusedName(modelName.trim());
     } finally {
       setIsStarting(false);
     }
@@ -99,6 +101,7 @@ export function NewSemanticModelWizard() {
           picker={picker}
           modelName={modelName}
           onModelName={setModelName}
+          refusedName={refusedName}
           description={description}
           onDescription={setDescription}
           draft={draft}

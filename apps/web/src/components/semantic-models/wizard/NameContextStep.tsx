@@ -19,6 +19,8 @@ export interface NameContextStepProps {
   picker: TablePicker;
   modelName: string;
   onModelName: (value: string) => void;
+  /** The name the last start was refused for. */
+  refusedName: string | null;
   description: string;
   onDescription: (value: string) => void;
   draft: ContextDraft;
@@ -29,14 +31,14 @@ export interface NameContextStepProps {
 const n = (v: number) => v.toLocaleString('en-US');
 const within = <T,>(answer: Promise<T>, otherwise: T) => Promise.race([answer, new Promise<T>((resolve) => setTimeout(() => resolve(otherwise), CHECK_TIMEOUT_MS))]);
 
-export function NameContextStep({ picker, modelName, onModelName, description, onDescription, draft, onBack, onNext }: NameContextStepProps) {
+export function NameContextStep({ picker, modelName, onModelName, refusedName, description, onDescription, draft, onBack, onNext }: NameContextStepProps) {
   const { selection, nameOf } = picker;
   const tables = [...selection.tables.values()];
   const uncounted = tables.filter((t) => t.columnCount === undefined).length;
   const columns = tables.reduce((sum, t) => sum + (t.columnCount ?? 0), 0);
 
   const meter = useContextMeasure(draft, tables.length > 0 && uncounted === 0 ? { tables: tables.length, columns } : undefined);
-  const names = useModelNameCheck();
+  const names = useModelNameCheck(refusedName);
   const [checking, setChecking] = useState(false);
   const taken = names.taken(modelName);
   const nameMissing = modelName.trim().length === 0;

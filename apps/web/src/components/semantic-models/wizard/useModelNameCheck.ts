@@ -11,9 +11,10 @@ export interface ModelNameCheck {
   check: (name: string) => Promise<boolean>;
 }
 
-export function useModelNameCheck(): ModelNameCheck {
-  const [takenName, setTakenName] = useState<string | null>(null);
-  const last = useRef<{ name: string; answer: Promise<boolean> } | null>(null);
+/** `refusedName`: a name the server already refused as taken. */
+export function useModelNameCheck(refusedName: string | null = null): ModelNameCheck {
+  const [takenName, setTakenName] = useState(refusedName);
+  const last = useRef<{ name: string; answer: Promise<boolean> } | null>(refusedName === null ? null : { name: refusedName, answer: Promise.resolve(true) });
 
   const check = useCallback((name: string): Promise<boolean> => {
     const asked = name.trim();

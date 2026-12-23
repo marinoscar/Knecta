@@ -116,6 +116,25 @@ describe('the name', () => {
     expect(await screen.findByTestId('agent-log')).toBeInTheDocument();
   });
 
+  it('after a 409 on submit the name shows as taken at once, until it changes', async () => {
+    const log = await toName();
+    server.use(http.post('*/api/semantic-models/runs', () => fail(409, 'SEMANTIC_MODEL_NAME_TAKEN'), { once: true }));
+    type('Model name *', 'Sales');
+    await goToGenerate();
+    const asked = log.nameChecks.length;
+    click('Start Agent');
+    fireEvent.click(await screen.findByRole('button', { name: 'Change the name' }));
+    expect(nameField()).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByRole('alert')).toHaveTextContent('A semantic model already has this name. Choose another one.');
+    expect(nextButton()).toBeDisabled();
+    // Known from the refusal, not from another question
+    expect(log.nameChecks).toHaveLength(asked);
+    type('Model name *', 'Sales 2');
+    expect(nameField()).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await goToGenerate();
+  });
+
   it('a size refusal offers to change the context', async () => {
     await toName();
     server.use(http.post('*/api/semantic-models/runs', () => fail(413), { once: true }));
