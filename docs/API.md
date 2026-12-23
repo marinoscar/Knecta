@@ -2993,7 +2993,7 @@ Read slices for screens that must never load the whole layer, served from the Ne
 
 ### Ontology Doctor
 
-Check-ups of an ontology against its warehouse, semantic model, business ontology and verified queries. Specification: [`docs/specs/ONTOLOGY-DOCTOR.md`](specs/ONTOLOGY-DOCTOR.md) (finding codes, verdict, run lifecycle). A check-up changes nothing but its own report and makes no model call. A finding can be acknowledged for some days: `verdict`, `counts`, `affectedConcepts` and `openFindings` of the latest completed run leave such findings out in every route below, and older runs are returned as recorded. Findings hold ids, names, codes and counts, never a data value, question text or SQL.
+Check-ups of an ontology against its warehouse, semantic model, business ontology and verified queries. Specification: [`docs/specs/ONTOLOGY-DOCTOR.md`](specs/ONTOLOGY-DOCTOR.md) (finding codes, verdict, run lifecycle). A check-up changes nothing but its own report and makes no model call. A finding can be acknowledged for some days: `counts`, `affectedConcepts` and `openFindings` of the latest completed run leave such findings out in every route below, and its `verdict` no longer counts an acknowledged `breaking` or `degraded` one. It stays `needs_attention` at best while any finding of the run, acknowledged ones included, is `inconclusive`, or a layer has a gap. Older runs are returned as recorded. Findings hold ids, names, codes and counts, never a data value, question text or SQL.
 
 All routes are under `/ontologies/{id}/doctor`. Responses use the usual `{ data }` envelope; dates are ISO strings.
 

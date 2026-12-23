@@ -530,7 +530,7 @@ A verified query is created or changed only by a signed-in user with `ontologies
 
 ### Ontology Doctor
 Check-up of an ontology against its warehouse, semantic model, business ontology and verified queries; spec `docs/specs/ONTOLOGY-DOCTOR.md`.
-- `GET /api/ontologies/:id/doctor` - `{ enabled, latest, previousFailure, live }` (`ontologies:read`; verdict and counts of the latest completed run leave out acknowledged findings, here and in the run routes)
+- `GET /api/ontologies/:id/doctor` - `{ enabled, latest, previousFailure, live }` (`ontologies:read`; counts of the latest completed run leave out acknowledged findings, and its verdict ignores an acknowledged `breaking` or `degraded` one, here and in the run routes)
 - `POST /api/ontologies/:id/doctor/runs` - Start a quick check-up in the background (`ontologies:write`; 202; 400 `TIER_NOT_AVAILABLE`, 403 `DOCTOR_DISABLED`, 409 `DOCTOR_RUNNING`, `ONTOLOGY_BUILDING`; audited `ontology.doctor_run_started` and `_completed`, ids, codes and counts)
 - `GET /api/ontologies/:id/doctor/runs` and `.../runs/:runId` - Runs, newest first, and one run with progress (`ontologies:read`)
 - `POST /api/ontologies/:id/doctor/runs/:runId/cancel` - Cancel a live run (`ontologies:write`; 409 `DOCTOR_NOT_LIVE`)
@@ -805,7 +805,7 @@ Read `docs/specs/ONTOLOGY.md` ("Business layer") before changing anything under 
 Read `docs/specs/ONTOLOGY-DOCTOR.md` before changing anything under `apps/api/src/ontologies/doctor/`. Epic #565 rests on these rules. Do not break them.
 
 - **The Doctor reads only.** It writes its runs, findings, acknowledgements and audit rows, never a semantic model, ontology, concept, mapping or verified query, and it never disables a verified query. No MCP tool reaches it.
-- **A check that cannot run is `inconclusive`, never healthy.** Acknowledging a finding does not hide a gap that no finding reports (`judgeRun`, `verdict.ts`).
+- **A check that cannot run is `inconclusive`, never healthy.** While any finding of a run, open, folded or acknowledged, is `inconclusive`, or a layer has a gap, the verdict is `needs_attention` at best (`judgeRun`, `verdict.ts`).
 - **A stored run is never rewritten.** An acknowledgement applies when the latest completed run is read, while it is in force.
 - **No model (LLM) call.**
 - **No values.** Findings, logs, audit rows and exports hold ids, names, codes, counts and timings only: never a data value, question text, SQL, description or expression.

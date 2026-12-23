@@ -175,16 +175,20 @@ The impact is everything reachable. Names compare without letter case, an exact 
 
 `judgeRun` in `verdict.ts` works out the result, when a run is stored and again when the latest one is read with acknowledgements. `counts` and `affectedConcepts` (distinct concepts) cover the open findings: not folded and not acknowledged.
 
-1. Any `breaking`: `needs_treatment`.
-2. Otherwise any `degraded` or `inconclusive`: `needs_attention`.
-3. Otherwise, when a layer has a gap that no finding reports: `needs_attention`. That is a layer with a note that makes it incomplete (section 3), whatever its status, or an `inconclusive` layer in which no finding, folded and acknowledged ones included, is `inconclusive`. So acknowledging a finding never hides that something else could not be checked.
-4. Otherwise: `healthy`.
+1. Any open `breaking`: `needs_treatment`.
+2. Otherwise `needs_attention` when any of these holds:
+   - an open finding is `degraded`;
+   - any finding of the run is `inconclusive`, whether open, folded or acknowledged;
+   - a layer has a gap: status `inconclusive` or `skipped`, or, whatever its status, a note that makes it incomplete (section 3).
+3. Otherwise: `healthy`.
+
+So an acknowledged `breaking` or `degraded` finding no longer counts, and acknowledging never turns "could not be checked" into `healthy`.
 
 ## 9. Acknowledgements
 
 A user with `ontologies:write` can acknowledge a finding for 1 to 30 days. The acknowledgement belongs to the ontology and the fingerprint, and is in force while `snoozed_until` is in the future.
 
-- **It applies when results are read, to the latest completed run only.** Its findings carry `acknowledged: { until, byUserId }`, and its verdict, `counts`, `affectedConcepts` and `openFindings` are worked out again without them, in every route that returns the run. Once it ends, the finding counts again.
+- **It applies when results are read, to the latest completed run only.** Its findings carry `acknowledged: { until, byUserId }`, and its verdict, `counts`, `affectedConcepts` and `openFindings` are worked out again, in every route that returns the run. `counts`, `affectedConcepts` and `openFindings` leave acknowledged findings out; the verdict follows section 8. Once it ends, the finding counts again.
 - **Stored runs are never rewritten.** An older run is read as it was recorded, and `acknowledged` is `null` on its findings. The audit row and the log line of a completed run hold the stored verdict and counts, acknowledged findings included.
 - Only a finding of the latest completed run can be acknowledged; otherwise the answer is 404. Acknowledging again replaces the end time and the user.
 - It carries over to later runs that raise the same fingerprint.
@@ -276,9 +280,11 @@ The tab is shown with `ontologies:read`, and no tabs are shown while the ontolog
 |---|---|---|
 | `view` | `history`, `schedule`, `export` | Section of the tab. Absent or unknown: the diagnosis |
 | `severity` | `breaking`, `degraded`, `inconclusive`, `info` | Severity filter. Absent or unknown: all |
-| `finding` | finding id | One finding of the latest completed run |
+| `finding` | finding id | One finding of the run in `run`, else of the latest completed run |
+| `run` | run id | A past check-up (below). Absent, or the latest: the latest completed run |
+| `page` | number | Page of the History section |
 
-The pill bar reads Diagnosis, History, Schedule, Export. The last three show "not available yet" and name the issue that brings them (OD.11, OD.13, OD.12).
+The pill bar reads Diagnosis, History, Schedule, Export. The last two show "not available yet" and name the issue that brings them (OD.13, OD.12).
 
 ### Diagnosis
 
@@ -297,7 +303,7 @@ Findings are grouped by business concept, with the concept's domain beside the n
 
 A card shows the severity (`StatusChip`), the layer, a title, one sentence, "Affects" as counts, how many findings it explains (not listed), the date of the full examination for a carried result, and the recommended treatment with at most one button. All wording is in `findingText.ts`, built from codes, names and counts. Of the evidence only named keys are read.
 
-`?finding=<id>` shows that card alone, then "Other options" (the treatment's alternatives, each with its button) and "Back to the diagnosis". A finding that is not in the latest run says so.
+`?finding=<id>` shows one finding on its own page ("See details" on a card leads there): what changed, what it affects, the recommended treatment with "Other options", on the latest check-up the acknowledgement card (below), and "Back to the diagnosis". A finding that is not in the run says so.
 
 ### States
 
@@ -311,6 +317,20 @@ A card shows the severity (`StatusChip`), the layer, a title, one sentence, "Aff
 | Start or cancel refused | A closable error banner |
 
 While a run is live the state is read every 2 seconds, each read after the one before has ended, until the run ends or the page is left. A failed poll keeps what is on screen.
+
+### History and acknowledging
+
+**History** (`view=history`, `page`): the "Check-ups" table, newest first, 50 per page, with When, Type (Quick check-up or Full examination), Started by, Breaking, Degraded, Unknown, Result and Duration (hidden on narrower screens). On a phone each check-up is a card. A run that did not complete shows a dash for its counts, and its status as the result. The note under the list reads: “Unknown” counts what could not be checked; it is never counted as healthy. The latest check-up leaves out acknowledged findings. An older one is shown as it was recorded. With no run it says "No check-up yet".
+
+**A past check-up** (`run=<id>`, opened from its row; the latest and a running one open the diagnosis): a banner, "You are viewing a past check-up. It is shown as it was recorded; the ontology may have changed since.", with **Go to the latest**. It has no run, acknowledge or treatment action buttons (run a check-up, rebuild, refresh stored values); links to where a treatment is made stay. A run that did not finish says "This check-up did not finish", and one that was removed by retention "This check-up is no longer kept".
+
+**Marks.** A finding shows **New** when the check-up before it did not have it, and "Acknowledged until <date>" while an acknowledgement is in force.
+
+**The acknowledged group.** Acknowledged findings leave the list and sit under it in a closed group, "Acknowledged · <count>", with the line "Known and waiting. They do not count in the verdict until their date." They are read when it is opened. When nothing else is left, the list says "No open findings".
+
+**Acknowledge and snooze.** On the page of a finding of the latest check-up, with `ontologies:write`, a card "Not now?" has **Acknowledge and snooze**. The dialog, "Acknowledge this finding?", offers "Snooze for" 1, 7 (default), 14 or 30 days. The card of an acknowledged finding says until when and has **Remove acknowledgement**. A finding that another one explains has no card unless it is already acknowledged.
+
+**The verdict card.** When only acknowledged findings remain and everything was checked, it reads "No open problems". When something could not be checked it reads "Some things could not be checked" and says the rest is unknown.
 
 ### Treatment actions
 
@@ -343,7 +363,7 @@ A reader without the permission sees "This needs someone who may ..." in place o
 
 ### Permissions
 
-Reading the tab needs `ontologies:read`; running and cancelling need `ontologies:write`. A reader without it sees the whole diagnosis and no run button.
+Reading the tab needs `ontologies:read`; running, cancelling and acknowledging need `ontologies:write`. A reader without it sees the whole diagnosis and the history, and no run or acknowledge button.
 
 ### Phone
 
