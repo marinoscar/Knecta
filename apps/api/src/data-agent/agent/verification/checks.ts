@@ -1,6 +1,8 @@
 import type { VerificationCheck } from '../types';
 import type { FanOutClass } from '../utils/fan-out';
 import { isFillError } from '../sql/step-values';
+import type { SqlDialect } from '../sql/sql-analysis';
+import { findSubtotalRows } from './subtotal-rows';
 
 /**
  * Code checks after execution (DA2.8). Pure functions over the full result
@@ -46,6 +48,9 @@ export interface CodeCheckInput {
   reconcile?: { expected: number; actual: number; column?: string };
   /** Why the reconcile query gave no total, when it failed or could not be sent. */
   reconcileError?: string;
+  /** The statement that ran and its dialect: tells subtotal rows from missing matches in `null_keys` (#616). */
+  sql?: string;
+  dialect?: SqlDialect | null;
 }
 
 /** Share of rows with a null group-by value above which `null_keys` reports a finding. */
@@ -108,30 +113,54 @@ export function checkGrain(columns: string[], rows: unknown[][], groupByColumns:
   return result('grain', 'ok', `Each combination of ${declared.join(', ')} is unique (${rows.length} rows).`);
 }
 
+/**
+ * Share of nulls per group-by column. For a column above the threshold, the
+ * rows the statement itself writes as subtotals (#616) are left out before the
+ * finding is made; the rows left are held to the same threshold.
+ */
 export function checkNullKeys(
   columns: string[],
   rows: unknown[][],
   groupByColumns: string[],
   threshold: number = NULL_KEY_THRESHOLD,
+  statement?: { sql?: string; dialect?: SqlDialect | null },
 ): CodeCheckResult {
   const idx = groupByIndexes(columns, [...new Set((groupByColumns ?? []).filter(Boolean))]).filter((g) => g.index >= 0);
   if (idx.length === 0 || rows.length === 0) {
     return result('null_keys', 'not_applicable', 'No group-by column in the result to check.');
   }
-  const high: string[] = [];
-  for (const g of idx) {
-    const nulls = rows.filter((r) => isNull(r[g.index])).length;
-    const share = nulls / rows.length;
-    if (share > threshold) high.push(`${g.name} (${Math.round(share * 100)}% null)`);
+  const nullShare = (index: number, of: unknown[][]) => (of.length === 0 ? 0 : of.filter((r) => isNull(r[index])).length / of.length);
+  const percent = (share: number) => `${Math.round(share * 100)}% null`;
+
+  const high = idx.filter((g) => nullShare(g.index, rows) > threshold);
+  const subtotals = findSubtotalRows(statement?.sql, statement?.dialect, columns, high.map((g) => g.name));
+  const found: string[] = [];
+  const leftOut: string[] = [];
+  const unclear: string[] = [];
+  for (const g of high) {
+    const subtotal = subtotals.get(g.name);
+    if (subtotal?.kind !== 'level') {
+      found.push(`${g.name} (${percent(nullShare(g.index, rows))})`);
+      if (subtotal) unclear.push(g.name);
+      continue;
+    }
+    const level = groupByIndexes(columns, [subtotal.column])[0].index;
+    const share = nullShare(g.index, rows.filter((r) => isNull(r[level]) || !subtotal.values.has(String(r[level]))));
+    if (share > threshold) found.push(`${g.name} (${percent(share)} outside subtotal rows)`);
+    else leftOut.push(g.name);
   }
-  if (high.length > 0) {
-    return result(
-      'null_keys',
-      'finding',
-      `Group-by column(s) with many nulls: ${high.join(', ')}. Rows without a key may come from missing join matches.`,
-    );
+
+  if (found.length > 0) {
+    const causes = [
+      ...(unclear.length < found.length ? ['Rows without a key may come from missing join matches.'] : []),
+      ...(unclear.length > 0
+        ? [`The query also writes nulls for subtotals in ${unclear.join(', ')}: those nulls may be subtotal rows or missing join matches.`]
+        : []),
+    ];
+    return result('null_keys', 'finding', `Group-by column(s) with many nulls: ${found.join(', ')}. ${causes.join(' ')}`);
   }
-  return result('null_keys', 'ok', `Null share in group-by columns is at most ${Math.round(threshold * 100)}%.`);
+  const note = leftOut.length > 0 ? ` Subtotal rows were left out for ${leftOut.join(', ')}.` : '';
+  return result('null_keys', 'ok', `Null share in group-by columns is at most ${Math.round(threshold * 100)}%.${note}`);
 }
 
 export function checkTruncated(truncated: boolean, rowCount: number): CodeCheckResult {
@@ -193,7 +222,7 @@ export function runCodeChecks(input: CodeCheckInput): CodeCheckResult[] {
   return [
     checkRowCount(rows),
     checkGrain(columns, rows, groupBy),
-    checkNullKeys(columns, rows, groupBy),
+    checkNullKeys(columns, rows, groupBy, NULL_KEY_THRESHOLD, input),
     checkFanOutReconcile(input.classification, input.reconcile, input.truncated, RECONCILE_TOLERANCE, input.reconcileError),
     checkTruncated(input.truncated, rows.length),
   ];

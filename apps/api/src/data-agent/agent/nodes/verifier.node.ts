@@ -6,6 +6,8 @@ import { checkEmptyResultProbe } from '../verification/empty-result-check';
 import { metricConformanceCheck } from '../verification/metric-conformance-check';
 import { buildEvidence, metricConformanceOutcome } from '../evidence/build-evidence';
 import type { MetricConformanceOutcome } from '../evidence/types';
+import { sqlDialectOf } from '../sql/sql-analysis';
+import { executedSqlByStep } from '../sql/sql-lineage';
 import { EmitFn } from '../graph';
 import { buildVerifierPrompt } from '../prompts/verifier.prompt';
 import { SandboxService } from '../../../sandbox/sandbox.service';
@@ -157,6 +159,7 @@ function evaluateMetricConformance(state: DataAgentStateType): MetricConformance
 export function runStepCodeChecks(state: DataAgentStateType): CodeCheckResult[] {
   const resultData = state.resultData ?? {};
   const grounded = new Map((state.joinPlan?.steps ?? []).map((g) => [g.stepId, g]));
+  const executedSql = new Map(executedSqlByStep(state.stepResults ?? [], state.querySpecs).map((s) => [s.stepId, s.sql]));
   const results: CodeCheckResult[] = [];
   for (const r of state.stepResults ?? []) {
     const data = resultData[r.stepId];
@@ -174,6 +177,8 @@ export function runStepCodeChecks(state: DataAgentStateType): CodeCheckResult[] 
       classification,
       reconcile,
       reconcileError: r.reconcile?.error,
+      sql: executedSql.get(r.stepId),
+      dialect: sqlDialectOf(state.databaseType),
     });
     // DA3.2: the empty-result probe's outcome, when the Executor probed the step's filters
     if (r.emptyResultProbe) checks.push(checkEmptyResultProbe(r.emptyResultProbe));

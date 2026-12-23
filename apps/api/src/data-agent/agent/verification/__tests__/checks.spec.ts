@@ -51,6 +51,58 @@ describe('code checks', () => {
       const rows = [[null, 1], ['a', 2], ['b', 3], ['c', 4], ['d', 5], ['e', 6]];
       expect(checkNullKeys(['k', 'v'], rows, ['k']).outcome).toBe('ok');
     });
+
+    describe('subtotal rows (#616)', () => {
+      const columns = ['LEVEL', 'MAKER', 'MODEL', 'N'];
+      const sql = `SELECT 'DETAIL' AS level, maker, model, n FROM d
+        UNION ALL SELECT 'MAKER', maker, NULL, SUM(n) FROM d GROUP BY maker`;
+      const check = (rows: unknown[][], statement: string, keys = ['maker', 'model']) =>
+        checkNullKeys(columns, rows, keys, undefined, { sql: statement, dialect: 'snowflake' });
+      const detail = (nulls: number, total: number) =>
+        Array.from({ length: total }, (_, i) => ['DETAIL', 'secret-maker', i < nulls ? null : `m${i}`, 1]);
+      const subtotals = [['MAKER', 'secret-maker', null, 9], ['MAKER', 'b', null, 9]];
+
+      it('leaves the subtotal rows out and names the column', () => {
+        const r = check([...detail(0, 4), ...subtotals], sql);
+        expect(r.outcome).toBe('ok');
+        expect(r.message).toContain('Subtotal rows were left out for model.');
+        expect(r.message).not.toMatch(/secret|DETAIL/);
+      });
+      it('still reports real nulls in the detail rows, by their own share', () => {
+        const r = check([...detail(2, 4), ...subtotals], sql);
+        expect(r.outcome).toBe('finding');
+        expect(r.message).toContain('model (50% null outside subtotal rows)');
+        expect(r.message).toContain('missing join matches');
+      });
+      it('still checks the other keys on every row', () => {
+        const r = check([...detail(0, 2), ['MAKER', null, null, 9], ['MAKER', null, null, 9]], sql);
+        expect(r.outcome).toBe('finding');
+        expect(r.message).toContain('maker (50% null)');
+        expect(r.message).not.toContain('model (');
+      });
+      it('counts a row without a level as a detail row', () => {
+        expect(check([[null, 'a', null, 1], ...detail(0, 2), ...subtotals], sql).outcome).toBe('finding');
+      });
+      it('is ok when only subtotal rows are left', () => {
+        expect(check(subtotals, sql).outcome).toBe('ok');
+      });
+      it('a plain left join keeps the finding, also when the nulls line up with another key', () => {
+        const join = 'SELECT a.level, a.maker, b.model, a.n FROM a LEFT JOIN b ON a.id = b.id';
+        const r = check([...detail(0, 4), ...subtotals], join);
+        expect(r).toEqual(checkNullKeys(columns, [...detail(0, 4), ...subtotals], ['maker', 'model']));
+        expect(r.outcome).toBe('finding');
+      });
+      it('names both causes when the rows cannot be told apart', () => {
+        const r = check([...detail(0, 4), ...subtotals], 'SELECT level, maker, model, SUM(n) AS n FROM d GROUP BY ROLLUP(level, maker, model)');
+        expect(r.outcome).toBe('finding');
+        expect(r.message).toContain('subtotals in model');
+        expect(r.message).toContain('may be subtotal rows or missing join matches');
+      });
+      it('an unparseable statement behaves as before', () => {
+        const rows = [...detail(0, 4), ...subtotals];
+        expect(check(rows, 'SELECT FROM WHERE (')).toEqual(checkNullKeys(columns, rows, ['maker', 'model']));
+      });
+    });
   });
 
   describe('fan_out_reconcile', () => {

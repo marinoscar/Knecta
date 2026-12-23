@@ -128,11 +128,11 @@ const getParser = (): Parser => (parser ??= new Parser());
 const notParsed = (reason: string): SqlNotParsed => ({ parsed: false, reason });
 
 /**
- * Analyse one SQL statement. Returns `{ parsed: false, reason }` for an
- * unknown dialect, an empty statement, several statements, a statement that
- * is not a query, or one no grammar of the dialect can read.
+ * The AST of one SELECT, by the first grammar of the dialect that reads it.
+ * Not parsed: an unknown dialect, an empty statement, several statements, a
+ * statement that is not a query, or one no grammar can read.
  */
-export function analyzeSql(sql: string, dialect: SqlDialect): SqlAnalysisResult {
+export function parseSelect(sql: string, dialect: SqlDialect): { parsed: true; root: any } | SqlNotParsed {
   const grammars = SQL_PARSER_GRAMMARS[dialect as SqlDialect];
   if (!grammars) return notParsed('unsupported_dialect: the SQL parser does not support this database');
   if (typeof sql !== 'string' || !sql.trim()) return notParsed('empty_statement: there is no SQL to analyse');
@@ -153,9 +153,15 @@ export function analyzeSql(sql: string, dialect: SqlDialect): SqlAnalysisResult 
   if (statements.length > 1) return notParsed('multiple_statements: the SQL holds more than one statement');
   const root = statements[0];
   if (root.type !== 'select') return notParsed('not_a_query: the statement is not a SELECT');
+  return { parsed: true, root };
+}
 
+/** Analyse one SQL statement. Returns `{ parsed: false, reason }` for one `parseSelect` or the analyzer cannot read. */
+export function analyzeSql(sql: string, dialect: SqlDialect): SqlAnalysisResult {
+  const statement = parseSelect(sql, dialect);
+  if (!statement.parsed) return statement;
   try {
-    return new Analyzer(getParser(), grammars[0]).run(root);
+    return new Analyzer(getParser(), SQL_PARSER_GRAMMARS[dialect][0]).run(statement.root);
   } catch {
     // An AST shape the analyzer does not know: never a partial "parsed" result
     return notParsed('unsupported_construct: the statement uses a construct the analysis does not cover');
@@ -204,7 +210,7 @@ const COMPARISON_OPERATORS = new Set([
 const lower = (s: string) => s.toLowerCase();
 
 /** Identifier text of a name node: a string, `{ value }` or `{ expr: { value } }`. */
-function ident(node: any): string | null {
+export function ident(node: any): string | null {
   if (node === null || node === undefined) return null;
   if (typeof node === 'string') return node;
   if (typeof node === 'number') return String(node);
@@ -215,11 +221,11 @@ function ident(node: any): string | null {
   return null;
 }
 
-const isColumnRef = (n: any): boolean => n && typeof n === 'object' && n.type === 'column_ref';
-const isSelect = (n: any): boolean => n && typeof n === 'object' && n.type === 'select';
+export const isColumnRef = (n: any): boolean => n && typeof n === 'object' && n.type === 'column_ref';
+export const isSelect = (n: any): boolean => n && typeof n === 'object' && n.type === 'select';
 
 /** The statement of a subquery node: `{ ast }`, `{ expr: { ast } }` or a select itself. */
-function subqueryAst(n: any): any | null {
+export function subqueryAst(n: any): any | null {
   if (!n || typeof n !== 'object') return null;
   if (isSelect(n)) return n;
   if (isSelect(n.ast)) return n.ast;
@@ -640,7 +646,7 @@ function splitAnd(node: any): any[] {
   return [node];
 }
 
-function groupByNodes(ast: any): any[] {
+export function groupByNodes(ast: any): any[] {
   const g = ast.groupby;
   if (!g) return [];
   if (Array.isArray(g)) return g;
