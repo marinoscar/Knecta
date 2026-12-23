@@ -21,6 +21,7 @@ import { ElementReplacePlan, ReplaceDependent, planElementReplace, renameInFragm
 import { syncElements } from './element-sync';
 import { recheckedElement } from './recheck-response';
 import { SemanticModelElementsService, requireModelVersion, throwStaleModelVersion } from './semantic-model-elements.service';
+import { firstSourceType } from '../sources/legacy-source';
 
 type Obj = Record<string, any>;
 type Tx = Prisma.TransactionClient;
@@ -268,7 +269,7 @@ export class ElementAuthoringService {
 
   private async databaseType(semanticModelId: string): Promise<string | null> {
     const model = await this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { connection: { select: { dbType: true } } } });
-    return model?.connection?.dbType ?? null;
+    return firstSourceType(model);
   }
 
   /** The rows of document elements, in document order. */

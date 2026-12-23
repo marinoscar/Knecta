@@ -30,6 +30,7 @@ import type { GrantConnection } from './grant-statements';
 import { previousCompletedRunId } from './previous-run';
 import { withGrantRole } from './treatments';
 import { DOCTOR_SEVERITIES, emptyCounts, judgeRun, type DoctorJudgement, type DoctorCounts, type DoctorLayerResult, type DoctorVerdict } from './verdict';
+import { firstSourceConnection } from '../../semantic-models/sources/legacy-source';
 
 export interface DoctorRunSummary {
   id: string;
@@ -600,7 +601,7 @@ export class DoctorReadService {
       select: { semanticModel: { select: { connection: { select: { dbType: true, username: true, options: true } } } } },
     });
     if (!ontology) return null;
-    const { dbType, username, options } = ontology.semanticModel.connection;
+    const { dbType, username, options } = firstSourceConnection(ontology.semanticModel);
     const role = (options as { role?: unknown } | null)?.role;
     return { dbType, userName: username, role: typeof role === 'string' ? role : null };
   }

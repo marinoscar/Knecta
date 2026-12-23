@@ -28,6 +28,7 @@ import { syncElements } from './element-sync';
 import { fieldsOnColumn, planFieldRemap } from './field-remap';
 import { SemanticModelElementsService, requireModelVersion, throwStaleModelVersion } from './semantic-model-elements.service';
 import { sourceColumnOf } from './source-columns';
+import { firstSourceType, withFirstSource } from '../sources/legacy-source';
 
 /** A dependent element of the model. `elementId` is null when it has no review row yet. */
 export interface RemapElementRef {
@@ -110,8 +111,8 @@ export class FieldRemapService {
       throw new BadRequestException({ code: 'COLUMN_UNCHANGED', message: `The field already uses the column ${from}` });
     }
 
-    const databaseType = model.connection?.dbType ?? null;
-    const liveColumns = await this.liveColumns(model, dataset.source);
+    const databaseType = firstSourceType(model);
+    const liveColumns = await this.liveColumns(withFirstSource(model), dataset.source);
     const column =
       liveColumns.find((c) => c.name === body.toColumn) ?? liveColumns.find((c) => c.name.toLowerCase() === body.toColumn.toLowerCase());
     if (!column) {

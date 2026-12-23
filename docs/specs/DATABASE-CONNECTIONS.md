@@ -412,7 +412,7 @@ DELETE /api/connections/:id
 
 **Response (404):** Connection not found
 
-**Response (409) `CONNECTION_IN_USE`:** a semantic model uses the connection (it is built on it, or has a run on it), or a generation run without a model is still live (`pending`, `planning` or `executing`). Nothing is deleted; `details` names the models and counts those live runs:
+**Response (409) `CONNECTION_IN_USE`:** a semantic model uses the connection (one of its sources is on it, or it has a run on it, or a live run of it names the connection in its `selection`), or a generation run without a model is still live (`pending`, `planning` or `executing`) and names it anywhere in its `selection`. Nothing is deleted; `details` names the models and counts those live runs:
 
 ```json
 {

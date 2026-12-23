@@ -15,7 +15,7 @@ async function setup() {
   validateAndFixModel(raw);
   const prisma = createFakePrisma();
   const model = await prisma.semanticModel.create({
-    data: { name: 'shop', model: checkOssieDocument(raw).document, modelVersion: 1 },
+    data: { name: 'shop', model: checkOssieDocument(raw).document, modelVersion: 1, connectionId: 'c', databaseName: 'db' },
   });
   prisma.models[0].connection = null;
   await new SemanticModelElementsService(prisma).ensureRows(model.id);

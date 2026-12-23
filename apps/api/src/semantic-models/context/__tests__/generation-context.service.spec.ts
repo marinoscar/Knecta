@@ -180,6 +180,7 @@ describe('regeneration runs read the generation context', () => {
 describe('the wizard stores the run instructions as the model context', () => {
   function persist(instructions: string | null) {
     const tx = {
+      dataConnection: { findMany: jest.fn().mockResolvedValue([{ id: 'c', name: 'Shop' }]) },
       semanticModelRun: { findUnique: jest.fn().mockResolvedValue({ status: 'executing' }), update: jest.fn() },
       semanticModel: { create: jest.fn(async ({ data }: any) => ({ id: 'model-1', ...data })) },
       semanticModelElement: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn().mockResolvedValue({ count: 0 }), update: jest.fn() },

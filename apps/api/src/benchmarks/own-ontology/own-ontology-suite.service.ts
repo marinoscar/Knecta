@@ -30,6 +30,7 @@ import {
   parseOntologySuiteKey,
   toSuiteQuestion,
 } from './ontology-suite';
+import { withFirstSource } from '../../semantic-models/sources/legacy-source';
 
 /** `semantics_state` of a benchmark on an ontology suite (no factory state exists). */
 export const ONTOLOGY_SUITE_SEMANTICS_STATE = 'own';
@@ -219,15 +220,16 @@ export class OwnOntologySuiteService {
     if (rows.length !== new Set(questionIds).size || ontologySuiteVersion(rows) !== benchmark.suiteVersion) {
       return { ok: false, reason: 'the verified queries changed since the benchmark started' };
     }
+    const source = withFirstSource(ontology.semanticModel);
     const row = rows.find((r) => r.id === questionId);
     if (!row) return { ok: false, reason: 'the verified query is not part of the benchmark' };
     return {
       ok: true,
       question: toSuiteQuestion(row),
       target: {
-        connectionId: ontology.semanticModel.connectionId,
+        connectionId: source.connectionId,
         ontologyId: ontology.id,
-        databaseName: ontology.semanticModel.databaseName,
+        databaseName: source.databaseName,
       },
     };
   }
