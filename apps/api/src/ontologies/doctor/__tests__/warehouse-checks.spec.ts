@@ -226,7 +226,7 @@ describe('runWarehouseChecks', () => {
       const input = doctorFixture((i) => delete datasetIn(i, 'customers').fields![1].custom_extensions);
       const result = await check((w) => setType(w, 'crm.customers', 'name', 'integer'), { input });
       expect(result.findings).toEqual([]);
-      expect(result.layer.notes).toEqual(['Fields with no stored type, so a type change is not checked: 1']);
+      expect(result.layer.notes).toEqual(['types_not_compared:1']);
     });
   });
 
@@ -246,13 +246,14 @@ describe('runWarehouseChecks', () => {
     const result = await check((w) => w.schemaErrors.set('finance', new Error('boom')));
     expect(result.findings).toEqual([]);
     expect(result.layer.status).toBe('inconclusive');
-    expect(result.layer.notes![0]).toContain('finance');
+    expect(result.layer.notes).toEqual(['schemas_not_listed:1']);
   });
 
   it('is inconclusive for a dataset whose source is not a table', async () => {
     const input = doctorFixture((i) => (datasetIn(i, 'invoices').source = 'invoices'));
     const result = await check(undefined, { input });
     expect(result.layer.status).toBe('inconclusive');
+    expect(result.layer.notes).toEqual(['dataset_without_table:1']);
     expect(result.layer.checked).toBe(4);
   });
 
