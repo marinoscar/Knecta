@@ -658,6 +658,7 @@ const HOME_SUMMARY = {
   ],
   attention: [
     { kind: 'semantic_model_run_failed', severity: 'error', entityId: 'm-4', entityName: 'Inventory snapshot', at: ago(40), count: null },
+    { kind: 'ontology_needs_treatment', severity: 'error', entityId: 'o-2', entityName: 'Field operations', at: ago(60 * 6), count: 2 },
     { kind: 'ontology_out_of_date', severity: 'warning', entityId: 'o-4', entityName: 'Ledger', at: ago(60 * 20), count: null },
     { kind: 'draft_concepts', severity: 'info', entityId: 'o-1', entityName: 'Sales', at: ago(90), count: 14 },
   ],

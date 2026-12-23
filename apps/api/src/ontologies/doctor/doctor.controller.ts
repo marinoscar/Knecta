@@ -67,7 +67,7 @@ export class DoctorController {
   @ApiOperation({
     summary: 'The check-up switches of an ontology and its next check-ups',
     description:
-      '`{ quickEnabled, fullEnabled, onChangeEnabled, emailEnabled, emailAvailable, quickTimeUtc, fullWeekday, fullTimeUtc, nextQuickAt, nextFullAt }`. The times are system settings (UTC; weekday 0 is Sunday). `nextQuickAt` and `nextFullAt` are null when that check-up is not scheduled. Requires ontologies:read.',
+      '`{ quickEnabled, fullEnabled, onChangeEnabled, emailEnabled, emailAvailable, quickTimeUtc, fullWeekday, fullTimeUtc, nextQuickAt, nextFullAt }`. The times are system settings (UTC; weekday 0 is Sunday). `nextQuickAt` and `nextFullAt` are null when that check-up is not scheduled. `emailAvailable` is false when the deployment cannot send an email; `emailEnabled` then has no effect. Requires ontologies:read.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'The schedule' })

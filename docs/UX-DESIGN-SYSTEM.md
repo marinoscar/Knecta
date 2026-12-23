@@ -1550,7 +1550,7 @@ Home (`/`, `pages/HomePage.tsx`, `components/home/`) has one job: ask a question
 | Status line | A dot and "{name} is ready" or "{name} may be out of date", then business concepts, datasets, verified answers (when above 0), "Values refreshed {when}" and "Explore what's in {name}" | The selected entry of `ontologies` |
 | "Questions {ontology} answers well" | Up to 4 starter questions as buttons, marked "Verified" when they come from a verified query. Choosing one fills the composer and **never sends**. Hidden when there is none, when suggestions are switched off and on a 404 | `GET /api/data-agent/ontologies/:id/starter-questions` for the selected ontology |
 | "Pick up where you left off" | The latest chats (3; 2 on a phone): title, then ontology, time and outcome. "All chats" leads to `/agent`. With none: "Your chats will appear here." | `recentChats` |
-| "Needs your attention" | At most 3 problems the user can fix, each a link to where it is fixed. Absent when there is none | `attention` (each kind only with the permission that fixes it) |
+| "Needs your attention" | At most 3 problems the user can fix, each a link to where it is fixed. An ontology with breaking findings says "{name} needs treatment" with the count of breaking changes in the source, and opens its Doctor tab. Absent when there is none | `attention` (each kind only with the permission that fixes it) |
 | "Your data" footer | Links with counts to connections, semantic models and ontologies, and "Add data" with `connections:write` | `counts` |
 
 The two lists sit side by side from `md` up and stack below it. A section the caller's role may not see (`null`) is left out.

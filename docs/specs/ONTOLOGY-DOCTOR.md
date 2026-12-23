@@ -296,6 +296,34 @@ A request is dropped, not queued, when the Doctor or the ontology's `onChangeEna
 
 A maintenance command (`src/cli/`) loads the application without a server; it starts no check-up and does not run the start-up sweep of section 11.
 
+### 11.3 Email on a new breaking finding
+
+After a scheduled or triggered run has completed, `DoctorAlertService.announce` (`doctor-alert.service.ts`) sends one notification to each active user with the Admin role through `NotificationsService.notify()`, when all of these hold:
+
+- the ontology's `emailEnabled` is on;
+- the email channel of the deployment is enabled (`emailAvailable`);
+- the run has a new breaking finding: not folded, not carried, not acknowledged now, and with a fingerprint that the previous completed run does not have.
+
+**No previous completed run** means that every breaking finding is new, so the first check-up of an ontology can send. (`isNew`, section 7, is `false` in that case: it marks a change in a list, while the email tells people who have not been told yet.)
+
+| Field | Content |
+|-------|---------|
+| `title` | `Ontology Doctor: <ontology> needs treatment` |
+| `body` | `New breaking findings: <count> (<codes>)`, each code once |
+| `clickUrl` | `<APP_URL>/ontologies/<id>?section=doctor` |
+| `module`, `severity` | `ontologies`, `error` |
+
+- **Never twice for one run.** Only the process that completed the run sends, once, after the result is stored. An API that stops in between sends nothing for that run.
+- **Never blocks or fails a run.** The run waits at most 10 seconds for the channels, then ends while they go on. An error is logged with ids.
+- A manual run sends nothing. A break that a manual run found first is in the previous run of the next scheduled one, so it sends nothing either. The same holds when an acknowledgement ends: the finding counts again, but it is not new.
+- `NotificationsService` gives the message to every enabled channel, so the console channel also logs it outside production.
+
+The email channel of this version (`notifications/channels/email.channel.ts`) is not implemented and always disabled. So `emailAvailable` is `false` and no email is sent until a deployment has a working channel; the Doctor adds no mail setting or library.
+
+### 11.4 On the home page
+
+`GET /api/home/summary` shows the attention item `ontology_needs_treatment` to a caller with `ontologies:read` for each `ready` ontology whose latest completed run has the verdict `needs_treatment` now, acknowledged findings left out. `DoctorReadService.needingTreatment(ontologyIds)` answers it with at most four queries for all ontologies. The item replaces `ontology_out_of_date` for the same ontology. There is no item while `ontologyDoctor.enabled` is off, because no check-up can then show that the source was repaired.
+
 ## 12. Data
 
 | Table | Holds |
@@ -328,7 +356,7 @@ All under `/api/ontologies/:id/doctor`. No new permission: reads need `ontologie
 
 In the answer of `GET /doctor`, `previousFailure` is `{ runId, tier, errorCode, finishedAt }` when the newest ended run failed, else `null`.
 
-`GET /doctor` returns `nextRunAt`, the earlier of `nextQuickAt` and `nextFullAt` of the schedule. Each is the next time of its schedule, or the next tick when the check-up is due now, or `null` when it is not scheduled (Doctor, schedule or switch off, ontology not `ready`, benchmark ontology). `emailAvailable` is `false` and `emailEnabled` is only stored: no email is sent yet.
+`GET /doctor` returns `nextRunAt`, the earlier of `nextQuickAt` and `nextFullAt` of the schedule. Each is the next time of its schedule, or the next tick when the check-up is due now, or `null` when it is not scheduled (Doctor, schedule or switch off, ontology not `ready`, benchmark ontology). `emailAvailable` says whether the email channel of the deployment is enabled; when it is `false`, `emailEnabled` is stored and has no effect (section 10.3).
 
 `startedBy` of a run is the person who started it (`{ id, name }`), or `{ id: null, name: "Schedule" }` for a scheduled run. It is `null` for another automatic run (`trigger` says which) and once the person was deleted.
 

@@ -1,10 +1,12 @@
 import { Module } from '@nestjs/common';
 import { DiscoveryModule } from '../../discovery/discovery.module';
+import { NotificationsModule } from '../../notifications/notifications.module';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { SettingsModule } from '../../settings/settings.module';
 import { OntologiesModule } from '../ontologies.module';
 import { CatalogReader } from './catalog-reader.service';
 import { DoctorAcknowledgementService } from './doctor-acknowledgement.service';
+import { DoctorAlertService } from './doctor-alert.service';
 import { doctorClockProvider } from './doctor-clock';
 import { DoctorExportService } from './doctor-export.service';
 import { DoctorController } from './doctor.controller';
@@ -21,10 +23,11 @@ import { GraphCountReader } from './graph-count-reader.service';
  * The Ontology Doctor (epic #565). It reads an ontology, its semantic model,
  * its graph and the catalog of the warehouse, and writes only its own reports.
  * OntologiesModule gives it the read service of the business layer. What it
- * checks after a change reaches it as events, so no module imports this one.
+ * checks after a change reaches it as events. Only HomeModule imports it, for
+ * the read service: home shows the ontologies that need treatment.
  */
 @Module({
-  imports: [PrismaModule, SettingsModule, DiscoveryModule, OntologiesModule],
+  imports: [PrismaModule, SettingsModule, DiscoveryModule, NotificationsModule, OntologiesModule],
   controllers: [DoctorController],
   providers: [
     CatalogReader,
@@ -38,7 +41,9 @@ import { GraphCountReader } from './graph-count-reader.service';
     DoctorTriggerService,
     DoctorExportService,
     DoctorAcknowledgementService,
+    DoctorAlertService,
     doctorClockProvider,
   ],
+  exports: [DoctorReadService],
 })
 export class OntologyDoctorModule {}

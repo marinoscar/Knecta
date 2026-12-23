@@ -5,7 +5,8 @@ import { join, relative } from 'path';
  * OD.13 (#581): the code that changes a semantic model or an ontology does not
  * know the Doctor. It announces the change as an event, so nothing under
  * semantic-models/ or ontologies/ (outside ontologies/doctor/) imports
- * ontologies/doctor. No module imports it either: AppModule registers it.
+ * ontologies/doctor. Outside it, AppModule registers it, and home reads which
+ * ontologies need treatment (OD.14, #582) through its read service.
  * One exception: `field-dependents.ts` (OD.16, #584) uses the dependency index,
  * a pure function that knows neither a run nor a finding.
  */
@@ -46,8 +47,13 @@ describe('a change reaches the Doctor as an event only (architecture)', () => {
     expect(findOffenders(files)).toEqual([]);
   });
 
-  it('only AppModule imports the Doctor from outside it', () => {
-    expect(files.filter((f) => !f.path.startsWith(DOCTOR) && importsDoctor(f)).map((f) => f.path)).toEqual(['app.module.ts']);
+  it('only AppModule and home import the Doctor from outside it', () => {
+    expect(
+      files
+        .filter((f) => !f.path.startsWith(DOCTOR) && importsDoctor(f))
+        .map((f) => f.path)
+        .sort(),
+    ).toEqual(['app.module.ts', 'home/home.module.ts', 'home/home.service.ts']);
   });
 
   it('the rule finds an import of the Doctor (self-test)', () => {
