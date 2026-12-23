@@ -143,12 +143,12 @@ export const checkElementSchema = z
     /** A dataset that is not stored yet, used as one side of a relationship. */
     datasetFragment: fragmentSchema.nullish(),
     run: z.boolean().default(true),
-    /** #647: where the table of a new dataset is, as in the create body. */
+    /** #647: where the table of the dataset that is not stored yet is (`fragment` or `datasetFragment`), as in the create body. */
     datasetSource: sourceChoiceSchema.optional(),
   })
   .strict()
-  .refine((b) => (b.kind === 'dataset' && !b.elementId) || !b.datasetSource, {
-    message: 'datasetSource applies to a new dataset only',
+  .refine((b) => !b.datasetSource || (b.kind === 'dataset' && !b.elementId) || (b.kind === 'relationship' && !!b.datasetFragment), {
+    message: 'datasetSource applies to a new dataset, or to the datasetFragment of a relationship',
     path: ['datasetSource'],
   })
   .refine((b) => b.kind !== 'field' || !!b.dataset || !!b.elementId, { message: 'dataset is required for a new field', path: ['dataset'] })

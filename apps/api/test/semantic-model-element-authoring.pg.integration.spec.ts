@@ -17,7 +17,7 @@ import { createFreshDatabase, dropDatabase, migrateDatabase, openClient, pgSetti
 import { encrypt, getEncryptionKey } from '../src/common/utils/encryption.util';
 import { DiscoveryService } from '../src/discovery/discovery.service';
 import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-document';
-import { setKnectaValues } from '../src/semantic-models/agent/osi/knecta-extensions';
+import { knectaValue, setKnectaValues } from '../src/semantic-models/agent/osi/knecta-extensions';
 import { validateAndFixModel } from '../src/semantic-models/agent/validation/structural-validator';
 import { SemanticModelElementsService } from '../src/semantic-models/elements/semantic-model-elements.service';
 import { SemanticModelSourcesService } from '../src/semantic-models/sources/semantic-model-sources.service';
@@ -32,6 +32,8 @@ import type { PrismaService } from '../src/prisma/prisma.service';
 const describeIf = process.env.ELEMENT_AUTHORING_IT === '1' ? describe : describe.skip;
 const APP = 'knecta_authoring_app';
 const WH = 'knecta_authoring_wh';
+/** The database of a second connection, with a `returns` table of its own (#647). */
+const OTHER = 'knecta_authoring_other';
 
 const expr = (e: string) => ({ dialects: [{ dialect: 'ANSI_SQL', expression: e }] });
 const field = (name: string, type = 'integer', expression = name) => {
@@ -94,6 +96,21 @@ describeIf('Element authoring on PostgreSQL (#620)', () => {
       (e: HttpException) => ({ status: e.getStatus(), ...(e.getResponse() as object) }),
     );
 
+  const connect = (name: string, databaseName: string) =>
+    prisma.dataConnection.create({
+      data: {
+        name,
+        dbType: 'postgresql',
+        host: pgSettings.host,
+        port: pgSettings.port,
+        databaseName,
+        username: pgSettings.user,
+        encryptedCredential: encrypt(pgSettings.password, getEncryptionKey()),
+      } as any,
+    });
+  /** New connections are vetted by `assertNewSources`, which has its own specs. */
+  const choice = () => new SourceChoiceService(service(), { assertNewSources: async () => undefined } as never);
+
   beforeAll(async () => {
     process.env.ENCRYPTION_KEY = randomBytes(16).toString('hex');
     await createFreshDatabase(APP);
@@ -109,37 +126,36 @@ describeIf('Element authoring on PostgreSQL (#620)', () => {
       INSERT INTO returns SELECT i * 7919, CASE WHEN i <= 95 THEN i * 1009 + 5 ELSE i * 3 + 1000000 END, 'x' FROM generate_series(1, 100) i;
     `);
     await warehouse.end();
+    await createFreshDatabase(OTHER);
+    const other = await openClient(OTHER);
+    // The same table name; every key but the last one is in the first 40 orders
+    await other.query(`
+      CREATE TABLE returns (id int PRIMARY KEY, order_id int, reason text);
+      INSERT INTO returns SELECT i, CASE WHEN i <= 40 THEN i * 1009 + 5 ELSE 7 END, 'x' FROM generate_series(1, 41) i;
+    `);
+    await other.end();
     prisma = new PrismaClient({
       datasourceUrl: `postgresql://${pgSettings.user}:${pgSettings.password}@${pgSettings.host}:${pgSettings.port}/${APP}`,
     });
     discovery = new DiscoveryService(service());
     elements = new SemanticModelElementsService(service());
-    authoring = new ElementAuthoringService(service(), elements, new SemanticModelSourcesService(service()), new SourceChoiceService(service(), {} as never));
+    authoring = new ElementAuthoringService(service(), elements, new SemanticModelSourcesService(service()), choice());
   }, 180_000);
 
   afterAll(async () => {
     await prisma?.$disconnect();
     await dropDatabase(APP);
     await dropDatabase(WH);
+    await dropDatabase(OTHER);
   });
 
   beforeEach(async () => {
     // A new service each time, so the rate limit of one test does not count in the next
-    checks = new ElementCheckService(service(), discovery, settings, new SourceChoiceService(service(), {} as never));
+    checks = new ElementCheckService(service(), discovery, settings, choice());
     userId = randomUUID();
     modelId = randomUUID();
     await prisma.user.create({ data: { id: userId, email: `${userId}@example.test` } as any });
-    const connection = await prisma.dataConnection.create({
-      data: {
-        name: modelId,
-        dbType: 'postgresql',
-        host: pgSettings.host,
-        port: pgSettings.port,
-        databaseName: WH,
-        username: pgSettings.user,
-        encryptedCredential: encrypt(pgSettings.password, getEncryptionKey()),
-      } as any,
-    });
+    const connection = await connect(modelId, WH);
     const raw = model();
     validateAndFixModel(raw);
     const checked = checkOssieDocument(raw);
@@ -224,6 +240,37 @@ describeIf('Element authoring on PostgreSQL (#620)', () => {
 
     expect([await version(), JSON.stringify(await def())]).toEqual([1, before]);
     expect(await prisma.auditEvent.count({ where: { targetId: modelId, action: 'semantic_model.candidate_checked' } })).toBe(8);
+  });
+
+  it('proves a relationship with an unsaved dataset of another connection, then stores both in one write', async () => {
+    const other = await connect(`${modelId}-other`, OTHER);
+    const datasetSource = { connectionId: other.id, database: OTHER };
+    const fragment = returnsDataset({ source: `${OTHER}.public.returns` });
+    const before = JSON.stringify(await def());
+
+    const proof = await check({ kind: 'relationship', fragment: returnsToOrders('r'), datasetFragment: fragment, datasetSource });
+    // 41 keys of the other database; the model's own `returns` has 100
+    expect(proof).toMatchObject({ valid: true, check: { status: 'passed', evidence: { kind: 'cross_source', sampledKeys: 41, matchedKeys: 40 } } });
+    expect(proof.warnings).toEqual([expect.objectContaining({ code: 'rows_without_match', count: 1 })]);
+    expect([await version(), JSON.stringify(await def())]).toEqual([1, before]);
+    expect(await prisma.semanticModelSource.count({ where: { semanticModelId: modelId } })).toBe(1);
+
+    const created = await create({ kind: 'dataset', fragment, datasetSource, relationships: [returnsToOrders('r')] });
+    expect(created.relationships).toHaveLength(1);
+    const sources = await prisma.semanticModelSource.findMany({ where: { semanticModelId: modelId }, orderBy: { position: 'asc' } });
+    expect(sources.map((s) => [s.connectionId, s.databaseName])).toEqual([[expect.any(String), WH], [other.id, OTHER]]);
+    expect((await def()).datasets.map((d: any) => knectaValue(d, 'source_key'))).toEqual(['shop', 'shop', sources[1].key]);
+    await new RelationshipRecheckService(service(), discovery, settings).recheck(modelId, created.relationships![0].id, await version(), userId);
+    expect(await row('relationship', 'r')).toMatchObject({ checkStatus: 'passed', evidence: { kind: 'cross_source', matchedKeys: 40 } });
+
+    // Now an existing source: a dataset of the first one, with a relationship to the second, in one write
+    const second = await create({
+      kind: 'dataset',
+      fragment: returnsDataset({ name: 'returns_2' }),
+      datasetSource: { sourceKey: 'shop' },
+      relationships: [{ name: 'across', from: 'returns_2', to: 'returns', from_columns: ['order_id'], to_columns: ['id'] }],
+    });
+    expect(second.relationships).toHaveLength(1);
   });
 
   it('checks a saved element again and refuses to accept a failed relationship', async () => {

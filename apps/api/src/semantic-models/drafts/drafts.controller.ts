@@ -27,7 +27,7 @@ export class DraftsController {
     description:
       'Body { kind: dataset|relationship|metric, fragment? (the form state, may be partial), elementId? (a stored element), ' +
       `request? (the person's sentence, at most ${MAX_DRAFT_REQUEST_LENGTH} characters; required for a new metric), from?, to?, dataset?, ` +
-      'datasetFragment? (a dataset that is not stored yet), exclude? (relationship fragments already in the editor), ' +
+      'datasetFragment? (a dataset that is not stored yet; its `source_key` and `source` say where it is, also for a connection the model does not have), exclude? (relationship fragments already in the editor), ' +
       'mode: grounded|creative (default grounded), context? (any length; used instead of the saved ' +
       'generation context for this request only, "" for none) }. Members that do not apply may be null. Dataset: descriptions, display names, ' +
       'synonyms and instructions of the dataset and its fields; its name, source, keys, expressions, data types and list of fields never change. ' +

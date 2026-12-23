@@ -26,7 +26,7 @@ import { definitionOf, extractElements, splitChildKey, summarizeFragment } from 
 import { fieldsOf } from '../suggestions/suggestion-input';
 import { tracedStructuredCall, type StructuredCallResult } from '../utils/traced-structured-call';
 import { applyDescribeAnswer, profileFromFragment, readDescribeAnswer } from './dataset-draft';
-import { readsStoredSource, resolveDataset, text, withUnsavedDataset } from './draft-document';
+import { readsStoredSource, resolveDataset, text, withStatedSource, withUnsavedDataset } from './draft-document';
 import {
   DESCRIBE_CONCURRENCY,
   DRAFT_DATASETS_TOKEN_BUDGET,
@@ -220,8 +220,9 @@ export class DraftsService {
    * request fails.
    */
   private async draftDataset(job: DraftJob): Promise<DraftResult> {
-    const { model, req, stored } = job;
+    const { req, stored } = job;
     const dataset = job.form!;
+    const model = withStatedSource(job.model, dataset, stored?.fragment);
     const storedName = stored?.key ?? dataset.name;
     const settings = await this.systemSettingsService.getSettings();
     const { profiling, describe } = resolveSemanticModelSettings(settings.semanticModel);
@@ -281,7 +282,8 @@ export class DraftsService {
   // ── Relationship ───────────────────────────────────────────────────────────
 
   private async draftRelationship(job: DraftJob): Promise<DraftResult> {
-    const { model, req, stored, form } = job;
+    const { req, stored, form } = job;
+    const model = withStatedSource(job.model, req.datasetFragment);
     const doc = withUnsavedDataset(model.model, req.datasetFragment);
     const scope = this.relationshipScope(doc, req, form);
     const max = 'pair' in scope ? 1 : MAX_RELATIONSHIP_CANDIDATES;

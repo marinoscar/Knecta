@@ -68,17 +68,18 @@ export class ElementAuthoringController {
       'Puts the fragment into a copy of the model (`elementId` when it replaces a stored element) and returns its problems, as 200 with `valid: false`. ' +
       'When it is valid and `run` is not false, the read-only check of its kind runs: the table and columns of a dataset or field in the live catalog, the proof of a relationship ' +
       '(`datasetFragment` gives a side that is not saved yet), or the checks and dry run of a metric. A check that cannot run is `inconclusive`. ' +
-      'It runs on the connection of the dataset; `datasetSource` names it for a new dataset, as in the create body, and stores nothing. A metric over two connections is `not_checked`. ' +
+      'It runs on the connection of the dataset; `datasetSource` names it for a dataset that is not stored yet (the `fragment` of a new dataset, or the `datasetFragment` of a relationship), as in the create body, and stores nothing. ' +
+      'A relationship between two connections is proven on a sample of keys. A metric over two connections is `not_checked`. ' +
       '`warnings` (`plain_aggregate`, `rows_without_match`) never change the status. Nothing is stored. ' +
       'Requires `semantic_models:write`; 30 per user per minute; audited `semantic_model.candidate_checked` (ids, kind and outcome).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader({ name: 'If-Match', required: false, description: 'The model version; 409 MODEL_VERSION_STALE when it is no longer current.' })
   @ApiResponse({ status: 200, description: '{ valid, problems, documentProblems, warnings, check: { status, reasonCode, evidence } | null }' })
-  @ApiResponse({ status: 400, description: 'Invalid body or UNKNOWN_SOURCE (details.keys)' })
+  @ApiResponse({ status: 400, description: 'Invalid body (also datasetSource without an unsaved dataset) or UNKNOWN_SOURCE (details.keys)' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:write, or connections:read when datasetSource names a connection' })
   @ApiResponse({ status: 404, description: 'Model not found, ELEMENT_NOT_FOUND, DATASET_NOT_FOUND, or a new connection that does not exist' })
-  @ApiResponse({ status: 422, description: 'SOURCE_REQUIRED (details.dataset) or SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason })' })
+  @ApiResponse({ status: 422, description: 'SOURCE_REQUIRED (details.dataset): the unsaved dataset names a source the model does not have, or none can be told, and there is no datasetSource; or SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason })' })
   @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, MODEL_EMPTY or ELEMENT_NOT_IN_MODEL' })
   @ApiResponse({ status: 429, description: 'TOO_MANY_REQUESTS' })
   async check(

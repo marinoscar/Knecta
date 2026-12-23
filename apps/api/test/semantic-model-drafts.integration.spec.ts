@@ -16,6 +16,7 @@ import { setupBaseMocks } from './fixtures/mock-setup.helper';
 import { createMockContributorUser, createMockViewerUser, authHeader } from './helpers/auth-mock.helper';
 import { createFakePrisma } from '../src/semantic-models/elements/__tests__/fake-prisma';
 import { field, shopModel } from '../src/semantic-models/elements/__tests__/fixtures';
+import { knectaValue, setKnectaValues } from '../src/semantic-models/agent/osi/knecta-extensions';
 import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-document';
 import { validateAndFixModel } from '../src/semantic-models/agent/validation/structural-validator';
 import { LlmService } from '../src/llm/llm.service';
@@ -167,6 +168,12 @@ describe('Semantic model drafts (Integration, SMA.4)', () => {
     source: 'db.public.returns',
     primary_key: ['return_id'],
     fields: [field('return_id'), field('order_id'), field('reason')],
+  };
+  /** As `from-table` gives it for a connection that is not a source of the model yet. */
+  const lakeDataset = () => {
+    const d = { ...newDataset, source: 'lakedb.public.returns' };
+    setKnectaValues(d, { source_key: 'lake' });
+    return d;
   };
   const BODIES: Array<[string, () => Record<string, unknown>]> = [
     ['dataset', () => ({ kind: 'dataset', elementId: row('dataset', 'orders').id })],
@@ -378,6 +385,33 @@ describe('Semantic model drafts (Integration, SMA.4)', () => {
       expect(fake.prompts[0]).toContain('### returns');
       expectNothingWritten(before);
       expectNoText();
+    });
+
+    it('an unsaved dataset of a connection the model does not have is never shown as one of its own (#647)', async () => {
+      answer = () => ({
+        relationships: [{ from: 'returns', from_columns: ['order_id'], to: 'orders', to_columns: ['order_id'], cardinality: 'many_to_one', description: null, reason: 'r' }],
+      });
+      const before = snapshot();
+      const res = await post({ kind: 'relationship', datasetFragment: lakeDataset() });
+      expect(res.status).toBe(200);
+      const sections = fake.prompts[0].split('### ');
+      expect(sections.find((p) => p.startsWith('returns'))).toContain('Connection: lake\n');
+      expect(sections.find((p) => p.startsWith('orders'))).toContain('Connection: shop (PostgreSQL)\n');
+      expect(knectaValue(res.body.data.drafts[0].fragment, 'cross_source')).toBe(true);
+
+      answer = describeAnswer;
+      const own = await post({ kind: 'dataset', fragment: lakeDataset() });
+      expect(own.status).toBe(200);
+      expect(fake.prompts[1]).toContain('Database: lakedb\nConnection: lake\n');
+      expectNothingWritten(before);
+
+      // Without a key it is the source of the model, and the prompts name no connection
+      await post({ kind: 'dataset', fragment: newDataset });
+      answer = relationshipAnswer;
+      await post({ kind: 'relationship', datasetFragment: newDataset });
+      expect(fake.prompts[2]).toContain('Database: db\n');
+      expect(fake.prompts[2]).not.toContain('Connection:');
+      expect(fake.prompts[3]).not.toContain('Connection:');
     });
 
     it('stored: redrafts the relationship itself and keeps its name', async () => {

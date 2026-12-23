@@ -96,11 +96,14 @@ export class ElementCheckService {
     };
     let base: unknown = model.model;
     let sources: readonly RunSource[] = modelSources;
-    if (stored) {
-      if (candidate.kind === 'dataset') assertKnownSource(candidate.fragment, sources, stored.element.fragment);
-    } else if (candidate.kind === 'dataset') {
-      const choice = body.datasetSource ? await this.sourceChoice.choose(sources, body.datasetSource) : null;
-      ({ document: base, fragment: candidate.fragment, sources } = placeDataset(base, candidate.fragment, modelSources, choice));
+    if (stored && candidate.kind === 'dataset') assertKnownSource(candidate.fragment, sources, stored.element.fragment);
+    // The dataset that is not stored yet: the candidate, or one side of a relationship
+    const unsaved = candidate.kind === 'dataset' ? (stored ? undefined : candidate.fragment) : candidate.datasetFragment;
+    if (unsaved) {
+      const choice = body.datasetSource ? await this.sourceChoice.choose(modelSources, body.datasetSource) : null;
+      const placed = placeDataset(base, unsaved, modelSources, choice);
+      ({ document: base, sources } = placed);
+      candidate[candidate.kind === 'dataset' ? 'fragment' : 'datasetFragment'] = placed.fragment;
     }
     candidate.sources = sources;
     const target: CheckTarget = { id: model.id, sources };
