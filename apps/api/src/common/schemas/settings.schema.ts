@@ -457,6 +457,9 @@ export const fastPathSettingsSchema = z.object({
  * - `information` (DA3.6, #173): metadata questions answered from the context pack.
  * - `metricConformance` (DA4.4, #337): a pack metric the query uses is applied
  *   as defined (detection only); `repair` sends the query back once.
+ * - `sourceChanges` (OD.17, #585): refuse, with the reason, a question that
+ *   needs an element an open breaking finding of the Ontology Doctor names. A
+ *   diagnosis older than `maxAgeHours` is not used.
  */
 export const guardsSettingsSchema = z.object({
   conceptCoverage: z.object({ enabled: z.boolean().default(true) }).default({}),
@@ -476,6 +479,12 @@ export const guardsSettingsSchema = z.object({
       repair: z.boolean().default(false),
     })
     .default({}),
+  sourceChanges: z
+    .object({
+      enabled: z.boolean().default(false),
+      maxAgeHours: z.number().int().min(1).max(720).default(48),
+    })
+    .default({}),
 });
 
 export type GuardSettings = z.infer<typeof guardsSettingsSchema>;
@@ -492,6 +501,7 @@ export const guardsSettingsPatchSchema = z.object({
   answerNumbers: guardsSettingsSchema.shape.answerNumbers.removeDefault().partial().optional(),
   information: guardsSettingsSchema.shape.information.removeDefault().partial().optional(),
   metricConformance: guardsSettingsSchema.shape.metricConformance.removeDefault().partial().optional(),
+  sourceChanges: guardsSettingsSchema.shape.sourceChanges.removeDefault().partial().optional(),
 });
 
 export type GuardSettingsPatch = z.infer<typeof guardsSettingsPatchSchema>;

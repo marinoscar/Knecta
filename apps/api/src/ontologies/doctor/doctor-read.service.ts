@@ -8,7 +8,7 @@ import { Prisma, type OntologyDoctorFinding } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { LIVE_RUN_STATUSES, isLiveRun, type DoctorProgress, type DoctorRunErrorCode, type DoctorRunStatus, type DoctorTrigger } from './doctor-run.types';
-import type { DoctorFinding, DoctorTier, Treatment } from './doctor.types';
+import type { Affects, DoctorEvidence, DoctorFinding, DoctorFindingCode, DoctorSubject, DoctorTier, Treatment } from './doctor.types';
 import { WHOLE_ONTOLOGY, type DoctorFindingsQuery } from './dto/doctor.dto';
 import { DOCTOR_SEVERITIES, emptyCounts, type DoctorCounts, type DoctorLayerResult, type DoctorVerdict } from './verdict';
 
@@ -27,6 +27,31 @@ export interface DoctorRunSummary {
   finishedAt: string | null;
   durationMs: number | null;
   affectedConcepts: number;
+}
+
+/**
+ * An element of the semantic model that an open breaking finding names, as its
+ * subject or in what it affects (OD.17, #585). `column` is a source column.
+ */
+export interface BreakingSubject {
+  kind: 'dataset' | 'field' | 'column' | 'relationship' | 'metric';
+  /** The dataset, `dataset.field`, `dataset.column`, or the name of the relationship or metric. */
+  name: string;
+  /** Of a field or a column, and of a metric declared on a dataset. */
+  dataset?: string;
+  /** The field or column name. */
+  field?: string;
+  findingCode: DoctorFindingCode;
+  /** What the finding is about; the element itself, or what the element depends on. */
+  cause: { kind: DoctorSubject['kind']; name: string; dataset?: string; field?: string };
+}
+
+export interface OpenBreakingSubjects {
+  runId: string;
+  /** When the run ended (ISO 8601). */
+  checkedAt: string;
+  /** One entry per element, with the finding that explains it best. */
+  subjects: BreakingSubject[];
 }
 
 export interface DoctorOverview {
@@ -138,6 +163,61 @@ function findingView(row: OntologyDoctorFinding, foldedCount: number, reader: Fi
   };
 }
 
+type BreakingFindingRow = Pick<OntologyDoctorFinding, 'code' | 'subject' | 'affects' | 'evidence' | 'causedBy'>;
+
+/** The change in the source comes before what it causes. */
+const SOURCE_CHANGES: readonly string[] = ['table_removed', 'column_removed', 'column_type_changed'];
+
+function causeRank(row: BreakingFindingRow): number {
+  const at = SOURCE_CHANGES.indexOf(row.code);
+  return (row.causedBy ? 10 : 0) + (at === -1 ? SOURCE_CHANGES.length : at);
+}
+
+/** The elements that breaking findings name, each once. Concepts, verified queries and the ontology itself are not elements a query needs. */
+function breakingSubjects(rows: readonly BreakingFindingRow[]): BreakingSubject[] {
+  const out = new Map<string, BreakingSubject>();
+  const ordered = [...rows].sort((a, b) => causeRank(a) - causeRank(b));
+  for (const row of ordered) {
+    const subject = row.subject as unknown as DoctorSubject;
+    const affects = row.affects as unknown as Partial<Affects>;
+    const evidence = (row.evidence ?? {}) as DoctorEvidence;
+    const findingCode = row.code as DoctorFindingCode;
+    const { kind, dataset, field } = subject;
+    const cause: BreakingSubject['cause'] = { kind, name: subject.key, ...(dataset ? { dataset } : {}), ...(field ? { field } : {}) };
+    const add = (element: Pick<BreakingSubject, 'kind' | 'name' | 'dataset' | 'field'>) => {
+      const key = `${element.kind}\u0000${element.name.toLowerCase()}\u0000${element.kind === 'metric' ? (element.dataset ?? '').toLowerCase() : ''}`;
+      if (!out.has(key)) out.set(key, { ...element, findingCode, cause });
+    };
+    const addMetric = (key: string) => {
+      const at = key.indexOf('::');
+      add(at < 0 ? { kind: 'metric', name: key } : { kind: 'metric', name: key.slice(at + 2), dataset: key.slice(0, at) });
+    };
+
+    if (kind === 'table') {
+      // One finding per table, also when several datasets read it
+      const listed = Array.isArray(evidence.datasets) ? evidence.datasets : [];
+      for (const name of new Set([...(dataset ? [dataset] : []), ...listed])) add({ kind: 'dataset', name });
+    } else if (kind === 'dataset') {
+      add({ kind, name: subject.key });
+    } else if ((kind === 'column' || kind === 'field') && dataset && field) {
+      add({ kind, name: subject.key, dataset, field });
+    } else if (kind === 'relationship') {
+      add({ kind, name: subject.key });
+    } else if (kind === 'metric') {
+      addMetric(subject.key);
+    }
+    for (const ref of affects.fields ?? []) {
+      // `dataset.field`; either name may hold a dot
+      if (ref.key.endsWith(`.${ref.name}`)) {
+        add({ kind: 'field', name: ref.key, dataset: ref.key.slice(0, -ref.name.length - 1), field: ref.name });
+      }
+    }
+    for (const ref of affects.relationships ?? []) add({ kind: 'relationship', name: ref.key });
+    for (const ref of affects.metrics ?? []) addMetric(ref.key);
+  }
+  return [...out.values()];
+}
+
 /** Sorts by severity, the worst first. */
 const SEVERITY_RANK = Prisma.sql`array_position(${[...DOCTOR_SEVERITIES]}::text[], f.severity::text)`;
 
@@ -168,6 +248,27 @@ export class DoctorReadService {
         ? { runId: live.id, tier: live.tier, trigger: live.trigger, status: live.status, progress: progressView(live), startedAt: iso(live.startedAt) }
         : null,
     };
+  }
+
+  /**
+   * The elements that the open breaking findings of the latest completed run
+   * name (OD.17, #585), acknowledged or not: a snoozed problem is still a
+   * problem. Null when no run has completed. For the Data Agent: two narrow
+   * reads, no access check (the caller has checked the ontology).
+   */
+  async openBreakingSubjects(ontologyId: string): Promise<OpenBreakingSubjects | null> {
+    const run = await this.prisma.ontologyDoctorRun.findFirst({
+      where: { ontologyId, status: 'completed' },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, createdAt: true, finishedAt: true },
+    });
+    if (!run) return null;
+    const rows = await this.prisma.ontologyDoctorFinding.findMany({
+      where: { runId: run.id, severity: 'breaking' },
+      select: { code: true, subject: true, affects: true, evidence: true, causedBy: true },
+      orderBy: { fingerprint: 'asc' },
+    });
+    return { runId: run.id, checkedAt: (run.finishedAt ?? run.createdAt).toISOString(), subjects: breakingSubjects(rows) };
   }
 
   async listRuns(ontologyId: string, { page, pageSize }: { page: number; pageSize: number }) {

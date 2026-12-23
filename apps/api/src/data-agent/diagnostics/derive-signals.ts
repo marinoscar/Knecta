@@ -39,7 +39,7 @@ const phaseOf = (value: unknown): string | undefined =>
   typeof value === 'string' && /^[a-z_]{1,40}$/.test(value) ? value : undefined;
 
 /** `cannotAnswer.reason` values that are codes; any other reason is free text and is never copied. */
-const CANNOT_ANSWER_CODES: ReadonlySet<string> = new Set(['sql_generation_failed', 'no_matching_data', 'no_data_yet']);
+const CANNOT_ANSWER_CODES: ReadonlySet<string> = new Set(['sql_generation_failed', 'no_matching_data', 'no_data_yet', 'source_changed']);
 
 /** `research.report.stoppedBy` values that are caps of `dataAgent.research` (not `user`, `enough_evidence` or `refused`). */
 const RESEARCH_CAPS: ReadonlySet<string> = new Set([
@@ -116,9 +116,11 @@ const fallback = (name: DiagnosticFallbackName) => name;
  *   `research.report.findings[].truncated`.
  * - `guard_fired`: `routing.conceptCoverage`, `routing.ambiguousDate`,
  *   `stepResults[].emptyResultProbe`, `requirements`, `answerCheck`,
- *   `guards.metricConformance` and `stepResults[].metricRepair`, `fanOut[]`.
+ *   `guards.metricConformance` and `stepResults[].metricRepair`,
+ *   `guards.sourceChanges.matched`, `fanOut[]`.
  * - `check_inconclusive`: `verificationReport.status`, `evidence.checks[]`
  *   (and each finding's), `guards.metricConformance.checked`,
+ *   `guards.sourceChanges.checked`,
  *   `routing.conceptCoverage.checked`, `requirements.checked[]`,
  *   `stepResults[].emptyResultProbe.outcome`, `joinPlan.steps[].joinCheckSource`,
  *   `research.corroboration[]`.
@@ -243,6 +245,8 @@ export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
   if (conformance?.checked === true && list(conformance.adapted).length > 0) {
     out.add('guard_fired', { name: guard('metricConformance') }, list(conformance.adapted).length);
   }
+  const sourceChanges = rec(rec(m.guards)?.sourceChanges);
+  if (sourceChanges?.checked === true) out.add('guard_fired', { name: guard('sourceChanges') }, list(sourceChanges.matched).length);
   for (const f of list(m.fanOut).map(rec)) {
     if (f && (f.classification === 'fan_out' || f.classification === 'multi_fact')) {
       out.add('guard_fired', { stepId: stepIdOf(f.stepId), name: guard('fanOut') });
@@ -263,6 +267,7 @@ export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
     findings.reduce((sum, f) => sum + inconclusiveChecks(f.evidence), 0),
   );
   if (conformance && conformance.checked === false) out.add('check_inconclusive', { name: guard('metricConformance') });
+  if (sourceChanges?.checked === false) out.add('check_inconclusive', { name: guard('sourceChanges') });
   if (coverage && coverage.checked === false) out.add('check_inconclusive', { name: guard('conceptCoverage') });
   out.add(
     'check_inconclusive',

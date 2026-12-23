@@ -1,7 +1,8 @@
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
 import { DataAgentStateType } from '../state';
-import { QuerySpec, StepResult, StepResultData, TrackedToolCall } from '../types';
+import { CannotAnswerArtifact, QuerySpec, StepResult, StepResultData, TrackedToolCall } from '../types';
 import { EmitFn } from '../graph';
+import { neededByStatements, type SourceChangeGuard } from '../utils/source-changes';
 import { buildExecutorRepairPrompt, buildPythonGenerationPrompt } from '../prompts/executor.prompt';
 import { DiscoveryService } from '../../../discovery/discovery.service';
 import { SandboxService } from '../../../sandbox/sandbox.service';
@@ -149,6 +150,7 @@ export function createExecutorNode(
   rowCap: number = FULL_QUERY_ROW_CAP, // DA4.11: a research sub-run raises it to research.intermediateRowCap for a result others depend on
   sharedQueryIds: { next: number } | null = null, // DA4.15: a research run shares one id counter across its sub-runs
   sqlErrors: SqlErrorLog | null = null, // DIAG2.2: categories of the errors nothing else keeps; never changes the run
+  sourceChanges: SourceChangeGuard | null = null, // OD.17: stops a failed query that needs a broken element; null when the guard is off
 ) {
   // Bind web search (server-side) once at node creation time so all invocations
   // within this node share the same bound LLM instance.
@@ -167,6 +169,8 @@ export function createExecutorNode(
     // Structured (capped) query results per step, used to build charts in code
     // (DA2.8: also returned as `resultData` for the code checks and the Explainer)
     const structuredResults = new Map<number, StepResultData>();
+    // OD.17: set when a failed query needs an element the Ontology Doctor reports as broken
+    const sourceChanged: { refusal: CannotAnswerArtifact | null } = { refusal: null };
     const groundedById = new Map((state.joinPlan?.steps ?? []).map((g) => [g.stepId, g]));
     const resultDataOf = (): Record<number, StepResultData> => Object.fromEntries(structuredResults);
     // Business labels of result columns (DA4.21): field labels of the pack's dataset YAML
@@ -330,6 +334,16 @@ export function createExecutorNode(
               skipDryRun: spec.dryRunPassed === true,
               filledLiterals,
               ...(conformance ? { conformance } : {}),
+              ...(sourceChanges
+                ? {
+                    refuse: async (sql: string, error: string | null, optional?: boolean) => {
+                      const need = { ...neededByStatements(state, [{ ...spec, sql, reconcileSql: null }]), error };
+                      const refusal = await sourceChanges.check(need, { record: !optional });
+                      if (!optional) sourceChanged.refusal = refusal;
+                      return refusal !== null;
+                    },
+                  }
+                : {}),
               onValidationError: (errMsg) =>
                 emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: errMsg }),
               // DA4.20: the text that ran, `repaired` after a dry-run or conformance repair
@@ -677,6 +691,7 @@ export function createExecutorNode(
 
         stepResults.push(stepResult);
         emit({ type: 'step_complete', stepId: step.id });
+        if (sourceChanged.refusal) break; // the question is refused: the other steps would not answer it
       }
 
       emit({ type: 'phase_artifact', phase: 'executor', artifact: stepResults });
@@ -688,6 +703,7 @@ export function createExecutorNode(
         ...filledQuerySpecs(),
         resultData: resultDataOf(),
         executedQueries: recorder.list(),
+        ...(sourceChanged.refusal ? { cannotAnswer: sourceChanged.refusal } : {}),
         currentPhase: 'executor',
         toolCalls: trackedToolCalls,
         tokensUsed: nodeTokens,

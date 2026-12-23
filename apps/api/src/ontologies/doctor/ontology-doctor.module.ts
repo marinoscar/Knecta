@@ -13,11 +13,13 @@ import { DoctorRunService } from './doctor-run.service';
 /**
  * The Ontology Doctor (epic #565). It reads an ontology, its semantic model
  * and the catalog of the warehouse, and writes only its own reports.
- * OntologiesModule gives it the read service of the business layer.
+ * OntologiesModule gives it the read service of the business layer. The Data
+ * Agent reads the open breaking findings through DoctorReadService (OD.17).
  */
 @Module({
   imports: [PrismaModule, SettingsModule, DiscoveryModule, OntologiesModule],
   controllers: [DoctorController],
   providers: [CatalogReader, DoctorInputsService, DoctorPipeline, DoctorRunService, DoctorReadService],
+  exports: [DoctorReadService],
 })
 export class OntologyDoctorModule {}

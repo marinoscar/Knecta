@@ -432,7 +432,7 @@ export interface AnswerCheckMetadata {
 // ─── Cannot Answer Artifact ───
 
 export interface CannotAnswerArtifact {
-  /** Human-readable reason, or a code such as 'sql_generation_failed' */
+  /** Human-readable reason, or a code such as 'sql_generation_failed' or 'source_changed' */
   reason: string;
   /** Extra detail for coded reasons (e.g. the underlying error) */
   detail?: string;
@@ -446,6 +446,8 @@ export interface CannotAnswerArtifact {
    * data is mapped to yet (reason `no_data_yet`, BO.13).
    */
   concepts?: CannotAnswerConcept[];
+  /** Elements the Ontology Doctor reports as broken, with the finding's code (reason `source_changed`, OD.17). */
+  changedElements?: Array<{ kind: 'dataset' | 'field' | 'column' | 'relationship' | 'metric'; name: string; findingCode: string }>;
 }
 
 /** A business concept named in a refusal (BO.13). */
@@ -694,7 +696,7 @@ export interface DataAgentMessageMetadata {
    * and on answers that ran no query. Never logged.
    */
   executedQueries?: ExecutedQuery[];
-  /** Guard outcomes (DA4.4: `metricConformance`); absent when no such guard ran. */
+  /** Guard outcomes (DA4.4: `metricConformance`; OD.17: `sourceChanges`); absent when no such guard ran. */
   guards?: MessageGuardOutcomes;
   /**
    * Next questions under a data answer (DA4.22): at most 3, built in code

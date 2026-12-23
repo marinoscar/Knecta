@@ -157,7 +157,7 @@ const OutcomeSchema = z.object({
   failedPhase: strOrNull,
   cannotAnswer: z
     .object({
-      /** A reason code (`no_matching_data`, `no_data_yet`, `sql_generation_failed`) or a sentence. */
+      /** A reason code (`no_matching_data`, `no_data_yet`, `source_changed`, `sql_generation_failed`) or a sentence. */
       reason: Text,
       detail: TextOrNull,
       /** Null when the detail is not a recognised error. */
@@ -168,6 +168,8 @@ const OutcomeSchema = z.object({
       missingConcepts: z.array(Text),
       /** Business concepts with no data mapped yet (names). */
       concepts: names,
+      /** Elements the Ontology Doctor reports as broken (reason `source_changed`, OD.17); absent for another reason. */
+      changedElements: z.array(z.object({ kind: strOrNull, name: z.string(), findingCode: strOrNull })).optional(),
     })
     .nullable(),
   clarificationQuestions: z.array(
@@ -450,6 +452,10 @@ const ChecksSchema = z.object({
     metricConformance: z
       .object({ checked: boolOrNull, verbatim: numOrNull, adapted: names, reason: TextOrNull, repairRequested: names })
       .nullable(),
+    /** Absent when the guard is off or did not run (OD.17). `reason` is a code. */
+    sourceChanges: z
+      .object({ checked: boolOrNull, matched: names, findingCodes: names, runId: strOrNull, ageHours: numOrNull, reason: strOrNull })
+      .optional(),
     fanOut: z.array(z.object({ stepId: numOrNull, classification: strOrNull, measureDatasets: names, reasons: z.array(Text) })),
   }),
   /** `metadata.evidence` without its SQL (see `queries`) and without concept definitions. */

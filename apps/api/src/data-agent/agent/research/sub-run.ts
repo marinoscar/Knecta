@@ -3,6 +3,7 @@ import { DataAgentState, type DataAgentStateType } from '../state';
 import {
   createDataPathNodes,
   resolveGraphGuards,
+  routeAfterExecutor,
   routeAfterGrounding,
   routeAfterPlanner,
   routeAfterRouter,
@@ -142,7 +143,11 @@ export function buildSubRunGraph(deps: DataAgentGraphDeps, rowCap: number) {
       planner: 'planner',
       __end__: END,
     })
-    .addConditionalEdges('validate', routeAfterValidate, { executor: 'executor', planner: 'planner' })
+    .addConditionalEdges('validate', (s: DataAgentStateType) => toEnd(routeAfterValidate(s)), {
+      executor: 'executor',
+      planner: 'planner',
+      __end__: END,
+    })
     .addConditionalEdges('planner', (s: DataAgentStateType) => toEnd(routeAfterPlanner(s)), {
       grounding: 'grounding',
       __end__: END,
@@ -155,7 +160,7 @@ export function buildSubRunGraph(deps: DataAgentGraphDeps, rowCap: number) {
       executor: 'executor',
       __end__: END,
     })
-    .addEdge('executor', 'verifier')
+    .addConditionalEdges('executor', (s: DataAgentStateType) => toEnd(routeAfterExecutor(s)), { verifier: 'verifier', __end__: END })
     .addConditionalEdges('verifier', (s: DataAgentStateType) => toEnd(routeAfterVerification(s)), {
       sql_builder: 'sql_builder',
       __end__: END,

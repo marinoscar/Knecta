@@ -56,6 +56,8 @@ export type ValidatedQueryOutcome =
       stage: 'validate' | 'execute';
       repaired: boolean;
       metrics: WarehouseQueryMetrics;
+      /** Stopped by `refuse`. */
+      refused?: true;
     };
 
 /**
@@ -110,6 +112,15 @@ export interface RunValidatedQueryOptions {
    * failure that already used the repair is never followed by this one.
    */
   conformance?: (sql: string) => string | null;
+  /**
+   * Source changes guard (OD.17): asked when a dry run or the execution fails
+   * (with the error), and about a repaired statement before it is sent
+   * (`error` null). True ends the query there: no repair is asked, so a
+   * repair never drops the broken element, and nothing more is run. With
+   * `optional` the statement is a metric conformance repair: when it is
+   * refused, the original runs.
+   */
+  refuse?: (sql: string, error: string | null, optional?: boolean) => Promise<boolean>;
   /**
    * Called once when the statement is sent for execution, after it ran or
    * failed (DA4.20, `metadata.executedQueries`). Not called when the query
@@ -210,11 +221,18 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
   let sql = opts.sql;
   let repaired = false;
   let conformanceRepair: 'repaired' | 'kept_original' | undefined;
+  const refused = async (statement: string, error: string | null, optional = false): Promise<{ refused?: true }> =>
+    opts.refuse && (await opts.refuse(statement, error, optional)) ? { refused: true } : {};
   try {
     const firstError = opts.skipDryRun ? checkPlaceholders(sql) : await dryRun(sql);
     if (firstError !== null) {
       const firstCode = dryRunCode;
       opts.onValidationError?.(firstError, sql);
+      const stop = await refused(sql, firstError);
+      if (stop.refused) {
+        fail('final', 'validate', firstError, firstCode);
+        return { ok: false, sql, error: firstError, stage: 'validate', repaired, metrics, ...stop };
+      }
       let fixed: string | null = null;
       try {
         fixed = await opts.repair(sql, firstError);
@@ -225,14 +243,21 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
         fail('final', 'validate', firstError, firstCode);
         return { ok: false, sql, error: firstError, stage: 'validate', repaired, metrics };
       }
+      const stopRepaired = await refused(fixed.trim(), null);
+      if (stopRepaired.refused) {
+        fail('final', 'validate', firstError, firstCode);
+        return { ok: false, sql, error: firstError, stage: 'validate', repaired, metrics, ...stopRepaired };
+      }
       fail('first', 'validate', firstError, firstCode);
       sql = fixed.trim();
       repaired = true;
       metrics.repaired = true;
       const secondError = await dryRun(sql);
       if (secondError !== null) {
-        fail('final', 'validate', secondError, dryRunCode);
-        return { ok: false, sql, error: secondError, stage: 'validate', repaired, metrics };
+        const code = dryRunCode;
+        const stopSecond = await refused(sql, secondError);
+        fail('final', 'validate', secondError, code);
+        return { ok: false, sql, error: secondError, stage: 'validate', repaired, metrics, ...stopSecond };
       }
     } else if (opts.conformance) {
       // The one repair of this query, spent on a metric not applied as defined
@@ -248,7 +273,7 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
         let passes = false;
         if (candidate && candidate !== sql) {
           try {
-            passes = (await dryRun(candidate)) === null;
+            passes = !(await refused(candidate, null, true)).refused && (await dryRun(candidate)) === null;
           } catch {
             passes = false;
           }
@@ -289,7 +314,7 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
     metrics.executeMs = Date.now() - started;
     report({ ok: false, rowCount: null, truncated: false, durationMs: metrics.executeMs, error: messageOf(err) });
     fail('final', 'execute', messageOf(err), errorCodeOf(err));
-    return { ok: false, sql, error: messageOf(err), stage: 'execute', repaired, metrics };
+    return { ok: false, sql, error: messageOf(err), stage: 'execute', repaired, metrics, ...(await refused(sql, messageOf(err))) };
   }
 }
 

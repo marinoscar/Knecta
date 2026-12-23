@@ -398,6 +398,11 @@ export const KNOWN_CODES: ReadonlySet<string> = new Set<string>([
   'sql_generation_failed',
   'no_matching_data',
   'no_data_yet',
+  'source_changed',
+  // Source changes guard (OD.17): why the check did not run
+  'no_diagnosis',
+  'diagnosis_too_old',
+  'diagnosis_unavailable',
   // Deep research: not answerable, sub-question reasons, stop reasons and caps
   'no_join_path',
   'input_truncated',
