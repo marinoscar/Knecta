@@ -1,0 +1,59 @@
+import { Body, Controller, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { ApiHeader, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Auth } from '../../auth/decorators/auth.decorator';
+import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
+import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { RemapFieldDto } from '../dto/elements.dto';
+import { FieldRemapService } from './field-remap.service';
+import { parseModelVersion } from './semantic-model-elements.service';
+
+/** OD.16 (#584): follow a renamed column without generating the dataset again. */
+@ApiTags('Semantic Models')
+@Controller('semantic-models/:id/elements')
+export class FieldRemapController {
+  constructor(private readonly service: FieldRemapService) {}
+
+  @Post(':elementId/remap')
+  @HttpCode(HttpStatus.OK)
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @ApiOperation({
+    summary: 'Point a field at another column of its table',
+    description:
+      'Reads the live columns of the table (names and types, never a value), then changes the source column and the stored type of the field; its name, label, description, synonyms and review status stay, and it is marked edited. ' +
+      'Relationships and concept mappings name the field, so they follow. A metric names the column in its formula, so the formula is rewritten in the same write; one that cannot be rewritten safely is left as it is, with `needsEdit: true`. The relationships and metrics go back to `not_checked`. ' +
+      'Computed fields that use this field are listed in `dependents.fields` and not changed. Verified queries hold literal SQL: they are listed and not changed (`unread: true` when the SQL could not be read with certainty and holds the column name). ' +
+      '`concepts` and `verifiedQueries` come from every ontology on the model and are empty without `ontologies:read`; `conceptCount` and `verifiedQueryCount` are always given. ' +
+      '`dryRun: true` returns the same and writes nothing; If-Match is then optional, but a stale one is 409. ' +
+      'Requires `semantic_models:write`; audited `semantic_model.field_remapped` (ids and dataset, field and column names).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'elementId', type: String, format: 'uuid' })
+  @ApiHeader({
+    name: 'If-Match',
+    required: false,
+    description: 'The model version (`modelVersion`) the change is based on. 409 MODEL_VERSION_STALE when it is no longer current; 428 when absent, except on a dry run.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: '{ modelVersion, field, from, to, typeFrom, typeTo, typeChange, dependents: { relationships, metrics, fields, concepts, conceptCount, verifiedQueries, verifiedQueryCount } }',
+  })
+  @ApiResponse({ status: 400, description: 'Invalid body, NOT_A_FIELD, COMPUTED_FIELD or COLUMN_UNCHANGED' })
+  @ApiResponse({ status: 404, description: 'Model not found, or ELEMENT_NOT_FOUND' })
+  @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, ELEMENT_NOT_IN_MODEL, COLUMN_NOT_FOUND or COLUMN_IN_USE' })
+  @ApiResponse({ status: 422, description: 'TYPE_INCOMPATIBLE, or the document would not be valid' })
+  @ApiResponse({ status: 428, description: 'If-Match missing' })
+  @ApiResponse({ status: 503, description: 'CATALOG_UNAVAILABLE: the columns could not be read; nothing was changed' })
+  async remap(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('elementId', ParseUUIDPipe) elementId: string,
+    @Body() body: RemapFieldDto,
+    @Headers('if-match') ifMatch: string | undefined,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.service.remap(id, elementId, body as any, parseModelVersion(ifMatch), {
+      id: user.id,
+      canReadOntologies: user.permissions.includes(PERMISSIONS.ONTOLOGIES_READ),
+    });
+  }
+}
