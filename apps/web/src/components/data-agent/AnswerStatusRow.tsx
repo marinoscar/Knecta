@@ -4,6 +4,7 @@ import { BookmarkAddOutlined as SaveQueryIcon, Code as CodeIcon } from '@mui/ico
 import type { DataChatMessage } from '../../types';
 import { StatusChip } from '../../ui';
 import { VERIFICATION_STATUS_DISPLAY, verificationStatusOf } from './verificationStatus';
+import { verifiedQueryLabelOf } from './verifiedQuery';
 
 interface AnswerStatusRowProps {
   message: DataChatMessage;
@@ -25,7 +26,7 @@ export function AnswerStatusRow({ message, onViewSql, onMarkVerified, actions }:
   const status = verificationStatusOf(metadata?.verificationReport);
   const display = status ? VERIFICATION_STATUS_DISPLAY[status] : null;
   const datasetCount = metadata?.evidence?.datasets?.length ?? metadata?.datasetsUsed?.length ?? 0;
-  const verified = metadata?.verifiedQueryUsed;
+  const verified = verifiedQueryLabelOf(message);
 
   return (
     <Box

@@ -31,6 +31,16 @@ export function savableSqlOf(message: DataChatMessage): string | null {
   return executedSqlOf(message);
 }
 
+/**
+ * The verified query behind the "Based on a verified query" chip, or null. Not
+ * shown when verification failed: the green chip would read as an approval next
+ * to "Verification failed" (#555).
+ */
+export function verifiedQueryLabelOf(message: DataChatMessage) {
+  if (verificationStatusOf(message.metadata?.verificationReport) === 'failed') return null;
+  return message.metadata?.verifiedQueryUsed ?? null;
+}
+
 /** The user question an assistant message answers: the closest user message before it. */
 export function questionFor(messages: DataChatMessage[], index: number): string {
   for (let i = index - 1; i >= 0; i--) {

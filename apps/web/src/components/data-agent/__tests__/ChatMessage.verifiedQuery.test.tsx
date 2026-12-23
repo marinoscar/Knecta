@@ -130,6 +130,30 @@ describe('ChatMessage verified query label', () => {
     expect(chip).toHaveAttribute('data-status', 'succeeded');
   });
 
+  describe.each(LAYOUTS)('in the %s layout', (_layout, layoutMetadata, isCard) => {
+    const renderAnswer = (metadata: Metadata) => {
+      const used = { verifiedQueryUsed: { id: 'vq-1', question: 'Revenue by region' } };
+      const view = render(<ChatMessage message={answer({ ...layoutMetadata, ...used, ...metadata })} />);
+      expect(screen.queryByTestId('answer-card') !== null).toBe(isCard);
+      return view;
+    };
+
+    it.each(FAILED_REPORTS)('hides the label for %s', (_name, failed) => {
+      const { container } = renderAnswer(failed);
+      expect(screen.getByText('Verification failed')).toBeInTheDocument();
+      expect(screen.queryByText('Based on a verified query')).not.toBeInTheDocument();
+      expect(container.querySelector('.MuiBox-root:empty')).toBeNull();
+    });
+
+    it.each([
+      ['inconclusive', false],
+      ['passed', true],
+    ])('keeps the label for status "%s"', (status, passed) => {
+      renderAnswer(report({ status, passed }));
+      expect(screen.getByText('Based on a verified query')).toBeInTheDocument();
+    });
+  });
+
   it('shows no label otherwise, and no action without the handler', () => {
     render(<ChatMessage message={answer()} />);
     expect(screen.queryByText('Based on a verified query')).not.toBeInTheDocument();
