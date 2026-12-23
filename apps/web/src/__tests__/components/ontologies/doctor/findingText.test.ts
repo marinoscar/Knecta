@@ -1,0 +1,264 @@
+import { describe, it, expect } from 'vitest';
+import {
+  DOCTOR_FINDING_CODES,
+  DOCTOR_SEVERITIES,
+  type DoctorFindingCode,
+  type DoctorSubject,
+  type TreatmentAction,
+} from '../../../../services/ontologyDoctor';
+import {
+  affectsText,
+  checkedText,
+  countsText,
+  findingText,
+  joinNames,
+  layerNoteText,
+  runErrorText,
+  stageText,
+  subjectName,
+  treatmentText,
+  verdictText,
+} from '../../../../components/ontologies/doctor/findingText';
+import { finding, noAffects, run } from './fixtures';
+
+const column: DoctorSubject = { kind: 'column', key: 'orders.amount', dataset: 'orders', field: 'amount' };
+const table: DoctorSubject = { kind: 'table', key: 'public.orders', source: 'public.orders', dataset: 'orders' };
+const relationship: DoctorSubject = { kind: 'relationship', key: 'orders_to_customers' };
+const metric: DoctorSubject = { kind: 'metric', key: 'orders::net_revenue' };
+const vq: DoctorSubject = { kind: 'verified_query', key: '7b1c0c9e-1111-2222-3333-444455556666' };
+const ontology: DoctorSubject = { kind: 'ontology', key: 'ontology' };
+const concept: DoctorSubject = { kind: 'concept', key: 'Customer' };
+const field: DoctorSubject = { kind: 'field', key: 'orders.total', dataset: 'orders', field: 'total' };
+
+// A new finding code without a row here fails typecheck, and the first test below at run time.
+const EXPECTED: Record<DoctorFindingCode, { subject: DoctorSubject; title: string }> = {
+  table_removed: { subject: table, title: 'Table public.orders was removed' },
+  column_removed: { subject: column, title: 'Column orders.amount no longer exists' },
+  column_type_changed: { subject: column, title: 'Column orders.amount changed its type' },
+  table_unreadable: { subject: table, title: 'Table public.orders could not be read' },
+  catalog_unsupported_engine: { subject: ontology, title: 'This type of database cannot be examined' },
+  connection_unavailable: { subject: ontology, title: 'The warehouse connection could not be opened' },
+  new_table: { subject: table, title: '1 new table found' },
+  new_column: { subject: { kind: 'dataset', key: 'orders', dataset: 'orders' }, title: '1 new column in orders' },
+  model_schema_invalid: { subject: ontology, title: 'The semantic model does not follow its specification' },
+  model_rule_broken: { subject: relationship, title: 'Relationship orders_to_customers breaks a rule of the semantic model' },
+  metric_unresolved: { subject: metric, title: 'Metric net_revenue uses something the model does not have' },
+  computed_field_unresolved: { subject: field, title: 'Calculated field orders.total uses something that does not exist' },
+  relationship_check_failed: { subject: relationship, title: 'Relationship orders_to_customers failed its last proof' },
+  metric_check_failed: { subject: metric, title: 'Metric net_revenue failed its last check' },
+  ontology_not_ready: { subject: ontology, title: 'The ontology was not built' },
+  ontology_out_of_date: { subject: ontology, title: 'The ontology is older than its semantic model' },
+  concept_mapping_broken: { subject: concept, title: 'Concept Customer points to data that is not there' },
+  projection_stale: { subject: ontology, title: 'The business graph is behind the business ontology' },
+  value_index_field_failed: { subject: field, title: 'The stored values of orders.total are missing' },
+  graph_out_of_sync: { subject: ontology, title: 'The graph does not match the ontology' },
+  graph_unreachable: { subject: ontology, title: 'The graph could not be read' },
+  verified_query_will_fail: { subject: vq, title: 'A verified query will fail' },
+  verified_query_disabled: { subject: vq, title: 'A verified query is disabled' },
+  relationship_proof_failed: { subject: relationship, title: 'Relationship orders_to_customers no longer proves' },
+  relationship_orphan_rows: { subject: relationship, title: 'Relationship orders_to_customers leaves rows out' },
+  relationship_proof_inconclusive: { subject: relationship, title: 'Relationship orders_to_customers could not be proved' },
+  metric_dry_run_failed: { subject: metric, title: 'Metric net_revenue does not run' },
+  metric_dry_run_inconclusive: { subject: metric, title: 'Metric net_revenue could not be tested' },
+  verified_query_dry_run_failed: { subject: vq, title: 'A verified query does not run' },
+  verified_query_dry_run_inconclusive: { subject: vq, title: 'A verified query could not be tested' },
+  examination_incomplete: { subject: ontology, title: 'The examination did not cover everything' },
+};
+
+/** Every code the API can send, as it would look if printed raw. */
+const RAW_CODE = new RegExp(`\\b(${DOCTOR_FINDING_CODES.join('|')})\\b`);
+
+/** No raw code, placeholder or hole in a sentence. */
+function expectClean(text: string) {
+  expect(text).not.toMatch(/undefined|\bnull\b|NaN|\[object|\{|\}/);
+  expect(text).not.toMatch(RAW_CODE);
+  expect(text).not.toMatch(/ {2}| \.|\.\./);
+  expect(text.trim()).toBe(text);
+  expect(text.length).toBeGreaterThan(0);
+}
+
+describe('findingText', () => {
+  it('has an expectation for every finding code the web knows', () => {
+    expect([...DOCTOR_FINDING_CODES].sort()).toEqual(Object.keys(EXPECTED).sort());
+  });
+
+  describe.each(DOCTOR_FINDING_CODES)('%s', (code) => {
+    const { subject, title } = EXPECTED[code];
+
+    it('writes a title and a sentence with no evidence at all', () => {
+      const text = findingText(finding({ code, subject, evidence: {} }));
+      expect(text.title).toBe(title);
+      expect(text.sentence).not.toBe('This version of the page has no description for this finding.');
+      expect(text.sentence).toMatch(/\.$/);
+      expectClean(text.title);
+      expectClean(text.sentence);
+    });
+
+    it('stays clean for every severity, with and without a concept', () => {
+      for (const severity of DOCTOR_SEVERITIES) {
+        for (const concepts of [[], ['Customer']]) {
+          const text = findingText(finding({ code, subject, severity, concepts }));
+          expectClean(text.title);
+          expectClean(text.sentence);
+        }
+      }
+    });
+
+    it('never prints a value from a key it does not read, nor a reason detail', () => {
+      const text = findingText(
+        finding({ code, subject, evidence: { sample: 'SECRET-VALUE', sql: 'select 1', question: 'who?', reason: 'parse_error: SECRET-DETAIL' } }),
+      );
+      expect(`${text.title} ${text.sentence}`).not.toMatch(/SECRET|select 1|who\?|parse_error/);
+    });
+  });
+
+  it('keeps the words of an unknown code readable', () => {
+    const text = findingText(finding({ code: 'brand_new_code' as DoctorFindingCode }));
+    expect(text.title).toBe('Brand new code');
+  });
+
+  it('writes the evidence it has', () => {
+    expect(findingText(finding({ code: 'table_removed', concepts: ['Customer'] })).sentence).toContain('The concept Customer has no data behind it');
+    expect(findingText(finding({ code: 'table_removed', evidence: { existenceConfirmed: false } })).title).toBe('Table public.orders is not visible');
+    expect(findingText(finding({ code: 'column_removed', subject: column, evidence: { renameCandidates: ['total_amount'] } })).sentence).toContain('total_amount: likely a rename');
+    expect(findingText(finding({ code: 'column_type_changed', subject: column, evidence: { storedType: 'integer', liveType: 'text' } })).title).toBe(
+      'Column orders.amount changed from integer to text',
+    );
+    expect(
+      findingText(finding({ code: 'table_unreadable', evidence: { reason: 'permission_denied', partial: true, count: 5, hiddenColumns: ['a', 'b', 'c', 'd', 'e'] } })).title,
+    ).toBe('5 columns of table public.orders could not be read: a, b, c and 2 more');
+    expect(findingText(finding({ code: 'new_table', evidence: { count: 2, tables: ['public.a', 'public.b'] } })).title).toBe('2 new tables found: public.a and public.b');
+    expect(findingText(finding({ code: 'metric_unresolved', subject: metric, evidence: { count: 1, missing: ['orders.net'] } })).sentence).toContain('names orders.net,');
+    expect(findingText(finding({ code: 'concept_mapping_broken', subject: concept, evidence: { missingDatasets: ['clients'], missingFields: ['a', 'b'] } })).sentence).toBe(
+      'Its data mapping names the dataset clients and the fields a and b, which the semantic model no longer has.',
+    );
+    expect(findingText(finding({ code: 'relationship_orphan_rows', subject: relationship, evidence: { percentage: 3.25, orphanRows: 1200 } })).sentence).toMatch(/^3\.3% of the rows \(1,200\) have no match/);
+    expect(findingText(finding({ code: 'examination_incomplete', subject: ontology, evidence: { notChecked: 4, reason: 'time_limit' } })).sentence).toBe(
+      '4 items were not checked, so they are not reported as healthy. The time limit of the examination was reached.',
+    );
+    expect(findingText(finding({ code: 'connection_unavailable', subject: ontology, evidence: { reason: 'some_new_reason' } })).sentence).toContain('Reason: some new reason.');
+  });
+
+  it('never calls an inconclusive finding healthy', () => {
+    // These three are raised as `info` when nothing is broken; they are never inconclusive.
+    const informational: DoctorFindingCode[] = ['new_table', 'new_column', 'column_type_changed'];
+    for (const code of DOCTOR_FINDING_CODES.filter((c) => !informational.includes(c))) {
+      const text = findingText(finding({ code, subject: EXPECTED[code].subject, severity: 'inconclusive' }));
+      expect(`${text.title} ${text.sentence}`).not.toMatch(/\b(is|are|looks) healthy|no problems|nothing is broken/i);
+    }
+  });
+});
+
+const ACTIONS: Record<TreatmentAction, RegExp> = {
+  remap_field: /point the field amount at its new column\. It is a suggestion/,
+  remove_field: /^Remove the field amount from the model/,
+  remove_dataset: /^Remove the dataset orders from the model/,
+  edit_field: /^Correct the formula of the field amount\./,
+  edit_metric: /^Correct the formula of the metric /,
+  edit_model: /^Correct the relationship or key/,
+  regenerate_datasets: /^Regenerate the dataset orders so/,
+  add_tables: /^Add them to the semantic model/,
+  review_relationship: /^Review the relationship/,
+  rebuild_ontology: /^Rebuild the ontology/,
+  open_concept_mapping: /^Map the concept to another dataset/,
+  edit_verified_query: /^Change the SQL of the verified query/,
+  revalidate_verified_query: /^Validate the verified query again/,
+  refresh_value_index: /^Refresh the stored values/,
+  grant_read_access: /grant read access, then run the check-up again/,
+  test_connection: /^Test the connection/,
+  open_model_validation: /Validate against Ossie/,
+  rerun_checkup: /^Run the check-up again/,
+  none: /^No treatment is needed/,
+};
+
+describe('treatmentText', () => {
+  it.each(Object.entries(ACTIONS) as [TreatmentAction, RegExp][])('%s is a clean sentence with no params and no evidence', (action, expected) => {
+    const text = treatmentText({ action, params: {} }, finding({ code: 'column_removed', severity: 'info', subject: column }));
+    expect(text).toMatch(expected);
+    expect(text).not.toMatch(/undefined|null|NaN|_/);
+  });
+
+  it('counts dependents and names several', () => {
+    const f = finding({ code: 'column_removed', subject: column });
+    expect(treatmentText({ action: 'remove_field', params: { fields: ['a', 'b'], dependents: '2' } }, f)).toBe(
+      'Remove the fields a and b from the model, or change the column behind them. 2 elements depend on it: change them first.',
+    );
+  });
+
+  it('asks to replace the role placeholder only when the statement has one', () => {
+    const f = finding({ code: 'table_unreadable' });
+    expect(treatmentText({ action: 'grant_read_access', params: { statement: 'GRANT SELECT ON t TO <role>;' } }, f)).toContain('Replace <role>');
+    expect(treatmentText({ action: 'grant_read_access', params: { statement: 'GRANT SELECT ON t TO knecta;' } }, f)).not.toContain('<role>');
+  });
+
+  it('does not say that no treatment is needed for a problem', () => {
+    expect(treatmentText({ action: 'none', params: {} }, finding({ severity: 'breaking' }))).toBe('No treatment is recommended yet.');
+    expect(treatmentText({ action: 'none', params: {} }, finding({ code: 'catalog_unsupported_engine', severity: 'inconclusive' }))).toContain('by hand');
+  });
+});
+
+describe('other words', () => {
+  it('names the subject without showing a verified query id', () => {
+    expect(subjectName(vq)).toBe('A verified query');
+    expect(subjectName(metric)).toBe('net_revenue');
+  });
+
+  it('joins names', () => {
+    expect(joinNames([])).toBe('');
+    expect(joinNames(['a', 'b', 'c'])).toBe('a, b and c');
+    expect(joinNames(['a', 'b', 'c', 'd'])).toBe('a, b, c and 1 more');
+    expect(joinNames(['a'], 60)).toBe('a and 59 more');
+  });
+
+  it('counts what a finding affects and says when it was not checked', () => {
+    const ref = (name: string) => ({ kind: 'metric' as const, key: name, name });
+    const affects = { ...noAffects(), metrics: [ref('a'), ref('b')], verifiedQueries: [ref('q')] };
+    expect(affectsText({ affects, severity: 'breaking', subject: column })).toBe('2 metrics, 1 verified query');
+    expect(affectsText({ affects, severity: 'inconclusive', subject: column })).toBe('2 metrics, 1 verified query (not checked)');
+    expect(affectsText({ affects: noAffects(), severity: 'info', subject: column })).toBe('Nothing today');
+    expect(affectsText({ affects: noAffects(), severity: 'breaking', subject: ontology })).toBe('The whole ontology');
+  });
+
+  it('writes a verdict that never calls an unfinished check healthy', () => {
+    const unknown = verdictText(run({ verdict: 'needs_attention', counts: { breaking: 0, degraded: 0, inconclusive: 2, info: 0 }, affectedConcepts: 0 }));
+    expect(unknown.title).toBe('2 checks could not finish');
+    expect(unknown.sentence).toContain('not reported as healthy');
+    const healthy = verdictText(run({ verdict: 'healthy', counts: { breaking: 0, degraded: 0, inconclusive: 0, info: 1 }, affectedConcepts: 0 }));
+    expect(healthy.title).toBe('No problems found');
+    expect(healthy.sentence).toContain('1 finding for your information.');
+  });
+
+  it('does not count unfinished checks it has none of', () => {
+    const partial = verdictText(run({ verdict: 'needs_attention', counts: { breaking: 0, degraded: 0, inconclusive: 0, info: 0 } }));
+    expect(partial.title).toBe('Some things could not be checked');
+    expect(partial.sentence).toContain('not reported as healthy');
+  });
+
+  it('writes stages, notes, errors and counts in words', () => {
+    expect(stageText(null)).toBe('Waiting to start');
+    for (const stage of ['loading', 'catalog', 'warehouse', 'semantic_model', 'business_ontology', 'verified_queries', 'proving_relationships', 'dry_running_metrics', 'dry_running_verified_queries', 'saving']) {
+      expect(stageText(stage)).not.toContain('_');
+    }
+    const codes = [
+      'schemas_not_listed', 'dataset_without_table', 'types_not_compared', 'computed_fields_not_compared', 'ontology_building',
+      'build_state_unknown', 'mappings_not_checked', 'graph_check_skipped', 'queries_catalog_unread', 'queries_sql_unread',
+      'queries_not_compared', 'full_results_stale', 'some_new_note',
+    ];
+    for (const code of codes) {
+      for (const note of [code, `${code}:1`, `${code}:3`]) {
+        expect(layerNoteText(note), note).toMatch(/^[A-Z0-9].*\.$/);
+        expect(layerNoteText(note), note).not.toMatch(/_|undefined|null|NaN/);
+      }
+    }
+    expect(layerNoteText('dataset_without_table:1')).toBe('1 dataset was not compared: the source is not a single table.');
+    expect(layerNoteText('queries_sql_unread:3')).toBe('3 verified queries were not checked: the SQL could not be read.');
+    expect(layerNoteText('some_new_note:2')).toBe('Some new note: 2.');
+    expect(layerNoteText('Fields with no stored type: 2')).toBe('Fields with no stored type: 2.');
+    for (const code of ['timeout', 'interrupted', 'internal_error', 'model_unreadable']) {
+      expect(runErrorText(code)).toMatch(new RegExp(`^The last check-up did not finish: .+ \\(${code}\\)\\.$`));
+    }
+    expect(runErrorText(null)).toBe('The last check-up did not finish.');
+    expect(countsText({ info: 1, breaking: 3 })).toBe('3 breaking, 1 info');
+    expect(checkedText('verified_queries', 1)).toBe('1 active query checked.');
+  });
+});
