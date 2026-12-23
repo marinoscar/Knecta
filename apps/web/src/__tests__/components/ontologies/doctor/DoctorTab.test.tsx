@@ -76,6 +76,7 @@ beforeEach(() => {
       return HttpResponse.json({ data: { runId: 'run-2', status: 'queued' } }, { status: 202 });
     }),
   );
+  server.use(http.get('*/api/ontologies/:id/doctor/runs', () => HttpResponse.json({ data: { items: [run()], total: 1, page: 1, pageSize: 50 } })));
   serveFindings();
 });
 
@@ -377,7 +378,12 @@ describe('Doctor tab: the tab, its badge and its addresses', () => {
     await verdict();
     const nav = screen.getByRole('navigation', { name: 'Doctor sections' });
     expect(within(nav).getByRole('link', { name: 'Diagnosis' })).toHaveAttribute('aria-current', 'page');
-    for (const [name, view, issue] of [['History', 'history', 'OD.11'], ['Schedule', 'schedule', 'OD.13'], ['Export', 'export', 'OD.12']] as const) {
+    await user.click(within(nav).getByRole('link', { name: 'History' }));
+    expect(address().get('view')).toBe('history');
+    expect(address().get('section')).toBe('doctor');
+    expect(screen.getByRole('heading', { level: 2, name: 'Check-ups' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Verdict' })).not.toBeInTheDocument();
+    for (const [name, view, issue] of [['Schedule', 'schedule', 'OD.13'], ['Export', 'export', 'OD.12']] as const) {
       await user.click(within(nav).getByRole('link', { name }));
       expect(address().get('view')).toBe(view);
       expect(address().get('section')).toBe('doctor');
