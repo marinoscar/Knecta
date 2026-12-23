@@ -32,7 +32,7 @@ function service(rows: unknown[], run: unknown = { id: 'run-1', createdAt: CREAT
     ontologyDoctorRun: { findFirst: jest.fn(async () => run) },
     ontologyDoctorFinding: { findMany: jest.fn(async (_args: any) => rows) },
   };
-  return { prisma, read: new DoctorReadService(prisma as never, {} as never) };
+  return { prisma, read: new DoctorReadService(prisma as never, {} as never, {} as never) };
 }
 
 const breaking = (all: PreparedFinding[]) => all.filter((f) => f.severity === 'breaking');
