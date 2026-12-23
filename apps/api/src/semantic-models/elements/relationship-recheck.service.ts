@@ -3,7 +3,8 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { proveRelationship, type ProofRunner } from '../agent/relationships/prove-relationship';
-import { ElementKind, ElementProposal, extractElements, summarizeFragment, definitionOf } from './element-document';
+import { ElementProposal, extractElements, definitionOf } from './element-document';
+import { recheckedElement } from './recheck-response';
 import { documentDatasets, fragmentAfterProof, proposalFromFragment, rowAfterProof } from './relationship-recheck';
 
 type Obj = Record<string, any>;
@@ -53,7 +54,7 @@ export class RelationshipRecheckService {
     const row = await this.prisma.semanticModelElement.findFirst({ where: { id: elementId, semanticModelId } });
     if (!row) throw new NotFoundException(`Element ${elementId} not found in semantic model ${semanticModelId}`);
     if (row.kind !== 'relationship') {
-      throw new BadRequestException({ code: 'NOT_A_RELATIONSHIP', message: 'Only a relationship has a proof to run again' });
+      throw new BadRequestException({ code: 'NOT_A_RELATIONSHIP', message: 'Only a relationship or a metric can be checked again' });
     }
     if (model.modelVersion !== expectedVersion) this.stale(model.modelVersion);
     if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
@@ -133,25 +134,7 @@ export class RelationshipRecheckService {
     const frag = nextFragment ?? fragment;
     return {
       modelVersion: newVersion,
-      element: {
-        id: stored!.id,
-        kind: stored!.kind,
-        key: stored!.key,
-        name: typeof frag.name === 'string' ? frag.name : stored!.key,
-        dataset: null,
-        summary: summarizeFragment(stored!.kind as ElementKind, frag),
-        origin: stored!.origin,
-        reviewStatus: stored!.reviewStatus,
-        checkStatus: stored!.checkStatus,
-        reasonCode: stored!.reasonCode,
-        evidence: stored!.evidence,
-        inModel: stored!.inModel,
-        editedByUser: stored!.editedByUser,
-        decidedByUserId: stored!.decidedByUserId,
-        decidedAt: stored!.decidedAt,
-        runId: stored!.runId,
-        updatedAt: stored!.updatedAt,
-      },
+      element: recheckedElement(stored!, frag),
     };
   }
 

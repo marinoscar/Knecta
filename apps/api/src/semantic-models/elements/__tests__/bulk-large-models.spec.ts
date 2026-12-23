@@ -240,13 +240,13 @@ describe('statements over more than 5,000 ids (#533)', () => {
   it('applyReconcilePlan writes each id list in two statements and creates in thousands', async () => {
     const prisma = createFakePrisma();
     const writes = spy(prisma);
-    const empty: ReconcilePlan = { create: [], remove: [], rename: [], reinstate: [], edited: [], joinEdited: [] };
+    const empty: ReconcilePlan = { create: [], remove: [], rename: [], reinstate: [], edited: [], joinEdited: [], formulaEdited: [] };
     const run = (plan: Partial<ReconcilePlan>) => applyReconcilePlan(prisma, 'm1', { ...empty, ...plan }, { origin: 'user' });
     const sizes = (s: jest.SpyInstance) => s.mock.calls.map((c: any) => c[0].where.id.in.length);
 
     await run({ remove: many(5001) });
     expect(sizes(writes.deleteMany)).toEqual([5000, 1]);
-    for (const list of ['edited', 'joinEdited'] as const) {
+    for (const list of ['edited', 'joinEdited', 'formulaEdited'] as const) {
       writes.updateMany.mockClear();
       await run({ [list]: many(5001) });
       expect(sizes(writes.updateMany)).toEqual([5000, 1]);

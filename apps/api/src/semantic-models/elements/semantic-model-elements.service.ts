@@ -37,7 +37,12 @@ import { clearTimeFlagsInDocument } from '../agent/utils/time-flag-plan';
 type ReviewStatus = 'needs_review' | 'accepted' | 'rejected';
 
 /** SMQ.16: the regenerated version of an element in the model, held in `proposal`. */
-export type RegenerationProposal = ElementProposal & { source: 'regeneration'; runId?: string | null };
+export type RegenerationProposal = ElementProposal & {
+  source: 'regeneration';
+  runId?: string | null;
+  /** #563: the run's check of a regenerated metric; it becomes the row's check when the version is applied. */
+  check?: { checkStatus: 'passed' | 'inconclusive'; reasonCode: string | null; evidence: Record<string, unknown> };
+};
 
 /** The regenerated version on a row, when it holds one (in the model, `proposal.source` regeneration). */
 export function regenerationProposalOf(row: { inModel: boolean; proposal: unknown }): RegenerationProposal | null {
@@ -64,7 +69,10 @@ export interface BulkCounts {
 
 /** #466: elements in scope that a filtered accept leaves as they are. */
 export interface BulkExcluded {
-  /** Checks failed or inconclusive (relationships and metrics: also not checked). */
+  /**
+   * Checks failed or inconclusive (relationships and metrics: also not
+   * checked). With `includeFailedChecks`, only metrics that do not run (#563).
+   */
   failedChecks: number;
   /** Rejected, or a field or metric that left the model with a rejected dataset. */
   rejected: number;
@@ -89,6 +97,30 @@ function countByKind(rows: { kind: string }[]): BulkCounts {
 function checksAllowAccept(row: { kind: string; checkStatus: string }): boolean {
   if (row.checkStatus === 'passed') return true;
   return row.checkStatus === 'not_checked' && (row.kind === 'dataset' || row.kind === 'field');
+}
+
+/** #563: the warehouse refused this metric's formula, so it cannot go into the model. */
+function metricDoesNotRun(row: { kind: string; checkStatus: string; reasonCode: string | null }): boolean {
+  return row.kind === 'metric' && row.checkStatus === 'failed' && row.reasonCode === 'dry_run_failed';
+}
+
+/**
+ * 409 METRIC_DOES_NOT_RUN when `status` would accept, or put back into the
+ * model, a metric that does not run. Rejecting one, or reopening one that is
+ * in the model, stays possible.
+ */
+function assertMetricsRun(changing: { kind: string; key: string; checkStatus: string; reasonCode: string | null; inModel: boolean }[], status: ReviewStatus): void {
+  if (status === 'rejected') return;
+  const keys = changing.filter((r) => metricDoesNotRun(r) && (status === 'accepted' || !r.inModel)).map((r) => r.key);
+  if (keys.length === 0) return;
+  throw new ConflictException({
+    code: 'METRIC_DOES_NOT_RUN',
+    message:
+      keys.length === 1
+        ? `The metric ${keys[0]} does not run on the data source. Check it again after fixing the formula, or leave it out.`
+        : `${keys.length} metrics do not run on the data source. Check them again after fixing the formulas, or leave them out.`,
+    details: { keys },
+  });
 }
 
 /** `If-Match` value: `3`, `"3"` or `W/"3"`. Undefined when absent; 400 when unreadable. */
@@ -343,6 +375,12 @@ export class SemanticModelElementsService {
       throw new ConflictException({ code: 'NO_PROPOSAL', message: 'The element has no regenerated version to apply or dismiss' });
     }
     const evidence = (row.evidence && typeof row.evidence === 'object' && !Array.isArray(row.evidence) ? row.evidence : {}) as Record<string, unknown>;
+    // #563: only metrics that passed or were inconclusive become a regenerated
+    // version. The row takes that check; an older version without one is not checked.
+    const check =
+      action === 'apply' && row.kind === 'metric'
+        ? (proposal.check ?? { checkStatus: 'not_checked' as const, reasonCode: null, evidence: {} })
+        : null;
     let stored: unknown = null;
     let checked: CheckedOssieDocument | undefined;
     if (action === 'apply') {
@@ -373,7 +411,8 @@ export class SemanticModelElementsService {
         where: { id: row.id },
         data: {
           proposal: Prisma.DbNull,
-          evidence: { ...evidence, regeneration: { status: action === 'apply' ? 'proposal_applied' : 'proposal_dismissed', runId: proposal.runId ?? null } } as Prisma.InputJsonValue,
+          evidence: { ...(check ? check.evidence : evidence), regeneration: { status: action === 'apply' ? 'proposal_applied' : 'proposal_dismissed', runId: proposal.runId ?? null } } as Prisma.InputJsonValue,
+          ...(check ? { checkStatus: check.checkStatus, reasonCode: check.reasonCode } : {}),
           ...(action === 'apply'
             ? {
                 reviewStatus: 'accepted' as const,
@@ -417,10 +456,13 @@ export class SemanticModelElementsService {
     }
     const status: ReviewStatus = body.action === 'accept' ? 'accepted' : 'rejected';
     const { rows, excluded } = await this.bulkTargets(semanticModelId, model.model, body);
-    const counts = countByKind(changingRows(rows, status));
+    const changing = changingRows(rows, status);
+    const counts = countByKind(changing);
     if (body.dryRun) {
       // No write, so no If-Match needed; a stale one still answers 409
       if (expectedVersion !== undefined) this.checkVersion(model.modelVersion, expectedVersion);
+      // Nor are there counts for a request that would be refused (#563)
+      assertMetricsRun(changing, status);
       return { dryRun: true as const, modelVersion: model.modelVersion, counts, excluded };
     }
     const result = await this.decide(semanticModelId, rows, status, expectedVersion, userId, 'bulk', {
@@ -438,7 +480,8 @@ export class SemanticModelElementsService {
    * field or metric that left the model with a rejected dataset; without
    * `includeFailedChecks` it takes only rows with no failed or inconclusive
    * check (relationships and metrics: passed; datasets and fields, which
-   * have no check: passed or not checked).
+   * have no check: passed or not checked). A metric that does not run on the
+   * warehouse is left out either way (#563).
    */
   private async bulkTargets(
     semanticModelId: string,
@@ -478,7 +521,7 @@ export class SemanticModelElementsService {
         excluded.rejected += 1;
         continue;
       }
-      if (!body.includeFailedChecks && !checksAllowAccept(r)) {
+      if (metricDoesNotRun(r) || (!body.includeFailedChecks && !checksAllowAccept(r))) {
         excluded.failedChecks += 1;
         continue;
       }
@@ -515,6 +558,7 @@ export class SemanticModelElementsService {
     if (changing.length === 0) {
       return { changed: 0, modelVersion: model.modelVersion, keys: [] as string[] };
     }
+    assertMetricsRun(changing, status);
 
     const before = model.model;
     let doc: unknown = model.model;

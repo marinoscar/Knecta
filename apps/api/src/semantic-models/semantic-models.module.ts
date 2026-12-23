@@ -13,6 +13,7 @@ import { SemanticModelElementsService } from './elements/semantic-model-elements
 import { SemanticModelInterchangeService } from './interchange/semantic-model-interchange.service';
 import { RelationshipRecheckController } from './elements/relationship-recheck.controller';
 import { RelationshipRecheckService } from './elements/relationship-recheck.service';
+import { MetricRecheckService } from './elements/metric-recheck.service';
 import { SemanticModelRegenerationController } from './regeneration/regeneration.controller';
 import { SemanticModelRegenerationService } from './regeneration/regeneration.service';
 import { SemanticModelDomainsController } from './domains/semantic-model-domains.controller';
@@ -42,6 +43,7 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     SemanticModelElementsService,
     SemanticModelInterchangeService,
     RelationshipRecheckService,
+    MetricRecheckService,
     SemanticModelRegenerationService,
     SemanticModelDomainsService,
     GenerationContextService,

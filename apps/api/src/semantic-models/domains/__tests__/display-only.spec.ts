@@ -45,7 +45,7 @@ describe('domains are display-only (SMQ.19)', () => {
     const rows = extractElements(plain).map((e, i) => ({ id: `r${i}`, kind: e.kind, key: e.key, inModel: true }));
     const a = withDomains(plain);
     expect(planReconcile({ previous: plain, next: a, rows, markEdits: true })).toEqual({
-      create: [], remove: [], rename: [], reinstate: [], edited: [], joinEdited: [],
+      create: [], remove: [], rename: [], reinstate: [], edited: [], joinEdited: [], formulaEdited: [],
     });
     const b = writeDomains(a, [entry('Other')], { orders: { domain: 'Other' } });
     expect(planReconcile({ previous: a, next: b, rows, markEdits: true }).edited).toEqual([]);
