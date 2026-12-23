@@ -2180,6 +2180,11 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `ontology-doctor-full-confirm` | `/ontologies/o-1?section=doctor` (the question before a full examination) | desktop, phone | dark |
 | `ontology-doctor-failed` | `/ontologies/o-1?section=doctor` (the last check-up failed) | desktop, phone | dark |
 | `ontology-doctor-disabled` | `/ontologies/o-1?section=doctor` (the Doctor switched off) | desktop | dark |
+| `ontology-doctor-history` | `/ontologies/o-1?section=doctor&view=history` (the check-ups kept) | desktop, phone | light, dark |
+| `ontology-doctor-past-run` | `/ontologies/o-1?section=doctor&run=dr-past` (a past check-up) | desktop, phone | light, dark |
+| `ontology-doctor-acknowledged` | `/ontologies/o-1?section=doctor` (the Acknowledged group, open) | desktop, phone | light, dark |
+| `ontology-doctor-acknowledge` | `/ontologies/o-1?section=doctor&finding=f-1` (the dialog to acknowledge a finding) | desktop, phone | light, dark |
+| `ontology-doctor-finding-acknowledged` | `/ontologies/o-1?section=doctor&finding=f-2` (a finding that is acknowledged) | desktop, phone | dark |
 | `ontology-doctor-schedule` | `/ontologies/o-1?section=doctor&view=schedule` (Costa Rica time) | desktop, phone | light, dark |
 | `ontology-doctor-schedule-readonly` | `/ontologies/o-1?section=doctor&view=schedule` (a reader, the Doctor switched off) | desktop, phone | dark |
 | `agent-streaming` | `/agent/ch-1` (while an answer is written) | 360 px (`w360`), phone, tablet, 900 px, 1024 px, desktop | light, dark |

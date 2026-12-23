@@ -18,7 +18,7 @@ import {
   pgSettings,
 } from './helpers/doctor-pg.helper';
 
-const DB = 'od_570_doctor_tables';
+const DB = `od_570_doctor_tables_${process.pid}`;
 const MIGRATION = '20261223120000_ontology_doctor';
 const TABLES = [
   'ontology_doctor_acknowledgements',

@@ -39,7 +39,7 @@ import {
 import { bootRealApp, RealApp, seedDatabase, useEnvironment } from './helpers/auth-pg.helper';
 import { hashSemanticModel } from '../src/semantic-models/utils/semantic-model-hash';
 
-const DATABASE = 'od_586_graph_it';
+const DATABASE = `od_586_graph_it_${process.pid}`;
 
 const neo4jEnv = {
   'neo4j.host': process.env.NEO4J_HOST || '127.0.0.1',

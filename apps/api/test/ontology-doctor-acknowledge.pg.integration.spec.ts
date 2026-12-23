@@ -15,10 +15,10 @@ import type { Client } from 'pg';
 import { bootRealApp, seedDatabase, useEnvironment, type RealApp } from './helpers/auth-pg.helper';
 import { createFreshDatabase, describeDoctorPg, dropDatabase, migrateDatabase, openClient, pgSettings } from './helpers/doctor-pg.helper';
 
-const DB = 'od_579_doctor_ack';
+const DB = `od_579_doctor_ack_${process.pid}`;
 const WAREHOUSE_SQL = join(__dirname, '../src/benchmarks/packs/knecta-fixture/schema.sql');
 /** A login that may not read every table. */
-const READER = 'od_579_reader';
+const READER = `od_579_reader_${process.pid}`;
 const MISSING_ID = '00000000-0000-4000-8000-000000000000';
 const UNKNOWN_FINGERPRINT = 'a'.repeat(64);
 const DAY_MS = 24 * 60 * 60 * 1000;

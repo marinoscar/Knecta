@@ -225,7 +225,8 @@ jobs:
 
   # Ontology Doctor (epic #565) on a real PostgreSQL and Neo4j: tables,
   # catalog reads under a restricted login, check-ups and the end-to-end
-  # scenario. Every spec named ontology-doctor*.pg runs here. No provider key.
+  # scenario. Every spec named ontology-doctor*.pg or
+  # ontology-doctor.e2e runs here. No provider key.
   ontology-doctor-e2e:
     name: Ontology Doctor End to End
     needs: changes
@@ -281,8 +282,9 @@ jobs:
         working-directory: apps/api
 
       - name: Run the Ontology Doctor specs
-        # Each spec makes, migrates and drops its own database.
-        run: npx jest --config ./test/jest.config.js -w 1 'ontology-doctor.*\.pg'
+        # Each spec makes, migrates and drops its own database. `e2e` is the
+        # scripted source change (test/ontology-doctor.e2e.spec.ts).
+        run: npx jest --config ./test/jest.config.js -w 1 'ontology-doctor.*\.(pg|e2e)'
         working-directory: apps/api
 
   # Password sign-in, proved end to end (epic #381, AUTH.11): the lifecycle,

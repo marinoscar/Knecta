@@ -28,9 +28,9 @@ import {
 
 const describeDoctorPg = process.env.ONTOLOGY_DOCTOR_IT === '1' ? describe : describe.skip;
 
-const DB = 'od_575_treatments';
+const DB = `od_575_treatments_${process.pid}`;
 /** The part of the login's name that survives any escaping: it must be found nowhere. */
-const MARK = 'od575_lector';
+const MARK = `od575_lector_${process.pid}`;
 const ROLE = `${MARK} "Q"`;
 const QUOTED_ROLE = `"${MARK} ""Q"""`;
 const PASSWORD = 'od-575-reader';

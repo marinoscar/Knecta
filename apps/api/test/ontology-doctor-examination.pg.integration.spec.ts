@@ -21,8 +21,8 @@ import { doctorFixture, metric, VERIFIED_QUERY_IDS } from '../src/ontologies/doc
 import { warehouseOf } from '../src/ontologies/doctor/__tests__/fake-warehouse';
 import { createFreshDatabase, describeDoctorPg, dropDatabase, openClient, pgSettings } from './helpers/doctor-pg.helper';
 
-const DB = 'od_578_doctor_examination';
-const ROLE = 'od_578_examiner';
+const DB = `od_578_doctor_examination_${process.pid}`;
+const ROLE = `od_578_examiner_${process.pid}`;
 const PASSWORD = 'od-578-reader';
 const VALUE = 'Lucía Hernández';
 

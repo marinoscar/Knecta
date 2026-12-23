@@ -23,6 +23,7 @@
 - **Ask** in plain English. Answers stream with charts, evidence and caveats.
 - **Research** bigger questions as a report with findings and evidence.
 - **Trace** every answer to its datasets, joins, filters and time windows.
+- **Keep it healthy**: the [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md) tells you what broke when a source database changes, and how to fix it.
 - **Measure** accuracy, cost and speed with benchmarks inside the product.
 
 ---
@@ -108,6 +109,7 @@ Details: [docs/specs/DATA_AGENT_RESEARCH.md](docs/specs/DATA_AGENT_RESEARCH.md).
 - **Built for large models**: screens load slices, so an ontology can hold thousands of concepts.
 - A draft model is seeded from the semantic model. Only people with write access change it.
 - The Data Agent always uses the business concepts that match a question.
+- **Ontology Doctor:** check-ups on demand, on a schedule or after a change find source changes that broke something, show what they affect and recommend a fix. It changes nothing ([guide](docs/guides/ONTOLOGY-DOCTOR.md)).
 
 Details: [docs/specs/ONTOLOGY.md](docs/specs/ONTOLOGY.md) and [docs/ONTOLOGY-EXPERIENCE.md](docs/ONTOLOGY-EXPERIENCE.md).
 
@@ -284,7 +286,7 @@ cd apps/web && npm test
 **Specs** (`docs/specs/`)
 
 - [Data Agent](docs/specs/DATA_AGENT.md), [Deep research](docs/specs/DATA_AGENT_RESEARCH.md), [Charts](docs/specs/DATA_AGENT_CHARTS.md)
-- [Semantic models](docs/specs/SEMANTIC-MODELS.md), [Ontology](docs/specs/ONTOLOGY.md), [Benchmarks](docs/specs/BENCHMARKS.md), [MCP](docs/specs/MCP.md)
+- [Semantic models](docs/specs/SEMANTIC-MODELS.md), [Ontology](docs/specs/ONTOLOGY.md), [Ontology Doctor](docs/specs/ONTOLOGY-DOCTOR.md), [Benchmarks](docs/specs/BENCHMARKS.md), [MCP](docs/specs/MCP.md)
 - [Database connections](docs/specs/DATABASE-CONNECTIONS.md), [Cloud storage connections](docs/specs/CLOUD-STORAGE-CONNECTIONS.md), [Data import](docs/specs/DATA_IMPORT.md)
 - [LLM providers](docs/specs/LLM-PROVIDERS.md), [Settings](docs/specs/SETTINGS.md), [Notifications](docs/specs/NOTIFICATIONS.md), [Microsoft Entra ID sign-in](docs/specs/AZURE-AD-AUTH.md)
 
@@ -292,7 +294,7 @@ cd apps/web && npm test
 
 - [Development](docs/DEVELOPMENT.md), [Architecture](docs/ARCHITECTURE.md), [API](docs/API.md), [Testing](docs/TESTING.md)
 - [Security architecture](docs/SECURITY-ARCHITECTURE.md), [Password sign-in](docs/guides/PASSWORD-SIGN-IN.md), [Device authorization](docs/DEVICE-AUTH.md), [Service access](docs/SERVICE-ACCESS.md)
-- [AI clients (MCP)](docs/MCP-CLIENTS.md), [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md), [Reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md)
+- [AI clients (MCP)](docs/MCP-CLIENTS.md), [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md), [Reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md), [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md)
 - [Snowflake key pair setup](docs/guides/SNOWFLAKE-KEY-PAIR-SETUP.md), [Databricks OAuth setup](docs/guides/DATABRICKS-OAUTH-M2M-SETUP.md)
 
 **Research** (records of why, not of current behaviour)

@@ -29,8 +29,8 @@ import { RelationshipRecheckService } from '../src/semantic-models/elements/rela
 import { SemanticModelElementsService } from '../src/semantic-models/elements/semantic-model-elements.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 
-const APP_DB = 'knecta_doctor_e2e_remap';
-const WAREHOUSE_DB = 'knecta_doctor_e2e_remap_wh';
+const APP_DB = `knecta_doctor_e2e_remap_${process.pid}`;
+const WAREHOUSE_DB = `knecta_doctor_e2e_remap_wh_${process.pid}`;
 
 const expr = (e: string) => ({ dialects: [{ dialect: 'ANSI_SQL', expression: e }] });
 const field = (name: string, type: string) => {

@@ -15,7 +15,7 @@ import type { Client } from 'pg';
 import { bootRealApp, seedDatabase, useEnvironment, type RealApp } from './helpers/auth-pg.helper';
 import { createFreshDatabase, describeDoctorPg, dropDatabase, migrateDatabase, openClient, pgSettings } from './helpers/doctor-pg.helper';
 
-const DB = 'od_582_doctor_alerts';
+const DB = `od_582_doctor_alerts_${process.pid}`;
 const WAREHOUSE_SQL = join(__dirname, '../src/benchmarks/packs/knecta-fixture/schema.sql');
 const DAY_MS = 24 * 60 * 60 * 1000;
 const T0 = new Date('2027-03-10T08:00:00.000Z');

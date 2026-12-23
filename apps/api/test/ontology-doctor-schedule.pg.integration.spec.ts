@@ -33,7 +33,7 @@ import {
 
 const describeDoctorPg = process.env.ONTOLOGY_DOCTOR_IT === '1' ? describe : describe.skip;
 
-const DB = 'od_581_doctor_schedule';
+const DB = `od_581_doctor_schedule_${process.pid}`;
 const ADMIN = 'ana.hernandez@example.com';
 const FIRST_PASSWORD = 'amber-falcon-river-4471';
 const OWN_PASSWORD = 'copper-lagoon-mesa-9032';
