@@ -1,20 +1,27 @@
 /**
- * A metric inside the Ossie document of a semantic model: find it by its
- * element key and write an edit into a copy. Pure. The API validates and
- * stores the edited document (`PATCH /semantic-models/:id` with `If-Match`).
+ * A metric of a semantic model as its Ossie fragment: find it in the stored
+ * document by its element key, read the values the editor's form shows, and
+ * write one value back. The form and the YAML tab share one fragment (#625),
+ * so a form edit touches only what the person changed. Pure.
  *
  * Keys: `metric_name` (model metric, `semantic_model[0].metrics`) or
- * `dataset::metric_name` (`semantic_model[0].datasets[].metrics`).
+ * `dataset::metric_name` (`semantic_model[0].datasets[].metrics`, older models).
  */
+import type { Fragment } from '../../../services/semanticModelAuthoring';
+import { knectaValue, setKnectaValue } from './datasetDocument';
 
 type Obj = Record<string, any>;
 
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-export interface MetricEdit {
+/** What the form of a metric edits. */
+export interface MetricValues {
   name: string;
+  /** Display name: the Knecta extension value `label`, as the 0.1.1 metric has no key for it. */
+  label: string;
   expression: string;
   description: string;
+  /** The business question: the first of `ai_context.examples`. */
   question: string;
   synonyms: string[];
 }
@@ -42,66 +49,117 @@ export function findMetric(doc: unknown, key: string): Obj | null {
   return isObj(m) ? m : null;
 }
 
-/** The first expression of a metric (ANSI_SQL first, as the API reads it). */
-export function metricExpression(metric: Obj | null): string {
-  const dialects = isObj(metric?.expression) && Array.isArray(metric!.expression.dialects) ? metric!.expression.dialects : [];
-  const d = dialects.find((x: unknown) => isObj(x) && x.dialect === 'ANSI_SQL') ?? dialects[0];
-  return isObj(d) && typeof d.expression === 'string' ? d.expression : '';
+/** The dialect entry the API reads: ANSI_SQL, else the first. -1 when there is none. */
+function dialectIndex(dialects: unknown[]): number {
+  const ansi = dialects.findIndex((x) => isObj(x) && x.dialect === 'ANSI_SQL');
+  return ansi >= 0 ? ansi : dialects.length > 0 ? 0 : -1;
 }
 
-/** The form's starting values for a metric of the document. */
-export function metricEditValues(metric: Obj | null, fallbackName: string): MetricEdit {
-  const ctx = isObj(metric?.ai_context) ? metric!.ai_context : {};
-  const examples = Array.isArray(ctx.examples) ? ctx.examples : [];
+const text = (v: unknown): string => (typeof v === 'string' ? v : '');
+const dialectsOf = (metric: Obj): unknown[] => (isObj(metric.expression) && Array.isArray(metric.expression.dialects) ? metric.expression.dialects : []);
+
+/** What a new metric starts from. */
+export const NEW_METRIC: Fragment = { name: '', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: '' }] } };
+
+/** The form's values. Tolerant: the YAML tab can hold any shape. */
+export function metricValues(metric: Fragment): MetricValues {
+  const ctx: Obj = isObj(metric.ai_context) ? metric.ai_context : {};
+  const dialects = dialectsOf(metric);
+  const d = dialects[dialectIndex(dialects)];
   return {
-    name: typeof metric?.name === 'string' ? metric.name : fallbackName,
-    expression: metricExpression(metric),
-    description: typeof metric?.description === 'string' ? metric.description : '',
-    question: typeof examples[0] === 'string' ? examples[0] : '',
+    name: text(metric.name),
+    label: text(knectaValue(metric, 'label')),
+    expression: isObj(d) ? text(d.expression) : '',
+    description: text(metric.description),
+    question: Array.isArray(ctx.examples) ? text(ctx.examples[0]) : '',
     synonyms: Array.isArray(ctx.synonyms) ? ctx.synonyms.filter((s: unknown): s is string => typeof s === 'string') : [],
   };
 }
 
-/**
- * A copy of the document with the metric changed. The question is the first
- * entry of `ai_context.examples` and the synonyms `ai_context.synonyms`
- * (SMQ.8); a string `ai_context` is kept as its `instructions`. Other
- * properties of the metric stay as they were. Throws when the metric is not
- * in the document.
- */
-export function applyMetricEdit(doc: unknown, key: string, edit: MetricEdit): Obj {
-  const copy = JSON.parse(JSON.stringify(doc)) as Obj;
-  const def = definition(copy);
-  const at = def ? listFor(def, key) : null;
-  const index = at ? at.list.findIndex((x) => isObj(x) && x.name === at.name) : -1;
-  if (!at || index < 0) throw new Error(`Metric ${key} is not in the model`);
-  const metric = at.list[index] as Obj;
-
-  metric.name = edit.name.trim();
-  const dialects = isObj(metric.expression) && Array.isArray(metric.expression.dialects) ? metric.expression.dialects : [];
-  const d = dialects.findIndex((x: unknown) => isObj(x) && x.dialect === 'ANSI_SQL');
-  const target = d >= 0 ? d : 0;
-  if (dialects.length === 0) metric.expression = { dialects: [{ dialect: 'ANSI_SQL', expression: edit.expression }] };
-  else dialects[target] = { ...dialects[target], expression: edit.expression };
-
-  if (edit.description.trim()) metric.description = edit.description;
-  else delete metric.description;
-
-  const ctx: Obj = isObj(metric.ai_context)
-    ? { ...metric.ai_context }
-    : typeof metric.ai_context === 'string' && metric.ai_context.trim()
-      ? { instructions: metric.ai_context }
-      : {};
-  const rest = Array.isArray(ctx.examples) ? ctx.examples.slice(1) : [];
-  const question = edit.question.trim();
-  const examples = question ? [question, ...rest] : rest;
-  if (examples.length > 0) ctx.examples = examples;
-  else delete ctx.examples;
-  const synonyms = edit.synonyms.map((s) => s.trim()).filter(Boolean);
-  if (synonyms.length > 0) ctx.synonyms = synonyms;
-  else delete ctx.synonyms;
+/** Sets one key of `ai_context`, or removes it with undefined. A string `ai_context` is kept as its `instructions`. */
+function setAiContext(metric: Obj, key: string, value: unknown[] | undefined): void {
+  const ctx: Obj = isObj(metric.ai_context) ? metric.ai_context : text(metric.ai_context).trim() ? { instructions: metric.ai_context } : {};
+  if (value && value.length > 0) ctx[key] = value;
+  else delete ctx[key];
   if (Object.keys(ctx).length > 0) metric.ai_context = ctx;
   else delete metric.ai_context;
+}
 
-  return copy;
+/** A copy of the fragment with one value changed, exactly as typed. An empty optional value removes its key. */
+export function withMetricValue<K extends keyof MetricValues>(metric: Fragment, key: K, value: MetricValues[K]): Fragment {
+  const next = JSON.parse(JSON.stringify(metric)) as Obj;
+  switch (key) {
+    case 'name':
+      next.name = value;
+      break;
+    case 'label':
+      setKnectaValue(next, 'label', value === '' ? undefined : value);
+      delete next.label;
+      break;
+    case 'expression': {
+      const dialects = dialectsOf(next);
+      const at = dialectIndex(dialects);
+      if (at < 0) next.expression = { dialects: [{ dialect: 'ANSI_SQL', expression: value }] };
+      else dialects[at] = { ...(dialects[at] as Obj), expression: value };
+      break;
+    }
+    case 'description':
+      if (value === '') delete next.description;
+      else next.description = value;
+      break;
+    case 'question': {
+      const rest = isObj(next.ai_context) && Array.isArray(next.ai_context.examples) ? next.ai_context.examples.slice(1) : [];
+      // An emptied question keeps its place while more examples follow, or the next one would jump into the field
+      setAiContext(next, 'examples', value === '' && rest.length === 0 ? undefined : [value, ...rest]);
+      break;
+    }
+    case 'synonyms':
+      setAiContext(next, 'synonyms', value as string[]);
+      break;
+  }
+  return next;
+}
+
+/** A text value as it is stored: without spaces around it, and without an emptied question. Same object when nothing changes. */
+export function tidyMetricValue(metric: Fragment, key: Exclude<keyof MetricValues, 'synonyms'>): Fragment {
+  const value = metricValues(metric)[key];
+  if (key === 'question' && value.trim() === '') {
+    const examples = isObj(metric.ai_context) && Array.isArray(metric.ai_context.examples) ? metric.ai_context.examples : [];
+    if (examples.length === 0) return metric;
+    const next = JSON.parse(JSON.stringify(metric)) as Obj;
+    setAiContext(next, 'examples', examples.slice(1));
+    return next;
+  }
+  return value === value.trim() ? metric : withMetricValue(metric, key, value.trim());
+}
+
+/** A field a formula can use. */
+export interface FormulaField {
+  dataset: string;
+  field: string;
+  label: string;
+  /** `dataset.field` as written in a formula, quoted where the name needs it. */
+  reference: string;
+}
+
+const identifier = (name: string): string => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `"${name.replace(/"/g, '""')}"`);
+
+/** Every field of the model, dataset by dataset. */
+export function formulaFields(doc: unknown): FormulaField[] {
+  const datasets: unknown = definition(doc)?.datasets;
+  const out: FormulaField[] = [];
+  for (const d of Array.isArray(datasets) ? datasets : []) {
+    if (!isObj(d) || typeof d.name !== 'string') continue;
+    for (const f of Array.isArray(d.fields) ? d.fields : []) {
+      if (!isObj(f) || typeof f.name !== 'string') continue;
+      out.push({ dataset: d.name, field: f.name, label: text(knectaValue(f, 'label')), reference: `${identifier(d.name)}.${identifier(f.name)}` });
+    }
+  }
+  return out;
+}
+
+/** The names of the model's datasets. */
+export function datasetNames(doc: unknown): string[] {
+  const datasets: unknown = definition(doc)?.datasets;
+  return Array.isArray(datasets) ? datasets.flatMap((d) => (isObj(d) && typeof d.name === 'string' ? [d.name] : [])) : [];
 }

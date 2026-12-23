@@ -5,3 +5,4 @@ export { useElementEditor, dumpFragment, type EditorTab, type ElementEditor, typ
 export { useAiAvailable, useAiDraft, type AiDraftState } from './useAiDraft';
 export { runSaveSequence, type SaveOutcome, type SaveSequenceOptions, type WrittenElements } from './saveSequence';
 export { problemsAt, problemLines, refusedResult, relationshipIndex, yamlProblems } from './draftProblems';
+export { MetricEditor, type MetricEditorProps } from './MetricEditor';
