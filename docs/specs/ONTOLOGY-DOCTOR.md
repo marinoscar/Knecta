@@ -74,7 +74,7 @@ A full examination does not change `checked`: it tests the same elements again.
 
 ### Layer note codes
 
-A note is `code` or `code:<count>`, never a sentence or a name. A new note that does not make its layer incomplete must be added to `INFORMATIVE_NOTES` in `verdict.ts`, as it is written; any other note, also a listed one with a count, counts as a gap in the verdict (section 9).
+A note is `code` or `code:<count>`, never a sentence or a name. A new note that does not make its layer incomplete must be added to `INFORMATIVE_NOTES` in `verdict.ts`, as it is written, or to `INFORMATIVE_COUNT` when it has a count; any other note counts as a gap in the verdict (section 9), also `full_results_stale` with a count.
 
 | Note | Layer | Meaning | Makes the layer incomplete |
 |------|-------|---------|----------------------------|
@@ -84,6 +84,7 @@ A note is `code` or `code:<count>`, never a sentence or a name. A new note that 
 | `computed_fields_not_compared:<n>` | semantic_model | Computed fields whose table or a column could not be read | yes |
 | `full_results_stale` | semantic_model | Quick check-up: the model changed since the last full examination, so its results were not kept. They held no known failure | no |
 | `full_results_stale:<n>` | semantic_model | The same, and they held `n` open `breaking` or `degraded` findings that nothing has tested since (section 8) | yes |
+| `stored_checks_not_run:<n>` | semantic_model | Quick check-up: relationships and metrics in the model, not rejected, whose stored check is `not_checked` or that have no element row. A full examination would test them. Left out in a full examination, and while a quick check-up keeps the results of one (section 8) | no |
 | `ontology_building` | business_ontology | The graph is being built; "out of date" is not judged | yes |
 | `build_state_unknown` | business_ontology | No hash of the built model is recorded | yes |
 | `mappings_not_checked:<n>` | business_ontology | The model's datasets cannot be read, so the mappings were not compared | yes |
@@ -143,8 +144,10 @@ A removed column is reported once per dataset and column, also when only a compu
 | `computed_field_unresolved` | as above | field | `count`, `missing`; or `reason` | `edit_field` |
 | `relationship_check_failed` | degraded | relationship | `reason?` | `review_relationship` |
 | `metric_check_failed` | degraded | metric | `reason?` | `edit_metric` |
+| `relationship_check_inconclusive` | inconclusive | relationship | `reason?` | `review_relationship` |
+| `metric_check_inconclusive` | inconclusive | metric | `reason?` | `edit_metric` |
 
-The last two come from a stored failed check on an element that is in the model and not rejected. `relationship_check_failed` is left out when a full examination decided on the relationship: its proof replaces the stored result (section 8). The structural validator runs on a copy of the document.
+The last four come from the stored check of an element that is in the model and not rejected: `failed` gives the first two, `inconclusive` (it ended without a result) the other two. An `inconclusive` check is not reported for an element that already has a finding of this layer. It never counts as a known failure, so a full examination still tests the element; once it did, whatever the result, the `_check_inconclusive` finding is left out (section 8). `relationship_check_failed` is left out when a full examination decided on the relationship: its proof replaces the stored result (section 8). The structural validator runs on a copy of the document.
 
 ### Business ontology
 
@@ -245,7 +248,9 @@ When the hash differs nothing is copied and the semantic model layer has the not
 - Open means not folded and not acknowledged. The acknowledgements are those in force when the check-up runs. The finding is not in the new run, so one that ends later counts from the next check-up on.
 - A failure of an element that is no longer in the model counts, because the element may only have another name. A finding on a verified query that is not active, or was saved since, does not count, as above.
 
-**Stored checks.** A relationship can also have a failed check stored on its element. When a full examination decided on that relationship, only its result counts: `relationship_check_failed` is dropped, in that run and in the quick check-ups that keep its results. A stored check that changed after the examination started counts again, unless the examination found the relationship failing too. When the proof was inconclusive or did not run, the stored check stays.
+**Stored checks.** A relationship can also have a failed check stored on its element. When a full examination decided on that relationship, only its result counts: `relationship_check_failed` is dropped, in that run and in the quick check-ups that keep its results. A stored check that changed after the examination started counts again, unless the examination found the relationship failing too. When the proof was inconclusive or did not run, the stored check stays. `metric_check_failed` always stays.
+
+A stored check without a result (`relationship_check_inconclusive`, `metric_check_inconclusive`) gives way to any result of a proof or a dry run, also an inconclusive one, so that there is one finding per element. It stays for an element that the examination did not reach (a limit, the time, a lost connection). A check stored after the examination started counts again only where the examination found nothing on the element.
 
 ## 9. Verdict and counts
 
