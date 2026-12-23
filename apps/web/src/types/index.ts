@@ -203,6 +203,7 @@ export interface SemanticModelDomainsSettings {
 
 export interface SemanticModelSystemSettings {
   domains?: SemanticModelDomainsSettings;
+  describe?: { columnsPerCall: number };
   [key: string]: unknown;
 }
 
@@ -495,6 +496,8 @@ export interface SemanticModelRun {
   databaseName: string;
   selectedSchemas: string[];
   selectedTables: string[];
+  /** The tables of the run, over any number of connections (#638); null or absent on an older run and on a regeneration. */
+  selection?: TableReference[] | null;
   name: string | null;
   instructions: string | null;
   status: RunStatus;
@@ -516,12 +519,18 @@ export interface RunProgress {
   message: string;
 }
 
-export interface CreateRunPayload {
+/** A table of any connection, its names as the catalog gives them (they may hold dots). */
+export interface TableReference {
   connectionId: string;
-  databaseName: string;
-  selectedSchemas: string[];
-  selectedTables: string[];
+  database: string;
+  schema: string;
+  table: string;
+}
+
+export interface CreateRunPayload {
   name: string;
+  /** 1 to 2,000 tables of at most 20 connections. */
+  selection: TableReference[];
   instructions?: string;
   dataImportId?: string;
 }
