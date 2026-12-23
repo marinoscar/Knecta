@@ -18,8 +18,8 @@
  *
  * Nothing is guessed silently: an expression or a statement that cannot be
  * read, and a column that cannot be tied to one table, go to `unresolved`.
- * Reasons and references hold codes and names, never an expression, SQL or a
- * literal.
+ * A reason is a code and a reference holds names, never an expression, SQL or
+ * a literal.
  */
 import { Parser } from 'node-sql-parser';
 import { analyzeSql, SQL_PARSER_GRAMMARS, tableKey, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
@@ -54,7 +54,11 @@ export interface UnresolvedDependency {
   kind: 'metric' | 'computed_field' | 'verified_query';
   /** Element key of the metric or field, or the verified query's id. */
   key: string;
-  /** `code` or `code: explanation`; names at most, never an expression, SQL or a literal. */
+  /**
+   * A code only: `parse_error`, `unsupported_dialect`, `unattributed_column`, ...
+   * It is copied into finding evidence, and a parser message or an identifier
+   * read from the text could quote the expression or the SQL.
+   */
   reason: string;
 }
 
@@ -84,6 +88,8 @@ export interface VerifiedQueryTable {
   catalogKey: string | null;
   schema: string | null;
   table: string;
+  /** Databases the SQL names before the schema, in lower case; absent when it names none. `catalogKey` does not hold them. */
+  databases?: string[];
   /** Datasets on the table; empty when it is not in the model. */
   datasets: string[];
 }
@@ -93,6 +99,12 @@ export interface VerifiedQueryColumn extends VerifiedQueryTable {
   column: string;
   /** False when no field and no key of the table's datasets has the column. */
   inModel: boolean;
+  /**
+   * Set when the SQL names the column with the table or its alias. An
+   * unqualified name may belong to another table of the query, for example one
+   * around the subquery that uses it.
+   */
+  qualified?: true;
 }
 
 export interface VerifiedQueryReferences {
@@ -280,13 +292,13 @@ function partsOf(ast: MetricAst): ExpressionParts {
  * metric parser reads one inside an aggregate; what it does not cover (for
  * example `EXTRACT(YEAR FROM x)`) is read by the SQL parser.
  */
-function computedParts(expression: string, dialect: SqlDialect | null): ExpressionParts | { error: string } {
+function computedParts(expression: string, dialect: SqlDialect | null): ExpressionParts | null {
   const parsed = tryParseMetricExpression(`MIN((${expression}))`);
   if (!('error' in parsed)) return partsOf(parsed.ast);
   const ast = parseStatement(`SELECT ${expression} FROM doctor_dataset`, dialect);
-  if (!ast) return { error: parsed.error };
+  if (!ast) return null;
   const { selects } = readSelects(ast, dialect, () => false);
-  if (selects.length !== 1 || selects[0].sources.length !== 1) return { error: 'subquery_not_allowed' };
+  if (selects.length !== 1 || selects[0].sources.length !== 1) return null;
   return selects[0].refs.map((r) => (r.qualifier ? [r.qualifier, r.name] : [r.name]));
 }
 
@@ -307,12 +319,22 @@ interface SelectRef {
   name: string;
 }
 
+/** What a CTE or subquery outputs. */
+interface Outputs {
+  /** Lower-case names of its explicit outputs, those under its stars included. */
+  names: Set<string>;
+  /** `tableKey` of the base tables whose columns a star passes on. */
+  tables: Set<string>;
+  /** A star passes on a source whose columns cannot be listed. */
+  unknown: boolean;
+}
+
 interface SelectSource {
   /** `tableKey` of a base table; null for a CTE, a subquery or a table function. */
   table: string | null;
   qualifiers: string[];
-  /** Lower-case output names of a derived source; null when they cannot be listed. */
-  outputs: Set<string> | null;
+  /** Of a derived source; null when they cannot be listed. */
+  outputs: Outputs | null;
 }
 
 interface SelectScope {
@@ -320,6 +342,16 @@ interface SelectScope {
   sources: SelectSource[];
   /** Real column references of this select, not of its subqueries. */
   refs: SelectRef[];
+}
+
+interface SelectsRead {
+  selects: SelectScope[];
+  /** Databases written before the schema, per lower-case `tableKey`. */
+  databases: Map<string, Set<string>>;
+  /** Lower-case names of CTEs that read themselves: such a name is no table. */
+  recursive: Set<string>;
+  /** Whether the columns of a table get other names (`t AS o(a, b)`, PIVOT). */
+  reshaped: boolean;
 }
 
 let sqlParser: Parser | null = null;
@@ -367,49 +399,64 @@ function readSelects(
   root: Obj,
   dialect: SqlDialect | null,
   isKnown: (tables: string[], column: string) => boolean,
-): { selects: SelectScope[] } {
+): SelectsRead {
   const selects: SelectScope[] = [];
+  const databases = new Map<string, Set<string>>();
+  const recursive = new Set<string>();
+  let reshaped = false;
   const lateral = dialect !== null && LATERAL_ALIASES.has(dialect);
 
   /** Reads a select and its set operations; returns the output names. */
-  const statement = (ast: Obj, parent: SelectScope | null, ctes: Map<string, Set<string> | null>): Set<string> | null => {
+  const statement = (ast: Obj, parent: SelectScope | null, ctes: Map<string, Outputs | null>): Outputs => {
     const chain: Obj[] = [];
     for (let s: unknown = ast; isObj(s) && s.type === 'select'; s = s._next) chain.push(s);
     // ORDER BY of a set operation names the outputs of its first select
-    const outputs = outputNames(chain[0]);
+    const { names } = explicitOutputs(chain[0]);
     // CTEs belong to the first select and hold for the whole chain
     const scopeCtes = new Map(ctes);
     for (const cte of objects(Array.isArray(chain[0].with) ? chain[0].with : chain[0].with?.value)) {
       const name = ident(cte.name);
       const body = isObj(cte.stmt) ? (subselect(cte.stmt) ?? subselect(cte)) : subselect(cte);
       if (!name || !body) continue;
-      const own = statement(body, null, scopeCtes);
-      const renamed = strings((Array.isArray(cte.columns) ? cte.columns : []).map(ident));
-      scopeCtes.set(lc(name), renamed.length > 0 ? new Set(renamed.map(lc)) : own);
+      const renamed = strings((Array.isArray(cte.columns) ? cte.columns : []).map((c: unknown) => ident(isObj(c) && c.column ? c.column : c)));
+      const outputsOf = (own: Outputs): Outputs =>
+        renamed.length > 0 ? { names: new Set(renamed.map(lc)), tables: new Set(), unknown: false } : own;
+      if (cte.recursive || readsItself(body, name)) {
+        recursive.add(lc(name));
+        scopeCtes.set(lc(name), outputsOf(outputsWith([body], [])));
+      }
+      scopeCtes.set(lc(name), outputsOf(statement(body, null, scopeCtes)));
     }
-    chain.forEach((s) => select(s, parent, scopeCtes, chain.length > 1 ? outputs : null));
-    return outputs;
+    return outputsWith(chain, chain.map((s) => select(s, parent, scopeCtes, chain.length > 1 ? names : null)));
   };
 
-  const select = (ast: Obj, parent: SelectScope | null, ctes: Map<string, Set<string> | null>, chainOutputs: Set<string> | null): void => {
+  const select = (ast: Obj, parent: SelectScope | null, ctes: Map<string, Outputs | null>, chainOutputs: Set<string> | null): SelectScope => {
     const scope: SelectScope = { parent, sources: [], refs: [] };
     selects.push(scope);
 
     const from = objects(Array.isArray(ast.from) ? ast.from : [ast.from]);
     const loose: unknown[] = [];
     for (const item of from) {
-      const alias = ident(item.as);
+      // `t AS o(a, b)` is read as one alias; its columns have other names than those of the table
+      const [alias = null, renamed = null] = (ident(item.as) ?? '').split('(').map((part) => part.trim() || null);
       const sub = subselect(item);
       const table = sub ? null : ident(item.table);
       if (sub) {
-        scope.sources.push({ table: null, qualifiers: alias ? [lc(alias)] : [], outputs: statement(sub, scope, ctes) });
+        // Only a lateral subquery sees the sources beside it
+        const outputs = statement(sub, item.prefix === 'lateral' ? scope : parent, ctes);
+        scope.sources.push({ table: null, qualifiers: alias ? [lc(alias)] : [], outputs: renamed ? null : outputs });
       } else if (table) {
         const schema = ident(item.schema) ?? ident(item.db);
         const isCte = !schema && ctes.has(lc(table));
+        const key = tableKey({ name: table, schema });
+        const database = ident(item.schema) ? ident(item.db) : null;
+        if (database) databases.set(lc(key), (databases.get(lc(key)) ?? new Set()).add(lc(database)));
+        const isReshaped = !isCte && (renamed !== null || isObj(item.operator));
+        if (isReshaped) reshaped = true;
         scope.sources.push({
-          table: isCte ? null : tableKey({ name: table, schema }),
+          table: isCte || isReshaped ? null : key,
           qualifiers: [...(alias ? [lc(alias)] : []), lc(table)],
-          outputs: isCte ? (ctes.get(lc(table)) ?? null) : null,
+          outputs: isCte && !renamed ? (ctes.get(lc(table)) ?? null) : null,
         });
       } else {
         scope.sources.push({ table: null, qualifiers: alias ? [lc(alias)] : [], outputs: null });
@@ -435,7 +482,8 @@ function readSelects(
         if (!name || name === '*') return;
         const qualifier = ident(n.table);
         if (!qualifier && isAlias(lc(name))) return;
-        if (!qualifier && BARE_FUNCTIONS.has(lc(name)) && !isKnown(tables, lc(name))) return;
+        // `COUNT(o)` names a row of the table `o`, not a column
+        if (!qualifier && (BARE_FUNCTIONS.has(lc(name)) || sourceOf(scope, name)) && !isKnown(tables, lc(name))) return;
         scope.refs.push({ qualifier, name });
         return;
       }
@@ -462,10 +510,21 @@ function readSelects(
     walk(ast.qualify, ifNotColumn);
     walk(ast.window, never);
     walk(ast.orderby, (name) => aliases.has(name) || (chainOutputs?.has(name) ?? false));
+    return scope;
   };
 
   statement(root, null, new Map());
-  return { selects };
+  return { selects, databases, recursive, reshaped };
+}
+
+/** A CTE whose later set operands read its own name: recursion that some engines take without the keyword. */
+function readsItself(body: Obj, name: string): boolean {
+  for (let s: unknown = body._next; isObj(s); s = s._next) {
+    for (const item of objects(Array.isArray(s.from) ? s.from : [s.from])) {
+      if (!ident(item.schema) && !ident(item.db) && lc(ident(item.table) ?? '') === lc(name)) return true;
+    }
+  }
+  return false;
 }
 
 function isDatePart(n: unknown): boolean {
@@ -473,17 +532,43 @@ function isDatePart(n: unknown): boolean {
   return DATE_PARTS.has(lc(ident(n.column) ?? ''));
 }
 
-/** Lower-case output names of a select; null when a star hides them. */
-function outputNames(ast: Obj): Set<string> | null {
-  if (!Array.isArray(ast.columns)) return null;
-  const out = new Set<string>();
+/** The lower-case output names a select writes out, and the qualifiers of its stars (null for a bare `*`). */
+function explicitOutputs(ast: Obj): { names: Set<string>; stars: (string | null)[] } {
+  const names = new Set<string>();
+  const stars: (string | null)[] = Array.isArray(ast.columns) ? [] : [null];
   for (const item of objects(ast.columns)) {
     const expr: unknown = item.expr ?? item;
     const column = isObj(expr) && expr.type === 'column_ref' ? ident(expr.column) : null;
-    if (column === '*') return null;
+    if (column === '*') {
+      stars.push(isObj(expr) ? ident(expr.table) : null);
+      continue;
+    }
     const name = ident(item.as) ?? column;
-    if (name) out.add(lc(name));
+    if (name) names.add(lc(name));
   }
+  return { names, stars };
+}
+
+/** The outputs of a select and its set operations: the names of the first one, and what the stars of each pass on. */
+function outputsWith(chain: Obj[], scopes: SelectScope[]): Outputs {
+  const out: Outputs = { names: new Set(), tables: new Set(), unknown: false };
+  chain.forEach((ast, i) => {
+    const { names, stars } = explicitOutputs(ast);
+    if (i === 0) names.forEach((n) => out.names.add(n));
+    for (const star of stars) {
+      const sources = (scopes[i]?.sources ?? []).filter((src) => !star || src.qualifiers.includes(lc(star)));
+      if (sources.length === 0) out.unknown = true;
+      for (const src of sources) {
+        if (src.table) out.tables.add(src.table);
+        else if (!src.outputs) out.unknown = true;
+        else {
+          if (i === 0) src.outputs.names.forEach((n) => out.names.add(n));
+          src.outputs.tables.forEach((t) => out.tables.add(t));
+          out.unknown ||= src.outputs.unknown;
+        }
+      }
+    }
+  });
   return out;
 }
 
@@ -566,17 +651,21 @@ export function buildDependencyIndex(input: DependencyInput): DependencyIndex {
   const tables = new TableMap(datasets, byName);
   const knowsName = (ds: DatasetEntry, name: string) => ds.physical.has(lc(name)) || ds.fields.get(name) !== undefined;
 
-  /** The dataset and name a dotted reference means; null when no dataset, or more than one table, matches. */
-  const resolveParts = (parts: string[], own: DatasetEntry | null): DatasetReference | null => {
+  /** The datasets and the name a dotted reference means (several datasets may share a table); [] when no dataset, or more than one table, matches. */
+  const resolveParts = (parts: string[], own: DatasetEntry | null): DatasetReference[] => {
     const name = parts[parts.length - 1];
-    if (parts.length === 1) return own ? { dataset: own, name } : null;
+    if (parts.length === 1) return own ? [{ dataset: own, name }] : [];
     const qualifier = parts[parts.length - 2];
     const schema = parts.length > 2 ? parts[parts.length - 3] : null;
     const byDataset = schema ? undefined : byName.get(qualifier);
-    if (byDataset) return { dataset: byDataset, name };
-    const onTable = tables.find(qualifier, schema);
-    if (!onTable?.length) return null;
-    return { dataset: own && onTable.includes(own) ? own : onTable[0], name };
+    if (byDataset) return [{ dataset: byDataset, name }];
+    const onTable = tables.find(qualifier, schema) ?? [];
+    return (own && onTable.includes(own) ? [own] : onTable).map((dataset) => ({ dataset, name }));
+  };
+  /** The datasets to name as the reference: those that have the column, else all. */
+  const reported = (refs: DatasetReference[]): DatasetReference[] => {
+    const having = refs.filter((r) => knowsName(r.dataset, r.name));
+    return having.length > 0 ? having : refs;
   };
 
   // Computed fields: a name is a source column, or another field when only a field has it
@@ -585,26 +674,26 @@ export function buildDependencyIndex(input: DependencyInput): DependencyIndex {
     for (const field of ds.fieldList) {
       if (field.column !== null) continue;
       const parts = computedParts(firstExpression(field.fragment.expression), input.dialect);
-      if ('error' in parts) {
-        unresolved.push({ kind: 'computed_field', key: field.key, reason: `parse_error: ${parts.error}` });
+      if (!parts) {
+        unresolved.push({ kind: 'computed_field', key: field.key, reason: 'parse_error' });
         continue;
       }
       const refs = new ReferenceList();
       for (const p of parts) {
-        const at = resolveParts(p, ds);
-        if (!at) {
-          refs.miss(p);
-          continue;
-        }
-        const other = at.dataset.fields.get(at.name);
-        const known = at.dataset.physical.has(lc(at.name));
-        if (!known && p.length === 1 && BARE_FUNCTIONS.has(lc(at.name)) && !other) continue;
-        if (other && other !== field && !known) {
-          refs.field(at.dataset, other);
-          other.node.out.add(field.node);
-        } else {
-          refs.column(at.dataset, at.name, known);
-          columnNode(at.dataset, at.name).out.add(field.node);
+        const ats = resolveParts(p, ds);
+        if (ats.length === 0) refs.miss(p);
+        const toReport = reported(ats);
+        for (const at of ats) {
+          const other = at.dataset.fields.get(at.name);
+          const known = at.dataset.physical.has(lc(at.name));
+          if (!known && p.length === 1 && BARE_FUNCTIONS.has(lc(at.name)) && !other) continue;
+          if (other && other !== field && !known) {
+            refs.field(at.dataset, other);
+            other.node.out.add(field.node);
+          } else {
+            if (toReport.includes(at)) refs.column(at.dataset, at.name, known);
+            columnNode(at.dataset, at.name).out.add(field.node);
+          }
         }
       }
       if (!computedRefs.has(field.key)) computedRefs.set(field.key, refs.done());
@@ -632,30 +721,35 @@ export function buildDependencyIndex(input: DependencyInput): DependencyIndex {
 
   // Metrics of the model and metrics declared on a dataset
   const metricRefs = new Map<string, ExpressionReferences>();
+  const metricDataset = new Map<string, string>();
   const addMetric = (m: Obj, own: DatasetEntry | null): void => {
     const key = metricKey(m.name, own?.name);
     const target = node('metrics', { kind: 'metric', key, name: m.name });
-    own?.node.out.add(target);
+    if (own) {
+      own.node.out.add(target);
+      metricDataset.set(key, own.name);
+    }
     const parsed = tryParseMetricExpression(firstExpression(m.expression));
     if ('error' in parsed) {
-      unresolved.push({ kind: 'metric', key, reason: `parse_error: ${parsed.error}` });
+      unresolved.push({ kind: 'metric', key, reason: 'parse_error' });
       return;
     }
     const refs = new ReferenceList();
     for (const p of partsOf(parsed.ast)) {
-      const at = resolveParts(p, own);
-      if (!at) {
-        if (p.length > 1 || !BARE_FUNCTIONS.has(lc(p[0]))) refs.miss(p);
-        continue;
+      const ats = resolveParts(p, own);
+      if (ats.length === 0 && (p.length > 1 || !BARE_FUNCTIONS.has(lc(p[0])))) refs.miss(p);
+      const toReport = reported(ats);
+      for (const at of ats) {
+        const known = at.dataset.physical.has(lc(at.name));
+        const field = at.dataset.fields.get(at.name);
+        if (p.length === 1 && !known && !field && BARE_FUNCTIONS.has(lc(p[0]))) continue;
+        linkName(at.dataset, at.name, target);
+        pushTo(elementRefs, `metric:${key}`, at);
+        if (!toReport.includes(at)) continue;
+        if (field) refs.field(at.dataset, field);
+        if (known || !field) refs.column(at.dataset, at.name, known);
+        if (!known && !field) refs.miss([at.dataset.name, at.name]);
       }
-      const known = at.dataset.physical.has(lc(at.name));
-      const field = at.dataset.fields.get(at.name);
-      if (p.length === 1 && !known && !field && BARE_FUNCTIONS.has(lc(p[0]))) continue;
-      linkName(at.dataset, at.name, target);
-      pushTo(elementRefs, `metric:${key}`, at);
-      if (field) refs.field(at.dataset, field);
-      if (known || !field) refs.column(at.dataset, at.name, known);
-      if (!known && !field) refs.miss([at.dataset.name, at.name]);
     }
     if (!metricRefs.has(key)) metricRefs.set(key, refs.done());
   };
@@ -757,6 +851,9 @@ export function buildDependencyIndex(input: DependencyInput): DependencyIndex {
         case 'relationship':
         case 'metric': {
           const refs = elementRefs.get(`${subject.kind}:${subject.key}`) ?? [];
+          // A dataset's metric that names no column, for example COUNT(*)
+          const own = subject.kind === 'metric' ? metricDataset.get(subject.key) : undefined;
+          if (refs.length === 0 && own) return conceptsOfDataset(own);
           return sorted(
             refs.flatMap((r) => conceptsOfName(r.dataset.name, r.name, r.dataset.fields.get(r.name) ? 'field' : 'column')),
           );
@@ -805,11 +902,11 @@ function readVerifiedQuery(
   tables: TableMap,
   knowsName: (ds: DatasetEntry, name: string) => boolean,
 ): { error: string } | { references: VerifiedQueryReferences; problems: string[] } {
-  if (!dialect) return { error: 'unsupported_dialect: the SQL parser does not support this database' };
+  if (!dialect) return { error: 'unsupported_dialect' };
   const analysis = analyzeSql(sql, dialect);
-  if (!analysis.parsed) return { error: analysis.reason };
+  if (!analysis.parsed) return { error: analysis.reason.split(':')[0] };
   const ast = parseStatement(sql, dialect);
-  if (!ast) return { error: 'parse_error: the SQL parser could not read the statement' };
+  if (!ast) return { error: 'parse_error' };
 
   interface QueryTable {
     schema: string | null;
@@ -823,42 +920,66 @@ function readVerifiedQuery(
     const key = lc(tableKey(t));
     if (byKey.has(key)) continue;
     const found = tables.find(t.name, t.schema);
-    if (found === null) problems.add(`ambiguous_table: more than one table of the model matches ${tableKey(t)}`);
+    if (found === null) problems.add('ambiguous_table');
     byKey.set(key, { schema: t.schema, table: t.name, datasets: found ?? [], columns: new Map() });
   }
   const knows = (t: QueryTable | undefined, column: string) => t?.datasets.some((d) => knowsName(d, column)) ?? false;
-  const { selects } = readSelects(ast, dialect, (keys, column) => keys.some((k) => knows(byKey.get(lc(k)), column)));
+  const { selects, databases, recursive, reshaped } = readSelects(ast, dialect, (keys, column) =>
+    keys.some((k) => knows(byKey.get(lc(k)), column)),
+  );
+  // `analyzeSql` lists a CTE that reads itself as a table
+  for (const name of recursive) byKey.delete(name);
+  if (reshaped) problems.add('renamed_columns');
 
   // Which names each table is really asked for: `analyzeSql` also reports aliases and date parts
   const asked = new Map<string, Set<string>>();
+  const qualified = new Set<string>();
   const throughStar = new Set<string>();
   const ask = (table: string, column: string) => {
     const key = lc(table);
     if (!asked.has(key)) asked.set(key, new Set());
     asked.get(key)!.add(lc(column));
   };
-  for (const s of selects) {
-    for (const r of s.refs) {
-      const own = r.qualifier ? sourceOf(s, r.qualifier) : null;
-      for (const src of r.qualifier ? (own ? [own] : []) : s.sources) {
-        if (src.table) ask(src.table, r.name);
-        // `SELECT *` below: the column belongs to a table that is not named beside it
-        else if (src.outputs === null) throughStar.add(lc(r.name));
-      }
-    }
-  }
   const add = (key: string | null, column: string): void => {
     const t = key ? byKey.get(lc(key)) : undefined;
     if (t && !t.columns.has(lc(column))) t.columns.set(lc(column), column);
   };
-  for (const c of analysis.columns) {
-    const name = lc(c.column);
-    if (c.table && (asked.get(lc(c.table))?.has(name) || throughStar.has(name))) add(c.table, c.column);
+  /** Ties a name to the tables a star takes it from; false when neither an explicit output nor a table is known to have it. */
+  const readThrough = (outputs: Outputs, name: string): boolean => {
+    if (outputs.names.has(lc(name))) return true;
+    const from = [...outputs.tables].filter((t) => knows(byKey.get(lc(t)), name));
+    from.forEach((t) => add(t, name));
+    return from.length > 0;
+  };
+  for (const s of selects) {
+    for (const r of s.refs) {
+      const own = r.qualifier ? sourceOf(s, r.qualifier) : null;
+      if (own?.outputs && !readThrough(own.outputs, r.name)) problems.add('unattributed_column');
+      if (own?.table) qualified.add(`${lc(own.table)}\u0000${lc(r.name)}`);
+      const only = !r.qualifier && s.parent && s.sources.length === 1 ? s.sources[0].table : null;
+      if (only && !knows(byKey.get(lc(only)), r.name)) {
+        // The table of a subquery is not known to have the column: it may belong to the query around it
+        const outer = ownerOf(s.parent!, r.name, (key) => knows(byKey.get(lc(key)), r.name), () => false);
+        if (outer === null) problems.add('unattributed_column');
+        else if (outer !== 'covered') add(outer, r.name);
+        continue;
+      }
+      for (const src of r.qualifier ? (own ? [own] : []) : s.sources) {
+        if (src.table) ask(src.table, r.name);
+        else if (!src.outputs?.names.has(lc(r.name))) throughStar.add(lc(r.name));
+      }
+    }
   }
+  const isAsked = (table: string, column: string) => asked.get(lc(table))?.has(lc(column)) ?? false;
+  for (const c of analysis.columns) if (c.table && isAsked(c.table, c.column)) add(c.table, c.column);
+  /** A join side traced through a star may be computed beside it: it is the table's only when the model has it there. */
+  const addTraced = (table: string, column: string): void => {
+    if (isAsked(table, column) || !throughStar.has(lc(column)) || knows(byKey.get(lc(table)), column)) add(table, column);
+  };
   for (const j of analysis.joins) {
     for (const on of j.on) {
-      add(j.left, on.leftColumn);
-      add(j.right, on.rightColumn);
+      addTraced(j.left, on.leftColumn);
+      addTraced(j.right, on.rightColumn);
     }
   }
 
@@ -867,43 +988,47 @@ function readVerifiedQuery(
     for (const r of s.refs) {
       if (r.qualifier) {
         // A column of a CTE or subquery is covered by the select that computes it
-        if (!sourceOf(s, r.qualifier)) problems.add(`unattributed_column: ${r.name}`);
+        if (!sourceOf(s, r.qualifier)) problems.add('unattributed_column');
         continue;
       }
       if (s.sources.length === 1) {
         const only = s.sources[0];
-        // One base table: `analyzeSql` has it. One derived source that lists its outputs: covered below it
-        if (only.table || only.outputs?.has(lc(r.name))) continue;
-        // Read through a star, which `analyzeSql` traced to its table
-        if ([...byKey.values()].some((t) => t.columns.has(lc(r.name)))) continue;
+        // One base table: `analyzeSql` has it
+        if (only.table || (only.outputs && readThrough(only.outputs, r.name))) continue;
       }
       const owner = ownerOf(s, r.name, (key) => knows(byKey.get(lc(key)), r.name), (key) => byKey.get(lc(key))?.columns.has(lc(r.name)) ?? false);
       if (owner === 'covered') continue;
-      if (owner === null) problems.add(`unattributed_column: ${r.name}`);
+      if (owner === null) problems.add('unattributed_column');
       else add(owner, r.name);
     }
   }
 
   const all = [...byKey.entries()]
     .sort((a, b) => byText(a[0], b[0]))
-    .map(([, t]) => {
+    .map(([key, t]) => {
       const source = t.schema ? `${t.schema}.${t.table}` : t.datasets[0]?.source;
       const reference: VerifiedQueryTable = {
         catalogKey: schemaTableOf(source) || null,
         schema: t.schema,
         table: t.table,
+        ...(databases.has(key) ? { databases: sorted(databases.get(key)!) } : {}),
         datasets: sorted(t.datasets.map((d) => d.name)),
       };
-      return { t, reference };
+      return { key, t, reference };
     });
   return {
     problems: sorted(problems),
     references: {
       tables: all.map(({ reference }) => reference),
-      columns: all.flatMap(({ t, reference }) =>
+      columns: all.flatMap(({ key, t, reference }) =>
         [...t.columns.entries()]
           .sort((a, b) => byText(a[0], b[0]))
-          .map(([, column]) => ({ ...reference, column, inModel: knows(t, column) })),
+          .map(([name, column]) => ({
+            ...reference,
+            column,
+            inModel: knows(t, column),
+            ...(qualified.has(`${key}\u0000${name}`) ? { qualified: true as const } : {}),
+          })),
       ),
       complete: problems.size === 0,
     },
@@ -932,14 +1057,27 @@ function ownerOf(
   listed: (table: string) => boolean,
 ): string | 'covered' | null {
   for (let s: SelectScope | null = scope; s; s = s.parent) {
-    const candidates = [...new Set(s.sources.flatMap((src) => (src.table && knows(src.table) ? [src.table] : [])))];
-    const derived = s.sources.filter((src) => !src.table);
-    const output = derived.some((src) => src.outputs?.has(lc(name)));
-    const hidden = derived.some((src) => src.outputs === null);
-    if (candidates.length > 0 && candidates.every(listed)) return 'covered';
-    if (candidates.length === 1 && !output && !hidden) return candidates[0];
-    if (candidates.length === 0 && output) return 'covered';
-    if (candidates.length > 0 || hidden) return null;
+    const candidates = new Set<string>();
+    let output = false;
+    let opaque = false;
+    let open = false;
+    for (const src of s.sources) {
+      if (src.table) {
+        if (knows(src.table)) candidates.add(src.table);
+      } else if (src.outputs?.names.has(lc(name))) {
+        output = true;
+      } else {
+        const tables = [...(src.outputs?.tables ?? [])];
+        tables.filter(knows).forEach((t) => candidates.add(t));
+        opaque ||= src.outputs?.unknown ?? true;
+        open ||= tables.length > 0;
+      }
+    }
+    const [first] = candidates;
+    if (first && [...candidates].every(listed)) return 'covered';
+    if (candidates.size === 1 && !output && !opaque) return first;
+    if (!first && output) return 'covered';
+    if (first || opaque || open) return null;
   }
   return null;
 }
