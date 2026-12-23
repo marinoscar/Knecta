@@ -34,6 +34,14 @@ export function describeAttention(item: HomeAttentionItem): AttentionView {
         detail: `${item.entityName ?? 'A semantic model'}${when ? `, ${when}` : ''}. See the error and retry.`,
         to: item.entityId ? `/semantic-models/${item.entityId}` : '/semantic-models',
       };
+    case 'ontology_needs_treatment': {
+      const n = item.count ?? 0;
+      return {
+        title: `${name} needs treatment`,
+        detail: `${n > 0 ? `${n} breaking ${n === 1 ? 'change' : 'changes'}` : 'Breaking changes'} in the source. Open the Doctor.`,
+        to: item.entityId ? `/ontologies/${item.entityId}?section=doctor` : '/ontologies',
+      };
+    }
     case 'ontology_failed':
       return {
         title: `${name} failed to build`,
