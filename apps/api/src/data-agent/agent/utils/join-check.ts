@@ -3,6 +3,7 @@ import type { JoinTreeEdge } from '../../../ontologies/join-paths/join-path-reso
 import { stepDatasetScope } from '../nodes/grounding.node';
 import { analyzeSql, datasetOfTable, tableKey } from '../sql/sql-analysis';
 import type { DatasetTableRef, SqlAnalysis, SqlDialect } from '../sql/sql-analysis';
+import { neutraliseStepRefs } from '../sql/step-values';
 
 export { datasetOfTable };
 export type { DatasetTableRef };
@@ -58,7 +59,8 @@ export function checkQueryJoinsDetailed(spec: QuerySpec, step: GroundedStep | un
   if (!sql.dialect) {
     return { stepId: spec.stepId, violations: declared, source: 'declared', reason: 'unsupported_dialect: the SQL parser does not support this database' };
   }
-  const analysis = analyzeSql(spec.fullSql ?? '', sql.dialect);
+  // A reference to an earlier step is a value (#558): it must not make the statement unreadable
+  const analysis = analyzeSql(neutraliseStepRefs(spec.fullSql ?? '', sql.dialect), sql.dialect);
   if (!analysis.parsed) return { stepId: spec.stepId, violations: declared, source: 'declared', reason: analysis.reason };
   const parsed = parsedJoinViolations(analysis, step, sql.datasets, spec);
   return {

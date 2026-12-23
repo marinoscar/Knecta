@@ -49,6 +49,8 @@ export interface EmptyResultProbeOptions {
   databaseType: string;
   /** The SQL that ran and returned nothing. */
   sql: string;
+  /** Literals code filled into `sql` from earlier steps (#558). */
+  filledLiterals?: ReadonlySet<string>;
   maxFilters: number;
   /** `dataAgent.valueIndex.denyPatterns`: a matching field gets no value evidence. */
   denyPatterns: string[];
@@ -118,6 +120,7 @@ export async function runEmptyResultProbe(opts: EmptyResultProbeOptions): Promis
       sql,
       maxRows,
       repair: async () => null, // probes are never repaired
+      ...(opts.filledLiterals ? { filledLiterals: opts.filledLiterals } : {}),
       ...(opts.onExecuted ? { onExecuted: (record: QueryExecutionRecord) => opts.onExecuted!(role, record) } : {}),
     });
     probeMs += warehouseMs(outcome.metrics);

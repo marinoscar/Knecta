@@ -99,10 +99,38 @@ RIGHT:
 `;
 }
 
-function buildStepLine(s: PlanStep, grounded: GroundedStep | undefined): string {
+/** The SQL steps a step depends on: only their results are query columns another query can use (#558). */
+function sqlDependencies(s: PlanStep, plan: PlanArtifact): number[] {
+  return plan.steps.filter((d) => d.id !== s.id && d.strategy !== 'python' && (s.dependsOn ?? []).includes(d.id)).map((d) => d.id);
+}
+
+/** How a query uses the result of an earlier step (#558). Empty when no SQL step depends on another. */
+function buildStepValuesSection(plan: PlanArtifact, sqlSteps: PlanStep[]): string {
+  if (!sqlSteps.some((s) => sqlDependencies(s, plan).length > 0)) return '';
+  return `
+## Values From an Earlier Step
+
+You write every query now, before any of them runs, so you cannot see the result of an earlier step. When a step needs values that a step it depends on will find, write the reference \`{{step<N>.<column>}}\`. The system replaces it with the actual values of that result column, as SQL literals, before the query runs.
+
+- \`<column>\` is the exact output alias in that step's \`expectedColumns\`.
+- Several values are allowed only directly inside \`IN ( ... )\` or \`NOT IN ( ... )\`. Anywhere else the earlier result must hold exactly one distinct value.
+- Write the reference without quotes, and never as part of a longer string.
+- Refer only to the steps listed under "Depends on".
+- Do NOT compute the earlier step again in this query, and do NOT read datasets outside the step's own.
+- Never write a bind variable (\`:class_1\`) or an invented placeholder (\`'<CLASS_1_FROM_STEP_1>'\`): nothing fills them in and the query is rejected.
+
+Example: Step 1 returns one row per top category with the column category_name. Step 2 depends on Step 1:
+  WHERE c.category_name IN ({{step1.category_name}})
+Step 3 depends on Step 2, which returns one row with the column start_date:
+  WHERE o.order_date >= {{step2.start_date}}
+`;
+}
+
+function buildStepLine(s: PlanStep, grounded: GroundedStep | undefined, dependsOn: number[]): string {
   const base =
     `- Step ${s.id}: ${s.description}\n  Strategy: ${s.strategy}\n  Datasets: ${s.datasets.join(', ') || '(none)'}` +
-    `\n  Expected: ${s.expectedOutput}${s.chartType ? `\n  Chart requested: ${s.chartType}` : ''}`;
+    `\n  Expected: ${s.expectedOutput}${s.chartType ? `\n  Chart requested: ${s.chartType}` : ''}` +
+    (dependsOn.length > 0 ? `\n  Depends on: ${dependsOn.map((id) => `Step ${id}`).join(', ')}` : '');
   if (!grounded) return base;
   const section = buildStepGroundingSection(grounded);
   return section ? `${base}\n${section}` : base;
@@ -151,7 +179,7 @@ export function buildSqlBuilderPrompt(
   // Build steps section (only SQL-involving steps)
   const sqlSteps = plan.steps.filter((s) => s.strategy !== 'python');
   const stepsSection = sqlSteps
-    .map((s) => buildStepLine(s, groundedSteps.get(s.id)))
+    .map((s) => buildStepLine(s, groundedSteps.get(s.id), sqlDependencies(s, plan)))
     .join('\n');
 
   const planWarnings = joinPlan.warnings?.length
@@ -180,7 +208,7 @@ ${groundedSteps.size > 0 ? '' : `## Join Paths (from ontology)\n${joinSection ||
 Each step lists its datasets and the joins resolved from the ontology (dataset names; use each dataset's \`source\` as the table name). "many → one" gives each relationship's direction.
 
 ${stepsSection || 'No SQL steps found.'}
-${planWarnings}${buildFanOutPatternSection(joinPlan.steps ?? [])}${revisionSection}
+${planWarnings}${buildStepValuesSection(plan, sqlSteps)}${buildFanOutPatternSection(joinPlan.steps ?? [])}${revisionSection}
 ## Rules
 
 1. Use ONLY the column names from the semantic model YAML above and the joins listed for each step. Do NOT guess column names or join keys.

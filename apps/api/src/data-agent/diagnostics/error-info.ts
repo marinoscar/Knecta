@@ -155,6 +155,8 @@ const p = (category: DiagnosticErrorCategory, re: RegExp, ...names: NameKind[]):
 /** Texts this application writes itself, whatever the engine. */
 const OWN_PATTERNS: ErrorPattern[] = [
   p('read_only', /^read-only: statement type not allowed/),
+  // A bind variable or placeholder nothing fills (#558): the statement cannot run as written
+  p('syntax', /^The query holds (?:a placeholder|placeholders) that nothing fills in: /),
   p('undeclared_join', /^join_check_failed: /),
   p('undeclared_join', /^Step \d+: (?:relationships? "|relationshipsUsed |the SQL joins |the step reads one dataset and allows no join)/),
   p('undeclared_join', /^Relationship "[^"\n]*" (?:is not declared in the ontology|joins )/),
@@ -385,7 +387,7 @@ function engineCodeOf(engine: ErrorEngine | null, raw: unknown): { code: string;
   if (typeof raw !== 'string' && typeof raw !== 'number') return null;
   const code = String(raw).trim();
   // Codes of this application and of Node have the shape of a Databricks class
-  if (!code || code.length > 80 || code === 'READ_ONLY_VIOLATION' || code.startsWith('ERR_') || own(NODE_CODES, code)) return null;
+  if (!code || code.length > 80 || code === 'READ_ONLY_VIOLATION' || code === 'UNFILLED_PLACEHOLDER' || code.startsWith('ERR_') || own(NODE_CODES, code)) return null;
   const sqlstate = () =>
     SQLSTATE_SHAPE.test(code) ? { code, category: own(SQLSTATE, code) ?? own(SQLSTATE, code.slice(0, 2)) ?? null } : null;
   const numeric = (value: string) => ({ code: value, category: own(NUMERIC_CODES[engine!] ?? {}, value) ?? null });

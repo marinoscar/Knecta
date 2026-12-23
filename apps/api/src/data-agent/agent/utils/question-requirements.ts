@@ -23,6 +23,7 @@
  * Reimplemented here with Knecta's kinds and checks; no code copied.
  */
 import { z } from 'zod';
+import { neutraliseStepRefs } from '../sql/step-values';
 import type { ContextPack } from '../../../ontologies/grounding/grounding.types';
 import type {
   QuestionRequirement,
@@ -434,7 +435,7 @@ export function checkRequirements(
   sqls: Array<string | null | undefined>,
   pack?: ContextPack | null,
 ): RequirementCheck[] {
-  const prepared = sqls.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).map(prepareSql);
+  const prepared = sqls.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).map((s) => prepareSql(neutraliseStepRefs(s)));
   return requirements.map((req) => {
     const base = { kind: req.kind, phrase: req.phrase, ...(req.value !== undefined ? { value: req.value } : {}) };
     if (NOT_CHECKED_KINDS.has(req.kind)) return { ...base, outcome: 'not_checked' as const };

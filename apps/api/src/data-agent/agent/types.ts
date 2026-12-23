@@ -287,6 +287,11 @@ export interface StepResult {
    * query was kept (`repaired`) or the original ran (`kept_original`).
    */
   metricRepair?: { metrics: string[]; outcome: 'repaired' | 'kept_original' };
+  /**
+   * Values of earlier steps filled into the step's SQL (#558): the step, the
+   * result column and how many distinct values. Never the values.
+   */
+  stepValues?: Array<{ stepId: number; column: string; count: number }>;
 }
 
 /** A step's query result as data (DA2.8), bounded by the row cap. */

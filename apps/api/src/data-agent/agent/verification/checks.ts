@@ -1,5 +1,6 @@
 import type { VerificationCheck } from '../types';
 import type { FanOutClass } from '../utils/fan-out';
+import { isFillError } from '../sql/step-values';
 
 /**
  * Code checks after execution (DA2.8). Pure functions over the full result
@@ -43,6 +44,8 @@ export interface CodeCheckInput {
    * the compared measure column in messages.
    */
   reconcile?: { expected: number; actual: number; column?: string };
+  /** Why the reconcile query gave no total, when it failed or could not be sent. */
+  reconcileError?: string;
 }
 
 /** Share of rows with a null group-by value above which `null_keys` reports a finding. */
@@ -142,9 +145,19 @@ export function checkFanOutReconcile(
   reconcile: CodeCheckInput['reconcile'],
   truncated: boolean,
   tolerance: number = RECONCILE_TOLERANCE,
+  reconcileError?: string,
 ): CodeCheckResult {
   if (classification === 'safe') {
     return result('fan_out_reconcile', 'not_applicable', 'Joins are many-to-one from every measure; no reconciliation needed.');
+  }
+  if (reconcileError) {
+    // Check messages are kept in shareable diagnostics, and an engine error can quote data: only our own text is repeated
+    const why = isFillError(reconcileError) ? reconcileError : 'the reconcile query failed.';
+    return result(
+      'fan_out_reconcile',
+      'not_applicable',
+      `Join classification is ${classification} but the reconcile total could not be computed, so totals were not reconciled: ${why}`,
+    );
   }
   if (!reconcile || !Number.isFinite(reconcile.expected) || !Number.isFinite(reconcile.actual)) {
     return result(
@@ -181,7 +194,7 @@ export function runCodeChecks(input: CodeCheckInput): CodeCheckResult[] {
     checkRowCount(rows),
     checkGrain(columns, rows, groupBy),
     checkNullKeys(columns, rows, groupBy),
-    checkFanOutReconcile(input.classification, input.reconcile, input.truncated),
+    checkFanOutReconcile(input.classification, input.reconcile, input.truncated, RECONCILE_TOLERANCE, input.reconcileError),
     checkTruncated(input.truncated, rows.length),
   ];
 }

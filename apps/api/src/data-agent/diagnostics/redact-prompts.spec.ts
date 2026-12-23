@@ -8,9 +8,12 @@ import { buildPlannerPrompt } from '../agent/prompts/planner.prompt';
 import { buildPlannerEscalationSection, buildRouterPrompt } from '../agent/prompts/router.prompt';
 import { buildSqlBuilderPrompt } from '../agent/prompts/sql-builder.prompt';
 import { buildResearchBriefPrompt, buildResearchScopePrompt } from '../agent/research/prompts/scope.prompt';
+import { buildExecutorRepairPrompt } from '../agent/prompts/executor.prompt';
+import { fillStepRefs, placeholderError } from '../agent/sql/step-values';
 import { isRedacted } from './bundle.types';
 import { buildBundle } from './build-bundle';
-import { redactBundle } from './redact';
+import { classifyError } from './error-info';
+import { redactBundle, redactSqlLiterals } from './redact';
 import { inputFor, trace } from './__fixtures__/bundle.fixtures';
 
 /** Not in the value index: only cutting the block removes these. */
@@ -146,5 +149,64 @@ describe('redaction of the blocks real prompt builders write', () => {
   ])('%s: the conversation is cut and what follows stays', (phase, make, next) => {
     const out = expectClean(make(scopeInput), phase, [EARLIER]);
     expect(out).toContain(next);
+  });
+});
+
+describe('values of earlier steps (#558)', () => {
+  const VALUE = 'FilledValueZapopan';
+  const fill = (dialect: any, value: string) => {
+    const out = fillStepRefs(
+      'SELECT 1 FROM sales.orders WHERE region IN ({{step1.region}})',
+      new Map([[1, { columns: ['region'], rows: [[value]], rowCount: 1, truncated: false }]]),
+      dialect,
+    );
+    if (!out.ok) throw new Error(out.error);
+    return out.sql;
+  };
+
+  it('the repair trace with earlier results keeps none of them in a shareable bundle', () => {
+    const human = buildExecutorRepairPrompt(
+      'Total',
+      'SELECT 1 FROM sales.orders WHERE region = :region_1',
+      placeholderError([':region_1']),
+      'postgresql',
+      undefined,
+      undefined,
+      `Step 1 (Regions):\nregion | total\n--- | ---\n${VALUE} | 10`,
+    );
+    expect(human).toContain(VALUE);
+    const full = buildBundle(
+      inputFor({}, {
+        traces: [
+          trace({
+            phase: 'executor',
+            purpose: 'sql_repair_step2',
+            promptMessages: [
+              { role: 'system', content: 'You are a SQL repair expert.' },
+              { role: 'human', content: human },
+            ],
+            responseContent: fill('postgresql', VALUE),
+          }, 1),
+        ],
+      }),
+    );
+    expect(JSON.stringify(redactBundle(full, { sensitiveValues: [] }))).not.toContain(VALUE);
+  });
+
+  it.each(['postgresql', 'duckdb', 'snowflake', 'mysql', 'databricks', 'sqlserver'])(
+    '%s: the SQL with filled values redacts to no value',
+    (dialect) => {
+      // Quote, backslash and a non-ASCII letter: every literal form the fill can write
+      const out = redactSqlLiterals(fill(dialect, `${VALUE} o'ñ \\' tail`), dialect);
+      expect(out.ok).toBe(true);
+      expect(JSON.stringify(out)).not.toContain(VALUE);
+      expect(JSON.stringify(out)).not.toContain('tail');
+    },
+  );
+
+  it('a placeholder error keeps no SQL or value in its error info', () => {
+    const info = classifyError('postgresql', placeholderError([`'<CLASS_1_FROM_STEP_1 ${VALUE}>'`]));
+    expect(info).toMatchObject({ category: 'syntax' });
+    expect(JSON.stringify(info)).not.toContain(VALUE);
   });
 });
