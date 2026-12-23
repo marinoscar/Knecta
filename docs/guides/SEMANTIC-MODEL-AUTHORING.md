@@ -24,7 +24,7 @@ A draft that breaks the Ossie schema or Knecta's rules cannot be saved: the prob
 
 On the **Datasets** tab press **Add dataset**, then choose:
 
-- **From a table.** Pick a table that is not in the model yet. Fields, data types, keys, comments and declared foreign keys come from the database catalog. No AI call. After a check of the schema changes you can also press **Add without AI** on a new table.
+- **From a table.** Pick a table that is not in the model yet. Fields, data types, keys, comments and declared foreign keys come from the database catalog. No AI call. You can also open **Schema changes** and press **Add without AI** on a new table.
 - **By hand.** Start from an empty dataset. It needs a name, a source (`database.schema.table`) and at least one field.
 
 <img src="../ux/screenshots/web-semantic-model-add-dataset-choice-desktop-dark.png" alt="Add dataset dialog with the choices From a table and By hand" width="100%">
@@ -40,9 +40,9 @@ The **Relationships** section has three sources: the foreign keys of the databas
 - **One save takes at most 20 relationships.** Untick some to save, and add the rest afterwards.
 - **Check** checks the dataset and then each ticked relationship.
 
-<img src="../ux/screenshots/web-semantic-model-add-dataset-relationships-desktop-dark.png" alt="Relationships section of a new dataset with ticked and unticked rows and their check results" width="100%">
+<img src="../ux/screenshots/web-semantic-model-add-dataset-relationships-desktop-dark.png" alt="Relationships section of a new dataset with three ticked rows, two whose check passed and one whose check failed" width="100%">
 
-**Save and accept** accepts the new dataset, its fields and the relationships whose check passed.
+**Save and accept** accepts the new dataset, its fields and the ticked relationships. It works only when the check of the dataset and of every ticked relationship passed: untick the ones that failed, or save without accepting.
 
 ## Edit a dataset or a field
 
@@ -78,7 +78,7 @@ On the **Metrics** tab press **Add metric**, or **Edit** on one. A metric needs 
 | New dataset | **Discover with AI** | Candidate relationships, unticked |
 | Relationship | **Suggest with AI** | One relationship or candidates |
 | New metric | **Draft with AI** | Name, formula, description, question, synonyms |
-| Stored dataset, field or metric | **Suggest** | Description or synonyms |
+| Stored dataset or metric (in its editor), stored field (in its panel on the **Datasets** tab) | **Suggest** | Description or synonyms |
 
 The AI only fills the form. Read it, **Check** it, then save it. Nothing is stored before you press Save.
 
@@ -106,7 +106,7 @@ A rename made by the other person is kept unless you had typed a name yourself; 
 
 ## On a phone
 
-The editors open full screen. The main button is at the bottom, with **Check** and **Save** under it. In the metric editor, **See the checks** goes to the check results and **Draft with AI** is in the header.
+The editors open full screen. The main button is at the bottom, with **Check** and **Save** under it. The AI button is in the header and reads **AI**. In the metric editor, **See the checks** goes to the check results.
 
 ## Limits
 
@@ -119,4 +119,4 @@ The editors open full screen. The main button is at the bottom, with **Check** a
 | Table list and table drafts | 60 a minute each |
 | Fields one dataset draft describes | 400 |
 
-A check of a new dataset counts once for the dataset and once for each ticked relationship. A row whose check could not run is shown as not proven.
+A check of a new dataset counts once for the dataset and once for each ticked relationship. A row whose check could not run is shown as **Could not be checked**.
