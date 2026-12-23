@@ -14,6 +14,7 @@ import {
 } from '../../../../semantic-models/agent/metrics/metric-checks';
 import { portableMetricExpression } from '../../../../semantic-models/agent/metrics/portable-expression';
 import { metricCheckContext, metricProposalFromFragment } from '../../../../semantic-models/elements/metric-recheck';
+import { documentDatasets } from '../../../../semantic-models/elements/relationship-recheck';
 import type { DependencyIndex } from '../../dependency-index';
 import { doctorSubject, emptyAffects, type DoctorEvidence, type DoctorSeverity } from '../../doctor.types';
 import { firstNames } from '../check-helpers';
@@ -70,11 +71,15 @@ export async function runMetricDryRuns(ctx: FullCheckContext, input: MetricDryRu
     layer: 'semantic_model',
     elements,
     max: input.max,
-    place: ({ element }) => placeOf(element),
-    unplaced: ({ element }, why) => {
-      const checked = checkStatic(element, ctx.warehouse);
-      const reason = checked.sourcesUsed || why === 'cross_source' ? CROSS_SOURCE_METRIC : why;
-      return outcomeOf(element, checked.verdict ?? inconclusive({ reason, ...(checked.sourcesUsed ? { sourceKeys: checked.sourcesUsed } : {}) }), null);
+    // One that is decided without a warehouse is reported even when its connection is down
+    place: ({ element }) => {
+      const { place, verdict } = placeOf(element);
+      return verdict ? 'not_needed' : place;
+    },
+    unplaced: ({ element }) => {
+      const { place, verdict, on, sourcesUsed } = placeOf(element);
+      const reason = sourcesUsed || place === 'cross_source' ? CROSS_SOURCE_METRIC : (place as NoWarehouse);
+      return outcomeOf(element, verdict ?? inconclusive({ reason, ...(sourcesUsed ? { sourceKeys: sourcesUsed } : {}) }), on);
     },
     examine: async ({ element }, watched) => outcomeOf(element, await judge(element, watched), watched.warehouse),
   });
@@ -92,14 +97,38 @@ export async function runMetricDryRuns(ctx: FullCheckContext, input: MetricDryRu
       return { finding: { ...base, code: 'metric_dry_run_failed', severity } };
   }
 
-  /** The source its datasets are in: those of the formula, else the one it is stored on. */
-  function placeOf(element: Element): ExaminationWarehouse | NoWarehouse {
-    if (!ctx.warehouseOf) return ctx.warehouse;
+  /**
+   * The source its datasets are in: those of the formula, else the one it is stored on.
+   * With several sources, `verdict` is set when no warehouse is needed, and `on` is the
+   * source that verdict is about, if it is about one.
+   */
+  function placeOf(element: Element): {
+    place: ExaminationWarehouse | NoWarehouse;
+    verdict?: DryRunVerdict;
+    on: ExaminationWarehouse | null;
+    sourcesUsed?: string[];
+  } {
+    if (!ctx.warehouseOf) return { place: ctx.warehouse, on: null };
     const home = element.dataset ? ctx.warehouseOf(element.dataset) : null;
-    const { datasetsUsed, sourcesUsed } = checkStatic(element, home ?? ctx.warehouse);
-    if (sourcesUsed) return 'cross_source';
-    if (datasetsUsed.length > 0) return warehouseOfDatasets(ctx, datasetsUsed);
-    return home ?? 'source_unresolved';
+    const first = checkStatic(element, home ?? ctx.warehouse);
+    const { datasetsUsed, sourcesUsed } = first;
+    const place = sourcesUsed ? 'cross_source' : datasetsUsed.length > 0 ? warehouseOfDatasets(ctx, datasetsUsed) : (home ?? 'source_unresolved');
+    const placed = typeof place === 'string' ? null : place;
+    // The formula depends on the engine it is written for
+    const { verdict, missing } = placed ? checkStatic(element, placed) : first;
+    return { place, verdict, on: missing ? sourceOfMissing(missing, element.dataset) : placed, sourcesUsed };
+  }
+
+  /** The source of the datasets that the missing columns name; null unless it is one and the same for all. */
+  function sourceOfMissing(missing: readonly string[], home?: string): ExaminationWarehouse | null {
+    const names = documentDatasets(input.model).map((d) => d.name);
+    const holders = missing.flatMap((column) => {
+      if (column.startsWith('(unqualified).')) return [home];
+      const named = names.filter((name) => column.toLowerCase().startsWith(`${name.toLowerCase()}.`));
+      return named.length > 0 ? named : [undefined];
+    });
+    const sources = holders.map((name) => (name ? (ctx.warehouseOf?.(name) ?? null) : null));
+    return sources.every((s) => s !== null && s.sourceKey === sources[0]?.sourceKey) ? (sources[0] ?? null) : null;
   }
 
   /** What can be said without the warehouse; `verdict` is set when that decides it. */
@@ -107,7 +136,7 @@ export async function runMetricDryRuns(ctx: FullCheckContext, input: MetricDryRu
     const proposal = metricProposalFromFragment(name, fragment, databaseType);
     const context = metricCheckContext(input.model, dataset);
     if (proposal.expression.trim() === '') {
-      return { proposal, context, datasetsUsed: [] as string[], sourcesUsed: undefined, verdict: inconclusive({ reason: 'no_expression' }) };
+      return { proposal, context, datasetsUsed: [] as string[], sourcesUsed: undefined, missing: undefined, verdict: inconclusive({ reason: 'no_expression' }) };
     }
 
     // Only what keeps the formula from running counts here: a plain aggregate, a summed key or a
@@ -120,7 +149,7 @@ export async function runMetricDryRuns(ctx: FullCheckContext, input: MetricDryRu
       if (stat.checks.join_path === 'failed') return refused('no_join_path', { datasets: firstNames(stat.datasetsUsed) });
       return undefined;
     };
-    return { proposal, context, datasetsUsed: stat.datasetsUsed, sourcesUsed: stat.sourcesUsed, verdict: decided() };
+    return { proposal, context, datasetsUsed: stat.datasetsUsed, sourcesUsed: stat.sourcesUsed, missing: stat.missingColumns, verdict: decided() };
   }
 
   async function judge(element: Element, watched: WatchedWarehouse): Promise<DryRunVerdict> {

@@ -192,6 +192,30 @@ describe('where metrics and verified queries of several sources are tested', () 
     expect(result.findings[0].evidence.sourceKey).not.toBe('ops');
   });
 
+  it.each(['ops', 'ventas'])('reports a missing column while %s is down, on the connection of its dataset', async (lost) => {
+    const { ctx, client } = examination();
+    ctx.gate.connectionLost(lost);
+    const result = await runMetrics(ctx, ['SUM(orders.discount) / SUM(accounts.seats)', 'SUM(orders.discount)']);
+
+    const missing = { reason: 'column_missing', missing: ['orders.discount'], sourceKey: 'ventas' };
+    expect(result.findings.map((f) => [f.subject.key, f.severity, f.evidence])).toEqual([
+      ['m1', 'breaking', missing],
+      ['m2', 'breaking', missing],
+    ]);
+    expect(result.notChecked).toEqual({});
+    expect(client.validateQuery).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['columns of both connections', 'SUM(orders.discount) / SUM(accounts.licences)', ['accounts.licences', 'orders.discount']],
+    ['a dataset that the model does not have', 'SUM(refunds.amount) / SUM(accounts.seats)', ['refunds.amount']],
+  ])('names no connection when the formula misses %s', async (_what, expression, missing) => {
+    const { ctx } = examination();
+    const result = await runMetrics(ctx, [expression]);
+
+    expect(result.findings.map((f) => [f.severity, f.evidence])).toEqual([['breaking', { reason: 'column_missing', missing }]]);
+  });
+
   it.each<[QuerySourceDecision, string]>([
     [{ status: 'cross_source', sourceKeys: ['ventas', 'ops'] }, 'verified_query_cross_source'],
     [{ status: 'ambiguous', sourceKeys: ['ventas', 'ops'] }, 'source_ambiguous'],

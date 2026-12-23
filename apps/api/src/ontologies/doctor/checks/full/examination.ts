@@ -43,8 +43,8 @@ export interface ExaminationWarehouse {
   databaseType: string;
 }
 
-/** Why an element is not tested on one source of the model. */
-export type NoWarehouse = 'cross_source' | 'source_unresolved';
+/** Why an element is not tested on one source of the model. `not_needed`: what is stored already decides it. */
+export type NoWarehouse = 'cross_source' | 'source_unresolved' | 'not_needed';
 
 /** The source all of these datasets are in. The database is that of the first one, as in a generation run. */
 export function warehouseOfDatasets(ctx: Pick<FullCheckContext, 'warehouse' | 'warehouseOf'>, datasets: readonly string[]): ExaminationWarehouse | NoWarehouse {
