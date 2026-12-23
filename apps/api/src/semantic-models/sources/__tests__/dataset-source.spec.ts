@@ -378,3 +378,17 @@ describe('datasetNameFor', () => {
     expect(datasetNameFor(table, ['ORDERS', 'Public_Orders'])).toBe('ops_orders');
   });
 });
+
+describe('a database whose name looks like a query', () => {
+  it.each(['Select Sales', 'with data', '(old)', 'with x.y'])('%s is read when the source of the model names it', (db) => {
+    const source = `${db}.dbo.t`;
+    expect(sourceNames(source, [db])).toEqual([db, 'dbo', 't']);
+    expect(sourceNames(source, [db.toUpperCase()])).toEqual([db, 'dbo', 't']);
+    expect(sourceNames(source)).toBeNull();
+    expect(parseDatasetSource({ source }, [{ key: 'a', connectionId: 'c', databaseName: db }])).toMatchObject({ database: db });
+  });
+
+  it('a query over a database of the model stays a query', () => {
+    expect(sourceNames('select a from db.s.t', ['db'])).toBeNull();
+  });
+});
