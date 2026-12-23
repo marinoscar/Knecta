@@ -6,8 +6,8 @@ This version has one tier, the **quick check-up** (`quick`). It reads catalogs a
 
 ## 1. Rules
 
-- **Reads only.** A check-up writes its own run, its findings and two audit rows. It never writes a semantic model, ontology, concept, mapping or verified query, and never disables a verified query. It does not create missing element rows or retry a stale projection.
-- **A check that cannot run is `inconclusive`, never healthy** (section 8; one exception is under Known limits).
+- **Reads only.** A check-up writes its own run, its findings and two audit rows; a user's acknowledgement of a finding (section 9) writes one row and one audit row. The Doctor never writes a semantic model, ontology, concept, mapping or verified query, and never disables a verified query. A check-up does not create missing element rows or retry a stale projection.
+- **A check that cannot run is `inconclusive`, never healthy** (section 8).
 - **No model (LLM) call.**
 - **No values.** Findings, logs and audit rows hold ids, names, codes, type names, counts and timings only: never a data value, question text, SQL, description or expression. A stored reason is cut to its code. An error is logged by its class (and Prisma code), not its message. A verified query's question text is read only to answer the finding detail route and is not stored.
 
@@ -46,17 +46,17 @@ Each layer of a run is `{ layer, status, checked, notes?, openFindings }`.
 | `business_ontology` | Concept mappings compared with the model |
 | `verified_queries` | Active queries compared with the catalog |
 
-`openFindings` is `{ breaking, degraded, inconclusive, info }` over the layer's findings that are not folded (section 7). The status is set before folding, so a layer can be `issues` with no open finding of its own.
+`openFindings` is `{ breaking, degraded, inconclusive, info }` over the layer's findings that are not folded (section 7) and, in the latest completed run, not acknowledged (section 9). The status is set before folding and is not changed by an acknowledgement, so a layer can be `issues` with no open finding of its own.
 
 ### Layer note codes
 
-A note is `code` or `code:<count>`, never a sentence or a name.
+A note is `code` or `code:<count>`, never a sentence or a name. A new note that does not make its layer incomplete must be added to `INFORMATIVE_NOTES` in `verdict.ts`; any other note counts as a gap in the verdict (section 8).
 
 | Note | Layer | Meaning | Makes the layer incomplete |
 |------|-------|---------|----------------------------|
 | `schemas_not_listed:<n>` | warehouse | Schemas whose tables could not be listed; new tables there are unknown | yes |
 | `dataset_without_table:<n>` | warehouse | Datasets whose source is not a `schema.table` name | yes |
-| `types_not_compared:<n>` | warehouse | Fields with no stored type; a type change is not checked | no |
+| `types_not_compared:<n>` | warehouse | Fields with no stored type; a type change is not checked | yes |
 | `computed_fields_not_compared:<n>` | semantic_model | Computed fields whose table or a column could not be read | yes |
 | `ontology_building` | business_ontology | The graph is being built; "out of date" is not judged | yes |
 | `build_state_unknown` | business_ontology | No hash of the built model is recorded | yes |
@@ -67,7 +67,7 @@ A note is `code` or `code:<count>`, never a sentence or a name.
 
 ## 4. Finding catalogue
 
-A finding is `{ id, fingerprint, code, severity, layer, subject, concepts, affects, evidence, causedBy, treatment, firstSeenAt, ... }`. Severities, worst first: `breaking`, `degraded`, `inconclusive`, `info`.
+A finding is `{ id, fingerprint, code, severity, layer, subject, concepts, affects, evidence, causedBy, treatment, firstSeenAt, acknowledged, isNew, ... }`. Severities, worst first: `breaking`, `degraded`, `inconclusive`, `info`.
 
 `subject` is `{ kind, key, dataset?, field?, source? }`. The key is the source string for a table (`<schema>.*` for new tables), `dataset.column` or `dataset.field`, the name of a dataset, relationship or concept, the metric name (`dataset::name` for a dataset metric), the verified query id, or `ontology`.
 
@@ -136,7 +136,7 @@ Block `ontologyDoctor` of system settings ([SETTINGS.md](SETTINGS.md)). A run re
 |-----|---------|--------|
 | `enabled` | `true` | Off: starting a run answers 403 `DOCTOR_DISABLED`; stored reports stay readable |
 | `quick.timeoutSeconds` | `120` (30-900) | Time limit of a run |
-| `retention.runsPerOntology` | `200` (10-5000) | Runs kept per ontology (section 9) |
+| `retention.runsPerOntology` | `200` (10-5000) | Runs kept per ontology (section 10) |
 | `renameSuggestion.enabled` | `true` | `renameCandidates` on `column_removed` |
 
 ## 6. Dependency index
@@ -157,16 +157,32 @@ The impact is everything reachable. Names compare without letter case, an exact 
 
 **First seen.** When the previous completed run of the ontology has the same fingerprint, its `firstSeenAt` is kept; otherwise it is the time this run is saved.
 
+**New.** `isNew` is worked out when findings are read: the previous completed run of the ontology, of either tier, does not have the fingerprint. It is `false` when there is no previous completed run to compare with (the first check-up, or the oldest one kept), and for a finding carried from a full run (`carriedFromCheckedAt` is set).
+
 ## 8. Verdict and counts
 
-`counts` and `affectedConcepts` (distinct concepts) cover the findings that are not folded.
+`judgeRun` in `verdict.ts` works out the result, when a run is stored and again when the latest one is read with acknowledgements. `counts` and `affectedConcepts` (distinct concepts) cover the open findings: not folded and not acknowledged.
 
 1. Any `breaking`: `needs_treatment`.
 2. Otherwise any `degraded` or `inconclusive`: `needs_attention`.
-3. Otherwise, when a layer is `inconclusive` and no finding of it (folded ones included) is `inconclusive`: `needs_attention`. A layer that could not be fully checked is never `healthy`.
+3. Otherwise, when a layer has a gap that no finding reports: `needs_attention`. That is a layer with a note that makes it incomplete (section 3), whatever its status, or an `inconclusive` layer in which no finding, folded and acknowledged ones included, is `inconclusive`. So acknowledging a finding never hides that something else could not be checked.
 4. Otherwise: `healthy`.
 
-## 9. Run lifecycle
+## 9. Acknowledgements
+
+A user with `ontologies:write` can acknowledge a finding for 1 to 30 days. The acknowledgement belongs to the ontology and the fingerprint, and is in force while `snoozed_until` is in the future.
+
+- **It applies when results are read, to the latest completed run only.** Its findings carry `acknowledged: { until, byUserId }`, and its verdict, `counts`, `affectedConcepts` and `openFindings` are worked out again without them, in every route that returns the run. Once it ends, the finding counts again.
+- **Stored runs are never rewritten.** An older run is read as it was recorded, and `acknowledged` is `null` on its findings. The audit row and the log line of a completed run hold the stored verdict and counts, acknowledged findings included.
+- Only a finding of the latest completed run can be acknowledged; otherwise the answer is 404. Acknowledging again replaces the end time and the user.
+- It carries over to later runs that raise the same fingerprint.
+- Findings folded under an acknowledged root stay folded. A folded finding can be acknowledged too; this changes nothing until it stands on its own.
+- Removing one answers 204, also when there is none.
+- `byUserId` is `null` once that user was deleted.
+
+The time comes from the `DOCTOR_CLOCK` provider, so a test can move it.
+
+## 10. Run lifecycle
 
 `queued` -> `running` -> `completed`, `failed` or `cancelled`. Every status change is conditional on the run still being live, and the findings are written in the transaction that completes the run, so a run that ends otherwise has no findings.
 
@@ -178,18 +194,19 @@ The impact is everything reachable. Names compare without letter case, an exact 
 - **Abandoned runs.** Before a new start, a live run of the ontology that this process does not hold and that is more than 5 minutes past its time limit is ended as `interrupted`.
 - **Retention.** After a completed run, the newest `runsPerOntology` completed runs are kept, and separately as many `failed` and `cancelled` runs, so failures never push a report out.
 
-## 10. Data
+## 11. Data
 
 | Table | Holds |
 |-------|-------|
 | `ontology_doctor_runs` | One row per run: tier, trigger, status, verdict, counts, layers, progress, error code, model version and hash, who started it, times |
 | `ontology_doctor_findings` | The findings of completed runs |
+| `ontology_doctor_acknowledgements` | One row per ontology and fingerprint: end time, who acknowledged it and when |
 
-Both cascade with the ontology; findings also with their run. The migration also creates `ontology_doctor_acknowledgements` and `ontology_doctor_schedules`, which no code writes; `acknowledged` is `null` on every finding.
+All cascade with the ontology; findings also with their run. The migration also creates `ontology_doctor_schedules`, which no code writes.
 
-## 11. Routes and permissions
+## 12. Routes and permissions
 
-All under `/api/ontologies/:id/doctor`. No new permission: reads need `ontologies:read`, starting and cancelling need `ontologies:write`.
+All under `/api/ontologies/:id/doctor`. No new permission: reads need `ontologies:read`, the other routes need `ontologies:write`.
 
 | Route | Permission |
 |-------|------------|
@@ -200,31 +217,35 @@ All under `/api/ontologies/:id/doctor`. No new permission: reads need `ontologie
 | `POST /doctor/runs/:runId/cancel` | `ontologies:write` |
 | `GET /doctor/runs/:runId/findings` | `ontologies:read` |
 | `GET /doctor/runs/:runId/findings/:findingId` | `ontologies:read` |
+| `PUT /doctor/acknowledgements/:fingerprint` | `ontologies:write` |
+| `DELETE /doctor/acknowledgements/:fingerprint` | `ontologies:write` |
+
+`startedBy` of a run is the person who started it (`{ id, name }`), or `{ id: null, name: "Schedule" }` for a scheduled run. It is `null` for another automatic run (`trigger` says which) and once the person was deleted.
 
 | Error | Status | When |
 |-------|--------|------|
 | `TIER_NOT_AVAILABLE` | 400 | `tier: "full"` |
 | `DOCTOR_DISABLED` | 403 | `ontologyDoctor.enabled` is off |
-| not found | 404 | Unknown ontology, run of that ontology, or finding of that run |
+| not found | 404 | Unknown ontology, run of that ontology, or finding of that run; acknowledging a finding that is not in the latest completed run |
 | `ONTOLOGY_BUILDING` | 409 | Start while the ontology is `creating` |
 | `DOCTOR_RUNNING` | 409 | Start while a run is live |
 | `DOCTOR_NOT_LIVE` | 409 | Cancel of an ended run |
 
-## 12. Audit and observability
+## 13. Audit and observability
 
 | Action | Meta |
 |--------|------|
 | `ontology.doctor_run_started` | `runId`, `tier`, `trigger` |
 | `ontology.doctor_run_completed` | `runId`, `verdict`, `counts`, `durationMs` |
+| `ontology.doctor_finding_acknowledged` | `fingerprint`, `code`, `days` |
 
-The target is the ontology; the actor is who started the run. A failed or cancelled run has no second audit row.
+The target is the ontology; the actor is who started the run, or who acknowledged the finding. Removing an acknowledgement is logged, not audited. A failed or cancelled run has no second audit row.
 
 A run has a span `ontology.doctor.run` and one `ontology.doctor.<stage>` span per stage except `saving` (ids, tier, trigger, layer status, counts, duration). One log line at the start and one at the end.
 
-## 13. Known limits
+## 14. Known limits
 
 - A cancel handled by another API process during the `saving` stage, or by the same one after the last check before commit, answers 202 and the run still completes.
 - The start-up sweep marks every live run, so with several API processes a restart of one also ends the runs of the others.
-- `types_not_compared` does not mark the warehouse layer incomplete, so a run with fields of unknown stored type can be `healthy` although their type changes were not checked.
 - On engines other than PostgreSQL a table the login may not read can be reported as removed (`existenceConfirmed: false`).
 - A stage that does not watch the abort signal is left behind after a cancel or timeout; it can no longer write.

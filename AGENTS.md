@@ -530,12 +530,14 @@ A verified query is created or changed only by a signed-in user with `ontologies
 
 ### Ontology Doctor
 Check-up of an ontology against its warehouse, semantic model, business ontology and verified queries; spec `docs/specs/ONTOLOGY-DOCTOR.md`.
-- `GET /api/ontologies/:id/doctor` - `{ enabled, latest, previousFailure, live }` (`ontologies:read`)
+- `GET /api/ontologies/:id/doctor` - `{ enabled, latest, previousFailure, live }` (`ontologies:read`; verdict and counts of the latest completed run leave out acknowledged findings, here and in the run routes)
 - `POST /api/ontologies/:id/doctor/runs` - Start a quick check-up in the background (`ontologies:write`; 202; 400 `TIER_NOT_AVAILABLE`, 403 `DOCTOR_DISABLED`, 409 `DOCTOR_RUNNING`, `ONTOLOGY_BUILDING`; audited `ontology.doctor_run_started` and `_completed`, ids, codes and counts)
 - `GET /api/ontologies/:id/doctor/runs` and `.../runs/:runId` - Runs, newest first, and one run with progress (`ontologies:read`)
 - `POST /api/ontologies/:id/doctor/runs/:runId/cancel` - Cancel a live run (`ontologies:write`; 409 `DOCTOR_NOT_LIVE`)
-- `GET /api/ontologies/:id/doctor/runs/:runId/findings?severity=&layer=&concept=&page=&pageSize=` - Findings not explained by another, worst first, with counts and concept groups (`ontologies:read`)
+- `GET /api/ontologies/:id/doctor/runs/:runId/findings?severity=&layer=&concept=&acknowledged=&page=&pageSize=` - Findings not explained by another, worst first, with counts, concept groups, `acknowledged` and `isNew` (not in the previous completed run) (`ontologies:read`)
 - `GET /api/ontologies/:id/doctor/runs/:runId/findings/:findingId` - One finding with the findings folded under it and resolved names (`ontologies:read`)
+- `PUT /api/ontologies/:id/doctor/acknowledgements/:fingerprint` - Acknowledge a finding of the latest completed run `{ days }` (1-30; replaces an earlier one) (`ontologies:write`; 404 when that run lacks it; audited `ontology.doctor_finding_acknowledged`, fingerprint, code and days only)
+- `DELETE /api/ontologies/:id/doctor/acknowledgements/:fingerprint` - Remove it (`ontologies:write`; 204)
 
 ### Schema Discovery
 - `GET /api/connections/:id/databases` - List databases
@@ -802,8 +804,9 @@ Read `docs/specs/ONTOLOGY.md` ("Business layer") before changing anything under 
 
 Read `docs/specs/ONTOLOGY-DOCTOR.md` before changing anything under `apps/api/src/ontologies/doctor/`. Epic #565 rests on these rules. Do not break them.
 
-- **The Doctor reads only.** It writes its runs, findings and audit rows, never a semantic model, ontology, concept, mapping or verified query, and it never disables a verified query. No MCP tool reaches it.
-- **A check that cannot run is `inconclusive`, never healthy.**
+- **The Doctor reads only.** It writes its runs, findings, acknowledgements and audit rows, never a semantic model, ontology, concept, mapping or verified query, and it never disables a verified query. No MCP tool reaches it.
+- **A check that cannot run is `inconclusive`, never healthy.** Acknowledging a finding does not hide a gap that no finding reports (`judgeRun`, `verdict.ts`).
+- **A stored run is never rewritten.** An acknowledgement applies when the latest completed run is read, while it is in force.
 - **No model (LLM) call.**
 - **No values.** Findings, logs, audit rows and exports hold ids, names, codes, counts and timings only: never a data value, question text, SQL, description or expression.
 - **A new finding code** goes into `FINDING_CATALOGUE` and into the catalogue of the spec, with its severity, evidence and treatment.
