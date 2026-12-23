@@ -575,7 +575,7 @@ The password policy and the lockout read the block through `PasswordSettingsServ
 
 ### Ontology Doctor (`ontologyDoctor`, epic #565)
 
-The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds the switches and limits of the Ontology Doctor, which checks an ontology against its warehouse, semantic model, business ontology and verified queries ([design record](../research/ontology-doctor.md), section 6.11). The quick check-up uses `enabled`, `quick.timeoutSeconds`, `retention.runsPerOntology` and `renameSuggestion.enabled`; the scheduler uses the `schedule` keys ([specification](ONTOLOGY-DOCTOR.md), section 10.1); a full examination uses the `full` keys. An administrator edits the block in Administration > Ontology Doctor (`/admin/settings/ontology-doctor`).
+The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds the switches and limits of the Ontology Doctor, which checks an ontology against its warehouse, semantic model, business ontology and verified queries ([design record](../research/ontology-doctor.md), section 6.11). The quick check-up uses `enabled`, `quick.timeoutSeconds`, `retention.runsPerOntology` and `renameSuggestion.enabled`; the scheduler uses the `schedule` keys ([specification](ONTOLOGY-DOCTOR.md), section 11.1); a full examination uses the `full` keys. An administrator edits the block in Administration > Ontology Doctor (`/admin/settings/ontology-doctor`).
 
 | Key | Default | Range | Meaning |
 |-----|---------|-------|---------|

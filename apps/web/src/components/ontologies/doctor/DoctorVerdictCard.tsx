@@ -18,19 +18,20 @@ const VERDICT: Record<DoctorVerdict, { label: string; color: string; Icon: typeo
 
 function startedText(run: DoctorRunSummary): string {
   if (run.trigger === 'schedule') return 'scheduled';
-  if (run.trigger === 'model_change') return 'after a change to the semantic model';
-  if (run.trigger === 'rebuild') return 'after a rebuild';
+  const by = run.startedBy ? ` by ${run.startedBy.name}` : '';
+  if (run.trigger === 'model_change') return `after a change to the semantic model${by}`;
+  if (run.trigger === 'rebuild') return `after a rebuild${by}`;
   return run.startedBy ? `started by ${run.startedBy.name}` : 'started by hand';
 }
 
 /** "Last check-up today at 06:12 (scheduled, quick check-up, 41 seconds)." */
-export function lastCheckupText(run: DoctorRunSummary, now: Date = new Date()): string {
+export function lastCheckupText(run: DoctorRunSummary, now: Date = new Date(), subject = 'Last check-up'): string {
   const details = [
     startedText(run),
     run.tier === 'full' ? 'full examination' : 'quick check-up',
     ...(run.durationMs !== null ? [formatDuration(run.durationMs)] : []),
   ];
-  return `Last check-up ${formatWhen(run.finishedAt ?? run.createdAt, now)} (${details.join(', ')}).`;
+  return `${subject} ${formatWhen(run.finishedAt ?? run.createdAt, now)} (${details.join(', ')}).`;
 }
 
 export interface DoctorRunButtonsProps {
@@ -66,10 +67,12 @@ export interface DoctorVerdictCardProps {
   nextRunAt?: string | null;
   /** The Schedule section, linked from the next check-up. */
   scheduleTo?: string;
+  /** An older check-up than the latest. */
+  past?: boolean;
 }
 
-/** The verdict of the latest completed check-up, in business terms. */
-export function DoctorVerdictCard({ run, canRun, running, onRun, nextRunAt, scheduleTo }: DoctorVerdictCardProps) {
+/** The verdict of a completed check-up, the latest one by default, in business terms. */
+export function DoctorVerdictCard({ run, canRun, running, onRun, nextRunAt, scheduleTo, past = false }: DoctorVerdictCardProps) {
   const verdict = VERDICT[run.verdict ?? 'needs_attention'];
   const text = verdictText(run);
   return (
@@ -90,7 +93,7 @@ export function DoctorVerdictCard({ run, canRun, running, onRun, nextRunAt, sche
           {text.title}
         </Typography>
         <Typography color="text.secondary" sx={{ mt: 1, maxWidth: '80ch' }}>
-          {text.sentence} {lastCheckupText(run)}
+          {text.sentence} {lastCheckupText(run, new Date(), past ? 'This check-up ran' : undefined)}
         </Typography>
         {nextRunAt && (
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>

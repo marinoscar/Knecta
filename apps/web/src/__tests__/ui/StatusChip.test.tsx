@@ -44,3 +44,17 @@ describe('StatusChip', () => {
     expect(statusLabel('clarification_needed')).toBe('Clarification needed');
   });
 });
+
+describe('StatusChip: Doctor results (OD.11)', () => {
+  it.each([
+    ['healthy', 'Healthy', 'MuiChip-colorSuccess'],
+    ['needs_attention', 'Needs attention', 'MuiChip-colorWarning'],
+    ['needs_treatment', 'Needs treatment', 'MuiChip-colorError'],
+  ])('shows %s with its word, colour and icon', (status, word, cls) => {
+    const { container } = render(<StatusChip status={status} />);
+    expect(screen.getByText(word)).toBeInTheDocument();
+    expect(container.querySelector(`.${cls}`)).not.toBeNull();
+    expect(screen.getByTestId(`status-icon-${status}`)).toBeInTheDocument();
+    expect(isLive(status)).toBe(false);
+  });
+});

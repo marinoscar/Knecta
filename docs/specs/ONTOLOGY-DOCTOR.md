@@ -9,7 +9,7 @@ There are two tiers:
 
 ## 1. Rules
 
-- **Reads only.** A check-up writes its own run, its findings and two audit rows; `PUT /doctor/schedule` writes the switches of an ontology. It never writes a semantic model, ontology, concept, mapping or verified query, and never disables a verified query. It does not create missing element rows or retry a stale projection. A full examination stores no proof on the model and does not touch the validation date of a verified query.
+- **Reads only.** A check-up writes its own run, its findings and two audit rows; a user's acknowledgement of a finding (section 10) writes one row and one audit row, and `PUT /doctor/schedule` writes the switches of an ontology. The Doctor never writes a semantic model, ontology, concept, mapping or verified query, and never disables a verified query. A check-up does not create missing element rows or retry a stale projection. A full examination stores no proof on the model and does not touch the validation date of a verified query.
 - **A check that cannot run is `inconclusive`, never healthy** (section 9).
 - **No model (LLM) call.**
 - **No values.** Findings, logs and audit rows hold ids, names, codes, type names, counts and timings only: never a data value, question text, SQL, description or expression. The one exception is the grant template of a treatment, which Knecta builds from names (section 4). A stored reason is cut to its code. An error is logged by its class (and Prisma code), not its message. A verified query's question text is read only to answer the finding detail route and is not stored.
@@ -70,11 +70,11 @@ Each layer of a run is `{ layer, status, checked, notes?, openFindings }`.
 
 A full examination does not change `checked`: it tests the same elements again.
 
-`openFindings` is `{ breaking, degraded, inconclusive, info }` over the layer's findings that are not folded (section 7). The status is set before folding, so a layer can be `issues` with no open finding of its own.
+`openFindings` is `{ breaking, degraded, inconclusive, info }` over the layer's findings that are not folded (section 7) and, in the latest completed run, not acknowledged (section 10). The status is set before folding and is not changed by an acknowledgement, so a layer can be `issues` with no open finding of its own.
 
 ### Layer note codes
 
-A note is `code` or `code:<count>`, never a sentence or a name.
+A note is `code` or `code:<count>`, never a sentence or a name. A new note that does not make its layer incomplete must be added to `INFORMATIVE_NOTES` in `verdict.ts`; any other note counts as a gap in the verdict (section 9).
 
 | Note | Layer | Meaning | Makes the layer incomplete |
 |------|-------|---------|----------------------------|
@@ -93,7 +93,7 @@ A note is `code` or `code:<count>`, never a sentence or a name.
 
 ## 4. Finding catalogue
 
-A finding is `{ id, fingerprint, code, severity, layer, subject, concepts, affects, evidence, causedBy, treatment, firstSeenAt, ... }`. Severities, worst first: `breaking`, `degraded`, `inconclusive`, `info`.
+A finding is `{ id, fingerprint, code, severity, layer, subject, concepts, affects, evidence, causedBy, treatment, firstSeenAt, acknowledged, isNew, ... }`. Severities, worst first: `breaking`, `degraded`, `inconclusive`, `info`.
 
 `subject` is `{ kind, key, dataset?, field?, source? }`. The key is the source string for a table (`<schema>.*` for new tables), `dataset.column` or `dataset.field`, the name of a dataset, relationship or concept, the metric name (`dataset::name` for a dataset metric), the verified query id, `ontology`, or `examination:<layer>:<reason>` for `examination_incomplete`. The graph findings are about the ontology too, with the keys `graph:physical`, `graph:business` and `graph`.
 
@@ -193,7 +193,7 @@ Block `ontologyDoctor` of system settings ([SETTINGS.md](SETTINGS.md)). A run re
 | `full.maxRelationships`, `full.maxMetrics`, `full.maxVerifiedQueries` | `200` each (1-2000) | Most elements of a kind that one full examination tests |
 | `full.concurrency` | `2` (1-8) | Elements tested at once |
 | `full.orphanWarnPercent` | `1` (0.1-50) | Share of orphan rows at or above which `relationship_orphan_rows` is raised |
-| `retention.runsPerOntology` | `200` (10-5000) | Runs kept per ontology (section 10) |
+| `retention.runsPerOntology` | `200` (10-5000) | Runs kept per ontology (section 11) |
 | `renameSuggestion.enabled` | `true` | `renameCandidates` on `column_removed` |
 | `schedule.enabled` | `true` | Off: no scheduled check-up starts; check-ups after a change still do |
 | `schedule.quickTimeUtc` | `06:00` | Time of the daily quick check-up (UTC) |
@@ -219,6 +219,8 @@ The impact is everything reachable. Names compare without letter case, an exact 
 
 **First seen.** When the previous completed run of the ontology has the same fingerprint, its `firstSeenAt` is kept; otherwise it is the time this run is saved.
 
+**New.** `isNew` is worked out when findings are read: the previous completed run of the ontology, of either tier, does not have the fingerprint. It is `false` when there is no previous completed run to compare with (the first check-up, or the oldest one kept), and for a finding carried from a full run (`carriedFromCheckedAt` is set).
+
 ## 8. Results kept from the full examination
 
 A quick check-up copies the full-tier findings of the ontology's latest completed full examination when the hash of the semantic model is the same and the subject still exists. A finding on a verified query is copied only while the query is active and was not saved since. The copy keeps its fingerprint and `firstSeenAt`, and has `carriedFromRunId` and `carriedFromCheckedAt` (kept when that run is deleted). It counts in the layers and the verdict, and is folded again: its cause may be new or gone.
@@ -229,14 +231,32 @@ When the hash differs nothing is copied and the semantic model layer has the not
 
 ## 9. Verdict and counts
 
-`counts` and `affectedConcepts` (distinct concepts) cover the findings that are not folded.
+`judgeRun` in `verdict.ts` works out the result, when a run is stored and again when the latest one is read with acknowledgements. `counts` and `affectedConcepts` (distinct concepts) cover the open findings: not folded and not acknowledged.
 
-1. Any `breaking`: `needs_treatment`.
-2. Otherwise any `degraded` or `inconclusive`: `needs_attention`.
-3. Otherwise, when a layer is `inconclusive` and no finding of it (folded ones included) is `inconclusive`: `needs_attention`. A layer that could not be fully checked is never `healthy`.
-4. Otherwise: `healthy`.
+1. Any open `breaking`: `needs_treatment`.
+2. Otherwise `needs_attention` when any of these holds:
+   - an open finding is `degraded`;
+   - any finding of the run is `inconclusive`, whether open, folded or acknowledged;
+   - a layer has a gap: status `inconclusive` or `skipped`, or, whatever its status, a note that makes it incomplete (section 3).
+3. Otherwise: `healthy`.
 
-## 10. Run lifecycle
+So an acknowledged `breaking` or `degraded` finding no longer counts, and acknowledging never turns "could not be checked" into `healthy`.
+
+## 10. Acknowledgements
+
+A user with `ontologies:write` can acknowledge a finding for 1 to 30 days. The acknowledgement belongs to the ontology and the fingerprint, and is in force while `snoozed_until` is in the future.
+
+- **It applies when results are read, to the latest completed run only.** Its findings carry `acknowledged: { until, byUserId }`, and its verdict, `counts`, `affectedConcepts` and `openFindings` are worked out again, in every route that returns the run. `counts`, `affectedConcepts` and `openFindings` leave acknowledged findings out; the verdict follows section 9. Once it ends, the finding counts again.
+- **Stored runs are never rewritten.** An older run is read as it was recorded, and `acknowledged` is `null` on its findings. The audit row and the log line of a completed run hold the stored verdict and counts, acknowledged findings included.
+- Only a finding of the latest completed run can be acknowledged; otherwise the answer is 404. Acknowledging again replaces the end time and the user.
+- It carries over to later runs that raise the same fingerprint.
+- Findings folded under an acknowledged root stay folded. A folded finding can be acknowledged too; this changes nothing until it stands on its own.
+- Removing one answers 204, also when there is none.
+- `byUserId` is `null` once that user was deleted.
+
+The time comes from the `DOCTOR_CLOCK` provider (`doctor-clock.ts`), which the schedule and the triggers use too, so a test can move it.
+
+## 11. Run lifecycle
 
 `queued` -> `running` -> `completed`, `failed` or `cancelled`. Every status change is conditional on the run still being live, and the findings are written in the transaction that completes the run, so a run that ends otherwise has no findings.
 
@@ -248,7 +268,7 @@ When the hash differs nothing is copied and the semantic model layer has the not
 - **Abandoned runs.** Before a new start, a live run of the ontology that this process does not hold and that is more than 5 minutes past its time limit is ended as `interrupted`.
 - **Retention.** After a completed run, the newest `runsPerOntology` completed runs are kept, and separately as many `failed` and `cancelled` runs, so failures never push a report out. The latest completed full examination is always kept.
 
-### 10.1 Scheduled check-ups
+### 11.1 Scheduled check-ups
 
 `doctor-schedule.task.ts` looks every 15 minutes (`*/15 * * * *`) for check-ups that are due; the rules are in `doctor-schedule.ts` (pure).
 
@@ -261,7 +281,7 @@ When the hash differs nothing is copied and the semantic model layer has the not
 - **One run per slot.** A start takes a database lock on the ontology, looks again whether the run is still due, and only then starts it, so two ticks or two API processes start one run.
 - An error is logged and does not stop the next tick.
 
-### 10.2 Check-ups after a change
+### 11.2 Check-ups after a change
 
 `DoctorTriggerService.requestCheckup(ontologyId, trigger, userId?)` starts a quick check-up after:
 
@@ -272,21 +292,22 @@ The events are in-process. The code that makes the change waits for nothing, and
 
 A request is dropped, not queued, when the Doctor or the ontology's `onChangeEnabled` is off, the ontology belongs to a benchmark suite or is being built, a run is live, or a triggered run of the ontology was created less than 5 minutes ago (in any process). The run records the person who made the change as `startedBy`.
 
-A maintenance command (`src/cli/`) loads the application without a server; it starts no check-up and does not run the start-up sweep of section 10.
+A maintenance command (`src/cli/`) loads the application without a server; it starts no check-up and does not run the start-up sweep of section 11.
 
-## 11. Data
+## 12. Data
 
 | Table | Holds |
 |-------|-------|
 | `ontology_doctor_runs` | One row per run: tier, trigger, status, verdict, counts, layers, progress, error code, model version and hash, who started it, times |
 | `ontology_doctor_findings` | The findings of completed runs |
+| `ontology_doctor_acknowledgements` | One row per ontology and fingerprint: end time, who acknowledged it and when |
 | `ontology_doctor_schedules` | The four switches of an ontology, who changed them and when; no row until they are changed |
 
-All cascade with the ontology; findings also with their run. The migration also creates `ontology_doctor_acknowledgements`, which no code writes; `acknowledged` is `null` on every finding.
+All cascade with the ontology; findings also with their run.
 
-## 12. Routes and permissions
+## 13. Routes and permissions
 
-All under `/api/ontologies/:id/doctor`. No new permission: reads need `ontologies:read`, starting, cancelling and changing the schedule need `ontologies:write`.
+All under `/api/ontologies/:id/doctor`. No new permission: reads need `ontologies:read`, the other routes need `ontologies:write`.
 
 | Route | Permission |
 |-------|------------|
@@ -300,15 +321,19 @@ All under `/api/ontologies/:id/doctor`. No new permission: reads need `ontologie
 | `GET /doctor/schedule` | `ontologies:read` |
 | `PUT /doctor/schedule` | `ontologies:write` |
 | `GET /doctor/runs/:runId/export?format=json\|md` | `ontologies:read` |
+| `PUT /doctor/acknowledgements/:fingerprint` | `ontologies:write` |
+| `DELETE /doctor/acknowledgements/:fingerprint` | `ontologies:write` |
 
 In the answer of `GET /doctor`, `previousFailure` is `{ runId, tier, errorCode, finishedAt }` when the newest ended run failed, else `null`.
 
 `GET /doctor` returns `nextRunAt`, the earlier of `nextQuickAt` and `nextFullAt` of the schedule. Each is the next time of its schedule, or the next tick when the check-up is due now, or `null` when it is not scheduled (Doctor, schedule or switch off, ontology not `ready`, benchmark ontology). `emailAvailable` is `false` and `emailEnabled` is only stored: no email is sent yet.
 
+`startedBy` of a run is the person who started it (`{ id, name }`), or `{ id: null, name: "Schedule" }` for a scheduled run. It is `null` for another automatic run (`trigger` says which) and once the person was deleted.
+
 | Error | Status | When |
 |-------|--------|------|
 | `DOCTOR_DISABLED` | 403 | `ontologyDoctor.enabled` is off |
-| not found | 404 | Unknown ontology, run of that ontology, or finding of that run |
+| not found | 404 | Unknown ontology, run of that ontology, or finding of that run; acknowledging a finding that is not in the latest completed run |
 | `ONTOLOGY_BUILDING` | 409 | Start while the ontology is `creating` |
 | `DOCTOR_RUNNING` | 409 | Start while a run is live |
 | `DOCTOR_NOT_LIVE` | 409 | Cancel of an ended run |
@@ -317,26 +342,29 @@ In the answer of `GET /doctor`, `previousFailure` is `{ runId, tier, errorCode, 
 
 **The Data Agent** reads the diagnosis in code, not through a route: `DoctorReadService.openBreakingSubjects(ontologyId)` returns the datasets, fields, source columns, relationships and metrics that the breaking findings of the latest completed run name, as subject or as affected, acknowledged or not, with the finding code, the run and its end time. The source changes guard uses it ([DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166), `dataAgent.guards.sourceChanges`, off by default). Of the full examination it has a relationship whose proof joined no row (`relationship_proof_failed`, `join_empty`) and a metric whose formula does not run (`metric_dry_run_failed`), also when a quick check-up kept them (section 8). Degraded and inconclusive findings are not in it, and neither are those about concepts, verified queries, the ontology itself or its graph (`graph_*`). No MCP tool reads the diagnosis.
 
-## 13. Audit and observability
+## 14. Audit and observability
 
 | Action | Meta |
 |--------|------|
 | `ontology.doctor_run_started` | `runId`, `tier`, `trigger` |
 | `ontology.doctor_run_completed` | `runId`, `verdict`, `counts`, `durationMs` |
+| `ontology.doctor_finding_acknowledged` | `fingerprint`, `code`, `days` |
 | `ontology.doctor_schedule_changed` | the four switches, `changed` (names of those that changed); no row when nothing changed |
 | `ontology.doctor_exported` | `runId`, `format`, `findingCount` |
 
-The target is the ontology; the actor is who started the run, who made the change that triggered it, who downloaded the export, or nobody for a scheduled run. A failed or cancelled run has no second audit row.
+The target is the ontology; the actor is who started the run, who made the change that triggered it, who downloaded the export, who acknowledged the finding, or nobody for a scheduled run. Removing an acknowledgement is logged, not audited. A failed or cancelled run has no second audit row.
 
 A run has a span `ontology.doctor.run` and one `ontology.doctor.<stage>` span per stage except `saving` (ids, tier, trigger, layer status, counts, duration). One log line at the start and one at the end.
 
-## 14. Export
+## 15. Export
 
 `GET /doctor/runs/:runId/export` sends a completed run as an attachment named `ontology-doctor-<ontology-slug>-<date>.json` or `.md` (the UTC date the run finished). The code is `doctor-export.ts` (pure) and `doctor-export.service.ts`. A run without a result cannot be exported (409): its file would read as "no problems".
 
 **JSON** (`format=json`, the default) is the raw document `knecta.doctor.report/v1`, described by [`schemas/doctor-report-v1.schema.json`](schemas/doctor-report-v1.schema.json). It holds every finding of the run, folded ones included with their `causedBy`, the worst first. `counts` covers only the findings that are not folded and not acknowledged.
 
-**Markdown** (`format=md`) is written from that document only. It has the verdict, the counts, the layers, and the findings by their first business concept, each with the findings folded under it. The sentences are in `finding-text.ts`, a server copy of the web's `findingText.ts`: change both together. Names are escaped, so they never act as markup.
+**Acknowledged findings** (section 10). The export of the latest completed run says what the page says at the moment of the download: `verdict`, `counts` and `openFindings` are judged with the acknowledgements in force (section 9), and an acknowledged finding is still in the file, with `acknowledged: { until }`. An older run is exported as it was recorded, with `acknowledged: null`. So two exports of one run can differ.
+
+**Markdown** (`format=md`) is written from that document only. It has the verdict, the counts, the layers, and the findings by their first business concept, each with the findings folded under it. Acknowledged findings follow under a heading of their own; when no other problem is left and everything was examined, the headline is "No open problems", never "No problems found". The sentences are in `finding-text.ts`, a server copy of the web's `findingText.ts`: change both together. Names are escaped, so they never act as markup.
 
 **Safe to share by construction.** Every part is copied through an allow-list in `doctor-export.ts`:
 
@@ -345,15 +373,15 @@ A run has a span `ontology.doctor.run` and one `ontology.doctor.<stage>` span pe
 | Finding | The fields in the schema. A finding whose code this version does not know is left out and counted in `omittedFindings` |
 | `evidence` | The keys listed for the finding's code. `reason` only when it is a known code; a type name only when it is a plain one (not an enum with its values); not the validator messages of `model_rule_broken` |
 | `treatment` | The known actions with the parameters listed for each |
-| Layer `notes` | The codes of section 3, `graph_check_skipped` and `full_results_stale` |
+| Layer `notes` | The codes of section 3 and `full_results_stale` |
 | Verified queries | The id, never the question |
 | `acknowledged` | `{ until }`, never the person |
 
-A new finding field, evidence key, reason, note or parameter is not exported until it is added there. The treatment is the stored one for every reader: the grant template of `grant_read_access` keeps its `<role>` placeholder, and a statement that names another role is left out. The export does not say who started the run.
+A new finding field, evidence key, reason, note or parameter is not exported until it is added there. The treatment is the stored one for every reader: the grant template of `grant_read_access` keeps its `<role>` placeholder, and a statement that names another role is left out. The export does not say who started the run or who acknowledged a finding.
 
 **Versions.** Within v1 a field, code, evidence key, action or parameter may be added, and the schema file is updated in the same change. A reader must ignore what it does not know. Removing or renaming a field, or changing what it means, needs `knecta.doctor.report/v2` with its own schema file.
 
-## 15. Known limits
+## 16. Known limits
 
 - A change made within 5 minutes after a triggered check-up, or while one runs, is not checked until the next scheduled or manual check-up. A model edit followed at once by a rebuild is such a case.
 - The limit of 2 scheduled runs is per API process. A long full examination holds one of the two places, and other check-ups that are due wait for it.
@@ -381,10 +409,11 @@ The tab is shown with `ontologies:read`, and no tabs are shown while the ontolog
 |---|---|---|
 | `view` | `history`, `schedule`, `export` | Section of the tab. Absent or unknown: the diagnosis |
 | `severity` | `breaking`, `degraded`, `inconclusive`, `info` | Severity filter. Absent or unknown: all |
-| `finding` | finding id | One finding on its own page |
-| `run` | run id | With `finding`: the check-up it belongs to. Absent: the latest completed run |
+| `finding` | finding id | One finding of the run in `run`, else of the latest completed run |
+| `run` | run id | A past check-up (below); with `view=export`, the check-up to export. Absent, or the latest: the latest completed run |
+| `page` | number | Page of the History section |
 
-The pill bar reads Diagnosis, History, Schedule, Export. Schedule is described under [Schedule on the tab](#schedule-on-the-tab). History shows "not available yet" and names the issue that brings it (OD.11).
+The pill bar reads Diagnosis, History, Schedule, Export. Schedule is described under [Schedule on the tab](#schedule-on-the-tab), Export under [Export on the tab](#export-on-the-tab). From a past check-up the Export pill keeps `run`, and from there the Diagnosis pill leads back to it; the other pills drop it.
 
 ### Diagnosis
 
@@ -413,6 +442,7 @@ From top to bottom (`DoctorFindingDetail.tsx`):
 2. **What changed in the source** (`sourceChanges` in `findingImpact.ts`), for warehouse findings about tables and columns: what is removed, changed, new or not readable. A possible rename is a suggestion. When none was looked for, the finding's sentence stands there.
 3. **What it affects, layer by layer** (`impactOf`): the elements of `affects`, each linked to its screen, with the findings this one explains on their rows. Lists start with 20 entries. A last row **Data Agent, until treated** is shown where the next paragraph says.
 4. **Recommended treatment** (`treatmentSteps.ts`): numbered steps from the action to the check-up that confirms it, then **Other options**.
+5. On the latest check-up, the acknowledgement card ([History and acknowledging](#history-and-acknowledging)).
 
 **Data Agent, until treated** (OD.17, `DoctorAnswersUntilTreated.tsx`). The row is on a finding that is `breaking`, belongs to the latest completed check-up (the only one the guard follows) and whose subject is a table, column, dataset, field, relationship or metric that names an element, itself or in `affects`. A finding about a verified query, a concept or the whole ontology never has the row. Its words depend on `dataAgent.guards.sourceChanges`, which the page reads from `GET /api/system-settings` only for a reader with `system_settings:read`:
 
@@ -446,6 +476,19 @@ Otherwise the page says that it is not confirmed as treated, and which check-up 
 
 While a run is live the state is read every 2 seconds, each read after the one before has ended, until the run ends or the page is left. A failed poll keeps what is on screen.
 
+### History and acknowledging
+
+**History** (`view=history`, `page`): the "Check-ups" table, newest first, 50 per page, with When, Type (Quick check-up or Full examination), Started by, Breaking, Degraded, Unknown, Result and Duration (hidden on narrower screens). On a phone each check-up is a card. A run that did not complete shows a dash for its counts, and its status as the result. The note under the list reads: “Unknown” counts what could not be checked; it is never counted as healthy. The latest check-up leaves out acknowledged findings. An older one is shown as it was recorded. With no run it says "No check-up yet".
+
+**A past check-up** (`run=<id>`, opened from its row; the latest and a running one open the diagnosis): a banner, "You are viewing a past check-up. It is shown as it was recorded; the ontology may have changed since.", with **Go to the latest**. It has no run, acknowledge or treatment action buttons (run a check-up, rebuild, refresh stored values); links to where a treatment is made stay. It shows no next check-up. **Export report** stays, because exporting only reads, and exports that check-up. A run that did not finish says "This check-up did not finish", and one that was removed by retention "This check-up is no longer kept".
+
+**Marks.** A finding shows **New** when the check-up before it did not have it, and "Acknowledged until <date>" while an acknowledgement is in force.
+
+**The acknowledged group.** Acknowledged findings leave the list and sit under it in a closed group, "Acknowledged · <count>", with the line "Known and waiting. They do not count in the verdict until their date." They are read when it is opened. When nothing else is left, the list says "No open findings".
+
+**Acknowledge and snooze.** On the page of a finding of the latest check-up, with `ontologies:write`, a card "Not now?" has **Acknowledge and snooze**. The dialog, "Acknowledge this finding?", offers "Snooze for" 1, 7 (default), 14 or 30 days. The card of an acknowledged finding says until when and has **Remove acknowledgement**. A finding that another one explains has no card unless it is already acknowledged.
+
+**The verdict card.** When only acknowledged findings remain and everything was checked, it reads "No open problems". When something could not be checked it reads "Some things could not be checked" and says the rest is unknown.
 ### Full examination on the tab
 
 **Button.** The verdict card has **Full examination** under **Run check-up**, with the line "Also tests joins, metrics and verified queries on your warehouse. It uses its compute and can take several minutes." It is shown with `ontologies:write` while the Doctor is on, and is disabled while a run is live or starting. The first-run state offers only **Run check-up**, and **Run again** after a failure repeats the tier of the check-up that failed, a full examination only after a confirmation.
@@ -466,7 +509,7 @@ While a run is live the state is read every 2 seconds, each read after the one b
 
 | Treatment | Button | Goes to | Needs |
 |---|---|---|---|
-| `remap_field` | See impact and treatment (on the finding's page: Open the field) | `?section=doctor&finding=<id>`, and from there the field in the Datasets tab, until the remap dialog exists (OD.16) | none; `semantic_models:write` on the finding's page |
+| `remap_field` | See impact and treatment (on the finding's page: Review and apply remap, or Open the dataset) | `?section=doctor&finding=<id>`, and from there the [remap dialog](#remap-from-a-finding) | none; `semantic_models:write` on the finding's page |
 | `remove_field`, `edit_field` | Open the field | `/semantic-models/:m/datasets?dataset=&field=` | `semantic_models:write` |
 | `remove_dataset` | Open the dataset | `/semantic-models/:m/datasets?dataset=` | `semantic_models:write` |
 | `edit_metric` | Edit &lt;metric&gt; | `/semantic-models/:m/metrics?element=<key>` | `semantic_models:write` |
@@ -488,6 +531,10 @@ While a run is live the state is read every 2 seconds, each read after the one b
 The verified query link keeps `query` and `edit` in the address; the semantic model parameters are removed once read.
 
 A reader without the permission sees "This needs someone who may ..." in place of the button. The targets of these links are listed in `docs/UX-DESIGN-SYSTEM.md` §9.2.
+
+### Export on the tab
+
+**Export report**, above the findings (`DoctorExportButton.tsx`), opens a menu with JSON and Markdown and downloads the check-up on the screen, the latest or a past one. `?section=doctor&view=export` (`DoctorExportSection.tsx`), with `&run=<id>` for another check-up than the latest, has **Download JSON**, **Copy JSON** and **Download Markdown**, and a collapsed sample of the JSON. It needs `ontologies:read` only. A check-up that did not complete has no **Export report** button, and in the section it reads "This check-up has no result to export." with the buttons disabled. The rows of the History have no export of their own. A message says how each export ended.
 
 ### Schedule on the tab
 
@@ -523,11 +570,29 @@ A number out of range is marked and blocks saving.
 
 A second card, **Answers of the Data Agent** (`SourceChangesGuardForm.tsx`, OD.17), edits `dataAgent.guards.sourceChanges`: the switch (default off, until it has been measured) and the hours a check-up is used for (1 to 720, default 48). It has its own **Save** button, which sends only that guard; the API merges guards one by one, so the others keep their values.
 
-**Screenshots** added to `scripts/ux-screens/web.mjs`: `ontology-doctor-schedule`, `ontology-doctor-schedule-readonly`, `admin-ontology-doctor`.
-
 ### Permissions
 
-Reading the tab needs `ontologies:read`; running, cancelling and changing the schedule need `ontologies:write`. A reader without it sees the whole diagnosis and no run button.
+Reading and exporting need `ontologies:read`; running, cancelling, acknowledging and changing the schedule need `ontologies:write`. A reader without it sees the whole diagnosis and the history, and no run or acknowledge button.
+
+### Remap from a finding
+
+**Where.** The card in the list keeps **See impact and treatment**. On the finding's page the button is **Review and apply remap**. It looks up the field (`useRemapTreatment.ts`) and opens `RemapFieldDialog` over the page, with the finding's suggested column chosen when the table has it. A field that is gone from the model gives a message and no dialog. The same dialog opens from "Change source column" in the Datasets tab of the semantic model.
+
+**Several fields.** When one missing column feeds several fields the button is **Open the dataset**. A column can be used by one field only, so the person decides field by field.
+
+**Before Apply** (a dry run, nothing written). Choosing a column shows the column and type before and after, and a warning when the two types cannot be compared. Then:
+
+- **Still to edit by hand:** metrics whose formula cannot be rewritten safely, computed fields, and verified queries.
+- A line that always shows: "Rejected elements, and new versions still waiting for a decision, keep the old column."
+- **Follows the field:** relationships, rewritten metrics, metrics with the same formula, and business concepts. Relationships and metrics go back to "Not checked".
+
+Each group shows 5 names, then **Show all**. The names of concepts and verified queries need `ontologies:read`; the counts are always shown.
+
+**After Apply** the dialog stays open. It says that each ontology built from the model needs a rebuild, links what is left to edit, and offers **Close** and, when a check-up can be started, **Run a check-up** (a quick one). The finding stays as it was until the next check-up.
+
+A model that changed meanwhile offers **Reload**, and the change is previewed again before it can be applied. The dialog is full screen on a phone.
+
+**Screenshot** added to `scripts/ux-screens/web.mjs`: `ontology-doctor-remap`.
 
 ### Phone
 
@@ -540,10 +605,20 @@ Everything stacks in one column, the pill bar and filters wrap, and buttons are 
 | Name | Shows | Viewports, modes |
 |---|---|---|
 | `ontology-doctor` | The diagnosis with findings | desktop, phone; light, dark |
-| `ontology-doctor-finding` | One finding with its other options | desktop, phone; dark |
+| `ontology-doctor-finding` | One finding with its other options | desktop, phone; light, dark |
 | `ontology-doctor-healthy` | A healthy verdict | desktop, phone; light, dark |
 | `ontology-doctor-partial` | Nothing found, one layer only partly examined | desktop, phone; dark |
 | `ontology-doctor-first-run` | No check-up yet | desktop, phone; dark |
 | `ontology-doctor-running` | A check-up under way | desktop, phone; dark |
 | `ontology-doctor-failed` | The last check-up failed | desktop, phone; dark |
 | `ontology-doctor-disabled` | The Doctor switched off | desktop; dark |
+| `ontology-doctor-export-menu` | The export menu above the findings | desktop, phone; dark |
+| `ontology-doctor-export` | The Export section with its sample open | desktop, phone; light, dark |
+| `ontology-doctor-history` | The check-ups kept | desktop, phone; light, dark |
+| `ontology-doctor-past-run` | A past check-up | desktop, phone; light, dark |
+| `ontology-doctor-acknowledged` | The acknowledged group, open | desktop, phone; light, dark |
+| `ontology-doctor-acknowledge` | The dialog to acknowledge a finding | desktop, phone; light, dark |
+| `ontology-doctor-finding-acknowledged` | A finding that is acknowledged | desktop, phone; dark |
+| `ontology-doctor-schedule` | The schedule, in a time zone behind UTC | desktop, phone; light, dark |
+| `ontology-doctor-schedule-readonly` | The schedule for a reader, the Doctor switched off | desktop, phone; dark |
+| `admin-ontology-doctor` | The administration page | desktop, phone; light, dark |

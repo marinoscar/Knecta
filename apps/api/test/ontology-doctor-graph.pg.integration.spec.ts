@@ -117,7 +117,10 @@ describeDoctorPg('Ontology Doctor graph check on PostgreSQL and Neo4j', () => {
   afterAll(async () => {
     if (neoGraph && ontologyIds.length > 0) {
       await neoGraph.writeTransaction(async (tx) => {
-        await tx.run('MATCH (n) WHERE n.ontologyId IN $ontologyIds DETACH DELETE n', { ontologyIds });
+        // By label: only a labelled node is found through its ontologyId index
+        for (const label of ['Dataset', 'Field', 'Metric', 'OntologyMeta', 'Concept', 'ConceptRelationship']) {
+          await tx.run(`MATCH (n:${label}) WHERE n.ontologyId IN $ontologyIds DETACH DELETE n`, { ontologyIds });
+        }
       });
     }
     await neoGraph?.onModuleDestroy();

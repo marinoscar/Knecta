@@ -81,3 +81,22 @@ describe('trimToBudget', () => {
     expect(trimming.estimatedTokensAfter).toBeGreaterThan(1);
   });
 });
+
+describe('trimDatasetYaml: fields kept by source column (OD.16, #584)', () => {
+  // Join columns reach the trimmer as source columns; a remapped field has another name
+  const field = (name: string, expression = name) => ({ name, expression: { dialects: [{ dialect: 'ANSI_SQL', expression }] } });
+  const text = yaml.dump({
+    name: 'customers',
+    fields: [field('region_code', 'sales_region'), field('note'), field('net', 'a + b')],
+  });
+  const names = (trimmed: string) => (yaml.load(trimmed) as any).fields.map((f: any) => f.name);
+
+  it('keeps a remapped field asked for by its column, in any letter case, or by its name', () => {
+    expect(names(trimDatasetYaml(text, ['SALES_REGION'])!)).toEqual(['region_code']);
+    expect(names(trimDatasetYaml(text, ['region_code'])!)).toEqual(['region_code']);
+  });
+
+  it('does not keep a computed field by a column it merely uses', () => {
+    expect(names(trimDatasetYaml(text, ['a', 'note'])!)).toEqual(['note']);
+  });
+});

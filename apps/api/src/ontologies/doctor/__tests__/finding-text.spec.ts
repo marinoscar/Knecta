@@ -14,7 +14,7 @@ import {
   type TreatmentOption,
 } from '../doctor.types';
 import * as server from '../finding-text';
-import { DOCTOR_SEVERITIES } from '../verdict';
+import { DOCTOR_SEVERITIES, emptyCounts } from '../verdict';
 
 const { FINDING_TEXT, findingText, parseLayerNote, treatmentText } = server;
 type FindingTextInput = server.FindingTextInput;
@@ -156,7 +156,7 @@ describe('the web says the same', () => {
     const numbers = [0, 1, 1200];
     for (const verdict of ['needs_treatment', 'needs_attention', 'healthy'] as const) {
       for (const breaking of numbers) for (const degraded of numbers) for (const inconclusive of numbers) for (const info of numbers) {
-        const run = { verdict, counts: { breaking, degraded, inconclusive, info }, affectedConcepts: info };
+        const run = { verdict, counts: { breaking, degraded, inconclusive, info }, affectedConcepts: info, layers: [] };
         expect(web.verdictText(run)).toEqual(server.verdictText(run));
         expect(web.countsText(run.counts)).toBe(server.countsText(run.counts));
       }
@@ -165,6 +165,15 @@ describe('the web says the same', () => {
       expect(web.LAYER_LABEL[layer]).toBe(server.LAYER_LABEL[layer]);
       for (const n of numbers) expect(web.checkedText(layer, n)).toBe(server.checkedText(layer, n));
     }
+  });
+
+  it('of acknowledged problems', () => {
+    const layers = [{ layer: 'warehouse' as const, status: 'issues' as const, checked: 1, openFindings: emptyCounts() }];
+    for (const verdict of ['healthy', 'needs_attention'] as const) {
+      const run = { verdict, counts: emptyCounts(), affectedConcepts: 0, layers };
+      expect(web.verdictText(run)).toEqual(server.verdictText(run));
+    }
+    expect(server.verdictText({ verdict: 'healthy', counts: emptyCounts(), affectedConcepts: 0, layers }).title).toBe('No open problems');
   });
 
   it.each(NOTE_CODES)('the note %s', (code) => {

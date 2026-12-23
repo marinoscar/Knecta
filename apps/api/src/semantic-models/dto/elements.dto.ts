@@ -99,3 +99,8 @@ export type BulkElementsBody = z.infer<typeof bulkElementsSchema>;
 /** SMQ.16: apply or dismiss the regenerated version of an element. */
 export const resolveProposalSchema = z.object({ action: z.enum(['apply', 'dismiss']) }).strict();
 export class ResolveProposalDto extends createZodDto(resolveProposalSchema) {}
+
+/** OD.16 (#584): point a field at another column of its table. */
+export const remapFieldSchema = z.object({ toColumn: z.string().min(1).max(500), dryRun: z.boolean().optional() }).strict();
+export class RemapFieldDto extends createZodDto(remapFieldSchema) {}
+export type RemapFieldBody = z.infer<typeof remapFieldSchema>;

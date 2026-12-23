@@ -126,6 +126,29 @@ export function fieldExpression(field: Obj | null): string {
   return isObj(d) && typeof d.expression === 'string' ? d.expression : '';
 }
 
+const PLAIN_COLUMN = /^(?:"((?:[^"]|"")+)"|`([^`]+)`|\[([^\]]+)\]|([A-Za-z_][A-Za-z0-9_$]*))$/;
+
+/**
+ * The column of the table a field reads (unquoted), or null for a computed
+ * field (OD.16). The rule of the API (`elements/source-columns.ts`): a plain
+ * or quoted name is a column, anything else computes something.
+ */
+export function fieldSourceColumn(field: Obj | null): string | null {
+  if (!field || typeof field.name !== 'string') return null;
+  const expression = fieldExpression(field).trim();
+  if (expression === '' || expression === field.name) return field.name;
+  const m = PLAIN_COLUMN.exec(expression);
+  if (!m) return null;
+  return m[1] !== undefined ? m[1].replace(/""/g, '"') : (m[2] ?? m[3] ?? m[4]);
+}
+
+/** The schema and table of a dataset's source (`db.schema.table`), in the stored letter case, or null. */
+export function sourceTable(dataset: Obj | null): { schema: string; table: string } | null {
+  const parts = text(dataset?.source).trim().replace(/["`[\]]/g, '').split('.');
+  const [schema, table] = parts.slice(-2);
+  return parts.length >= 2 && schema && table ? { schema, table } : null;
+}
+
 export interface DatasetView {
   name: string;
   label: string;

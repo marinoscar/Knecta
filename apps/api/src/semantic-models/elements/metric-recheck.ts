@@ -14,6 +14,7 @@ import { osiDialectForDatabaseType } from '../../ontologies/utils/graph-v2.util'
 import type { OSIRelationship } from '../agent/osi/types';
 import { definitionOf, extractElements } from './element-document';
 import { documentDatasets } from './relationship-recheck';
+import { sourceColumnsOf, withSourceColumns } from './source-columns';
 
 type Obj = Record<string, any>;
 
@@ -41,12 +42,26 @@ export function metricProposalFromFragment(name: string, fragment: Obj, database
   return { name, expression: storedFormula(fragment, databaseType), description: '', question: '', datasets: [], synonyms: [] };
 }
 
-/** The document as generation sees it: datasets and relationships, no profiles (types and keys come from the document). */
+/**
+ * The document as generation sees it: datasets and relationships, no profiles
+ * (types and keys come from the document). A formula runs as it is written, so
+ * its names are source columns: fields, keys and join columns are given by
+ * their column (#584).
+ */
 export function metricCheckContext(doc: unknown, dataset?: string): MetricCheckContext {
-  const relationships = definitionOf(doc)?.relationships;
+  const datasets = documentDatasets(doc);
+  const stored = definitionOf(doc)?.relationships;
+  const relationships: OSIRelationship[] = Array.isArray(stored)
+    ? stored.filter((r: unknown) => isObj(r) && Array.isArray(r.from_columns) && Array.isArray(r.to_columns))
+    : [];
+  const datasetOf = (name: string) => datasets.find((d) => d.name === name);
   return {
-    datasets: documentDatasets(doc),
-    relationships: (Array.isArray(relationships) ? relationships.filter((r: unknown) => isObj(r) && Array.isArray(r.from_columns) && Array.isArray(r.to_columns)) : []) as OSIRelationship[],
+    datasets: datasets.map(withSourceColumns),
+    relationships: relationships.map((r) => ({
+      ...r,
+      from_columns: sourceColumnsOf(datasetOf(r.from), r.from_columns),
+      to_columns: sourceColumnsOf(datasetOf(r.to), r.to_columns),
+    })),
     profiles: [],
     ...(dataset ? { defaultDataset: dataset } : {}),
   };
