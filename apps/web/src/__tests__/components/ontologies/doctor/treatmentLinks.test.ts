@@ -94,6 +94,24 @@ describe('treatmentTarget', () => {
     expect(treatmentTarget({ action: 'remap_field', params: {} }, column, { ...on, hasPermission: () => false }).missing).toBe('edit semantic models');
   });
 
+  it('never opens the remap dialog from a past check-up: its button leads to the field', () => {
+    const option = { action: 'remap_field' as const, params: { dataset: 'orders', field: 'amount', toColumn: 'total' } };
+    const past = ctx({ onFindingPage: true, runId: 'run-0' });
+    expect(treatmentTarget(option, column, past)).toEqual({
+      button: { kind: 'link', label: 'Open the field', to: '/semantic-models/sm-1/datasets?dataset=orders&field=orders.amount' },
+      missing: null,
+    });
+    expect(treatmentTarget(option, column, { ...past, hasPermission: () => false })).toEqual({ button: null, missing: 'edit semantic models' });
+  });
+
+  it('keeps the past check-up and the filter in "See impact and treatment"', () => {
+    expect(treatmentTarget({ action: 'remap_field', params: {} }, column, ctx({ runId: 'run-0', severity: 'breaking' })).button).toEqual({
+      kind: 'link',
+      label: 'See impact and treatment',
+      to: '/ontologies/onto-1?section=doctor&severity=breaking&run=run-0&finding=f-9',
+    });
+  });
+
   it('labels a data lake request as a request, and shows no button without a statement', () => {
     expect(treatmentTarget({ action: 'grant_read_access', params: { statement: 'Ask for read access.' } }, column, ctx()).button?.label).toBe('Copy the request');
     expect(treatmentTarget({ action: 'grant_read_access', params: {} }, column, ctx()).button).toBeNull();
