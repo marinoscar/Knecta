@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { render } from '../utils/test-utils';
 import SharedChatPage from '../../pages/SharedChatPage';
 import * as api from '../../services/api';
-import type { SharedChatData } from '../../types';
+import type { SharedChatData, SharedLlmTrace } from '../../types';
 
 // Mock MUI X Charts (canvas-based, cannot render in jsdom)
 vi.mock('@mui/x-charts', () => ({
@@ -185,6 +185,82 @@ describe('SharedChatPage', () => {
       });
       expect(screen.queryByTestId('answer-limitations')).not.toBeInTheDocument();
       expect(screen.queryByTestId('evidence-receipt')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Model calls', () => {
+    const traces: SharedLlmTrace[] = [
+      {
+        callIndex: 0, phase: 'router', stepId: null, purpose: 'route', provider: 'openai', model: 'model-small',
+        promptTokens: 1200, completionTokens: 80, totalTokens: 1280, durationMs: 900, timeToFirstTokenMs: null,
+      },
+      // stepId and purpose are optional in the shared response.
+      {
+        callIndex: 1, phase: 'explainer', provider: 'openai', model: 'model-large',
+        promptTokens: 3000, completionTokens: 400, totalTokens: 3400, durationMs: 2500, timeToFirstTokenMs: 350,
+      },
+    ];
+
+    const renderWithTraces = async (shared: SharedLlmTrace[]) => {
+      vi.mocked(api.getSharedChat).mockResolvedValue({
+        ...mockSharedChat,
+        messages: [mockSharedChat.messages[0], { ...mockSharedChat.messages[1], traces: shared }],
+      });
+      render(<SharedChatPage />, { wrapperOptions: { route: '/share/abc123def456' } });
+      return screen.findByRole('list', { name: 'Model calls' });
+    };
+
+    it('lists phase, purpose, model, duration and tokens of each call', async () => {
+      const rows = within(await renderWithTraces(traces)).getAllByRole('listitem');
+
+      expect(rows).toHaveLength(2);
+      for (const text of ['Router', 'route', 'model-small', '900ms', '1,200 in / 80 out']) {
+        expect(rows[0]).toHaveTextContent(text);
+      }
+      for (const text of ['Explainer', 'model-large', '2.5s', '3,000 in / 400 out']) {
+        expect(rows[1]).toHaveTextContent(text);
+      }
+      expect(screen.getByText('2 calls')).toBeInTheDocument();
+      expect(screen.getByText('4,680 total')).toBeInTheDocument();
+    });
+
+    it('gives the rows unique React keys without an id', async () => {
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        await renderWithTraces(traces);
+        const keyWarnings = consoleError.mock.calls.filter((args) => /key/i.test(String(args[0])));
+        expect(keyWarnings).toEqual([]);
+      } finally {
+        consoleError.mockRestore();
+      }
+    });
+
+    it('shows no prompt or reply text when the response contains those fields', async () => {
+      const older = traces.map((trace) => ({
+        ...trace,
+        temperature: 0,
+        structuredOutput: false,
+        promptMessages: [{ role: 'system', content: 'Prompt about María López' }],
+        responseContent: 'Reply about Javier Castillo',
+        reasoningSummary: 'Reasoning about Lucía Fernández',
+        toolCalls: [{ name: 'lookup_customer', args: { name: 'Diego Ramírez' } }],
+        error: 'Error about Carmen Ortega',
+      }));
+      const list = await renderWithTraces(older);
+
+      // Rows are plain: nothing opens or expands to more detail.
+      expect(within(list).queryAllByRole('button')).toEqual([]);
+      expect(screen.queryByText(/view full/i)).not.toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent(
+        /María López|Javier Castillo|Lucía Fernández|Diego Ramírez|lookup_customer|Carmen Ortega/,
+      );
+    });
+
+    it('shows no list when a message has no calls', async () => {
+      vi.mocked(api.getSharedChat).mockResolvedValue(mockSharedChat);
+      render(<SharedChatPage />, { wrapperOptions: { route: '/share/abc123def456' } });
+      await screen.findByText('The total revenue is $1,234,567.');
+      expect(screen.queryByRole('list', { name: 'Model calls' })).not.toBeInTheDocument();
     });
   });
 
