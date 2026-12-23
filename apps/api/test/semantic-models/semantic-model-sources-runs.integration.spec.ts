@@ -100,7 +100,7 @@ describe('Semantic model runs over sources (#638)', () => {
         selectedSchemas: ['public'],
         selectedTables: ['public.orders', 'public.customers'],
         name: 'Ventas',
-        instructions: undefined,
+        instructions: null,
         status: 'pending',
         createdByUserId: userId,
       });
@@ -139,7 +139,38 @@ describe('Semantic model runs over sources (#638)', () => {
           { connectionId: id, databaseName: 'one' },
           { connectionId: id, databaseName: 'two' },
         ],
+        contextParts: 0,
+        contextLength: 0,
       });
+    });
+
+    it.each([
+      ['two connections', () => [ref(connection(), 'a'), ref(connection(), 'b')]],
+      ['two databases', () => {
+        const id = connection();
+        return [ref(id, 'one'), ref(id, 'two')];
+      }],
+    ])('stores a selection over %s together with its context parts, both whole', async (_label, tables) => {
+      const selection = tables();
+      const contextParts = [
+        { kind: 'file', title: 'glossary.md', text: `  # Glossary\n${'x'.repeat(200_000)} \n` },
+        { kind: 'text', title: '', text: 'Ventas netas excluyen devoluciones.' },
+      ];
+      await post({ name: 'n', selection, contextParts }).expect(201);
+
+      const [row] = storedRows();
+      expect(row.selection).toEqual(selection);
+      expect(row.contextParts).toEqual(contextParts);
+      expect(row.instructions).toBe(`### File: glossary.md\n${contextParts[0].text}\n\n${contextParts[1].text}`);
+    });
+
+    it.each([
+      ['contextParts and context', { contextParts: [{ kind: 'text', title: '', text: 'a' }], context: 'b' }],
+      ['contextParts and instructions', { contextParts: [{ kind: 'text', title: '', text: 'a' }], instructions: 'b' }],
+      ['context and instructions', { context: 'a', instructions: 'b' }],
+    ])('answers 400 for a selection with %s', async (_label, forms) => {
+      await post({ name: 'n', selection: [ref(connection(), 'a')], ...forms }).expect(400);
+      expect(context.prismaMock.semanticModelRun.create).not.toHaveBeenCalled();
     });
 
     it.each([

@@ -41,6 +41,7 @@ import { useDataImports } from '../hooks/useDataImports';
 import { usePermissions } from '../hooks/usePermissions';
 import { EmptyState, PageContainer, PageHeader, useBreakpoint } from '../ui';
 import { createSemanticModelRun } from '../services/api';
+import { contextSizeMessage } from '../services/semanticModelSuggestions';
 import type { RetryRun } from '../services/semanticModelRuns';
 import type { DataConnection, DataImport, TableInfo } from '../types';
 import { AgentLog } from '../components/semantic-models/AgentLog';
@@ -353,7 +354,7 @@ export default function NewSemanticModelPage() {
         });
         setRunId(run.id);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to start agent');
+        setError(contextSizeMessage(err) ?? (err instanceof Error ? err.message : 'Failed to start agent'));
       } finally {
         setIsStarting(false);
       }
@@ -376,7 +377,7 @@ export default function NewSemanticModelPage() {
         });
         setRunId(run.id);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to start agent');
+        setError(contextSizeMessage(err) ?? (err instanceof Error ? err.message : 'Failed to start agent'));
       } finally {
         setIsStarting(false);
       }
@@ -850,9 +851,8 @@ export default function NewSemanticModelPage() {
                       value={modelInstructions}
                       onChange={(e) => setModelInstructions(e.target.value)}
                       placeholder="Business domain, audience, glossary, naming conventions, what to ignore"
-                      helperText={`Saved as the model's generation context: every AI run and suggestion on this model reads it. You can read and edit it later with the model's Context button. ${modelInstructions.length.toLocaleString('en-US')} / 2,000`}
+                      helperText="Saved as the model's generation context: every AI run and suggestion on this model reads it. You can read and edit it later with the model's Context button."
                       sx={{ mb: 3 }}
-                      inputProps={{ maxLength: 2000 }}
                     />
 
                     <Button

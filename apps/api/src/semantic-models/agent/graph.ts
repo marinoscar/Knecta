@@ -22,6 +22,7 @@ import { DiscoveryService } from '../../discovery/discovery.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SemanticModelsService } from '../semantic-models.service';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import { PhaseWindows, checkRunPrompts } from './context-check';
 import { SemanticModelPhaseModelMap, resolveGenerationModels } from './phase-models';
 import { DEFAULT_VALUE_INDEX_DENY_PATTERNS, semanticModelSettingsSchema } from '../../common/schemas/settings.schema';
 
@@ -48,6 +49,8 @@ export interface GenerationSettings {
   domainsEnabled: boolean;
   /** SMQ.19: `semanticModel.domains.max` */
   domainsMax: number;
+  /** SMC.7: the model of each phase and its context window; an absent or unknown one is not checked */
+  windows: PhaseWindows;
 }
 
 export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
@@ -63,6 +66,7 @@ export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
   verifierTokenBudget: semanticModelSettingsSchema.parse({}).verifier.tokenBudget,
   domainsEnabled: semanticModelSettingsSchema.parse({}).domains.enabled,
   domainsMax: semanticModelSettingsSchema.parse({}).domains.max,
+  windows: {},
 };
 
 type NodeFn = (state: AgentStateType) => Promise<Partial<AgentStateType> & Record<string, unknown>>;
@@ -174,6 +178,11 @@ export function buildAgentGraph(
   const models = resolveGenerationModels(llm);
   for (const model of new Set([models.describe, models.relationships, models.metrics, models.verifier, models.repair, models.domains])) tracker.attachTo(model);
   const discovery = tracker.countingProxy(discoveryService);
+  const { windows } = settings;
+  const describeNode = createDescribeDatasetsNode(
+    models.describe, semanticModelsService, databaseName, runId, emitProgress,
+    { columnsPerCall: settings.columnsPerCall, window: windows.describe },
+  );
 
   // SMQ.16: a regeneration limits each node to the tables in scope (no-op for a new model)
   const phase = (name: string, node: NodeFn) => async (state: AgentStateType) => {
@@ -195,16 +204,17 @@ export function buildAgentGraph(
       discovery, semanticModelsService, connectionId, databaseName, runId, emitProgress,
       { sampleRows: settings.sampleRows, maxSampleValues: settings.maxSampleValues, denyPatterns: settings.denyPatterns },
     ) as NodeFn))
-    .addNode('describe_datasets', phase('describe_datasets', createDescribeDatasetsNode(
-      models.describe, semanticModelsService, databaseName, runId, emitProgress,
-      { columnsPerCall: settings.columnsPerCall },
-    ) as NodeFn))
+    .addNode('describe_datasets', phase('describe_datasets', (async (state) => {
+      // SMC.7: the first model call comes next; a context that does not fit fails the run here
+      checkRunPrompts(state, settings);
+      return describeNode(state);
+    }) as NodeFn))
     .addNode('discover_relationships', phase('discover_relationships', createDiscoverRelationshipsNode(
       discovery, connectionId, databaseName, semanticModelsService, runId, emitProgress,
       { proveRelationships: settings.proveRelationships },
     ) as NodeFn))
     .addNode('generate_relationships', phase('generate_relationships', createGenerateRelationshipsNode(
-      models.relationships, semanticModelsService, runId, emitProgress,
+      models.relationships, semanticModelsService, runId, emitProgress, windows.relationships,
     ) as NodeFn))
     .addNode('prove_relationships', phase('prove_relationships', createProveRelationshipsNode(
       discovery, semanticModelsService, connectionId, databaseName, runId, emitProgress,
@@ -213,18 +223,18 @@ export function buildAgentGraph(
     // SMQ.19: a business domain per dataset (schemas, then one model call)
     .addNode('suggest_domains', phase('suggest_domains', createSuggestDomainsNode(
       models.domains, semanticModelsService, runId, emitProgress,
-      { enabled: settings.domainsEnabled, max: settings.domainsMax },
+      { enabled: settings.domainsEnabled, max: settings.domainsMax, window: windows.domains },
     ) as NodeFn))
     // SMQ.8: one metrics call per model, then deterministic checks and a dry run
     .addNode('propose_metrics', phase('propose_metrics', createProposeMetricsNode(
       models.metrics, semanticModelsService, runId, emitProgress,
-      { maxPerModel: settings.metricsMaxPerModel, databaseType: settings.databaseType },
+      { maxPerModel: settings.metricsMaxPerModel, databaseType: settings.databaseType, window: windows.metrics },
     ) as NodeFn))
     .addNode('check_metrics', phase('check_metrics', createCheckMetricsNode(
       discovery, connectionId, databaseName, semanticModelsService, runId,
       { dryRunEnabled: settings.metricsDryRunEnabled, databaseType: settings.databaseType },
       // #563: one call for the metrics the warehouse refused
-      { llm: models.metrics, emitProgress },
+      { llm: models.metrics, emitProgress, window: windows.metrics },
     ) as NodeFn))
     .addNode('assemble_model', phase('assemble_model', createAssembleModelNode(
       semanticModelsService, runId, emitProgress,
@@ -232,10 +242,10 @@ export function buildAgentGraph(
     // SMQ.9: verify (structural, Ossie, consistency, reviewer), then at most one repair
     .addNode('verify_model', phase('verify_model', createVerifyModelNode(
       models.verifier, semanticModelsService, runId, emitProgress,
-      { enabled: settings.verifierEnabled, tokenBudget: settings.verifierTokenBudget },
+      { enabled: settings.verifierEnabled, tokenBudget: settings.verifierTokenBudget, window: windows.verifier },
     ) as NodeFn))
     .addNode('repair_model', phase('repair_model', createRepairModelNode(
-      models.repair, semanticModelsService, runId, emitProgress,
+      models.repair, semanticModelsService, runId, emitProgress, windows.repair,
     ) as NodeFn))
     // SMQ.16: a regeneration merges into its model instead of creating one
     .addNode('persist_model', (state: AgentStateType) =>

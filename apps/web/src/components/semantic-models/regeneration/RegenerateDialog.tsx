@@ -27,7 +27,6 @@ import {
 } from '@mui/material';
 import { useBreakpoint } from '../../../ui';
 import {
-  MAX_INSTRUCTIONS,
   regenerationErrorMessage,
   type OutstandingFailedTable,
   type RegenerationRequest,
@@ -122,7 +121,6 @@ export function RegenerateDialog({ modelId, target, failedTables = [], onClose, 
   if (!target) return null;
   const isFailed = target.scope === 'failed_tables';
   const pickFailed = isFailed && !(target.tables && target.tables.length === 1);
-  const tooLong = instructions.length > MAX_INSTRUCTIONS;
   const nothing = isFailed && selected.length === 0;
 
   const submit = async () => {
@@ -223,10 +221,9 @@ export function RegenerateDialog({ modelId, target, failedTables = [], onClose, 
           label="Instructions for this run (optional)"
           multiline
           minRows={3}
+          maxRows={12}
           value={instructions}
           onChange={(e) => setInstructions(e.target.value)}
-          error={tooLong}
-          helperText={tooLong ? `At most ${MAX_INSTRUCTIONS.toLocaleString('en-US')} characters` : `${instructions.length.toLocaleString('en-US')} / ${MAX_INSTRUCTIONS.toLocaleString('en-US')}`}
           placeholder="For example: amounts are in cents; status codes follow the order lifecycle."
         />
         <FormControlLabel
@@ -270,7 +267,7 @@ export function RegenerateDialog({ modelId, target, failedTables = [], onClose, 
         <Button onClick={onClose} disabled={busy} sx={{ minHeight: 44, width: { xs: '100%', sm: 'auto' } }}>
           Cancel
         </Button>
-        <Button variant="contained" onClick={() => void submit()} disabled={busy || tooLong || nothing} sx={{ minHeight: 44, width: { xs: '100%', sm: 'auto' } }}>
+        <Button variant="contained" onClick={() => void submit()} disabled={busy || nothing} sx={{ minHeight: 44, width: { xs: '100%', sm: 'auto' } }}>
           {busy ? 'Starting…' : CONFIRM_LABEL[target.scope]}
         </Button>
       </DialogActions>

@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
 import { render } from '../utils/test-utils';
 import NewSemanticModelPage from '../../pages/NewSemanticModelPage';
+import { ApiError } from '../../services/api';
 
 // Mock useNavigate and useLocation
 const mockNavigate = vi.fn();
@@ -1108,4 +1109,62 @@ describe('NewSemanticModelPage', () => {
       vi.doUnmock('../../hooks/usePermissions');
     });
   });
+
+  // ================================================================
+  // Generation context without a length limit (#642)
+  // ================================================================
+
+  describe('Generation context', () => {
+    async function advanceToStart() {
+      server.use(
+        http.get('*/api/data-imports', () =>
+          HttpResponse.json({ data: { items: [buildImportItem()], total: 1, page: 1, pageSize: 100, totalPages: 1 } }),
+        ),
+      );
+      const user = userEvent.setup();
+      render(<NewSemanticModelPage />);
+      await user.click(screen.getByRole('button', { name: 'Data Import' }));
+      await waitFor(() => expect(screen.queryByText(/no completed imports/i)).not.toBeInTheDocument());
+      await user.click(screen.getAllByRole('combobox')[0]);
+      await user.click(await screen.findByRole('option', { name: /Sales Import/i }));
+      await waitFor(() => expect(screen.getByRole('button', { name: /next/i })).not.toBeDisabled());
+      await user.click(screen.getByRole('button', { name: /next/i }));
+      await user.click((await screen.findByText('sales')).closest('[role="button"]') as HTMLElement);
+      await waitFor(() => expect(screen.getByRole('button', { name: /next/i })).not.toBeDisabled());
+      await user.click(screen.getByRole('button', { name: /next/i }));
+      await user.type(await screen.findByLabelText(/model name/i), 'My Sales Model');
+      return user;
+    }
+
+    it('sends a context of over 100,000 characters whole', async () => {
+      const { createSemanticModelRun } = await import('../../services/api');
+      vi.mocked(createSemanticModelRun).mockResolvedValue({ id: 'run-long' } as any);
+      const user = await advanceToStart();
+      const long = `${'Amounts are in cents.\n'.repeat(5000)}END OF CONTEXT`;
+      const box = screen.getByRole('textbox', { name: /generation context/i });
+      expect(box).not.toHaveAttribute('maxlength');
+      fireEvent.change(box, { target: { value: long } });
+      await user.click(screen.getByRole('button', { name: /start agent/i }));
+      await waitFor(() => expect(createSemanticModelRun).toHaveBeenCalledTimes(1));
+      expect(long.length).toBeGreaterThan(100_000);
+      expect(vi.mocked(createSemanticModelRun).mock.calls[0][0].instructions).toBe(long);
+    });
+
+    it.each([
+      [new ApiError('Request failed', 413), /too large to send in one request \(the limit is 20 MB\)/],
+      [
+        new ApiError('too big', 422, 'CONTEXT_EXCEEDS_MODEL_WINDOW', { modelWindowTokens: 128000 }),
+        /does not fit the AI model, which reads at most 128,000 tokens in one call/,
+      ],
+      [new ApiError('too big', 422, 'CONTEXT_EXCEEDS_MODEL_WINDOW'), /does not fit the AI model\. Knecta never cuts it/],
+    ])('says why a run was refused for its size (%#)', async (error, words) => {
+      const { createSemanticModelRun } = await import('../../services/api');
+      vi.mocked(createSemanticModelRun).mockRejectedValue(error);
+      const user = await advanceToStart();
+      await user.click(screen.getByRole('button', { name: /start agent/i }));
+      expect(await screen.findByText(words)).toBeInTheDocument();
+      expect(screen.queryByTestId('agent-log')).not.toBeInTheDocument();
+    });
+  });
 });
+

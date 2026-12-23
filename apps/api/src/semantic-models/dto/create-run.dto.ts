@@ -1,5 +1,6 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { contextPartsSchema, contextTextSchema } from '../context/context-parts';
 
 /** The catalog's own name of a database, schema or table: kept as given, spaces and dots included. */
 const catalogName = z.string().min(1).max(255);
@@ -28,11 +29,21 @@ const createRunShape = z.object({
   name: z.string().min(1).max(255),
   /** The description of the model; without one the generated one is stored. */
   description: z.string().max(1000).optional(),
-  instructions: z.string().max(2000).optional(),
+  /**
+   * The generation context: `contextParts`, or one text in `context` or
+   * `instructions` (the older name), at most one of the three. No length
+   * limit; the route accepts a body of up to 20 MB (transport limit).
+   */
+  contextParts: contextPartsSchema.optional(),
+  context: contextTextSchema.optional(),
+  instructions: contextTextSchema.optional(),
   dataImportId: z.string().uuid().optional(),
 });
 
 export const createRunSchema = createRunShape.superRefine((body, ctx) => {
+  if ([body.contextParts, body.context, body.instructions].filter((v) => v !== undefined).length > 1) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['contextParts'], message: 'Send only one of contextParts, context and instructions' });
+  }
   if (body.selection) {
     for (const field of LEGACY_FIELDS.filter((f) => body[f] !== undefined)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: `${field} is not read with selection; send one of the two forms` });

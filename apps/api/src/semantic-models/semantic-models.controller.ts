@@ -28,6 +28,7 @@ import {
 
 import { SemanticModelsService } from './semantic-models.service';
 import { Auth } from '../auth/decorators/auth.decorator';
+import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../common/body-limit/large-body';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { ModelQueryDto } from './dto/model-query.dto';
@@ -104,18 +105,23 @@ export class SemanticModelsController {
 
   @Post('runs')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE, PERMISSIONS.CONNECTIONS_READ] })
+  @AcceptsLargeBody()
   @ApiOperation({
     summary: 'Create a new semantic model run (semantic_models:generate and connections:read)',
     description:
       'Name the tables in `selection`: 1 to 2,000 references from at most 20 connections. The older fields connectionId, ' +
       'databaseName, selectedSchemas and selectedTables (`schema.table`) are deprecated and converted; send one form only. ' +
       'Every connection must have been tested successfully (one made by a data import need not) and be able to list its tables. ' +
-      'A run over more than one source (a connection and database) is stored, but its execution still fails with MULTI_SOURCE_NOT_SUPPORTED.',
+      'A run over more than one source (a connection and database) is stored, but its execution still fails with MULTI_SOURCE_NOT_SUPPORTED. ' +
+      'The generation context is given as `contextParts` ([{ kind: text|file, title, text }], read in order), or as one text in `context` or ' +
+      '`instructions` (the older name): at most one of the three. Every AI step reads all of it, first in its prompt, and it becomes the ' +
+      `generation context of the model. ${LARGE_BODY_DESCRIPTION}`,
   })
   @ApiResponse({ status: 201, description: 'Run created, with its `selection`' })
-  @ApiResponse({ status: 400, description: 'Invalid request data, or both `selection` and the older fields' })
+  @ApiResponse({ status: 400, description: 'Invalid request data, both `selection` and the older fields, or more than one of contextParts, context and instructions' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:generate or connections:read' })
   @ApiResponse({ status: 404, description: 'A connection or the data import does not exist' })
+  @ApiResponse({ status: 413, description: LARGE_BODY_413 })
   @ApiResponse({
     status: 422,
     description:

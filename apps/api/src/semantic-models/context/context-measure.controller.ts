@@ -1,0 +1,38 @@
+import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Auth } from '../../auth/decorators/auth.decorator';
+import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../../common/body-limit/large-body';
+import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { MeasureContextDto } from '../dto/generation-context.dto';
+import { ContextMeasureService } from './context-measure.service';
+
+/** SMC.7 (#642): the size of a context before it is saved or a run is started. */
+@ApiTags('Semantic Models')
+@Controller('semantic-models/context')
+export class ContextMeasureController {
+  constructor(private readonly service: ContextMeasureService) {}
+
+  @Post('measure')
+  @AcceptsLargeBody()
+  @HttpCode(HttpStatus.OK)
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @ApiOperation({
+    summary: 'Measure a generation context (semantic_models:read)',
+    description:
+      'Body { parts: [{ kind: text|file, title, text }] } or { text }, with provider? (default: the default provider), tables? and columns? (of the ' +
+      'run to be started). Counts the joined text the AI would read. Tokens are an estimate: characters divided by 4. `modelWindowTokens` is the ' +
+      'smallest known context window among the models of the phases that are on; it, `share` and `fitsOneCall` are null when it is not known, and ' +
+      'nothing is blocked then. `perRunCalls` (describe calls plus one per other phase that is on) and `perRunTokensEstimate` (the context part of ' +
+      `a run) are answered only with tables and columns. Stores nothing, calls no model and is not audited. ${LARGE_BODY_DESCRIPTION}`,
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      '{ characters, tokensEstimate, estimateMethod: "characters_per_4", modelWindowTokens, share, fitsOneCall, perRunCalls, perRunTokensEstimate }',
+  })
+  @ApiResponse({ status: 400, description: 'Neither or both of parts and text, or an invalid number' })
+  @ApiResponse({ status: 413, description: LARGE_BODY_413 })
+  async measure(@Body() body: MeasureContextDto) {
+    return this.service.measure(body);
+  }
+}

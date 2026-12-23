@@ -179,6 +179,7 @@ export class DraftsService {
           purpose: `draft_${req.kind}`,
           schema,
           prompt,
+          context,
           callIndex,
           what: 'draft',
         });

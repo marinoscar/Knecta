@@ -5,6 +5,8 @@
  * value, never a field list.
  */
 
+import { contextBlock } from '../context/context-block';
+
 export interface DomainPromptDataset {
   name: string;
   label?: string | null;
@@ -22,6 +24,7 @@ export interface SuggestDomainsPromptParams {
   datasets: DomainPromptDataset[];
   relationships: Array<{ from: string; to: string }>;
   max: number;
+  /** The generation context (and run instructions): first in the prompt, whole. */
   instructions?: string;
   /**
    * Domains the model already has (a regeneration, where only the datasets
@@ -59,7 +62,7 @@ export function buildSuggestDomainsPrompt(p: SuggestDomainsPromptParams): string
   const countRule = has
     ? `Put a dataset in a domain the model already has, under exactly that name, when it fits. Add a domain only when none fits; at most ${p.max} domains in total. List only the datasets above, never the ones already in a domain.`
     : `Between 2 and ${p.max} domains. Fewer, clearer domains are better than many small ones.`;
-  return `Suggest business domains for the semantic model "${p.modelName}".
+  return `${contextBlock(p.instructions)}Suggest business domains for the semantic model "${p.modelName}".
 
 ## Datasets (${p.datasets.length})
 ${p.datasets.map(line).join('\n')}
@@ -69,7 +72,7 @@ ${rels}
 
 ## Domains from the database schemas
 ${candidates.length ? candidates.map((c) => `- ${c}`).join('\n') : 'None: the datasets are in one schema, so group them by meaning.'}
-${existing}${p.instructions ? `\n## Business context from the user\n${p.instructions}\n` : ''}
+${existing}
 ## Rules
 1. Keep a schema domain when its datasets belong together. Give it a business name when the schema name is not one.
 2. Split a large schema domain by meaning when its datasets form clearly separate groups. Datasets joined by relationships usually belong together.
