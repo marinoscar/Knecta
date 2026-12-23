@@ -160,9 +160,11 @@ export function ElementEditorDialog<R extends CheckElementResult = CheckElementR
                   <Button color="inherit" size="small" onClick={() => e.reload(false)}>
                     Reload
                   </Button>
-                  <Button color="inherit" size="small" onClick={() => e.reload(true)}>
-                    Keep my draft
-                  </Button>
+                  {e.dirty && (
+                    <Button color="inherit" size="small" onClick={() => e.reload(true)}>
+                      Keep my draft
+                    </Button>
+                  )}
                 </>
               )}
             </Box>
@@ -170,7 +172,10 @@ export function ElementEditorDialog<R extends CheckElementResult = CheckElementR
         >
           {e.isNew
             ? 'Someone changed this model since you opened it. Reload to load the latest version; your draft stays.'
-            : `${STALE_VERSION_MESSAGE} Reload replaces your draft with the stored version; "Keep my draft" saves yours over it.`}
+            : !e.dirty
+              ? // Also after a write of the editor's own (a field of a dataset), so nobody else is named
+                'This is not the latest version of the model. Reload to load it; you have no unsaved changes here.'
+              : `${STALE_VERSION_MESSAGE} Reload replaces your draft with the stored version; "Keep my draft" saves yours over it.`}
         </Alert>
       )}
       {e.error && (

@@ -97,8 +97,15 @@ export function DatasetDetail({
   const fragment = findDataset(document, datasetKey);
   const view = datasetView(fragment, datasetKey);
   const reopen = canWrite && element && onReopen ? <ReopenButton reviewStatus={element.reviewStatus} onClick={onReopen} disabled={reopening} /> : null;
+  const edit = (
+    <Button variant="outlined" startIcon={<EditIcon aria-hidden />} onClick={onEdit} sx={{ minHeight: 44 }}>
+      Edit
+    </Button>
+  );
 
   if (!fragment) {
+    // Listed as part of the model but not in the loaded document: the document is an old one, and Edit says so
+    const unloaded = !failed && element?.key === datasetKey && element.inModel;
     return (
       <Paper variant="outlined" component="section" aria-labelledby="dataset-detail-title" sx={{ p: { xs: 2, sm: 2.5 } }}>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'flex-start', justifyContent: 'space-between', mb: 1.5 }}>
@@ -107,6 +114,7 @@ export function DatasetDetail({
           </Typography>
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
             {element && !failed && <ReviewStatusChip reviewStatus={element.reviewStatus} checkStatus={element.checkStatus} />}
+            {canWrite && unloaded && edit}
             {!failed && reopen}
             {canGenerate && failed && onRetry && <RetryButton onClick={onRetry} />}
           </Box>
@@ -153,11 +161,7 @@ export function DatasetDetail({
               <Chip size="small" variant="outlined" label={`Domain: ${view.domain}`} sx={{ maxWidth: '100%' }} />
             ))}
           {element && <ReviewStatusChip reviewStatus={element.reviewStatus} checkStatus={element.checkStatus} />}
-          {canWrite && (
-            <Button variant="outlined" startIcon={<EditIcon aria-hidden />} onClick={onEdit} sx={{ minHeight: 44 }}>
-              Edit
-            </Button>
-          )}
+          {canWrite && edit}
           {reopen}
           {canGenerate && onRegenerate && view.source && <RegenerateButton onClick={onRegenerate} />}
           {canWrite && onAcceptAll && (

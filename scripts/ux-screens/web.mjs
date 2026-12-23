@@ -181,6 +181,83 @@ const SM12_FIELD_ROWS = SM12_ORDER_FIELDS.map((f, i) => smRow(`fd-${i}`, 'field'
   evidence: f.name === 'order_date' ? { profileStatus: 'profiled', sampledRows: 1000, distinctCount: 1096, emptyCount: 0, emptyShare: 0, isUnique: false, allEmpty: false }
     : f.name === 'legacy_flag' ? { profileStatus: 'profiled', sampledRows: 1000, distinctCount: 0, emptyCount: 1000, emptyShare: 1, isUnique: false, allEmpty: true } : {},
 }));
+// SMA.5 (#623, mocks 01-04 and 09 of docs/ux/mocks/semantic-model-authoring/): add the dataset `returns` from its table.
+const SMA5_TABLES = [
+  ['returns', 'TABLE', 48210], ['refunds', 'TABLE', 45977], ['shipments', 'TABLE', 512304], ['gift_cards', 'TABLE', 9120],
+  ['stock_levels', 'TABLE', 1204418], ['suppliers', 'TABLE', 318], ['monthly_sales', 'VIEW', null], ['customer_overview', 'VIEW', null],
+].map(([table, type, rowCountEstimate]) => ({ schema: 'public', table, type, ...(rowCountEstimate === null ? {} : { rowCountEstimate }) }));
+const SMA5_DATASET = {
+  name: 'returns', source: 'shop.public.returns', primary_key: ['return_id'], description: 'Items customers sent back, one row per returned order line.', custom_extensions: smExt({ label: 'Returns' }),
+  fields: [
+    smField('return_id', 'Return id', 'integer', 'Identifier of the return.', { pk: true }), smField('order_id', 'Order id', 'integer', 'Order the return belongs to.'),
+    smField('order_item_id', 'Order item id', 'integer'), smField('product_id', 'Product id', 'integer'),
+    smField('returned_at', 'Returned at', 'timestamp', 'When the shop received the return.', { time: true }), smField('reason_code', 'Reason code', 'varchar(20)', 'Reason the customer gave.'),
+    smField('quantity', 'Quantity', 'integer'), smField('refund_amount', 'Refund amount', 'numeric(12,2)'),
+  ],
+};
+const sma5Join = (to, column) => ({ name: `returns_to_${to}`, from: 'returns', to, from_columns: [column], to_columns: [column], custom_extensions: smExt({ cardinality: 'many_to_one' }) });
+const sma5Check = (check, warnings = []) => ({ valid: true, problems: [], documentProblems: [], warnings, check });
+/** The checks of the relationships shot, in the order they are sent: the dataset, then its ticked relationships. */
+const SMA5_CHECKS = [
+  sma5Check({ status: 'passed', reasonCode: null, evidence: { fields: 8, computedFields: 0, tableColumns: 8 } }),
+  sma5Check({ status: 'passed', reasonCode: null, evidence: { containment: { ratio: 0.975 } } }, [{ code: 'rows_without_match', message: '1,204 rows without a match', count: 1204 }]),
+  sma5Check({ status: 'passed', reasonCode: null, evidence: { containment: { ratio: 1 } } }),
+  sma5Check({ status: 'failed', reasonCode: 'low_containment', evidence: { containment: { ratio: 0.38 } } }),
+];
+let sma5Checked = 0;
+const sma5Respond = (check) => (method, path) => {
+  const p = path.split('?')[0];
+  if (/\/tables\/available$/.test(p)) return { schemas: [{ name: 'public', inModel: true }, { name: 'archive', inModel: false }], schema: 'public', items: SMA5_TABLES, total: SMA5_TABLES.length, page: 1, pageSize: 50 };
+  if (/\/elements\/from-table$/.test(p)) return { fragment: SMA5_DATASET, warnings: [], relationships: [{ fragment: sma5Join('orders', 'order_id'), source: 'foreign_key' }] };
+  if (/\/elements\/draft$/.test(p)) return { drafts: [{ fragment: sma5Join('products', 'product_id'), reason: 'Same column name, and product_id is the primary key of products.' }], dropped: [], contextUsed: true, traceId: 'tr-5' };
+  if (/\/elements\/check$/.test(p)) return check();
+  if (method === 'GET' && /\/semantic-models\/m-1$/.test(p)) return sma5Model();
+  return undefined;
+};
+/** The model with a column in order_items, so a relationship to it can be filled in by hand. */
+const sma5Model = () => {
+  const model = structuredClone(smModel(models[0]));
+  model.model.semantic_model[0].datasets.find((d) => d.name === 'order_items').fields = [smField('order_item_id', 'Order item id', 'integer', 'Identifier of the order line.', { pk: true })];
+  return model;
+};
+/** A stored dataset or field: what the dry run of a rename answers, and the relationships of orders. */
+const SMA5_DEPENDENTS = [
+  { kind: 'relationship', key: 'orders_to_customers', change: 'check_reset' },
+  { kind: 'metric', key: 'orders_by_month', change: 'rewritten' },
+  { kind: 'metric', key: 'late_order_share', change: 'rewritten', needsEdit: true },
+];
+const SMA5_STORED_JOINS = [['customers', 'customer_id'], ['stores', 'store_code']].map(([to, column], i) => ({
+  ...smRow(`sr-${i}`, 'relationship', `orders_to_${to}`, `orders_to_${to}`, 'orders', { status: i === 0 ? 'accepted' : 'needs_review', summary: { from: 'orders', to, fromColumns: [column], toColumns: [column], cardinality: 'many_to_one' } }), checkStatus: 'passed',
+}));
+const sma5Stored = (method, path) => {
+  const p = path.split('?')[0];
+  if (method === 'PUT' && /\/elements\/[^/]+$/.test(p)) return { modelVersion: 7, element: SM12_FIELD_ROWS[1], dependents: SMA5_DEPENDENTS };
+  if (method === 'GET' && /\/elements$/.test(p) && /kind=relationship/.test(path)) return { items: SMA5_STORED_JOINS, total: 2, page: 1, pageSize: 50, totalPages: 1, modelVersion: 7 };
+  return undefined;
+};
+const sma5OpenStored = async (p) => {
+  await p.getByRole('button', { name: 'Edit', exact: true }).click();
+  await p.getByRole('heading', { name: 'Edit orders' }).waitFor();
+  await p.waitForTimeout(500);
+};
+const sma5OpenStoredField = async (p) => {
+  await sma5OpenStored(p);
+  await p.getByRole('button', { name: 'Edit order_date' }).click();
+  await p.getByRole('heading', { name: 'Edit order_date' }).waitFor();
+  await p.getByRole('dialog', { name: 'Edit order_date' }).getByLabel(/^Name/).fill('ordered_on');
+  await p.waitForTimeout(500);
+};
+const sma5Editor = async (p) => {
+  await p.getByRole('radio', { name: /returns/ }).check();
+  await p.getByRole('button', { name: 'Use this table' }).click();
+  await p.getByRole('heading', { name: 'New dataset' }).waitFor();
+  await p.waitForTimeout(500);
+};
+const sma5Picker = async (p) => {
+  await p.getByRole('button', { name: 'Continue' }).click();
+  await p.getByRole('radio', { name: /returns/ }).waitFor();
+  await p.waitForTimeout(500);
+};
 // SMS.3 (#462, mocks 01-05 and 07 of docs/ux/mocks/semantic-model-suggestions/): the model's generation context and
 // suggestions for orders.order_date. The request body is not seen here, so each shot answers one target.
 const SMS_CONTEXT = {
@@ -2026,6 +2103,62 @@ const SHOTS = [
     mock: (method, p) => (method === 'POST' && /\/remap$/.test(p) ? { status: 409, json: { code: 'MODEL_VERSION_STALE', message: 'The semantic model changed since you loaded it; reload and try again' } } : undefined),
     action: async (p) => { await od16Choose(p); await p.getByRole('button', { name: 'Reload' }).waitFor(); await p.waitForTimeout(500); },
   },
+  // SMA.5 (#623): add a dataset. The choice, the tables, the editor's form, its YAML with a problem, its relationships
+  ...[
+    { name: 'choice', action: (p) => p.getByRole('dialog', { name: 'Add dataset' }).waitFor() },
+    { name: 'tables', action: async (p) => { await sma5Picker(p); await p.getByRole('radio', { name: /returns/ }).check(); await p.waitForTimeout(300); } },
+    { name: 'form', tall: true, action: async (p) => { await sma5Picker(p); await sma5Editor(p); } },
+    {
+      name: 'yaml', check: () => ({ valid: false, problems: [{ pointer: '/owner', message: 'A dataset has no property owner in Ossie 0.1.1.', code: 'additionalProperties' }], documentProblems: [], warnings: [], check: null }),
+      action: async (p) => {
+        await sma5Picker(p);
+        await sma5Editor(p);
+        await p.getByRole('tab', { name: 'YAML' }).click();
+        await p.locator('.cm-line', { hasText: /^description:/ }).first().click({ position: { x: 4, y: 8 } });
+        await p.keyboard.press('Home');
+        await p.keyboard.type('owner: support-team\n');
+        await p.getByText(/Fix the problem on line/).waitFor();
+        await p.waitForTimeout(500);
+      },
+    },
+    {
+      name: 'relationships', check: () => SMA5_CHECKS[sma5Checked++ % SMA5_CHECKS.length],
+      action: async (p, vp) => {
+        await sma5Picker(p);
+        await sma5Editor(p);
+        await p.getByRole('button', { name: 'Discover with AI' }).click();
+        await p.getByRole('checkbox', { name: 'Save returns to products with the dataset' }).check();
+        // By hand, in the relationship editor
+        await p.getByRole('button', { name: 'Add relationship' }).click();
+        await sma6Pick(p, /To dataset/, 'order_items');
+        await sma6Pick(p, /Column of returns/, 'order_item_id');
+        await sma6Pick(p, /Column of order_items/, 'order_item_id');
+        await p.getByRole('button', { name: 'Add to the dataset' }).click();
+        sma5Checked = 0;
+        await p.getByRole('button', { name: 'Check', exact: true }).click();
+        await p.getByText('1,204 rows without a match').waitFor();
+        // A phone shows part of the list: the row that failed
+        await (vp === 'phone' ? p.getByText('By hand') : p.getByRole('region', { name: 'Relationships' })).evaluate((el, phone) => el.scrollIntoView({ block: phone ? 'center' : 'nearest' }), vp === 'phone');
+        await p.waitForTimeout(500);
+      },
+    },
+  ].map(({ name, check = () => SMA5_CHECKS[0], ...shot }) => ({
+    name: `semantic-model-add-dataset-${name}`, path: '/semantic-models/m-1/datasets?dataset=orders&addDataset=1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: sma5Respond(check), ...shot,
+  })),
+  // A stored dataset in the editor, one of its fields with a new name, and what a rename changes
+  ...[
+    { name: 'edit-dataset', tall: true, action: sma5OpenStored },
+    { name: 'edit-dataset-field', action: sma5OpenStoredField },
+    {
+      name: 'edit-dataset-rename',
+      action: async (p) => {
+        await sma5OpenStoredField(p);
+        await p.getByRole('button', { name: 'Save', exact: true }).click();
+        await p.getByRole('dialog', { name: 'Rename order_date to ordered_on?' }).waitFor();
+        await p.waitForTimeout(500);
+      },
+    },
+  ].map(({ name, ...shot }) => ({ name: `semantic-model-${name}`, path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: sma5Stored, ...shot })),
   // #466 (mocks 08-10 of docs/ux/mocks/semantic-model-suggestions/): Accept all, for every dataset and for one
   { name: 'semantic-model-accept-all', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smAcceptAll(SM466_ALL), action: async (p) => { await p.getByRole('button', { name: /^Accept all \(/ }).click(); await p.waitForTimeout(800); } },
   { name: 'semantic-model-accept-all-dataset', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smAcceptAll(SM466_ORDERS), action: async (p) => { await p.getByRole('button', { name: /^Accept all in this dataset/ }).click(); await p.waitForTimeout(800); } },

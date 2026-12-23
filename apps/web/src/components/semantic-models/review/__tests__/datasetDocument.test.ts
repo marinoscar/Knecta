@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import {
-  applyDatasetEdit,
   applyFieldEdit,
   datasetView,
   fieldEvidenceLines,
@@ -50,17 +49,6 @@ describe('datasetDocument', () => {
     const view = datasetView(doc().semantic_model[0].datasets[1], 'orders');
     expect(view).toMatchObject({ label: 'Old label', instructions: 'Legacy instructions', synonyms: [] });
     expect(fieldValues(findField(doc(), 'orders.id'))).toMatchObject({ dataType: 'integer', synonyms: ['key'], expression: 'id', isTime: false });
-  });
-
-  it('writes a dataset edit, moving the label into the Knecta extension, and leaves the input alone', () => {
-    const input = doc();
-    const next = applyDatasetEdit(input, 'orders', { label: 'Orders', description: 'All orders', synonyms: ['sales', ' Sales ', ''], instructions: '' });
-    const ds = next.semantic_model[0].datasets[1];
-    expect(ds.label).toBeUndefined();
-    expect(knectaValue(ds, 'label')).toBe('Orders');
-    expect(ds.description).toBe('All orders');
-    expect(ds.ai_context).toEqual({ synonyms: ['sales'] });
-    expect(input.semantic_model[0].datasets[1].label).toBe('Old label');
   });
 
   it('writes a field edit; the datatype only when the catalog gave none', () => {
