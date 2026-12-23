@@ -7,7 +7,7 @@
  * migrations applied, on the server given by POSTGRES_HOST / POSTGRES_PORT /
  * POSTGRES_USER / POSTGRES_PASSWORD. It creates and drops its own schema in that
  * database, and deletes its own user, connections, models and runs.
- *   CONNECTIONS_IT_DATABASE=smc637_it POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_PASSWORD=postgres \
+ *   CONNECTIONS_IT_DATABASE=smc637_it POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
  *     npx jest --config ./test/jest.config.js connections.pg
  */
 import { randomUUID } from 'crypto';
