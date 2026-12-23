@@ -14,7 +14,7 @@ import type { AgentMode, DataChat, DataChatMessage, DataAgentStreamEvent } from 
 import { usePermissions } from '../../hooks/usePermissions';
 import { createVerifiedQuery } from '../../services/api';
 import { VerifiedQueryDialog, type VerifiedQueryFormValues } from '../ontologies/VerifiedQueryDialog';
-import { executedSqlOf, questionFor } from './verifiedQuery';
+import { savableSqlOf, questionFor } from './verifiedQuery';
 
 interface ChatViewProps {
   chat: DataChat | null;
@@ -314,8 +314,8 @@ export function ChatView({
                       onViewSql={onViewSql && message.role === 'assistant' ? () => onViewSql(message.id) : undefined}
                       feedbackChatId={feedbackChatId}
                       onMarkVerified={(() => {
-                        if (!canVerify || !chat || message.role !== 'assistant' || message.status !== 'complete') return undefined;
-                        const sql = executedSqlOf(message);
+                        if (!canVerify || !chat) return undefined;
+                        const sql = savableSqlOf(message);
                         if (!sql) return undefined;
                         return () =>
                           setVerifyTarget({
@@ -422,7 +422,7 @@ export function ChatView({
       {chat && (
         <VerifiedQueryDialog
           open={verifyTarget !== null}
-          title="Mark as verified"
+          title="Save as verified query"
           submitLabel="Save as verified"
           initial={verifyTarget?.initial ?? { question: '', sql: '', notes: '' }}
           onClose={() => setVerifyTarget(null)}

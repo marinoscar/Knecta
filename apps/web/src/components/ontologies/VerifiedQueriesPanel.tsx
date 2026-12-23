@@ -260,7 +260,7 @@ export function VerifiedQueriesPanel({ ontologyId, canWrite, reloadKey = 0, onNo
         <EmptyState
           Icon={VerifiedIcon}
           title="No verified queries yet"
-          body={canWrite ? 'Add one here, or use “Mark as verified” on an answer in a chat.' : undefined}
+          body={canWrite ? 'Add one here, or use “Save as verified query” on an answer in a chat.' : undefined}
           action={canWrite ? addAction : undefined}
         />
       ) : (
