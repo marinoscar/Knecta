@@ -1091,4 +1091,133 @@ describe('ConnectionDialog', () => {
       expect(screen.getByLabelText(/^port/i)).toHaveValue(5432);
     });
   });
+
+  // ---------------------------------------------------------------------------
+  // #637: emptied fields, and what an empty database means
+  // ---------------------------------------------------------------------------
+  describe('empty optional fields (#637)', () => {
+    const existing = {
+      id: 'conn-pg-1',
+      name: 'Prod PG',
+      description: 'Sales warehouse',
+      dbType: 'postgresql' as const,
+      host: 'db.example.com',
+      port: 5432,
+      databaseName: 'sales',
+      username: 'reader',
+      hasCredential: true,
+      useSsl: false,
+      options: null,
+      lastTestedAt: null,
+      lastTestResult: null,
+      lastTestMessage: null,
+      createdByUserId: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    const renderDialog = (connection?: typeof existing) =>
+      render(
+        <ConnectionDialog
+          open={true}
+          onClose={mockOnClose}
+          onSave={mockOnSave}
+          onTestNew={mockOnTestNew}
+          connection={connection}
+        />,
+      );
+
+    /** What the request body would carry: JSON drops `undefined` keys and keeps `null`. */
+    const sent = (mock: typeof mockOnSave) => JSON.parse(JSON.stringify(mock.mock.calls[0][0]));
+
+    it('sends null for an emptied description, database and username on edit', async () => {
+      const user = userEvent.setup({ delay: null });
+      renderDialog(existing);
+
+      await user.clear(screen.getByLabelText(/^description/i));
+      await user.clear(screen.getByLabelText(/^database name/i));
+      await user.clear(screen.getByLabelText(/^username/i));
+      await user.click(screen.getByRole('button', { name: /^(save|update)/i }));
+
+      await waitFor(() => expect(mockOnSave).toHaveBeenCalled());
+      expect(sent(mockOnSave)).toMatchObject({ description: null, databaseName: null, username: null });
+    });
+
+    it('sends null on edit for a field that holds only spaces', async () => {
+      const user = userEvent.setup({ delay: null });
+      renderDialog(existing);
+
+      await user.clear(screen.getByLabelText(/^database name/i));
+      await user.type(screen.getByLabelText(/^database name/i), '   ');
+      await user.click(screen.getByRole('button', { name: /^(save|update)/i }));
+
+      await waitFor(() => expect(mockOnSave).toHaveBeenCalled());
+      expect(sent(mockOnSave)).toMatchObject({ databaseName: null, description: 'Sales warehouse', username: 'reader' });
+    });
+
+    it('leaves the empty fields out of a new connection', async () => {
+      const user = userEvent.setup({ delay: null });
+      renderDialog();
+
+      await user.type(screen.getByLabelText(/connection name/i), 'New PG');
+      await user.type(screen.getByLabelText(/^host/i), 'db.example.com');
+      await user.click(screen.getByRole('button', { name: /create/i }));
+
+      await waitFor(() => expect(mockOnSave).toHaveBeenCalled());
+      const body = sent(mockOnSave);
+      expect(body).not.toHaveProperty('description');
+      expect(body).not.toHaveProperty('databaseName');
+      expect(body).not.toHaveProperty('username');
+    });
+
+    it.each([
+      ['a new connection', undefined],
+      ['an edited connection', existing],
+    ])('tests %s with an empty database without sending one', async (_label, connection) => {
+      const user = userEvent.setup({ delay: null });
+      renderDialog(connection);
+
+      if (connection) await user.clear(screen.getByLabelText(/^database name/i));
+      else await user.type(screen.getByLabelText(/^host/i), 'db.example.com');
+      await user.click(screen.getByRole('button', { name: /test connection/i }));
+
+      await waitFor(() => expect(mockOnTestNew).toHaveBeenCalled());
+      expect(sent(mockOnTestNew)).not.toHaveProperty('databaseName');
+    });
+  });
+
+  describe('database helper text (#637)', () => {
+    const ALL = 'Optional. When empty, Knecta lists every database the login can read.';
+
+    it.each([
+      ['PostgreSQL', ALL],
+      ['Snowflake', ALL],
+      ['MySQL', 'Optional. When empty, the connection opens without a default database.'],
+      ['SQL Server', "Optional. When empty, the login's default database is used."],
+      ['Databricks', 'Optional. Knecta connects through the HTTP path, not this name.'],
+    ])('says what an empty database means for %s', async (type, hint) => {
+      const user = userEvent.setup({ delay: null });
+      render(
+        <ConnectionDialog open={true} onClose={mockOnClose} onSave={mockOnSave} onTestNew={mockOnTestNew} />,
+      );
+
+      await user.click(getSelectByLabel('Database Type'));
+      await user.click(await screen.findByRole('option', { name: type }));
+
+      expect(screen.getByLabelText(/^database name/i)).toHaveAccessibleDescription(hint);
+    });
+
+    it.each(['Amazon S3', 'Azure Blob Storage'])('has no database field for %s', async (type) => {
+      const user = userEvent.setup({ delay: null });
+      render(
+        <ConnectionDialog open={true} onClose={mockOnClose} onSave={mockOnSave} onTestNew={mockOnTestNew} />,
+      );
+
+      await user.click(getSelectByLabel('Database Type'));
+      await user.click(await screen.findByRole('option', { name: type }));
+
+      expect(screen.queryByLabelText(/^database name/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/^Optional\. (When empty|Knecta connects)/)).not.toBeInTheDocument();
+    });
+  });
 });
