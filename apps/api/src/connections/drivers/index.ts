@@ -29,19 +29,23 @@ export function getDriver(dbType: string): DatabaseDriver {
   }
 }
 
+/** The engines with schema discovery (a catalog Knecta can read). */
+const DISCOVERY_DRIVERS: ReadonlyMap<string, () => DiscoveryDriver> = new Map<string, () => DiscoveryDriver>([
+  ['postgresql', () => new PostgreSQLDriver()],
+  ['snowflake', () => new SnowflakeDriver()],
+  ['s3', () => new S3Driver()],
+  ['azure_blob', () => new AzureBlobDriver()],
+]);
+
+/** Whether `getDiscoveryDriver` has a driver for this type, without an error to tell apart. */
+export function supportsDiscovery(dbType: string): boolean {
+  return DISCOVERY_DRIVERS.has(dbType);
+}
+
 export function getDiscoveryDriver(dbType: string): DiscoveryDriver {
-  switch (dbType) {
-    case 'postgresql':
-      return new PostgreSQLDriver() as DiscoveryDriver;
-    case 'snowflake':
-      return new SnowflakeDriver() as DiscoveryDriver;
-    case 's3':
-      return new S3Driver();
-    case 'azure_blob':
-      return new AzureBlobDriver();
-    default:
-      throw new BadRequestException(`Schema discovery not yet implemented for ${dbType}`);
-  }
+  const create = DISCOVERY_DRIVERS.get(dbType);
+  if (!create) throw new BadRequestException(`Schema discovery not yet implemented for ${dbType}`);
+  return create();
 }
 
 export {
@@ -53,6 +57,7 @@ export {
   SchemaInfo,
   TableInfo,
   ColumnInfo,
+  TableAccess,
   ForeignKeyInfo,
   SampleDataResult,
   ColumnStatsResult,
