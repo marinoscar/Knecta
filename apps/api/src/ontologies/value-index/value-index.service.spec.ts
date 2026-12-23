@@ -62,7 +62,10 @@ describe('ValueIndexService', () => {
     prisma.ontology.findUnique.mockResolvedValue({
       id: ONTOLOGY,
       status: 'ready',
-      semanticModel: { model: MODEL, connectionId: 'conn-1', databaseName: 'shop' },
+      semanticModel: {
+        model: MODEL,
+        sources: [{ key: 'shop', connectionId: 'conn-1', databaseName: 'shop', connection: { name: 'Shop', dbType: 'postgresql' } }],
+      },
     });
     discovery = {
       getColumnStats: jest.fn().mockImplementation(async (_c: string, _d: string, _s: string, _t: string, column: string) => {
@@ -150,8 +153,7 @@ describe('ValueIndexService', () => {
         status: 'ready',
         semanticModel: {
           model: { semantic_model: [{ datasets: [{ name: 'd', source: 's.t', fields: [{ name: 'code', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'code' }] } }, { name: 'tier', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'tier' }] } }] }] }] },
-          connectionId: 'conn-1',
-          databaseName: 'db',
+          sources: [{ key: 'db', connectionId: 'conn-1', databaseName: 'db', connection: { name: 'Db', dbType: 'postgresql' } }],
         },
       });
       discovery.getColumnStats.mockResolvedValue({ data: { distinctCount: 2 } });

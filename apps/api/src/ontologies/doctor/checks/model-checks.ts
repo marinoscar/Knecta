@@ -8,7 +8,8 @@ import { validateAndFixModel } from '../../../semantic-models/agent/validation/s
 import { definitionOf, extractElements, metricKey } from '../../../semantic-models/elements/element-document';
 import { fieldColumn } from '../../../semantic-models/regeneration/merge-regeneration';
 import { modelTables } from '../../../semantic-models/regeneration/schema-drift';
-import { CatalogResult, isHiddenColumn } from '../catalog-reader.service';
+import { isHiddenColumn } from '../catalog-reader.service';
+import { partOfDataset, type DoctorCatalog } from '../catalog-parts';
 import type { DependencyIndex } from '../dependency-index';
 import {
   Affects,
@@ -40,7 +41,7 @@ export interface ModelCheckInput {
   /** The stored document; never changed. */
   model: unknown;
   /** Null when it was not read: computed fields are then not compared with it. */
-  catalog: CatalogResult | null;
+  catalog: DoctorCatalog | null;
   index: DependencyIndex;
   elements: readonly ModelElementRow[];
 }
@@ -134,9 +135,13 @@ export function runModelChecks({ model, catalog, index, elements }: ModelCheckIn
   }
 
   // Computed fields: the columns their expression names, against the live catalog
-  const liveColumns = new Map<string, Set<string>>();
-  for (const [table, columns] of catalog?.tables ?? []) liveColumns.set(table, new Set(columns.map((c) => c.name.toLowerCase())));
-  const tableOf = new Map(modelTables(model, catalog?.drift.notRead).map((t) => [t.dataset, t.table]));
+  const liveColumns = new Map<string, { live: Set<string>; isHidden: (column: string) => boolean }>();
+  for (const { dataset, table } of modelTables(model)) {
+    const read = catalog && partOfDataset(catalog, dataset)?.catalog;
+    const columns = read?.tables.get(table);
+    if (!read || !columns) continue;
+    liveColumns.set(dataset, { live: new Set(columns.map((c) => c.name.toLowerCase())), isHidden: (column) => isHiddenColumn(read, table, column) });
+  }
   let fields = 0;
   let notCompared = 0;
   for (const ds of datasets) {
@@ -148,11 +153,10 @@ export function runModelChecks({ model, catalog, index, elements }: ModelCheckIn
       const missing = [...refs.missing];
       let unread = false;
       for (const c of refs.columns) {
-        const table = tableOf.get(c.dataset) ?? '';
-        const live = liveColumns.get(table);
+        const at = liveColumns.get(c.dataset);
         const column = c.column.toLowerCase();
-        if (!live || (catalog && isHiddenColumn(catalog, table, column))) unread = true;
-        else if (!live.has(column)) missing.push(`${c.dataset}.${c.column}`);
+        if (!at || at.isHidden(column)) unread = true;
+        else if (!at.live.has(column)) missing.push(`${c.dataset}.${c.column}`);
       }
       if (missing.length > 0) {
         const names = sortedNames(missing);

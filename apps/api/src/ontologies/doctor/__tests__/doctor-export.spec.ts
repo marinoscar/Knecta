@@ -25,7 +25,7 @@ import { prepareFindings, type PreparedFinding } from '../prepare-findings';
 import { emptyCounts, judgeRun } from '../verdict';
 import { doctorFixture, metric } from './doctor-fixture';
 import { engineError, fakeClient, proofAnswer } from './fake-examination';
-import { catalogReader, dropColumn, warehouseOf } from './fake-warehouse';
+import { catalogReader, dropColumn, warehouseOf, ONE_SOURCE } from './fake-warehouse';
 
 const SCHEMA_FILE = join(__dirname, '../../../../../../docs/specs/schemas/doctor-report-v1.schema.json');
 const validate = new Ajv2020({ strict: false, allErrors: true }).compile(JSON.parse(readFileSync(SCHEMA_FILE, 'utf8')));
@@ -651,8 +651,7 @@ describe('a diagnosis of the fixture, exported (OD.12 redaction)', () => {
 
   const inputsOf = (input: DependencyInput, over: Partial<DoctorInputs> = {}): DoctorInputs => ({
     ontology: { id: ONTOLOGY.id, status: 'ready', sourceModelHash: 'older' },
-    semanticModel: { id: 'model-1', connectionId: 'connection-1', databaseName: 'warehouse', modelVersion: 1, model: input.model },
-    dbType: 'postgresql',
+    semanticModel: { id: 'model-1', modelVersion: 1, model: input.model, sources: ONE_SOURCE },
     dialect: 'postgresql',
     conceptMappings: [],
     dependencyConcepts: input.conceptMappings,

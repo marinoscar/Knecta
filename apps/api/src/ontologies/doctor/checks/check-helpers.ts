@@ -36,9 +36,19 @@ const SEVERITIES: readonly DoctorSeverity[] = ['breaking', 'degraded', 'inconclu
 
 const STATUSES: readonly DoctorLayerStatus[] = ['issues', 'inconclusive', 'ok', 'skipped'];
 
+/** Notes with one count per code: `code:2` and `code:1` are `code:3`. A note without a count is kept once. */
+function mergeNotes(all: readonly string[]): string[] {
+  const counts = new Map<string, number | null>();
+  for (const note of all) {
+    const [code, n] = note.split(':', 2);
+    counts.set(code, n === undefined ? (counts.get(code) ?? null) : (counts.get(code) ?? 0) + Number(n));
+  }
+  return [...counts].map(([code, n]) => (n === null ? code : `${code}:${n}`));
+}
+
 /** Two results of one layer as one: the worse status, and the findings, notes and checked counts of both. */
 export function mergeCheckResults(a: DoctorCheckResult, b: DoctorCheckResult): DoctorCheckResult {
-  const notes = [...(a.layer.notes ?? []), ...(b.layer.notes ?? [])];
+  const notes = mergeNotes([...(a.layer.notes ?? []), ...(b.layer.notes ?? [])]);
   return {
     findings: [...a.findings, ...b.findings],
     layer: {

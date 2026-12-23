@@ -1,6 +1,7 @@
 /** OD.10 (#578): relationship proofs, metric dry runs and verified query dry runs of a full examination. */
 import { createHash } from 'crypto';
 import { runMetricDryRuns } from '../checks/full/metric-dry-runs';
+import { CrossSourceProverUnavailable } from '../checks/full/cross-source-prover';
 import { runRelationshipProofs } from '../checks/full/relationship-proofs';
 import { runVerifiedQueryDryRuns } from '../checks/full/verified-query-dry-runs';
 import type { FullCheckResult } from '../checks/full/examination';
@@ -43,7 +44,7 @@ async function proofs(
 ) {
   const before = hash(input.model);
   const ctx = examination(client);
-  const result = await runRelationshipProofs(ctx, { model: input.model, elements, index: indexOf(input), known, max, orphanWarnPercent });
+  const result = await runRelationshipProofs(ctx, { model: input.model, elements, index: indexOf(input), known, max, orphanWarnPercent, crossSource: new CrossSourceProverUnavailable() });
   ctx.gate.close();
   expect(hash(input.model)).toBe(before);
   expectClean(result);

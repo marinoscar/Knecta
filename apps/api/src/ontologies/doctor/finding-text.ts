@@ -156,6 +156,12 @@ const REASONS: Record<string, string> = {
   no_join_path: 'The datasets it uses are not joined by relationships of the model.',
   column_missing: 'A column it names does not exist.',
   parse_error: 'Its expression cannot be read.',
+  source_unavailable: 'Its connection could not be opened.',
+  source_unresolved: 'The model has several connections and does not say which one it is on.',
+  cross_source_not_available: 'It joins two connections, and that is not tested yet.',
+  cross_source_metric: 'It uses datasets of several connections, and no single query can run it.',
+  verified_query_cross_source: 'Its SQL reads tables of several connections, and a verified query runs on one.',
+  source_ambiguous: 'Its SQL does not tell which connection of the model it runs on.',
 };
 
 /** The reason code of the evidence as a sentence, with a leading space; '' without one. */
@@ -181,15 +187,21 @@ export const SAME_RESULT: Partial<Record<DoctorFindingCode, Readonly<Record<stri
     dense_integer_keys: `Another examination gives the same result while both sides are small runs of whole numbers. ${CHECK_JOIN}`,
     unsupported_engine: `Another examination gives the same result on this type of database. ${CHECK_JOIN}`,
     no_rows: 'Another examination gives the same result until the source table has rows with a value in the joined columns.',
+    cross_source_not_available: `Another examination gives the same result while joins between connections are not tested. ${CHECK_JOIN}`,
+    source_unresolved: 'Another examination gives the same result until the semantic model says which connection each dataset is on.',
     column_missing: 'Another examination gives the same result until the relationship names columns that its datasets have. Correct it in the semantic model.',
   },
   metric_dry_run_inconclusive: {
     no_expression: 'Another examination gives the same result until the metric has a formula. Add one, or remove the metric.',
     parse_error: 'Another examination gives the same result until the formula can be read. Correct the formula of the metric.',
+    cross_source_metric: 'Another examination gives the same result while the metric uses datasets of several connections. Check by hand that the formula gives the right result.',
+    source_unresolved: 'Another examination gives the same result until the semantic model says which connection each dataset is on.',
     dry_run_not_built: 'Another examination gives the same result while no test query can be built. Check the formula of the metric and the relationships it needs.',
     unsupported_engine: 'Another examination gives the same result on this type of database. Check by hand that the formula gives the right result.',
   },
   verified_query_dry_run_inconclusive: {
+    verified_query_cross_source: 'Another examination gives the same result until the SQL reads tables of one connection only.',
+    source_ambiguous: 'Another examination gives the same result until the SQL names the schema or the database of its tables, so that they are on one connection only.',
     dry_run_skipped: 'Another examination skips it again: this kind of statement has no dry run. Check by hand that the query runs.',
     unsupported_engine: 'Another examination gives the same result on this type of database. Check by hand that the query runs.',
   },
@@ -226,10 +238,23 @@ const missingNames = (e: DoctorEvidence, fallback: string) => {
   return names.length > 0 ? joinNames(names, evidenceNumber(e, 'count') ?? names.length) : `${fallback} that does not exist`;
 };
 
+/** With the connection it is on, for a model with several. */
+function tableName({ subject, evidence }: FindingTextInput): string {
+  const source = evidenceText(evidence, 'sourceKey');
+  return source ? `${subjectName(subject)} (${source})` : subjectName(subject);
+}
+
+/** What stands on a connection of which nothing was read; '' when the finding does not say. */
+const onSource = (e: DoctorEvidence) => {
+  const datasets = evidenceNames(e, 'datasets');
+  const count = evidenceNumber(e, 'count') ?? datasets.length;
+  return count > 0 ? ` It holds ${plural(count, 'dataset')} of the model${datasets.length > 0 ? `: ${joinNames(datasets, count)}` : ''}.` : '';
+};
+
 /** One entry per code of `FINDING_CATALOGUE`: a missing one fails typecheck. */
 export const FINDING_TEXT: Readonly<Record<DoctorFindingCode, (f: FindingTextInput) => FindingText>> = {
   table_removed: (f) => {
-    const name = subjectName(f.subject);
+    const name = tableName(f);
     const c = concept(f);
     const effect = c
       ? `The concept ${c} has no data behind it, so the Data Agent cannot answer questions about it.`
@@ -264,23 +289,29 @@ export const FINDING_TEXT: Readonly<Record<DoctorFindingCode, (f: FindingTextInp
     if (f.evidence.partial === true) {
       const count = evidenceNumber(f.evidence, 'count') ?? Math.max(hidden.length, 1);
       return {
-        title: `${plural(count, 'column')} of table ${subjectName(f.subject)} could not be read${hidden.length > 0 ? `: ${joinNames(hidden, count)}` : ''}`,
+        title: `${plural(count, 'column')} of table ${tableName(f)} could not be read${hidden.length > 0 ? `: ${joinNames(hidden, count)}` : ''}`,
         sentence: `${reason(f.evidence).trim() || 'Reading the table failed.'} What depends on ${count === 1 ? 'it' : 'them'} was not checked, so it is not reported as healthy.`,
       };
     }
     return {
-      title: `Table ${subjectName(f.subject)} could not be read`,
+      title: `Table ${tableName(f)} could not be read`,
       sentence: `${reason(f.evidence).trim() || 'Reading its columns failed.'} Nothing that depends on it was checked, so it is not reported as healthy.`,
     };
   },
-  catalog_unsupported_engine: () => ({
-    title: 'This type of database cannot be examined',
-    sentence: 'Knecta cannot read the list of tables and columns of this type of connection, so the source was not compared with the model.',
-  }),
-  connection_unavailable: (f) => ({
-    title: 'The warehouse connection could not be opened',
-    sentence: `The source was not checked, so nothing that depends on it is reported as healthy.${reason(f.evidence)}`,
-  }),
+  catalog_unsupported_engine: (f) => {
+    const source = evidenceText(f.evidence, 'sourceKey');
+    return {
+      title: source ? `The type of database of connection ${source} cannot be examined` : 'This type of database cannot be examined',
+      sentence: `Knecta cannot read the list of tables and columns of this type of connection, so the source was not compared with the model.${source ? onSource(f.evidence) : ''}`,
+    };
+  },
+  connection_unavailable: (f) => {
+    const source = evidenceText(f.evidence, 'sourceKey');
+    return {
+      title: source ? `The connection ${source} could not be opened` : 'The warehouse connection could not be opened',
+      sentence: `The source was not checked, so nothing that depends on it is reported as healthy.${source ? onSource(f.evidence) : ''}${reason(f.evidence)}`,
+    };
+  },
   new_table: (f) => {
     const tables = evidenceNames(f.evidence, 'tables');
     const count = evidenceNumber(f.evidence, 'count') ?? Math.max(tables.length, 1);
@@ -489,7 +520,10 @@ const TREATMENT: Record<TreatmentAction, TreatmentText> = {
     f.code === 'metric_check_inconclusive'
       ? 'Open the metric and check it again, or correct its formula.'
       : `Correct the formula of the metric ${metricName(paramText(o, 'metric') ?? f.subject.key)}, then check it again.`,
-  edit_model: () => 'Correct the relationship or key in the semantic model.',
+  edit_model: (_, f) =>
+    f.code === 'table_unreadable'
+      ? 'State in the semantic model which connection the dataset is on, then run the check-up again.'
+      : 'Correct the relationship or key in the semantic model.',
   regenerate_datasets: (o, f) => {
     const datasets = paramList(o, 'datasets');
     const names = datasets.length > 0 ? datasets : [datasetOf(o, f)];

@@ -18,7 +18,7 @@ import {
 } from '../doctor.types';
 import { doctorFixture } from './doctor-fixture';
 import { engineError, fakeClient, proofAnswer } from './fake-examination';
-import { indexOf } from './fake-warehouse';
+import { indexOf, ONE_SOURCE, oneSourceCatalog } from './fake-warehouse';
 
 const BEFORE = new Date('2026-12-01T09:00:00Z');
 const STARTED = new Date('2026-12-01T09:50:00Z');
@@ -180,8 +180,8 @@ describe('DoctorPipeline: stored checks without a result (#627)', () => {
         { kind: 'relationship', key: RELATIONSHIP },
         { kind: 'metric', key: METRIC },
       ].map((e) => ({ ...e, checkStatus: 'inconclusive', reasonCode: 'no_rows', reviewStatus: 'accepted', inModel: true, origin: 'generated' }));
-      ctx.source = { ...ctx.source!, index: indexOf(input), inputs: { semanticModel: { model: input.model, connectionId: 'c', databaseName: 'd' }, dbType: 'postgresql', elements: rows, verifiedQueries: [] } } as never;
-      ctx.catalog = { connectionAvailable } as never;
+      ctx.source = { ...ctx.source!, index: indexOf(input), inputs: { semanticModel: { model: input.model, sources: ONE_SOURCE }, elements: rows, verifiedQueries: [] } } as never;
+      ctx.catalog = oneSourceCatalog(input, { connectionAvailable } as never);
       Object.assign(ctx, { settings: { ...ctx.settings, full: { ...ctx.settings.full, ...full } } });
       for (const stage of pipeline.stagesOf('full').filter((s) => s.countsItems && s.layer === 'semantic_model')) await stage.run(ctx);
       ctx.gate!.close();

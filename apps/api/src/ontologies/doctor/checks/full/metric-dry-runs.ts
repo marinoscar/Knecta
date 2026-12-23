@@ -5,6 +5,7 @@
  */
 import type { WarehouseErrorClass } from '../../../../connections/drivers/warehouse-error';
 import {
+  CROSS_SOURCE_METRIC,
   checkMetricStatic,
   createValidatedMetricDryRunner,
   dryRunMetric,
@@ -16,7 +17,17 @@ import { metricCheckContext, metricProposalFromFragment } from '../../../../sema
 import type { DependencyIndex } from '../../dependency-index';
 import { doctorSubject, emptyAffects, type DoctorEvidence, type DoctorSeverity } from '../../doctor.types';
 import { firstNames } from '../check-helpers';
-import { examineElements, type ElementOutcome, type FullCheckContext, type FullCheckResult, type WatchedWarehouse } from './examination';
+import {
+  examineElements,
+  testedOn,
+  warehouseOfDatasets,
+  type ElementOutcome,
+  type ExaminationWarehouse,
+  type FullCheckContext,
+  type FullCheckResult,
+  type NoWarehouse,
+  type WatchedWarehouse,
+} from './examination';
 import { elementsToExamine, type ExaminedElementRow } from './model-elements';
 
 export interface MetricDryRunInput {
@@ -52,40 +63,70 @@ const inconclusive = (evidence: DoctorEvidence, connectionFailed = false): Incon
 
 /** `examined`: keys of the metrics whose test ran, also without a result. */
 export async function runMetricDryRuns(ctx: FullCheckContext, input: MetricDryRunInput): Promise<FullCheckResult & { examined: string[] }> {
-  const { connectionId, databaseName, databaseType } = ctx.warehouse;
+  type Element = ReturnType<typeof elementsToExamine>[number]['element'];
   const elements = elementsToExamine(input.model, input.elements, 'metric', input.known);
 
   const result = await examineElements(ctx, {
     layer: 'semantic_model',
     elements,
     max: input.max,
-    examine: async ({ element }, watched): Promise<ElementOutcome> => {
-      const verdict = await judge(element.name, element.fragment, element.dataset, watched);
+    place: ({ element }) => placeOf(element),
+    unplaced: ({ element }, why) => {
+      const checked = checkStatic(element, ctx.warehouse);
+      const reason = checked.sourcesUsed || why === 'cross_source' ? CROSS_SOURCE_METRIC : why;
+      return outcomeOf(element, checked.verdict ?? inconclusive({ reason, ...(checked.sourcesUsed ? { sourceKeys: checked.sourcesUsed } : {}) }), null);
+    },
+    examine: async ({ element }, watched) => outcomeOf(element, await judge(element, watched), watched.warehouse),
+  });
+  return { ...result, examined: result.examined.map((i) => elements[i].element.key) };
+
+  function outcomeOf(element: Element, verdict: DryRunVerdict, warehouse: ExaminationWarehouse | null): ElementOutcome {
       if (verdict.status === 'passed') return { finding: null };
       const subject = doctorSubject.metric(element.key);
-      const base = { layer: 'semantic_model' as const, subject, concepts: input.index.conceptsOf(subject), affects: emptyAffects(), evidence: verdict.evidence };
+      const base = { layer: 'semantic_model' as const, subject, concepts: input.index.conceptsOf(subject), affects: emptyAffects(), evidence: { ...verdict.evidence, ...testedOn(warehouse) } };
       if (verdict.status === 'inconclusive') {
         return { finding: { ...base, code: 'metric_dry_run_inconclusive', severity: 'inconclusive' }, connectionFailed: verdict.connectionFailed };
       }
       // No value, or a formula that runs in the form the Data Agent uses: worth a look, but not broken
       const severity: DoctorSeverity = verdict.runs ? 'degraded' : 'breaking';
       return { finding: { ...base, code: 'metric_dry_run_failed', severity } };
-    },
-  });
-  return { ...result, examined: result.examined.map((i) => elements[i].element.key) };
+  }
 
-  async function judge(name: string, fragment: Record<string, unknown>, dataset: string | undefined, watched: WatchedWarehouse): Promise<DryRunVerdict> {
+  /** The source its datasets are in: those of the formula, else the one it is stored on. */
+  function placeOf(element: Element): ExaminationWarehouse | NoWarehouse {
+    if (!ctx.warehouseOf) return ctx.warehouse;
+    const home = element.dataset ? ctx.warehouseOf(element.dataset) : null;
+    const { datasetsUsed, sourcesUsed } = checkStatic(element, home ?? ctx.warehouse);
+    if (sourcesUsed) return 'cross_source';
+    if (datasetsUsed.length > 0) return warehouseOfDatasets(ctx, datasetsUsed);
+    return home ?? 'source_unresolved';
+  }
+
+  /** What can be said without the warehouse; `verdict` is set when that decides it. */
+  function checkStatic({ name, fragment, dataset }: Element, { databaseType }: ExaminationWarehouse) {
     const proposal = metricProposalFromFragment(name, fragment, databaseType);
-    if (proposal.expression.trim() === '') return inconclusive({ reason: 'no_expression' });
     const context = metricCheckContext(input.model, dataset);
+    if (proposal.expression.trim() === '') {
+      return { proposal, context, datasetsUsed: [] as string[], sourcesUsed: undefined, verdict: inconclusive({ reason: 'no_expression' }) };
+    }
 
     // Only what keeps the formula from running counts here: a plain aggregate, a summed key or a
     // repeated metric is a matter of review, and it still runs
     const { evidence: stat } = checkMetricStatic(proposal, context);
     const refused = (reason: MetricReasonCode, evidence: DoctorEvidence = {}): Failure => ({ status: 'failed', runs: false, evidence: { reason, ...evidence } });
-    if (stat.checks.parses === 'failed') return inconclusive({ reason: 'parse_error' });
-    if (stat.checks.columns_exist === 'failed') return refused('column_missing', { missing: firstNames(stat.missingColumns ?? []) });
-    if (stat.checks.join_path === 'failed') return refused('no_join_path', { datasets: firstNames(stat.datasetsUsed) });
+    const decided = (): DryRunVerdict | undefined => {
+      if (stat.checks.parses === 'failed') return inconclusive({ reason: 'parse_error' });
+      if (stat.checks.columns_exist === 'failed') return refused('column_missing', { missing: firstNames(stat.missingColumns ?? []) });
+      if (stat.checks.join_path === 'failed') return refused('no_join_path', { datasets: firstNames(stat.datasetsUsed) });
+      return undefined;
+    };
+    return { proposal, context, datasetsUsed: stat.datasetsUsed, sourcesUsed: stat.sourcesUsed, verdict: decided() };
+  }
+
+  async function judge(element: Element, watched: WatchedWarehouse): Promise<DryRunVerdict> {
+    const { connectionId, databaseName } = watched.warehouse;
+    const { proposal, context, verdict } = checkStatic(element, watched.warehouse);
+    if (verdict) return verdict;
 
     const dryRun = async (expression: string): Promise<DryRunVerdict> => {
       const run = await dryRunMetric(metricFragment({ ...proposal, expression }), context, {
