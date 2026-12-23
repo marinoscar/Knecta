@@ -819,6 +819,101 @@ const RUN_STREAM_EVENTS = [
   { type: 'token_update', tokensUsed: { prompt: 18400, completion: 3100, total: 21500 } },
 ];
 
+// #646: a run and a model over two connections (docs/ux/mocks/semantic-model-connections/03-generate-running.png).
+const SM646_SOURCES = [
+  { key: 'ventas', connectionId: 'w-1', connectionName: 'Ventas Warehouse', dbType: 'snowflake', databaseName: 'ANALYTICS' },
+  { key: 'operaciones', connectionId: 'w-2', connectionName: 'Operaciones', dbType: 'postgresql', databaseName: 'erp' },
+];
+const SM646_SELECTION = [
+  ...['ORDERS', 'ORDER_LINES', 'ORDER_RETURNS', 'CUSTOMERS', 'CUSTOMER_SEGMENTS', 'PRODUCTS', 'REGIONS', 'STORES'].map((table) => ({ connectionId: 'w-1', database: 'ANALYTICS', schema: 'SALES', table })),
+  ...['purchase_orders', 'warehouses', 'order_status_history'].map((table) => ({ connectionId: 'w-2', database: 'erp', schema: 'public', table })),
+];
+const sm646Pair = (crossSource, outcome, from, fromColumn, to, toColumn, over = {}) => ({ fromDataset: from, fromColumns: [fromColumn], toDataset: to, toColumns: [toColumn], crossSource, outcome, engine: crossSource ? 'duckdb' : 'warehouse', ...over });
+const SM646_REFUSED = sm646Pair(true, 'failed', 'purchase_orders', 'customer_ref', 'customers', 'customer_key', { reasonCode: 'low_containment', sampledKeys: 5000, matchedKeys: 20, matchRate: 0.004 });
+const SM646_FOUND = [
+  sm646Pair(false, 'passed', 'order_lines', 'order_id', 'orders', 'order_id', { matchRate: 1 }),
+  sm646Pair(false, 'passed', 'order_lines', 'product_sku', 'products', 'product_sku', { matchRate: 0.998 }),
+  sm646Pair(false, 'passed', 'orders', 'customer_key', 'customers', 'customer_key', { matchRate: 1 }),
+  sm646Pair(false, 'passed', 'purchase_orders', 'warehouse_id', 'warehouses', 'warehouse_id', { matchRate: 0.996 }),
+  sm646Pair(false, 'passed', 'order_returns', 'order_id', 'orders', 'order_id', { matchRate: 1 }),
+  sm646Pair(false, 'passed', 'orders', 'store_id', 'stores', 'store_id', { matchRate: 1 }),
+  sm646Pair(false, 'passed', 'stores', 'region_id', 'regions', 'region_id', { matchRate: 1 }),
+  sm646Pair(true, 'passed', 'purchase_orders', 'item_code', 'products', 'product_sku', { sampledKeys: 5000, matchedKeys: 4935, matchRate: 0.987 }),
+  sm646Pair(true, 'passed', 'purchase_orders', 'store_code', 'stores', 'store_code', { sampledKeys: 214, matchedKeys: 214, matchRate: 1 }),
+  SM646_REFUSED,
+];
+/** Wizard step 3: the stream as far as the comparison between the two connections. */
+const SM646_EVENTS = [
+  { type: 'run_start' },
+  { type: 'step_start', step: 'profile_tables', label: 'Profiling Tables' },
+  { type: 'step_start', step: 'describe_datasets', label: 'Describing Datasets' },
+  ...SM646_SELECTION.map((t, i) => ({ type: 'table_complete', tableName: `${t.schema}.${t.table}`, tableIndex: i, totalTables: SM646_SELECTION.length, datasetName: t.table.toLowerCase() })),
+  { type: 'step_start', step: 'prove_relationships', label: 'Proving Relationships' },
+  { type: 'step_start', step: 'cross_source_relationships', label: 'Relationships Across Connections' },
+  { type: 'progress', percentComplete: 72 },
+  ...SM646_FOUND.map((relationship) => ({ type: 'relationship_checked', relationship })),
+];
+const sm646Stream = (method, p) => (/\/semantic-models\/runs\/[^/]+\/stream$/.test(p) ? { status: 200, contentType: 'text/event-stream', body: SM646_EVENTS.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') } : undefined);
+const sm646Run = (over = {}) => smRun('r-646', 4, {
+  connectionId: 'w-1', databaseName: 'ANALYTICS', selectedTables: SM646_SELECTION.map((t) => `${t.schema}.${t.table}`), selection: SM646_SELECTION, sources: SM646_SOURCES,
+  contextSummary: { parts: 3, files: 2, characters: 328_400 }, contextParts: null, instructions: null, name: 'Ventas y operaciones', createdByUserId: me.id, ...over,
+});
+const SM646_REPORT = {
+  ...SM_REPORT,
+  datasets: { selected: 11, generated: 10, failed: [{ table: 'public.order_status_history', sourceKey: 'operaciones', reasonCode: 'timeout', message: 'Timed out' }] },
+  relationships: {
+    kept: 9, rejected: 2, proofEnabled: true, checks: { passed: 6, inconclusive: 0, failed: 1, notChecked: 0 },
+    crossSource: {
+      candidates: 4, fromCode: 2, fromContext: 1, modelProposed: 1, dropped: 0, overLimit: 0, selectionFailed: false,
+      excluded: [{ fromDataset: 'purchase_orders', fromColumns: ['tax_id'], toDataset: 'customers', toColumns: ['customer_key'], reasonCode: 'excluded_by_context' }],
+      rejected: [SM646_REFUSED], checks: { passed: 2, inconclusive: 1, failed: 1, notChecked: 0 }, reasons: { low_containment: 1, dense_integer_keys: 1 },
+    },
+  },
+  metrics: { ...SM_REPORT.metrics, notChecked: 2 },
+  sources: [{ sourceKey: 'ventas', tables: 8, failedTables: 0, durationMs: 84_000 }, { sourceKey: 'operaciones', tables: 3, failedTables: 1, durationMs: 131_000 }],
+  phases: SM_PHASES.flatMap((ph) => (ph.name === 'prove_relationships' ? [ph, { ...ph, name: 'cross_source_relationships', llmCalls: 1, warehouseQueries: 9 }] : [ph])),
+};
+/** The datasets of m-1 that Operaciones holds; the others are of Ventas Warehouse. */
+const SM646_OPS = ['purchase_orders', 'warehouses'];
+const SM646_ROWS = [...SM12_DATASET_ROWS, ...SM646_OPS.map((name, i) => smRow(`ds-ops-${i}`, 'dataset', name, name, name, { counts: { total: 6 + i, needs_review: 2 - i, accepted: 4 + 2 * i, rejected: 0 } }))];
+const sm646Evidence = (matchedKeys, sampledKeys, over = {}) => ({
+  kind: 'cross_source', engine: 'duckdb', sampleLimit: 5000, sampledKeys, matchedKeys, matchRate: matchedKeys / sampledKeys, coercions: ['text_cast', 'trim'],
+  uniqueness: { status: 'unique', keyRows: 3420, keyDistinct: 3420 }, decoys: { status: 'passed', count: 3, bestContainment: 0.02, requiredMargin: 0.2, denseLeftOut: 1 }, denseIntegers: { status: 'not_dense' }, ...over,
+});
+const SM646_ACROSS = [
+  { ...smRel('sx-1', 'purchase_orders', ['item_code'], 'products', ['product_sku'], 'model_suggested', { note: 'The generation context says both are the same item code.' }), evidence: sm646Evidence(4935, 5000) },
+  { ...smRel('sx-2', 'purchase_orders', ['store_code'], 'stores', ['code'], 'inferred'), evidence: sm646Evidence(214, 214) },
+  { ...smRel('sx-3', 'purchase_orders', ['customer_ref'], 'customers', ['customer_key'], 'inferred', { check: 'failed', reason: 'low_containment', review: 'rejected' }), evidence: sm646Evidence(20, 5000, { decoys: { status: 'not_run' } }) },
+];
+const sm646Page = (items, q) => ({ items, total: items.length, page: 1, pageSize: Number(q.get('pageSize') ?? 50), totalPages: 1, modelVersion: 7 });
+const sm646Respond = (method, path) => {
+  const { pathname: p, searchParams: q } = new URL(path, 'http://x');
+  if (method !== 'GET') return undefined;
+  if (/\/semantic-models\/m-1$/.test(p)) {
+    const model = structuredClone(smModel(models[0]));
+    const def = model.model.semantic_model[0];
+    for (const d of def.datasets) {
+      const known = JSON.parse(d.custom_extensions?.[0]?.data ?? '{"knecta":{}}').knecta;
+      d.source = d.source.replace(/^retail\.public\./, 'ANALYTICS.SALES.');
+      d.custom_extensions = smExt({ ...known, source_key: 'ventas' });
+    }
+    def.datasets.push(...SM646_OPS.map((name) => ({ name, source: `erp.public.${name}`, primary_key: ['id'], fields: [], custom_extensions: smExt({ source_key: 'operaciones', domain: 'Purchasing' }) })));
+    return { ...model, sources: SM646_SOURCES, connection: { name: 'Ventas Warehouse', dbType: 'snowflake' }, failedTables: SM646_REPORT.datasets.failed, lastRun: { id: 'r-646', outcome: 'completed_with_warnings', failedTables: SM646_REPORT.datasets.failed } };
+  }
+  if (/\/semantic-models\/m-1\/elements$/.test(p)) {
+    const word = (q.get('q') ?? '').toLowerCase();
+    if (q.get('kind') === 'dataset') return sm646Page(SM646_ROWS.filter((r) => (!q.get('dataset') || r.key === q.get('dataset')) && r.key.includes(word)), q);
+    if (q.get('kind') === 'relationship' && !q.get('origin') && !q.get('check')) return sm646Page([...SM646_ACROSS, ...SM_RELATIONSHIPS], q);
+  }
+  if (/\/semantic-models\/m-1\/runs$/.test(p)) return [sm646Run({ report: SM646_REPORT, startedAt: ago(95), createdAt: ago(95), completedAt: ago(89), updatedAt: ago(89) })];
+  if (/\/semantic-models\/runs$/.test(p)) return { runs: [sm646Run({ status: 'executing', report: null, completedAt: null, semanticModelId: null }), ...SM_ALL_RUNS.slice(1)], total: 5, page: 1, pageSize: 20 };
+  if (/\/semantic-models\/runs\/r-646$/.test(p)) return sm646Run({
+    status: 'executing', report: null, completedAt: null, semanticModelId: null, promptTokens: null, completionTokens: null, llmCalls: null,
+    progress: { currentStep: 'cross_source_relationships', currentStepLabel: 'Relationships Across Connections', completedTables: 11, totalTables: 11, percentComplete: 72, failedTables: [], tokensUsed: { prompt: 902_000, completion: 34_100, total: 936_100 }, relationships: SM646_FOUND },
+  });
+  return undefined;
+};
+
 const smModel = (m) => (m.id === 'm-1'
   ? { ...m, model: SM_DOCUMENT, modelVersion: 7, specVersion: '0.1.1', specValid: true, specProblems: [], lastRun: { id: 'r-1', outcome: 'completed_with_warnings', failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out' }, { table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out' }] }, failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out', runId: 'r-1' }, { table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out', runId: 'r-1' }] }
   : m);
@@ -1881,6 +1976,13 @@ async function startWizardRun(p, vp) {
   await p.waitForTimeout(600);
 }
 
+/** #646: the relationships between two connections only. */
+async function sm646Across(p) {
+  await p.getByRole('button', { name: 'Across connections', exact: true }).click();
+  await p.getByRole('button', { name: 'Across connections · 3' }).waitFor();
+  await p.waitForTimeout(500);
+}
+
 /** #467: enter full screen: the button at the end of the graph toolbar, or F where the drawer covers it. */
 async function enterFullscreen(p) {
   const button = p.getByRole('button', { name: 'Full screen (F)' }).first();
@@ -2293,6 +2395,18 @@ const SHOTS = [
   { name: 'semantic-model-wizard-context', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: wizardToContext },
   { name: 'semantic-model-wizard-context-over', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, contextWindow: 65_000, action: wizardToContext },
   { name: 'semantic-model-run-view', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: startWizardRun },
+  // #646: a run over two connections: the wizard's step 3, the run page, the runs list, its report, and the review of what it found
+  { name: 'semantic-model-run-connections', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1000, mock: sm646Stream, action: startWizardRun },
+  { name: 'semantic-model-run-page-connections', path: '/semantic-models/runs/r-646', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: sm646Respond },
+  { name: 'semantic-model-runs-connections', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1000, respond: sm646Respond, action: async (p) => { await p.getByRole('tab', { name: 'Runs' }).click(); await p.waitForTimeout(800); } },
+  { name: 'semantic-model-run-report-connections', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1500, respond: sm646Respond },
+  { name: 'semantic-model-overview-connections', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: sm646Respond },
+  { name: 'semantic-model-relationships-across-list', path: '/semantic-models/m-1/relationships', viewports: ['phone'], modes: ['dark'], tall: true, settle: 1200, respond: sm646Respond, action: sm646Across },
+  { name: 'semantic-model-relationships-across', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, respond: sm646Respond, action: async (p) => { await sm646Across(p); await p.getByText('purchase_orders.item_code → products.product_sku', { exact: true }).first().click(); await p.waitForTimeout(500); } },
+  {
+    name: 'semantic-model-datasets-connection-filter', path: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: sm646Respond,
+    action: async (p) => { await p.getByRole('combobox', { name: 'Connection' }).click(); await p.getByRole('option', { name: 'Operaciones' }).click(); await p.getByText('1–2 of 2').waitFor(); await p.waitForTimeout(500); },
+  },
   { name: 'semantic-model-datasets', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', phonePath: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
   // #626: on a phone the list of datasets, with Add dataset, is a screen of its own
   { name: 'semantic-model-datasets-list', path: '/semantic-models/m-1/datasets', viewports: ['phone'], modes: ['dark'], tall: true, settle: 1200 },
