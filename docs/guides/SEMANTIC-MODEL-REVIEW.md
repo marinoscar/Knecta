@@ -1,6 +1,6 @@
 # Review a semantic model: synonyms, descriptions and context
 
-This guide is for the person who reviews a semantic model. It covers five things: AI suggestions for one dataset or field, synonyms for many fields at once, the model's generation context, relationships between connections, and **Accept all**.
+This guide is for the person who reviews a semantic model. It covers five things: AI suggestions for one dataset or field, synonyms for many fields at once, the model's generation context, relationships between connections (with importing and schema changes), and **Accept all**.
 
 To add or edit a dataset, relationship or metric yourself, see [Add and edit a semantic model by hand](SEMANTIC-MODEL-AUTHORING.md).
 
@@ -158,6 +158,10 @@ Write it in the [generation context](#generation-context), in plain words, and n
 Then press **Regenerate** for those datasets. **Run the proof again** does not read the context, so on its own it gives the same answer.
 
 A regeneration keeps what you already accepted or edited, and what you rejected stays rejected. If you already know a **Not proven** relationship is right, you can simply accept it.
+
+When you import a file into such a model, Knecta matches each table of the file to one of the model's connections by its database name. If a name matches none, the import stops and lists those tables. Knecta then checks that each table exists in its own connection.
+
+**Schema changes** looks at every connection. If one cannot be reached, it says so; that does not mean nothing changed there.
 
 Some values look different in the two systems, such as `00042` and `42`. Knecta does not remove leading zeros to make them match. Make the values the same in one of the sources, then regenerate.
 

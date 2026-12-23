@@ -18,6 +18,8 @@ Datasets, fields, relationships and metrics use the same kind of editor:
 - **Save and accept** stores and accepts it. It works only after a check that passed on what is on the screen.
 - Any change clears the check result. Closing with unsaved changes asks first.
 
+When a model uses several connections, **Check** looks in the connection the dataset comes from. A metric that uses data from two connections cannot be run, so it stays **Not checked**. You can still review and accept it.
+
 A draft that breaks the Ossie schema or Knecta's rules cannot be saved: the problems are marked in the form and on the YAML lines. A draft whose check failed can be saved, not accepted.
 
 ## Add a dataset
@@ -30,6 +32,8 @@ On the **Datasets** tab press **Add dataset**, then choose:
 <img src="../ux/screenshots/web-semantic-model-add-dataset-choice-desktop-dark.png" alt="Add dataset dialog with the choices From a table and By hand" width="100%">
 
 <img src="../ux/screenshots/web-semantic-model-add-dataset-tables-desktop-dark.png" alt="Table picker with a schema list, a search box and the tables that are not in the model" width="100%">
+
+When a model uses several connections, the **From a table** list shows the tables of its first connection only. The web app cannot yet add a table from another connection this way.
 
 In the editor you can change the texts and keys, add fields (**Add field**, **Add from columns**) and press **Draft descriptions with AI**.
 

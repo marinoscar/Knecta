@@ -350,7 +350,7 @@ One connection and database appears once per model. With a null database, one co
 **Who reads the sources.**
 
 - `SemanticModelSourcesService` (`apps/api/src/semantic-models/sources/`) reads them: `sourcesOf(modelId)`, `sourceOfDataset(model, dataset)` and `connectionFor(model, dataset)`. With several sources, a dataset is matched by the database in its `source`. No match, or more than one, gives no source (`connectionFor` throws 422 `SOURCE_REQUIRED`); it is never guessed.
-- Code that still works on one connection reads the deprecated pair through the legacy shim, `sources/legacy-source.ts`. A model or run with no connection there is 409 `MODEL_SOURCE_MISSING`. The architecture spec `apps/api/test/architecture/semantic-model-sources.spec.ts` lists every user of the shim with the issue that moves it, fails on a new direct read, and allows only `semantic-models/sources/` to touch the table.
+- Semantic model code reads the sources. Code outside it that still works on one connection (see [Who still reads the first source](#who-still-reads-the-first-source)) reads the deprecated pair through the legacy shim, `sources/legacy-source.ts`. A model or run with no connection there is 409 `MODEL_SOURCE_MISSING`. The architecture spec `apps/api/test/architecture/semantic-model-sources.spec.ts` lists every user of the shim with the issue that moves it, fails on a new direct read, and allows only `semantic-models/sources/` to touch the table.
 - New code uses the service, never the pair.
 
 **Reading a model.** `GET /semantic-models` and `GET /semantic-models/:id` return `sources: [{ key, connectionId, connectionName, dbType, databaseName }]`, first source first, and keep `connectionId` and `databaseName` (deprecated). The list filter `connectionId` matches any source.
@@ -390,22 +390,36 @@ Names keep their letter case and are compared without it.
 1. The Knecta extension value `source_key` of the dataset (`custom_extensions`, `vendor_name: COMMON` in storage, `KNECTA` in the 0.3 export). A key that names no source of the model resolves to none.
 2. Without it, the database in `source`: the source with exactly that database, else the source that covers every database of its connection. None, or more than one, is unresolved.
 
-`source_key` is part of the model hash and of an element's content (another source is another table), and it is never merged into `ai_context`. The connection id, host and credentials never enter the document. Replacing a dataset with a fragment that states no `source_key` keeps the stored one, and so does a regeneration. A dataset added from a table of a model with several sources gets the first source's key.
+`source_key` is part of the model hash and of an element's content (another source is another table), and it is never merged into `ai_context`. The connection id, host and credentials never enter the document. Replacing a dataset with a fragment that states no `source_key` keeps the stored one, and so does a regeneration. A dataset added from a table gets the key of the source it was read from.
 
 **Names of new datasets.** The table name; when taken (letter case ignored), `<schema>_<table>`, then `<source_key>_<table>` (when known), then `<schema>_<table>_2`, `_3`, and so on. A dot in a generated name becomes `_`, because element keys join `dataset.field` with a dot. `source` keeps the real name.
 
-**Reads of the first source only, for now.** These read the catalog of the first source, and never look up a dataset of another source (or one whose source cannot be told) in it. Reading each source is #647, and #648 for the Doctor.
+### Which connection a read or check uses (#647)
 
-| Read | A dataset that is not read |
-|------|----------------------------|
-| Schema drift | `inconclusiveTables`, `reasonCode: other_source` |
-| `elements/check` of a dataset or field | `inconclusive`, `other_source` |
-| Field remap | 503 `CATALOG_UNAVAILABLE`, `details.reason: other_source` |
-| Import and validate source check | `sources.unchecked`, `reason: other_source`; the check is `inconclusive` |
-| `tables/available`, `elements/from-table` | Does not count as a table already in the model |
-| Ontology Doctor | Warehouse note `datasets_in_other_source:<n>` ([ONTOLOGY-DOCTOR.md](ONTOLOGY-DOCTOR.md)) |
+Every feature that opens the warehouse uses the connection and database of the dataset it works on. A model with no source answers 409 `MODEL_SOURCE_MISSING`.
 
-Schema drift and the Doctor also leave out a dataset whose `schema.table` is in two databases of one source when it is not in the database that is read.
+| Feature | Runs on | When the source cannot be told |
+|---------|---------|--------------------------------|
+| [Schema drift](#schema-drift) | Every source, each on its own | `inconclusiveTables`, `reasonCode: source_unknown` |
+| `elements/check` of a dataset or field | The dataset's | `inconclusive`, `source_unknown` |
+| Relationship check and recheck | One source: its warehouse. Two: [the proof across sources](#relationships-between-connections-645) | `inconclusive`, `unknown_source` |
+| Metric check and recheck | The source of the datasets the formula uses. Over several sources: never run, `not_checked` `cross_source_metric` | `inconclusive` |
+| Field remap | The dataset's | 503 `CATALOG_UNAVAILABLE`, `details.reason: source_unknown` |
+| AI drafts | Call no warehouse; the prompt names each dataset's source and engine when there are several | |
+| Import and validate source check | Each dataset on its own | `sources.unchecked`, `reason: source_unknown` |
+| `tables/available`, `elements/from-table` | The source the request names, default the first | 400 `UNKNOWN_SOURCE` |
+| [Time flag fix](#5a-repair_model-node-smq9-317) | The dataset of the field | Left as it is (`probe_failed`) |
+
+**Adding a table of a connection the model does not have.** `tables/available` and `elements/from-table` take `connectionId` and `database`, and `POST elements` takes them as `datasetSource` (needs `connections:read`). The connection must have been tested successfully and be able to list its tables (`SOURCE_NOT_DISCOVERABLE`). The source row is stored in the same transaction as the dataset, with a key made as above; when it is the model's second source, `source_key` is written on every dataset. A request that states no source for a dataset which names none, in a model with several, is 422 `SOURCE_REQUIRED`.
+
+**Limits per source.** Drift runs at most `SEMANTIC_MODEL_CONCURRENCY` catalog reads at a time on each connection, connections in parallel. The source check lists at most 20 database and schema pairs for each source.
+
+### Who still reads the first source
+
+| Reader | Issue |
+|--------|-------|
+| Ontologies built on the model, the value index, verified queries and the Ontology Doctor (warehouse note `datasets_in_other_source:<n>`, [ONTOLOGY-DOCTOR.md](ONTOLOGY-DOCTOR.md)) | #648 |
+| The Data Agent: all its SQL, its diagnostics, answer reviews and the benchmark suite of an ontology | #649 |
 
 ---
 
@@ -436,12 +450,7 @@ One run reads every source of its tables and produces one document. A run over o
 
 A failed table also carries `database` when its source covers every database of its connection. `report.metrics.notChecked` counts the kept cross-source metrics (absent when none).
 
-**Limits, for now.** An ontology can be built from a model with several sources, but these still read the first source only:
-
-- The Data Agent runs all its SQL on it (#649).
-- Schema drift (#647), the Ontology Doctor, the value index and verified queries (#648).
-- **Check again** and `elements/check` of a metric run on it, also when the metric's datasets are in another source (#647). Such a result says nothing about the metric. A cross-source metric is not run.
-- `elements/check` of a relationship with a `datasetFragment` outside it is `inconclusive`, `other_source` (#647).
+An ontology can be built from a model with several sources; see [Who still reads the first source](#who-still-reads-the-first-source).
 
 ---
 
@@ -792,10 +801,10 @@ GET  /api/semantic-models/:id/export      (semantic_models:read; audited semanti
 **Import pipeline.**
 1. **Parse.** Text is read as YAML with the core schema (a date-like value stays a string) or, with `format: json`, as strict JSON; an object is taken as is. A parse error gives a line and column, never a snippet. A document that expands past 200,000 values (YAML aliases) is refused. A root `version` other than `0.1.1` is refused with `OSSIE_VERSION_UNSUPPORTED`: importing the 0.3 shape is a later decision.
 2. **Check.** The same steps as a PATCH: the structural validator on a copy (auto-fixes recorded in `fixedIssues`), normalization, then the pinned Ossie 0.1.1 schema. Structural messages are turned into JSON Pointers (`Dataset[i].fields[j]` → `/semantic_model/0/datasets/i/fields/j`); every problem carries the element it falls in, so a screen can jump to it.
-   **Map sources** (both modes, before the merge). Each dataset of the imported document goes to a source of the model: by its `source_key`, else by the database its `source` names, both looked up in the request's `sourceMap` (`{ "<database or source_key>": "<source key of the model>" }`, letter case ignored) first. With one source, a database that the stored document already names is that source's, and a dataset with no database and no key goes to it. A dataset that no source covers, or more than one, is 422 `IMPORT_SOURCE_UNMAPPED` with `details.unmapped: [{ dataset, source }]`, on a dry run too (other problems are reported first). `source_key` is rewritten to the model's key: on every dataset of a model with several sources, and with one source only where the document states a key. The text of `source` does not change. A dry run returns `sourceMapping: [{ dataset, sourceKey }]` (#639). The web import dialog sends no `sourceMap` yet (#647).
+   **Map sources** (both modes, before the merge). Each dataset of the imported document goes to a source of the model: by its `source_key`, else by the database its `source` names, both looked up in the request's `sourceMap` (`{ "<database or source_key>": "<source key of the model>" }`, letter case ignored) first. With one source, a database that the stored document already names is that source's, and a dataset with no database and no key goes to it. A dataset that no source covers, or more than one, is 422 `IMPORT_SOURCE_UNMAPPED` with `details.unmapped: [{ dataset, source }]`, on a dry run too (other problems are reported first). `source_key` is rewritten to the model's key: on every dataset of a model with several sources, and with one source only where the document states a key. The text of `source` does not change. A dry run returns `sourceMapping: [{ dataset, sourceKey }]` (#639).
 3. **Merge** (mode `merge`). The imported document must pass the schema on its own; it is merged into the stored (normalized) document by name and the result must pass both checks. Merge never removes an element: model-level and dataset properties given replace the stored ones and those left out stay; fields, dataset metrics, relationships and model metrics are replaced whole by name; new names are appended in import order.
 4. **Diff.** Per kind (`dataset`, `field`, `relationship`, `metric`) the added, changed and removed element keys, with the same keys and content comparison as the element rows (SMQ.5; Knecta values compared in one shape, key order ignored), plus `modelChanged` (model-level properties) and `documentChanged`.
-5. **Source check.** Each dataset `source` of the first source is looked up on its connection (others are unchecked with `other_source`, #647) through the discovery service (catalog listing, read-only, one call per database and schema, at most 20). Missing: warning `SOURCE_NOT_FOUND`. A lookup that cannot run: `inconclusive`, never passed.
+5. **Source check.** Each dataset `source` is looked up on the connection of its own source through the discovery service (catalog listing, read-only, one call per database and schema, at most 20 for each source, sources in parallel). The result is `sources`, in a dry run too. Missing: warning `SOURCE_NOT_FOUND`. A lookup that cannot run: `inconclusive`, never passed.
 6. **Apply** (not on a dry run; `If-Match` required). In one transaction the version is compared and set (409 when another write came first), the document, stats and Ossie columns are stored, and `syncElements` reconciles the rows (origin `imported` for new rows; renames keep their row). Rows of added and changed elements are then reset to `origin: imported`, `needs_review`, `not_checked`, with evidence and decision cleared. A no-op import writes nothing and keeps the version.
 
 **Validate.** Without a body the stored model is checked and its Ossie columns (`spec_*`) are updated; with a document, that document is checked and nothing is stored. The answer separates `ossie` (the schema, with its version) and `knecta` (structural and reference checks and the sources).
@@ -2293,7 +2302,7 @@ A person can also write elements by hand: see [Authoring by hand](#authoring-by-
 
 ### Check a metric again (#563)
 
-The same `POST .../elements/:elementId/recheck` also takes a metric (datasets and fields are 400 `NOT_A_RELATIONSHIP`). Code: `elements/metric-recheck.ts` (pure) and `metric-recheck.service.ts`.
+The same `POST .../elements/:elementId/recheck` also takes a metric (datasets and fields are 400 `NOT_A_RELATIONSHIP`). Code: `elements/metric-recheck.ts` (pure), `metric-source.ts` and `metric-recheck.service.ts`. The dry run uses the connection of the datasets the formula names; a formula over several sources is never run (`not_checked`, `cross_source_metric`).
 
 - The metric is read as stored now (document, or a rejected proposal's fragment), in the dialect of the warehouse, else ANSI SQL, else the first one. It gets the portable form, the checks of generation (a plain aggregate is only a warning for a metric of origin `user` or one a person edited) and the read-only dry run (`semanticModel.metrics.dryRun.enabled` applies). There is no model call and no repair.
 - It updates `check_status`, `reason_code` and `evidence` (plus `recheckedAt`), and stores the portable formula when that is what passed. It bumps `modelVersion`, and never moves the metric in or out of the model or changes `review_status`.
@@ -2342,11 +2351,11 @@ All are under `/api/semantic-models/:id` and need `semantic_models:write`. Reque
 
 | Route | Does | Stores | `If-Match` | Limit per user per minute | Error codes |
 |---|---|---|---|---|---|
-| `POST elements` | Add one element; a dataset with up to 20 relationships | the element | required | none | 400 `METRIC_SCOPE_NOT_SUPPORTED`, `INVALID_IF_MATCH`; 404 `DATASET_NOT_FOUND`; 409 `ELEMENT_EXISTS`, `MODEL_EMPTY`, `MODEL_VERSION_STALE`; 422 `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`; 428; 503 `BULK_TIMEOUT` |
+| `POST elements` | Add one element; a dataset with up to 20 relationships | the element, and a new source | required | none | 400 `UNKNOWN_SOURCE`, `METRIC_SCOPE_NOT_SUPPORTED`, `INVALID_IF_MATCH`; 404 `DATASET_NOT_FOUND`; 409 `ELEMENT_EXISTS`, `MODEL_EMPTY`, `MODEL_VERSION_STALE`; 422 `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`, `SOURCE_REQUIRED`, `SOURCE_NOT_DISCOVERABLE`; 403 (`connections:read`); 428; 503 `BULK_TIMEOUT` |
 | `PUT elements/:elementId` | Replace one element, rename included; `dryRun` | the element (not on `dryRun`) | required, also on `dryRun` | none | 400 `INVALID_IF_MATCH`; 404 `ELEMENT_NOT_FOUND`; 409 `ELEMENT_EXISTS`, `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`, `MODEL_VERSION_STALE`; 422 `FIELDS_REMOVED`, `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`; 428; 503 `BULK_TIMEOUT` |
-| `POST elements/check` | Check a fragment that is not stored | the audit row only | optional | 30 | 404 `ELEMENT_NOT_FOUND`, `DATASET_NOT_FOUND`; 409 `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`, `MODEL_VERSION_STALE`; 429. An invalid fragment is 200 `valid: false` |
-| `GET tables/available` | Tables that are not in the model | nothing | none | 60 | 404 `SCHEMA_NOT_FOUND`; 409 `MODEL_EMPTY`; 429; 503 `CATALOG_UNAVAILABLE` |
-| `POST elements/from-table` | Dataset fragment of one table from the catalog | nothing | none | 60 | 404 `TABLE_NOT_FOUND`; 409 `TABLE_IN_MODEL`, `MODEL_EMPTY`; 429; 503 `CATALOG_UNAVAILABLE` |
+| `POST elements/check` | Check a fragment that is not stored | the audit row only | optional | 30 | 400 `UNKNOWN_SOURCE`; 403; 422 `SOURCE_REQUIRED`, `SOURCE_NOT_DISCOVERABLE`; 404 `ELEMENT_NOT_FOUND`, `DATASET_NOT_FOUND`; 409 `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`, `MODEL_VERSION_STALE`; 429. An invalid fragment is 200 `valid: false` |
+| `GET tables/available` | Tables that are not in the model | nothing | none | 60 | 400 `UNKNOWN_SOURCE`; 403; 422 `SOURCE_NOT_DISCOVERABLE`; 409 `MODEL_SOURCE_MISSING`; 404 `SCHEMA_NOT_FOUND`; 409 `MODEL_EMPTY`; 429; 503 `CATALOG_UNAVAILABLE` |
+| `POST elements/from-table` | Dataset fragment of one table from the catalog | nothing | none | 60 | 400 `UNKNOWN_SOURCE`; 403; 422 `SOURCE_NOT_DISCOVERABLE`; 409 `MODEL_SOURCE_MISSING`; 404 `TABLE_NOT_FOUND`; 409 `TABLE_IN_MODEL`, `MODEL_EMPTY`; 429; 503 `CATALOG_UNAVAILABLE` |
 | `POST elements/draft` | AI draft of a dataset's texts, a relationship or a metric | the trace and audit rows | none | 20 | 400 `ELEMENT_KIND_MISMATCH`; 404 `DATASET_NOT_FOUND` or unknown element; 409 `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`, `LLM_NOT_CONFIGURED`; 429; 502 `DRAFT_FAILED`, `DRAFT_INVALID_RESPONSE` |
 | `POST elements/:elementId/suggestions` | Synonym or description suggestions, also for relationships (description) and metrics ([Suggestions](#suggestions-sms2)) | the trace and audit rows | none | 30 | 400 `SUGGESTIONS_NOT_SUPPORTED`; 404 unknown element; 409 `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`; 429; 502 `SUGGESTIONS_FAILED`, `SUGGESTIONS_INVALID_RESPONSE` |
 
@@ -2415,7 +2424,7 @@ A person adds, replaces or checks one element without sending the whole document
 | relationship | The SMQ.7 proof, or the [proof across sources](#relationships-between-connections-645). With `datasetFragment`, the unsaved dataset's table is looked up first. A passed proof with rows (across sources: sampled keys) without a match adds the `rows_without_match` warning |
 | metric | The checks of generation and the dry run (`semanticModel.metrics.dryRun.enabled`). A plain single-column aggregate is the `plain_aggregate` warning, not a failure. With `elementId`, the duplicate check leaves out the stored metric |
 
-A check that cannot run (no table in the source, unsupported engine, unreadable catalog, a table hidden from the login) is `inconclusive`, never `passed`.
+Each check runs on the connection of the dataset concerned ([table](#which-connection-a-read-or-check-uses-647)); `datasetSource` names it for a new dataset. A check that cannot run (no table in the source, unsupported engine, unreadable catalog, a table hidden from the login) is `inconclusive`, never `passed`.
 
 **Audit and logs.** `semantic_model.element_created`, `element_replaced` and `candidate_checked` hold ids, kinds, keys, counts and outcomes: never a description, formula or other value of a fragment. Create and replace announce the model change (`announceModelChange`); check does not.
 
@@ -2423,20 +2432,22 @@ A check that cannot run (no table in the source, unsupported engine, unreadable 
 
 Two routes build a dataset without an AI run. Both need `semantic_models:write` and read the catalog only: no model call, no row is sampled, nothing is written, nothing is audited. Each route takes 60 requests per user per minute (429 `TOO_MANY_REQUESTS`, `details.retryAfterSeconds`). Code: `apps/api/src/semantic-models/authoring-tables/`, DTOs in `dto/authoring-tables.dto.ts`.
 
-**`GET /api/semantic-models/:id/tables/available?schema=&q=&page=&pageSize=`** → `{ schemas: [{ name, inModel }], schema, items: [{ schema, table, type: TABLE|VIEW, rowCountEstimate? }], total }`
+Both routes read one source: `sourceKey`, or `connectionId` and `database` ([adding a connection](#which-connection-a-read-or-check-uses-647)); with neither, the first source of the model.
 
-- `schemas` lists every schema of the model's database. `schema` (matched ignoring letter case) defaults to the first schema the model uses that still exists, else the first of the database; it is `null`, with no items, when none is listed.
+**`GET /api/semantic-models/:id/tables/available?sourceKey=&connectionId=&database=&schema=&q=&page=&pageSize=`** → `{ schemas: [{ name, inModel }], schema, items: [{ schema, table, type: TABLE|VIEW, rowCountEstimate? }], total }`
+
+- `schemas` lists every schema of the database that is read. `schema` (matched ignoring letter case) defaults to the first schema the model uses that still exists, else the first of the database; it is `null`, with no items, when none is listed.
 - A table is left out when its lower-case `schema.table` is a dataset's source (`schemaTableOf`). `q` is a case-insensitive part of the table name. 50 per page, at most 100. `total` counts the matches.
 - `rowCountEstimate` is left out when the engine has none (or reports a negative one).
 
-**`POST /api/semantic-models/:id/elements/from-table`** `{ "table": "public.returns" }` → `{ fragment, warnings: [{ code, message }], relationships: [{ fragment, source: "foreign_key" }] }`
+**`POST /api/semantic-models/:id/elements/from-table`** `{ "table": "public.returns", "sourceKey": "billing" }` → `{ fragment, warnings: [{ code, message }], relationships: [{ fragment, source: "foreign_key" }] }`
 
 The table is split at the first dot and matched ignoring letter case. `fragment` is an Ossie 0.1.1 dataset:
 
 | Part | Source |
 |---|---|
 | `name` | Table name, made unique as in [Dataset source](#dataset-source-639) |
-| `source` | `database.schema.table`, parts quoted as needed; `source_key` is added for a model with several sources |
+| `source` | `database.schema.table`, parts quoted as needed; `source_key` is added when the model has, or would get, several sources |
 | `fields` | One per column: `expression`, `label` from the name, empty synonyms, time flag for temporal types, data type in the Knecta extension |
 | `primary_key`, `unique_keys` | Catalog (`primary_key` is `[]` without one) |
 | Descriptions | Table and column comments |
@@ -2785,7 +2796,7 @@ A regeneration run's report adds a `regeneration` block: `semanticModelId`, `sco
 
 ### Schema drift
 
-`GET /api/semantic-models/:id/drift` (`semantic_models:read`) compares the model with the live catalog: read-only, no model call, no warehouse values. It lists the tables of each schema the model uses (and the schemas its runs selected) and the columns of each table in the model, four reads at a time. Response:
+`GET /api/semantic-models/:id/drift` (`semantic_models:read`) compares the model with the live catalog: read-only, no model call, no warehouse values. It lists the tables of each schema the model uses (and the schemas its runs selected) and the columns of each table in the model. Each source is read on its own connection, sources in parallel, and compared on its own. Response:
 
 ```json
 {
@@ -2797,14 +2808,16 @@ A regeneration run's report adds a `regeneration` block: `semanticModelId`, `sco
   "newColumns": [{ "dataset": "orders", "table": "knecta_bench.orders", "column": "channel", "dataType": "character varying" }],
   "removedColumns": [{ "dataset": "orders", "table": "knecta_bench.orders", "field": "orders.employee_id", "column": "employee_id" }],
   "changedTypes": [{ "dataset": "orders", "table": "knecta_bench.orders", "field": "orders.status", "column": "status", "modelType": "character varying", "liveType": "text" }],
-  "inconclusiveTables": [{ "dataset": "…", "table": "…", "reasonCode": "discovery_failed | permission_denied | other_source" }],
+  "inconclusiveTables": [{ "dataset": "…", "table": "…", "reasonCode": "discovery_failed | permission_denied | source_unknown" }],
   "uncheckedFields": 2,
   "counts": { "newTables": 1, "removedTables": 0, "newColumns": 1, "removedColumns": 1, "changedTypes": 1 },
   "failedTables": [{ "table": "knecta_bench.returns", "reasonCode": "llm_error", "message": "…", "runId": "…" }]
 }
 ```
 
-A catalog read that fails makes that schema (`schemas[].status: inconclusive` with `reasonCode`) or table inconclusive (never "no drift"); `status` is `partial` when some reads failed and `inconclusive` when none succeeded. A field with a computed expression is counted in `uncheckedFields`. Type comparison uses the field's stored `data_type` (compared case-insensitively); a field with no stored type is not compared. 409 `MODEL_EMPTY` when the model has no document.
+A catalog read that fails makes that schema (`schemas[].status: inconclusive` with `reasonCode`) or table inconclusive (never "no drift"); `status` is `partial` when some reads failed and `inconclusive` when none succeeded. A field with a computed expression is counted in `uncheckedFields`.
+
+**Several sources.** The response adds `sources: [{ key, status, reasonCode? }]`, and every entry of `schemas`, `newTables`, `removedTables`, `newColumns`, `removedColumns`, `changedTypes` and `inconclusiveTables` carries `sourceKey`, and `database` when the source has several databases. A source's `status` is `checked`; `partial` when some of its reads failed; `unavailable` when none answered. The datasets of an unavailable source are in `inconclusiveTables`: nothing is said about their changes. A dataset whose source cannot be told is there with `source_unknown`, and makes the overall status `partial` (or `inconclusive` when nothing was read). With one source there is no `sources` and no `sourceKey`. Type comparison uses the field's stored `data_type` (compared case-insensitively); a field with no stored type is not compared. 409 `MODEL_EMPTY` when the model has no document.
 
 Code: `apps/api/src/semantic-models/regeneration/`. Tests: `regeneration/__tests__/` (merge rules, drift, proposals), `apps/api/test/benchmark/__tests__/generation-regeneration-replay.spec.ts` (a stubbed regeneration of one dataset and a failed-table retry through the real graph on the fixture suite) and `apps/api/test/semantic-model-regeneration.pg.integration.spec.ts` (drift and run creation on PostgreSQL, opt-in with `SMQ_REGEN_IT_DATABASE`).
 
