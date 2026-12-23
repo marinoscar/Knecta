@@ -5,6 +5,16 @@ export { deriveSignals, type ActivityEventLike, type DeriveSignalsInput } from '
 export { summarizeTraces, type TraceLike } from './trace-summary';
 export * from './bundle.types';
 export {
+  classifyError,
+  copyErrorInfo,
+  DIAGNOSTIC_ERROR_CATEGORIES,
+  modelNamesOfDocument,
+  type DiagnosticErrorCategory,
+  type ErrorEngine,
+  type ModelNames,
+} from './error-info';
+export { copySqlErrors, SqlErrorLog, type SqlErrorContext, type SqlFailure } from './sql-error-log';
+export {
   buildBundle,
   emptyRedactionCounts,
   type BuildBundleInput,

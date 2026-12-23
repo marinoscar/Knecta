@@ -14,6 +14,8 @@
  * `dataAgent.valueIndex.denyPatterns` only the count is kept.
  */
 
+import type { DiagnosticSqlError } from './bundle.types';
+
 /** Version of the `metadata.diagnostics.context` shape. Raise it when a field changes meaning. */
 export const DIAGNOSTICS_SCHEMA_VERSION = 1 as const;
 
@@ -145,6 +147,11 @@ export interface DiagnosticRunContext {
 export interface MessageDiagnostics {
   context: DiagnosticRunContext;
   signals: DiagnosticSignal[];
+  /**
+   * SQL errors nothing else in the message keeps (DIAG2.2, #544): categories,
+   * codes and semantic model names, never a text. Absent when there is none.
+   */
+  sqlErrors?: DiagnosticSqlError[];
   /**
    * Set by trace retention (DIAG.5, #519), never by a run: the ISO time at
    * which the `llm_traces` rows of the message were deleted and

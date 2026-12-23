@@ -46,3 +46,13 @@ export function stripTrailingSemicolons(sql: string): string {
 export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
+
+/** A failed dry run: the engine's message and, when the client library sets one, its error code. */
+export function validationFailure(err: unknown): { ok: false; error: string; code?: string } {
+  const code = (err as { code?: unknown } | null | undefined)?.code;
+  return {
+    ok: false,
+    error: errorMessage(err),
+    ...(typeof code === 'string' || typeof code === 'number' ? { code: String(code) } : {}),
+  };
+}

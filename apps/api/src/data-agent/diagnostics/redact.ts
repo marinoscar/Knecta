@@ -6,7 +6,10 @@ import {
   type DiagnosticLlmCall,
   type RedactionReason,
 } from './bundle.types';
+import { describeCall } from './call-structure';
 import { copyDecisions } from './decisions';
+import { copyErrorInfo } from './error-info';
+import { copySqlErrors } from './sql-error-log';
 import { emptyRedactionCounts } from './build-bundle';
 import { DIAGNOSTIC_FALLBACK_NAMES, DIAGNOSTIC_GUARD_NAMES, DIAGNOSTIC_SIGNAL_CODES } from './types';
 
@@ -39,6 +42,10 @@ import { DIAGNOSTIC_FALLBACK_NAMES, DIAGNOSTIC_GUARD_NAMES, DIAGNOSTIC_SIGNAL_CO
  *    and replies, finding statements), an engine or provider error text, SQL
  *    whose literals cannot be delimited, and any call the redaction does not
  *    know is replaced by `{ redacted: true, reason }`.
+ *    Next to a removed error text stays its `errorInfo` (category, engine code
+ *    and semantic model names, `error-info.ts`), and next to a removed prompt or
+ *    reply the call's `structure` (lengths, roles and fixed template text,
+ *    `call-structure.ts`). Both are written from closed sets in code.
  * 5. Left out: the feedback comment, reasoning summaries, filter literals.
  *
  * `sensitiveValues: null` means the value list could not be loaded: no free
@@ -540,7 +547,10 @@ const NOTES = {
   conversation:
     'Prompts: under "Previous Conversation" only the previous data turns are kept (SQL literals replaced); recent messages are removed because an earlier answer states result values.',
   revision: 'Prompts: the verifier diagnosis under "REVISION REQUIRED" is removed.',
-  errors: 'Engine, provider and exception texts are removed unless they are a code (error_text).',
+  errors:
+    'Engine, provider and exception texts are removed unless they are a code (error_text); errorInfo keeps the category, the engine code and semantic model names.',
+  structure:
+    'Removed prompts and replies: structure keeps lengths, roles, lines that equal fixed text of the prompt template, and schema keys of a structured reply.',
   unparseable: 'A SQL text or prompt block whose literals could not be delimited is removed whole (unparseable).',
   findings: 'Deep research: finding statements, reflection reasons, dropped and unanswered texts and the outside context are removed (written from result rows).',
   columns:
@@ -577,6 +587,11 @@ class Redactor {
     if (!this.matcher) this.note('unavailable');
     else if (this.matcher.size === 0) this.note('noValues');
     if (this.matcher && this.matcher.unmatchable > 0) this.note('unmatchable');
+  }
+
+  /** False when the sensitive values could not be loaded. */
+  get cleansText(): boolean {
+    return this.matcher !== null;
   }
 
   note(key: keyof typeof NOTES): void {
@@ -968,7 +983,9 @@ function policyOf(call: DiagnosticLlmCall): CallPolicy {
   }
 }
 
-function redactCall(r: Redactor, call: DiagnosticLlmCall): DiagnosticLlmCall {
+type CheckResult = { name: string; outcome: string | null };
+
+function redactCall(r: Redactor, call: DiagnosticLlmCall, checkResults: readonly CheckResult[]): DiagnosticLlmCall {
   const policy = policyOf(call);
   let promptMessages: DiagnosticLlmCall['promptMessages'];
   let responseContent: BundleText;
@@ -1009,10 +1026,16 @@ function redactCall(r: Redactor, call: DiagnosticLlmCall): DiagnosticLlmCall {
     responseContent = isRedacted(call.responseContent) ? call.responseContent : r.replyText(call.responseContent);
   }
 
+  // Planning calls keep their texts. Without the values nothing a prompt holds is described either.
+  const structure = policy === 'planning' || !r.cleansText ? null : describeCall(call, checkResults);
+  if (structure) r.note('structure');
+
   return {
     ...call,
     promptMessages,
     responseContent,
+    structure,
+    errorInfo: copyErrorInfo(call.errorInfo),
     toolCalls: call.toolCalls.map((t) => ({ name: t.name, args: policy === 'rows' ? r.mark('contains_result_values') : r.toolArgs(t.name, t.args) })),
     tokens: { ...call.tokens },
     error: r.error(call.error),
@@ -1066,6 +1089,13 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
   const derivedOrErrorText = (v: BundleText) => r.derivedOrError(v) as BundleText;
   const caveatText = (v: BundleText) => r.caveat(v);
 
+  // The stored report is the one of the last revision: its results belong to the last verifier call
+  const lastVerifierCall = Array.isArray(bundle.llmCalls) ? bundle.llmCalls.filter((c) => c.phase === 'verifier').pop() : undefined;
+  const checkResults: CheckResult[] = (bundle.checks.verification?.checks ?? []).map((c) => ({
+    name: isCodeCheck(c.name) && c.source === 'code' ? c.name : MODEL_CHECK_NAME,
+    outcome: c.outcome ?? (c.passed === null ? null : c.passed ? 'passed' : 'failed'),
+  }));
+
   const o = bundle.outcome;
 
   // The answer states result values. Only a clarification (questions, no result) is kept.
@@ -1084,6 +1114,7 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
     // A standalone statement runs on the warehouse, whatever engine ran the combine
     standaloneSql: r.sql(q.standaloneSql, q.engine === 'duckdb' ? dialect : q.dialect),
     error: r.error(q.error),
+    errorInfo: copyErrorInfo(q.errorInfo),
   }));
 
   const result: DiagnosticBundle = {
@@ -1092,16 +1123,20 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
     outcome: {
       ...o,
       escalationReason: r.derivedOrError(o.escalationReason),
+      escalationErrorInfo: copyErrorInfo(o.escalationErrorInfo),
       routingViolations: o.routingViolations.map(derivedOrErrorText),
+      routingViolationsErrorInfo: o.routingViolationsErrorInfo.map(copyErrorInfo),
       tokens: { ...o.tokens },
       cost: { ...o.cost, unpricedModels: [...o.cost.unpricedModels] },
       error: r.error(o.error),
+      errorInfo: copyErrorInfo(o.errorInfo),
       cannotAnswer: o.cannotAnswer
         ? {
             ...o.cannotAnswer,
             reason: r.codeOrFree(o.cannotAnswer.reason) as BundleText,
             // "Extra detail for coded reasons (e.g. the underlying error)"
             detail: r.error(o.cannotAnswer.detail),
+            detailErrorInfo: copyErrorInfo(o.cannotAnswer.detailErrorInfo),
             missingConcepts: o.cannotAnswer.missingConcepts.map(freeText),
           }
         : null,
@@ -1174,11 +1209,13 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
       description: free(s.description),
       sql,
       error: r.error(s.error),
+      errorInfo: copyErrorInfo(s.errorInfo),
+      firstErrorInfo: copyErrorInfo(s.firstErrorInfo),
       // A column name is kept only when the step's own redacted SQL names it
       columns: r.columns(s.columns, [sql.executed, sql.original, sql.repaired]),
       chartCaveats: s.chartCaveats.map(derivedText),
       reconcile: s.reconcile
-        ? { ...s.reconcile, columns: r.columnNames(s.reconcile.columns, [sql.reconcile]), error: r.error(s.reconcile.error) }
+        ? { ...s.reconcile, columns: r.columnNames(s.reconcile.columns, [sql.reconcile]), error: r.error(s.reconcile.error), errorInfo: copyErrorInfo(s.reconcile.errorInfo) }
         : null,
       emptyResultProbe: s.emptyResultProbe
         ? {
@@ -1190,6 +1227,7 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
         : null,
       };
     }),
+    sqlErrors: copySqlErrors(bundle.sqlErrors),
     queries,
     checks: {
       verification: bundle.checks.verification
@@ -1245,7 +1283,7 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
     },
     research: bundle.research ? redactResearch(r, bundle.research, addedByReflection, queries) : null,
     toolCalls: bundle.toolCalls.map((t) => ({ ...t, args: r.toolArgs(t.name, t.args) })),
-    llmCalls: Array.isArray(bundle.llmCalls) ? bundle.llmCalls.map((c) => redactCall(r, c)) : { ...bundle.llmCalls },
+    llmCalls: Array.isArray(bundle.llmCalls) ? bundle.llmCalls.map((c) => redactCall(r, c, c === lastVerifierCall ? checkResults : [])) : { ...bundle.llmCalls },
     feedback: bundle.feedback.map((f) => ({ ...f, comment: r.omit(f.comment) })),
     signals: bundle.signals.map((s) => ({ ...s })),
     answer: { text: answerText, chars: bundle.answer.chars },

@@ -3,9 +3,13 @@ import { deriveMode, deriveOutcome } from './outcome';
 import {
   DIAGNOSTIC_BUNDLE_SCHEMA_VERSION,
   type DiagnosticBundle,
+  type DiagnosticErrorInfo,
   type DiagnosticLlmCall,
+  type DiagnosticSqlError,
 } from './bundle.types';
 import { copyDecisions } from './decisions';
+import { classifyError, classifyIfRecognised, copyErrorInfo, errorEngineOf, NO_MODEL_NAMES, type ErrorEngine, type ModelNames } from './error-info';
+import { copySqlErrors } from './sql-error-log';
 import { readTracesPurged } from './types';
 
 /**
@@ -110,6 +114,8 @@ export interface BuildBundleInput {
    * the builder itself does not read it.
    */
   sensitiveValues?: readonly string[] | null;
+  /** Names of the ontology's semantic model, for the identifiers of `errorInfo`; none when it could not be read. */
+  modelNames?: ModelNames | null;
   now: Date;
 }
 
@@ -225,6 +231,15 @@ export function buildBundle(input: BuildBundleInput): DiagnosticBundle {
   const executed = recs(meta.executedQueries);
   const tracked = recs(meta.toolCalls);
 
+  // Safe error descriptions (DIAG2.2): from the stored texts, plus what the run recorded about errors it did not keep
+  const names = input.modelNames ?? NO_MODEL_NAMES;
+  const sqlErrors = copySqlErrors(diagnostics?.sqlErrors);
+  const warehouse =
+    errorEngineOf(str(executed.find((q) => q.engine === 'warehouse' && errorEngineOf(str(q.dialect)))?.dialect)) ??
+    sqlErrors.find((e) => e.engine !== null && e.kind !== 'combine')?.engine ??
+    null;
+  const errors: ErrorReader = { names, warehouse, sqlErrors };
+
   // Retention (DIAG.5, #519) deleted the rows: the message carries the marker (rows that
   // straddle the cut-off can outlive it by a day; a partial list is not shown as the run),
   // or the run made model calls and none of its rows is left
@@ -271,19 +286,23 @@ export function buildBundle(input: BuildBundleInput): DiagnosticBundle {
       fastPath: bool(routing?.fastPath),
       escalated: bool(routing?.escalated),
       escalationReason: text(routing?.escalationReason),
+      escalationErrorInfo: classifyIfRecognised(warehouse, text(routing?.escalationReason), names),
       simpleTierRepairs: num(routing?.repairs),
       routingViolations: strings(routing?.violations),
+      routingViolationsErrorInfo: strings(routing?.violations).map((v) => classifyIfRecognised(warehouse, v, names)),
       revisionsUsed: num(meta.revisionsUsed),
       durationMs: num(meta.durationMs),
       llmCalls: llmCallCount,
       tokens: tokenCount,
       cost,
       error: text(meta.error),
+      errorInfo: infoOf(errors, warehouse, text(meta.error)),
       failedPhase: str(meta.failedPhase),
       cannotAnswer: cannot
         ? {
             reason: str(cannot.reason) ?? '',
             detail: text(cannot.detail),
+            detailErrorInfo: classifyIfRecognised(warehouse, text(cannot.detail), names),
             missingDatasets: strings(cannot.missingDatasets),
             missingJoins: strings(cannot.missingJoins),
             missingConcepts: strings(cannot.missingConcepts),
@@ -305,7 +324,8 @@ export function buildBundle(input: BuildBundleInput): DiagnosticBundle {
     timeline: buildTimeline(meta, traces),
     plan: buildPlan(meta, routing),
     grounding: buildGrounding(meta),
-    steps: buildSteps(meta, executed, tracked),
+    steps: buildSteps(meta, executed, tracked, errors),
+    sqlErrors,
     queries: executed.map((q) => ({
       id: str(q.id),
       stepId: num(q.stepId),
@@ -323,6 +343,12 @@ export function buildBundle(input: BuildBundleInput): DiagnosticBundle {
       durationMs: num(q.durationMs),
       executedAt: str(q.executedAt),
       error: text(q.error),
+      errorInfo: infoOf(
+        errors,
+        errorEngineOf(str(q.dialect)),
+        text(q.error),
+        sqlErrors.filter((e) => e.attempt === 'final' && e.queryId !== null && e.queryId === q.id),
+      ),
     })),
     checks: buildChecks(meta, routing),
     research: buildResearch(research),
@@ -417,7 +443,10 @@ function buildCall(t: BundleTraceInput): DiagnosticLlmCall {
     durationMs: num(t.durationMs),
     timeToFirstTokenMs: num(t.timeToFirstTokenMs),
     error: text(t.error),
+    errorInfo: t.error ? classifyError('llm', t.error) : null,
     reasoningSummary: text(t.reasoningSummary),
+    // The texts are here at level full; `redactBundle` describes the ones it removes
+    structure: null,
   };
 }
 
@@ -583,7 +612,61 @@ function buildGrounding(meta: Rec): DiagnosticBundle['grounding'] {
   };
 }
 
-function buildSteps(meta: Rec, executed: Rec[], tracked: Rec[]): DiagnosticBundle['steps'] {
+interface ErrorReader {
+  names: ModelNames;
+  /** Engine of the run's warehouse; null when nothing recorded it. */
+  warehouse: ErrorEngine | null;
+  sqlErrors: readonly DiagnosticSqlError[];
+}
+
+/**
+ * The description of a stored error text: null without one. The driver's code
+ * is not in the text; it comes from the entry the run recorded for the same
+ * error (`recorded`), whose category also decides when the text is not recognised.
+ */
+function infoOf(
+  errors: ErrorReader,
+  engine: ErrorEngine | null,
+  error: string | null,
+  recorded: readonly DiagnosticSqlError[] = [],
+): DiagnosticErrorInfo | null {
+  if (error === null) return null;
+  const info = classifyError(engine, error, null, errors.names);
+  const entry = recorded[recorded.length - 1];
+  if (!entry) return info;
+  return {
+    category: info.category === 'other' ? entry.category : info.category,
+    engineCode: entry.engineCode ?? info.engineCode,
+    identifiers: info.identifiers,
+  };
+}
+
+/**
+ * The recorded errors of a step's statement, oldest first: by the query it ran
+ * (ids are unique in a run), else by its step id. The step id counts for the
+ * run's own steps only: a sub-question numbers its steps from 1 again.
+ */
+function stepErrors(errors: ErrorReader, r: Rec, kind: DiagnosticSqlError['kind']): DiagnosticSqlError[] {
+  const all = errors.sqlErrors.filter((e) => e.kind === kind);
+  const queryId = kind === 'answer' ? str(r.queryId) : null;
+  const byQuery = queryId === null ? [] : all.filter((e) => e.queryId === queryId);
+  return byQuery.length > 0 ? byQuery : all.filter((e) => e.subQuestionId === null && e.stepId === num(r.stepId));
+}
+
+/**
+ * The first attempt's error of a step whose statement a repair replaced. A
+ * step can run again after a review, so an entry counts only when it belongs
+ * to the last run of the step.
+ */
+function firstErrorOf(errors: ErrorReader, r: Rec): DiagnosticErrorInfo | null {
+  const entries = stepErrors(errors, r, 'answer');
+  const last = entries[entries.length - 1];
+  const before = entries[entries.length - 2];
+  if (last?.attempt === 'first') return r.repaired === true ? copyErrorInfo(last) : null;
+  return last && before?.attempt === 'first' && before.queryId === last.queryId && text(r.error) !== null ? copyErrorInfo(before) : null;
+}
+
+function buildSteps(meta: Rec, executed: Rec[], tracked: Rec[], errors: ErrorReader): DiagnosticBundle['steps'] {
   const planSteps = new Map<number, Rec>();
   for (const s of recs(rec(meta.plan)?.steps)) if (typeof s.id === 'number') planSteps.set(s.id, s);
 
@@ -601,6 +684,8 @@ function buildSteps(meta: Rec, executed: Rec[], tracked: Rec[]): DiagnosticBundl
     const call = [...tracked].reverse().find((t) => t.name === 'query_database' && t.stepId === stepId);
     const ran = text(byId?.sql) ?? text(answers[answers.length - 1]?.sql) ?? text(rec(call?.args)?.sql);
     const columns = recs(r.columns).filter((c) => typeof c.name === 'string');
+    const recorded = (kind: DiagnosticSqlError['kind'], attempt: DiagnosticSqlError['attempt']) =>
+      stepErrors(errors, r, kind).filter((e) => e.attempt === attempt);
     return {
       stepId,
       description: text(r.description) ?? text(planSteps.get(stepId ?? NaN)?.description),
@@ -615,6 +700,9 @@ function buildSteps(meta: Rec, executed: Rec[], tracked: Rec[]): DiagnosticBundl
       repairSuggestions: strings(r.repairSuggestions),
       failedStage: str(r.failedStage),
       error: text(r.error),
+      // The recorded entry is an SQL error: a step can also end with another one (no statement, Python)
+      errorInfo: infoOf(errors, errors.warehouse, text(r.error), text(r.error)?.startsWith('SQL Error: ') ? recorded('answer', 'final') : []),
+      firstErrorInfo: firstErrorOf(errors, r),
       rowCount: num(sqlResult?.rowCount),
       columns: columns.length
         ? columns.map((c) => ({ name: c.name as string, label: str(c.label), type: str(c.type) }))
@@ -627,7 +715,12 @@ function buildSteps(meta: Rec, executed: Rec[], tracked: Rec[]): DiagnosticBundl
       chart: chart ? { type: str(chart.type), alternatives: strings(chart.alternatives) } : null,
       chartCaveats: strings(r.chartCaveats),
       reconcile: reconcile
-        ? { columns: strings(reconcile.columns), returnedRow: Array.isArray(reconcile.row), error: text(reconcile.error) }
+        ? {
+            columns: strings(reconcile.columns),
+            returnedRow: Array.isArray(reconcile.row),
+            error: text(reconcile.error),
+            errorInfo: infoOf(errors, errors.warehouse, text(reconcile.error), recorded('reconcile', 'final')),
+          }
         : null,
       emptyResultProbe: probe
         ? {

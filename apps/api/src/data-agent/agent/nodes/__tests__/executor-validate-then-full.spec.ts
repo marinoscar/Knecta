@@ -1,3 +1,4 @@
+import { SqlErrorLog } from '../../../diagnostics/sql-error-log';
 import { createExecutorNode } from '../executor.node';
 import { buildExplainerPrompt } from '../../prompts/explainer.prompt';
 import { buildResultCaveats } from '../../utils/result-caveats';
@@ -166,5 +167,82 @@ describe('executor: metric conformance repair (DA4.4)', () => {
     expect(invoke).not.toHaveBeenCalled();
     expect(d.executeQuery.mock.calls[0][1]).toBe(ADAPTED);
     expect(result.stepResults![0].metricRepair).toBeUndefined();
+  });
+});
+
+describe('executor: recorded SQL errors (DIAG2.2, #544)', () => {
+  const PACK = { datasets: [{ name: 'Orders', source: 'public.orders', yaml: 'fields:\n  - name: total\n' }], metrics: [] };
+  const run = async (discovery: any, state: Record<string, unknown> = {}, reply = 'SELECT SUM(total) AS revenue FROM orders') => {
+    const log = new SqlErrorLog();
+    const llm = { invoke: jest.fn().mockResolvedValue({ content: reply, usage_metadata: {} }), bindTools: jest.fn() };
+    const tracer = { trace: jest.fn(async (_i: unknown, _m: unknown, fn: () => Promise<unknown>) => ({ response: await fn() })) };
+    const node = createExecutorNode(
+      llm, {}, discovery, { executeCode: jest.fn() } as any, 'conn', 'db', jest.fn(), tracer as any, null, llm, null, false, undefined, null, log,
+    );
+    const result = await node({ ...makeState('SELECT SUM(total) AS revenue FROM orders'), contextPack: PACK, ...state } as any);
+    return { result, errors: log.list() };
+  };
+  const okRow = { data: { columns: ['revenue'], rows: [[10]], rowCount: 1, truncated: false }, timings };
+
+  it('records the first error of a repaired step with the id of the query that ran, and adds nothing to the step result', async () => {
+    const discovery = {
+      validateQuery: jest
+        .fn()
+        .mockResolvedValueOnce({ data: { ok: false, error: 'column "TOTAL" does not exist', code: '42703' }, timings })
+        .mockResolvedValueOnce({ data: { ok: true }, timings }),
+      executeQuery: jest.fn().mockResolvedValue(okRow),
+    };
+    const { result, errors } = await run(discovery);
+    expect(errors).toEqual([
+      {
+        kind: 'answer', stepId: 1, subQuestionId: null, queryId: 'q1', attempt: 'first', stage: 'validate',
+        engine: 'postgresql', category: 'unknown_column', engineCode: '42703', identifiers: ['total'],
+      },
+    ]);
+    expect(result.stepResults![0]).toMatchObject({ repaired: true, queryId: 'q1' });
+    // The share view returns step results: nothing of the record may be in them
+    expect(JSON.stringify(result.stepResults)).not.toMatch(/unknown_column|42703|engineCode|sqlErrors|firstError/);
+  });
+
+  it('records both attempts when the repaired statement fails as well', async () => {
+    const discovery = {
+      validateQuery: jest
+        .fn()
+        .mockResolvedValueOnce({ data: { ok: false, error: 'column "total" does not exist', code: '42703' }, timings })
+        .mockResolvedValueOnce({ data: { ok: false, error: 'syntax error at end of input', code: '42601' }, timings }),
+      executeQuery: jest.fn(),
+    };
+    const { errors } = await run(discovery);
+    expect(errors.map((e) => [e.attempt, e.category, e.engineCode, e.queryId])).toEqual([
+      ['first', 'unknown_column', '42703', null],
+      ['final', 'syntax', '42601', null],
+    ]);
+  });
+
+  it('records a failure at the warehouse with the driver code', async () => {
+    const discovery = {
+      validateQuery: jest.fn().mockResolvedValue({ data: { ok: true }, timings }),
+      executeQuery: jest.fn().mockRejectedValue(Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' })),
+    };
+    const { errors } = await run(discovery);
+    expect(errors).toEqual([expect.objectContaining({ attempt: 'final', stage: 'execute', category: 'timeout', engineCode: '57014', queryId: 'q1' })]);
+  });
+
+  it('records a failed reconcile query', async () => {
+    const discovery = {
+      validateQuery: jest.fn().mockResolvedValue({ data: { ok: true }, timings }),
+      executeQuery: jest.fn().mockResolvedValueOnce(okRow).mockRejectedValueOnce(Object.assign(new Error('permission denied for table orders'), { code: '42501' })),
+    };
+    const state = makeState('SELECT SUM(total) AS revenue FROM orders') as any;
+    state.querySpecs[0].reconcileSql = 'SELECT SUM(total) AS revenue FROM orders';
+    const joinPlan = {
+      ...state.joinPlan,
+      version: 2,
+      steps: [{ stepId: 1, fanOut: { classification: 'fan_out', measureDatasets: ['orders'], reasons: [] } }],
+    };
+    const { errors } = await run(discovery, { querySpecs: state.querySpecs, joinPlan });
+    expect(errors).toEqual([
+      expect.objectContaining({ kind: 'reconcile', attempt: 'final', category: 'permission', engineCode: '42501', identifiers: ['Orders'] }),
+    ]);
   });
 });

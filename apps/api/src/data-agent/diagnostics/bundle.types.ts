@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { DIAGNOSTIC_ERROR_CATEGORIES, ERROR_ENGINES } from './error-info';
+import { SQL_ERROR_ATTEMPTS, SQL_ERROR_KINDS, SQL_ERROR_STAGES } from './sql-error-log';
 
 /**
  * The diagnostic bundle of one assistant message (DIAG.2, #516; epic #514):
@@ -66,6 +68,35 @@ const bool = z.boolean();
 const boolOrNull = z.boolean().nullable();
 const names = z.array(z.string());
 
+/**
+ * What is safe to say about an error whose text level `shareable` removes
+ * (DIAG2.2): derived in code from the stored text when the bundle is built,
+ * so older messages have it too. Kept at both levels.
+ */
+const ErrorInfoSchema = z.object({
+  category: z.enum(DIAGNOSTIC_ERROR_CATEGORIES),
+  /** The engine's own code (SQLSTATE, `ER_...` or errno, Snowflake number, Databricks error class); null when none is known. */
+  engineCode: strOrNull,
+  /** Dataset, source table and field names of the semantic model the error is about, as the model spells them; at most 10. */
+  identifiers: names,
+});
+export type DiagnosticErrorInfo = z.infer<typeof ErrorInfoSchema>;
+const ErrorInfoOrNull = ErrorInfoSchema.nullable();
+
+/** One entry of `metadata.diagnostics.sqlErrors` (DIAG2.2): recorded while the run was going, without the text. */
+const SqlErrorSchema = ErrorInfoSchema.extend({
+  kind: z.enum(SQL_ERROR_KINDS),
+  stepId: numOrNull,
+  subQuestionId: strOrNull,
+  /** The executed query it belongs to; null when the statement stopped at its dry run. */
+  queryId: strOrNull,
+  /** `first`: a repair replaced the statement; `final`: the statement ended with this error. */
+  attempt: z.enum(SQL_ERROR_ATTEMPTS),
+  stage: z.enum(SQL_ERROR_STAGES),
+  engine: z.enum(ERROR_ENGINES).nullable(),
+});
+export type DiagnosticSqlError = z.infer<typeof SqlErrorSchema>;
+
 const TokensSchema = z.object({ prompt: num, completion: num, total: num });
 
 // ─── header ───
@@ -105,10 +136,14 @@ const OutcomeSchema = z.object({
   fastPath: boolOrNull,
   escalated: boolOrNull,
   escalationReason: TextOrNull,
+  /** Null when the reason is not a recognised error. */
+  escalationErrorInfo: ErrorInfoOrNull,
   /** Repair calls of the simple tier. */
   simpleTierRepairs: numOrNull,
   /** The check violations of the simple tier's first attempt. */
   routingViolations: z.array(Text),
+  /** One per violation, in the same order; null for a violation that is not a recognised error. */
+  routingViolationsErrorInfo: z.array(ErrorInfoOrNull),
   revisionsUsed: numOrNull,
   durationMs: numOrNull,
   /** `metadata.llmCallCount`, else the number of trace rows. */
@@ -118,12 +153,15 @@ const OutcomeSchema = z.object({
   cost: z.object({ usd: numOrNull, known: bool, unpricedModels: names }),
   /** `metadata.error` (a code or an error text) and the phase a failed run stopped in. */
   error: TextOrNull,
+  errorInfo: ErrorInfoOrNull,
   failedPhase: strOrNull,
   cannotAnswer: z
     .object({
       /** A reason code (`no_matching_data`, `no_data_yet`, `sql_generation_failed`) or a sentence. */
       reason: Text,
       detail: TextOrNull,
+      /** Null when the detail is not a recognised error. */
+      detailErrorInfo: ErrorInfoOrNull,
       missingDatasets: names,
       missingJoins: names,
       /** Concepts of the question, in the user's words. */
@@ -300,6 +338,9 @@ const StepSchema = z.object({
   /** `validate` (dry run failed after the one repair) or `execute`; null on success. */
   failedStage: strOrNull,
   error: TextOrNull,
+  errorInfo: ErrorInfoOrNull,
+  /** The error of the first attempt of a repaired step; null when no repair ran and on messages recorded before DIAG2.2. A simple tier repair is a `simple_query` entry of `sqlErrors` instead. */
+  firstErrorInfo: ErrorInfoOrNull,
   /** Result shape only: never a row or a cell value. */
   rowCount: numOrNull,
   columns: z.array(z.object({ name: str, label: strOrNull, type: strOrNull })),
@@ -310,7 +351,7 @@ const StepSchema = z.object({
   python: z.object({ stdoutChars: num, charts: num }).nullable(),
   chart: z.object({ type: strOrNull, alternatives: names }).nullable(),
   chartCaveats: z.array(Text),
-  reconcile: z.object({ columns: names, returnedRow: bool, error: TextOrNull }).nullable(),
+  reconcile: z.object({ columns: names, returnedRow: bool, error: TextOrNull, errorInfo: ErrorInfoOrNull }).nullable(),
   emptyResultProbe: z
     .object({
       outcome: strOrNull,
@@ -348,6 +389,7 @@ const QuerySchema = z.object({
   durationMs: numOrNull,
   executedAt: strOrNull,
   error: TextOrNull,
+  errorInfo: ErrorInfoOrNull,
 });
 
 // ─── checks ───
@@ -520,6 +562,47 @@ const ResearchSchema = z
 
 // ─── llmCalls, feedback, signals, answer, redaction ───
 
+/** The shape of a structured reply: schema keys known in code, with safe leaves only. */
+export type ReplyShape = boolean | string | { count: number; items: ReplyShape[] } | { [key: string]: ReplyShape };
+const ReplyShapeSchema: z.ZodType<ReplyShape> = z.lazy(() =>
+  z.union([bool, str, z.object({ count: num, items: z.array(ReplyShapeSchema) }), z.record(z.string(), ReplyShapeSchema)]),
+);
+
+/**
+ * What a removed prompt or reply looked like (DIAG2.2): lengths, roles and
+ * text proven to be fixed text of a prompt template. Never free text, a
+ * column name, a value or a number of a result.
+ */
+const CallStructureSchema = z.object({
+  /** The prompt template (a name defined in code); null when the call is not one we know. */
+  template: strOrNull,
+  promptChars: num,
+  replyChars: num,
+  /** One per prompt message, in order. */
+  messages: z.array(
+    z.object({
+      role: str,
+      chars: num,
+      /** Headings that are fixed text of the template. */
+      headings: names,
+      /** Lines that equal a static line of the template. Headings are not repeated here. */
+      instructions: names,
+    }),
+  ),
+  reply: z.object({
+    format: z.enum(['empty', 'json', 'text']),
+    /** Headings the template asks for. */
+    headings: names,
+    /** Null for a text reply and for a schema that is not known. */
+    shape: ReplyShapeSchema.nullable(),
+  }),
+  /** Verifier only: how many acceptance checks were asked for and, on the last verifier call, how each check ended. */
+  checks: z
+    .object({ requested: num, results: z.array(z.object({ name: str, outcome: strOrNull })) })
+    .nullable(),
+});
+export type DiagnosticCallStructure = z.infer<typeof CallStructureSchema>;
+
 const LlmCallSchema = z.object({
   phase: str,
   callIndex: numOrNull,
@@ -540,7 +623,10 @@ const LlmCallSchema = z.object({
   durationMs: numOrNull,
   timeToFirstTokenMs: numOrNull,
   error: TextOrNull,
+  errorInfo: ErrorInfoOrNull,
   reasoningSummary: TextOrNull,
+  /** Level `shareable`, on a call whose prompt or reply was removed; null otherwise. */
+  structure: CallStructureSchema.nullable(),
 });
 export type DiagnosticLlmCall = z.infer<typeof LlmCallSchema>;
 
@@ -632,6 +718,8 @@ export const DiagnosticBundleSchema = z.object({
   plan: PlanSchema,
   grounding: GroundingSchema,
   steps: z.array(StepSchema),
+  /** `metadata.diagnostics.sqlErrors`: errors a repair replaced or whose text is not stored. Empty on messages recorded before DIAG2.2. */
+  sqlErrors: z.array(SqlErrorSchema),
   /** `metadata.executedQueries`: every statement that ran, in run order (probes, reconcile, corroboration and combine included). */
   queries: z.array(QuerySchema),
   checks: ChecksSchema,

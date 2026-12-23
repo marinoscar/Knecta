@@ -1,6 +1,7 @@
 import type { DiscoveryService } from '../../../discovery/discovery.service';
 import type { QueryResult } from '../../../connections/drivers';
 import { FULL_QUERY_ROW_CAP } from './result-caveats';
+import type { SqlFailure } from '../../diagnostics/sql-error-log';
 
 /** Rows a step's full query may return; the warehouse sends at most one more. */
 export const EXECUTOR_ROW_CAP = FULL_QUERY_ROW_CAP;
@@ -108,6 +109,18 @@ export interface RunValidatedQueryOptions {
    * stopped at its dry run. Never logs.
    */
   onExecuted?: (record: QueryExecutionRecord) => void;
+  /**
+   * Called for the error a repair replaced (`first`) and for the error the
+   * query ended with (`final`), with the driver's code when it set one
+   * (DIAG2.2, #544). For diagnostics only: it never changes the outcome.
+   */
+  onFailure?: (failure: SqlFailure) => void;
+}
+
+/** The code a driver or our validator set on an error. */
+export function errorCodeOf(err: unknown): string | number | undefined {
+  const code = (err as { code?: unknown } | null | undefined)?.code;
+  return typeof code === 'string' || typeof code === 'number' ? code : undefined;
 }
 
 function messageOf(err: unknown): string {
@@ -145,6 +158,16 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
     metrics.reused = metrics.reused && timings.reused;
   };
 
+  const fail = (attempt: SqlFailure['attempt'], stage: SqlFailure['stage'], message: string, code: string | number | undefined) => {
+    try {
+      opts.onFailure?.({ attempt, stage, message, ...(code !== undefined ? { code } : {}) });
+    } catch {
+      // Recording never changes the query's outcome
+    }
+  };
+  /** The driver's code of the last failed dry run. */
+  let dryRunCode: string | number | undefined;
+
   /** Dry run; returns the error text or null. Throws on a connection failure. */
   const dryRun = async (sql: string): Promise<string | null> => {
     const started = Date.now();
@@ -156,9 +179,11 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
         metrics.validateSkipped = data.skipped === true;
         return null;
       }
+      dryRunCode = errorCodeOf(data);
       return data.error;
     } catch (err) {
       metrics.validateMs += Date.now() - started;
+      dryRunCode = undefined;
       if ((err as { code?: string })?.code === 'READ_ONLY_VIOLATION') return messageOf(err);
       throw err;
     }
@@ -170,6 +195,7 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
   try {
     const firstError = opts.skipDryRun ? null : await dryRun(sql);
     if (firstError !== null) {
+      const firstCode = dryRunCode;
       opts.onValidationError?.(firstError, sql);
       let fixed: string | null = null;
       try {
@@ -178,13 +204,16 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
         fixed = null;
       }
       if (!fixed || !fixed.trim()) {
+        fail('final', 'validate', firstError, firstCode);
         return { ok: false, sql, error: firstError, stage: 'validate', repaired, metrics };
       }
+      fail('first', 'validate', firstError, firstCode);
       sql = fixed.trim();
       repaired = true;
       metrics.repaired = true;
       const secondError = await dryRun(sql);
       if (secondError !== null) {
+        fail('final', 'validate', secondError, dryRunCode);
         return { ok: false, sql, error: secondError, stage: 'validate', repaired, metrics };
       }
     } else if (opts.conformance) {
@@ -217,6 +246,7 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
       }
     }
   } catch (err) {
+    fail('final', 'execute', messageOf(err), errorCodeOf(err));
     return { ok: false, sql, error: messageOf(err), stage: 'execute', repaired, metrics };
   }
 
@@ -240,6 +270,7 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
   } catch (err) {
     metrics.executeMs = Date.now() - started;
     report({ ok: false, rowCount: null, truncated: false, durationMs: metrics.executeMs, error: messageOf(err) });
+    fail('final', 'execute', messageOf(err), errorCodeOf(err));
     return { ok: false, sql, error: messageOf(err), stage: 'execute', repaired, metrics };
   }
 }

@@ -1221,8 +1221,18 @@ metadata.diagnostics = {
     },
   },
   signals: [{ code, phase?, stepId?, count?, name? }],
+  sqlErrors?: [{             // #544; absent when nothing was recorded; at most 100
+    kind,                   // 'answer' | 'simple_query' | 'reconcile' | 'corroboration' | 'combine'
+    stepId, subQuestionId, queryId,   // each may be null
+    attempt,                // 'first': a repair replaced the statement; 'final': it ended with this error
+    stage,                  // 'validate' | 'execute'
+    engine,                 // postgresql | mysql | sqlserver | snowflake | databricks | duckdb | llm | null
+    category, engineCode, identifiers,  // see "Error categories and call structure"
+  }],
 }
 ```
+
+A `sqlErrors` message is classified when it is recorded and then dropped: no entry holds a text. It keeps what no other field does: the first attempt's error when a repair replaced the statement, and the driver's error code. Recording never changes or fails a run.
 
 A value of `versions` that cannot be read is null and never fails or delays the answer. How to read them: [Grounding decisions](#how-to-read-them).
 
@@ -1300,12 +1310,13 @@ A missing or old metadata key becomes `null` or an empty list, never an error. I
 | `timeline` | start time, phases with duration and model time, activity events | `metadata.startedAt`, `metadata.activity`, trace rows |
 | `plan` | intent, metrics, dimensions, filters, time window, grain, ambiguities, acceptance checks, required concepts, step count | `metadata.plan` |
 | `grounding` | retrieval and pack datasets, join plan, verified examples (ids and scores), verified query used, `decisions` (null on older messages) | `metadata.discovery`, `joinPlan`, `verifiedExamples`, `verifiedQueryUsed` |
-| `steps` | per step: SQL (executed, original, repaired, reconcile), repair, error, row count, columns, truncation, Python output length and chart count, chart type, empty-result probe, metric repair | `metadata.stepResults`, `plan`, `executedQueries`, `toolCalls` |
-| `queries` | every executed statement with engine, dialect, row count, duration and error | `metadata.executedQueries` |
+| `steps` | per step: SQL (executed, original, repaired, reconcile), repair, error, `errorInfo`, `firstErrorInfo`, row count, columns, truncation, Python output length and chart count, chart type, empty-result probe, metric repair | `metadata.stepResults`, `plan`, `executedQueries`, `toolCalls` |
+| `sqlErrors` | the recorded SQL errors; empty on messages recorded before #544 | `metadata.diagnostics.sqlErrors` |
+| `queries` | every executed statement with engine, dialect, row count, duration, error and `errorInfo` | `metadata.executedQueries` |
 | `checks` | verification report, guards, evidence receipt, data lineage, caveats | `metadata.verificationReport`, `routing`, `requirements`, `answerCheck`, `guards`, `fanOut`, `evidence`, `dataLineage`, `caveats` |
 | `research` | brief, sub-questions with location, `decisions` (null on older messages), finding and corroboration, reflections, limits, budget, report; `null` in Standard mode | `metadata.research` |
 | `toolCalls` | tracked tool calls: phase, step, name, arguments, rows returned by `query_database` | `metadata.toolCalls` |
-| `llmCalls` | per model call: phase, purpose, model, prompts, response, tool calls, tokens, timing, error, reasoning summary | `llm_traces` |
+| `llmCalls` | per model call: phase, purpose, model, prompts, response, tool calls, tokens, timing, error, `errorInfo`, reasoning summary, `structure` | `llm_traces` |
 | `feedback` | rating, reason, comment, review state, user id | the answer feedback rows |
 | `signals` | the stored signals | `metadata.diagnostics.signals` |
 | `answer` | the final text and its length | the message's content |
@@ -1352,7 +1363,7 @@ Redaction (`redactBundle`) works on a copy of the bundle, built from stored text
 | Text written by code about a result | warnings, caveats, check details, code-written check messages, fan-out reasons | as above, and numbers become `0` (a number after "step" stays). The example row of a failed grain check is removed. The column list of a grain check that could not run (`(columns: ...)`) is replaced by `[column]`. Some texts are removed when they look like an error text |
 | Model-written checks | verification and evidence checks whose name code does not define, and evidence checks repeating a model-written message | name becomes `llm_check`; message or detail removed. A verification message not written by code is removed even under a code check name |
 | Result column names | step, reconcile and finding columns | kept only when the name is an identifier of the redacted SQL of its own step or query; else `[column]` (a step column also loses its label). Columns of `SELECT *` are therefore masked |
-| Errors and one-token texts | step, query, reconcile, run and model call errors, "cannot answer" reason and detail, finding and unanswered reasons | a one-token text is kept only when it is in `KNOWN_CODES`; other error texts are removed |
+| Errors and one-token texts | step, query, reconcile, run and model call errors, "cannot answer" reason and detail, finding and unanswered reasons | a one-token text is kept only when it is in `KNOWN_CODES`; other error texts are removed. `errorInfo` stays next to them ([below](#error-categories-and-call-structure-544)) |
 | Activity events | `timeline.events` | numbers, booleans and name-like strings stay; other strings are dropped; reasoning summary text is dropped |
 | Omitted | feedback comments, reasoning summaries, evidence filter values | replaced by the `omitted` marker |
 | Answer | `answer.text` | removed, except for a clarification, which is cleaned as free text. `chars` stays |
@@ -1383,6 +1394,8 @@ Redaction (`redactBundle`) works on a copy of the bundle, built from stored text
 | SQL repair (`executor`, purpose `sql_repair_step_*`) | the system prompt is kept and cleaned; other messages are removed (`error_text`); the response is `see_steps_sql` |
 | everything else, including `explainer`, `verifier`, research reflect, report, combine and outside context, the benchmark control arm and any phase added later | prompts, response and tool arguments removed (`contains_result_values`) |
 
+A removed prompt or reply also has a `structure` ([below](#error-categories-and-call-structure-544)).
+
 In tool arguments, SQL is redacted for `query_database`, and its other strings and numbers are cleaned; concept tool arguments are cleaned the same way; `run_python` code and arguments of unknown tools are removed.
 
 **Fail closed.** When a text cannot be cleaned, it is replaced by the marker `{ redacted: true, reason }`.
@@ -1402,6 +1415,66 @@ An unparseable SQL field inside a JSON reply becomes the string `[redacted: unpa
 
 `redaction.counts` and `redaction.notes` say what was done.
 
+### Error categories and call structure (#544)
+
+Both say something about a text that `shareable` removes. Neither copies it, and no prompt or reply changes.
+
+**`errorInfo`** is `{ category, engineCode, identifiers }` (`error-info.ts`):
+
+| Bundle field | Next to |
+|---|---|
+| `outcome.errorInfo`, `steps[].errorInfo`, `steps[].reconcile.errorInfo`, `queries[].errorInfo`, `llmCalls[].errorInfo` | the `error` |
+| `outcome.escalationErrorInfo`, `outcome.routingViolationsErrorInfo` (one per violation), `outcome.cannotAnswer.detailErrorInfo` | the escalation reason, a violation, the "cannot answer" detail; null when not a recognised error |
+| `steps[].firstErrorInfo` | no text: the first attempt's error of a step that was repaired |
+| `sqlErrors[]` | no text: each entry is an `errorInfo` with the stored fields above |
+
+| `category` | Meaning |
+|---|---|
+| `unknown_column` | the statement names a column that is not there |
+| `unknown_table` | the statement names a table, dataset, schema or database that is not there, or may not be read by it |
+| `ambiguous_column` | a column name matches more than one table |
+| `syntax` | the engine could not parse the statement |
+| `type_mismatch` | types that do not combine, or a value that cannot be converted |
+| `group_by` | wrong grouping or use of an aggregate |
+| `permission` | access denied |
+| `timeout` | a statement, lock, session or model call time limit |
+| `connection` | the engine or provider could not be reached, or refused the login |
+| `resource_limit` | memory, connection, size, quota, rate or context limit |
+| `read_only` | the read-only validator, a read-only session or the combine rules refused the statement |
+| `undeclared_join` | the join check refused a join that is not a declared relationship |
+| `other` | not recognised |
+
+`outcome.error` that is a code (`no_datasets`, for example) gives `other`.
+
+Why it is safe to share:
+
+- A message is recognised only by a fixed pattern anchored at its start, so quoted values and echoed statements further on decide nothing.
+- `engineCode` is the driver's code when it has the shape of the engine's codes, else a listed code at the start of the message.
+- `identifiers` (at most 10 dataset, source table and field names) are read only from the position where the engine prints an identifier, never a value's, are kept only when the semantic model holds them, and are spelled as the model spells them.
+
+**When it exists.** Categories are derived when the bundle is built, so older messages have them too: from the stored text, with names matched against the ontology's **current** semantic model (none when it cannot be read). `sqlErrors`, `firstErrorInfo` and a driver code that is not in the text exist only for answers given after #544 shipped. `sqlErrors` names come from the run's context pack.
+
+**`llmCalls[].structure`** (`call-structure.ts`, `template-lines.ts`) describes a call whose prompt or reply was removed, the repair calls included:
+
+| Field | Content |
+|---|---|
+| `template` | the prompt template's name in code; null for an unknown call |
+| `promptChars`, `replyChars` | lengths |
+| `messages[]` | `role`, `chars`, `headings` and `instructions`: only lines that equal a fixed line of the template |
+| `reply.format`, `reply.headings` | `empty`, `json` or `text`; the fixed headings the template asks for (research report) |
+| `reply.shape` | keys defined in code, enum codes, booleans, list counts, `text` for a string; only the research reflection has a schema, else null |
+| `checks` | verifier only: `requested` (acceptance checks asked for) and, on the last verifier call, `results` (`name`, `outcome`; a model-named check is `llm_check`) |
+
+The fixed lines come from rendering each prompt builder with marker inputs and keeping the lines that hold none. `structure` is null at level `full`, on planning calls (their text is kept) and when the sensitive values could not be loaded.
+
+**Not covered.**
+
+- Errors of the empty-result probe and its repair run, Python errors and runs that throw before the graph starts add no `sqlErrors` entry.
+- `steps[].firstErrorInfo` reads `answer` entries only. A repair by the simple tier's check is a `simple_query` entry in `sqlErrors`, not on the step.
+- Only the PostgreSQL and Snowflake dry runs return the driver's code; for other engines a dry-run code is whatever the message starts with.
+- Combine entries name no identifier.
+- A message in no listed pattern, such as a translated one, is `other` unless its code is known.
+
 ### Residual risk
 
 A `shareable` bundle can still hold information about the data. Read it before sending it out.
@@ -1413,13 +1486,14 @@ A `shareable` bundle can still hold information about the data. Read it before s
 - A value that is also a common word is replaced wherever it appears, so some wording is lost.
 - A name-like string in an activity event is kept.
 - In a Deep research sub-run, a model-written check under a code check name keeps its detail, with numbers masked.
-- Engine error texts are dropped, so an error must be diagnosed at level `full` or from codes and signals.
+- Engine error texts are dropped. What is left is `errorInfo`, codes and signals; the message itself needs level `full`.
+- `structure` gives the length of every removed prompt and reply, which grows with the data it held, and which conditional lines of the template were sent.
 
 ### Markdown and JSONL
 
-`renderBundleMarkdown` renders the same object, so what a level removed is absent there too. A marker renders as `_[redacted: reason]_`. Prompts, responses and the answer are in collapsed blocks.
+`renderBundleMarkdown` renders the same object, so what a level removed is absent there too. A marker renders as `_[redacted: reason]_`. Prompts, responses and the answer are in collapsed blocks. `errorInfo` follows its error text, and a call's `structure` follows its response.
 
-Order: title and summary table; question (with error, "cannot answer", clarification questions and escalation); signals; timeline; grounding; plan (when present); steps; executed queries; checks and caveats; research; feedback; tool calls; model calls; answer; redaction.
+Order: title and summary table; question (with error, "cannot answer", clarification questions and escalation); signals; timeline; grounding; plan (when present); steps; executed queries; SQL errors (when any); checks and caveats; research; feedback; tool calls; model calls; answer; redaction.
 
 `renderBundlesJsonl` writes one bundle as JSON per line, for many answers.
 

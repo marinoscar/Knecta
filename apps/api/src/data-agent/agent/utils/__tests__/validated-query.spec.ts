@@ -227,3 +227,51 @@ describe('runValidatedQuery — metric conformance repair (DA4.4)', () => {
     expect(out.ok && out.conformanceRepair).toBeUndefined();
   });
 });
+
+describe('runValidatedQuery: onFailure (DIAG2.2, #544)', () => {
+  const failedDryRun = (error: string, code?: string) => ({ data: { ok: false, error, ...(code ? { code } : {}) }, timings: timings() });
+  const run = async (discovery: any, repair: () => Promise<string | null>, onFailure: (f: any) => void) =>
+    runValidatedQuery({ discoveryService: discovery, connectionId: 'c', sql: 'SELECT a FROM t', repair, onFailure });
+
+  it('reports nothing for a query that runs', async () => {
+    const onFailure = jest.fn();
+    await run(makeDiscovery(), async () => null, onFailure);
+    expect(onFailure).not.toHaveBeenCalled();
+  });
+
+  it('reports the error a repair replaced, and the final one with its own code', async () => {
+    const discovery = makeDiscovery();
+    discovery.validateQuery.mockResolvedValueOnce(failedDryRun('one', '42703')).mockResolvedValueOnce(failedDryRun('two'));
+    const onFailure = jest.fn();
+    const out = await run(discovery, async () => 'SELECT b FROM t', onFailure);
+    expect(out).toMatchObject({ ok: false, error: 'two' });
+    expect(onFailure.mock.calls.map((c) => c[0])).toEqual([
+      { attempt: 'first', stage: 'validate', message: 'one', code: '42703' },
+      { attempt: 'final', stage: 'validate', message: 'two' },
+    ]);
+  });
+
+  it('reports one final error when no repair came back', async () => {
+    const discovery = makeDiscovery();
+    discovery.validateQuery.mockResolvedValueOnce(failedDryRun('one', '42703'));
+    const onFailure = jest.fn();
+    await run(discovery, async () => null, onFailure);
+    expect(onFailure.mock.calls.map((c) => c[0])).toEqual([{ attempt: 'final', stage: 'validate', message: 'one', code: '42703' }]);
+  });
+
+  it('gives the same outcome when the callback throws', async () => {
+    const make = () => {
+      const d = makeDiscovery();
+      d.executeQuery.mockRejectedValue(new Error('boom'));
+      return d;
+    };
+    const plain = await run(make(), async () => null, () => undefined);
+    const thrown = await run(make(), async () => null, () => {
+      throw new Error('recorder');
+    });
+    // The execution time is measured, so it is the one field that can differ
+    const metrics = { ...plain.metrics, executeMs: expect.any(Number) };
+    expect(thrown).toEqual({ ...plain, metrics });
+    expect(thrown).toMatchObject({ ok: false, stage: 'execute', error: 'boom' });
+  });
+});

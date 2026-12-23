@@ -1,4 +1,12 @@
-import { isRedacted, type BundleText, type DiagnosticBundle, type DiagnosticDecisions, type DiagnosticLlmCall } from './bundle.types';
+import {
+  isRedacted,
+  type BundleText,
+  type DiagnosticBundle,
+  type DiagnosticCallStructure,
+  type DiagnosticDecisions,
+  type DiagnosticErrorInfo,
+  type DiagnosticLlmCall,
+} from './bundle.types';
 
 /**
  * Markdown rendering of a diagnostic bundle (DIAG.2, #516). Pure, and
@@ -6,7 +14,7 @@ import { isRedacted, type BundleText, type DiagnosticBundle, type DiagnosticDeci
  * bundle is absent here too. A redacted text renders as `_[redacted: reason]_`.
  *
  * Order: title and summary, question, signals, timeline, grounding, plan,
- * steps (SQL), executed queries, checks and caveats, research, feedback,
+ * steps (SQL), executed queries, SQL errors, checks and caveats, research, feedback,
  * tool calls, model calls (prompts and responses collapsed), answer,
  * redaction notes.
  */
@@ -51,6 +59,17 @@ function sqlBlock(label: string, sql: BundleText | null): string[] {
 function bullets(label: string, items: BundleText[]): string[] {
   if (items.length === 0) return [];
   return [`**${label}:**`, '', ...items.map((i) => `- ${t(i)}`), ''];
+}
+
+/** `unknown_column, code 42703, names orders.amount` (DIAG2.2); empty without an error. */
+function errorInfoText(info: DiagnosticErrorInfo | null): string {
+  if (!info) return '';
+  return `${info.category}${info.engineCode ? `, code ${info.engineCode}` : ''}${info.identifiers.length ? `, names ${info.identifiers.join(', ')}` : ''}`;
+}
+
+/** The error text with its description. */
+function errorText(error: BundleText, info: DiagnosticErrorInfo | null): string {
+  return `${t(error)}${info ? ` (${errorInfoText(info)})` : ''}`;
 }
 
 function duration(ms: number | null): string {
@@ -155,11 +174,11 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
   out.push('## Question', '', t(bundle.question.text), '');
 
   if (o.error !== null || o.failedPhase !== null) {
-    out.push(`**Error:** ${t(o.error)}${o.failedPhase ? ` (phase ${o.failedPhase})` : ''}`, '');
+    out.push(`**Error:** ${o.error === null ? dash : errorText(o.error, o.errorInfo)}${o.failedPhase ? ` (phase ${o.failedPhase})` : ''}`, '');
   }
   if (o.cannotAnswer) {
     out.push(`**Cannot answer:** ${t(o.cannotAnswer.reason)}`, '');
-    if (o.cannotAnswer.detail !== null) out.push(`Detail: ${t(o.cannotAnswer.detail)}`, '');
+    if (o.cannotAnswer.detail !== null) out.push(`Detail: ${errorText(o.cannotAnswer.detail, o.cannotAnswer.detailErrorInfo)}`, '');
     out.push(...bullets('Missing concepts', o.cannotAnswer.missingConcepts));
     out.push(...bullets('Missing datasets', o.cannotAnswer.missingDatasets));
     out.push(...bullets('Missing joins', o.cannotAnswer.missingJoins));
@@ -173,8 +192,12 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
     }
     out.push('');
   }
-  if (o.escalationReason !== null) out.push(`**Escalation reason:** ${t(o.escalationReason)}`, '');
-  out.push(...bullets('Simple tier check violations', o.routingViolations));
+  if (o.escalationReason !== null) out.push(`**Escalation reason:** ${errorText(o.escalationReason, o.escalationErrorInfo)}`, '');
+  if (o.routingViolations.length > 0) {
+    out.push('**Simple tier check violations:**', '');
+    o.routingViolations.forEach((v, i) => out.push(`- ${errorText(v, o.routingViolationsErrorInfo[i] ?? null)}`));
+    out.push('');
+  }
 
   // ── Signals ──
   out.push('## Signals', '');
@@ -289,7 +312,8 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
         `${s.failedStage ? `; failed at: ${s.failedStage}` : ''}`,
       '',
     );
-    if (s.error !== null) out.push(`**Error:** ${t(s.error)}`, '');
+    if (s.error !== null) out.push(`**Error:** ${errorText(s.error, s.errorInfo)}`, '');
+    if (s.firstErrorInfo) out.push(`**Error of the first attempt:** ${errorInfoText(s.firstErrorInfo)}`, '');
     out.push(...sqlBlock('SQL that ran', s.sql.executed));
     out.push(...sqlBlock('SQL as generated (before the repair)', s.sql.original));
     if (s.sql.repaired !== null && JSON.stringify(s.sql.repaired) !== JSON.stringify(s.sql.executed)) {
@@ -297,7 +321,7 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
     }
     out.push(...sqlBlock('Reconcile SQL', s.sql.reconcile));
     if (s.repairSuggestions.length > 0) out.push(`Names suggested to the repair: ${s.repairSuggestions.join(', ')}`, '');
-    if (s.reconcile) out.push(`Reconcile: columns ${s.reconcile.columns.join(', ') || dash}; row returned: ${s.reconcile.returnedRow ? 'yes' : 'no'}${s.reconcile.error !== null ? `; error: ${t(s.reconcile.error)}` : ''}`, '');
+    if (s.reconcile) out.push(`Reconcile: columns ${s.reconcile.columns.join(', ') || dash}; row returned: ${s.reconcile.returnedRow ? 'yes' : 'no'}${s.reconcile.error !== null ? `; error: ${errorText(s.reconcile.error, s.reconcile.errorInfo)}` : ''}`, '');
     if (s.python) out.push(`Python: ${s.python.stdoutChars} characters of output, ${s.python.charts} chart(s)`, '');
     if (s.chart) out.push(`Chart: ${s.chart.type ?? dash}`, '');
     out.push(...bullets('Chart notes', s.chartCaveats));
@@ -327,9 +351,31 @@ export function renderBundleMarkdown(bundle: DiagnosticBundle): string {
         `Rows: ${q.rowCount ?? dash}${q.truncated ? ' (truncated)' : ''}; duration: ${duration(q.durationMs)}; at: ${q.executedAt ?? dash}`,
         '',
       );
-      if (q.error !== null) out.push(`**Error:** ${t(q.error)}`, '');
+      if (q.error !== null) out.push(`**Error:** ${errorText(q.error, q.errorInfo)}`, '');
       out.push(...sqlBlock('SQL', q.sql), ...sqlBlock('Standalone SQL', q.standaloneSql));
     }
+  }
+
+  // ── SQL errors ──
+  if (bundle.sqlErrors.length > 0) {
+    out.push('## SQL errors recorded during the run', '');
+    out.push(
+      ...table(
+        ['Statement', 'Step', 'Sub-question', 'Query', 'Attempt', 'Stage', 'Engine', 'Category', 'Code', 'Names'],
+        bundle.sqlErrors.map((e) => [
+          e.kind,
+          e.stepId,
+          e.subQuestionId,
+          e.queryId,
+          e.attempt,
+          e.stage,
+          e.engine,
+          e.category,
+          e.engineCode,
+          e.identifiers.join(', '),
+        ]),
+      ),
+    );
   }
 
   // ── Checks ──
@@ -478,11 +524,34 @@ function renderCall(c: DiagnosticLlmCall): string[] {
       `${duration(c.durationMs)}${c.timeToFirstTokenMs !== null ? `, first token ${duration(c.timeToFirstTokenMs)}` : ''}; started ${c.startedAt ?? dash}`,
     '',
   );
-  if (c.error !== null) out.push(`**Error:** ${t(c.error)}`, '');
+  if (c.error !== null) out.push(`**Error:** ${errorText(c.error, c.errorInfo)}`, '');
   c.promptMessages.forEach((m, i) => out.push(...details(`Prompt ${i + 1} (${m.role})`, m.content)));
   out.push(...details('Response', c.responseContent));
   for (const call of c.toolCalls) out.push(...details(`Tool call ${call.name}`, call.args));
   if (c.reasoningSummary !== null) out.push(...details('Reasoning summary', c.reasoningSummary));
+  if (c.structure) out.push(...structureLines(c.structure));
+  return out;
+}
+
+/** What a removed prompt or reply looked like (DIAG2.2). */
+function structureLines(s: DiagnosticCallStructure): string[] {
+  const out = [
+    `Structure: template ${s.template ?? 'not known'}; prompt ${s.promptChars} characters ` +
+      `(${s.messages.map((m) => `${m.role} ${m.chars}`).join(', ') || dash}); reply ${s.replyChars} characters, ${s.reply.format}`,
+    '',
+  ];
+  if (s.reply.headings.length > 0) out.push(`Reply headings: ${s.reply.headings.map((h) => h.replace(/^#+ /, '')).join('; ')}`, '');
+  if (s.reply.shape !== null) out.push(`Reply shape: \`${JSON.stringify(s.reply.shape)}\``, '');
+  if (s.checks) {
+    out.push(`Acceptance checks requested: ${s.checks.requested}`, '');
+    out.push(...table(['Check result', 'Outcome'], s.checks.results.map((c) => [c.name, c.outcome])));
+  }
+  const fixed = s.messages.flatMap((m, i) => [
+    ...(m.headings.length + m.instructions.length > 0 ? [`[${i + 1} ${m.role}]`] : []),
+    ...m.headings,
+    ...m.instructions,
+  ]);
+  if (fixed.length > 0) out.push(...details('Fixed template text in the prompt', fixed.join('\n')));
   return out;
 }
 

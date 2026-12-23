@@ -17,7 +17,7 @@ import {
   WarehouseSession,
 } from './driver.interface';
 import { validateReadOnly } from './read-only-sql';
-import { errorMessage, isDryRunnable } from './query-helpers';
+import { validationFailure, isDryRunnable } from './query-helpers';
 
 export type SnowflakeConnection = {
   connect(callback: (err: Error | null, conn: SnowflakeConnection) => void): void;
@@ -690,7 +690,7 @@ export class SnowflakeSession implements WarehouseSession {
       return { ok: true };
     } catch (error) {
       if (this.closed) throw error;
-      return { ok: false, error: errorMessage(error) };
+      return validationFailure(error);
     }
   }
 

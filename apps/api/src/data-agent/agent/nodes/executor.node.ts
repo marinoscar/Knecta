@@ -9,6 +9,7 @@ import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
 import { runValidatedQuery } from '../utils/validated-query';
+import type { SqlErrorContext, SqlErrorLog, SqlFailure } from '../../diagnostics/sql-error-log';
 import { dialectOf, ExecutedQueryRecorder } from '../executed-queries/recorder';
 import type { ExecutedQuery } from '../executed-queries/types';
 import { adaptedMetrics } from '../evidence/build-evidence';
@@ -123,6 +124,7 @@ export function createExecutorNode(
   metricConformanceRepair: boolean = false, // DA4.4: dataAgent.guards.metricConformance.enabled && .repair
   rowCap: number = FULL_QUERY_ROW_CAP, // DA4.11: a research sub-run raises it to research.intermediateRowCap for a result others depend on
   sharedQueryIds: { next: number } | null = null, // DA4.15: a research run shares one id counter across its sub-runs
+  sqlErrors: SqlErrorLog | null = null, // DIAG2.2: categories of the errors nothing else keeps; never changes the run
 ) {
   // Bind web search (server-side) once at node creation time so all invocations
   // within this node share the same bound LLM instance.
@@ -156,12 +158,27 @@ export function createExecutorNode(
       .map((ds) => `### ${ds.name} (${ds.source})\n\`\`\`yaml\n${ds.yaml}\n\`\`\``)
       .join('\n\n') || '';
 
+    // DIAG2.2: classified and stored without the text
+    const recordFailures = (kind: SqlErrorContext['kind'], stepId: number, queryId: string | null, failures: SqlFailure[]) =>
+      sqlErrors?.record(
+        {
+          kind,
+          engine: state.databaseType,
+          stepId,
+          queryId,
+          datasets: state.contextPack?.datasets ?? state.joinPlan?.relevantDatasets ?? [],
+        },
+        failures,
+      );
+
     // One extra query, no repair: a failure only makes the fan-out check not applicable.
     const runReconcileQuery = async (
       sql: string,
       stepId: number,
       origin: 'model' | 'repaired',
     ): Promise<NonNullable<StepResult['reconcile']>> => {
+      const failures: SqlFailure[] = [];
+      let reconcileQueryId: string | null = null;
       const outcome = await runValidatedQuery({
         discoveryService,
         connectionId,
@@ -169,8 +186,12 @@ export function createExecutorNode(
         sql,
         maxRows: 2,
         repair: async () => null,
-        onExecuted: recorder.hook({ kind: 'reconcile', origin, repairedOrigin: false, stepId }),
+        onExecuted: recorder.hook({ kind: 'reconcile', origin, repairedOrigin: false, stepId }, (q) => {
+          reconcileQueryId = q.id;
+        }),
+        onFailure: (f) => failures.push(f),
       });
+      recordFailures('reconcile', stepId, reconcileQueryId, failures);
       if (!outcome.ok) return { sql, columns: [], row: null, error: outcome.error };
       // Stored in message metadata: plain JSON values only
       const first = (outcome.result.rows[0] as unknown[] | undefined) ?? null;
@@ -226,6 +247,7 @@ export function createExecutorNode(
                   }
                 : undefined;
             let answerQuery: ExecutedQuery | null = null;
+            const failures: SqlFailure[] = [];
             const outcome = await runValidatedQuery({
               discoveryService,
               connectionId,
@@ -241,6 +263,7 @@ export function createExecutorNode(
               onExecuted: recorder.hook({ kind: 'answer', origin: 'model', stepId: step.id }, (q) => {
                 answerQuery = q;
               }),
+              onFailure: (f) => failures.push(f),
               repair: async (failedSql, errMsg) => {
                 const dialectType = (state.databaseType === 's3' || state.databaseType === 'azure_blob') ? 'DuckDB' : state.databaseType;
                 // DA3.5: closest real names for an unknown table or column, from the context pack in state only
@@ -279,6 +302,7 @@ export function createExecutorNode(
               },
             });
 
+            recordFailures('answer', step.id, (answerQuery as ExecutedQuery | null)?.id ?? null, failures);
             const conformanceRepair = outcome.ok ? outcome.conformanceRepair : undefined;
             if (conformanceRepair) {
               // Names and counts only: never the SQL or the definition

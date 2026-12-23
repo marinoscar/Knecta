@@ -29,6 +29,7 @@ jest.mock('../diagnostics/build-run-context', () => {
 
 import { buildDataAgentGraph } from './graph';
 import { buildRunContext } from '../diagnostics/build-run-context';
+import { SqlErrorLog } from '../diagnostics/sql-error-log';
 import { DEFAULT_GUARD_SETTINGS, DEFAULT_VALUE_INDEX_DENY_PATTERNS } from '../../common/schemas/settings.schema';
 
 describe('DataAgentAgentService', () => {
@@ -748,6 +749,7 @@ describe('DataAgentAgentService', () => {
         guards: DEFAULT_GUARD_SETTINGS, // dataAgent.guards defaults (epic #166)
         valueIndexDenyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS, // empty-result probe (DA3.2)
         evidenceInPrompt: false, // dataAgent.evidence.inPrompt defaults to off (DA4.4)
+        sqlErrors: expect.any(SqlErrorLog), // DIAG2.2: for metadata.diagnostics.sqlErrors
       });
 
       expect(mockGraph.invoke).toHaveBeenCalledWith({
@@ -1066,6 +1068,40 @@ describe('DataAgentAgentService', () => {
         const [, , metadata, status] = mockDataAgentService.updateAssistantMessage.mock.calls[0] as any;
         expect(status).toBe('complete');
         expect(metadata.diagnostics.context.versions.ontologyOutOfDate).toBeNull();
+      });
+
+      it('stores the SQL errors the run recorded without their text, and no field when there was none (DIAG2.2, #544)', async () => {
+        finished();
+        await service.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn());
+        const clean = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+        expect(clean.diagnostics).not.toHaveProperty('sqlErrors');
+
+        mockDataAgentService.updateAssistantMessage.mockClear();
+        const result = await mockGraph.invoke();
+        mockGraph.invoke.mockImplementation(async () => {
+          const { sqlErrors } = (buildDataAgentGraph as jest.Mock).mock.calls.at(-1)![0];
+          sqlErrors.record({ kind: 'answer', engine: 'postgresql', stepId: 1 }, [
+            { attempt: 'first', stage: 'validate', message: 'invalid input syntax for type integer: "PRIVATE_VALUE"', code: '22P02' },
+          ]);
+          return result;
+        });
+        await service.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn());
+        const stored = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+        expect(stored.diagnostics.sqlErrors).toEqual([
+          {
+            kind: 'answer',
+            stepId: 1,
+            subQuestionId: null,
+            queryId: null,
+            attempt: 'first',
+            stage: 'validate',
+            engine: 'postgresql',
+            category: 'type_mismatch',
+            engineCode: '22P02',
+            identifiers: [],
+          },
+        ]);
+        expect(JSON.stringify(stored)).not.toContain('PRIVATE_VALUE');
       });
 
       it('does not fail the answer when the diagnostics cannot be built: the metadata is stored without them', async () => {
