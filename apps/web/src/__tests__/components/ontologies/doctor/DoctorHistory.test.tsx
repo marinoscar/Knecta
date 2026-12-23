@@ -210,14 +210,40 @@ describe('A past check-up (?run=)', () => {
     expect(screen.queryByRole('button', { name: /acknowledg/i })).not.toBeInTheDocument();
   });
 
-  // DEFECT (OD.11): UX-DESIGN-SYSTEM says a past check-up "has no run buttons". A treatment of its
-  // findings still offers "Run check-up" (the handlers are passed through unchanged). Turn into `it`
-  // once that is removed.
-  it.fails('offers no "Run check-up" from a treatment either', async () => {
-    api.findings['r-clean'] = [{ ...past[1], treatment: { action: 'rerun_checkup', params: {}, alternatives: [] } }];
-    openDoctor('run=r-clean');
+  describe.each(['ontologies:write granted', 'ontologies:write denied'])('treatments (%s)', (access) => {
+    beforeEach(() => {
+      denied = access.endsWith('denied') ? ['ontologies:write'] : [];
+    });
+
+    it.each([
+      ['rerun_checkup', 'Run check-up'],
+      ['rebuild_ontology', 'Rebuild ontology'],
+      ['refresh_value_index', 'Refresh stored values'],
+    ] as const)('offers no %s, on the card or on the finding', async (action, name) => {
+      api.findings['r-clean'] = [{ ...past[1], treatment: { action, params: {}, alternatives: [] } }];
+      const { user } = openDoctor('run=r-clean');
+      const card = await screen.findByRole('article');
+      expect(card).toHaveTextContent('Recommended treatment');
+      expect(within(card).queryByRole('button')).not.toBeInTheDocument();
+      expect(card).not.toHaveTextContent('This needs someone');
+      await user.click(within(card).getByRole('link', { name: /^See details/ }));
+      const plan = await screen.findByRole('region', { name: 'Recommended treatment' });
+      expect(within(plan).queryByRole('button')).not.toBeInTheDocument();
+      expect(plan).not.toHaveTextContent('This needs someone');
+      expect(screen.queryByRole('button', { name: action === 'rebuild_ontology' ? 'Run check-up' : name })).not.toBeInTheDocument();
+    });
+  });
+
+  it('offers no "Run again" and no "Cancel" on a finding of it', async () => {
+    api.overview = overview({ previousFailure: { runId: 'x', errorCode: 'timeout', finishedAt: null } });
+    const first = openDoctor('run=r-clean&finding=p1');
     await screen.findByRole('article');
-    expect(screen.queryByRole('button', { name: 'Run check-up' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Run again' })).not.toBeInTheDocument();
+    first.unmount();
+    api.overview = overview({ live: { runId: 'x', tier: 'quick', trigger: 'manual', status: 'running', progress: null, startedAt: null } });
+    openDoctor('run=r-clean&finding=p1');
+    await screen.findByRole('article');
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
   });
 
   it('says that an unknown check-up is no longer kept', async () => {

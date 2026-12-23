@@ -30,7 +30,7 @@ export interface TreatmentContext {
   hasPermission: (permission: string) => boolean;
   /** The severity filter of the list, kept in the address so that Back returns to it. */
   severity?: string | null;
-  /** The check-up on screen, when it is not the latest. */
+  /** The check-up on screen, when it is not the latest: links keep it, and no action is offered. */
   runId?: string | null;
   /** On the finding's own page: a link back to it would go nowhere. */
   onFindingPage?: boolean;
@@ -68,6 +68,8 @@ export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding,
   const needs = (permission: string, button: TreatmentButton): TreatmentTarget =>
     ctx.hasPermission(permission) ? { button, missing: null } : { button: null, missing: PERMISSION_WORDS[permission] ?? permission };
   const free = (button: TreatmentButton | null): TreatmentTarget => ({ button, missing: null });
+  // A past check-up is a record: nothing is run or changed from it, whoever reads it.
+  const act = (label: string, action: DoctorAction): TreatmentTarget => (ctx.runId ? free(null) : needs('ontologies:write', { kind: 'action', label, action }));
 
   const dataset = paramText(option, 'dataset') ?? subject.dataset ?? null;
   // A column subject names the source column, which can differ from the field that reads it.
@@ -119,7 +121,7 @@ export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding,
       });
     }
     case 'rebuild_ontology':
-      return needs('ontologies:write', { kind: 'action', label: 'Rebuild ontology', action: 'rebuild_ontology' });
+      return act('Rebuild ontology', 'rebuild_ontology');
     case 'open_concept_mapping':
       return needs('ontologies:write', {
         kind: 'link',
@@ -134,7 +136,7 @@ export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding,
       return needs('ontologies:write', { kind: 'link', label: edit ? 'Edit verified query' : 'Open verified query', to: `/ontologies/${ontologyId}?${q.toString()}` });
     }
     case 'refresh_value_index':
-      return needs('ontologies:write', { kind: 'action', label: 'Refresh stored values', action: 'refresh_value_index' });
+      return act('Refresh stored values', 'refresh_value_index');
     case 'grant_read_access': {
       const text = paramText(option, 'statement');
       // A data lake has no GRANT: the text is then a sentence for its administrator.
@@ -147,9 +149,9 @@ export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding,
     case 'rerun_checkup':
       // A quick check-up repeats what only the full examination tests, so it is not offered for it.
       if (needsFullExamination(finding.code)) {
-        return FULL_EXAMINATION_AVAILABLE ? needs('ontologies:write', { kind: 'action', label: 'Run full examination', action: 'full_examination' }) : free(null);
+        return FULL_EXAMINATION_AVAILABLE ? act('Run full examination', 'full_examination') : free(null);
       }
-      return needs('ontologies:write', { kind: 'action', label: 'Run check-up', action: 'rerun_checkup' });
+      return act('Run check-up', 'rerun_checkup');
     default:
       return free(null);
   }

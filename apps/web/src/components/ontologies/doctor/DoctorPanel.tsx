@@ -201,8 +201,9 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
           The Doctor is switched off in Administration, so no check-up can run.{latest ? ' This is the last diagnosis it made.' : ''}
         </Alert>
       )}
-      {live && <DoctorProgressCard live={live} canCancel={canWrite} cancelling={busy} onCancel={() => void doctor.cancel()} />}
-      {!live && overview.previousFailure && (
+      {/* A finding of a past check-up: running, cancelling and failures belong to the latest diagnosis. */}
+      {live && !pastRunId && <DoctorProgressCard live={live} canCancel={canWrite} cancelling={busy} onCancel={() => void doctor.cancel()} />}
+      {!live && !pastRunId && overview.previousFailure && (
         <Box sx={{ '& > .MuiAlert-root': { mb: 0 } }}>
           <ErrorBanner
             error={`${runErrorText(overview.previousFailure.errorCode)}${latest ? ' The diagnosis below is from the check-up before it.' : ''}`}

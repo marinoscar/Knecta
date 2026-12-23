@@ -279,12 +279,11 @@ describe('Verdict with acknowledgements', () => {
   });
 
   /**
-   * What the API answers once the only finding of an unchecked layer (the connection could not be
-   * opened) is acknowledged: `judgeRun` counts it as reported, so the gap no longer needs attention
-   * and the verdict is `healthy`, with the warehouse layer still `inconclusive` and nothing checked.
+   * The only finding of an unchecked layer (the connection could not be opened) is acknowledged: the
+   * API keeps `needs_attention`, because what could not be checked is unknown.
    */
   const unchecked = () =>
-    verdictOf({ layers: withWarehouse(layer('warehouse', 'inconclusive', { checked: 0 })) }, [
+    verdictOf({ verdict: 'needs_attention', layers: withWarehouse(layer('warehouse', 'inconclusive', { checked: 0 })) }, [
       one('a', { code: 'connection_unavailable', severity: 'inconclusive', acknowledged: ack, subject: { kind: 'ontology', key: 'ontology' } }),
     ]);
 
@@ -293,17 +292,14 @@ describe('Verdict with acknowledgements', () => {
     expect(screen.getByRole('region', { name: 'What was examined' })).toHaveTextContent('Not fully checked');
   });
 
-  // DEFECT (OD.11): a check-up that could not examine the warehouse at all reads "Healthy" once that
-  // finding is acknowledged. "A check that cannot run is inconclusive, never healthy." Turn into `it`
-  // when the API (verdict.ts, `hasUnreportedGap`) or the card no longer claims health here.
-  it.fails('does not say "Healthy" while a layer was not examined', async () => {
+  it('does not say "Healthy" while a layer was not examined', async () => {
     const card = await unchecked();
     expect(within(card).queryByText('Healthy')).not.toBeInTheDocument();
   });
 
-  // DEFECT (OD.11): the same card does not mention that anything went unchecked.
-  it.fails('says that something could not be checked', async () => {
+  it('says that something could not be checked', async () => {
     const card = await unchecked();
-    expect(card).toHaveTextContent(/could not (be )?check|not checked|unknown/i);
+    expect(within(card).getByRole('heading', { name: 'Some things could not be checked' })).toBeInTheDocument();
+    expect(card).not.toHaveTextContent('No open problems');
   });
 });

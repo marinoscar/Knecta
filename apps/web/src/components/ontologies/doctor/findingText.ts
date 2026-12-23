@@ -478,6 +478,24 @@ function hasOnlyAcknowledged(layers: DoctorLayerSummary[] | undefined, statuses:
   return (layers ?? []).some((l) => statuses.includes(l.status) && !!l.openFindings && DOCTOR_SEVERITIES.every((s) => !l.openFindings?.[s]));
 }
 
+/** Notes that leave no gap, as in `INFORMATIVE_NOTES` of the API's verdict.ts. */
+const INFORMATIVE_NOTES: ReadonlySet<string> = new Set(['full_results_stale']);
+
+/** A layer was not examined, or not in full. */
+function hasUnchecked(layers: DoctorLayerSummary[] | undefined): boolean {
+  return (layers ?? []).some(
+    (l) => l.status === 'inconclusive' || l.status === 'skipped' || (l.notes ?? []).some((note) => !INFORMATIVE_NOTES.has(note.split(':', 1)[0])),
+  );
+}
+
+/** No open finding, and something was not checked. */
+const uncheckedText = (acknowledgedProblems: boolean): FindingText => ({
+  title: 'Some things could not be checked',
+  sentence: `${
+    acknowledgedProblems ? 'No open problem was found in what was examined; the acknowledged ones are still there.' : 'No problem was found in what was examined.'
+  } The rest is unknown, so the ontology is not reported as healthy.`,
+});
+
 /** The headline and the sentence under it, from the counts and the affected concepts. */
 export function verdictText(run: Pick<DoctorRunSummary, 'verdict' | 'counts' | 'affectedConcepts'> & Partial<Pick<DoctorRunSummary, 'layers'>>): FindingText {
   const { breaking, degraded, inconclusive, info } = run.counts;
@@ -491,7 +509,7 @@ export function verdictText(run: Pick<DoctorRunSummary, 'verdict' | 'counts' | '
   if (run.verdict === 'needs_attention') {
     // The API also gives this verdict when a layer was only partly examined and has no finding.
     if (degraded === 0 && inconclusive === 0) {
-      return { title: 'Some things could not be checked', sentence: hasOnlyAcknowledged(run.layers, ['issues']) ? 'No open problem was found in what was examined; the acknowledged ones are still there. The rest is unknown, so the ontology is not reported as healthy.' : 'No problem was found in what was examined. The rest is unknown, so the ontology is not reported as healthy.' };
+      return uncheckedText(hasOnlyAcknowledged(run.layers, ['issues']));
     }
     const unknown = `${plural(inconclusive, 'check')} could not finish`;
     if (degraded === 0) return { title: `${unknown}${affected}`, sentence: 'What was not checked is unknown, so the ontology is not reported as healthy.' };
@@ -501,6 +519,7 @@ export function verdictText(run: Pick<DoctorRunSummary, 'verdict' | 'counts' | '
     };
   }
   if (hasOnlyAcknowledged(run.layers, ['issues', 'inconclusive'])) {
+    if (hasUnchecked(run.layers)) return uncheckedText(hasOnlyAcknowledged(run.layers, ['issues']));
     return { title: 'No open problems', sentence: 'Acknowledged findings are still there. They do not count until their date.' };
   }
   return {
