@@ -80,21 +80,20 @@ function levenshtein(a: string, b: string): number {
   return prev[n];
 }
 
+/** The candidates from the closest name to the farthest; equally close ones keep their order. */
+export function rankByCloseness(name: string, candidates: Iterable<string>): { name: string; distance: number }[] {
+  const lower = name.toLowerCase();
+  return [...candidates]
+    .map((c) => ({ name: c, distance: levenshtein(lower, c.toLowerCase()) }))
+    .sort((a, b) => a.distance - b.distance);
+}
+
 /** The closest candidate to `name`, if it is close enough to be a likely typo. */
 export function closestName(name: string, candidates: Iterable<string>): string | undefined {
-  const lower = name.toLowerCase();
-  let best: string | undefined;
-  let bestScore = Infinity;
-  for (const c of candidates) {
-    const score = levenshtein(lower, c.toLowerCase());
-    if (score < bestScore) {
-      best = c;
-      bestScore = score;
-    }
-  }
-  if (best === undefined) return undefined;
+  const best = rankByCloseness(name, candidates)[0];
+  if (!best) return undefined;
   const limit = Math.max(2, Math.floor(name.length / 3));
-  return bestScore <= limit ? best : undefined;
+  return best.distance <= limit ? best.name : undefined;
 }
 
 function withSuggestion(message: string, suggestion: string | undefined): string {

@@ -569,6 +569,36 @@ The password policy and the lockout read the block through `PasswordSettingsServ
 
 `password.enabled` is the exception to the generic routes: `PUT` and `PATCH /api/system-settings` refuse a value that differs from the stored one with 400 `USE_SIGN_IN_METHOD_ROUTE`, and keep the stored value when it is absent or equal. It is written by the sign-in method route and by the first-administrator bootstrap, and audited as `auth.password_sign_in_switched` (`{ enabled, previous }`). See [SECURITY-ARCHITECTURE.md](../SECURITY-ARCHITECTURE.md), "The password switch".
 
+### Ontology Doctor (`ontologyDoctor`, epic #565)
+
+The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds the switches and limits of the Ontology Doctor, which checks an ontology against its warehouse, semantic model, business ontology and verified queries ([design record](../research/ontology-doctor.md), section 6.11). It was added by OD.2 (#570) together with the Doctor's tables. No check-up runs on it yet: the Meaning column says what each key controls, and the later issues of the epic apply it.
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `enabled` | `true` | boolean | The Doctor as a whole; off, a check-up cannot be started |
+| `schedule.enabled` | `true` | boolean | Scheduled check-ups |
+| `schedule.quickTimeUtc` | `"06:00"` | `HH:mm`, 00:00-23:59 (UTC) | Time of the daily quick check-up |
+| `schedule.fullWeekday` | `0` | integer 0-6, 0 is Sunday | Day of the weekly full examination |
+| `schedule.fullTimeUtc` | `"02:00"` | `HH:mm` (UTC) | Time of the full examination on that day |
+| `quick.timeoutSeconds` | `120` | integer 30-900 | Time limit of one quick check-up |
+| `full.timeoutSeconds` | `900` | integer 60-7200 | Time limit of one full examination |
+| `full.maxRelationships` | `200` | integer 1-2000 | Most relationships one full examination proves |
+| `full.maxMetrics` | `200` | integer 1-2000 | Most metrics one full examination dry-runs |
+| `full.maxVerifiedQueries` | `200` | integer 1-2000 | Most verified queries one full examination dry-runs |
+| `full.concurrency` | `2` | integer 1-8 | Warehouse checks run at once in a full examination |
+| `full.orphanWarnPercent` | `1` | 0.1-50 (percent) | Share of from-side rows with no match at or above which a relationship is reported |
+| `retention.runsPerOntology` | `200` | integer 10-5000 | Check-ups kept per ontology |
+| `renameSuggestion.enabled` | `true` | boolean | Suggest the likely new name of a missing column |
+
+- Every key has a default, so stored settings without the block keep working. `GET /api/system-settings` always returns the block filled with defaults; an invalid stored block is read as all defaults (`resolveOntologyDoctorSettings`).
+- PATCH merges per sub-block (`mergeOntologyDoctorSettings`): a patch of one key keeps the other keys. A value outside its range is refused (400). As with the other optional blocks, a PUT that omits `ontologyDoctor` returns it to the defaults.
+- The switches of one ontology (quick, full, on change, email) are not system settings: they are stored in the `ontology_doctor_schedules` table.
+- No new permission: the Doctor uses `ontologies:read` and `ontologies:write`.
+
+```json
+{ "ontologyDoctor": { "schedule": { "quickTimeUtc": "05:30" }, "full": { "concurrency": 4 } } }
+```
+
 ### Audit Trail
 
 All system settings modifications are logged to the `audit_events` table:

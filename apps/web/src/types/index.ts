@@ -95,6 +95,8 @@ export interface SystemSettings {
   semanticModel?: SemanticModelSystemSettings;
   /** Password sign-in settings (AUTH.8, epic #381); the API fills defaults. */
   auth?: AuthSystemSettings;
+  /** Ontology Doctor (epic #565); the API fills defaults. */
+  ontologyDoctor?: OntologyDoctorSystemSettings;
   updatedAt: string;
   updatedBy: { id: string; email: string } | null;
   version: number;
@@ -139,6 +141,28 @@ export interface PasswordSystemSettings {
 
 export interface AuthSystemSettings {
   password: PasswordSystemSettings;
+}
+
+/**
+ * `ontologyDoctor` in the system settings (epic #565). Ranges and defaults
+ * follow `ontologyDoctorSettingsSchema` in
+ * apps/api/src/common/schemas/settings.schema.ts.
+ */
+export interface OntologyDoctorSystemSettings {
+  enabled: boolean;
+  /** Times are `HH:mm` in UTC; `fullWeekday` 0 is Sunday. */
+  schedule: { enabled: boolean; quickTimeUtc: string; fullWeekday: number; fullTimeUtc: string };
+  quick: { timeoutSeconds: number };
+  full: {
+    timeoutSeconds: number;
+    maxRelationships: number;
+    maxMetrics: number;
+    maxVerifiedQueries: number;
+    concurrency: number;
+    orphanWarnPercent: number;
+  };
+  retention: { runsPerOntology: number };
+  renameSuggestion: { enabled: boolean };
 }
 
 export interface BenchmarksSystemSettings {

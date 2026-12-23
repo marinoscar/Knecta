@@ -6,6 +6,7 @@ import {
   ConnectionTestResult,
   DatabaseInfo,
   SchemaInfo,
+  TableAccess,
   TableInfo,
   ColumnInfo,
   ForeignKeyInfo,
@@ -189,6 +190,44 @@ export class PostgreSQLDriver implements DiscoveryDriver {
          WHERE c.table_schema = $1 AND c.table_name = $2
          ORDER BY c.ordinal_position`,
         [schema, table]
+      );
+      return result.rows;
+    } finally {
+      try {
+        await client.end();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+
+  /**
+   * `information_schema` lists only what the login has a privilege on;
+   * `pg_class` and `pg_attribute` hold every table and column (OD.4). One
+   * query for all tables. Kinds: table, partitioned table, view, materialized
+   * view, foreign table.
+   */
+  async listTableAccess(
+    params: ConnectionParams,
+    database: string,
+    tables: readonly { schema: string; table: string }[],
+  ): Promise<TableAccess[]> {
+    if (tables.length === 0) return [];
+    const client = await this.createClient(params, database);
+    try {
+      const result = await client.query(
+        `SELECT n.nspname::text AS "schema", c.relname::text AS "table",
+                COALESCE(has_schema_privilege(n.oid, 'USAGE') AND has_any_column_privilege(c.oid, 'SELECT'), false) AS readable,
+                COALESCE(array_agg(a.attname::text ORDER BY a.attnum)
+                  FILTER (WHERE NOT has_column_privilege(c.oid, a.attnum, 'SELECT')), '{}'::text[]) AS "unreadableColumns"
+         FROM (SELECT DISTINCT lower(s) AS s, lower(t) AS t FROM unnest($1::text[], $2::text[]) AS w(s, t)) wanted
+         JOIN pg_namespace n ON lower(n.nspname::text) = wanted.s
+         JOIN pg_class c ON c.relnamespace = n.oid AND lower(c.relname::text) = wanted.t
+         LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+         WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+         GROUP BY n.oid, n.nspname, c.oid, c.relname
+         ORDER BY 1, 2`,
+        [tables.map((t) => t.schema), tables.map((t) => t.table)],
       );
       return result.rows;
     } finally {
