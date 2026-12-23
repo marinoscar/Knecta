@@ -777,6 +777,7 @@ Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration",
 | AI | LLM providers | Add, test and choose the default AI providers. | `MemoryOutlined` | `/admin/settings/llm-providers` | `llm_providers:read` **and** admin |
 | AI | Agent configuration | Per-provider model parameters for the Data Agent and the Semantic Model Agent. | `TuneOutlined` | `/admin/settings/agents` | `system_settings:read` |
 | AI | Semantic models | How semantic models are generated; the domain suggestion switch and limit (SMQ.21). | `SchemaOutlined` | `/admin/settings/semantic-models` | `system_settings:read` (saving needs `system_settings:write`) |
+| AI | Ontology Doctor | When check-ups of the ontologies run, and their limits (OD.13). | `MonitorHeartOutlined` | `/admin/settings/ontology-doctor` | `system_settings:read` (saving needs `system_settings:write`) |
 | AI | AI clients (MCP) | Let ChatGPT, Claude and Copilot connect over MCP, and manage their OAuth clients. | `ExtensionOutlined` | `/admin/settings/ai-clients` | `oauth_clients:read` |
 | AI | Benchmarks | Measure the Data Agent and the ontology behind it. | `FactCheckOutlined` | `/admin/settings/benchmarks` | `benchmarks:read` (Run checks, New benchmark and Install need `benchmarks:run`; Install also `ontologies:write`) |
 | AI | Diagnostics | Find and export what the Data Agent did for each answer. | `TroubleshootOutlined` | `/admin/settings/diagnostics` | `data_agent:diagnostics` |
@@ -1280,6 +1281,15 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 <tr>
 <td align="center"><b>One finding, dark</b><br><img src="ux/screenshots/web-ontology-doctor-finding-desktop-dark.png" width="420" alt="One Doctor finding with its impact and treatment steps, dark"></td>
 <td align="center"><b>One finding, phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-finding-phone-dark.png" width="200" alt="One Doctor finding on a phone, dark"></td>
+</tr>
+</table>
+
+**Schedule** (OD.13; `DoctorScheduleSection`, `?section=doctor&view=schedule`; linked from "Next check-up" on the verdict card). One card with four switch rows: quick check-up, full examination, check-up after a change, email. Each row is a label of at least 44 px, and a switch saves when it is changed. A time is written in the reader's time zone with the UTC time in brackets ("every day at 00:00 (06:00 UTC)"), because the setting is in UTC. A row that has no next time, or that cannot be changed, says why under its text. Without `ontologies:write` the switches are disabled and a line says so. The times are set in Administration > Ontology Doctor.
+
+<table>
+<tr>
+<td align="center"><b>Schedule, dark</b><br><img src="ux/screenshots/web-ontology-doctor-schedule-desktop-dark.png" width="420" alt="Schedule of the Ontology Doctor, dark"></td>
+<td align="center"><b>Schedule, phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-schedule-phone-dark.png" width="200" alt="Schedule of the Ontology Doctor on a phone, dark"></td>
 </tr>
 </table>
 
@@ -2142,6 +2152,8 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `ontology-doctor-full-confirm` | `/ontologies/o-1?section=doctor` (the question before a full examination) | desktop, phone | dark |
 | `ontology-doctor-failed` | `/ontologies/o-1?section=doctor` (the last check-up failed) | desktop, phone | dark |
 | `ontology-doctor-disabled` | `/ontologies/o-1?section=doctor` (the Doctor switched off) | desktop | dark |
+| `ontology-doctor-schedule` | `/ontologies/o-1?section=doctor&view=schedule` (Costa Rica time) | desktop, phone | light, dark |
+| `ontology-doctor-schedule-readonly` | `/ontologies/o-1?section=doctor&view=schedule` (a reader, the Doctor switched off) | desktop, phone | dark |
 | `agent-streaming` | `/agent/ch-1` (while an answer is written) | 360 px (`w360`), phone, tablet, 900 px, 1024 px, desktop | light, dark |
 | `agent-answered` | `/agent/ch-1` (answered, progress folded) | 360 px (`w360`), phone, tablet, desktop | light, dark |
 | `agent-insights-sheet` | `/agent/ch-6` (Insights as a sheet) | 360 px (`w360`) | light, dark |
@@ -2164,6 +2176,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `admin-ai-clients` | `/admin/settings/ai-clients` (full page) | desktop, phone | light, dark |
 | `admin-about` | `/admin/settings/about` | desktop, phone | light, dark |
 | `admin-semantic-models` | `/admin/settings/semantic-models` | desktop, phone | light, dark |
+| `admin-ontology-doctor` | `/admin/settings/ontology-doctor` (Costa Rica time) | desktop, phone | light, dark |
 | `admin-diagnostics` | `/admin/settings/diagnostics?ontology=o-1` (full page) | desktop, phone | dark |
 | `admin-diagnostics-empty` | `/admin/settings/diagnostics` (no ontology chosen) | desktop, phone | dark |
 | `admin-diagnostics-export` | `/admin/settings/diagnostics?ontology=o-1&outcome=answer` (Export menu with Full chosen) | desktop, phone | dark |

@@ -1,0 +1,60 @@
+import { readdirSync, readFileSync, statSync } from 'fs';
+import { join, relative } from 'path';
+
+/**
+ * OD.13 (#581): the code that changes a semantic model or an ontology does not
+ * know the Doctor. It announces the change as an event, so nothing under
+ * semantic-models/ or ontologies/ (outside ontologies/doctor/) imports
+ * ontologies/doctor. No module imports it either: AppModule registers it.
+ */
+const SRC = join(__dirname, '..', '..', 'src');
+const DOCTOR = 'ontologies/doctor/';
+
+interface SourceFile {
+  path: string;
+  text: string;
+}
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return sourceFiles(path);
+    return path.endsWith('.ts') && !path.endsWith('.spec.ts') && !path.includes('__tests__') ? [path] : [];
+  });
+}
+
+const files: SourceFile[] = sourceFiles(SRC).map((path) => ({ path: relative(SRC, path).replace(/\\/g, '/'), text: readFileSync(path, 'utf8') }));
+
+/** Whether a file has an import, export or require whose path leads into ontologies/doctor/. */
+function importsDoctor({ path, text }: SourceFile): boolean {
+  const specifiers = [...text.matchAll(/(?:from\s+|import\s*\(\s*|require\s*\(\s*|import\s+)['"]([^'"]+)['"]/g)].map((m) => m[1]);
+  return specifiers.some((specifier) => {
+    if (!specifier.startsWith('.') && !specifier.startsWith('@/')) return false;
+    const target = specifier.startsWith('@/') ? specifier.slice(2) : join(path, '..', specifier).replace(/\\/g, '/');
+    return `${target}/`.startsWith(DOCTOR);
+  });
+}
+
+const findOffenders = (list: SourceFile[]) =>
+  list.filter((f) => /^(semantic-models|ontologies)\//.test(f.path) && !f.path.startsWith(DOCTOR) && importsDoctor(f)).map((f) => f.path);
+
+describe('a change reaches the Doctor as an event only (architecture)', () => {
+  it('nothing under semantic-models/ or ontologies/ imports ontologies/doctor', () => {
+    expect(findOffenders(files)).toEqual([]);
+  });
+
+  it('only AppModule imports the Doctor from outside it', () => {
+    expect(files.filter((f) => !f.path.startsWith(DOCTOR) && importsDoctor(f)).map((f) => f.path)).toEqual(['app.module.ts']);
+  });
+
+  it('the rule finds an import of the Doctor (self-test)', () => {
+    expect(
+      findOffenders([
+        { path: 'ontologies/ontologies.service.ts', text: "import { DoctorTriggerService } from './doctor/doctor-trigger.service';" },
+        { path: 'semantic-models/elements/x.service.ts', text: "import { X } from '../../ontologies/doctor/doctor-run.service';" },
+        { path: 'semantic-models/x.module.ts', text: "const m = await import('../ontologies/doctor/ontology-doctor.module');" },
+        { path: 'ontologies/fine.ts', text: "import { X } from './doctor-free'; // the doctor listens" },
+      ]),
+    ).toEqual(['ontologies/ontologies.service.ts', 'semantic-models/elements/x.service.ts', 'semantic-models/x.module.ts']);
+  });
+});

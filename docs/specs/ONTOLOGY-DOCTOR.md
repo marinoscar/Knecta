@@ -9,7 +9,7 @@ There are two tiers:
 
 ## 1. Rules
 
-- **Reads only.** A check-up writes its own run, its findings and two audit rows. It never writes a semantic model, ontology, concept, mapping or verified query, and never disables a verified query. It does not create missing element rows or retry a stale projection. A full examination stores no proof on the model and does not touch the validation date of a verified query.
+- **Reads only.** A check-up writes its own run, its findings and two audit rows; `PUT /doctor/schedule` writes the switches of an ontology. It never writes a semantic model, ontology, concept, mapping or verified query, and never disables a verified query. It does not create missing element rows or retry a stale projection. A full examination stores no proof on the model and does not touch the validation date of a verified query.
 - **A check that cannot run is `inconclusive`, never healthy** (section 9).
 - **No model (LLM) call.**
 - **No values.** Findings, logs and audit rows hold ids, names, codes, type names, counts and timings only: never a data value, question text, SQL, description or expression. The one exception is the grant template of a treatment, which Knecta builds from names (section 4). A stored reason is cut to its code. An error is logged by its class (and Prisma code), not its message. A verified query's question text is read only to answer the finding detail route and is not stored.
@@ -24,7 +24,7 @@ A run lives in the API process that started it and runs in the background, in th
 | `catalog` | | Reads the live catalog of the model's tables |
 | `warehouse` | `warehouse` | Compares the model with the catalog |
 | `semantic_model` | `semantic_model` | Checks the stored model |
-| `business_ontology` | `business_ontology` | Checks the ontology's state, mappings and value index |
+| `business_ontology` | `business_ontology` | Checks the ontology's state, mappings and value index, and that the graph in Neo4j matches PostgreSQL |
 | `verified_queries` | `verified_queries` | Compares the tables and columns of active queries with the catalog |
 | `proving_relationships` | `semantic_model` | Full only: proves the relationships |
 | `dry_running_metrics` | `semantic_model` | Full only: dry-runs the metrics |
@@ -34,6 +34,13 @@ A run lives in the API process that started it and runs in the background, in th
 `progress` is `{ stage, done, total }`. `done` counts finished stages of `total` (7, or 10 for a full examination). In the three full-only stages it counts the elements of that stage, and is 0 of 0 until their number is known.
 
 **Catalog read.** The schemas listed are those of the model's datasets and those selected by up to 50 of its generation runs, 4 reads at a time, with the same listing code as the drift route. PostgreSQL, Snowflake, S3 and Azure Blob connections have a catalog read; other engines give `catalog_unsupported_engine`. When nothing could be listed, the connection is probed, and a connection that does not open gives `connection_unavailable`. On PostgreSQL an extra existence lookup tells a table or column the login may not read from one that is gone. Without it (other engines, or a failed lookup) a missing table may only lack a grant (`existenceConfirmed: false`). A table that lists no column is treated as unreadable, not as emptied.
+
+**Graph check.** The ontology's status, model, stale flag and concept counts are read from PostgreSQL again, right before the counts in Neo4j, so an edit during the catalog read is not a difference. Two parts are compared by number of nodes and relationships, not by their properties:
+
+- physical: `Dataset`, `Field`, `Metric` and `OntologyMeta` nodes and `HAS_FIELD`, `RELATES_TO` and `USES` relationships, against what the graph builder writes for the stored model
+- business: `Concept` and `ConceptRelationship` nodes, against the rows of `ontology_concepts` and `ontology_concept_relationships`
+
+Both are skipped, with the note `graph_check_skipped`, unless the ontology is `ready` and its graph was built from the current model; only the business part while the projection is stale. The read is one read-only query with a limit of 10 seconds (connecting and retries included) and stops when the run is cancelled. Any other failure of this check is `graph_unreachable`, and the run goes on.
 
 ### Full examination
 
@@ -58,7 +65,7 @@ Each layer of a run is `{ layer, status, checked, notes?, openFindings }`.
 |-------|------------------|
 | `warehouse` | Model tables read, plus tables confirmed missing |
 | `semantic_model` | Datasets, fields, relationships and metrics, less those that could not be read or compared |
-| `business_ontology` | Concept mappings compared with the model |
+| `business_ontology` | Concept mappings compared with the model, plus the parts of the graph compared (0 to 2) |
 | `verified_queries` | Active queries compared with the catalog |
 
 A full examination does not change `checked`: it tests the same elements again.
@@ -79,6 +86,7 @@ A note is `code` or `code:<count>`, never a sentence or a name.
 | `ontology_building` | business_ontology | The graph is being built; "out of date" is not judged | yes |
 | `build_state_unknown` | business_ontology | No hash of the built model is recorded | yes |
 | `mappings_not_checked:<n>` | business_ontology | The model's datasets cannot be read, so the mappings were not compared | yes |
+| `graph_check_skipped` | business_ontology | The graph, or its business part, was not compared (section 2) | yes |
 | `queries_catalog_unread:<n>` | verified_queries | No catalog; active queries not compared | yes |
 | `queries_sql_unread:<n>` | verified_queries | Queries whose SQL could not be parsed | yes |
 | `queries_not_compared:<n>` | verified_queries | Queries that could only be compared in part | yes |
@@ -87,7 +95,7 @@ A note is `code` or `code:<count>`, never a sentence or a name.
 
 A finding is `{ id, fingerprint, code, severity, layer, subject, concepts, affects, evidence, causedBy, treatment, firstSeenAt, ... }`. Severities, worst first: `breaking`, `degraded`, `inconclusive`, `info`.
 
-`subject` is `{ kind, key, dataset?, field?, source? }`. The key is the source string for a table (`<schema>.*` for new tables), `dataset.column` or `dataset.field`, the name of a dataset, relationship or concept, the metric name (`dataset::name` for a dataset metric), the verified query id, `ontology`, or `examination:<layer>:<reason>` for `examination_incomplete`.
+`subject` is `{ kind, key, dataset?, field?, source? }`. The key is the source string for a table (`<schema>.*` for new tables), `dataset.column` or `dataset.field`, the name of a dataset, relationship or concept, the metric name (`dataset::name` for a dataset metric), the verified query id, `ontology`, or `examination:<layer>:<reason>` for `examination_incomplete`. The graph findings are about the ontology too, with the keys `graph:physical`, `graph:business` and `graph`.
 
 `concepts` are the business concepts the finding belongs to (empty: the whole ontology). `affects` is `{ fields, relationships, metrics, concepts, verifiedQueries, valueIndexFields }`, each a sorted list of `{ kind, key, name }`; findings of the business ontology and verified query layers have empty lists.
 
@@ -144,6 +152,8 @@ The last two come from a stored failed check on an element that is in the model 
 | `concept_mapping_broken` | breaking | concept | `missingDatasets`, `missingFields` | `open_concept_mapping` |
 | `projection_stale` | degraded | ontology | none | `rebuild_ontology` |
 | `value_index_field_failed` | info | field | `reason` (`stats_failed`, `values_failed`) | `refresh_value_index` |
+| `graph_out_of_sync` | degraded; `inconclusive` when the stored model cannot be read as a graph | ontology, one per part | `part` (`physical`, `business`), `expected`, `actual` (totals of the part), `labels` (those that differ) and `<label>_expected`, `<label>_actual` for each; or `part` and `reason: model_unreadable` | `rebuild_ontology` |
+| `graph_unreachable` | inconclusive | ontology | `reason` (`timeout`, `unavailable`, `access_denied`, `query_failed`, `check_failed`) | `rerun_checkup` |
 
 `ontology_not_ready` is a graph in status `failed`. `ontology_out_of_date` means the model changed since the graph was built from it (the same rule the home page uses); it is not judged while the graph is being built.
 
@@ -187,6 +197,11 @@ Block `ontologyDoctor` of system settings ([SETTINGS.md](SETTINGS.md)). A run re
 | `full.orphanWarnPercent` | `1` (0.1-50) | Share of orphan rows at or above which `relationship_orphan_rows` is raised |
 | `retention.runsPerOntology` | `200` (10-5000) | Runs kept per ontology (section 10) |
 | `renameSuggestion.enabled` | `true` | `renameCandidates` on `column_removed` |
+| `schedule.enabled` | `true` | Off: no scheduled check-up starts; check-ups after a change still do |
+| `schedule.quickTimeUtc` | `06:00` | Time of the daily quick check-up (UTC) |
+| `schedule.fullWeekday`, `schedule.fullTimeUtc` | `0` (Sunday), `02:00` | Time of the weekly full examination (UTC) |
+
+The scheduler reads the block again before every start.
 
 ## 6. Dependency index
 
@@ -235,18 +250,45 @@ When the hash differs nothing is copied and the semantic model layer has the not
 - **Abandoned runs.** Before a new start, a live run of the ontology that this process does not hold and that is more than 5 minutes past its time limit is ended as `interrupted`.
 - **Retention.** After a completed run, the newest `runsPerOntology` completed runs are kept, and separately as many `failed` and `cancelled` runs, so failures never push a report out. The latest completed full examination is always kept.
 
+### 10.1 Scheduled check-ups
+
+`doctor-schedule.task.ts` looks every 15 minutes (`*/15 * * * *`) for check-ups that are due; the rules are in `doctor-schedule.ts` (pure).
+
+- **Switches.** One row per ontology in `ontology_doctor_schedules`; a missing row means quick on, full off, on change on, email off. The times are system settings, the same for every ontology.
+- **Slot.** A tier's slot is the latest time of its schedule that has passed: the daily time for `quick`, the weekly day and time for `full`. A check-up missed while the API was down is therefore caught up at the next tick. Turning a switch on after the slot has passed also starts one at the next tick.
+- **Due.** The ontology is `ready`, the switch is on, and no run of that tier created since the slot is live or completed, whoever started it.
+- **After a failure** the slot gets one more scheduled run, at a later tick. When that one fails too, the ontology waits for its next slot. A scheduled run that a person cancels is not started again in its slot. Failed manual and triggered runs do not count.
+- **Not scheduled:** the ontologies of a benchmark suite, built-in or generated.
+- **Limits.** At most 2 scheduled runs at a time per API process, quick ones first. A tick ends when its runs have ended, and a tick that comes meanwhile does nothing.
+- **One run per slot.** A start takes a database lock on the ontology, looks again whether the run is still due, and only then starts it, so two ticks or two API processes start one run.
+- An error is logged and does not stop the next tick.
+
+### 10.2 Check-ups after a change
+
+`DoctorTriggerService.requestCheckup(ontologyId, trigger, userId?)` starts a quick check-up after:
+
+- a successful **rebuild** (`trigger: rebuild`), announced by `OntologiesService.rebuild` as `ontology.rebuilt` (`ontologies/ontology-events.ts`);
+- a write that raises a **semantic model's version** (`trigger: model_change`), announced as `semantic_model.changed` (`semantic-models/semantic-model-events.ts`) once the write has committed: an edit, an import, a regeneration that was merged, a review decision, a bulk action, applying or dismissing a regenerated version, "check again" of a relationship or metric, domains, the generation context. Every ontology built on the model is checked, one after the other. The context a regeneration run saves is not announced: the merge at its end is.
+
+The events are in-process. The code that makes the change waits for nothing, and a failure is logged with ids only. A new write path that raises `modelVersion` must call `announceModelChange` after its transaction.
+
+A request is dropped, not queued, when the Doctor or the ontology's `onChangeEnabled` is off, the ontology belongs to a benchmark suite or is being built, a run is live, or a triggered run of the ontology was created less than 5 minutes ago (in any process). The run records the person who made the change as `startedBy`.
+
+A maintenance command (`src/cli/`) loads the application without a server; it starts no check-up and does not run the start-up sweep of section 10.
+
 ## 11. Data
 
 | Table | Holds |
 |-------|-------|
 | `ontology_doctor_runs` | One row per run: tier, trigger, status, verdict, counts, layers, progress, error code, model version and hash, who started it, times |
 | `ontology_doctor_findings` | The findings of completed runs |
+| `ontology_doctor_schedules` | The four switches of an ontology, who changed them and when; no row until they are changed |
 
-Both cascade with the ontology; findings also with their run. The migration also creates `ontology_doctor_acknowledgements` and `ontology_doctor_schedules`, which no code writes; `acknowledged` is `null` on every finding.
+All cascade with the ontology; findings also with their run. The migration also creates `ontology_doctor_acknowledgements`, which no code writes; `acknowledged` is `null` on every finding.
 
 ## 12. Routes and permissions
 
-All under `/api/ontologies/:id/doctor`. No new permission: reads need `ontologies:read`, starting and cancelling need `ontologies:write`.
+All under `/api/ontologies/:id/doctor`. No new permission: reads need `ontologies:read`, starting, cancelling and changing the schedule need `ontologies:write`.
 
 | Route | Permission |
 |-------|------------|
@@ -257,9 +299,13 @@ All under `/api/ontologies/:id/doctor`. No new permission: reads need `ontologie
 | `POST /doctor/runs/:runId/cancel` | `ontologies:write` |
 | `GET /doctor/runs/:runId/findings` | `ontologies:read` |
 | `GET /doctor/runs/:runId/findings/:findingId` | `ontologies:read` |
+| `GET /doctor/schedule` | `ontologies:read` |
+| `PUT /doctor/schedule` | `ontologies:write` |
 | `GET /doctor/runs/:runId/export?format=json\|md` | `ontologies:read` |
 
 In the answer of `GET /doctor`, `previousFailure` is `{ runId, tier, errorCode, finishedAt }` when the newest ended run failed, else `null`.
+
+`GET /doctor` returns `nextRunAt`, the earlier of `nextQuickAt` and `nextFullAt` of the schedule. Each is the next time of its schedule, or the next tick when the check-up is due now, or `null` when it is not scheduled (Doctor, schedule or switch off, ontology not `ready`, benchmark ontology). `emailAvailable` is `false` and `emailEnabled` is only stored: no email is sent yet.
 
 | Error | Status | When |
 |-------|--------|------|
@@ -277,9 +323,10 @@ In the answer of `GET /doctor`, `previousFailure` is `{ runId, tier, errorCode, 
 |--------|------|
 | `ontology.doctor_run_started` | `runId`, `tier`, `trigger` |
 | `ontology.doctor_run_completed` | `runId`, `verdict`, `counts`, `durationMs` |
+| `ontology.doctor_schedule_changed` | the four switches, `changed` (names of those that changed); no row when nothing changed |
 | `ontology.doctor_exported` | `runId`, `format`, `findingCount` |
 
-The target is the ontology; the actor is who started the run, or who downloaded the export. A failed or cancelled run has no second audit row.
+The target is the ontology; the actor is who started the run, who made the change that triggered it, who downloaded the export, or nobody for a scheduled run. A failed or cancelled run has no second audit row.
 
 A run has a span `ontology.doctor.run` and one `ontology.doctor.<stage>` span per stage except `saving` (ids, tier, trigger, layer status, counts, duration). One log line at the start and one at the end.
 
@@ -308,6 +355,8 @@ A new finding field, evidence key, reason, note or parameter is not exported unt
 
 ## 15. Known limits
 
+- A change made within 5 minutes after a triggered check-up, or while one runs, is not checked until the next scheduled or manual check-up. A model edit followed at once by a rebuild is such a case.
+- The limit of 2 scheduled runs is per API process.
 - A cancel handled by another API process during the `saving` stage, or by the same one after the last check before commit, answers 202 and the run still completes.
 - The start-up sweep marks every live run, so with several API processes a restart of one also ends the runs of the others.
 - On engines other than PostgreSQL a table the login may not read can be reported as removed (`existenceConfirmed: false`).
@@ -334,13 +383,13 @@ The tab is shown with `ontologies:read`, and no tabs are shown while the ontolog
 | `finding` | finding id | One finding on its own page |
 | `run` | run id | With `finding`: the check-up it belongs to. Absent: the latest completed run |
 
-The pill bar reads Diagnosis, History, Schedule, Export. The last three show "not available yet" and name the issue that brings them (OD.11, OD.13, OD.12).
+The pill bar reads Diagnosis, History, Schedule, Export. Schedule is described under [Schedule on the tab](#schedule-on-the-tab). History shows "not available yet" and names the issue that brings it (OD.11).
 
 ### Diagnosis
 
 From top to bottom:
 
-1. **Verdict card**: Healthy, Needs attention or Needs treatment; a headline and sentence built from the counts and the number of affected concepts; the last check-up (when, what started it, tier, duration); the next check-up when the API gives `nextRunAt`. With `ontologies:write` and the Doctor on: **Run check-up**, and **Full examination** (see [Full examination on the tab](#full-examination-on-the-tab)).
+1. **Verdict card**: Healthy, Needs attention or Needs treatment; a headline and sentence built from the counts and the number of affected concepts; the last check-up (when, what started it, tier, duration); the next check-up when the API gives `nextRunAt` (see [Schedule on the tab](#schedule-on-the-tab)). With `ontologies:write` and the Doctor on: **Run check-up**, and **Full examination** (see [Full examination on the tab](#full-examination-on-the-tab)).
 2. **What was examined**: four cards in order (Source warehouse, Semantic model, Business ontology, Verified queries), each with its status, the number checked and any notes (`code` or `code:<count>`, written as sentences). A layer the run says nothing about reads "Not examined". The counts per severity are the layer's `openFindings`: open findings that no other finding explains. A layer with problems and none of those reads "Affected", "Explained by another layer, or acknowledged." For a run without `openFindings` the counts are tallied from the findings once all are loaded without a filter; until then such a layer reads "Findings".
 3. **Findings**, with the filters All, Breaking, Degraded, Inconclusive and Info, each with its count.
 4. A closing note that the Doctor diagnoses and recommends and changes nothing.
@@ -430,9 +479,43 @@ The verified query link keeps `query` and `edit` in the address; the semantic mo
 
 A reader without the permission sees "This needs someone who may ..." in place of the button. The targets of these links are listed in `docs/UX-DESIGN-SYSTEM.md` §9.2.
 
+### Schedule on the tab
+
+`?section=doctor&view=schedule` (`DoctorScheduleSection.tsx`, `hooks/useDoctorSchedule.ts`). One card with four switches:
+
+| Switch | Note under it |
+|---|---|
+| Quick check-up, every day at the set time | The next time |
+| Full examination, every week at the set day and time | The next time. While the tier is not available: that the choice is kept and applies later |
+| Quick check-up after a model edit, an import or a rebuild | none |
+| Email administrators when a breaking finding appears | While `emailAvailable` is `false`: "Email is not configured on this deployment", and the switch is disabled |
+
+A switch saves when it is changed, sending all four, and goes back if the save fails. The times cannot be changed here.
+
+**Next time.** "Next: tomorrow at 00:00 (06:00 UTC)." There is none while the switch or the Doctor is off. When the switch is on and the API gives no time, the row says that scheduled check-ups are off in Administration, the ontology is not ready, or it belongs to a benchmark.
+
+**Times.** A time is written in the reader's time zone with the UTC time in brackets, and a weekly day follows the reader's time zone ("every Saturday at 20:00 (Sunday 02:00 UTC)"). When the reader's clock is at UTC, only the UTC time is written.
+
+**Who may.** Reading needs `ontologies:read`. Without `ontologies:write` the switches are disabled and a line says so. While the Doctor is off, a notice says no check-up starts and the choices are kept. A link "Open the settings" is shown with `system_settings:read`.
+
+**Next check-up on the verdict.** The verdict card shows "Next check-up <when>" in the reader's time zone as a link to this section, and nothing when `nextRunAt` is `null`.
+
+### Administration page
+
+Administration → **Ontology Doctor** (`/admin/settings/ontology-doctor`, `OntologyDoctorSettingsForm.tsx`). Opening it needs `system_settings:read`, saving `system_settings:write`. It edits the `ontologyDoctor` block of system settings, one **Save Changes** button for all of it:
+
+- **Ontology Doctor:** allow check-ups, suggest a rename for a missing column.
+- **Schedule:** scheduled check-ups, the quick check-up time, the full examination day and time. All are entered in UTC, with "For you: ..." in local time under each time field.
+- **Limits and history:** the quick check-up time limit and the check-ups kept per ontology.
+- **Full examination:** its time limit, warehouse checks at once, most relationships, metrics and verified queries, and the share of rows without a match to report. While the tier is not available the section says so.
+
+A number out of range is marked and blocks saving.
+
+**Screenshots** added to `scripts/ux-screens/web.mjs`: `ontology-doctor-schedule`, `ontology-doctor-schedule-readonly`, `admin-ontology-doctor`.
+
 ### Permissions
 
-Reading the tab needs `ontologies:read`; running and cancelling need `ontologies:write`. A reader without it sees the whole diagnosis and no run button.
+Reading the tab needs `ontologies:read`; running, cancelling and changing the schedule need `ontologies:write`. A reader without it sees the whole diagnosis and no run button.
 
 ### Phone
 

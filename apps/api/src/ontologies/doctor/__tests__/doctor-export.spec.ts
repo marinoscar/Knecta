@@ -661,7 +661,7 @@ describe('a diagnosis of the fixture, exported (OD.12 redaction)', () => {
     const { reader } = catalogReader(warehouseOf(input, (w) => dropColumn(w, 'crm.customers', 'region_code')));
     const inputs = { load: async () => inputsOf(input), loadLastFullRun: async () => null };
 
-    const { out } = expectComplete(await check(new DoctorPipeline(inputs as never, reader, {} as never), { id: run().id, tier: 'quick' }));
+    const { out } = expectComplete(await check(new DoctorPipeline(inputs as never, reader, {} as never, {} as never), { id: run().id, tier: 'quick' }));
 
     expect(out.findings.map((f) => f.code)).toEqual(expect.arrayContaining(['column_removed', 'verified_query_will_fail']));
     expect(out.findings.find((f) => f.code === 'column_removed')!.treatment.action).not.toBe('none');
@@ -705,7 +705,7 @@ describe('a diagnosis of the fixture, exported (OD.12 redaction)', () => {
       });
       const { reader } = catalogReader(warehouseOf(input));
       const inputs = { load: async () => inputsOf(input), loadLastFullRun: async (): Promise<unknown> => null };
-      const pipeline = new DoctorPipeline(inputs as never, reader, discovery as never);
+      const pipeline = new DoctorPipeline(inputs as never, reader, discovery as never, {} as never);
 
       const full = await check(pipeline, { id: FULL_RUN_ID, tier: 'full' }, { maxMetrics: 4 });
       const modelHash = modelChanged ? 'another' : full.modelHash;

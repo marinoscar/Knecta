@@ -14,7 +14,6 @@
 import { useState } from 'react';
 import { Alert, Box, LinearProgress, Typography } from '@mui/material';
 import {
-  EventRepeatOutlined as ScheduleIcon,
   History as HistoryIcon,
   MonitorHeartOutlined as DoctorIcon,
 } from '@mui/icons-material';
@@ -31,6 +30,7 @@ import { DoctorFindingFilters, parseSeverity } from './DoctorFindingFilters';
 import { DoctorFindingList } from './DoctorFindingList';
 import { DoctorLayerCards, tallyLayers, type LayerTally } from './DoctorLayerCards';
 import { DoctorProgressCard } from './DoctorProgressCard';
+import { DoctorScheduleSection } from './DoctorScheduleSection';
 import { DoctorSectionBar, parseDoctorView, type DoctorView } from './DoctorSectionBar';
 import type { DoctorTreatmentHandlers } from './DoctorTreatmentButton';
 import { DoctorVerdictCard } from './DoctorVerdictCard';
@@ -48,9 +48,8 @@ export interface DoctorPanelProps {
   onNotify: (message: string, severity: 'success' | 'error') => void;
 }
 
-const COMING: Record<Exclude<DoctorView, 'diagnosis' | 'export'>, { Icon: typeof HistoryIcon; title: string; body: string }> = {
+const COMING: Record<Exclude<DoctorView, 'diagnosis' | 'schedule' | 'export'>, { Icon: typeof HistoryIcon; title: string; body: string }> = {
   history: { Icon: HistoryIcon, title: 'History is not available yet', body: 'Coming with OD.11: every check-up of this ontology, with its result.' },
-  schedule: { Icon: ScheduleIcon, title: 'The schedule is not available yet', body: 'Coming with OD.13: check-ups that run by themselves.' },
 };
 
 function Diagnosis({
@@ -93,7 +92,7 @@ function Diagnosis({
   const refreshing = findings.loading && !firstLoad;
   return (
     <>
-      <DoctorVerdictCard run={run} canRun={canRun} running={running} onRun={onRun} nextRunAt={nextRunAt} />
+      <DoctorVerdictCard run={run} canRun={canRun} running={running} onRun={onRun} nextRunAt={nextRunAt} scheduleTo={doctorPath(ontologyId, { view: 'schedule' })} />
       <DoctorLayerCards layers={run.layers} tally={tally?.runId === run.id ? tally.value : null} />
       <Box component="section" aria-labelledby="doctor-findings">
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, mb: 2 }}>
@@ -244,6 +243,15 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
             ? overview && <DoctorExportSection ontologyId={ontologyId} latest={overview.latest} runId={params.get('run')} onNotify={onNotify} />
             : diagnosis}
         </>
+      ) : view === 'schedule' ? (
+        <DoctorScheduleSection
+          key={ontologyId}
+          ontologyId={ontologyId}
+          doctorEnabled={overview?.enabled !== false}
+          hasPermission={hasPermission}
+          onSaved={() => void doctor.reload()}
+          onNotify={onNotify}
+        />
       ) : (
         <EmptyState {...COMING[view]} />
       )}

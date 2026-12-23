@@ -3016,7 +3016,28 @@ All routes are under `/ontologies/{id}/doctor`. Responses use the usual `{ data 
 #### GET /ontologies/{id}/doctor
 **Permission:** `ontologies:read`
 
-**Response (200):** `{ enabled, latest, previousFailure, live }`. `latest` is the latest completed run or `null`. `previousFailure` is `{ runId, tier, errorCode, finishedAt }` when the newest ended run failed, else `null`. `live` is `{ runId, tier, trigger, status, progress, startedAt }` for the queued or running run, else `null`. `progress` is `{ stage, done, total }` or `null` before the first stage; in the warehouse stages of a full examination `done` counts their elements, and `total` is 0 until it is known.
+**Response (200):** `{ enabled, latest, previousFailure, live, nextRunAt }`. `latest` is the latest completed run or `null`. `previousFailure` is `{ runId, tier, errorCode, finishedAt }` when the newest ended run failed, else `null`. `live` is `{ runId, tier, trigger, status, progress, startedAt }` for the queued or running run, else `null`. `progress` is `{ stage, done, total }` or `null` before the first stage; in the warehouse stages of a full examination `done` counts their elements, and `total` is 0 until it is known. `nextRunAt` is the time of the next scheduled check-up, or `null` when none is scheduled.
+
+#### GET /ontologies/{id}/doctor/schedule
+**Permission:** `ontologies:read`
+
+**Response (200):**
+```json
+{
+  "quickEnabled": true, "fullEnabled": false, "onChangeEnabled": true, "emailEnabled": false,
+  "emailAvailable": false,
+  "quickTimeUtc": "06:00", "fullWeekday": 0, "fullTimeUtc": "02:00",
+  "nextQuickAt": "2026-12-24T06:00:00.000Z", "nextFullAt": null
+}
+```
+The four switches belong to the ontology. The times are the system settings `ontologyDoctor.schedule` (UTC, weekday 0 is Sunday). `nextQuickAt` and `nextFullAt` are `null` when that check-up is not scheduled; for one that is due now they are the next tick of the scheduler (every 15 minutes). `onChangeEnabled` runs a quick check-up after a change of the semantic model or a rebuild. `emailAvailable` is `false`: no email is sent yet. 404 ontology not found.
+
+#### PUT /ontologies/{id}/doctor/schedule
+**Permission:** `ontologies:write`. Audited `ontology.doctor_schedule_changed` when a switch changed.
+
+**Request Body:** all four switches: `{ "quickEnabled": true, "fullEnabled": true, "onChangeEnabled": true, "emailEnabled": false }`.
+
+**Response (200):** the schedule, as above. 400 invalid body, 404 ontology not found.
 
 #### POST /ontologies/{id}/doctor/runs
 Start a check-up in the background. **Permission:** `ontologies:write`

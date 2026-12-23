@@ -1331,7 +1331,7 @@ A rebuild of the physical graph (`OntologiesService.rebuild`) **never deletes or
 
 1. loads the stored layer and the semantic model now linked to it;
 2. re-validates every concept mapping against it and reports each concept whose mapping references a dataset (`missingDatasets`) or a field (`missingFields`) the model no longer has, in `business.gaps` of the rebuild response and in the audit meta (`businessConceptsWithGaps`); such a concept and its mapping are kept, so it reads "No data yet" or "Partly mapped" once the status is derived (BO.6) and comes back when the dataset returns;
-3. refreshes the whole projection (`BusinessProjectionService.refresh(ontologyId)`), which derives the statuses.
+3. refreshes the whole projection (`BusinessProjectionService.refresh(ontologyId)`), which derives the statuses and removes nodes that have no row in PostgreSQL. This also runs when the ontology has no concepts, so a rebuild clears concept nodes left behind by a lost deletion.
 
 A failure here is logged and reported as `business.checked: false`; it never fails the rebuild. A rebuild does not seed an ontology that has no business model (use the seed endpoint or the backfill).
 

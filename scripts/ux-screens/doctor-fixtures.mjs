@@ -118,11 +118,24 @@ export function doctorFixtures({ ago }) {
   const liveFull = { ...live, runId: 'dr-5', tier: 'full', progress: { stage: 'proving_relationships', done: 12, total: 40 }, startedAt: ago(2) };
   const never = overview();
 
+  // OD.13: a tier's next time in the future, at the UTC time of the settings.
+  const nextUtc = (h, weekday) => {
+    const d = new Date();
+    d.setUTCHours(h, 0, 0, 0);
+    do d.setUTCDate(d.getUTCDate() + 1); while (weekday !== undefined && d.getUTCDay() !== weekday);
+    return d.toISOString();
+  };
+  const schedule = {
+    quickEnabled: true, fullEnabled: false, onChangeEnabled: true, emailEnabled: false, emailAvailable: false,
+    quickTimeUtc: '06:00', fullWeekday: 0, fullTimeUtc: '02:00', nextQuickAt: nextUtc(6), nextFullAt: null,
+  };
+
   /** Answers the Doctor's routes from one state of the tab; undefined for any other request. */
   const respond = (state) => (method, path) => {
     const m = /\/ontologies\/[^/]+\/doctor(\/[^?]*)?(?:\?(.*))?$/.exec(path);
     if (method !== 'GET' || !m) return undefined;
     if (!m[1]) return state;
+    if (m[1] === '/schedule') return state.enabled ? schedule : { ...schedule, nextQuickAt: null };
     const list = state.latest?.id !== run.id ? [] : findings;
     const one = /\/findings\/([^/]+)$/.exec(m[1]);
     if (one) {

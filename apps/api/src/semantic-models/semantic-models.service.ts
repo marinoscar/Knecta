@@ -5,13 +5,16 @@ import {
   BadRequestException,
   UnprocessableEntityException,
   ConflictException,
+  Optional,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma/prisma.service';
 import { ModelQueryDto } from './dto/model-query.dto';
 import { UpdateModelDto } from './dto/update-model.dto';
 import { CreateRunDto } from './dto/create-run.dto';
 import { validateAndFixModel } from './agent/validation/structural-validator';
 import { buildErrorRunReport, mergeRunReport, summarizeStoredReport } from './agent/report/run-report';
+import { announceModelChange } from './semantic-model-events';
 import { computeModelStats } from './utils/compute-model-stats';
 import { toYaml } from './agent/osi/yaml-serializer';
 import { syncElements } from './elements/element-sync';
@@ -56,7 +59,10 @@ function exportFileStem(name: string): string {
 export class SemanticModelsService {
   private readonly logger = new Logger(SemanticModelsService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly events?: EventEmitter2,
+  ) {}
 
   /**
    * List semantic models with pagination and filtering
@@ -256,6 +262,7 @@ export class SemanticModelsService {
             await syncElements(tx, id, existing.model, data.model, { origin: 'user', markEdits: true });
             return updated;
           });
+    if (data.model !== undefined) announceModelChange(this.events, id, userId);
 
     // Create audit event
     await this.createAuditEvent(

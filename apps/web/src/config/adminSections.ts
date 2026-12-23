@@ -11,6 +11,7 @@ import FlagOutlinedIcon from '@mui/icons-material/FlagOutlined';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import LockPersonOutlinedIcon from '@mui/icons-material/LockPersonOutlined';
 import MemoryOutlinedIcon from '@mui/icons-material/MemoryOutlined';
+import MonitorHeartOutlinedIcon from '@mui/icons-material/MonitorHeartOutlined';
 import PeopleOutlineIcon from '@mui/icons-material/PeopleOutline';
 import PlaylistAddCheckOutlinedIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
 import TravelExploreOutlinedIcon from '@mui/icons-material/TravelExploreOutlined';
@@ -81,6 +82,14 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         description: 'How semantic models are generated.',
         Icon: SchemaOutlinedIcon,
         path: '/admin/settings/semantic-models',
+        // GET /api/system-settings needs `system_settings:read`; saving needs `system_settings:write`.
+        permission: 'system_settings:read',
+      },
+      {
+        title: 'Ontology Doctor',
+        description: 'When check-ups of the ontologies run, and their limits.',
+        Icon: MonitorHeartOutlinedIcon,
+        path: '/admin/settings/ontology-doctor',
         // GET /api/system-settings needs `system_settings:read`; saving needs `system_settings:write`.
         permission: 'system_settings:read',
       },
