@@ -41,7 +41,7 @@ export interface SourceDriftStatus {
 }
 
 export type ModelDrift = Omit<SchemaDrift, keyof Lists> & { [K in keyof Lists]: (Lists[K][number] & InSource)[] } & {
-  /** One entry per source; absent with one source. */
+  /** One entry per source that was to be read: one with nothing to read is left out, not `checked`. Absent with one source. */
   sources?: SourceDriftStatus[];
 };
 
@@ -150,12 +150,14 @@ export async function readModelDrift(
       removedColumns: merged.removedColumns.length,
       changedTypes: merged.changedTypes.length,
     },
-    ...(several ? { sources: sources.map((s) => sourceStatus(s.key, drifts.filter((_, i) => scopes[i].source === s))) } : {}),
+    ...(several ? { sources: sources.flatMap((s) => sourceStatus(s.key, drifts.filter((_, i) => scopes[i].source === s))) } : {}),
   };
 }
 
-function sourceStatus(key: string, drifts: readonly SchemaDrift[]): SourceDriftStatus {
+/** Nothing when no schema of the source was to be read: it has no result, and `checked` would say that it did not change. */
+function sourceStatus(key: string, drifts: readonly SchemaDrift[]): SourceDriftStatus[] {
+  if (drifts.every((d) => d.schemas.length === 0)) return [];
   const status = statusOf(drifts);
   const reasonCode = firstReason(drifts);
-  return { key, status: status === 'inconclusive' ? 'unavailable' : status, ...(status !== 'checked' && reasonCode ? { reasonCode } : {}) };
+  return [{ key, status: status === 'inconclusive' ? 'unavailable' : status, ...(status !== 'checked' && reasonCode ? { reasonCode } : {}) }];
 }

@@ -142,6 +142,41 @@ describe('readModelDrift (#647)', () => {
     expect(w.listTables.mock.calls.filter((c) => c[2] === 'staging').map((c) => c[0])).toEqual(['conn-ops']);
   });
 
+  describe('a source with nothing to read', () => {
+    const onlyVentas = () => doc(...twoSourceModel().semantic_model[0].datasets.slice(0, 2));
+
+    it('is left out of the sources, never checked', async () => {
+      const w = warehouse();
+      const out = await drift(w, onlyVentas());
+      expect(out.status).toBe('checked');
+      expect(out.sources).toEqual([{ key: 'ventas', status: 'checked' }]);
+      expect(w.listTables.mock.calls.map((c) => c[0])).toEqual(['conn-ventas']);
+    });
+
+    it('does not soften the result of the source that could not be read', async () => {
+      const out = await drift(warehouse(() => 'down'), onlyVentas());
+      expect(out.status).toBe('inconclusive');
+      expect(out.sources).toEqual([{ key: 'ventas', status: 'unavailable', reasonCode: 'discovery_failed' }]);
+    });
+
+    it('is left out when its only dataset names no table', async () => {
+      const model = onlyVentas();
+      model.semantic_model[0].datasets.push(dataset('loose', 'orders', 'ops', [field('id')]));
+      expect((await drift(warehouse(), model)).sources).toEqual([{ key: 'ventas', status: 'checked' }]);
+    });
+
+    it('is listed once a run selected a schema of it, because that is read', async () => {
+      const staging = [{ connectionId: 'conn-ops', database: 'ops', schema: 'staging' }];
+      const out = await drift(warehouse(), onlyVentas(), SOURCES, staging);
+      expect(out.sources).toEqual([{ key: 'ventas', status: 'checked' }, { key: 'ops', status: 'checked' }]);
+      expect(out.newTables.map((t) => [t.sourceKey, t.table])).toEqual([['ops', 'staging.orders'], ['ops', 'staging.customers']]);
+    });
+
+    it('no source was to be read: an empty list, still a list', async () => {
+      expect((await drift(warehouse(), doc(dataset('lost', 'crm.public.orders', null, [field('id')])))).sources).toEqual([]);
+    });
+  });
+
   it('a table that failed in one source only is previouslyFailed there only', async () => {
     const tables = { 'conn-ventas/erp': ['orders', 'customers', 'items'], 'conn-ops/ops': ['orders', 'customers', 'items'] };
     const out = await drift(warehouse(() => null, tables), twoSourceModel(), SOURCES, [], [{ sourceKey: 'ops', table: 'public.items' }]);
