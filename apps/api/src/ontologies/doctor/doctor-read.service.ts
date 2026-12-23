@@ -104,7 +104,11 @@ export interface FindingPage {
   pageSize: number;
   /** Of the whole run, whatever the filters. */
   counts: DoctorCounts;
-  /** Under the severity, layer and acknowledged filters; a finding of two concepts counts in both. */
+  /**
+   * The concepts of this page's `items`, never those of the whole run: a run can
+   * touch thousands. Each count covers every page, under the severity, layer and
+   * acknowledged filters; a finding of two concepts counts in both.
+   */
   groups: { concept: string | null; domain: string | null; count: number }[];
 }
 
@@ -442,24 +446,28 @@ export class DoctorReadService {
     else if (concept !== undefined) conditions.push(Prisma.sql`${concept} = ANY(f.concepts)`);
     const listed = Prisma.join(conditions, ' AND ');
 
-    const [ids, totals, groups] = await Promise.all([
-      this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
-        SELECT f.id FROM ontology_doctor_findings f WHERE ${listed}
-        ORDER BY ${SEVERITY_RANK}, f.concepts[1] NULLS LAST, f.subject->>'key', f.code, f.id
-        LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`),
+    const rows = await this.prisma.$queryRaw<{ id: string; concepts: string[] }[]>(Prisma.sql`
+      SELECT f.id, f.concepts FROM ontology_doctor_findings f WHERE ${listed}
+      ORDER BY ${SEVERITY_RANK}, f.concepts[1] NULLS LAST, f.subject->>'key', f.code, f.id
+      LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`);
+    const onPage = [...new Set(rows.flatMap((r) => r.concepts))];
+    const wholeOnPage = rows.some((r) => r.concepts.length === 0);
+
+    const [totals, groups] = await Promise.all([
       this.prisma.$queryRaw<{ total: number }[]>(Prisma.sql`SELECT count(*)::int AS total FROM ontology_doctor_findings f WHERE ${listed}`),
       this.prisma.$queryRaw<FindingPage['groups']>(Prisma.sql`
         SELECT g.concept, c.domain, g.count
         FROM (
           SELECT u.concept, count(*)::int AS count, min(${SEVERITY_RANK}) AS worst
           FROM ontology_doctor_findings f LEFT JOIN LATERAL unnest(f.concepts) AS u(concept) ON true
-          WHERE ${inGroups} GROUP BY u.concept
+          WHERE ${inGroups} AND (u.concept = ANY(${onPage}::text[]) OR (u.concept IS NULL AND ${wholeOnPage}))
+          GROUP BY u.concept
         ) g
         LEFT JOIN ontology_concepts c ON c.ontology_id = ${ontologyId}::uuid AND c.name = g.concept
         ORDER BY g.worst, g.concept NULLS LAST`),
     ]);
     return {
-      items: await this.findingsById(context, ids.map((r) => r.id), reader),
+      items: await this.findingsById(context, rows.map((r) => r.id), reader),
       total: totals[0]?.total ?? 0,
       page,
       pageSize,

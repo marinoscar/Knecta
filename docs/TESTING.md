@@ -1041,7 +1041,7 @@ The variables are those of the CI job **Ontology Doctor End to End** (`.github/w
 
 The other real-database specs of the Doctor are `test/ontology-doctor-*.pg.integration.spec.ts` and run the same way, with `'ontology-doctor.*\.pg'` as the pattern.
 
-**Scale.** To record how the Doctor behaves on a large ontology, seed the 3,000-concept ontology with [the scale script](#the-scale-script) (`--seed`). Create the ontology first and wait for the API's log line `Business seed (initial) of ontology <id>` before you run `--seed`: the seed of a new ontology runs in the background and would otherwise meet the replacement.
+**Scale.** To record how the Doctor behaves on a large ontology, seed the 3,000-concept ontology with [the scale script](#the-scale-script) (`--seed`). Create the ontology first and wait for the API's log line `Business seed (initial) of ontology <id>` before you run `--seed`: the seed of a new ontology runs in the background and would otherwise meet the replacement. The targets and the last measured values are in [specs/ONTOLOGY-DOCTOR.md](specs/ONTOLOGY-DOCTOR.md#17-scale).
 
 ## Test Configuration
 

@@ -365,6 +365,8 @@ In the answer of `GET /doctor`, `previousFailure` is `{ runId, tier, errorCode, 
 
 `GET /doctor` returns `nextRunAt`, the earlier of `nextQuickAt` and `nextFullAt` of the schedule. Each is the next time of its schedule, or the next tick when the check-up is due now, or `null` when it is not scheduled (Doctor, schedule or switch off, ontology not `ready`, benchmark ontology). `emailAvailable` says whether the email channel of the deployment is enabled; when it is `false`, `emailEnabled` is stored and has no effect (section 11.3).
 
+`GET .../findings` answers `{ items, total, page, pageSize, counts, groups }`. `groups` holds only the concepts that the `items` of the page belong to (`concept: null` for the whole ontology), in the order of their worst finding. Each `count` covers all pages under the `severity`, `layer` and `acknowledged` filters (section 17 has the sizes).
+
 `startedBy` of a run is the person who started it (`{ id, name }`), or `{ id: null, name: "Schedule" }` for a scheduled run. It is `null` for another automatic run (`trigger` says which) and once the person was deleted.
 
 | Error | Status | When |
@@ -431,6 +433,24 @@ A new finding field, evidence key, reason, note or parameter is not exported unt
 - A statement that is running when a run stops is left behind; its result is not used.
 - A stage that does not watch the abort signal is left behind after a cancel or timeout; it can no longer write.
 - The Data Agent's source changes guard follows the latest completed run, so it keeps refusing an element that was fixed until the next check-up. A finding kept from a full examination counts with the time of the quick check-up that kept it, not with its own: data that was corrected without a model change is refused until the next full examination.
+
+## 17. Scale
+
+Measured on 2026-12-23 (OD.20, #588) on the generated ontology of 3,000 concepts (`scripts/ontology-scale-check.mjs --seed`): 2,320 concept mappings, 330 datasets with 2,450 fields, 329 relationships, 330 metrics and 200 verified queries, with PostgreSQL, Neo4j and the API on one machine with 4 cores.
+
+| What | Target | Measured |
+|------|--------|----------|
+| Build of the dependency index | under 2 s | 257 ms the first time, 141 to 173 ms after that |
+| Quick check-up without the catalog reads (checks and storage) | under 10 s | 1.1 to 1.2 s |
+| A findings page | under 300 KB | table below; 11 to 42 ms once warm |
+
+| Case | Listed findings | Page of 50 | Page of 100 |
+|------|-----------------|------------|-------------|
+| A. The source matches the model | 0 | 0.2 KB | 0.2 KB |
+| B. 100 tables removed, a column renamed in 100 more | 200 | 139.0 KB | 275.5 KB |
+| C. The model lost its datasets, so every concept mapping is broken | 2,315 | 39.9 KB | 79.7 KB |
+
+A page returns only the `groups` of the concepts its own findings belong to, so its size does not depend on the size of the ontology or of the run. The web merges the groups of the pages it has read. Returning every group of the run made the largest page 320.3 KB. A page is still larger when its findings touch many elements: in case B a finding takes up to 3.5 KB, and 100 findings belong to 740 concepts.
 
 ## Web
 

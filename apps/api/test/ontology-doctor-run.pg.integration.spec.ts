@@ -565,13 +565,30 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
         const listed = await findings(runId, `?concept=${encodeURIComponent(group.concept)}`);
         expect({ concept: group.concept, total: listed.total }).toEqual({ concept: group.concept, total: group.count });
         for (const f of listed.items) expect(f.concepts).toContain(group.concept);
-        // The concept filter narrows the list, not the groups
-        expect(listed.groups).toEqual(page.groups);
+        // The concept filter narrows the list, so the groups shown, but never what a group counts
+        const concepts = new Set(listed.items.flatMap((f: any) => f.concepts));
+        expect(listed.groups).toEqual(page.groups.filter((g: any) => concepts.has(g.concept)));
       }
       const ontology = await findings(runId, '?concept=~whole');
       expect(ontology.items.map((f: any) => f.code).sort()).toEqual(['new_table', 'ontology_out_of_date']);
       expect((await findings(runId, '?severity=info')).groups).toEqual([{ concept: null, domain: null, count: 1 }]);
       expect((await findings(runId, '?concept=NoSuchConcept')).total).toBe(0);
+    });
+
+    it('gives a page only the groups of its own findings, with the counts and the order of the whole list', async () => {
+      const full = (await findings(runId)).groups;
+      const seen = new Map<string | null, any>();
+      for (let page = 1; page <= all.length; page++) {
+        const { items, groups } = await findings(runId, `?pageSize=1&page=${page}`);
+        const concepts = new Set(items.flatMap((f: any) => (f.concepts.length > 0 ? f.concepts : [null])));
+        expect(groups).toHaveLength(concepts.size);
+        expect(groups).toEqual(full.filter((g: any) => concepts.has(g.concept)));
+        for (const g of groups) seen.set(g.concept, g);
+      }
+      // Something is left out of a page, and nothing is lost over all of them
+      expect((await findings(runId, '?pageSize=1')).groups.length).toBeLessThan(full.length);
+      expect(new Set(seen.values())).toEqual(new Set(full));
+      expect((await findings(runId, `?pageSize=1&page=${all.length + 1}`)).groups).toEqual([]);
     });
 
     it('gives the domain of a concept', async () => {
