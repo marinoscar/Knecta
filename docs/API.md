@@ -2430,6 +2430,11 @@ The name check is made here only, against existing models. There is no database 
 
 `GET /semantic-models/runs/:runId` also returns `contextParts` (`[{ kind: text|file, title, text }]`, or `null` when the run stored none). The creation answer and the run lists do not.
 
+`GET /semantic-models/runs/:runId`, `GET /semantic-models/runs` and `GET /semantic-models/:id/runs` (`semantic_models:read`) add to each run:
+
+- `sources: [{ key, connectionId, connectionName, dbType, databaseName }]`, one per connection and database, in the order of the run's tables; derived like `selection` for an older run. `key` is that of the source of the run's model that reads it, `null` when the run has no model or the model has no such source; two databases read through one source share its key. `connectionName` and `dbType` are `null` when the connection was deleted. Names only, as in the `sources` of a model.
+- `contextSummary: { parts, files, characters }`: counts, never the text. `files` are the parts that are files; `characters` is the length of the joined text the AI read. All are 0 for a run without a context. `parts` and `files` are `null` when the run recorded its context as one text only (a regeneration, or a run from before #642).
+
 | Status and code | When |
 |---|---|
 | 400 | Invalid body; `selection` together with the older fields; data import not `ready` or its connection not selected |

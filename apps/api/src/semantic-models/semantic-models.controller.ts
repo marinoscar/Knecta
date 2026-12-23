@@ -65,6 +65,12 @@ const MODEL_SOURCES_SCHEMA = {
   },
 };
 
+/** What the reads of runs add to the stored run. */
+const RUN_SUMMARY_DESCRIPTION =
+  'Each run carries `sources` ([{ key, connectionId, connectionName, dbType, databaseName }], in the order of its tables; `key` is that of ' +
+  'the source of its model, null without one; `connectionName` and `dbType` are null when the connection was deleted) and `contextSummary` ' +
+  '({ parts, files, characters }: counts, never the text; `parts` and `files` are null when the run recorded its context as one text only).';
+
 @ApiTags('Semantic Models')
 @Controller('semantic-models')
 export class SemanticModelsController {
@@ -143,7 +149,8 @@ export class SemanticModelsController {
     summary: 'Get semantic model run by ID',
     description:
       'The run with its generation context, as one text in `instructions` and as `contextParts` ([{ kind: text|file, title, text }], ' +
-      'null when the run stored none). The lists of runs leave `contextParts` out.',
+      'null when the run stored none). The lists of runs leave `contextParts` out. ' +
+      RUN_SUMMARY_DESCRIPTION,
   })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Run found' })
@@ -189,7 +196,7 @@ export class SemanticModelsController {
 
   @Get('runs')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
-  @ApiOperation({ summary: 'List all runs' })
+  @ApiOperation({ summary: 'List all runs', description: RUN_SUMMARY_DESCRIPTION })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiQuery({ name: 'status', required: false, type: String })
@@ -428,7 +435,7 @@ export class SemanticModelsController {
 
   @Get(':id/runs')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
-  @ApiOperation({ summary: 'List runs for a semantic model' })
+  @ApiOperation({ summary: 'List runs for a semantic model', description: RUN_SUMMARY_DESCRIPTION })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'List of runs' })
   @ApiResponse({ status: 404, description: 'Model not found' })

@@ -88,7 +88,7 @@ export function selectionNames(connectionId: string) {
   return { selection: { array_contains: [{ connectionId: connectionId.toLowerCase() }] } };
 }
 
-interface StoredRun {
+export interface StoredRun {
   selection?: unknown;
   connectionId: string | null;
   databaseName: string | null;
@@ -104,6 +104,16 @@ export function selectionOfRun(run: StoredRun): TableReference[] {
     databaseName: run.databaseName ?? '',
     selectedTables: run.selectedTables ?? [],
   });
+}
+
+/**
+ * The connections and databases a stored run reads, in the order its tables
+ * name them. A run that recorded no table names those of its deprecated columns.
+ */
+export function sourcesOfRun(run: StoredRun): SourcePair[] {
+  const sources = sourcesOfSelection(selectionOfRun(run)).map((s) => ({ ...s, databaseName: s.databaseName || null }));
+  if (sources.length > 0 || !run.connectionId) return sources;
+  return [{ connectionId: run.connectionId, databaseName: run.databaseName || null }];
 }
 
 /** A schema a run read; `connectionId` is null for an old run whose connection is gone. */

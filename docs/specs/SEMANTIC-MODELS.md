@@ -522,7 +522,7 @@ A `failed` pair is stored `rejected`, outside the model, with its proposal. A `p
 
 ### Events, progress and report
 
-- Stream event `relationship_checked` `{ relationship }`, for every checked relationship of a run over several sources, inside a source too: `{ fromDataset, fromColumns, toDataset, toColumns, crossSource, outcome, reasonCode?, engine: "duckdb"|"warehouse", sampledKeys?, matchRate? }`. The run's `progress.relationships` lists the same entries.
+- Stream event `relationship_checked` `{ relationship }`, for every checked relationship of a run over several sources, inside a source too: `{ fromDataset, fromColumns, toDataset, toColumns, crossSource, outcome, reasonCode?, engine: "duckdb"|"warehouse", sampledKeys?, matchedKeys?, matchRate? }`. `matchRate` is the share of the distinct keys that were found (`containment.ratio` inside a source), absent when it was not measured; `sampledKeys` and `matchedKeys` are only for a relationship between sources. The run's `progress.relationships` lists the same entries.
 - `report.relationships.crossSource`: `{ candidates, fromCode, fromContext, modelProposed, dropped, overLimit, excluded[], rejected[], selectionFailed, checks, reasons }`. `report.relationships.kept` and `rejected` include these relationships; `checks` and `reasons` beside `crossSource` do not.
 - The phase is `partial` when the model call failed or a statement could not run.
 
@@ -902,6 +902,19 @@ GET /api/semantic-models/runs/:runId
 ```
 
 Every run response carries `selection` (derived for runs that stored none) and `description`.
+
+**Sources and context size (#646).** This route and both run lists add two fields:
+
+```json
+"sources": [
+  { "key": null, "connectionId": "uuid", "connectionName": "Sales", "dbType": "postgresql", "databaseName": "shop" }
+],
+"contextSummary": { "parts": 2, "files": 1, "characters": 18240 }
+```
+
+- `sources` (`sources/run-source-views.ts`): one per connection and database, in the order of the run's tables. `key` is that of the source of the run's model, `null` without a model or a matching source. `connectionName` and `dbType` are `null` for a deleted connection. Names only, under `semantic_models:read` like the `sources` of a model.
+- `contextSummary` (`context/run-context-summary.ts`): counts, never the text. Zeros without a context. `parts` and `files` are `null` for a run that recorded one text only (a regeneration, or a run from before #642). The lists count the parts in the database and do not read them.
+- A list reads the connections of all its runs with one query, and the sources of their models with one more.
 
 This route also returns the context, as one text in `instructions` and as `contextParts` (`[{ kind: text|file, title, text }]`, `null` when the run stored none). The run lists and the creation answer leave `contextParts` out.
 
