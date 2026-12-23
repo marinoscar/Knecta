@@ -37,3 +37,8 @@ export const doctorFindingsQuerySchema = z.object({
 });
 export class DoctorFindingsQueryDto extends createZodDto(doctorFindingsQuerySchema) {}
 export type DoctorFindingsQuery = z.infer<typeof doctorFindingsQuerySchema>;
+
+export const DOCTOR_EXPORT_FORMATS = ['json', 'md'] as const;
+export type DoctorExportFormat = (typeof DOCTOR_EXPORT_FORMATS)[number];
+export const doctorExportQuerySchema = z.object({ format: z.enum(DOCTOR_EXPORT_FORMATS).default('json') });
+export class DoctorExportQueryDto extends createZodDto(doctorExportQuerySchema) {}

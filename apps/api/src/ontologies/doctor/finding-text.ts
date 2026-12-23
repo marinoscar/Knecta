@@ -1,0 +1,534 @@
+/**
+ * The sentences of a diagnosis (OD.12, #580): a title and one sentence per
+ * finding code, what the finding affects, the treatment, the verdict and the
+ * layer notes. The server copy of the web's `findingText.ts`, so that the
+ * Markdown export and the page read the same: change both together.
+ *
+ * Pure functions of codes, names and counts. Of the evidence only the keys
+ * named here are read, and `doctor-export.ts` passes a finding that its
+ * allow-list has already reduced.
+ */
+import type { Affects, DoctorEvidence, DoctorFinding, DoctorFindingCode, DoctorLayer, DoctorSubject, TreatmentAction, TreatmentOption } from './doctor.types';
+import { DOCTOR_SEVERITIES, type DoctorCounts, type DoctorVerdict } from './verdict';
+
+export interface FindingText {
+  title: string;
+  sentence: string;
+}
+
+/** What each `affects` list must hold; a verified query has only an id. */
+type AffectsInput = { [K in keyof Affects]: readonly { key: string; name?: string }[] };
+
+/** What the text functions read of a finding. */
+export type FindingTextInput = Pick<DoctorFinding, 'code' | 'severity' | 'subject' | 'evidence' | 'concepts'> & { affects: AffectsInput };
+
+// ---------------------------------------------------------------- words
+
+const num = (n: number) => n.toLocaleString('en-US');
+
+export const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
+
+const MAX_NAMES = 3;
+
+/** "a", "a and b", "a, b and c", "a, b, c and 4 more". `total` when `names` is only the first of them. */
+export function joinNames(names: string[], total = names.length): string {
+  if (total > MAX_NAMES || total > names.length) {
+    const shown = names.slice(0, MAX_NAMES);
+    return `${shown.join(', ')} and ${num(total - shown.length)} more`;
+  }
+  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+/** "graph_check_skipped" → "Graph check skipped". */
+function words(code: string): string {
+  const w = code.replace(/[_-]+/g, ' ').trim();
+  return w.charAt(0).toUpperCase() + w.slice(1);
+}
+
+const isCode = (s: unknown): s is string => typeof s === 'string' && /^[a-z][a-z0-9_]*$/.test(s);
+
+function evidenceNumber(e: DoctorEvidence, ...keys: string[]): number | null {
+  for (const k of keys) if (typeof e[k] === 'number' && Number.isFinite(e[k])) return e[k] as number;
+  return null;
+}
+
+function evidenceText(e: DoctorEvidence, ...keys: string[]): string | null {
+  for (const k of keys) if (typeof e[k] === 'string' && e[k] !== '') return e[k] as string;
+  return null;
+}
+
+function evidenceNames(e: DoctorEvidence, ...keys: string[]): string[] {
+  for (const k of keys) {
+    const v = e[k];
+    if (Array.isArray(v)) return v.filter((x): x is string => typeof x === 'string');
+    if (typeof v === 'string' && v !== '') return [v];
+  }
+  return [];
+}
+
+/** A param of a treatment as a list. */
+function paramList(option: TreatmentOption, key: string): string[] {
+  const v = option.params[key];
+  return Array.isArray(v) ? v : v ? [v] : [];
+}
+
+const paramText = (option: TreatmentOption, key: string): string | null => paramList(option, key)[0] ?? null;
+
+// ---------------------------------------------------------------- names
+
+export const LAYER_LABEL: Record<DoctorLayer, string> = {
+  warehouse: 'Source warehouse',
+  semantic_model: 'Semantic model',
+  business_ontology: 'Business ontology',
+  verified_queries: 'Verified queries',
+};
+
+const KIND_LABEL: Record<DoctorSubject['kind'], string> = {
+  table: 'Table',
+  column: 'Column',
+  dataset: 'Dataset',
+  field: 'Field',
+  relationship: 'Relationship',
+  metric: 'Metric',
+  concept: 'Concept',
+  verified_query: 'Verified query',
+  ontology: 'Ontology',
+};
+
+/** The metric's own name: `dataset::name` is the key of one declared on a dataset. */
+const metricName = (key: string) => key.split('::').pop() ?? key;
+
+/** The subject as a reader names it. A verified query has only an id, so it is described. */
+function subjectName(s: DoctorSubject): string {
+  if (s.kind === 'metric') return metricName(s.key);
+  if (s.kind === 'verified_query') return 'A verified query';
+  if (s.kind === 'ontology') return 'The ontology';
+  if (s.kind === 'table') return s.source ?? s.key;
+  return s.key;
+}
+
+// ---------------------------------------------------------------- reasons
+
+const REASONS: Record<string, string> = {
+  permission_denied: 'Permission was denied for the Knecta warehouse role.',
+  discovery_failed: 'Reading the list of columns failed.',
+  timeout: 'The warehouse did not answer in time.',
+  check_failed: 'The check itself did not finish.',
+  connection_failed: 'The connection was refused or its settings are wrong.',
+  time_limit: 'The time limit of the examination was reached.',
+  over_limit: 'There are more of them than one examination checks.',
+  query_failed: 'A query on the warehouse failed.',
+  unsupported_engine: 'This check does not run on this type of database.',
+  no_rows: 'The table has no rows.',
+  join_empty: 'Joining the two tables returns no rows.',
+  target_not_unique: 'The target columns are not unique, so the join can repeat rows.',
+  low_containment: 'Fewer than half of the source keys are found in the target.',
+  no_better_than_chance: 'It matches no better than an unrelated column of the same type.',
+  no_decoy_columns: 'The target has no other column of the same type to compare against.',
+  dense_integer_keys: 'Both sides are small runs of whole numbers, so a match proves nothing.',
+  dry_run_failed: 'The dry run on the warehouse failed.',
+  returns_null: 'The dry run returned nothing.',
+  skipped: 'The dry run was skipped.',
+  transient: 'The warehouse was not available.',
+  stats_failed: 'Counting its values failed.',
+  values_failed: 'Reading its values failed.',
+  unknown_dataset: 'It names a dataset that is not in the model.',
+  unknown_field: 'It names a field that is not in the model.',
+  column_missing: 'A column it names does not exist.',
+  parse_error: 'Its expression cannot be read.',
+};
+
+/** The reason code of the evidence as a sentence, with a leading space; '' without one. */
+function reason(e: DoctorEvidence): string {
+  // `parse_error: <detail>`: the detail can quote the formula, so only the code is read.
+  const code = evidenceText(e, 'reason', 'reasonCode', 'errorCode')?.split(':')[0].trim();
+  if (!isCode(code)) return '';
+  return ` ${REASONS[code] ?? `Reason: ${words(code).toLowerCase()}.`}`;
+}
+
+// ---------------------------------------------------------------- one function per code
+
+const concept = (f: FindingTextInput) => f.concepts[0] ?? null;
+
+function missingSentence(e: DoctorEvidence): string {
+  const datasets = evidenceNames(e, 'missingDatasets', 'datasets');
+  const fields = evidenceNames(e, 'missingFields', 'fields');
+  const parts = [
+    datasets.length > 0 ? `${datasets.length === 1 ? 'the dataset' : 'the datasets'} ${joinNames(datasets)}` : null,
+    fields.length > 0 ? `${fields.length === 1 ? 'the field' : 'the fields'} ${joinNames(fields)}` : null,
+  ].filter((p): p is string => p !== null);
+  const what = parts.length > 0 ? parts.join(' and ') : 'a dataset or field';
+  return `Its data mapping names ${what}, which the semantic model no longer has.`;
+}
+
+/** The names a formula needs and does not find. */
+const missingNames = (e: DoctorEvidence, fallback: string) => {
+  const names = evidenceNames(e, 'missing');
+  return names.length > 0 ? joinNames(names, evidenceNumber(e, 'count') ?? names.length) : `${fallback} that does not exist`;
+};
+
+/** One entry per code of `FINDING_CATALOGUE`: a missing one fails typecheck. */
+export const FINDING_TEXT: Readonly<Record<DoctorFindingCode, (f: FindingTextInput) => FindingText>> = {
+  table_removed: (f) => {
+    const name = subjectName(f.subject);
+    const c = concept(f);
+    const effect = c
+      ? `The concept ${c} has no data behind it, so the Data Agent cannot answer questions about it.`
+      : 'Nothing that uses this table can be answered.';
+    return f.evidence.existenceConfirmed === false
+      ? { title: `Table ${name} is not visible`, sentence: `It was removed, or Knecta lost access to it: the warehouse does not say which. ${effect}` }
+      : { title: `Table ${name} was removed`, sentence: `The warehouse no longer has it. ${effect}` };
+  },
+  column_removed: (f) => {
+    const candidates = evidenceNames(f.evidence, 'renameCandidates');
+    const rename =
+      candidates.length === 1
+        ? ` The same table has a column of a matching type that the model does not use, ${candidates[0]}: likely a rename.`
+        : candidates.length > 1
+          ? ` The same table has columns of a matching type that the model does not use: ${joinNames(candidates)}. One of them may be the new name.`
+          : '';
+    return { title: `Column ${f.subject.key} no longer exists`, sentence: `The model uses it and the warehouse no longer has it.${rename}` };
+  },
+  column_type_changed: (f) => {
+    const from = evidenceText(f.evidence, 'storedType');
+    const to = evidenceText(f.evidence, 'liveType');
+    const sentence =
+      f.severity === 'info'
+        ? 'The new type holds everything the old one held. Nothing is broken.'
+        : f.severity === 'breaking'
+          ? 'Metrics and filters that use this column can fail on the warehouse.'
+          : 'Knecta cannot tell whether the two types behave the same, so what uses this column needs a look.';
+    return { title: `Column ${f.subject.key} changed${from && to ? ` from ${from} to ${to}` : ' its type'}`, sentence };
+  },
+  table_unreadable: (f) => {
+    const hidden = evidenceNames(f.evidence, 'hiddenColumns');
+    if (f.evidence.partial === true) {
+      const count = evidenceNumber(f.evidence, 'count') ?? Math.max(hidden.length, 1);
+      return {
+        title: `${plural(count, 'column')} of table ${subjectName(f.subject)} could not be read${hidden.length > 0 ? `: ${joinNames(hidden, count)}` : ''}`,
+        sentence: `${reason(f.evidence).trim() || 'Reading the table failed.'} What depends on ${count === 1 ? 'it' : 'them'} was not checked, so it is not reported as healthy.`,
+      };
+    }
+    return {
+      title: `Table ${subjectName(f.subject)} could not be read`,
+      sentence: `${reason(f.evidence).trim() || 'Reading its columns failed.'} Nothing that depends on it was checked, so it is not reported as healthy.`,
+    };
+  },
+  catalog_unsupported_engine: () => ({
+    title: 'This type of database cannot be examined',
+    sentence: 'Knecta cannot read the list of tables and columns of this type of connection, so the source was not compared with the model.',
+  }),
+  connection_unavailable: (f) => ({
+    title: 'The warehouse connection could not be opened',
+    sentence: `The source was not checked, so nothing that depends on it is reported as healthy.${reason(f.evidence)}`,
+  }),
+  new_table: (f) => {
+    const tables = evidenceNames(f.evidence, 'tables');
+    const count = evidenceNumber(f.evidence, 'count') ?? Math.max(tables.length, 1);
+    const title = `${plural(count, 'new table')} found${tables.length > 0 ? `: ${joinNames(tables, count)}` : ''}`;
+    return {
+      title,
+      sentence: `${count === 1 ? 'It is' : 'They are'} in a schema the model already uses, but not in the model. Nothing is broken.`,
+    };
+  },
+  new_column: (f) => {
+    const columns = evidenceNames(f.evidence, 'columns');
+    const count = evidenceNumber(f.evidence, 'count') ?? Math.max(columns.length, 1);
+    const dataset = f.subject.dataset ?? f.subject.key;
+    return {
+      title: `${plural(count, 'new column')} in ${dataset}${columns.length > 0 ? `: ${joinNames(columns, count)}` : ''}`,
+      sentence: `${count === 1 ? 'The table has it' : 'The table has them'} and the model does not. Nothing is broken.`,
+    };
+  },
+  model_schema_invalid: (f) => {
+    const n = evidenceNumber(f.evidence, 'count');
+    return {
+      title: 'The semantic model does not follow its specification',
+      sentence: `${n === null ? 'The check of the stored model found problems.' : `The check of the stored model found ${plural(n, 'problem')}.`} Exports and other tools may not accept it.`,
+    };
+  },
+  model_rule_broken: (f) => {
+    if (f.severity === 'inconclusive') {
+      return { title: 'The rules of the semantic model could not be checked', sentence: `The stored model could not be read as a whole, so it is not reported as healthy.${reason(f.evidence)}` };
+    }
+    const n = evidenceNumber(f.evidence, 'count') ?? 1;
+    return {
+      title: `${f.subject.kind === 'ontology' ? 'The semantic model' : `${KIND_LABEL[f.subject.kind]} ${subjectName(f.subject)}`} breaks ${n === 1 ? 'a rule' : `${num(n)} rules`} of the semantic model`,
+      sentence: 'Something in it is missing or names what the model does not have, so it cannot be used in an answer.',
+    };
+  },
+  metric_unresolved: (f) =>
+    f.severity === 'inconclusive'
+      ? { title: `The formula of metric ${subjectName(f.subject)} could not be read`, sentence: `What it uses is unknown, so it is not reported as healthy.${reason(f.evidence)}` }
+      : {
+          title: `Metric ${subjectName(f.subject)} uses something the model does not have`,
+          sentence: `Its formula names ${missingNames(f.evidence, 'a dataset or field')}, so the metric cannot be calculated.`,
+        },
+  computed_field_unresolved: (f) =>
+    f.severity === 'inconclusive'
+      ? { title: `The formula of calculated field ${f.subject.key} could not be read`, sentence: `What it uses is unknown, so it is not reported as healthy.${reason(f.evidence)}` }
+      : {
+          title: `Calculated field ${f.subject.key} uses something that does not exist`,
+          sentence: `Its formula names ${missingNames(f.evidence, 'a column')}, so queries that use the field fail.`,
+        },
+  relationship_check_failed: (f) => ({
+    title: `Relationship ${f.subject.key} failed its last proof`,
+    sentence: `Answers that join these datasets may be wrong or miss rows.${reason(f.evidence)}`,
+  }),
+  metric_check_failed: (f) => ({
+    title: `Metric ${subjectName(f.subject)} failed its last check`,
+    sentence: `Answers that use it may fail or be wrong.${reason(f.evidence)}`,
+  }),
+  ontology_not_ready: () => ({
+    title: 'The ontology was not built',
+    sentence: 'Its last build failed, so the Data Agent cannot use it.',
+  }),
+  ontology_out_of_date: () => ({
+    title: 'The ontology is older than its semantic model',
+    sentence: 'The semantic model changed after the ontology was built, so the Data Agent works from the older version.',
+  }),
+  concept_mapping_broken: (f) => ({
+    title: `Concept ${f.subject.key} points to data that is not there`,
+    sentence: missingSentence(f.evidence),
+  }),
+  projection_stale: () => ({
+    title: 'The business graph is behind the business ontology',
+    sentence: 'The last copy of the concepts to the graph did not finish, so the Data Agent may miss recent changes to them.',
+  }),
+  value_index_field_failed: (f) => ({
+    title: `The stored values of ${f.subject.key} are missing`,
+    sentence: `The Data Agent cannot match the words of a question to this field.${reason(f.evidence)}`,
+  }),
+  graph_out_of_sync: () => ({
+    title: 'The graph does not match the ontology',
+    sentence: 'The graph holds a different number of items than Knecta recorded, so the Data Agent may work from an incomplete copy.',
+  }),
+  graph_unreachable: () => ({
+    title: 'The graph could not be read',
+    sentence: 'The graph database did not answer, so the graph was not compared with the ontology.',
+  }),
+  verified_query_will_fail: (f) => {
+    const missing = [...evidenceNames(f.evidence, 'missingTables', 'tables'), ...evidenceNames(f.evidence, 'missingColumns', 'columns')];
+    return {
+      title: 'A verified query will fail',
+      sentence: `Its SQL names ${missing.length > 0 ? joinNames(missing) : 'a table or column'}, which the warehouse no longer has.`,
+    };
+  },
+  verified_query_disabled: () => ({
+    title: 'A verified query is disabled',
+    sentence: 'It failed its last validation, so the Data Agent does not use it as an example.',
+  }),
+  relationship_proof_failed: (f) => ({
+    title: `Relationship ${f.subject.key} no longer proves`,
+    sentence: `${reason(f.evidence).trim() || 'The proof on the warehouse failed.'} ${
+      f.severity === 'breaking' ? 'Answers that join these datasets come back empty.' : 'Answers that join these datasets may be wrong.'
+    }`,
+  }),
+  relationship_orphan_rows: (f) => {
+    const percent = evidenceNumber(f.evidence, 'percentage', 'percent', 'orphanPercent');
+    const rows = evidenceNumber(f.evidence, 'orphanRows', 'orphanCount', 'orphans');
+    const share =
+      percent !== null
+        ? `${percent.toLocaleString('en-US', { maximumFractionDigits: 1 })}% of the rows${rows !== null ? ` (${num(rows)})` : ''} have`
+        : rows !== null
+          ? `${plural(rows, 'row')} ${rows === 1 ? 'has' : 'have'}`
+          : 'Some rows have';
+    return { title: `Relationship ${f.subject.key} leaves rows out`, sentence: `${share} no match on the other side, so answers that join these datasets may miss them.` };
+  },
+  relationship_proof_inconclusive: (f) => ({
+    title: `Relationship ${f.subject.key} could not be proved`,
+    sentence: `The proof did not finish, so the relationship is not reported as healthy.${reason(f.evidence)}`,
+  }),
+  metric_dry_run_failed: (f) => ({
+    title: `Metric ${subjectName(f.subject)} does not run`,
+    sentence: `The warehouse refused its query, so answers that use it fail.${reason(f.evidence)}`,
+  }),
+  metric_dry_run_inconclusive: (f) => ({
+    title: `Metric ${subjectName(f.subject)} could not be tested`,
+    sentence: `Its dry run did not finish, so it is not reported as healthy.${reason(f.evidence)}`,
+  }),
+  verified_query_dry_run_failed: (f) => ({
+    title: 'A verified query does not run',
+    sentence: `The warehouse refused it in a dry run.${reason(f.evidence)}`,
+  }),
+  verified_query_dry_run_inconclusive: (f) => ({
+    title: 'A verified query could not be tested',
+    sentence: `Its dry run did not finish, so it is not reported as healthy.${reason(f.evidence)}`,
+  }),
+  examination_incomplete: (f) => {
+    const n = evidenceNumber(f.evidence, 'notChecked');
+    return {
+      title: 'The examination did not cover everything',
+      sentence: `${n === null ? 'Some items were' : `${plural(n, 'item')} ${n === 1 ? 'was' : 'were'}`} not checked, so they are not reported as healthy.${reason(f.evidence)}`,
+    };
+  },
+};
+
+/** Title and sentence of a finding. */
+export const findingText = (f: FindingTextInput): FindingText => FINDING_TEXT[f.code](f);
+
+// ---------------------------------------------------------------- affects
+
+export const AFFECTS: readonly [keyof Affects, string, string][] = [
+  ['fields', 'field', 'fields'],
+  ['relationships', 'relationship', 'relationships'],
+  ['metrics', 'metric', 'metrics'],
+  ['concepts', 'business concept', 'business concepts'],
+  ['verifiedQueries', 'verified query', 'verified queries'],
+  ['valueIndexFields', 'value index field', 'value index fields'],
+];
+
+/** "1 field, 2 metrics, 2 verified queries"; an inconclusive finding says they were not checked. */
+export function affectsText(f: Pick<FindingTextInput, 'affects' | 'severity' | 'subject'>): string {
+  const parts = AFFECTS.flatMap(([key, one, many]) => {
+    const n = f.affects[key].length;
+    return n > 0 ? [plural(n, one, many)] : [];
+  });
+  if (parts.length === 0) {
+    if (f.severity === 'info') return 'Nothing today';
+    return f.subject.kind === 'ontology' ? 'The whole ontology' : 'Nothing else';
+  }
+  return `${parts.join(', ')}${f.severity === 'inconclusive' ? ' (not checked)' : ''}`;
+}
+
+// ---------------------------------------------------------------- treatment
+
+type TreatmentText = (option: TreatmentOption, f: FindingTextInput) => string;
+
+/** "the dataset a", "the datasets a and b": a treatment names one in `one`, or all of them in `many`. */
+function named(o: TreatmentOption, one: string, many: string, fallback: string): string {
+  const names = paramList(o, many).length > 0 ? paramList(o, many) : [paramText(o, one) ?? fallback];
+  return `the ${names.length === 1 ? one : many} ${joinNames(names)}`;
+}
+
+const datasetOf = (o: TreatmentOption, f: FindingTextInput) => paramText(o, 'dataset') ?? f.subject.dataset ?? f.subject.key;
+const theDatasets = (o: TreatmentOption, f: FindingTextInput) => named(o, 'dataset', 'datasets', datasetOf(o, f));
+const theFields = (o: TreatmentOption, f: FindingTextInput) => named(o, 'field', 'fields', f.affects.fields[0]?.name ?? f.subject.field ?? f.subject.key);
+/** Reads "it" for one name and "them" for several. */
+const itOrThem = (o: TreatmentOption, many: string) => (paramList(o, many).length > 1 ? 'them' : 'it');
+
+const TREATMENT: Record<TreatmentAction, TreatmentText> = {
+  remap_field: (o, f) =>
+    `If the column was renamed, point ${theFields(o, f)} at ${paramText(o, 'toColumn') ?? 'its new column'}. It is a suggestion; you confirm it.`,
+  remove_field: (o, f) => {
+    const dependents = Number(paramText(o, 'dependents') ?? 0);
+    return `Remove ${theFields(o, f)} from the model, or change the column behind ${itOrThem(o, 'fields')}.${
+      dependents > 0 ? ` ${plural(dependents, 'element depends', 'elements depend')} on it: change ${dependents === 1 ? 'it' : 'them'} first.` : ''
+    }`;
+  },
+  remove_dataset: (o, f) => `Remove ${theDatasets(o, f)} from the model, or restore the table in the warehouse.`,
+  edit_field: (o, f) => `Correct the formula of ${theFields(o, f)}.`,
+  edit_metric: (o, f) => `Correct the formula of the metric ${metricName(paramText(o, 'metric') ?? f.subject.key)}, then check it again.`,
+  edit_model: () => 'Correct the relationship or key in the semantic model.',
+  regenerate_datasets: (o, f) => {
+    const datasets = paramList(o, 'datasets');
+    const names = datasets.length > 0 ? datasets : [datasetOf(o, f)];
+    if (f.code === 'new_column') return `Regenerate ${joinNames(names)} if the business needs questions about the new ${(evidenceNumber(f.evidence, 'count') ?? 1) === 1 ? 'column' : 'columns'}.`;
+    return `Regenerate ${names.length === 1 ? 'the dataset' : 'the datasets'} ${joinNames(names)} so the fields and what uses them are rebuilt and checked.`;
+  },
+  add_tables: (o) =>
+    paramList(o, 'tables').length === 1 ? 'Add it to the semantic model if the business needs questions about it.' : 'Add them to the semantic model if the business needs questions about them.',
+  review_relationship: () => 'Review the relationship. Keep it and accept the caveat, correct its columns, or ask the data owner about the rows.',
+  rebuild_ontology: () => 'Rebuild the ontology. Chats, preferences and business concepts are kept.',
+  open_concept_mapping: (o, f) =>
+    `Map ${paramList(o, 'concepts').length > 1 ? joinNames(paramList(o, 'concepts')) : (paramText(o, 'concept') ?? concept(f) ?? 'the concept')} to another dataset, or leave ${itOrThem(o, 'concepts')} until the data returns. The definition is kept.`,
+  edit_verified_query: () => 'Change the SQL of the verified query, or delete it.',
+  revalidate_verified_query: () => 'Validate the verified query again. Change its SQL if it still fails.',
+  refresh_value_index: () => 'Refresh the stored values.',
+  grant_read_access: (o) =>
+    `Ask the warehouse administrator to grant read access, then run the check-up again.${
+      paramText(o, 'statement')?.includes('<role>') ? ' Replace <role> in the statement with the role Knecta uses.' : ''
+    }`,
+  test_connection: () => 'Test the connection and correct its settings, then run the check-up again.',
+  open_model_validation: () => 'Open the semantic model and choose “Validate against Ossie” to see each problem.',
+  rerun_checkup: () => 'Run the check-up again.',
+  none: () => 'No treatment is needed.',
+};
+
+/** The recommended treatment, or one of its alternatives, as a sentence. */
+export function treatmentText(option: TreatmentOption, f: FindingTextInput): string {
+  if (option.action === 'none' && f.code === 'catalog_unsupported_engine') return 'Compare the tables with the model by hand. Knecta cannot do it for this type of database.';
+  if (option.action === 'none' && f.severity !== 'info') return 'No treatment is recommended yet.';
+  return TREATMENT[option.action](option, f);
+}
+
+// ---------------------------------------------------------------- verdict
+
+/** The headline and the sentence under it, from the counts and the affected concepts. */
+export function verdictText(run: { verdict: DoctorVerdict; counts: DoctorCounts; affectedConcepts: number }): FindingText {
+  const { breaking, degraded, inconclusive, info } = run.counts;
+  const affected = run.affectedConcepts > 0 ? `, ${plural(run.affectedConcepts, 'business concept')} affected` : '';
+  if (run.verdict === 'needs_treatment') {
+    return {
+      title: `${plural(breaking, 'breaking problem')} found${affected}`,
+      sentence: `Questions that depend on ${breaking === 1 ? 'it' : 'them'} will fail or be refused until ${breaking === 1 ? 'it is' : 'they are'} treated.`,
+    };
+  }
+  if (run.verdict === 'needs_attention') {
+    // The API also gives this verdict when a layer was only partly examined and has no finding.
+    if (degraded === 0 && inconclusive === 0) {
+      return { title: 'Some things could not be checked', sentence: 'No problem was found in what was examined. The rest is unknown, so the ontology is not reported as healthy.' };
+    }
+    const unknown = `${plural(inconclusive, 'check')} could not finish`;
+    if (degraded === 0) return { title: `${unknown}${affected}`, sentence: 'What was not checked is unknown, so the ontology is not reported as healthy.' };
+    return {
+      title: `${plural(degraded, 'problem')} found${affected}`,
+      sentence: `Questions still get answers, but some may be incomplete or out of date.${inconclusive > 0 ? ` ${unknown}.` : ''}`,
+    };
+  }
+  return {
+    title: 'No problems found',
+    sentence: `Everything that was examined agrees, from the source up to the business meaning.${info > 0 ? ` ${plural(info, 'finding')} for your information.` : ''}`,
+  };
+}
+
+/** "3 breaking, 1 info" of a tally; '' when it is empty. */
+export function countsText(counts: Partial<DoctorCounts>): string {
+  return DOCTOR_SEVERITIES.flatMap((s) => (counts[s] ? [`${num(counts[s])} ${s}`] : [])).join(', ');
+}
+
+// ---------------------------------------------------------------- layers
+
+const CHECKED_UNIT: Record<DoctorLayer, [string, string]> = {
+  warehouse: ['table', 'tables'],
+  semantic_model: ['element', 'elements'],
+  business_ontology: ['concept', 'concepts'],
+  verified_queries: ['active query', 'active queries'],
+};
+
+export const checkedText = (layer: DoctorLayer, checked: number) => `${plural(checked, ...CHECKED_UNIT[layer])} checked.`;
+
+/** Each note with its count, or without one (null). */
+const NOTES: Record<string, (n: number | null) => string> = {
+  schemas_not_listed: (n) =>
+    n === null ? 'Some schemas could not be listed, so new tables in them are unknown.' : `${plural(n, 'schema')} could not be listed, so new tables in ${n === 1 ? 'it' : 'them'} are unknown.`,
+  dataset_without_table: (n) => `${some(n, 'dataset')} not compared: the source is not a single table.`,
+  types_not_compared: (n) => `${some(n, 'column type')} not compared.`,
+  computed_fields_not_compared: (n) => `${some(n, 'calculated field')} not compared with the source.`,
+  ontology_building: () => 'The ontology was being built, so it was not examined.',
+  build_state_unknown: () => 'Knecta has no record of the model this ontology was built from, so it cannot tell whether it is out of date.',
+  mappings_not_checked: (n) => `${some(n, 'concept mapping')} not checked.`,
+  graph_check_skipped: () => 'The graph was not compared with the ontology.',
+  queries_catalog_unread: (n) => `${some(n, 'verified query', 'verified queries')} not checked: the tables could not be read.`,
+  queries_sql_unread: (n) => `${some(n, 'verified query', 'verified queries')} not checked: the SQL could not be read.`,
+  queries_not_compared: (n) => `${some(n, 'verified query', 'verified queries')} not compared with the source.`,
+  full_results_stale: () => 'The results of the full examination are older than the model. Run a full examination.',
+};
+
+/** "3 datasets were", "1 dataset was", "Some datasets were". */
+function some(n: number | null, one: string, many = `${one}s`): string {
+  return n === null ? `Some ${many} were` : `${plural(n, one, many)} ${n === 1 ? 'was' : 'were'}`;
+}
+
+/** The code and the count of a note, `code` or `code:<count>`; null for a code that is not listed here. */
+export function parseLayerNote(note: string): { code: string; count: number | null } | null {
+  const m = /^([a-z][a-z0-9_]*)(?::(\d+))?$/.exec(note);
+  if (!m || !Object.prototype.hasOwnProperty.call(NOTES, m[1])) return null;
+  return { code: m[1], count: m[2] === undefined ? null : Number(m[2]) };
+}
+
+/** A layer note as a sentence; '' for one that is not listed here. */
+export function layerNoteText(note: string): string {
+  const parsed = parseLayerNote(note);
+  return parsed ? NOTES[parsed.code](parsed.count) : '';
+}

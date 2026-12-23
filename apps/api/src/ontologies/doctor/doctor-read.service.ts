@@ -262,6 +262,23 @@ export class DoctorReadService {
     return { ...finding, folded, domain, resolved: { verifiedQueries, concepts } };
   }
 
+  /**
+   * A run with all of its findings, folded ones included, for the export. The
+   * reader is given no permission: a file is shared, so a treatment stays as
+   * stored, with the role placeholder, whoever downloads it.
+   */
+  async getRunWithFindings(ontologyId: string, runId: string): Promise<{ ontology: { id: string; name: string }; run: DoctorRunSummary; findings: DoctorFinding[] }> {
+    const run = await this.prisma.ontologyDoctorRun.findFirst({
+      where: { id: runId, ontologyId },
+      include: { ...RUN_INCLUDE, ontology: { select: { id: true, name: true } }, findings: true },
+    });
+    if (!run) throw new NotFoundException(`Doctor run with ID ${runId} not found`);
+    const { ontology, findings, ...row } = run;
+    const foldedCount = new Map<string, number>();
+    for (const { causedBy } of findings) if (causedBy) foldedCount.set(causedBy, (foldedCount.get(causedBy) ?? 0) + 1);
+    return { ontology, run: runView(row), findings: findings.map((f) => findingView(f, foldedCount.get(f.fingerprint) ?? 0, { permissions: [] })) };
+  }
+
   /** In the order of `ids`; an id of another run is left out. */
   private async findingsById(runId: string, ids: string[], reader: FindingReader): Promise<FindingView[]> {
     if (ids.length === 0) return [];
