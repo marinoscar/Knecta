@@ -4,7 +4,8 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent, { type UserEvent } from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
 
 vi.mock('@uiw/react-codemirror', () => ({
   default: ({ value, onChange, readOnly }: { value: string; onChange?: (v: string) => void; readOnly?: boolean }) => (
@@ -13,6 +14,7 @@ vi.mock('@uiw/react-codemirror', () => ({
 }));
 vi.mock('@codemirror/lang-yaml', () => ({ yaml: () => [] }));
 
+import { server } from '../../../../__tests__/mocks/server';
 import { render } from '../../../../__tests__/utils/test-utils';
 import { mockViewportWidth } from '../../../../__tests__/utils/viewport';
 import { ApiError } from '../../../../services/api';
@@ -66,6 +68,32 @@ const btn = (name: string) => within(dialog()).getByRole('button', { name });
 const description = () => within(dialog()).getByLabelText('Description');
 const announced = (text: RegExp) => expect(within(dialog()).getByText(text).closest('[aria-live="polite"]')).not.toBeNull();
 const written = (version: number) => ({ modelVersion: version + 1, element: { ...stored, checkStatus: 'passed' } as ModelElement });
+
+const STALE = () => new ApiError('stale', 409, 'MODEL_VERSION_STALE');
+
+/** `GET elements/e1` after someone else's change; the row carries no name, as the API answers. */
+const serveStored = (fragment: unknown, row: Record<string, unknown> = {}, modelVersion = 5) => {
+  const { name: _name, ...rest } = stored;
+  server.use(
+    http.get('*/api/semantic-models/m/elements/e1', () =>
+      HttpResponse.json({ data: { ...rest, inModel: true, evidence: {}, reasonCode: null, regeneratedProposal: null, ...row, fragment, modelVersion } }),
+    ),
+  );
+};
+
+/** Types into a stored metric, gets a 409 on Save and presses `answer`; then the page loads version 5. */
+async function staleThen(user: UserEvent, answer: 'Reload' | 'Keep my draft', over: Over = {}) {
+  const write = vi.fn().mockRejectedValueOnce(STALE()).mockImplementation(async (_f, v: number) => written(v));
+  const props = { element: stored, write, initialFragment: { name: 'total', description: 'old' }, ...over };
+  const view = render(<Harness {...props} />);
+  await user.type(description(), ' mine');
+  await user.click(btn('Save'));
+  await user.click(within(await within(dialog()).findByRole('alert')).getByRole('button', { name: answer }));
+  expect(spies.onReload).toHaveBeenCalled();
+  // What a caller does that looks the element up by its old name: the opening fragment on the new version
+  view.rerender(<Harness {...props} modelVersion={5} />);
+  return { write, view, props };
+}
 
 beforeEach(() => Object.values(spies).forEach((s) => s.mockReset()));
 
@@ -156,9 +184,10 @@ describe('ElementEditorDialog (shell)', () => {
     expect(btn('Save')).toBeEnabled();
   });
 
-  it('after a 409 reloads and keeps the draft, or takes the stored element', async () => {
+  it('after a 409 blocks Save and Check, and "Keep my draft" saves the draft over the new version', async () => {
     const user = userEvent.setup();
-    const write = vi.fn().mockRejectedValueOnce(new ApiError('stale', 409, 'MODEL_VERSION_STALE')).mockImplementation(async (_f, v: number) => written(v));
+    serveStored({ name: 'total', description: 'theirs' });
+    const write = vi.fn().mockRejectedValueOnce(STALE()).mockImplementation(async (_f, v: number) => written(v));
     const props = { element: stored, write, initialFragment: { name: 'total', description: 'old' } };
     const view = render(<Harness {...props} />);
     await user.type(description(), ' mine');
@@ -169,24 +198,139 @@ describe('ElementEditorDialog (shell)', () => {
     expect(btn('Check')).toBeDisabled();
     await user.click(within(alert).getByRole('button', { name: 'Keep my draft' }));
     expect(spies.onReload).toHaveBeenCalled();
-    view.rerender(<Harness {...props} modelVersion={5} initialFragment={{ name: 'total', description: 'theirs' }} />);
+    view.rerender(<Harness {...props} modelVersion={5} />);
     await waitFor(() => expect(within(dialog()).queryByRole('alert')).not.toBeInTheDocument());
     expect(description()).toHaveValue('old mine');
     await user.click(btn('Save'));
     await waitFor(() => expect(write).toHaveBeenLastCalledWith({ name: 'total', description: 'old mine' }, 5));
   });
 
-  it('"Reload" after a 409 replaces the draft with the stored version', async () => {
+  describe('reading the stored element again by its id', () => {
+    it('"Reload" takes the fragment the API has, not the one the caller still passes', async () => {
+      const user = userEvent.setup();
+      serveStored({ name: 'revenue', description: 'theirs' }, { key: 'revenue' });
+      const { write } = await staleThen(user, 'Reload');
+      await waitFor(() => expect(description()).toHaveValue('theirs'));
+      expect(btn('Save')).toBeDisabled();
+      await user.type(description(), '!');
+      await user.click(btn('Save'));
+      await waitFor(() => expect(write).toHaveBeenLastCalledWith({ name: 'revenue', description: 'theirs!' }, 5));
+    });
+
+    it('saves on the version of the answer, which can be newer than the page', async () => {
+      const user = userEvent.setup();
+      serveStored({ name: 'total', description: 'theirs' }, {}, 6);
+      const { write } = await staleThen(user, 'Reload');
+      await waitFor(() => expect(description()).toHaveValue('theirs'));
+      await user.type(description(), '!');
+      await user.click(btn('Save'));
+      await waitFor(() => expect(write).toHaveBeenLastCalledWith(expect.anything(), 6));
+    });
+
+    it('"Keep my draft" follows a rename made elsewhere, and says so', async () => {
+      const user = userEvent.setup();
+      serveStored({ name: 'revenue', description: 'theirs' }, { key: 'revenue' });
+      const { write } = await staleThen(user, 'Keep my draft');
+      expect(await within(dialog()).findByText(/was renamed from total to revenue in the meantime. Your draft uses the new name/)).toBeInTheDocument();
+      await user.click(btn('Save'));
+      await waitFor(() => expect(write).toHaveBeenLastCalledWith({ name: 'revenue', description: 'old mine' }, 5));
+    });
+
+    it('keeps a name the person chose, says the save renames again, and gives `beforeSave` the current element', async () => {
+      const user = userEvent.setup();
+      serveStored({ name: 'revenue', description: 'theirs' }, { key: 'revenue' });
+      const beforeSave = vi.fn().mockResolvedValue(true);
+      const write = vi.fn().mockRejectedValueOnce(STALE()).mockImplementation(async (_f, v: number) => written(v));
+      const props = { element: stored, write, beforeSave, runCheck: async () => ({ ...PASSED, check: null }), initialFragment: { name: 'total', description: '' } };
+      const view = render(<Harness {...props} />);
+      await user.click(within(dialog()).getByRole('tab', { name: 'YAML' }));
+      fireEvent.change(within(dialog()).getByTestId('code'), { target: { value: 'name: mine\ndescription: x\n' } });
+      await user.click(within(dialog()).getByRole('tab', { name: 'Form' }));
+      await user.click(btn('Save'));
+      await user.click(within(await within(dialog()).findByRole('alert')).getByRole('button', { name: 'Keep my draft' }));
+      view.rerender(<Harness {...props} modelVersion={5} />);
+      expect(await within(dialog()).findByText(/renamed from total to revenue in the meantime. Your draft names it mine, so saving renames it again/)).toBeInTheDocument();
+      await user.click(btn('Save'));
+      await waitFor(() => expect(write).toHaveBeenLastCalledWith({ name: 'mine', description: 'x' }, 5));
+      expect(beforeSave).toHaveBeenLastCalledWith(expect.anything(), 5, {
+        element: expect.objectContaining({ id: 'e1', key: 'revenue', name: 'revenue' }),
+        fragment: { name: 'revenue', description: 'theirs' },
+      });
+    });
+
+    it('follows a rename in typed YAML too, with its comments', async () => {
+      const user = userEvent.setup();
+      serveStored({ name: 'revenue', description: 'theirs' }, { key: 'revenue' });
+      const props = { element: stored, runCheck: async () => Promise.reject(STALE()), initialFragment: { name: 'total', description: 'old' } };
+      const view = render(<Harness {...props} />);
+      await user.click(within(dialog()).getByRole('tab', { name: 'YAML' }));
+      fireEvent.change(within(dialog()).getByTestId('code'), { target: { value: '# mine\nname: total # the name\ndescription: x\n' } });
+      await user.click(btn('Check'));
+      await user.click(within(await within(dialog()).findByRole('alert')).getByRole('button', { name: 'Keep my draft' }));
+      view.rerender(<Harness {...props} modelVersion={5} />);
+      await waitFor(() => expect(within(dialog()).getByTestId('code')).toHaveValue('# mine\nname: "revenue" # the name\ndescription: x\n'));
+    });
+
+    it('shows the status and check of the row it read', async () => {
+      const user = userEvent.setup();
+      serveStored({ name: 'total', description: 'theirs' }, { reviewStatus: 'accepted', checkStatus: 'passed' });
+      await staleThen(user, 'Reload', { runCheck: async () => PASSED });
+      expect(await within(dialog()).findByText('Accepted')).toBeInTheDocument();
+      expect(within(dialog()).getByText('Check passed')).toBeInTheDocument();
+      // Accepted already and unchanged: a passed check has nothing left to accept
+      await user.click(btn('Check'));
+      await waitFor(() => expect(btn('Check')).toBeEnabled());
+      expect(btn('Save and accept')).toBeDisabled();
+      expect(btn('Save and accept')).toHaveAccessibleDescription(/already accepted, and nothing changed/);
+    });
+
+    it.each([
+      ['rejected', { reviewStatus: 'rejected', inModel: false }, /total was rejected, so it is no longer in the model/],
+      ['out of the model', { inModel: false }, /total is no longer in the model/],
+    ])('blocks saving when the element is %s, and keeps the draft on screen', async (_name, row, message) => {
+      const user = userEvent.setup();
+      serveStored({ name: 'total', description: 'old' }, row);
+      const { write } = await staleThen(user, 'Keep my draft');
+      await waitFor(() => expect(within(dialog()).getByRole('alert')).toHaveTextContent(message));
+      expect(description()).toHaveValue('old mine');
+      for (const name of ['Save', 'Check', 'Save and accept']) expect(btn(name)).toBeDisabled();
+      expect(btn('Save and accept')).toHaveAccessibleDescription(/no longer in the model, so it cannot be saved/);
+      expect(write).toHaveBeenCalledTimes(1);
+    });
+
+    it('blocks saving when the element was deleted (404)', async () => {
+      const user = userEvent.setup();
+      server.use(http.get('*/api/semantic-models/m/elements/e1', () => HttpResponse.json({ message: 'not found' }, { status: 404 })));
+      await staleThen(user, 'Reload');
+      await waitFor(() => expect(within(dialog()).getByRole('alert')).toHaveTextContent('total is no longer in the model'));
+      expect(description()).toHaveValue('old mine');
+      expect(btn('Save')).toBeDisabled();
+    });
+
+    it('stays blocked with the draft when the element cannot be read, and can try again', async () => {
+      const user = userEvent.setup();
+      server.use(http.get('*/api/semantic-models/m/elements/e1', () => HttpResponse.json({ message: 'Down for a moment' }, { status: 500 })));
+      await staleThen(user, 'Reload');
+      expect(await within(dialog()).findByText(/could not be read, so nothing was loaded. Down for a moment/)).toBeInTheDocument();
+      expect(description()).toHaveValue('old mine');
+      expect(btn('Save')).toBeDisabled();
+      serveStored({ name: 'total', description: 'theirs' });
+      await user.click(btn('Reload'));
+      await waitFor(() => expect(description()).toHaveValue('theirs'));
+      expect(within(dialog()).queryByRole('alert')).not.toBeInTheDocument();
+    });
+  });
+
+  it('links the reason to a disabled "Save and accept"', async () => {
     const user = userEvent.setup();
-    const write = vi.fn().mockRejectedValue(new ApiError('stale', 409, 'MODEL_VERSION_STALE'));
-    const props = { element: stored, write, initialFragment: { name: 'total', description: 'old' } };
-    const view = render(<Harness {...props} />);
-    await user.type(description(), ' mine');
-    await user.click(btn('Save'));
-    await user.click(within(await within(dialog()).findByRole('alert')).getByRole('button', { name: 'Reload' }));
-    view.rerender(<Harness {...props} modelVersion={5} initialFragment={{ name: 'total', description: 'theirs' }} />);
-    await waitFor(() => expect(description()).toHaveValue('theirs'));
-    expect(btn('Save')).toBeDisabled();
+    const runCheck = vi.fn().mockResolvedValueOnce({ ...PASSED, check: { status: 'failed', reasonCode: null, evidence: {} } }).mockResolvedValue(PASSED);
+    render(<Harness runCheck={runCheck} />);
+    expect(btn('Save and accept')).toHaveAccessibleDescription(/Not checked yet/);
+    await user.click(btn('Check'));
+    await waitFor(() => expect(btn('Save and accept')).toHaveAccessibleDescription('Can be saved, cannot be accepted until the check passes.'));
+    await user.click(btn('Check'));
+    await waitFor(() => expect(btn('Save and accept')).toBeEnabled());
+    expect(btn('Save and accept')).not.toHaveAttribute('aria-describedby');
   });
 
   it('a stale check of a new element offers Reload only, and keeps the draft', async () => {

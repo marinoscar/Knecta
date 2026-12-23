@@ -424,6 +424,26 @@ describe('RelationshipEditor, an existing relationship', () => {
     expect(within(dialog()).queryByRole('region', { name: 'Check result' })).not.toBeInTheDocument();
   });
 
+  it('goes on under the name someone else gave it: title, free names and PUT', async () => {
+    const theirs = { ...DOCUMENT.semantic_model[0].relationships[0], name: 'returns_by_store' };
+    const { summary: _summary, name: _name, ...row } = rel({ key: 'returns_by_store', reviewStatus: 'accepted', inModel: true });
+    server.use(http.get('*/api/semantic-models/m/elements/r-9', () => HttpResponse.json({ data: { ...row, fragment: theirs, regeneratedProposal: null, modelVersion: 12 } })));
+    answers.write = () => HttpResponse.json({ code: 'MODEL_VERSION_STALE', message: 'stale' }, { status: 409 });
+    const { user, view, props } = open(existing());
+    await user.type(input(/Description/), 'mine');
+    await user.click(btn('Save'));
+    await user.click(within(await within(dialog()).findByRole('alert')).getByRole('button', { name: 'Keep my draft' }));
+    const document = { ...DOCUMENT, semantic_model: [{ ...DOCUMENT.semantic_model[0], relationships: [theirs] }] };
+    view.rerender(<RelationshipEditor {...props} document={document} modelVersion={12} />);
+    expect(await screen.findByRole('dialog', { name: 'Edit returns_by_store' })).toBeInTheDocument();
+    expect(input(/Name/)).toHaveValue('returns_by_store');
+    expect(input(/Description/)).toHaveValue('mine');
+    expect(within(dialog()).getByText('Accepted')).toBeInTheDocument();
+    sent = [];
+    await user.click(btn('Save'));
+    await waitFor(() => expect(sent[0]).toMatchObject({ method: 'PUT', path: 'elements/r-9', ifMatch: '"12"', body: { fragment: { name: 'returns_by_store' } } }));
+  });
+
   it('is read-only without semantic_models:write', async () => {
     const { user } = open({ ...existing(), canWrite: false });
     expect(screen.getByRole('dialog', { name: 'returns_to_stores' })).toBeInTheDocument();
