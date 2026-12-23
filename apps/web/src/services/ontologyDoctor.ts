@@ -49,6 +49,8 @@ export const DOCTOR_FINDING_CODES = [
   'computed_field_unresolved',
   'relationship_check_failed',
   'metric_check_failed',
+  'relationship_check_inconclusive',
+  'metric_check_inconclusive',
   'ontology_not_ready',
   'ontology_out_of_date',
   'concept_mapping_broken',

@@ -139,6 +139,8 @@ const REASONS: Record<string, string> = {
   dense_integer_keys: 'Both sides are small runs of whole numbers, so a match proves nothing.',
   dry_run_failed: 'The dry run on the warehouse failed.',
   dry_run_error: 'The dry run did not finish.',
+  dry_run_disabled: 'The dry run is switched off in the settings.',
+  dry_run_unavailable: 'No warehouse connection was available for the dry run.',
   dry_run_not_built: 'No test query could be built for it from the model.',
   returns_null: 'The dry run returned nothing.',
   skipped: 'The dry run was skipped.',
@@ -296,6 +298,14 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
     title: `Metric ${subjectName(f.subject)} failed its last check`,
     sentence: `Answers that use it may fail or be wrong.${reason(f.evidence)}`,
   }),
+  relationship_check_inconclusive: (f) => ({
+    title: `Relationship ${f.subject.key} could not be proved`,
+    sentence: `Its last check ended without a result, so it is not reported as healthy.${reason(f.evidence)}`,
+  }),
+  metric_check_inconclusive: (f) => ({
+    title: `Metric ${subjectName(f.subject)} could not be checked`,
+    sentence: `Its last check ended without a result, so it is not reported as healthy.${reason(f.evidence)}`,
+  }),
   ontology_not_ready: () => ({
     title: 'The ontology was not built',
     sentence: 'Its last build failed, so the Data Agent cannot use it.',
@@ -441,7 +451,10 @@ const TREATMENT: Record<TreatmentAction, TreatmentText> = {
   },
   remove_dataset: (o, f) => `Remove ${theDatasets(o, f)} from the model, or restore the table in the warehouse.`,
   edit_field: (o, f) => `Correct the formula of ${theFields(o, f)}.`,
-  edit_metric: (o, f) => `Correct the formula of the metric ${metricName(paramText(o, 'metric') ?? f.subject.key)}, then check it again.`,
+  edit_metric: (o, f) =>
+    f.code === 'metric_check_inconclusive'
+      ? 'Open the metric and check it again, or correct its formula.'
+      : `Correct the formula of the metric ${metricName(paramText(o, 'metric') ?? f.subject.key)}, then check it again.`,
   edit_model: () => 'Correct the relationship or key in the semantic model.',
   regenerate_datasets: (o, f) => {
     const datasets = paramList(o, 'datasets');
@@ -451,7 +464,10 @@ const TREATMENT: Record<TreatmentAction, TreatmentText> = {
   },
   add_tables: (o) =>
     paramList(o, 'tables').length === 1 ? 'Add it to the semantic model if the business needs questions about it.' : 'Add them to the semantic model if the business needs questions about them.',
-  review_relationship: () => 'Review the relationship. Keep it and accept the caveat, correct its columns, or ask the data owner about the rows.',
+  review_relationship: (_, f) =>
+    f.code === 'relationship_check_inconclusive'
+      ? 'Review the relationship: run its proof again, or keep it if you know the join is right.'
+      : 'Review the relationship. Keep it and accept the caveat, correct its columns, or ask the data owner about the rows.',
   rebuild_ontology: () => 'Rebuild the ontology. Chats, preferences and business concepts are kept.',
   open_concept_mapping: (o, f) =>
     `Map ${paramList(o, 'concepts').length > 1 ? joinNames(paramList(o, 'concepts')) : (paramText(o, 'concept') ?? concept(f) ?? 'the concept')} to another dataset, or leave ${itOrThem(o, 'concepts')} until the data returns. The definition is kept.`,
@@ -552,6 +568,11 @@ const NOTES: Record<string, (n: number | null) => string> = {
   queries_sql_unread: (n) => `${some(n, 'verified query', 'verified queries')} not checked: the SQL could not be read.`,
   queries_not_compared: (n) => `${some(n, 'verified query', 'verified queries')} not compared with the source.`,
   full_results_stale: () => 'The results of the full examination are older than the model. Run a full examination.',
+  // Informative: the layer stays without problems.
+  stored_checks_not_run: (n) =>
+    n === 1
+      ? '1 relationship or metric has never been checked. A full examination tests it.'
+      : `${n === null ? 'Some' : num(n)} relationships and metrics have never been checked. A full examination tests them.`,
 };
 
 /** "3 datasets were", "1 dataset was", "Some datasets were". */

@@ -195,6 +195,15 @@ describe('Doctor tab: verdict, layers and findings', () => {
     expect(model).toHaveTextContent('Explained by another layer, or acknowledged.');
   });
 
+  it('shows never-run stored checks as a note on a layer without problems', async () => {
+    state = overview({ latest: run({ layers: [{ layer: 'semantic_model', status: 'ok', checked: 40, notes: ['stored_checks_not_run:3'] }] }) });
+    const { container } = renderTab();
+    await verdict();
+    const card = container.querySelector<HTMLElement>('li[data-layer="semantic_model"]');
+    expect(card).toHaveTextContent('No problems');
+    expect(card).toHaveTextContent('3 relationships and metrics have never been checked. A full examination tests them.');
+  });
+
   it('does not say that nothing was found wrong to report when the check-up was incomplete', async () => {
     state = overview({ latest: run({ verdict: 'needs_attention', counts: { breaking: 0, degraded: 0, inconclusive: 0, info: 0 }, affectedConcepts: 0 }) });
     serveFindings([]);
