@@ -1968,10 +1968,15 @@ const SHOTS = [
   { name: 'ontology-review-form', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: reviewRespond(answerReview), action: (p) => openReviewForm(p) },
   { name: 'ontology-review-form-end', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: reviewRespond(answerReview), action: async (p) => { await openReviewForm(p); await p.getByLabel('Keep the AI traces of this answer').evaluate((el) => el.closest('.MuiDialogContent-root').scrollTo({ top: 99999 })); await p.waitForTimeout(400); } },
   { name: 'ontology-review-causes', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: reviewRespond(answerReview), action: async (p) => { await openReviewForm(p); await p.getByRole('combobox', { name: /what went wrong/i }).click(); await p.waitForTimeout(500); } },
-  // OD.8 (#576, mocks 01 and 04 of docs/ux/mocks/ontology-doctor/): the Doctor tab with findings, one finding with its
-  // other options, and the tab's other states.
+  // OD.8 (#576, mocks 01 and 04 of docs/ux/mocks/ontology-doctor/): the Doctor tab with findings and in its other
+  // states.
   { name: 'ontology-doctor', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
-  { name: 'ontology-doctor-finding', path: '/ontologies/o-1?section=doctor&finding=f-1', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
+  // OD.9 (#577, mock 02): one finding with its impact and treatment steps: a rename, a removed table with a long list
+  // of fields, a table that could not be read, and an address whose finding is gone.
+  { name: 'ontology-doctor-finding', path: '/ontologies/o-1?section=doctor&finding=f-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
+  { name: 'ontology-doctor-finding-table', path: '/ontologies/o-1?section=doctor&finding=f-3', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
+  { name: 'ontology-doctor-finding-unreadable', path: '/ontologies/o-1?section=doctor&finding=f-6', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis },
+  { name: 'ontology-doctor-finding-missing', path: '/ontologies/o-1?section=doctor&finding=f-99', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.diagnosis, mock: (m, p) => (/\/findings\/f-99$/.test(p) ? { status: 404, json: { message: 'Finding not found' } } : undefined) },
   { name: 'ontology-doctor-healthy', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.healthy },
   { name: 'ontology-doctor-partial', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.partial },
   { name: 'ontology-doctor-first-run', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.respondNever },

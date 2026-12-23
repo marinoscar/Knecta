@@ -254,7 +254,8 @@ The tab is shown with `ontologies:read`, and no tabs are shown while the ontolog
 |---|---|---|
 | `view` | `history`, `schedule`, `export` | Section of the tab. Absent or unknown: the diagnosis |
 | `severity` | `breaking`, `degraded`, `inconclusive`, `info` | Severity filter. Absent or unknown: all |
-| `finding` | finding id | One finding of the latest completed run |
+| `finding` | finding id | One finding on its own page |
+| `run` | run id | With `finding`: the check-up it belongs to. Absent: the latest completed run |
 
 The pill bar reads Diagnosis, History, Schedule, Export. The last three show "not available yet" and name the issue that brings them (OD.11, OD.13, OD.12).
 
@@ -275,7 +276,26 @@ Findings are grouped by business concept, with the concept's domain beside the n
 
 A card shows the severity (`StatusChip`), the layer, a title, one sentence, "Affects" as counts, how many findings it explains (not listed), the date of the full examination for a carried result, and the recommended treatment with at most one button. All wording is in `findingText.ts`, built from codes, names and counts. Of the evidence only named keys are read.
 
-`?finding=<id>` shows that card alone, then "Other options" (the treatment's alternatives, each with its button) and "Back to the diagnosis". A finding that is not in the latest run says so.
+### One finding
+
+`?section=doctor&finding=<id>`, with `&run=<id>` for an earlier check-up, which the page then says. "Back to the diagnosis" keeps the severity filter. An id the check-up does not have shows an empty state.
+
+From top to bottom (`DoctorFindingDetail.tsx`):
+
+1. **Header**: severity, concepts, domain, layer, first seen, the title, the question of a verified query, and the date of the full examination for a carried result.
+2. **What changed in the source** (`sourceChanges` in `findingImpact.ts`), for warehouse findings about tables and columns: what is removed, changed, new or not readable. A possible rename is a suggestion. When none was looked for, the finding's sentence stands there.
+3. **What it affects, layer by layer** (`impactOf`): the elements of `affects`, each linked to its screen, with the findings this one explains on their rows. Lists start with 20 entries.
+4. **Recommended treatment** (`treatmentSteps.ts`): numbered steps from the action to the check-up that confirms it, then **Other options**.
+
+**Permissions.** The page needs `ontologies:read`. Links to model elements need `semantic_models:read`; without it the names stay as text. Each step needs the permission of its action (table below) and otherwise says who can do it. A grant statement is copied, not shown; only the `<role>` template is shown, when the clipboard is unavailable.
+
+**When a finding is treated.** Finding ids change with every run. When a new check-up ends while the page is open, the page looks for the same `fingerprint`. If it is there, the page shows it and says so. If not, `retested.ts` decides what may be said. "The treatment worked, or another finding explains it now." needs all of these:
+
+- a full examination, for a code that only a full examination tests;
+- the finding's layer is `ok` or `issues`, with no inconclusive finding, and for those codes no `examination_incomplete` in any layer;
+- no layer note. Two notes count only for some codes: `types_not_compared` for `column_type_changed`, and `full_results_stale` for full-examination codes.
+
+Otherwise the page says that it is not confirmed as treated, and which check-up confirms it.
 
 ### States
 

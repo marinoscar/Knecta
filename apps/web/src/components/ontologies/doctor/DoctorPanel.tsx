@@ -6,7 +6,8 @@
  * completed check-up; a user with `ontologies:write` can run a new one.
  *
  * State in the URL: `?section=doctor`, `view` (`history`, `schedule`,
- * `export`; the diagnosis when absent), `severity` and `finding`.
+ * `export`; the diagnosis when absent), `severity`, `finding` and `run` (the
+ * check-up the finding belongs to; the latest when absent).
  * The page owns the Doctor's state (`useOntologyDoctor`), because the tab's
  * badge needs it too.
  */
@@ -24,9 +25,9 @@ import type { OntologyDoctorState } from '../../../hooks/useOntologyDoctor';
 import { useDoctorFindings } from '../../../hooks/useDoctorFindings';
 import type { DoctorRunSummary, DoctorTier } from '../../../services/ontologyDoctor';
 import { CardSkeleton, EmptyState, ErrorBanner } from '../../../ui';
+import { DoctorFindingDetail } from './DoctorFindingDetail';
 import { DoctorFindingFilters, parseSeverity } from './DoctorFindingFilters';
 import { DoctorFindingList } from './DoctorFindingList';
-import { DoctorFindingView } from './DoctorFindingView';
 import { DoctorLayerCards, tallyLayers, type LayerTally } from './DoctorLayerCards';
 import { DoctorProgressCard } from './DoctorProgressCard';
 import { DoctorSectionBar, parseDoctorView, type DoctorView } from './DoctorSectionBar';
@@ -161,7 +162,7 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
   const onAction = (action: DoctorAction) => {
     if (action === 'rebuild_ontology') onRebuild();
     else if (action === 'refresh_value_index') void refreshValues();
-    else run('quick');
+    else run(action === 'full_examination' ? 'full' : 'quick');
   };
   const handlers: DoctorTreatmentHandlers = {
     context: { ontologyId, semanticModelId, hasPermission, severity: parseSeverity(params.get('severity')) },
@@ -190,9 +191,10 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
       )}
       {latest ? (
         findingId ? (
-          <DoctorFindingView
+          <DoctorFindingDetail
             ontologyId={ontologyId}
-            runId={latest.id}
+            runId={params.get('run') ?? latest.id}
+            latest={latest}
             findingId={findingId}
             backTo={doctorPath(ontologyId, { severity: params.get('severity') })}
             {...handlers}
