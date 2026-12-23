@@ -72,7 +72,7 @@ interface ActiveRun {
 const errorClass = (error: unknown): string => (error instanceof Error ? error.constructor?.name || error.name : typeof error);
 
 /** The Prisma code tells what failed without the message. */
-const errorLabel = (error: unknown): string =>
+export const errorLabel = (error: unknown): string =>
   error instanceof Prisma.PrismaClientKnownRequestError ? `${errorClass(error)} ${error.code}` : errorClass(error);
 
 const timeoutSecondsOf = (settings: OntologyDoctorSettings, tier: DoctorTier): number => settings[tier].timeoutSeconds;

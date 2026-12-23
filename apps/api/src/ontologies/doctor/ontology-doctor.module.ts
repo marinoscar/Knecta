@@ -9,15 +9,28 @@ import { DoctorInputsService } from './doctor-inputs.service';
 import { DoctorPipeline } from './doctor-pipeline.service';
 import { DoctorReadService } from './doctor-read.service';
 import { DoctorRunService } from './doctor-run.service';
+import { DoctorScheduleService } from './doctor-schedule.service';
+import { DoctorScheduleTask } from './doctor-schedule.task';
+import { DoctorTriggerService } from './doctor-trigger.service';
 
 /**
  * The Ontology Doctor (epic #565). It reads an ontology, its semantic model
  * and the catalog of the warehouse, and writes only its own reports.
- * OntologiesModule gives it the read service of the business layer.
+ * OntologiesModule gives it the read service of the business layer. What it
+ * checks after a change reaches it as events, so no module imports this one.
  */
 @Module({
   imports: [PrismaModule, SettingsModule, DiscoveryModule, OntologiesModule],
   controllers: [DoctorController],
-  providers: [CatalogReader, DoctorInputsService, DoctorPipeline, DoctorRunService, DoctorReadService],
+  providers: [
+    CatalogReader,
+    DoctorInputsService,
+    DoctorPipeline,
+    DoctorRunService,
+    DoctorReadService,
+    DoctorScheduleService,
+    DoctorScheduleTask,
+    DoctorTriggerService,
+  ],
 })
 export class OntologyDoctorModule {}

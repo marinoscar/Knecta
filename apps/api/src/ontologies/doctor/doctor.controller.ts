@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
@@ -6,12 +6,13 @@ import type { RequestUser } from '../../auth/interfaces/authenticated-user.inter
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { DoctorReadService } from './doctor-read.service';
 import { DoctorRunService } from './doctor-run.service';
-import { DoctorFindingsQueryDto, DoctorRunsQueryDto, StartDoctorRunDto } from './dto/doctor.dto';
+import { DoctorScheduleService } from './doctor-schedule.service';
+import { DoctorFindingsQueryDto, DoctorRunsQueryDto, DoctorScheduleDto, StartDoctorRunDto } from './dto/doctor.dto';
 
 /**
  * The Ontology Doctor (OD.6, #574): start a check-up, follow it and read its
  * findings. Every read needs `ontologies:read`; starting and cancelling a run
- * need `ontologies:write`. A check-up changes nothing but its own report.
+ * need `ontologies:write`, and so does changing the schedule. A check-up changes nothing but its own report.
  */
 @ApiTags('Ontology Doctor')
 @Controller('ontologies/:id/doctor')
@@ -19,6 +20,7 @@ export class DoctorController {
   constructor(
     private readonly runs: DoctorRunService,
     private readonly read: DoctorReadService,
+    private readonly schedule: DoctorScheduleService,
   ) {}
 
   @Get()
@@ -26,14 +28,46 @@ export class DoctorController {
   @ApiOperation({
     summary: 'The latest check-up of an ontology and the one in progress',
     description:
-      '`{ enabled, latest, previousFailure, live }`. `latest` is the latest completed run; `previousFailure` is set when the newest ended run failed after it; `live` is the queued or running one. Requires ontologies:read.',
+      '`{ enabled, latest, previousFailure, live, nextRunAt }`. `latest` is the latest completed run; `previousFailure` is set when the newest ended run failed after it; `live` is the queued or running one; `nextRunAt` is the next scheduled check-up, or null. Requires ontologies:read.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'The overview' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:read' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async overview(@Param('id', ParseUUIDPipe) id: string) {
-    return this.read.getOverview(id);
+    const overview = await this.read.getOverview(id);
+    return { ...overview, nextRunAt: await this.schedule.nextRunAt(id) };
+  }
+
+  @Get('schedule')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @ApiOperation({
+    summary: 'The check-up switches of an ontology and its next check-ups',
+    description:
+      '`{ quickEnabled, fullEnabled, onChangeEnabled, emailEnabled, emailAvailable, quickTimeUtc, fullWeekday, fullTimeUtc, nextQuickAt, nextFullAt }`. The times are system settings (UTC; weekday 0 is Sunday). `nextQuickAt` and `nextFullAt` are null when that check-up is not scheduled. Requires ontologies:read.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'The schedule' })
+  @ApiResponse({ status: 403, description: 'Missing ontologies:read' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  async getSchedule(@Param('id', ParseUUIDPipe) id: string) {
+    return this.schedule.getSchedule(id);
+  }
+
+  @Put('schedule')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @ApiOperation({
+    summary: 'Change the check-up switches of an ontology',
+    description: 'All four switches are required. Returns the schedule. Requires ontologies:write. A change is audited as ontology.doctor_schedule_changed.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiBody({ type: DoctorScheduleDto })
+  @ApiResponse({ status: 200, description: 'The schedule after the change' })
+  @ApiResponse({ status: 400, description: 'Invalid body' })
+  @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  async putSchedule(@Param('id', ParseUUIDPipe) id: string, @Body() dto: DoctorScheduleDto, @CurrentUser('id') userId: string) {
+    return this.schedule.putSchedule(id, dto, userId);
   }
 
   @Post('runs')
