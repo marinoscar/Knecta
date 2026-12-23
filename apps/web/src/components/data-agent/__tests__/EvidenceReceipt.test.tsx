@@ -1,10 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../../../__tests__/utils/test-utils';
 import { EvidenceReceipt, EVIDENCE_CHECK_DISPLAY, answerFacts } from '../EvidenceReceipt';
 import { AnswerLimitations } from '../AnswerLimitations';
 import { ChatMessage } from '../ChatMessage';
+import { ChatView } from '../ChatView';
 import { VERIFICATION_STATUS_DISPLAY } from '../verificationStatus';
 import type { DataChatMessage, Evidence, SharedEvidence } from '../../../types';
 
@@ -63,19 +64,161 @@ async function openReceipt() {
   await userEvent.click(screen.getByRole('button', { name: /how this was answered/i }));
 }
 
+const caveatList = (n: number) => Array.from({ length: n }, (_, i) => `Caveat number ${i + 1}.`);
+
+const limitationsToggle = (n: number) => screen.getByRole('button', { name: `Limitations (${n})` });
+
+const itemTexts = () =>
+  within(screen.getByTestId('answer-limitations'))
+    .queryAllByRole('listitem')
+    .map((li) => li.textContent);
+
 describe('AnswerLimitations', () => {
-  it('lists each caveat as one line under a "Limitations" heading', () => {
+  it('lists each caveat as one line under a "Limitations (n)" heading button', () => {
     render(<AnswerLimitations caveats={['December is not complete.', 'The result was truncated to 1,000 rows.']} />);
     const section = screen.getByTestId('answer-limitations');
-    expect(within(section).getByRole('heading', { name: 'Limitations' })).toBeInTheDocument();
-    const items = within(section).getAllByRole('listitem');
-    expect(items.map((li) => li.textContent)).toEqual(['December is not complete.', 'The result was truncated to 1,000 rows.']);
+    const heading = within(section).getByRole('heading', { name: 'Limitations (2)' });
+    expect(within(heading).getByRole('button', { name: 'Limitations (2)' })).toHaveAttribute('aria-expanded', 'true');
+    expect(itemTexts()).toEqual(['December is not complete.', 'The result was truncated to 1,000 rows.']);
+  });
+
+  it('counts only the caveats that have text', () => {
+    render(<AnswerLimitations caveats={['One.', '', '  ', 'Two.']} />);
+    expect(limitationsToggle(2)).toBeInTheDocument();
+    expect(itemTexts()).toEqual(['One.', 'Two.']);
   });
 
   it.each([[undefined], [null], [[]], [['', '  ']]])('renders nothing for %j', (caveats) => {
     render(<AnswerLimitations caveats={caveats as string[] | null | undefined} />);
     expect(screen.queryByTestId('answer-limitations')).not.toBeInTheDocument();
-    expect(screen.queryByText('Limitations')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /limitations/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/limitations/i)).not.toBeInTheDocument();
+  });
+
+  it('starts open with 3 limitations', () => {
+    render(<AnswerLimitations caveats={caveatList(3)} />);
+    expect(limitationsToggle(3)).toHaveAttribute('aria-expanded', 'true');
+    expect(itemTexts()).toEqual(caveatList(3));
+  });
+
+  it('starts collapsed with 4 limitations, the list not mounted', () => {
+    render(<AnswerLimitations caveats={caveatList(4)} />);
+    expect(limitationsToggle(4)).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
+    expect(screen.queryByText('Caveat number 1.')).not.toBeInTheDocument();
+  });
+
+  it('opens and closes on click', async () => {
+    const user = userEvent.setup();
+    render(<AnswerLimitations caveats={caveatList(4)} />);
+
+    await user.click(limitationsToggle(4));
+    expect(limitationsToggle(4)).toHaveAttribute('aria-expanded', 'true');
+    expect(itemTexts()).toEqual(caveatList(4));
+
+    await user.click(limitationsToggle(4));
+    expect(limitationsToggle(4)).toHaveAttribute('aria-expanded', 'false');
+    await waitFor(() => expect(screen.queryByRole('list')).not.toBeInTheDocument());
+  });
+
+  it.each([['Enter', '{Enter}'], ['Space', ' ']])('toggles with the %s key', async (_name, key) => {
+    const user = userEvent.setup();
+    render(<AnswerLimitations caveats={caveatList(4)} />);
+    await user.tab();
+    expect(limitationsToggle(4)).toHaveFocus();
+
+    await user.keyboard(key);
+    expect(limitationsToggle(4)).toHaveAttribute('aria-expanded', 'true');
+    expect(itemTexts()).toEqual(caveatList(4));
+
+    await user.keyboard(key);
+    expect(limitationsToggle(4)).toHaveAttribute('aria-expanded', 'false');
+    await waitFor(() => expect(screen.queryByRole('list')).not.toBeInTheDocument());
+  });
+
+  it('keeps clicks on the toggle, by mouse or keyboard, from its container', async () => {
+    const user = userEvent.setup();
+    const onClick = vi.fn();
+    render(
+      <div onClick={onClick}>
+        <AnswerLimitations caveats={caveatList(2)} />
+      </div>,
+    );
+    await user.click(limitationsToggle(2));
+    await user.keyboard('{Enter}');
+    await user.keyboard(' ');
+    expect(limitationsToggle(2)).toHaveAttribute('aria-expanded', 'false');
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it('follows the count while the user has made no choice', async () => {
+    const { rerender } = render(<AnswerLimitations caveats={caveatList(3)} />);
+    expect(limitationsToggle(3)).toHaveAttribute('aria-expanded', 'true');
+
+    rerender(<AnswerLimitations caveats={caveatList(4)} />);
+    expect(limitationsToggle(4)).toHaveAttribute('aria-expanded', 'false');
+    await waitFor(() => expect(screen.queryByRole('list')).not.toBeInTheDocument());
+
+    rerender(<AnswerLimitations caveats={caveatList(2)} />);
+    expect(limitationsToggle(2)).toHaveAttribute('aria-expanded', 'true');
+    expect(itemTexts()).toEqual(caveatList(2));
+  });
+
+  it('keeps the list open when the user opened it and more caveats arrive', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<AnswerLimitations caveats={caveatList(4)} />);
+    await user.click(limitationsToggle(4));
+
+    rerender(<AnswerLimitations caveats={caveatList(6)} />);
+    expect(limitationsToggle(6)).toHaveAttribute('aria-expanded', 'true');
+    expect(itemTexts()).toEqual(caveatList(6));
+  });
+
+  it('keeps the list closed when the user closed it and more caveats arrive', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<AnswerLimitations caveats={caveatList(1)} />);
+    await user.click(limitationsToggle(1));
+    await waitFor(() => expect(screen.queryByRole('list')).not.toBeInTheDocument());
+
+    rerender(<AnswerLimitations caveats={caveatList(2)} />);
+    expect(limitationsToggle(2)).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
+  });
+});
+
+describe('AnswerLimitations in a selectable chat answer', () => {
+  it('toggles without selecting the message', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const user = userEvent.setup();
+    const onMessageSelect = vi.fn();
+    render(
+      <ChatView
+        chat={{ id: 'c', name: 'Revenue', ontologyId: 'o', ownerId: 'u', createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z' }}
+        messages={[
+          {
+            id: 'm', chatId: 'c', role: 'assistant', content: 'Answer text', status: 'complete',
+            createdAt: '2026-12-01T10:00:00Z', metadata: { caveats: caveatList(4) },
+          },
+        ]}
+        streamEvents={[]}
+        isStreaming={false}
+        onRename={vi.fn()}
+        onDelete={vi.fn()}
+        insightsPanelOpen={false}
+        onToggleInsightsPanel={vi.fn()}
+        onMessageSelect={onMessageSelect}
+      />,
+    );
+
+    await user.click(limitationsToggle(4));
+    expect(limitationsToggle(4)).toHaveAttribute('aria-expanded', 'true');
+    await user.keyboard('{Enter}');
+    await user.keyboard(' ');
+    expect(onMessageSelect).not.toHaveBeenCalled();
+
+    // The card itself does select, so the check above is meaningful
+    await user.click(screen.getByText('Answer text'));
+    expect(onMessageSelect).toHaveBeenCalledWith('m');
   });
 });
 
