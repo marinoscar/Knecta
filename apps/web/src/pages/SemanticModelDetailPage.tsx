@@ -11,6 +11,8 @@
  * SMQ.16: "Schema changes" (drift), "Keep the model up to date" on Overview
  * and regeneration of datasets or failed tables (`semantic_models:generate`),
  * also "Retry this table" on the Run report.
+ * OD.8: `?regenerate=`, `?addTables=` and `?changes=1` open those dialogs from a
+ * link (`regenerationLinks.ts`).
  * SMQ.21: the Domains tab (the business domains that group the datasets).
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -59,6 +61,7 @@ import { useRegenerationFlow } from '../components/semantic-models/regeneration/
 import { ModelContextButton } from '../components/semantic-models/context/ModelContextButton';
 import { ModelContextInfoProvider, type ModelContextInfo } from '../components/semantic-models/context/modelContextInfo';
 import type { GenerationContext } from '../services/semanticModelSuggestions';
+import { useRegenerationLink } from '../components/semantic-models/regeneration/regenerationLinks';
 import { SchemaDriftDialog } from '../components/semantic-models/regeneration/SchemaDriftDialog';
 import { KeepUpToDateCard } from '../components/semantic-models/regeneration/KeepUpToDateCard';
 import type { OutstandingFailedTable } from '../services/semanticModelRegeneration';
@@ -258,6 +261,11 @@ export default function SemanticModelDetailPage() {
     failedTables,
     onFinished: () => void refresh(),
   });
+
+  const openChanges = useCallback(() => setDriftOpen(true), []);
+  const onLinkRefused = useCallback((message: string) => setSnackbar({ open: true, message, severity: 'warning' }), []);
+  // A link can open the regenerate or the Schema changes dialog (the Ontology Doctor's treatments).
+  useRegenerationLink({ ready: !!model?.model, canGenerate, start: regeneration.start, openChanges, onRefused: onLinkRefused });
 
   useEffect(() => {
     if (!id || tab !== 'yaml' || yaml) return;
