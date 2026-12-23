@@ -1493,7 +1493,7 @@ The row cap (500 rows) is applied at the warehouse by each driver (cursor or str
 
 ### Dataset query test (#669)
 
-A dataset query is SQL a person wrote, or later an AI drafted, that Knecta runs on a customer warehouse. `POST /api/semantic-models/:id/dataset-queries/test` (`semantic_models:write`, 20 per user per minute) is the only route that runs one so far. Its layers:
+A dataset query is SQL a person wrote, or an AI drafted, that Knecta runs on a customer warehouse. `POST /api/semantic-models/:id/dataset-queries/test` (`semantic_models:write`, 20 per user per minute) is the only route that runs one so far. Its layers:
 
 1. **Rules before any connection.** `checkDatasetQuery` (`apps/api/src/semantic-models/sources/dataset-query.ts`): one `SELECT` or `WITH … SELECT` that parses, no write or lock, only schema-qualified tables of the model's sources, no file and no function in `FROM` other than `generate_series` and `unnest`. A refused query opens no connection. Each statement also passes `validateReadOnly`.
 2. **Read-only session where the engine offers one.** PostgreSQL only. Snowflake and file connections (DuckDB) offer none, and the response says so (`readOnlySession: not_offered`), never "in place". `write_refused` reports a write that the session or the validator stopped after the rules passed it.
@@ -1504,6 +1504,14 @@ Each of the three statements of a test has a time limit and returns at most `tes
 A database's error message is read for an unknown column's name only when its error code means undefined column (PostgreSQL `42703`, Snowflake `000904`), or, on an engine without codes, when the message starts in the engine's own form; only a name the query itself holds is returned. Any other failure is `query_failed` with the engine's code.
 
 **Never logged or audited:** the query text, a row or value, and the database's error message. The response holds no database message either. Logs and the audit event `semantic_model.dataset_query_tested` hold ids, codes, counts and duration. Nothing is stored.
+
+**AI draft of a query (#671).** `POST /api/semantic-models/:id/dataset-queries/draft` (`semantic_models:write`, 20 per user per minute; off with `semanticModel.queryDatasets.ai.enabled`) sends a model provider and returns a proposed query. It never runs a query and creates no element.
+
+- **Names only.** From the warehouse catalog the prompt takes schema, table and column names, data types, keys and comments. Never a value, sample, row, statistic, column default or test result. The request, the current query, the history, the generation context and catalog comments are free text and are sent as written: a value typed into one of them reaches the provider.
+- **Output checked in code.** The answer must pass the read-only rules above and read only tables the catalog holds; a refused one is retried once, then not returned. Column names are not checked. The person still decides: a draft runs only if they test it, under the layers above.
+- **Traces.** Each call is stored in `llm_traces` with the prompt and answer, so the request, history and query are in it. The retention job does not delete semantic model traces.
+- **Never logged or audited:** the request, the history, a query or the prompt. The audit event `semantic_model.dataset_query_drafted` holds ids, source keys, the outcome, codes and counts. Schema names are logged by the catalog reads.
+- No MCP tool and no Data Agent code reaches the draft (`apps/api/test/architecture/dataset-query-draft.spec.ts`).
 
 ### Verified queries
 

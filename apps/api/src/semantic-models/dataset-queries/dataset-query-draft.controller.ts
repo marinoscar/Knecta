@@ -25,13 +25,14 @@ export class DatasetQueryDraftController {
       `${MAX_QUERY_DRAFT_HISTORY} turns, sent by the client, not stored) }. The model sees the request, the current query and the history as ` +
       'typed, the saved generation context, and the catalog of the source as names only: tables, columns, data types, declared keys, foreign ' +
       `keys and comments, chosen in code (the tables the current query reads, tables that match words of the request, tables one foreign key ` +
-      `away, then others while there is room; at most ${MAX_DRAFT_TABLES} tables and about ${DRAFT_CATALOG_TOKEN_BUDGET} tokens). Never a data ` +
+      `away, then the model's own tables and others while there is room; at most ${MAX_DRAFT_TABLES} tables and about ${DRAFT_CATALOG_TOKEN_BUDGET} tokens). Never a data ` +
       'value, a sample, a row or a test result. The draft is checked in code before it is returned: one read-only SELECT over tables of the ' +
-      'source that the catalog holds. A refused draft is retried once with the problem named; then `sql` is null with `problems`. A request to ' +
+      'source that the catalog holds; column names are not checked. A refused draft is retried once with the problem named; then `sql` is null ' +
+      'with `problems`. A request to ' +
       'change data gives `sql: null` and the problem `write_requested`. `changed` lists the lines that differ from `currentSql`. When the ' +
-      'catalog was cut, `explanation` names the tables considered. The route runs no query on a warehouse and stores nothing but the LLM trace ' +
+      'catalog was cut, `explanation` of a draft, or of an answer with no query, names the tables considered. The route runs no query on a warehouse and stores nothing but the LLM trace ' +
       `(phase queryDraft of agentConfigs.semanticModel; the trace holds the request, the history and the query). ${QUERY_DRAFT_RATE_LIMIT} per ` +
-      'user per minute. Audited semantic_model.dataset_query_drafted with ids, source keys, outcome and counts only.',
+      'user per minute. Audited semantic_model.dataset_query_drafted with ids, source keys, outcome, problem codes and counts only.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({

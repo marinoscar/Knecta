@@ -84,7 +84,7 @@ export interface QueryDraftRequest {
 /**
  * How a draft request ended, for the audit entry. A request that ends in an
  * error of its own (`CONTEXT_EXCEEDS_MODEL_WINDOW`, `CATALOG_UNAVAILABLE`,
- * `LLM_NOT_CONFIGURED`, a refused body) has the error's code in lower case,
+ * `LLM_NOT_CONFIGURED`) has the error's code in lower case,
  * and `error` when it has none.
  */
 type Outcome = 'drafted' | 'no_query' | 'refused' | 'write_requested' | 'llm_error' | 'invalid_response';

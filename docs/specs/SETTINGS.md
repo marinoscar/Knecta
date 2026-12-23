@@ -383,7 +383,7 @@ phases?: Partial<Record<
 
 ```typescript
 phases?: Partial<Record<
-  'describe' | 'relationships' | 'metrics' | 'verifier' | 'repair' | 'domains' | 'suggest',
+  'describe' | 'relationships' | 'metrics' | 'verifier' | 'repair' | 'domains' | 'suggest' | 'queryDraft',
   { model?: string; reasoningLevel?: string; temperature?: number }
 >>
 ```
@@ -391,7 +391,8 @@ phases?: Partial<Record<
 - A phase override wins over the provider-level `model`, `reasoningLevel` and `temperature`; a field left out falls back to the provider-level value. There is no default effort: with none set, the provider default is inherited.
 - The provider is the one of the run; when none is passed the default provider is used (`azure` and `azure_openai` are the same key).
 - Graph nodes map to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `verify_model` to `verifier`, `repair_model` to `repair` (SMQ.9, #317). `metrics` is used by `propose_metrics`, and `domains` by `suggest_domains` (SMQ.19, #482).
-- On Anthropic, extended thinking is off for `relationships`, `domains` and `suggest` (structured output).
+- On Anthropic, extended thinking is off for `relationships`, `domains`, `suggest` and `queryDraft` (structured output).
+- `queryDraft` (QDS.5, #671) is not a graph node: it is the model of `POST /api/semantic-models/:id/dataset-queries/draft`, on the default provider. No default effort. The admin page does not list it yet (#672); set it through the system settings API. See `docs/specs/SEMANTIC-MODELS.md`, "Drafting a dataset query with AI".
 - `POST /api/semantic-models/:id/elements/draft` (SMA.4, #622) uses `describe`, `relationships` or `metrics` by the kind drafted; its creative mode raises the temperature by 0.4, capped at 1 (see `docs/specs/SEMANTIC-MODELS.md`, "AI drafts (SMA.4)").
 - `suggest` (SMS.2, #461) is not a graph node: it is the model of `POST /api/semantic-models/:id/elements/:elementId/suggestions` (synonym and description suggestions, on the default provider) and of the bulk synonym suggestions of SMS.4. Same rules as the other phases (no default effort; the provider-level values when the entry is absent). **Creative** suggestions raise its temperature by 0.4 (the phase or provider temperature, else 0, plus 0.4, capped at 1; `SUGGEST_CREATIVE_TEMPERATURE_BOOST` in `apps/api/src/llm/phase-defaults.ts`); grounded ones use it unchanged. A model that accepts no temperature (OpenAI reasoning models above effort `none`, Anthropic with thinking) is sent none in either mode. See `docs/specs/SEMANTIC-MODELS.md`, "Suggestions (SMS.2)".
 - PATCH replaces `phases` as a whole for the provider it is sent for, as for the Data Agent.
@@ -430,11 +431,11 @@ The optional `semanticModel` block of system settings (`semanticModelSettingsSch
 | `semanticModel.domains.enabled` | Boolean | `true` | SMQ.19 (#482): `suggest_domains` suggests a business domain per dataset (database schemas first, then one model call in phase `domains`). Off: a run suggests none, the step is recorded as `domains_disabled` and `POST /semantic-models/:id/domains/suggest` answers `skipped`. Domains already stored are kept. Editable at Administration > Semantic models (`/admin/settings/semantic-models`, SMQ.21) |
 | `semanticModel.domains.max` | Integer 2-30 | `12` | Most domains a suggestion may hold; the smallest are dissolved into unassigned above it. Editable at Administration > Semantic models (`/admin/settings/semantic-models`) |
 | `semanticModel.verifier.tokenBudget` | Integer 1000-500000 | `30000` | Estimated prompt tokens, the generation context not counted, above which the reviewer sees one connected group of datasets per call; a group still over budget is skipped (`model_too_large`, outcome `completed_with_warnings`) |
-| `semanticModel.queryDatasets.enabled` | Boolean | `true` | QDS.2 (#668): datasets from a query. Off: no route creates, changes, tests or drafts one (403 `QUERY_DATASETS_DISABLED`); stored ones keep working. The test route is built (#669); create and draft come in #670 and #671 |
+| `semanticModel.queryDatasets.enabled` | Boolean | `true` | QDS.2 (#668): datasets from a query. Off: no route creates, changes, tests or drafts one (403 `QUERY_DATASETS_DISABLED`); stored ones keep working. The test and draft routes are built (#669, #671); create comes in #670 |
 | `semanticModel.queryDatasets.maxQueryLength` | Integer 1000-100000 | `20000` | Most characters of a dataset query; longer is the problem `query_too_long` |
 | `semanticModel.queryDatasets.testRowLimit` | Integer 1-200 | `50` | Rows a test of a query returns (test route: #669) |
 | `semanticModel.queryDatasets.testTimeoutSeconds` | Integer 5-300 | `30` | Time limit of each statement of a test or check of a query (#669) |
-| `semanticModel.queryDatasets.ai.enabled` | Boolean | `true` | Off: no AI draft of a query (403 `QUERY_DRAFT_DISABLED`), and the web hides Ask AI (#671, #672) |
+| `semanticModel.queryDatasets.ai.enabled` | Boolean | `true` | Read by the draft route (#671). Off: no AI draft of a query (403 `QUERY_DRAFT_DISABLED`); the test route is not affected. The web will hide Ask AI (#672) |
 
 ```json
 { "semanticModel": { "profiling": { "sampleRows": 2000, "maxSampleValues": 5 }, "describe": { "columnsPerCall": 40 } } }
