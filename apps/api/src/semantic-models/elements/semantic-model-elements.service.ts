@@ -383,7 +383,9 @@ export class SemanticModelElementsService {
    * `POST /elements/:elementId/proposal` (SMQ.16): apply the regenerated
    * version of an accepted or edited element (it replaces the element, which
    * becomes accepted by this person), or dismiss it (the element stays as it
-   * is). Needs `If-Match`; 409 NO_PROPOSAL when the row holds none.
+   * is). Needs `If-Match`; 409 NO_PROPOSAL when the row holds none, and 409
+   * RELATIONSHIP_NOT_PROVEN for a version with the same join as the one whose
+   * proof failed (#620). Another join is not checked yet.
    */
   async resolveProposal(
     semanticModelId: string,
@@ -408,9 +410,9 @@ export class SemanticModelElementsService {
     const evidence = (row.evidence && typeof row.evidence === 'object' && !Array.isArray(row.evidence) ? row.evidence : {}) as Record<string, unknown>;
     // #563: only metrics that passed or were inconclusive become a regenerated
     // version. The row takes that check; an older version without one is not checked.
-    const check =
+    let check: { checkStatus: 'passed' | 'inconclusive' | 'not_checked'; reasonCode: string | null; evidence: Record<string, unknown> } | null =
       action === 'apply' && row.kind === 'metric'
-        ? (proposal.check ?? { checkStatus: 'not_checked' as const, reasonCode: null, evidence: {} })
+        ? (proposal.check ?? { checkStatus: 'not_checked', reasonCode: null, evidence: {} })
         : null;
     let stored: unknown = null;
     let checked: CheckedOssieDocument | undefined;
@@ -426,6 +428,13 @@ export class SemanticModelElementsService {
       }
       checked = this.checkForStore(semanticModelId, doc, 'applying the regenerated version');
       stored = checked.document;
+      if (row.kind === 'relationship') {
+        // #620: the row's check is about the join it has now. The signature is
+        // the join without the cardinality, which no proof depends on.
+        const joinIn = (d: unknown) => extractElements(d).find((e) => e.kind === 'relationship' && e.key === row.key)?.signature;
+        if (joinIn(model.model) === joinIn(stored)) assertRelationshipsProven([row], 'accepted');
+        else check = { checkStatus: 'not_checked', reasonCode: null, evidence: {} };
+      }
     }
     const newVersion = await runBulkTransaction(this.prisma, async (tx) => {
       const bumped = await tx.semanticModel.updateMany({
