@@ -30,7 +30,8 @@ import {
   parseOntologySuiteKey,
   toSuiteQuestion,
 } from './ontology-suite';
-import { withFirstSource } from '../../semantic-models/sources/legacy-source';
+import { connectionOfDecision, decideQuerySource, sourceRefusal } from '../../ontologies/verified-queries/verified-query-source';
+import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../../semantic-models/sources/source-rows';
 
 /** `semantics_state` of a benchmark on an ontology suite (no factory state exists). */
 export const ONTOLOGY_SUITE_SEMANTICS_STATE = 'own';
@@ -79,7 +80,7 @@ interface LoadedOntology {
   status: string;
   dataAgentEnabled: boolean;
   sourceModelHash: string | null;
-  semanticModel: { connectionId: string; databaseName: string; model: unknown } | null;
+  semanticModel: { model: unknown } | null;
 }
 
 @Injectable()
@@ -209,27 +210,31 @@ export class OwnOntologySuiteService {
     if (!ontologyId) return { ok: false, reason: 'not an ontology suite key' };
     const ontology = await this.prisma.ontology.findUnique({
       where: { id: ontologyId },
-      select: { id: true, status: true, semanticModel: { select: { connectionId: true, databaseName: true } } },
+      select: { id: true, status: true, semanticModel: { select: { model: true, sources: MODEL_SOURCES_INCLUDE } } },
     });
     if (!ontology || !ontology.semanticModel) return { ok: false, reason: 'the ontology no longer exists' };
     if (ontology.status !== 'ready') return { ok: false, reason: `the ontology is ${ontology.status}` };
     const rows = await this.prisma.dataAgentVerifiedQuery.findMany({
       where: { ontologyId, status: 'active', id: { in: [...questionIds] } },
-      select: { id: true, question: true, sql: true },
+      select: { id: true, question: true, sql: true, sourceKey: true },
     });
     if (rows.length !== new Set(questionIds).size || ontologySuiteVersion(rows) !== benchmark.suiteVersion) {
       return { ok: false, reason: 'the verified queries changed since the benchmark started' };
     }
-    const source = withFirstSource(ontology.semanticModel);
+    const sources = sourcesToRead(ontology.semanticModel);
     const row = rows.find((r) => r.id === questionId);
     if (!row) return { ok: false, reason: 'the verified query is not part of the benchmark' };
+    // The reference runs where the verified query runs: on the connection of its tables
+    const decision = decideQuerySource(ontology.semanticModel.model, sources, row.sql, row.sourceKey);
+    if (decision.status !== 'source') return { ok: false, reason: sourceRefusal(decision).message };
+    const at = connectionOfDecision(decision);
     return {
       ok: true,
       question: toSuiteQuestion(row),
       target: {
-        connectionId: source.connectionId,
+        connectionId: at.connectionId,
         ontologyId: ontology.id,
-        databaseName: source.databaseName,
+        databaseName: at.databaseName,
       },
     };
   }
@@ -246,7 +251,7 @@ export class OwnOntologySuiteService {
         status: true,
         dataAgentEnabled: true,
         sourceModelHash: true,
-        semanticModel: { select: { connectionId: true, databaseName: true, model: true } },
+        semanticModel: { select: { model: true } },
       },
     });
     if (!ontology) throw new NotFoundException(`Benchmark suite "${suiteKey}" does not exist`);
