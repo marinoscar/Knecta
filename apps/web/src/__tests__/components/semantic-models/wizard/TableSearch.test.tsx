@@ -173,8 +173,32 @@ describe('when the catalog cannot list', () => {
     expect(await screen.findByText('Not every connection could be read, so there may be more.')).toBeInTheDocument();
     expect(screen.getByText('Warehouse: the connection may not read some of it, so tables may be missing.')).toBeInTheDocument();
     expect(screen.queryByText(/can read no table here/)).not.toBeInTheDocument();
-    // Fails today: TablesPanel.tsx titles the empty list "No tables here" above a partial warning
     expect(screen.queryByText('No tables here')).not.toBeInTheDocument();
+  });
+
+  it('says a partial, empty search found nothing so far, and asks again from the empty list', async () => {
+    serveCatalog();
+    const asked: URLSearchParams[] = [];
+    server.use(
+      http.get('*/api/catalog/tables', ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        asked.push(params);
+        const partial = params.get('q') ? [{ connectionId: 'wh', reason: 'timeout' }] : [];
+        return ok({ items: [], total: 0, page: 1, pageSize: 50, partial });
+      }),
+    );
+    renderWizard();
+    fireEvent.click(await findTreeRow('Warehouse'));
+    await screen.findByText('No tables here');
+    type('Search tables', 'ledger');
+    const title = await screen.findByText('No table matching “ledger” found so far', {}, soon);
+    expect(screen.queryByText('No table matches “ledger”')).not.toBeInTheDocument();
+    const before = asked.length;
+    // The warning above has the same button: the one of the empty list is next to its title
+    fireEvent.click(within(title.parentElement!).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(asked).toHaveLength(before + 1));
+    expect(last(asked).get('q')).toBe('ledger');
+    expect(last(asked).get('refresh')).toBe('true');
   });
 
   it('says what to grant when a readable connection has no table', async () => {

@@ -165,7 +165,6 @@ describe('Select all', () => {
     renderWizard();
     await openWarehouse();
     fireEvent.click(await screen.findByRole('button', { name: /^Select all \d+ matches$/ }));
-    // Fails today: useTablePicker.ts says "1 matching tables are selected" for one match of a partial answer
     expect(await screen.findByText('1 matching table is selected, but not every table could be read: Replica.')).toBeInTheDocument();
     expect(selectedCount()).toBe('1 table');
   });

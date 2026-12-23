@@ -254,6 +254,43 @@ describe('a run that cannot be created', () => {
   });
 });
 
+describe('generation context without a length limit (#642)', () => {
+  it('sends a context of over 100,000 characters whole', async () => {
+    const long = `${'Amounts are in cents.\n'.repeat(5000)}END OF CONTEXT`;
+    const log = serveCatalog();
+    renderWizard();
+    await openWarehouse();
+    fireEvent.click(tableBox('orders'));
+    fireEvent.click(nextToName());
+    type('Model Name *', 'My Sales Model');
+    expect(contextField()).not.toHaveAttribute('maxlength');
+    fireEvent.change(contextField(), { target: { value: long } });
+    fireEvent.click(nextToGenerate());
+    fireEvent.click(startButton());
+    await screen.findByTestId('agent-log');
+    expect(long.length).toBeGreaterThan(100_000);
+    expect((log.runs[0] as { instructions: string }).instructions).toBe(long);
+  });
+
+  it.each([
+    ['413', 413, undefined, undefined, /too large to send in one request \(the limit is 20 MB\)/],
+    [
+      'a model window with its size',
+      422,
+      'CONTEXT_EXCEEDS_MODEL_WINDOW',
+      { modelWindowTokens: 128000 },
+      /does not fit the AI model, which reads at most 128,000 tokens in one call/,
+    ],
+    ['a model window without its size', 422, 'CONTEXT_EXCEEDS_MODEL_WINDOW', undefined, /does not fit the AI model\. Knecta never cuts it/],
+  ])('says why a run was refused for its size (%s)', async (_label, status, code, details, words) => {
+    await toGenerate();
+    server.use(http.post('*/api/semantic-models/runs', () => fail(status, code, details)));
+    fireEvent.click(startButton());
+    expect(await screen.findByRole('alert')).toHaveTextContent(words);
+    expect(screen.queryByTestId('agent-log')).not.toBeInTheDocument();
+  });
+});
+
 describe('a retried run (SMQ.14)', () => {
   const old = (over: Record<string, unknown> = {}) => ({
     retryRun: {
