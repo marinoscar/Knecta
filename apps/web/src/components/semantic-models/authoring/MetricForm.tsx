@@ -1,7 +1,9 @@
 /**
  * The Form tab of the metric editor (#625, mocks 07 and 08). Every input
  * reads the shared fragment and writes one value of it as typed; leaving a
- * field takes the spaces around its text away. "Suggest" (a stored metric
+ * text field takes the spaces around its text away. The formula stays as typed,
+ * because "Insert a field" leaves it with the caret after a space; the editor
+ * trims it when it checks or saves (`prepareMetric`). "Suggest" (a stored metric
  * only) fills the description or the synonyms, as in the other editors.
  */
 import { useMemo, useState } from 'react';
@@ -9,13 +11,14 @@ import { Autocomplete, Box, Chip, TextField } from '@mui/material';
 import { Close as RemoveIcon } from '@mui/icons-material';
 import type { ModelElement } from '../../../services/semanticModelElements';
 import type { SuggestionTarget } from '../../../services/semanticModelSuggestions';
-import { formulaFields, metricValues, tidyMetricValue, withMetricValue, type MetricValues } from '../review/metricDocument';
+import { formulaFields, mergeSynonyms, metricValues, tidyMetricValue, withMetricValue, type MetricValues } from '../review/metricDocument';
 import { SuggestButton } from '../suggestions/SuggestButton';
 import { SuggestionPanel } from '../suggestions/SuggestionPanel';
 import { FormulaInput } from './FormulaInput';
 import type { ElementEditor } from './useElementEditor';
 
-type TextKey = Exclude<keyof MetricValues, 'synonyms'>;
+/** The plain text inputs. */
+type TextKey = Exclude<keyof MetricValues, 'synonyms' | 'expression'>;
 
 export interface MetricFormProps {
   editor: ElementEditor;
@@ -23,13 +26,6 @@ export interface MetricFormProps {
   document: Record<string, unknown> | null;
   /** The stored metric "Suggest" asks about; null hides the buttons. */
   suggestFor: ModelElement | null;
-}
-
-/** Adds synonyms the list does not hold yet, whatever their letter case. */
-function mergeSynonyms(current: string[], added: string[]): string[] {
-  const next = [...current];
-  for (const s of added.map((a) => a.trim())) if (s && !next.some((x) => x.toLowerCase() === s.toLowerCase())) next.push(s);
-  return next;
 }
 
 export function MetricForm({ editor: e, modelId, document, suggestFor }: MetricFormProps) {
@@ -105,7 +101,6 @@ export function MetricForm({ editor: e, modelId, document, suggestFor }: MetricF
       <FormulaInput
         value={values.expression}
         onChange={(v) => set('expression', v)}
-        onBlur={tidy('expression')}
         readOnly={e.readOnly}
         fields={fields}
         error={formula.error}

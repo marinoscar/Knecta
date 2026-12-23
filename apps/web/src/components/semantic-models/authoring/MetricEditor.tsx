@@ -14,7 +14,7 @@ import { useBreakpoint, useConfirm } from '../../../ui';
 import { MetricCheckList } from '../review/MetricCheckList';
 import { metricScope } from '../review/MetricPanel';
 import { CheckOutcome } from '../review/ReviewParts';
-import { NEW_METRIC, datasetNames, findMetric, metricValues } from '../review/metricDocument';
+import { NEW_METRIC, datasetNames, findMetric, hasDraftedValues, keepOwnValues, metricValues, prepareMetric } from '../review/metricDocument';
 import { allMetricChecks, passedChecks } from '../review/metricEvidence';
 import { CheckResultCard } from './EditorParts';
 import { ElementEditorDialog } from './ElementEditorDialog';
@@ -107,6 +107,7 @@ export function MetricEditor({ modelId, document, modelVersion, metric, canWrite
     canWrite,
     fallbackName: metric?.name ?? 'the new metric',
     missing: missingOf,
+    prepare: prepareMetric,
     onSaved,
     onClose,
     onReload,
@@ -131,16 +132,13 @@ export function MetricEditor({ modelId, document, modelVersion, metric, canWrite
   const askDraft = async (request: string, dataset: string) => {
     setNotApplied(null);
     const from = e.aiDrafted ? own.current : e.fragment;
-    if (!e.aiDrafted) {
-      const v = metricValues(from);
-      if (v.expression.trim() || v.description.trim() || v.question.trim()) {
-        const ok = await confirm({
-          title: 'Replace what you wrote?',
-          body: 'The AI draft replaces the display name, formula, description and business question in the form. The name and your synonyms stay.',
-          confirmLabel: 'Draft with AI',
-        });
-        if (!ok) return;
-      }
+    if (!e.aiDrafted && hasDraftedValues(from)) {
+      const ok = await confirm({
+        title: 'Replace what you wrote?',
+        body: 'The AI draft replaces the display name, formula, description and business question in the form. The name and your synonyms stay.',
+        confirmLabel: 'Draft with AI',
+      });
+      if (!ok) return;
     }
     const shown = latest.current;
     const answer = await draft.ask({ kind: 'metric', request, fragment: from, ...(dataset ? { dataset } : {}) });
@@ -151,7 +149,7 @@ export function MetricEditor({ modelId, document, modelVersion, metric, canWrite
       return;
     }
     own.current = from;
-    e.applyAiDraft(found.fragment);
+    e.applyAiDraft(keepOwnValues(found.fragment, from));
     if (answer.dropped.length === 0) setAskOpen(false);
   };
 

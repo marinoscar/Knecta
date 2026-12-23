@@ -133,6 +133,36 @@ export function tidyMetricValue(metric: Fragment, key: Exclude<keyof MetricValue
   return value === value.trim() ? metric : withMetricValue(metric, key, value.trim());
 }
 
+/** The metric as it is checked and stored: its formula without the spaces around it. */
+export const prepareMetric = (metric: Fragment): Fragment => tidyMetricValue(metric, 'expression');
+
+/** Adds synonyms the list does not hold yet, whatever their letter case. */
+export function mergeSynonyms(current: string[], added: string[]): string[] {
+  const next = [...current];
+  for (const s of added.map((a) => a.trim())) if (s && !next.some((x) => x.toLowerCase() === s.toLowerCase())) next.push(s);
+  return next;
+}
+
+/** Whether an AI draft would replace something written: the display name, a formula in any dialect, the description or the question. */
+export function hasDraftedValues(metric: Fragment): boolean {
+  const v = metricValues(metric);
+  const formulas = dialectsOf(metric).map((d) => (isObj(d) ? text(d.expression) : ''));
+  return [v.label, v.description, v.question, ...formulas].some((s) => s.trim() !== '');
+}
+
+/**
+ * An AI draft with the name and synonyms the person already had. The API adds
+ * a number to a name that is taken and cuts a long synonym list; the person is
+ * told that both stay, and a taken name is reported on save.
+ */
+export function keepOwnValues(drafted: Fragment, own: Fragment): Fragment {
+  const mine = metricValues(own);
+  let next = drafted;
+  if (mine.name.trim() !== '') next = withMetricValue(next, 'name', mine.name);
+  if (mine.synonyms.length > 0) next = withMetricValue(next, 'synonyms', mergeSynonyms(mine.synonyms, metricValues(drafted).synonyms));
+  return next;
+}
+
 /** A field a formula can use. */
 export interface FormulaField {
   dataset: string;

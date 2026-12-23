@@ -14,14 +14,13 @@ const filterFields = createFilterOptions<FormulaField>({ limit: 100, stringify: 
 export interface FormulaInputProps {
   value: string;
   onChange: (value: string) => void;
-  onBlur?: () => void;
   readOnly: boolean;
   fields: FormulaField[];
   error: boolean;
   helperText: ReactNode;
 }
 
-export function FormulaInput({ value, onChange, onBlur, readOnly, fields, error, helperText }: FormulaInputProps) {
+export function FormulaInput({ value, onChange, readOnly, fields, error, helperText }: FormulaInputProps) {
   const input = useRef<HTMLTextAreaElement | null>(null);
   const search = useRef<HTMLInputElement | null>(null);
   /** The caret means something only once a person has been in the field. */
@@ -54,7 +53,6 @@ export function FormulaInput({ value, onChange, onBlur, readOnly, fields, error,
         onFocus={() => {
           visited.current = true;
         }}
-        onBlur={onBlur}
         inputRef={input}
         required={!readOnly}
         fullWidth
