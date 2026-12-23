@@ -14,6 +14,7 @@ import { api, ApiError } from './api';
 import type { SemanticModelRun } from '../types';
 import type { RegenerationReport, RegenerationScope, SemanticModelRunReport } from './semanticModelRuns';
 import type { ModelElement } from './semanticModelElements';
+import { contextSizeMessage } from './semanticModelSuggestions';
 
 export type { RegenerationScope } from './semanticModelRuns';
 
@@ -27,14 +28,11 @@ export interface RegenerationRequest {
   includeMetrics?: boolean;
   /** SMS.1: `model` (default) reads the saved generation context; `override` reads `context` for this run. */
   contextMode?: 'model' | 'override';
-  /** With `override` (at most 8,000; "" runs without a context). */
+  /** With `override` (no length limit; "" runs without a context). */
   context?: string;
   /** With `override`: also save `context` as the model's generation context. */
   saveContext?: boolean;
 }
-
-/** At most this many characters of instructions (the API refuses more). */
-export const MAX_INSTRUCTIONS = 2000;
 
 /** A failed table that no later run recovered (`GET /semantic-models/:id`). */
 export interface OutstandingFailedTable {
@@ -123,6 +121,8 @@ export function regenerationOf(run: { report?: unknown } | null | undefined): Re
 /** Words for a refused regeneration request, by the API's code. */
 export function regenerationErrorMessage(err: unknown): string {
   if (!(err instanceof ApiError)) return err instanceof Error ? err.message : 'The run could not be started';
+  const size = contextSizeMessage(err);
+  if (size) return size;
   const keys = ((err.details as { keys?: string[] } | undefined)?.keys ?? []).join(', ');
   switch (err.code) {
     case 'MODEL_VERSION_STALE':

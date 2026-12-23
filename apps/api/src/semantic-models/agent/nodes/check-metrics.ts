@@ -21,6 +21,7 @@ import { applyDefaultAggregations, checkMetrics, createValidatedMetricDryRunner,
 import { repairFailedMetrics } from '../metrics/repair-metrics';
 import { warehouseEngineName } from '../metrics/warehouse-engine';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import type { PhaseWindow } from '../../context/context-window';
 
 const logger = new Logger('CheckMetrics');
 
@@ -34,6 +35,8 @@ export interface CheckMetricsSettings {
 export interface CheckMetricsRepair {
   llm: BaseChatModel;
   emitProgress: (event: object) => void;
+  /** The model of the `metrics` phase and its context window. */
+  window?: PhaseWindow;
 }
 
 export function createCheckMetricsNode(
@@ -78,6 +81,8 @@ export function createCheckMetricsNode(
         errors,
         ctx,
         opts,
+        instructions: state.instructions,
+        window: repair.window,
       });
       outcomes = result.outcomes;
       if (result.attempted > 0) {

@@ -8,6 +8,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ModelQueryDto } from './dto/model-query.dto';
 import { UpdateModelDto } from './dto/update-model.dto';
@@ -30,6 +31,7 @@ import {
 import type { OssieSchemaProblem } from './agent/osi/ossie-schema-validator';
 import type { ExportModelQuery } from './dto/export-model-query.dto';
 import { outstandingFailedTables } from './regeneration/regeneration-types';
+import { joinContextParts, readableParts, textAsParts } from './context/context-parts';
 import { sourceNotDiscoverable, assertCanListTables } from '../connections/source-discoverable';
 import { generationPlan, plannedDescription } from './sources/generation-plan';
 import { MODEL_SOURCES_INCLUDE, modelsOnConnection, toModelSources } from './sources/source-rows';
@@ -42,6 +44,13 @@ import {
   selectionOfRun,
   sourcesOfSelection,
 } from './sources/run-selection';
+
+/** Every column of a run but its context parts: they can be megabytes, and no list shows them. */
+const RUN_LIST_SELECT = Object.fromEntries(
+  Object.values(Prisma.SemanticModelRunScalarFieldEnum)
+    .filter((column) => column !== 'contextParts')
+    .map((column) => [column, true]),
+) as Prisma.SemanticModelRunSelect;
 
 /** What `mapModel` reads besides the columns of the model. */
 const MODEL_INCLUDE = {
@@ -469,6 +478,7 @@ export class SemanticModelsService {
       orderBy: {
         createdAt: 'desc',
       },
+      select: RUN_LIST_SELECT,
     });
 
     return runs.map((run) => this.mapRun(run));
@@ -531,6 +541,9 @@ export class SemanticModelsService {
       if (!trusted) throw sourceNotDiscoverable(connection.id, 'not_tested');
     }
 
+    // SMC.7: contextParts, context or instructions, the last two as one text
+    const contextParts = dto.contextParts ? readableParts(dto.contextParts) : textAsParts(dto.context ?? dto.instructions);
+
     // Create run
     const sources = sourcesOfSelection(selection);
     const plan = generationPlan(dto.description);
@@ -538,7 +551,9 @@ export class SemanticModelsService {
       data: {
         ...runSelectionColumns(selection),
         name: dto.name,
-        instructions: dto.instructions,
+        // The joined text is what the agent reads; the parts become the model's when it is saved
+        instructions: joinContextParts(contextParts),
+        ...(contextParts.length > 0 ? { contextParts: contextParts as unknown as Prisma.InputJsonValue } : {}),
         ...(plan ? { plan } : {}),
         status: 'pending',
         createdByUserId: userId,
@@ -554,6 +569,8 @@ export class SemanticModelsService {
       {
         ...sources[0],
         ...(sources.length > 1 ? { sources } : {}),
+        contextParts: contextParts.length,
+        contextLength: run.instructions?.length ?? 0,
         ...(dto.dataImportId ? { dataImportId: dto.dataImportId } : {}),
       },
     );
@@ -679,6 +696,7 @@ export class SemanticModelsService {
     await this.prisma.semanticModelRun.update({
       where: { id: runId },
       data: { progress: progress as any },
+      select: { id: true },
     });
   }
 
@@ -694,6 +712,8 @@ export class SemanticModelsService {
       completionTokens: number;
       totalTokens: number;
       llmCalls: number;
+      /** Prompt tokens read from the provider's cache; null when it reports none. */
+      cachedTokens?: number | null;
       llmProvider?: string | null;
       llmModel?: string | null;
     },
@@ -705,6 +725,7 @@ export class SemanticModelsService {
         completionTokens: usage.completionTokens,
         totalTokens: usage.totalTokens,
         llmCalls: usage.llmCalls,
+        cachedTokens: usage.cachedTokens ?? null,
         llmProvider: usage.llmProvider ? usage.llmProvider.slice(0, 50) : null,
         llmModel: usage.llmModel ? usage.llmModel.slice(0, 200) : null,
       },
@@ -771,7 +792,8 @@ export class SemanticModelsService {
         orderBy: { createdAt: 'desc' },
         skip,
         take: pageSize,
-        include: {
+        select: {
+          ...RUN_LIST_SELECT,
           semanticModel: { select: { id: true, name: true } },
         },
       }),
@@ -874,6 +896,7 @@ export class SemanticModelsService {
       completionTokens: run.completionTokens ?? null,
       totalTokens: run.totalTokens ?? null,
       llmCalls: run.llmCalls ?? null,
+      cachedTokens: run.cachedTokens ?? null,
       llmProvider: run.llmProvider ?? null,
       llmModel: run.llmModel ?? null,
       report: run.report ?? null,

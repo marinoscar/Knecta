@@ -9,9 +9,9 @@
  * code and listed for review, never dropped. Field names the model invents
  * are discarded and counted.
  */
-import { HumanMessage } from '@langchain/core/messages';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { extractJson, extractTokenUsage } from '../utils';
+import { ContextCall, ContextExceedsModelWindowError, PhaseWindow, runWithContext } from '../../context/context-window';
 import type { OSIDataset } from '../osi/types';
 import type { TableProfile } from '../profile/table-profile';
 import { batchColumns, buildDescribeDatasetPrompt } from '../prompts/describe-dataset-prompt';
@@ -27,8 +27,13 @@ import {
 export interface DescribeTableOptions {
   databaseName: string;
   modelName: string;
+  /** The generation context (and run instructions), whole. */
   instructions?: string;
   columnsPerCall: number;
+  /** The model of the phase and its context window. */
+  window?: PhaseWindow;
+  /** Other calls of the run share the context: mark it for the prompt cache. */
+  cacheContext?: boolean;
 }
 
 export interface DescribeStats {
@@ -63,7 +68,7 @@ export function candidateFromRaw(raw: any): unknown {
  * message is kept so a schema-invalid answer can still be read and its error
  * fed back); plain text with a JSON object otherwise. Throws on a provider error.
  */
-export async function invokeDescribe(llm: BaseChatModel, prompt: string): Promise<{ candidate: unknown; raw: any }> {
+export async function invokeDescribe(llm: BaseChatModel, prompt: string, call?: ContextCall): Promise<{ candidate: unknown; raw: any }> {
   let structured: { invoke: (input: unknown) => Promise<any> } | null = null;
   try {
     structured = llm.withStructuredOutput(DescribeOutputSchema, { name: 'describe_dataset', includeRaw: true }) as any;
@@ -71,10 +76,10 @@ export async function invokeDescribe(llm: BaseChatModel, prompt: string): Promis
     structured = null; // the model has no tool calling: plain text with JSON
   }
   if (structured) {
-    const result = await structured.invoke([new HumanMessage(prompt)]);
+    const result = await runWithContext(llm, prompt, call, (message) => structured!.invoke([message]));
     return { candidate: result?.parsed ?? candidateFromRaw(result?.raw), raw: result?.raw };
   }
-  const raw = await llm.invoke([new HumanMessage(prompt)]);
+  const raw = await runWithContext(llm, prompt, call, (message) => llm.invoke([message]));
   return { candidate: candidateFromRaw(raw), raw };
 }
 
@@ -98,6 +103,12 @@ export async function describeTable(
   };
 
   const batches = batchColumns(profile.columns, opts.columnsPerCall);
+  const contextCall: ContextCall = {
+    phase: 'describe',
+    ...opts.window,
+    context: opts.instructions,
+    cache: opts.cacheContext || batches.length > 1,
+  };
   stats.batches = batches.length;
   let datasetPart: DescribeOutput['dataset'] | null = null;
   const fields: DescribeField[] = [];
@@ -114,14 +125,16 @@ export async function describeTable(
         databaseName: opts.databaseName,
         modelName: opts.modelName,
         batch,
-        instructions: opts.instructions,
+        context: opts.instructions,
         previousError,
       });
       let call: { candidate: unknown; raw: any };
       try {
         stats.calls++;
-        call = await invokeDescribe(llm, prompt);
+        call = await invokeDescribe(llm, prompt, contextCall);
       } catch (err) {
+        // Another try cannot make the context fit: the run fails with the numbers
+        if (err instanceof ContextExceedsModelWindowError) throw err;
         if (attempt === 2) {
           return { ok: false, reasonCode: 'llm_error', message: `The model call failed twice (${(err as Error)?.name ?? 'error'})`, ...stats };
         }

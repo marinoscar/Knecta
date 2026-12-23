@@ -6,6 +6,8 @@
  * synonyms, instructions and `is_time`.
  */
 
+import { contextBlock } from '../../context/context-block';
+
 export interface PromptFinding {
   elementKey: string;
   kind: string;
@@ -18,15 +20,16 @@ export function buildVerifierPrompt(params: {
   view: Record<string, unknown>;
   /** Deterministic findings on elements of this view. */
   knownIssues: PromptFinding[];
+  /** The generation context (and run instructions): first in the prompt, whole. */
   instructions?: string;
 }): string {
   const known = params.knownIssues.length
     ? params.knownIssues.map((f) => `- ${f.elementKey} (${f.kind}): ${f.message}`).join('\n')
     : '(none)';
-  return `You review a semantic model before it is saved. Structural checks have already passed.
+  return `${contextBlock(params.instructions)}You review a semantic model before it is saved. Structural checks have already passed.
 
 Model: ${params.modelName}
-${params.instructions ? `\nInstructions from the user who started the run:\n${params.instructions}\n` : ''}
+
 ## Model (compact view)
 Every dataset, field, relationship and metric has a "key". Use exactly these keys.
 
@@ -59,7 +62,7 @@ export interface RepairPromptElement {
   findings: PromptFinding[];
 }
 
-export function buildRepairPrompt(params: { modelName: string; elements: RepairPromptElement[] }): string {
+export function buildRepairPrompt(params: { modelName: string; elements: RepairPromptElement[]; instructions?: string }): string {
   const blocks = params.elements
     .map(
       (e) =>
@@ -68,7 +71,7 @@ export function buildRepairPrompt(params: { modelName: string; elements: RepairP
           .join('\n')}`,
     )
     .join('\n\n');
-  return `You repair elements of a semantic model after a review.
+  return `${contextBlock(params.instructions)}You repair elements of a semantic model after a review.
 
 Model: ${params.modelName}
 

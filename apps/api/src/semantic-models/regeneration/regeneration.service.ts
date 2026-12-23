@@ -6,7 +6,7 @@ import { SemanticModelsService } from '../semantic-models.service';
 import { definitionOf } from '../elements/element-document';
 import { inlineKnectaDocument } from '../agent/osi/knecta-extensions';
 import type { CreateRegenerationRunBody } from '../dto/create-regeneration-run.dto';
-import { effectiveRunInstructions } from '../context/generation-context';
+import { effectiveRunInstructions, normalizeGenerationContext } from '../context/generation-context';
 import { GenerationContextService } from '../context/generation-context.service';
 import {
   MergeRow,
@@ -123,7 +123,7 @@ export class SemanticModelRegenerationService {
           includeMetrics: plan.includeMetrics,
           baseModelVersion: plan.baseModelVersion,
           contextMode,
-          contextLength: runContext?.trim().length ?? 0,
+          contextLength: normalizeGenerationContext(runContext)?.length ?? 0,
           contextSaved: contextMode === 'override' && !!body.saveContext,
         },
       },

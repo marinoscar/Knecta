@@ -1,4 +1,5 @@
 import { ApiError } from '../../../services/api';
+import { contextSizeMessage } from '../../../services/semanticModelSuggestions';
 
 export interface RunError {
   message: string;
@@ -10,6 +11,8 @@ export interface RunError {
 
 /** Words for a run that could not be created. */
 export function runErrorMessage(err: unknown, nameOf: (connectionId: string) => string): RunError {
+  const tooLarge = contextSizeMessage(err);
+  if (tooLarge) return { message: tooLarge, aboutTables: false };
   if (err instanceof ApiError) {
     const details = (err.details ?? {}) as { connectionId?: string; reason?: string; limit?: string; max?: number };
     if (err.code === 'SOURCE_NOT_DISCOVERABLE') {

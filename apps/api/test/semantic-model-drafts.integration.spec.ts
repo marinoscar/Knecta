@@ -138,9 +138,10 @@ describe('Semantic model drafts (Integration, SMA.4)', () => {
     });
 
     answer = (prompt) =>
-      prompt.startsWith('You describe one database table')
+      // The context comes first in a prompt (SMC.7)
+      prompt.includes('You describe one database table')
         ? describeAnswer(prompt)
-        : prompt.startsWith('You propose relationships')
+        : prompt.includes('You propose relationships')
           ? relationshipAnswer()
           : metricAnswer();
     fake = fakeSuggestLlm((prompt) => answer(prompt));
@@ -192,7 +193,7 @@ describe('Semantic model drafts (Integration, SMA.4)', () => {
         { kind: 'metric', request: 'x'.repeat(1001) },
         { kind: 'metric', request: 'r', extra: 1 },
         { kind: 'metric', request: 'r', mode: 'wild' },
-        { kind: 'metric', request: 'r', context: 'x'.repeat(8001) },
+        { kind: 'metric', request: 'r', context: 'a\u0000b' },
       ]) {
         const res = await post(body);
         expect([body, res.status]).toEqual([body, 400]);

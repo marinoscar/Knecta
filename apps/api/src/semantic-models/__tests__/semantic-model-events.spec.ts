@@ -249,7 +249,7 @@ const PATHS: WritePath[] = [
     name: 'replacing the generation context',
     arrange: async (w) => {
       const service = new GenerationContextService(w.prisma, w.events);
-      return () => service.put(w.id, 'Amounts are in cents.', 1, USER);
+      return () => service.put(w.id, { context: 'Amounts are in cents.' }, 1, USER);
     },
   },
   {
@@ -382,7 +382,7 @@ describe('a write that raises the model version announces the change (OD.13)', (
     it('the context the model already has', async () => {
       const w = await world();
       const service = new GenerationContextService(w.prisma, w.events);
-      await unchanged(w, () => service.put(w.id, '', 1, USER));
+      await unchanged(w, () => service.put(w.id, { context: '' }, 1, USER));
     });
 
     it('a cancelled regeneration run', async () => {

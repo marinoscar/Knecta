@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../../../__tests__/mocks/server';
@@ -135,15 +135,29 @@ describe('regeneration flow', () => {
     expect(screen.queryByTestId('agent-log')).not.toBeInTheDocument();
   });
 
-  it('refuses instructions over 2,000 characters', async () => {
+  it('accepts long instructions and sends them whole', async () => {
     const user = userEvent.setup();
     render(<Harness target={{ scope: 'datasets', datasets: ['orders', 'customers'] }} onFinished={vi.fn()} />);
     await user.click(screen.getByRole('button', { name: 'open' }));
     const dialog = await screen.findByRole('dialog', { name: 'Regenerate 2 datasets' });
     const box = within(dialog).getByLabelText('Instructions for this run (optional)');
-    await user.click(box);
-    await user.paste('x'.repeat(2001));
-    expect(within(dialog).getByText('At most 2,000 characters')).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Regenerate' })).toBeDisabled();
+    expect(box).not.toHaveAttribute('maxlength');
+    const long = `${'x'.repeat(100_000)}END`;
+    fireEvent.change(box, { target: { value: long } });
+    expect(box).not.toHaveAttribute('aria-invalid', 'true');
+    await user.click(within(dialog).getByRole('button', { name: 'Regenerate' }));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].body).toEqual({ scope: 'datasets', datasets: ['orders', 'customers'], instructions: long, includeMetrics: false });
+  });
+
+  it('says in words that the context does not fit the model', async () => {
+    serve(() => HttpResponse.json({ code: 'CONTEXT_EXCEEDS_MODEL_WINDOW', message: 'too big' }, { status: 422 }));
+    const user = userEvent.setup();
+    render(<Harness target={{ scope: 'datasets', datasets: ['orders'] }} onFinished={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'open' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Regenerate orders' });
+    await user.click(within(dialog).getByRole('button', { name: 'Regenerate' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('The context does not fit the AI model. Knecta never cuts it, so nothing was sent.');
+    expect(screen.queryByTestId('agent-log')).not.toBeInTheDocument();
   });
 });

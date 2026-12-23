@@ -10,7 +10,7 @@
  */
 import { api, ApiError } from './api';
 import { writeErrorMessage, type ElementKind, type ModelElement } from './semanticModelElements';
-import { retryAfterSeconds } from './semanticModelSuggestions';
+import { contextSizeMessage, retryAfterSeconds } from './semanticModelSuggestions';
 
 /** The Ossie object of one element. A dataset's fragment holds its fields. */
 export type Fragment = Record<string, unknown>;
@@ -247,6 +247,8 @@ export function checkErrorMessage(err: unknown): string {
 export function draftErrorMessage(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.status === 429) return rateLimitMessage(err, 'AI drafts');
+    const size = contextSizeMessage(err);
+    if (size) return size;
     if (err.code === 'LLM_NOT_CONFIGURED') return 'No AI provider is set up, so nothing can be drafted. An administrator can add one.';
     if (err.code === 'DRAFT_INVALID_RESPONSE') return 'The AI answered in a form Knecta could not read. Try again.';
     if (err.status === 502 || err.code === 'DRAFT_FAILED') return 'The AI could not be reached for a draft. Try again.';
