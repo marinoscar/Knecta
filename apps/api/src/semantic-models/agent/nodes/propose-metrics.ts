@@ -21,6 +21,7 @@ import {
   MetricPromptRelationship,
 } from '../prompts/propose-metrics-prompt';
 import { extractTokenUsage } from '../utils';
+import { warehouseEngineName } from '../metrics/warehouse-engine';
 import { candidateFromRaw } from '../describe/describe-table';
 import type { MetricsProposalReport } from '../report/run-report';
 import type { TableProfile } from '../profile/table-profile';
@@ -32,6 +33,8 @@ export const METRICS_PROMPT_TOKEN_BUDGET = 30000;
 
 export interface ProposeMetricsSettings {
   maxPerModel: number;
+  /** #563: `dbType` of the connection, so the prompt names the engine. */
+  databaseType?: string | null;
 }
 
 const lc = (s: unknown) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
@@ -152,6 +155,7 @@ export function createProposeMetricsNode(
         relationships: promptRelationships(rels),
         maxMetrics: settings.maxPerModel,
         instructions: state.instructions || undefined,
+        engine: warehouseEngineName(settings.databaseType),
       });
     };
 

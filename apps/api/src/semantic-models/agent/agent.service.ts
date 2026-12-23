@@ -43,6 +43,11 @@ export class AgentService {
     return resolveSemanticModelAgentConfig(this.llmService, this.systemSettingsService, llmProvider);
   }
 
+  private async databaseTypeOf(connectionId: string): Promise<string | null> {
+    const connection = await this.prisma.dataConnection.findUnique({ where: { id: connectionId }, select: { dbType: true } });
+    return connection?.dbType ?? null;
+  }
+
   async createAgentGraph(
     connectionId: string,
     userId: string,
@@ -80,6 +85,8 @@ export class AgentService {
       // SMQ.8: propose_metrics limit and check_metrics dry run
       metricsMaxPerModel: semanticModelSettings.metrics.maxPerModel,
       metricsDryRunEnabled: semanticModelSettings.metrics.dryRun.enabled,
+      // #563: the metric prompts name the engine the formulas must run on
+      databaseType: await this.databaseTypeOf(connectionId),
       // SMQ.9: verify_model reviewer and its single repair pass
       verifierEnabled: semanticModelSettings.verifier.enabled,
       verifierTokenBudget: semanticModelSettings.verifier.tokenBudget,

@@ -147,6 +147,9 @@ export interface MetricsProposalReport {
   renamed: number;
   /** `semanticModel.metrics.dryRun.enabled` when check_metrics ran (set by check_metrics). */
   dryRunEnabled?: boolean;
+  /** #563: metrics the warehouse refused that went to the one repair call, and how many it repaired (set by check_metrics). */
+  repairAttempted?: number;
+  repaired?: number;
 }
 
 /**
@@ -188,6 +191,9 @@ export interface RunMetricsReport {
   /** Kept metrics whose dry run could not run. */
   inconclusive?: number;
   dryRunEnabled?: boolean;
+  /** #563: metrics sent to the one repair call, and how many it repaired; absent without a call. */
+  repairAttempted?: number;
+  repaired?: number;
   rejectedByReason?: Record<string, number>;
   /** Fields that got a default aggregation from a plain-aggregate rejection. */
   defaultAggregations?: string[];
@@ -358,6 +364,7 @@ function metricsSection(state: AgentStateType): RunMetricsReport {
     truncated: proposal.truncated,
     inconclusive: outcomes.filter((o) => o.kept && o.checkStatus === 'inconclusive').length,
     ...(proposal.dryRunEnabled !== undefined ? { dryRunEnabled: proposal.dryRunEnabled } : {}),
+    ...(proposal.repairAttempted !== undefined ? { repairAttempted: proposal.repairAttempted, repaired: proposal.repaired ?? 0 } : {}),
     rejectedByReason,
     defaultAggregations: [...new Set(defaults)],
     items: outcomes.slice(0, MAX_REPORT_LIST).map((o) => ({

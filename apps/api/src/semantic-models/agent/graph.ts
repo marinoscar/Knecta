@@ -38,6 +38,8 @@ export interface GenerationSettings {
   metricsMaxPerModel: number;
   /** SMQ.8: `semanticModel.metrics.dryRun.enabled` */
   metricsDryRunEnabled: boolean;
+  /** #563: `dbType` of the connection, named in the metric prompts; null when unknown */
+  databaseType: string | null;
   /** SMQ.9: `semanticModel.verifier.enabled` */
   verifierEnabled: boolean;
   /** SMQ.9: `semanticModel.verifier.tokenBudget` */
@@ -56,6 +58,7 @@ export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
   proveRelationships: semanticModelSettingsSchema.parse({}).proveRelationships.enabled,
   metricsMaxPerModel: semanticModelSettingsSchema.parse({}).metrics.maxPerModel,
   metricsDryRunEnabled: semanticModelSettingsSchema.parse({}).metrics.dryRun.enabled,
+  databaseType: null,
   verifierEnabled: semanticModelSettingsSchema.parse({}).verifier.enabled,
   verifierTokenBudget: semanticModelSettingsSchema.parse({}).verifier.tokenBudget,
   domainsEnabled: semanticModelSettingsSchema.parse({}).domains.enabled,
@@ -213,11 +216,13 @@ export function buildAgentGraph(
     // SMQ.8: one metrics call per model, then deterministic checks and a dry run
     .addNode('propose_metrics', phase('propose_metrics', createProposeMetricsNode(
       models.metrics, semanticModelsService, runId, emitProgress,
-      { maxPerModel: settings.metricsMaxPerModel },
+      { maxPerModel: settings.metricsMaxPerModel, databaseType: settings.databaseType },
     ) as NodeFn))
     .addNode('check_metrics', phase('check_metrics', createCheckMetricsNode(
       discovery, connectionId, databaseName, semanticModelsService, runId,
-      { dryRunEnabled: settings.metricsDryRunEnabled },
+      { dryRunEnabled: settings.metricsDryRunEnabled, databaseType: settings.databaseType },
+      // #563: one call for the metrics the warehouse refused
+      { llm: models.metrics, emitProgress },
     ) as NodeFn))
     .addNode('assemble_model', phase('assemble_model', createAssembleModelNode(
       semanticModelsService, runId, emitProgress,

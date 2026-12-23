@@ -33,6 +33,8 @@ export interface ProposeMetricsPromptParams {
   relationships: MetricPromptRelationship[];
   maxMetrics: number;
   instructions?: string;
+  /** #563: the SQL engine of the source in plain words (`Snowflake`), or null when unknown. */
+  engine?: string | null;
 }
 
 function formatDataset(d: MetricPromptDataset): string {
@@ -53,7 +55,8 @@ export function buildProposeMetricsPrompt(p: ProposeMetricsPromptParams): string
         .map((r) => `- ${r.from}.${r.fromColumns.join(',')} -> ${r.to}.${r.toColumns.join(',')}`)
         .join('\n')
     : 'None. Every metric must use a single dataset.';
-  return `You propose business metrics for the semantic model "${p.modelName}".
+  const engine = p.engine ?? null;
+  return `You propose business metrics for the semantic model "${p.modelName}".${engine ? ` Its data is in ${engine}.` : ''}
 
 A metric is a business measure that someone would ask for by name: revenue, average order value, return rate, active customers. Propose at most ${p.maxMetrics}. Fewer is better than padding: **returning zero metrics is a valid and good answer** when the data holds no clear business measure.
 
@@ -64,19 +67,20 @@ ${p.datasets.map(formatDataset).join('\n\n')}
 ${rels}
 ${p.instructions ? `\n## Business context from the user\n${p.instructions}\n` : ''}
 ## Rules
-1. One ANSI SQL aggregate expression per metric. Name every column fully qualified as \`dataset.field\`, with the dataset and field names exactly as listed above. No SELECT, FROM, WHERE, subquery, window function or GROUP BY.
+1. One SQL aggregate expression per metric that ${engine ?? 'the source database'} runs. Prefer plain standard SQL. Name every column fully qualified as \`dataset.field\`, with the dataset and field names exactly as listed above. No SELECT, FROM, WHERE, subquery, window function or GROUP BY.
 2. A metric may use several datasets only when the relationships above connect them.
 3. Never SUM or AVG a key, an identifier, a foreign key or a code (postcode, phone number, year, *_id, *_code). Counting distinct keys (number of customers) is fine.
 4. No plain single-column aggregate such as \`SUM(orders.tax_amount)\` or \`AVG(products.price)\`: that is the column's default aggregation, not a metric. A metric combines columns, filters, or divides.
 5. A ratio states its numerator and denominator in the description and guards the denominator with NULLIF(..., 0).
 6. \`question\` is the business question the metric answers, in plain words. A metric without a real question is not a metric.
 7. Never propose two metrics with the same formula.
+8. Never use \`FILTER (WHERE ...)\`. Put a condition inside the aggregate: \`SUM(CASE WHEN <condition> THEN <value> END)\`.
 
 ## Examples
 Good:
 - total_revenue: \`SUM(order_lines.quantity * order_lines.unit_price)\`, question "What was revenue last quarter?"
 - average_order_value: \`SUM(order_lines.quantity * order_lines.unit_price) / NULLIF(COUNT(DISTINCT orders.order_id), 0)\`, question "How much does a customer spend per order?" (numerator: revenue; denominator: orders)
-- return_rate: \`COUNT(DISTINCT orders.order_id) FILTER (WHERE orders.status = 'returned') * 1.0 / NULLIF(COUNT(DISTINCT orders.order_id), 0)\`, question "What share of orders is returned?"
+- return_rate: \`COUNT(DISTINCT CASE WHEN orders.status = 'returned' THEN orders.order_id END) * 1.0 / NULLIF(COUNT(DISTINCT orders.order_id), 0)\`, question "What share of orders is returned?"
 Bad:
 - \`SUM(orders.store_id)\`: sums a foreign key.
 - \`AVG(customers.postal_code)\`: averages a code.

@@ -6,6 +6,9 @@
  * elements by `persist_model`. A plain aggregate records the field's default
  * aggregation in its Knecta extension instead.
  *
+ * #563: metrics the warehouse refused get one repair call together
+ * (`metrics/repair-metrics.ts`); the rest of the node sees its result.
+ *
  * The dry run goes through the read-only validated path only
  * (`createValidatedMetricDryRunner` → `runValidatedQuery`). Logs hold metric
  * names, counts and reason codes: never an expression, SQL or a value.
@@ -14,12 +17,23 @@ import { Logger } from '@nestjs/common';
 import { AgentStateType } from '../state';
 import { SemanticModelsService } from '../../semantic-models.service';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
-import { applyDefaultAggregations, checkMetrics, createValidatedMetricDryRunner } from '../metrics/metric-checks';
+import { applyDefaultAggregations, checkMetrics, createValidatedMetricDryRunner, type CheckMetricsOptions } from '../metrics/metric-checks';
+import { repairFailedMetrics } from '../metrics/repair-metrics';
+import { warehouseEngineName } from '../metrics/warehouse-engine';
+import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 
 const logger = new Logger('CheckMetrics');
 
 export interface CheckMetricsSettings {
   dryRunEnabled: boolean;
+  /** #563: `dbType` of the connection, so the repair prompt names the engine. */
+  databaseType?: string | null;
+}
+
+/** #563: the model of the one repair call; without it nothing is repaired. */
+export interface CheckMetricsRepair {
+  llm: BaseChatModel;
+  emitProgress: (event: object) => void;
 }
 
 export function createCheckMetricsNode(
@@ -29,6 +43,7 @@ export function createCheckMetricsNode(
   semanticModelsService: SemanticModelsService,
   runId: string,
   settings: CheckMetricsSettings,
+  repair?: CheckMetricsRepair,
 ) {
   return async (state: AgentStateType) => {
     const proposals = state.proposedMetrics ?? [];
@@ -38,19 +53,46 @@ export function createCheckMetricsNode(
     }
     const canDryRun =
       !!discoveryService && typeof discoveryService.validateQuery === 'function' && typeof discoveryService.executeQuery === 'function';
-    const outcomes = await checkMetrics(
-      proposals,
-      {
-        datasets: state.datasets,
-        relationships: state.relationships ?? [],
-        profiles: state.tableProfiles ?? [],
-        foreignKeys: state.foreignKeys ?? [],
-      },
-      {
-        dryRunEnabled: settings.dryRunEnabled,
-        dryRun: canDryRun ? createValidatedMetricDryRunner(discoveryService!, connectionId, databaseName) : undefined,
-      },
-    );
+    const ctx = {
+      datasets: state.datasets,
+      relationships: state.relationships ?? [],
+      profiles: state.tableProfiles ?? [],
+      foreignKeys: state.foreignKeys ?? [],
+    };
+    // Warehouse errors stay in this map, for the repair prompt only
+    const errors = new Map<string, string>();
+    const opts: CheckMetricsOptions = {
+      dryRunEnabled: settings.dryRunEnabled,
+      dryRun: canDryRun ? createValidatedMetricDryRunner(discoveryService!, connectionId, databaseName) : undefined,
+      onQueryFailed: (name, error) => errors.set(name, error),
+    };
+    let outcomes = await checkMetrics(proposals, ctx, opts);
+    let tokensUsed = state.tokensUsed;
+    let repairCounts: { repairAttempted: number; repaired: number } | null = null;
+    if (repair && errors.size > 0) {
+      const result = await repairFailedMetrics({
+        llm: repair.llm,
+        engine: warehouseEngineName(settings.databaseType),
+        proposals,
+        outcomes,
+        errors,
+        ctx,
+        opts,
+      });
+      outcomes = result.outcomes;
+      if (result.attempted > 0) {
+        repairCounts = { repairAttempted: result.attempted, repaired: result.repaired };
+        tokensUsed = {
+          prompt: tokensUsed.prompt + result.usage.prompt,
+          completion: tokensUsed.completion + result.usage.completion,
+          total: tokensUsed.total + result.usage.total,
+        };
+        repair.emitProgress({ type: 'token_update', tokensUsed });
+        logger.log(
+          `Run ${runId}: ${result.repaired} of ${result.attempted} metrics that did not run were repaired${result.failure ? ` (${result.failure})` : ''}`,
+        );
+      }
+    }
     const { datasets, recorded } = applyDefaultAggregations(state.datasets, outcomes);
     // The normalised expression is for the duplicate check only: not kept in state
     const stored = outcomes.map(({ normalised: _n, ...o }) => o);
@@ -67,7 +109,7 @@ export function createCheckMetricsNode(
         totalTables: state.selectedTables.length,
         failedTables: state.failedTables,
         percentComplete: 90,
-        tokensUsed: state.tokensUsed,
+        tokensUsed,
         steps: [],
       })
       .catch(() => {});
@@ -79,7 +121,8 @@ export function createCheckMetricsNode(
       metricOutcomes: stored,
       modelMetrics: kept.map((o) => o.metric),
       ...(recorded.length > 0 ? { datasets } : {}),
-      metricsProposal: proposal,
+      metricsProposal: proposal && repairCounts ? { ...proposal, ...repairCounts } : proposal,
+      ...(repairCounts ? { tokensUsed } : {}),
     };
   };
 }
