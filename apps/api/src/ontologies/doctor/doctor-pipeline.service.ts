@@ -9,9 +9,23 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { OntologyDoctorSettings } from '../../common/schemas/settings.schema';
 import { definitionOf } from '../../semantic-models/elements/element-document';
+import { DiscoveryService } from '../../discovery/discovery.service';
 import { hashSemanticModel, isOutOfDate } from '../../semantic-models/utils/semantic-model-hash';
+import { carryForward, relationshipsJudgedByFullRun } from './carry-forward';
 import { CatalogReader, type CatalogResult } from './catalog-reader.service';
-import { mergeCheckResults } from './checks/check-helpers';
+import { layerStatus, mergeCheckResults } from './checks/check-helpers';
+import {
+  ExaminationGate,
+  examinationIncomplete,
+  knownFailures,
+  withFullChecks,
+  type FullCheckContext,
+  type FullCheckResult,
+  type NotChecked,
+} from './checks/full/examination';
+import { runMetricDryRuns } from './checks/full/metric-dry-runs';
+import { runRelationshipProofs } from './checks/full/relationship-proofs';
+import { runVerifiedQueryDryRuns } from './checks/full/verified-query-dry-runs';
 import { expectedPhysicalCounts, graphLayerResult } from './checks/graph-checks';
 import { runModelChecks } from './checks/model-checks';
 import { runOntologyChecks } from './checks/ontology-checks';
@@ -20,7 +34,8 @@ import { runWarehouseChecks } from './checks/warehouse-checks';
 import { buildDependencyIndex, type DependencyIndex } from './dependency-index';
 import { DoctorInputsService, dependencyInputOf, type DoctorInputs } from './doctor-inputs.service';
 import { DoctorRunStop, type DoctorProgress, type DoctorStageName, type DoctorTrigger } from './doctor-run.types';
-import type { DoctorCheckResult, DoctorLayer, DoctorLayerSummary, DoctorTier, RawFinding } from './doctor.types';
+import type { DoctorCheckResult, DoctorLayer, DoctorLayerSummary, DoctorTier } from './doctor.types';
+import type { RunFinding } from './prepare-findings';
 import { GraphCountReader } from './graph-count-reader.service';
 
 /** What the `loading` stage read; the same for the whole run. */
@@ -45,7 +60,11 @@ export interface DoctorRunContext {
   source: DoctorRunSource | null;
   /** Set by `catalog`. */
   catalog: CatalogResult | null;
-  readonly findings: RawFinding[];
+  /** Limits of the warehouse checks of a full examination; set by the first of them. The engine closes it. */
+  gate: ExaminationGate | null;
+  /** Relationships the full examination did not prove, reported with the metrics of the same layer. */
+  relationshipsNotChecked: NotChecked;
+  readonly findings: RunFinding[];
   readonly layers: Map<DoctorLayer, DoctorLayerSummary>;
 }
 
@@ -53,6 +72,8 @@ export interface DoctorStage {
   name: DoctorStageName;
   /** The layer whose summary the stage sets. */
   layer?: DoctorLayer;
+  /** Its progress is `done` of its own items. */
+  countsItems?: boolean;
   run(ctx: DoctorRunContext): Promise<void>;
 }
 
@@ -62,6 +83,12 @@ function required<T>(value: T | null, name: string): T {
   return value;
 }
 
+/**
+ * How long before the time limit of a full examination its warehouse checks
+ * stop, in ms: what they found has to be stored within the limit.
+ */
+const saveReserveMs = (timeoutSeconds: number): number => Math.min(60_000, Math.max(10_000, timeoutSeconds * 100));
+
 @Injectable()
 export class DoctorPipeline {
   private readonly logger = new Logger(DoctorPipeline.name);
@@ -69,61 +96,65 @@ export class DoctorPipeline {
   constructor(
     private readonly inputs: DoctorInputsService,
     private readonly catalogReader: CatalogReader,
+    private readonly discovery: DiscoveryService,
     private readonly graphReader: GraphCountReader,
   ) {}
 
-  /** The stages of each tier, in order. A tier without stages is not available yet. */
-  private readonly stages: Readonly<Record<DoctorTier, readonly DoctorStage[]>> = {
-    quick: [
-      { name: 'loading', run: (ctx) => this.load(ctx) },
-      { name: 'catalog', run: (ctx) => this.readCatalog(ctx) },
-      this.checkStage('warehouse', (ctx, { inputs, index }) =>
-        runWarehouseChecks({
+  private readonly quickStages: readonly DoctorStage[] = [
+    { name: 'loading', run: (ctx) => this.load(ctx) },
+    { name: 'catalog', run: (ctx) => this.readCatalog(ctx) },
+    this.checkStage('warehouse', (ctx, { inputs, index }) =>
+      runWarehouseChecks({
+        model: inputs.semanticModel.model,
+        catalog: required(ctx.catalog, 'catalog'),
+        index,
+        renameSuggestion: ctx.settings.renameSuggestion.enabled,
+      }),
+    ),
+    this.checkStage('semantic_model', (ctx, { inputs, index }) =>
+      runModelChecks({ model: inputs.semanticModel.model, catalog: ctx.catalog, index, elements: inputs.elements }),
+    ),
+    this.checkStage('business_ontology', async (ctx, { inputs, index }) =>
+      mergeCheckResults(
+        runOntologyChecks({
+          ontology: inputs.ontology,
           model: inputs.semanticModel.model,
-          catalog: required(ctx.catalog, 'catalog'),
+          conceptMappings: inputs.conceptMappings,
+          projectionStale: inputs.projectionStale,
+          valueIndexStats: inputs.valueIndexStats,
           index,
-          renameSuggestion: ctx.settings.renameSuggestion.enabled,
         }),
+        await this.checkGraph(ctx),
       ),
-      this.checkStage('semantic_model', (ctx, { inputs, index }) =>
-        runModelChecks({ model: inputs.semanticModel.model, catalog: ctx.catalog, index, elements: inputs.elements }),
-      ),
-      this.checkStage('business_ontology', async (ctx, { inputs, index }) =>
-        mergeCheckResults(
-          runOntologyChecks({
-            ontology: inputs.ontology,
-            model: inputs.semanticModel.model,
-            conceptMappings: inputs.conceptMappings,
-            projectionStale: inputs.projectionStale,
-            valueIndexStats: inputs.valueIndexStats,
-            index,
-          }),
-          await this.checkGraph(ctx),
-        ),
-      ),
-      this.checkStage('verified_queries', (ctx, { inputs, index }) =>
-        runVerifiedQueryChecks({
-          model: inputs.semanticModel.model,
-          databaseName: inputs.semanticModel.databaseName,
-          catalog: ctx.catalog,
-          index,
-          queries: inputs.verifiedQueries,
-        }),
-      ),
-    ],
-    full: [],
-  };
+    ),
+    this.checkStage('verified_queries', (ctx, { inputs, index }) =>
+      runVerifiedQueryChecks({
+        model: inputs.semanticModel.model,
+        databaseName: inputs.semanticModel.databaseName,
+        catalog: ctx.catalog,
+        index,
+        queries: inputs.verifiedQueries,
+      }),
+    ),
+  ];
 
-  supports(tier: DoctorTier): boolean {
-    return this.stages[tier].length > 0;
-  }
+  /** The stages of each tier, in order. A full examination does everything of the quick one first. */
+  private readonly stages: Readonly<Record<DoctorTier, readonly DoctorStage[]>> = {
+    quick: this.quickStages,
+    full: [
+      ...this.quickStages,
+      { name: 'proving_relationships', layer: 'semantic_model', countsItems: true, run: (ctx) => this.proveRelationships(ctx) },
+      { name: 'dry_running_metrics', layer: 'semantic_model', countsItems: true, run: (ctx) => this.dryRunMetrics(ctx) },
+      { name: 'dry_running_verified_queries', layer: 'verified_queries', countsItems: true, run: (ctx) => this.dryRunVerifiedQueries(ctx) },
+    ],
+  };
 
   stagesOf(tier: DoctorTier): readonly DoctorStage[] {
     return this.stages[tier];
   }
 
   createContext(input: Pick<DoctorRunContext, 'run' | 'settings' | 'signal' | 'startedAt' | 'progress'>): DoctorRunContext {
-    return { ...input, source: null, catalog: null, findings: [], layers: new Map() };
+    return { ...input, source: null, catalog: null, gate: null, relationshipsNotChecked: {}, findings: [], layers: new Map() };
   }
 
   /** A stage that sets one layer; the stage and its layer have the same name. */
@@ -189,5 +220,115 @@ export class DoctorPipeline {
       outOfDate,
       projectionStale: state.projectionStale,
     });
+  }
+
+  // ─── Full examination ─────────────────────────────────────────────────────
+
+  private async proveRelationships(ctx: DoctorRunContext): Promise<void> {
+    const { inputs, index } = required(ctx.source, 'source');
+    const { maxRelationships, orphanWarnPercent } = ctx.settings.full;
+    const result = await runRelationshipProofs(this.fullChecks(ctx, 'proving_relationships'), {
+      model: inputs.semanticModel.model,
+      elements: inputs.elements,
+      index,
+      known: knownFailures(ctx.findings).relationships,
+      max: maxRelationships,
+      orphanWarnPercent,
+    });
+    ctx.relationshipsNotChecked = result.notChecked;
+    this.dropStoredChecks(ctx, new Set(result.judged));
+    this.addResult(ctx, 'semantic_model', result);
+  }
+
+  private async dryRunMetrics(ctx: DoctorRunContext): Promise<void> {
+    const { inputs, index } = required(ctx.source, 'source');
+    const result = await runMetricDryRuns(this.fullChecks(ctx, 'dry_running_metrics'), {
+      model: inputs.semanticModel.model,
+      elements: inputs.elements,
+      index,
+      known: knownFailures(ctx.findings).metrics,
+      max: ctx.settings.full.maxMetrics,
+    });
+    this.addResult(ctx, 'semantic_model', result);
+    ctx.findings.push(...examinationIncomplete('semantic_model', [ctx.relationshipsNotChecked, result.notChecked]));
+  }
+
+  private async dryRunVerifiedQueries(ctx: DoctorRunContext): Promise<void> {
+    const { inputs, index } = required(ctx.source, 'source');
+    const result = await runVerifiedQueryDryRuns(this.fullChecks(ctx, 'dry_running_verified_queries'), {
+      queries: inputs.verifiedQueries,
+      index,
+      known: knownFailures(ctx.findings).verifiedQueries,
+      max: ctx.settings.full.maxVerifiedQueries,
+    });
+    this.addResult(ctx, 'verified_queries', result);
+    ctx.findings.push(...examinationIncomplete('verified_queries', [result.notChecked]));
+  }
+
+  /** What the checks take: one gate for the run, opened by the first, so that its limits hold for all of them. */
+  private fullChecks(ctx: DoctorRunContext, stage: DoctorStageName): FullCheckContext {
+    const { inputs } = required(ctx.source, 'source');
+    if (!ctx.gate) {
+      const { concurrency, timeoutSeconds } = ctx.settings.full;
+      const deadlineAt = ctx.startedAt.getTime() + timeoutSeconds * 1000 - saveReserveMs(timeoutSeconds);
+      ctx.gate = new ExaminationGate({ concurrency, deadlineAt, signal: ctx.signal });
+      if (!required(ctx.catalog, 'catalog').connectionAvailable) ctx.gate.connectionLost();
+    }
+    const { connectionId, databaseName } = inputs.semanticModel;
+    return {
+      gate: ctx.gate,
+      warehouse: { discovery: this.discovery, connectionId, databaseName, databaseType: inputs.dbType },
+      onProgress: (done, total) => ctx.progress({ stage, done, total }),
+    };
+  }
+
+  private addResult(ctx: DoctorRunContext, layer: DoctorLayer, result: FullCheckResult): void {
+    ctx.findings.push(...result.findings);
+    ctx.layers.set(layer, withFullChecks(this.layerOf(ctx, layer), [result]));
+  }
+
+  private layerOf(ctx: DoctorRunContext, layer: DoctorLayer): DoctorLayerSummary {
+    return required(ctx.layers.get(layer) ?? null, `layer ${layer}`);
+  }
+
+  /** Drops the stored failed checks of these relationships: a proof on the warehouse replaces them. */
+  private dropStoredChecks(ctx: DoctorRunContext, relationships: ReadonlySet<string>): void {
+    const kept = ctx.findings.filter((f) => f.code !== 'relationship_check_failed' || !relationships.has(f.subject.key));
+    if (kept.length === ctx.findings.length) return;
+    ctx.findings.splice(0, ctx.findings.length, ...kept);
+    const layer = this.layerOf(ctx, 'semantic_model');
+    // Every note the semantic model checks set marks the layer incomplete
+    const status = layerStatus(kept.filter((f) => f.layer === 'semantic_model'), (layer.notes ?? []).length > 0);
+    ctx.layers.set('semantic_model', { ...layer, status });
+  }
+
+  /**
+   * A quick check-up keeps what the last full examination found while the model
+   * is the same, and notes when it no longer is. A full one tests again and
+   * keeps nothing.
+   */
+  async takeOverFullResults(ctx: DoctorRunContext): Promise<void> {
+    if (ctx.run.tier !== 'quick') return;
+    const { inputs, modelHash } = required(ctx.source, 'source');
+    const last = await this.inputs.loadLastFullRun(ctx.run.ontologyId);
+    if (!last) return;
+    const { run: fullRun, findings } = last;
+    const { carried, staleNote } = carryForward({
+      fullRun,
+      findings,
+      modelHash,
+      current: { model: inputs.semanticModel.model, verifiedQueries: inputs.verifiedQueries },
+    });
+    this.dropStoredChecks(ctx, relationshipsJudgedByFullRun({ fullRun, findings, modelHash, elements: inputs.elements }));
+    ctx.findings.push(...carried);
+    for (const layer of ['semantic_model', 'verified_queries'] as const) {
+      const summary = this.layerOf(ctx, layer);
+      const status = layerStatus(carried.filter((f) => f.layer === layer), false);
+      ctx.layers.set(layer, withFullChecks(summary, [{ layer: { ...summary, status } }]));
+    }
+    if (staleNote) {
+      const layer = this.layerOf(ctx, 'semantic_model');
+      ctx.layers.set('semantic_model', { ...layer, notes: [...(layer.notes ?? []), staleNote] });
+    }
   }
 }

@@ -1,8 +1,20 @@
 import { describe, it, expect } from 'vitest';
-import type { DoctorFinding, TreatmentAction, TreatmentOption } from '../../../../services/ontologyDoctor';
+import { DOCTOR_FINDING_CODES, type DoctorFinding, type DoctorFindingCode, type TreatmentAction, type TreatmentOption } from '../../../../services/ontologyDoctor';
 import { doctorPath, treatmentTarget, type TreatmentContext } from '../../../../components/ontologies/doctor/treatmentLinks';
 import { addTablesLink, MAX_LINKED_TABLES, regenerateLink } from '../../../../components/semantic-models/regeneration/regenerationLinks';
 import { finding, noAffects } from './fixtures';
+
+/** The API's codes of the full tier (`FINDING_CATALOGUE`). */
+const FULL: DoctorFindingCode[] = [
+  'relationship_proof_failed',
+  'relationship_orphan_rows',
+  'relationship_proof_inconclusive',
+  'metric_dry_run_failed',
+  'metric_dry_run_inconclusive',
+  'verified_query_dry_run_failed',
+  'verified_query_dry_run_inconclusive',
+  'examination_incomplete',
+];
 
 const ctx = (over: Partial<TreatmentContext> = {}): TreatmentContext => ({
   ontologyId: 'onto-1',
@@ -89,3 +101,25 @@ describe('treatmentTarget', () => {
     expect(doctorPath('o', { view: null, severity: 'info' })).toBe('/ontologies/o?section=doctor&severity=info');
   });
 });
+
+describe('treatmentTarget: rerun_checkup by the tier that tests the finding', () => {
+  const rerun = { action: 'rerun_checkup' as const, params: {} };
+  const full = DOCTOR_FINDING_CODES.filter((code) => FULL.includes(code));
+
+  it.each(full)('%s runs the full examination', (code) => {
+    expect(treatmentTarget(rerun, finding({ code }), ctx())).toEqual({
+      button: { kind: 'action', label: 'Run full examination', action: 'full_examination' },
+      missing: null,
+    });
+    expect(treatmentTarget(rerun, finding({ code }), ctx({ hasPermission: () => false }))).toEqual({ button: null, missing: 'edit ontologies' });
+  });
+
+  it.each(DOCTOR_FINDING_CODES.filter((code) => !FULL.includes(code)))('%s runs the quick check-up', (code) => {
+    expect(treatmentTarget(rerun, finding({ code }), ctx()).button).toEqual({ kind: 'action', label: 'Run check-up', action: 'rerun_checkup' });
+  });
+
+  it('knows every code of the full tier', () => {
+    expect(full).toHaveLength(FULL.length);
+  });
+});
+

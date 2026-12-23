@@ -1,6 +1,6 @@
 import { Box, Button, Card, LinearProgress, Typography } from '@mui/material';
 import type { DoctorLiveRun } from '../../../services/ontologyDoctor';
-import { num, stageText } from './findingText';
+import { progressText, stageText } from './findingText';
 
 export interface DoctorProgressCardProps {
   live: DoctorLiveRun;
@@ -23,7 +23,7 @@ export function DoctorProgressCard({ live, canCancel, cancelling, onCancel }: Do
           </Typography>
           <Typography variant="body2" color="text.secondary">
             {stageText(p?.stage)}
-            {known ? ` · ${num(p.done)} of ${num(p.total)}` : ''}
+            {known ? ` · ${progressText(p)}` : ''}
           </Typography>
         </Box>
         {canCancel && (
