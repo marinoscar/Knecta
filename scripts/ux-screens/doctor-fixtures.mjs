@@ -54,7 +54,7 @@ export function doctorFixtures({ ago }) {
       code: 'relationship_orphan_rows', severity: 'degraded', layer: 'semantic_model', concepts: ['Order', 'Customer'],
       carriedFromRunId: 'dr-full', carriedFromCheckedAt: ago(60 * 24 * 3),
       subject: { kind: 'relationship', key: 'orders_to_customers' },
-      evidence: { orphanRows: 1240, percentage: 4 },
+      evidence: { orphanRows: 1240, orphanPercent: 4 },
       affects: { relationships: ['orders_to_customers'] },
       treatment: treatment('review_relationship', { relationship: 'orders_to_customers' }),
     }),
@@ -109,10 +109,10 @@ export function doctorFixtures({ ago }) {
     layers: run.layers.map((l) => ({ ...l, status: 'ok', openFindings: countsOf([]) })),
   };
 
-  // Nothing found, and one layer only partly examined.
+  // Nothing found, one layer only partly examined, and the model changed since the last full examination.
   const partialRun = {
     ...healthyRun, id: 'dr-4', verdict: 'needs_attention',
-    layers: healthyRun.layers.map((l) => (l.layer === 'warehouse' ? { ...l, status: 'inconclusive', notes: ['schemas_not_listed:1', 'types_not_compared:12'] } : l)),
+    layers: healthyRun.layers.map((l) => (l.layer === 'warehouse' ? { ...l, status: 'inconclusive', notes: ['schemas_not_listed:1', 'types_not_compared:12'] } : l.layer === 'semantic_model' ? { ...l, notes: ['full_results_stale'] } : l)),
   };
 
   // f-2 and f-5 acknowledged: the API leaves them out of the verdict, the counts and the open findings of a layer.
@@ -152,6 +152,7 @@ export function doctorFixtures({ ago }) {
 
   const overview = (o = {}) => ({ enabled: true, latest: null, previousFailure: null, live: null, nextRunAt: null, ...o });
   const live = { runId: 'dr-3', tier: 'quick', trigger: 'manual', status: 'running', progress: { stage: 'semantic_model', done: 3, total: 6 }, startedAt: ago(0) };
+  const liveFull = { ...live, runId: 'dr-5', tier: 'full', progress: { stage: 'proving_relationships', done: 12, total: 40 }, startedAt: ago(2) };
   const never = overview();
 
   // OD.13: a tier's next time in the future, at the UTC time of the settings.
@@ -162,8 +163,8 @@ export function doctorFixtures({ ago }) {
     return d.toISOString();
   };
   const schedule = {
-    quickEnabled: true, fullEnabled: false, onChangeEnabled: true, emailEnabled: false, emailAvailable: false,
-    quickTimeUtc: '06:00', fullWeekday: 0, fullTimeUtc: '02:00', nextQuickAt: nextUtc(6), nextFullAt: null,
+    quickEnabled: true, fullEnabled: true, onChangeEnabled: true, emailEnabled: false, emailAvailable: false,
+    quickTimeUtc: '06:00', fullWeekday: 0, fullTimeUtc: '02:00', nextQuickAt: nextUtc(6), nextFullAt: nextUtc(2, 0),
   };
 
   /** Answers the Doctor's routes from one state of the tab; undefined for any other request. */
@@ -171,7 +172,7 @@ export function doctorFixtures({ ago }) {
     const m = /\/ontologies\/[^/]+\/doctor(\/[^?]*)?(?:\?(.*))?$/.exec(path);
     if (method !== 'GET' || !m) return undefined;
     if (!m[1]) return state;
-    if (m[1] === '/schedule') return state.enabled ? schedule : { ...schedule, nextQuickAt: null };
+    if (m[1] === '/schedule') return state.enabled ? schedule : { ...schedule, nextQuickAt: null, nextFullAt: null };
     if (m[1] === '/runs') return { items: history, total: 112, page: 1, pageSize: 50 };
     const past = history.find((r) => r.id !== run.id && m[1] === `/runs/${r.id}`);
     if (past) return { ...past, progress: null };
@@ -209,7 +210,8 @@ export function doctorFixtures({ ago }) {
     partial: respond(overview({ latest: partialRun })),
     healthy: respond(overview({ latest: healthyRun })),
     running: respond(overview({ latest: run, live })),
-    failed: respond(overview({ previousFailure: { runId: 'dr-0', errorCode: 'timeout', finishedAt: ago(20) } })),
+    runningFull: respond(overview({ latest: run, live: liveFull })),
+    failed: respond(overview({ previousFailure: { runId: 'dr-0', tier: 'quick', errorCode: 'timeout', finishedAt: ago(20) } })),
     disabled: respond(overview({ enabled: false, latest: run })),
   };
 }

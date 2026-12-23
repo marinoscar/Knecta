@@ -517,10 +517,7 @@ export async function checkMetric(
     name: p.name, kept: false, checkStatus: 'failed', reasonCode: code, evidence, metric, normalised,
   });
   if (reasonCode) return failed(reasonCode);
-  const model = {
-    semantic_model: [{ name: 'check', datasets: ctx.datasets, relationships: ctx.relationships ?? [], metrics: [] }],
-  };
-  const dry = await runDryRun(model, metric, opts);
+  const dry = await dryRunMetric(metric, ctx, opts);
   evidence.checks.dry_run = dry.outcome;
   evidence.dryRun = dry;
   if (dry.outcome === 'failed') {
@@ -558,9 +555,20 @@ export async function checkMetrics(
   return out;
 }
 
-async function runDryRun(model: unknown, metric: OSIMetric, opts: CheckMetricsOptions): Promise<NonNullable<MetricEvidence['dryRun']>> {
+/**
+ * The dry run alone, on the formula as the fragment has it: no portable form
+ * and no static check (the Ontology Doctor runs it on the stored formula).
+ */
+export async function dryRunMetric(
+  metric: OSIMetric,
+  ctx: MetricCheckContext,
+  opts: CheckMetricsOptions,
+): Promise<NonNullable<MetricEvidence['dryRun']>> {
   if (!opts.dryRunEnabled) return { outcome: 'inconclusive', reason: 'dry_run_disabled' };
   if (!opts.dryRun) return { outcome: 'inconclusive', reason: 'dry_run_unavailable' };
+  const model = {
+    semantic_model: [{ name: 'check', datasets: ctx.datasets, relationships: ctx.relationships ?? [], metrics: [] }],
+  };
   const built = buildMetricSql(model, metric);
   if ('error' in built) return { outcome: 'inconclusive', reason: 'dry_run_not_built', stage: 'build' };
   let res: MetricDryRunResult;

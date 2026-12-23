@@ -120,21 +120,45 @@ describe('the Schedule section', () => {
     renderTab();
     await section();
     expect(quick()).toHaveAccessibleDescription(/No next time: scheduled check-ups are switched off/);
-    expect(full()).toHaveAccessibleDescription(/Full examinations are not available yet/);
+    expect(full()).toHaveAccessibleDescription(/No next time: scheduled check-ups are switched off/);
   });
 
   it('shows no next time for a switch that is off', async () => {
     stored = schedule({ quickEnabled: false });
     renderTab();
     await section();
-    expect(quick()).not.toHaveAccessibleDescription(/Next/);
+    for (const control of [quick(), full()]) expect(control).not.toHaveAccessibleDescription(/next time|Next:/i);
   });
 
   it('shows the next full examination when the API plans one', async () => {
     stored = schedule({ fullEnabled: true, nextFullAt: NEXT_FULL });
     renderTab();
     await section();
-    expect(full()).toHaveAccessibleDescription(/Next: .* \(02:00 UTC\)\./);
+    expect(full()).toHaveAccessibleDescription(new RegExp(`Next: ${formatWhen(NEXT_FULL)} \\(02:00 UTC\\)\\.`));
+  });
+
+  it('shows the next full examination once its switch is saved', async () => {
+    server.use(
+      http.put('*/api/ontologies/:id/doctor/schedule', async ({ request }) => {
+        stored = { ...stored, ...((await request.json()) as Partial<DoctorSchedule>), nextFullAt: NEXT_FULL };
+        return HttpResponse.json({ data: stored });
+      }),
+    );
+    const { user } = renderTab();
+    await section();
+    expect(full()).not.toHaveAccessibleDescription(/Next/);
+    await user.click(full());
+    await waitFor(() => expect(full()).toHaveAccessibleDescription(/Next: .* \(02:00 UTC\)\./));
+    expect(full()).toBeChecked();
+  });
+
+  it('shows no next full examination while the Doctor is off', async () => {
+    state = overview({ enabled: false });
+    stored = schedule({ fullEnabled: true, nextQuickAt: null });
+    renderTab();
+    await screen.findByText(/The Doctor is switched off in Administration/);
+    expect(full()).toBeChecked();
+    expect(full()).not.toHaveAccessibleDescription(/next time|Next:/i);
   });
 
   it.each([

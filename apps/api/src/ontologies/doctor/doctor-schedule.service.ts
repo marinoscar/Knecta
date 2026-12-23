@@ -9,7 +9,6 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { NOT_A_BENCHMARK_ONTOLOGY } from './automatic-start';
 import { DOCTOR_CLOCK, type DoctorClock } from './doctor-clock';
-import { DoctorPipeline } from './doctor-pipeline.service';
 import { isDue, nextTick, slotOf } from './doctor-schedule';
 import type { DoctorTier } from './doctor.types';
 import type { DoctorScheduleSwitches } from './dto/doctor.dto';
@@ -42,7 +41,6 @@ export class DoctorScheduleService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly systemSettings: SystemSettingsService,
-    private readonly pipeline: DoctorPipeline,
     @Optional() @Inject(DOCTOR_CLOCK) private readonly clock: DoctorClock = () => new Date(),
   ) {}
 
@@ -110,7 +108,7 @@ export class DoctorScheduleService {
   ): Promise<Pick<DoctorScheduleView, 'nextQuickAt' | 'nextFullAt'>> {
     const now = this.clock();
     const next = async (tier: DoctorTier, enabled: boolean): Promise<string | null> => {
-      if (!enabled || !this.pipeline.supports(tier)) return null;
+      if (!enabled) return null;
       const slot = slotOf(settings.schedule, tier, now);
       const runs = await this.prisma.ontologyDoctorRun.findMany({
         where: { ontologyId, tier, createdAt: { gte: slot.since } },

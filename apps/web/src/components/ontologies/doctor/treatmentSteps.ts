@@ -6,7 +6,7 @@
  * itself: each has its own button, and `treatmentTarget` decides what it does.
  */
 import type { DoctorFinding, TreatmentAction, TreatmentOption } from '../../../services/ontologyDoctor';
-import { FULL_EXAMINATION_AVAILABLE, needsFullExamination } from './doctorFeatures';
+import { needsFullExamination } from './doctorFeatures';
 import { joinNames, metricName, paramList, paramText, plural, treatmentText } from './findingText';
 
 export interface TreatmentStep {
@@ -137,7 +137,7 @@ function confirmStep(f: DoctorFinding, first: TreatmentAction): TreatmentStep {
     return {
       id: 'confirm',
       title: 'Run a full examination to confirm',
-      body: `Only a full examination tests this again.${FULL_EXAMINATION_AVAILABLE ? '' : ' It is not available yet.'}`,
+      body: 'Only a full examination tests this again. It runs read-only queries on your warehouse.',
       option,
     };
   }

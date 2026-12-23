@@ -39,7 +39,7 @@ export function DoctorFindingCard({ finding, groupConcept = null, ...handlers }:
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, maxWidth: '80ch', overflowWrap: 'anywhere' }}>
           {sentence}
-          {finding.carriedFromRunId && finding.carriedFromCheckedAt ? ` Found by the full examination on ${formatDay(finding.carriedFromCheckedAt)}.` : ''}
+          {finding.carriedFromCheckedAt ? ` Found by the full examination on ${formatDay(finding.carriedFromCheckedAt)}.` : ''}
         </Typography>
         <Typography variant="body2" sx={{ mt: 1, overflowWrap: 'anywhere' }}>
           <Box component="span" sx={{ color: 'text.secondary' }}>

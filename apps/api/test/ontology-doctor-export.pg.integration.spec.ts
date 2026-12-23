@@ -2,7 +2,8 @@
  * OD.12 (#580, epic #565): the export of a diagnosis through the real HTTP API
  * on a real PostgreSQL that is both the application database and the source
  * warehouse (the benchmark fixture's `knecta_bench` schema): a run the engine
- * produced and a stored one, both formats, the refusals and the audit row.
+ * produced, a full examination with the quick check-up after it, and a stored
+ * run, both formats, the refusals and the audit row.
  * Neo4j is the inert stub of the shared boot helper. No model call.
  *
  * Opt-in: runs only with ONTOLOGY_DOCTOR_IT=1 (see ./helpers/doctor-pg.helper).
@@ -48,8 +49,8 @@ describeDoctorPg('Ontology Doctor export on PostgreSQL (OD.12, #580)', () => {
   };
   const exportPath = (runId: string, query = '', id = ontologyId) => `${id}/doctor/runs/${runId}/export${query}`;
 
-  const check = async (): Promise<string> => {
-    const res = await http().post(`/api/ontologies/${ontologyId}/doctor/runs`).set('Authorization', `Bearer ${admin}`);
+  const check = async (tier: 'quick' | 'full' = 'quick'): Promise<string> => {
+    const res = await http().post(`/api/ontologies/${ontologyId}/doctor/runs`).set('Authorization', `Bearer ${admin}`).send({ tier });
     expect(res.status).toBe(202);
     await runs.waitForIdle(res.body.data.runId);
     return res.body.data.runId;
@@ -60,6 +61,16 @@ describeDoctorPg('Ontology Doctor export on PostgreSQL (OD.12, #580)', () => {
     expect({ status: res.status, body: res.status === 200 ? '' : res.text }).toEqual({ status: 200, body: '' });
     return res;
   };
+
+  /** Nothing the engine raised is lost by the allow-list. */
+  function expectNothingLost(stored: any[], report: any) {
+    expect(report.findings.map((f: any) => f.id).sort()).toEqual(stored.map((f) => f.id).sort());
+    for (const { id, code, evidence, treatment, carriedFromRunId, carriedFromCheckedAt } of stored) {
+      const out = report.findings.find((f: any) => f.id === id);
+      expect({ code, evidence: out.evidence, treatment: out.treatment }).toEqual({ code, evidence, treatment });
+      expect([out.carriedFromRunId, out.carriedFromCheckedAt]).toEqual([carriedFromRunId, carriedFromCheckedAt?.toISOString() ?? null]);
+    }
+  }
 
   const exportAudit = () => prisma.auditEvent.findMany({ where: { action: 'ontology.doctor_exported' }, orderBy: { createdAt: 'asc' } });
 
@@ -220,19 +231,13 @@ describeDoctorPg('Ontology Doctor export on PostgreSQL (OD.12, #580)', () => {
         run: { id: runId, tier: 'quick', trigger: 'manual', checkedAt: run.finishedAt.toISOString(), durationMs: run.durationMs },
         verdict: 'needs_treatment',
       });
-      expect(res.body.findings.map((f: any) => f.id).sort()).toEqual(run.findings.map((f: any) => f.id).sort());
       expect(res.body).not.toHaveProperty('omittedFindings');
       const removed = res.body.findings.find((f: any) => f.code === 'column_removed');
       expect(removed.evidence.renameCandidates).toEqual(['shop_id']);
       expect(removed.affects.verifiedQueries).toEqual([{ key: queryId }]);
       const folded = res.body.findings.find((f: any) => f.code === 'verified_query_will_fail');
       expect(folded).toMatchObject({ causedBy: removed.fingerprint, subject: { kind: 'verified_query', key: queryId } });
-      // Nothing the engine raised is lost by the allow-list
-      for (const stored of run.findings) {
-        const out = res.body.findings.find((f: any) => f.id === stored.id);
-        expect({ code: stored.code, keys: Object.keys(out.evidence).sort() }).toEqual({ code: stored.code, keys: Object.keys(stored.evidence).sort() });
-        expect({ code: stored.code, treatment: out.treatment }).toEqual({ code: stored.code, treatment: stored.treatment });
-      }
+      expectNothingLost(run.findings, res.body);
       expect(res.text).not.toContain(SECRET);
       expect(res.text).not.toContain('Lucía');
     });
@@ -347,6 +352,101 @@ describeDoctorPg('Ontology Doctor export on PostgreSQL (OD.12, #580)', () => {
       const md = (await download(run.id, 'md')).text;
       expect(md).toContain('No open problems');
       expect(md).not.toContain('No problems found');
+    });
+  });
+
+  describe('a full examination, and the quick check-up after it', () => {
+    const FULL_CODES = ['metric_dry_run_failed', 'relationship_orphan_rows', 'relationship_proof_failed', 'verified_query_dry_run_failed'];
+    const METRIC = 'status_total';
+    let queryId: string;
+
+    const storedFindings = (runId: string) => prisma.ontologyDoctorFinding.findMany({ where: { runId } });
+    const fullOnly = (findings: any[]) =>
+      findings.filter((f) => /^(relationship_(proof|orphan)_|(metric|verified_query)_dry_run_|examination_)/.test(f.code));
+
+    beforeEach(async () => {
+      const pack = require('../src/benchmarks/packs/knecta-fixture/data');
+      await client.query('DELETE FROM knecta_bench.regions');
+      for (const statement of pack.allInsertStatements(pack.buildFixtureData())) await client.query(statement);
+      // An empty join, and rows without a match
+      for (const statement of [
+        `INSERT INTO knecta_bench.regions VALUES (999, '${SECRET}-value')`,
+        'ALTER TABLE knecta_bench.orders DROP CONSTRAINT orders_customer_id_fkey, DROP CONSTRAINT orders_employee_id_fkey',
+        'UPDATE knecta_bench.orders SET customer_id = customer_id + 100000',
+        'UPDATE knecta_bench.orders SET employee_id = 999999 WHERE employee_id IS NOT NULL AND order_id % 10 = 0',
+      ]) {
+        await client.query(statement);
+      }
+      // Both are refused by the warehouse, whose message quotes the literal
+      const { semanticModelId } = await prisma.ontology.findUnique({ where: { id: ontologyId } });
+      const { model } = await prisma.semanticModel.findUnique({ where: { id: semanticModelId } });
+      const expression = `SUM(CASE WHEN orders.status = '${SECRET}-expression' THEN 0 ELSE orders.status END)`;
+      model.semantic_model[0].metrics.push({ name: METRIC, expression: { dialects: [{ dialect: 'ANSI_SQL', expression }] } });
+      await prisma.semanticModel.update({ where: { id: semanticModelId }, data: { model } });
+      const sql = `SELECT o.order_id FROM knecta_bench.orders o WHERE o.order_id = '${SECRET}-literal'::int`;
+      queryId = (await prisma.dataAgentVerifiedQuery.create({ data: { ontologyId, question: `${SECRET}-question`, sql } })).id;
+    });
+
+    it('exports what the warehouse checks found, then what the quick check-up carried from them', async () => {
+      const fullId = await check('full');
+      const quickId = await check('quick');
+      const fullRun = await prisma.ontologyDoctorRun.findUnique({ where: { id: fullId } });
+
+      const full = await download(fullId, 'json');
+      const quick = await download(quickId, 'json');
+      const fullText = (await download(fullId, 'md')).text;
+      const quickText = (await download(quickId, 'md')).text;
+
+      for (const [id, tier, res] of [[fullId, 'full', full], [quickId, 'quick', quick]] as const) {
+        expect(validate(res.body) ? [] : validate.errors).toEqual([]);
+        expect(res.body.run).toMatchObject({ id, tier });
+        expect(res.body).not.toHaveProperty('omittedFindings');
+        expectNothingLost(await storedFindings(id), res.body);
+      }
+
+      const found = fullOnly(full.body.findings);
+      expect(found.map((f) => f.code)).toEqual(expect.arrayContaining(FULL_CODES));
+      const of = (code: string, key: string) => found.find((f) => f.code === code && f.subject.key === key);
+      expect(of('relationship_proof_failed', 'orders_to_customers').evidence).toMatchObject({ reason: 'join_empty', orphanRows: expect.any(Number) });
+      expect(of('relationship_orphan_rows', 'orders_to_employees').evidence.orphanPercent).toBeGreaterThan(1);
+      expect(of('metric_dry_run_failed', METRIC)).toMatchObject({
+        evidence: { reason: 'dry_run_failed', engineCode: expect.any(String) },
+        treatment: { action: 'edit_metric', params: { metric: METRIC } },
+      });
+      expect(of('verified_query_dry_run_failed', queryId)).toMatchObject({
+        evidence: { reason: 'query_failed', engineCode: '22P02' },
+        treatment: { action: 'edit_verified_query', params: { queryId } },
+      });
+      expect(found.filter((f) => f.carriedFromRunId)).toEqual([]);
+      expect(fullText).toContain('Metric status_total does not run');
+      expect(fullText).toContain('It stays active: the Doctor disables nothing.');
+      expect(fullText).not.toContain('Found by the full examination on');
+
+      const carried = fullOnly(quick.body.findings);
+      expect(carried.map((f) => f.fingerprint).sort()).toEqual(found.map((f) => f.fingerprint).sort());
+      const checkedAt = fullRun.finishedAt.toISOString();
+      for (const f of carried) expect(f).toMatchObject({ carriedFromRunId: fullId, carriedFromCheckedAt: checkedAt });
+      expect(quickText.split(`Found by the full examination on ${checkedAt.slice(0, 10)}.`)).toHaveLength(carried.length + 1);
+
+      for (const text of [full.text, quick.text, fullText, quickText]) {
+        expect(text).not.toContain(SECRET);
+        expect(text).not.toMatch(/SELECT |SUM\(|invalid input syntax|does not exist/);
+      }
+    });
+
+    it('says that the full results are older than a model that changed since', async () => {
+      await check('full');
+      const { semanticModelId } = await prisma.ontology.findUnique({ where: { id: ontologyId } });
+      const { model } = await prisma.semanticModel.findUnique({ where: { id: semanticModelId } });
+      model.semantic_model[0].metrics.pop();
+      await prisma.semanticModel.update({ where: { id: semanticModelId }, data: { model } });
+
+      const quickId = await check('quick');
+      const json = await download(quickId, 'json');
+
+      expect(fullOnly(json.body.findings)).toEqual([]);
+      expect(json.body.layers.find((l: any) => l.layer === 'semantic_model').notes).toContain('full_results_stale');
+      expect((await download(quickId, 'md')).text).toContain('The results of the full examination are older than the model.');
     });
   });
 

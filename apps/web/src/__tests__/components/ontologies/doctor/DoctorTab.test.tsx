@@ -297,6 +297,24 @@ describe('Doctor tab: states', () => {
     await waitFor(() => expect(posted).toEqual([{ tier: 'quick' }]));
   });
 
+  it('runs a failed quick check-up again without a question', async () => {
+    state = overview({ previousFailure: { runId: 'run-2', tier: 'quick', errorCode: 'timeout', finishedAt: '2026-12-21T06:00:00Z' } });
+    const { user } = renderTab();
+    await user.click(await screen.findByRole('button', { name: 'Run again' }));
+    await waitFor(() => expect(posted).toEqual([{ tier: 'quick' }]));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('runs a failed full examination again as a full one, after asking', async () => {
+    state = overview({ previousFailure: { runId: 'run-2', tier: 'full', errorCode: 'timeout', finishedAt: '2026-12-21T06:00:00Z' } });
+    const { user } = renderTab();
+    await user.click(await screen.findByRole('button', { name: 'Run again' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Run a full examination?' });
+    expect(posted).toEqual([]);
+    await user.click(within(dialog).getByRole('button', { name: 'Run examination' }));
+    await waitFor(() => expect(posted).toEqual([{ tier: 'full' }]));
+  });
+
   it('shows a failed first run without calling the ontology healthy or never run', async () => {
     state = overview({ latest: null, previousFailure: { runId: 'run-2', errorCode: 'interrupted', finishedAt: null } });
     renderTab();
@@ -339,9 +357,134 @@ describe('Doctor tab: states', () => {
     expect(await screen.findByText('A check-up of this ontology is already running.')).toBeInTheDocument();
   });
 
-  it('keeps Full examination disabled until it exists', async () => {
+  it('asks before a full examination, and starts it only when confirmed', async () => {
+    const { user } = renderTab();
+    const button = within(await verdict()).getByRole('button', { name: 'Full examination' });
+    expect(button).toHaveAccessibleDescription(/uses its compute and can take several minutes/);
+    await user.click(button);
+    const dialog = await screen.findByRole('dialog', { name: 'Run a full examination?' });
+    expect(dialog).toHaveTextContent('Runs read-only queries on your warehouse and uses its compute.');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(posted).toEqual([]);
+    await user.click(button);
+    await user.click(await screen.findByRole('button', { name: 'Run examination' }));
+    await waitFor(() => expect(posted).toEqual([{ tier: 'full' }]));
+  });
+
+  it('asks too when a treatment starts it, and dates a finding kept from the last one', async () => {
+    serveFindings([
+      finding({
+        id: 'p', code: 'relationship_proof_inconclusive', severity: 'inconclusive', layer: 'semantic_model', subject: { kind: 'relationship', key: 'orders_to_customers' },
+        carriedFromRunId: null, carriedFromCheckedAt: '2026-12-13T12:00:00Z', treatment: { action: 'rerun_checkup', params: {}, alternatives: [] },
+      }),
+    ]);
+    const { user } = renderTab();
+    const card = await screen.findByRole('article');
+    expect(card).toHaveTextContent(/Found by the full examination on .*13/);
+    await user.click(within(card).getByRole('button', { name: 'Run full examination' }));
+    expect(posted).toEqual([]);
+    await user.click(await screen.findByRole('button', { name: 'Run examination' }));
+    await waitFor(() => expect(posted).toEqual([{ tier: 'full' }]));
+  });
+
+  it('counts the items of a full stage once their number is known', async () => {
+    const live = (done: number, total: number) => ({ runId: 'run-2', tier: 'full' as const, trigger: 'manual' as const, status: 'running' as const, progress: { stage: 'proving_relationships', done, total }, startedAt: null });
+    state = overview({ live: live(0, 0) });
     renderTab();
-    expect(within(await verdict()).getByRole('button', { name: 'Full examination' })).toBeDisabled();
+    const progress = await screen.findByRole('region', { name: 'Check-up in progress' });
+    expect(progress).toHaveTextContent('The full examination is running');
+    expect(progress).not.toHaveTextContent(/\d of \d/);
+    expect(within(progress).getByRole('progressbar')).not.toHaveAttribute('aria-valuenow');
+    state = overview({ live: live(12, 40) });
+    await waitFor(() => expect(progress).toHaveTextContent('12 of 40 relationships'), { timeout: 5000 });
+    expect(within(progress).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '30');
+  }, 10_000);
+});
+
+describe('Doctor tab: full examination', () => {
+  it('stands beside the next check-up on the verdict card', async () => {
+    state = overview({ nextRunAt: '2026-12-24T06:00:00Z' });
+    renderTab();
+    const card = within(await verdict());
+    expect(card.getByRole('button', { name: 'Run check-up' })).toBeEnabled();
+    expect(card.getByRole('button', { name: 'Full examination' })).toBeEnabled();
+    expect(card.getByRole('link', { name: /^Next check-up / })).toBeInTheDocument();
+  });
+
+  const confirmFull = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(within(await verdict()).getByRole('button', { name: 'Full examination' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Run examination' }));
+  };
+
+  it('asks nothing before a quick check-up', async () => {
+    const { user } = renderTab();
+    await user.click(within(await verdict()).getByRole('button', { name: 'Run check-up' }));
+    await waitFor(() => expect(posted).toEqual([{ tier: 'quick' }]));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('starts nothing when the confirmation is dismissed with Escape', async () => {
+    const { user } = renderTab();
+    await user.click(within(await verdict()).getByRole('button', { name: 'Full examination' }));
+    await screen.findByRole('dialog', { name: 'Run a full examination?' });
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(posted).toEqual([]);
+  });
+
+  it.each([
+    [409, 'DOCTOR_RUNNING', 'A check-up of this ontology is already running.'],
+    [409, 'ONTOLOGY_BUILDING', 'The ontology is being built. Run the check-up when it is ready.'],
+    [403, 'DOCTOR_DISABLED', 'The Doctor is switched off in Administration.'],
+    [403, 'FORBIDDEN', 'Missing required permissions'],
+  ])('explains a full examination refused with %s %s', async (status, code, words) => {
+    server.use(
+      http.post('*/api/ontologies/:id/doctor/runs', async ({ request }) => {
+        posted.push(await request.json());
+        return HttpResponse.json({ code, message: 'Missing required permissions' }, { status });
+      }),
+    );
+    const { user } = renderTab();
+    await confirmFull(user);
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(posted).toEqual([{ tier: 'full' }]);
+    expect(screen.queryByRole('region', { name: 'Check-up in progress' })).not.toBeInTheDocument();
+    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Verdict' })).getByRole('button', { name: 'Full examination' })).toBeEnabled());
+  });
+
+  it('says that the latest diagnosis came from a full examination', async () => {
+    state = overview({ latest: run({ tier: 'full' }) });
+    renderTab();
+    expect(await verdict()).toHaveTextContent(/started by María López, full examination, 41 seconds/);
+  });
+
+  const kept = (over: Partial<DoctorFinding>) =>
+    finding({ id: 'k', code: 'relationship_orphan_rows', severity: 'degraded', layer: 'semantic_model', subject: { kind: 'relationship', key: 'orders_to_customers' }, ...over });
+
+  it.each([
+    ['its run is stored', 'run-0', '2026-12-13T12:00:00Z', true],
+    ['its run was deleted', null, '2026-12-13T12:00:00Z', true],
+    ['it was found by this check-up', null, null, false],
+  ])('dates a finding on its card and page when %s', async (_name, carriedFromRunId, carriedFromCheckedAt, dated) => {
+    const item = kept({ carriedFromRunId, carriedFromCheckedAt });
+    serveFindings([item]);
+    server.use(
+      http.get('*/api/ontologies/:id/doctor/runs/:runId/findings/:findingId', () =>
+        HttpResponse.json({ data: { ...item, folded: [], domain: null, resolved: { verifiedQueries: [], concepts: [] } } }),
+      ),
+    );
+    const words = /Found by the full examination on .*13/;
+    const list = renderTab();
+    const card = await screen.findByRole('article');
+    if (dated) expect(card).toHaveTextContent(words);
+    else expect(card).not.toHaveTextContent('Found by the full examination');
+    list.unmount();
+
+    renderTab('/ontologies/onto-1?section=doctor&finding=k');
+    const page = await screen.findByRole('article', { name: /leaves rows out/ });
+    if (dated) expect(page).toHaveTextContent(words);
+    else expect(page).not.toHaveTextContent('Found by the full examination');
   });
 });
 

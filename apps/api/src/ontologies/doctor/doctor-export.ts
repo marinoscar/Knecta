@@ -13,6 +13,8 @@ import type { ConnectionFailureReason } from '../../discovery/discovery.service'
 import type { DryRunInconclusiveReason, MetricReasonCode } from '../../semantic-models/agent/metrics/metric-checks';
 import type { ProofReasonCode } from '../../semantic-models/agent/relationships/prove-relationship';
 import type { CatalogReadReason } from '../../semantic-models/catalog/catalog-listing';
+import type { VerifiedQueryDryRunErrorCode } from '../verified-queries/verified-query-dry-run';
+import type { NotCheckedReason } from './checks/full/examination';
 import type { DoctorTrigger } from './doctor-run.types';
 import {
   DOCTOR_LAYERS,
@@ -162,16 +164,13 @@ type ReasonCode =
   | ProofReasonCode
   | MetricReasonCode
   | DryRunInconclusiveReason
+  | VerifiedQueryDryRunErrorCode
+  | NotCheckedReason
   // Checks that did not finish or could not start
   | 'check_failed'
   | 'model_unreadable'
   | 'no_expression'
   | 'dry_run_skipped'
-  | 'read_only_violation'
-  | 'warehouse_unavailable'
-  | 'time_limit'
-  | 'over_limit'
-  | 'connection_lost'
   // Value index
   | 'stats_failed'
   | 'values_failed'

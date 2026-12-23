@@ -17,7 +17,6 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { NOT_A_BENCHMARK_ONTOLOGY, servesRequests, withStartLock } from './automatic-start';
 import { DOCTOR_CLOCK, type DoctorClock } from './doctor-clock';
-import { DoctorPipeline } from './doctor-pipeline.service';
 import { DoctorRunService, errorLabel } from './doctor-run.service';
 import { TICK_MINUTES, isDue, slotOf } from './doctor-schedule';
 import { DEFAULT_DOCTOR_SWITCHES, SWITCH_COLUMNS } from './doctor-schedule.service';
@@ -56,7 +55,6 @@ export class DoctorScheduleTask implements OnModuleDestroy {
   constructor(
     private readonly prisma: PrismaService,
     private readonly systemSettings: SystemSettingsService,
-    private readonly pipeline: DoctorPipeline,
     private readonly runs: DoctorRunService,
     @Optional() @Inject(DOCTOR_CLOCK) private readonly clock: DoctorClock = () => new Date(),
     @Optional() private readonly host?: HttpAdapterHost,
@@ -150,11 +148,11 @@ export class DoctorScheduleTask implements OnModuleDestroy {
     );
   }
 
-  /** The current slot of each tier that can run; none while the Doctor or its schedule is off. */
+  /** The current slot of each tier; none while the Doctor or its schedule is off. */
   private slots(settings: OntologyDoctorSettings): { tier: DoctorTier; since: Date }[] {
     if (!settings.enabled || !settings.schedule.enabled) return [];
     const now = this.clock();
-    return TIERS.filter((tier) => this.pipeline.supports(tier)).map((tier) => ({ tier, since: slotOf(settings.schedule, tier, now).since }));
+    return TIERS.map((tier) => ({ tier, since: slotOf(settings.schedule, tier, now).since }));
   }
 }
 

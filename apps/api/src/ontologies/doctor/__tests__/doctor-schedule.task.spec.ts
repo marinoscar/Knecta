@@ -4,11 +4,10 @@ import { DoctorRunService } from '../doctor-run.service';
 import { DoctorScheduleTask, MAX_SCHEDULED_AT_ONCE } from '../doctor-schedule.task';
 import { createDoctorStore, createFakeRuns } from './fake-doctor-store';
 
-function setup(opts: { now?: string; full?: boolean; host?: any } = {}) {
+function setup(opts: { now?: string; host?: any } = {}) {
   const store = createDoctorStore(opts.now);
   const runs = createFakeRuns(store);
-  const pipeline = { supports: (tier: string) => tier === 'quick' || Boolean(opts.full) };
-  const task = new DoctorScheduleTask(store.prisma as never, store.systemSettings as never, pipeline as never, runs as never, store.clock, opts.host);
+  const task = new DoctorScheduleTask(store.prisma as never, store.systemSettings as never, runs as never, store.clock, opts.host);
   const startedIds = () => store.started.map((s) => s.ontologyId);
   return { store, runs, task, startedIds };
 }
@@ -114,15 +113,20 @@ describe('DoctorScheduleTask', () => {
     expect(await task.tick()).toEqual({ status: 'done', started: 0 });
   });
 
-  it('starts nothing for the full examination while the pipeline has no stages for it', async () => {
+  it('starts a due full examination as a scheduled run of nobody, once in its week', async () => {
     const { store, task } = setup();
-    store.addOntology({ switches: { fullEnabled: true } });
-    await task.tick();
-    expect(store.started.map((s) => s.tier)).toEqual(['quick']);
+    const id = store.addOntology({ switches: { quickEnabled: false, fullEnabled: true } });
+    expect(await task.tick()).toEqual({ status: 'done', started: 1 });
+    expect(store.started).toEqual([{ ontologyId: id, tier: 'full', trigger: 'schedule', userId: null }]);
+    store.time.now = new Date('2026-12-27T01:45:00.000Z');
+    expect(await task.tick()).toEqual({ status: 'done', started: 0 });
+    store.time.now = new Date('2026-12-27T02:00:00.000Z');
+    expect(await task.tick()).toEqual({ status: 'done', started: 1 });
+    expect(store.started.map((s) => s.tier)).toEqual(['full', 'full']);
   });
 
-  it('starts quick before full once the full examination is supported, for the week that has started', async () => {
-    const { store, task } = setup({ full: true });
+  it('starts quick before full when both are due', async () => {
+    const { store, task } = setup();
     const id = store.addOntology({ switches: { fullEnabled: true } });
     await task.tick();
     await task.tick();

@@ -200,7 +200,7 @@ export interface DoctorOverview {
   /** The latest completed run. */
   latest: DoctorRunSummary | null;
   /** The newest ended run, when it failed after `latest`. */
-  previousFailure: { runId: string; errorCode: string | null; finishedAt: string | null } | null;
+  previousFailure: { runId: string; tier?: DoctorTier; errorCode: string | null; finishedAt: string | null } | null;
   live: DoctorLiveRun | null;
   nextRunAt?: string | null;
 }
@@ -335,7 +335,6 @@ export function doctorErrorMessage(err: unknown): string {
     if (err.code === 'DOCTOR_RUNNING') return 'A check-up of this ontology is already running.';
     if (err.code === 'ONTOLOGY_BUILDING') return 'The ontology is being built. Run the check-up when it is ready.';
     if (err.code === 'DOCTOR_DISABLED') return 'The Doctor is switched off in Administration.';
-    if (err.code === 'TIER_NOT_AVAILABLE') return 'The full examination is not available yet.';
     if (err.code === 'DOCTOR_NOT_LIVE') return 'This check-up has already ended.';
   }
   return err instanceof Error ? err.message : 'The check-up could not be started.';

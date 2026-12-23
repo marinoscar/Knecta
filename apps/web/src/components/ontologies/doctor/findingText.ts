@@ -15,6 +15,7 @@ import type {
   DoctorFindingCode,
   DoctorLayer,
   DoctorLayerSummary,
+  DoctorProgress,
   DoctorRunSummary,
   DoctorSubject,
   TreatmentAction,
@@ -126,6 +127,7 @@ const REASONS: Record<string, string> = {
   connection_failed: 'The connection was refused or its settings are wrong.',
   time_limit: 'The time limit of the examination was reached.',
   over_limit: 'There are more of them than one examination checks.',
+  connection_lost: 'The connection to the warehouse was lost.',
   query_failed: 'A query on the warehouse failed.',
   unsupported_engine: 'This check does not run on this type of database.',
   no_rows: 'The table has no rows.',
@@ -136,13 +138,20 @@ const REASONS: Record<string, string> = {
   no_decoy_columns: 'The target has no other column of the same type to compare against.',
   dense_integer_keys: 'Both sides are small runs of whole numbers, so a match proves nothing.',
   dry_run_failed: 'The dry run on the warehouse failed.',
+  dry_run_error: 'The dry run did not finish.',
+  dry_run_not_built: 'No test query could be built for it from the model.',
   returns_null: 'The dry run returned nothing.',
   skipped: 'The dry run was skipped.',
+  dry_run_skipped: 'The dry run was skipped.',
+  read_only_violation: 'Its SQL is not read-only, so it was not run.',
+  no_expression: 'It has no formula to run.',
+  warehouse_unavailable: 'The warehouse answered that it cannot run queries now.',
   transient: 'The warehouse was not available.',
   stats_failed: 'Counting its values failed.',
   values_failed: 'Reading its values failed.',
   unknown_dataset: 'It names a dataset that is not in the model.',
   unknown_field: 'It names a field that is not in the model.',
+  no_join_path: 'The datasets it uses are not joined by relationships of the model.',
   column_missing: 'A column it names does not exist.',
   parse_error: 'Its expression cannot be read.',
 };
@@ -347,17 +356,17 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
     title: `Relationship ${f.subject.key} could not be proved`,
     sentence: `The proof did not finish, so the relationship is not reported as healthy.${reason(f.evidence)}`,
   }),
-  metric_dry_run_failed: (f) => ({
-    title: `Metric ${subjectName(f.subject)} does not run`,
-    sentence: `The warehouse refused its query, so answers that use it fail.${reason(f.evidence)}`,
-  }),
+  metric_dry_run_failed: (f) =>
+    evidenceText(f.evidence, 'reason') === 'returns_null'
+      ? { title: `Metric ${subjectName(f.subject)} returns nothing`, sentence: 'It runs on the warehouse and has no result, so answers that use it are empty.' }
+      : { title: `Metric ${subjectName(f.subject)} does not run`, sentence: `Answers that use it fail.${reason(f.evidence)}` },
   metric_dry_run_inconclusive: (f) => ({
     title: `Metric ${subjectName(f.subject)} could not be tested`,
     sentence: `Its dry run did not finish, so it is not reported as healthy.${reason(f.evidence)}`,
   }),
   verified_query_dry_run_failed: (f) => ({
     title: 'A verified query does not run',
-    sentence: `The warehouse refused it in a dry run.${reason(f.evidence)}`,
+    sentence: `It cannot be used as an example until it is corrected. It stays active: the Doctor disables nothing.${reason(f.evidence)}`,
   }),
   verified_query_dry_run_inconclusive: (f) => ({
     title: 'A verified query could not be tested',
@@ -571,6 +580,20 @@ const STAGES: Record<string, string> = {
   dry_running_verified_queries: 'Testing the verified queries on the warehouse',
   saving: 'Saving the diagnosis',
 };
+
+/** What the stages of the full examination count; the other stages count stages. */
+const STAGE_UNIT: Record<string, [string, string]> = {
+  proving_relationships: ['relationship', 'relationships'],
+  dry_running_metrics: ['metric', 'metrics'],
+  dry_running_verified_queries: ['verified query', 'verified queries'],
+};
+
+/** "12 of 40 relationships", "3 of 7"; '' while the total is not known. */
+export function progressText(p: DoctorProgress | null): string {
+  if (!p || p.total <= 0) return '';
+  const unit = STAGE_UNIT[p.stage];
+  return `${num(p.done)} of ${unit ? plural(p.total, ...unit) : num(p.total)}`;
+}
 
 export const stageText = (stage: string | null | undefined): string => (stage ? (STAGES[stage] ?? words(stage)) : 'Waiting to start');
 

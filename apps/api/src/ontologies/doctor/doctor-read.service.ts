@@ -43,7 +43,7 @@ export interface DoctorOverview {
   /** The latest completed run. */
   latest: DoctorRunSummary | null;
   /** The newest ended run, when it failed after `latest`. */
-  previousFailure: { runId: string; errorCode: DoctorRunErrorCode | null; finishedAt: string | null } | null;
+  previousFailure: { runId: string; tier: DoctorTier; errorCode: DoctorRunErrorCode | null; finishedAt: string | null } | null;
   live: {
     runId: string;
     tier: DoctorTier;
@@ -215,7 +215,7 @@ export class DoctorReadService {
       latest: latest ? runView(latest, await this.judgementNow(latest, await this.acknowledgements.inForce(ontologyId))) : null,
       previousFailure:
         ended?.status === 'failed'
-          ? { runId: ended.id, errorCode: ended.errorCode as DoctorRunErrorCode | null, finishedAt: iso(ended.finishedAt) }
+          ? { runId: ended.id, tier: ended.tier, errorCode: ended.errorCode as DoctorRunErrorCode | null, finishedAt: iso(ended.finishedAt) }
           : null,
       live: live
         ? { runId: live.id, tier: live.tier, trigger: live.trigger, status: live.status, progress: progressView(live), startedAt: iso(live.startedAt) }

@@ -4,7 +4,7 @@
  * nothing about it. Pure.
  */
 import type { DoctorFinding, DoctorFindingCode, DoctorLayer, DoctorRunSummary } from '../../../services/ontologyDoctor';
-import { FULL_EXAMINATION_AVAILABLE, needsFullExamination } from './doctorFeatures';
+import { needsFullExamination } from './doctorFeatures';
 
 /** The notes that leave only some checks of a layer out. Any other note, also an unknown one, leaves all of them in doubt. */
 const NOTE_LEAVES_OUT: Record<string, (code: DoctorFindingCode) => boolean> = {
@@ -39,7 +39,7 @@ export function goneText(retest: Retest, code: DoctorFindingCode): string {
   if (retest === 'tested') return 'The treatment worked, or another finding explains it now.';
   const lead = 'It is not confirmed as treated: ';
   if (retest === 'needs_full') {
-    return `${lead}a quick check-up does not test it. Only a full examination confirms it.${FULL_EXAMINATION_AVAILABLE ? '' : ' It is not available yet.'}`;
+    return `${lead}a quick check-up does not test it. Only a full examination confirms it.`;
   }
   return `${lead}that check-up could not examine everything in this layer. ${needsFullExamination(code) ? 'A full examination' : 'A check-up'} that examines the whole layer confirms it.`;
 }

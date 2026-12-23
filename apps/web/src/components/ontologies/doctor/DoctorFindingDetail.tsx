@@ -96,7 +96,7 @@ function Header({ ontologyId, finding, title }: { ontologyId: string; finding: D
           {findingText(finding).sentence}
         </Typography>
       )}
-      {finding.carriedFromRunId && finding.carriedFromCheckedAt && (
+      {finding.carriedFromCheckedAt && (
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
           Found by the{' '}
           <Link component={RouterLink} to={doctorPath(ontologyId, { run: finding.carriedFromRunId })}>

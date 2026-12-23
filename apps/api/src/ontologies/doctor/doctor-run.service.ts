@@ -12,7 +12,6 @@
  *   logged by its class: its message can quote SQL or a value.
  */
 import {
-  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -122,9 +121,6 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
 
   /** Records a queued run and executes it in the background; the caller does not wait for it. */
   async startRun(ontologyId: string, input: StartDoctorRunInput): Promise<{ runId: string; status: 'queued' }> {
-    if (!this.pipeline.supports(input.tier)) {
-      throw new BadRequestException({ code: 'TIER_NOT_AVAILABLE', message: 'The full examination is not available yet' });
-    }
     const settings = (await this.systemSettings.getSettings()).ontologyDoctor;
     if (!settings.enabled) {
       throw new ForbiddenException({ code: 'DOCTOR_DISABLED', message: 'The Ontology Doctor is switched off in system settings' });
@@ -239,6 +235,7 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
         await this.endWithoutResult(run, ctx, error, span, label);
       } finally {
         clearTimeout(timer);
+        ctx.gate?.close();
       }
     });
   }
@@ -253,7 +250,8 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
     const stages = this.pipeline.stagesOf(run.tier);
     const total = stages.length + 1;
     for (const [done, stage] of stages.entries()) {
-      await ctx.progress({ stage: stage.name, done, total });
+      // A stage that counts its own items reports the total once it knows it
+      await ctx.progress(stage.countsItems ? { stage: stage.name, done: 0, total: 0 } : { stage: stage.name, done, total });
       const layerAttributes = { ...attributes, 'doctor.stage': stage.name, ...(stage.layer ? { 'doctor.layer': stage.layer } : {}) };
       await this.inSpan(`ontology.doctor.${stage.name}`, layerAttributes, async (span) => {
         const before = ctx.findings.length;
@@ -261,10 +259,11 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
         await orAborted(stage.run(ctx), ctx.signal);
         const layer = stage.layer && ctx.layers.get(stage.layer);
         if (layer) span.setAttributes({ 'doctor.layer.status': layer.status, 'doctor.layer.checked': layer.checked });
-        span.setAttribute('doctor.findings.count', ctx.findings.length - before);
+        span.setAttribute('doctor.findings.count', Math.max(0, ctx.findings.length - before));
       });
     }
     await ctx.progress({ stage: 'saving', done: stages.length, total });
+    await orAborted(this.pipeline.takeOverFullResults(ctx), ctx.signal);
     return this.save(run, ctx);
   }
 
@@ -348,6 +347,8 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
       evidence: f.evidence,
       treatment: f.treatment as unknown as Prisma.InputJsonValue,
       firstSeenAt: f.firstSeenAt,
+      carriedFromRunId: f.carriedFromRunId ?? null,
+      carriedFromCheckedAt: f.carriedFromCheckedAt ?? null,
     };
   }
 
@@ -396,8 +397,17 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
     if (count > 0) this.logger.log(`${label} ended: status=${status} reason=${reason} durationMs=${ending.durationMs}`);
   }
 
-  /** Keeps the newest completed runs, and as many that ended otherwise, so that failures never push a report out. */
+  /**
+   * Keeps the newest completed runs, and as many that ended otherwise, so that
+   * failures never push a report out. The latest completed full examination
+   * stays whatever its age: the quick check-ups carry its findings.
+   */
   private async prune(ontologyId: string, keep: number): Promise<void> {
+    const lastFull = await this.prisma.ontologyDoctorRun.findFirst({
+      where: { ontologyId, tier: 'full', status: 'completed' },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true },
+    });
     for (const statuses of [['completed'], ['failed', 'cancelled']] as const) {
       const old = await this.prisma.ontologyDoctorRun.findMany({
         where: { ontologyId, status: { in: [...statuses] } },
@@ -405,7 +415,8 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
         skip: keep,
         select: { id: true },
       });
-      if (old.length > 0) await this.prisma.ontologyDoctorRun.deleteMany({ where: { id: { in: old.map((r) => r.id) } } });
+      const ids = old.map((r) => r.id).filter((id) => id !== lastFull?.id);
+      if (ids.length > 0) await this.prisma.ontologyDoctorRun.deleteMany({ where: { id: { in: ids } } });
     }
   }
 

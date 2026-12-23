@@ -158,9 +158,8 @@ describeDoctorPg('The Doctor schedule on PostgreSQL (OD.13, #581)', () => {
         return { ...all, ontologyDoctor: { ...all.ontologyDoctor, schedule: { ...all.ontologyDoctor.schedule, quickTimeUtc: slotTime } } };
       };
       const own = { getSettings: current };
-      const pipeline = real.module.get(DoctorPipeline, { strict: false });
-      const runs = new DoctorRunService(prisma, own, pipeline);
-      return new DoctorScheduleTask(prisma, own, pipeline, runs);
+      const runs = new DoctorRunService(prisma, own, real.module.get(DoctorPipeline, { strict: false }));
+      return new DoctorScheduleTask(prisma, own, runs);
     }
     const slotTime = twelveHoursAgo();
     let ontologies: string[];
@@ -213,6 +212,16 @@ describeDoctorPg('The Doctor schedule on PostgreSQL (OD.13, #581)', () => {
       expect(await processOn(clients[1]).tick()).toEqual({ status: 'done', started: 0 });
       for (const id of skipped) expect(await runsOf(id)).toEqual([]);
     });
+
+    it('a due full examination runs once, when its switch is on', async () => {
+      const id = await addOntology(await addModel());
+      ontologies.push(id);
+      await clients[0].ontologyDoctorSchedule.create({ data: { ontologyId: id, quickEnabled: false, fullEnabled: true } });
+
+      expect(await processOn(clients[0]).tick()).toEqual({ status: 'done', started: 1 });
+      expect(await runsOf(id)).toEqual([{ trigger: 'schedule', status: 'completed', tier: 'full', started_by_user_id: null }]);
+      expect(await processOn(clients[1]).tick()).toEqual({ status: 'done', started: 0 });
+    });
   });
 
   describe('GET and PUT /doctor/schedule', () => {
@@ -257,15 +266,23 @@ describeDoctorPg('The Doctor schedule on PostgreSQL (OD.13, #581)', () => {
       const again = await api.as(admin).put(scheduleOf(id), switches);
       expect(again.status).toBe(200);
       expect(again.body.data).toMatchObject(switches);
+      // Never examined, so it is due now: at the next tick
+      const wait = Date.parse(again.body.data.nextFullAt) - Date.now();
+      expect(wait).toBeGreaterThan(-1000);
+      expect(wait).toBeLessThanOrEqual(15 * 60_000);
       const audit = await auditOf(id);
       expect(audit).toHaveLength(1);
       expect(audit[0].actor_user_id).not.toBe(adminId);
       expect(audit[0].meta).toEqual({ ...switches, changed: ['fullEnabled', 'onChangeEnabled'] });
     });
 
-    it('has no next check-up while the quick one is off', async () => {
-      const res = await api.as(admin).put(scheduleOf(id), { ...switches, quickEnabled: false });
-      expect(res.body.data).toMatchObject({ nextQuickAt: null, nextFullAt: null });
+    it('has the next check-up of the tier that is on, and none while both are off', async () => {
+      const full = await api.as(admin).put(scheduleOf(id), { ...switches, quickEnabled: false });
+      expect(full.body.data).toMatchObject({ nextQuickAt: null, nextFullAt: expect.any(String) });
+      expect((await api.as(admin).get(`/api/ontologies/${id}/doctor`)).body.data.nextRunAt).toEqual(expect.any(String));
+
+      const none = await api.as(admin).put(scheduleOf(id), { ...switches, quickEnabled: false, fullEnabled: false });
+      expect(none.body.data).toMatchObject({ nextQuickAt: null, nextFullAt: null });
       expect((await api.as(admin).get(`/api/ontologies/${id}/doctor`)).body.data.nextRunAt).toBeNull();
       expect((await auditOf(id)).at(-1)!.actor_user_id).toBe(adminId);
     });
