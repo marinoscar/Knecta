@@ -409,6 +409,10 @@ Every feature that opens the warehouse uses the connection and database of the d
 | Import and validate source check | Each dataset on its own | `sources.unchecked`, `reason: source_unknown` |
 | `tables/available`, `elements/from-table` | The source the request names, default the first | 400 `UNKNOWN_SOURCE` |
 | [Time flag fix](#5a-repair_model-node-smq9-317) | The dataset of the field | Left as it is (`probe_failed`) |
+| [Ontology graph](ONTOLOGY.md#neo4j-graph-schema) (no query) | Records each dataset's source | No `sourceKey` or `crossSource` property |
+| [Value index](ONTOLOGY.md#value-index-da214) | The dataset's | Skipped, `source_unresolved` |
+| [Verified queries](ONTOLOGY.md#verified-queries-and-connections) and the SQL of an answer review | The source of the SQL's tables; over several sources refused | Verified query: 422; review: no dry run |
+| [Ontology Doctor](ONTOLOGY-DOCTOR.md) | Each source, on its own | `table_unreadable`, `source_unresolved` |
 
 **Adding a table of a connection the model does not have.** `tables/available` and `elements/from-table` take `connectionId` and `database`, and `POST elements` and `elements/check` take them as `datasetSource` (needs `connections:read`; on `check` for a new dataset or a relationship's `datasetFragment`, and nothing is stored). The connection must have been tested successfully and be able to list its tables (`SOURCE_NOT_DISCOVERABLE`). The source row is stored in the same transaction as the dataset, with a key made as above; when it is the model's second source, `source_key` is written on every dataset. A request that states no source for a dataset which names none, in a model with several, is 422 `SOURCE_REQUIRED`.
 
@@ -418,8 +422,7 @@ Every feature that opens the warehouse uses the connection and database of the d
 
 | Reader | Issue |
 |--------|-------|
-| Ontologies built on the model, the value index, verified queries and the Ontology Doctor (warehouse note `datasets_in_other_source:<n>`, [ONTOLOGY-DOCTOR.md](ONTOLOGY-DOCTOR.md)) | #648 |
-| The Data Agent: all its SQL, its diagnostics, answer reviews and the benchmark suite of an ontology | #649 |
+| The Data Agent: all its SQL, its diagnostics and the benchmark suite of an ontology | #649 |
 
 ---
 

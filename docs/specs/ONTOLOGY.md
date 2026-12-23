@@ -149,6 +149,7 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
   name: string;              // Dataset name (e.g., "customers")
   label: string;             // Display label (OSI `label`; may be empty)
   source: string;            // Schema-qualified table name (e.g., "public.customers")
+  sourceKey?: string;        // Key of the model source (connection) the dataset is in; absent when it cannot be told
   description?: string;      // Business description
   yaml: string;              // Full OSI YAML for this dataset
   embedding: number[];       // Embedding of name, label, description and synonyms (not the YAML)
@@ -239,8 +240,11 @@ A metric whose datasets cannot be resolved is still loaded, with `unresolved: tr
   toColumns: string;         // JSON-stringified target column names
   yaml: string;              // Full OSI YAML for this relationship
   aiContext: string;         // v2: relationship ai_context, flattened
+  crossSource?: boolean;     // The two datasets are in two sources; absent when the source of one is unknown
 }
 ```
+
+`sourceKey` and `crossSource` (#648) are written when a graph is built, so an existing graph has them only after a rebuild. `GET /api/ontologies/:id/graph` returns them with the other properties. A relationship with `crossSource: true` is a declared relationship like any other.
 
 ### Indexes (Neo4j)
 
@@ -844,8 +848,8 @@ Reloads the ontology's graph from its linked semantic model, as graph version 2.
 4. Recreates it from the semantic model (datasets, fields, relationships, metrics, model context) and regenerates dataset embeddings
 5. Sets status `ready` with new `nodeCount` / `relationshipCount`, or `failed` with `errorMessage`
 6. Invalidates the join path resolver's cached topology (`JoinPathResolverService.invalidate`) and the grounding catalog (`GroundingService.invalidate`), whether the rebuild worked or not
-7. When `ready`: re-validates the verified queries (DA2.15) and the business layer (BO.5, see [Rebuild and the business layer](#rebuild-and-the-business-layer)): no concept is deleted or changed, every mapping is checked against the new semantic model, and the projection is refreshed
-8. Creates audit event `ontology.rebuilt` (meta: `name`, `semanticModelId`, `status`, `nodeCount`, `relationshipCount`, and `businessConcepts`, `businessConceptsWithGaps` when the business layer was checked)
+7. When `ready`: re-validates the verified queries (DA2.15, see [Verified queries and connections](#verified-queries-and-connections)) and the business layer (BO.5, see [Rebuild and the business layer](#rebuild-and-the-business-layer)): no concept is deleted or changed, every mapping is checked against the new semantic model, and the projection is refreshed
+8. Creates audit event `ontology.rebuilt` (meta: `name`, `semanticModelId`, `status`, `nodeCount`, `relationshipCount`, and `businessConcepts`, `businessConceptsWithGaps` when the business layer was checked, and `verifiedQueriesChecked`, `verifiedQueriesDisabled` and, when some were not checked, `verifiedQueriesNotChecked` when verified queries were looked at)
 
 **Response (200):** the ontology (same shape as Get Ontology), with status `ready` or `failed`, plus `business: { checked, concepts, mappings, gaps: [{ concept, missingDatasets, missingFields }] }` when the status is `ready`
 
@@ -898,7 +902,7 @@ Returns the state of the ontology's value index, never its values:
 }
 ```
 
-`state` is `running` while a build runs (then `progress` has `fieldsDone`, `fieldsTotal`, `startedAt`). `reasonSkipped` is one of `not_text`, `calculated`, `key`, `time`, `sensitive`, `deny_pattern`, `no_source`, `stats_failed`, `no_values`, `too_many_values`, `field_cap`, `values_failed`.
+`state` is `running` while a build runs (then `progress` has `fieldsDone`, `fieldsTotal`, `startedAt`). `reasonSkipped` is one of `not_text`, `calculated`, `key`, `time`, `sensitive`, `deny_pattern`, `no_source`, `stats_failed`, `no_values`, `too_many_values`, `field_cap`, `values_failed`, and with several connections `source_unavailable`, `source_unresolved`.
 
 **Response (404):** ontology not found
 
@@ -939,6 +943,8 @@ From the semantic model (`field-selection.ts`):
 
 A background job runs after a successful ontology create and rebuild, and on `POST /api/ontologies/:id/values/refresh`. It reads each selected field's distinct values with `DiscoveryService.getDistinctColumnValues(..., sampleRows: null)` (the whole column, read-only path), replaces that field's rows and statistics in one transaction, and at the end removes rows of fields the run did not refresh. A field that fails (count or read) is recorded (`stats_failed`, `values_failed`) and the others go on; the ontology's own status never changes. The job checks the switch before each field and stops when the index is turned off. The running job is tracked in memory per API process.
 
+With several sources (#648) each field is read on the connection of its dataset. Each connection and database is opened once first: the fields of one that does not open are skipped with `source_unavailable`, those of a dataset whose source the model does not tell with `source_unresolved`, and the rest are indexed. Values stored for a skipped field by an earlier build are removed, as for any field a run did not refresh. A model with no connection fails the build (`MODEL_SOURCE_MISSING`). The log names the class of a warehouse error, not its text.
+
 The ontology detail page shows the indexed field count, the build progress and the last refresh time next to the other counts, with a refresh button for `ontologies:write`.
 
 ### Settings
@@ -968,6 +974,19 @@ The Planner and SQL Builder prompts get a **Column Values** section (`apps/api/s
 ### Privacy
 
 Values are warehouse data copied into Knecta: read only through the ontology (`ontologies:read` for the status, which never includes values); never logged or audited; LLM traces store the prompts and therefore contain the values listed there; deleted with the ontology and when the switch is turned off. See `docs/SECURITY-ARCHITECTURE.md`, "Stored warehouse values".
+
+---
+
+## Verified queries and connections
+
+A verified query runs on one connection. With several sources (#648, `verified-queries/verified-query-source.ts`) the tables of its SQL decide which:
+
+- All tables in one source: validated and dry-run there.
+- Tables of several sources: refused, 422 `VERIFIED_QUERY_CROSS_SOURCE`. No cross-source form is stored.
+- A table name that datasets of two sources share, or SQL whose tables cannot be matched: 422 `VERIFIED_QUERY_SOURCE_AMBIGUOUS`, until the SQL names the schema or database or the request sends `sourceKey`.
+- A `sourceKey` the model does not have, or that does not hold the tables: 422 `VERIFIED_QUERY_SOURCE_INVALID`.
+
+`data_agent_verified_queries.source_key` holds the `sourceKey` only when the tables alone do not tell the source, and every later check uses it. A rebuild disables an active query that is now across sources or whose stored key is no longer valid. One whose source cannot be told stays active, is not checked and is listed in `verifiedQueries.notChecked`. With one source every statement runs on it. Routes: [`docs/API.md`](../API.md#verified-queries-da215).
 
 ---
 
