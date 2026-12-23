@@ -10,8 +10,9 @@ import { useId } from 'react';
 import { Alert, Box, Button, Chip, CircularProgress, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import { Close as CloseIcon } from '@mui/icons-material';
 import type { ModelElement } from '../../../services/semanticModelElements';
+import { MetricCheckList } from './MetricCheckList';
 import { CheckOutcome, CodeText, PanelField, ReopenButton, ReviewStatusChip } from './ReviewParts';
-import { dryRunText, metricChecks, metricDoesNotRun, metricDryRun, metricReasonCode, metricReasonParams, metricRepaired, metricVerdictSentence, REPAIRED_TEXT } from './metricEvidence';
+import { dryRunText, metricChecks, metricDoesNotRun, metricDryRun, metricReasonCode, metricRepaired, metricVerdictSentence, REPAIRED_TEXT } from './metricEvidence';
 import { reasonSentence } from './reasonSentences';
 
 export interface MetricPanelProps {
@@ -134,21 +135,7 @@ export function MetricPanel({ metric, canWrite, busy = false, rechecking = false
             {metric.checkStatus === 'not_checked' ? 'Not checked yet. The checks run when the model is generated, and with Check again.' : 'No check details were recorded.'}
           </Typography>
         ) : (
-          <Box component="ul" aria-label="Checks" sx={{ listStyle: 'none', p: 0, m: 0, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
-            {checks.map((c) => (
-              <Box component="li" key={c.id} sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1.5 }}>
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography variant="body2">{c.label}</Typography>
-                  {c.status !== 'passed' && c.reasonCode && (
-                    <Typography variant="caption" component="p" color="text.secondary" sx={{ lineHeight: 1.4 }}>
-                      {reasonSentence(c.reasonCode, metricReasonParams(metric))}
-                    </Typography>
-                  )}
-                </Box>
-                <CheckOutcome status={c.status} />
-              </Box>
-            ))}
-          </Box>
+          <MetricCheckList checks={checks} evidence={metric.evidence} />
         )}
       </PanelField>
 

@@ -188,14 +188,14 @@ describe('MetricsReviewTab', () => {
     const items = within(checks).getAllByRole('listitem');
     const KEY = 'It sums or averages orders.store_id, a key (a foreign key). The result has no meaning.';
     expect(items.map((i) => i.textContent)).toEqual([
-      'SQL parsesPassed',
-      'Every column existsPassed',
-      'The datasets are joined by relationships of the modelPassed',
+      'Formula parsesPassed',
+      'Columns existPassed',
+      'Join path declaredPassed',
       `Not a sum or average of a key${KEY}Failed`,
       'Not a sum or average of a codePassed',
       'Not a plain aggregate of one columnPassed',
       'Not a duplicatePassed',
-      'Dry run returns one valueNot checked',
+      'Dry run on the warehouseNot checked',
     ]);
     expect(within(panel).getByRole('note')).toHaveTextContent(KEY);
     expect(within(panel).getByText('None')).toBeInTheDocument();
@@ -369,50 +369,59 @@ describe('MetricsReviewTab', () => {
     expect(onReload).toHaveBeenCalled();
   });
 
-  it('edits a metric through the model API with If-Match, and lists the problems of a 422', async () => {
+  it('edits a metric through the element API with If-Match, lists the problems of a 422, then checks it again', async () => {
     const user = userEvent.setup();
     const sent: { body: any; ifMatch: string | null }[] = [];
+    const rechecks: (string | null)[] = [];
     let answer422 = true;
     server.use(
-      http.patch('*/api/semantic-models/:id', async ({ request }) => {
+      http.put('*/api/semantic-models/:id/elements/m-1', async ({ request }) => {
         sent.push({ body: await request.json(), ifMatch: request.headers.get('if-match') });
         if (answer422) {
           return HttpResponse.json(
-            { code: 'OSSIE_SCHEMA_INVALID', message: 'The model does not match', details: { problems: [{ pointer: '/semantic_model/0/metrics/0/name', message: 'must match pattern' }] } },
+            { code: 'ELEMENT_INVALID', message: 'The metric does not match', details: { problems: [{ pointer: '/name', message: 'must match pattern' }] } },
             { status: 422 },
           );
         }
-        return HttpResponse.json({ data: { id: MODEL } });
+        return HttpResponse.json({ data: { modelVersion: VERSION + 1, element: revenue } });
+      }),
+      http.post('*/api/semantic-models/:id/elements/m-1/recheck', ({ request }) => {
+        rechecks.push(request.headers.get('if-match'));
+        return HttpResponse.json({ data: { modelVersion: VERSION + 2, element: revenue } });
       }),
     );
     const { onChanged } = renderTab();
     await user.click(await screen.findByText('total_revenue'));
     await user.click(within(await screen.findByRole('complementary')).getByRole('button', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit total_revenue' });
-    const question = within(dialog).getByLabelText('Question it answers');
+    const question = within(dialog).getByLabelText('Business question');
     expect(question).toHaveValue('What was revenue last quarter?');
     await user.clear(question);
     await user.type(question, 'What did we sell?');
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
 
-    expect(await within(dialog).findByText('/semantic_model/0/metrics/0/name: must match pattern')).toBeInTheDocument();
+    expect((await within(dialog).findAllByText(/must match pattern/)).length).toBeGreaterThan(0);
     expect(sent[0].ifMatch).toBe('"7"');
-    expect(sent[0].body.model.semantic_model[0].metrics[0].ai_context).toEqual({ synonyms: ['sales'], examples: ['What did we sell?'] });
+    expect(sent[0].body.fragment.ai_context).toEqual({ synonyms: ['sales'], examples: ['What did we sell?'] });
     expect(onChanged).not.toHaveBeenCalled();
 
+    // The draft waits for a change before it can be sent again
     answer422 = false;
+    await user.type(question, ' And when?');
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    expect(rechecks).toEqual(['"8"']);
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
-  it('shows the YAML of a metric of the model', async () => {
+  it('shows the YAML of a metric read-only to a reader', async () => {
     const user = userEvent.setup();
     renderTab({ canWrite: false });
     await user.click(await screen.findByText('total_revenue'));
     await user.click(within(await screen.findByRole('complementary')).getByRole('button', { name: 'View YAML' }));
-    const dialog = await screen.findByRole('dialog', { name: 'total_revenue in YAML' });
-    expect(dialog).toHaveTextContent('SUM(orders.amount)');
+    const dialog = await screen.findByRole('dialog', { name: 'total_revenue' });
+    await waitFor(() => expect(dialog).toHaveTextContent('SUM(orders.amount)'));
+    expect(within(dialog).queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   });
 
   it('on a phone lists cards and opens the panel full screen', async () => {
