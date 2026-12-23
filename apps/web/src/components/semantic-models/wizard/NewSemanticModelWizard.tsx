@@ -2,9 +2,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Alert, Box, Step, StepLabel, Stepper } from '@mui/material';
-import { createSemanticModelRun } from '../../../services/api';
+import { ApiError, createSemanticModelRun } from '../../../services/api';
 import { selectionOfRetry, type RetryRun } from '../../../services/semanticModelRuns';
 import { PageHeader, useBreakpoint } from '../../../ui';
+import { createContextDraft, draftOfText } from '../context/contextDraft';
 import { ChooseTablesStep } from './ChooseTablesStep';
 import { GenerateStep } from './GenerateStep';
 import { NameContextStep } from './NameContextStep';
@@ -15,7 +16,7 @@ export const NEW_MODEL_TITLE = 'New semantic model';
 
 const STEPS = [
   { label: 'Choose tables', subtitle: 'Pick tables from any connection. The model uses whichever connections your tables come from.' },
-  { label: 'Name and context', subtitle: 'Name the model and give the agent the context it needs.' },
+  { label: 'Name and context', subtitle: 'Name the model and give the agent the context it needs. The context is the most important input.' },
   { label: 'Generate', subtitle: 'Review your choices and start the generation.' },
 ];
 
@@ -23,14 +24,17 @@ export function NewSemanticModelWizard() {
   const navigate = useNavigate();
   const location = useLocation();
   const { isPhone } = useBreakpoint();
-  // SMQ.14: a retried run (Runs list, run page) brings its tables, name and instructions
+  // SMQ.14: a retried run (Runs list, run page) brings its tables, name, description and context
   const [retry] = useState<RetryRun | null>(() => (location.state as { retryRun?: RetryRun } | null)?.retryRun ?? null);
   const [initial] = useState(() => (retry ? selectionOfRetry(retry) : []));
 
   const picker = useTablePicker(initial);
   const [step, setStep] = useState(initial.length > 0 ? 1 : 0);
   const [modelName, setModelName] = useState(retry?.name ?? '');
-  const [modelInstructions, setModelInstructions] = useState(retry?.instructions ?? '');
+  const [refusedName, setRefusedName] = useState<string | null>(null);
+  const [description, setDescription] = useState(retry?.description ?? '');
+  // Above the steps, so going on and back changes nothing. The parts of the retried run when it gives them, else its text
+  const [draft] = useState(() => (retry?.contextParts?.length ? createContextDraft(retry.contextParts) : draftOfText(retry?.instructions)));
   const [isStarting, setIsStarting] = useState(false);
   const [runId, setRunId] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -53,15 +57,18 @@ export function NewSemanticModelWizard() {
     setIsStarting(true);
     setError(null);
     try {
+      const contextParts = draft.parts().map(({ kind, title, text }) => ({ kind, title, text }));
       const run = await createSemanticModelRun({
         name: modelName.trim(),
-        instructions: modelInstructions || undefined,
+        ...(description.trim() ? { description: description.trim() } : {}),
+        ...(contextParts.length > 0 ? { contextParts } : {}),
         selection: [...picker.selection.tables.values()].map(({ connectionId, database, schema, table }) => ({ connectionId, database, schema, table })),
         ...(picker.dataImportId ? { dataImportId: picker.dataImportId } : {}),
       });
       setRunId(run.id);
     } catch (err) {
       setError(err);
+      if (err instanceof ApiError && err.code === 'SEMANTIC_MODEL_NAME_TAKEN') setRefusedName(modelName.trim());
     } finally {
       setIsStarting(false);
     }
@@ -91,11 +98,13 @@ export function NewSemanticModelWizard() {
       {step === 0 && <ChooseTablesStep picker={picker} onNext={() => goTo(1)} onCancel={exit} />}
       {step === 1 && (
         <NameContextStep
+          picker={picker}
           modelName={modelName}
           onModelName={setModelName}
-          modelInstructions={modelInstructions}
-          onModelInstructions={setModelInstructions}
-          canContinue={picker.canContinue}
+          refusedName={refusedName}
+          description={description}
+          onDescription={setDescription}
+          draft={draft}
           onBack={() => goTo(0)}
           onNext={() => goTo(2)}
         />

@@ -2109,7 +2109,9 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `semantic-model-wizard-selected` | `/semantic-models/new` (the Selected tab) | phone | light, dark |
 | `semantic-model-wizard-columns` | `/semantic-models/new` (the columns of a table) | desktop, phone | light, dark |
 | `semantic-model-wizard-partial` | `/semantic-models/new` (a connection that could not be read) | desktop, phone | light, dark |
+| `semantic-model-wizard-context-empty` | `/semantic-models/new` (Name and context, nothing written) | desktop, phone | light, dark |
 | `semantic-model-wizard-context` | `/semantic-models/new` (Name and context) | desktop, phone | light, dark |
+| `semantic-model-wizard-context-over` | `/semantic-models/new` (a context over the model's window) | desktop, phone | light, dark |
 | `semantic-model-run-view` | `/semantic-models/new` | desktop, phone | light, dark |
 | `semantic-model-datasets` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | light, dark |
 | `semantic-model-remap-row` | `/semantic-models/m-1/datasets?dataset=orders` (full height, with "Change source column" on each field) | desktop, phone | light, dark |

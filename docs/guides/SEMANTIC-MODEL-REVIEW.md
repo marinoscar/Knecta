@@ -79,9 +79,31 @@ Every AI step of generation runs, regeneration runs, suggestions and drafts read
 
 ### Write it when you create the model
 
-The second step of the new model wizard has **Generation context (optional)**. Knecta saves it as the model's context.
+The second step of the new model wizard is **Name and context**.
 
-There is no length limit, and Knecta never cuts the text. A very large text costs more on every AI call. If it does not fit the AI model, the request or the run fails and says so: shorten the text, or ask an administrator for a model that reads more.
+Give the model a name that no other model has. Capital letters and spaces at the start or end do not make a name different. If the name is taken, the wizard says so and you choose another one. A short description is optional.
+
+Then write the **Generation context** (optional). Knecta saves it as the model's context.
+
+<img src="../ux/screenshots/web-semantic-model-wizard-context-desktop-dark.png" alt="Name and context step with the model name, the context editor, the added files and the size of the context" width="100%">
+
+### Write, add files and check the size
+
+The editor is the same in the wizard and in the **Context** dialog.
+
+- **Write** is for typing plain text or Markdown. **Preview** shows it formatted.
+- **Insert outline** adds four headings to fill in: Business, How the connections relate, Rules and Ignore.
+- **Add text file** adds one or several files: `.txt`, `.md`, `.csv`, `.yaml`, `.yml` or `.json`. Each is listed with its word count and can be removed. Other kinds of file, such as Word, PDF or Excel, are not accepted, nor is an empty file or one that is not UTF-8 text.
+
+There is no length limit, and Knecta never cuts the text. Below the editor, Knecta shows about how large the context is and how much of what the AI model can read at once it takes. A very large text costs more on every AI call.
+
+If it is larger than the model can read, a red message gives the numbers:
+
+- In the wizard you cannot go on until you shorten the text or remove a file.
+- In the **Context** dialog you can still save it, but AI runs and suggestions are refused until it is shorter.
+- A request that uses it is refused.
+
+For some models Knecta does not know the limit. It then says so and blocks nothing; a run that does not fit fails and tells you.
 
 ### Read and edit it
 
@@ -91,7 +113,7 @@ Press **Context** in the model header.
 
 The dialog shows the text, who saved it, who last edited it and when. **Edit** lets you change it. If someone else changed the model in the meantime, press **Reload** and try again.
 
-A context saved through the API can have several parts or file names. The dialog shows it but cannot edit the saved copy, because saving one text would replace the parts. Adding files in the app is not possible yet.
+**Edit** shows the files of the context as files, so you can add and remove them. **Save** keeps the text and the files.
 
 ### Change it for one request only
 
@@ -102,7 +124,9 @@ The suggestion panel, the bulk dialog and the **Regenerate** dialog each have th
 | **Use for this request only** | This request reads your text. The model's saved context does not change. |
 | **Save as the model's context** | Your text replaces the saved context for everyone. It is recorded as edited by you. |
 
-An empty text means no context for that request. A copper dot on the button shows that you changed the context. **Reset to the saved context** brings the saved text back into the editor.
+With **Use for this request only**, added files are read as part of one text. In the **Regenerate** dialog, **Save as the model's context** is not offered when the context has files or several parts; change it with the **Context** button of the model instead.
+
+An empty text with no files means no context for that request. A copper dot on the button shows that you changed the context. **Reset to the saved context** brings the saved text back into the editor.
 
 <img src="../ux/screenshots/web-semantic-model-context-edit-desktop-dark.png" alt="Context dialog in edit mode with the choice between using the text for this request only and saving it as the model's context" width="100%">
 

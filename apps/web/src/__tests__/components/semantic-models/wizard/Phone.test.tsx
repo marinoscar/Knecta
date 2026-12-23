@@ -38,7 +38,7 @@ describe('phone layout', () => {
     expect(await screen.findByLabelText('Select orders, Warehouse, sales / public')).toBeChecked();
 
     fireEvent.click(within(footer()).getByRole('button', { name: 'Next' }));
-    expect(screen.getByLabelText('Model Name *')).toBeInTheDocument();
+    expect(screen.getByLabelText('Model name *')).toBeInTheDocument();
   });
 
   it('opens a card on a press and ticks only with its box', async () => {

@@ -188,6 +188,64 @@ describe('Semantic model runs over sources (#638)', () => {
       expect(context.prismaMock.semanticModelRun.create).not.toHaveBeenCalled();
     });
 
+    describe('the name (#643)', () => {
+      const named = (...names: string[]) =>
+        context.prismaMock.semanticModel.findMany.mockResolvedValue(names.map((name) => ({ name })));
+      const body = (name: string) => ({ name, selection: [ref(connection(), 'ventas')] });
+
+      it.each([['Ventas', 'Ventas'], ['  vENTAS ', 'Ventas'], ['Ventas', ' VENTAS  ']])(
+        'answers 409 for %p while a model is named %p, and creates nothing',
+        async (name, existing) => {
+          named('Otras ventas', existing);
+          const response = await post(body(name)).expect(409);
+          expect(response.body.code).toBe('SEMANTIC_MODEL_NAME_TAKEN');
+          expect(context.prismaMock.semanticModelRun.create).not.toHaveBeenCalled();
+          expect(context.prismaMock.auditEvent.create).not.toHaveBeenCalled();
+        },
+      );
+
+      it('takes a name that is only part of another one', async () => {
+        named('Ventas 2026', 'Otras ventas');
+        await post(body('Ventas')).expect(201);
+      });
+
+      it('reports an unusable connection before the name', async () => {
+        named('Ventas');
+        await post({ name: 'Ventas', selection: [ref(randomUUID(), 'ventas')] }).expect(404);
+        await post({ name: 'Ventas', selection: [ref(connection({ lastTestResult: null }), 'ventas')] }).expect(422);
+      });
+    });
+
+    it('answers the context parts when one run is read, and nowhere else', async () => {
+      const contextParts = [
+        { kind: 'file', title: 'glossary.md', text: '  # Glossary\n' },
+        { kind: 'text', title: '', text: 'Ventas netas excluyen devoluciones.' },
+      ];
+      const get = (path: string) => request(context.app.getHttpServer()).get(`/api/semantic-models/${path}`).set(authHeader(token));
+      const selection = [ref(connection(), 'ventas')];
+
+      const created = (await post({ name: 'n', selection, contextParts }).expect(201)).body.data;
+      expect(created).not.toHaveProperty('contextParts');
+      expect((await get(`runs/${created.id}`).expect(200)).body.data.contextParts).toEqual(contextParts);
+
+      const plain = (await post({ name: 'n', selection }).expect(201)).body.data;
+      expect((await get(`runs/${plain.id}`).expect(200)).body.data.contextParts).toBeNull();
+      await get(`runs/${randomUUID()}`).expect(404);
+
+      const modelId = randomUUID();
+      context.prismaMock.semanticModel.findUnique.mockResolvedValue({ id: modelId });
+      context.prismaMock.semanticModelRun.findMany.mockResolvedValue([...runs.values()]);
+      context.prismaMock.semanticModelRun.count.mockResolvedValue(2);
+      for (const path of [`${modelId}/runs`, 'runs']) {
+        const text = (await get(path).expect(200)).text;
+        expect(text).toContain(created.id);
+        expect(text).not.toContain('"contextParts"');
+      }
+      for (const [args] of context.prismaMock.semanticModelRun.findMany.mock.calls) {
+        expect(args.select).not.toHaveProperty('contextParts');
+      }
+    });
+
     it('answers 403 without connections:read', async () => {
       const id = connection();
       const user = createMockUserWithRelations({ roleName: 'contributor' });

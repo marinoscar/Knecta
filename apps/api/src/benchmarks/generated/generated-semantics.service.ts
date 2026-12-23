@@ -381,8 +381,9 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
           name: title,
         },
         userId,
-        // The suite install made this connection; nobody tests it by hand
-        { trustedConnections: true },
+        // The suite install made this connection; nobody tests it by hand. The variant
+        // being replaced has the same name until the new one is ready.
+        { trustedConnections: true, allowTakenName: true },
       );
       await this.prisma.benchmarkSuiteInstall.update({ where: { id: row.id }, data: { generatedRunId: run.id } });
       if (!(await this.semanticModels.claimRun(run.id))) throw new Error(`Semantic model run ${run.id} was already claimed`);

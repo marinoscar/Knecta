@@ -9,7 +9,7 @@ import { delay, http } from 'msw';
 import { server } from '../mocks/server';
 import {
   ALL_PERMISSIONS, LAKE, WAREHOUSE, click, fail, findTreeRow, ok, openWarehouse, ref, renderWizard,
-  retryOf, serveCatalog, tableBox, treeRow, type, type FakeConnection,
+  goToGenerate, retryOf, serveCatalog, tableBox, treeRow, type, type FakeConnection,
 } from '../components/semantic-models/wizard/fixtures';
 
 const mockNavigate = vi.fn();
@@ -45,9 +45,12 @@ async function toGenerate(name = 'My Sales Model', context = '') {
   fireEvent.click(nextToName());
   fireEvent.change(nameField(), { target: { value: name } });
   if (context) fireEvent.change(contextField(), { target: { value: context } });
-  fireEvent.click(nextToGenerate());
+  await goToGenerate();
   return log;
 }
+
+/** A context given as one text, as the run carries it. */
+const oneText = (text: string) => [{ kind: 'text', title: '', text }];
 
 describe('permission', () => {
   it('shows an error and asks the catalog nothing without semantic_models:generate', async () => {
@@ -85,18 +88,18 @@ describe('steps', () => {
     await openWarehouse();
     fireEvent.click(tableBox('orders'));
     fireEvent.click(nextToName());
-    expect(screen.getByText(/Saved as the model's generation context: every AI run and suggestion on this model reads it/)).toBeInTheDocument();
+    expect(screen.getByText(/Every AI step reads all of it, and it is saved with the model/)).toBeInTheDocument();
     expect(nextToGenerate()).toBeDisabled();
-    type('Model Name *', '   ');
+    type('Model name *', '   ');
     expect(nextToGenerate()).toBeDisabled();
-    type('Model Name *', 'Sales');
+    type('Model name *', 'Sales');
     fireEvent.change(contextField(), { target: { value: 'Amounts are in cents.' } });
     click('Back to tables');
     expect(await screen.findByRole('list', { name: 'Selected tables of Warehouse' })).toBeInTheDocument();
     fireEvent.click(nextToName());
     expect(nameField()).toHaveValue('Sales');
     expect(contextField()).toHaveValue('Amounts are in cents.');
-    fireEvent.click(nextToGenerate());
+    await goToGenerate();
     click('Back');
     expect(nameField()).toHaveValue('Sales');
   });
@@ -115,7 +118,7 @@ describe('starting a run', () => {
     const log = await toGenerate('  My Sales Model  ', 'Amounts are in cents.');
     fireEvent.click(startButton());
     expect(await screen.findByTestId('agent-log')).toHaveTextContent('Agent log for run run-new');
-    expect(log.runs).toStrictEqual([{ name: 'My Sales Model', instructions: 'Amounts are in cents.', selection: [ref('orders')] }]);
+    expect(log.runs).toStrictEqual([{ name: 'My Sales Model', contextParts: oneText('Amounts are in cents.'), selection: [ref('orders')] }]);
   });
 
   it('leaves out an empty context', async () => {
@@ -136,8 +139,8 @@ describe('starting a run', () => {
     expect(screen.getByRole('list', { name: 'Selected tables of Warehouse' })).toBeInTheDocument();
     expect(screen.getByRole('list', { name: 'Selected tables of Lake' })).toBeInTheDocument();
     fireEvent.click(nextToName());
-    type('Model Name *', 'Both');
-    fireEvent.click(nextToGenerate());
+    type('Model name *', 'Both');
+    await goToGenerate();
     expect(screen.getByText('Connections')).toBeInTheDocument();
     fireEvent.click(startButton());
     await screen.findByTestId('agent-log');
@@ -154,7 +157,7 @@ describe('starting a run', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
     await waitFor(() => expect(treeRow('Lake')).toHaveAccessibleName(/Data import/));
     fireEvent.click(nextToName());
-    fireEvent.click(nextToGenerate());
+    await goToGenerate();
     fireEvent.click(startButton());
     await screen.findByTestId('agent-log');
     expect(log.runs).toStrictEqual([{ name: 'Retried', selection: [table], dataImportId: 'import-ready-1' }]);
@@ -166,7 +169,7 @@ describe('starting a run', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
     await waitFor(() => expect(treeRow('Lake')).toHaveAccessibleName(/Data import/));
     fireEvent.click(nextToName());
-    fireEvent.click(nextToGenerate());
+    await goToGenerate();
     fireEvent.click(startButton());
     await screen.findByTestId('agent-log');
     expect(log.runs[0]).not.toHaveProperty('dataImportId');
@@ -254,39 +257,42 @@ describe('a run that cannot be created', () => {
   });
 });
 
-describe('generation context without a length limit (#642)', () => {
+describe('a generation context without a length limit (#642)', () => {
+  const long = `${'Amounts are in cents.\n'.repeat(5000)}END OF CONTEXT`;
+
   it('sends a context of over 100,000 characters whole', async () => {
-    const long = `${'Amounts are in cents.\n'.repeat(5000)}END OF CONTEXT`;
     const log = serveCatalog();
     renderWizard();
     await openWarehouse();
     fireEvent.click(tableBox('orders'));
     fireEvent.click(nextToName());
-    type('Model Name *', 'My Sales Model');
+    type('Model name *', 'My Sales Model');
     expect(contextField()).not.toHaveAttribute('maxlength');
     fireEvent.change(contextField(), { target: { value: long } });
-    fireEvent.click(nextToGenerate());
+    await goToGenerate();
     fireEvent.click(startButton());
     await screen.findByTestId('agent-log');
     expect(long.length).toBeGreaterThan(100_000);
-    expect((log.runs[0] as { instructions: string }).instructions).toBe(long);
+    expect((log.runs[0] as { contextParts: unknown }).contextParts).toStrictEqual(oneText(long));
   });
 
   it.each([
     ['413', 413, undefined, undefined, /too large to send in one request \(the limit is 20 MB\)/],
     [
-      'a model window with its size',
+      'the window with its number',
       422,
       'CONTEXT_EXCEEDS_MODEL_WINDOW',
       { modelWindowTokens: 128000 },
       /does not fit the AI model, which reads at most 128,000 tokens in one call/,
     ],
-    ['a model window without its size', 422, 'CONTEXT_EXCEEDS_MODEL_WINDOW', undefined, /does not fit the AI model\. Knecta never cuts it/],
-  ])('says why a run was refused for its size (%s)', async (_label, status, code, details, words) => {
+    ['the window without a number', 422, 'CONTEXT_EXCEEDS_MODEL_WINDOW', undefined, /does not fit the AI model\. Knecta never cuts it/],
+  ])('says in words why a run was refused for its size: %s', async (_label, status, code, details, words) => {
     await toGenerate();
     server.use(http.post('*/api/semantic-models/runs', () => fail(status, code, details)));
     fireEvent.click(startButton());
-    expect(await screen.findByRole('alert')).toHaveTextContent(words);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(words);
+    expect(within(alert).getByRole('button', { name: 'Change the context' })).toBeInTheDocument();
     expect(screen.queryByTestId('agent-log')).not.toBeInTheDocument();
   });
 });
@@ -314,12 +320,12 @@ describe('a retried run (SMQ.14)', () => {
     expect(await screen.findByRole('textbox', { name: /model name/i })).toHaveValue('Retail sales');
     expect(contextField()).toHaveValue('Amounts are in cents.');
     await waitFor(() => expect(nextToGenerate()).toBeEnabled());
-    fireEvent.click(nextToGenerate());
+    await goToGenerate();
     await waitFor(() => expect(screen.getByRole('list', { name: 'Selected tables by connection' })).toHaveTextContent('Warehouse2 tables'));
     fireEvent.click(startButton());
     await screen.findByTestId('agent-log');
     expect(log.runs).toStrictEqual([
-      { name: 'Retail sales', instructions: 'Amounts are in cents.', selection: [ref('orders'), ref('order.items')] },
+      { name: 'Retail sales', contextParts: oneText('Amounts are in cents.'), selection: [ref('orders'), ref('order.items')] },
     ]);
   });
 

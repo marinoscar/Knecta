@@ -87,6 +87,31 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
     await dropDatabase(DB);
   });
 
+  describe('the name of a new run (#643)', () => {
+    const create = async (name: string, options = {}) =>
+      service.createRun(
+        { name, selection: [{ connectionId: await newConnection(), database: 'db', schema: 'public', table: 't' }] },
+        userId,
+        options,
+      );
+
+    it('is refused when a model has it, whatever its case and outer spaces; wildcards are plain characters', async () => {
+      const connectionId = await newConnection();
+      for (const name of [' Margen 100%_\\ Ñandú ', 'Costos']) await newModel(name, { connectionId, databaseName: 'db' });
+      const before = await prisma.semanticModelRun.count();
+
+      for (const name of ['margen 100%_\\ ñandú', 'COSTOS', ' costos ']) {
+        expect(await refusal(create(name))).toMatchObject({ code: 'SEMANTIC_MODEL_NAME_TAKEN' });
+      }
+      expect(await prisma.semanticModelRun.count()).toBe(before);
+
+      for (const name of ['Cost%', 'Costo_', '%', 'Costo']) await create(name);
+      // The benchmark's generated variant is built next to the one it replaces
+      await create('Costos', { trustedConnections: true, allowTakenName: true });
+      expect(await prisma.semanticModelRun.count()).toBe(before + 5);
+    });
+  });
+
   describe('storing a generated model', () => {
     const state = async (connectionId: string, runId: string, name: string): Promise<any> => ({
       runId,

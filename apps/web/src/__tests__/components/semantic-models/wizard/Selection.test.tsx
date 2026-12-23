@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http } from 'msw';
 import { server } from '../../../mocks/server';
 import {
-  LAKE, WAREHOUSE, click, fail, findTreeRow, many, ok, openWarehouse, ref, renderWizard, retryOf,
+  LAKE, WAREHOUSE, click, goToGenerate, fail, findTreeRow, many, ok, openWarehouse, ref, renderWizard, retryOf,
   selectedCount, serveCatalog, tableBox, treeRow, type, type FakeConnection,
 } from './fixtures';
 
@@ -37,8 +37,8 @@ describe('what is selected', () => {
     expect(within(screen.getByRole('list', { name: 'Selected tables of Warehouse' })).getByText('order.items')).toBeInTheDocument();
 
     click('Next: name and context');
-    type('Model Name *', 'm');
-    click(/next: generate/i);
+    type('Model name *', 'm');
+    await goToGenerate();
     click('Start Agent');
     await waitFor(() => expect(log.runs).toHaveLength(1));
     expect((log.runs[0] as { selection: unknown }).selection).toEqual([ref('order.items')]);

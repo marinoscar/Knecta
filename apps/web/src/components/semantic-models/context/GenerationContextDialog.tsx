@@ -1,16 +1,12 @@
 /**
  * The generation context of a model (SMS.3, mocks 03 and 04).
  *
- * It opens in read mode: the text, who saved it and who edited it, its
- * length, and Close and Edit. Edit shows the text box. There is no length
- * limit.
+ * It opens in read mode: the text with its parts joined, who saved it and who
+ * edited it, its length, and Close and Edit. Edit shows the shared editor
+ * (#643): one text, files next to it, and the size against the model. There is
+ * no length limit.
  *
- * A context of several parts, or of a file (#642), is shown joined. Saving
- * the text box would replace the parts with one text, so for such a context
- * the model's context is read only here, and a request can change it for that
- * request but not save it.
- *
- * - `purpose="model"` (the model header): Save writes it with
+ * - `purpose="model"` (the model header): Save writes the parts with
  *   `PUT /semantic-models/:id/context` and `If-Match`; a stale version shows
  *   the shared stale message.
  * - `purpose="request"` (a suggestion or a regeneration): Edit offers "Use for
@@ -18,9 +14,11 @@
  *   back to the saved text. The choice goes to `onApply` as `{ override,
  *   save }`: `override` null means the model's saved context. With `saveNow`
  *   (suggestions) a save is written here first; without it (regeneration) the
- *   caller sends `saveContext` with the run.
+ *   caller sends `saveContext` with the run. An override is one text, so files
+ *   are joined into it; a regeneration therefore cannot save a context that
+ *   has files, now or before, and says so.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -36,7 +34,6 @@ import {
   Radio,
   RadioGroup,
   Skeleton,
-  TextField,
   Typography,
 } from '@mui/material';
 import { Close as CloseIcon, Edit as EditIcon, Undo as ResetIcon } from '@mui/icons-material';
@@ -47,9 +44,14 @@ import {
   getGenerationContext,
   isPlainContext,
   saveGenerationContext,
+  type ContextPartInput,
   type GenerationContext,
 } from '../../../services/semanticModelSuggestions';
 import { isStaleVersion } from '../../../services/semanticModelElements';
+import { createContextDraft, draftOfText, joinParts, useAddedParts, useDraftTouched, type ContextDraft } from './contextDraft';
+import { ContextSizeMeter } from './ContextSizeMeter';
+import { GenerationContextEditor } from './GenerationContextEditor';
+import { useContextMeasure } from './useContextMeasure';
 
 export interface ContextChoice {
   /** The text for this request; null means the model's saved context. */
@@ -100,7 +102,9 @@ export function GenerationContextDialog({
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const [text, setText] = useState('');
+  const [draft, setDraft] = useState<ContextDraft>(() => createContextDraft());
+  /** The parts behind the override applied last, so that its files are still files when it is edited again. */
+  const applied = useRef<{ text: string; parts: ContextPartInput[] } | null>(null);
   const [choice, setChoice] = useState<'request' | 'save'>('request');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -130,21 +134,20 @@ export function GenerationContextDialog({
 
   const saved = ctx?.context ?? '';
   const shown = purpose === 'request' && override !== null ? override : saved;
-  // One text box can hold it without losing a part, a file name or who added it
-  const plain = !ctx || isPlainContext(ctx);
-  const editable = canEdit && (purpose === 'request' || plain);
+  const savedDraft = () => (ctx?.parts?.length ? createContextDraft(ctx.parts) : draftOfText(saved));
 
   const startEdit = () => {
-    setText(shown);
+    if (purpose === 'request' && override !== null) setDraft(applied.current?.text === override ? createContextDraft(applied.current.parts) : draftOfText(override));
+    else setDraft(savedDraft());
     setChoice('request');
     setError(null);
     setStale(false);
     setEditing(true);
   };
 
-  const put = async (value: string): Promise<GenerationContext | null> => {
+  const put = async (): Promise<GenerationContext | null> => {
     try {
-      const result = await saveGenerationContext(modelId, value, modelVersion ?? ctx?.modelVersion ?? 0);
+      const result = await saveGenerationContext(modelId, draft.parts(), modelVersion ?? ctx?.modelVersion ?? 0);
       setCtx(result);
       onSaved?.(result);
       return result;
@@ -161,19 +164,21 @@ export function GenerationContextDialog({
     setStale(false);
     if (purpose === 'model') {
       setBusy(true);
-      const ok = await put(text);
+      const ok = await put();
       setBusy(false);
       if (ok) setEditing(false);
       return;
     }
     // A request: the saved text unchanged means "the model's context"
     if (choice === 'request' || !saveNow) {
-      const same = text === saved;
-      onApply?.(same ? { override: null, save: false } : { override: text, save: choice === 'save' });
+      const parts = draft.parts();
+      const text = joinParts(parts);
+      applied.current = { text, parts };
+      onApply?.(text === saved ? { override: null, save: false } : { override: text, save: choice === 'save' });
       return;
     }
     setBusy(true);
-    const ok = await put(text);
+    const ok = await put();
     setBusy(false);
     if (ok) onApply?.({ override: null, save: true });
   };
@@ -184,7 +189,17 @@ export function GenerationContextDialog({
     purpose === 'model' ? 'Save' : choice === 'save' ? (saveNow ? 'Save and use' : 'Save and use for this run') : 'Use for this request';
 
   return (
-    <Dialog open={open} onClose={busy ? undefined : onClose} fullWidth maxWidth="sm" fullScreen={isPhone} aria-labelledby="generation-context-title">
+    <Dialog
+      open={open}
+      // A click beside the dialog must not lose a long text
+      onClose={(_e, reason) => {
+        if (!busy && !(editing && reason === 'backdropClick')) onClose();
+      }}
+      fullWidth
+      maxWidth={editing ? 'md' : 'sm'}
+      fullScreen={isPhone}
+      aria-labelledby="generation-context-title"
+    >
       <DialogTitle id="generation-context-title" sx={{ pr: 7 }}>
         Generation context
         <Typography variant="body2" color="text.secondary" component="span" sx={{ display: 'block' }}>
@@ -244,12 +259,6 @@ export function GenerationContextDialog({
                 {characters(shown.length)}
               </Typography>
             </Box>
-            {purpose === 'model' && canEdit && !plain && (
-              <Alert severity="info">
-                This context has {ctx.parts.length === 1 ? 'a named part or a file' : `${ctx.parts.length} parts`}, so it cannot be edited here: saving it as one text would lose{' '}
-                {ctx.parts.length === 1 ? 'its name' : 'them'}.
-              </Alert>
-            )}
           </>
         )}
 
@@ -270,60 +279,17 @@ export function GenerationContextDialog({
                 {error}
               </Alert>
             )}
-            <TextField
-              label="Context"
-              multiline
-              minRows={6}
-              maxRows={16}
-              autoFocus
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="Business domain, audience, glossary, naming conventions, what to ignore."
-              inputProps={{ 'aria-describedby': 'context-counter' }}
+            <EditContext
+              draft={draft}
+              purpose={purpose}
+              choice={choice}
+              onChoice={setChoice}
+              saveNow={saveNow}
+              savedPlain={isPlainContext(ctx)}
+              overridden={override !== null}
+              onReset={() => setDraft(savedDraft())}
+              disabled={busy}
             />
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: -0.5 }}>
-              {purpose === 'request' && text !== saved && (
-                <Link component="button" type="button" variant="caption" onClick={() => setText(saved)} sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, minHeight: 32 }}>
-                  <ResetIcon sx={{ fontSize: 16 }} aria-hidden /> Reset to the saved context
-                </Link>
-              )}
-              <Typography id="context-counter" variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>
-                {characters(text.length)}
-              </Typography>
-            </Box>
-            {purpose === 'request' && (
-              <RadioGroup value={choice} onChange={(e) => setChoice(e.target.value as 'request' | 'save')} aria-label="Where this context is used">
-                <FormControlLabel
-                  value="request"
-                  control={<Radio sx={{ width: 44, height: 44 }} />}
-                  sx={{ alignItems: 'flex-start', mr: 0 }}
-                  label={
-                    <Box sx={{ pt: 1.25 }}>
-                      <Typography variant="body2">Use for this request only</Typography>
-                      <Typography variant="caption" color="text.secondary">
-                        The model&apos;s saved context does not change.
-                      </Typography>
-                    </Box>
-                  }
-                />
-                <FormControlLabel
-                  value="save"
-                  disabled={!plain}
-                  control={<Radio sx={{ width: 44, height: 44 }} />}
-                  sx={{ alignItems: 'flex-start', mr: 0 }}
-                  label={
-                    <Box sx={{ pt: 1.25 }}>
-                      <Typography variant="body2">Save as the model&apos;s context</Typography>
-                      <Typography variant="caption" color="text.secondary">
-                        {plain
-                          ? 'Replaces it for everyone who uses this model. Recorded as edited by you.'
-                          : 'Not offered here: the saved context has parts or files, and saving one text would replace them.'}
-                      </Typography>
-                    </Box>
-                  }
-                />
-              </RadioGroup>
-            )}
             {authorLines.map((l) => (
               <Typography key={l} variant="caption" color="text.secondary" sx={{ display: 'block' }}>
                 {l}
@@ -336,7 +302,7 @@ export function GenerationContextDialog({
         {!editing ? (
           <>
             <Button onClick={onClose}>Close</Button>
-            {editable && ctx && (
+            {canEdit && ctx && (
               <Button variant="outlined" startIcon={<EditIcon />} onClick={startEdit}>
                 Edit
               </Button>
@@ -354,5 +320,78 @@ export function GenerationContextDialog({
         )}
       </DialogActions>
     </Dialog>
+  );
+}
+
+interface EditContextProps {
+  draft: ContextDraft;
+  purpose: 'model' | 'request';
+  choice: 'request' | 'save';
+  onChoice: (choice: 'request' | 'save') => void;
+  saveNow: boolean;
+  /** The saved context is one untitled text. */
+  savedPlain: boolean;
+  /** The draft started from a text for this request, not from the saved context. */
+  overridden: boolean;
+  onReset: () => void;
+  disabled: boolean;
+}
+
+/** Its own component: only it renders when a file is added or the size is known. */
+function EditContext({ draft, purpose, choice, onChoice, saveNow, savedPlain, overridden, onReset, disabled }: EditContextProps) {
+  const meter = useContextMeasure(draft);
+  const added = useAddedParts(draft);
+  const touched = useDraftTouched(draft);
+  // Without `saveNow` the save travels with the run, which carries one text
+  const canSave = saveNow || (savedPlain && added.length === 0);
+  useEffect(() => {
+    if (!canSave && choice === 'save') onChoice('request');
+  }, [canSave, choice, onChoice]);
+
+  return (
+    <>
+      <GenerationContextEditor draft={draft} label="Context" autoFocus disabled={disabled} maxHeight="45vh" />
+      {purpose === 'request' && (touched || overridden) && (
+        <Link component="button" type="button" variant="body2" onClick={onReset} sx={{ display: 'inline-flex', alignItems: 'center', alignSelf: 'flex-start', gap: 0.5, minHeight: 44 }}>
+          <ResetIcon sx={{ fontSize: 16 }} aria-hidden /> Reset to the saved context
+        </Link>
+      )}
+      <ContextSizeMeter meter={meter} overConsequence={purpose === 'model' ? 'You can save it, but AI runs and suggestions are refused until it is shorter.' : 'The request will be refused. Shorten the text or remove a file.'} />
+      {purpose === 'request' && (
+        <RadioGroup value={choice} onChange={(e) => onChoice(e.target.value as 'request' | 'save')} aria-label="Where this context is used">
+          <FormControlLabel
+            value="request"
+            control={<Radio sx={{ width: 44, height: 44 }} />}
+            sx={{ alignItems: 'flex-start', mr: 0 }}
+            label={
+              <Box sx={{ pt: 1.25 }}>
+                <Typography variant="body2">Use for this request only</Typography>
+                <Typography variant="caption" color="text.secondary">
+                  The model&apos;s saved context does not change.
+                </Typography>
+              </Box>
+            }
+          />
+          <FormControlLabel
+            value="save"
+            disabled={!canSave}
+            control={<Radio sx={{ width: 44, height: 44 }} />}
+            sx={{ alignItems: 'flex-start', mr: 0 }}
+            label={
+              <Box sx={{ pt: 1.25 }}>
+                <Typography variant="body2">Save as the model&apos;s context</Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {canSave
+                    ? 'Replaces it for everyone who uses this model. Recorded as edited by you.'
+                    : savedPlain
+                      ? 'Not offered here with files: a run saves one text, so they would no longer be files. Use the Context button of the model.'
+                      : 'Not offered here: the saved context has parts or files, and saving one text would replace them. Use the Context button of the model.'}
+                </Typography>
+              </Box>
+            }
+          />
+        </RadioGroup>
+      )}
+    </>
   );
 }

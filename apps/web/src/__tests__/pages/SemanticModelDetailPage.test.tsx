@@ -111,7 +111,7 @@ describe('SemanticModelDetailPage', () => {
     await user.type(within(dialog).getByRole('textbox', { name: 'Context' }), 'EMEA retail.');
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
-    expect(puts[0]).toEqual({ body: { context: 'EMEA retail.' }, ifMatch: '"1"' });
+    expect(puts[0]).toEqual({ body: { parts: [{ kind: 'text', title: '', text: 'EMEA retail.' }] }, ifMatch: '"1"' });
     expect(await screen.findByText('Version 2')).toBeInTheDocument();
     expect(modelLoads).toBe(1);
     puts = [];

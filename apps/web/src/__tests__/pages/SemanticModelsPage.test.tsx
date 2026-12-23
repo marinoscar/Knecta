@@ -784,12 +784,111 @@ describe('SemanticModelsPage', () => {
       expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/runs/run-failed');
     });
 
+    const failedRun = { ...baseRun, id: 'run-failed', status: 'failed', errorMessage: 'boom' };
+
+    /** `GET runs/:runId`; `hold` keeps every answer back until `release()`. */
+    function serveRun(answer: () => Response = () => HttpResponse.json({ data: failedRun }), hold = false) {
+      const asked: string[] = [];
+      let release = () => {};
+      const gate = hold ? new Promise<void>((resolve) => (release = resolve)) : Promise.resolve();
+      let answered = 0;
+      server.use(
+        http.get('*/api/semantic-models/runs/:runId', async ({ params }) => {
+          asked.push(String(params.runId));
+          await gate;
+          answered += 1;
+          return answer();
+        }),
+      );
+      return { asked, release: () => release(), answered: () => answered };
+    }
+
+    const retryButton = () => screen.getByRole('button', { name: 'Retry run' });
+
     it('retries a run with its name and instructions', async () => {
+      const read = serveRun();
       const user = await openRunsTab();
-      await user.click(screen.getByRole('button', { name: 'Retry run' }));
-      expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/new', {
-        state: { retryRun: expect.objectContaining({ name: 'Retail sales', instructions: 'Amounts are in cents.', selectedTables: ['public.orders'] }) },
-      });
+      await user.click(retryButton());
+      await waitFor(() =>
+        expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/new', {
+          state: { retryRun: expect.objectContaining({ name: 'Retail sales', instructions: 'Amounts are in cents.', selectedTables: ['public.orders'] }) },
+        }),
+      );
+      expect(read.asked).toEqual(['run-failed']);
+    });
+
+    it('reads the run by id, so that the parts the list row lacks reach the wizard', async () => {
+      const contextParts = [
+        { kind: 'text', title: '', text: 'Amounts are in cents.' },
+        { kind: 'file', title: 'glossary.md', text: '# Glossary' },
+      ];
+      serveRun(() => HttpResponse.json({ data: { ...failedRun, contextParts } }));
+      const user = await openRunsTab();
+      await user.click(retryButton());
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+      expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/new', { state: { retryRun: expect.objectContaining({ contextParts }) } });
+    });
+
+    it('while reading says it is busy, ignores every other press and does not open the row', async () => {
+      server.use(
+        http.get('*/api/semantic-models/runs', () =>
+          HttpResponse.json({
+            data: { runs: [{ ...baseRun, id: 'run-live', status: 'executing' }, failedRun, { ...baseRun, id: 'run-cancelled', status: 'cancelled' }], total: 3, page: 1, pageSize: 20 },
+          }),
+        ),
+      );
+      const read = serveRun(undefined, true);
+      const user = await openRunsTab();
+      const [first, second] = screen.getAllByRole('button', { name: 'Retry run' });
+      await user.click(first);
+      expect(first).toHaveAttribute('aria-busy', 'true');
+      expect(first).toHaveAttribute('aria-disabled', 'true');
+      // Not `disabled`: that would let the click through to the row, and lose focus
+      expect(first).not.toBeDisabled();
+      expect(second).toHaveAttribute('aria-busy', 'false');
+      expect(second).toHaveAttribute('aria-disabled', 'true');
+
+      await user.click(first);
+      await user.click(second);
+      expect(read.asked).toEqual(['run-failed']);
+      expect(mockNavigate).not.toHaveBeenCalled();
+
+      read.release();
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+      expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/new', expect.anything());
+      expect(read.asked).toEqual(['run-failed']);
+    });
+
+    it.each([
+      [404, 'Run not found'],
+      [500, 'The server failed'],
+    ])('shows the error of a %s, stays, and can retry again', async (status, message) => {
+      serveRun(() => HttpResponse.json({ statusCode: status, message }, { status }));
+      const user = await openRunsTab();
+      await user.click(retryButton());
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      await waitFor(() => expect(retryButton()).toHaveAttribute('aria-disabled', 'false'));
+      expect(retryButton()).toHaveAttribute('aria-busy', 'false');
+
+      const read = serveRun();
+      await user.click(retryButton());
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/new', expect.anything()));
+      expect(read.asked).toEqual(['run-failed']);
+    });
+
+    it('does not navigate when the page is left while the run is read', async () => {
+      const read = serveRun(undefined, true);
+      const user = userEvent.setup();
+      const view = render(<SemanticModelsPage />);
+      await user.click(screen.getByRole('tab', { name: 'Runs' }));
+      await user.click(await screen.findByRole('button', { name: 'Retry run' }));
+      await waitFor(() => expect(read.asked).toHaveLength(1));
+      view.unmount();
+      read.release();
+      await waitFor(() => expect(read.answered()).toBe(1));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(mockNavigate).not.toHaveBeenCalled();
     });
   });
 });
