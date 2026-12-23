@@ -24,7 +24,7 @@ Web Application Foundation with React UI + Node API + PostgreSQL. Production-gra
   AGENTS.md                 # Shared agent rules (this file)
   CLAUDE.md                 # Imports AGENTS.md; Claude Code specifics only
   .claude/                  # Claude Code subagents and commands
-  scripts/                  # Repo scripts (validate.mjs, run-migrations.mjs, check-agent-sync.mjs, ontology-scale-check.mjs, lib/, ux-screens/, brand/)
+  scripts/                  # Repo scripts (validate.mjs, run-migrations.mjs, check-agent-sync.mjs, ontology-scale-check.mjs, fix-time-flags.mjs, lib/, ux-screens/, brand/)
   apps/
     api/                    # Backend API
       src/
@@ -269,6 +269,9 @@ node scripts/validate.mjs            # npm run validate; flags --skip-db --skip-
 
 # Apply migrations (inside the dev API container) and generate the Prisma client
 node scripts/run-migrations.mjs      # npm run db:migrate
+
+# One-off: clear wrong time flags on stored semantic models (#561); --dry-run first, it writes nothing
+node scripts/fix-time-flags.mjs --dry-run
 
 # Unit tests of the repo scripts (also run in CI)
 npm run test:scripts
