@@ -12,7 +12,7 @@ import { fileURLToPath } from 'url';
  */
 
 interface Answer {
-  status?: number;
+  status?: number; headers?: Record<string, string>;
   body?: unknown;
   bytes?: Buffer;
 }
@@ -43,7 +43,7 @@ class FakeApi {
     if (out.bytes !== undefined) return new Response(new Uint8Array(out.bytes), { status: out.status ?? 200 });
     return new Response(typeof out.body === 'string' ? out.body : JSON.stringify(out.body), {
       status: out.status ?? 200,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...out.headers },
     });
   }
 }
@@ -233,6 +233,34 @@ describe('doctor commands', () => {
     });
   });
 
+  describe('ids', () => {
+    const REAL = 'b3c1f0a2-1111-4222-8333-444455556666';
+    const refused = refuse(400, 'BAD_REQUEST', 'Validation failed (uuid is expected)');
+
+    it('names the malformed ontology id in one line', async () => {
+      api.on('GET', BASE, refused);
+      expect(await cli(['status', '--ontology', 'o1'])).toBe(2);
+      expect(errs).toHaveLength(1);
+      expect(complained()).toContain('"o1" is not an ontology id. Copy the id from the address of the ontology page');
+      expect(complained()).not.toContain('uuid');
+    });
+
+    it('names the malformed run id when the ontology id is well formed', async () => {
+      api.on('GET', `/ontologies/${REAL}/doctor/runs/last%20one/export`, refused);
+      expect(await cli(['report', '--ontology', REAL, '--run', 'last one'])).toBe(2);
+      expect(complained()).toContain('"last one" is not a run id. Copy the id from app doctor history');
+    });
+
+    it.each([
+      ['--ontology', ['status', '--ontology', '']],
+      ['--run', ['report', '--ontology', 'o1', '--run', '']],
+    ])('refuses an empty %s without calling the API', async (name, args) => {
+      expect(await cli(args)).toBe(2);
+      expect(complained()).toContain(`${name} is empty`);
+      expect(api.calls).toHaveLength(0);
+    });
+  });
+
   describe('run without --wait', () => {
     it('starts a quick check-up and says how to follow it', async () => {
       started(ok(run()));
@@ -398,18 +426,36 @@ describe('doctor commands', () => {
       expect(printed()).toContain(
         'Warning: 1 check could not be decided; not fully examined: source warehouse, semantic model. This is not a clean result.'
       );
-      expect(printed()).toContain('graph check skipped');
+      expect(printed()).toContain('Source warehouse: The graph was not compared with the ontology.');
       expect(printed()).not.toContain('graph_check_skipped');
     });
 
-    it('prints layer notes as words with their count, unknown codes too, and leaves them raw with --json', async () => {
+    it('prints layer notes as sentences with their count, unknown codes as words, and leaves them raw with --json', async () => {
       const notes = ['types_not_compared:66', 'full_results_stale', 'something_new:3'];
       started(ok(run({ layers: [{ layer: 'warehouse', status: 'ok', checked: 212, notes }] })));
       await wait();
-      expect(printed()).toContain('types not compared: 66, full results stale, something new: 3');
+      expect(logs.filter((l) => l.startsWith('Warehouse: '))).toEqual([
+        'Warehouse: 66 column types were not compared.',
+        'Warehouse: The results of the full examination are older than the model. Run a full examination.',
+        'Warehouse: Something new: 3.',
+      ]);
 
       expect(await cli(['run', '--ontology', 'o1', '--wait', '--json'])).toBe(0);
       expect(printed()).toContain('"types_not_compared:66"');
+    });
+
+    it('has the sentence of the Markdown report for every note code of the API', () => {
+      const source = readFileSync(new URL('../../../../apps/api/src/ontologies/doctor/finding-text.ts', import.meta.url), 'utf8');
+      const block = /const NOTES[^{]*\{\n([\s\S]*?)\n\};/.exec(source)![1];
+      const codes = [...block.matchAll(/^ {2}([a-z_]+): \(/gm)].map((m) => m[1]);
+      expect(codes).toHaveLength(12);
+      for (const code of codes) {
+        const spelled = `${code.charAt(0).toUpperCase()}${code.slice(1).replace(/_/g, ' ')}`;
+        expect(cmd.noteText(code)).not.toContain(spelled);
+      }
+      expect(cmd.noteText('dataset_without_table:1')).toBe('1 dataset was not compared: the source is not a single table.');
+      expect(cmd.noteText('schemas_not_listed:2')).toBe('2 schemas could not be listed, so new tables in them are unknown.');
+      expect(cmd.noteText('queries_sql_unread')).toBe('Some verified queries were not checked: the SQL could not be read.');
     });
 
     it('has no warning only when everything was checked', () => {
@@ -725,6 +771,22 @@ describe('doctor commands', () => {
       expect(existsSync(file)).toBe(false);
       expect(complained()).toContain('No such run [NOT_FOUND]');
       expect(stdout).toEqual([]);
+    });
+
+    it.each([
+      ['a run that is not completed', refuse(409, 'DOCTOR_NOT_COMPLETED', 'Only a completed check-up can be exported'), 'Only a completed check-up can be exported [DOCTOR_NOT_COMPLETED]'],
+      [
+        'too many exports',
+        (() => ({ status: 429, headers: { 'Retry-After': '42' }, body: { code: 'TOO_MANY_REQUESTS', message: 'Too many exports; try again later' } })) as Handler,
+        'Too many requests. Try again in 42 seconds [TOO_MANY_REQUESTS]',
+      ],
+    ])('%s: exits 2 and leaves an existing file as it was', async (_name, handler, message) => {
+      api.on('GET', `${RUN}/export`, handler);
+      const file = join(dir, 'report.json');
+      writeFileSync(file, 'the older report');
+      expect(await cli(['report', '--ontology', 'o1', '--run', 'r1', '--out', file])).toBe(2);
+      expect(complained()).toContain(message);
+      expect(readFileSync(file, 'utf8')).toBe('the older report');
     });
 
     it('exits 2 when the file cannot be written', async () => {

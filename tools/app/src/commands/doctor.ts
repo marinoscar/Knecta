@@ -139,7 +139,24 @@ export class DoctorApiError extends Error {
 const NO_DOCTOR = 'This API has no Ontology Doctor yet. Update Knecta to use it';
 const NO_EXPORT = 'This API cannot export reports yet. Update Knecta to use it';
 
-async function failure(response: Response, fallback: string, missingRoute = NO_DOCTOR): Promise<DoctorApiError> {
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** Which id of the path the API could not read, for its "uuid is expected" answer. */
+function malformedId(path: string): string {
+  const [, ontology = '', run] = /^\/ontologies\/([^/?]+)\/doctor(?:\/runs\/([^/?]+))?/.exec(path) ?? [];
+  const [name, id] = run !== undefined && UUID.test(ontology) ? ['run', run] : ['ontology', ontology];
+  return `"${decodeURIComponent(id)}" is not ${name === 'run' ? 'a run' : 'an ontology'} id. Copy the id from ${
+    name === 'run' ? 'app doctor history' : 'the address of the ontology page'
+  }`;
+}
+
+/** " in 42 seconds" from `Retry-After`, or ''. */
+function retryIn(response: Response): string {
+  const seconds = Number(response.headers.get('retry-after') ?? NaN);
+  return Number.isInteger(seconds) && seconds > 0 ? ` in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}` : '';
+}
+
+async function failure(response: Response, path: string, fallback: string, missingRoute = NO_DOCTOR): Promise<DoctorApiError> {
   let body: { code?: string; message?: string | string[] } = {};
   try {
     body = ((await response.json()) as typeof body | null) ?? {};
@@ -148,6 +165,9 @@ async function failure(response: Response, fallback: string, missingRoute = NO_D
   }
   const message = Array.isArray(body.message) ? body.message.join('; ') : body.message;
   if (response.status === 404 && message?.startsWith('Cannot ')) return new DoctorApiError(missingRoute, 404, body.code);
+  if (response.status === 400 && message?.includes('uuid is expected')) return new DoctorApiError(malformedId(path), 400, body.code);
+  const wait = response.status === 429 ? retryIn(response) : '';
+  if (wait) return new DoctorApiError(`Too many requests. Try again${wait}${body.code ? ` [${body.code}]` : ''}`, 429, body.code);
   const text = message || `${fallback} (HTTP ${response.status})`;
   return new DoctorApiError(body.code ? `${text} [${body.code}]` : text, response.status, body.code);
 }
@@ -155,7 +175,7 @@ async function failure(response: Response, fallback: string, missingRoute = NO_D
 /** A JSON API call: returns `data` of the `{ data }` envelope, or throws the API's message. */
 async function call<T>(path: string, fallback: string, init: RequestInit = {}): Promise<T> {
   const response = await apiRequest(path, init);
-  if (!response.ok) throw await failure(response, fallback);
+  if (!response.ok) throw await failure(response, path, fallback);
   const body = (await response.json()) as { data?: T };
   return (body && typeof body === 'object' && 'data' in body ? body.data : body) as T;
 }
@@ -190,10 +210,36 @@ function words(code: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** A layer note, `code` or `code:<count>`, as words: `types_not_compared:66` → `types not compared: 66`. */
+/** "3 datasets were", "1 dataset was", "Some datasets were". */
+function some(n: number | null, one: string, many = `${one}s`): string {
+  return n === null ? `Some ${many} were` : `${n} ${n === 1 ? one : many} ${n === 1 ? 'was' : 'were'}`;
+}
+
+/** The layer notes as sentences: the wording of the web app (`findingText.ts`) and of the Markdown report. Change them together. */
+const NOTES: Record<string, (n: number | null) => string> = {
+  schemas_not_listed: (n) =>
+    n === null
+      ? 'Some schemas could not be listed, so new tables in them are unknown.'
+      : `${n} ${n === 1 ? 'schema' : 'schemas'} could not be listed, so new tables in ${n === 1 ? 'it' : 'them'} are unknown.`,
+  dataset_without_table: (n) => `${some(n, 'dataset')} not compared: the source is not a single table.`,
+  types_not_compared: (n) => `${some(n, 'column type')} not compared.`,
+  computed_fields_not_compared: (n) => `${some(n, 'calculated field')} not compared with the source.`,
+  ontology_building: () => 'The ontology was being built, so it was not examined.',
+  build_state_unknown: () => 'Knecta has no record of the model this ontology was built from, so it cannot tell whether it is out of date.',
+  mappings_not_checked: (n) => `${some(n, 'concept mapping')} not checked.`,
+  graph_check_skipped: () => 'The graph was not compared with the ontology.',
+  queries_catalog_unread: (n) => `${some(n, 'verified query', 'verified queries')} not checked: the tables could not be read.`,
+  queries_sql_unread: (n) => `${some(n, 'verified query', 'verified queries')} not checked: the SQL could not be read.`,
+  queries_not_compared: (n) => `${some(n, 'verified query', 'verified queries')} not compared with the source.`,
+  full_results_stale: () => 'The results of the full examination are older than the model. Run a full examination.',
+};
+
+/** A layer note, `code` or `code:<count>`, as a sentence. An unknown code is shown in words, with its count. */
 export function noteText(note: string): string {
   const [code, count] = note.split(':');
-  return code.replace(/_/g, ' ') + (count ? `: ${count}` : '');
+  const n = count !== undefined && /^\d+$/.test(count) ? Number(count) : null;
+  if (Object.prototype.hasOwnProperty.call(NOTES, code)) return NOTES[code](n);
+  return `${words(code)}${count ? `: ${count}` : ''}.`;
 }
 
 /** The name of a tier, as the web app writes it. */
@@ -269,11 +315,16 @@ export function inconclusiveNotice(run: Pick<DoctorRunSummary, 'counts' | 'layer
 function printLayers(layers: DoctorLayer[]): void {
   if (layers.length === 0) return;
   output.blank();
-  const widths = [20, 14, 9, 30];
-  output.tableHeader(['LAYER', 'STATUS', 'CHECKED', 'NOTES'], widths);
+  const widths = [20, 14, 9];
+  output.tableHeader(['LAYER', 'STATUS', 'CHECKED'], widths);
   for (const l of layers) {
-    output.tableRow([words(l.layer), tone(l.status, words(l.status), widths[1]), String(l.checked), (l.notes ?? []).map(noteText).join(', ')], widths);
+    output.tableRow([words(l.layer), tone(l.status, words(l.status), widths[1]), String(l.checked)], widths);
   }
+  // Sentences are too long for a column.
+  const notes = layers.flatMap((l) => (l.notes ?? []).map((note) => `${words(l.layer)}: ${noteText(note)}`));
+  if (notes.length === 0) return;
+  output.blank();
+  for (const note of notes) output.dim(note);
 }
 
 /** Verdict, counts, times and layers of a completed run. */
@@ -592,17 +643,18 @@ export async function writeReport(options: ReportOptions): Promise<{ runId: stri
     if (!overview.latest) throw new Error('No completed check-up yet, so there is no report. Start one with: app doctor run');
     runId = overview.latest.id;
   }
-  const response = await apiRequest(`${runPath(options.ontology, runId)}/export?format=${options.format ?? 'json'}`);
-  if (!response.ok) throw await failure(response, 'Failed to export the report', NO_EXPORT);
+  const path = `${runPath(options.ontology, runId)}/export?format=${options.format ?? 'json'}`;
+  const response = await apiRequest(path);
+  if (!response.ok) throw await failure(response, path, 'Failed to export the report', NO_EXPORT);
   const bytes = Buffer.from(await response.arrayBuffer());
   if (options.out === undefined || options.out === '-') {
     process.stdout.write(bytes);
     return { runId, path: null, bytes: bytes.length };
   }
-  const path = resolve(options.out);
-  writeFileSync(path, bytes);
-  output.success(`Wrote ${path}`);
-  return { runId, path, bytes: bytes.length };
+  const file = resolve(options.out);
+  writeFileSync(file, bytes);
+  output.success(`Wrote ${file}`);
+  return { runId, path: file, bytes: bytes.length };
 }
 
 // ─── Commander ───────────────────────────────────────────────────────────────
@@ -618,9 +670,17 @@ function positiveInteger(name: string, value: string): number {
   return n;
 }
 
-function action<O>(fn: (options: O) => Promise<unknown>): (options: O) => Promise<void> {
+/** An unset variable in a pipeline gives an empty id: `--run ""` must not become "the latest run". */
+function refuseEmptyIds(options: { ontology: string; run?: string }): void {
+  for (const name of ['ontology', 'run'] as const) {
+    if (options[name] !== undefined && options[name]?.trim() === '') throw new Error(`--${name} is empty`);
+  }
+}
+
+function action<O extends { ontology: string; run?: string }>(fn: (options: O) => Promise<unknown>): (options: O) => Promise<void> {
   return async (options) => {
     try {
+      refuseEmptyIds(options);
       await fn(options);
     } catch (error) {
       // stderr: stdout may be carrying a report.

@@ -372,9 +372,11 @@ Every command needs `--ontology <id>`.
 | 2 | Usage or API error: a wrong option, not signed in, a refused request, a run already in progress on the ontology, or the wait gave up |
 | 130 | Ctrl-C while waiting. The CLI stops waiting; the run goes on on the server |
 
-`status`, `history` and `report` exit 0 or 2: the verdict does not change their exit code. Errors go to stderr.
+`status`, `history` and `report` exit 0 or 2: the verdict does not change their exit code. Errors go to stderr. When `report` is refused, for example because the run is not completed or after more than 20 reports in a minute, no file is written and an existing one stays as it was. An empty `--ontology` or `--run` is an error, so an unset variable never reports another run.
 
 **Waiting.** A failed poll (network, API restart, rate limit) is tried again, up to 30 in a row. The wait also gives up after 3 hours. In both cases the exit code is 2 and the run is not touched.
+
+**Layer notes.** What a layer left out is printed under the layer table, one sentence per note, with the words of the web page: "Warehouse: 66 column types were not compared." `--json` keeps the codes of the API (`types_not_compared:66`).
 
 **Inconclusive results.** A check that could not run is never a pass. The counts show how many checks were inconclusive, the layer table marks the layer, and a line says so: "Warning: 1 check could not be decided; not fully examined: business ontology. This is not a clean result." Neither `--fail-on` level counts inconclusive checks, so the exit code can be 0 while the warning is shown: read it, or read `counts.inconclusive` and the `layers` of the `--json` output. With `run --wait --json` the warning goes to stderr.
 
