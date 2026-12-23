@@ -326,7 +326,7 @@ const DIALECT_LEADING: Record<SqlDialect, string[]> = {
  * MySQL) and a word directly after `.` is a qualified column (t.update); both
  * are allowed.
  */
-const WRITE_KEYWORDS = new Set([
+export const WRITE_KEYWORDS = new Set([
   'INSERT',
   'UPDATE',
   'DELETE',
@@ -361,7 +361,7 @@ const WRITE_KEYWORDS = new Set([
 ]);
 
 /** Functions with side effects outside the data (sessions, server files, other servers). */
-const DENIED_FUNCTIONS: RegExp[] = [
+export const DENIED_FUNCTIONS: RegExp[] = [
   /^PG_(TERMINATE|CANCEL)_BACKEND$/,
   /^PG_RELOAD_CONF$/,
   /^PG_ROTATE_LOGFILE$/,
@@ -378,7 +378,7 @@ const DENIED_FUNCTIONS: RegExp[] = [
 ];
 
 /** Locking reads: SELECT ... FOR UPDATE / FOR SHARE / FOR NO KEY UPDATE / FOR KEY SHARE. */
-const LOCKING_AFTER_FOR = new Set(['UPDATE', 'SHARE', 'NO', 'KEY']);
+export const LOCKING_AFTER_FOR = new Set(['UPDATE', 'SHARE', 'NO', 'KEY']);
 
 function checkStatement(tokens: SqlToken[], dialect: SqlDialect): void {
   // Drop comments: they are not code.
