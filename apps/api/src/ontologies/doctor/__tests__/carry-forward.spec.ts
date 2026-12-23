@@ -72,6 +72,38 @@ describe('carryForward', () => {
     expect(FULL_RESULTS_STALE).toBe('full_results_stale');
   });
 
+  describe('known failures after the model changed (#614)', () => {
+    const note = (findings: StoredFinding[], over: Partial<CarryForwardInput> = {}) =>
+      carryForward(input({ findings, modelHash: 'hash-2', ...over })).staleNote;
+    const [orphans, dryRun, verified] = all;
+
+    it('counts the open breaking and degraded findings of the full tier', () => {
+      expect(note([orphans, { ...dryRun, severity: 'breaking' }])).toBe('full_results_stale:2');
+    });
+
+    it.each<[string, StoredFinding, Partial<CarryForwardInput>]>([
+      ['inconclusive', { ...orphans, severity: 'inconclusive' }, {}],
+      ['info', { ...orphans, severity: 'info' }, {}],
+      ['folded under a cause', { ...orphans, causedBy: 'fp-cause' }, {}],
+      ['of the quick tier', stored('relationship_check_failed', doctorSubject.relationship('orders_to_customers')), {}],
+      ['acknowledged', orphans, { isAcknowledged: (fingerprint) => fingerprint === orphans.fingerprint }],
+    ])('does not count a finding that is %s', (_name, finding, over) => {
+      expect(note([finding], over)).toBe('full_results_stale');
+    });
+
+    it('counts a finding whose element was removed', () => {
+      const current = { model: doctorFixture((i) => void (i.model.semantic_model[0].relationships = [])).model, verifiedQueries: [] };
+      expect(note([orphans], { current })).toBe('full_results_stale:1');
+    });
+
+    it.each([
+      ['saved again since', [{ id: query, status: 'active', updatedAt: new Date(finishedAt.getTime() + 1) }]],
+      ['inactive', [{ id: query, status: 'disabled', updatedAt: finishedAt }]],
+    ])('does not count a verified query that is %s', (_name, verifiedQueries) => {
+      expect(note([verified], { current: { model: doctorFixture().model, verifiedQueries } })).toBe('full_results_stale');
+    });
+  });
+
   it('drops a finding whose element is gone', () => {
     const model = doctorFixture((i) => {
       i.model.semantic_model[0].relationships = [];

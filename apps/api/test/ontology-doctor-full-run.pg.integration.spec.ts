@@ -303,6 +303,42 @@ describeDoctorPg('The full examination end to end (OD.10, #578)', () => {
     await dropDatabase(DB);
   });
 
+  /**
+   * The fixture cut down to what the warehouse can prove right, so that a full
+   * examination can be healthy. `save` stores a model and marks the ontology
+   * built from it; `keep` names a further verified query to leave in place.
+   */
+  async function soundOntology(keep: string[] = []) {
+    // Only what the warehouse can prove right, so that the full examination can be healthy
+    await prisma.dataAgentVerifiedQuery.deleteMany({ where: { id: { notIn: [queries.good, ...keep] } } });
+    await prisma.dataAgentVerifiedQuery.create({ data: { ontologyId, question: SECRET.question, sql: 'SELECT count(*) FROM knecta_bench.stores' } });
+    const sound = structuredClone(model);
+    sound.semantic_model[0].metrics = sound.semantic_model[0].metrics.filter((m: any) => m.name !== BROKEN_METRIC);
+    // Without stored column types the warehouse layer stays inconclusive, whatever else holds
+    const { setKnectaValues } = require('../src/semantic-models/agent/osi/knecta-extensions');
+    const { rows: columns } = await client.query(
+      `SELECT table_name AS t, column_name AS c, data_type AS d FROM information_schema.columns WHERE table_schema = 'knecta_bench'`,
+    );
+    for (const dataset of sound.semantic_model[0].datasets) {
+      for (const field of dataset.fields) {
+        const column = columns.find((x) => x.t === dataset.name && x.c === field.name);
+        if (column) setKnectaValues(field, { data_type: column.d });
+      }
+    }
+    const { hashSemanticModel } = require('../src/semantic-models/utils/semantic-model-hash');
+    const save = async () => {
+      await prisma.semanticModel.update({ where: { id: modelId }, data: { model: sound } });
+      await prisma.ontology.update({ where: { id: ontologyId }, data: { sourceModelHash: hashSemanticModel(sound) } });
+    };
+    await save();
+    const probe = await examine('full');
+    const unproved = new Set(probe.find('relationship_proof_inconclusive').concat(probe.find('relationship_proof_failed')).map((f) => f.subject.key));
+    sound.semantic_model[0].relationships = sound.semantic_model[0].relationships.filter((r: any) => !unproved.has(r.name));
+    await save();
+
+    return { sound, save };
+  }
+
   // ─── What it finds ────────────────────────────────────────────────────────
 
   it('reports progress over the API, then the broken joins, metric and queries, and changes nothing', async () => {
@@ -444,35 +480,71 @@ describeDoctorPg('The full examination end to end (OD.10, #578)', () => {
     await expectNoLeak();
   });
 
+  // ─── A change after the examination (#614) ────────────────────────────────
+
+  /** An edit that concerns no finding, with the ontology built from it again. */
+  async function editUnrelated({ sound, save }: Awaited<ReturnType<typeof soundOntology>>) {
+    sound.semantic_model[0].description = 'Edited after the examination';
+    await save();
+  }
+
+  it('stays healthy after an edit when the examination before it was clean', async () => {
+    const ontology = await soundOntology();
+    expect((await examine('full')).run.verdict).toBe('healthy');
+
+    await editUnrelated(ontology);
+    const quick = await examine('quick');
+
+    expect(quick.layer('semantic_model').notes).toEqual(['full_results_stale']);
+    expect(quick.run.verdict).toBe('healthy');
+  });
+
+  it('does not turn a known failure into healthy through an edit alone', async () => {
+    const ontology = await soundOntology([queries.literal]);
+    const full = await examine('full');
+    expect(full.lines(/^verified_query_dry_run/)).toEqual([`verified_query_dry_run_failed breaking ${queries.literal}`]);
+    expect(full.run.verdict).toBe('needs_treatment');
+
+    await editUnrelated(ontology);
+    const quick = await examine('quick');
+
+    expect(quick.rows).toEqual([]);
+    expect(quick.layer('semantic_model')).toMatchObject({ status: 'inconclusive', notes: ['full_results_stale:1'] });
+    expect(quick.run.verdict).toBe('needs_attention');
+  });
+
+  // ─── A remap (#614) ───────────────────────────────────────────────────────
+
+  it('starts a check-up after an applied remap, and none after a dry run', async () => {
+    await warehouse('ALTER TABLE knecta_bench.regions RENAME COLUMN region_name TO region_label');
+    const elements = provider('../src/semantic-models/elements/semantic-model-elements.service', 'SemanticModelElementsService');
+    await elements.ensureRows(modelId);
+    const field = await prisma.semanticModelElement.findUniqueOrThrow({
+      where: { semanticModelId_kind_key: { semanticModelId: modelId, kind: 'field', key: 'regions.region_name' } },
+    });
+    const remap = provider('../src/semantic-models/elements/field-remap.service', 'FieldRemapService');
+    const user = { id: adminId, canReadOntologies: true };
+    const triggered = () => prisma.ontologyDoctorRun.findMany({ where: { ontologyId, trigger: 'model_change' } });
+
+    await remap.remap(modelId, field.id, { toColumn: 'region_label', dryRun: true }, undefined, user);
+    await sleep(500);
+    expect(await triggered()).toEqual([]);
+
+    await remap.remap(modelId, field.id, { toColumn: 'region_label' }, 1, user);
+    let started: any[] = [];
+    for (let i = 0; i < 400 && started.length === 0; i++) {
+      await sleep(25);
+      started = await triggered();
+    }
+    expect(started).toEqual([expect.objectContaining({ tier: 'quick' })]);
+    await runs.waitForIdle(started[0].id);
+    expect((await report(started[0].id)).run.status).toBe('completed');
+  });
+
   // ─── Limits ───────────────────────────────────────────────────────────────
 
   it('reports what the caps left out, and is then never healthy', async () => {
-    // Only what the warehouse can prove right, so that the full examination can be healthy
-    await prisma.dataAgentVerifiedQuery.deleteMany({ where: { id: { not: queries.good } } });
-    await prisma.dataAgentVerifiedQuery.create({ data: { ontologyId, question: SECRET.question, sql: 'SELECT count(*) FROM knecta_bench.stores' } });
-    const sound = structuredClone(model);
-    sound.semantic_model[0].metrics = sound.semantic_model[0].metrics.filter((m: any) => m.name !== BROKEN_METRIC);
-    // Without stored column types the warehouse layer stays inconclusive, whatever else holds
-    const { setKnectaValues } = require('../src/semantic-models/agent/osi/knecta-extensions');
-    const { rows: columns } = await client.query(
-      `SELECT table_name AS t, column_name AS c, data_type AS d FROM information_schema.columns WHERE table_schema = 'knecta_bench'`,
-    );
-    for (const dataset of sound.semantic_model[0].datasets) {
-      for (const field of dataset.fields) {
-        const column = columns.find((x) => x.t === dataset.name && x.c === field.name);
-        if (column) setKnectaValues(field, { data_type: column.d });
-      }
-    }
-    const { hashSemanticModel } = require('../src/semantic-models/utils/semantic-model-hash');
-    const save = async () => {
-      await prisma.semanticModel.update({ where: { id: modelId }, data: { model: sound } });
-      await prisma.ontology.update({ where: { id: ontologyId }, data: { sourceModelHash: hashSemanticModel(sound) } });
-    };
-    await save();
-    const probe = await examine('full');
-    const unproved = new Set(probe.find('relationship_proof_inconclusive').concat(probe.find('relationship_proof_failed')).map((f) => f.subject.key));
-    sound.semantic_model[0].relationships = sound.semantic_model[0].relationships.filter((r: any) => !unproved.has(r.name));
-    await save();
+    const { sound } = await soundOntology();
 
     const uncapped = await examine('full');
     expect([uncapped.run.verdict, uncapped.find('examination_incomplete')]).toEqual(['healthy', []]);

@@ -48,6 +48,15 @@ describe('verdict and counts (OD.6)', () => {
     expect(hasGap(layers, [of('breaking'), of('inconclusive')])).toBe(true);
   });
 
+  it('judges stale full results by whether they held known failures (#614)', () => {
+    const noted = (note: string) => hasGap([{ ...layer('semantic_model', 'ok'), notes: [note] }], []);
+
+    expect(noted('full_results_stale')).toBe(false);
+    expect(noted('full_results_stale:2')).toBe(true);
+    expect(verdictOf(emptyCounts(), noted('full_results_stale'))).toBe('healthy');
+    expect(verdictOf(emptyCounts(), noted('full_results_stale:1'))).toBe('needs_attention');
+  });
+
   it('gives each layer the counts of its own open findings', () => {
     const results = layerResults(
       [{ ...layer('warehouse', 'issues'), notes: ['types_not_compared:2'] }, layer('semantic_model', 'ok')],
