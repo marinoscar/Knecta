@@ -22,6 +22,7 @@
  * Findings name element keys, reason codes, function names and type names;
  * never an expression, a description or a literal.
  */
+import { SourceRef, parseDatasetSource } from '../../../sources/dataset-source';
 import { KNECTA_EXTENSION_KEY, KNECTA_EXTENSION_VENDOR } from '../knecta-extensions';
 import { prepareOssieDocument } from '../ossie-document';
 import { TEMPORAL_DATATYPES, toOssie03Datatype } from './datatype';
@@ -119,6 +120,8 @@ const MODEL_KEYS = new Set(['name', 'description', 'ai_context', 'datasets', 're
 class Exporter {
   readonly findings: Ossie03ExportFinding[] = [];
   readonly expressions = { portable: 0, nonportable: 0 };
+
+  constructor(private readonly sources: readonly SourceRef[]) {}
 
   private add(sourcePointer: string, code: Ossie03FindingCode, lossy: boolean, detail?: string): void {
     this.findings.push({ sourcePointer, code, lossy, ...(detail !== undefined ? { detail } : {}) });
@@ -254,7 +257,12 @@ class Exporter {
   dataset(ds: Obj, at: string): Obj {
     this.dropUnknown(ds, DATASET_KEYS, at);
     const ext = this.knecta(ds);
-    const out: Obj = { name: ds.name, source: ds.source };
+    // A source that names no table (a query) stays the text it is
+    const table = parseDatasetSource(ds, this.sources);
+    const source = table
+      ? { kind: 'table', identifier: [table.database, table.schema, table.table].filter((name) => name !== null) }
+      : ds.source;
+    const out: Obj = { name: ds.name, source };
     if (Array.isArray(ds.primary_key)) {
       if (ds.primary_key.length > 0) out.primary_key = ds.primary_key;
       else this.add(`${at}/primary_key`, 'empty_key_dropped', false);
@@ -333,15 +341,16 @@ class Exporter {
 /**
  * Export a stored (0.1.1) semantic model in the Ossie 0.3.0.dev0 shape.
  * The input is normalized first (`prepareOssieDocument`), so models stored
- * before SMQ.4 export the same way. Throws `Ossie03ExportError` when there is
+ * before SMQ.4 export the same way. `sources`, those of the model, give the
+ * database of a dataset whose `source` names none. Throws `Ossie03ExportError` when there is
  * no semantic model to export.
  */
-export function exportToOssie03(stored: unknown): Ossie03ExportResult {
+export function exportToOssie03(stored: unknown, sources: readonly SourceRef[] = []): Ossie03ExportResult {
   const { document } = prepareOssieDocument(stored);
   if (!isObject(document) || !Array.isArray(document.semantic_model) || !isObject(document.semantic_model[0])) {
     throw new Ossie03ExportError('The document has no semantic model to export');
   }
-  const exporter = new Exporter();
+  const exporter = new Exporter(sources);
   const out = exporter.model(document.semantic_model[0], '/semantic_model/0');
   for (let i = 1; i < document.semantic_model.length; i++) {
     const extra = document.semantic_model[i];

@@ -13,6 +13,7 @@
  * Pure: no ontology read, no LLM, no I/O. Candidates come only from the
  * context pack already in state. Names may be logged; values never appear here.
  */
+import { sourceNames } from '../../../semantic-models/sources/dataset-source';
 import * as yaml from 'js-yaml';
 
 /** Candidates below this similarity are not suggested. */
@@ -251,7 +252,7 @@ export function suggestRepairNames(opts: {
   const target = lastPart(unknown.name);
   const candidates: RankCandidate[] = [];
   for (const d of opts.datasets) {
-    if (d.source) candidates.push({ key: lastPart(d.source), label: d.source });
+    if (d.source) candidates.push({ key: sourceNames(d.source)?.at(-1) ?? d.source, label: d.source });
     candidates.push({ key: d.name, label: d.name });
   }
   return { unknown: unknown.name, kind: 'table', suggestions: rank(target, candidates, max) };

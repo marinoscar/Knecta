@@ -5,6 +5,7 @@
  * diff per element kind, the element a pointer falls in, and the dataset
  * sources to check on the connection. No database, no logging.
  */
+import { SourceRef, databaseOfSource, setSourceKey, sourceCovering, statedSourceKey } from '../sources/dataset-source';
 import * as jsYaml from 'js-yaml';
 import { validateAndFixModel } from '../agent/validation/structural-validator';
 import { CheckedOssieDocument, checkOssieDocument } from '../agent/osi/ossie-document';
@@ -344,29 +345,6 @@ export function diffDocuments(previous: unknown, next: unknown): DocumentDiff {
   };
 }
 
-/** A dataset `source` split into database, schema and table (quotes removed). */
-export function parseSource(source: string, defaultDatabase: string): { database: string; schema: string; table: string } | null {
-  const parts: string[] = [];
-  let cur = '';
-  let quote: string | null = null;
-  for (const ch of source.trim()) {
-    if (quote) {
-      if (ch === quote) quote = null;
-      else cur += ch;
-    } else if (ch === '"' || ch === '`') quote = ch;
-    else if (ch === '[') quote = ']';
-    else if (ch === '.') {
-      parts.push(cur);
-      cur = '';
-    } else cur += ch;
-  }
-  parts.push(cur);
-  if (parts.some((p) => p.trim() === '')) return null;
-  if (parts.length === 3) return { database: parts[0], schema: parts[1], table: parts[2] };
-  if (parts.length === 2) return { database: defaultDatabase, schema: parts[0], table: parts[1] };
-  return null;
-}
-
 /** Dataset sources of a document with their pointers. */
 export function datasetSources(doc: unknown): { dataset: string; source: string; pointer: string }[] {
   const def = definitionOf(doc);
@@ -378,4 +356,72 @@ export function datasetSources(doc: unknown): { dataset: string; source: string;
     }
   });
   return out;
+}
+
+/** What an import says about the sources of the model it goes into (§8.3 of semantic-models-across-connections.md). */
+export interface ImportSources {
+  sources: readonly SourceRef[];
+  /** A database or source key of the document to a source key of the model. */
+  sourceMap?: Record<string, string>;
+  /** The stored document. The databases it names count as those of the model's only source. */
+  stored: unknown;
+}
+
+export interface MappedSources {
+  document: Record<string, any>;
+  /** The source of each dataset, in document order. Only complete when `unmapped` is empty. */
+  mapping: { dataset: string; sourceKey: string }[];
+  unmapped: { dataset: string; source: string }[];
+}
+
+const datasetsOf = (doc: unknown): Obj[] => {
+  const datasets = definitionOf(doc)?.datasets;
+  return Array.isArray(datasets) ? datasets.filter((d) => isObj(d) && typeof d.name === 'string') : [];
+};
+
+/**
+ * The source of the model each dataset of an imported document belongs to, by
+ * its `source_key`, else by the database its `source` names; both through
+ * `sourceMap` first. A dataset that no source covers, or more than one, is
+ * unmapped, never guessed. Returns a copy in which `source_key` is that of the
+ * model: always with several sources, and with one source only where the
+ * document states a key. The text of `source` does not change. Pure.
+ */
+export function mapImportSources(doc: Record<string, any>, { sources, sourceMap = {}, stored }: ImportSources): MappedSources {
+  const document = clone(doc);
+  const mapping: MappedSources['mapping'] = [];
+  const unmapped: MappedSources['unmapped'] = [];
+  const databases = sources.map((s) => s.databaseName);
+  const wanted = new Map(Object.entries(sourceMap).map(([from, to]) => [from.trim().toLowerCase(), to]));
+  const known = new Set(sources.length === 1 ? datasetsOf(stored).map((d) => databaseOfSource(d.source, databases)?.toLowerCase()) : []);
+
+  const resolve = (dataset: Obj): SourceRef | null => {
+    const key = statedSourceKey(dataset);
+    const database = databaseOfSource(dataset.source, databases);
+    const byKey = (k: string | undefined) => sources.find((s) => s.key === k) ?? null;
+    if (key !== null) {
+      const to = wanted.get(key.trim().toLowerCase());
+      if (to !== undefined) return byKey(to);
+      if (byKey(key)) return byKey(key);
+    }
+    if (database !== null) {
+      const to = wanted.get(database.trim().toLowerCase());
+      if (to !== undefined) return byKey(to);
+      if (known.has(database.toLowerCase())) return sources[0];
+      return sourceCovering(database, sources);
+    }
+    // No database and no key: the only source, if there is one
+    return key === null && sources.length === 1 ? sources[0] : null;
+  };
+
+  for (const dataset of datasetsOf(document)) {
+    const source = resolve(dataset);
+    if (!source) {
+      unmapped.push({ dataset: dataset.name, source: typeof dataset.source === 'string' ? dataset.source : '' });
+      continue;
+    }
+    mapping.push({ dataset: dataset.name, sourceKey: source.key });
+    if (sources.length > 1 || statedSourceKey(dataset) !== null) setSourceKey(dataset, source.key);
+  }
+  return { document, mapping, unmapped };
 }

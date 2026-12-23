@@ -22,6 +22,7 @@
  * Anything else (an `OR` group, a subquery, an expression, a negation, a
  * literal on the left) is skipped and counted in `unparsed`, never guessed.
  */
+import { sourceNames } from '../../../semantic-models/sources/dataset-source';
 import * as yaml from 'js-yaml';
 import { normalizeValue } from '../../../ontologies/value-index/normalize';
 
@@ -590,15 +591,12 @@ function fieldFor(dataset: ProbeDataset, column: string): ResolvedField | null {
   };
 }
 
-const sourceParts = (source: string) =>
-  (source ?? '').replace(/["`[\]]/g, '').split('.').map((p) => lower(p.trim())).filter(Boolean);
-
 /** The one dataset a table reference reads, or null (a CTE, a derived table, several or none). */
 function datasetForTable(table: TableReference, datasets: ProbeDataset[]): ProbeDataset | null {
   if (table.parts.length === 0) return null;
   const parts = table.parts.map(lower);
   const matches = datasets.filter((d) => {
-    const src = sourceParts(d.source);
+    const src = (sourceNames(d.source) ?? []).map(lower);
     if (src.length === 0) return false;
     const n = Math.min(src.length, parts.length);
     return src.slice(-n).join('.') === parts.slice(-n).join('.');

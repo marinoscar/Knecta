@@ -10,7 +10,7 @@
  */
 import { columnKind } from '../../../discovery/table-profile-sql';
 import { extractElements } from '../../elements/element-document';
-import { splitSource } from '../relationships/relationship-proposals';
+import { parseDatasetSource } from '../../sources/dataset-source';
 import { knectaValue } from '../osi/knecta-extensions';
 import { resolveTimeFlag, timeFlagEvidence } from './time-flag';
 
@@ -51,7 +51,7 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 /** One entry per field with `dimension.is_time: true`, in document order. */
 export function planTimeFlags(document: unknown): PlannedTimeFlag[] {
   const elements = extractElements(document);
-  const sourceOf = new Map(elements.filter((e) => e.kind === 'dataset').map((e) => [e.key, (e.fragment as Obj).source]));
+  const datasetOf = new Map(elements.filter((e) => e.kind === 'dataset').map((e) => [e.key, e.fragment]));
   const plan: PlannedTimeFlag[] = [];
   for (const e of elements) {
     if (e.kind !== 'field' || !isFlagged(e.fragment)) continue;
@@ -62,7 +62,7 @@ export function planTimeFlags(document: unknown): PlannedTimeFlag[] {
     } else if (resolveTimeFlag(true, timeFlagEvidence(null, dataType))) {
       plan.push({ ...base, decision: 'keep', reason: 'date_type' });
     } else if (columnKind(dataType) === 'text') {
-      plan.push({ ...base, decision: 'probe', target: probeTarget(sourceOf.get(e.dataset ?? ''), e.fragment as Obj) });
+      plan.push({ ...base, decision: 'probe', target: probeTarget(datasetOf.get(e.dataset ?? ''), e.fragment as Obj) });
     } else {
       plan.push({ ...base, decision: 'clear', reason: 'not_a_date_type' });
     }
@@ -75,8 +75,9 @@ function isFlagged(field: unknown): boolean {
 }
 
 /** Schema, table and column (original case) of a field that is a plain column; null for a computed one. */
-function probeTarget(source: unknown, field: Obj): TimeFlagProbeTarget | null {
-  if (typeof source !== 'string' || source.trim() === '') return null;
+function probeTarget(dataset: unknown, field: Obj): TimeFlagProbeTarget | null {
+  const table = parseDatasetSource(dataset);
+  if (!table) return null;
   const dialects: unknown[] = Array.isArray(field.expression?.dialects) ? field.expression.dialects : [];
   const chosen = dialects.find((d) => isObj(d) && d.dialect === 'ANSI_SQL') ?? dialects[0];
   const expression = isObj(chosen) && typeof chosen.expression === 'string' ? chosen.expression.trim() : '';
@@ -88,7 +89,7 @@ function probeTarget(source: unknown, field: Obj): TimeFlagProbeTarget | null {
     if (!m) return null;
     column = m[1] !== undefined ? m[1].replace(/""/g, '"') : m[2];
   }
-  return { ...splitSource(source), column };
+  return { schema: table.schema, table: table.table, column };
 }
 
 /**

@@ -26,6 +26,7 @@ import { warehouseEngineName } from '../metrics/warehouse-engine';
 import { candidateFromRaw } from '../describe/describe-table';
 import type { MetricsProposalReport } from '../report/run-report';
 import type { TableProfile } from '../profile/table-profile';
+import { byDataset } from '../../sources/dataset-source';
 
 const logger = new Logger('ProposeMetrics');
 
@@ -42,23 +43,15 @@ export interface ProposeMetricsSettings {
 
 const lc = (s: unknown) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
 
-function schemaTable(source: string): string {
-  return source
-    .split('.')
-    .map((p) => p.replace(/^"|"$/g, '').toLowerCase())
-    .slice(-2)
-    .join('.');
-}
-
 /** Dataset summaries for the prompt: labels, data types and flags; no values. */
 export function metricPromptDatasets(
   datasets: OSIDataset[],
   relationships: OSIRelationship[],
   profiles: TableProfile[],
 ): MetricPromptDataset[] {
-  const byTable = new Map(profiles.map((p) => [lc(p.table), p]));
+  const profileOf = byDataset(datasets, profiles);
   return datasets.map((ds) => {
-    const profile = byTable.get(schemaTable(ds.source || ds.name));
+    const profile = profileOf(ds);
     const fks = new Set(
       relationships.filter((r) => r.from === ds.name).flatMap((r) => r.from_columns.map(lc)),
     );

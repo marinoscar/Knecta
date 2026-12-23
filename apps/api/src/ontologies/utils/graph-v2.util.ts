@@ -1,3 +1,4 @@
+import { sourceNames } from '../../semantic-models/sources/dataset-source';
 import type {
   OSIAIContextValue,
   OSIDataset,
@@ -121,7 +122,7 @@ export function resolveMetricDatasets(expressions: string[], datasets: OSIDatase
   for (const ds of datasets) {
     if (!ds?.name) continue;
     nameToDataset.set(ds.name.toLowerCase(), ds.name);
-    const sourceParts = (ds.source || '').replace(QUOTE_CHARS, '').split('.').filter(Boolean);
+    const sourceParts = sourceNames(ds.source) ?? [];
     for (let i = 0; i < sourceParts.length; i++) {
       add(aliasToDatasets, sourceParts.slice(i).join('.'), ds.name);
     }

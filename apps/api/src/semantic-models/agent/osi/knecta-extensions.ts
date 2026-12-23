@@ -51,7 +51,22 @@ export const KNECTA_DISPLAY_ONLY_KEYS = {
   dataset: ['domain', 'domain_reason'],
 } as const;
 
+/**
+ * Knecta keys that say which table an element is (#639): `source_key`, the
+ * source of the model a dataset belongs to. They are part of the model hash
+ * and of an element's content, since another source is another table, but they
+ * are never merged into `ai_context`, so no prompt reads them from there. Read
+ * and write them with `sources/dataset-source.ts` only.
+ */
+export const KNECTA_IDENTITY_KEYS = ['source_key'] as const;
+
 export interface KnectaInlineOptions {
+  /**
+   * Keep the identity keys, in a Knecta extension that holds none of the
+   * inlined values. For a hash, a content compare and a document that is
+   * stored again; without it they are left out.
+   */
+  keepIdentity?: boolean;
   /**
    * Keep the display-only keys, in a Knecta extension that holds nothing
    * else. For a document that is edited and stored again (the base of a
@@ -165,20 +180,22 @@ export function copyKnectaDisplayOnly(from: unknown, to: Obj, kind: 'model' | 'd
   writeKnectaExtension(to, values);
 }
 
-/** Split extension values into the display-only ones and the rest. */
-function splitDisplayOnly(ext: Obj, kind: 'model' | 'dataset'): { display: Obj; rest: Obj } {
-  const display: Obj = {};
-  const rest: Obj = {};
-  const keys = KNECTA_DISPLAY_ONLY_KEYS[kind] as readonly string[];
-  for (const [k, v] of Object.entries(ext)) (keys.includes(k) ? display : rest)[k] = v;
-  return { display, rest };
+/** Split extension values into the display-only ones, those that identify the element and the rest. */
+function splitExtension(ext: Obj, kind: 'model' | 'dataset'): { display: Obj; identity: Obj; rest: Obj } {
+  const out = { display: {} as Obj, identity: {} as Obj, rest: {} as Obj };
+  const display = KNECTA_DISPLAY_ONLY_KEYS[kind] as readonly string[];
+  const identity = (kind === 'dataset' ? KNECTA_IDENTITY_KEYS : []) as readonly string[];
+  for (const [k, v] of Object.entries(ext)) {
+    out[display.includes(k) ? 'display' : identity.includes(k) ? 'identity' : 'rest'][k] = v;
+  }
+  return out;
 }
 
 /** A copy of the model object without its display-only Knecta values (same object when it has none). */
 function withoutModelDisplayOnly(def: Obj): Obj {
   const i = knectaEntryIndex(def);
   if (i < 0) return def;
-  const { display, rest } = splitDisplayOnly(parseKnectaData((def.custom_extensions as unknown[])[i]) as Obj, 'model');
+  const { display, rest } = splitExtension(parseKnectaData((def.custom_extensions as unknown[])[i]) as Obj, 'model');
   if (Object.keys(display).length === 0) return def;
   const list = [...(def.custom_extensions as unknown[])];
   if (Object.keys(rest).length > 0) {
@@ -261,7 +278,8 @@ export function moveKnectaDataToExtensions(document: unknown): KnectaMoveSummary
  * the value index, MCP) and every prompt see what they saw before SMQ.4.
  * An element without a Knecta extension is returned unchanged (same object).
  * A dataset's display-only values (`KNECTA_DISPLAY_ONLY_KEYS`) are left out,
- * unless `keepDisplayOnly` asks to keep them in an extension of their own.
+ * unless `keepDisplayOnly` asks to keep them in an extension of their own; its
+ * identity values (`KNECTA_IDENTITY_KEYS`) likewise with `keepIdentity`.
  */
 export function withKnectaInline<T>(
   element: T,
@@ -277,11 +295,12 @@ export function withKnectaInline<T>(
   const i = knectaEntryIndex(element);
   if (i < 0) return out as T;
   const all = parseKnectaData((element.custom_extensions as unknown[])[i]) as Obj;
-  const split = kind === 'dataset' ? splitDisplayOnly(all, 'dataset') : { display: {}, rest: all };
+  const split = kind === 'dataset' ? splitExtension(all, 'dataset') : { display: {}, identity: {}, rest: all };
   const ext = split.rest;
   const rest = (element.custom_extensions as unknown[]).filter((_, j) => j !== i);
-  if (options.keepDisplayOnly && Object.keys(split.display).length > 0) {
-    rest.push({ vendor_name: KNECTA_EXTENSION_VENDOR, data: JSON.stringify({ [KNECTA_EXTENSION_KEY]: split.display }) });
+  const kept: Obj = { ...(options.keepIdentity ? split.identity : {}), ...(options.keepDisplayOnly ? split.display : {}) };
+  if (Object.keys(kept).length > 0) {
+    rest.push({ vendor_name: KNECTA_EXTENSION_VENDOR, data: JSON.stringify({ [KNECTA_EXTENSION_KEY]: kept }) });
   }
   const copy: Obj = { ...out };
   if (rest.length > 0) copy.custom_extensions = rest;
@@ -326,7 +345,8 @@ export function withKnectaInline<T>(
  *
  * The display-only values (domains, SMQ.19) are left out, so they never
  * change the hash. `keepDisplayOnly` keeps them, for the one caller that
- * stores the result again after a merge (a regeneration).
+ * stores the result again after a merge (a regeneration). The source key of a
+ * dataset (#639) always stays: another source is another table.
  */
 export function inlineKnectaDocument(document: unknown, options: KnectaInlineOptions = {}): unknown {
   if (!isObject(document) || !Array.isArray(document.semantic_model)) return document;
@@ -336,7 +356,7 @@ export function inlineKnectaDocument(document: unknown, options: KnectaInlineOpt
     semantic_model: document.semantic_model.map((def) => {
       if (!isObject(def)) return def;
       const out: Obj = { ...(options.keepDisplayOnly ? def : withoutModelDisplayOnly(def)) };
-      if (Array.isArray(def.datasets)) out.datasets = def.datasets.map((d) => withKnectaInline(d, 'dataset', options));
+      if (Array.isArray(def.datasets)) out.datasets = def.datasets.map((d) => withKnectaInline(d, 'dataset', { ...options, keepIdentity: true }));
       if (Array.isArray(def.relationships)) out.relationships = def.relationships.map((r) => withKnectaInline(r, 'relationship'));
       return out;
     }),

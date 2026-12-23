@@ -13,6 +13,7 @@
  */
 
 import { sourceColumnOf } from './source-columns';
+import { statedSourceKey } from '../sources/dataset-source';
 import { copyKnectaDisplayOnly, datasetLabel, knectaValue, withKnectaInline } from '../agent/osi/knecta-extensions';
 
 export const ELEMENT_KINDS = ['dataset', 'field', 'relationship', 'metric'] as const;
@@ -110,12 +111,13 @@ export function extractElements(doc: unknown): DocElement[] {
 
   for (const ds of datasets) {
     if (typeof ds.name !== 'string' || ds.name === '') continue;
-    const source = norm(ds.source) || `name:${ds.name}`;
+    // The same `source` text in another source of the model is another table (#639)
+    const source = [norm(ds.source) || `name:${ds.name}`, statedSourceKey(ds)].filter(Boolean).join('\u0000');
     if (!sourceOf.has(ds.name)) sourceOf.set(ds.name, source);
     // Content compares Knecta values in one shape (inline), so a document
     // normalized by SMQ.4 (values in custom_extensions) does not read as an
     // edit of the same document stored before it.
-    const { fields: _f, metrics: _m, ...own } = withKnectaInline(ds, 'dataset');
+    const { fields: _f, metrics: _m, ...own } = withKnectaInline(ds, 'dataset', { keepIdentity: true });
     out.push({ kind: 'dataset', key: ds.name, name: ds.name, dataset: ds.name, fragment: ds, signature: source, content: stableJson(own) });
     for (const f of Array.isArray(ds.fields) ? ds.fields.filter(isObj) : []) {
       if (typeof f.name !== 'string' || f.name === '') continue;
