@@ -79,7 +79,7 @@ Every AI step of generation runs, regeneration runs, suggestions and drafts read
 
 ### Write it when you create the model
 
-The last step of the new model wizard has **Generation context (optional)**. Knecta saves it as the model's context.
+The second step of the new model wizard has **Generation context (optional)**. Knecta saves it as the model's context.
 
 There is no length limit, and Knecta never cuts the text. A very large text costs more on every AI call. If it does not fit the AI model, the request or the run fails and says so: shorten the text, or ask an administrator for a model that reads more.
 

@@ -56,7 +56,7 @@ The feature follows a sophisticated agent-based architecture with real-time SSE 
 │                       Frontend Layer                        │
 │  React + Material UI                                        │
 │                                                               │
-│  NewSemanticModelPage (3- or 4-step wizard)                 │
+│  NewSemanticModelPage (3-step wizard)                       │
 │         ↓                                                    │
 │  AgentLog (log-style progress view)                         │
 │         ↓                                                    │
@@ -114,11 +114,11 @@ The agent dynamically fetches the latest OSI specification from GitHub before ea
 ### Layer Responsibilities
 
 #### Frontend
-- **NewSemanticModelPage**: wizard of 4 steps for a database connection (Select Source → Select Database → Select Tables → Generate Model) or 3 for a data import (Select Source → Select Tables → Generate Model)
+- **NewSemanticModelPage**: wizard of 3 steps (Choose tables → Name and context → Generate) over tables of any connection, see [NewSemanticModelPage](#2-newsemanticmodelpage)
 - **AgentLog**: Log-style progress view with per-table status, markdown rendering, and elapsed timer
 - **SemanticModelDetailPage**: tabbed view (Overview, Datasets, Domains, Relationships, Metrics, Run report, YAML)
 - **Review screens** (`components/semantic-models/review/`): metrics (SMQ.11), datasets and fields (SMQ.12)
-- **Hooks**: `useSemanticModels`, `useDiscovery` for state management
+- **Hooks**: `useSemanticModels`; the wizard's state is in `components/semantic-models/wizard/`
 
 #### Backend
 - **AgentStreamController**: SSE streaming endpoint via Fastify hijack (POST /api/semantic-models/runs/:runId/stream)
@@ -1140,7 +1140,7 @@ Keys are **never** exposed to frontend or logged.
 
 The agent executes autonomously with read-only access and safety guardrails:
 
-1. User selects connection, database, and tables via the wizard (4 steps; 3 for a data import)
+1. User chooses tables, then a name and context, in the 3-step wizard and starts the run
 2. Agent executes table-by-table discovery and generation automatically
 3. All queries are read-only with timeouts, row limits, and keyword blocking
 4. Real-time progress is streamed via SSE to the AgentLog component
@@ -2724,30 +2724,43 @@ const {
 
 ### 2. NewSemanticModelPage
 
-File: `apps/web/src/pages/NewSemanticModelPage.tsx`
+File: `apps/web/src/pages/NewSemanticModelPage.tsx` (the permission gate, `semantic_models:generate`); the wizard is `components/semantic-models/wizard/NewSemanticModelWizard.tsx`.
 
-**Purpose:** wizard for creating semantic models: 4 steps from a database connection, 3 from a data import (the "Select Database" step is skipped)
+**Purpose:** create a semantic model from tables of one or several connections, data imports included. There is no source, database or schema step. The state of step 1 is kept while moving between the steps.
 
-**Steps:**
+> A run over more than one source (a connection and database) is created, but it fails with `MULTI_SOURCE_NOT_SUPPORTED` until #644 (see [Sources of a model](#sources-of-a-model-638)). This also applies to two databases of one connection. The wizard does not block it.
 
-#### Step 1: Select Source
-- Toggle: Database Connection or Data Import
-- A connection: dropdown of tested connections (name, database type)
-- A data import: dropdown of ready imports
+#### Step 1: Choose tables
 
-#### Step 2: Select Database (connection only)
-- Dropdown list of databases (bucket, container) from the selected connection
-- Fetched via `/api/connections/:id/databases`
+Three panels, side by side from `lg`, stacked below it. Below `sm` they are the tabs **Browse**, **Tables** and **Selected** (with the number selected), above a sticky footer with **Cancel**, the number of tables and **Next**.
 
-#### Step 3: Select Tables
-- Tables grouped by schema, checkboxes for multi-selection, row counts
-- **Search tables** (SMQ.14): filters by table name or `schema.table`; "Select All" selects the tables that match the search; no match says so
+- **Connections** (`ConnectionsPanel`, `ConnectionTree`): every connection as a keyboard tree of connection → database → schema, each level read from the [catalog API](../API.md#catalog) when opened. A filter by name or type, and chips **All**, **Warehouses**, **Files**, **With selected**. A connection made by a data import is labelled **Data import**. A connection without discovery is listed but cannot be opened. With `connections:write`, **New connection** adds one (and tests it, with `connections:test`).
+- **Tables** (`TablesPanel`): one search over the connections in scope, 50 rows a page, filtered by type and sorted by name or rows. The eye on a narrow screen (the table name on a wide one) opens the columns (`ColumnPreviewDrawer`: names and types, never a value).
+- **Selected** (`SelectedPanel`): the chosen tables per connection, with remove and **Remove all**, the connections used, the columns to profile and the estimated time.
 
-#### Step 4: Generate Model
-- Summary of selections, model name (required) and instructions for the agent (optional)
-- "Start Agent" button opens the run view (`AgentLog`) with real-time progress
+**Search scope.** By default, the opened connections that the filter and chips show. **All connections** or the **Search all connections** switch takes every connection they show. Choosing a connection, database or schema in the tree searches only that one. One search covers at most 20 connections, and the panel says how many are left out. A search needs a search text, a database or a schema (a single connection with one database counts as a database). Connections that could not be read are named, with **Try again**.
 
-**Retry (SMQ.14).** Retry on the Runs list or on a run page opens the wizard with router state `retryRun` (`retryRunState` in `services/semanticModelRuns.ts`): the same connection, database and tables, **and the model name and the instructions**. It goes straight to the last step. The selections survive the effects that reset them when the connection or the database changes.
+**Select all.** **Select all N matches** sends the current filter to `POST /catalog/tables/resolve` and adds every match; above 2,000 matches it is not offered. **Clear** can be undone.
+
+**Limits.** A selection holds at most 2,000 tables from 20 connections. An addition that would pass a limit adds nothing. A table is identified by `[connectionId, database, schema, table]`, never by a dotted name.
+
+**Untested and undiscoverable connections.** A selected table of a connection that was never tested (data imports excepted) shows a warning with **Test it** (`connections:test`); the warning does not block **Next**, but the run is refused (`SOURCE_NOT_DISCOVERABLE`). A selected connection that no longer exists or cannot list its tables (possible on a retry) blocks **Next** until its tables are removed.
+
+**Estimate.** The columns reported for the selected tables, divided by the columns per AI call, at **about one minute per call**, shown as a range of ±20%. The minute per call is an assumption, not a measurement. The columns per call is `semanticModel.describe.columnsPerCall` for a user with `system_settings:read`, else the default 40. Tables whose source reports no column count are left out, and the panel says "more than".
+
+#### Step 2: Name and context
+
+Model name (required) and **Generation context (optional)**, sent as the run's `instructions`.
+
+#### Step 3: Generate
+
+The model name and the number of tables per connection, then **Start Agent**, which creates the run from the `selection` (with `dataImportId` when the whole selection is the connection of one data import) and opens the run view (`AgentLog`). If the run cannot be created, the step says why and offers **Test the connection** or **Change tables** where they help.
+
+**Retry (SMQ.14).** Retry on the Runs list or on a run page opens the wizard with router state `retryRun` (`retryRunState` in `services/semanticModelRuns.ts`): the run's `selection` (for an older run, its connection, database and `schema.table` names), **the model name and the instructions**. It opens at step 2, or at step 1 if a connection of the selection is gone or cannot list its tables.
+
+**Shared table parts** (`components/semantic-models/tables/`): `TableList`, `TablePager`, `TableSearchField`, `TableTypeFilter` and `ColumnPreviewDrawer`. The wizard and the dataset editor's table picker (`authoring/dataset/TablePicker.tsx`) use them; the editor's picker chooses one table of the model's connection and has no type filter.
+
+**Screenshots** (dark and light, from `scripts/ux-screens/web.mjs`), `docs/ux/screenshots/web-semantic-model-wizard-*.png`: `tables`, `columns`, `partial` (a connection that could not be read) and `context` on desktop and phone, `browse` and `selected` (phone tabs); `web-semantic-model-run-view-*.png` is the run view.
 
 **Agent UI** (`AgentLog`):
 - Linear progress bar showing percentage completion
@@ -2856,7 +2869,7 @@ Components in `apps/web/src/components/semantic-models/runs/`. It reads the mode
 
 **Endpoints used:** `GET /semantic-models/:id/runs`, `GET /semantic-models/runs/:runId`, `POST /semantic-models/runs/:runId/cancel`, `GET /semantic-models/runs/:runId/traces`, `GET /semantic-models/:id/elements` (rejected and unproven elements of the newest run).
 
-**Screenshots** (dark and light, desktop and phone, from `scripts/ux-screens/web.mjs`): `docs/ux/screenshots/web-semantic-model-run-report-*.png` (the tab, mock 4), `web-semantic-model-run-live-*.png` (a reopened run still going), `web-semantic-model-runs-*.png` (the Runs list), `web-semantic-model-wizard-tables-*.png` (the wizard's table step with its search) and `web-semantic-model-run-view-*.png` (the run view with **Cancel run**).
+**Screenshots** (dark and light, desktop and phone, from `scripts/ux-screens/web.mjs`): `docs/ux/screenshots/web-semantic-model-run-report-*.png` (the tab, mock 4), `web-semantic-model-run-live-*.png` (a reopened run still going), `web-semantic-model-runs-*.png` (the Runs list), `web-semantic-model-wizard-tables-*.png` (the wizard's Choose tables step) and `web-semantic-model-run-view-*.png` (the run view with **Cancel run**).
 
 #### Metrics review screen (`MetricsReviewTab`)
 
@@ -2922,7 +2935,7 @@ How a reviewer uses these is in [docs/guides/SEMANTIC-MODEL-REVIEW.md](../guides
 
 - **Suggest** (`SuggestButton`, `SuggestionPanel`): next to Description and Synonyms in the field panel (hidden when read-only), in the dataset editor for a stored dataset and in the metric editor for a stored metric. It asks at once, and again on **Again** or a change of Grounded/Creative or context. Synonyms: one checkbox each, none ticked at first; a conflict or a synonym already in the form is disabled. Descriptions: three cards, the chosen one editable (2,000 characters). The result only fills the form; the form's Save writes the model (`PATCH`, or `PUT elements/:elementId` from the dataset and metric editors; the element is marked edited, its review status unchanged). Bottom sheet on a phone.
 - **Context** (`ContextButton`, `GenerationContextDialog`): in the model header (`ModelContextButton`), the suggestion panel, the regenerate dialog and the bulk dialog. In the header it reads the saved text, its authors and count, and **Edit** saves with `PUT .../context` and `If-Match`. In a request it offers **Use for this request only** or **Save as the model's context**: suggestions save at once, a regeneration sends `contextMode: override`, `context` and `saveContext` with the run. A copper dot marks an override. A context write raises the model version without reloading the document, so unsaved form edits are kept (`modelContextInfo.tsx`).
-- **Wizard**: the last step has **Generation context (optional)**, with no length limit, sent as the run's `instructions` and stored as the model's context. The web does not add files and does not call `measure`; a 413 or `CONTEXT_EXCEEDS_MODEL_WINDOW` answer is shown in words.
+- **Wizard**: step 2 has **Generation context (optional)**, with no length limit, sent as the run's `instructions` and stored as the model's context. The web does not add files and does not call `measure`; a 413 or `CONTEXT_EXCEEDS_MODEL_WINDOW` answer is shown in words.
 - **Several parts**: a context with more than one part, a file or a title is shown joined. The model's Context dialog shows it read-only and does not offer **Save as the model's context**; a request can still change the text for that request.
 - **Regenerate dialog**: one line names the context the run reads (`contextSummary`), next to the Context button.
 - **Bulk synonyms** (`DatasetsReviewTab` banner, `BulkSynonymsDialog`): with write access, a banner counts the fields with no synonym from the model document (`review/synonymCoverage.ts`; **Hide for now** lasts for the visit). Grounded suggestions start ticked, creative ones unticked; choices are kept when asking again. **Save N synonyms** sends one `add_synonyms` request (at most 10 per field). Full screen on a phone.
@@ -2972,7 +2985,7 @@ cancelRun(runId: string)
 
 File: `apps/web/src/hooks/useDiscovery.ts`
 
-**Purpose:** Database schema discovery
+**Purpose:** Database schema discovery (the wizard does not use it: it reads the [catalog API](../API.md#catalog) through `services/catalog.ts`)
 
 **Methods:**
 ```typescript
@@ -3576,6 +3589,8 @@ apps/web/
     ├── components/
     │   └── semantic-models/
     │       ├── AgentLog.tsx                    # Log-style SSE progress viewer
+    │       ├── wizard/                         # New semantic model: the three steps and their state
+    │       ├── tables/                         # Table list, search, pager, type filter, column preview (shared)
     │       ├── authoring/                      # Editors of one element: shared shell, relationship, metric, dataset and field editors
     │       └── review/                         # Review screens: metrics (SMQ.11), datasets and fields (SMQ.12), relationships (SMQ.13)
     ├── hooks/
@@ -3583,9 +3598,10 @@ apps/web/
     │   └── useDiscovery.ts                     # Schema discovery hook
     ├── pages/
     │   ├── SemanticModelsPage.tsx              # List page
-    │   ├── NewSemanticModelPage.tsx            # 3- or 4-step wizard
+    │   ├── NewSemanticModelPage.tsx            # 3-step wizard (permission gate)
     │   └── SemanticModelDetailPage.tsx         # 5-tab detail view
     ├── services/
+    │   ├── catalog.ts                          # Catalog API client
     │   └── api.ts                              # API functions (modified)
     ├── types/
     │   └── index.ts                            # TypeScript types (modified)

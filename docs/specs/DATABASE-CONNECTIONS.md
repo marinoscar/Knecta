@@ -297,7 +297,7 @@ GET /api/connections
 "capabilities": { "discovery": true }
 ```
 
-`discovery` says whether the driver can list databases, schemas, tables and columns: `true` for `postgresql`, `snowflake`, `s3` and `azure_blob`; `false` for `mysql`, `sqlserver` and `databricks`, whose discovery routes answer 400. The New semantic model wizard offers only connections that can be discovered.
+`discovery` says whether the driver can list databases, schemas, tables and columns: `true` for `postgresql`, `snowflake`, `s3` and `azure_blob`; `false` for `mysql`, `sqlserver` and `databricks`, whose discovery routes answer 400. The New semantic model wizard lists every connection and opens only those that can be discovered.
 
 ---
 
@@ -852,14 +852,14 @@ All drivers follow the same pattern:
 
 ### Troubleshooting: the table step is empty for a Snowflake database
 
-The table step of the new semantic model wizard waits for every schema to answer. It then shows one of two messages, each with **Try again**.
+The connection tree of the new semantic model wizard and its table list say what is missing:
 
-| Message | Cause |
+| Message (start) | Cause |
 |---|---|
-| No schemas visible in `<database>` | The connection's role lacks `USAGE` on the schemas |
-| No tables or views in `<database>` | The role lacks `SELECT` on the tables and views, or the schemas hold none |
+| No schema is visible | The connection's role lacks `USAGE` on the schemas |
+| No tables here / The connection's role can read no table here | The role lacks `SELECT` on the tables and views, or there are none |
 
-If a request fails, the wizard shows the error instead.
+A level that fails to load shows the error with **Try again**.
 
 Grant the connection's role read access. Replace the names in angle brackets. Run only the lines for the object types you use.
 

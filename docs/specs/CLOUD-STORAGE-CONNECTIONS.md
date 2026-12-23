@@ -83,7 +83,7 @@ The feature integrates a new execution layer (DuckDB) between the backend and cl
 │                                                                     │
 │  ConnectionsPage → useConnections hook → API client                 │
 │  ConnectionDialog (type-specific fields for S3 / Azure Blob)        │
-│  SemanticModelWizard (contextual labels per connection type)        │
+│  NewSemanticModelWizard (one connection tree for all types)         │
 └──────────────────────────────┬──────────────────────────────────────┘
                                │ HTTPS (Nginx)
                                ▼
@@ -1068,18 +1068,15 @@ The Semantic Model agent works with cloud storage connections through the existi
 ### Full Flow
 
 ```
-1. User opens "New Semantic Model" wizard
-2. User selects an S3 or Azure Blob connection
-3. Step 1 - Select Storage:    GET /api/connections/:id/databases
-                                → Returns buckets / containers
-                                → UI label: "Select Bucket" (S3) or "Select Container" (Azure)
-4. Step 2 - Select Schema:     GET /api/connections/:id/databases/:db/schemas
-                                → Returns folder prefixes
-                                → UI label: "Select Folder"
-5. Step 3 - Select Tables:     GET /api/connections/:id/databases/:db/schemas/:schema/tables
-                                → Returns Parquet files and partitioned folders
-                                → UI label: "Select Parquet Files"
-6. Step 4 - Generate:          POST /api/semantic-models/runs (starts agent)
+1. User opens the "New semantic model" wizard
+2. Choose tables: opens an S3 or Azure Blob connection in the tree
+                                GET /api/catalog/connections/:id/tree
+                                → buckets / containers, then folders (`_root` reads "Top folder")
+3. Searches or picks a folder and ticks Parquet files and partitioned folders (type "Files")
+                                GET /api/catalog/tables
+4. Name and context
+5. Generate:                    POST /api/semantic-models/runs (with `selection`)
+6. Agent stream starts the run
 7. Agent - Per-table loop:
    a. listColumns → DuckDB DESCRIBE on Parquet → ColumnInfo[]
    b. listForeignKeys → returns [] (no FKs in Parquet)
@@ -1645,34 +1642,9 @@ The table columns, pagination, search, and action buttons require no changes.
 
 ---
 
-### 3. Semantic Model Wizard Label Overrides
+### 3. Semantic Model Wizard
 
-File: `apps/web/src/pages/NewSemanticModelPage.tsx`
-
-The four-step wizard already adapts labels based on the connection type through the discovery API responses. Two label overrides are added for cloud storage connections:
-
-```tsx
-// Step 1: Select database/bucket/container
-const databaseStepLabel = (() => {
-  if (connectionType === 's3') return 'Select Bucket';
-  if (connectionType === 'azure_blob') return 'Select Container';
-  return 'Select Database';
-})();
-
-// Step 2: Select schema/folder
-const schemaStepLabel = (() => {
-  if (connectionType === 's3' || connectionType === 'azure_blob') return 'Select Folder';
-  return 'Select Schema';
-})();
-
-// Step 3: Select tables/parquet files
-const tableStepLabel = (() => {
-  if (connectionType === 's3' || connectionType === 'azure_blob') return 'Select Parquet Files';
-  return 'Select Tables';
-})();
-```
-
-These label strings are displayed in the MUI Stepper component and the step headings. The underlying API calls and data flow are unchanged.
+The wizard has no labels per connection type: it shows `s3` and `azure_blob` under the **Files** chip, and their tables with type **Files**. See [SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#2-newsemanticmodelpage).
 
 ---
 
