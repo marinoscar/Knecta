@@ -10,8 +10,10 @@ import {
   SampleDataResult,
   ColumnStatsResult,
   ColumnValueOverlapResult,
+  QueryColumn,
   QueryResult,
   QueryValidationResult,
+  SessionOptions,
   WarehouseSession,
 } from './driver.interface';
 import { errorMessage, isDryRunnable, stripTrailingSemicolons } from './query-helpers';
@@ -403,7 +405,7 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
    * any agent SQL can reach it. The lock lasts for the life of the session,
    * so a pooled session stays locked.
    */
-  async openSession(params: ConnectionParams): Promise<WarehouseSession> {
+  async openSession(params: ConnectionParams, options: SessionOptions = {}): Promise<WarehouseSession> {
     const session = await DuckDBSession.create(this.buildSessionOptions(params));
     try {
       await session.lockDown();
@@ -412,7 +414,7 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
       throw error;
     }
     const defaultDatabase = this.resolveDefaultDatabase(params);
-    return new DataLakeSession(session, (sql) => this.resolveTableManifest(params, sql, defaultDatabase));
+    return new DataLakeSession(session, (sql) => this.resolveTableManifest(params, sql, defaultDatabase), options.statementTimeoutMs);
   }
 
   // ----------------------------------------
@@ -516,6 +518,8 @@ export class DataLakeSession implements WarehouseSession {
   constructor(
     private readonly session: DuckDBSession,
     private readonly manifestFor: (sql: string) => Record<string, TableManifestEntry>,
+    /** Time limit of a statement; absent: none, as before #669. */
+    private readonly statementTimeoutMs?: number,
   ) {}
 
   async query(sql: string, maxRows: number): Promise<QueryResult> {
@@ -523,7 +527,7 @@ export class DataLakeSession implements WarehouseSession {
     const cap = Math.max(0, Math.floor(maxRows));
     await this.registerViews(sql);
     // Reads at most cap + 1 rows from the result stream, then stops.
-    const { columns, rows } = await this.session.queryCapped(sql, cap + 1);
+    const { columns, rows } = await this.withinTimeLimit(this.session.queryCapped(sql, cap + 1));
     const truncated = rows.length > cap;
     const kept = rows.slice(0, cap);
     return { columns, rows: kept, rowCount: kept.length, truncated };
@@ -540,6 +544,43 @@ export class DataLakeSession implements WarehouseSession {
     } catch (error) {
       if (this.closed) throw error;
       return { ok: false, error: errorMessage(error) };
+    }
+  }
+
+  /**
+   * The result columns of a statement with DuckDB's type names, from
+   * `DESCRIBE`, which binds the statement and reads no row (#669). DuckDB
+   * does not say which table a column comes from.
+   */
+  async describe(sql: string): Promise<QueryColumn[]> {
+    validateReadOnly(sql);
+    await this.registerViews(sql);
+    const { columns, rows } = await this.withinTimeLimit(this.session.query(`DESCRIBE\n${stripTrailingSemicolons(sql)}\n`));
+    const name = columns.indexOf('column_name');
+    const type = columns.indexOf('column_type');
+    if (rows.length > 0 && (name < 0 || type < 0)) throw new Error('DESCRIBE is not supported for this statement');
+    return rows.map((row) => ({ name: String(row[name]), dataType: String(row[type]).toLowerCase() }));
+  }
+
+  /**
+   * DuckDB has no statement timeout: past the limit the statement is
+   * interrupted and the call fails. The caller closes the session.
+   */
+  private async withinTimeLimit<T>(work: Promise<T>): Promise<T> {
+    const limit = this.statementTimeoutMs;
+    if (typeof limit !== 'number' || !Number.isFinite(limit) || limit <= 0) return work;
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        this.session.interrupt();
+        reject(new Error('statement timeout'));
+      }, limit);
+    });
+    try {
+      return await Promise.race([work, expired]);
+    } finally {
+      if (timer) clearTimeout(timer);
+      work.catch(() => undefined); // an interrupted statement rejects after the race is over
     }
   }
 
