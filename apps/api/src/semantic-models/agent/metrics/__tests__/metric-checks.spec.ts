@@ -277,3 +277,32 @@ describe('sanitiseProposedMetrics', () => {
     expect(v.ok && v.metrics[0]).toMatchObject({ renamedFrom: 'Order Count', synonyms: ['a'], description: '' });
   });
 });
+
+describe('a plain aggregate a person asked for (#620)', () => {
+  it('is a warning with plainAggregate warn, and a failure by default', () => {
+    const failed = checkMetricStatic(metric('SUM(orders.tax_amount)'), ctx);
+    expect(failed.reasonCode).toBe('plain_aggregate');
+    expect(failed.evidence.checks.not_plain_aggregate).toBe('failed');
+    expect(failed.evidence).not.toHaveProperty('warnings');
+
+    const warned = checkMetricStatic(metric('SUM(orders.tax_amount)'), ctx, new Map(), 'warn');
+    expect(warned.reasonCode).toBeUndefined();
+    expect(warned.evidence.checks.not_plain_aggregate).toBe('warning');
+    expect(warned.evidence.warnings).toEqual(['plain_aggregate']);
+  });
+
+  it('the dry run still runs, and the other checks still fail the metric', async () => {
+    const runner = jest.fn(okRunner);
+    const [outcome] = await checkMetrics([metric('SUM(orders.tax_amount)')], ctx, { dryRunEnabled: true, dryRun: runner, plainAggregate: 'warn' });
+    expect(outcome).toMatchObject({ kept: true, checkStatus: 'passed', evidence: { checks: { dry_run: 'passed' }, warnings: ['plain_aggregate'] } });
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(checkMetricStatic(metric('SUM(orders.store_id)'), ctx, new Map(), 'warn').reasonCode).toBe('aggregates_key');
+  });
+
+  it('generation (no option) rejects it without a dry run', async () => {
+    const runner = jest.fn(okRunner);
+    const [outcome] = await checkMetrics([metric('SUM(orders.tax_amount)')], ctx, { dryRunEnabled: true, dryRun: runner });
+    expect(outcome).toMatchObject({ kept: false, checkStatus: 'failed', reasonCode: 'plain_aggregate' });
+    expect(runner).not.toHaveBeenCalled();
+  });
+});
