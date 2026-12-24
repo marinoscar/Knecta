@@ -27,12 +27,14 @@ import {
 } from './checks/full/examination';
 import { CrossSourceProver } from './checks/full/cross-source-prover';
 import { runMetricDryRuns } from './checks/full/metric-dry-runs';
+import { runQueryDatasetProofs } from './checks/full/query-dataset-proofs';
 import { runRelationshipProofs } from './checks/full/relationship-proofs';
 import { runVerifiedQueryDryRuns } from './checks/full/verified-query-dry-runs';
 import { expectedPhysicalCounts, graphLayerResult } from './checks/graph-checks';
 import { STORED_CHECKS_NOT_RUN, runModelChecks } from './checks/model-checks';
 import { runOntologyChecks } from './checks/ontology-checks';
-import { runSourceQueryChecks } from './checks/verified-query-checks';
+import { runQueryDatasetChecks, type QueryDatasetCheckResult } from './checks/query-dataset-checks';
+import { QUERIES_NOT_COMPARED, runSourceQueryChecks } from './checks/verified-query-checks';
 import { runSourceChecks } from './checks/warehouse-checks';
 import { buildDependencyIndex, type DependencyIndex } from './dependency-index';
 import { DoctorAcknowledgementService } from './doctor-acknowledgement.service';
@@ -41,6 +43,7 @@ import { DoctorRunStop, type DoctorProgress, type DoctorStageName, type DoctorTr
 import type { DoctorCheckResult, DoctorFindingCode, DoctorLayer, DoctorLayerSummary, DoctorTier } from './doctor.types';
 import type { RunFinding } from './prepare-findings';
 import { GraphCountReader } from './graph-count-reader.service';
+import { queryDatasetsOf, readQueryDatasets, type QueryDatasetReads } from './query-dataset-reader';
 import { hasGapNote } from './verdict';
 
 /** What the `loading` stage read; the same for the whole run. */
@@ -65,6 +68,8 @@ export interface DoctorRunContext {
   source: DoctorRunSource | null;
   /** Set by `catalog`. */
   catalog: DoctorCatalog | null;
+  /** What `catalog` read about the datasets whose source is a query (#675), and the findings of it. */
+  queryDatasets: { reads: QueryDatasetReads; checks: QueryDatasetCheckResult } | null;
   /** Limits of the warehouse checks of a full examination; set by the first of them. The engine closes it. */
   gate: ExaminationGate | null;
   /** Relationships the full examination did not prove, reported with the metrics of the same layer. */
@@ -88,11 +93,28 @@ function required<T>(value: T | null, name: string): T {
   return value;
 }
 
+const sumNotChecked = (a: NotChecked, b: NotChecked): NotChecked => {
+  const out: NotChecked = { ...a };
+  for (const [reason, n] of Object.entries(b) as [keyof NotChecked, number][]) out[reason] = (out[reason] ?? 0) + n;
+  return out;
+};
+
 /**
  * How long before the time limit of a full examination its warehouse checks
  * stop, in ms: what they found has to be stored within the limit.
  */
 const saveReserveMs = (timeoutSeconds: number): number => Math.min(60_000, Math.max(10_000, timeoutSeconds * 100));
+
+/**
+ * When the reads of the quick stages that can hang have to be done (#675: a dataset query waiting
+ * for a lock), in ms since the epoch: the time limit of the run, and no more than that of a quick
+ * check-up, less the time the stages after them and the storing need. What is not read by then is
+ * an inconclusive finding, and the run completes.
+ */
+export function quickDeadlineAt({ startedAt, settings, run }: Pick<DoctorRunContext, 'startedAt' | 'settings' | 'run'>): number {
+  const timeoutSeconds = Math.min(settings[run.tier].timeoutSeconds, settings.quick.timeoutSeconds);
+  return startedAt.getTime() + timeoutSeconds * 1000 - saveReserveMs(timeoutSeconds);
+}
 
 @Injectable()
 export class DoctorPipeline {
@@ -110,17 +132,26 @@ export class DoctorPipeline {
   private readonly quickStages: readonly DoctorStage[] = [
     { name: 'loading', run: (ctx) => this.load(ctx) },
     { name: 'catalog', run: (ctx) => this.readCatalog(ctx) },
-    this.checkStage('warehouse', (ctx, { inputs, index }) =>
-      runSourceChecks({
+    this.checkStage('warehouse', (ctx, { inputs, index }) => {
+      const queryDatasets = required(ctx.queryDatasets, 'queryDatasets');
+      const tables = runSourceChecks({
         model: inputs.semanticModel.model,
         catalog: required(ctx.catalog, 'catalog'),
         index,
         renameSuggestion: ctx.settings.renameSuggestion.enabled,
-      }),
-    ),
-    this.checkStage('semantic_model', (ctx, { inputs, index }) =>
-      runModelChecks({ model: inputs.semanticModel.model, catalog: ctx.catalog, index, elements: inputs.elements }),
-    ),
+        // A dataset from a query has no table of its own: its query is what is checked
+        queryDatasets: new Set(queryDatasetsOf(inputs.semanticModel.model, inputs.semanticModel.sources).map((d) => d.name)),
+        queryDatasetsMissingColumn: new Set(
+          queryDatasets.reads.datasets.filter((r) => r.dryRun.status === 'failed' && r.dryRun.reason === 'query_column_missing').map((r) => r.dataset),
+        ),
+      });
+      return queryDatasets.reads.datasets.length + queryDatasets.reads.overLimit > 0 ? mergeCheckResults(tables, queryDatasets.checks.warehouse) : tables;
+    }),
+    this.checkStage('semantic_model', (ctx, { inputs, index }) => {
+      const queryDatasets = required(ctx.queryDatasets, 'queryDatasets');
+      const model = runModelChecks({ model: inputs.semanticModel.model, catalog: ctx.catalog, index, elements: inputs.elements });
+      return queryDatasets.reads.datasets.length > 0 ? mergeCheckResults(model, queryDatasets.checks.semanticModel) : model;
+    }),
     this.checkStage('business_ontology', async (ctx, { inputs, index }) =>
       mergeCheckResults(
         runOntologyChecks({
@@ -160,7 +191,7 @@ export class DoctorPipeline {
   }
 
   createContext(input: Pick<DoctorRunContext, 'run' | 'settings' | 'signal' | 'startedAt' | 'progress'>): DoctorRunContext {
-    return { ...input, source: null, catalog: null, gate: null, relationshipsNotChecked: {}, findings: [], layers: new Map() };
+    return { ...input, source: null, catalog: null, queryDatasets: null, gate: null, relationshipsNotChecked: {}, findings: [], layers: new Map() };
   }
 
   /** A stage that sets one layer; the stage and its layer have the same name. */
@@ -198,6 +229,38 @@ export class DoctorPipeline {
       })),
     );
     ctx.catalog = { parts: read, unresolved };
+    await this.readQueryDatasets(ctx);
+  }
+
+  /**
+   * #675: the datasets whose source is a query. The rules in code first; then, for a query they
+   * pass, the tables it reads and a run of zero rows in a read-only session. One that cannot be
+   * read is a finding, and the run goes on. Rejects only when the run is aborted.
+   */
+  private async readQueryDatasets(ctx: DoctorRunContext): Promise<void> {
+    const { inputs, index } = required(ctx.source, 'source');
+    const { model, sources } = inputs.semanticModel;
+    const { parts } = required(ctx.catalog, 'catalog');
+    // A source the catalog read found down is not tried again
+    const unavailable = new Map<string, string>();
+    for (const { key } of sources) {
+      const own = parts.filter((p) => p.sourceKey === key);
+      if (own.length > 0 && own.every((p) => !p.catalog.connectionAvailable)) unavailable.set(key, own[0].catalog.connectionReason ?? 'connection_failed');
+    }
+    const reads = await readQueryDatasets(this.discovery, {
+      model,
+      sources,
+      max: ctx.settings.quick.maxQueryDatasets,
+      concurrency: ctx.settings.full.concurrency,
+      unavailable,
+      signal: ctx.signal,
+      deadlineAt: quickDeadlineAt(ctx),
+      // Names and codes only: never the query, and never the text of a warehouse error
+      onReadFailed: (dataset, errorName, reasonCode) =>
+        this.logger.warn(`Query dataset ${dataset} of ontology ${ctx.run.ontologyId} was not read (${reasonCode}, ${errorName})`),
+    });
+    const checks = runQueryDatasetChecks({ model, sources, reads, index, renameSuggestion: ctx.settings.renameSuggestion.enabled });
+    ctx.queryDatasets = { reads, checks };
   }
 
   /**
@@ -240,7 +303,20 @@ export class DoctorPipeline {
   private async proveRelationships(ctx: DoctorRunContext): Promise<void> {
     const { inputs, index } = required(ctx.source, 'source');
     const { maxRelationships, orphanWarnPercent } = ctx.settings.full;
+    const { model, sources } = inputs.semanticModel;
+    // #675: the keys of the query datasets first, on rows. What that finds (a query that writes) is
+    // known to the proofs after it
+    const keys = await runQueryDatasetProofs(this.fullChecks(ctx, 'proving_relationships'), {
+      model,
+      sources,
+      reads: ctx.queryDatasets?.reads.datasets ?? [],
+      index,
+      discovery: this.discovery,
+      max: ctx.settings.quick.maxQueryDatasets,
+    });
+    this.addResult(ctx, 'semantic_model', keys);
     const result = await runRelationshipProofs(this.fullChecks(ctx, 'proving_relationships'), {
+      sources,
       model: inputs.semanticModel.model,
       elements: inputs.elements,
       index,
@@ -249,7 +325,7 @@ export class DoctorPipeline {
       orphanWarnPercent,
       crossSource: this.crossSource,
     });
-    ctx.relationshipsNotChecked = result.notChecked;
+    ctx.relationshipsNotChecked = sumNotChecked(keys.notChecked, result.notChecked);
     this.dropNotRunNote(ctx);
     this.dropStoredChecks(ctx, {
       relationship_check_failed: new Set(result.judged),
@@ -261,6 +337,7 @@ export class DoctorPipeline {
   private async dryRunMetrics(ctx: DoctorRunContext): Promise<void> {
     const { inputs, index } = required(ctx.source, 'source');
     const result = await runMetricDryRuns(this.fullChecks(ctx, 'dry_running_metrics'), {
+      sources: inputs.semanticModel.sources,
       model: inputs.semanticModel.model,
       elements: inputs.elements,
       index,
@@ -274,14 +351,31 @@ export class DoctorPipeline {
 
   private async dryRunVerifiedQueries(ctx: DoctorRunContext): Promise<void> {
     const { inputs, index } = required(ctx.source, 'source');
+    const { model, sources } = inputs.semanticModel;
     const result = await runVerifiedQueryDryRuns(this.fullChecks(ctx, 'dry_running_verified_queries'), {
+      model,
+      sources,
       queries: inputs.verifiedQueries,
       index,
       known: knownFailures(ctx.findings).verifiedQueries,
       max: ctx.settings.full.maxVerifiedQueries,
     });
+    if (Object.keys(result.notChecked).length === 0 && !result.findings.some((f) => f.severity === 'inconclusive')) this.dropNotComparedNote(ctx);
     this.addResult(ctx, 'verified_queries', result);
     ctx.findings.push(...examinationIncomplete('verified_queries', [result.notChecked]));
+  }
+
+  /**
+   * A query the catalog comparison could not compare (it reads a dataset from a query, which is no
+   * table of the catalog) is judged by its dry run. Only when the dry runs judged every active
+   * query: one left out or inconclusive keeps the gap.
+   */
+  private dropNotComparedNote(ctx: DoctorRunContext): void {
+    const { notes = [], ...layer } = this.layerOf(ctx, 'verified_queries');
+    const kept = notes.filter((note) => !note.startsWith(`${QUERIES_NOT_COMPARED}:`));
+    if (kept.length === notes.length) return;
+    const status = layerStatus(ctx.findings.filter((f) => f.layer === 'verified_queries'), hasGapNote({ notes: kept }));
+    ctx.layers.set('verified_queries', { ...layer, status, ...(kept.length > 0 ? { notes: kept } : {}) });
   }
 
   /** What the checks take: one gate for the run, opened by the first, so that its limits hold for all of them. */
@@ -385,10 +479,13 @@ export class DoctorPipeline {
       relationship_check_failed: relationshipsJudgedByFullRun(superseded),
       ...inconclusiveChecksReplaced(superseded),
     });
-    ctx.findings.push(...carried);
+    // What this check-up raised itself is not kept a second time, and the warehouse layer is read again by every check-up
+    const raised = new Set(ctx.findings.map((f) => `${f.code}\u0000${f.subject.kind}\u0000${f.subject.key}`));
+    const kept = carried.filter((f) => f.layer !== 'warehouse' && !raised.has(`${f.code}\u0000${f.subject.kind}\u0000${f.subject.key}`));
+    ctx.findings.push(...kept);
     for (const layer of ['semantic_model', 'verified_queries'] as const) {
       const summary = this.layerOf(ctx, layer);
-      const status = layerStatus(carried.filter((f) => f.layer === layer), false);
+      const status = layerStatus(kept.filter((f) => f.layer === layer), false);
       ctx.layers.set(layer, withFullChecks(summary, [{ layer: { ...summary, status } }]));
     }
     if (staleNote) {

@@ -8,6 +8,8 @@ import type { CrossSourceProof, CrossSourceReasonCode } from '../../../../semant
 import { isCrossSourceProof, type AnyRelationshipProof } from '../../../../semantic-models/agent/relationships/cross-source/prove-between';
 import { DEFAULT_PROOF_TIMEOUT_MS, proveRelationship, type RelationshipProof } from '../../../../semantic-models/agent/relationships/prove-relationship';
 import { documentDatasets, proposalFromFragment } from '../../../../semantic-models/elements/relationship-recheck';
+import type { RunSource } from '../../../../semantic-models/sources/run-sources';
+import { doctorReason } from '../check-helpers';
 import type { DependencyIndex } from '../../dependency-index';
 import { doctorSubject, emptyAffects, type DoctorEvidence, type DoctorFindingCode, type DoctorSeverity, type RawFinding } from '../../doctor.types';
 import type { CrossSourceProver } from './cross-source-prover';
@@ -25,6 +27,8 @@ export interface RelationshipProofInput {
   max: number;
   /** `ontologyDoctor.full.orphanWarnPercent`. */
   orphanWarnPercent: number;
+  /** The sources of the model: with them a query dataset at either end is read through its query (#675). */
+  sources?: readonly RunSource[];
   /** Proves the relationships between two sources. */
   crossSource: Pick<CrossSourceProver, 'prove'>;
 }
@@ -112,7 +116,7 @@ export async function runRelationshipProofs(
         ? await input.crossSource.prove({ relationship, datasets, from, to, signal: AbortSignal.any([from, to].map((w) => ctx.gate.signalOf(w.warehouse))) })
         : await proveRelationship(
             relationship,
-            { connectionId: warehouse.connectionId, database: warehouse.databaseName, datasets, profiles: [], timeoutMs: DEFAULT_PROOF_TIMEOUT_MS },
+            { connectionId: warehouse.connectionId, database: warehouse.databaseName, datasets, profiles: [], timeoutMs: DEFAULT_PROOF_TIMEOUT_MS, sources: input.sources },
             client,
           );
       const where: DoctorEvidence = to ? { sourceKeys: [...new Set([from, to].map((w) => w.warehouse.sourceKey!))] } : testedOn(warehouse);
@@ -125,7 +129,7 @@ export async function runRelationshipProofs(
       if (severity) return { finding: finding('relationship_proof_failed', severity, { reason: proof.reasonCode!, ...evidenceOf(proof) }) };
       // The proof takes a lost connection for a failed query
       const connectionFailed = [from, to].some((w) => w?.lastFailure()?.class === 'connection');
-      const reason = connectionFailed ? 'connection_failed' : (proof.reasonCode ?? 'query_failed');
+      const reason = connectionFailed ? 'connection_failed' : doctorReason(proof.reasonCode ?? 'query_failed');
       const failed = to && [from, to].find((w) => w.lastFailure() !== null);
       return {
         // Between two sources, `sourceKey` is the one that could not be read

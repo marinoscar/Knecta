@@ -111,6 +111,8 @@ describe('treatmentSteps: per code', () => {
     'metric_dry_run_inconclusive',
     'verified_query_dry_run_failed',
     'verified_query_dry_run_inconclusive',
+    'query_key_not_unique',
+    'query_key_inconclusive',
     'examination_incomplete',
   ];
 

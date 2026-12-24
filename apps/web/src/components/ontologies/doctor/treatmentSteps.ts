@@ -25,6 +25,8 @@ const CHANGES_MODEL: ReadonlySet<TreatmentAction> = new Set<TreatmentAction>([
   'edit_field',
   'edit_metric',
   'edit_model',
+  'edit_query',
+  'choose_key',
   'regenerate_datasets',
   'add_tables',
   'open_model_validation',
@@ -91,7 +93,13 @@ function actionText(o: TreatmentOption, f: DoctorFinding, connectionName?: strin
       if (f.code === 'metric_check_inconclusive') return { title: key ? `Check the metric ${metricName(key)} again` : 'Check the metric again', body: storedMetricBody(f) };
       return { title: key ? `Correct the metric ${metricName(key)}` : 'Correct the metric', body: 'Change its formula, then check it again on the same screen.' };
     }
+    case 'edit_query':
+      return { title: `Edit the query of ${dataset}`, body: 'Change the query so that it is read-only and runs, test it, then save.' };
+    case 'choose_key':
+      return { title: `Choose a primary key for ${dataset}`, body: 'The key has to be unique and never empty in the result of the query. Or change the query so that it returns one row per key.' };
     case 'edit_model':
+      if (f.code === 'query_new_column') return { title: 'Add a field', body: 'Do this if the business needs questions about the new column.' };
+      if (f.code === 'query_column_type_changed') return { title: 'Correct the type of the field', body: 'Or change the query so that the column has the type it had.' };
       if (f.code === 'table_unreadable') {
         return { title: `State the connection of ${dataset}`, body: 'The semantic model reads several connections and does not say which one holds this table.' };
       }

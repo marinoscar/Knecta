@@ -40,6 +40,17 @@ const EXPECTED: Record<string, [FindingCatalogueEntry['layer'], FindingCatalogue
   metric_dry_run_inconclusive: ['semantic_model', 'inconclusive', 'full'],
   verified_query_dry_run_failed: ['verified_queries', 'breaking', 'full'],
   verified_query_dry_run_inconclusive: ['verified_queries', 'inconclusive', 'full'],
+  // Datasets from a query (#675)
+  query_table_removed: ['warehouse', 'breaking', 'quick'],
+  query_dry_run_failed: ['warehouse', 'breaking', 'quick'],
+  query_dry_run_inconclusive: ['warehouse', 'inconclusive', 'quick'],
+  query_not_read_only: ['semantic_model', 'breaking', 'quick'],
+  query_unreadable: ['semantic_model', 'inconclusive', 'quick'],
+  query_column_missing: ['semantic_model', 'breaking', 'quick'],
+  query_column_type_changed: ['semantic_model', 'degraded', 'quick'],
+  query_new_column: ['semantic_model', 'info', 'quick'],
+  query_key_not_unique: ['semantic_model', 'degraded', 'full'],
+  query_key_inconclusive: ['semantic_model', 'inconclusive', 'full'],
   examination_incomplete: ['semantic_model', 'inconclusive', 'full'],
 };
 

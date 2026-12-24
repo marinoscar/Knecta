@@ -162,7 +162,7 @@ export interface OntologyDoctorSystemSettings {
   enabled: boolean;
   /** Times are `HH:mm` in UTC; `fullWeekday` 0 is Sunday. */
   schedule: { enabled: boolean; quickTimeUtc: string; fullWeekday: number; fullTimeUtc: string };
-  quick: { timeoutSeconds: number };
+  quick: { timeoutSeconds: number; maxQueryDatasets: number };
   full: {
     timeoutSeconds: number;
     maxRelationships: number;

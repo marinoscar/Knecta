@@ -27,6 +27,9 @@ const users = () => files.filter((f) => PRIVATE.test(f.text)).map((f) => f.path)
 /** #670: the check of a query dataset, which runs statements over a person's query. */
 const QUERY_CHECK = /dataset-query-check(\.service)?['"]|\bDatasetQueryCheckService\b/;
 const QUERY_CHECK_USERS = [
+  // #675: the Ontology Doctor's key proof takes the two pure functions of `dataset-query-check.ts` (the key columns and the
+  // statements over them) and runs them in the session of a stored dataset; never the service (asserted below)
+  'ontologies/doctor/checks/full/query-dataset-proofs.ts',
   'semantic-models/dataset-queries/dataset-query-check.service.ts',
   'semantic-models/dataset-queries/dataset-query-test.service.ts',
   // #673: the result columns of a query dataset, remembered per model version, for "Add from columns", remap and checks
@@ -56,6 +59,9 @@ describe('element authoring is a person\'s action (architecture)', () => {
     const found = files.filter((f) => QUERY_CHECK.test(f.text)).map((f) => f.path);
     expect(found.filter((p) => p.startsWith('mcp/') || p.startsWith('data-agent/'))).toEqual([]);
     expect(found.sort()).toEqual(QUERY_CHECK_USERS);
+    // The service itself stays with the authoring routes
+    const service = files.filter((f) => /dataset-query-check\.service['"]|\bDatasetQueryCheckService\b/.test(f.text)).map((f) => f.path);
+    expect(service.filter((p) => !p.startsWith('semantic-models/'))).toEqual([]);
   });
 
   it('a query dataset statement runs only in the session of the query test (#670)', () => {

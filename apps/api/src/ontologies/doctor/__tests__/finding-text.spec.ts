@@ -120,7 +120,9 @@ function keysOf(file: string, name: string): string[] {
 
 describe('the web says the same', () => {
   const web = loadWeb(WEB_FILE) as unknown as typeof server;
-  const REASON_CODES = keysOf(SERVER_FILE, 'REASONS');
+  // With the reasons of the findings about a dataset from a query (#675)
+  const QUERY_REASON_CODES = keysOf(SERVER_FILE, 'QUERY_REASONS');
+  const REASON_CODES = [...new Set([...keysOf(SERVER_FILE, 'REASONS'), ...QUERY_REASON_CODES])].sort();
   const NOTE_CODES = keysOf(SERVER_FILE, 'NOTES');
 
   const SUBJECTS: DoctorSubject[] = [
@@ -130,8 +132,10 @@ describe('the web says the same', () => {
     doctorSubject.relationship('orders_to_customers'),
     doctorSubject.metric('orders::Revenue'),
     doctorSubject.verifiedQuery('11111111-1111-4111-8111-111111111111'),
+    doctorSubject.dataset('top_customers'),
+    doctorSubject.column('top_customers', 'total'),
   ];
-  const LISTS = ['tables', 'columns', 'datasets', 'fields', 'missing', 'missingDatasets', 'missingFields', 'missingTables', 'missingColumns', 'renameCandidates', 'hiddenColumns'];
+  const LISTS = ['queryDatasets', 'rules', 'tables', 'columns', 'datasets', 'fields', 'missing', 'missingDatasets', 'missingFields', 'missingTables', 'missingColumns', 'renameCandidates', 'hiddenColumns'];
   const evidenceWith = (names: string[], n: number): DoctorEvidence => ({
     ...Object.fromEntries(LISTS.map((key) => [key, names])),
     count: n,
@@ -185,7 +189,9 @@ describe('the web says the same', () => {
   it('has the same codes, reasons, notes and actions', () => {
     expect(keysOf(WEB_FILE, 'TEXT')).toEqual(CODES);
     expect(REASON_CODES.length).toBeGreaterThan(30);
-    expect(keysOf(WEB_FILE, 'REASONS')).toEqual(REASON_CODES);
+    expect(keysOf(WEB_FILE, 'REASONS')).toEqual(keysOf(SERVER_FILE, 'REASONS'));
+    expect(QUERY_REASON_CODES).toEqual(expect.arrayContaining(['query_not_read_only', 'write_refused', 'query_dataset_not_supported_yet']));
+    expect(keysOf(WEB_FILE, 'QUERY_REASONS')).toEqual(QUERY_REASON_CODES);
     expect(NOTE_CODES).toContain('full_results_stale');
     expect(keysOf(WEB_FILE, 'NOTES')).toEqual(NOTE_CODES);
     expect(keysOf(WEB_FILE, 'TREATMENT')).toEqual(keysOf(SERVER_FILE, 'TREATMENT'));

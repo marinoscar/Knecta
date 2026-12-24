@@ -718,6 +718,8 @@ export function resolveDataAgentSettings(raw: unknown): DataAgentSettings {
  * - `enabled`: the Doctor as a whole.
  * - `schedule`: when the scheduled check-ups run, in UTC: the quick one daily,
  *   the full one on `fullWeekday` (0 = Sunday).
+ * - `quick.maxQueryDatasets`: most query datasets a check-up runs with zero
+ *   rows (#675); the rest is reported as not checked.
  * - `quick` / `full`: time limit of a run; a full run also caps the
  *   relationships, metrics and verified queries it checks, how many checks run
  *   at once, and the share of orphan rows (percent) that raises a warning.
@@ -739,6 +741,7 @@ export const ontologyDoctorSettingsSchema = z.object({
   quick: z
     .object({
       timeoutSeconds: z.number().int().min(30).max(900).default(120),
+      maxQueryDatasets: z.number().int().min(1).max(500).default(50),
     })
     .default({}),
   full: z

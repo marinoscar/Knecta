@@ -43,6 +43,14 @@ export const DOCTOR_FINDING_CODES = [
   'connection_unavailable',
   'new_table',
   'new_column',
+  'query_table_removed',
+  'query_dry_run_failed',
+  'query_dry_run_inconclusive',
+  'query_not_read_only',
+  'query_unreadable',
+  'query_column_missing',
+  'query_column_type_changed',
+  'query_new_column',
   'model_schema_invalid',
   'model_rule_broken',
   'metric_unresolved',
@@ -67,6 +75,8 @@ export const DOCTOR_FINDING_CODES = [
   'metric_dry_run_inconclusive',
   'verified_query_dry_run_failed',
   'verified_query_dry_run_inconclusive',
+  'query_key_not_unique',
+  'query_key_inconclusive',
   'examination_incomplete',
 ] as const;
 export type DoctorFindingCode = (typeof DOCTOR_FINDING_CODES)[number];
@@ -113,6 +123,8 @@ export type TreatmentAction =
   | 'edit_field'
   | 'edit_metric'
   | 'edit_model'
+  | 'edit_query'
+  | 'choose_key'
   | 'regenerate_datasets'
   | 'add_tables'
   | 'review_relationship'
