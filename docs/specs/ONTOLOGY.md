@@ -470,16 +470,17 @@ model Ontology {
   description         String?
   semanticModelId     String           @map("semantic_model_id") @db.Uuid
   status              OntologyStatus   @default(creating)
-  datasetCount        Int              @default(0) @map("dataset_count")
-  fieldCount          Int              @default(0) @map("field_count")
+  nodeCount           Int              @default(0) @map("node_count")
   relationshipCount   Int              @default(0) @map("relationship_count")
+  errorMessage        String?          @map("error_message")
   dataAgentEnabled    Boolean          @default(true) @map("data_agent_enabled")
+  sourceModelHash     String?          @map("source_model_hash") @db.VarChar(100)
   createdByUserId     String?          @map("created_by_user_id") @db.Uuid
   createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz
   updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
-  semanticModel SemanticModel @relation("OntologySemanticModel", fields: [semanticModelId], references: [id], onDelete: Restrict)
+  semanticModel SemanticModel @relation("SemanticModelOntologies", fields: [semanticModelId], references: [id], onDelete: Restrict)
   createdByUser User?         @relation("UserOntologies", fields: [createdByUserId], references: [id], onDelete: SetNull)
 
   @@index([createdByUserId])
@@ -498,9 +499,10 @@ model Ontology {
 | `description` | String | No | Optional description |
 | `semanticModelId` | UUID | Yes | Foreign key to semantic_models.id |
 | `status` | Enum | Yes | creating, ready, failed, or deleting (being deleted, #744) |
-| `datasetCount` | Integer | Yes | Number of Dataset nodes in graph (default: 0) |
-| `fieldCount` | Integer | Yes | Number of Field nodes in graph (default: 0) |
-| `relationshipCount` | Integer | Yes | Number of RELATES_TO relationships (default: 0) |
+| `nodeCount` | Integer | Yes | Dataset, Field, Metric and OntologyMeta nodes in the physical graph (default: 0) |
+| `relationshipCount` | Integer | Yes | HAS_FIELD, RELATES_TO and USES edges (default: 0) |
+| `errorMessage` | String | No | Message of a failed `load_graph` |
+| `sourceModelHash` | String | No | SHA-256 of the semantic model the graph was last built from; null when not recorded |
 | `dataAgentEnabled` | Boolean | Yes | "Available in the Data Agent" (default: true). Off keeps the ontology out of new chats, new messages and MCP; see "Availability in the Data Agent" |
 | `createdByUserId` | UUID | No | Foreign key to users.id (for audit, nullable) |
 | `createdAt` | Timestamp | Yes | Record creation time |
@@ -528,17 +530,14 @@ GET /api/ontologies
 
 **Query Parameters:**
 - `page` (number, default: 1) - Page number
-- `pageSize` (number, default: 20) - Items per page
+- `pageSize` (number, default: 20, at most 100) - Items per page
 - `search` (string, optional) - Search in name/description
 - `status` (enum, optional) - Filter by status (creating, ready, failed, deleting)
 - `dataAgentEnabled` (`true` | `false`, optional) - Filter by "Available in the Data Agent"; any other value is 400
-- `semanticModelId` (UUID, optional) - Filter by semantic model
-- `sortBy` (enum, default: 'createdAt') - Sort field (name, status, createdAt, datasetCount)
+- `sortBy` (enum, default: 'createdAt') - Sort field (name, status, createdAt, updatedAt)
 - `sortOrder` (enum, default: 'desc') - Sort direction (asc, desc)
 
 **Permission:** `ontologies:read`
-
-**Payload note:** `properties` is the node's property map as stored, without the `embedding` vector (embeddings never leave the API), so each node still carries its `yaml`. The OntologyMeta node is excluded. Metric nodes are returned with `USES` edges to datasets.
 
 **Response (200):**
 ```json
@@ -551,10 +550,14 @@ GET /api/ontologies
         "description": "Graph representation of sales data",
         "semanticModelId": "uuid",
         "status": "ready",
-        "datasetCount": 8,
-        "fieldCount": 45,
-        "relationshipCount": 12,
+        "semanticModel": { "name": "Sales", "status": "ready" },
+        "nodeCount": 54,
+        "relationshipCount": 57,
         "dataAgentEnabled": true,
+        "benchmarkSuiteKey": null,
+        "errorMessage": null,
+        "build": null,
+        "deletion": null,
         "createdByUserId": "uuid",
         "createdAt": "2024-01-01T00:00:00Z",
         "updatedAt": "2024-01-15T10:30:00Z"
@@ -713,6 +716,10 @@ GET /api/ontologies/:id/deletion/preview
 **Permission:** `ontologies:delete` (all three). Shapes and errors: [API.md](../API.md#delete-ontologiesid). No MCP tool and no Data Agent code reaches a deletion.
 
 `DELETE` answers **202** with the ontology in `deleting` and its `deletion`; a deletion runs in the background (#744, `apps/api/src/ontologies/deletion/`). It cannot be stopped or undone. When it ends, `GET` answers 404.
+
+![Delete confirmation with the counts of what goes and a field to type the ontology name](../ux/screenshots/web-ontology-delete-confirm-desktop-dark.png)
+
+*The confirmation shows the preview counts and what is not touched (sample data).*
 
 **What goes:** the physical graph and the business projection in Neo4j; business model, concepts, relationships and mappings; verified queries; value index; Doctor runs, findings, acknowledgements and schedule; **every user's chats on it** with messages, traces, shared links, feedback and answer reviews; preferences scoped to it; the build row. **What stays:** the semantic model (which cannot itself be deleted while an ontology uses it, 409 `SEMANTIC_MODEL_IN_USE`), its connections, the warehouse data, benchmark results (their links are set to null) and audit events.
 
@@ -1056,6 +1063,10 @@ A build is what `POST /api/ontologies` and a rebuild run. The API records which 
 
 `percent` is the weights of the `done` and `skipped` steps plus, for a started step, weight times `done`/`total`, rounded down (`buildPercent`). It is 100 only when the build is `completed`. The value index is not a step.
 
+![Build card at step 2 of 5 with a percentage and the five steps](../ux/screenshots/web-ontology-build-running-desktop-dark.png)
+
+*A creation in progress on the ontology page (sample data).*
+
 ### How a failure ends
 
 | What failed | Next steps | Ontology | Build |
@@ -1169,6 +1180,10 @@ A verified query may name a query dataset after `FROM` or `JOIN`, by the dataset
 `data_agent_verified_queries.source_key` holds the `sourceKey` only when the tables alone do not tell the source, and every later check uses it. A rebuild disables an active query that is now across sources or whose stored key is no longer valid. One whose source cannot be told stays active, is not checked, and its id is in `build.report.verifiedQueries.notChecked`. With one source every statement runs on it. Routes: [`docs/API.md`](../API.md#verified-queries-da215).
 
 On screen, the add or edit dialog shows a **Connection** choice when the SQL does not tell which connection it reads, or when one is already stored. **Validate** and **Enable** on a stored query ask for it in a "Choose the connection" dialog.
+
+![Verified queries tab with two active queries and one disabled with its error](../ux/screenshots/web-ontology-verified-queries-desktop-dark.png)
+
+*The Verified queries tab (sample data).*
 
 ---
 
@@ -1360,6 +1375,10 @@ The bad plans before were not every run: once statistics had caught up (a warm N
 | `mapped` | Mapped | Everything else | none |
 
 `reasons` lists every reason that applies in the order `several_sources`, `unknown_dataset`, `unknown_field`, `unmapped_members`; `reason` is the first. Value types, calculated concepts (and their relationships) and calculated relationships have status `null`. Without the semantic model the dataset and field checks cannot run and are skipped. A relationship counts as mapped when a link mapping (at any depth) or a referent mapping at the top of an object mapping names it, bare or as `Concept.name`. `GET /concepts/:name` returns `status`, `statusReason`, `statusReasons` and `sources` on the concept and `status` / `statusReason` on every attribute, link, flag and inherited relationship (an inherited one with its owner's mapping).
+
+![Mapping view with concepts coloured by mapping status and a list of unconnected concepts](../ux/screenshots/web-ontology-mapping-desktop-dark.png)
+
+*The Mapping view colours each concept by its derived status (sample data).*
 
 Tests: `mapping-status.spec.ts` (one case per status and reason code, preferred source, calculated, no model, `describeConcept`), `business-projection-plan.spec.ts` (node and edge counts of the three Ossie examples, including the 3-role `Flight.registers_longitude_series` and the 0-role flags, the people loop; referrers; embedding texts) and `business-projection.service.spec.ts` (a refresh of one concept writes it and its referrers only, counted on the Cypher rows; removed names; unchanged text not re-embedded; embedding change folded into the `SET` map; statements pipelined, a failed one fails the refresh; no provider; stale marking and retry; serialised refreshes; the static check that no Cypher writes `Dataset`, `Field` or `Metric`). Opt-in against a live Neo4j (`BUSINESS_NEO4J_URL`): `test/integration/business-projection-neo4j.spec.ts` (BO.18 timings and output equal to the plan) and `test/integration/business-slices-neo4j.spec.ts` (BO.7).
 
@@ -1599,6 +1618,10 @@ The Graph tab of the ontology page (`apps/web/src/pages/OntologyDetailPage.tsx`,
 - The layout (`overviewLayout.ts`, pure, run in a web worker) reserves the drawn size of every concept, so the layout never overlaps concepts. Domain titles and the names drawn over the canvas keep a fixed screen size (at most 60 names, only those that fit). Zoomed out past readable text, a pill or card becomes a block in its domain's colour and its own text is hidden (class `far`), so a name is drawn once: on the block, cut to its width, when the block is at least 48 px wide on screen (`NAME_ON_BOX_MIN`), else as for a dot. A fit never zooms in past 100%.
 - **Narrow canvas** (`isNarrowOverview`, `OverviewLayout.narrow`): on a canvas narrower than tall (a phone), with Names or Attributes and at most 60 concepts (`NARROW_MAX_CONCEPTS`), `domain` and `grid` put one pill or card per row with the blocks stacked (`domain` most connected first, `grid` by name), and `flow` is an outline: each concept on its own row under the one it was reached from, indented 20 px per step (at most 6 steps), concepts without a link below. The view opens on its width, never below readable zoom (`overviewMinFitZoom`), and the rest is panned to; Auto arrange returns there.
 
+![Overview of every concept, grouped by domain, shown as dots](../ux/screenshots/web-ontology-overview-desktop-dark.png)
+
+*The overview of every concept, arranged by domain (sample data).*
+
 On a phone (BO.15) the Graph tab opens on Browse with a "Show graph" action, Domains is a list, the drawer is full screen with scrollable tabs, the YAML editor is read-only with download and editing says "Edit on a larger screen", touch targets are at least 44 px and the page never scrolls sideways. The patterns are in [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md) section 9.2; the walkthrough, with screenshots, is [`ONTOLOGY-EXPERIENCE.md`](../ONTOLOGY-EXPERIENCE.md).
 
 ### Picture download (#537)
@@ -1748,19 +1771,15 @@ async list(
    ↓
 2. Frontend fetches GET /api/ontologies/:id (metadata)
    ↓
-3. Frontend fetches GET /api/ontologies/:id/graph (graph data)
+3. The Graph tab opens on the Business view, which reads the business slices
    ↓
-4. NeoOntologyService queries Neo4j:
-   MATCH (d:Dataset {ontologyId: $id})
-   OPTIONAL MATCH (d)-[:HAS_FIELD]->(f:Field)
-   OPTIONAL MATCH (d)-[r:RELATES_TO]->(d2:Dataset {ontologyId: $id})
-   RETURN d, f, r, d2
+4. Physical view: GET /api/ontologies/:id/graph/overview, then GET .../graph
+   (the whole graph) only when the ontology is not large; otherwise datasets
+   are loaded one by one (GET .../graph/datasets/:name)
    ↓
-5. Transform Cypher results to graph format (nodes + edges)
+5. Frontend renders with Cytoscape (cards, layered layout)
    ↓
-6. Frontend renders graph with Cytoscape (cards, layered layout)
-   ↓
-7. User clicks node → NodeInspector displays YAML from node.yaml property
+6. User clicks node → NodeInspector displays YAML from node.yaml property
 ```
 
 ### Deleting an Ontology
@@ -1789,18 +1808,17 @@ File: `apps/web/src/pages/OntologiesPage.tsx`
 **Purpose:** Main list page for ontologies
 
 **Key Features:**
-- Table with columns: Name, Semantic Model, Status, Datasets, Fields, Relationships, Actions
+- Table with columns: Name, Semantic Model, Status, Nodes, Relationships, Available in the Data Agent, Created, Actions (cards on a phone)
 - Search by name/description
-- Filter by status (All, Creating, Ready, Failed, Deleting)
-- Filter by semantic model
+- Filter by status (Creating, Ready, Failed, Deleting)
 - Pagination
-- Status chips:
-  - Creating (blue, with spinner)
-  - Ready (green)
-  - Failed (red)
+- Status:
+  - Creating, with the build's progress
+  - Ready
+  - Failed
   - Deleting (with percentage, bar and step) and Deletion stopped
 - Action buttons: View, Delete (the confirmation shows what goes and what stays)
-- "Create Ontology" button (permission-aware)
+- "New ontology" button (permission-aware)
 
 **State Management:**
 ```typescript
@@ -1850,7 +1868,7 @@ const [formData, setFormData] = useState({
 
 File: `apps/web/src/pages/OntologyDetailPage.tsx`
 
-**Purpose:** Main visualization page with graph and node inspector
+**Purpose:** Main page of one ontology. Tabs: Graph, Glossary, Verified queries, Review (`ontologies:write`) and Doctor (`ontologies:read`; see [ONTOLOGY-DOCTOR.md](ONTOLOGY-DOCTOR.md)). The layout below is the Physical view of the Graph tab.
 
 **Layout:**
 ```
@@ -1893,6 +1911,10 @@ File: `apps/web/src/components/ontologies/OntologyGraph.tsx` (props: `graph`, `o
 | `graphLabel.ts` | Pure card text fitting: word wrap and clamp lines to a pixel width, size the card (`fitCardText`) |
 | `graphLayout.ts` | `runSchemaLayout(cy, aspect)`: dagre (`TB`, nodeSep 36, rankSep 90, edgeSep 14) per connected component, then shelf-packing of the components (`packComponents`, pure) into rows that follow the canvas aspect |
 
+![Physical view with dataset cards, metric cards, joins and a legend](../ux/screenshots/web-ontology-physical-desktop-dark.png)
+
+*The Physical view of the Graph tab (sample data).*
+
 **Behaviour:**
 - Datasets: rounded cards, `primary.main` border. Metrics: cut-corner cards, `secondary.main` border. Fields (with `showFields`): small cards, `divider` border.
 - Joins (`RELATES_TO`): solid arrows; metric uses (`USES`): dashed arrows; `HAS_FIELD`: thin lines.
@@ -1912,22 +1934,9 @@ File: `apps/web/src/components/ontologies/NodeInspector.tsx`
 **Key Features:**
 - Node name as header
 - Node type badge (Dataset / Field)
-- Syntax-highlighted YAML display (react-syntax-highlighter)
-- Copy YAML button
-- Download YAML button
+- Read-only YAML display with line numbers (CodeMirror)
 - Close button
 - Empty state when no node selected
-
-**Example:**
-```tsx
-<SyntaxHighlighter
-  language="yaml"
-  style={docco}
-  showLineNumbers
->
-  {selectedNode.yaml}
-</SyntaxHighlighter>
-```
 
 ---
 
@@ -1949,12 +1958,12 @@ const [error, setError] = useState<string | null>(null);
 
 **Methods:**
 ```typescript
-fetchOntologies({ page?, pageSize?, search?, status?, semanticModelId? })
-getOntologyById(id: string)
+fetchOntologies(params?, { silent? })
 createOntology(data: CreateOntologyPayload)
-deleteOntology(id: string)
-getOntologyGraph(id: string) → GraphData
+replaceOntology(updated: Ontology)
 ```
+
+Deletion goes through `apps/web/src/hooks/useDeleteOntology.tsx`.
 
 **Auto-Refresh** (`apps/web/src/hooks/useOntologyBuildPolling.ts`):
 - After create, the dialog closes and the ontology is listed as "creating"
@@ -1976,22 +1985,9 @@ File: `apps/web/src/App.tsx`
 <Route path="/ontologies/:id" element={<OntologyDetailPage />} />
 ```
 
-**Sidebar Entry:**
+**Navigation Entry:**
 
-File: `apps/web/src/components/navigation/Sidebar.tsx`
-
-```tsx
-import BubbleChartIcon from '@mui/icons-material/BubbleChart';
-
-<RequirePermission permission="ontologies:read">
-  <ListItem button component={Link} to="/ontologies">
-    <ListItemIcon>
-      <BubbleChartIcon />
-    </ListItemIcon>
-    <ListItemText primary="Ontologies" />
-  </ListItem>
-</RequirePermission>
-```
+The `ontologies` row of the `NAVIGATION` table in `apps/web/src/components/shell/navigation.ts` (permission `ontologies:read`, group `build`).
 
 ---
 
@@ -2034,7 +2030,7 @@ apps/api/
 │   │       └── ontology-query.dto.ts           # List query validation (Zod)
 │   └── neo-graph/
 │       ├── neo-graph.module.ts                 # Global module for Neo4j driver
-│       └── neo-graph.config.ts                 # Driver configuration
+│       └── neo-graph.service.ts                # Driver and queries
 └── test/
     ├── ontologies.integration.spec.ts          # Integration tests
     └── fixtures/
@@ -2049,7 +2045,7 @@ apps/web/
     ├── components/
     │   └── ontologies/
     │       ├── CreateOntologyDialog.tsx        # Creation modal
-    │       ├── OntologyGraph.tsx               # React Flow graph component
+    │       ├── OntologyGraph.tsx               # Cytoscape graph component
     │       └── NodeInspector.tsx               # YAML detail panel
     ├── hooks/
     │   └── useOntologies.ts                    # State + API integration
@@ -2074,12 +2070,12 @@ apps/api/
     └── app.module.ts                           # Imported OntologiesModule, NeoGraphModule
 
 apps/web/
-├── package.json                                # Added: react-flow-renderer, @xyflow/react
+├── package.json                                # Added: cytoscape, cytoscape-dagre
 └── src/
     ├── App.tsx                                 # Added routes: /ontologies, /ontologies/:id
     └── components/
-        └── navigation/
-            └── Sidebar.tsx                     # Added sidebar entry with BubbleChartIcon
+        └── shell/
+            └── navigation.ts                   # Ontologies destination
 ```
 
 ---
@@ -2102,8 +2098,6 @@ File: `apps/api/test/ontologies.integration.spec.ts`
 - ✅ Returns all ontologies (system-level, no ownership filter)
 - ✅ Search by name/description
 - ✅ Filter by status
-- ✅ Filter by semanticModelId
-- ✅ Sort by name, status, createdAt, datasetCount
 
 **GET /api/ontologies/:id**
 - ✅ 401 if not authenticated
@@ -2185,55 +2179,25 @@ cd apps/web && npm test -- OntologiesPage
 
 ### Environment Variables
 
-Required in `infra/compose/.env`:
+Set in `infra/compose/.env` (defaults shown in `.env.example`):
 
 ```bash
 # Neo4j Configuration
-NEO4J_URI=bolt://localhost:7687
+NEO4J_HOST=neo4j
+NEO4J_PORT=7687
 NEO4J_USER=neo4j
-NEO4J_PASSWORD=your-secure-password
-
-# Health check timeout
-NEO4J_HEALTH_TIMEOUT=5000  # milliseconds
+NEO4J_PASSWORD=changeme123
 ```
 
 **Validation:**
-- Neo4j connection required for ontology features
-- Application startup performs Neo4j health check
-- Other features (semantic models, connections) work without Neo4j
+- Neo4j is required for ontology features
+- The API health endpoints check Neo4j
 
 ---
 
 ### Docker Compose
 
-Add Neo4j service to `infra/compose/base.compose.yml`:
-
-```yaml
-services:
-  neo4j:
-    image: neo4j:5.15
-    container_name: knecta-neo4j
-    environment:
-      NEO4J_AUTH: ${NEO4J_USER}/${NEO4J_PASSWORD}
-      NEO4J_dbms_security_procedures_unrestricted: apoc.*
-      NEO4J_dbms_security_procedures_allowlist: apoc.*
-    ports:
-      - "7474:7474"  # HTTP (Browser UI)
-      - "7687:7687"  # Bolt
-    volumes:
-      - neo4j-data:/data
-      - neo4j-logs:/logs
-    healthcheck:
-      test: ["CMD", "cypher-shell", "-u", "${NEO4J_USER}", "-p", "${NEO4J_PASSWORD}", "RETURN 1"]
-      interval: 15s
-      timeout: 20s   # cypher-shell starts a JVM: ~5s on a small VPS
-      retries: 10
-      start_period: 60s
-
-volumes:
-  neo4j-data:
-  neo4j-logs:
-```
+`infra/compose/base.compose.yml` defines the `neo4j` service (image `neo4j:5-community`, `NEO4J_AUTH` from `NEO4J_USER` and `NEO4J_PASSWORD`, volume `neo4j-data`, a `cypher-shell` health check); `dev.compose.yml` and `prod.compose.yml` adjust it.
 
 ---
 
@@ -2244,8 +2208,9 @@ Added to `apps/api/package.json`:
 ```json
 {
   "dependencies": {
-    "neo4j-driver": "^5.15.0",
-    "js-yaml": "^4.1.0"
+    "neo4j-driver": "^6.0.1",
+    "js-yaml": "^4.1.1",
+    "n3": "^2.0.1"
   },
   "devDependencies": {
     "@types/js-yaml": "^4.0.9"
@@ -2260,10 +2225,7 @@ Added to `apps/web/package.json`:
   "dependencies": {
     "cytoscape": "^3.35.1",
     "cytoscape-dagre": "^2.5.0",
-    "react-syntax-highlighter": "^15.5.0"
-  },
-  "devDependencies": {
-    "@types/react-syntax-highlighter": "^15.5.11"
+    "@uiw/react-codemirror": "^4.25.4"
   }
 }
 ```
