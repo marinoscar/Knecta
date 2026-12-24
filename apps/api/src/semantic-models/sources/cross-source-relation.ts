@@ -38,8 +38,32 @@ import { analyzeDatasetQuery, datasetRelationSql, prefixedCrossSourcePlan, type 
 import { DatasetQueryNotSupportedError, DatasetQueryRefusedError, datasetQueryDialect, type DatasetRelation } from './dataset-relation';
 import { formatDatasetSource, parseDatasetSource, setSourceKey, type SourceRef } from './dataset-source';
 
-/** Rows read of one table when the caller has no setting: the default of `dataAgent.research.intermediateRowCap`, the cap of a cross-source input (#649). */
+/**
+ * Rows read of one table when no setting can be read: the default of
+ * `dataAgent.research.intermediateRowCap`, the cap of a cross-source input
+ * (#649). The one place this number is written outside the settings schema.
+ */
 export const DEFAULT_CROSS_SOURCE_ROW_CAP = 10_000;
+
+/**
+ * The most rows one table of a query over several sources may have: what the
+ * caller gives, else the setting `dataAgent.research.intermediateRowCap` as
+ * the discovery service reads it, else the default. Every reader (the test,
+ * the checks, proofs, dry runs, drift, the profile, the value index, the
+ * Ontology Doctor, the Data Agent) gets its number here, so one setting
+ * applies everywhere.
+ */
+export async function resolveCrossSourceRowCap(discovery: Pick<CrossSourceDiscovery, 'crossSourceRowCap'> | null | undefined, explicit?: number): Promise<number> {
+  let cap = explicit;
+  if (cap === undefined && typeof discovery?.crossSourceRowCap === 'function') {
+    try {
+      cap = await discovery.crossSourceRowCap();
+    } catch {
+      cap = undefined;
+    }
+  }
+  return Math.max(1, Math.floor(typeof cap === 'number' && Number.isFinite(cap) ? cap : DEFAULT_CROSS_SOURCE_ROW_CAP));
+}
 
 /** A source of the model with its engine. */
 export interface CrossSource extends SourceRef {
@@ -51,6 +75,8 @@ export interface CrossSource extends SourceRef {
 export interface CrossSourceDiscovery {
   openReadOnlySession(connectionId: string, databaseName: string | undefined, options: SessionOptions): Promise<WarehouseSession>;
   listColumns(connectionId: string, database: string, schema: string, table: string): Promise<{ data: Pick<ColumnInfo, 'name' | 'dataType'>[] }>;
+  /** The setting `dataAgent.research.intermediateRowCap`; a caller that passes no `rowCap` gets this. */
+  crossSourceRowCap?(): Promise<number>;
 }
 
 export type CrossSourceRefusal = 'not_a_query' | 'not_cross_source' | 'source_unresolved' | 'engine_not_supported' | 'query_not_read_only' | 'query_table_not_in_model';
@@ -233,7 +259,7 @@ export type CrossSourceEngine = TableSession & { queryCapped(sql: string, limit:
 export interface CrossSourceOptions {
   /** Time limit of each statement: on a connection and in DuckDB. */
   statementTimeoutMs: number;
-  /** Rows a table may have (`dataAgent.research.intermediateRowCap`). */
+  /** Rows a table may have; absent, the setting `dataAgent.research.intermediateRowCap` (`resolveCrossSourceRowCap`). */
   rowCap?: number;
   /** `none`: a dry run, no row is read from any table. Default `all`. */
   rows?: 'all' | 'none';
@@ -371,7 +397,7 @@ export async function withCrossSourceTables<T>(
   options: CrossSourceOptions,
   work: (session: CrossSourceStatements) => Promise<T>,
 ): Promise<T> {
-  const rowCap = Math.max(1, Math.floor(options.rowCap ?? DEFAULT_CROSS_SOURCE_ROW_CAP));
+  const rowCap = await resolveCrossSourceRowCap(discovery, options.rowCap);
   const rows = options.rows ?? 'all';
   const sessions = new Map<string, WarehouseSession>();
   const inputs: CrossSourceInputRead[] = [];

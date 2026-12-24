@@ -46,7 +46,7 @@ import { thrownStatementErrorPlace, type StatementErrorPlace } from '../../conne
 import { classifyWarehouseError, type WarehouseFailure } from '../../connections/drivers/warehouse-error';
 import { dryRunErrorKind } from '../agent/metrics/dry-run-error-kind';
 import {
-  DEFAULT_CROSS_SOURCE_ROW_CAP,
+  resolveCrossSourceRowCap,
   isCrossSourceError,
   prefixedCrossSource,
   prepareCrossSourceRelation,
@@ -205,7 +205,7 @@ function reducedError(error: unknown, expanded: Sent, written: string): unknown 
 
 /** How a statement over datasets of several sources is run. */
 export interface CrossSourceStatementOptions {
-  /** Rows a table of such a dataset may have (`dataAgent.research.intermediateRowCap`). */
+  /** Rows a table of such a dataset may have; absent, the setting `dataAgent.research.intermediateRowCap`. */
   rowCap?: number;
   /** Time limit of each statement, on a connection and in DuckDB. */
   statementTimeoutMs?: number;
@@ -270,7 +270,7 @@ async function inEngine<R>(
 ): Promise<{ value: R; inputsMs: number; joinMs: number }> {
   // The shared validator before any connection, as on every path; its error is ours and names no text
   validateReadOnly(expanded.sql, { dialect: 'duckdb' });
-  const rowCap = Math.max(1, Math.floor(options.rowCap ?? DEFAULT_CROSS_SOURCE_ROW_CAP));
+  const rowCap = await resolveCrossSourceRowCap(target as unknown as CrossSourceDiscovery, options.rowCap);
   const parts: Array<{ dataset: string; prepared: PreparedCrossSource }> = [];
   for (const part of expanded.engineParts ?? []) {
     const stored = queryDatasets.crossSourceOf(part.dataset);

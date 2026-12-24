@@ -41,8 +41,9 @@ import {
   parseUniquenessRow,
 } from './relationship-proof-sql';
 import { KeyReadRequest, KeyReadResult, buildKeyReadSql, keyReadMaxRows, parseKeyRead } from './key-read-sql';
-import { crossSourceOfRelation, withCrossSourceRelation, type PreparedCrossSource } from '../semantic-models/sources/cross-source-relation';
+import { crossSourceOfRelation, DEFAULT_CROSS_SOURCE_ROW_CAP, withCrossSourceRelation, type PreparedCrossSource } from '../semantic-models/sources/cross-source-relation';
 import { checkedDatasetCte } from '../semantic-models/sources/dataset-relation';
+import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
 import type { ProofRelationRef } from './relationship-proof-sql';
 import type { ProfileDialect } from './table-profile-sql';
 
@@ -83,6 +84,8 @@ const ONE_RELATION = 'knecta_rows';
 
 /** Time limit of a statement over a query dataset of several sources (#676): on each connection and in DuckDB. */
 const CROSS_SOURCE_STATEMENT_MS = 60_000;
+/** How long the row cap of a cross-source input is kept before the setting is read again. */
+const CROSS_SOURCE_ROW_CAP_TTL_MS = 30_000;
 
 /**
  * Warehouse timings of one agent statement (DA2.11). `connectMs` is 0 when a
@@ -141,11 +144,33 @@ export class DiscoveryService {
   private readonly logger = new Logger(DiscoveryService.name);
   private encryptionKey: Buffer;
 
+  private rowCapRead: { at: number; value: number } | null = null;
+
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly warehousePool?: WarehouseConnectionPool,
   ) {
     this.encryptionKey = getEncryptionKey();
+  }
+
+  /**
+   * #676: the most rows one table of a query over several sources may have,
+   * the setting `dataAgent.research.intermediateRowCap`. Read here so that
+   * every reader of such a dataset holds the same number without passing it
+   * along; kept for half a minute, and the default when it cannot be read.
+   */
+  async crossSourceRowCap(): Promise<number> {
+    const now = Date.now();
+    if (this.rowCapRead && now - this.rowCapRead.at < CROSS_SOURCE_ROW_CAP_TTL_MS) return this.rowCapRead.value;
+    let value = DEFAULT_CROSS_SOURCE_ROW_CAP;
+    try {
+      const row = await this.prisma.systemSettings.findUnique({ where: { key: 'global' }, select: { value: true } });
+      value = resolveDataAgentSettings((row?.value as { dataAgent?: unknown } | null | undefined)?.dataAgent as never).research.intermediateRowCap;
+    } catch {
+      value = DEFAULT_CROSS_SOURCE_ROW_CAP;
+    }
+    this.rowCapRead = { at: now, value };
+    return value;
   }
 
   /**

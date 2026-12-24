@@ -5,6 +5,8 @@
  * is the real engine.
  */
 import {
+  DEFAULT_CROSS_SOURCE_ROW_CAP,
+  resolveCrossSourceRowCap,
   columnsToRead,
   duckdbTypeOfColumn,
   inputStatement,
@@ -395,6 +397,108 @@ describe('withCrossSourceRelation', () => {
     expect(out.dialect).toBe('duckdb');
     expect(out.columns.map((c) => c.name)).toEqual(['id', 'amount', 'NAME']);
     expect(out.inputs).toHaveLength(2);
+  });
+
+  describe('the options of `withDatasetRelation` on this path', () => {
+    const stored = () => prepareDatasetRelation(dataset(sql), SOURCES, { crossSource: true }) as any;
+
+    it('`sampleRows` reads the rows of the dataset in DuckDB, tells how many and returns none', async () => {
+      const d = discovery();
+      const counted = await withDatasetRelation(d as any, stored(), { statementTimeoutMs: 10_000 }, (s) => s.sampleRows(2));
+      expect(counted).toBe(2);
+      // No more than there are
+      expect(await withDatasetRelation(discovery() as any, stored(), { statementTimeoutMs: 10_000 }, (s) => s.sampleRows(50))).toBe(3);
+      // The sample is taken of the join, not sent to a connection: each got its one table statement
+      expect(d.sent).toHaveLength(2);
+    });
+
+    it('`sampleRows` rejects with what only rows raise', async () => {
+      const failing = prepareDatasetRelation(dataset('SELECT o.id, 1 / (o.id - o.id) AS broken FROM shop.public.orders o JOIN crm_eu.sales.customers c ON c.id = o.customer_id'), SOURCES, { crossSource: true }) as any;
+      // DuckDB gives NULL for a division by zero; a value that does not cast is an error of the rows
+      const casts = prepareDatasetRelation(dataset("SELECT o.id, CAST(c.name AS INTEGER) AS broken FROM shop.public.orders o JOIN crm_eu.sales.customers c ON c.id = o.customer_id"), SOURCES, { crossSource: true }) as any;
+      expect(await withDatasetRelation(discovery() as any, failing, { statementTimeoutMs: 10_000 }, (s) => s.sampleRows(5))).toBe(3);
+      const failure: any = await withDatasetRelation(discovery() as any, casts, { statementTimeoutMs: 10_000 }, (s) => s.sampleRows(5)).catch((e: any) => e);
+      expect(isCrossSourceError(failure) || failure instanceof Error).toBe(true);
+      expect(relationFailureCode(failure, false)).toBe('query_fails');
+      // With no row read, the same query is not judged by its rows
+      expect((await withDatasetRelation(discovery() as any, casts, { statementTimeoutMs: 10_000, rows: 'none' }, (s) => s.columns())).map((c) => c.name)).toEqual(['id', 'broken']);
+    });
+
+    it('`onOpened` is called once a connection has answered, and never when the first cannot be reached', async () => {
+      const onOpened = jest.fn();
+      await withDatasetRelation(discovery() as any, stored(), { statementTimeoutMs: 10_000, rows: 'none', onOpened }, (s) => s.columns());
+      expect(onOpened).toHaveBeenCalled();
+
+      const down = discovery();
+      down.listColumns.mockRejectedValueOnce(Object.assign(new Error('connect ECONNREFUSED 10.0.0.1:5432'), { code: 'ECONNREFUSED' }));
+      const never = jest.fn();
+      const failure: any = await withDatasetRelation(down as any, stored(), { statementTimeoutMs: 10_000, rows: 'none', onOpened: never }, jest.fn()).catch((e: any) => e);
+      expect(never).not.toHaveBeenCalled();
+      // The failure has its own code and its table, whether or not the caller saw a session open
+      expect(relationFailureCode(failure, true)).toBe(relationFailureCode(failure, false));
+      expect(relationFailureCode(failure, true)).not.toMatch(/^query_/);
+      expect(relationFailureInput(failure)).toEqual({ sourceKey: 'shop', table: 'public.orders' });
+      expect(String(failure.message)).not.toContain('10.0.0.1');
+      expect(down.openReadOnlySession).not.toHaveBeenCalled();
+    });
+
+    it('`onOpened` was called when the second connection fails: the first had answered', async () => {
+      const d = discovery();
+      d.listColumns.mockImplementation(async (connectionId: string, _db: string, _schema: string, table: string) => {
+        if (connectionId === 'c-crm') throw Object.assign(new Error('boom'), { code: 'ECONNRESET' });
+        return { data: CATALOG[`${connectionId}:${table}`] ?? [] };
+      });
+      const onOpened = jest.fn();
+      const failure: any = await withDatasetRelation(d as any, stored(), { statementTimeoutMs: 10_000, onOpened }, jest.fn()).catch((e: any) => e);
+      expect(onOpened).toHaveBeenCalled();
+      expect(relationFailureInput(failure)).toMatchObject({ sourceKey: 'crm-eu' });
+      expect(relationFailureCode(failure, false)).not.toMatch(/^query_/);
+      // Every session that was opened is closed
+      expect(d.close).toHaveBeenCalledTimes(d.openReadOnlySession.mock.calls.length);
+    });
+
+    it('`deadlineAt`: a statement gets no more time than is left, and none left is `timeout` with no session opened', async () => {
+      const d = discovery();
+      await withDatasetRelation(d as any, stored(), { statementTimeoutMs: 60_000, rows: 'none', deadlineAt: Date.now() + 5_000 }, (s) => s.columns());
+      for (const call of d.openReadOnlySession.mock.calls as any[]) {
+        expect(call[2].statementTimeoutMs).toBeLessThanOrEqual(5_000);
+        expect(call[2].statementTimeoutMs).toBeGreaterThan(0);
+      }
+
+      const late = discovery();
+      const work = jest.fn();
+      const failure: any = await withDatasetRelation(late as any, stored(), { statementTimeoutMs: 60_000, rows: 'none', deadlineAt: Date.now() - 1 }, work).catch((e: any) => e);
+      expect(relationFailureCode(failure, false)).toBe('timeout');
+      expect(late.openReadOnlySession).not.toHaveBeenCalled();
+      expect(work).not.toHaveBeenCalled();
+    });
+
+    it('`rowCap` is the most rows a table may have: one over it is `input_too_large`, whatever the caller then asks', async () => {
+      const work = jest.fn();
+      const failure: any = await withDatasetRelation(discovery() as any, stored(), { statementTimeoutMs: 10_000, rowCap: 2 }, work).catch((e: any) => e);
+      expect(relationFailureCode(failure, false)).toBe('input_too_large');
+      expect(relationFailureInput(failure)).toEqual({ sourceKey: 'shop', table: 'public.orders' });
+      expect(work).not.toHaveBeenCalled();
+    });
+
+    it('with no `rowCap`, the cap is the setting the discovery service reads; a caller\'s own number wins', async () => {
+      const capped = Object.assign(discovery(), { crossSourceRowCap: jest.fn(async () => 2) });
+      const failure: any = await withDatasetRelation(capped as any, stored(), { statementTimeoutMs: 10_000 }, jest.fn()).catch((e: any) => e);
+      expect(relationFailureCode(failure, false)).toBe('input_too_large');
+      expect(capped.sent[0].maxRows).toBe(2);
+
+      const own = Object.assign(discovery(), { crossSourceRowCap: jest.fn(async () => 2) });
+      expect(await withDatasetRelation(own as any, stored(), { statementTimeoutMs: 10_000, rowCap: 100 }, (s) => s.sampleRows(10))).toBe(3);
+      expect(own.crossSourceRowCap).not.toHaveBeenCalled();
+    });
+
+    it('the cap falls back to the default when the setting cannot be read', async () => {
+      expect(await resolveCrossSourceRowCap(null)).toBe(DEFAULT_CROSS_SOURCE_ROW_CAP);
+      expect(await resolveCrossSourceRowCap({ crossSourceRowCap: async () => { throw new Error('down'); } })).toBe(DEFAULT_CROSS_SOURCE_ROW_CAP);
+      expect(await resolveCrossSourceRowCap({ crossSourceRowCap: async () => Number.NaN })).toBe(DEFAULT_CROSS_SOURCE_ROW_CAP);
+      expect(await resolveCrossSourceRowCap({ crossSourceRowCap: async () => 500 })).toBe(500);
+      expect(await resolveCrossSourceRowCap({ crossSourceRowCap: async () => 500 }, 0)).toBe(1);
+    });
   });
 });
 
