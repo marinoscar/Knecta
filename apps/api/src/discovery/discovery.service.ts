@@ -30,6 +30,7 @@ import {
   quoteIdent,
 } from './table-profile-sql';
 import {
+  PROOF_STATEMENT_TIMEOUT_MS,
   RelationshipProofRequest,
   RelationshipProofResult,
   buildContainmentSql,
@@ -753,7 +754,8 @@ LIMIT ${limit}`;
     const { params, dbType } = await this.getConnectionParams(connectionId);
     const dialect = profileDialectFor(dbType);
     if (!dialect) throw new ProofNotSupportedError(dbType);
-    const run = (sql: string, maxRows: number) => this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, maxRows);
+    const run = (sql: string, maxRows: number) =>
+      this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, maxRows, { statementTimeoutMs: PROOF_STATEMENT_TIMEOUT_MS });
     // A query dataset is read through its query, as a CTE in front of the statement (#673)
     const one = (of: ProofRelationRef) => {
       const { refs, withClause } = relationRefs(dialect, database, [{ name: ONE_RELATION, of }]);
@@ -813,7 +815,9 @@ LIMIT ${limit}`;
     if (!dialect) throw new ProofNotSupportedError(dbType);
     const { refs, withClause } = relationRefs(dialect, database, [{ name: ONE_RELATION, of: request.table }]);
     const sql = withClause + buildKeyReadSql(dialect, refs[0], request);
-    const result = await this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, keyReadMaxRows(request));
+    const result = await this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, keyReadMaxRows(request), {
+      statementTimeoutMs: PROOF_STATEMENT_TIMEOUT_MS,
+    });
     this.logger.debug?.(`Key read ${request.kind} ran for connection ${connectionId}`);
     return { data: parseKeyRead(request, result.rows) };
   }
@@ -832,10 +836,13 @@ LIMIT ${limit}`;
     return withCrossSourceRelation(this, prepared, { statementTimeoutMs: CROSS_SOURCE_STATEMENT_MS }, (session) => session.query(sql, maxRows));
   }
 
-  /** Profiling SQL built in code: the read-only validator, then the driver's read-only path. */
-  private async runProfileQuery(dbType: string, params: ConnectionParams, sql: string, maxRows: number): Promise<QueryResult> {
+  /**
+   * Profiling and proof SQL built in code: the read-only validator, then the
+   * driver's read-only path. Without `options` the driver's default time limit applies.
+   */
+  private async runProfileQuery(dbType: string, params: ConnectionParams, sql: string, maxRows: number, options?: SessionOptions): Promise<QueryResult> {
     validateReadOnly(sql, { dialect: sqlDialectFor(dbType) });
-    return getDiscoveryDriver(dbType).executeReadOnlyQuery(params, sql, maxRows);
+    return getDiscoveryDriver(dbType).executeReadOnlyQuery(params, sql, maxRows, options);
   }
 
   /**

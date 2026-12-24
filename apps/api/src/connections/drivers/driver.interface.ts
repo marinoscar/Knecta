@@ -226,8 +226,11 @@ export interface DiscoveryDriver extends DatabaseDriver {
    * only by an engine that can answer from its catalog. Read-only catalog query.
    */
   canWriteTables?(params: ConnectionParams, database: string, tables: readonly { schema: string; table: string }[]): Promise<boolean>;
-  /** Opens a session, runs one read-only statement with the row cap, closes the session. */
-  executeReadOnlyQuery(params: ConnectionParams, sql: string, maxRows?: number): Promise<QueryResult>;
+  /**
+   * Opens a session, runs one read-only statement with the row cap, closes the
+   * session. `options` reaches `openSession`; absent, the driver's defaults apply.
+   */
+  executeReadOnlyQuery(params: ConnectionParams, sql: string, maxRows?: number, options?: SessionOptions): Promise<QueryResult>;
   /** Opens a session, dry-runs the statement, closes the session. */
   validateQuery(params: ConnectionParams, sql: string): Promise<QueryValidationResult>;
   /** Opens a reusable read-only session (used by the warehouse connection pool). */

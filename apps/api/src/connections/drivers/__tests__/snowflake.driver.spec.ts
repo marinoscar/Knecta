@@ -87,6 +87,16 @@ beforeEach(() => {
 });
 
 describe('SnowflakeDriver.executeReadOnlyQuery', () => {
+  it('takes a time limit from the caller, 30 seconds without one (#759)', async () => {
+    const driver = new SnowflakeDriver();
+    await driver.executeReadOnlyQuery(params, 'SELECT ID FROM T', 1, { statementTimeoutMs: 60_000 });
+    await driver.executeReadOnlyQuery(params, 'SELECT ID FROM T', 1);
+    expect(executed.map((e) => e.sqlText).filter((sql) => sql.startsWith('ALTER SESSION'))).toEqual([
+      'ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = 60',
+      'ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = 30',
+    ]);
+  });
+
   it('sets the timeout, sends one statement with MULTI_STATEMENT_COUNT = 1 and streams the result', async () => {
     const result = await new SnowflakeDriver().executeReadOnlyQuery(params, 'SELECT ID, NAME FROM T', 2);
     expect(executed.map((e) => e.sqlText)).toEqual([

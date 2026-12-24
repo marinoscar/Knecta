@@ -51,6 +51,7 @@ import { INPUT_TOO_LARGE, INPUT_TYPE_NOT_SUPPORTED } from '../../sources/dataset
 
 export { INPUT_TOO_LARGE, INPUT_TYPE_NOT_SUPPORTED };
 import { engineOfDataset, type RunSource } from '../../sources/run-sources';
+import { PROOF_STATEMENT_TIMEOUT_MS } from '../../../discovery/relationship-proof-sql';
 import type { TableProfile } from '../profile/table-profile';
 import type {
   ContainmentCounts,
@@ -72,8 +73,15 @@ export const MAX_DECOYS = 2;
 export const DENSE_MIN_DENSITY = 0.9;
 /** Largest span (max - min + 1) of a "small" integer range. */
 export const DENSE_MAX_SPAN = 100_000;
-/** Default time limit of one proof statement. */
-export const DEFAULT_PROOF_TIMEOUT_MS = 60_000;
+/** Time for what surrounds a statement: connecting (at most 15 s, Snowflake), session set-up and reading the answer. */
+export const PROOF_CONNECT_ALLOWANCE_MS = 20_000;
+/**
+ * Default time the proof waits for one statement, connecting included. Longer
+ * than the engine's own limit (#759): the engine then stops the statement and
+ * reports it, and this limit only ends a call that never answers. A shorter one
+ * would leave the statement running in the warehouse next to the following ones.
+ */
+export const DEFAULT_PROOF_TIMEOUT_MS = PROOF_STATEMENT_TIMEOUT_MS + PROOF_CONNECT_ALLOWANCE_MS;
 
 export type ProofCheckStatus = 'passed' | 'failed' | 'inconclusive';
 
@@ -263,7 +271,7 @@ class StepFailed extends Error {
   }
 }
 
-/** Runs one statement of a proof, for at most `timeoutMs`. */
+/** Runs one statement of a proof and waits at most `timeoutMs` for it, connecting included. */
 export async function withProofTimeout<T>(timeoutMs: number, run: () => Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   try {
