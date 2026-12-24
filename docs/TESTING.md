@@ -1087,6 +1087,22 @@ The script removes the rows and graph nodes it created, also after a failure or 
 
 It is **not run in CI**: a large size takes many minutes and needs memory and a Neo4j that the CI jobs do not set up. The pure parts (options, generated model, targets, report) are in `scripts/lib/ontology-build-scale.mjs`, tested by `npm run test:scripts`, which CI runs.
 
+### Last measured
+
+Measured on 2026-12-24 on a machine with 4 cores and 16 GB:
+
+- Options `--embedding-delay-ms 300 --extra-checks`, 20 fields per table.
+- Real PostgreSQL and Neo4j (512 MB heap), stub embeddings, Node heap 1024 MB.
+
+| Tables | Create | Rebuild | Delete | Longest block, whole run | Peak heap | Peak process memory | Seed transaction | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| 65 | 7.6 s | 4.0 s | 0.8 s | 137 ms | 225 MB | 376 MB | 0.2 s | all targets met |
+| 500 | 39.2 s | 16.3 s | 6.5 s | 204 ms | 277 MB | 570 MB | 1.2 s | all targets met |
+| 1,000 | 84.8 s | 30.9 s | 13.9 s | 173 ms | 340 MB | 757 MB | 2.5 s | all targets met |
+| 2,000 | 176.7 s | 67.0 s | 27.5 s | 232 ms | 504 MB | 1,062 MB | 5.3 s | all targets met |
+
+These are one run per size. The speed of a real embedding provider changes the time of the embedding steps (`embed_graph`, `embed_concepts`), and so of create and rebuild.
+
 ## Ontology Doctor Tests (epic #565)
 
 The unit specs (`apps/api/src/ontologies/doctor/__tests__/`), the architecture specs (`test/architecture/ontology-doctor*.spec.ts`) and the web specs need no database. The specs on a real database are opt-in and skipped unless `ONTOLOGY_DOCTOR_IT=1`.
