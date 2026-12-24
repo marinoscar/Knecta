@@ -112,7 +112,8 @@ describeDoctorPg('The Doctor schedule on PostgreSQL (OD.13, #581)', () => {
     real.module.get(SchedulerRegistry, { strict: false }).getCronJob('ontology-doctor-schedule').stop();
     const { NeoOntologyService } = require('../src/ontologies/neo-ontology.service');
     Object.assign(real.module.get(NeoOntologyService, { strict: false }), {
-      createGraph: async () => ({ nodeCount: 3, relationshipCount: 1 }),
+      loadGraph: async () => ({ nodeCount: 3, relationshipCount: 1 }),
+      embedGraph: async () => ({ total: 3, stored: 3, failed: 0, noProvider: false, errorCode: null }),
       deleteGraph: async () => undefined,
     });
 

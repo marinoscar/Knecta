@@ -22,6 +22,7 @@ import { BusinessSeedService } from './business/business-seed.service';
 import { BusinessSlicesService } from './business/business-slices.service';
 import { BusinessSearchService } from './business/business-search.service';
 import { DomainSuggestionService } from './business/domain-suggestion.service';
+import { OntologyBuildService } from './build/ontology-build.service';
 import { StarterQuestionsService } from './suggestions/starter-questions.service';
 
 // VerifiedQueriesService is deliberately not exported (DA2.15): only its
@@ -52,6 +53,7 @@ import { StarterQuestionsService } from './suggestions/starter-questions.service
     BusinessSlicesService,
     BusinessSearchService,
     DomainSuggestionService,
+    OntologyBuildService,
   ],
   exports: [
     OntologiesService,
