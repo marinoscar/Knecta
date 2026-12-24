@@ -2980,6 +2980,16 @@ Errors: 409 `LLM_NOT_CONFIGURED` (a model call is needed and no provider is set 
 
 Read slices for screens that must never load the whole layer, served from the Neo4j projection (see [`docs/specs/ONTOLOGY.md`, Slices](specs/ONTOLOGY.md#slices-bo7)). All `GET`, under `/ontologies/:id/business`, `ontologies:read` (a Viewer can read). No response carries an embedding or a full description: concepts carry `summary`, the first 160 characters of the description. `summary`, `overview` and the index `attributes` is cut from are cached per layer version. `status` is `mapped`, `partial`, `conflicting`, `none` or `null` (no status: value types and calculated items); `statusReason` is the reason code or `null`.
 
+**Large layers.** Above the safety limit (100,000 concepts or 250,000 relationships) the slices are cut from part of the layer, entity concepts and links first, and every response also carries `layerTruncated: true` and `layerTotals: { concepts, entityConcepts, relationships }` (both absent otherwise). `/hierarchy` returns a list, so it sends the headers `X-Layer-Truncated: true` and `X-Layer-Totals` (the same object as JSON). The layer counts of `/summary` stay the true ones; other counts, filters and lists cover the loaded part.
+
+**Response size.** Optional fields that say what was left out to stay within 290 KB:
+
+| Field | Response | Meaning |
+|---|---|---|
+| `linksTruncated`, `linkTotal` | `/overview` | Link pairs were left out (every linked concept keeps some); `linkTotal` is the count before the cut. Names are never cut |
+| `attributesTruncated` | neighbourhood | Each concept has only its first attributes; `attributeCount` is the full count |
+| `relationshipsTruncated`, `relationshipTotal` | neighbourhood | Links were left out as well, after the attributes; `relationshipTotal` is the count before the cut |
+
 | Path | Query | Response (`data`) |
 |---|---|---|
 | `/summary` | | `{ concepts, valueTypes, attributes, links, domains: [{ name, concepts, attention: { none, partial, conflicting } }], domainLinks: [{ from, to, count }], status: { mapped, partial, conflicting, none }, notConnected, calculated }`. `concepts`, `domains`, `status` and `notConnected` count entity concepts; `calculated` counts entity and value types. Domains largest first, concepts without one under `"Unassigned"`. `domainLinks`: link relationships between two different domains (`from` < `to`), most first |
@@ -3026,7 +3036,7 @@ Read slices for screens that must never load the whole layer, served from the Ne
 - 400 Bad Request - Invalid query (`pageSize` over 100, `depth` over 3, `limit` over 150, unknown `sort`, `status` or `type`, `calculated`/`connected` not `true` or `false`, `attributes` with no `concept`, more than 100 or a name over 200 characters)
 - 401 Unauthorized - No token
 - 403 Forbidden - Missing `ontologies:read`
-- 404 Not Found - Ontology, concept (neighbourhood) or `parent` (hierarchy) not found
+- 404 Not Found - Ontology, concept (neighbourhood) or `parent` (hierarchy) not found; above the safety limit, a concept that was not loaded (the message says so)
 - 503 Service Unavailable - The graph could not be read
 
 ---
