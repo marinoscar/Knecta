@@ -87,6 +87,33 @@ describe('GlossaryPanel', () => {
     await waitFor(() => expect(onSearch).toHaveBeenCalledWith('Concept 01'));
   }, 20000);
 
+  it('says of how many concepts the list is when the model is above the safety limit (#699)', async () => {
+    // `total` counts the loaded part only; the true size is in `layerTotals`.
+    vi.mocked(listConcepts).mockImplementation(async (_id, query) => ({
+      items: query.q ? rows.slice(0, 1) : rows,
+      total: query.q ? 1 : 100000,
+      page: 1,
+      pageSize: 100,
+      totalPages: 1,
+      layerTruncated: true,
+      layerTotals: { concepts: 142000, entityConcepts: 2000, relationships: 80000 },
+    }));
+    const { rerender } = render(<GlossaryPanel ontologyId="o1" ontologyName="Upstream" q="" onSearch={vi.fn()} />);
+    expect(await screen.findByText('100,000 of 142,000 concepts')).toBeInTheDocument();
+    expect(screen.getAllByTestId('layer-notice')).toHaveLength(1);
+    expect(screen.getByTestId('layer-notice')).toHaveTextContent('It has 142,000 concepts');
+    // A search counts its matches in the loaded part: no "of".
+    rerender(<GlossaryPanel ontologyId="o1" ontologyName="Upstream" q="well" onSearch={vi.fn()} />);
+    expect(await screen.findByText('1 concept')).toBeInTheDocument();
+    expect(screen.getByTestId('layer-notice')).toBeInTheDocument();
+  });
+
+  it('shows no notice when the whole model is loaded', async () => {
+    render(<GlossaryPanel ontologyId="o1" ontologyName="Upstream" q="" onSearch={vi.fn()} />);
+    expect(await screen.findByText('4 concepts')).toBeInTheDocument();
+    expect(screen.queryByTestId('layer-notice')).not.toBeInTheDocument();
+  });
+
   it('shows an empty state when nothing matches', async () => {
     render(<GlossaryPanel ontologyId="o1" ontologyName="Upstream" q="zzz" onSearch={vi.fn()} />);
     expect(await screen.findByText('No concept matches')).toBeInTheDocument();

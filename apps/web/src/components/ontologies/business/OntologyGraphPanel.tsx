@@ -25,6 +25,9 @@
  * (`UnmappedConceptsNotice`). After it maps a concept the same slices are read
  * again. Not shown in full screen.
  *
+ * The same place says when the model is above the API's safety limit or links
+ * of the view were left out (`LayerNotice`, #699).
+ *
  * On a phone (below `sm`, BO.15) the tab opens on Browse, the list, with a
  * "Show graph" action; Domains is a list of domains; the drawer covers the
  * screen and its editors are read-only.
@@ -77,6 +80,7 @@ import { attachKpis } from './businessGraphModel';
 import { ConceptDrawer } from './ConceptDrawer';
 import { mappingDocumentName, parseConceptTab, type ConceptTab } from './conceptDetailModel';
 import { download, type DownloadChoice } from './downloads';
+import { LayerNotice, neighbourhoodLinksCut, overviewLinksCut } from './LayerNotice';
 import { GraphFullscreenFrame } from './GraphFullscreenFrame';
 import { useGraphFullscreenContext } from './graphFullscreen';
 import { UnmappedConceptsNotice } from './UnmappedConceptsNotice';
@@ -636,13 +640,17 @@ function GraphPanelBody({
   // Concepts without a mapping (#508): the notice sits above the view, which keeps the rest of the height.
   // The frame is the same with and without a notice, so the view below never remounts.
   const unmapped = canWrite && !fullscreen ? (summary?.status.none ?? 0) : 0;
+  // Every slice says whether the layer was cut (#699): the one on screen, or another until it is here.
+  const slice = (entry === 'explore' ? hood : entry === 'overview' ? overview : null) ?? summary ?? hood ?? overview;
+  const linksCut = entry === 'explore' ? neighbourhoodLinksCut(hood) : entry === 'overview' ? overviewLinksCut(overview) : null;
   const frame = (content: ReactNode) => (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <Box
         ref={setNoticeSlot}
         data-testid="graph-notice-slot"
-        sx={{ flex: 'none', display: fullscreen ? 'none' : 'block', '&:not(:empty)': { px: { xs: 1, sm: 1.5 }, pt: { xs: 1, sm: 1.5 } } }}
+        sx={{ flex: 'none', display: fullscreen ? 'none' : 'block', '&:not(:empty)': { px: { xs: 1, sm: 1.5 }, pt: { xs: 1, sm: 1.5 } }, '& > * + *': { mt: 1 } }}
       >
+        <LayerNotice slice={slice} linksCut={linksCut} />
         {canWrite && <UnmappedConceptsNotice ontologyId={ontologyId} unmapped={unmapped} onMapped={handleMapped} />}
       </Box>
       <Box sx={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>
