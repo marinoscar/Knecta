@@ -18,8 +18,10 @@ import {
 } from '@mui/icons-material';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
-import type { Evidence, EvidenceCheckOutcome, SharedEvidence } from '../../types';
+import type { Evidence, EvidenceCheckOutcome, SharedEvidence, StepCombineOutcome } from '../../types';
 import { VERIFICATION_STATUS_DISPLAY } from './verificationStatus';
+import { JOINED_IN_KNECTA, evidenceSourceKeys, matchText } from './answerSources';
+import { useConnectionName } from './ConnectionNames';
 
 /** The evidence of a message: the owner's (`Evidence`) or the share view's (`SharedEvidence`, no ids, timings or names). */
 export type ReceiptEvidence = Evidence | SharedEvidence;
@@ -135,6 +137,8 @@ interface EvidenceReceiptProps {
   evidence?: ReceiptEvidence | null;
   /** Header text; the answer card (DA4.21) shows the receipt as "Details" under "How I read your question". */
   title?: string;
+  /** How the answer's steps joined several connections in memory (#649). */
+  combines?: readonly StepCombineOutcome[];
 }
 
 /**
@@ -142,8 +146,9 @@ interface EvidenceReceiptProps {
  * built in code by the API (`metadata.evidence`, DA4.4). Closed by default;
  * every part with nothing to show is left out. Renders nothing without evidence.
  */
-export function EvidenceReceipt({ evidence, title = 'How this was answered' }: EvidenceReceiptProps) {
+export function EvidenceReceipt({ evidence, title = 'How this was answered', combines = [] }: EvidenceReceiptProps) {
   const [open, setOpen] = useState(false);
+  const connectionName = useConnectionName();
   if (!evidence) return null;
 
   const concepts = (evidence.concepts ?? []).filter((c) => c.definition || (c.rulesApplied ?? []).length > 0);
@@ -156,6 +161,13 @@ export function EvidenceReceipt({ evidence, title = 'How this was answered' }: E
   const checks = evidence.checks ?? [];
   const queries = (evidence.queries ?? []).filter((q) => q.sql);
   const verified = evidence.verifiedQuery;
+  const namesSources = evidenceSourceKeys(evidence).length > 0;
+  const links = combines.flatMap((c) => c.links);
+  const matchOf = (j: { relationship?: string; from: string; to: string }) =>
+    links.find((l) => l.relationship === j.relationship && l.from === j.from && l.to === j.to);
+  /** Where a statement ran, when the model has several connections: its connection, or Knecta for the join of their results. */
+  const ranOn = (q: (typeof queries)[number]) =>
+    q.sourceKey ? `${connectionName(q.sourceKey)} · ` : namesSources && q.engine === 'duckdb' ? `${JOINED_IN_KNECTA} · ` : '';
   const declared = evidence.source === 'declared';
 
   const verifiedBy = verified && 'verifiedBy' in verified ? verified.verifiedBy : null;
@@ -282,6 +294,11 @@ export function EvidenceReceipt({ evidence, title = 'How this was answered' }: E
                       {' '}on <Box component="span" sx={mono}>{j.on}</Box>
                     </>
                   )}
+                  {matchOf(j) && (
+                    <Typography component="span" variant="body2" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
+                      {JOINED_IN_KNECTA}: {matchText(matchOf(j)!)}
+                    </Typography>
+                  )}
                 </Typography>
               ))}
             </Stack>
@@ -348,7 +365,7 @@ export function EvidenceReceipt({ evidence, title = 'How this was answered' }: E
               <SqlBlock
                 key={i}
                 sql={q.sql}
-                caption={`${q.rowCount.toLocaleString()} ${q.rowCount === 1 ? 'row' : 'rows'}${q.truncated ? ' (truncated)' : ''}`}
+                caption={`${ranOn(q)}${q.rowCount.toLocaleString()} ${q.rowCount === 1 ? 'row' : 'rows'}${q.truncated ? ' (truncated)' : ''}`}
               />
             ))}
           </Part>

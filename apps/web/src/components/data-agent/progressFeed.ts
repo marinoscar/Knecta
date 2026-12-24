@@ -6,6 +6,7 @@
 // ordered log of what the agent did (from the `activity` events of DA5.1 and
 // the phase, step and research events), `current` is what the line names now.
 import type { DataAgentActivityRecord, DataAgentStreamEvent, ResearchBudgetSnapshot } from '../../types';
+import { livePartsOf, type PartRead } from './answerSources';
 
 /**
  * Plain-language step of each phase key. Phases that share a label are one
@@ -270,6 +271,8 @@ export interface ActivityOptions {
   ended?: boolean;
   /** Text of each sub-question by id, for a log rebuilt without `sub_question_start` events. */
   subQuestionText?: Record<string, string>;
+  /** The name of a connection by its source key, in an answer over several (#649). */
+  connectionName?: (key: string) => string;
 }
 
 /** Turns the stored `metadata.activity` of a finished answer back into stream events. */
@@ -444,6 +447,17 @@ function buildActivity(events: DataAgentStreamEvent[], options: ActivityOptions)
   let budget: ResearchBudgetSnapshot | null = null;
   let sqQueries = 0;
   let maxAtMs = 0;
+
+  /** Per lane, the steps that only read an input of another one (#649). */
+  const laneParts = new Map<string, Map<number, PartRead>>();
+  const partsIn = (lane: string) => {
+    let parts = laneParts.get(lane);
+    if (!parts) {
+      parts = livePartsOf(events, lane);
+      laneParts.set(lane, parts);
+    }
+    return parts;
+  };
 
   const laneOf = (e: DataAgentStreamEvent): string => (e.subQuestionId ? String(e.subQuestionId) : '');
   const atOf = (e: DataAgentStreamEvent): number => {
@@ -753,7 +767,21 @@ function buildActivity(events: DataAgentStreamEvent[], options: ActivityOptions)
         if (typeof e.stepId !== 'number') break;
         const lane = laneOf(e);
         const at = atOf(e);
+        const part = partsIn(lane).get(e.stepId);
+        if (part) {
+          const from = part.sourceKey ? (options.connectionName?.(part.sourceKey) ?? part.sourceKey) : 'a connection';
+          add(lane, `step:${lane}:${e.stepId}`, at, `Reading from ${from}`, part.datasets.join(', ') || undefined, 'normal', 'step');
+          break;
+        }
         add(lane, `step:${lane}:${e.stepId}`, at, `Working on step ${e.stepId}`, str(e.description) ?? undefined, 'normal', 'step');
+        break;
+      }
+      case 'tool_start': {
+        // The join of what the parts read; a combine of Deep research has its own `combine_started`
+        if (e.name !== 'combine_findings' || partsIn(laneOf(e)).size === 0) break;
+        const lane = laneOf(e);
+        const at = atOf(e);
+        add(lane, `join:${lane}:${at}`, at, 'Joining the results in Knecta', undefined, 'normal', 'join');
         break;
       }
       case 'step_complete': {
