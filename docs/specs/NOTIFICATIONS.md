@@ -31,7 +31,9 @@ The Notification System provides a unified, extensible framework for delivering 
 
 1. **Semantic Model Generation**: Notify when model generation completes or fails
 2. **Data Agent Analysis**: Notify when analysis completes or encounters errors
-3. **Background Operations**: Any long-running task that benefits from asynchronous completion notification
+3. **First Ontology Ready**: Notify a user who opted in during setup that they can ask their first question
+4. **Ontology Doctor**: Tell administrators about new breaking findings after a scheduled or triggered check-up (backend; see [ONTOLOGY-DOCTOR.md](ONTOLOGY-DOCTOR.md), section 11.3)
+5. **Background Operations**: Any long-running task that benefits from asynchronous completion notification
 
 ### Current Limitations
 
@@ -62,7 +64,8 @@ The notification system uses a symmetric architecture with parallel channel regi
 │  Integration Points:                                             │
 │  - AgentLog: run_complete, run_error                             │
 │  - useDataChat: message_complete, message_error                  │
-│  - HomePage: permission request on mount                         │
+│  - FirstRun (home): permission opt-in                            │
+│  - HomePage, DataAgentPage: first ontology ready                 │
 └──────────────────────────────────────────────────────────────────┘
 
 ┌──────────────────────────────────────────────────────────────────┐
@@ -215,22 +218,18 @@ await notify({
   body: 'Your query has been answered.',
   module: 'data-agent',
   severity: 'success',
-  clickUrl: '/data-agent/chat/123',
+  clickUrl: '/agent/123',
 });
 ```
 
 ### Integration Points
 
-#### 1. HomePage.tsx (Permission Request)
+#### 1. First-run opt-in (Permission Request and "Knecta is ready")
 
-**File**: `apps/web/src/pages/HomePage.tsx`
+The permission is requested only when the user ticks **Notify me in this browser when it is ready** in `apps/web/src/components/home/FirstRun.tsx`, never on page load. When setup then ends while the page is open, `HomePage.tsx` and `DataAgentPage.tsx` send a `Knecta is ready` notification (module `ontologies`).
 
-Currently removed pending UX design. Previously requested browser notification permission on mount.
-
-Future implementation:
-- Display permission status banner
-- Provide "Enable Notifications" button
-- Show permission instructions for denied state
+![Home during first-run setup with the browser notification checkbox under the question box](../ux/screenshots/web-home-first-run-desktop-dark.png)
+*First-run home with the notification opt-in (sample data).*
 
 #### 2. AgentLog.tsx (Semantic Model Generation)
 
@@ -252,10 +251,10 @@ case 'run_complete':
     title: event.semanticModelId ? 'Semantic Model Ready' : 'Model Generation Complete',
     body: event.failedTables?.length
       ? `Generated with ${event.failedTables.length} table(s) skipped.`
-      : 'Successfully generated semantic model.',
+      : `Generated successfully${event.duration ? ` in ${Math.floor(event.duration / 1000)}s` : ''}.`,
     module: 'semantic-models',
-    severity: 'success',
-    clickUrl: event.semanticModelId ? `/semantic-models/${event.semanticModelId}` : undefined,
+    severity: event.failedTables?.length ? 'warning' : 'success',
+    clickUrl: event.semanticModelId ? runReportPathOf(event.semanticModelId) : undefined,
   });
   break;
 
@@ -293,7 +292,7 @@ case 'message_complete':
       body: ((event as any).content || 'Your query has been answered.').slice(0, 120),
       module: 'data-agent',
       severity: 'success',
-      clickUrl: `/data-agent/chat/${chatId}`,
+      clickUrl: chatRef.current ? `/agent/${chatRef.current.id}` : undefined,
     });
   }
   break;
@@ -361,7 +360,7 @@ import { NotificationsService } from './notifications.service';
 export class NotificationsModule {}
 ```
 
-**Integration**: Module is imported wherever notifications are needed. The Ontology Doctor uses it ([ONTOLOGY-DOCTOR.md](ONTOLOGY-DOCTOR.md), section 11.3).
+**Integration**: Module is imported by `AppModule` and wherever notifications are sent. The Ontology Doctor is the only caller today ([ONTOLOGY-DOCTOR.md](ONTOLOGY-DOCTOR.md), section 11.3).
 
 ### NotificationsService
 
@@ -501,7 +500,7 @@ export const systemSettingsSchema = z.object({
 
 **Purpose**: Global channel enablement. If `email.enabled` is `false`, **no user** receives email notifications regardless of user preferences.
 
-**Future Admin UI**: Settings page → "Notifications" tab → toggles for email/SMS with configuration fields (SMTP host, Twilio API key, etc.).
+**Future Admin UI**: an Administration card → toggles for email/SMS with configuration fields (SMTP host, Twilio API key, etc.).
 
 ### UserSettings (User Preferences)
 
@@ -546,7 +545,7 @@ export const userSettingsSchema = z.object({
 
 For a notification to be sent via a channel:
 
-1. **System-Level**: `SystemSettings.notifications[channel].enabled === true` (email/SMS only)
+1. **System-Level**: `SystemSettings.notifications[channel].enabled === true` (email/SMS only; not yet read, since both channels always report disabled)
 2. **User-Level**: `UserSettings.notifications[channel] === true`
 
 **Browser Channel Exception**: Browser notifications are frontend-only and don't respect `SystemSettings`. Admins cannot disable browser notifications system-wide.
@@ -677,27 +676,21 @@ export interface UserSettings {
 
 ### Step 5: Update SystemSettings Merge Logic
 
-**File**: `apps/api/src/settings/settings.service.ts`
+**File**: `apps/api/src/settings/system-settings/system-settings.service.ts`
 
-Find the `getSystemSettings()` method and update the default merge:
+The `PATCH` merge keeps only the `email` and `sms` blocks, so add the new channel there (and to the defaults in `apps/api/src/common/types/settings.types.ts`):
 
 ```typescript
-async getSystemSettings(): Promise<SystemSettings> {
-  const row = await this.prisma.systemSettings.findUnique({
-    where: { id: SYSTEM_SETTINGS_ID },
-  });
-
-  const defaults: SystemSettings = {
-    ui: { allowUserThemeOverride: true },
-    features: {},
-    notifications: {
-      email: { enabled: false },
-      sms: { enabled: false },
-      myChannel: { enabled: false }, // Add this line
-    },
+// Inside the merge of a PATCH
+if (current.notifications || dto.notifications) {
+  const emailConfig = dto.notifications?.email ?? current.notifications?.email;
+  const smsConfig = dto.notifications?.sms ?? current.notifications?.sms;
+  const myChannelConfig = dto.notifications?.myChannel ?? current.notifications?.myChannel; // Add
+  merged.notifications = {
+    ...(emailConfig ? { email: emailConfig } : {}),
+    ...(smsConfig ? { sms: smsConfig } : {}),
+    ...(myChannelConfig ? { myChannel: myChannelConfig } : {}), // Add
   };
-
-  // ... rest of method
 }
 ```
 
@@ -794,20 +787,7 @@ export function NotificationSettings() {
 }
 ```
 
-**Add to Settings Page** (`apps/web/src/pages/admin/SettingsPage.tsx`):
-
-```typescript
-import { NotificationSettings } from '../../components/settings/NotificationSettings';
-
-// Add new tab
-const tabs = [
-  { label: 'UI Settings', value: 'ui' },
-  { label: 'Notifications', value: 'notifications' }, // Add this line
-];
-
-// Add tab panel
-{activeTab === 'notifications' && <NotificationSettings />}
-```
+**Add it to Administration**: add a card in `apps/web/src/config/adminSections.ts`, with its page under `apps/web/src/pages/admin/` and its route (see [UX-DESIGN-SYSTEM.md](../UX-DESIGN-SYSTEM.md), section 7.5).
 
 ### Step 8: Add User Preference UI
 
@@ -849,7 +829,7 @@ export function UserNotificationPreferences() {
 
 ## Example: Adding Slack Notifications
 
-This section demonstrates adding Slack as a notification channel using the Slack Web API.
+This section demonstrates adding Slack as a notification channel using the Slack Web API. The code is illustrative: the current services are `SystemSettingsService` and `UserSettingsService` under `apps/api/src/settings/`, there is no synchronous settings getter, and the admin screen is an Administration card.
 
 ### Backend Implementation
 
@@ -1235,7 +1215,8 @@ This will dispatch to all enabled channels (Console, Slack, etc.).
 **Integration Points**:
 - `apps/web/src/components/semantic-models/AgentLog.tsx` - Semantic model run notifications
 - `apps/web/src/hooks/useDataChat.ts` - Data agent analysis notifications
-- `apps/web/src/pages/HomePage.tsx` - Permission request (currently removed)
+- `apps/web/src/components/home/FirstRun.tsx` - Permission opt-in
+- `apps/web/src/pages/HomePage.tsx`, `DataAgentPage.tsx` - First ontology ready
 
 **Static Assets**:
 - `apps/web/public/icons/semantic-models.svg` - Semantic model notification icon
@@ -1257,7 +1238,8 @@ This will dispatch to all enabled channels (Console, Slack, etc.).
 - `apps/api/src/common/schemas/settings.schema.ts` - Zod schemas for notifications config
 
 **Tests**:
-- `apps/api/src/notifications/__tests__/notifications.service.spec.ts` - Backend service tests (100% coverage)
+- `apps/api/src/notifications/__tests__/notifications.service.spec.ts` - Backend service tests
+- `apps/web/src/__tests__/notifications/`, `apps/web/src/__tests__/contexts/NotificationContext.test.tsx` - Frontend tests
 
 ---
 
@@ -1266,8 +1248,6 @@ This will dispatch to all enabled channels (Console, Slack, etc.).
 ### Backend Tests
 
 **File**: `apps/api/src/notifications/__tests__/notifications.service.spec.ts`
-
-**Coverage**: 322 lines, 13 test suites
 
 **Test Categories**:
 
@@ -1309,42 +1289,16 @@ cd apps/api
 npm test -- notifications.service.spec.ts
 ```
 
-**Coverage**: 100% (statements, branches, functions, lines)
-
 ### Frontend Tests
 
-**Status**: No dedicated notification tests currently.
+- `apps/web/src/__tests__/notifications/BrowserNotificationChannel.test.ts`
+- `apps/web/src/__tests__/notifications/NotificationService.test.ts`
+- `apps/web/src/__tests__/contexts/NotificationContext.test.tsx`
 
-**Future Test Coverage**:
-
-1. **BrowserNotificationChannel**:
-   - `isAvailable()` checks for Notification API
-   - `requestPermission()` calls browser API
-   - `send()` skips when `document.hidden === false`
-   - `send()` creates notification when `document.hidden === true`
-   - Click handler focuses window and navigates
-
-2. **NotificationService**:
-   - Registers channels
-   - Dispatches to all available channels
-   - Isolates channel errors
-   - Returns permission summary
-
-3. **useNotifications Hook**:
-   - Auto-generates notification ID
-   - Auto-generates timestamp
-   - Tracks browser permission state
-   - Requests permission correctly
-
-4. **Integration Tests**:
-   - AgentLog dispatches on `run_complete` and `run_error`
-   - useDataChat dispatches on `message_complete` and `message_error`
-   - HomePage requests permission on mount (when implemented)
-
-**Run Tests** (when implemented):
+**Run Tests**:
 ```bash
 cd apps/web
-npm test -- notification
+npm test -- Notification
 ```
 
 ### Manual Testing
@@ -1366,7 +1320,7 @@ npm test -- notification
 
 **Test Scenario**: Data Agent Analysis Notification
 
-1. Navigate to `/data-agent`
+1. Navigate to `/agent`
 2. Ensure browser notification permission is granted
 3. Create new chat and ask a question
 4. Switch to different browser tab

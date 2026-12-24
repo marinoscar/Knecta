@@ -147,26 +147,25 @@ GRANT SELECT ON DATABASE my_database TO `<service-principal-name>`;
 
 ## Step 4: Configure the Connection in Knecta
 
-1. Navigate to **Connections** in the Knecta sidebar and click **Add Connection**.
+1. Navigate to **Connections** in the Knecta sidebar and click **New connection**.
 2. Select **Databricks** as the database type.
 3. Under **Authentication Method**, select **OAuth M2M (Recommended)**.
 4. Fill in the connection fields:
 
    | Field | Value |
    |---|---|
-   | Hostname | Your workspace hostname (e.g., `adb-1234567890123.12.azuredatabricks.net`) |
+   | Host | Your workspace hostname (e.g., `adb-1234567890123.12.azuredatabricks.net`) |
    | HTTP Path | The SQL Warehouse HTTP path (e.g., `/sql/1.0/warehouses/a1b2c3d4e5f6`) |
    | OAuth Client ID | The Application (client) ID from Step 1 |
    | Client Secret | The secret value from Step 2 |
-   | Catalog | The default catalog (optional, Unity Catalog workspaces) |
-   | Schema | The default schema (optional) |
+   | Database Name | Optional. Knecta connects through the HTTP path, not this name. |
 
    > **Finding the HTTP Path:** In the workspace, go to **SQL Warehouses** → click the warehouse → **Connection Details** tab. The HTTP Path is listed there.
 
-   > **Finding the Hostname:** The workspace hostname is the domain portion of your Databricks workspace URL, without `https://` and without any trailing path. On Windows, you can read it directly from the browser address bar when logged into your workspace. For Azure Databricks, it is also visible in the **Azure Portal** under the Databricks workspace resource on the **Overview** page, labelled **Workspace URL**.
+   > **Finding the Host:** The workspace hostname is the domain portion of your Databricks workspace URL, without `https://` and without any trailing path. On Windows, you can read it directly from the browser address bar when logged into your workspace. For Azure Databricks, it is also visible in the **Azure Portal** under the Databricks workspace resource on the **Overview** page, labelled **Workspace URL**.
 
 5. Click **Test Connection** to verify the credentials are valid. A successful test confirms the service principal can authenticate and reach the warehouse.
-6. Click **Save** to store the connection.
+6. Click **Create** to store the connection.
 
 The Client Secret is encrypted at rest using AES-256-GCM before being stored in the database.
 
@@ -176,7 +175,7 @@ The Client Secret is encrypted at rest using AES-256-GCM before being stored in 
 
 OAuth M2M tokens are managed automatically. You do not need to perform any manual token rotation.
 
-- Knecta fetches a new access token from Databricks before each connection, using the Client ID and Client Secret.
+- The Databricks SQL driver obtains access tokens from Databricks with the Client ID and Client Secret.
 - Databricks access tokens expire after **one hour**.
 - The Client Secret itself does not expire unless you explicitly set an expiry when generating it or revoke it.
 
@@ -184,7 +183,7 @@ To rotate the OAuth secret (e.g., as part of a periodic security rotation):
 
 1. Generate a new secret in **Admin Settings** → **Service Principals** → **Secrets** → **Generate secret**.
 2. Update the connection in Knecta with the new Client Secret value.
-3. Test and save the connection.
+3. Test the connection and click **Save Changes**.
 4. Revoke the old secret in Databricks.
 
 ---

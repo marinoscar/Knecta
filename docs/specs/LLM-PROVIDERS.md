@@ -45,7 +45,7 @@ The LLM Providers feature replaces the env-var-only approach to LLM configuratio
 
 - One record per provider type (`@@unique([type])`). To reconfigure a provider of the same type, update the existing record.
 - Snowflake Cortex and Databricks have no env var fallback; they require a DB record to function.
-- Env var fallback providers (OpenAI, Anthropic, Azure) expose the legacy type string `azure` rather than `azure_openai` in the providers list.
+- `GET /api/llm/providers` lists database providers only; providers configured through env vars are not in it (other callers of `LlmService.getEnabledProviders()` do see them, with the legacy type string `azure`).
 
 ---
 
@@ -226,7 +226,7 @@ const SENSITIVE_FIELDS: Record<ProviderType, string[]> = {
 };
 ```
 
-All six API endpoints (list, create, get, update, delete, test) return masked configs. The decrypted config is only ever passed internally from `LlmProviderService` to `LlmService` for model instantiation.
+Create, get and update return masked configs; list, delete and test return no config. The decrypted config is only ever passed internally from `LlmProviderService` to `LlmService` for model instantiation.
 
 ### Type-Specific Config Validation
 
@@ -428,7 +428,7 @@ Update an existing provider. The `type` field cannot be changed. Config is valid
 }
 ```
 
-If `config` is omitted, the existing encrypted config is preserved. If `config` is provided, the entire config blob is replaced (not merged). In the frontend edit form, password fields left blank by the user are excluded from the submitted config so the backend retains the existing key.
+If `config` is omitted, the existing encrypted config is preserved. If `config` is provided, it is validated against the full per-type schema and replaces the stored blob (it is not merged), so it must carry the API key or token. The edit form leaves a blank password field out of the submitted config: changing another config field without re-entering the key is therefore rejected with 400.
 
 When `isDefault: true`, the update is wrapped in a transaction that clears `isDefault` on all other providers.
 
@@ -459,7 +459,7 @@ Test connectivity for an existing provider by invoking the LLM with a minimal pr
 
 **Permission**: `llm_providers:write`
 
-**Response 200**:
+**Response 201**:
 ```json
 {
   "data": {
@@ -479,7 +479,7 @@ On failure:
 }
 ```
 
-The error message is truncated to 500 characters. The endpoint always returns HTTP 200 regardless of test outcome; the `success` boolean in the response body indicates the test result.
+The error message is truncated to 500 characters. The endpoint returns HTTP 201 regardless of test outcome; the `success` boolean in the response body indicates the test result.
 
 **Error Responses**:
 - `404 Not Found` — provider ID does not exist
@@ -682,7 +682,9 @@ interface AgentProviderConfig {
   temperature?: number;      // 0.0–2.0
   model?: string;            // overrides provider's defaultModel
   reasoningLevel?: string;   // provider-specific (see Provider Integration)
-  phases?: Partial<Record<   // Data Agent only (DA2.9)
+  phases?: Partial<Record<   // per-phase overrides
+    // dataAgent phases; semanticModel has: describe, relationships, metrics,
+    // verifier, repair, domains, suggest, queryDraft
     'router' | 'planner' | 'sql' | 'repair' | 'verifier' | 'explainer' | 'chart' | 'research_scope' | 'research_reflect',
     { model?: string; reasoningLevel?: string; temperature?: number }
   >>;
@@ -754,15 +756,11 @@ The benchmark comparison the issue asks for (DA2.1 harness) was not run in the b
 
 ### Deep Merge Behavior on PATCH
 
-The settings `PATCH` endpoint merges the submitted value into the existing settings at the top level. When saving `agentConfigs`, the frontend must include the full `agentConfigs` object (spreading the existing value and replacing only the changed agent key) to avoid overwriting configurations for other agents.
+The settings `PATCH` endpoint deep-merges `agentConfigs` by agent key and provider key (`system-settings.service.ts`). The web saves one agent's configs at a time (`saveAgentConfig` in `apps/web/src/pages/admin/SystemSettingsFrame.tsx`):
 
 ```typescript
-// SystemSettingsPage.handleAgentConfigSave
 await updateSettings({
-  agentConfigs: {
-    ...settings?.agentConfigs,
-    [agentKey]: providerConfigs,
-  },
+  agentConfigs: { ...settings?.agentConfigs, [agentKey]: configs },
 });
 ```
 
@@ -770,8 +768,8 @@ await updateSettings({
 
 | agentKey | Used By |
 |---|---|
-| `dataAgent` | Data Agent chat pipeline (all six nodes; `phases` sets model and effort per phase) |
-| `semanticModel` | Semantic Model generation agent |
+| `dataAgent` | Data Agent chat pipeline and Deep research (`phases` sets model and effort per phase) |
+| `semanticModel` | Semantic model generation, AI suggestions and drafts (`phases` per step) |
 
 ---
 
@@ -781,7 +779,7 @@ await updateSettings({
 
 **File**: `apps/web/src/components/admin/LlmProviderSettings.tsx`
 
-CRUD management table rendered in the System Settings "LLM Providers" tab. Responsibilities:
+CRUD management table of the LLM providers page. Responsibilities:
 - Displays all providers in a `Table` with columns: Name, Type, Model, Status (enabled chip), Default (star icon), Last Test (success/error icon with tooltip), Actions.
 - "Add Provider" button opens `LlmProviderDialog` in create mode.
 - Edit icon fetches full provider detail via `getLlmProviderById(id)` before opening `LlmProviderDialog` in edit mode (to prefill non-sensitive config fields).
@@ -817,7 +815,7 @@ MUI `Dialog` for creating and editing providers. Responsibilities:
 
 **File**: `apps/web/src/components/admin/AgentConfigSettings.tsx`
 
-Per-agent tuning panel rendered in the System Settings "Agent Configuration" tab. Accepts an `agentKey` prop (`'dataAgent'` or `'semanticModel'`).
+Per-agent tuning panel of the Agent configuration page. Accepts an `agentKey` prop (`'dataAgent'` or `'semanticModel'`).
 
 - Fetches enabled providers from `GET /api/llm/providers` on mount.
 - Renders one `Paper` card per enabled provider showing:
@@ -831,21 +829,14 @@ Per-agent tuning panel rendered in the System Settings "Agent Configuration" tab
 - On save, only configs for currently enabled providers are included (orphaned configs for deleted providers are silently dropped).
 - `PROVIDER_DISPLAY_NAMES` map used for card headings.
 
-### SystemSettingsPage Tab Layout
+### Admin Pages
 
-**File**: `apps/web/src/pages/SystemSettingsPage.tsx`
-
-Five-tab layout in a MUI `Paper`:
-
-| Index | Label | Content |
+| Route | Page | Content |
 |---|---|---|
-| 0 | UI Settings | `UISettings` component |
-| 1 | Feature Flags | `FeatureFlagsList` component |
-| 2 | LLM Providers | `LlmProviderSettings` component |
-| 3 | Agent Configuration | `AgentConfigSettings` for `dataAgent` and `semanticModel` (separated by `Divider`) |
-| 4 | Advanced (JSON) | `SystemSettingsEditor` raw JSON editor |
+| `/admin/settings/llm-providers` | `LlmProvidersPage` | `LlmProviderSettings`; needs `llm_providers:read` and the Admin role |
+| `/admin/settings/agents` | `AgentConfigPage` | `AgentConfigSettings` for `dataAgent` and `semanticModel`, and the live activity, datasets-only guard and diagnostics forms; needs `system_settings:read` |
 
-Access to this page requires `system_settings:read` permission; write operations check `system_settings:write`.
+Both are cards in `apps/web/src/config/adminSections.ts`; saving settings needs `system_settings:write`.
 
 ### Supporting Types
 
@@ -939,6 +930,8 @@ Cache invalidation is synchronous and in-process. In a multi-instance deployment
 | `apps/api/src/llm/llm.service.ts` | DB-first model creation, env var fallback, provider list |
 | `apps/api/src/llm/llm-provider.service.ts` | CRUD, encryption/decryption, caching, config masking |
 | `apps/api/src/llm/llm-providers.controller.ts` | REST endpoints for CRUD + test |
+| `apps/api/src/llm/model-capabilities.ts`, `openai-chat-factory.ts` | OpenAI capability table and client |
+| `apps/api/src/llm/phase-defaults.ts`, `model-windows.ts` | Per-phase effort defaults; context windows |
 | `apps/api/src/llm/pricing.ts` | Price table, `priceOf`, `costOfCall`, `costOfAnswer`, `priceOverrideSchema` (`benchmarks.prices`) |
 | `apps/api/src/llm/types/provider-config.types.ts` | TypeScript interfaces, `PROVIDER_TYPES`, `SENSITIVE_FIELDS`, `DEFAULT_MODELS`, `PROVIDER_DISPLAY_NAMES`, `TYPE_ALIASES` |
 | `apps/api/src/llm/dto/create-llm-provider.dto.ts` | Zod schema + DTO for create, per-type config schemas, `CONFIG_SCHEMAS` map |
@@ -956,7 +949,8 @@ Cache invalidation is synchronous and in-process. In a multi-instance deployment
 | `apps/web/src/components/admin/LlmProviderSettings.tsx` | CRUD management table |
 | `apps/web/src/components/admin/LlmProviderDialog.tsx` | Create/edit dialog with dynamic per-type fields |
 | `apps/web/src/components/admin/AgentConfigSettings.tsx` | Per-agent, per-provider tuning panel |
-| `apps/web/src/pages/SystemSettingsPage.tsx` | Five-tab System Settings page including LLM Providers and Agent Configuration tabs |
+| `apps/web/src/pages/admin/LlmProvidersPage.tsx`, `AgentConfigPage.tsx` | Admin pages |
+| `apps/web/src/components/admin/DataAgentPhaseSettings.tsx` | Per-phase model and effort fields |
 | `apps/web/src/hooks/useLlmProvidersCrud.ts` | React hook for provider CRUD operations and test |
 | `apps/web/src/services/api.ts` | `getLlmProviders`, `getLlmProviderById`, `createLlmProvider`, `updateLlmProvider`, `deleteLlmProvider`, `testLlmProvider` API functions |
 
