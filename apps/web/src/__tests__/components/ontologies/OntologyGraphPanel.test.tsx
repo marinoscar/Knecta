@@ -50,7 +50,7 @@ describe('OntologyGraphPanel recentring (BO.17)', () => {
   });
 
   async function renderPanel() {
-    render(<OntologyGraphPanel ontologyId="o1" canWrite graph={null} />, { wrapperOptions: { route: '/ontologies/o1?concept=Order' } });
+    render(<OntologyGraphPanel ontologyId="o1" canWrite />, { wrapperOptions: { route: '/ontologies/o1?concept=Order' } });
     await screen.findByText('Centred on Order');
     expect(mocked.getNeighbourhood).toHaveBeenCalledTimes(1);
     expect(mocked.getNeighbourhood).toHaveBeenLastCalledWith('o1', 'Order', expect.objectContaining({ depth: 1 }));

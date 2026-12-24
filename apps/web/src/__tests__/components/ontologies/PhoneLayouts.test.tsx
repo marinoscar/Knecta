@@ -143,7 +143,7 @@ describe('Graph tab on a phone', () => {
   it('opens on Browse, and "Show graph" goes to Explore', async () => {
     render(
       <>
-        <OntologyGraphPanel ontologyId="o1" canWrite={false} graph={null} />
+        <OntologyGraphPanel ontologyId="o1" canWrite={false} />
         <Location />
       </>,
       { wrapperOptions: { route: '/ontologies/o1' } },
@@ -158,7 +158,7 @@ describe('Graph tab on a phone', () => {
 
   it('has no "Show graph" on a desktop', async () => {
     breakpoint.isPhone = false;
-    render(<OntologyGraphPanel ontologyId="o1" canWrite={false} graph={null} />, { wrapperOptions: { route: '/ontologies/o1?entry=browse' } });
+    render(<OntologyGraphPanel ontologyId="o1" canWrite={false} />, { wrapperOptions: { route: '/ontologies/o1?entry=browse' } });
     await screen.findAllByText('Customer');
     expect(screen.queryByRole('button', { name: 'Show graph' })).not.toBeInTheDocument();
   });

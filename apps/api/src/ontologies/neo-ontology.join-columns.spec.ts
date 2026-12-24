@@ -4,6 +4,7 @@
  * graph as before.
  */
 import { NeoOntologyService } from './neo-ontology.service';
+import { countRecords } from '../../test/helpers/neo-graph-load.fake';
 
 const field = (name: string, expression = name) => ({ name, expression: { dialects: [{ dialect: 'ANSI_SQL', expression }] } });
 
@@ -52,6 +53,7 @@ async function writesOf(document: unknown) {
         }),
       }),
     ),
+    readTransaction: jest.fn(async (work: any) => work({ run: async () => ({ records: countRecords(writes) }) })),
   };
   const embeddings = {
     getProvider: () => {
