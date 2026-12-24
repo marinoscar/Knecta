@@ -38,8 +38,10 @@
  * Each dataset is run alone with zero rows first, so a failure of its query
  * is told apart from a mistake of the statement.
  *
- * A model without a query dataset is never wrapped: the service itself is
- * returned and nothing changes. Nothing here logs.
+ * A model without a query dataset (#736) has the rule that a statement reads
+ * its datasets only (`QueryDatasets.checkDatasetsOnly`). A statement that
+ * passes is sent as written and the messages of the database come back as
+ * they are. Nothing here logs.
  */
 import { validateReadOnly } from '../../connections/drivers/read-only-sql';
 import { thrownStatementErrorPlace, type StatementErrorPlace } from '../../connections/drivers/query-helpers';
@@ -61,12 +63,15 @@ import { relationAlias } from './dataset-query';
 import { CROSS_SOURCE_ENGINE_CONNECTION, QUERY_NOT_READ_ONLY } from './dataset-relation';
 import {
   DatasetStatementRefusedError,
+  STATEMENT_NOT_READ,
+  TABLE_NOT_A_DATASET,
   locateInStatement,
   QUERY_DATASET_FAILS,
   QUERY_DATASET_INPUT_TOO_LARGE,
   QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED,
   type ExpandedStatement,
   type QueryDatasets,
+  type StatementRefusalCode,
 } from './dataset-statement';
 
 /** The two calls of the discovery service that send a statement. */
@@ -216,6 +221,22 @@ export interface CrossSourceStatementOptions {
   signal?: AbortSignal;
 }
 
+/** What the rule of a model without a query dataset said of one statement (#736); relation names only. */
+export interface DatasetsOnlyEvent {
+  status: 'passed' | 'inconclusive' | 'refused';
+  relations: string[];
+}
+
+/** The rule that a statement reads datasets only, for a model without a query dataset (#736). */
+export interface DatasetsOnlyOptions {
+  /**
+   * `false`: the statements of such a model are not checked. Read at each
+   * statement. Only the agent sets it, from `dataAgent.guards.datasetsOnly`.
+   */
+  datasetsOnly?: boolean;
+  onDatasetsOnly?: (event: DatasetsOnlyEvent) => void;
+}
+
 const DEFAULT_ENGINE_TIMEOUT_MS = 60_000;
 
 const NOT_JUDGED_CODE: Partial<Record<CrossSourceError['reasonCode'], keyof typeof NOT_JUDGED>> = {
@@ -352,8 +373,8 @@ const hiddenFor = (names: readonly string[]): string =>
   `The statement reads ${names.length > 1 ? 'the datasets' : 'the dataset'} ${quoted(names)} through ${names.length > 1 ? 'their own queries' : 'its own query'}, so the message of the database is not shown`;
 
 /**
- * `discovery` with every statement expanded before it is sent. With no query
- * dataset (`queryDatasets` null or empty) the service itself is returned.
+ * `discovery` with every statement expanded before it is sent. With a model
+ * that has no query dataset, `datasetsOnlyDiscovery`.
  *
  * A refusal the author of the statement can repair (a CTE named like a
  * dataset, a statement that cannot be read, a dataset named in a form that is
@@ -366,9 +387,10 @@ const hiddenFor = (names: readonly string[]): string =>
 export function withQueryDatasets<T extends StatementDiscovery>(
   discovery: T,
   queryDatasets: QueryDatasets | null | undefined,
-  engineOptions: CrossSourceStatementOptions = {},
+  engineOptions: CrossSourceStatementOptions & DatasetsOnlyOptions = {},
 ): T {
-  if (!queryDatasets || queryDatasets.isEmpty) return discovery;
+  if (!queryDatasets) return discovery;
+  if (queryDatasets.isEmpty) return datasetsOnlyDiscovery(discovery, queryDatasets, engineOptions);
   return new Proxy(discovery, {
     get(target, prop, receiver) {
       if (prop === 'validateQuery') {
@@ -424,6 +446,57 @@ export function withQueryDatasets<T extends StatementDiscovery>(
           } catch (error) {
             throw reducedError(error, expanded, sql);
           }
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
+/**
+ * `discovery` for a model without a query dataset (#736): each statement is
+ * checked before it is sent (`checkDatasetsOnly`) and goes as written. One
+ * that writes is refused as one that writes, with the error of the read-only
+ * validator. Any other refusal is a failed dry run with a sentence of names;
+ * a caller that executes without one gets a `DatasetStatementRefusedError`.
+ */
+function datasetsOnlyDiscovery<T extends StatementDiscovery>(discovery: T, model: QueryDatasets, options: DatasetsOnlyOptions): T {
+  /** The dry run and the execution of a statement tell its outcome once. */
+  const told = new Set<string>();
+  const tell = (event: DatasetsOnlyEvent, connectionId: string, sql: string) => {
+    const key = `${connectionId}\u0000${sql}`;
+    if (!options.onDatasetsOnly || told.has(key)) return;
+    told.add(key);
+    options.onDatasetsOnly(event);
+  };
+  const refusal = (connectionId: string, sql: string, databaseName: string | undefined): { code: StatementRefusalCode; message: string } | null => {
+    if (options.datasetsOnly === false) return null;
+    const check = model.checkDatasetsOnly(sql, { connectionId, databaseName });
+    if (!check) return null;
+    if (check.status !== 'refused') {
+      tell({ status: check.status, relations: [] }, connectionId, sql);
+      return null;
+    }
+    // A statement that writes is refused as one that writes, as the service itself would
+    validateReadOnly(sql, { dialect: model.dialectAt({ connectionId, databaseName }) });
+    tell({ status: 'refused', relations: check.relations }, connectionId, sql);
+    return { code: check.reason === 'not_read' ? STATEMENT_NOT_READ : TABLE_NOT_A_DATASET, message: check.message };
+  };
+  return new Proxy(discovery, {
+    get(target, prop, receiver) {
+      if (prop === 'validateQuery') {
+        return async (connectionId: string, sql: string, databaseName?: string) => {
+          const refused = refusal(connectionId, sql, databaseName);
+          if (refused) return { data: { ok: false, error: refused.message, code: refused.code }, timings: undefined };
+          return target.validateQuery(connectionId, sql, databaseName);
+        };
+      }
+      if (prop === 'executeQuery') {
+        return async (connectionId: string, sql: string, maxRows?: number, databaseName?: string) => {
+          const refused = refusal(connectionId, sql, databaseName);
+          if (refused) throw new DatasetStatementRefusedError({ code: refused.code, datasets: [], problemCodes: [], message: refused.message });
+          return target.executeQuery(connectionId, sql, maxRows, databaseName);
         };
       }
       const value = Reflect.get(target, prop, receiver);

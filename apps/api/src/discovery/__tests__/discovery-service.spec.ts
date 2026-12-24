@@ -314,7 +314,44 @@ describe('DiscoveryService', () => {
         expect(sql).toContain('LIMIT 10');
       });
 
-      it('should sanitize and quote identifiers correctly', async () => {
+      describe.each([
+        ['postgresql', '"my-s"."sec-""ret.x"'],
+        ['snowflake', '"target_db"."my-s"."sec-""ret.x"'],
+        ['s3', '"target_db"."my-s"."sec-""ret.x"'],
+      ])('names on %s (#740)', (dbType, tableRef) => {
+        const read = (table: string, column: string, orderBy?: string, sampleRows?: number | null) =>
+          service.getDistinctColumnValues('conn-1', 'target_db', 'my-s', table, column, orderBy, 5, sampleRows);
+
+        beforeEach(() => {
+          mockPrisma.dataConnection.findUnique.mockResolvedValue({ ...mockConnection, dbType } as any);
+          mockDriver.executeReadOnlyQuery.mockResolvedValue({ columns: ['value'], rows: [], rowCount: 0, truncated: false });
+        });
+
+        it('quotes every name as given, in every form of the statement', async () => {
+          await read('sec-"ret.x', 'Na me');
+          await read('sec-"ret.x', 'Na me', 'up-dated');
+          await read('sec-"ret.x', 'Na me', undefined, null);
+          const sent = mockDriver.executeReadOnlyQuery.mock.calls.map((c) => c[1]);
+          expect(sent).toHaveLength(3);
+          for (const sql of sent) {
+            expect(sql).toContain(`FROM ${tableRef}\n`);
+            expect(sql).toMatch(/SELECT DISTINCT "Na me"::(text|VARCHAR) AS value/);
+            expect(sql).toContain('WHERE "Na me" IS NOT NULL');
+          }
+          expect(sent[1]).toContain('ORDER BY "up-dated" DESC');
+        });
+
+        it('refuses a name it cannot quote, and sends nothing', async () => {
+          await expect(read('', 'c')).rejects.toThrow('Cannot read table');
+          await expect(read('t', 'a\0b')).rejects.toThrow('Cannot read table "my-s"."t"');
+          const long = read('t'.repeat(64), 'c');
+          if (dbType === 'postgresql') await expect(long).rejects.toThrow('longer than the 63 bytes');
+          else await expect(long).resolves.toEqual([]);
+          expect(mockDriver.executeReadOnlyQuery).toHaveBeenCalledTimes(dbType === 'postgresql' ? 0 : 1);
+        });
+      });
+
+      it('should quote identifiers correctly', async () => {
         // Arrange
         const mockQueryResult: QueryResult = {
           columns: ['value'],
@@ -324,7 +361,7 @@ describe('DiscoveryService', () => {
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
-        // Act - identifiers with special characters should be sanitized
+        // Act
         await service.getDistinctColumnValues(
           'conn-1',
           'target_db',

@@ -176,6 +176,8 @@ export interface CombineDeps {
   counter: BudgetCounter;
   /** Opens the in-memory session with its limits (`DuckDBSession.createInMemory`); tests pass a stub. */
   openSession?: () => Promise<CombineSession>;
+  /** Time limit of each statement; default `COMBINE_STATEMENT_TIMEOUT_MS`. */
+  statementTimeoutMs?: number;
   /** DIAG2.2: categories of the combine statement's errors; never changes the combine. */
   sqlErrors?: SqlErrorLog | null;
   /**
@@ -265,12 +267,14 @@ export async function combineFindings(req: CombineRequest, deps: CombineDeps): P
         subQuestionId: id,
         sqlErrors: deps.sqlErrors ?? null,
         ...(deps.openSession ? { openSession: deps.openSession } : {}),
+        ...(deps.statementTimeoutMs ? { statementTimeoutMs: deps.statementTimeoutMs } : {}),
         budget: {
           check: () => deps.budget.check('query'),
           take: () => {
             deps.budget.require('query');
             deps.budget.recordQuery(deps.counter);
           },
+          remainingMs: () => deps.budget.remainingMs(),
         },
         onQuery: (query) => {
           combine.query = query;

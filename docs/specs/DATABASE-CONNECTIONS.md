@@ -619,7 +619,7 @@ Known false rejections: a bare column named like a write keyword (`update`, `int
 |---|---|---|
 | PostgreSQL | The session sets `default_transaction_read_only = on`, and each query also runs in `BEGIN TRANSACTION READ ONLY`; the statement is sent over the extended query protocol (as a `DECLARE ... CURSOR FOR <sql>`), which accepts one statement only | `SET statement_timeout = 30000` (30 s), set when the session opens, or the caller's `statementTimeoutMs` (1 s to 1 h). The client gives up 5 seconds later |
 | Snowflake | No read-only session or transaction mode exists. The statement is sent with `MULTI_STATEMENT_COUNT = 1`, so Snowflake refuses a second statement. The connection's role is the boundary: use a read-only role | `ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = 30`, or the caller's `statementTimeoutMs` rounded up to seconds (1 s to 1 h) |
-| S3 / Azure Blob (DuckDB) | In-memory session (no database file to open read-only). Before agent SQL runs: `disabled_filesystems = 'LocalFileSystem'` (no server files can be read or written), extension auto-install and auto-load off, `lock_configuration = true` (no statement can undo it). The lock is applied once when the session opens and lasts for the session's life, so a pooled session stays locked. A second statement is refused by the validator | None by default. DuckDB has no statement timeout setting. With `statementTimeoutMs`, the call fails at the limit and the session closes itself; **the statement is not stopped** ("DuckDB time limit" below). The row cap bounds what is read |
+| S3 / Azure Blob (DuckDB) | In-memory session (no database file to open read-only). Before agent SQL runs: `disabled_filesystems = 'LocalFileSystem'` (no server files can be read or written), extension auto-install and auto-load off, `lock_configuration = true` (no statement can undo it). The lock is applied once when the session opens and lasts for the session's life, so a pooled session stays locked. A second statement is refused by the validator | 120 s (`LAKE_STATEMENT_TIMEOUT_MS`), or the caller's `statementTimeoutMs`. DuckDB has no statement timeout setting, so the session's process is killed at the limit ("DuckDB time limit" below). The row cap bounds what is read |
 | MySQL, SQL Server, Databricks | No agent SQL path: these drivers implement only the connection test, and schema discovery (`getDiscoveryDriver`) refuses them. When discovery is added, the driver must call `validateReadOnly` and add: MySQL `START TRANSACTION READ ONLY` and `max_execution_time`; SQL Server no session-level read-only mode (use a read-only login, `db_datareader`), a request timeout; Databricks no read-only session mode (grant `SELECT` only), `SET STATEMENT_TIMEOUT = 30` | n/a |
 
 The validator runs before every pooled execution and every dry run as well: `DiscoveryService` calls it before it takes a session from the pool, and each session method calls it again before sending the statement.
@@ -670,14 +670,37 @@ Added for the test of a dataset query ([SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#t
 
 | Capability | What it does | PostgreSQL | Snowflake | S3 / Azure Blob |
 |---|---|---|---|---|
-| `openSession(params, { statementTimeoutMs })` | Time limit of each statement of the session. Absent: the default above | Server and client limit | Session parameter | Client timer; the statement is not stopped |
+| `openSession(params, { statementTimeoutMs })` | Time limit of each statement of the session. Absent: the default above | Server and client limit | Session parameter | The session has a process of its own, which is killed |
 | `WarehouseSession.describe(sql)` | `[{ name, dataType, fromTable? }]` from the result metadata. The caller passes a statement that returns no row. Validated read-only first | `format_type` names without modifiers; `fromTable` for a plain column of one table | Statement metadata, `unknown` if none | `DESCRIBE` |
 | `WarehouseSession.readOnlySession` | True when the engine itself refuses a write in the session | True | Absent | Absent |
 | `DiscoveryDriver.canWriteTables(params, database, tables)` | Whether the login may insert, update, delete or truncate any of the tables (catalog query, table-level privileges) | Yes | Absent | Absent |
 
 `DiscoveryService.openReadOnlySession(connectionId, database, options)` opens a session of its own, outside the pool; the caller closes it. `DiscoveryService.canWriteTables` returns null when the driver cannot answer.
 
-**DuckDB time limit**, measured on `duckdb` 1.4.4 (an 8-second statement with a 1-second limit): `Database.interrupt()` and `Database.close()` do not stop a running statement, because the binding queues both behind it, and `Connection.interrupt` does not exist. When the limit fires, the call rejects at the limit, the session closes itself and takes no further statement, and the DuckDB instance is released when the abandoned statement ends. Until its natural end the statement keeps running and keeps its threads and memory (`DUCKDB_THREADS`, `DUCKDB_MEMORY_LIMIT`). Follow-up: ([#686](https://github.com/marinoscar/knecta/issues/686)).
+**DuckDB time limit** ([#686](https://github.com/marinoscar/knecta/issues/686)). DuckDB has no statement timeout, and inside the API process nothing stops a running statement. So every session of a file connection runs DuckDB in a process of its own (`duckdb-process.ts`, `duckdb-child.js`), pooled ones and the reads of columns, sample rows, statistics and value overlap included, and so do the sessions that join rows of several connections: a query over several connections, the combine step of the Data Agent, the comparison of a relationship proof across sources and the reference SQL of a benchmark. When the limit fires, the call rejects with `statement timeout`, the process is killed (SIGKILL) and its threads and memory are free within milliseconds. The session takes no further statement and `isAlive()` is false.
+
+Measured on `duckdb` 1.4.4 and Node 22, 4 cores, with a statement that runs for about 13 seconds, stopped after 1 second:
+
+| Way to stop it | Processor use after the stop |
+|---|---|
+| `Database.interrupt()`, `Database.close()` | About 12 s: until the statement's natural end. `Connection.interrupt` does not exist |
+| Worker thread, `worker.terminate()` | About 12 s: the statement runs on native threads that the worker does not own |
+| Child process, SIGKILL | Gone in 7 ms (median of 10, at most 9 ms) |
+
+| Cost | In the API process | In its own process |
+|---|---|---|
+| Open an in-memory session | 9 ms | 67 ms |
+| `SELECT 1` | 0.4 ms | 1.5 ms |
+| Load 50,000 rows of 10 columns | 2.4 s | 2.6 s |
+| Read 50,000 rows of 10 columns | 155 ms | 235 ms |
+| Memory of an idle session | - | 80 MB resident, 14 MB of it written by the process |
+
+- **Same behaviour.** Setup, lock-down and statements have one home, `DuckDBSession`; the process only runs what it is sent. Values arrive with their types, and an error with DuckDB's message and code. At most cap + 1 rows leave the process.
+- **What it can read.** Statements and credentials travel over the IPC channel, never in an argument or a variable. The process gets a fixed list of variables (`CHILD_ENVIRONMENT`: home folder, locale, time zone, TLS roots, proxy, DuckDB's own S3 defaults), so no secret of the API. It has no output stream.
+- **Life.** It ends when the session is closed, and by itself when the API process ends, however that ends. Rows DuckDB moved to disk are in a folder of the session and are removed with it. If it dies (a crash, or the system is out of memory), waiting calls fail as a lost connection (`connection closed`), and the API keeps running.
+- **The limits.** File connections: 120 s (`LAKE_STATEMENT_TIMEOUT_MS`) unless the caller gives one, for all DuckDB does in one call (views, then `query`, `validate`, `describe` or `isAlive`). `validate` throws the timeout. The reads of columns, sample rows, column statistics and value overlap have 120 s per view and per statement. Rows held in memory: 60 s per statement, table loads included (`COMBINE_STATEMENT_TIMEOUT_MS`, `TABLE_STATEMENT_TIMEOUT_MS` in `duckdb-tables.ts`).
+- **What has no limit.** Opening a session and listing the store.
+- **How many.** No limit of its own bounds the number of processes. The callers do: request rate limits, the parallelism of the Doctor and of generation, and `WAREHOUSE_POOL_MAX_PER_KEY` for pooled sessions, which keep their process while idle. Each may use `DUCKDB_MEMORY_LIMIT`, inside the memory limit of the API container.
 
 Not verified on a real engine: Snowflake's column types, time limit and error positions; DuckDB's `describe`.
 
@@ -843,6 +866,19 @@ All drivers follow the same pattern:
 - Databricks: `@databricks/sql`
 - Snowflake: `snowflake-sdk`
 
+### Names in the SQL a driver builds
+
+A driver builds SQL itself for sample data, column statistics, value overlap and some listings. It never changes a name in it (#740): a name that lost a character could be the name of another table, whose rows would then be read (`sec-ret` read as `secret`).
+
+- **One helper.** `quoteIdentifier` and `quoteAddress` in `apps/api/src/connections/drivers/query-helpers.ts` write the name in double quotes, with each `"` inside doubled. PostgreSQL, Snowflake and the data lake drivers (DuckDB) use it. Hyphens, spaces, dots, quotes, letter case and accents all reach the engine as they are. A new driver uses the helper too, or one with its engine's quote character.
+- **Discovery SQL too.** `DiscoveryService.getDistinctColumnValues` (the value index), profiling, the relationship proofs and the key reads quote through the same helper (`quoteIdent` and `profileTableRef` in `apps/api/src/discovery/table-profile-sql.ts`). `quoteIdent` does not know the engine: the 63-byte limit is checked for the table of each statement, and for the columns of a key read and of `getDistinctColumnValues`, but not for the columns of a profile or a relationship proof.
+- **One name per argument.** A caller passes the schema, the table and the column apart. `public.orders` passed as a table is the table with that dot in its name.
+- **Refused, not read.** A name that would not reach the engine unchanged is an error that names the table (`Cannot read table "s1"."...": the name ... is empty`), before the driver connects: an empty name, one with a NUL character, one that is not valid Unicode text, and on PostgreSQL one longer than 63 bytes in UTF-8, which the server would cut without an error.
+- **Where a name is a value** (`information_schema`, `pg_class`), it is a bound parameter and is not quoted.
+- MySQL, SQL Server and Databricks build no SQL with names: they have only the connection test.
+
+`apps/api/test/driver-names.pg.integration.spec.ts` checks it on a real PostgreSQL, with decoy tables beside each odd name (`docs/TESTING.md`).
+
 ### Snowflake schema discovery
 
 `SnowflakeDriver` (`apps/api/src/connections/drivers/snowflake.driver.ts`) lists what the connection's role can see.
@@ -856,7 +892,7 @@ All drivers follow the same pattern:
 
 - `SHOW` does not depend on the session's current database, because the schema name is fully qualified.
 - The list holds every kind of table and view, including external tables and materialized views.
-- The schema and table listings quote names exactly as given, with `"` doubled.
+- Every statement quotes names exactly as given ([Names in the SQL a driver builds](#names-in-the-sql-a-driver-builds)).
 - Row counts come from the `rows` column of `SHOW TABLES`. Views have none.
 
 **Known limit.** Snowflake returns at most 10,000 rows per `SHOW` statement. A schema with more than 10,000 tables, or more than 10,000 views, is listed in part.

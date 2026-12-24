@@ -20,7 +20,7 @@
  * and an error is reduced to its reason code.
  */
 import { createHash } from 'crypto';
-import { TableSession, withLockedTables } from '../../../../connections/drivers/duckdb-tables';
+import { TableSession, isStatementTimeout, withLockedTables } from '../../../../connections/drivers/duckdb-tables';
 import type { ColumnInfo } from '../../../../connections/drivers/driver.interface';
 import { KeyColumn, KeyReadRequest, KeyReadResult, KeyTable, MAX_HASHES_PER_READ } from '../../../../discovery/key-read-sql';
 import type { IntegerRangeCounts, KeyCopyCounts, RelationshipProofRequest, UniquenessCounts } from '../../../../discovery/relationship-proof-sql';
@@ -171,9 +171,9 @@ async function countMatches(sampled: string[], found: string[], openSession?: ()
       },
       openSession,
     );
-  } catch {
+  } catch (error) {
     // The text of a DuckDB error can quote a key
-    throw new ProofStopped('duckdb_failed');
+    throw new ProofStopped(isStatementTimeout(error) ? 'timeout' : 'duckdb_failed');
   }
 }
 

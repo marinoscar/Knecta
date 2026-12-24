@@ -239,11 +239,17 @@ export interface SemanticModelCrossSourceSettings {
   maxCandidates: number;
 }
 
+/** `semanticModel.traces` (#741): days the traces of AI suggestions and drafts are kept; 0 keeps everything, else 7 to 3650. */
+export interface SemanticModelTracesSettings {
+  retentionDays: number;
+}
+
 export interface SemanticModelSystemSettings {
   domains?: SemanticModelDomainsSettings;
   queryDatasets?: Partial<Omit<SemanticModelQueryDatasetsSettings, 'ai'>> & { ai?: { enabled?: boolean } };
   describe?: { columnsPerCall: number };
   crossSource?: SemanticModelCrossSourceSettings;
+  traces?: SemanticModelTracesSettings;
   [key: string]: unknown;
 }
 
@@ -270,9 +276,14 @@ export interface DataAgentSystemSettings {
   activity?: ActivitySettings;
   llm?: DataAgentLlmSettings;
   diagnostics?: DiagnosticsSettings;
-  /** Answer-time guards; only the one the web edits is typed. */
-  guards?: { sourceChanges?: SourceChangesGuardSettings; [key: string]: unknown };
+  /** Answer-time guards; only those the web edits are typed. */
+  guards?: { sourceChanges?: SourceChangesGuardSettings; datasetsOnly?: DatasetsOnlyGuardSettings; [key: string]: unknown };
   [key: string]: unknown;
+}
+
+/** `dataAgent.guards.datasetsOnly` (#736): a query that reads anything but a dataset is not run; default on. */
+export interface DatasetsOnlyGuardSettings {
+  enabled: boolean;
 }
 
 /** `dataAgent.guards.sourceChanges` (OD.17): default off; a check-up older than `maxAgeHours` (1 to 720) is not used. */
@@ -1172,6 +1183,15 @@ export interface MetricConformanceOutcome {
   repairRequested?: string[];
 }
 
+/** `metadata.guards.datasetsOnly` (#736): `checked: false` when a query was checked by name only, never a full pass. */
+export interface DatasetsOnlyOutcome {
+  checked: boolean;
+  statements: number;
+  refusedStatements: number;
+  refused: string[];
+  inconclusive: number;
+}
+
 /** `metadata.guards.sourceChanges` (OD.17): `checked: false` is never a pass. */
 export interface SourceChangesOutcome {
   checked: boolean;
@@ -1501,7 +1521,7 @@ export interface DataChatMessage {
     /** The answer read more than one connection (#649). */
     crossSource?: boolean;
     /** Guard outcomes (DA4.4); absent when no such guard ran. */
-    guards?: { metricConformance?: MetricConformanceOutcome; sourceChanges?: SourceChangesOutcome };
+    guards?: { metricConformance?: MetricConformanceOutcome; sourceChanges?: SourceChangesOutcome; datasetsOnly?: DatasetsOnlyOutcome };
     /** Next questions built in code from the evidence and the context pack (DA4.22); absent when none or the setting is off. */
     followUps?: FollowUp[];
     /**

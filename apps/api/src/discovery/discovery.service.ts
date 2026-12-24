@@ -18,6 +18,7 @@ import {
   WarehouseSession,
 } from '../connections/drivers';
 import { isReadOnlyViolation, SqlDialect, validateReadOnly } from '../connections/drivers/read-only-sql';
+import { quoteIdentifier } from '../connections/drivers/query-helpers';
 import { WarehouseConnectionPool } from '../connections/pool/warehouse-connection-pool.service';
 import {
   ProfileColumnSpec,
@@ -26,8 +27,8 @@ import {
   parseColumnStatsRow,
   ParsedColumnStats,
   profileDialectFor,
+  maxIdentifierBytes,
   profileTableRef,
-  quoteIdent,
 } from './table-profile-sql';
 import {
   PROOF_STATEMENT_TIMEOUT_MS,
@@ -525,31 +526,27 @@ export class DiscoveryService {
     // ------------------------------------------------------------------
     // Identifier quoting helpers
     // ------------------------------------------------------------------
-    const sanitize = (id: string): string => id.replace(/[^a-zA-Z0-9_]/g, '');
+    const dialect = profileDialectFor(dbType);
 
-    const isDataLake = profileDialectFor(dbType) === 'duckdb';
-
+    // No name is ever changed: a stripped one could be that of another table (#740)
     const quote = (id: string): string => {
-      // The names are those of folders and files (`my-bucket`): none of it may be dropped
-      if (isDataLake) return quoteIdent(id);
-      const s = sanitize(id);
       switch (dbType) {
         case 'mysql':
         case 'databricks':
-          return `\`${s}\``;
+          return `\`${id.replace(/`/g, '``')}\``;
         case 'mssql':
-          return `[${s}]`;
+          return `[${id.replace(/]/g, ']]')}]`;
         default:
-          // postgresql, snowflake
-          return `"${s}"`;
+          // postgresql, snowflake, data lakes
+          return quoteIdentifier(id, { schema, table }, maxIdentifierBytes(dialect));
       }
     };
 
     // Build a fully-qualified table reference (2-part, 3-part, or simple name)
-    const tableRef = (dbType === 'snowflake' || dbType === 'databricks')
+    const tableRef = dialect
+      ? profileTableRef(dialect, database, schema, table)
+      : dbType === 'databricks'
       ? `${quote(database)}.${quote(schema)}.${quote(table)}`
-      : isDataLake
-      ? profileTableRef('duckdb', database, schema, table)
       : `${quote(schema)}.${quote(table)}`;
 
     // Per-dialect column cast to text

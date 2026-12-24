@@ -71,6 +71,14 @@ describe('Live activity settings', () => {
     expect(saveButton()).toBeDisabled();
   });
 
+  it('saves only dataAgent.guards.datasetsOnly from its own section (#736)', async () => {
+    const user = userEvent.setup();
+    const updateSettings = setup(WRITE, { guards: { datasetsOnly: { enabled: true } }, research: { maxQueries: 20 } });
+    await user.click(screen.getByRole('switch', { name: 'Read datasets only' }));
+    await user.click(screen.getByRole('button', { name: 'Save the datasets setting' }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ dataAgent: { guards: { datasetsOnly: { enabled: false } } } }));
+  });
+
   it('saves only the activity and llm blocks of the Data Agent settings', async () => {
     const user = userEvent.setup();
     const updateSettings = setup(WRITE, {

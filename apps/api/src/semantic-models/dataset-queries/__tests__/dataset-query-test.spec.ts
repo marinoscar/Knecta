@@ -10,6 +10,7 @@ import {
   type DatasetQueryTestCheck,
   type SentStatement,
 } from '../dataset-query-test';
+import { compileDenyPatterns } from '../../../ontologies/value-index/deny-patterns';
 
 const checks = (outcomes: [string, string, string, string]): DatasetQueryTestCheck[] =>
   (['read_only', 'tables_exist', 'runs', 'column_names'] as const).map((name, i) => ({ name, outcome: outcomes[i] as DatasetQueryTestCheck['outcome'] }));
@@ -67,13 +68,13 @@ describe('the test of a dataset query: pure parts (#669)', () => {
 
   describe('maskRows', () => {
     it('hides every value of a column whose name matches a deny pattern', () => {
-      const out = maskRows([{ name: 'customer_id' }, { name: 'Email' }], [[1, 'a@x.example'], [2, null]], [/email/i]);
+      const out = maskRows([{ name: 'customer_id' }, { name: 'Email' }], [[1, 'a@x.example'], [2, null]], compileDenyPatterns(['email']));
       expect(out.hidden).toEqual([false, true]);
       expect(out.rows).toEqual([[1, HIDDEN_VALUE], [2, HIDDEN_VALUE]]);
     });
 
     it('does not hide a column the query renamed', () => {
-      const out = maskRows([{ name: 'contact' }], [['a@x.example']], [/email/i]);
+      const out = maskRows([{ name: 'contact' }], [['a@x.example']], compileDenyPatterns(['email']));
       expect(out.rows).toEqual([['a@x.example']]);
     });
 
@@ -81,7 +82,7 @@ describe('the test of a dataset query: pure parts (#669)', () => {
       const out = maskRows(
         [{ name: 'a' }, { name: 'b' }, { name: 'c' }, { name: 'd' }, { name: 'e' }],
         [[BigInt('9007199254740993'), new Date('2026-01-02T03:04:05.000Z'), Buffer.from('x'), undefined, NaN]],
-        [],
+        compileDenyPatterns([]),
       );
       expect(out.rows).toEqual([['9007199254740993', '2026-01-02T03:04:05.000Z', '[binary]', null, 'NaN']]);
       expect(() => JSON.stringify(out.rows)).not.toThrow();

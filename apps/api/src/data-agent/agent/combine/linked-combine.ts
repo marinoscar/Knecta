@@ -72,11 +72,13 @@ export async function runLinkedCombine(req: LinkedCombineRequest, deps: LockedCo
       prompt: (described) => buildCombinePrompt(described, RULES),
       inspect: async (session, described) => {
         const read = async (sql: string) => ((await session.query(sql)).rows[0] ?? []).map(Number);
-        counts = [];
+        const found: CombineLinkCounts[] = [];
         for (const link of req.combine.links) {
           const toFiltered = req.parts.find((p) => p.stepId === link.to.stepId)!.filtered;
-          counts.push({ ...countsOf(link, await read(linkCountsSql(link))), toFiltered });
+          found.push({ ...countsOf(link, await read(linkCountsSql(link))), toFiltered });
         }
+        // Only when complete: a read that fails leaves no counts behind
+        counts = found;
         shapes = [];
         for (const table of described) {
           const kinds = req.parts.find((p) => partTable(p.stepId) === table.name)!.kinds;

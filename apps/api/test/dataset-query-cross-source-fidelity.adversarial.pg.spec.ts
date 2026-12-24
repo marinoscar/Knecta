@@ -305,9 +305,7 @@ describePg('#676 adversarial on PostgreSQL', () => {
       }
     });
 
-    // Open, outside epic #666: issue #740 (PostgreSQLDriver.sanitizeIdentifier). `it.failing` keeps the suite
-    // green while the defect stands; once #740 is fixed this test fails and becomes a plain `it`.
-    it.failing('issue #740: sample rows of a table whose name has a hyphen are not those of another table', async () => {
+    it('issue #740: sample rows of a table whose name has a hyphen are not those of another table', async () => {
       const sample = await driver.getSampleData(params('adv676_a'), 'adv676_a', 's1', 'sec-ret');
       // The one row of "sec-ret" is 7; 42 is the row of s1.secret
       expect(JSON.stringify(sample.rows)).toContain('7');

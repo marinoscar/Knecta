@@ -5,7 +5,7 @@
  * session that is closed at once. No model is called, and no row is kept.
  */
 import { sqlIdentifier } from '../../connections/drivers/duckdb.util';
-import { TableSession, withLockedTables, type TypedTable } from '../../connections/drivers/duckdb-tables';
+import { TABLE_STATEMENT_TIMEOUT_MS, isStatementTimeout, withLockedTables, type TypedTable } from '../../connections/drivers/duckdb-tables';
 import { checkPart, sidesOf } from '../../data-agent/agent/combine/check-part';
 import { runLinkedCombine, type CombinePart } from '../../data-agent/agent/combine/linked-combine';
 import type { ExecutedQuery } from '../../data-agent/agent/executed-queries/types';
@@ -31,13 +31,15 @@ const messageOf = (err: unknown): string => (err instanceof Error ? err.message 
 
 /**
  * Reference SQL over all schemas of a suite. Every table is read whole, as
- * text, and gets the column types of the suite's DDL.
+ * text, and gets the column types of the suite's DDL. A statement past the
+ * time limit gives no result, so the trial is an `error`.
  */
 export async function runReferenceAcrossSources(
   sql: string,
   suite: { sources: readonly PackSource[]; types: ColumnTypeMap },
   read: ReadSource,
   rowCap: number,
+  limitMs = TABLE_STATEMENT_TIMEOUT_MS,
 ): Promise<GradedResult> {
   try {
     const tables: Array<TypedTable & { schema: string }> = [];
@@ -50,16 +52,16 @@ export async function runReferenceAcrossSources(
         tables.push({ schema: source.schemaName, name, columns, rows: data.rows });
       }
     }
-    return await withLockedTables(tables, async (session: TableSession) => {
+    return await withLockedTables(tables, async (session) => {
       for (const { schema, name } of tables) {
         await session.exec(`CREATE SCHEMA IF NOT EXISTS ${sqlIdentifier(schema)};`);
         await session.exec(`CREATE VIEW ${sqlIdentifier(schema)}.${sqlIdentifier(name)} AS SELECT * FROM main.${sqlIdentifier(name)};`);
       }
       const { columns, rows } = await session.query(sql);
       return rows.length > rowCap ? failed(`the reference result has more than ${rowCap} rows`) : { result: { columns, rows }, error: null };
-    });
+    }, undefined, limitMs);
   } catch (err) {
-    return failed(messageOf(err));
+    return failed(isStatementTimeout(err) ? 'the reference statement passed its time limit' : messageOf(err));
   }
 }
 

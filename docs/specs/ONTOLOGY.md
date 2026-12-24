@@ -1114,7 +1114,7 @@ The ontology detail page shows the indexed field count, the build progress and t
 | `enabled` | `true` | Build and match. Turning it off deletes every stored value and statistic. |
 | `maxValuesPerField` | `1000` | Fields with more distinct values are skipped. |
 | `maxFieldsPerOntology` | `200` | Most fields indexed per ontology, lowest distinct count first. |
-| `denyPatterns` | e-mail, phone, ids, passwords, tokens, addresses, names of people, … | Case-insensitive regular expressions matched against field names (and labels). |
+| `denyPatterns` | e-mail, phone, ids, passwords, tokens, addresses, names of people, … | Case-insensitive regular expressions matched against field names (and labels), as written and with spaces, hyphens and dots as `_` ([SETTINGS.md](SETTINGS.md#sensitive-column-patterns-dataagentvalueindexdenypatterns-738)). |
 
 ### Matching at question time
 

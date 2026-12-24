@@ -19,7 +19,7 @@ import {
   WarehouseSession,
 } from './driver.interface';
 import { validateReadOnly } from './read-only-sql';
-import { validationFailure, isDryRunnable } from './query-helpers';
+import { validationFailure, isDryRunnable, quoteAddress, quoteIdentifier } from './query-helpers';
 
 export type SnowflakeConnection = {
   connect(callback: (err: Error | null, conn: SnowflakeConnection) => void): void;
@@ -189,16 +189,6 @@ export class SnowflakeDriver implements DiscoveryDriver {
     }
   }
 
-  private sanitizeIdentifier(identifier: string): string {
-    // Keep only alphanumeric, underscore, and dot — strip everything else
-    return identifier.replace(/[^a-zA-Z0-9_.]/g, '');
-  }
-
-  /** Quotes an identifier exactly as given: wrapped in double quotes, embedded quotes doubled. */
-  private quoteIdentifier(identifier: string): string {
-    return `"${identifier.replace(/"/g, '""')}"`;
-  }
-
   // ==========================================
   // testConnection (existing — unchanged)
   // ==========================================
@@ -283,9 +273,11 @@ export class SnowflakeDriver implements DiscoveryDriver {
   }
 
   async listSchemas(params: ConnectionParams, database: string): Promise<SchemaInfo[]> {
+    const target = quoteIdentifier(database, { database });
+
     const connection = await this.createConnection(params, database);
     try {
-      const { rows } = await this.exec(connection, `SHOW SCHEMAS IN DATABASE ${this.quoteIdentifier(database)}`);
+      const { rows } = await this.exec(connection, `SHOW SCHEMAS IN DATABASE ${target}`);
       // SHOW SCHEMAS returns rows with lowercase 'name' property
       return rows
         .filter((row) => row['name'] !== 'INFORMATION_SCHEMA')
@@ -296,6 +288,8 @@ export class SnowflakeDriver implements DiscoveryDriver {
   }
 
   async listTables(params: ConnectionParams, database: string, schema: string): Promise<TableInfo[]> {
+    const target = quoteAddress({ database, schema });
+
     const connection = await this.createConnection(params, database);
     try {
       // SHOW is used instead of INFORMATION_SCHEMA.TABLES: it needs no running
@@ -303,7 +297,6 @@ export class SnowflakeDriver implements DiscoveryDriver {
       // schema is fully qualified), and lists every kind of table and view
       // (transient, external, dynamic, materialized, ...), not only
       // BASE TABLE and VIEW.
-      const target = `${this.quoteIdentifier(database)}.${this.quoteIdentifier(schema)}`;
       const { rows: tableRows } = await this.exec(connection, `SHOW TABLES IN SCHEMA ${target}`);
       const { rows: viewRows } = await this.exec(connection, `SHOW VIEWS IN SCHEMA ${target}`);
 
@@ -339,9 +332,7 @@ export class SnowflakeDriver implements DiscoveryDriver {
     schema: string,
     table: string,
   ): Promise<ColumnInfo[]> {
-    const sanitizedDb = this.sanitizeIdentifier(database);
-    const sanitizedSchema = this.sanitizeIdentifier(schema);
-    const sanitizedTable = this.sanitizeIdentifier(table);
+    const from = quoteAddress({ database, schema, table });
 
     const connection = await this.createConnection(params, database);
     try {
@@ -360,7 +351,7 @@ export class SnowflakeDriver implements DiscoveryDriver {
       // Fetch primary key columns via SHOW PRIMARY KEYS
       const { rows: pkRows } = await this.exec(
         connection,
-        `SHOW PRIMARY KEYS IN TABLE "${sanitizedDb}"."${sanitizedSchema}"."${sanitizedTable}"`,
+        `SHOW PRIMARY KEYS IN TABLE ${from}`,
       );
       // SHOW PRIMARY KEYS returns rows with lowercase 'column_name' property
       const pkColumns = new Set<string>(
@@ -399,14 +390,13 @@ export class SnowflakeDriver implements DiscoveryDriver {
     database: string,
     schema: string,
   ): Promise<ForeignKeyInfo[]> {
-    const sanitizedDb = this.sanitizeIdentifier(database);
-    const sanitizedSchema = this.sanitizeIdentifier(schema);
+    const target = quoteAddress({ database, schema });
 
     const connection = await this.createConnection(params, database);
     try {
       const { rows } = await this.exec(
         connection,
-        `SHOW IMPORTED KEYS IN SCHEMA "${sanitizedDb}"."${sanitizedSchema}"`,
+        `SHOW IMPORTED KEYS IN SCHEMA ${target}`,
       );
 
       // Group by fk_name — SHOW IMPORTED KEYS returns one row per column pair
@@ -443,15 +433,13 @@ export class SnowflakeDriver implements DiscoveryDriver {
     table: string,
     limit = 5,
   ): Promise<SampleDataResult> {
-    const sanitizedDb = this.sanitizeIdentifier(database);
-    const sanitizedSchema = this.sanitizeIdentifier(schema);
-    const sanitizedTable = this.sanitizeIdentifier(table);
+    const from = quoteAddress({ database, schema, table });
 
     const connection = await this.createConnection(params, database);
     try {
       const { columns, rows } = await this.exec(
         connection,
-        `SELECT * FROM "${sanitizedDb}"."${sanitizedSchema}"."${sanitizedTable}" LIMIT ${limit}`,
+        `SELECT * FROM ${from} LIMIT ${limit}`,
       );
 
       const rowArrays = rows.map((row) => columns.map((col) => row[col]));
@@ -468,28 +456,26 @@ export class SnowflakeDriver implements DiscoveryDriver {
     table: string,
     column: string,
   ): Promise<ColumnStatsResult> {
-    const sanitizedDb = this.sanitizeIdentifier(database);
-    const sanitizedSchema = this.sanitizeIdentifier(schema);
-    const sanitizedTable = this.sanitizeIdentifier(table);
-    const sanitizedColumn = this.sanitizeIdentifier(column);
+    const from = quoteAddress({ database, schema, table });
+    const col = quoteIdentifier(column, { database, schema, table });
 
     const connection = await this.createConnection(params, database);
     try {
       const { rows: statsRows } = await this.exec(
         connection,
-        `SELECT COUNT(DISTINCT "${sanitizedColumn}") AS "distinctCount",
-                COUNT(*) - COUNT("${sanitizedColumn}") AS "nullCount",
+        `SELECT COUNT(DISTINCT ${col}) AS "distinctCount",
+                COUNT(*) - COUNT(${col}) AS "nullCount",
                 COUNT(*) AS "totalCount",
-                MIN("${sanitizedColumn}")::VARCHAR AS "min",
-                MAX("${sanitizedColumn}")::VARCHAR AS "max"
-         FROM "${sanitizedDb}"."${sanitizedSchema}"."${sanitizedTable}"`,
+                MIN(${col})::VARCHAR AS "min",
+                MAX(${col})::VARCHAR AS "max"
+         FROM ${from}`,
       );
 
       const { rows: sampleRows } = await this.exec(
         connection,
-        `SELECT DISTINCT "${sanitizedColumn}"::VARCHAR AS value
-         FROM "${sanitizedDb}"."${sanitizedSchema}"."${sanitizedTable}"
-         WHERE "${sanitizedColumn}" IS NOT NULL
+        `SELECT DISTINCT ${col}::VARCHAR AS value
+         FROM ${from}
+         WHERE ${col} IS NOT NULL
          LIMIT 10`,
       );
 
@@ -530,21 +516,20 @@ export class SnowflakeDriver implements DiscoveryDriver {
     parentColumn: string,
     sampleSize = 1000,
   ): Promise<ColumnValueOverlapResult> {
-    const sanitizedDb = this.sanitizeIdentifier(database);
-    const sanitizedChildSchema = this.sanitizeIdentifier(childSchema);
-    const sanitizedChildTable = this.sanitizeIdentifier(childTable);
-    const sanitizedChildColumn = this.sanitizeIdentifier(childColumn);
-    const sanitizedParentSchema = this.sanitizeIdentifier(parentSchema);
-    const sanitizedParentTable = this.sanitizeIdentifier(parentTable);
-    const sanitizedParentColumn = this.sanitizeIdentifier(parentColumn);
+    const child = { database, schema: childSchema, table: childTable };
+    const parent = { database, schema: parentSchema, table: parentTable };
+    const childFrom = quoteAddress(child);
+    const childCol = quoteIdentifier(childColumn, child);
+    const parentFrom = quoteAddress(parent);
+    const parentCol = quoteIdentifier(parentColumn, parent);
 
     const connection = await this.createConnection(params, database);
     try {
       const { rows } = await this.exec(
         connection,
         `WITH child_sample AS (
-           SELECT "${sanitizedChildColumn}" AS val
-           FROM "${sanitizedDb}"."${sanitizedChildSchema}"."${sanitizedChildTable}"
+           SELECT ${childCol} AS val
+           FROM ${childFrom}
            LIMIT ${sampleSize}
          ),
          child_stats AS (
@@ -560,9 +545,9 @@ export class SnowflakeDriver implements DiscoveryDriver {
            WHERE val IS NOT NULL
          ),
          parent_vals AS (
-           SELECT DISTINCT "${sanitizedParentColumn}"::VARCHAR AS val
-           FROM "${sanitizedDb}"."${sanitizedParentSchema}"."${sanitizedParentTable}"
-           WHERE "${sanitizedParentColumn}" IS NOT NULL
+           SELECT DISTINCT ${parentCol}::VARCHAR AS val
+           FROM ${parentFrom}
+           WHERE ${parentCol} IS NOT NULL
            LIMIT ${sampleSize}
          )
          SELECT

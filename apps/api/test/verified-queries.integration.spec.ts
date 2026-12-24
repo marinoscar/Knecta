@@ -21,7 +21,7 @@ describe('Verified queries (Integration)', () => {
   const ontologyRow = {
     id: ontologyId,
     semanticModel: {
-      model: {},
+      model: { semantic_model: [{ datasets: [{ name: 'sales', source: 'shop.public.sales', fields: [] }] }] },
       sources: [
         { key: 'shop', connectionId: '33333333-3333-4333-8333-333333333333', databaseName: 'shop', connection: { name: 'Shop', dbType: 'postgresql' } },
       ],

@@ -1,6 +1,6 @@
 import { AIMessage, HumanMessage, SystemMessage, type BaseMessage } from '@langchain/core/messages';
 import { DuckDBSession, sqlIdentifier, validateReadOnly } from '../../../connections/drivers/duckdb.util';
-import { withLockedTables, type TypedTable } from '../../../connections/drivers/duckdb-tables';
+import { isStatementTimeout, withLockedTables, type TypedTable } from '../../../connections/drivers/duckdb-tables';
 import { extractTableNamesFromSql } from '../../../connections/drivers/datalake-base.driver';
 import { tokenizeSql } from '../../../connections/drivers/read-only-sql';
 import { keyText, type KeyColumn } from '../../../discovery/key-read-sql';
@@ -23,9 +23,20 @@ import type { StepResultData } from '../types';
  *    warehouse is attached to it.
  * 4. The statement passes the read-only validator, the table check and a dry
  *    run, with one repair.
+ * 5. Each statement of the session has a time limit (#686). Past it the process
+ *    of the session is killed and the combine fails: no repair, no fallback.
  *
  * Nothing here is logged. An error of DuckDB can quote a value of a row.
  */
+
+/**
+ * Time limit of each statement of the session: loading a table, its keys, the
+ * reads of `inspect`, the dry run and the run. Waiting for the model does not
+ * count. A Deep research run also stops one at the end of its own time.
+ */
+export const COMBINE_STATEMENT_TIMEOUT_MS = 60_000;
+export const COMBINE_TIMED_OUT = 'the combine statement passed its time limit';
+const COMBINE_SESSION_LOST = 'the combine session ended before the statement did';
 
 /** Rows of each table shown to the model as a sample (wrapped as data). */
 const SAMPLE_ROWS = 5;
@@ -157,6 +168,8 @@ export interface CombineSession {
   queryCapped(sql: string, limit: number): Promise<{ columns: string[]; rows: unknown[][] }>;
   lockDown(): Promise<void>;
   close(): Promise<void>;
+  /** Stops the running statement by ending the session. */
+  interrupt?(): void;
 }
 
 // ─── Statements ───
@@ -315,8 +328,10 @@ export interface LockedCombineDeps {
   emit: EmitFn;
   /** Phase of the tool events. */
   phase: string;
-  /** Caps of a Deep research run: `check` before the session opens, `take` before the statement runs (throws at a cap). */
-  budget?: { check: () => ResearchStop | null; take: () => void };
+  /** Caps of a Deep research run: `check` before the session opens, `take` before the statement runs (throws at a cap), `remainingMs` the time it has left. */
+  budget?: { check: () => ResearchStop | null; take: () => void; remainingMs?: () => number };
+  /** Time limit of each statement; default `COMBINE_STATEMENT_TIMEOUT_MS`. */
+  statementTimeoutMs?: number;
   /** Opens the in-memory session with its limits (`DuckDBSession.createInMemory`); tests pass a stub. */
   openSession?: () => Promise<CombineSession>;
   sqlErrors?: SqlErrorLog | null;
@@ -347,14 +362,29 @@ export async function runLockedCombine(req: LockedCombineRequest, deps: LockedCo
   if (stop) return { data: null, query: null, stoppedBy: stop };
 
   const loaded = req.tables.map(typedTableOf);
-  return withLockedTables(
-    loaded.map((t) => t.typed),
-    async (session) => {
-      for (const t of req.tables) if (t.keys?.length) await session.exec(addJoinKeysSql(t.name, t.keys));
-      return combineIn(session, loaded.map((t) => t.described), req, deps);
-    },
-    async () => closingQuietly(await (deps.openSession ?? (() => DuckDBSession.createInMemory()))()),
-  );
+  const limitMs = deps.statementTimeoutMs ?? COMBINE_STATEMENT_TIMEOUT_MS;
+  const remainingMs = () => deps.budget?.remainingMs?.() ?? Infinity;
+  let outcome: LockedCombineOutcome & { timedOut?: true };
+  try {
+    outcome = await withLockedTables(
+      loaded.map((t) => t.typed),
+      async (session) => {
+        for (const t of req.tables) if (t.keys?.length) await session.exec(addJoinKeysSql(t.name, t.keys));
+        return combineIn(session, loaded.map((t) => t.described), req, deps);
+      },
+      async () => closingQuietly(await (deps.openSession ?? (() => DuckDBSession.createInMemory({ killable: true })))()),
+      // A little past the end of the run, so that its time is up when the limit fires
+      () => Math.min(limitMs, Math.ceil(remainingMs()) + 5),
+    );
+  } catch (err) {
+    if (!isStatementTimeout(err)) throw err;
+    deps.emit({ type: 'tool_error', phase: deps.phase, name: 'combine_findings', error: COMBINE_TIMED_OUT });
+    outcome = { data: null, query: null, error: COMBINE_TIMED_OUT, timedOut: true };
+  }
+  const { timedOut, ...out } = outcome;
+  // The time of the run ended it, not the limit of the statement
+  const ended = timedOut && remainingMs() <= 0 ? deps.budget!.check() : null;
+  return ended ? { data: null, query: out.query, stoppedBy: ended } : out;
 }
 
 /** A session that fails to close does not take the result with it. */
@@ -364,6 +394,7 @@ function closingQuietly(session: CombineSession): CombineSession {
     query: (sql) => session.query(sql),
     queryCapped: (sql, limit) => session.queryCapped(sql, limit),
     lockDown: () => session.lockDown(),
+    interrupt: () => session.interrupt?.(),
     close: () => session.close().catch(() => undefined),
   };
 }
@@ -373,7 +404,7 @@ async function combineIn(
   described: DescribedTable[],
   req: LockedCombineRequest,
   deps: LockedCombineDeps,
-): Promise<LockedCombineOutcome> {
+): Promise<LockedCombineOutcome & { timedOut?: true }> {
   const { emit, phase } = deps;
   const tables = described.map((t) => t.name);
   await req.inspect?.(session, described);
@@ -384,6 +415,20 @@ async function combineIn(
     deps.sqlErrors?.record({ kind: 'combine', engine: 'duckdb', ...(deps.subQuestionId ? { subQuestionId: deps.subQuestionId } : {}) }, [
       { attempt, stage, message },
     ]);
+
+  /** Why the session ended with the statement in it; null while it is there. It judges no statement, so nothing is repaired. */
+  let ended: string | null = null;
+  const errorOf = (err: unknown): string => {
+    if (isStatementTimeout(err)) ended = COMBINE_TIMED_OUT;
+    else if (messageOf(err).startsWith('connection closed:')) ended = COMBINE_SESSION_LOST;
+    return ended ?? messageOf(err);
+  };
+  const failure = (query: ResearchCombineQuery, error: string) => ({
+    data: null,
+    query,
+    error: ended ?? error,
+    ...(ended === COMBINE_TIMED_OUT ? { timedOut: true as const } : {}),
+  });
 
   const check = async (sql: string): Promise<string | null> => {
     if (!sql.trim()) return 'the reply held no statement';
@@ -397,7 +442,7 @@ async function combineIn(
     try {
       await session.query(`EXPLAIN ${sql}`);
     } catch (err) {
-      return messageOf(err);
+      return errorOf(err);
     }
     return req.check?.(sql) ?? null;
   };
@@ -410,7 +455,7 @@ async function combineIn(
   let sql = sqlFromReply(reply);
   let origin: ResearchCombineQuery['origin'] = 'model';
   let problem = await check(sql);
-  if (problem !== null) {
+  if (problem !== null && ended === null) {
     const firstProblem = problem;
     toolError(problem);
     const fixed = sqlFromReply(
@@ -446,7 +491,7 @@ async function combineIn(
     query.error = problem;
     recordFailure('final', 'validate', problem);
     toolError(problem);
-    return { data: null, query, error: `the combine statement failed validation twice: ${problem}` };
+    return failure(query, `the combine statement failed validation twice: ${problem}`);
   }
 
   // The statement counts against maxQueries
@@ -459,10 +504,10 @@ async function combineIn(
     result = await session.queryCapped(sql, req.rowCap + 1);
   } catch (err) {
     query.durationMs = Date.now() - ranAt;
-    query.error = messageOf(err);
+    query.error = errorOf(err);
     recordFailure('final', 'execute', query.error);
     toolError(query.error);
-    return { data: null, query, error: `the combine statement failed: ${query.error}` };
+    return failure(query, `the combine statement failed: ${query.error}`);
   }
   query.durationMs = Date.now() - ranAt;
   const over = result.rows.length > req.rowCap;

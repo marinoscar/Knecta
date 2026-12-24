@@ -6,7 +6,7 @@
  * warehouse. Also the index of every name, label and synonym used to flag
  * conflicts. Pure functions: no database, no logging.
  */
-import { compileDenyPatterns } from '../../ontologies/value-index/field-selection';
+import { compileDenyPatterns } from '../../ontologies/value-index/deny-patterns';
 import { datasetLabel, knectaValue } from '../agent/osi/knecta-extensions';
 import { synonymKey } from '../agent/describe/describe-output';
 import { definitionOf, extractElements, metricContext, summarizeFragment } from '../elements/element-document';
@@ -68,7 +68,7 @@ export function buildFieldFacts(datasetName: string, field: Obj, evidence: unkno
   const dataType = knectaValue(field, 'data_type');
   const isPk = knectaValue(field, 'is_primary_key');
   const samples = knectaValue(field, 'sample_data');
-  const denied = compileDenyPatterns(opts.denyPatterns).some((re) => re.test(field.name));
+  const denied = compileDenyPatterns(opts.denyPatterns).name(field.name);
   const limit = Math.max(0, Math.floor(opts.maxSampleValues));
   const sampleValues =
     denied || limit === 0 || !Array.isArray(samples)

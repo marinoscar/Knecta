@@ -19,6 +19,19 @@ import { tableRefOfSource } from '../../../data-agent/agent/research/corroborati
 import { dryRunVerifiedQuery } from '../../../ontologies/verified-queries/verified-query-dry-run';
 import { buildMetricSql } from '../../../benchmarks/generated/semantic-model-score';
 
+/** While true, the SQL analysis reports the first table of a statement only. */
+let mockMissedTables = false;
+jest.mock('../../../data-agent/agent/sql/sql-analysis', () => {
+  const actual = jest.requireActual('../../../data-agent/agent/sql/sql-analysis');
+  return {
+    ...actual,
+    analyzeSql: (sql: string, dialect: string) => {
+      const analysis = actual.analyzeSql(sql, dialect);
+      return mockMissedTables ? { ...analysis, tables: analysis.tables.slice(0, 1) } : analysis;
+    },
+  };
+});
+
 let duckdbInstalled = true;
 try {
   require('duckdb');
@@ -330,12 +343,25 @@ describeIfDuckDB.each([
       expect(pool.stats('c1')).toMatchObject({ idle: 1, keys: 1 });
     });
 
+    it('reads the tables of a bracketed join from their own buckets (#736)', async () => {
+      pool.configure({ maxPerKey: 1 });
+      const service = serviceFor(connection);
+      await originsOf(service, originSql('main.orders'), 'my-lake');
+      await originsOf(service, originSql('sales.orders'), 'my-lake');
+      for (const [table, origin] of [['temp.main.orders', 'temp:main/orders'], ['memory.sales.orders', 'memory:sales/orders']]) {
+        expect(await originsOf(service, `SELECT DISTINCT o.origin FROM (sales.orders s JOIN ${table} o ON o.id = s.id)`, 'my-lake')).toEqual([origin]);
+      }
+    });
+
+    afterEach(() => void (mockMissedTables = false));
+
     it('does not read the session\'s own table when the SQL analysis misses the name', async () => {
       pool.configure({ maxPerKey: 1 });
       const service = serviceFor(connection);
       await originsOf(service, originSql('main.orders'), 'my-lake');
       await originsOf(service, originSql('sales.orders'), 'my-lake');
-      // The analysis reports no table for these joins: DuckDB would read `orders` and `sales.orders` of the session
+      // An analysis that reports only the first table: DuckDB would read `orders` and `sales.orders` of the session
+      mockMissedTables = true;
       for (const table of ['temp.main.orders', 'memory.sales.orders']) {
         const sql = `SELECT o.origin FROM (sales.orders s JOIN ${table} o ON o.id = s.id)`;
         await expect(service.executeQuery('c1', sql, 10, 'my-lake')).rejects.toThrow();

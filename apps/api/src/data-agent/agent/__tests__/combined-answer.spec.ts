@@ -5,6 +5,8 @@
  * `combined-answer.fixture.ts`.
  */
 import { Logger } from '@nestjs/common';
+import { StatementTimeoutError } from '../../../connections/drivers/duckdb-tables';
+import { DuckDBSession } from '../../../connections/drivers/duckdb.util';
 import { twoSourceModel } from '../../../semantic-models/sources/__tests__/two-sources.fixture';
 import { sourcesMetadata } from '../agent.service';
 import { checkAllQueryJoins } from '../utils/join-check';
@@ -133,6 +135,17 @@ describe('an answer over several connections (#649)', () => {
       expectNoAnswer(run, 'combine_failed', /connections/);
       expect(run.purposes.filter((p) => p?.includes('combine_step'))).toEqual(['combine_step_1', 'sql_repair_combine_step_1']);
     });
+  });
+
+  it.each(['exec', 'query', 'queryCapped'] as const)('a combine past its time limit (%s) refuses the answer and says so, with no repair', async (step) => {
+    const spy = jest.spyOn(DuckDBSession.prototype, step).mockRejectedValue(new StatementTimeoutError());
+    if (step === 'exec') jest.spyOn(DuckDBSession.prototype as any, 'applyLimits').mockResolvedValue(undefined);
+    const run = await askAcross().finally(() => jest.restoreAllMocks());
+    expect(spy).toBeDefined();
+    expectNoAnswer(run, 'combine_failed', /passed the time limit/);
+    expect(resultOf(run).error).toContain('the combine statement passed its time limit');
+    expect(resultOf(run).combine?.links ?? []).toEqual(step === 'queryCapped' ? [expect.any(Object)] : []);
+    expect(run.purposes).not.toContain('sql_repair_combine_step_1');
   });
 
   describe('complete, or not at all', () => {

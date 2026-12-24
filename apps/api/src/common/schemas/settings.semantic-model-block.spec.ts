@@ -19,6 +19,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       domains: { enabled: true, max: 12 },
       queryDatasets: QUERY_DATASETS_DEFAULTS,
       crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
+      traces: { retentionDays: 90 },
     });
     expect(resolveSemanticModelSettings({ profiling: { sampleRows: 200 } }).profiling).toEqual({ sampleRows: 200, maxSampleValues: 5 });
   });
@@ -46,6 +47,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       domains: { enabled: true, max: 12 },
       queryDatasets: QUERY_DATASETS_DEFAULTS,
       crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
+      traces: { retentionDays: 90 },
     });
   });
 
@@ -62,7 +64,21 @@ describe('semanticModel settings block (SMQ.6)', () => {
       domains: { enabled: true, max: 12 },
       queryDatasets: QUERY_DATASETS_DEFAULTS,
       crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
+      traces: { retentionDays: 90 },
     });
+  });
+
+  it('defaults, bounds and merges the trace retention (#741): 0, or 7 to 3650 days', () => {
+    expect(resolveSemanticModelSettings({ domains: { max: 5 } }).traces).toEqual({ retentionDays: 90 });
+    for (const [retentionDays, ok] of [[0, true], [7, true], [3650, true], [1, false], [6, false], [3651, false], [7.5, false], ['90', false]] as const) {
+      expect(semanticModelSettingsSchema.safeParse({ traces: { retentionDays } }).success).toBe(ok);
+      expect(semanticModelSettingsPatchSchema.safeParse({ traces: { retentionDays } }).success).toBe(ok);
+    }
+    const kept = mergeSemanticModelSettings(resolveSemanticModelSettings(undefined), semanticModelSettingsPatchSchema.parse({ traces: { retentionDays: 0 } }));
+    expect(kept.traces).toEqual({ retentionDays: 0 });
+    // A patch of another sub-block does not bring the default back
+    expect(mergeSemanticModelSettings(kept, semanticModelSettingsPatchSchema.parse({ domains: { max: 5 } })).traces).toEqual({ retentionDays: 0 });
+    expect(semanticModelSettingsPatchSchema.parse({ traces: {} }).traces).toEqual({});
   });
 
   it('switches the relationship proof (SMQ.7): default on, patchable', () => {

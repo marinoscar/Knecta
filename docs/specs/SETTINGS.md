@@ -440,9 +440,33 @@ The optional `semanticModel` block of system settings (`semanticModelSettingsSch
 | `semanticModel.queryDatasets.testTimeoutSeconds` | Integer 5-300 | `30` | Time limit of each statement of a test or check of a query (#669) |
 | `semanticModel.queryDatasets.ai.enabled` | Boolean | `true` | Read by the draft route (#671). Off: no AI draft of a query (403 `QUERY_DRAFT_DISABLED`); the test route is not affected. The web hides **Ask AI** for a user who may read system settings; for others the route's answer turns it off |
 
+| `semanticModel.traces.retentionDays` | Integer: `0`, or 7-3650 | `90` | #741: days the LLM traces of AI suggestions and drafts are kept; `0` keeps everything. See below. Editable at Administration > Semantic models |
+
 ```json
 { "semanticModel": { "profiling": { "sampleRows": 2000, "maxSampleValues": 5 }, "describe": { "columnsPerCall": 40 } } }
 ```
+
+#### Traces of AI suggestions and drafts (`semanticModel.traces`, #741)
+
+A daily job (05:10, in the API process's time zone; `apps/api/src/semantic-models/trace-retention/`) deletes the traces older than `retentionDays`.
+
+- **Deleted:** `llm_traces` rows with a `semantic_model_id`: suggestions of synonyms and descriptions, element drafts and dataset query drafts. No route reads them.
+- **Kept:** traces of generation runs (`semantic_model_run_id`), which `GET /api/semantic-models/runs/:runId/traces` reads; they go with their run. Traces of Data Agent answers follow `dataAgent.diagnostics.retentionDays`.
+- `0` keeps everything. A value from 1 to 6, above 3650 or not whole is refused (400). A stored block without the key uses 90. When the settings cannot be read, or the stored value is not valid, nothing is deleted.
+- A change applies from the next run. Raising the value does not bring deleted traces back. PATCH: `{ "semanticModel": { "traces": { "retentionDays": 180 } } }`.
+- One run deletes at most 1,000,000 rows, 5,000 per statement; the next run continues. A run that deleted rows writes the audit event `semantic_model.traces_purged` (no actor; `tracesDeleted`, `cutoff`, `retentionDays`, `batches`, `complete`). Logs hold the same figures.
+
+**Operator note.** Retention is on by default: after an upgrade, the first run deletes suggestion and draft traces older than 90 days. To keep them, set `retentionDays` to `0` before that run.
+
+### Sensitive-column patterns (`dataAgent.valueIndex.denyPatterns`, #738)
+
+Up to 100 case-insensitive regular expressions (1-200 characters each) that say which columns are sensitive. The value index stores no value of a matching column, a dataset query test hides it, and semantic model generation, AI drafts, suggestions, suggested questions and the empty-result probe read or send no value of it.
+
+- **Two spellings are tested:** the name as written, and the name normalised: lower case, with each run of spaces, hyphens (Unicode dashes included) and dots turned into one `_`. A name is sensitive when a pattern matches either. So `e_?mail` matches `E-Mail`, and `(first|last|full)_?name` matches `Full Name` and `full.name`.
+- **Write a pattern with `_` between words.** A pattern written for the name as it is (`^full name$`, `^E-Mail$`) works too, anchors included.
+- **A separator is replaced, never dropped:** `Pass Port` is `pass_port`, which `passport` does not match. A name with a separator is newly matched only where its spelling with `_` already was: `Voice Mail` like `voice_mail`.
+- **After an upgrade, the value index of an existing ontology skips more fields from its next refresh.** Values stored before stay until then: refresh the index (`POST /api/ontologies/:id/values/refresh`) to remove them.
+- One function decides, for every reader: `compileDenyPatterns` in `apps/api/src/ontologies/value-index/deny-patterns.ts`.
 
 ### Data Agent answer-time guards (`dataAgent.guards`, epic #166)
 
@@ -461,6 +485,7 @@ The `dataAgent` block of system settings (`dataAgentSettingsSchema` in `apps/api
 | `guards.metricConformance.repair` | `false` | DA4.4, #337 | Send such a query back once with the definition, through the single repair of `runValidatedQuery` |
 | `guards.sourceChanges.enabled` | `false` | OD.17, #585 | Refuse, with the reason, a question that needs an element the Ontology Doctor reports as broken |
 | `guards.sourceChanges.maxAgeHours` | `48` (1-720) | OD.17, #585 | Oldest check-up the guard uses |
+| `guards.datasetsOnly.enabled` | `true` | #736 | Refuse agent SQL that reads anything but the datasets of the semantic model |
 
 What each key does:
 
@@ -477,8 +502,9 @@ What each key does:
 | `metricConformance.repair` | Needs `enabled` too. A statement whose dry run passed but that names a metric without applying it is sent back once with the definitions, using the query's one repair; the original runs when the repair is unusable. Adds at most one LLM call per query and a caveat. | No repair. |
 | `sourceChanges.enabled` | The latest completed Ontology Doctor check-up is read once per answer. A question whose plan or SQL needs an element of an open breaking finding (a source change, a broken model definition, or a relationship or metric that failed the full examination) ends in a code-written "cannot answer" with reason `source_changed`. Records `metadata.guards.sourceChanges`; no check-up, one that is too old, or a failed read is `checked: false` with a caveat, never a refusal. No LLM call, no prompt change. | Nothing read, nothing recorded. |
 | `sourceChanges.maxAgeHours` | A check-up older than this is not used (`diagnosis_too_old`). The age is that of the check-up, also for results it kept from an earlier full examination. Set it above the time between check-ups (`ontologyDoctor.schedule`, daily by default). | n/a |
+| `datasetsOnly.enabled` | Each statement of the agent is checked before it is sent: it may read the tables of the datasets, CTEs, derived tables and functions that only make rows. Another table, a system catalog or a function that reads data is refused by name and may be repaired once. Records `metadata.guards.datasetsOnly`; a statement whose names were read one way only is `checked: false` with a caveat. No LLM call, no prompt change. Edited in Administration, Agent configuration. | Agent SQL may read any table the login can read; nothing recorded. Verified queries, corrected SQL of answer reviews, own-ontology reference SQL and models with a query dataset stay checked ([DATA_AGENT.md](DATA_AGENT.md#20-datasets-only)). |
 
-`requirementsCheck`, `answerNumbers`, `metricConformance.repair` and `sourceChanges` are **off** and stay off until the benchmark has measured them (false alarms, rewrites and fallbacks; `answerNumbers` also needs a manual review of 20 answers; `metricConformance.repair` changes answers). `metricConformance.enabled` is on: it only detects and states. No run has been made yet (see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)), so the defaults of the other guards are proposals, not measured choices. A guard's behaviour is described in [DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166). PATCH merges `guards` one guard at a time (`mergeGuardSettings`): `{ "dataAgent": { "guards": { "emptyResultProbe": { "maxFilters": 3 } } } }` changes `maxFilters` and keeps the stored `enabled` and every other guard.
+`requirementsCheck`, `answerNumbers`, `metricConformance.repair` and `sourceChanges` are **off** and stay off until the benchmark has measured them (false alarms, rewrites and fallbacks; `answerNumbers` also needs a manual review of 20 answers; `metricConformance.repair` changes answers). `metricConformance.enabled` is on: it only detects and states. `datasetsOnly.enabled` is on because it is a safety rule, checked in code with no model call; it refused none of the 277 reference statements of the built-in suites. No run has been made yet (see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)), so the defaults of the other guards are proposals, not measured choices. A guard's behaviour is described in [DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166). PATCH merges `guards` one guard at a time (`mergeGuardSettings`): `{ "dataAgent": { "guards": { "emptyResultProbe": { "maxFilters": 3 } } } }` changes `maxFilters` and keeps the stored `enabled` and every other guard.
 
 ### Evidence in the Explainer prompt (`dataAgent.evidence`, DA4.4)
 
@@ -509,7 +535,7 @@ The switch covers downloads only. `metadata.diagnostics` is recorded on each run
 | `diagnostics.retentionDays` | `90` | `0`, or 7-3650 (whole days) | DIAG.5, #519 | A daily job deletes the LLM traces of Data Agent answers that are older than this. `0` keeps everything. Another value is refused (400). |
 
 - **Deleted:** `llm_traces` rows with a `message_id` (web chat, MCP and benchmark trial answers), and `metadata.activity` of the same messages.
-- **Kept:** the messages, the rest of their metadata (context, signals, checks, SQL), feedback, benchmark trial rows and scorecards. Traces of semantic model runs, suggestions and drafts are never deleted.
+- **Kept:** the messages, the rest of their metadata (context, signals, checks, SQL), feedback, benchmark trial rows and scorecards. Traces of semantic model generation runs are never deleted by age; those of suggestions and drafts have their own setting, `semanticModel.traces.retentionDays`.
 - **Exempt:** an answer whose review keeps its traces (`keep_traces`, DIAG2.3) until that is turned off or the review removed.
 - Retention runs whether `diagnostics.enabled` is on or off. That switch covers downloads only.
 - A change applies from the next run. Raising the value does not bring deleted traces back.

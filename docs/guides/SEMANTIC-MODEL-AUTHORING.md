@@ -241,11 +241,6 @@ A question that needs a metric over data of two connections is also refused.
 
 Known limits:
 
-- On a file connection the time limit fails the test, but the database keeps running the query until it ends ([#686](https://github.com/marinoscar/knecta/issues/686)).
-- Column names with spaces or hyphens, such as `E-Mail` or `Full Name`, are not hidden ([#738](https://github.com/marinoscar/knecta/issues/738)).
-- On PostgreSQL, a table name with unusual characters can be read as another table ([#740](https://github.com/marinoscar/knecta/issues/740)).
-- A model with no query dataset does not limit the Data Agent's SQL to the model's tables ([#736](https://github.com/marinoscar/knecta/issues/736)).
-- AI draft records are kept with no time limit, and S3 keys are not stored as a DuckDB secret ([#741](https://github.com/marinoscar/knecta/issues/741)).
 - The rule that values are carried exactly or refused applies to PostgreSQL tables. Other databases are read as before.
 - On a PostgreSQL database with `SQL_ASCII` encoding, an error's line or column can be off after non-English characters.
 

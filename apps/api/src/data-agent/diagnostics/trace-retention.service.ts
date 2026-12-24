@@ -1,9 +1,10 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { errorKind } from '../../common/utils/error-kind';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import {
   DIAGNOSTICS_RETENTION_DAYS_DEFAULT,
-  diagnosticsRetentionDaysSchema,
+  traceRetentionDaysSchema,
 } from '../../common/schemas/settings.schema';
 
 /**
@@ -59,9 +60,10 @@ interface ExpiredTraceRow {
  * (default 90; 0 keeps everything).
  *
  * - Only `llm_traces` rows with a `message_id` are deleted. The traces of
- *   semantic model runs and suggestions (`semantic_model_run_id`,
- *   `semantic_model_id`) are never selected. Benchmark trial chats are
- *   message traces and follow the same period.
+ *   semantic model runs (`semantic_model_run_id`) are never deleted by age;
+ *   those of suggestions and drafts (`semantic_model_id`) have their own job
+ *   and setting (`SemanticModelTraceRetentionService`, #741). Benchmark trial
+ *   chats are message traces and follow the same period.
  * - The messages of the deleted rows lose `metadata.activity` and gain
  *   `metadata.diagnostics.tracesPurgedAt` (and `tracesRetentionDays`). No
  *   other metadata key changes: context, signals, checks and SQL stay, so a
@@ -269,7 +271,7 @@ export class TraceRetentionService {
       return null;
     }
     if (raw === undefined || raw === null) return DIAGNOSTICS_RETENTION_DAYS_DEFAULT;
-    const parsed = diagnosticsRetentionDaysSchema.safeParse(raw);
+    const parsed = traceRetentionDaysSchema.safeParse(raw);
     if (!parsed.success) {
       this.logger.warn('Trace retention skipped: the stored dataAgent.diagnostics.retentionDays is not valid');
       return null;
@@ -300,12 +302,4 @@ export class TraceRetentionService {
       this.logger.warn(`Audit data_agent.traces_purged not written (${errorKind(error)})`);
     }
   }
-}
-
-/** The class and code of an error. Its message is not logged: a database error can quote a statement. */
-function errorKind(error: unknown): string {
-  if (!error || typeof error !== 'object') return 'unknown error';
-  const name = (error as { name?: unknown }).name;
-  const code = (error as { code?: unknown }).code;
-  return `${typeof name === 'string' && name ? name : 'Error'}${typeof code === 'string' && code ? ` ${code}` : ''}`;
 }

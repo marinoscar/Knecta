@@ -99,9 +99,32 @@ export interface SourceChangesOutcome {
   reason?: 'no_diagnosis' | 'diagnosis_too_old' | 'diagnosis_unavailable';
 }
 
-/** Guard outcomes recorded at `metadata.guards` (DA4.4, OD.17). */
+/**
+ * Datasets-only guard (#736): each warehouse statement of the answer reads
+ * datasets of the model only. `checked: false` when a statement was read in
+ * one way only (no grammar reads it): never a full pass. Relation names and
+ * counts, never SQL.
+ */
+export interface DatasetsOnlyOutcome {
+  checked: boolean;
+  /** Statements looked at, refused ones included. */
+  statements: number;
+  /** Statements that were refused and not sent. */
+  refusedStatements: number;
+  /** Names those statements read that are no dataset; at most 20. */
+  refused: string[];
+  /** Statements sent after one reading only. */
+  inconclusive: number;
+}
+
+/** Guard outcomes recorded at `metadata.guards` (DA4.4, OD.17, #736). */
 export interface MessageGuardOutcomes {
   metricConformance?: MetricConformanceOutcome;
   /** Present only with `dataAgent.guards.sourceChanges` on, when the answer needed data. */
   sourceChanges?: SourceChangesOutcome;
+  /**
+   * Present only with `dataAgent.guards.datasetsOnly` on, when a statement was looked at. Absent for a model
+   * with a query dataset, whose own rule (#674) has no switch.
+   */
+  datasetsOnly?: DatasetsOnlyOutcome;
 }

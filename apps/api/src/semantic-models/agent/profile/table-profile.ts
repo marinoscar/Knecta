@@ -17,7 +17,7 @@
  */
 import type { ColumnInfo, ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
 import { columnKind, ProfileColumnKind, ProfileColumnSpec } from '../../../discovery/table-profile-sql';
-import { compileDenyPatterns } from '../../../ontologies/value-index/field-selection';
+import { compileDenyPatterns } from '../../../ontologies/value-index/deny-patterns';
 import type { SourceScope } from '../../sources/dataset-source';
 import { isEligibleForSampleData } from '../utils/inject-field-data-types';
 
@@ -415,7 +415,7 @@ export async function profileTable(discovery: ProfileDiscovery, input: ProfileTa
       p.sampleValuesReason = 'not_text';
       continue;
     }
-    if (deny.some((re) => re.test(p.name)) || input.isSensitiveColumn?.(p.name)) {
+    if (deny.name(p.name) || input.isSensitiveColumn?.(p.name)) {
       // No value of a deny-pattern column is read at all
       p.sampleValuesReason = 'deny_pattern';
       continue;

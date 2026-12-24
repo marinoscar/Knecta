@@ -8,6 +8,7 @@
  * discovery engines) all accept. The statements still go through the shared
  * read-only validator before they reach the warehouse.
  */
+import { PG_MAX_IDENTIFIER_BYTES, quoteAddress, quoteIdentifier } from '../connections/drivers/query-helpers';
 
 /** How a column is profiled, from its catalog data type. */
 export type ProfileColumnKind = 'text' | 'numeric' | 'temporal' | 'boolean' | 'other';
@@ -48,8 +49,19 @@ export function profileDialectFor(dbType: string): ProfileDialect | null {
   }
 }
 
+/** The most bytes the engine keeps of a name; undefined when it has no limit that changes a name. */
+export function maxIdentifierBytes(dialect: ProfileDialect | null): number | undefined {
+  return dialect === 'postgresql' ? PG_MAX_IDENTIFIER_BYTES : undefined;
+}
+
+/**
+ * A name in double quotes, by the drivers' helper (#740): never changed, and an
+ * error when it is empty or has a NUL character. It does not know the engine,
+ * so it does not refuse a name PostgreSQL would cut: `profileTableRef` and the
+ * key reads, which know it, do.
+ */
 export function quoteIdent(id: string): string {
-  return `"${String(id).replace(/"/g, '""')}"`;
+  return quoteIdentifier(id, {});
 }
 
 export function profileTableRef(dialect: ProfileDialect, database: string, schema: string, table: string): string {
@@ -57,9 +69,9 @@ export function profileTableRef(dialect: ProfileDialect, database: string, schem
     case 'snowflake':
     // Data lakes: bucket or container, folder and file; the driver reads the table at this address
     case 'duckdb':
-      return `${quoteIdent(database)}.${quoteIdent(schema)}.${quoteIdent(table)}`;
+      return quoteAddress({ database, schema, table });
     default:
-      return `${quoteIdent(schema)}.${quoteIdent(table)}`;
+      return quoteAddress({ schema, table }, maxIdentifierBytes(dialect));
   }
 }
 

@@ -18,6 +18,7 @@ import { sensitiveFieldsOfQueryDataset } from '../../semantic-models/sources/dat
 import { isQueryDataset, sourceNames } from '../../semantic-models/sources/dataset-source';
 import type { OSIAIContextValue, OSICustomExtension, OSIDataset, OSIField, OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import { knectaValue } from '../../semantic-models/agent/osi/knecta-extensions';
+import { compileDenyPatterns, type DenyMatcher } from './deny-patterns';
 import type { SkippedField, ValueFieldCandidate } from './value-index.types';
 
 /** Column types (from `ai_context.data_type`) that hold text. */
@@ -47,19 +48,6 @@ export function modelDefinition(model: unknown): { datasets: OSIDataset[]; relat
     datasets: Array.isArray(def?.datasets) ? def!.datasets : [],
     relationships: Array.isArray(def?.relationships) ? def!.relationships! : [],
   };
-}
-
-/** Compile deny patterns; an invalid pattern is ignored. */
-export function compileDenyPatterns(patterns: string[]): RegExp[] {
-  const out: RegExp[] = [];
-  for (const p of patterns) {
-    try {
-      out.push(new RegExp(p, 'i'));
-    } catch {
-      // ignored: the settings schema already rejects invalid patterns
-    }
-  }
-  return out;
 }
 
 function aiContextObject(value: OSIAIContextValue | undefined): Record<string, unknown> {
@@ -111,7 +99,7 @@ export function staticSkipReason(
   dataset: OSIDataset,
   field: OSIField,
   keyColumns: Set<string>,
-  deny: RegExp[],
+  deny: DenyMatcher,
   /** S4: for a dataset from a query, whether a result column is derived from a sensitive column (`ssn AS a`). */
   derivedSensitive?: (column: string) => boolean,
 ): SkippedField['reason'] | null {
@@ -119,7 +107,8 @@ export function staticSkipReason(
   const rawType = knectaValue(field, 'data_type');
   const dataType = typeof rawType === 'string' ? rawType : '';
   if (isMarkedSensitive(dataset) || isMarkedSensitive(field)) return 'sensitive';
-  if (deny.some((re) => re.test(field.name) || (field.label ? re.test(field.label.replace(/\s+/g, '_')) : false))) return 'deny_pattern';
+  // A label has always been matched with `_` for its spaces: patterns may be written for that spelling
+  if (deny.name(field.name) || deny.name(field.label?.replace(/\s+/g, '_'))) return 'deny_pattern';
   // The name of the field says nothing about a column the query renamed
   if (derivedSensitive?.(field.expression?.dialects?.[0]?.expression?.trim() || field.name)) return 'deny_pattern';
   const column = columnOf(field);

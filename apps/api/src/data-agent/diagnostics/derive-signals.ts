@@ -132,10 +132,10 @@ const fallback = (name: DiagnosticFallbackName) => name;
  * - `guard_fired`: `routing.conceptCoverage`, `routing.ambiguousDate`,
  *   `stepResults[].emptyResultProbe`, `requirements`, `answerCheck`,
  *   `guards.metricConformance` and `stepResults[].metricRepair`,
- *   `guards.sourceChanges.matched`, `fanOut[]`.
+ *   `guards.sourceChanges.matched`, `guards.datasetsOnly.refusedStatements`, `fanOut[]`.
  * - `check_inconclusive`: `verificationReport.status`, `evidence.checks[]`
  *   (and each finding's), `guards.metricConformance.checked`,
- *   `guards.sourceChanges.checked`,
+ *   `guards.sourceChanges.checked`, `guards.datasetsOnly.checked`,
  *   `routing.conceptCoverage.checked`, `requirements.checked[]`,
  *   `stepResults[].emptyResultProbe.outcome`, `joinPlan.steps[].joinCheckSource`,
  *   `research.corroboration[]`.
@@ -262,6 +262,8 @@ export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
   }
   const sourceChanges = rec(rec(m.guards)?.sourceChanges);
   if (sourceChanges?.checked === true) out.add('guard_fired', { name: guard('sourceChanges') }, list(sourceChanges.matched).length);
+  const datasetsOnly = rec(rec(m.guards)?.datasetsOnly);
+  out.add('guard_fired', { name: guard('datasetsOnly') }, Number(datasetsOnly?.refusedStatements) || 0);
   for (const f of list(m.fanOut).map(rec)) {
     if (f && (f.classification === 'fan_out' || f.classification === 'multi_fact')) {
       out.add('guard_fired', { stepId: stepIdOf(f.stepId), name: guard('fanOut') });
@@ -283,6 +285,7 @@ export function deriveSignals(input: DeriveSignalsInput): DiagnosticSignal[] {
   );
   if (conformance && conformance.checked === false) out.add('check_inconclusive', { name: guard('metricConformance') });
   if (sourceChanges?.checked === false) out.add('check_inconclusive', { name: guard('sourceChanges') });
+  if (datasetsOnly?.checked === false) out.add('check_inconclusive', { name: guard('datasetsOnly') }, Number(datasetsOnly.inconclusive) || 1);
   if (coverage && coverage.checked === false) out.add('check_inconclusive', { name: guard('conceptCoverage') });
   out.add(
     'check_inconclusive',

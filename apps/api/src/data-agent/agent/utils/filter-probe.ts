@@ -798,20 +798,6 @@ export function closestStoredValues(literal: string, values: string[], limit: nu
     .map((x) => x.v);
 }
 
-/** True when the field's name matches a value-index deny pattern (case-insensitive). */
-export function matchesDenyPattern(names: string[], patterns: string[]): boolean {
-  for (const p of patterns) {
-    let re: RegExp;
-    try {
-      re = new RegExp(p, 'i');
-    } catch {
-      continue;
-    }
-    if (names.some((n) => n && re.test(n))) return true;
-  }
-  return false;
-}
-
 // ─── Repair check ────────────────────────────────────────────────────────────
 
 export interface LiteralChange {

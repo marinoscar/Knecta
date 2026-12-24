@@ -1,7 +1,7 @@
 import type { GroundedStep, JoinCheckSource, JoinPath, JoinPlanArtifact, QuerySpec } from '../types';
 import type { JoinTreeEdge } from '../../../ontologies/join-paths/join-path-resolver';
 import { stepDatasetScope } from '../nodes/grounding.node';
-import { analyzeSql, datasetOfTable, datasetsIn, tableKey, tableRef } from '../sql/sql-analysis';
+import { analyzeSql, datasetOfTable, datasetsIn, hasNaturalJoin, tableKey, tableRef } from '../sql/sql-analysis';
 import type { DatasetTableRef, SqlAnalysis, SqlDialect } from '../sql/sql-analysis';
 import { neutraliseStepRefs } from '../sql/step-values';
 import { inlinedQueryTableViolations, inlinedQueryTables, schemaQualifiedQueryDatasets, schemaQualifiedViolations } from './dataset-queries';
@@ -70,7 +70,13 @@ export function checkQueryJoinsDetailed(spec: QuerySpec, step: GroundedStep | un
   }
   // A reference to an earlier step is a value (#558): it must not make the statement unreadable
   const analysis = analyzeSql(neutraliseStepRefs(spec.fullSql ?? '', sql.dialect), sql.dialect);
-  if (!analysis.parsed) return { stepId: spec.stepId, violations: declared, source: 'declared', reason: analysis.reason };
+  if (!analysis.parsed) {
+    // No grammar reads NATURAL JOIN after an alias (#736): it names no key, so it is never a declared relationship
+    const natural = hasNaturalJoin(spec.fullSql ?? '', sql.dialect)
+      ? [`Step ${spec.stepId}: the SQL uses NATURAL JOIN, which names no columns. Join with ON and the columns of a relationship of the step.`]
+      : [];
+    return { stepId: spec.stepId, violations: [...declared, ...natural], source: 'declared', reason: analysis.reason };
+  }
   const parsed = parsedJoinViolations(analysis, step, sql.datasets, spec);
   return {
     stepId: spec.stepId,

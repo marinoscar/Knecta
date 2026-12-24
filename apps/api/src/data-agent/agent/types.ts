@@ -727,7 +727,7 @@ export interface DataAgentMessageMetadata {
   sourcesUsed?: Array<{ sourceKey: string; label: string }>;
   /** True when that is more than one: their results were joined in memory. */
   crossSource?: boolean;
-  /** Guard outcomes (DA4.4: `metricConformance`; OD.17: `sourceChanges`); absent when no such guard ran. */
+  /** Guard outcomes (DA4.4: `metricConformance`; OD.17: `sourceChanges`; #736: `datasetsOnly`); absent when no such guard ran. */
   guards?: MessageGuardOutcomes;
   /**
    * Next questions under a data answer (DA4.22): at most 3, built in code

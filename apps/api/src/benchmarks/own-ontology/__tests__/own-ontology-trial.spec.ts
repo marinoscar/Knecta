@@ -26,6 +26,11 @@ import { toSuiteQuestion } from '../ontology-suite';
 
 const ONTOLOGY = '11111111-1111-4111-8111-111111111111';
 const USER_ID = '00000000-0000-0000-0000-0000000000a1';
+/** The model of the ontology: two tables, no query dataset. */
+const OWN_MODEL = {
+  model: { semantic_model: [{ datasets: ['orders', 'regions'].map((name) => ({ name, source: `warehouse.public.${name}`, fields: [] })) }] },
+  sources: [{ key: 'main', connectionId: 'conn-own', databaseName: 'warehouse', connection: { name: 'Own', dbType: 'postgresql' } }],
+};
 const TARGET = { connectionId: 'conn-own', ontologyId: ONTOLOGY, databaseName: 'warehouse' };
 const ARM: BenchmarkArm = { ref: 'a1', label: 'OpenAI', provider: 'openai', model: 'gpt-5-mini', mode: 'ontology' };
 
@@ -69,6 +74,7 @@ function realGrounding() {
         table.filter((r) => !(where?.id?.notIn ?? []).includes(r.id)),
       ),
     },
+    ontology: { findUnique: jest.fn().mockResolvedValue({ id: ONTOLOGY, semanticModel: OWN_MODEL }) },
   };
   const verified = new VerifiedQueriesService(prisma, {} as any, {} as any);
   const catalog = [ds('orders', ['order_id', 'region_id', 'amount', 'flag']), ds('regions', ['region_id', 'region_name'])];
@@ -201,7 +207,7 @@ function setup(opts: {
     user: { upsert: jest.fn().mockResolvedValue({ id: USER_ID }) },
     benchmarkSuiteInstall: { findUnique: jest.fn() },
     // The model of the ontology, read for its query datasets (#674): this one has none
-    ontology: { findUnique: jest.fn().mockResolvedValue({ semanticModel: { model: { semantic_model: [{ datasets: [] }] }, sources: [] } }) },
+    ontology: { findUnique: jest.fn().mockResolvedValue({ semanticModel: OWN_MODEL }) },
     benchmarkTrial: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findFirst: jest.fn().mockResolvedValue(null) },
     dataChat: { findFirst: jest.fn() },
     dataChatMessage: { findUnique: jest.fn().mockResolvedValue({ metadata: { caveats: [] } }) },
@@ -338,6 +344,17 @@ describe('ontology suite trials (BM.20)', () => {
     expect(data.checks).toEqual([
       { name: 'reference', pass: false, detail: 'reference SQL failed (validate): column o.flag does not exist' },
     ]);
+  });
+
+  it('a reference that reads a table that is no dataset is an error, never sent, and no model is called (#736)', async () => {
+    const { executor, agentService, discoveryService, prisma } = setup();
+    const question = toSuiteQuestion({ ...UNDER_TEST, sql: 'SELECT s.pay FROM hr.salaries s' });
+    const result = await executor.run(trial, { ...ownCtx(), question });
+    expect(result.grade).toMatchObject({ verdict: 'error', failureReason: 'reference_error' });
+    expect(saved(prisma).checks[0]).toMatchObject({ name: 'reference', pass: false, detail: expect.stringContaining('hr.salaries') });
+    expect(discoveryService.validateQuery).not.toHaveBeenCalled();
+    expect(discoveryService.executeQuery).not.toHaveBeenCalled();
+    expect(agentService.executeAgent).not.toHaveBeenCalled();
   });
 
   it('the same reference failure is an error for every arm', async () => {

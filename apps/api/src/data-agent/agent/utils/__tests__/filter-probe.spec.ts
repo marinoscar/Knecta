@@ -11,7 +11,6 @@ import {
   extractLiteralFilters,
   isEmptyResult,
   literalOnlyChanges,
-  matchesDenyPattern,
   resolveFilters,
 } from '../filter-probe';
 
@@ -236,13 +235,6 @@ describe('closestStoredValues', () => {
 
   it('returns at most five values', () => {
     expect(closestStoredValues('a', ['a', 'A', 'a.', ' a', 'a ', 'a!'], 5)).toHaveLength(5);
-  });
-});
-
-describe('matchesDenyPattern', () => {
-  it('matches the field or column name case-insensitively', () => {
-    expect(matchesDenyPattern(['customer_email'], ['e_?mail'])).toBe(true);
-    expect(matchesDenyPattern(['segment'], ['e_?mail', '(invalid'])).toBe(false);
   });
 });
 

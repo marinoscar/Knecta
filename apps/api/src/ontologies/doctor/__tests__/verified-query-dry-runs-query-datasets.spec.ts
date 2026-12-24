@@ -75,6 +75,30 @@ const refusedAt = (place: (sql: string) => number, code: string, message: string
 const prepare = (findings: RawFinding[], input: DependencyInput) =>
   prepareFindings({ findings, firstSeen: new Map(), now: new Date(AT), treatment: { index: indexOf(input), connection: { dbType: 'postgresql' } } });
 
+describe('runVerifiedQueryDryRuns over a model of tables only (#736)', () => {
+  const plain = (sql: string) => doctorFixture((input) => void (input.verifiedQueries = [{ id: ID, status: 'active', sql }]));
+
+  it('a query over a table that is no dataset is breaking, with a reason and no SQL; nothing is sent', async () => {
+    const client = fakeClient();
+    const input = plain('SELECT s.pay FROM hr.salaries s');
+    const result = await dryRun(client, input);
+    expect(result.findings).toEqual([
+      expect.objectContaining({ code: 'verified_query_dry_run_failed', severity: 'breaking', evidence: { reason: 'table_not_a_dataset' } }),
+    ]);
+    expect(client.validateQuery).not.toHaveBeenCalled();
+    const [prepared] = prepare(result.findings, input);
+    expect(prepared.treatment).toMatchObject({ action: 'edit_verified_query' });
+    expect(findingText(prepared).sentence).not.toContain('SELECT');
+  });
+
+  it('a query over its datasets is sent as written', async () => {
+    const client = fakeClient();
+    const sql = 'SELECT name FROM crm.customers';
+    expect((await dryRun(client, plain(sql))).findings).toEqual([]);
+    expect(sent(client)).toEqual([sql]);
+  });
+});
+
 describe('runVerifiedQueryDryRuns over a model with query datasets (#675)', () => {
   it('a query over a query dataset that runs raises nothing: sent once with the checked query in front, read-only, dry run only', async () => {
     const client = fakeClient();

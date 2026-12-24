@@ -238,6 +238,22 @@ export function resolvePasswordSettings(systemSettings: unknown): PasswordSettin
 }
 
 /**
+ * Days LLM traces are kept: 0 keeps everything, otherwise 7-3650. Used by
+ * `semanticModel.traces` (#741) and `dataAgent.diagnostics` (DIAG.5, #519).
+ */
+export const TRACE_RETENTION_DAYS_MIN = 7;
+export const TRACE_RETENTION_DAYS_MAX = 3650;
+
+export const traceRetentionDaysSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(TRACE_RETENTION_DAYS_MAX)
+  .refine((v) => v === 0 || v >= TRACE_RETENTION_DAYS_MIN, {
+    message: `retentionDays is 0 (keep everything) or ${TRACE_RETENTION_DAYS_MIN}-${TRACE_RETENTION_DAYS_MAX}`,
+  });
+
+/**
  * Semantic model generation (epic #308, docs/research/semantic-model-quality.md
  * section 5.4). Optional block with defaults so settings rows written before
  * it existed still parse. Later SMQ issues add their own sub-blocks.
@@ -268,6 +284,11 @@ export function resolvePasswordSettings(systemSettings: unknown): PasswordSettin
  *   recheck of an existing one still proves it. `sampleKeys`: the most
  *   distinct key values read per proof. `maxCandidates`: the most pairs
  *   proven per run (0: none is looked for).
+ * - `traces` (#741): `retentionDays`, after which the LLM traces of AI
+ *   suggestions and drafts on a semantic model (`llm_traces` rows with a
+ *   `semantic_model_id`) are deleted. 0 keeps everything; otherwise 7-3650,
+ *   as `dataAgent.diagnostics.retentionDays`. Traces of generation runs are
+ *   kept with their run.
  */
 export const semanticModelProfilingSettingsSchema = z.object({
   sampleRows: z.number().int().min(10).max(100000).default(1000),
@@ -316,6 +337,13 @@ export const semanticModelCrossSourceSettingsSchema = z.object({
   maxCandidates: z.number().int().min(0).max(200).default(40),
 });
 
+export const SEMANTIC_MODEL_TRACE_RETENTION_DAYS_DEFAULT = 90;
+
+/** #741: how long the LLM traces of AI suggestions and drafts are kept. */
+export const semanticModelTracesSettingsSchema = z.object({
+  retentionDays: traceRetentionDaysSchema.default(SEMANTIC_MODEL_TRACE_RETENTION_DAYS_DEFAULT),
+});
+
 export const semanticModelSettingsSchema = z.object({
   profiling: semanticModelProfilingSettingsSchema.default({}),
   describe: semanticModelDescribeSettingsSchema.default({}),
@@ -325,6 +353,7 @@ export const semanticModelSettingsSchema = z.object({
   domains: semanticModelDomainsSettingsSchema.default({}),
   queryDatasets: semanticModelQueryDatasetsSettingsSchema.default({}),
   crossSource: semanticModelCrossSourceSettingsSchema.default({}),
+  traces: semanticModelTracesSettingsSchema.default({}),
 });
 
 export type SemanticModelSettings = z.infer<typeof semanticModelSettingsSchema>;
@@ -368,6 +397,7 @@ export const semanticModelSettingsPatchSchema = z.object({
       maxCandidates: semanticModelCrossSourceSettingsSchema.shape.maxCandidates.removeDefault().optional(),
     })
     .optional(),
+  traces: z.object({ retentionDays: traceRetentionDaysSchema.optional() }).optional(),
 });
 
 export type SemanticModelSettingsPatch = z.infer<typeof semanticModelSettingsPatchSchema>;
@@ -505,6 +535,10 @@ export const fastPathSettingsSchema = z.object({
  * - `sourceChanges` (OD.17, #585): refuse, with the reason, a question that
  *   needs an element an open breaking finding of the Ontology Doctor names. A
  *   diagnosis older than `maxAgeHours` is not used.
+ * - `datasetsOnly` (#736): a statement that reads anything but the datasets of
+ *   the model is not sent. On by default: a safety rule in code, with no model
+ *   call. A model with a query dataset, and the SQL a person saves, are checked
+ *   whatever this says.
  */
 export const guardsSettingsSchema = z.object({
   conceptCoverage: z.object({ enabled: z.boolean().default(true) }).default({}),
@@ -530,6 +564,7 @@ export const guardsSettingsSchema = z.object({
       maxAgeHours: z.number().int().min(1).max(720).default(48),
     })
     .default({}),
+  datasetsOnly: z.object({ enabled: z.boolean().default(true) }).default({}),
 });
 
 export type GuardSettings = z.infer<typeof guardsSettingsSchema>;
@@ -547,6 +582,7 @@ export const guardsSettingsPatchSchema = z.object({
   information: guardsSettingsSchema.shape.information.removeDefault().partial().optional(),
   metricConformance: guardsSettingsSchema.shape.metricConformance.removeDefault().partial().optional(),
   sourceChanges: guardsSettingsSchema.shape.sourceChanges.removeDefault().partial().optional(),
+  datasetsOnly: guardsSettingsSchema.shape.datasetsOnly.removeDefault().partial().optional(),
 });
 
 export type GuardSettingsPatch = z.infer<typeof guardsSettingsPatchSchema>;
@@ -645,21 +681,10 @@ export type DataAgentLlmSettings = z.infer<typeof dataAgentLlmSettingsSchema>;
  * it is about storage, not about the downloads.
  */
 export const DIAGNOSTICS_RETENTION_DAYS_DEFAULT = 90;
-export const DIAGNOSTICS_RETENTION_DAYS_MIN = 7;
-export const DIAGNOSTICS_RETENTION_DAYS_MAX = 3650;
-
-export const diagnosticsRetentionDaysSchema = z
-  .number()
-  .int()
-  .min(0)
-  .max(DIAGNOSTICS_RETENTION_DAYS_MAX)
-  .refine((v) => v === 0 || v >= DIAGNOSTICS_RETENTION_DAYS_MIN, {
-    message: `retentionDays is 0 (keep everything) or ${DIAGNOSTICS_RETENTION_DAYS_MIN}-${DIAGNOSTICS_RETENTION_DAYS_MAX}`,
-  });
 
 export const diagnosticsSettingsSchema = z.object({
   enabled: z.boolean().default(true),
-  retentionDays: diagnosticsRetentionDaysSchema.default(DIAGNOSTICS_RETENTION_DAYS_DEFAULT),
+  retentionDays: traceRetentionDaysSchema.default(DIAGNOSTICS_RETENTION_DAYS_DEFAULT),
 });
 
 export type DiagnosticsSettings = z.infer<typeof diagnosticsSettingsSchema>;
@@ -697,7 +722,7 @@ export const dataAgentSettingsPatchSchema = z.object({
   diagnostics: z
     .object({
       enabled: z.boolean().optional(),
-      retentionDays: diagnosticsRetentionDaysSchema.optional(),
+      retentionDays: traceRetentionDaysSchema.optional(),
     })
     .optional(),
 });

@@ -1,5 +1,5 @@
 import { AnswerCheckMetadata, CannotAnswerArtifact, JoinPlanArtifact, CannotAnswerConcept, RequirementsReport, RoutingInfo, StepResult, VerificationReport, VerificationStatus } from '../types';
-import type { MetricConformanceOutcome, SourceChangesOutcome } from '../evidence/types';
+import type { MetricConformanceOutcome, DatasetsOnlyOutcome, SourceChangesOutcome } from '../evidence/types';
 import { combineCaveats } from '../combine/combine-caveats';
 import { requirementCaveats } from './question-requirements';
 import { emptyResultProbeCaveat } from './empty-result-caveat';
@@ -218,6 +218,29 @@ export function sourceChangesCaveats(outcome: SourceChangesOutcome | null | unde
   const more = outcome.matched.length - MAX_CHANGED_NAMES;
   const names = `${outcome.matched.slice(0, MAX_CHANGED_NAMES).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
   return [`The Ontology Doctor reports a breaking problem on data this question needs, so it was not used: ${names} (${outcome.findingCodes.join(', ')}).`];
+}
+
+/**
+ * Caveats of the datasets-only guard (#736): what a query wanted to read that
+ * is no dataset, and that a query could be checked in one way only. None when
+ * the guard is off or every statement passed.
+ */
+export function datasetsOnlyCaveats(outcome: DatasetsOnlyOutcome | null | undefined): string[] {
+  if (!outcome) return [];
+  const out: string[] = [];
+  if (outcome.refusedStatements > 0) {
+    const more = outcome.refused.length - MAX_CHANGED_NAMES;
+    const names = `${outcome.refused.slice(0, MAX_CHANGED_NAMES).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+    out.push(
+      outcome.refused.length > 0
+        ? `A query was not run because it read something that is not a dataset of this ontology: ${names}.`
+        : 'A query was not run because the tables it reads could not be told for certain.',
+    );
+  }
+  if (outcome.inconclusive > 0) {
+    out.push('The SQL parser could not read a query, so its tables were checked by name only: each is a dataset of this ontology.');
+  }
+  return out;
 }
 
 /** "<metric> was not applied as defined" (DA4.4, metric conformance guard). */

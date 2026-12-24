@@ -1200,7 +1200,40 @@ TZ=Asia/Tokyo QUERY_CROSS_ADV_PG_PORT=54704 npx jest --config ./test/jest.config
 ONTOLOGY_DOCTOR_IT=1 npx jest --config ./test/jest.config.js -w 1 test/ontology-doctor-query-cross-source.adversarial
 ```
 
-Test titles that start with `DEFECT:` record the fault that was found. The fix commit (`c79fd5ce`) reports two failures that remain: one asserts a 40-digit numeric that DuckDB cannot hold, and one is [#740](https://github.com/marinoscar/knecta/issues/740).
+Test titles that start with `DEFECT:` record the fault that was found. The fix commit (`c79fd5ce`) reported two failures that remained: one asserts a 40-digit numeric that DuckDB cannot hold, and one was [#740](https://github.com/marinoscar/knecta/issues/740), fixed since ([names in the SQL a driver builds](specs/DATABASE-CONNECTIONS.md#names-in-the-sql-a-driver-builds)).
+
+## S3 Credentials in DuckDB
+
+`apps/api/test/s3-duckdb-secret.integration.spec.ts` ([#741](https://github.com/marinoscar/knecta/issues/741)) uses the real `httpfs` extension against an S3-compatible store. It writes a Parquet file, reads the table through `S3Driver`, and checks in a raw session that `duckdb_settings()` holds no key and `duckdb_secrets()` is redacted. It runs only with `S3_IT_ENDPOINT`. It needs the `duckdb` native module and access to `extensions.duckdb.org` (or the extension already installed). CI runs it in the job **Dataset Query Integration** with moto as the store.
+
+```bash
+python3 -m venv /tmp/moto && /tmp/moto/bin/pip install 'moto[server]'
+/tmp/moto/bin/moto_server -H 127.0.0.1 -p 5555 &
+cd apps/api
+S3_IT_ENDPOINT=http://127.0.0.1:5555 S3_IT_ACCESS_KEY_ID=knecta-it-id \
+S3_IT_SECRET_ACCESS_KEY=knecta-it-planted-key S3_IT_BUCKET=knecta-it \
+  npx jest --config ./test/jest.config.js s3-duckdb-secret -w 1
+```
+
+The bucket is created when it is missing. The spec writes under its own folder and deletes the file it wrote.
+
+## Azure Credentials in DuckDB
+
+`apps/api/test/azure-duckdb-secret.integration.spec.ts` ([#741](https://github.com/marinoscar/knecta/issues/741)) uses the real `azure` extension. The store is a small HTTP server inside the spec, not Azure. It reads a table through `AzureBlobDriver` with a SAS token and with an account key, and checks that errors, settings and secrets show neither, and that the extension copies no `AZURE_*` variable into its settings. It runs only with `AZURE_IT=1` and needs the `duckdb` native module and access to `extensions.duckdb.org` (or the extension already installed). CI runs it after the S3 spec.
+
+```bash
+cd apps/api
+AZURE_IT=1 npx jest --config ./test/jest.config.js azure-duckdb-secret -w 1
+```
+
+## Trace Retention Tests
+
+`trace-retention.pg.integration.spec.ts` (Data Agent answers, #519) and `semantic-model-trace-retention.pg.integration.spec.ts` (AI suggestions and drafts, #741) run the two daily jobs on a real PostgreSQL. Each creates, migrates and drops its own database, because the jobs delete across the whole table. They use the `AUTH_E2E_*` variables of [Password sign-in end to end](#password-sign-in-end-to-end); CI runs both in the job **Password Sign-in End to End**.
+
+```bash
+cd apps/api
+AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js 'trace-retention\.pg' -w 1
+```
 
 ## Datasets From a Query, End to End (#677)
 
@@ -1217,7 +1250,16 @@ BENCHMARK_E2E_IT=1 POSTGRES_HOST=127.0.0.1 POSTGRES_DB=appdb_677 \
 
 Without Neo4j, a local run can add `E2E_MEMORY_GRAPH=1`, which holds the graph in memory. It is refused when `CI` is set. The spec switches `dataAgent.guards.sourceChanges` on and lowers `dataAgent.research.intermediateRowCap` for one step, and puts both back.
 
-CI runs the other opt-in PostgreSQL specs of query datasets in the job **Dataset Query Integration** (`dataset-query-integration` in `.github/workflows/ci.yml`): `dataset-query-authoring.pg`, `dataset-query-test.pg`, `dataset-query-proofs.pg`, `dataset-query-readers.pg`, `dataset-query-data-agent.pg`, `dataset-query-cross-source.pg` and `dataset-query-cross-source-fidelity.adversarial.pg`, with `dataset-query-cross-source-timezone.pg` as its own step under `TZ=Asia/Tokyo`. The job also runs `semantic-model-relationship-proof.pg`, the relationship proof over tables: the fixture's joins, and the counts of the proof statements (#759).
+CI runs the other opt-in PostgreSQL specs of query datasets in the job **Dataset Query Integration** (`dataset-query-integration` in `.github/workflows/ci.yml`): `dataset-query-authoring.pg`, `dataset-query-test.pg`, `dataset-query-proofs.pg`, `dataset-query-readers.pg`, `dataset-query-data-agent.pg`, `datasets-only.pg` (#736: a decoy schema the login can read is refused in Standard, Deep research and verified query validation), `dataset-query-cross-source.pg` and `dataset-query-cross-source-fidelity.adversarial.pg`, with `dataset-query-cross-source-timezone.pg` as its own step under `TZ=Asia/Tokyo`. The job also runs `semantic-model-relationship-proof.pg`, the relationship proof over tables: the fixture's joins, and the counts of the proof statements (#759).
+
+`apps/api/test/driver-names.pg.integration.spec.ts` checks that the PostgreSQL driver, and the discovery service over it (the distinct values of the value index), read the table they are asked for when names hold a hyphen, a space, a dot, a quote, mixed case or an accent (#740); every odd name has decoy tables beside it. It runs only when `DRIVER_NAMES_IT_DATABASE` names a throwaway database, creates and drops its own schemas, and has its own step in the same CI job:
+
+```bash
+cd apps/api
+DRIVER_NAMES_IT_DATABASE=it740 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
+  POSTGRES_USER=postgres POSTGRES_PASSWORD=postgres \
+  npx jest --config ./test/jest.config.js driver-names.pg
+```
 
 ## Test Configuration
 

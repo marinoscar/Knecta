@@ -8,7 +8,7 @@
  * function: the result is a decision and a reason code.
  */
 import { DATE_FORMAT_PROBE_VALUES, type ProfileDiscovery, type ProfileSettings, detectDateFormat } from '../agent/profile/table-profile';
-import { compileDenyPatterns } from '../../ontologies/value-index/field-selection';
+import { compileDenyPatterns } from '../../ontologies/value-index/deny-patterns';
 import { resolveTimeFlag } from '../agent/utils/time-flag';
 import type { PlannedTimeFlag, TimeFlagDecision, TimeFlagReason } from '../agent/utils/time-flag-plan';
 
@@ -29,7 +29,7 @@ export async function probeTimeFlag(
   const { field, target } = planned;
   // No value of a deny-pattern column is read at all, whatever the field is called
   const names = [field, ...(target ? [target.column] : [])];
-  if (compileDenyPatterns(settings.denyPatterns).some((re) => names.some((n) => re.test(n)))) {
+  if (names.some(compileDenyPatterns(settings.denyPatterns).name)) {
     return { decision: 'left', reason: 'deny_pattern' };
   }
   if (!target) return { decision: 'left', reason: 'probe_failed', error: 'NotAPlainColumn' };

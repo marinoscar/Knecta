@@ -28,8 +28,8 @@
  * statement over it runs in DuckDB (`CROSS_SOURCE_ENGINE_CONNECTION`), where
  * the tables of its query are loaded under names of their own. There the
  * statement reads such datasets only, and the same rules hold.
- * A model without a query dataset is not concerned: its statements go as
- * they are.
+ * A model without a query dataset has the rule of `datasets-only.ts` (#736,
+ * `checkDatasetsOnly`): its statements are checked and go as they are.
  *
  * This file also says what the graph, the prompts and the MCP tools may show
  * of a query dataset: its kind and the tables it reads, never the query.
@@ -56,7 +56,8 @@ import {
   isDatasetQueryRefused,
   QUERY_NOT_READ_ONLY,
 } from './dataset-relation';
-import { QUERY_DATASET_NOT_SUPPORTED_YET, formatDatasetSource, isQueryDataset, parseDatasetSource, type SourceRef } from './dataset-source';
+import { checkDatasetsOnly, type DatasetsOnlyCheck } from './datasets-only';
+import { QUERY_DATASET_NOT_SUPPORTED_YET, bareTable, formatDatasetSource, isQueryDataset, parseDatasetSource, type SourceRef } from './dataset-source';
 import { readRelationTokens as readTokens, unquotedName as unquoted, type RelationToken } from './relation-tokens';
 
 /** A source of the model with its engine (`ModelSource` and `RunSource` fit). */
@@ -331,6 +332,8 @@ export class QueryDatasets {
   private readonly byName = new Map<string, { name: string; dataset: unknown }>();
   /** The tables of the table datasets: what a statement of this model may read beside the query datasets. */
   private readonly tables: DatasetTable[] = [];
+  /** The datasets whose source is one bare name. */
+  private readonly bare: Array<{ dataset: string; connectionId: string | null; table: string }> = [];
   private readonly all: unknown[];
 
   constructor(
@@ -348,7 +351,10 @@ export class QueryDatasets {
       const parsed = parseDatasetSource(d, sources);
       if (parsed.kind === 'table') {
         this.tables.push({ dataset: d.name, connectionId: parsed.connectionId, database: parsed.database, schema: parsed.schema, table: parsed.table });
+        continue;
       }
+      const bare = bareTable(d, sources);
+      if (bare) this.bare.push({ dataset: d.name, ...bare });
     }
   }
 
@@ -384,6 +390,42 @@ export class QueryDatasets {
     if (!entry) return null;
     const parsed = parseDatasetSource(entry.dataset, this.sources);
     return parsed.kind === 'query' && parsed.sourceKeys.length === 1 ? parsed.sourceKeys[0] : null;
+  }
+
+  /**
+   * Whether a statement of a model without a query dataset reads its datasets
+   * only (#736); null for a model with one, which `expand` checks.
+   */
+  checkDatasetsOnly(sql: string, target: StatementTarget): DatasetsOnlyCheck | null {
+    if (!this.isEmpty) return null;
+    return checkDatasetsOnly(
+      sql,
+      this.dialectAt(target),
+      [
+        ...this.tables.filter((t) => t.connectionId === target.connectionId),
+        ...this.bare.filter((t) => t.connectionId === target.connectionId).map((t) => ({ ...t, database: null, schema: null })),
+      ],
+      target.databaseName,
+    );
+  }
+
+  /** Whether a statement would be sent, for either kind of model: every relation it reads is a dataset. Sends nothing. */
+  readsDatasetsOnly(sql: string, target: StatementTarget): boolean {
+    const plain = this.checkDatasetsOnly(sql, target);
+    return plain ? plain.status !== 'refused' : this.expand(sql, target).ok;
+  }
+
+  /** The dialect of the statements for `target`; PostgreSQL when its engine is not known. */
+  dialectAt(target: StatementTarget): SqlDialect {
+    return sqlDialectOf(this.engineAt(target).engine) ?? 'postgresql';
+  }
+
+  /** The sources a statement for `target` runs on, and their engine. */
+  private engineAt(target: StatementTarget): { here: StatementSource[]; engine: string | null } {
+    const at = this.sources.filter((s) => s.connectionId === target.connectionId);
+    const database = (target.databaseName ?? '').trim();
+    const here = at.filter((s) => !s.databaseName || !database || lc(s.databaseName) === lc(database));
+    return { here, engine: target.connectionId === CROSS_SOURCE_ENGINE_CONNECTION ? 'duckdb' : ((here[0] ?? at[0])?.dbType ?? null) };
   }
 
   /**
@@ -430,12 +472,10 @@ export class QueryDatasets {
 
     // #676: the statement runs in DuckDB, over datasets whose query reads several sources
     const inEngine = target.connectionId === CROSS_SOURCE_ENGINE_CONNECTION;
-    const at = this.sources.filter((s) => s.connectionId === target.connectionId);
     const database = (target.databaseName ?? '').trim();
-    const here = at.filter((s) => !s.databaseName || !database || lc(s.databaseName) === lc(database));
-    const engine = inEngine ? 'duckdb' : ((here[0] ?? at[0])?.dbType ?? null);
+    const { here, engine } = this.engineAt(target);
     // The grammar of the connection the statement runs on; one the parser lacks is read as PostgreSQL to find names only
-    const dialect = sqlDialectOf(engine) ?? 'postgresql';
+    const dialect = this.dialectAt(target);
     const queryDialect = inEngine ? 'duckdb' : datasetQueryDialect(engine);
     const aliasDialect = queryDialect ?? dialect;
     const plainName = (name: string) => `\`${relationAlias(name, aliasDialect)}\``;

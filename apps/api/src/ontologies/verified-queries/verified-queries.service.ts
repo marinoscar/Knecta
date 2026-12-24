@@ -25,7 +25,7 @@ import type {
 } from './verified-query.types';
 import { isReadOnlyViolation, validateReadOnly } from '../../connections/drivers/read-only-sql';
 import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../../semantic-models/sources/source-rows';
-import { discoveryOverModel } from '../sources/load-query-datasets';
+import { datasetsOnlyCheckOf, discoveryOverModel } from '../sources/load-query-datasets';
 
 /** What the check of a statement needs of the ontology: its model and the sources it reads. */
 interface QueryScope {
@@ -113,6 +113,9 @@ export class VerifiedQueriesService {
    * The ontology's active verified queries most similar to a question:
    * cosine similarity in process, at least `threshold`, best first, at most
    * `limit`. Rows embedded with another model (different length) are skipped.
+   * One whose SQL reads something else than the datasets of the model (#736)
+   * is left out, whatever `dataAgent.guards.datasetsOnly` says: it would teach
+   * the model a table it may not read. `onLeftOut` gets how many.
    */
   async findSimilar(
     ontologyId: string,
@@ -122,6 +125,7 @@ export class VerifiedQueriesService {
       limit: number;
       /** Ids left out of this lookup only (BM.20 benchmark hold-out); nothing stored changes. */
       excludeIds?: string[];
+      onLeftOut?: (count: number) => void;
     },
   ): Promise<Array<Omit<VerifiedExample, 'datasets'>>> {
     if (!questionEmbedding?.length || options.limit <= 0) return [];
@@ -140,7 +144,7 @@ export class VerifiedQueriesService {
         createdByUser: { select: { displayName: true, providerDisplayName: true } },
       },
     });
-    return rows
+    const similar = rows
       .filter((r) => !excluded.has(r.id))
       .map((r) => {
         const verifiedBy = r.createdByUser?.displayName ?? r.createdByUser?.providerDisplayName ?? null;
@@ -156,8 +160,21 @@ export class VerifiedQueriesService {
         };
       })
       .filter((r) => r.score >= options.threshold)
-      .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
-      .slice(0, options.limit);
+      .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+    if (similar.length === 0) return [];
+    const { model, sources } = await this.requireOntology(ontologyId);
+    const readsDatasetsOnly = datasetsOnlyCheckOf(model, sources);
+    const found: typeof similar = [];
+    let leftOut = 0;
+    for (const example of similar) {
+      if (found.length === options.limit) break;
+      const decision = decideQuerySource(model, sources, example.sql, example.sourceKey);
+      // One with no connection of its own is left out by the grounding service, which says so
+      if (decision.status !== 'source' || readsDatasetsOnly(example.sql, connectionOfDecision(decision))) found.push(example);
+      else leftOut += 1;
+    }
+    if (leftOut > 0) options.onLeftOut?.(leftOut);
+    return found;
   }
 
   // ─── Writes (controller only) ─────────────────────────────────────────────

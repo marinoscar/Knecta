@@ -22,7 +22,7 @@ import {
   relationFailureCode,
   withDatasetRelation,
 } from '../../sources/dataset-relation-session';
-import { compileDenyPatterns } from '../../../ontologies/value-index/field-selection';
+import { compileDenyPatterns } from '../../../ontologies/value-index/deny-patterns';
 import { sensitiveFieldsOfQueryDataset } from '../../sources/dataset-query';
 import { tableKey } from '../../sources/dataset-source';
 import { ProfileDiscovery, ProfileSettings, TableProfile, TableProfileError, profileTable } from './table-profile';

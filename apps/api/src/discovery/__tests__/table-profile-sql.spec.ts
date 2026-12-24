@@ -30,6 +30,18 @@ describe('table profiling SQL (SMQ.6)', () => {
     expect(quoteIdent('a"b')).toBe('"a""b"');
   });
 
+  it('refuses a name that would not reach the engine as it is (#740)', () => {
+    expect(() => quoteIdent('')).toThrow('is empty');
+    expect(() => quoteIdent('a\0b')).toThrow('has a NUL character');
+    expect(() => profileTableRef('snowflake', 'DB', '', 'T')).toThrow('Cannot read table "DB".""."T"');
+    const long = 'x'.repeat(64);
+    expect(() => profileTableRef('postgresql', 'db', 's', long)).toThrow(`Cannot read table "s"."${long}"`);
+    // Only PostgreSQL cuts a name; the database is not part of the reference there
+    expect(profileTableRef('postgresql', '', 's', long.slice(1))).toBe(`"s"."${long.slice(1)}"`);
+    expect(profileTableRef('snowflake', 'DB', 'S', long)).toBe(`"DB"."S"."${long}"`);
+    expect(profileTableRef('duckdb', 'b', 'f', long)).toBe(`"b"."f"."${long}"`);
+  });
+
   it('builds the table reference per dialect', () => {
     expect(profileTableRef('postgresql', 'db', 'sales', 'orders')).toBe('"sales"."orders"');
     expect(profileTableRef('snowflake', 'DB', 'S', 'T')).toBe('"DB"."S"."T"');

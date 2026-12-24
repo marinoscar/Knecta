@@ -318,3 +318,33 @@ describe('combineFindings: recorded SQL errors (DIAG2.2, #544)', () => {
     expect(log.list()[0].category).toBe('unknown_table');
   });
 });
+
+describe('combineFindings: the time limit (#686)', () => {
+  // 8 * 10^12 rows: hours of work, if nothing stops it
+  const LONG = 'SELECT SUM(a.n * b.n + c.n) AS s FROM finding_sq1 a CROSS JOIN finding_sq1 b CROSS JOIN finding_sq1 c';
+  const big = { ...SQ1, data: { columns: ['n'], rows: Array.from({ length: 20_000 }, (_, i) => [i]), rowCount: 20_000, truncated: false } };
+  const input = { subQuestion: SQ, dependencies: [big], rowCap: 500, reason: 'push_down_failed_validation' as const };
+  const killable = () => DuckDBSession.createInMemory({ killable: true });
+
+  it('fails the combine, also when its statement was the last the run may send', async () => {
+    const { deps, budget, repairLlm, validateQuery } = setup({ write: [LONG], openSession: killable });
+    budget.queries = LIMITS.maxQueries - 1;
+    const out = await combineFindings(input, { ...deps, statementTimeoutMs: 1_000 });
+    expect(out).toMatchObject({ data: null, error: 'the combine statement passed its time limit' });
+    expect(out.stoppedBy).toBeUndefined();
+    expect(out.combine.query?.error).toBe('the combine statement passed its time limit');
+    expect(repairLlm.invoke).not.toHaveBeenCalled();
+    expect(validateQuery).not.toHaveBeenCalled();
+  });
+
+  it('never runs past the end of the run, which is then what stopped it', async () => {
+    const { deps, repairLlm } = setup({ write: [LONG], openSession: killable });
+    const budget = new ResearchBudget({ ...LIMITS, maxDurationSeconds: 2 });
+    const started = Date.now();
+    const out = await combineFindings(input, { ...deps, budget });
+    expect(out.stoppedBy?.cap).toBe('maxDurationSeconds');
+    expect(out.error).toBeUndefined();
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(repairLlm.invoke).not.toHaveBeenCalled();
+  });
+});

@@ -2,14 +2,13 @@ import * as yaml from 'js-yaml';
 import type { OSIDataset } from '../../../semantic-models/agent/osi/types';
 import {
   capitalize,
-  compilePatterns,
   dimensionFields,
   fieldLabel,
   humanize,
-  isDenied,
   metricLabel,
 } from '../../../ontologies/suggestions/dimensions';
 import type { DimensionField } from '../../../ontologies/suggestions/dimensions';
+import { compileDenyPatterns } from '../../../ontologies/value-index/deny-patterns';
 import type { Evidence } from '../evidence/types';
 import type { StepResultData } from '../types';
 
@@ -165,7 +164,7 @@ export function buildFollowUps(input: BuildFollowUpsInput): FollowUp[] {
   if (!metric) return [];
   const measure = capitalize(metricLabel(metric.name));
 
-  const deny = compilePatterns(input.denyPatterns ?? []);
+  const deny = compileDenyPatterns(input.denyPatterns);
   const yamlByName = new Map((input.packDatasets ?? []).map((d) => [lower(d.name), d.yaml]));
   const datasets: OSIDataset[] = [];
   for (const name of evidence.datasets) {
@@ -209,7 +208,7 @@ export function buildFollowUps(input: BuildFollowUpsInput): FollowUp[] {
   }
 
   // detail: the top row of a one-column grouping, on its own
-  if (grain.length === 1 && !isDenied(grain[0].field, deny)) {
+  if (grain.length === 1 && !deny.name(grain[0].field)) {
     const result = lastResult(input);
     const col = result ? result.columns.findIndex((c) => lower(c) === lower(grain[0].field)) : -1;
     const value = result && col >= 0 && result.rows.length > 0 ? detailValue(result.rows[0]?.[col]) : null;

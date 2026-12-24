@@ -105,7 +105,7 @@ describe('Answer review (Integration)', () => {
             id: ontologyId,
             semanticModel: {
               sources: [{ key: 'db', connectionId, databaseName: 'db', connection: { name: 'Main', dbType: 'postgresql' } }],
-              model: { semantic_model: [{ datasets: datasets.map((name) => ({ name })) }] },
+              model: { semantic_model: [{ datasets: datasets.map((name) => ({ name, source: `db.public.${name}`, fields: [] })) }] },
             },
           }
         : null,
@@ -275,6 +275,14 @@ describe('Answer review (Integration)', () => {
         expect(validateQuery).not.toHaveBeenCalled();
       },
     );
+
+    it('SQL that reads a table that is no dataset is refused by name, before any connection (#736)', async () => {
+      const res = await (await reviewer()).put({ rootCause: 'wrong_sql', correctedSql: 'SELECT s.pay FROM hr.salaries s' }).expect(422);
+      expect(res.body.details.problems).toEqual([{ field: 'correctedSql', code: 'SQL_CHECK_FAILED', message: expect.stringContaining('hr.salaries') }]);
+      expect(res.body.details.problems[0].message).not.toContain('SELECT s.pay');
+      expect(validateQuery).not.toHaveBeenCalled();
+      expect(written()).not.toHaveBeenCalled();
+    });
 
     describe('a model with two connections (#648)', () => {
       beforeEach(() => {

@@ -71,9 +71,11 @@ const SETUP = `
     $f$ BEGIN PERFORM set_config('default_transaction_read_only', 'off', false); RETURN 1; END $f$;
   CREATE TABLE ${SCHEMA}.notes (note_id int PRIMARY KEY, body text);
   INSERT INTO ${SCHEMA}.notes VALUES (1, 'column note_id does not exist');
+  CREATE TABLE ${SCHEMA}.people (person_id int PRIMARY KEY, "E-Mail" text, "Full Name" text, "full.name" text, EMAIL text, "Order Status" text);
+  INSERT INTO ${SCHEMA}.people VALUES (1, 'pii-1', 'pii-2', 'pii-3', 'pii-4', 'open');
   CREATE ROLE ${ROLE} LOGIN PASSWORD '${ROLE_PASSWORD}';
   GRANT USAGE ON SCHEMA ${SCHEMA} TO ${ROLE};
-  GRANT SELECT ON ${SCHEMA}.customers, ${SCHEMA}.orders TO ${ROLE};
+  GRANT SELECT ON ${SCHEMA}.customers, ${SCHEMA}.orders, ${SCHEMA}.people TO ${ROLE};
 `;
 
 async function admin<T = unknown>(text: string): Promise<T[]> {
@@ -185,6 +187,17 @@ ORDER BY c.customer_id, o.order_id;`;
     for (const secret of [ROW_MARKER, QUERY_MARKER, 'example.com', 'SELECT c.']) expect(written).not.toContain(secret);
     expect(auditRows).toHaveLength(1);
     expect(auditRows[0].meta).toEqual({ sourceKeys: ['shop'], status: 'passed', columnCount: 7, rowCount: 300, durationMs: response.durationMs });
+  });
+
+  it('hides columns named with a hyphen, a space or a dot, also renamed or computed (#738)', async () => {
+    const { service } = serviceFor('reader');
+    const sql = `SELECT person_id, "E-Mail", "Full Name", "full.name", EMAIL AS "EMAIL", "E-Mail" AS a, upper(p."Full Name") AS b, "Order Status" FROM ${SCHEMA}.people p`;
+    const response = await service.test(MODEL, { sql }, USER);
+
+    expect(response.status).toBe('passed');
+    expect(response.columns.filter((c) => c.hidden).map((c) => c.name)).toEqual(['E-Mail', 'Full Name', 'full.name', 'EMAIL', 'a', 'b']);
+    expect(response.rows).toEqual([[1, '[hidden]', '[hidden]', '[hidden]', '[hidden]', '[hidden]', '[hidden]', 'open']]);
+    expect(JSON.stringify({ response, logged, auditRows })).not.toMatch(/pii-/i);
   });
 
   it('says a login that may change the tables is not read-only', async () => {

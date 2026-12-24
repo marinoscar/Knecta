@@ -569,7 +569,7 @@ export async function withCrossSourceTables<T>(
   // 2. One DuckDB session that holds these tables and nothing else
   let engine: CrossSourceEngine;
   try {
-    engine = await (options.openEngine ?? (() => DuckDBSession.createInMemory() as Promise<CrossSourceEngine>))();
+    engine = await (options.openEngine ?? (() => DuckDBSession.createInMemory({ killable: true }) as Promise<CrossSourceEngine>))();
   } catch {
     throw new CrossSourceError('not_supported');
   }
@@ -580,7 +580,7 @@ export async function withCrossSourceTables<T>(
     closed = true;
     await engine.close().catch(() => undefined);
   };
-  /** DuckDB has no statement timeout: past the limit the call fails and the session is closed. */
+  /** DuckDB has no statement timeout: past the limit the call fails, and the process of the session is killed with the statement in it (#686). */
   const timed = async <R>(run: () => Promise<R>): Promise<R> => {
     if (closed) throw statementTimeout();
     const limit = limitMs();

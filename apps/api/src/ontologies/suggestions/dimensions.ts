@@ -1,3 +1,4 @@
+import { compileDenyPatterns, type DenyMatcher } from '../value-index/deny-patterns';
 import type { OSIDataset, OSIField, OSIMetric, OSIRelationship } from '../../semantic-models/agent/osi/types';
 
 /**
@@ -36,23 +37,7 @@ export function fieldLabel(field: Pick<OSIField, 'name' | 'label'>): string {
   return humanize(label);
 }
 
-/** Compile value-index deny patterns (case-insensitive); an invalid one is ignored. */
-export function compilePatterns(patterns: ReadonlyArray<string> | null | undefined): RegExp[] {
-  const out: RegExp[] = [];
-  for (const p of patterns ?? []) {
-    try {
-      out.push(new RegExp(p, 'i'));
-    } catch {
-      // the settings schema already rejects an invalid pattern
-    }
-  }
-  return out;
-}
-
-/** True when a field name matches a deny pattern (a sensitive field: email, phone, a person's name and so on). */
-export function isDenied(fieldName: string, deny: ReadonlyArray<RegExp>): boolean {
-  return deny.some((re) => re.test(fieldName));
-}
+const NOTHING_DENIED = compileDenyPatterns([]);
 
 /** Categorical-looking field names: `*_name`, `status`, `segment`, `category`, `region` and similar. */
 const CATEGORICAL = /(^|_)(name|status|segment|category|type|region|city|country|channel|tier|class|group|title|level|kind)$/i;
@@ -72,13 +57,13 @@ export interface DimensionField {
  * dimensions, then `*_name` fields, then other categorical-looking fields.
  * Never a key, a time field or a field a deny pattern matches.
  */
-export function dimensionFields(dataset: Pick<OSIDataset, 'name' | 'fields' | 'primary_key'>, deny: ReadonlyArray<RegExp> = []): DimensionField[] {
+export function dimensionFields(dataset: Pick<OSIDataset, 'name' | 'fields' | 'primary_key'>, deny: DenyMatcher = NOTHING_DENIED): DimensionField[] {
   const keys = new Set((dataset.primary_key ?? []).map(lower));
   const out: DimensionField[] = [];
   for (const f of dataset.fields ?? []) {
     if (!f?.name || typeof f.name !== 'string') continue;
     const name = f.name;
-    if (keys.has(lower(name)) || IDENTIFIER.test(name) || isDenied(name, deny)) continue;
+    if (keys.has(lower(name)) || IDENTIFIER.test(name) || deny.name(name)) continue;
     if (f.dimension?.is_time) continue;
     const declared = f.dimension !== undefined && f.dimension !== null && !f.dimension.is_time;
     const rank = declared ? 0 : /(^|_)name$/i.test(name) ? 1 : CATEGORICAL.test(name) ? 2 : -1;
@@ -117,7 +102,7 @@ export function firstDimensionOfMetric(
   metric: Pick<OSIMetric, 'expression'>,
   datasets: ReadonlyArray<OSIDataset>,
   relationships: ReadonlyArray<OSIRelationship>,
-  deny: ReadonlyArray<RegExp> = [],
+  deny: DenyMatcher = NOTHING_DENIED,
 ): DimensionField | null {
   const byName = new Map(datasets.map((d) => [lower(d.name), d]));
   const own = metricDatasets(metricExpression(metric), datasets.map((d) => d.name));

@@ -137,8 +137,8 @@ const REASONS: Record<string, string> = {
   input_type_not_supported:
     'It reads a dataset whose query reads tables of several connections, and a column of one of those tables has a type or a value that Knecta cannot carry exactly into the join. Nothing was joined, so it was not checked. Leave the column out of the query of that dataset, or create a view in that database that casts it.',
   query_dataset_fails: 'The query of a dataset it reads fails on the warehouse. Its own SQL is not at fault.',
-  table_not_a_dataset: 'Its SQL reads a table that is not a dataset of the model. The model has a dataset from a query, and a statement over such a model reads datasets only, so it can no longer be validated as written.',
-  statement_not_read: 'Its SQL cannot be read for certain. The model has a dataset from a query, and a statement over such a model is sent only when every table it reads is recognised, so it can no longer be validated as written.',
+  table_not_a_dataset: 'Its SQL reads a table that is not a dataset of the model. A verified query reads datasets only, so it can no longer be validated as written.',
+  statement_not_read: 'Its SQL cannot be read for certain. A verified query is run only when every table it reads is recognised as a dataset, so it can no longer be validated as written.',
   dataset_reference_not_supported: 'Its SQL names a dataset from a query in a form that cannot be read as the dataset, so it can no longer be validated as written.',
   dataset_name_redefined: 'Its SQL declares a WITH query under the name of a dataset from a query, so it can no longer be validated as written.',
   no_rows: 'No row of the source table has a value in the joined columns.',

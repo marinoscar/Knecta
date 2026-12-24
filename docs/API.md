@@ -4022,13 +4022,14 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.valueIndex.enabled` | true | boolean | Off deletes every stored value and statistic |
 | `dataAgent.valueIndex.maxValuesPerField` | 1000 | 1 to 10000 | A field with more distinct values is not indexed |
 | `dataAgent.valueIndex.maxFieldsPerOntology` | 200 | 1 to 2000 | Cap on indexed fields per ontology |
-| `dataAgent.valueIndex.denyPatterns` | see schema | up to 100 regular expressions | Field names never indexed |
+| `dataAgent.valueIndex.denyPatterns` | see schema | up to 100 regular expressions | Field names never indexed; a name is tested as written and with spaces, hyphens and dots as `_` |
 | `dataAgent.verifiedQueries.threshold` | 0.75 | 0 to 1 | Cosine similarity a verified query needs to be shown |
 | `dataAgent.verifiedQueries.maxExamples` | 3 | 0 to 10 | Verified queries added to the prompt |
 | `dataAgent.guards.metricConformance.enabled` | true | boolean | Compares each ontology metric with the SQL that ran; a metric computed differently gets the caveat "`<metric>` was not applied as defined" and `metadata.guards.metricConformance` (DA4.4). Detection only |
 | `dataAgent.guards.metricConformance.repair` | **false** | boolean | With the guard on, sends a query that computes a metric differently back once through the single repair of `runValidatedQuery`; the original query runs if the repair fails |
 | `dataAgent.guards.sourceChanges.enabled` | **false** | boolean | Refuses, with reason `source_changed`, a question that needs an element an open breaking finding of the Ontology Doctor names; outcome in `metadata.guards.sourceChanges` (OD.17). No model call |
 | `dataAgent.guards.sourceChanges.maxAgeHours` | 48 | 1 to 720 | Oldest check-up the guard uses; an older one is recorded as not checked |
+| `dataAgent.guards.datasetsOnly.enabled` | true | boolean | Refuses agent SQL that reads anything but the datasets of the semantic model (#736); outcome in `metadata.guards.datasetsOnly`. No model call. Person-written SQL and models with a query dataset are checked whatever it says |
 | `dataAgent.evidence.inPrompt` | **false** | boolean | Adds a "Definitions used" block (the metrics of the evidence receipt) to the Explainer prompt. Off, the prompt is unchanged |
 | `dataAgent.suggestions.enabled` | true | boolean | Starter questions (`GET /ontologies/:id/starter-questions`) and up to 3 `metadata.followUps` under a data answer, built in code (DA4.22). Off, the endpoint returns `[]` and no `followUps` is stored. No prompt change |
 | `agentConfigs.dataAgent.<provider>.phases.<phase>` | per phase | `model`, `reasoningLevel`, `temperature` | Model and effort per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md` |

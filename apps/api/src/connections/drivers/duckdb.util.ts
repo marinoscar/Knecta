@@ -1,4 +1,5 @@
 import { validateReadOnly as validateReadOnlySql } from './read-only-sql';
+import { DuckDBProcess } from './duckdb-process';
 import { OWN_CATALOG, type ParseTree } from './reserved-lake-names';
 
 // duckdb is intentionally NOT imported at the top level.
@@ -28,6 +29,15 @@ export interface AzureBlobCredentials {
 export interface DuckDBSessionOptions {
   storageType: 's3' | 'azure_blob';
   credentials: S3Credentials | AzureBlobCredentials;
+}
+
+export interface DuckDBSessionPlace {
+  /**
+   * The session runs in a process of its own, so that `interrupt` and `close`
+   * stop a running statement (#686). For a session with a time limit: inside
+   * the API process nothing stops a statement of DuckDB.
+   */
+  killable?: boolean;
 }
 
 // ==========================================
@@ -68,6 +78,69 @@ export function duckdbLimits(env: NodeJS.ProcessEnv = process.env): { memoryLimi
   const parsed = /^\d+$/.test(rawThreads) ? Number(rawThreads) : NaN;
   const threads = Number.isInteger(parsed) && parsed >= 1 && parsed <= 64 ? parsed : DEFAULT_DUCKDB_THREADS;
   return { memoryLimit, threads };
+}
+
+// ==========================================
+// S3 secret
+// ==========================================
+
+/**
+ * The settings that `httpfs` fills, when it is loaded, from `AWS_ACCESS_KEY_ID`,
+ * `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` of the process: in the API,
+ * the keys of Knecta's own storage. DuckDB shows settings in clear.
+ */
+const S3_KEY_SETTINGS = ['s3_access_key_id', 's3_secret_access_key', 's3_session_token'] as const;
+
+/** The kinds of error a failed `CREATE SECRET` may be reported with: DuckDB's own words, never text of the statement. */
+const SECRET_ERROR_KIND = /^(?:Parser|Syntax|Binder|Catalog|Invalid Input|Invalid Configuration|Not implemented|Missing Extension|Permission|IO|HTTP|INTERNAL) Error(?=:)/;
+
+/**
+ * The statement that gives a session the credentials of an S3 connection
+ * (#741). A secret, not `SET s3_*`: DuckDB shows settings in clear and redacts
+ * the key of a secret. Without a custom endpoint DuckDB's own defaults hold
+ * (AWS, TLS). A custom endpoint is addressed by path, with TLS unless its URL
+ * is `http://`, as the listing client does (`S3Driver.buildS3Client`).
+ */
+export function s3SecretSql(creds: S3Credentials): string {
+  const options = [
+    'TYPE S3',
+    'PROVIDER CONFIG',
+    `KEY_ID ${sqlString(creds.accessKeyId)}`,
+    `SECRET ${sqlString(creds.secretAccessKey)}`,
+    `REGION ${sqlString(creds.region)}`,
+  ];
+  if (creds.endpointUrl) {
+    // DuckDB takes the host and port only
+    const { host, protocol } = new URL(creds.endpointUrl);
+    options.push(`ENDPOINT ${sqlString(host)}`, `URL_STYLE 'path'`, `USE_SSL ${protocol !== 'http:'}`);
+  }
+  return `CREATE SECRET s3_secret (${options.join(', ')});`;
+}
+
+// ==========================================
+// Azure secret
+// ==========================================
+
+/**
+ * The statement that gives a session the credentials of an Azure connection
+ * (#741): a connection string, because the `azure` extension has no secret
+ * option for a SAS token. Both sign-in methods use the account URL of the
+ * connection, as the listing client does (`AzureBlobDriver`). A `;` separates
+ * the settings of a connection string and has no escape, so a value that holds
+ * one is refused: it would add a setting, such as another endpoint.
+ */
+export function azureSecretSql(creds: AzureBlobCredentials): string {
+  const parts: Array<[string, string]> = [
+    ['account URL', creds.accountUrl],
+    ['storage account name', creds.accountName],
+    ['SAS token', creds.sasToken ?? ''],
+    ['account key', creds.accountKey ?? ''],
+  ];
+  for (const [what, value] of parts) {
+    if (value.includes(';')) throw new Error(`Could not connect to the storage: the ${what} of the connection holds a semicolon, which it cannot have`);
+  }
+  const signIn = creds.sasToken ? `SharedAccessSignature=${creds.sasToken}` : `AccountName=${creds.accountName};AccountKey=${creds.accountKey ?? ''}`;
+  return `CREATE SECRET azure_secret (TYPE AZURE, CONNECTION_STRING ${sqlString(`BlobEndpoint=${creds.accountUrl};${signIn}`)});`;
 }
 
 // ==========================================
@@ -128,6 +201,14 @@ export interface ViewLocation {
   schema: string;
 }
 
+function duckDBUnavailable(cause: unknown): Error {
+  return new Error(
+    'The duckdb native module is not available in this environment. ' +
+      'Install the optional "duckdb" package to use DuckDB storage connections.',
+    { cause },
+  );
+}
+
 /**
  * Lazily loads the duckdb native module.
  * Throws a descriptive error if the module is not installed.
@@ -137,11 +218,7 @@ function loadDuckDB(): typeof import('duckdb') {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require('duckdb') as typeof import('duckdb');
   } catch (err) {
-    throw new Error(
-      'The duckdb native module is not available in this environment. ' +
-        'Install the optional "duckdb" package to use DuckDB storage connections.',
-      { cause: err },
-    );
+    throw duckDBUnavailable(err);
   }
 }
 
@@ -151,6 +228,9 @@ function loadDuckDB(): typeof import('duckdb') {
  * Design: one session per query operation.  DuckDB starts in milliseconds so
  * there is no benefit to pooling.  Each session is created via the static
  * factory, used, then closed in a `finally` block.
+ *
+ * A `killable` session has the same surface and runs the same statements, but
+ * its DuckDB lives in a process of its own (`duckdb-process.ts`).
  */
 export class DuckDBSession {
   // Typed as `any` because duckdb is not imported at the top level.
@@ -159,11 +239,14 @@ export class DuckDBSession {
   private readonly db: any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private readonly conn: any;
+  /** The process of a killable session, which then has no `db` and `conn` here. */
+  private readonly process?: DuckDBProcess;
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private constructor(db: any, conn: any) {
+  private constructor(db: any, conn: any, process?: DuckDBProcess) {
     this.db = db;
     this.conn = conn;
+    this.process = process;
   }
 
   // ----------------------------------------
@@ -174,8 +257,8 @@ export class DuckDBSession {
    * Creates an in-memory DuckDB instance, sets its memory and thread limits,
    * installs the appropriate cloud extension, and configures credentials.
    */
-  static async create(options: DuckDBSessionOptions): Promise<DuckDBSession> {
-    const session = await DuckDBSession.open();
+  static async create(options: DuckDBSessionOptions, place?: DuckDBSessionPlace): Promise<DuckDBSession> {
+    const session = await DuckDBSession.open(place);
     try {
       await session.configureCredentials(options);
     } catch (error) {
@@ -191,15 +274,12 @@ export class DuckDBSession {
    * registers the complete results of earlier findings in it, then locks it
    * down before the model-written statement runs.
    */
-  static async createInMemory(): Promise<DuckDBSession> {
-    return DuckDBSession.open();
+  static async createInMemory(place?: DuckDBSessionPlace): Promise<DuckDBSession> {
+    return DuckDBSession.open(place);
   }
 
-  private static async open(): Promise<DuckDBSession> {
-    const duckdb = loadDuckDB();
-    const db = new duckdb.Database(':memory:');
-    const conn = db.connect();
-    const session = new DuckDBSession(db, conn);
+  private static async open(place: DuckDBSessionPlace = {}): Promise<DuckDBSession> {
+    const session = place.killable ? await DuckDBSession.inOwnProcess() : DuckDBSession.inApi();
     try {
       await session.applyLimits();
     } catch (error) {
@@ -207,6 +287,20 @@ export class DuckDBSession {
       throw error;
     }
     return session;
+  }
+
+  private static inApi(): DuckDBSession {
+    const duckdb = loadDuckDB();
+    const db = new duckdb.Database(':memory:');
+    return new DuckDBSession(db, db.connect());
+  }
+
+  private static async inOwnProcess(): Promise<DuckDBSession> {
+    try {
+      return new DuckDBSession(undefined, undefined, await DuckDBProcess.start());
+    } catch (error) {
+      throw (error as { unavailable?: boolean }).unavailable ? duckDBUnavailable(error) : error;
+    }
   }
 
   /**
@@ -229,43 +323,30 @@ export class DuckDBSession {
 
       await this.exec('INSTALL httpfs;');
       await this.exec('LOAD httpfs;');
-      await this.exec(`SET s3_region=${sqlString(creds.region)};`);
-      await this.exec(`SET s3_access_key_id=${sqlString(creds.accessKeyId)};`);
-      await this.exec(`SET s3_secret_access_key=${sqlString(creds.secretAccessKey)};`);
-
-      if (creds.endpointUrl) {
-        // Strip protocol — DuckDB expects only the hostname (+ optional port)
-        const host = new URL(creds.endpointUrl).host;
-        await this.exec(`SET s3_endpoint=${sqlString(host)};`);
-        await this.exec(`SET s3_url_style='path';`);
-        await this.exec(`SET s3_use_ssl=true;`);
-      }
+      // A failure fails the session: it must not go on with the API's keys in its settings
+      for (const name of S3_KEY_SETTINGS) await this.exec(`RESET ${name};`);
+      await this.createSecret(s3SecretSql(creds));
     } else {
       // azure_blob
       const creds = options.credentials as AzureBlobCredentials;
 
       await this.exec('INSTALL azure;');
       await this.exec('LOAD azure;');
+      await this.createSecret(azureSecretSql(creds));
+    }
+  }
 
-      if (creds.sasToken) {
-        // SAS token authentication
-        await this.exec(
-          `CREATE SECRET azure_secret (` +
-            `TYPE AZURE, ` +
-            `PROVIDER SERVICE_PRINCIPAL, ` +
-            `ACCOUNT_NAME ${sqlString(creds.accountName)}, ` +
-            `SAS_TOKEN ${sqlString(creds.sasToken)}` +
-            `);`,
-        );
-      } else {
-        // Account Key authentication via connection string
-        const connStr =
-          `DefaultEndpointsProtocol=https;` +
-          `AccountName=${creds.accountName};` +
-          `AccountKey=${creds.accountKey ?? ''};` +
-          `EndpointSuffix=core.windows.net`;
-        await this.exec(`CREATE SECRET azure_secret (TYPE AZURE, CONNECTION_STRING ${sqlString(connStr)});`);
-      }
+  /**
+   * Runs a `CREATE SECRET`. DuckDB quotes the statement in some of its errors,
+   * and with it the key, so a failure keeps only the kind of the error: no
+   * message and no `cause`, because errors reach logs and users.
+   */
+  private async createSecret(sql: string): Promise<void> {
+    try {
+      await this.exec(sql);
+    } catch (error) {
+      const kind = SECRET_ERROR_KIND.exec(error instanceof Error ? error.message : '')?.[0] ?? 'unknown error';
+      throw new Error(`Could not connect to the storage: DuckDB did not accept the credentials of the connection (${kind})`);
     }
   }
 
@@ -346,6 +427,7 @@ export class DuckDBSession {
    * Executes a SQL statement that returns rows and returns columns + rows.
    */
   async query(sql: string): Promise<{ columns: string[]; rows: unknown[][] }> {
+    if (this.process) return this.process.query(sql);
     const rawRows = await this.runAll(sql);
 
     if (rawRows.length === 0) {
@@ -367,6 +449,7 @@ export class DuckDBSession {
    * first row (none for an empty result), as `query` does.
    */
   async queryCapped(sql: string, limit: number): Promise<{ columns: string[]; rows: unknown[][] }> {
+    if (this.process) return this.process.queryCapped(sql, limit);
     const rawRows: Record<string, unknown>[] = [];
     if (limit > 0) {
       const stream = this.conn.stream(sql) as AsyncIterable<Record<string, unknown>>;
@@ -398,6 +481,7 @@ export class DuckDBSession {
    * Executes a SQL statement that does not return rows (DDL, SET, etc.).
    */
   async exec(sql: string): Promise<void> {
+    if (this.process) return this.process.exec(sql);
     return new Promise<void>((resolve, reject) => {
       this.conn.exec(sql, (err: Error | null) => {
         if (err) reject(err);
@@ -424,20 +508,21 @@ export class DuckDBSession {
   // Lifecycle
   // ----------------------------------------
 
-  /** Asks DuckDB to stop the running statement (#669). Never throws; a build without `interrupt` does nothing. */
+  /**
+   * Stops the running statement by ending the session's process (#686): the
+   * session takes no further statement. In a session that is not `killable`
+   * nothing can stop a statement, and this does nothing.
+   */
   interrupt(): void {
-    try {
-      if (typeof this.conn?.interrupt === 'function') this.conn.interrupt();
-      else if (typeof this.db?.interrupt === 'function') this.db.interrupt();
-    } catch {
-      // The statement is abandoned either way
-    }
+    this.process?.kill();
   }
 
   /**
-   * Closes the DuckDB instance.  Safe to call multiple times.
+   * Closes the DuckDB instance.  Safe to call multiple times. The process of a
+   * killable session is gone when this resolves, also with a statement running.
    */
   async close(): Promise<void> {
+    if (this.process) return this.process.close();
     try {
       this.db.close();
     } catch {

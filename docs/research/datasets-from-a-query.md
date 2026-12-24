@@ -386,7 +386,7 @@ The error messages never echo the SQL.
 
 - **Snowflake:** accepted by the owner on 2026-12-23. Layer 2 is one statement and a time limit; layer 1 and the login's own privileges are the protection that stops a write. The editor shows the layer's real state, "Not offered by this database", never "In place". A Snowflake test is not `inconclusive` for this reason.
 - **DuckDB:** `lockDown` still allows cloud reads, so a table function or a quoted file name could read outside the model. The table rules of section 10 are what stop it. A cross-source session loads no cloud extension and reads only the tables code loaded into it.
-- **Time limit (built, #669):** `openSession` takes `statementTimeoutMs`, so `testTimeoutSeconds` can exceed 30 s. DuckDB has no statement timeout: Knecta stops waiting after the limit and closes the session, which does **not** stop the statement (section 12.1 and section 21, point 52).
+- **Time limit (built, #669):** `openSession` takes `statementTimeoutMs`, so `testTimeoutSeconds` can exceed 30 s. DuckDB has no statement timeout: at the limit Knecta kills the process the session runs in, since #686 (section 12.1).
 - **Layer 3, `readOnlyLogin` (built, #669):** answered on PostgreSQL only (`has_table_privilege` for insert, update, delete and truncate on the tables read: any one true gives `false`). `unknown` elsewhere, when the lookup fails, when the query reads no table and when no session was opened. It speaks only of table-level privileges on the tables read.
 - **`readOnlySession` (built, #669):** the real state of layer 2 in the response: `in_place` (PostgreSQL), `not_offered` (Snowflake, file connections) or `not_checked` (no session was opened).
 
@@ -460,7 +460,7 @@ Data Agent answers keep `runValidatedQuery`. The test, the checks and the Doctor
 
 The test (#669, built) opens a session of its own with `DiscoveryService.openReadOnlySession`, outside the pool, so that each statement has `testTimeoutSeconds`. Pooled sessions keep their fixed limit. The catalog lookups and the login check are separate calls and do not take that limit. Whether the later checks and the Doctor use this session or `validateQuery` and `executeQuery` is settled in #670 and #675.
 
-On a file connection the limit does not stop the statement. Measured on `duckdb` 1.4.4 (an 8-second statement with a 1-second limit): `Database.interrupt()` and `Database.close()` are queued behind the running statement, and `Connection.interrupt` does not exist. At the limit the call rejects, the session closes itself and takes no further statement, and the instance is released when the abandoned statement ends; until then it keeps its threads and memory (`DUCKDB_THREADS`, `DUCKDB_MEMORY_LIMIT`). Follow-up: ([#686](https://github.com/marinoscar/knecta/issues/686)).
+On a file connection the first version of the limit did not stop the statement. Measured on `duckdb` 1.4.4 (an 8-second statement with a 1-second limit): `Database.interrupt()` and `Database.close()` are queued behind the running statement, and `Connection.interrupt` does not exist. Since #686 a session with a time limit runs in a process of its own, which is killed at the limit ([DATABASE-CONNECTIONS.md](../specs/DATABASE-CONNECTIONS.md#optional-driver-capabilities-for-a-dataset-query-669)).
 
 ### 12.2 Column names and types
 
@@ -474,7 +474,7 @@ Rows go to the caller only. A result column whose name matches a deny pattern ha
 
 Nested lists and structs are converted at every depth (bigint to string, date to ISO text, binary to `[binary]`); a cycle or nesting deeper than 32 becomes `[nested]`.
 
-Known limit, awaiting the owner's decision (asked 2026-12-23): where a default pattern joins words it allows no space or hyphen, so names such as `E-Mail` or `Full Name` are not matched. The patterns are shared with the value index.
+Known limit, awaiting the owner's decision (asked 2026-12-23): where a default pattern joins words it allows no space or hyphen, so names such as `E-Mail` or `Full Name` are not matched. The patterns are shared with the value index. Done since [#738](https://github.com/marinoscar/knecta/issues/738): such names are matched ([SETTINGS.md, "Sensitive-column patterns"](../specs/SETTINGS.md#sensitive-column-patterns-dataagentvalueindexdenypatterns-738)).
 
 ## 13. The AI assistant (#671)
 
@@ -484,7 +484,7 @@ Built in #671, except what the web does (#672).
 - **Tables sent**, chosen in code, in this order: the tables the current query reads; tables whose name, comment or column names match words of the request and of the person's earlier turns; tables one foreign key away from those; the model's own tables; then others while there is room. At most 40 tables and about 12,000 tokens. When the catalog is cut, `explanation` says how many tables were considered and names them.
 - **One structured call** per request, phase `queryDraft` under `agentConfigs.semanticModel.<provider>.phases`, and one retry when the draft is refused.
 - **Checked in code** before return: `analyzeDatasetQuery` (the decider of #668), then each table read against the catalog listings. Column names are not checked. A failing draft is retried once with the problems named; then `sql: null` with `problems`. The route never runs a query.
-- **Traces:** each call is stored in `llm_traces` with `semantic_model_id`, as every model call is. The trace holds the prompt, so the request, history and query text are in it; "not stored" means there is no conversation store and nothing enters the model. Traces of semantic model calls are not deleted by the retention job, and they are sensitive.
+- **Traces:** each call is stored in `llm_traces` with `semantic_model_id`, as every model call is. The trace holds the prompt, so the request, history and query text are in it; "not stored" means there is no conversation store and nothing enters the model. Traces of semantic model calls are not deleted by the retention job, and they are sensitive. Done since [#741](https://github.com/marinoscar/knecta/issues/741): a second job deletes the traces of suggestions and drafts ([SETTINGS.md, "Traces of AI suggestions and drafts"](../specs/SETTINGS.md#traces-of-ai-suggestions-and-drafts-semanticmodeltraces-741)).
 - No MCP tool and no Data Agent code reaches the route (`apps/api/test/architecture/dataset-query-draft.spec.ts`).
 
 The web (#672) states under the input what AI sees. A draft marks "Drafted by AI" until the person edits or tests; each answer offers Undo.
@@ -692,14 +692,14 @@ Where this section and an earlier point differ, this section says what was built
 46. **PostgreSQL `dataType` has no modifiers** (`character varying`, `numeric`).
 47. **`readOnlyLogin` is real only on PostgreSQL.** It is `unknown` elsewhere, on error and with no session.
 48. **Deny patterns match the result column's name:** an alias is not hidden, and the default patterns also hide `full_name`, `customer_name` and similar.
-49. **The test session is outside the warehouse pool.** One session runs the zero-row run, the rows and the count, each with `testTimeoutSeconds`. On file connections the limit is a client timer that does not stop the statement (point 52).
+49. **The test session is outside the warehouse pool.** One session runs the zero-row run, the rows and the count, each with `testTimeoutSeconds`. On file connections the limit is a client timer that does not stop the statement (point 52). Done since #686: the statement is stopped.
 50. **PostgreSQL sessions, pooled ones included, gain a client-side query timeout** of the statement timeout plus 5 seconds.
 51. **Not verified on a real engine:** Snowflake's column types, time limit and error positions; DuckDB's zero-row run.
-52. **The DuckDB time limit does not stop the statement** (measured on `duckdb` 1.4.4, section 12.1). The call fails at the limit and the session is closed; the statement runs to its end on its threads and memory. Follow-up: ([#686](https://github.com/marinoscar/knecta/issues/686)).
+52. **The DuckDB time limit does not stop the statement** (measured on `duckdb` 1.4.4, section 12.1). The call failed at the limit and the session was closed, but the statement ran to its end. Fixed by #686: such a session runs in a process of its own, which is killed.
 53. **Nested result values are converted at every depth;** a cycle or more than 32 levels is `[nested]` (section 12.3).
 54. **The database's message is trusted for an unknown column only** under an undefined-column code (PostgreSQL `42703`, Snowflake `000904`) or, without codes, when it starts in the engine's own form; otherwise `query_failed` with `engineCode`.
 55. **PostgreSQL error positions are converted from code points to UTF-16 units.** Accepted limit: on a `SQL_ASCII` database the column after a non-ASCII character can still be off. Snowflake's unit is not verified.
-56. **The default deny patterns miss multi-word names written with a space or hyphen** (`E-Mail`, `Full Name`). Known limit, shared with the value index, awaiting the owner's decision (asked 2026-12-23).
+56. **The default deny patterns miss multi-word names written with a space or hyphen** (`E-Mail`, `Full Name`). Known limit, shared with the value index, awaiting the owner's decision (asked 2026-12-23). Done since #738 ([SETTINGS.md, "Sensitive-column patterns"](../specs/SETTINGS.md#sensitive-column-patterns-dataagentvalueindexdenypatterns-738)).
 
 ### Found while building #671 (2026-12-23)
 
@@ -791,7 +791,7 @@ The rule was made to fail closed (replaced after the second review, point 127): 
 
 Not changed, and open:
 
-122. **The SQL parser does not give the join check the tables of a bracketed join** (`FROM (a JOIN b ON ...)`) of table datasets. This gap existed before #674. It is to be filed.
+122. **The SQL parser does not give the join check the tables of a bracketed join** (`FROM (a JOIN b ON ...)`) of table datasets. This gap existed before #674. It is to be filed. Done: filed and fixed as #736 ([DATA_AGENT.md, "Datasets only"](../specs/DATA_AGENT.md#20-datasets-only)). On Snowflake, SQL Server, Databricks, MySQL and DuckDB it is covered by unit tests only.
 123. **A schema-qualified name equal to a dataset's name was sent as written.** The second review showed that it returned a real table's rows (point 125). It is now refused.
 
 ### Found in the second review of #674 (2026-12-24)
@@ -807,7 +807,7 @@ Not changed, and open:
     - a table dataset's name without a schema is resolved by the database's search path;
     - Snowflake errors have no position;
     - no answer benchmark was run: no model key was provided.
-129. **Open, pre-existing:** a model without a query dataset has no such check, so agent SQL there can read any table the warehouse login can read. To be tracked in its own issue.
+129. **Open, pre-existing:** a model without a query dataset has no such check, so agent SQL there can read any table the warehouse login can read. To be tracked in its own issue. Done: fixed as #736 ([DATA_AGENT.md, "Datasets only"](../specs/DATA_AGENT.md#20-datasets-only)). On Snowflake, SQL Server, Databricks, MySQL and DuckDB it is covered by unit tests only.
 
 ### Found while building #675 (2026-12-24)
 
@@ -888,11 +888,11 @@ Decisions:
 
 Follow-ups, not done:
 
-174. [#738](https://github.com/marinoscar/knecta/issues/738): deny patterns miss names with spaces or hyphens.
-175. [#740](https://github.com/marinoscar/knecta/issues/740): the PostgreSQL driver strips characters from a table name and can read another table.
-176. [#686](https://github.com/marinoscar/knecta/issues/686): a DuckDB statement is not stopped by its time limit.
-177. **S3 credentials as a DuckDB secret:** not verified, not done.
-178. **Retention of draft traces:** not done.
+174. [#738](https://github.com/marinoscar/knecta/issues/738): deny patterns miss names with spaces or hyphens. Done ([SETTINGS.md, "Sensitive-column patterns"](../specs/SETTINGS.md#sensitive-column-patterns-dataagentvalueindexdenypatterns-738)).
+175. [#740](https://github.com/marinoscar/knecta/issues/740): the PostgreSQL driver strips characters from a table name and can read another table. Done ([DATABASE-CONNECTIONS.md, "Names in the SQL a driver builds"](../specs/DATABASE-CONNECTIONS.md#names-in-the-sql-a-driver-builds)).
+176. [#686](https://github.com/marinoscar/knecta/issues/686): a DuckDB statement was not stopped by its time limit. Done ([DATABASE-CONNECTIONS.md](../specs/DATABASE-CONNECTIONS.md#optional-driver-capabilities-for-a-dataset-query-669)).
+177. **S3 credentials as a DuckDB secret:** not verified, not done. Done since, in #741 ([CLOUD-STORAGE-CONNECTIONS.md](../specs/CLOUD-STORAGE-CONNECTIONS.md#s3-credentials)).
+178. **Retention of draft traces:** not done. Done since, in #741 ([SETTINGS.md, "Traces of AI suggestions and drafts"](../specs/SETTINGS.md#traces-of-ai-suggestions-and-drafts-semanticmodeltraces-741)).
 
 ## As delivered
 
@@ -916,13 +916,12 @@ No paid answer benchmark and no live model call were run: no model key was provi
 
 Known limits and follow-up issues:
 
-- [#686](https://github.com/marinoscar/knecta/issues/686): a DuckDB statement is not stopped when its time limit fires.
-- [#736](https://github.com/marinoscar/knecta/issues/736): a model without a query dataset has no datasets-only check on agent SQL, and a bracketed join escapes the join check.
-- [#738](https://github.com/marinoscar/knecta/issues/738): the sensitive-column patterns miss names with spaces or hyphens.
-- [#740](https://github.com/marinoscar/knecta/issues/740): the PostgreSQL driver strips characters from a table name and can read another table.
-- [#741](https://github.com/marinoscar/knecta/issues/741): S3 credentials are not held as a DuckDB secret, and AI draft traces have no reader and no retention.
+- [#736](https://github.com/marinoscar/knecta/issues/736): a model without a query dataset has no datasets-only check on agent SQL, and a bracketed join escapes the join check. Done ([DATA_AGENT.md, "Datasets only"](../specs/DATA_AGENT.md#20-datasets-only)). On Snowflake, SQL Server, Databricks, MySQL and DuckDB it is covered by unit tests only.
+- [#738](https://github.com/marinoscar/knecta/issues/738): the sensitive-column patterns miss names with spaces or hyphens. Done ([SETTINGS.md, "Sensitive-column patterns"](../specs/SETTINGS.md#sensitive-column-patterns-dataagentvalueindexdenypatterns-738)).
+- [#740](https://github.com/marinoscar/knecta/issues/740): the PostgreSQL driver strips characters from a table name and can read another table. Done ([DATABASE-CONNECTIONS.md, "Names in the SQL a driver builds"](../specs/DATABASE-CONNECTIONS.md#names-in-the-sql-a-driver-builds)).
+- [#741](https://github.com/marinoscar/knecta/issues/741): S3 credentials are not held as a DuckDB secret, and AI draft traces have no reader and no retention. Secret and retention done ([CLOUD-STORAGE-CONNECTIONS.md](../specs/CLOUD-STORAGE-CONNECTIONS.md#s3-credentials); [SETTINGS.md, "Traces of AI suggestions and drafts"](../specs/SETTINGS.md#traces-of-ai-suggestions-and-drafts-semanticmodeltraces-741)). There is still no route that reads these traces.
 - Exact-value rules (points 160 and 171) apply to PostgreSQL inputs; other engines are read as before.
 - Error positions on a PostgreSQL database with `SQL_ASCII` encoding can be off after non-ASCII text.
 - A metric that mixes a dataset over several connections with a dataset of one connection is not run.
 - Snowflake and real file connections have not been exercised.
-- Of the opt-in PostgreSQL specs named `test/dataset-query*.pg*`, CI runs `dataset-query-e2e.pg` only ([TESTING.md](../TESTING.md)).
+- Of the opt-in PostgreSQL specs named `test/dataset-query*.pg*`, CI runs `dataset-query-e2e.pg` only ([TESTING.md](../TESTING.md)). Correction (2026-12-24): CI runs the others too, in the job **Dataset Query Integration** ([TESTING.md, "Datasets From a Query, End to End"](../TESTING.md#datasets-from-a-query-end-to-end-677)).

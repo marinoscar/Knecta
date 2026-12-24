@@ -43,8 +43,12 @@ import {
   type SqlTokenSpan,
 } from '../../connections/drivers/read-only-sql';
 import { ident, parseSelect, subqueryAst, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import { namesInExpression, type DenyMatcher } from '../../ontologies/value-index/deny-patterns';
 import { datasetTable, formatDatasetSource, parseDatasetSource, sourceCovering, type SourceRef } from './dataset-source';
 import { readRelationTokens, type TokenReading } from './relation-tokens';
+import { statementTokens } from './statement-tokens';
+
+export { LexicalDisagreementError, statementTokens, type StatementToken } from './statement-tokens';
 
 /** `semanticModel.queryDatasets.maxQueryLength` when the caller passes none. */
 export const DEFAULT_MAX_QUERY_LENGTH = 20000;
@@ -372,7 +376,7 @@ const asciiUpper = (s: string) => s.replace(/[a-z]/g, (c) => c.toUpperCase());
  * Server may or may not (it is a server setting), so there a name is only
  * itself.
  */
-function foldName(name: string, quoted: boolean, dialect: SqlDialect): string {
+export function foldName(name: string, quoted: boolean, dialect: SqlDialect): string {
   switch (dialect) {
     case 'postgresql':
       return quoted ? name : asciiLower(name);
@@ -1289,63 +1293,9 @@ export function relationAlias(alias: string, dialect: SqlDialect): string {
   return plain ? alias : quoteName(alias, dialect);
 }
 
-/** A token of a statement with its place in the text (`end` exclusive). */
-export type StatementToken = SqlTokenSpan;
-
-/** The statement reads differently under two of the lexical rules its text could depend on. */
-export class LexicalDisagreementError extends Error {
-  constructor() {
-    super('the statement reads differently depending on how its strings and comments are taken');
-    this.name = 'LexicalDisagreementError';
-  }
-}
-
 /** Whether a reserved word of the dialect: a name that is one is only read in quotes. */
 export function isReservedName(name: string, dialect: SqlDialect): boolean {
   return !!RESERVED_ALIASES[dialect]?.has(name.toLowerCase());
-}
-
-/**
- * The tokens of a statement, without its comments: a string or a quoted name
- * is one token, whatever it holds. For the reading of a statement of a model
- * with query datasets (`dataset-statement.ts`).
- *
- * The statement is read under every combination of lexical rules the
- * read-only validator tries (`ruleVariants`: backslash escapes in strings,
- * and the rules a dialect leaves open). The tokens are returned only when
- * every reading gives the same ones; else `LexicalDisagreementError` is
- * thrown, because what one reading takes for a string another takes for SQL.
- * Throws the tokenizer's error when no reading tokenizes it.
- */
-export function statementTokens(sql: string, dialect: SqlDialect): StatementToken[] {
-  let first: StatementToken[] | null = null;
-  let shape = '';
-  for (const rules of ruleVariants(sql, dialect)) {
-    let tokens: StatementToken[];
-    try {
-      tokens = tokenizeSqlSpans(sql, rules).filter((t) => t.type !== 'comment');
-    } catch (error) {
-      if (first) throw new LexicalDisagreementError();
-      // The first reading failed: another that succeeds disagrees with it
-      for (const other of ruleVariants(sql, dialect).slice(1)) {
-        try {
-          tokenizeSqlSpans(sql, other);
-        } catch {
-          continue;
-        }
-        throw new LexicalDisagreementError();
-      }
-      throw error;
-    }
-    const own = tokens.map((t) => `${t.type}:${t.start}:${t.end}`).join(' ');
-    if (!first) {
-      first = tokens;
-      shape = own;
-    } else if (own !== shape) {
-      throw new LexicalDisagreementError();
-    }
-  }
-  return first ?? [];
 }
 
 /**
@@ -1476,13 +1426,51 @@ const EVERY_COLUMN: SensitiveColumns = { all: true, names: [], indexes: null };
  * names one. A query that is not read is sensitive as a whole. Pure; one
  * function for the test of a query, the value index and the profile.
  */
-export function sensitiveColumnsOfQuery(sql: string, dialect: SqlDialect, deny: readonly RegExp[]): SensitiveColumns {
+export function sensitiveColumnsOfQuery(sql: string, dialect: SqlDialect, deny: DenyMatcher): SensitiveColumns {
   return readSensitiveColumns(sql, dialect, deny) ?? EVERY_COLUMN;
 }
 
+/** The dialects in which a name in double quotes is always an identifier, never a text. */
+const DOUBLE_QUOTES_ARE_NAMES: ReadonlySet<SqlDialect> = new Set<SqlDialect>(['postgresql', 'snowflake', 'duckdb']);
+
+/**
+ * Makes a column reference of each name in double quotes that the grammar took
+ * for a text (mutates the tree): the Snowflake grammar does so with every
+ * quoted name that has no table in front (#738). A text in single quotes is
+ * another node and stays. Not touched: the parts of a column reference, the
+ * names of CTEs and functions, and `"*"`, which is not a star. Returns whether
+ * each one is a quoted name of the text too; if not, the readings differ.
+ */
+function readQuotedNamesAsColumns(root: any, sql: string, tokens: readonly SqlTokenSpan[]): boolean {
+  const written = new Map<string, number>();
+  for (const t of tokens) {
+    const name = t.type === 'quoted_identifier' ? nameOfToken(sql, t) : null;
+    if (name !== null) written.set(name, (written.get(name) ?? 0) + 1);
+  }
+  let agreed = true;
+  const seen = new Set<object>();
+  const visit = (node: any): void => {
+    if (!node || typeof node !== 'object' || seen.has(node)) return;
+    seen.add(node);
+    if (node.type === 'column_ref') return;
+    if (node.type === 'double_quote_string' && typeof node.value === 'string' && node.value !== '*') {
+      const left = (written.get(node.value) ?? 0) - 1;
+      written.set(node.value, left);
+      if (left < 0) agreed = false;
+      Object.assign(node, { type: 'column_ref', table: null, column: node.value });
+      return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key !== 'name' && key !== 'tableList' && key !== 'columnList' && key !== 'loc') visit(value);
+    }
+  };
+  visit(root);
+  return agreed;
+}
+
 /** `sensitiveColumnsOfQuery`; null when the statement is not read in this dialect. */
-function readSensitiveColumns(sql: string, dialect: SqlDialect, deny: readonly RegExp[]): SensitiveColumns | null {
-  const matches = (name: string | null | undefined): boolean => !!name && deny.some((re) => re.test(name));
+function readSensitiveColumns(sql: string, dialect: SqlDialect, deny: DenyMatcher): SensitiveColumns | null {
+  const matches = deny.name;
   let mentions: number;
   let root: any;
   try {
@@ -1493,6 +1481,7 @@ function readSensitiveColumns(sql: string, dialect: SqlDialect, deny: readonly R
     if (!plain || !parsed?.parsed) return null;
     restoreNames(parsed.root, plain.names);
     root = parsed.root;
+    if (DOUBLE_QUOTES_ARE_NAMES.has(dialect) && !readQuotedNamesAsColumns(root, sql, tokens)) return EVERY_COLUMN;
   } catch {
     return null;
   }
@@ -1528,8 +1517,9 @@ function readSensitiveColumns(sql: string, dialect: SqlDialect, deny: readonly R
     if (n.type === 'select') selects += 1;
   });
   const items: any[] = Array.isArray(root.columns) ? root.columns : [];
+  // A PIVOT or UNPIVOT (`operator`) makes result columns that no item of the select list derives
   const simple =
-    root.type === 'select' && selects === 1 && !root.with && !root._next && !root.set_op && Array.isArray(root.columns) && from.length > 0 && from.every((f) => f && typeof f === 'object' && !f.expr && ident(f.table));
+    root.type === 'select' && selects === 1 && !root.with && !root._next && !root.set_op && Array.isArray(root.columns) && from.length > 0 && from.every((f) => f && typeof f === 'object' && !f.expr && !f.operator && ident(f.table));
 
   // The names a whole row is read by: the alias of a table, or its name
   const rowNames = new Set<string>();
@@ -1557,36 +1547,46 @@ function readSensitiveColumns(sql: string, dialect: SqlDialect, deny: readonly R
   for (const item of items) if (typeof item?.as === 'string' && matches(item.as)) shown += 1;
   if (shown !== mentions) return EVERY_COLUMN;
 
-  const names: string[] = [];
-  const indexes: number[] = [];
+  const nameOf = (item: any): string | null => {
+    const expr = item?.expr ?? item;
+    return typeof item?.as === 'string' && item.as !== '' ? item.as : expr?.type === 'column_ref' ? ident(expr.column) : null;
+  };
+  const names = new Set<string>();
+  const found = new Set<number>();
   let star = false;
   let unnamed = false;
-  items.forEach((item, i) => {
-    const expr = item?.expr ?? item;
-    if (item === '*' || isStar(expr)) {
-      star = true;
-      return;
-    }
-    let sensitive = false;
-    eachNode(expr, (n) => {
-      if (n.type === 'column_ref' && ((!isStar(n) && matches(ident(n.column))) || wholeRow(n, false))) sensitive = true;
+  // Again while a column is found: Snowflake and DuckDB let an item read the result name of another (`ssn AS a, a AS b`)
+  for (let before = -1; before !== found.size; ) {
+    before = found.size;
+    items.forEach((item, i) => {
+      const expr = item?.expr ?? item;
+      if (item === '*' || isStar(expr)) {
+        star = true;
+        return;
+      }
+      if (found.has(i)) return;
+      let sensitive = false;
+      eachNode(expr, (n) => {
+        if (n.type !== 'column_ref') return;
+        if ((!isStar(n) && matches(ident(n.column))) || wholeRow(n, false) || (!ident(n.table) && names.has(lc(ident(n.column))))) sensitive = true;
+      });
+      if (!sensitive) return;
+      found.add(i);
+      const name = nameOf(item);
+      if (name) names.add(lc(name));
+      else unnamed = true;
     });
-    if (!sensitive) return;
-    indexes.push(i);
-    const name = typeof item.as === 'string' && item.as !== '' ? item.as : expr?.type === 'column_ref' ? ident(expr.column) : null;
-    if (name) names.push(lc(name));
-    else unnamed = true;
-  });
+  }
   // Behind a `*` the place of a column is not known, and one without a name cannot be found again
   if (star && unnamed) return EVERY_COLUMN;
-  return { all: false, names, indexes: star ? null : indexes };
+  return { all: false, names: [...names], indexes: star ? null : [...found].sort((a, b) => a - b) };
 }
 
 /** Whether a result column is sensitive: by `sensitiveColumnsOfQuery`, or by its own name. */
-export function isSensitiveResultColumn(sensitive: SensitiveColumns, name: string, index: number | null, deny: readonly RegExp[]): boolean {
+export function isSensitiveResultColumn(sensitive: SensitiveColumns, name: string, index: number | null, deny: DenyMatcher): boolean {
   return (
     sensitive.all ||
-    deny.some((re) => re.test(name)) ||
+    deny.name(name) ||
     sensitive.names.includes(name.trim().toLowerCase()) ||
     (index !== null && (sensitive.indexes?.includes(index) ?? false))
   );
@@ -1603,7 +1603,7 @@ export function isSensitiveResultColumn(sensitive: SensitiveColumns, name: strin
  */
 export function sensitiveFieldsOfQueryDataset(
   dataset: unknown,
-  deny: readonly RegExp[],
+  deny: DenyMatcher,
   dialect?: SqlDialect | null,
 ): ((column: string) => boolean) & { queryNotRead: boolean } {
   const sql = typeof (dataset as { source?: unknown } | null)?.source === 'string' ? ((dataset as { source: string }).source as string) : '';
@@ -1612,10 +1612,9 @@ export function sensitiveFieldsOfQueryDataset(
   const all = readings.length === 0 || readings.some((r) => r.all);
   const names = new Set(readings.flatMap((r) => r.names));
   const sensitive = (column: string): boolean => {
-    if (all) return true;
-    // The names an expression over result columns holds; a text in it is no name
-    const words = column.replace(/'(?:[^']|'')*'/g, ' ').match(/[\p{L}_][\p{L}\p{N}_$]*/gu) ?? [];
-    return words.some((w) => names.has(w.toLowerCase()) || deny.some((re) => re.test(w)));
+    // A result column by its name as it is, or the names an expression over result columns holds
+    if (all || names.has(column.trim().toLowerCase())) return true;
+    return namesInExpression(column).some((n) => names.has(n.toLowerCase()) || deny.name(n));
   };
   // No reading reads the query: the rules refuse it too, so no reader sends it (their reason is the one to show)
   return Object.assign(sensitive, { queryNotRead: readings.length === 0 });
