@@ -306,6 +306,32 @@ describeDoctorPg('The Ontology Doctor and query datasets, adversarial (#675)', (
       await expectNoLeak();
     });
 
+    it.each([
+      ['a division by zero', `SELECT c.id, c.name, 1::numeric / (c.id - 1) AS total FROM shop675.customers c`, '22012'],
+      ['a value that no longer casts', `SELECT c.id, c.name, c.name::numeric AS total FROM shop675.customers c`, '22P02'],
+    ])('%s: the full examination reads a sample, says the query fails on rows, and the next quick check-up keeps it', async (_what, sql, engineCode) => {
+      await save(`${sql} WHERE c.name <> '${MARKER}'`);
+      const before = await snapshot();
+      const full = await examine('full');
+      expect(full.queryLines()).toEqual(['query_dry_run_failed breaking customer_totals']);
+      expect(full.find('query_dry_run_failed')[0].evidence).toEqual({ reason: 'fails_on_rows', engineCode, sampleRows: 1000 });
+      expect(full.run.verdict).toBe('needs_treatment');
+      // What stands on the dataset is explained by it, not tested and reported a second time
+      expect(full.rows.filter((f) => f.severity === 'breaking' && !f.causedBy).map((f) => f.code)).toEqual(['query_dry_run_failed']);
+      const quick = await examine('quick');
+      expect(quick.find('query_dry_run_failed')[0]).toMatchObject({ fingerprint: full.find('query_dry_run_failed')[0].fingerprint, carriedFromRunId: full.id });
+      expect(quick.run.verdict).toBe('needs_treatment');
+      expect(await snapshot()).toBe(before);
+      await expectNoLeak();
+    });
+
+    it('a sound query has its rows read by the full examination, and none of them is kept', async () => {
+      const full = await examine('full');
+      expect(full.queryLines()).toEqual([]);
+      expect(full.rows.filter((f) => f.severity === 'breaking' || f.severity === 'degraded')).toEqual([]);
+      await expectNoLeak();
+    });
+
     it('a null in the primary key is found by the full examination', async () => {
       await warehouse('INSERT INTO shop675.order_lines VALUES (9002, 999, 1, 5)');
       await save(`SELECT c.id, c.name, SUM(l.amount) AS total FROM shop675.order_lines l LEFT JOIN shop675.customers c ON c.id = l.customer_id WHERE coalesce(c.name, '') <> '${MARKER}' GROUP BY c.id, c.name`);
