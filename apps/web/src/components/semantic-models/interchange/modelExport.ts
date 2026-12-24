@@ -1,7 +1,7 @@
 /**
  * The Export menu of the semantic model page (SMQ.15, SMQ.17): YAML or JSON,
- * in the stored Ossie 0.1.1 shape or the Ossie 0.3 development shape (export
- * only: storage stays 0.1.1). The download says what its headers say: a
+ * in the stored Ossie 0.1.1 shape or the Ossie 0.3 development shape
+ * (storage stays 0.1.1). The download says what its headers say: a
  * document not valid against its schema, or 0.3 mappings that lost
  * information, come back as a warning to show.
  */

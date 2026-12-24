@@ -378,7 +378,7 @@ describe('Business domains (Integration, SMQ.20)', () => {
 
     it('validates the whole model once and refreshes the projection once for 300 concepts', async () => {
       const bulk = Array.from({ length: 300 }, (_, i) => ({ name: `Bulk${String(i).padStart(3, '0')}`, type: 'EntityType' }));
-      await request(server()).post(`${base}/import`).set(authHeader(user.accessToken)).send({ mode: 'merge', ontology: { name: 'Retail', concepts: bulk } }).expect(200);
+      await request(server()).post(`${base}/import`).set(authHeader(user.accessToken)).send({ mode: 'merge', ontology: { version: '0.3.0.dev0', name: 'Retail', concepts: bulk } }).expect(200);
       refreshSpy.mockClear();
       validate.mockClear();
       const before = layerVersion();

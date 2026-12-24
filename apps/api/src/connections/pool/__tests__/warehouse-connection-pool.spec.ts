@@ -1,4 +1,5 @@
 import type { ConnectionParams, QueryResult, WarehouseSession } from '../../drivers';
+import { getDiscoveryDriver } from '../../drivers';
 import {
   PoolTarget,
   WarehouseConnectionPool,
@@ -187,6 +188,93 @@ describe('WarehouseConnectionPool', () => {
     await expect(pool.withSession(target(), async () => undefined)).rejects.toThrow('password authentication failed');
     pool.openFails = null;
     await expect(pool.withSession(target(), async () => 'ok')).resolves.toMatchObject({ value: 'ok' });
+  });
+});
+
+describe('lanes (#756)', () => {
+  const lane = { name: 'profile', maxSessions: 2, idleMs: 60_000, acquireTimeoutMs: 5000, session: { statementTimeoutMs: 60_000 } };
+  const inLane = target({ lane });
+  let pool: TestPool;
+  let free: Array<() => void>;
+
+  /** A statement that holds its session until `free` lets it go. */
+  const busy = (t: PoolTarget) => pool.withSession(t, () => new Promise<void>((resolve) => free.push(resolve)));
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  beforeEach(() => {
+    free = [];
+    pool = new TestPool();
+    pool.configure({ maxPerKey: 1, idleMs: 300_000, validateAfterMs: 10_000, acquireTimeoutMs: 30 });
+  });
+  afterEach(async () => {
+    free.forEach((f) => f());
+    await pool.onModuleDestroy();
+  });
+
+  it('a full lane takes no session of agent SQL, and the reverse', async () => {
+    const held = [busy(inLane), busy(inLane)];
+    await settle();
+    await expect(pool.withSession(target(), async () => 'agent')).resolves.toMatchObject({ value: 'agent', reused: false });
+
+    held.push(busy(target()));
+    await settle();
+    free.shift()!();
+    await settle();
+    await expect(pool.withSession(inLane, async () => 'profile')).resolves.toMatchObject({ value: 'profile', reused: true });
+    // Two of the lane and one of agent SQL, whatever ran
+    expect(pool.sessions).toHaveLength(3);
+    free.forEach((f) => f());
+    await Promise.all(held);
+  });
+
+  it('two runs share the sessions of the lane: the second waits, past the limit of the pool, and does not fail', async () => {
+    const run = () => Promise.all(Array.from({ length: 4 }, () => pool.withSession(inLane, () => new Promise<string>((r) => setTimeout(() => r('ok'), 25)))));
+    const done = await Promise.all([run(), run()]);
+    expect(done.flat().map((d) => d.value)).toEqual(Array(8).fill('ok'));
+    expect(pool.sessions).toHaveLength(2);
+  });
+
+  it('a wait past the limit of the lane names its number of sessions', async () => {
+    const short = target({ lane: { ...lane, acquireTimeoutMs: 20 } });
+    const held = [busy(short), busy(short)];
+    await settle();
+    await expect(pool.withSession(short, async () => undefined)).rejects.toThrow('(limit 2 per connection)');
+    free.forEach((f) => f());
+    await Promise.all(held);
+  });
+
+  it('a change of the connection closes the sessions of the lane, busy ones when they are released', async () => {
+    await pool.withSession(target(), async () => undefined);
+    await pool.withSession(inLane, async () => undefined);
+    const held = busy(inLane);
+    await settle();
+    await pool.evict('conn-1');
+    expect(pool.sessions[0].closed).toBe(true);
+    free.forEach((f) => f());
+    await held;
+    await settle();
+    expect(pool.sessions.every((s) => s.closed)).toBe(true);
+  });
+
+  it('expires idle sessions by the limit of the lane, never later than the pool', async () => {
+    const now = Date.now();
+    await pool.withSession(target(), async () => undefined);
+    await pool.withSession(inLane, async () => undefined);
+    await pool.sweepIdle(now + 70_000);
+    expect(pool.sessions.map((s) => s.closed)).toEqual([false, true]);
+    await pool.sweepIdle(now + 310_000);
+    expect(pool.sessions.map((s) => s.closed)).toEqual([true, true]);
+  });
+
+  it('opens a session with the options of its lane, and one of agent SQL without any', async () => {
+    const driver = Object.getPrototypeOf(getDiscoveryDriver('postgresql'));
+    const openSession = jest.spyOn(driver, 'openSession').mockImplementation(async () => new FakeSession());
+    const real = new WarehouseConnectionPool();
+    await real.withSession(target(), async () => undefined);
+    await real.withSession(inLane, async () => undefined);
+    expect(openSession.mock.calls).toEqual([[params], [params, { statementTimeoutMs: 60_000 }]]);
+    await real.onModuleDestroy();
+    openSession.mockRestore();
   });
 });
 

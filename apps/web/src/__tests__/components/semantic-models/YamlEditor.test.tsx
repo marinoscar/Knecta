@@ -658,6 +658,49 @@ describe('YamlEditor', () => {
     });
   });
 
+  describe('Ossie 0.3 text (#768)', () => {
+    const doc03 = 'version: "0.3.0.dev0"\nname: retail\ndatasets: []\n';
+
+    it('disables Save and says to use Import, until the text is 0.1.1 again', () => {
+      render(<YamlEditor {...defaultProps} />);
+      fireEvent.change(screen.getByTestId('yaml-editor'), { target: { value: doc03 } });
+      expect(screen.getByRole('button', { name: /save/i })).toBeDisabled();
+      expect(screen.getByText(/only Ossie 0\.1\.1 can be saved here/)).toBeInTheDocument();
+      fireEvent.change(screen.getByTestId('yaml-editor'), { target: { value: updatedYaml } });
+      expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
+      expect(screen.queryByText(/only Ossie 0\.1\.1 can be saved here/)).not.toBeInTheDocument();
+    });
+
+    it('Validate shows the version and what an import would leave out', async () => {
+      const user = userEvent.setup();
+      vi.spyOn(interchange, 'validateSemanticModelDocument').mockResolvedValue(
+        result({
+          ossie: { ...VALID.ossie, specVersion: '0.3.0.dev0' },
+          knecta: { ...VALID.knecta, fixedIssues: ['Removed duplicate field'] },
+          lossy: [{ pointer: '/a', code: 'hidden_dropped', element: { kind: 'field', key: 'orders.secret' } }],
+        }),
+      );
+      render(<YamlEditor {...defaultProps} />);
+      await user.click(screen.getByRole('button', { name: /validate/i }));
+      expect(await screen.findByTestId('ossie-03-version')).toHaveTextContent('An import would store the model as Ossie 0.1.1.');
+      const leftOut = screen.getByTestId('ossie-03-left-out');
+      expect(leftOut).toHaveTextContent('1 item would be left out');
+      expect(leftOut).toHaveTextContent('The "hidden" mark.');
+      expect(leftOut).toHaveTextContent('orders.secret');
+      expect(screen.getByText('Fixed automatically on import')).toBeInTheDocument();
+    });
+
+    it('Validate shows no 0.3 notice for 0.1.1, also without a lossy field', async () => {
+      const user = userEvent.setup();
+      vi.spyOn(interchange, 'validateSemanticModelDocument').mockResolvedValue(VALID);
+      render(<YamlEditor {...defaultProps} />);
+      await user.click(screen.getByRole('button', { name: /validate/i }));
+      await screen.findByText('Validation passed');
+      expect(screen.queryByTestId('ossie-03-version')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('ossie-03-left-out')).not.toBeInTheDocument();
+    });
+  });
+
   describe('Loading States', () => {
     it('should show loading indicator while saving', async () => {
       const user = userEvent.setup();

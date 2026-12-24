@@ -151,7 +151,7 @@ describe('SQL built in code reads a dataset through the helpers of sources/ (#67
     expect(text.match(/\bcheckedDatasetCte\s*\(/g)).toHaveLength(1);
     expect(text).toMatch(/export function relationRefs\([\s\S]*?checkedDatasetCte\(/);
     // Every statement of a proof or a key read goes through the validator and the read-only path of the driver
-    expect(text).toMatch(/private async runProfileQuery\([\s\S]*?validateReadOnly\(sql[\s\S]*?executeReadOnlyQuery\(/);
+    expect(text).toMatch(/private async runProofQuery\([\s\S]*?validateReadOnly\(sql[\s\S]*?executeReadOnlyQuery\(/);
   });
 
   it('the check sees a writer', () => {

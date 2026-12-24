@@ -129,6 +129,7 @@ describe('DatasetQueryDraftService (QDS.5)', () => {
       getColumnValueOverlap: rows,
       getDistinctColumnValues: rows,
       getTopColumnValues: rows,
+      getTopValuesOfColumns: rows,
       profileColumnStats: rows,
       runRelationshipProof: rows,
       executeQuery: rows,

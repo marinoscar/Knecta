@@ -2,6 +2,7 @@
  * SMQ.15 (#323): a semantic model as an Ossie document. Import with a dry
  * run, validate on demand (Ossie schema and Knecta's checks), and export as
  * YAML or JSON in the stored 0.1.1 shape or the Ossie 0.3 development shape.
+ * Import and validate read both versions (#768); the model is stored as 0.1.1.
  *
  * Applying an import sends `If-Match` with the model version the page loaded;
  * the API answers 409 `MODEL_VERSION_STALE` when it is no longer current.
@@ -11,7 +12,7 @@ import type { ElementKind } from './semanticModelElements';
 
 export type InterchangeFormat = 'yaml' | 'json';
 export type ImportMode = 'replace' | 'merge';
-/** `0.1.1` is the stored shape; `0.3` is Ossie 0.3.0.dev0, development and export only. */
+/** `0.1.1` is the stored shape; `0.3` is Ossie 0.3.0.dev0, a development version. */
 export type ExportSpec = '0.1.1' | '0.3';
 
 /** One located problem. Messages name elements and keys, never document text. */
@@ -55,6 +56,20 @@ export interface SourceCheck {
   reason?: 'discovery_unavailable' | 'no_datasets';
 }
 
+/** #768: something a 0.3 document says that the stored 0.1.1 shape cannot hold. Names and codes only. */
+export interface LossyMapping {
+  /** JSON Pointer into the imported 0.3 document. */
+  pointer: string;
+  code: string;
+  element: { kind: ElementKind; key: string } | null;
+  detail?: string;
+}
+
+/** Whether a version is the 0.3 development line. */
+export function isOssie03(specVersion: string | null | undefined): boolean {
+  return !!specVersion && /^0\.3(\.|$)/.test(specVersion);
+}
+
 export interface ImportBody {
   document: string | Record<string, unknown>;
   format?: InterchangeFormat;
@@ -78,7 +93,10 @@ export interface ImportResult {
   sources: SourceCheck;
   /** Dry run: the source of the model each dataset goes to. */
   sourceMapping?: { dataset: string; sourceKey: string }[];
+  /** The version of the imported document: `0.1.1` or `0.3.0.dev0`. */
   specVersion: string;
+  /** What a 0.3 document says that is left out; empty for 0.1.1. */
+  lossy?: LossyMapping[];
   modelVersion: number;
   elements?: { created: number; removed: number; renamed: number; reinstated: number; reset: number };
 }
@@ -89,6 +107,8 @@ export interface ValidateResult {
   modelVersion: number;
   validatedAt: string;
   ossie: { specVersion: string; valid: boolean; problems: LocatedProblem[]; truncated: boolean };
+  /** What an import of this 0.3 text would leave out; empty for 0.1.1. */
+  lossy?: LossyMapping[];
   knecta: {
     valid: boolean;
     problems: LocatedProblem[];

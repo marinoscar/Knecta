@@ -1,6 +1,7 @@
 /**
- * SMQ.15 (#323): the pure parts of importing an Ossie 0.1.1 document into a
- * semantic model and of validating one: parse (YAML or JSON text, or an
+ * SMQ.15 (#323): the pure parts of importing an Ossie document into a
+ * semantic model and of validating one (0.1.1 here; `import-ossie-03.ts` reads
+ * the 0.3 shape as 0.1.1 first): parse (YAML or JSON text, or an
  * object), locate structural problems as JSON Pointers, merge by name, the
  * diff per element kind, the element a pointer falls in, and the dataset
  * sources to check on the connection. No database, no logging.
@@ -19,6 +20,7 @@ import * as jsYaml from 'js-yaml';
 import { validateAndFixModel } from '../agent/validation/structural-validator';
 import { CheckedOssieDocument, checkOssieDocument } from '../agent/osi/ossie-document';
 import { OSSIE_SPEC_VERSION } from '../agent/osi/ossie-schema-validator';
+import { OSSIE_03_SPEC_VERSION } from '../agent/osi/ossie-03/schema-validator';
 import {
   ELEMENT_KINDS,
   ElementKind,
@@ -44,7 +46,7 @@ export type ImportMode = 'replace' | 'merge';
 
 /** One located problem. Messages name elements and keys, never document text. */
 export interface LocatedProblem {
-  /** `ossie`: the Ossie 0.1.1 JSON Schema; `knecta`: Knecta's structural and reference checks; `parse`: the text did not parse. */
+  /** `ossie`: the Ossie JSON Schema of the document's version; `knecta`: Knecta's structural and reference checks; `parse`: the text did not parse. */
   source: 'ossie' | 'knecta' | 'parse';
   severity: 'error' | 'warning';
   /** JSON Pointer (RFC 6901) into the document; '' for the root or when unknown. */
@@ -91,7 +93,8 @@ function countNodes(value: unknown, max: number): number {
  * Parse an import document: an object, or YAML or JSON text. `format: json`
  * reads the text as strict JSON; otherwise YAML (which reads JSON too), with
  * the core schema so that a date-like string stays a string. Error messages
- * carry the line and column, never a snippet of the text.
+ * carry the line and column, never a snippet of the text. The result is in the
+ * shape of its own version, 0.1.1 or 0.3.0.dev0; any other is refused.
  */
 export function parseImportDocument(input: unknown, format?: ImportFormat): Obj {
   let parsed: unknown = input;
@@ -138,12 +141,8 @@ export function parseImportDocument(input: unknown, format?: ImportFormat): Obj 
   if (countNodes(parsed, MAX_IMPORT_DOCUMENT_NODES) > MAX_IMPORT_DOCUMENT_NODES) {
     throw new ImportDocumentError('IMPORT_TOO_LARGE', `The document expands to more than ${MAX_IMPORT_DOCUMENT_NODES} values`, []);
   }
-  if (parsed.version !== undefined && parsed.version !== OSSIE_SPEC_VERSION) {
-    const message =
-      `Import reads Ossie ${OSSIE_SPEC_VERSION} documents` +
-      (typeof parsed.version === 'string' && parsed.version.startsWith('0.3')
-        ? '; importing the Ossie 0.3 shape is not supported yet'
-        : '');
+  if (parsed.version !== undefined && parsed.version !== OSSIE_SPEC_VERSION && parsed.version !== OSSIE_03_SPEC_VERSION) {
+    const message = `Import reads Ossie ${OSSIE_SPEC_VERSION} and ${OSSIE_03_SPEC_VERSION} documents`;
     throw new ImportDocumentError('OSSIE_VERSION_UNSUPPORTED', message, [
       { source: 'ossie', severity: 'error', pointer: '/version', message, code: 'OSSIE_VERSION_UNSUPPORTED' },
     ]);

@@ -652,7 +652,7 @@ Every driver with an agent SQL path (`getDiscoveryDriver`: PostgreSQL, Snowflake
 
 The statement is never rewritten for the cap, so a query's own `ORDER BY` and `LIMIT` keep their meaning. Statements that cannot be dry-run (`EXPLAIN`, `SHOW`, `DESCRIBE`; `EXPLAIN SHOW` is invalid) return `{ ok: true, skipped: true }`. MySQL, SQL Server and Databricks have no agent SQL path (see above), so they have no dry run either; when one is added it uses `EXPLAIN` (MySQL, Databricks), `sp_describe_first_result_set` or `SET SHOWPLAN_XML ON` (SQL Server), or the fallback `SELECT * FROM (<sql>) AS q WHERE 1 = 0`.
 
-**Connection pool.** `WarehouseConnectionPool` (`apps/api/src/connections/pool/`) keeps sessions open between agent queries. `DiscoveryService.executeQuery` and `DiscoveryService.validateQuery` run on pooled sessions; schema discovery calls still open and close their own connection.
+**Connection pool.** `WarehouseConnectionPool` (`apps/api/src/connections/pool/`) keeps sessions open between agent queries. `DiscoveryService.executeQuery` and `DiscoveryService.validateQuery` run on pooled sessions, and so does table profiling, in a lane of its own (below); schema discovery calls and relationship proofs still open and close their own connection.
 
 - Key: connection id plus a SHA-256 hash of the database type and the resolved parameters, database included. A changed credential gives a new key.
 - At most `WAREHOUSE_POOL_MAX_PER_KEY` sessions per key (default 4); a query waits up to `WAREHOUSE_POOL_ACQUIRE_TIMEOUT_MS` (default 60 s) for a free one.
@@ -661,6 +661,19 @@ The statement is never rewritten for the cap, so a query's own `ORDER BY` and `L
 - Updating or deleting a connection evicts its sessions (`ConnectionsService`); sessions in use are closed when released. Module shutdown closes everything.
 - Data lake sessions keep the DuckDB instance (cloud extension loaded, credentials set, locked down) and the views they registered; a view is re-created only when its URI changes.
 - Pooled sessions hold decrypted credentials in memory only, as a live connection always did. Credentials and SQL are never logged; pool logs carry the connection id and counts.
+
+**Lanes** (#756). A caller may name a lane (`PoolTarget.lane`): sessions of its own on the same connection, with their own maximum, idle time, wait and session options. Lane name and session options are part of the key, so work in a lane never takes a session of the Data Agent, and the reverse. Eviction and shutdown close lane sessions too. Without a lane, nothing changes.
+
+The one lane is `profile`: the statistics and sample values that semantic model generation reads (`profileColumnStats`, `getTopValuesOfColumns`, `getTopColumnValues`).
+
+| | Agent SQL (no lane) | `profile` |
+|---|---|---|
+| Sessions per connection and database | `WAREHOUSE_POOL_MAX_PER_KEY` (4) | `SEMANTIC_MODEL_CONCURRENCY` (5): the tables one run profiles at a time |
+| Idle session closed after | `WAREHOUSE_POOL_IDLE_MS` (5 min) | 60 s, or `WAREHOUSE_POOL_IDLE_MS` when shorter |
+| Wait for a free session | `WAREHOUSE_POOL_ACQUIRE_TIMEOUT_MS` (60 s) | 30 min, so that a second run on the connection waits for the first and loses no evidence |
+| Time limit of a statement | The driver's default | 60 s on PostgreSQL and Snowflake; the driver's 120 s on a data lake |
+
+So a connection can have up to 9 pooled sessions per database with the defaults while a model is generated.
 
 Settings are environment variables (see `infra/compose/.env.example`), read when the API starts.
 
@@ -700,7 +713,7 @@ Measured on `duckdb` 1.4.4 and Node 22, 4 cores, with a statement that runs for 
 - **Life.** It ends when the session is closed, and by itself when the API process ends, however that ends. Rows DuckDB moved to disk are in a folder of the session and are removed with it. If it dies (a crash, or the system is out of memory), waiting calls fail as a lost connection (`connection closed`), and the API keeps running.
 - **The limits.** File connections: 120 s (`LAKE_STATEMENT_TIMEOUT_MS`) unless the caller gives one, for all DuckDB does in one call (views, then `query`, `validate`, `describe` or `isAlive`). `validate` throws the timeout. The reads of columns, sample rows, column statistics and value overlap have 120 s per view and per statement. Rows held in memory: 60 s per statement, table loads included (`COMBINE_STATEMENT_TIMEOUT_MS`, `TABLE_STATEMENT_TIMEOUT_MS` in `duckdb-tables.ts`).
 - **What has no limit.** Opening a session and listing the store.
-- **How many.** No limit of its own bounds the number of processes. The callers do: request rate limits, the parallelism of the Doctor and of generation, and `WAREHOUSE_POOL_MAX_PER_KEY` for pooled sessions, which keep their process while idle. Each may use `DUCKDB_MEMORY_LIMIT`, inside the memory limit of the API container.
+- **How many.** No limit of its own bounds the number of processes. The callers do: request rate limits, the parallelism of the Doctor and of generation, and `WAREHOUSE_POOL_MAX_PER_KEY` for pooled sessions (`SEMANTIC_MODEL_CONCURRENCY` for those of the `profile` lane), which keep their process while idle. Each may use `DUCKDB_MEMORY_LIMIT`, inside the memory limit of the API container.
 
 Not verified on a real engine: Snowflake's column types, time limit and error positions; DuckDB's `describe`.
 

@@ -2,10 +2,13 @@
  * Does a text column hold dates? (#561)
  *
  * The question the profile step answers during generation
- * (`agent/profile/table-profile.ts`), for one column: the same read-only
- * query (`getTopColumnValues`), the same number of values, the same detection
- * (`detectDateFormat`) and the same deny patterns. The values stay in this
- * function: the result is a decision and a reason code.
+ * (`agent/profile/table-profile.ts`), for one column: the same number of
+ * values, the same detection (`detectDateFormat`) and the same deny patterns.
+ * The query is the one for a single column (`getTopColumnValues`), whose sample
+ * leaves out the empty rows. The profile step reads all columns of a table from
+ * one sample, so in a mostly empty column this can find dates where that did
+ * not. The values stay in this function: the result is a decision and a reason
+ * code.
  */
 import { DATE_FORMAT_PROBE_VALUES, type ProfileDiscovery, type ProfileSettings, detectDateFormat } from '../agent/profile/table-profile';
 import { compileDenyPatterns } from '../../ontologies/value-index/deny-patterns';

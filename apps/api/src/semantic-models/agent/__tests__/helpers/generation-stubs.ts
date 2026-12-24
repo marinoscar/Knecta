@@ -157,8 +157,8 @@ export function stubDiscovery() {
         },
       };
     }),
-    getTopColumnValues: jest.fn(async (_c: string, _d: string, _s: string, table: string, column: string) => ({
-      data: [...new Set((ROWS[table] ?? []).map((r) => r[column]).filter((v) => v !== null && v !== undefined).map(String))],
+    getTopValuesOfColumns: jest.fn(async (_c: string, _d: string, _s: string, table: string, columns: string[]) => ({
+      data: columns.map((column) => [...new Set((ROWS[table] ?? []).map((r) => r[column]).filter((v) => v !== null && v !== undefined).map(String))]),
     })),
     getForeignKeys: jest.fn(async () => ({
       data: [

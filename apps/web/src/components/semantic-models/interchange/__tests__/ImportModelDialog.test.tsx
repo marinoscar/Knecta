@@ -255,6 +255,44 @@ describe('ImportModelDialog (SMQ.15)', () => {
       restore();
     }
   });
+  it('says a 0.3 document was read and what is left out, by reason, and still applies', async () => {
+    const user = userEvent.setup();
+    serve({
+      ...DRY,
+      specVersion: '0.3.0.dev0',
+      lossy: [
+        { pointer: '/a', code: 'label_dropped', element: { kind: 'field', key: 'orders.amount_label' } },
+        { pointer: '/b', code: 'label_dropped', element: { kind: 'field', key: 'orders.status_label' } },
+        { pointer: '/c', code: 'group_labels_dropped', element: null },
+      ],
+    });
+    setup();
+    await paste(user);
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    const preview = await screen.findByTestId('import-preview');
+    expect(within(preview).getByTestId('ossie-03-version')).toHaveTextContent('Ossie 0.3.0.dev0 document');
+    expect(within(preview).getByTestId('ossie-03-version')).toHaveTextContent('The model is stored as Ossie 0.1.1.');
+    const leftOut = within(preview).getByTestId('ossie-03-left-out');
+    expect(leftOut).toHaveTextContent('3 items will be left out');
+    const [labels, groups] = within(within(leftOut).getByRole('list', { name: 'Left out of the import' })).getAllByRole('listitem');
+    expect(labels).toHaveTextContent('A second label.');
+    expect(labels).toHaveTextContent('orders.amount_label');
+    expect(labels).toHaveTextContent('orders.status_label');
+    expect(groups).toHaveTextContent('Group labels.');
+    expect(groups).toHaveTextContent('The model itself');
+    expect(screen.getByRole('button', { name: 'Apply import' })).toBeEnabled();
+  });
+
+  it.each([['an empty lossy list', { lossy: [] }], ['no lossy field', {}]])('shows no 0.3 notice for a 0.1.1 document with %s', async (_, over) => {
+    const user = userEvent.setup();
+    serve({ ...DRY, ...over });
+    setup();
+    await paste(user);
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    await screen.findByTestId('import-preview');
+    expect(screen.queryByTestId('ossie-03-version')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ossie-03-left-out')).not.toBeInTheDocument();
+  });
 });
 
 /** #647: a document that names sources the model does not have. */

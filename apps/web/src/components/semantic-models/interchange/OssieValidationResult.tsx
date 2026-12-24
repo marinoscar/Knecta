@@ -18,7 +18,8 @@ import {
   useMediaQuery,
   useTheme,
 } from '@mui/material';
-import { sourceCheckSentence, type LocatedProblem, type ValidateResult } from '../../../services/semanticModelInterchange';
+import { isOssie03, sourceCheckSentence, type LocatedProblem, type ValidateResult } from '../../../services/semanticModelInterchange';
+import { Ossie03Notice } from './Ossie03Notice';
 import { ProblemList } from './ProblemList';
 
 function count(n: number, word: string): string {
@@ -52,6 +53,7 @@ export function OssieValidationResult({ result, linkFor, lineFor, onNavigate }: 
           {ossie.truncated && <Typography variant="body2" sx={{ mt: 1 }}>Only the first problems are listed.</Typography>}
         </Alert>
       )}
+      <Ossie03Notice specVersion={ossie.specVersion} lossy={result.lossy} when="validate" />
 
       <Typography variant="subtitle2" component="h3" sx={{ mt: 1 }}>
         Knecta checks
@@ -76,7 +78,7 @@ export function OssieValidationResult({ result, linkFor, lineFor, onNavigate }: 
       )}
       {knecta.fixedIssues.length > 0 && (
         <Alert severity="info">
-          <AlertTitle>Fixed automatically when saved</AlertTitle>
+          <AlertTitle>{isOssie03(ossie.specVersion) ? 'Fixed automatically on import' : 'Fixed automatically when saved'}</AlertTitle>
           <Box component="ul" sx={{ m: 0, pl: 2 }}>
             {knecta.fixedIssues.map((f, i) => (
               <Typography key={i} component="li" variant="body2">

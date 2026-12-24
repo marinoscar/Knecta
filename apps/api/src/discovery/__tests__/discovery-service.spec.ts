@@ -4,6 +4,7 @@ import { DiscoveryService } from '../discovery.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { createMockPrismaService } from '../../../test/mocks/prisma.mock';
 import { getDiscoveryDriver } from '../../connections/drivers';
+import { WarehouseConnectionPool } from '../../connections/pool/warehouse-connection-pool.service';
 import type { DiscoveryDriver, QueryResult } from '../../connections/drivers';
 import { ReadOnlyViolationError } from '../../connections/drivers/read-only-sql';
 
@@ -518,6 +519,71 @@ describe('DiscoveryService', () => {
       await expect(pooledService.executeQuery('conn-1', 'DELETE FROM t')).rejects.toThrow('read-only');
       await expect(pooledService.validateQuery('conn-1', 'DROP TABLE t')).rejects.toThrow('read-only');
       expect(pool.withSession).not.toHaveBeenCalled();
+    });
+
+    describe('table profiling (#756)', () => {
+      const at = ['conn-1', 'target_db', 'public', 'orders'] as const;
+      const specs = [{ name: 'status', kind: 'text' as const }];
+
+      it('runs its statements on the profiling lane, one statement for all columns', async () => {
+        session.query.mockResolvedValueOnce({ columns: [], rows: [[3, 2, 0, null, null]], rowCount: 1, truncated: false });
+        await pooledService.profileColumnStats(...at, specs, 100);
+        session.query.mockResolvedValueOnce({ columns: ['c', 'v'], rows: [[0, 'open'], [0, 'late'], [1, 'web']], rowCount: 3, truncated: false });
+        const { data } = await pooledService.getTopValuesOfColumns(...at, ['status', 'channel'], 100, 5);
+        await pooledService.getTopColumnValues(...at, 'status', 100, 5);
+
+        expect(data).toEqual([['open', 'late'], ['web']]);
+        expect(session.query).toHaveBeenCalledTimes(3);
+        expect(session.query.mock.calls[1][1]).toBe(10);
+        expect(mockDriver.executeReadOnlyQuery).not.toHaveBeenCalled();
+        for (const [t] of pool.withSession.mock.calls) {
+          expect(t).toMatchObject({ connectionId: 'conn-1', params: { databaseName: 'target_db' } });
+          expect(t.lane).toMatchObject({ name: 'profile', maxSessions: 5, session: { statementTimeoutMs: 60_000 } });
+          // A second run waits for the first instead of losing evidence
+          expect(t.lane.acquireTimeoutMs).toBeGreaterThan(10 * 60_000);
+        }
+      });
+
+      it('has as many sessions as a run profiles tables at a time', async () => {
+        process.env.SEMANTIC_MODEL_CONCURRENCY = '9';
+        try {
+          await pooledService.getTopColumnValues(...at, 'status', 100, 5);
+        } finally {
+          delete process.env.SEMANTIC_MODEL_CONCURRENCY;
+        }
+        expect(pool.withSession.mock.calls[0][0].lane.maxSessions).toBe(9);
+      });
+
+      it('agent SQL and proofs do not use the lane', async () => {
+        await pooledService.executeQuery('conn-1', 'SELECT 1', 5);
+        expect(pool.withSession.mock.calls[0][0]).not.toHaveProperty('lane');
+        mockDriver.executeReadOnlyQuery.mockResolvedValue({ columns: [], rows: [[1, 1, 0]], rowCount: 1, truncated: false });
+        await pooledService.runRelationshipProof('conn-1', 'target_db', { kind: 'uniqueness', schema: 'public', table: 'orders', columns: ['id'] });
+        expect(pool.withSession).toHaveBeenCalledTimes(1);
+      });
+
+      it('opens no more sessions than tables are profiled at a time, for any number of statements', async () => {
+        const real = new WarehouseConnectionPool();
+        const query = jest.fn(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 2));
+          return { columns: ['c', 'v'], rows: [[0, 'x']], rowCount: 1, truncated: false };
+        });
+        const openSession = jest.fn(async () => ({ query, validate: jest.fn(), isAlive: async () => true, close: async () => undefined }));
+        Object.assign(mockDriver, { openSession });
+        const run = new DiscoveryService(mockPrisma as unknown as PrismaService, real);
+        await Promise.all(Array.from({ length: 40 }, () => run.getTopValuesOfColumns(...at, ['status'], 100, 5)));
+        expect(query).toHaveBeenCalledTimes(40);
+        expect(openSession).toHaveBeenCalledTimes(5);
+        await real.onModuleDestroy();
+      });
+
+      it('logs counts and never a value', async () => {
+        session.query.mockResolvedValue({ columns: ['c', 'v'], rows: [[0, 'secret-value']], rowCount: 1, truncated: false });
+        const log = jest.spyOn((pooledService as any).logger, 'log');
+        await pooledService.getTopValuesOfColumns(...at, ['status'], 100, 5);
+        expect(log).toHaveBeenCalledWith('Retrieved 1 top values for 1 columns of table orders for connection conn-1');
+        expect(JSON.stringify(log.mock.calls)).not.toContain('secret-value');
+      });
     });
 
     it('falls back to the driver when no pool is available', async () => {

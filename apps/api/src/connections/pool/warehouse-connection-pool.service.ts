@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { getDiscoveryDriver } from '../drivers';
-import type { ConnectionParams, WarehouseSession } from '../drivers';
+import type { ConnectionParams, SessionOptions, WarehouseSession } from '../drivers';
 
 /**
  * Pool settings. Read from the environment (infra/compose/.env.example):
@@ -39,12 +39,31 @@ export function resolveWarehousePoolOptions(env: NodeJS.ProcessEnv = process.env
   };
 }
 
+/**
+ * Sessions of their own for one kind of work on a connection (#756): what runs
+ * in a lane never takes a session of the Data Agent, or of another lane, on the
+ * same connection. A setting that is absent is that of the pool.
+ */
+export interface PoolLane {
+  name: string;
+  /** Most sessions of the lane, per connection and parameters. */
+  maxSessions: number;
+  /** An idle session is closed after this long, or after the pool's own limit when that is shorter. */
+  idleMs?: number;
+  /** How long a statement waits for a free session of the lane. */
+  acquireTimeoutMs?: number;
+  /** How its sessions are opened, such as their statement limit. */
+  session?: SessionOptions;
+}
+
 /** Identifies the warehouse a session belongs to. */
 export interface PoolTarget {
   connectionId: string;
   dbType: string;
   /** Resolved parameters, including the database. Hashed into the key, never logged. */
   params: ConnectionParams;
+  /** Absent: the sessions of agent SQL. */
+  lane?: PoolLane;
 }
 
 /** How a session was obtained, for the per-query timings. */
@@ -64,6 +83,7 @@ interface IdleEntry {
 
 interface KeyPool {
   connectionId: string;
+  lane?: PoolLane;
   idle: IdleEntry[];
   inUse: Set<WarehouseSession>;
   /** Sessions being opened right now (count toward the limit). */
@@ -92,7 +112,8 @@ function stableStringify(value: unknown): string {
  * and the resolved parameters (which include the database and the decrypted
  * credential, so a credential change never reuses an old session). Each key
  * holds at most `maxPerKey` sessions; a query waits for a free one beyond
- * that. Idle sessions are closed after `idleMs`. A session idle longer than
+ * that. A `lane` has sessions of its own, under its own limits, on the same
+ * connection. Idle sessions are closed after `idleMs`. A session idle longer than
  * `validateAfterMs`, or whose last statement failed, is pinged before reuse
  * and replaced when dead. Updating or deleting a connection evicts its
  * sessions; module shutdown closes everything.
@@ -179,7 +200,7 @@ export class WarehouseConnectionPool implements OnModuleDestroy {
     for (const [key, pool] of this.pools) {
       const keep: IdleEntry[] = [];
       for (const entry of pool.idle) {
-        if (now - entry.lastUsed >= this.options.idleMs) closing.push(entry.session.close());
+        if (now - entry.lastUsed >= this.idleMsOf(pool.lane)) closing.push(entry.session.close());
         else keep.push(entry);
       }
       pool.idle = keep;
@@ -200,7 +221,8 @@ export class WarehouseConnectionPool implements OnModuleDestroy {
 
   /** Opens a new session for the target. Overridden in tests. */
   protected openSession(target: PoolTarget): Promise<WarehouseSession> {
-    return getDiscoveryDriver(target.dbType).openSession(target.params);
+    const driver = getDiscoveryDriver(target.dbType);
+    return target.lane?.session ? driver.openSession(target.params, target.lane.session) : driver.openSession(target.params);
   }
 
   // ----------------------------------------
@@ -209,15 +231,25 @@ export class WarehouseConnectionPool implements OnModuleDestroy {
 
   private keyOf(target: PoolTarget): string {
     const hash = createHash('sha256')
-      .update(stableStringify({ dbType: target.dbType, params: target.params }))
+      .update(
+        stableStringify({
+          dbType: target.dbType,
+          params: target.params,
+          lane: target.lane && { name: target.lane.name, session: target.lane.session },
+        }),
+      )
       .digest('hex');
     return `${target.connectionId}:${hash}`;
   }
 
-  private poolFor(key: string, connectionId: string): KeyPool {
+  private idleMsOf(lane: PoolLane | undefined): number {
+    return Math.min(lane?.idleMs ?? Infinity, this.options.idleMs);
+  }
+
+  private poolFor(key: string, { connectionId, lane }: PoolTarget): KeyPool {
     let pool = this.pools.get(key);
     if (!pool || pool.closed) {
-      pool = { connectionId, idle: [], inUse: new Set(), opening: 0, waiters: [], closed: false };
+      pool = { connectionId, lane, idle: [], inUse: new Set(), opening: 0, waiters: [], closed: false };
       this.pools.set(key, pool);
     }
     this.ensureSweeper();
@@ -228,15 +260,18 @@ export class WarehouseConnectionPool implements OnModuleDestroy {
     key: string,
     target: PoolTarget,
   ): Promise<{ session: WarehouseSession } & PoolLeaseInfo> {
-    const deadline = Date.now() + this.options.acquireTimeoutMs;
+    const { lane } = target;
+    const maxSessions = lane?.maxSessions ?? this.options.maxPerKey;
+    const idleMs = this.idleMsOf(lane);
+    const deadline = Date.now() + (lane?.acquireTimeoutMs ?? this.options.acquireTimeoutMs);
     for (;;) {
-      const pool = this.poolFor(key, target.connectionId);
+      const pool = this.poolFor(key, target);
 
       // 1. Reuse the most recently used idle session, checking it first.
       while (pool.idle.length > 0) {
         const entry = pool.idle.pop()!;
         const now = Date.now();
-        if (now - entry.lastUsed >= this.options.idleMs) {
+        if (now - entry.lastUsed >= idleMs) {
           void entry.session.close();
           continue;
         }
@@ -258,7 +293,7 @@ export class WarehouseConnectionPool implements OnModuleDestroy {
       if (pool.closed) continue; // evicted while pinging: start over on a fresh key pool
 
       // 2. Open a new session when the key is under its limit.
-      if (pool.inUse.size + pool.opening < this.options.maxPerKey) {
+      if (pool.inUse.size + pool.opening < maxSessions) {
         pool.opening++;
         const start = Date.now();
         let session: WarehouseSession;
@@ -285,7 +320,7 @@ export class WarehouseConnectionPool implements OnModuleDestroy {
       const remaining = deadline - Date.now();
       if (remaining <= 0) {
         throw new Error(
-          `Timed out waiting for a warehouse session (limit ${this.options.maxPerKey} per connection)`,
+          `Timed out waiting for a warehouse session (limit ${maxSessions} per connection)`,
         );
       }
       await new Promise<void>((resolve) => {

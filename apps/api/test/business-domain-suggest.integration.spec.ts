@@ -266,7 +266,7 @@ describe('Business domain suggestions (Integration, SMQ.20)', () => {
 
     it('with more than 400 concepts left, 400 by name are sent and the rest is reported', async () => {
       const bulk = Array.from({ length: 450 }, (_, i) => ({ name: `Bulk${String(i).padStart(3, '0')}`, type: 'EntityType' }));
-      await request(server()).post(`${base}/import`).set(authHeader(user.accessToken)).send({ mode: 'merge', ontology: { name: 'Retail', concepts: bulk } }).expect(200);
+      await request(server()).post(`${base}/import`).set(authHeader(user.accessToken)).send({ mode: 'merge', ontology: { version: '0.3.0.dev0', name: 'Retail', concepts: bulk } }).expect(200);
       answers.push(answer([]));
       const data = (await suggest().expect(200)).body.data;
       expect(prompts[0]).toContain('Concepts to place (400)');

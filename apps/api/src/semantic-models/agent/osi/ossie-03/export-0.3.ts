@@ -17,12 +17,14 @@
  * | Knecta `data_type`                      | `datatype` enum (`./datatype.ts`)                       |
  * | Knecta relationship `cardinality`       | `cardinality` (ManyToOne, OneToOne, OneToMany)          |
  * | field `label`                           | `display_name`                                          |
+ * | metric label (Knecta `label`)           | `display_name`; not repeated in Knecta's entry          |
  * | Knecta field `default_aggregation`      | `extended_metadata.default_aggregation`                 |
  *
  * Findings name element keys, reason codes, function names and type names;
  * never an expression, a description or a literal.
  */
 import { SourceRef, datasetTable } from '../../../sources/dataset-source';
+import { metricLabel } from '../../../elements/element-document';
 import { KNECTA_EXTENSION_KEY, KNECTA_EXTENSION_VENDOR } from '../knecta-extensions';
 import { prepareOssieDocument } from '../ossie-document';
 import { TEMPORAL_DATATYPES, toOssie03Datatype } from './datatype';
@@ -34,6 +36,9 @@ export const KNECTA_03_VENDOR = 'KNECTA';
 
 /** The 0.3 dialect name under which a non-portable ANSI_SQL expression is kept. */
 export const NONPORTABLE_ANSI_DIALECT = 'ANSI_SQL';
+
+/** Knecta's entry of a field: its `is_time: false` is the exporter's, the stored field has none. The import takes both out. */
+export const IS_TIME_IMPLICIT = 'is_time_implicit';
 
 export type Ossie03FindingCode =
   /** Only the first semantic model of the wrapper is exported. */
@@ -107,6 +112,12 @@ const CARDINALITY: Record<string, 'ManyToOne' | 'OneToOne' | 'OneToMany'> = {
   one_to_many: 'OneToMany',
 };
 
+/** The 0.3 cardinality of a Knecta one, in whatever spelling; undefined when 0.3 has none for it. */
+export function toOssie03Cardinality(value: string): (typeof CARDINALITY)[string] | undefined {
+  const key = value.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  return CARDINALITY[key] ?? CARDINALITY[key.replace(/_/g, '')];
+}
+
 const DEFAULT_AGGREGATIONS = new Set([
   'sum', 'avg', 'min', 'max', 'count', 'count_distinct', 'median', 'stddev', 'variance', 'none',
 ]);
@@ -151,7 +162,12 @@ class Exporter {
     return {};
   }
 
-  extensions(element: Obj, at: string): Obj[] | undefined {
+  /**
+   * The extensions of an element. `change` is merged into Knecta's entry; a
+   * value of `undefined` is left out of it. An entry left empty is dropped,
+   * unless another follows it: then it keeps its place.
+   */
+  extensions(element: Obj, at: string, change: Obj = {}): Obj[] | undefined {
     const list = element.custom_extensions;
     if (!Array.isArray(list) || list.length === 0) return undefined;
     const out: Obj[] = [];
@@ -181,7 +197,13 @@ class Exporter {
       }
       const isKnecta =
         (vendor.toUpperCase() === KNECTA_EXTENSION_VENDOR || vendor.toUpperCase() === 'KNECTA') && isObject(data[KNECTA_EXTENSION_KEY]);
-      out.push(isKnecta ? { vendor_name: KNECTA_03_VENDOR, data: data[KNECTA_EXTENSION_KEY] } : { vendor_name: vendor, data });
+      if (!isKnecta) {
+        out.push({ vendor_name: vendor, data });
+        return;
+      }
+      const values = Object.fromEntries(Object.entries({ ...(data[KNECTA_EXTENSION_KEY] as Obj), ...change }).filter(([, v]) => v !== undefined));
+      const emptied = Object.keys(change).length > 0 && Object.keys(values).length === 0;
+      if (!emptied || i < list.length - 1) out.push({ vendor_name: KNECTA_03_VENDOR, data: values });
     });
     return out.length > 0 ? out : undefined;
   }
@@ -233,9 +255,10 @@ class Exporter {
     }
 
     const isTime = isObject(field.dimension) && typeof field.dimension.is_time === 'boolean' ? field.dimension.is_time : undefined;
+    const implicit = isTime === undefined && !!datatype && TEMPORAL_DATATYPES.has(datatype);
     if (isTime !== undefined) {
       out.dimension = { is_time: isTime };
-    } else if (datatype && TEMPORAL_DATATYPES.has(datatype)) {
+    } else if (implicit) {
       out.dimension = { is_time: false };
       this.add(at, 'is_time_made_explicit', false);
     }
@@ -249,7 +272,7 @@ class Exporter {
       this.add(at, 'default_aggregation_unrecognised', true, String(agg));
     }
 
-    const extensions = this.extensions(field, at);
+    const extensions = this.extensions(field, at, implicit ? { [IS_TIME_IMPLICIT]: true } : {});
     if (extensions) out.nonportable_extensions = extensions;
     return out;
   }
@@ -287,10 +310,9 @@ class Exporter {
     const out: Obj = { name: rel.name, from: rel.from, to: rel.to, from_columns: rel.from_columns, to_columns: rel.to_columns };
     const raw = ext.cardinality;
     if (typeof raw === 'string' && raw.trim()) {
-      const key = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
-      const mapped = CARDINALITY[key] ?? CARDINALITY[key.replace(/_/g, '')];
+      const mapped = toOssie03Cardinality(raw);
       if (mapped) out.cardinality = mapped;
-      else if (key.replace(/_/g, '') === 'manytomany') this.add(at, 'cardinality_not_representable', true, raw);
+      else if (raw.toLowerCase().replace(/[\s_-]+/g, '') === 'manytomany') this.add(at, 'cardinality_not_representable', true, raw);
       else this.add(at, 'cardinality_unrecognised', true, raw);
     } else if (raw !== undefined && raw !== null) {
       this.add(at, 'cardinality_unrecognised', true, String(raw));
@@ -303,11 +325,12 @@ class Exporter {
 
   metric(metric: Obj, ctx: PortableSqlContext, at: string): Obj {
     this.dropUnknown(metric, METRIC_KEYS, at);
-    const out: Obj = { name: metric.name };
+    const label = metricLabel(metric);
+    const out: Obj = { name: metric.name, ...(label !== undefined ? { display_name: label } : {}) };
     if (metric.description !== undefined) out.description = metric.description;
     out.expression = this.expression(metric.expression, ctx, at);
     if (metric.ai_context !== undefined) out.ai_context = metric.ai_context;
-    const extensions = this.extensions(metric, at);
+    const extensions = this.extensions(metric, at, label !== undefined ? { label: undefined } : {});
     if (extensions) out.nonportable_extensions = extensions;
     return out;
   }

@@ -2,7 +2,7 @@
 
 Two schemas live here. `osi-schema-0.1.1.json` is the shape Knecta stores and
 validates on every write. `ossie-schema-0.3.0.dev0.json` is the development
-version Knecta only exports to (SMQ.17, #325); see the second section.
+version Knecta exports to (SMQ.17, #325) and imports (#768) but never stores; see the second section.
 
 ## Ossie 0.1.1 (stored)
 
@@ -36,22 +36,22 @@ To move to a newer release: vendor the new file beside this one, update
 0.3 line (`ossie-schema.json`, `nonportable_extensions`) is a different shape;
 see below.
 
-## Ossie 0.3.0.dev0 (export only)
+## Ossie 0.3.0.dev0 (exchange only, never stored)
 
 `ossie-schema-0.3.0.dev0.json` is the official JSON Schema of the Ossie core
 specification on `main`, version **0.3.0.dev0**, copied byte for byte. That
 version is **unreleased and declared mutable** upstream: Knecta does not store
-it. It is the target of the 0.3 export adapter (`../ossie-03/`) and of the
-conformance check in CI (`../__tests__/ossie-03-conformance.spec.ts`, run by
+it. It is what the 0.3 export and import adapters (`../ossie-03/`) and the
+conformance check in CI follow (`../__tests__/ossie-03-conformance.spec.ts`, run by
 `npm test` in the `api` job). Nothing fetches it at run time.
 
 | | |
 |---|---|
 | Repository | https://github.com/apache/ossie |
 | Branch | `main` (no tag carries 0.3.0.dev0; the next release is `0.3.0-incubating`) |
-| Commit | `ac32edbe3ba1a3c888a22d1eb8a8268a85307860` (`main` on 2026-12-21; the epic research read `ac32edb`) |
+| Commit | `5c13e62a31513dc7dd44e9b5e241878016a282b3` (`main` on 2026-12-24; the same commit as the ontology schemas, the examples and the official validator that CI runs) |
 | Path | `core-spec/ossie-schema.json` |
-| URL | https://raw.githubusercontent.com/apache/ossie/ac32edbe3ba1a3c888a22d1eb8a8268a85307860/core-spec/ossie-schema.json |
+| URL | https://raw.githubusercontent.com/apache/ossie/5c13e62a31513dc7dd44e9b5e241878016a282b3/core-spec/ossie-schema.json |
 | SHA-256 | `b19c09a4f917130f0027e97904497cf72fd643e6c88d4d7631c7f36f0862e244` |
 | Licence | Apache License 2.0 |
 | JSON Schema dialect | draft 2020-12 (validated with `ajv/dist/2020`) |

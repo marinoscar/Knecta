@@ -103,8 +103,10 @@ function only(problems: Problem[], code: string): Problem[] {
 describe('validateBusinessModel', () => {
   describe('Apache Ossie examples', () => {
     it.each(['flights', 'people', 'sap_business_partner'])('accepts %s (ontology, mapping, semantic model) with no problem', (name) => {
+      const ontology = loadFixture(`${name}.ontology.yaml`) as { version?: unknown };
       const result = validateBusinessModel({
-        ontology: loadFixture(`${name}.ontology.yaml`),
+        ontology,
+        givenVersion: { version: ontology.version },
         mapping: loadFixture(`${name}.mapping.yaml`),
         semanticModel: loadFixture(`${name}.semantic_model.yaml`),
       });
@@ -115,6 +117,21 @@ describe('validateBusinessModel', () => {
 
   it('accepts the base fixture with its mapping and the stored 0.1.1 semantic model', () => {
     expect(validateBusinessModel({ ontology: base(), mapping: baseMapping(), semanticModel }).problems).toEqual([]);
+  });
+
+  describe('the version of a given document (#767)', () => {
+    const problemsFor = (version: unknown) => validateBusinessModel({ ontology: base(), givenVersion: { version } }).problems;
+
+    it('must be there and be the spec version', () => {
+      expect(problemsFor(undefined)).toEqual([expect.objectContaining({ code: 'shape', path: '', severity: 'error' })]);
+      expect(problemsFor('0.2.0')).toEqual([expect.objectContaining({ code: 'shape', path: '/version' })]);
+      expect(problemsFor('0.3.0.dev0')).toEqual([]);
+    });
+
+    it('is not required of a document put together in code', () => {
+      const { version: _dropped, ...ontology } = base();
+      expect(validateBusinessModel({ ontology }).problems).toEqual([]);
+    });
   });
 
   describe('shape', () => {

@@ -19,12 +19,15 @@ import {
 } from '../connections/drivers';
 import { isReadOnlyViolation, SqlDialect, validateReadOnly } from '../connections/drivers/read-only-sql';
 import { quoteIdentifier } from '../connections/drivers/query-helpers';
-import { WarehouseConnectionPool } from '../connections/pool/warehouse-connection-pool.service';
+import { type PoolLane, WarehouseConnectionPool } from '../connections/pool/warehouse-connection-pool.service';
 import {
+  PROFILE_STATEMENT_TIMEOUT_MS,
   ProfileColumnSpec,
   buildColumnStatsSql,
+  buildTopValuesOfColumnsSql,
   buildTopValuesSql,
   parseColumnStatsRow,
+  parseTopValuesOfColumns,
   ParsedColumnStats,
   profileDialectFor,
   maxIdentifierBytes,
@@ -47,6 +50,7 @@ import {
 import { KeyReadRequest, KeyReadResult, buildKeyReadSql, keyReadMaxRows, parseKeyRead } from './key-read-sql';
 import { crossSourceOfRelation, DEFAULT_CROSS_SOURCE_ROW_CAP, withCrossSourceRelation, type PreparedCrossSource } from '../semantic-models/sources/cross-source-relation';
 import { checkedDatasetCte } from '../semantic-models/sources/dataset-relation';
+import { tableConcurrency } from '../semantic-models/agent/utils/source-reads';
 import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
 import type { ProofRelationRef } from './relationship-proof-sql';
 import type { ProfileDialect } from './table-profile-sql';
@@ -90,6 +94,32 @@ const ONE_RELATION = 'knecta_rows';
 const CROSS_SOURCE_STATEMENT_MS = 60_000;
 /** How long the row cap of a cross-source input is kept before the setting is read again. */
 const CROSS_SOURCE_ROW_CAP_TTL_MS = 30_000;
+
+/** An idle profiling session is closed after this long: a run uses them in one short phase, and a DuckDB one holds a process. */
+const PROFILE_SESSION_IDLE_MS = 60_000;
+/**
+ * How long a profiling statement waits for a session. A second run on the same
+ * connection waits for the first one, statement by statement, instead of
+ * losing the evidence of its tables. Every statement has a time limit, so a
+ * session comes back; this only bounds a wait that would never end.
+ */
+const PROFILE_SESSION_WAIT_MS = 30 * 60_000;
+
+/**
+ * The pool lane of table profiling (#756): as many sessions as one run
+ * profiles tables at a time on a connection, so its workers never wait for each
+ * other. A data lake keeps the longer limit of its driver, which also covers
+ * the files read over the network.
+ */
+function profileLane(dialect: ProfileDialect): PoolLane {
+  return {
+    name: 'profile',
+    maxSessions: tableConcurrency(),
+    idleMs: PROFILE_SESSION_IDLE_MS,
+    acquireTimeoutMs: PROFILE_SESSION_WAIT_MS,
+    ...(dialect === 'duckdb' ? {} : { session: { statementTimeoutMs: PROFILE_STATEMENT_TIMEOUT_MS } }),
+  };
+}
 
 /**
  * Warehouse timings of one agent statement (DA2.11). `connectMs` is 0 when a
@@ -455,10 +485,10 @@ export class DiscoveryService {
   }
 
   /**
-   * Runs agent SQL on the warehouse: the read-only validator first (before any
-   * connection is opened or taken from the pool), then the statement on a
-   * pooled session, or on the driver's own short-lived connection when no
-   * pool is available.
+   * Runs agent SQL, or with a `lane` a profiling statement, on the warehouse:
+   * the read-only validator first (before any connection is opened or taken
+   * from the pool), then the statement on a pooled session, or on the driver's
+   * own short-lived connection when no pool is available.
    */
   private async runOnWarehouse<T>(
     connectionId: string,
@@ -466,13 +496,14 @@ export class DiscoveryService {
     params: ConnectionParams,
     sql: string,
     run: { pooled: (session: WarehouseSession) => Promise<T>; direct: () => Promise<T> },
+    lane?: PoolLane,
   ): Promise<{ value: T; timings: WarehouseCallTimings }> {
     try {
       validateReadOnly(sql, { dialect: sqlDialectFor(dbType) });
 
       if (this.warehousePool) {
         let elapsedMs = 0;
-        const lease = await this.warehousePool.withSession({ connectionId, dbType, params }, async (session) => {
+        const lease = await this.warehousePool.withSession({ connectionId, dbType, params, ...(lane ? { lane } : {}) }, async (session) => {
           const start = Date.now();
           try {
             return await run.pooled(session);
@@ -679,13 +710,9 @@ LIMIT ${limit}`;
     columns: ProfileColumnSpec[],
     sampleRows: number,
   ): Promise<{ data: { sampledRows: number | null; columns: ParsedColumnStats[] } }> {
-    const { params, dbType } = await this.getConnectionParams(connectionId);
-    const dialect = profileDialectFor(dbType);
-    if (!dialect) {
-      throw new Error(`Profiling is not supported for ${dbType}`);
-    }
-    const sql = buildColumnStatsSql(profileTableRef(dialect, database, schema, table), columns, sampleRows);
-    const result = await this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, 1);
+    const result = await this.runTableProfile(connectionId, database, 1, (dialect) =>
+      buildColumnStatsSql(profileTableRef(dialect, database, schema, table), columns, sampleRows),
+    );
     const row = result.rows[0] ?? [];
     const parsed = parseColumnStatsRow(row, columns.length);
     this.logger.log(
@@ -696,7 +723,8 @@ LIMIT ${limit}`;
 
   /**
    * The `limit` most frequent non-blank values of one column in a sample of
-   * the first `sampleRows` rows, as text (SMQ.6). Values are never logged,
+   * its first `sampleRows` non-null rows, as text (SMQ.6). For one column; a
+   * table is profiled with `getTopValuesOfColumns`. Values are never logged,
    * only their count.
    */
   async getTopColumnValues(
@@ -708,16 +736,61 @@ LIMIT ${limit}`;
     sampleRows: number,
     limit: number,
   ): Promise<{ data: string[] }> {
-    const { params, dbType } = await this.getConnectionParams(connectionId);
+    const result = await this.runTableProfile(connectionId, database, limit, (dialect) =>
+      buildTopValuesSql(profileTableRef(dialect, database, schema, table), column, sampleRows, limit),
+    );
+    const values = result.rows.map((r) => (r[0] === null || r[0] === undefined ? '' : String(r[0]))).filter((v) => v !== '');
+    this.logger.log(`Retrieved ${values.length} top values for column ${column} in table ${table} for connection ${connectionId}`);
+    return { data: values };
+  }
+
+  /**
+   * The `limit` most frequent non-blank values of each of some columns, as
+   * text, in the order of `columns` (#756): one statement over the first
+   * `sampleRows` rows of the table, at most `PROFILE_COLUMNS_PER_STATEMENT`
+   * columns. Values are never logged, only their count.
+   */
+  async getTopValuesOfColumns(
+    connectionId: string,
+    database: string,
+    schema: string,
+    table: string,
+    columns: string[],
+    sampleRows: number,
+    limit: number,
+  ): Promise<{ data: string[][] }> {
+    const result = await this.runTableProfile(connectionId, database, columns.length * limit, (dialect) =>
+      buildTopValuesOfColumnsSql(profileTableRef(dialect, database, schema, table), columns, sampleRows, limit),
+    );
+    const values = parseTopValuesOfColumns(result.rows, columns.length);
+    this.logger.log(
+      `Retrieved ${values.reduce((n, v) => n + v.length, 0)} top values for ${columns.length} columns of table ${table} for connection ${connectionId}`,
+    );
+    return { data: values };
+  }
+
+  /** One profiling statement built in code, on a session of the profiling lane. Throws when the engine has no profiling dialect. */
+  private async runTableProfile(connectionId: string, database: string, maxRows: number, build: (dialect: ProfileDialect) => string): Promise<QueryResult> {
+    const { params: stored, dbType } = await this.getConnectionParams(connectionId);
     const dialect = profileDialectFor(dbType);
     if (!dialect) {
       throw new Error(`Profiling is not supported for ${dbType}`);
     }
-    const sql = buildTopValuesSql(profileTableRef(dialect, database, schema, table), column, sampleRows, limit);
-    const result = await this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, limit);
-    const values = result.rows.map((r) => (r[0] === null || r[0] === undefined ? '' : String(r[0]))).filter((v) => v !== '');
-    this.logger.log(`Retrieved ${values.length} top values for column ${column} in table ${table} for connection ${connectionId}`);
-    return { data: values };
+    const params = { ...stored, databaseName: database };
+    const sql = build(dialect);
+    const lane = profileLane(dialect);
+    const { value } = await this.runOnWarehouse(
+      connectionId,
+      dbType,
+      params,
+      sql,
+      {
+        pooled: (session) => session.query(sql, maxRows),
+        direct: () => getDiscoveryDriver(dbType).executeReadOnlyQuery(params, sql, maxRows, lane.session),
+      },
+      lane,
+    );
+    return value;
   }
 
   /**
@@ -762,7 +835,7 @@ LIMIT ${limit}`;
     const dialect = profileDialectFor(dbType);
     if (!dialect) throw new ProofNotSupportedError(dbType);
     const run = (sql: string, maxRows: number) =>
-      this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, maxRows, { statementTimeoutMs: PROOF_STATEMENT_TIMEOUT_MS });
+      this.runProofQuery(dbType, { ...params, databaseName: database }, sql, maxRows, { statementTimeoutMs: PROOF_STATEMENT_TIMEOUT_MS });
     // A query dataset is read through its query, as a CTE in front of the statement (#673)
     const one = (of: ProofRelationRef) => {
       const { refs, withClause } = relationRefs(dialect, database, [{ name: ONE_RELATION, of }]);
@@ -827,7 +900,7 @@ LIMIT ${limit}`;
     if (!dialect) throw new ProofNotSupportedError(dbType);
     const { refs, withClause } = relationRefs(dialect, database, [{ name: ONE_RELATION, of: request.table }]);
     const sql = withClause + buildKeyReadSql(dialect, refs[0], request);
-    const result = await this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, keyReadMaxRows(request), {
+    const result = await this.runProofQuery(dbType, { ...params, databaseName: database }, sql, keyReadMaxRows(request), {
       statementTimeoutMs: PROOF_STATEMENT_TIMEOUT_MS,
     });
     this.logger.debug?.(`Key read ${request.kind} ran for connection ${connectionId}`);
@@ -849,10 +922,10 @@ LIMIT ${limit}`;
   }
 
   /**
-   * Profiling and proof SQL built in code: the read-only validator, then the
-   * driver's read-only path. Without `options` the driver's default time limit applies.
+   * Proof and key-read SQL built in code: the read-only validator, then the
+   * driver's read-only path, on a session of its own.
    */
-  private async runProfileQuery(dbType: string, params: ConnectionParams, sql: string, maxRows: number, options?: SessionOptions): Promise<QueryResult> {
+  private async runProofQuery(dbType: string, params: ConnectionParams, sql: string, maxRows: number, options: SessionOptions): Promise<QueryResult> {
     validateReadOnly(sql, { dialect: sqlDialectFor(dbType) });
     return getDiscoveryDriver(dbType).executeReadOnlyQuery(params, sql, maxRows, options);
   }

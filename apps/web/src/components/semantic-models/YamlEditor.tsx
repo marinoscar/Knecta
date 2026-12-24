@@ -22,6 +22,7 @@ import * as yamlParser from 'js-yaml';
 import { ApiError, updateSemanticModel } from '../../services/api';
 import { STALE_VERSION_MESSAGE, isStaleVersion } from '../../services/semanticModelElements';
 import { elementLink, validateSemanticModelDocument, type LocatedProblem, type ValidateResult } from '../../services/semanticModelInterchange';
+import { isOssie03Text } from './interchange/ossie03';
 import { YamlCodeEditor, type YamlLineMark } from '../../ui';
 import { lineOfPointer } from '../ontologies/business/yamlPointer';
 import { OssieValidationResult } from './interchange/OssieValidationResult';
@@ -85,6 +86,8 @@ export function YamlEditor({
   });
 
   const isDirty = yamlContent !== savedYaml;
+  /** #768: the editor saves the stored 0.1.1 shape only; a 0.3 document comes in through Import. */
+  const is03 = !readOnly && isOssie03Text(yamlContent);
 
   // Update when initialYaml prop changes (e.g., after parent refreshes)
   useEffect(() => {
@@ -247,7 +250,7 @@ export function YamlEditor({
               startIcon={saving ? <CircularProgress size={16} /> : <SaveIcon />}
               variant="contained"
               onClick={handleSave}
-              disabled={!isDirty || saving || readOnly}
+              disabled={!isDirty || saving || readOnly || is03}
             >
               Save
             </Button>
@@ -279,6 +282,12 @@ export function YamlEditor({
           Download
         </Button>
       </Box>
+
+      {is03 && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          This text is an Ossie 0.3 document, and only Ossie 0.1.1 can be saved here. Validate checks it; to bring it into the model, use Import on this page.
+        </Alert>
+      )}
 
       {/* CodeMirror Editor (the app's shared YAML editor) */}
       <YamlCodeEditor

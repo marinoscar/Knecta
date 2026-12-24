@@ -450,7 +450,7 @@ Consequences:
 
 ## 7. Foundation: Apache Ossie
 
-Knecta's semantics follow [Apache Ossie](https://github.com/apache/ossie). The design was written against commit `ed7f5afd32420e8f23e8bc9f7bab92fa6a9e0af8`, specification version `0.3.0.dev0` (a draft).
+Knecta's semantics follow [Apache Ossie](https://github.com/apache/ossie). The design was written against commit `ed7f5afd32420e8f23e8bc9f7bab92fa6a9e0af8`, specification version `0.3.0.dev0` (a draft); the schemas vendored today are pinned at `5c13e62a`.
 
 | Ossie document | Files | Holds | Knecta view |
 |---|---|---|---|

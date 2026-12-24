@@ -2,13 +2,20 @@
  * SQL built in code for table profiling (SMQ.6, #314). Pure; no I/O.
  *
  * Every statement reads a sample of the first `sampleRows` rows of one table
- * (`SELECT * ... LIMIT n` in a subquery) and only aggregates over it, so the
+ * (`SELECT ... LIMIT n` in a subquery) and only aggregates over it, so the
  * cost is bounded whatever the table size. Identifiers are double-quoted with
  * embedded quotes doubled, which PostgreSQL, Snowflake and DuckDB (the
  * discovery engines) all accept. The statements still go through the shared
  * read-only validator before they reach the warehouse.
  */
 import { PG_MAX_IDENTIFIER_BYTES, quoteAddress, quoteIdentifier } from '../connections/drivers/query-helpers';
+
+/**
+ * Time limit of one profiling statement on a database (#756). Longer than a
+ * driver's default: a statement reads a whole table's columns at once, and a
+ * heavy view takes as long for one column as for all.
+ */
+export const PROFILE_STATEMENT_TIMEOUT_MS = 60_000;
 
 /** How a column is profiled, from its catalog data type. */
 export type ProfileColumnKind = 'text' | 'numeric' | 'temporal' | 'boolean' | 'other';
@@ -146,6 +153,56 @@ function toText(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   if (value instanceof Date) return value.toISOString();
   return String(value);
+}
+
+/** Most columns one statistics or top-values statement reads; a wider table takes several statements. */
+export const PROFILE_COLUMNS_PER_STATEMENT = 50;
+
+/**
+ * The most frequent non-blank values of several columns in one statement
+ * (#756), as text: output columns `c` (position of the column in `columns`)
+ * and `v`, in the order of the columns, most frequent first (ties
+ * alphabetical), at most `limit` rows per column.
+ *
+ * The relation is named once, so a view is computed once however many columns
+ * are read, and only the given columns are selected. The values of every
+ * column come from the same first `sampleRows` rows, as the statistics do. That
+ * differs from `buildTopValuesSql`, which skips the empty rows of its column
+ * before it counts to `sampleRows`: a column that is mostly empty can give
+ * fewer values here, or none.
+ *
+ * No CTE, so that a caller can put a `WITH` clause in front.
+ */
+export function buildTopValuesOfColumnsSql(tableRef: string, columns: readonly string[], sampleRows: number, limit: number): string {
+  if (columns.length === 0 || columns.length > PROFILE_COLUMNS_PER_STATEMENT) {
+    throw new Error(`A top-values statement takes 1 to ${PROFILE_COLUMNS_PER_STATEMENT} columns, not ${columns.length}`);
+  }
+  const quoted = columns.map(quoteIdent);
+  const sample = `SELECT ${quoted.join(', ')} FROM ${tableRef} LIMIT ${sampleRowsClause(sampleRows)}`;
+  // Not VALUES: the SQL analysis, which tells the DuckDB driver the tables of a statement, does not read it here
+  const positions = columns.map((_, i) => (i === 0 ? 'SELECT 0 AS "c"' : `SELECT ${i}`)).join(' UNION ALL ');
+  const value = quoted.map((q, i) => `WHEN ${i} THEN ${asText(`"knecta_sample".${q}`)}`).join(' ');
+  const cells =
+    `SELECT "knecta_columns"."c" AS "c", CASE "knecta_columns"."c" ${value} END AS "v" ` +
+    `FROM (${sample}) "knecta_sample" CROSS JOIN (${positions}) "knecta_columns"`;
+  const ranked =
+    `SELECT "c", "v", ROW_NUMBER() OVER (PARTITION BY "c" ORDER BY COUNT(*) DESC, "v") AS "r" ` +
+    `FROM (${cells}) "knecta_cells" WHERE TRIM("v") <> '' GROUP BY "c", "v"`;
+  return `SELECT "c", "v" FROM (${ranked}) "knecta_ranked" WHERE "r" <= ${Math.max(1, Math.floor(limit))} ORDER BY "c", "r"`;
+}
+
+/**
+ * Read the result of `buildTopValuesOfColumnsSql`: one list of values per
+ * column, in the order the columns were given. The position arrives as a
+ * number, a bigint or text, depending on the engine.
+ */
+export function parseTopValuesOfColumns(rows: readonly unknown[][], columnCount: number): string[][] {
+  const values: string[][] = Array.from({ length: columnCount }, () => []);
+  for (const [position, value] of rows) {
+    const text = toText(value);
+    if (text) values[toCount(position) ?? -1]?.push(text);
+  }
+  return values;
 }
 
 /** Read the positional result of `buildColumnStatsSql`. */

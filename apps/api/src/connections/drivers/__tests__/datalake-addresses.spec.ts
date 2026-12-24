@@ -66,6 +66,11 @@ const LAKE = {
   'my-lake/temp/orders.parquet': rows('temp/orders', 61),
   'my-lake/system/orders.parquet': rows('system/orders', 62),
   'my-lake/memory/orders.parquet': rows('memory/orders', 63),
+  // For a table profile (#756): text of several types, a column that is mostly empty, and odd names
+  'my-lake/sales/profile.parquet':
+    `SELECT i AS id, ['A', 'b', 'C', '  '][1 + i % 4] AS status, 'v' || (i % 7) AS "odd ""na.me", ` +
+    `['open', 'late'][1 + i % 2]::ENUM('open', 'late') AS state, md5((i % 5)::VARCHAR)::UUID AS ref, ` +
+    `CASE WHEN i >= 995 THEN 'note ' || (i % 2) END AS sparse FROM range(1000) t(i)`,
   'main/sales/typed.parquet': "SELECT 1 AS id, {'city': 'Heredia'} AS place, DATE '2024-05-01' AS day",
 };
 
@@ -130,6 +135,32 @@ describeIfDuckDB.each([
         rows: 3,
         distinct: 3,
       });
+    });
+
+    it('reads the top values of several columns in one statement, as one statement per column does (#756)', async () => {
+      const service = serviceFor(connection);
+      const at = ['c1', 'my-lake', 'sales', 'profile'] as const;
+      const columns = ['status', 'odd "na.me', 'state', 'ref', 'sparse'];
+      const together = (await service.getTopValuesOfColumns(...at, columns, 1000, 6)).data;
+      expect(together[0]).toEqual(['A', 'C', 'b']);
+      expect(together.map((v) => v.length)).toEqual([3, 6, 2, 5, 2]);
+      const alone = [];
+      for (const column of columns) alone.push((await service.getTopColumnValues(...at, column, 1000, 6)).data);
+      expect(together).toEqual(alone);
+      // One sample for all columns: a column that is empty in it has no values
+      expect((await service.getTopValuesOfColumns(...at, ['sparse', 'status'], 100, 6)).data).toEqual([[], ['A', 'C', 'b']]);
+    });
+
+    it('keeps one profiling session across tables, and every read is of its own table (#756)', async () => {
+      const service = serviceFor(connection);
+      const origin = async (folder: string, table: string) =>
+        (await service.getTopValuesOfColumns('c1', 'my-lake', folder, table, ['origin'], 100, 5)).data[0];
+      expect(await origin('sales', 'orders')).toEqual(['sales/orders']);
+      expect(await origin('default', 'orders')).toEqual(['default/orders']);
+      expect(await origin('main', 'orders')).toEqual(['main/orders']);
+      expect(await origin('sales', 'customers')).toEqual(['sales/customers']);
+      expect(await origin('sales', 'orders')).toEqual(['sales/orders']);
+      expect(pool.stats('c1')).toEqual({ idle: 1, inUse: 0, keys: 1 });
     });
 
     it('proves a relationship between folders, one side partitioned', async () => {
