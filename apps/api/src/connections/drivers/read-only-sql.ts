@@ -108,6 +108,12 @@ export interface LexicalRules {
   backtickIdentifiers: boolean;
   /** `--` starts a comment only before a space or at the end of the text; elsewhere it is two minus signs (MySQL, MariaDB). */
   dashDashNeedsSpace: boolean;
+  /**
+   * `\"` escapes a quote inside `"..."`. Never where `"..."` is an identifier
+   * (PostgreSQL, Snowflake, DuckDB, SQL Server: only `""` does, so `"x\"` is a
+   * whole name); it can where `"..."` is a string (MySQL, Databricks).
+   */
+  doubleQuoteBackslash: boolean;
 }
 
 export const STANDARD_RULES: LexicalRules = {
@@ -118,6 +124,7 @@ export const STANDARD_RULES: LexicalRules = {
   bracketIdentifiers: false,
   backtickIdentifiers: false,
   dashDashNeedsSpace: false,
+  doubleQuoteBackslash: false,
 };
 
 class TokenizeError extends Error {}
@@ -281,7 +288,7 @@ function scanSql(sql: string, rules: LexicalRules): { tokens: SqlToken[]; spans:
       if (sql[i - 1] === '&' && (sql[i - 2] === 'U' || sql[i - 2] === 'u') && !isWordPart(sql[i - 3] ?? ' ')) {
         throw new TokenizeError('unicode escape identifier');
       }
-      const end = readQuoted(i, '"', rules.backslashEscapes);
+      const end = readQuoted(i, '"', rules.doubleQuoteBackslash);
       tokens.push({ type: 'quoted_identifier', value: sql.slice(i, end) });
       i = end;
       continue;
@@ -444,7 +451,22 @@ export const DENIED_FUNCTIONS: RegExp[] = [
   // PostgreSQL: sessions and server
   /^PG_(TERMINATE|CANCEL)_BACKEND$/,
   /^PG_RELOAD_CONF$/,
-  /^PG_ROTATE_LOGFILE$/,
+  /^PG_ROTATE_LOGFILE/,
+  // PostgreSQL: the write-ahead log, backups, replication and statistics. None is stopped by a read-only transaction
+  /^PG_SWITCH_(WAL|XLOG)$/,
+  /^PG_CREATE_RESTORE_POINT$/,
+  /^PG_PROMOTE$/,
+  /^PG_WAL_REPLAY_(PAUSE|RESUME)$/,
+  /^PG_(BACKUP_START|BACKUP_STOP|START_BACKUP|STOP_BACKUP)$/,
+  /^PG_LOGICAL_SLOT_(GET|PEEK)_(BINARY_)?CHANGES$/,
+  /^PG_REPLICATION_SLOT_ADVANCE$/,
+  /^PG_DROP_REPLICATION_SLOT$/,
+  /^PG_(CREATE|COPY)_(PHYSICAL|LOGICAL)_REPLICATION_SLOT$/,
+  /^PG_REPLICATION_ORIGIN_/,
+  /^PG_STAT_RESET/,
+  /^PG_STAT_STATEMENTS_RESET$/,
+  /^PG_IMPORT_SYSTEM_COLLATIONS$/,
+  /^PG_EXPORT_SNAPSHOT$/,
   /^SET_CONFIG$/,
   /^PG_SLEEP/,
   /^PG_(TRY_)?ADVISORY_/,
@@ -456,10 +478,14 @@ export const DENIED_FUNCTIONS: RegExp[] = [
   /^PG_READ_/,
   /^PG_LS_/,
   /^PG_STAT_FILE$/,
+  /^PG_FILE_/,
   /^LO_/,
   // PostgreSQL: SQL given as text, other servers
   /^(QUERY|TABLE|CURSOR|DATABASE|SCHEMA)_TO_XML/,
   /^DBLINK/,
+  /^TS_(STAT|REWRITE)$/,
+  // PostgreSQL: the `http` extension calls other servers
+  /^HTTP(_[A-Z_]+)?$/,
   // Snowflake
   /^SYSTEM\$/,
   // MySQL
@@ -468,6 +494,41 @@ export const DENIED_FUNCTIONS: RegExp[] = [
   /^BENCHMARK$/,
   /^(GET_LOCK|RELEASE_LOCK|RELEASE_ALL_LOCKS)$/,
 ];
+
+/**
+ * DuckDB: what shows the settings, the secrets and the environment of the
+ * session. A data lake session holds the keys of its connection in settings
+ * (`s3_secret_access_key`), and `current_setting` returned them. Refused in
+ * every DuckDB statement of a person or of the agent, called or named as a
+ * relation, quoted or not, whatever its schema.
+ */
+export const DUCKDB_DENIED_NAMES: RegExp[] = [/^CURRENT_SETTING$/, /^GETENV$/, /^GETVARIABLE$/, /^WHICH_SECRET$/, /^DUCKDB_(SETTINGS|SECRETS)$/, /^PG_SETTINGS$/, /^PRAGMA_/];
+
+/**
+ * The denied DuckDB name at `idx`, or null: one that is called, or that stands
+ * where a relation does (`FROM pg_settings`). A column of that name
+ * (`t.setting`) or a text is not one.
+ */
+export function deniedDuckDbNameAt(stmt: readonly SqlToken[], idx: number): string | null {
+  const t = stmt[idx];
+  if (!t || (t.type !== 'word' && t.type !== 'quoted_identifier')) return null;
+  const name = t.type === 'word' ? t.value : quotedName(t.value);
+  if (!DUCKDB_DENIED_NAMES.some((re) => re.test(name))) return null;
+  if (stmt[idx + 1]?.type === 'open_paren') return name;
+  // Named as a relation: after FROM, JOIN or a comma, with its schema and catalog in front or not
+  let at = idx - 1;
+  while (at >= 1 && stmt[at].type === 'dot') at -= 2;
+  const before = stmt[at];
+  return before?.type === 'comma' || (before?.type === 'word' && (before.value === 'FROM' || before.value === 'JOIN' || before.value === 'TABLE')) ? name : null;
+}
+
+/** NEXTVAL or CURRVAL after a dot (`seq.NEXTVAL`, Snowflake and Oracle): it advances or reads a sequence with no call. */
+export function sequenceWordAt(stmt: readonly SqlToken[], idx: number): string | null {
+  const t = stmt[idx];
+  if (!t || stmt[idx - 1]?.type !== 'dot' || (t.type !== 'word' && t.type !== 'quoted_identifier')) return null;
+  const name = t.type === 'word' ? t.value : quotedName(t.value);
+  return name === 'NEXTVAL' || name === 'CURRVAL' ? name : null;
+}
 
 /** The name inside a quoted identifier token, upper-cased: `"a""b"` is `A"B`. */
 function quotedName(raw: string): string {
@@ -533,6 +594,13 @@ function checkStatement(tokens: SqlToken[], dialect: SqlDialect): void {
     const t = stmt[idx];
     const denied = deniedFunctionAt(stmt, idx);
     if (denied) throw new ReadOnlyViolationError(`function ${denied}`);
+    // On PostgreSQL and DuckDB `t.nextval` is a column of `t` and nothing else: a sequence moves only by a call
+    const sequence = dialect === 'postgresql' || dialect === 'duckdb' ? null : sequenceWordAt(stmt, idx);
+    if (sequence) throw new ReadOnlyViolationError(`sequence ${sequence}`);
+    if (dialect === 'duckdb') {
+      const name = deniedDuckDbNameAt(stmt, idx);
+      if (name) throw new ReadOnlyViolationError(`${stmt[idx + 1]?.type === 'open_paren' ? 'function' : 'catalog'} ${name}`);
+    }
     if (t.type !== 'word') continue;
     const nextTok = stmt[idx + 1];
 
@@ -595,6 +663,9 @@ function findWithMainStatement(stmt: SqlToken[], withIdx: number): SqlToken | un
  */
 const DIALECT_RULES: Record<SqlDialect, Partial<LexicalRules>> = {
   postgresql: {
+    // `doubleQuoteBackslash` is left out on purpose. PostgreSQL never escapes with a backslash inside
+    // "…", but the statements Knecta builds over a person's names are also read by other engines'
+    // rules: a name that ends in a backslash is read both ways, and a disagreement is refused.
     hashComments: false, // # is the XOR operator
     slashSlashComments: false,
     dollarQuotes: true,
@@ -603,7 +674,8 @@ const DIALECT_RULES: Record<SqlDialect, Partial<LexicalRules>> = {
     dashDashNeedsSpace: false,
   },
   snowflake: {
-    backslashEscapes: true,
+    backslashEscapes: true, // in '...' only
+    doubleQuoteBackslash: false,
     hashComments: false,
     slashSlashComments: true,
     dollarQuotes: true,
@@ -612,6 +684,7 @@ const DIALECT_RULES: Record<SqlDialect, Partial<LexicalRules>> = {
     dashDashNeedsSpace: false,
   },
   duckdb: {
+    doubleQuoteBackslash: false,
     hashComments: false,
     slashSlashComments: false, // // is integer division
     dollarQuotes: true,
@@ -628,6 +701,7 @@ const DIALECT_RULES: Record<SqlDialect, Partial<LexicalRules>> = {
   },
   sqlserver: {
     backslashEscapes: false,
+    doubleQuoteBackslash: false,
     hashComments: false, // #name is a temp table
     slashSlashComments: false,
     dollarQuotes: false,
@@ -652,7 +726,10 @@ const DIALECT_RULES: Record<SqlDialect, Partial<LexicalRules>> = {
  * backslash escapes on MySQL, which are on by default there (#558).
  */
 export function defaultLexicalRules(dialect: SqlDialect): LexicalRules {
-  return { ...STANDARD_RULES, ...(dialect === 'mysql' ? { backslashEscapes: true } : {}), ...DIALECT_RULES[dialect] };
+  // Where `"..."` is a string it follows the rule of strings by default; the validator reads it both ways
+  const strings = dialect === 'mysql' || dialect === 'databricks';
+  const rules = { ...STANDARD_RULES, ...(dialect === 'mysql' ? { backslashEscapes: true } : {}), ...DIALECT_RULES[dialect] };
+  return { ...rules, ...(strings && DIALECT_RULES[dialect].doubleQuoteBackslash === undefined ? { doubleQuoteBackslash: rules.backslashEscapes } : {}) };
 }
 
 /**
@@ -664,6 +741,8 @@ export function ruleVariants(sql: string, dialect: SqlDialect): LexicalRules[] {
   const fixed = DIALECT_RULES[dialect];
   const triggers: Array<[keyof LexicalRules, boolean]> = [
     ['backslashEscapes', sql.includes('\\')],
+    // MySQL (ANSI_QUOTES, NO_BACKSLASH_ESCAPES), Databricks and an unknown engine: not certain, so both readings are checked
+    ['doubleQuoteBackslash', sql.includes('\\') && sql.includes('"')],
     ['hashComments', sql.includes('#')],
     ['slashSlashComments', sql.includes('//')],
     ['dollarQuotes', sql.includes('$')],
