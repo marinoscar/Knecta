@@ -244,11 +244,30 @@ A metric whose datasets cannot be resolved is still loaded, with `unresolved: tr
 
 ### Indexes (Neo4j)
 
-`createGraph` creates these range indexes if missing (`CREATE INDEX ... IF NOT EXISTS`, once per API process, in their own transaction; a failure is logged and does not stop graph creation): `ontologyId` and `(ontologyId, name)` on `Dataset`, `Field` and `Metric`, and `ontologyId` on `OntologyMeta`. The `dataset_embedding` vector index is unchanged.
+`loadGraph` creates these range indexes if missing (`CREATE INDEX ... IF NOT EXISTS`, once per API process, in their own transaction; a failure is logged and does not stop graph creation): `ontologyId` and `(ontologyId, name)` on `Dataset`, `Field` and `Metric`, and `ontologyId` on `OntologyMeta`. The `dataset_embedding` vector index is unchanged.
+
+### Writing and deleting the graph
+
+Neo4j limits the memory of all transactions together, so no write or deletion grows with the ontology in one transaction (epic #690, `neo-graph/neo-batch.util.ts`).
+
+- **Load.** `loadGraph` writes datasets, fields, relationships and metrics in batches of at most 1,000 rows and about 2 MB of YAML, each in its own transaction, then the `OntologyMeta` node. Rows are built as they are read.
+- **Check.** It then compares the nodes per label and the edges per type in Neo4j with the counts the model gives. This catches, for example, a batch written twice after a commit the driver could not confirm.
+- **Failure.** When a batch or the count check fails, everything written is deleted and the original error is thrown (a failed cleanup is only logged). The graph can be seen half-loaded while the load runs. A process that dies mid-load leaves nodes behind: the ontology is marked `failed` at start-up, and deleting it removes them.
+- **Delete.** `deleteGraph` and `BusinessProjectionService.removeAll` delete at most 1,000 nodes, with their edges, per transaction.
+
+Measured with stub embeddings, a 512 MB Neo4j heap and 20 fields per table:
+
+| Tables | `loadGraph` | Projection write | Delete graph + projection | Longest block of the batched write |
+|---|---|---|---|---|
+| 500 | 3.8 s | 3.9 s | 2.8 + 8.5 s | 44 ms |
+| 1,000 | 7.6 s | 8.3 s | 6.9 + 18.1 s | 48 ms |
+| 2,000 | 15 s | 14.5 s | 9.1 + 29.5 s | 51 ms |
+
+Before batching, the projection, the rebuild and the delete failed at 1,000 tables with `MemoryPoolOutOfMemoryError`. An unchanged refresh of 3,000 concepts, now batched, takes about 2.3 s (1.2 s before).
 
 ### Embeddings
 
-`createGraph` (on create and on rebuild) embeds every `Dataset`, `Field` and `Metric` node (DA2.6), in batches of 256 texts (`EMBEDDING_BATCH_SIZE`). The texts are short and name each object the way a question would (`apps/api/src/ontologies/utils/embedding-text.util.ts`):
+`createGraph` (on create and on rebuild) is `loadGraph` (nodes and edges, see [Writing and deleting the graph](#writing-and-deleting-the-graph)) followed by `embedGraph`, which embeds every `Dataset`, `Field` and `Metric` node (DA2.6), in batches of 256 texts (`EMBEDDING_BATCH_SIZE`). The texts are short and name each object the way a question would (`apps/api/src/ontologies/utils/embedding-text.util.ts`):
 
 | Node | Text |
 |---|---|
@@ -644,9 +663,9 @@ POST /api/ontologies
 1. Validate semantic model is "ready"
 2. Create ontology record in PostgreSQL (createdByUserId: userId)
 3. Parse OSI model from semantic model
-4. Create Dataset nodes in Neo4j
+4. Create Dataset nodes in Neo4j (this and steps 5 and 6 in batches, see [Writing and deleting the graph](#writing-and-deleting-the-graph))
 5. Create Field nodes with HAS_FIELD relationships
-6. Create RELATES_TO relationships between datasets
+6. Create RELATES_TO relationships between datasets, Metric nodes and the OntologyMeta node, check the counts, then store the embeddings
 7. Update ontology status and counts
 8. Seed the business layer (only when the status is `ready`)
 9. Write the audit event and start the value index refresh (refresh only when `ready`)
@@ -675,7 +694,7 @@ An ontology whose status is `creating` (a create or a rebuild in progress) is no
 
 **Side Effects:**
 - Deletes ontology record from PostgreSQL
-- Deletes all Neo4j nodes/relationships with matching `ontologyId`
+- Deletes the ontology's physical graph and business projection from Neo4j, in batches. A Neo4j failure is logged and the record is deleted all the same
 - Invalidates the join path resolver's cached topology (`JoinPathResolverService.invalidate`)
 - Creates audit event
 
@@ -840,8 +859,8 @@ Reloads the ontology's graph from its linked semantic model, as graph version 2.
 **Steps:**
 1. Checks the ontology exists (404) and that its semantic model exists, is `ready` and has model data (400)
 2. Sets status `creating` atomically (`updateMany ... where status != creating`); if the graph is already being built, returns **409**
-3. Deletes the ontology's Neo4j graph
-4. Recreates it from the semantic model (datasets, fields, relationships, metrics, model context) and regenerates dataset embeddings
+3. Deletes the ontology's physical Neo4j graph, in batches (the business projection is kept)
+4. Recreates it from the semantic model (datasets, fields, relationships, metrics, model context) and regenerates the dataset, field and metric embeddings
 5. Sets status `ready` with new `nodeCount` / `relationshipCount`, or `failed` with `errorMessage`
 6. Invalidates the join path resolver's cached topology (`JoinPathResolverService.invalidate`) and the grounding catalog (`GroundingService.invalidate`), whether the rebuild worked or not
 7. When `ready`: re-validates the verified queries (DA2.15) and the business layer (BO.5, see [Rebuild and the business layer](#rebuild-and-the-business-layer)): no concept is deleted or changed, every mapping is checked against the new semantic model, and the projection is refreshed
@@ -1094,11 +1113,13 @@ Tests: `src/ontologies/business/business-edit.spec.ts` (rename, references, merg
 
 Counts on `Concept`: `attributeCount` (owned attributes), `linkCount` (links it plays any role in), `degree` (distinct other entity concepts it shares a link with; a loop does not count). Counts are integers (`neo4j.int`). Business counts for the API come from Postgres (`GET /business`), not from these nodes.
 
-**Refresh.** `refresh(ontologyId, names)` is full (every concept re-projected, nodes not in Postgres removed) when no names are given, the names cover every declared concept, or the projection is stale. Otherwise it is partial: the named concepts plus those that reference them (extends, roles, verbalizations, rules and mappings), found in one pass (`affectedConcepts`). Long CPU phases yield to the event loop, so the API keeps answering. A refresh first marks the projection stale (see Failure). The main write is one write transaction: delete the nodes of names that no longer exist, delete the stale owned relationships and the outgoing `EXTENDS`, `MAPS_TO` and incoming `PLAYS` of the re-projected concepts, create the missing nodes and set every property, create the edges, and update `linkCount` / `degree` of their old and new link partners (read from the projection just before the write transaction). Vectors are written after it (see Embeddings). Refreshes of one ontology run one at a time. Callers: every write of BO.4, the seed and the rebuild (BO.5).
+**Refresh.** `refresh(ontologyId, names)` is full (every concept re-projected, nodes not in Postgres removed) when no names are given, the names cover every declared concept, or the projection is stale. Otherwise it is partial: the named concepts plus those that reference them (extends, roles, verbalizations, rules and mappings), found in one pass (`affectedConcepts`). Long CPU phases yield to the event loop, so the API keeps answering. A refresh first marks the projection stale (see Failure). The main write of a small refresh, where the concepts written plus removed are at most 1,000 (`SINGLE_TRANSACTION_CONCEPTS`), is one write transaction: delete the nodes of names that no longer exist, delete the stale owned relationships and the outgoing `EXTENDS`, `MAPS_TO` and incoming `PLAYS` of the re-projected concepts, create the missing nodes and set every property, create the edges, and update `linkCount` / `degree` of their old and new link partners (read from the projection just before the write transaction).
 
-**Failure.** A refresh sets `ontology_business_models.projection_stale` (migration `business_projection_stale`, written with raw SQL so the model's `updated_at` does not move) before its slow work, and clears it only after the main write has committed and the embedding batches have ended. So the flag means a refresh has not finished: it is running, it failed, or its process died. A failed main write rolls back (the previous projection stays) and rethrows; the write that called the refresh is not undone. While the flag is set and no refresh runs, the next refresh of any concept is a full one, and `GET /business` and `GET /concepts/:name` call `retryIfStale` first (never fails the read), so a process that died mid-refresh is repaired by the next read. While a refresh of the ontology is queued or running, `retryIfStale` does nothing. `GET /business` returns `projectionStale`, which can therefore be `true` during a refresh.
+A larger refresh makes the same changes in batches, one transaction each, one after another (`writeInBatches`): first the stale relationship nodes and the removed concepts, then all concept nodes (an edge needs both ends), then for one group of concepts at a time (at most 1,000 concepts and about 1,000 edges; a concept with more is a group of its own) their relationship nodes and edges, and last the counts of link partners. A group's transaction removes its old edges before it creates the new ones, so a batch that the driver repeats doubles nothing. The layer can be read half-written meanwhile. `hooks.onProjectProgress` reports the concepts done. Vectors are written after the main write (see Embeddings). Refreshes of one ontology run one at a time. Callers: every write of BO.4, the seed and the rebuild (BO.5).
 
-**Embeddings** (epic L6), through `EmbeddingService`, in batches of 100: a concept embeds its display name, name, synonyms and the first 2,000 characters of its description; a relationship its verbalizations with display names substituted (`{Concept}` → display name, `{Concept:role}` → the role name) and its description. `embeddingHash` (SHA-256 of provider, dimensions and text) is stored on the node; a refresh embeds only nodes whose text is new or changed, and a node with an unchanged hash keeps its vector. The main write carries no vectors: it clears the vector and hash of each new or changed node. After it commits, the pending texts are embedded in batches, and each batch's vectors and hashes are stored in a write transaction of their own (`setConceptEmbeddings`, `setRelationshipEmbeddings`: `MATCH` with `USING INDEX SEEK` on the composite index, filtered by `ontologyId`, no `MERGE`). Memory is bounded by one batch, not by the size of the layer. Until its batch is stored a changed node has no vector, so meaning search can miss it. A failed batch (the embedding call or its write) is skipped and logged with counts only; its nodes have no vector until the next refresh, which retries them, and the refresh does not fail. `embedded` in the refresh result counts the vectors stored. Without an embedding provider the projection is written without vectors. Vector indexes: `concept_embedding` (`Concept.embedding`), `concept_relationship_embedding` (`ConceptRelationship.embedding`), cosine, created when a provider exists.
+**Failure.** A refresh sets `ontology_business_models.projection_stale` (migration `business_projection_stale`, written with raw SQL so the model's `updated_at` does not move) before its slow work, and clears it only after the main write has committed and the embedding batches have ended. So the flag means a refresh has not finished: it is running, it failed, or its process died. A failed single-transaction write rolls back, so the previous projection stays. A failed batched write keeps the batches already committed, so the projection is part old and part new until the full refresh that the flag forces. Either way the error is rethrown; the write that called the refresh is not undone. While the flag is set and no refresh runs, the next refresh of any concept is a full one, and `GET /business` and `GET /concepts/:name` call `retryIfStale` first (never fails the read), so a process that died mid-refresh is repaired by the next read. While a refresh of the ontology is queued or running, `retryIfStale` does nothing. `GET /business` returns `projectionStale`, which can therefore be `true` during a refresh.
+
+**Embeddings** (epic L6), through `EmbeddingService`, in batches of 100: a concept embeds its display name, name, synonyms and the first 2,000 characters of its description; a relationship its verbalizations with display names substituted (`{Concept}` → display name, `{Concept:role}` → the role name) and its description. `embeddingHash` (SHA-256 of provider, dimensions and text) is stored on the node; a refresh embeds only nodes whose text is new or changed, and a node with an unchanged hash keeps its vector. The main write carries no vectors: it clears the vector and hash of each new or changed node. After it has committed, the pending texts are embedded in batches, and each batch's vectors and hashes are stored in a write transaction of their own (`setConceptEmbeddings`, `setRelationshipEmbeddings`: `MATCH` with `USING INDEX SEEK` on the composite index, filtered by `ontologyId`, no `MERGE`). Memory is bounded by one batch, not by the size of the layer. Until its batch is stored a changed node has no vector, so meaning search can miss it. A failed batch (the embedding call or its write) is skipped and logged with counts only; its nodes have no vector until the next refresh, which retries them, and the refresh does not fail. `embedded` in the refresh result counts the vectors stored. Without an embedding provider the projection is written without vectors. Vector indexes: `concept_embedding` (`Concept.embedding`), `concept_relationship_embedding` (`ConceptRelationship.embedding`), cosine, created when a provider exists.
 
 **Indexes** (range, `IF NOT EXISTS`): `concept_ontology_id`, `concept_ontology_id_name` (`ontologyId, name`), `concept_ontology_id_domain` (`ontologyId, domain`), `concept_relationship_ontology_id`, `concept_relationship_ontology_id_key`, `concept_relationship_ontology_id_owner`. Every query filters by `ontologyId`. They are created once per API process, then `CALL db.awaitIndexes(300)` waits until they are online, because the statements name them in hints.
 
@@ -1106,7 +1127,7 @@ Counts on `Concept`: `attributeCount` (owned attributes), `linkCount` (links it 
 
 - Every statement that finds a `Concept` or `ConceptRelationship` by name, key or owner carries `USING INDEX SEEK` on the composite index. Neo4j plans from statistics that lag behind a refresh that has just written thousands of nodes; it then chose an index *scan* plus a filter for each `UNWIND` row (3,000 × 3,000 = 9 million rows; a plain `USING INDEX` hint was satisfied the same way). Single statements took 3 to 11 s. `MERGE` takes no hint, so nodes are created by a `MATCH`-then-`CREATE` pair (`createConcepts`, `createRelationships`) and then written by one `SET n += row.props`; a changed node's old vector and hash are removed there (a `null` removes the property), and the new ones are written afterwards, one transaction per batch.
 - The `Dataset` end of `MAPS_TO` has no hint: datasets are written by an earlier transaction, so their statistics are current, and a hint would fail on a graph that lacks `dataset_ontology_id_name`.
-- The statements of one write transaction are pipelined: sent back to back, awaited together (`Promise.all`); Neo4j runs them in order and the first failure rolls the transaction back. The JavaScript driver does not set `TCP_NODELAY` and writes in 1,400-byte chunks, so a statement whose parameters pass 1,400 bytes waited about 40 ms for a delayed acknowledgement; one round trip per refresh pays that once.
+- The statements of one write transaction are pipelined: sent back to back, awaited together (`Promise.all`); Neo4j runs them in order and the first failure rolls that transaction back. The JavaScript driver does not set `TCP_NODELAY` and writes in 1,400-byte chunks, so a statement whose parameters pass 1,400 bytes waited about 40 ms for a delayed acknowledgement; one round trip per transaction pays that once.
 - The prior link partners are read before the write transaction (refreshes of one ontology are serialised), so a partial refresh builds only the concepts it writes: `buildBusinessProjection(input, only)` with the re-projected concepts and their old and new partners. Statuses still cover the whole layer; `deriveStatus` gets a name-to-type map instead of the concept array (one lookup per role instead of a scan of the layer).
 
 The figures below were measured before #535, when vectors were written in the same transaction as the node properties. Measured with the opt-in test `test/integration/business-projection-neo4j.spec.ts` (Neo4j 5.26 in Docker, 4 CPUs; the test also compares every node property and every edge with the plan). "Fresh" is a Neo4j started a minute before, its JVM still compiling; "warm" is one that has run the test before. Before is the code of BO.6 (#208).
@@ -1548,18 +1569,14 @@ async list(
    ↓
 3. User confirms → DELETE /api/ontologies/:id
    ↓
-4. OntologiesService starts transaction:
-   a. Delete PostgreSQL record
-   b. Queue Neo4j cleanup job
+4. OntologiesService refuses an ontology that is still being built (409)
    ↓
-5. Neo4j cleanup runs:
-   MATCH (n {ontologyId: $id})
-   DETACH DELETE n
+5. Neo4j cleanup, one transaction per 1,000 nodes, label by label:
+   physical graph (Field, Metric, Dataset, OntologyMeta), then
+   business projection (ConceptRelationship, Concept).
+   A failure is logged and the delete goes on (nodes can remain)
    ↓
-6. If cleanup fails:
-   - Log error
-   - Mark ontology as "failed" (resurrect record)
-   - Retry cleanup later
+6. Delete the PostgreSQL record and write the audit event
    ↓
 7. Return 204 No Content
 ```
@@ -1781,7 +1798,7 @@ import BubbleChartIcon from '@mui/icons-material/BubbleChart';
 ## Key Patterns for Reuse
 
 - **Namespace isolation.** Every node carries `ontologyId` and every query filters by it. Two ontologies never see each other's nodes. A range index on `(ontologyId, name)` backs this for `Dataset`, `Field` and `Metric`.
-- **One transaction per build.** `createGraph` writes datasets, fields, relationships, metrics and the `OntologyMeta` node in one write transaction, so a failed build leaves no partial graph. Embeddings are written afterwards and their failure does not fail the build.
+- **Bounded transactions, whole or nothing.** Large writes and deletions are split into transactions of a bounded size (see [Writing and deleting the graph](#writing-and-deleting-the-graph)). A failed build deletes what it wrote. Embeddings are written afterwards and their failure does not fail the build.
 - **Derived data is rebuilt, not edited.** The graph is a projection of the semantic model. Change the semantic model, then rebuild (`POST /api/ontologies/:id/rebuild`). Nothing edits the graph in place.
 - **Caches follow the graph.** The join topology cache and the grounding catalog cache are per ontology and are dropped on rebuild and delete.
 
