@@ -855,3 +855,42 @@ Six defects were found and fixed. Where these points and an earlier one differ, 
 154. **Web limits.** The connections of a stored dataset cannot be changed in "Edit query". For a source with no fixed database and no dataset yet, the person types the database.
 155. **One row cap.** `dataAgent.research.intermediateRowCap` applies to every reader of such a dataset. The discovery service reads it and keeps it 30 seconds.
 156. **Point 132 no longer holds** for a verified query that reads such a dataset alone: it is run in DuckDB. One that also reads a table of a connection stays `query_dataset_not_supported_yet`.
+
+### Found in the reviews of #676 (2026-12-24)
+
+Two reviews followed the build: an independent review and a security review. Where these points and an earlier one differ, these say what was built.
+
+Independent review:
+
+157. **A table after a comma that follows `JOIN ... ON` was not read.** It could read an unlisted relation. Tables are now read twice, by the parser and by a token scan, and both must agree (`not_read_for_certain`).
+158. **A lost grant looked like a missing table.** It is now `inconclusive` with `permission_denied`, naming source and table.
+159. **Column pruning could drop a needed column.** All columns of a table are read when the select list cannot be attributed with certainty.
+160. **Types changed silently on the way into DuckDB** (decimals, microseconds, `char(n)`, `bytea`, arrays, dates by time zone). PostgreSQL types are now carried faithfully or refused with `input_type_not_supported`.
+161. **Cancel waited for a slow read.** It now returns promptly.
+162. **A junk dataset `source` (neither a name nor a query) was accepted.** The element routes now refuse it (422 `MODEL_INVALID`).
+
+Security review:
+
+163. **S1.** A backslash in a double-quoted name could hide the rest of a statement. It no longer escapes on Snowflake, DuckDB and SQL Server; uncertain cases are read both ways.
+164. **S2.** DuckDB statements could read settings, secrets and the environment. Those functions are refused.
+165. **S3.** `seq.NEXTVAL` advanced a sequence. It is refused outside PostgreSQL and DuckDB, and Snowflake `SYSTEM$` functions are refused too.
+166. **S4.** An alias un-hid a sensitive column, and a query could read engine catalogs. Sensitivity follows derivation; system catalogs are refused.
+167. **S5.** `PATCH` with a `model` body skipped the checks of a query dataset. It now applies the import's checks and the feature switch.
+168. **S7.** PostgreSQL functions that run SQL given as text or act outside the transaction passed. They are refused.
+169. **S8.** The drift route ran stored queries without a limit. It is limited to 20 per user per minute.
+170. **S9.** A data-lake name could be read as a file. Only tables of the catalog are read.
+
+Decisions:
+
+171. **Faithful or refused** for types: a value is never changed to make it load. This is for PostgreSQL inputs; other engines are read as before.
+172. **Sensitive by derivation, fail-safe:** when derivation cannot be proven and a deny-pattern name appears, every column is hidden.
+173. **The test route shows rows the connection's login can read** to any holder of `semantic_models:write`. This is stated, not changed.
+
+Follow-ups, not done:
+
+174. [#738](https://github.com/marinoscar/knecta/issues/738): deny patterns miss names with spaces or hyphens.
+175. [#740](https://github.com/marinoscar/knecta/issues/740): the PostgreSQL driver strips characters from a table name and can read another table.
+176. [#686](https://github.com/marinoscar/knecta/issues/686): a DuckDB statement is not stopped by its time limit.
+177. **S3 credentials as a DuckDB secret:** not verified, not done.
+178. **Retention of draft traces:** not done.
+

@@ -1109,6 +1109,22 @@ It needs no Neo4j (the graph is a stand-in) and no model call. Like the other Do
 ONTOLOGY_DOCTOR_IT=1 npx jest --config ./test/jest.config.js -w 1 test/ontology-doctor-query-cross-source.pg.integration.spec.ts
 ```
 
+### Adversarial and security specs of #676
+
+Unit specs run with `npm test`: `src/connections/drivers/__tests__/read-only-sql.security.spec.ts` (validator), `datalake-catalog-only.spec.ts`, and under `src/semantic-models/`: `sources/__tests__/{cross-source-types,cross-source-relation,dataset-query-system-catalog,sensitive-columns,table-source-problem}.spec.ts`, `__tests__/patch-query-datasets.spec.ts`, `regeneration/__tests__/drift-rate-limit.spec.ts`.
+
+Two opt-in specs need a throwaway PostgreSQL server with trust authentication for `postgres` on 127.0.0.1, given as `QUERY_CROSS_ADV_PG_PORT`. They create their own databases.
+
+```bash
+cd apps/api
+QUERY_CROSS_ADV_PG_PORT=54704 npx jest --config ./test/jest.config.js dataset-query-cross-source-fidelity
+# Must start in a zone ahead of UTC; in UTC the spec is skipped
+TZ=Asia/Tokyo QUERY_CROSS_ADV_PG_PORT=54704 npx jest --config ./test/jest.config.js dataset-query-cross-source-timezone
+ONTOLOGY_DOCTOR_IT=1 npx jest --config ./test/jest.config.js -w 1 test/ontology-doctor-query-cross-source.adversarial
+```
+
+Test titles that start with `DEFECT:` record the fault that was found. The fix commit (`c79fd5ce`) reports two failures that remain: one asserts a 40-digit numeric that DuckDB cannot hold, and one is [#740](https://github.com/marinoscar/knecta/issues/740).
+
 ## Test Configuration
 
 ### Backend Configuration

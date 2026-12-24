@@ -1710,7 +1710,7 @@ A part query runs through `runValidatedQuery` like any other statement. A `{{ste
 The combine step runs `combine/linked-combine.ts` on the shared locked DuckDB session (`combine/locked-combine.ts`), the one Deep research uses (DATA_AGENT_RESEARCH.md, "Combine as built").
 
 1. The part check is run again on the SQL that actually ran.
-2. Each part's rows become a typed table `step_<id>`. A cut input is refused (`input_truncated`).
+2. Each part's rows become a typed table `step_<id>`. A cut input is refused (`input_truncated`). Column types are decided by the shared loader: a decimal column loads as `DECIMAL(38, scale)` with every fraction digit kept (`DOUBLE`, not exact, when digits and scale pass 38), bytes load as `BLOB`, and dates are in UTC. A timestamp that arrives as a JavaScript `Date` keeps milliseconds only. This changed for answers across connections too (#676). The PostgreSQL driver reads `date` and `timestamp` without time zone as UTC, whatever the time zone of the API process.
 3. Join keys are normalised as the relationship proof normalises them: numbers without an empty fraction, text trimmed and lower-cased, NULL never matches, decimals at a common scale. Inexact numbers, text against a fraction, dates and booleans are refused.
 4. One model call writes the statement. It sees the table schemas and 5 sample rows, as data. It uses the `sql` phase's model, and one repair uses the repair model. It may answer `CANNOT_COMBINE: <reason>`.
 5. The statement passes the read-only validator, a table check (only `step_` tables, no file or table functions), a dry run, and a join check (`combine/check-combine-joins.ts`). Tables join only on equality of the link's key between the two link tables. Cross joins, natural joins, comma joins and other equalities are refused. So is **fan-out**: an aggregate that would count rows more than once, re-aggregating an average, ratio, distinct or extreme value, and `SUM(DISTINCT)`.
@@ -1849,6 +1849,7 @@ A refusal holds dataset names and codes, never the query.
 | `QUERY_NOT_READ_ONLY` | The stored query no longer passes the rules | `dataset_query_refused` |
 | `QUERY_DATASET_OTHER_CONNECTION` | A statement that runs on a connection reads a dataset whose query reads several connections; or it names a one-connection query dataset of another connection (a DuckDB statement included) | `dataset_query_refused` |
 | `QUERY_DATASET_INPUT_TOO_LARGE` | A table that a query over several connections reads has more rows than the cap | `input_truncated` |
+| `QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED` | A column that a query over several connections reads has a type that cannot be carried faithfully ([types](SEMANTIC-MODELS.md#several-connections-676)). The message names the dataset and says to cast or drop the column | `dataset_query_refused` |
 | `QUERY_DATASET_NOT_SUPPORTED_YET` | A query over several connections that cannot be placed on the DuckDB engine | `dataset_query_refused` |
 | `QUERY_DATASET_ENGINE_NOT_SUPPORTED` | The connection's engine runs no dataset query | `dataset_query_refused` |
 
