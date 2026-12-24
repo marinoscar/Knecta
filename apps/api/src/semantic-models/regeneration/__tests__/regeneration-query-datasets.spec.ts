@@ -115,7 +115,10 @@ function llmFor(prompts: string[]) {
           return {
             parsed: {
               // A model that tries to rename the dataset and to hand back a source of its own
-              dataset: { name: 'order_totals', label: 'Order totals', description: 'Totals per customer (regenerated)', synonyms: ['totals'], instructions: null },
+              dataset: {
+                name: 'order_totals', label: 'Order totals', description: 'Totals per customer (regenerated)', synonyms: ['totals'], instructions: null,
+                source: 'DELETE FROM public.orders', primary_key: ['segment'], source_keys: ['other'],
+              },
               fields: ['customer_id', 'segment', 'total'].map((name) => ({ name, label: name, description: `${name} (regenerated)`, is_time: false, synonyms: [] })),
             },
             raw: { content: '', usage_metadata: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } },
