@@ -908,7 +908,7 @@ Then, once each:
 
 `OntologiesService.rebuild()` does the same and waits for the end; the benchmark suite install uses it and fails when the ontology does not end `ready`. Questions asked in a chat while the graph is rebuilt may fail (the ontology is not `ready`).
 
-**Frontend:** a "Rebuild" action on the ontology detail page (hidden without `ontologies:write` or while the status is `creating`), behind a confirmation.
+**Frontend:** a "Rebuild" action on the ontology detail page (hidden without `ontologies:write`, while the status is `creating`, and after a failed build, where the card offers "Try again"), behind a confirmation.
 
 ---
 
@@ -1029,7 +1029,7 @@ A build is what `POST /api/ontologies` and a rebuild run. The API records which 
 
 ### Storage and order
 
-Table `ontology_builds` (model `OntologyBuild`): one row per ontology, replaced by each new build, deleted with the ontology. Columns: `ontology_id` (key), `kind` (`create` \| `rebuild` \| `retry`), `status` (`running` \| `completed` \| `partial` \| `failed`), `steps` (JSONB, five entries `{ key, state, done, total, errorCode }`), `report` (JSONB, null until #696), `started_by_user_id` (set null when the user is deleted), `started_at`, `finished_at`, `updated_at`. Older ontologies have no row. `retry` is reserved for #696.
+Table `ontology_builds` (model `OntologyBuild`): one row per ontology, replaced by each new build, deleted with the ontology. Columns: `ontology_id` (key), `kind` (`create` \| `rebuild` \| `retry`), `status` (`running` \| `completed` \| `partial` \| `failed`), `steps` (JSONB, five entries `{ key, state, done, total, errorCode }`), `report` (JSONB: what a rebuild or retry checked, `BuildReport` under [Rebuild Ontology](#7-rebuild-ontology); null otherwise), `started_by_user_id` (set null when the user is deleted), `started_at`, `finished_at`, `updated_at`. Older ontologies have no row.
 
 - `OntologyBuildRecorder` writes when a step starts or ends and at most once per second in between. A failed write is logged and never fails the build.
 - The ontology stays `creating` until the last step ends, so it cannot be deleted or rebuilt meanwhile.
@@ -2250,7 +2250,7 @@ The Ontology feature provides a graph-based visualization layer on top of semant
 - **Interactive graph visualization** using Cytoscape (cards, layered layout)
 - **YAML integration** for node-level detail inspection
 - **Consistent RBAC** enforcement across PostgreSQL and Neo4j
-- **Synchronous graph creation** with status tracking
+- **Background graph builds** with step-by-step progress and retry
 - **Safe deletion** with coordinated cleanup across databases
 - **Type safety** with TypeScript and Zod validation
 - **Comprehensive testing** with integration tests for both databases
