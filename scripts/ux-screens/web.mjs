@@ -29,7 +29,10 @@ import { doctorFixtures } from './doctor-fixtures.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const webDir = join(root, 'apps/web');
-const outDir = join(root, 'docs/ux/screenshots');
+// A check that is not kept (a dark-only screen in light, say): UX_SCREENS_OUT writes elsewhere than docs/ux/screenshots.
+const outDir = process.env.UX_SCREENS_OUT ?? join(root, 'docs/ux/screenshots');
+// UX_SCREENS_MODES=light (or dark, or light,dark) takes the named shots in these modes instead of their own.
+const MODES = process.env.UX_SCREENS_MODES?.split(',').map((m) => m.trim()).filter((m) => m === 'light' || m === 'dark') ?? null;
 mkdirSync(outDir, { recursive: true });
 // Another checkout may already be previewing on the default port: set UX_SCREENS_PORT.
 const PORT = Number(process.env.UX_SCREENS_PORT ?? 4319);
@@ -2595,7 +2598,7 @@ try {
   const browser = await chromium.launch({ headless: false });
   for (const shot of SHOTS.filter((s) => only.length === 0 || only.includes(s.name))) {
     for (const vp of shot.viewports) {
-      for (const mode of shot.modes) {
+      for (const mode of MODES?.length ? MODES : shot.modes) {
         const context = await browser.newContext({ viewport: VIEWPORTS[vp], deviceScaleFactor: 2, colorScheme: mode, isMobile: vp === 'phone', hasTouch: vp === 'phone', timezoneId: shot.timezoneId });
         // Each shot has its own context, so what is seeded here never reaches another shot.
         await context.addInitScript(([m, chatListHidden]) => {
@@ -2671,7 +2674,7 @@ try {
           await p.waitForTimeout(400);
         }
         await p.screenshot({ path: join(outDir, file), fullPage: shot.fullPage ?? false });
-        console.log(`wrote docs/ux/screenshots/${file}`);
+        console.log(`wrote ${process.env.UX_SCREENS_OUT ? join(outDir, file) : `docs/ux/screenshots/${file}`}`);
         await context.close();
       }
     }
