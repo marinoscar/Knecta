@@ -86,3 +86,10 @@ export function checkResult(
     },
   };
 }
+
+/**
+ * A reason code as a finding holds it. The codes of the authoring routes for a
+ * dataset query (`QUERY_NOT_READ_ONLY`, `QUERY_DATASET_NOT_SUPPORTED_YET`) are
+ * written in capitals; a finding's reason is in lower case, like every other.
+ */
+export const doctorReason = <T extends string | null | undefined>(code: T): T => (typeof code === 'string' && /^[A-Z0-9_]+$/.test(code) ? (code.toLowerCase() as T) : code);

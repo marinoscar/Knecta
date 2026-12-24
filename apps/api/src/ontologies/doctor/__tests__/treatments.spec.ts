@@ -39,6 +39,7 @@ const ORDERS_SOURCE = 'warehouse.sales.orders';
 const relationship = doctorSubject.relationship('orders_to_customers');
 const metric = doctorSubject.metric('Revenue by region');
 const query = doctorSubject.verifiedQuery('q1');
+const QUERY_DATASET = doctorSubject.dataset('orders');
 
 /** A `Record`, so a new code without a case fails typecheck as well as the test below. */
 const CASES: Record<DoctorFindingCode, [RawFinding, Treatment]> = {
@@ -113,6 +114,26 @@ const CASES: Record<DoctorFindingCode, [RawFinding, Treatment]> = {
   metric_dry_run_inconclusive: [finding('metric_dry_run_inconclusive', metric), of('rerun_checkup')],
   verified_query_dry_run_failed: [finding('verified_query_dry_run_failed', query), of('edit_verified_query', { queryId: 'q1' })],
   verified_query_dry_run_inconclusive: [finding('verified_query_dry_run_inconclusive', query), of('rerun_checkup')],
+  // Datasets from a query (#675): the dataset by name
+  query_table_removed: [finding('query_table_removed', QUERY_DATASET, { tables: ['sales.orders'], count: 1 }), of('edit_query', { dataset: 'orders' })],
+  query_dry_run_failed: [finding('query_dry_run_failed', QUERY_DATASET, { reason: 'query_fails' }), of('edit_query', { dataset: 'orders' })],
+  query_dry_run_inconclusive: [finding('query_dry_run_inconclusive', QUERY_DATASET, { reason: 'timeout' }), of('rerun_checkup')],
+  query_not_read_only: [finding('query_not_read_only', QUERY_DATASET, { reason: 'writes_data' }), of('edit_query', { dataset: 'orders' })],
+  query_unreadable: [finding('query_unreadable', QUERY_DATASET, { reason: 'not_parsed' }), of('edit_query', { dataset: 'orders' })],
+  query_column_missing: [
+    finding('query_column_missing', doctorSubject.column('orders', 'amount'), { fields: ['orders.amount'], renameCandidates: ['total'] }),
+    of('remap_field', { dataset: 'orders', field: 'amount', toColumn: 'total' }, [{ action: 'edit_query', params: { dataset: 'orders' } }]),
+  ],
+  query_column_type_changed: [
+    finding('query_column_type_changed', doctorSubject.column('orders', 'amount'), { fields: ['orders.amount'] }),
+    of('edit_model', { dataset: 'orders', field: 'amount' }, [{ action: 'edit_query', params: { dataset: 'orders' } }]),
+  ],
+  query_new_column: [finding('query_new_column', QUERY_DATASET, { count: 1, columns: ['total'] }), of('edit_model', { dataset: 'orders' })],
+  query_key_not_unique: [
+    finding('query_key_not_unique', QUERY_DATASET, { columns: ['order_id'], reason: 'key_not_unique' }),
+    of('choose_key', { dataset: 'orders' }, [{ action: 'edit_query', params: { dataset: 'orders' } }]),
+  ],
+  query_key_inconclusive: [finding('query_key_inconclusive', QUERY_DATASET, { reason: 'timeout' }), of('rerun_checkup')],
   examination_incomplete: [finding('examination_incomplete', doctorSubject.ontology()), of('rerun_checkup')],
 };
 

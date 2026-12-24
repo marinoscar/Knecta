@@ -1050,6 +1050,15 @@ The variables are those of the CI job **Ontology Doctor End to End** (`.github/w
 
 The other real-database specs of the Doctor are `test/ontology-doctor-*.pg.integration.spec.ts` and run the same way, with `'ontology-doctor.*\.pg'` as the pattern.
 
+`test/ontology-doctor-query-datasets.pg.integration.spec.ts` covers datasets from a query (#675): a dropped table, a dropped column, a repeated key and a function that writes, through the HTTP API, with one PostgreSQL as application database and warehouse. It needs only PostgreSQL (the graph check is replaced by a stand-in) and no LLM key:
+
+```bash
+cd apps/api
+ONTOLOGY_DOCTOR_IT=1 npx jest --config ./test/jest.config.js -w 1 test/ontology-doctor-query-datasets.pg.integration.spec.ts
+```
+
+`test/ontology-doctor-query-datasets-adversarial.pg.integration.spec.ts` needs the same and runs the same way. It breaks the warehouse under a query dataset in many ways (tables, columns, failures that only rows show, access, a query that writes or hangs, an acknowledged finding) and checks that no check-up writes or repeats the query or a value.
+
 **Scale.** To record how the Doctor behaves on a large ontology, seed the 3,000-concept ontology with [the scale script](#the-scale-script) (`--seed`). Create the ontology first and wait for the API's log line `Business seed (initial) of ontology <id>` before you run `--seed`: the seed of a new ontology runs in the background and would otherwise meet the replacement. The targets and the last measured values are in [specs/ONTOLOGY-DOCTOR.md](specs/ONTOLOGY-DOCTOR.md#17-scale).
 
 ## Semantic Model Authoring Tests (epic #618)

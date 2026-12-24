@@ -17,7 +17,7 @@ import {
   type TreatmentAction,
   type TreatmentOption,
 } from './doctor.types';
-import { buildGrantStatement, granteeOf, type GrantConnection } from './grant-statements';
+import { buildGrantStatement, buildGrantStatements, granteeOf, type GrantConnection } from './grant-statements';
 
 export interface TreatmentContext {
   /** The index of the same model the finding was raised on. */
@@ -158,7 +158,54 @@ function tableUnreadable(finding: RawFinding, { connection, dbTypes }: Treatment
   );
 }
 
+// ─── Datasets from a query (#675) ─────────────────────────────────────────────
+
+/** "Edit the query of dataset X": the dataset by name, never its query. */
+const editQuery: TreatmentRule = ({ subject }) => treatment(option('edit_query', subject.dataset ? { dataset: subject.dataset } : {}));
+
+/** One likely new name: point the field at it. Otherwise the query is what a person changes. */
+function queryColumnMissing(finding: RawFinding): Treatment {
+  const { dataset, field: column } = finding.subject;
+  const edit = option('edit_query', dataset ? { dataset } : {});
+  const candidates = namesIn(finding, 'renameCandidates');
+  const fields = namesIn(finding, 'fields').map((key) => (dataset && key.startsWith(`${dataset}.`) ? key.slice(dataset.length + 1) : key));
+  if (!dataset || !column || candidates.length !== 1 || fields.length === 0) return treatment(edit);
+  return treatment(option('remap_field', { dataset, ...oneOrMore('field', 'fields', fields), toColumn: candidates[0] }), [edit]);
+}
+
+/** Reasons that say the connection, not the query, kept it from running. */
+const CONNECTION_REASONS: ReadonlySet<string> = new Set(['connection_unavailable', 'connection_failed', 'credentials_unreadable']);
+
+function queryNotRun(finding: RawFinding, { connection, dbTypes }: TreatmentContext): Treatment {
+  const { evidence, subject } = finding;
+  const reason = typeof evidence.reason === 'string' ? evidence.reason : '';
+  if (CONNECTION_REASONS.has(reason)) return treatment(option('test_connection'));
+  if (reason === 'source_unresolved') return treatment(option('edit_query', subject.dataset ? { dataset: subject.dataset } : {}));
+  if (reason === 'permission_denied') {
+    // The login may not read a table the query reads: the grant names each of them
+    const tables = namesIn(finding, 'tables');
+    if (tables.length > 0) {
+      const dbType = dbTypes?.get(sourceKeyOf(evidence) ?? '') ?? connection.dbType;
+      return treatment(
+        option('grant_read_access', {
+          ...(subject.dataset ? { dataset: subject.dataset } : {}),
+          tables,
+          statement: buildGrantStatements({ dbType, grantee: null, sources: tables }),
+        }),
+      );
+    }
+  }
+  return treatment(option('rerun_checkup'));
+}
+
 const regenerate: TreatmentRule = (finding) => treatment(option('regenerate_datasets', { datasets: datasetsOf(finding) }));
+
+/** #675: when the query of a dataset it reads fails, that query is what a person corrects; the SQL of the verified query otherwise. */
+function verifiedQueryFails(finding: RawFinding): Treatment {
+  const edit = option('edit_verified_query', subjectParams(finding.subject));
+  const [dataset] = finding.evidence.reason === 'query_dataset_fails' ? namesIn(finding, 'datasets') : [];
+  return dataset ? treatment(option('edit_query', { dataset }), [edit]) : treatment(edit);
+}
 
 /** A `Record` over the union, so a code without a treatment fails typecheck. */
 const TREATMENTS: Readonly<Record<DoctorFindingCode, TreatmentRule>> = {
@@ -170,6 +217,15 @@ const TREATMENTS: Readonly<Record<DoctorFindingCode, TreatmentRule>> = {
   connection_unavailable: always('test_connection'),
   new_table: (finding) => treatment(option('add_tables', { tables: namesIn(finding, 'tables') })),
   new_column: regenerate,
+
+  query_table_removed: editQuery,
+  query_dry_run_failed: editQuery,
+  query_dry_run_inconclusive: queryNotRun,
+  query_not_read_only: editQuery,
+  query_unreadable: editQuery,
+  query_column_missing: queryColumnMissing,
+  query_column_type_changed: (finding) => treatment(option('edit_model', subjectParams(finding.subject)), [option('edit_query', finding.subject.dataset ? { dataset: finding.subject.dataset } : {})]),
+  query_new_column: (finding) => treatment(option('edit_model', subjectParams(finding.subject))),
 
   model_schema_invalid: always('open_model_validation'),
   model_rule_broken: onSubject('edit_model'),
@@ -196,8 +252,10 @@ const TREATMENTS: Readonly<Record<DoctorFindingCode, TreatmentRule>> = {
   relationship_proof_inconclusive: always('rerun_checkup'),
   metric_dry_run_failed: onSubject('edit_metric'),
   metric_dry_run_inconclusive: always('rerun_checkup'),
-  verified_query_dry_run_failed: onSubject('edit_verified_query'),
+  verified_query_dry_run_failed: verifiedQueryFails,
   verified_query_dry_run_inconclusive: always('rerun_checkup'),
+  query_key_not_unique: ({ subject }) => treatment(option('choose_key', subject.dataset ? { dataset: subject.dataset } : {}), [option('edit_query', subject.dataset ? { dataset: subject.dataset } : {})]),
+  query_key_inconclusive: always('rerun_checkup'),
   examination_incomplete: always('rerun_checkup'),
 };
 
@@ -212,8 +270,14 @@ export function buildTreatment(finding: RawFinding, ctx: TreatmentContext): Trea
  * caller who may read connections: never store, log or export the result.
  */
 export function withGrantRole(treatment: Treatment, connection: GrantConnection): Treatment {
-  const { source, hiddenColumns } = treatment.params;
-  if (treatment.action !== 'grant_read_access' || typeof source !== 'string') return treatment;
+  const { source, hiddenColumns, tables } = treatment.params;
+  if (treatment.action !== 'grant_read_access') return treatment;
+  // #675: the tables a dataset query reads
+  if (Array.isArray(tables) && tables.length > 0) {
+    const statement = buildGrantStatements({ dbType: connection.dbType, grantee: granteeOf(connection), sources: tables });
+    return { ...treatment, params: { ...treatment.params, statement } };
+  }
+  if (typeof source !== 'string') return treatment;
   const statement = buildGrantStatement({
     dbType: connection.dbType,
     grantee: granteeOf(connection),

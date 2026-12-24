@@ -776,7 +776,7 @@ describe('SystemSettingsService', () => {
     const custom = {
       enabled: false,
       schedule: { enabled: false, quickTimeUtc: '07:15', fullWeekday: 3, fullTimeUtc: '03:30' },
-      quick: { timeoutSeconds: 60 },
+      quick: { timeoutSeconds: 60, maxQueryDatasets: 25 },
       full: {
         timeoutSeconds: 1200,
         maxRelationships: 10,
@@ -820,6 +820,17 @@ describe('SystemSettingsService', () => {
         stored({ ...custom, quick: { timeoutSeconds: 1 } }) as any,
       );
       expect((await service.getSettings()).ontologyDoctor).toEqual(DEFAULT_ONTOLOGY_DOCTOR_SETTINGS);
+    });
+
+    it('get fills maxQueryDatasets for a block stored without it (#675)', async () => {
+      mockPrisma.systemSettings.findUnique.mockResolvedValue(
+        stored({ ...custom, quick: { timeoutSeconds: 60 } }) as any,
+      );
+
+      expect((await service.getSettings()).ontologyDoctor).toEqual({
+        ...custom,
+        quick: { timeoutSeconds: 60, maxQueryDatasets: 50 },
+      });
     });
 
     it('patch of one nested key keeps the other stored keys', async () => {

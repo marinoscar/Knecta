@@ -120,6 +120,11 @@ export class ExaminationGate {
     this.options.signal.removeEventListener('abort', this.onRunEnded);
   }
 
+  /** End of the examination, in ms since the epoch: a statement gets no more time than is left until then. */
+  get deadlineAt(): number {
+    return this.options.deadlineAt;
+  }
+
   /** Aborted when the examination has to stop, whatever the reason. */
   get signal(): AbortSignal {
     return this.halt.signal;
@@ -392,9 +397,10 @@ export function knownFailures(findings: readonly RawFinding[]): KnownFailures {
   const relationships = new Set<string>();
   const metrics = new Set<string>();
   const verifiedQueries = new Set<string>();
-  for (const { severity, layer, affects, subject } of findings) {
+  for (const { code, severity, layer, affects, subject } of findings) {
     if (severity !== 'breaking') continue;
-    if (layer === 'warehouse') {
+    // A stored query the rules refuse, one that fails when rows are read, or one whose result lost a column, is as much a known cause (#675)
+    if (layer === 'warehouse' || code === 'query_not_read_only' || code === 'query_dry_run_failed' || code === 'query_column_missing') {
       affects.relationships.forEach((r) => relationships.add(r.key));
       affects.metrics.forEach((r) => metrics.add(r.key));
       affects.verifiedQueries.forEach((r) => verifiedQueries.add(r.key));

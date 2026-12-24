@@ -75,3 +75,14 @@ export function buildGrantStatement({ dbType, grantee, source, hiddenColumns = [
   }
   return `Give the connection's user read access to ${source}.`;
 }
+
+/**
+ * #675: read access to every table the query of a dataset reads, one statement
+ * per table and, in PostgreSQL, one `USAGE` per schema. Table names only: the
+ * query itself is never part of the text.
+ */
+export function buildGrantStatements({ dbType, grantee, sources }: Pick<GrantInput, 'dbType' | 'grantee'> & { sources: readonly string[] }): string {
+  const lines = new Set<string>();
+  for (const source of sources) for (const line of buildGrantStatement({ dbType, grantee, source }).split('\n')) lines.add(line);
+  return [...lines].join('\n');
+}

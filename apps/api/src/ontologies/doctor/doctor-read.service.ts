@@ -249,7 +249,7 @@ function findingView(row: OntologyDoctorFinding, acknowledgements: Acknowledgeme
 type BreakingFindingRow = Pick<OntologyDoctorFinding, 'code' | 'subject' | 'affects' | 'evidence' | 'causedBy'>;
 
 /** The change in the source comes before what it causes. */
-const SOURCE_CHANGES: readonly string[] = ['table_removed', 'column_removed', 'column_type_changed'];
+const SOURCE_CHANGES: readonly string[] = ['table_removed', 'query_table_removed', 'column_removed', 'column_type_changed'];
 
 function causeRank(row: BreakingFindingRow): number {
   const at = SOURCE_CHANGES.indexOf(row.code);
@@ -288,6 +288,8 @@ function breakingSubjects(rows: readonly BreakingFindingRow[]): BreakingSubject[
       add(at < 0 ? { kind: 'metric', name: key } : { kind: 'metric', name: key.slice(at + 2), dataset: key.slice(0, at) });
     };
 
+    // #675: the datasets whose query reads the table or the column that is gone
+    if (Array.isArray(evidence.queryDatasets)) for (const name of new Set(evidence.queryDatasets)) add({ kind: 'dataset', name });
     if (kind === 'table') {
       // One finding per table, also when several datasets read it
       const listed = Array.isArray(evidence.datasets) ? evidence.datasets : [];

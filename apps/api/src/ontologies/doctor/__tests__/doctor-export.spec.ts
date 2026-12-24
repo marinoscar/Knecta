@@ -155,6 +155,8 @@ const ACTIONS: Record<TreatmentAction, true> = {
   edit_field: true,
   edit_metric: true,
   edit_model: true,
+  edit_query: true,
+  choose_key: true,
   regenerate_datasets: true,
   add_tables: true,
   review_relationship: true,
@@ -259,6 +261,9 @@ describe('doctor report allow-list', () => {
       source: 'warehouse.crm.customers',
       statement: PARAMS_SAMPLE.statement,
       hiddenColumns: ['email'],
+      // #675: the dataset whose query reads the tables, and those tables
+      dataset: PARAMS_SAMPLE.dataset,
+      tables: PARAMS_SAMPLE.tables,
     });
     expect(treatment.alternatives).toEqual([{ action: 'rerun_checkup', params: {} }]);
     expect(both([f])).not.toContain('zz_marker');
@@ -643,7 +648,8 @@ describe('a diagnosis of the fixture, exported (OD.12 redaction)', () => {
   const SECRET = 'zzsecret';
   const FULL_AT = new Date('2026-12-19T02:00:00.000Z');
   const FULL_RUN_ID = '33333333-3333-4333-8333-333333333333';
-  const FULL_CODES = CODES.filter((code) => FINDING_CATALOGUE[code].tier === 'full');
+  // The fixture has no dataset from a query: their codes are exported in `query-dataset-export.spec.ts` (#675)
+  const FULL_CODES = CODES.filter((code) => FINDING_CATALOGUE[code].tier === 'full' && !code.startsWith('query_'));
 
   /** The fixture with a planted text in everything a check-up reads and must not repeat. */
   function plantedFixture(vary: (input: DependencyInput) => void): DependencyInput {

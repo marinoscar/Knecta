@@ -10,7 +10,7 @@ import { dailyText, weeklyText } from '../ontologies/doctor/doctorScheduleTime';
 export const DOCTOR_DEFAULTS: OntologyDoctorSystemSettings = {
   enabled: true,
   schedule: { enabled: true, quickTimeUtc: '06:00', fullWeekday: 0, fullTimeUtc: '02:00' },
-  quick: { timeoutSeconds: 120 },
+  quick: { timeoutSeconds: 120, maxQueryDatasets: 50 },
   full: { timeoutSeconds: 900, maxRelationships: 200, maxMetrics: 200, maxVerifiedQueries: 200, concurrency: 2, orphanWarnPercent: 1 },
   retention: { runsPerOntology: 200 },
   renameSuggestion: { enabled: true },
@@ -33,6 +33,7 @@ export interface DoctorLimit {
 /** The numbers in the order the form shows them, with the API's ranges. */
 export const DOCTOR_LIMITS: DoctorLimit[] = [
   { block: 'quick', key: 'timeoutSeconds', label: 'Quick check-up time limit (seconds)', help: 'A check-up that takes longer ends as failed', min: 30, max: 900, integer: true },
+  { block: 'quick', key: 'maxQueryDatasets', label: 'Most datasets from a query checked', help: 'In one check-up; the rest is reported as not checked', min: 1, max: 500, integer: true },
   { block: 'retention', key: 'runsPerOntology', label: 'Check-ups kept per ontology', help: 'Older ones are deleted with their findings', min: 10, max: 5000, integer: true },
   { block: 'full', key: 'timeoutSeconds', label: 'Full examination time limit (seconds)', help: 'An examination that takes longer ends as failed', min: 60, max: 7200, integer: true },
   { block: 'full', key: 'concurrency', label: 'Warehouse checks at once', help: 'More is faster and loads the warehouse more', min: 1, max: 8, integer: true },

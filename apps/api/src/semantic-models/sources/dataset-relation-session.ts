@@ -121,6 +121,12 @@ export interface RelationSession {
   query(sql: string, maxRows: number): Promise<QueryResult>;
   /** The columns of the dataset by a run of zero rows; `unknown` types where the engine tells none. */
   columns(): Promise<QueryColumn[]>;
+  /**
+   * Reads at most `maxRows` rows of the dataset and tells only how many there were: the rows are
+   * dropped here and never returned. The engine has to work out every field of those rows, so an
+   * error that only rows raise (a division by zero, a value that does not cast) rejects.
+   */
+  sampleRows(maxRows: number): Promise<number>;
   /** True when the engine itself refuses a write in this session. */
   readOnlySession: boolean;
 }
@@ -133,12 +139,20 @@ export interface RelationSession {
 export async function withDatasetRelation<T>(
   discovery: RelationDiscovery,
   prepared: PreparedRelation,
-  options: { statementTimeoutMs: number },
+  options: {
+    statementTimeoutMs: number;
+    /**
+     * Called once the session is open. A caller that has not been called when this rejects knows the
+     * session never opened, which says nothing about the query (`relationFailureCode(error, true)`).
+     */
+    onOpened?: () => void;
+  },
   work: (session: RelationSession) => Promise<T>,
 ): Promise<T> {
   const { dataset, dialect, sources, source } = prepared;
   const session = await discovery.openReadOnlySession(source.connectionId, prepared.database, { statementTimeoutMs: options.statementTimeoutMs });
   try {
+    options.onOpened?.();
     const relation = (alias = RELATION_ALIAS) => datasetRelationSql(dataset, dialect, alias, sources);
     const checked = (sql: string): string => {
       validateReadOnly(sql, { dialect });
@@ -149,6 +163,10 @@ export async function withDatasetRelation<T>(
       relation,
       readOnlySession: session.readOnlySession === true,
       query: (sql, maxRows) => session.query(checked(sql), maxRows),
+      sampleRows: async (maxRows) => {
+        const limit = Math.max(1, Math.floor(maxRows));
+        return (await session.query(checked(`SELECT * FROM ${relation()} LIMIT ${limit}`), limit)).rowCount;
+      },
       columns: async () => {
         const sql = checked(`SELECT * FROM ${relation()} LIMIT 0`);
         if (session.describe) return session.describe(sql);
@@ -166,7 +184,8 @@ export async function withDatasetRelation<T>(
  * (`query_column_missing`, `query_table_missing` where the engine says so),
  * `query_not_read_only` when a validator or the read-only session refuses a
  * write, otherwise why it could not run (`timeout`, `permission_denied`,
- * `not_supported`, `connection_unavailable`).
+ * `not_supported`, `connection_unavailable`). With `opening`, the session never
+ * opened: no statement was judged, so the code is never one of the query's.
  */
 export function relationFailureCode(error: unknown, opening = false): string {
   const failure = opening ? classifyThrownDryRunError(error) : classifyWarehouseError(error);

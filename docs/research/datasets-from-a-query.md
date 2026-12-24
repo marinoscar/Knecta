@@ -325,7 +325,7 @@ Built.
 
 A step that cannot run is `inconclusive`. A refused query is 200 `valid: false` with a problem at `/source` and opens no connection; a missing primary key is 200 `valid: false` with a problem at `/primary_key`. A field of a query dataset is checked against the query result.
 
-**Proofs and dry runs (built, #673).** Both read a query dataset through its query (section 14.1). A query over several sources stays `inconclusive` with `QUERY_DATASET_NOT_SUPPORTED_YET` until #676, and so does a caller that passes no sources (the Ontology Doctor, until #675).
+**Proofs and dry runs (built, #673).** Both read a query dataset through its query (section 14.1). A query over several sources stays `inconclusive` with `QUERY_DATASET_NOT_SUPPORTED_YET` until #676, and so does a caller that passes no sources. The Ontology Doctor passes them since #675.
 
 **Remap.** `POST elements/:elementId/remap` on a field of a query dataset takes a column of the query result (`field-remap.service.ts`). 503 `CATALOG_UNAVAILABLE` when the result columns cannot be read.
 
@@ -493,7 +493,7 @@ The web (#672) states under the input what AI sees. A draft marks "Drafted by AI
 
 ### 14.1 Readers (#673)
 
-**Built.** Only the Ontology Doctor (#675) and a query over several sources (#676) still answer `QUERY_DATASET_NOT_SUPPORTED_YET`. Before anything connects, every reader checks the stored query against the read-only rules again. The detail is in [SEMANTIC-MODELS.md](../specs/SEMANTIC-MODELS.md#reading-a-query-dataset-673).
+**Built.** Since #675 the Ontology Doctor reads query datasets too. A query over several sources (#676) still answers `QUERY_DATASET_NOT_SUPPORTED_YET`. Before anything connects, every reader checks the stored query against the read-only rules again. The detail is in [SEMANTIC-MODELS.md](../specs/SEMANTIC-MODELS.md#reading-a-query-dataset-673).
 
 | Reader | With a query dataset, as built |
 |---|---|
@@ -569,6 +569,10 @@ Add to `FINDING_CATALOGUE` (`doctor.types.ts`), `finding-text.ts`, the web's `fi
 - **Limits:** `ontologyDoctor.quick.maxQueryDatasets` and `ontologyDoctor.full.concurrency`. Datasets over the limit give `examination_incomplete`, which quick check-ups can now raise too.
 - **Full tier:** the key proof; its two codes are carried into quick check-ups.
 - Schedule, triggers, alerts, export (`doctor-export.ts` allow-list and `docs/specs/schemas/doctor-report-v1.schema.json`, additions only) and CLI work as for other codes. No finding, log, audit row or export holds query text, a row or a value; database messages become codes.
+
+### 15.3 As built (#675, 2026-12-24)
+
+Sections 15.1 and 15.2 are the plan. The behaviour as built is in [ONTOLOGY-DOCTOR.md](../specs/ONTOLOGY-DOCTOR.md#query-datasets). The ten codes and the two treatment actions are as planned. The quick check-up runs each query once with zero rows, within the check-up's own time; the full examination reads at most 1000 rows of each, proves the key, and proves and dry-runs the relationships and metrics over a query dataset. A finding about a dataset as a whole is one per dataset (not one per table), with a cause in its subject that is part of its identity. Where it differs, see points 130 and later in section 21.
 
 ## 16. Several sources (#676)
 
@@ -731,7 +735,7 @@ Where this section and an earlier point differ, this section says what was built
 85. **The key statements quote with `"`** (PostgreSQL, Snowflake and DuckDB), over the result's own column names, and each ends with `LIMIT 1`.
 86. **Not exercised:** Snowflake and DuckDB. Relationship proofs and the other readers over a query dataset are built by #673 (point 95).
 87. **A `PUT` that runs the zero-row run counts as a query test** (20 per user per minute, 429 `RATE_LIMITED`), dry run included. A replace that keeps the query is not counted.
-88. **A proof or metric dry run over a query dataset sent nothing to the warehouse** until #673, with `QUERY_DATASET_NOT_SUPPORTED_YET`. Since #673 both read the query (point 95). The reason remains for the Doctor's full examination (until #675) and a query over several sources (until #676).
+88. **A proof or metric dry run over a query dataset sent nothing to the warehouse** until #673, with `QUERY_DATASET_NOT_SUPPORTED_YET`. Since #673 both read the query (point 95). The reason remains for a query over several sources (until #676).
 89. **The Doctor export leaves that reason out for now** (the allow-list in `doctor-export.ts`), and the finding sentences have no entry for it.
 90. **Fixed by #673: a doubled quote inside a quoted name** (`AS "a""b"`) is now parsed correctly (point 105).
 91. **The guards read the model's sources since #673.** A caller that passes none (the Doctor) is still answered `QUERY_DATASET_NOT_SUPPORTED_YET`.
@@ -802,3 +806,26 @@ Not changed, and open:
     - Snowflake errors have no position;
     - no answer benchmark was run: no model key was provided.
 129. **Open, pre-existing:** a model without a query dataset has no such check, so agent SQL there can read any table the warehouse login can read. To be tracked in its own issue.
+
+### Found while building #675 (2026-12-24)
+
+Where this section and an earlier point differ, this section says what was built.
+
+130. **The time limit of a statement over a dataset query is a 30 second constant** in the Doctor (`QUERY_DRY_RUN_TIMEOUT_MS`), not `testTimeoutSeconds` or a new setting. It also limits the key proof.
+131. **`ontologies/field-dependents.ts` has no table to query dataset link**, unlike section 15.2. Only `dependency-index.ts` has it.
+132. **A verified query that names a query dataset is dry-run with the wrapping of #674** in a full examination. It is `verified_query_dry_run_failed` (breaking) when the database refuses it, when the dataset's query fails (`query_dataset_fails`, naming the dataset, folded under the dataset's own finding when there is one) and when it can no longer be validated as written (`table_not_a_dataset`, `statement_not_read`, `dataset_reference_not_supported`, `dataset_name_redefined`; nothing sent). It stays `inconclusive` and unsent over a dataset whose query reads several connections (`query_dataset_not_supported_yet`), is on another connection, or no longer passes the read-only rules. A quick check-up cannot compare such a query with the catalog (`queries_not_compared`).
+133. **A finding stores its reason in lower case** (`query_dataset_not_supported_yet`, `query_not_read_only`, `query_dataset_fails`, `table_not_a_dataset`), and the export holds them.
+134. **`dataset_without_table` is no longer raised for a query dataset.**
+135. **A function that writes is found only by the full examination** (`query_not_read_only`, `write_refused`). Quick check-ups keep that finding while the model is the same.
+136. **A zero-row run does not find a failure that needs rows.**
+
+### Found in the review of #675 (2026-12-24)
+
+Four defects were found and fixed. Where these points and an earlier one differ, these say what was built.
+
+137. **An acknowledged finding hid a second breakage.** The identity was the code and the dataset. It now also holds the cause (the set of missing tables, the reason and engine code, the rule codes, or the key reason and fields), so a new breakage is a new finding and alerts. There is one `query_table_removed` finding per dataset, not per table: a changed set of tables is a new finding, also when one of two tables comes back. Other codes keep their fingerprints.
+138. **A failing query was folded under any removed column of a table it reads.** It now folds only when the run fails for a missing column and the parsed query names that column of that table. An engine with no "undefined column" code never folds under a column.
+139. **One hanging query could fail the whole check-up.** A statement now gets at most 30 seconds and never more than the check-up has left. What cannot run is `inconclusive` (`time_limit` or `timeout`) and the run completes. A session that does not open is `connection_unavailable`, not a fault of the query.
+140. **An error that only rows raise passed both tiers.** The full examination now reads a sample of at most 1000 rows of each query dataset, also one with no primary key, and keeps none. A failure is `query_dry_run_failed` with `fails_on_rows`, kept by later quick check-ups while the model is the same. This replaces point 136 for the full examination.
+141. **Still not caught:** an error in rows beyond the sample; any such error in a quick check-up; a verified query that reads a query dataset (not run yet, `inconclusive`); a lost permission is `inconclusive`, so the source changes guard does not refuse, as for a table dataset; and a finding of the full examination is not kept after the model changes.
+

@@ -504,6 +504,16 @@ const CODE_SENTENCES: Record<string, string> = {
   metric_dry_run_inconclusive: 'The dry run did not finish or was not possible, so the metric is not reported as healthy.',
   verified_query_dry_run_failed: 'The query does not run on the warehouse, so it cannot be used as an example until it is corrected.',
   verified_query_dry_run_inconclusive: 'The dry run did not finish or was not possible, so the query is not reported as healthy.',
+  query_table_removed: 'The query of the dataset reads a table that the warehouse no longer has, so nothing that uses the dataset can be answered.',
+  query_dry_run_failed: 'The query of the dataset no longer runs on the warehouse, or fails once it reads rows, so what uses the dataset cannot be answered.',
+  query_dry_run_inconclusive: 'The query of the dataset could not be run, so the dataset is not reported as healthy.',
+  query_not_read_only: 'The query of the dataset is not read-only. Knecta does not run it, so nothing that uses the dataset can be answered.',
+  query_unreadable: 'Knecta could not tell what the query of the dataset does, so it was not run and the dataset is not reported as healthy.',
+  query_column_missing: 'The model uses a column that the result of the dataset query no longer has.',
+  query_column_type_changed: 'A column of the dataset query changed its type.',
+  query_new_column: 'The query of the dataset returns columns the model does not use. Nothing is broken.',
+  query_key_not_unique: 'The primary key of the dataset repeats or has empty values in the result of its query, so joins to it can repeat or lose rows.',
+  query_key_inconclusive: 'The primary key of the dataset could not be checked, so it is not reported as unique.',
   examination_incomplete: 'The examination did not cover everything. What was not checked is not reported as healthy.',
 };
 
@@ -531,7 +541,10 @@ export const SAME_RESULT: Readonly<Record<string, readonly string[]>> = {
     'source_ambiguous',
     'dry_run_skipped',
     'unsupported_engine',
+    'query_dataset_not_supported_yet',
   ],
+  query_dry_run_inconclusive: ['query_dataset_not_supported_yet', 'unsupported_engine', 'not_supported'],
+  query_key_inconclusive: ['no_primary_key'],
   examination_incomplete: ['over_limit'],
 };
 
