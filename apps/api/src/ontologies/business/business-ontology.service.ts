@@ -57,6 +57,9 @@ import {
 
 type Origin = 'seeded' | 'user' | 'import';
 
+/** Lets the caller refuse a write in its own transaction, once the ontology is locked: what it throws rolls everything back. */
+export type ConfirmWrite = (tx: Prisma.TransactionClient) => Promise<void>;
+
 /** The state a write produces, before validation. */
 interface Mutation {
   ontology: OntologyDocument;
@@ -82,6 +85,8 @@ interface WriteOptions {
   semanticModel?: unknown;
   /** The `version` of the ontology document a person gave (import), which the mutation drops. */
   givenVersion?: { version: unknown };
+  /** Last in the transaction, with the ontology locked. */
+  confirm?: ConfirmWrite;
 }
 
 /** A layer as a write left it, for the answer to that write. */
@@ -487,13 +492,14 @@ export class BusinessOntologyService {
     },
     mode: 'replace' | 'add_missing' | 'map_unmapped',
     userId: string | null,
-    { expectedLayerVersion = 0 }: { expectedLayerVersion?: number } = {},
+    { expectedLayerVersion = 0, confirm }: { expectedLayerVersion?: number; confirm?: ConfirmWrite } = {},
   ): Promise<WriteResult> {
     const options: WriteOptions = {
       userId,
       origin: 'seeded',
       reviewStatus: 'draft',
       semanticModel: documents.semanticModel,
+      confirm,
       // Replaces only the layer the caller read: a concept someone wrote since then stays (409).
       ...(mode === 'replace' ? { expectedLayerVersion } : {}),
     };
@@ -852,6 +858,7 @@ export class BusinessOntologyService {
           const nextVersion = await this.apply(tx, ontologyId, layer, m, diff, options);
           // Last, so a long write does not hold up a build or a deletion: it commits before the deletion claims the ontology, or not at all
           await lockUnlessDeleting(tx, ontologyId);
+          await options.confirm?.(tx);
           return { dryRun: false, diff, problems: annotated, valid, layerVersion: nextVersion };
         }, TX_OPTIONS);
       } catch (error) {

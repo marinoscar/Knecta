@@ -903,6 +903,10 @@ model OntologyBuild {
   startedAt       DateTime            @default(now()) @map("started_at") @db.Timestamptz
   finishedAt      DateTime?           @map("finished_at") @db.Timestamptz
   updatedAt       DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  // Sign of life of the process that runs the build (#772)
+  heartbeatAt     DateTime            @default(now()) @map("heartbeat_at") @db.Timestamptz
+  // The worker that holds the build; a running row without a token is abandoned (#772)
+  claimToken      String?             @map("claim_token") @db.Uuid
 
   // Relations
   ontology      Ontology @relation("OntologyBuild", fields: [ontologyId], references: [id], onDelete: Cascade)

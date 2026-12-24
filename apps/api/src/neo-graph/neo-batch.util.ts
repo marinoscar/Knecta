@@ -3,7 +3,7 @@
  * the memory of all transactions together (70% of its heap), so a write that
  * grows with the ontology is split into transactions of a bounded size.
  */
-import neo4j from 'neo4j-driver';
+import neo4j, { type ManagedTransaction } from 'neo4j-driver';
 import { yieldToEventLoop } from '../common/utils/yield-to-event-loop';
 import type { NeoGraphService } from './neo-graph.service';
 
@@ -56,12 +56,29 @@ export async function* batchesOf<T>(
   if (batch.length > 0) yield batch;
 }
 
-/** What a caller does around the batches of a deletion. */
+/** What a caller does around the batches of a write or a deletion. */
 export interface BatchHooks {
-  /** Awaited before every batch; what it throws ends the deletion. */
+  /** Awaited before every batch; what it throws ends the work. */
   beforeBatch?: () => Promise<void>;
+  /**
+   * Awaited first in every write transaction, and again when the driver repeats
+   * one. What it throws rolls the transaction back; a `WriteRefusedError` ends the work.
+   */
+  inWrite?: (tx: Pick<ManagedTransaction, 'run'>) => Promise<void>;
   /** The nodes the last batch deleted, after it committed. */
   onProgress?: (deleted: number) => void;
+}
+
+/** A write transaction that starts with the caller's `inWrite`. */
+export function writeWith<T>(
+  neoGraph: Pick<NeoGraphService, 'writeTransaction'>,
+  inWrite: BatchHooks['inWrite'],
+  work: (tx: ManagedTransaction) => Promise<T>,
+): Promise<T> {
+  return neoGraph.writeTransaction(async (tx) => {
+    await inWrite?.(tx);
+    return work(tx);
+  });
 }
 
 /**
@@ -78,7 +95,7 @@ export async function deleteInBatches(
   let total = 0;
   for (;;) {
     await hooks.beforeBatch?.();
-    const deleted = await neoGraph.writeTransaction(async (tx) => {
+    const deleted = await writeWith(neoGraph, hooks.inWrite, async (tx) => {
       const result = await tx.run(cypher, { ontologyId, limit: neo4j.int(NEO_BATCH_ROWS) });
       return toCount(result?.records?.[0]?.get('deleted'));
     });

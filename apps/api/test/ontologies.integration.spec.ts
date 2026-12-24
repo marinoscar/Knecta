@@ -51,6 +51,8 @@ describe('Ontologies (Integration)', () => {
   beforeEach(async () => {
     resetPrismaMock();
     setupBaseMocks();
+    // Every build holds its claim (#772)
+    context.prismaMock.ontologyBuild.updateMany.mockResolvedValue({ count: 1 });
   });
 
   // ==========================================================================
@@ -473,6 +475,7 @@ describe('Ontologies (Integration)', () => {
         relationshipCount: null,
       } as any);
 
+      context.prismaMock.ontology.findUnique.mockResolvedValue({ status: 'creating' } as any);
       // Update call returns with status 'ready' and counts
       context.prismaMock.ontology.update.mockResolvedValue(
         ontologyWithModel as any,
@@ -510,7 +513,7 @@ describe('Ontologies (Integration)', () => {
       await waitForBuild(context);
       expect(context.prismaMock.ontology.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { id: mockOntology.id, status: { not: 'deleting' } },
+          where: { id: mockOntology.id },
           data: expect.objectContaining({ status: 'ready', nodeCount: 25, relationshipCount: 30 }),
         }),
       );
@@ -552,6 +555,7 @@ describe('Ontologies (Integration)', () => {
           model: { semantic_model: [{ name: 'Test', datasets: [], relationships: [] }] },
         }),
       );
+      context.prismaMock.ontology.findUnique.mockResolvedValue({ status: 'creating' } as any);
       context.prismaMock.ontology.create.mockResolvedValue(row as any);
       context.prismaMock.ontology.update.mockResolvedValue({ ...row, status: 'ready' } as any);
       context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
@@ -617,6 +621,7 @@ describe('Ontologies (Integration)', () => {
         errorMessage: null,
       } as any);
 
+      context.prismaMock.ontology.findUnique.mockResolvedValue({ status: 'creating' } as any);
       // Update call returns with status 'failed'
       context.prismaMock.ontology.update.mockResolvedValue(mockOntology as any);
 
@@ -648,7 +653,7 @@ describe('Ontologies (Integration)', () => {
       await waitForBuild(context);
       expect(context.prismaMock.ontology.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { id: mockOntology.id, status: { not: 'deleting' } },
+          where: { id: mockOntology.id },
           data: { status: 'failed', errorMessage: 'Neo4j connection failed' },
         }),
       );
@@ -831,7 +836,7 @@ describe('Ontologies (Integration)', () => {
         where: { id: ontologyId },
         data: { status: 'creating', errorMessage: null },
       });
-      expect(neo().deleteGraph).toHaveBeenCalledWith(ontologyId);
+      expect(neo().deleteGraph).toHaveBeenCalledWith(ontologyId, { beforeBatch: expect.any(Function), inWrite: expect.any(Function) });
       expect(neo().loadGraph).toHaveBeenCalledWith(ontologyId, readyModel().model, expect.objectContaining({ sources: [] }));
       expect(neo().deleteGraph.mock.invocationCallOrder[0]).toBeLessThan(
         neo().loadGraph.mock.invocationCallOrder[0],

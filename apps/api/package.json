@@ -6,7 +6,7 @@
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
-    "start:prod": "node dist/main",
+    "start:prod": "exec node dist/main",
     "typecheck": "tsc --noEmit",
     "lint": "echo 'No linter configured'",
     "test": "jest --config ./test/jest.config.js --testPathIgnorePatterns='e2e'",

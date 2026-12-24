@@ -11,8 +11,8 @@ import { deleteInBatches, toCount } from '../../neo-graph/neo-batch.util';
 import type { NeoGraphService } from '../../neo-graph/neo-graph.service';
 import type { PrismaService } from '../../prisma/prisma.service';
 
-/** Every label the product writes. A node with any other label is never touched. */
-export const GRAPH_LABELS = ['Field', 'Metric', 'Dataset', 'OntologyMeta', 'ConceptRelationship', 'Concept'] as const;
+/** Every label the product writes, the fence of its builds (#772) included. A node with any other label is never touched. */
+export const GRAPH_LABELS = ['OntologyBuildFence', 'Field', 'Metric', 'Dataset', 'OntologyMeta', 'ConceptRelationship', 'Concept'] as const;
 export type GraphLabel = (typeof GRAPH_LABELS)[number];
 
 export type LabelCounts = Partial<Record<GraphLabel, number>>;

@@ -9,6 +9,7 @@ import {
   CONCEPT_RELATIONSHIP_EMBEDDING_INDEX,
   PROJECTION_CYPHER,
 } from './business-projection.service';
+import { WriteRefusedError } from '../../common/utils/write-refused-error';
 import { affectedConcepts } from './business-projection-plan';
 import type { BusinessLayer } from './business-ontology-read.service';
 import type { MappingDocument, OntologyDocument } from './business.types';
@@ -114,6 +115,52 @@ const embeddingWrites = (writes: Run[][]) => writes.filter(isEmbeddingWrite);
 const rowsOf = (runs: Run[], cypher: string) => runs.find((r) => r.cypher === cypher)?.params.rows ?? [];
 
 describe('BusinessProjectionService', () => {
+  it('a refusal before the main write, or before the vectors, ends the refresh and leaves it stale (#772)', async () => {
+    for (const allowed of [0, 1]) {
+      const { service, neo, prisma } = setup({ layer: layerOf('people') });
+      const refusal = new Error('not yours');
+      let left = allowed;
+      const beforeBatch = async () => {
+        if (left-- <= 0) throw refusal;
+      };
+      await expect(service.refresh('ont-1', undefined, { beforeBatch })).rejects.toBe(refusal);
+      expect(neo.writes).toHaveLength(1 + allowed); // the indexes, and the main write
+      expect(embeddingWrites(neo.writes)).toHaveLength(0);
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1); // marked stale, never cleared
+    }
+  });
+
+  it('asks `inWrite` first in the main write and in each batch of vectors; a refusal ends the refresh and leaves it stale (#772)', async () => {
+    const check = async (tx: any) => void (await tx.run('CHECK'));
+    const all = setup({ layer: layerOf('people') });
+    await all.service.refresh('ont-1', undefined, { inWrite: check });
+    expect(all.neo.writes.slice(1).map((w) => w[0].cypher)).toEqual(['CHECK', 'CHECK']);
+
+    for (const allowed of [0, 1]) {
+      const { service, neo, prisma } = setup({ layer: layerOf('people') });
+      const refusal = new WriteRefusedError('not yours');
+      let left = allowed;
+      const inWrite = async () => {
+        if (left-- <= 0) throw refusal;
+      };
+      await expect(service.refresh('ont-1', undefined, { inWrite })).rejects.toBe(refusal);
+      expect(neo.writes).toHaveLength(1 + allowed);
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('does not clear the stale mark once the build is another one\'s (#772)', async () => {
+    const { service, neo, prisma } = setup({ layer: layerOf('people') });
+    const refusal = new WriteRefusedError('not yours');
+    let left = 2; // the main write and the one batch of vectors
+    const beforeBatch = async () => {
+      if (left-- <= 0) throw refusal;
+    };
+    await expect(service.refresh('ont-1', undefined, { beforeBatch })).rejects.toBe(refusal);
+    expect(embeddingWrites(neo.writes)).toHaveLength(1);
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+  });
+
   it('full refresh writes every node and edge of the example, in one transaction', async () => {
     const { service, neo, neoVector } = setup({ layer: layerOf('people') });
     const result = await service.refresh(ONTOLOGY_ID);

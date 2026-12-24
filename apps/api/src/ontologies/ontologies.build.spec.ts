@@ -7,6 +7,8 @@ import { OntologiesService } from './ontologies.service';
 import { NeoOntologyService } from './neo-ontology.service';
 import { setDatasetQuery } from '../semantic-models/sources/dataset-source';
 import { fakeGraphStore } from '../../test/helpers/neo-graph-load.fake';
+import { GraphBusyTimeoutError } from './build/graph-fence';
+import { fakeGraphFence } from '../../test/helpers/graph-fence';
 
 const ID = 'ont-1';
 const USER = 'user-1';
@@ -18,57 +20,74 @@ const neoError = (code: string) => Object.assign(new Error(SECRET), { code });
 
 type Seen = { ontology: string; build: BuildStatus; steps: BuildStep[] };
 
-/** The two tables behind one Prisma, with a transaction that writes both or neither. */
+/** The two tables behind one Prisma, with transactions that write both or neither. */
 function setup() {
   const row: any = {};
   const buildRow: any = {};
   /** What a reader sees after each committed write. */
   const seen: Seen[] = [];
-  const commit = () => seen.push({ ontology: row.status, build: buildRow.status, steps: buildRow.steps ?? [] });
-  /** Like a PrismaPromise: runs when awaited, or inside $transaction. */
-  const lazy = (work: () => any, single = true) => ({
-    run: work,
-    then: (ok: any, no: any) =>
-      Promise.resolve()
-        .then(work)
-        .then((r) => (single && commit(), r))
-        .then(ok, no),
-  });
+  const db = { inTransaction: false, gone: false };
+  const commit = () => {
+    if (!db.inTransaction) seen.push({ ontology: row.status, build: buildRow.status, steps: buildRow.steps ?? [] });
+  };
+  /** Called with the data of every write to the build row; what it returns fails the write. */
   const failBuildWrite = jest.fn<Error | undefined, [any]>(() => undefined);
+  const matches = (stored: any, where: any) =>
+    ['status', 'claimToken'].every((key) => where[key] === undefined || where[key] === stored[key]);
+  const writeBuild = (data: any) => {
+    const error = failBuildWrite(data);
+    if (error) throw error;
+    Object.assign(buildRow, JSON.parse(JSON.stringify(data)));
+    commit();
+  };
   const prisma: any = {
     ontology: {
-      create: jest.fn(async ({ data }: any) => ({ ...Object.assign(row, { id: ID, nodeCount: 0 }, data) })),
-      findUnique: jest.fn(async () => ({ ...row, build: buildRow.status ? { ...buildRow } : null })),
-      update: jest.fn(({ data }: any) => lazy(() => ({ ...Object.assign(row, data) }))),
-      updateMany: jest.fn(async ({ data }: any) => (Object.assign(row, data), { count: 1 })),
+      create: jest.fn(async ({ data: { build, ...data } }: any) => {
+        Object.assign(row, { id: ID, nodeCount: 0 }, data);
+        writeBuild(build.create);
+        return { ...row };
+      }),
+      findUnique: jest.fn(async () => (db.gone ? null : { ...row, build: buildRow.status ? { ...buildRow } : null })),
+      update: jest.fn(async ({ data }: any) => (Object.assign(row, data), commit(), { ...row })),
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        if (!matches(row, where)) return { count: 0 };
+        Object.assign(row, data);
+        return { count: 1 };
+      }),
     },
     ontologyBuild: {
-      upsert: jest.fn(({ update }: any) =>
-        lazy(() => {
-          const error = failBuildWrite(update);
-          if (error) throw error;
-          Object.assign(buildRow, JSON.parse(JSON.stringify(update)));
-        }),
-      ),
+      upsert: jest.fn(async ({ update }: any) => writeBuild(update)),
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        if (db.gone || !matches(buildRow, where)) return { count: 0 };
+        writeBuild(data);
+        return { count: 1 };
+      }),
     },
     semanticModel: { findUnique: jest.fn().mockResolvedValue({ id: 'sm-1', status: 'ready', model }) },
     auditEvent: { create: jest.fn().mockResolvedValue({}) },
     $executeRaw: jest.fn(async () => []),
-    $transaction: jest.fn(async (statements: any): Promise<any> => {
-      if (typeof statements === 'function') return statements(prisma);
+    $transaction: jest.fn(async (work: any): Promise<any> => {
       const before = [{ ...row }, { ...buildRow }];
+      db.inTransaction = true;
       try {
-        const results = statements.map((s: any) => s.run());
-        commit();
-        return results;
+        return await work(prisma);
       } catch (error) {
         Object.assign(row, before[0]);
         Object.assign(buildRow, before[1]);
         throw error;
+      } finally {
+        db.inTransaction = false;
+        commit();
       }
     }),
   };
+  /** Another process ended the build, or took it: its token is gone. */
+  const takeAway = (status = 'failed') => {
+    Object.assign(buildRow, { status: 'failed', claimToken: null });
+    row.status = status;
+  };
   const neo = {
+    fence: fakeGraphFence(),
     deleteGraph: jest.fn().mockResolvedValue(undefined),
     loadGraph: jest.fn(async (_id: string, _model: any, o: any) => {
       o.onProgress(10, 30);
@@ -128,7 +147,7 @@ function setup() {
   };
   const audit = () => prisma.auditEvent.create.mock.calls.map((c: any) => c[0].data);
   const states = () => buildRow.steps.map((s: BuildStep) => s.state);
-  return { prisma, row, buildRow, seen, neo, seeder, projection, verifiedQueries, grounding, joinPaths, valueIndex, events, stored, idle, create, rebuild, audit, states, failBuildWrite, service };
+  return { prisma, db, row, buildRow, takeAway, seen, neo, seeder, projection, verifiedQueries, grounding, joinPaths, valueIndex, events, stored, idle, create, rebuild, audit, states, failBuildWrite, service };
 }
 
 describe('OntologiesService: the steps of a build', () => {
@@ -247,7 +266,7 @@ describe('OntologiesService: the steps of a build', () => {
       expect(t.events.emit).toHaveBeenCalledTimes(ready && kind === 'rebuild' ? 1 : 0);
 
       // No description or provider message in the build, the logs or the audit.
-      const written = JSON.stringify([t.prisma.ontologyBuild.upsert.mock.calls, t.audit(), logs.map((l) => l.mock.calls.map((c) => c.map((x: any) => x?.message ?? x)))]);
+      const written = JSON.stringify([t.failBuildWrite.mock.calls, t.audit(), logs.map((l) => l.mock.calls.map((c) => c.map((x: any) => x?.message ?? x)))]);
       expect(written).not.toContain(SECRET);
     });
   });
@@ -275,7 +294,8 @@ describe('OntologiesService: the steps of a build', () => {
 
   it('progress that cannot be written does not fail the build; the status is then written alone', async () => {
     const t = setup();
-    t.failBuildWrite.mockReturnValue(new Error(SECRET));
+    // The row of the claim is there; its progress and its end are never written
+    t.failBuildWrite.mockImplementation((data) => (data.kind && t.buildRow.kind ? new Error(SECRET) : undefined));
     await expect(t.create()).resolves.toMatchObject({ status: 'ready', build: { status: 'completed' } });
     expect(t.row.status).toBe('ready');
     expect(JSON.stringify(logs.map((l) => l.mock.calls))).not.toContain(SECRET);
@@ -540,6 +560,190 @@ describe('OntologiesService: the steps of a build', () => {
       t.prisma.semanticModel.findUnique.mockResolvedValue({ id: 'sm-1', status: 'draft', model });
       await expect(t.service.retryBuild(ID, USER)).rejects.toMatchObject({ status: 400 });
     });
+  });
+});
+
+describe('OntologiesService: a build that lost its claim (#772)', () => {
+  type Setup = ReturnType<typeof setup>;
+  const LOST = 'no longer holds it';
+  let warn: jest.SpyInstance;
+  let error: jest.SpyInstance;
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  /** Takes the build away in the middle of what `mock` does, then lets it go on to its next batch. */
+  const during = (t: Setup, mock: jest.Mock, status?: string, hooksAt = 2) =>
+    mock.mockImplementation(async (...args: any[]) => {
+      t.takeAway(status);
+      await args[hooksAt]?.beforeBatch?.();
+    });
+
+  const places: Array<[string, (t: Setup, status?: string) => void]> = [
+    ['a deletion batch of the old graph', (t, status) => during(t, t.neo.deleteGraph, status, 1)],
+    ['a graph batch', (t, status) => during(t, t.neo.loadGraph, status)],
+    ['a batch of graph vectors', (t, status) => during(t, t.neo.embedGraph as any, status)],
+    ['the check of the concepts', (t, status) =>
+      t.seeder.afterRebuild.mockImplementation(async () => (t.takeAway(status), { checked: true, concepts: 1, mappings: 0, gaps: [] }))],
+    ['a batch of the projection', (t, status) => during(t, t.projection.refresh as any, status)],
+    ['the end of the projection', (t, status) => t.projection.refresh.mockImplementation(async () => (t.takeAway(status), null))],
+    ['the verified queries', (t, status) =>
+      (t.verifiedQueries.revalidateForOntology as jest.Mock).mockImplementation(async (_id: string, _user: string, stillWanted: () => Promise<boolean>) => {
+        t.takeAway(status);
+        expect(await stillWanted()).toBe(false);
+        return { checked: 0, disabled: [] };
+      })],
+  ];
+
+  it.each(places)('during %s: it stops, writes nothing more and says so once', async (_name, lose) => {
+    const t = setup();
+    t.stored('ready');
+    lose(t);
+    const taken = jest.fn();
+    const takeAway = t.takeAway;
+    t.takeAway = (status) => (takeAway(status), t.failBuildWrite.mockClear(), taken({ ...t.row }, { ...t.buildRow }));
+
+    await expect(t.service.rebuild(ID, USER)).rejects.toThrow(LOST);
+
+    expect(taken).toHaveBeenCalledTimes(1);
+    expect([t.row, t.buildRow]).toEqual(taken.mock.calls[0]);
+    expect(t.failBuildWrite).not.toHaveBeenCalled();
+    expect(t.audit()).toEqual([]);
+    expect(t.valueIndex.scheduleRefresh).not.toHaveBeenCalled();
+    expect(t.events.emit).not.toHaveBeenCalled();
+    expect(warn.mock.calls).toEqual([[expect.stringContaining(LOST)]]);
+    expect(error).not.toHaveBeenCalled();
+    // The ontology is still there: the graph may be a newer build's
+    expect(t.neo.deleteGraph).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(places)('during %s, by a deletion: it removes the graph it wrote', async (_name, lose) => {
+    const t = setup();
+    t.stored('ready');
+    lose(t, 'deleting');
+    await expect(t.service.rebuild(ID, USER)).rejects.toThrow(LOST);
+    expect(t.neo.deleteGraph.mock.calls.at(-1)).toEqual([ID]);
+    expect(t.neo.deleteGraph).toHaveBeenCalledTimes(2);
+    expect(t.row.status).toBe('deleting');
+  });
+
+  it.each([
+    ['create', (t: Setup) => t.create()],
+    ['rebuild', (t: Setup) => t.rebuild()],
+  ] as const)('%s: takes the fence with its claim token before the first write, and gives the check to everything that writes', async (_kind, run) => {
+    const t = setup();
+    await run(t);
+    const { claimToken } = t.buildRow;
+    expect(t.neo.fence.take.mock.calls.map((c) => c.slice(0, 2))).toEqual(t.neo.fence.take.mock.calls.map(() => [ID, claimToken]));
+    const [taken] = t.neo.fence.take.mock.invocationCallOrder;
+    for (const write of [t.neo.deleteGraph, t.neo.loadGraph]) {
+      for (const order of write.mock.invocationCallOrder) expect(taken).toBeLessThan(order);
+    }
+    const hooks = [t.neo.loadGraph.mock.calls[0][2], t.neo.embedGraph.mock.calls[0][2], t.projection.refresh.mock.calls[0][2]];
+    const tx = {} as any;
+    for (const { inWrite } of hooks) await inWrite(tx);
+    expect(t.neo.fence.check.mock.calls).toEqual(hooks.map(() => [tx, ID, claimToken]));
+  });
+
+  it('an earlier write that stays open fails the build as a timeout, which a retry repairs', async () => {
+    const t = setup();
+    t.stored('ready');
+    t.neo.fence.take.mockRejectedValueOnce(new GraphBusyTimeoutError(new Error(SECRET)));
+    await t.service.rebuild(ID, USER);
+    expect(t.row).toMatchObject({ status: 'failed', errorMessage: expect.stringContaining('still open') });
+    expect(t.buildRow.steps[0]).toMatchObject({ state: 'failed', errorCode: 'timeout' });
+    expect(t.neo.deleteGraph).not.toHaveBeenCalled();
+    expect(t.neo.loadGraph).not.toHaveBeenCalled();
+    await t.service.retryBuild(ID, USER);
+    await t.idle();
+    expect(t.row.status).toBe('ready');
+  });
+
+  it('a retry of the later steps takes the fence before it reads what is missing', async () => {
+    const t = setup();
+    const steps = initialSteps().map((s, i): BuildStep => ({ ...s, state: i === 0 ? 'done' : i === 1 ? 'failed' : 'waiting' }));
+    t.stored('ready', { status: 'partial', steps });
+    await t.service.retryBuild(ID, USER);
+    await t.idle();
+    expect(t.neo.fence.take.mock.invocationCallOrder[0]).toBeLessThan(t.neo.embedGraph.mock.invocationCallOrder[0]);
+  });
+
+  it('create: a seed that is refused ends the build', async () => {
+    const t = setup();
+    t.seeder.seedAtCreation.mockImplementation((async (_id: string, _user: string, { confirm }: any) => (t.takeAway(), confirm(t.prisma))) as any);
+    await expect(t.create()).rejects.toThrow(LOST);
+    expect(t.projection.refresh).not.toHaveBeenCalled();
+    expect(t.audit()).toEqual([]);
+  });
+
+  it('create: rejects, and removes the graph of an ontology that is gone', async () => {
+    const t = setup();
+    t.neo.loadGraph.mockImplementation(async () => ((t.db.gone = true), { nodeCount: 1, relationshipCount: 0 }));
+    await expect(t.create()).rejects.toThrow(LOST);
+    expect(t.neo.deleteGraph.mock.calls).toEqual([[ID]]);
+    expect(t.audit()).toEqual([]);
+  });
+
+  it('at its very end: the ontology does not become ready', async () => {
+    const t = setup();
+    t.verifiedQueries.revalidateForOntology.mockImplementation(async () => (t.takeAway(), { checked: 1, disabled: [] }));
+    await expect(t.rebuild()).rejects.toThrow(LOST);
+    expect(t.row.status).toBe('failed');
+    expect(t.audit()).toEqual([]);
+  });
+
+  it('between the failed last writes and the status alone: the ontology does not become ready', async () => {
+    const t = setup();
+    let ends = 0;
+    t.failBuildWrite.mockImplementation((data) => (data.status === 'completed' ? (ends++, new Error('down')) : undefined));
+    const lock = t.prisma.$executeRaw.getMockImplementation()!;
+    // The transaction after the third failed try is the one of the status alone
+    t.prisma.$executeRaw.mockImplementation(async () => (ends === 3 ? (t.takeAway(), lock()) : lock()));
+    await expect(t.create()).rejects.toThrow(LOST);
+    expect(ends).toBe(3);
+    expect(t.row.status).not.toBe('ready');
+    expect(t.audit()).toEqual([]);
+  });
+
+  it('in the background, by an error outside the steps: the ontology of the newer build is not marked failed', async () => {
+    const t = setup();
+    t.stored('ready');
+    t.verifiedQueries.revalidateForOntology.mockImplementation(async () => {
+      t.takeAway('creating');
+      throw new Error('down');
+    });
+    await t.service.rebuildInBackground(ID, USER);
+    await t.idle();
+    expect(t.row.status).toBe('creating');
+    expect(t.neo.deleteGraph).toHaveBeenCalledTimes(1);
+  });
+
+  it('a retry of the later steps: no audit, and the ontology stays ready', async () => {
+    const t = setup();
+    const steps = initialSteps().map((s, i): BuildStep => ({ ...s, state: i < 3 ? 'done' : i === 3 ? 'failed' : 'waiting' }));
+    t.stored('ready', { status: 'partial', steps });
+    during(t, t.projection.refresh as any, 'ready');
+    await t.service.retryBuild(ID, USER);
+    await t.idle();
+    expect(t.row.status).toBe('ready');
+    expect(t.audit()).toEqual([]);
+    expect(t.neo.deleteGraph).not.toHaveBeenCalled();
+  });
+
+  it('a status that cannot be read is logged by its error class, and the graph is left', async () => {
+    const t = setup();
+    t.neo.loadGraph.mockImplementation(async () => {
+      t.takeAway();
+      t.prisma.ontology.findUnique.mockRejectedValue(new TypeError(SECRET));
+      return { nodeCount: 1, relationshipCount: 0 };
+    });
+    await expect(t.create()).rejects.toThrow(LOST);
+    expect(t.neo.deleteGraph).not.toHaveBeenCalled();
+    expect(JSON.stringify(warn.mock.calls)).toContain('TypeError');
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(SECRET);
   });
 });
 

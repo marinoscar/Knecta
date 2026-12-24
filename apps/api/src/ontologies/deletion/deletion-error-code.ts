@@ -21,7 +21,7 @@ const TRANSIENT_PRISMA = new Set(['P1001', 'P1002', 'P1008', 'P1017', 'P2024', '
 /** SQLSTATE: connection exceptions, serialization, deadlock, lock timeout, cancelled statement, shutdown, too many connections. */
 const TRANSIENT_SQLSTATE = /\b(08\d{3}|40001|40P01|55P03|57014|57P0[1-3]|53300)\b/;
 /** What the driver itself reports; `N/A` is a connection it could not get in time. */
-const TRANSIENT_GRAPH = /^(ServiceUnavailable|SessionExpired|N\/A)$|^Neo\.TransientError\.|TimedOut|Timeout|AuthorizationExpired|NotALeader|DatabaseUnavailable/;
+const TRANSIENT_GRAPH = /^(ServiceUnavailable|SessionExpired|N\/A)$|^Neo\.TransientError\.|TimedOut|Timeout|LockClientStopped|AuthorizationExpired|NotALeader|DatabaseUnavailable/;
 const NETWORK = /^(ECONNREFUSED|ECONNRESET|EPIPE|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH)$/;
 
 interface ErrorShape {

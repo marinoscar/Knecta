@@ -18,6 +18,7 @@ import { McpAuthGuard } from '../../src/mcp/mcp-auth.guard';
 import { McpAuthContext } from '../../src/mcp/mcp-auth.types';
 import { McpClock } from '../../src/mcp/mcp-clock';
 import { prismaMock } from '../mocks/prisma.mock';
+import { fakeGraphFence } from './graph-fence';
 
 /** Bearer token → MCP auth context, read by the fake guard */
 export const mcpTokens = new Map<string, McpAuthContext>();
@@ -89,6 +90,7 @@ export async function createMcpTestApp(
     loadGraph: jest.fn(),
     embedGraph: jest.fn(),
     getGraph: jest.fn().mockResolvedValue({ nodes: [], edges: [] }),
+    fence: fakeGraphFence(),
     deleteGraph: jest.fn(),
     listDatasets: jest.fn().mockResolvedValue([]),
     getDatasetsByNames: jest.fn().mockResolvedValue([]),

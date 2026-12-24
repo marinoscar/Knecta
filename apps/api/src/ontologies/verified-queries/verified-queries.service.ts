@@ -350,9 +350,13 @@ export class VerifiedQueriesService {
    * Failing ones are disabled with their error and returned, so the owner
    * sees them. One whose connection cannot be told stays active and is
    * returned in `notChecked`. Never throws: a failure here must not fail the
-   * rebuild.
+   * rebuild. `stillWanted` is asked before each write; false ends the work (#772).
    */
-  async revalidateForOntology(ontologyId: string, userId: string): Promise<VerifiedQueryRevalidation> {
+  async revalidateForOntology(
+    ontologyId: string,
+    userId: string,
+    stillWanted?: () => Promise<boolean>,
+  ): Promise<VerifiedQueryRevalidation> {
     const result: VerifiedQueryRevalidation = { checked: 0, disabled: [] };
     try {
       const rows = await this.prisma.dataAgentVerifiedQuery.findMany({
@@ -369,6 +373,7 @@ export class VerifiedQueriesService {
           continue;
         }
         const validation = await this.validationOf(decision, row.sql, scope);
+        if (stillWanted && !(await stillWanted())) return result;
         result.checked++;
         await this.prisma.dataAgentVerifiedQuery.update({
           where: { id: row.id },

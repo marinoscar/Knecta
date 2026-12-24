@@ -132,7 +132,6 @@ describeIfDb('Ontology deletion (PostgreSQL and Neo4j integration, #747, #748)',
       projection,
       undefined,
       builds,
-      undefined,
       deletions,
     );
     return { prisma, client, fail, hooks, physical, projection, builds, store, deletions, ontologies, valueIndex };
@@ -377,6 +376,7 @@ describeIfDb('Ontology deletion (PostgreSQL and Neo4j integration, #747, #748)',
     const projection = new BusinessProjectionService(db as unknown as PrismaService, rawNeo, new NeoVectorService(rawNeo), noEmbeddings as any);
     const physical = new NeoOntologyService(rawNeo, noEmbeddings as any, {} as any);
     for (const id of ontologyIds) {
+      await physical.fence.remove(id);
       await physical.deleteGraph(id);
       await projection.removeAll(id);
     }
@@ -569,9 +569,8 @@ describeIfDb('Ontology deletion (PostgreSQL and Neo4j integration, #747, #748)',
     expect(stopped.steps[1]).toMatchObject({ state: 'failed', errorCode: 'graph_unavailable' });
     expect(JSON.stringify(stopped)).not.toContain(SECRET);
     expect(await db.dataChat.count({ where: { ontologyId: target.id } })).toBe(3);
-    // Never shown as a failed build, not even after the start-up sweep
-    await (a.ontologies as any).sweepInterruptedCreations();
-    await a.builds.sweepInterrupted();
+    // Never shown as a failed build, not even after the sweep of abandoned builds
+    await a.builds.sweepAbandoned();
     expect((await db.ontology.findUniqueOrThrow({ where: { id: target.id } })).status).toBe('deleting');
     // A stopped deletion is not resumed by itself
     await a.deletions.resumeAbandoned();

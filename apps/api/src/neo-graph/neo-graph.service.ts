@@ -72,15 +72,17 @@ export class NeoGraphService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Execute work in a write transaction
+   * Execute work in a write transaction. `config.timeout` (ms) also ends one
+   * that waits for a lock.
    */
   async writeTransaction<T>(
     work: (tx: ManagedTransaction) => Promise<T>,
     database?: string,
+    config?: { timeout: number },
   ): Promise<T> {
     const session = this.getSession(database);
     try {
-      return await session.executeWrite(work);
+      return await session.executeWrite(work, config);
     } finally {
       await session.close();
     }

@@ -13,6 +13,9 @@ import multipart from '@fastify/multipart';
 import { AppModule } from './app.module';
 import { buildCorsOptions } from './oauth/oauth-cors';
 import { FASTIFY_LOGGER_OPTIONS } from './common/logger/redact-url';
+import { beforeExit } from './common/shutdown';
+import { OntologyBuildService } from './ontologies/build/ontology-build.service';
+import { OntologyDeletionService } from './ontologies/deletion/ontology-deletion.service';
 import { legacyPasswordVariableWarning } from './auth/sign-in-methods';
 
 async function bootstrap() {
@@ -80,6 +83,12 @@ async function bootstrap() {
   SwaggerModule.setup('api/docs', app, document, {
     jsonDocumentUrl: 'api/openapi.json',
   });
+
+  // Another process takes over at once what this one gives back (#748, #772)
+  const builds = app.get(OntologyBuildService, { strict: false });
+  const deletions = app.get(OntologyDeletionService, { strict: false });
+  beforeExit(() => builds.onModuleDestroy());
+  beforeExit(() => deletions.onModuleDestroy());
 
   const port = process.env.PORT || 3000;
   await app.listen(port, '0.0.0.0');

@@ -69,6 +69,13 @@ describe('orphan graphs (#752)', () => {
     }
   });
 
+  it('a fence of a build alone (#772) is a leftover when its ontology is gone', async () => {
+    const db = databases({ [`OntologyBuildFence ${REAL}`]: 1, [`OntologyBuildFence ${LOST}`]: 1 }, [REAL]);
+    const run = await cleanOrphanGraphs(db.deps, REAL_RUN);
+    expect(run.deleted).toEqual([{ ontologyId: LOST, nodes: 1 }]);
+    expect(db.graph).toEqual({ [`OntologyBuildFence ${REAL}`]: 1, [`OntologyBuildFence ${LOST}`]: 0 });
+  });
+
   it('keeps an id that has a row at the second look', async () => {
     const db = databases(graphs(), [REAL]);
     db.ontology.findUnique.mockImplementation(async ({ where }: any) => (where.id === LOST ? { id: LOST } : null));

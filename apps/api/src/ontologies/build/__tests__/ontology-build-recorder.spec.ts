@@ -1,17 +1,26 @@
 import type { BuildStep } from '../build-steps';
 import { buildPercent, initialSteps } from '../build-steps';
-import { OntologyBuildRecorder, type BuildSnapshot } from '../ontology-build-recorder';
+import { CLAIM_STALE_MS, HEARTBEAT_INTERVAL_MS } from '../../worker-claim';
+import { BuildClaimLostError, OntologyBuildRecorder, type BuildSnapshot } from '../ontology-build-recorder';
 
+/** `write` replaces both kinds of write; `writes` holds the rows written, without the signs of life. */
 function setup(write?: jest.Mock) {
   const writes: BuildSnapshot[] = [];
+  const keep = async (snapshot?: BuildSnapshot | null) => {
+    if (snapshot) writes.push(snapshot);
+    return true;
+  };
   const hooks = {
-    write: write ?? jest.fn(async (snapshot: BuildSnapshot) => void writes.push(snapshot)),
+    hold: jest.fn(write ? async (snapshot?: BuildSnapshot) => ((await write(snapshot)), true) : keep),
+    end: (write ?? jest.fn(keep)) as jest.Mock,
+    holdIn: jest.fn(async (_tx: any) => true),
     onWriteError: jest.fn(),
-    onFinished: jest.fn(),
+    onClosed: jest.fn(),
   };
   const recorder = new OntologyBuildRecorder(
     {
       ontologyId: 'ont-1',
+      claimToken: 't-1',
       kind: 'create',
       status: 'running',
       steps: initialSteps(),
@@ -71,7 +80,7 @@ describe('OntologyBuildRecorder', () => {
     expect(last().steps[0]).toEqual({ key: 'load_graph', state: 'failed', done: 7, total: 10, errorCode: 'graph_out_of_memory' });
     await jest.advanceTimersByTimeAsync(5000);
     expect(writes).toHaveLength(2);
-    expect(jest.getTimerCount()).toBe(0);
+    expect(jest.getTimerCount()).toBe(1); // the sign of life
   });
 
   it('never goes back: not in counts, nor in a step that ended', async () => {
@@ -119,7 +128,7 @@ describe('OntologyBuildRecorder', () => {
   it('a failed write never throws, and the next write repairs the row', async () => {
     const error = new Error('password=secret');
     const { recorder, hooks, writes } = setup();
-    hooks.write.mockRejectedValueOnce(error).mockRejectedValueOnce(error);
+    hooks.hold.mockRejectedValueOnce(error).mockRejectedValueOnce(error);
     await expect(recorder.stepStarted('load_graph', 10)).resolves.toBeUndefined();
     await expect(recorder.stepEnded('load_graph', 'done')).resolves.toBeUndefined();
     expect(hooks.onWriteError).toHaveBeenCalledTimes(2);
@@ -134,7 +143,7 @@ describe('OntologyBuildRecorder', () => {
     await jest.advanceTimersByTimeAsync(5000);
     await expect(ended).resolves.toBeUndefined();
     expect(write).toHaveBeenCalledTimes(3);
-    expect(hooks.onFinished).toHaveBeenCalledTimes(1);
+    expect(hooks.onClosed).toHaveBeenCalledTimes(1);
   });
 
   it('finish stores the outcome, the time and the report, once', async () => {
@@ -146,7 +155,7 @@ describe('OntologyBuildRecorder', () => {
     await recorder.finish('failed');
     await recorder.stepStarted('embed_graph', 1);
     expect(writes).toHaveLength(count);
-    expect(hooks.onFinished).toHaveBeenCalledTimes(1);
+    expect(hooks.onClosed).toHaveBeenCalledTimes(1);
   });
 
   it('takes the total of a step that started without one with the first count, and never changes it', async () => {
@@ -177,5 +186,115 @@ describe('OntologyBuildRecorder', () => {
     await recorder.finish('completed');
     expect(last().status).toBe('partial');
     expect(last().steps[1]).toMatchObject({ state: 'failed', errorCode: 'internal' });
+  });
+
+  describe('the claim (#772)', () => {
+    const lost = expect.any(BuildClaimLostError);
+    const settle = (work: Promise<unknown>) => work.then(() => 'ok', (error) => error);
+
+    it('gives a sign of life every 20 s until the build ends', async () => {
+      const { recorder, hooks } = setup();
+      await jest.advanceTimersByTimeAsync(3 * HEARTBEAT_INTERVAL_MS);
+      expect(hooks.hold.mock.calls).toEqual([[undefined], [undefined], [undefined]]);
+      await recorder.finish('failed');
+      await jest.advanceTimersByTimeAsync(3 * HEARTBEAT_INTERVAL_MS);
+      expect(hooks.hold).toHaveBeenCalledTimes(3);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('close ends the signs of life of a build that an error cut short', async () => {
+      const { recorder, hooks } = setup();
+      recorder.close();
+      recorder.close();
+      await jest.advanceTimersByTimeAsync(3 * HEARTBEAT_INTERVAL_MS);
+      expect(hooks.hold).not.toHaveBeenCalled();
+      expect(hooks.onClosed).toHaveBeenCalledTimes(1);
+    });
+
+    it.each<[string, (r: OntologyBuildRecorder) => Promise<unknown>]>([
+      ['the start of a step', (r) => r.stepStarted('load_graph', 1)],
+      ['the end of a step', (r) => r.stepEnded('load_graph', 'done')],
+      ['a skipped step', (r) => r.skip('load_graph', 'no_datasets')],
+      ['the proof before a batch', (r) => r.prove()],
+    ])('%s finds it lost: it rejects, and nothing is written afterwards', async (_name, write) => {
+      const { recorder, hooks } = setup();
+      hooks.hold.mockResolvedValue(false);
+      expect(await settle(write(recorder))).toEqual(lost);
+      expect(hooks.onClosed).toHaveBeenCalledTimes(1);
+
+      expect(await settle(recorder.prove())).toEqual(lost);
+      expect(await settle(recorder.stepStarted('embed_graph', 1))).toEqual(lost);
+      expect(await settle(recorder.finish('completed'))).toEqual(lost);
+      await jest.advanceTimersByTimeAsync(5 * HEARTBEAT_INTERVAL_MS);
+      expect(hooks.hold).toHaveBeenCalledTimes(1);
+      expect(hooks.end).not.toHaveBeenCalled();
+      expect(hooks.onWriteError).not.toHaveBeenCalled();
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it.each(['a progress write', 'a sign of life'])('%s finds it lost: the next batch is not started', async (kind) => {
+      const { recorder, hooks } = setup();
+      await recorder.stepStarted('load_graph', 10);
+      hooks.hold.mockResolvedValue(false);
+      if (kind === 'a progress write') recorder.advance('load_graph', 5);
+      await jest.advanceTimersByTimeAsync(HEARTBEAT_INTERVAL_MS);
+      expect(hooks.onClosed).toHaveBeenCalledTimes(1);
+      expect(await recorder.isHeld()).toBe(false);
+      expect(hooks.hold).toHaveBeenCalledTimes(2);
+    });
+
+    it('the last write finds it lost: it is not tried again', async () => {
+      const { recorder, hooks } = setup();
+      hooks.end.mockRejectedValue(new BuildClaimLostError());
+      expect(await settle(recorder.finish('completed'))).toEqual(lost);
+      expect(hooks.end).toHaveBeenCalledTimes(1);
+      expect(hooks.onWriteError).not.toHaveBeenCalled();
+      expect(hooks.onClosed).toHaveBeenCalledTimes(1);
+    });
+
+    it('goes on while the database is out of reach for less than 2 minutes, counted from the last answer', async () => {
+      const { recorder, hooks } = setup();
+      await jest.advanceTimersByTimeAsync(HEARTBEAT_INTERVAL_MS); // confirmed
+      hooks.hold.mockRejectedValue(new Error('down'));
+      await jest.advanceTimersByTimeAsync(CLAIM_STALE_MS - 1);
+      await expect(recorder.prove()).resolves.toBeUndefined();
+      await expect(recorder.stepStarted('load_graph', 1)).resolves.toBeUndefined();
+
+      hooks.hold.mockResolvedValue(true);
+      await recorder.prove(); // back: the 2 minutes start again
+      hooks.hold.mockRejectedValue(new Error('down'));
+      await jest.advanceTimersByTimeAsync(CLAIM_STALE_MS - 1);
+      await expect(recorder.prove()).resolves.toBeUndefined();
+    });
+
+    it('stops when it is out of reach for 2 minutes, also when it answers again later', async () => {
+      const { recorder, hooks } = setup();
+      hooks.hold.mockRejectedValue(new Error('down'));
+      await jest.advanceTimersByTimeAsync(CLAIM_STALE_MS);
+      expect(await settle(recorder.prove())).toEqual(lost);
+      hooks.hold.mockResolvedValue(true);
+      expect(await settle(recorder.prove())).toEqual(lost);
+      expect(hooks.onClosed).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits for an answer that takes long, and believes it', async () => {
+      const { recorder, hooks } = setup();
+      hooks.hold.mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve(true), 2 * CLAIM_STALE_MS)));
+      const proof = settle(recorder.prove());
+      await jest.advanceTimersByTimeAsync(2 * CLAIM_STALE_MS);
+      expect(await proof).toBe('ok');
+    });
+
+    it('proves it inside a transaction of the caller, without the grace of `prove`', async () => {
+      const { recorder, hooks } = setup();
+      const tx = {} as any;
+      await expect(recorder.proveIn(tx)).resolves.toBeUndefined();
+      expect(hooks.holdIn).toHaveBeenCalledWith(tx);
+      hooks.holdIn.mockRejectedValueOnce(new Error('down'));
+      await expect(recorder.proveIn(tx)).rejects.toThrow('down');
+      hooks.holdIn.mockResolvedValueOnce(false);
+      expect(await settle(recorder.proveIn(tx))).toEqual(lost);
+      recorder.close();
+    });
   });
 });

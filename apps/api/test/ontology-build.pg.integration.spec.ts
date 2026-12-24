@@ -14,16 +14,18 @@ import { randomUUID } from 'crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { buildOsiModel } from '../src/benchmarks/packs/knecta-fixture/osi-model';
 import { DataAgentService } from '../src/data-agent/data-agent.service';
-import { initialSteps, type BuildStep } from '../src/ontologies/build/build-steps';
+import { CREATION_INTERRUPTED_MESSAGE, initialSteps, type BuildStep } from '../src/ontologies/build/build-steps';
 import { OntologyBuildService } from '../src/ontologies/build/ontology-build.service';
 import { BusinessOntologyReadService } from '../src/ontologies/business/business-ontology-read.service';
 import { BusinessOntologyService } from '../src/ontologies/business/business-ontology.service';
 import type { BusinessProjectionService } from '../src/ontologies/business/business-projection.service';
 import { BusinessSeedService } from '../src/ontologies/business/business-seed.service';
-import { CREATION_INTERRUPTED_MESSAGE, OntologiesService } from '../src/ontologies/ontologies.service';
+import { OntologiesService } from '../src/ontologies/ontologies.service';
 import { OntologyDeletionService } from '../src/ontologies/deletion/ontology-deletion.service';
 import { OntologyDeletionStore } from '../src/ontologies/deletion/ontology-deletion.store';
+import { CLAIM_STALE_MS } from '../src/ontologies/worker-claim';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { fakeGraphFence } from './helpers/graph-fence';
 
 const database = process.env.BUSINESS_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -36,6 +38,7 @@ function apiProcess(url: string) {
   const db = prisma as unknown as PrismaService;
   const state = { gate: Promise.resolve() };
   const neo = {
+    fence: fakeGraphFence(),
     deleteGraph: jest.fn(async () => undefined),
     countNodes: jest.fn(async () => 0),
     loadGraph: jest.fn(async () => {
@@ -64,7 +67,7 @@ function apiProcess(url: string) {
   const joinPaths = { invalidate: jest.fn() } as any;
   const deletions = new OntologyDeletionService(db, new OntologyDeletionStore(db, builds), neo as any, projection, joinPaths);
   const service = new OntologiesService(
-    db, neo as any, joinPaths, undefined, undefined, undefined, seeder, projection, undefined, builds, undefined, deletions,
+    db, neo as any, joinPaths, undefined, undefined, undefined, seeder, projection, undefined, builds, deletions,
   );
   const idle = async () => {
     while ((service as any).runningBuilds.size > 0) await new Promise((resolve) => setTimeout(resolve, 5));
@@ -75,7 +78,7 @@ function apiProcess(url: string) {
     state.gate = new Promise<void>((resolve) => (release = resolve));
     return release;
   };
-  return { prisma, neo, service, idle, hold };
+  return { prisma, neo, builds, service, idle, hold };
 }
 
 describeIfDb('Ontology builds on PostgreSQL (integration)', () => {
@@ -126,6 +129,15 @@ describeIfDb('Ontology builds on PostgreSQL (integration)', () => {
     });
     return id;
   }
+  /** The process that builds it, held in the middle of a step, has given no sign of life for too long. */
+  const goSilent = async (ontologyId: string) => {
+    const inStep = async () => {
+      const build = await one.prisma.ontologyBuild.findUniqueOrThrow({ where: { ontologyId } });
+      return (build.steps as unknown as BuildStep[]).some((step) => step.state === 'running');
+    };
+    while (!(await inStep())) await new Promise((resolve) => setTimeout(resolve, 5));
+    await one.prisma.ontologyBuild.update({ where: { ontologyId }, data: { heartbeatAt: new Date(Date.now() - CLAIM_STALE_MS - 1000) } });
+  };
   const read = (id: string) => one.prisma.ontology.findUnique({ where: { id }, include: { build: true } });
   const audits = (id: string) => one.prisma.auditEvent.findMany({ where: { targetId: id }, orderBy: { createdAt: 'asc' } });
   const outcome = (results: PromiseSettledResult<any>[]) =>
@@ -187,8 +199,11 @@ describeIfDb('Ontology builds on PostgreSQL (integration)', () => {
     await retry(one, id);
     expect(await read(id)).toMatchObject({ status: 'ready', build: { status: 'running' } });
 
-    // Process `two` starts: the build of `one` is what the old process left behind.
-    await two.service.onApplicationBootstrap();
+    // Process `two` starts beside a build that lives, then beside what a dead process left behind.
+    await two.builds.sweepAbandoned();
+    expect(await read(id)).toMatchObject({ status: 'ready', build: { status: 'running' } });
+    await goSilent(id);
+    await two.builds.sweepAbandoned();
     const swept = await read(id);
     expect(swept).toMatchObject({ status: 'ready', build: { status: 'partial', finishedAt: expect.any(Date) } });
     expect((swept!.build!.steps as unknown as BuildStep[])[3]).toMatchObject({ key: 'project_concepts', state: 'failed', errorCode: 'interrupted' });
@@ -204,7 +219,8 @@ describeIfDb('Ontology builds on PostgreSQL (integration)', () => {
     const id = await ontology('failed');
     const release = one.hold();
     await retry(one, id);
-    await two.service.onApplicationBootstrap();
+    await goSilent(id);
+    await two.builds.sweepAbandoned();
     expect(await read(id)).toMatchObject({ status: 'failed', errorMessage: CREATION_INTERRUPTED_MESSAGE, build: { status: 'failed' } });
     await retry(two, id);
     await two.idle();

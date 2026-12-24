@@ -6,6 +6,7 @@ import {
   embedInBatches,
   type EmbedInBatchesOptions,
 } from './embed-in-batches';
+import { WriteRefusedError } from '../common/utils/write-refused-error';
 
 const SECRET = 'text of a customer';
 const tick = (ms = 1) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -47,6 +48,31 @@ describe('embedInBatches', () => {
     expect(done).toEqual([...done].sort((a, b) => a - b));
     expect(done.at(-1)).toBe(95);
     generateEmbeddings.mock.calls.forEach((call) => expect(call[1]).toEqual({ retry: false }));
+  });
+
+  it('a refusal before a store ends the run, stores nothing more and is thrown', async () => {
+    const { options, saved, generateEmbeddings } = setup(500);
+    const refusal = new Error('not yours');
+    let stores = 0;
+    const beforeStore = async () => {
+      if (++stores > 2) throw refusal;
+    };
+    await expect(embedInBatches({ ...options, beforeStore })).rejects.toBe(refusal);
+    expect(saved.size).toBe(20);
+    // The batches under way end; no new one is sent
+    expect(generateEmbeddings.mock.calls.length).toBeLessThanOrEqual(2 + 2 * EMBEDDING_CONCURRENCY);
+  });
+
+  it('a store that is refused ends the run and is thrown; it is not tried again', async () => {
+    const { options, saved } = setup(500);
+    const refusal = new WriteRefusedError('not yours');
+    const storeBatch = jest.fn(async (items: number[], vectors: number[][]) => {
+      if (saved.size >= 20) throw refusal;
+      await options.storeBatch(items, vectors);
+    });
+    await expect(embedInBatches({ ...options, storeBatch })).rejects.toBe(refusal);
+    expect(saved.size).toBe(20);
+    expect(storeBatch.mock.calls.length).toBeLessThanOrEqual(2 + EMBEDDING_CONCURRENCY);
   });
 
   it('does nothing for no items', async () => {

@@ -20,6 +20,7 @@ import request from 'supertest';
 import type { Client } from 'pg';
 import { bootRealApp, seedDatabase, useEnvironment, type RealApp } from './helpers/auth-pg.helper';
 import { createFreshDatabase, describeDoctorPg, dropDatabase, migrateDatabase, openClient, pgSettings } from './helpers/doctor-pg.helper';
+import { fakeGraphFence } from './helpers/graph-fence';
 import { fakeGraphStore } from './helpers/neo-graph-load.fake';
 
 const DB = `od_676_cross_${process.pid}`;
@@ -567,6 +568,8 @@ describeDoctorPg('A dataset whose query reads two connections, through the real 
       const stub = provider('../src/ontologies/neo-ontology.service', 'NeoOntologyService') as any;
       const methods = ['deleteGraph', 'loadGraph', 'embedGraph'];
       for (const method of methods) stub[method] = service[method].bind(service);
+      // The build takes and checks the fence (#772); the real one is proved on Neo4j in ontology-build-claims.pg
+      stub.fence = fakeGraphFence();
       const writes = () => transactions.flat();
       /** The rows of a parameter of every batch written. */
       const rows = (param: string): any[] => writes().flatMap((w) => w.params?.[param] ?? []);
@@ -575,6 +578,7 @@ describeDoctorPg('A dataset whose query reads two connections, through the real 
         rows,
         restore: () => {
           for (const method of methods) delete stub[method];
+          delete stub.fence;
         },
       };
     }

@@ -17,6 +17,7 @@ import { OntologiesService } from '../src/ontologies/ontologies.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { removeSemanticModel } from '../src/semantic-models/semantic-model-removal';
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
+import { fakeGraphFence } from './helpers/graph-fence';
 
 const database = process.env.ONTOLOGY_DELETION_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -65,6 +66,7 @@ describeIfDb('Deleting a semantic model that ontologies use (PostgreSQL integrat
     two = new PrismaClient({ datasourceUrl });
     models = new SemanticModelsService(one as unknown as PrismaService, {} as any, {} as any);
     const neo = {
+      fence: fakeGraphFence(),
       deleteGraph: async () => undefined,
       loadGraph: async () => ({ nodeCount: 1, relationshipCount: 0 }),
       embedGraph: async () => ({ total: 0, stored: 0, failed: 0, noProvider: false, errorCode: null }),

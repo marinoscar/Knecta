@@ -171,6 +171,9 @@ export function toBuildView(row: BuildRow | null | undefined): BuildView | null 
   };
 }
 
+/** Error message of an ontology whose build was cut short by an API restart (#535, #696). */
+export const CREATION_INTERRUPTED_MESSAGE = 'The build was interrupted by an API restart. Try the build again.';
+
 /**
  * The build after an API restart cut it short. The running step failed with
  * `interrupted`; between two steps it is the next one, so a retry knows where

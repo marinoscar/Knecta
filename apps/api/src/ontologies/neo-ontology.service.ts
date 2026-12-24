@@ -1,12 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { NeoGraphService } from '../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../neo-graph/neo-vector.service';
+import { WriteRefusedError } from '../common/utils/write-refused-error';
 import { runYielding } from '../common/utils/yield-to-event-loop';
 import { embedInBatches } from '../embedding/embed-in-batches';
 import { EmbeddingService } from '../embedding/embedding.service';
 import type { EmbeddingProvider } from '../embedding/providers/embedding-provider.interface';
 import type { SourceRef } from '../semantic-models/sources/dataset-source';
-import { batchesOf, deleteInBatches, toCount, type BatchHooks } from '../neo-graph/neo-batch.util';
+import { batchesOf, deleteInBatches, toCount, writeWith, type BatchHooks } from '../neo-graph/neo-batch.util';
 import {
   asStringArray,
   datasetNodeSource,
@@ -20,6 +21,7 @@ import {
   type GraphEmbeddingInput,
 } from './utils/graph-payload.util';
 import { errorClass } from './build/build-error-code';
+import { GraphFence } from './build/graph-fence';
 import { embeddingOutcome, type EmbeddingOutcome, type EmbeddingProgress } from './build/embedding-outcome';
 import { ONTOLOGY_GRAPH_VERSION } from './utils/graph-v2.util';
 import {
@@ -59,6 +61,9 @@ export interface EmbedGraphOptions {
   onProgress?: EmbeddingProgress;
   /** Embed only the nodes that have no vector yet (the retry of a failed step). */
   onlyMissing?: boolean;
+  /** Awaited before each batch of vectors is stored; what it throws ends the work and is thrown. */
+  beforeBatch?: BatchHooks['beforeBatch'];
+  inWrite?: BatchHooks['inWrite'];
 }
 
 export interface LoadGraphOptions {
@@ -66,6 +71,10 @@ export interface LoadGraphOptions {
   sources?: readonly SourceRef[];
   /** Called after each batch with the nodes written so far and the nodes the whole graph has. */
   onProgress?: (done: number, total: number) => void;
+  /** Awaited before each batch. What it throws ends the load and is thrown, and then nothing is deleted either. */
+  beforeBatch?: BatchHooks['beforeBatch'];
+  /** Awaited first in each write transaction. A `WriteRefusedError` ends the load like `beforeBatch`. */
+  inWrite?: BatchHooks['inWrite'];
 }
 
 /**
@@ -298,12 +307,16 @@ type Mutable<T> = { [K in keyof T]: T[K] extends ReadonlyArray<infer Row> ? Row[
 export class NeoOntologyService {
   private readonly logger = new Logger(NeoOntologyService.name);
   private indexesEnsured = false;
+  /** Which build may write the graph (#772). The methods here do not ask it: a build passes the check as `inWrite`. */
+  readonly fence: GraphFence;
 
   constructor(
     private readonly neoGraphService: NeoGraphService,
     private readonly embeddingService: EmbeddingService,
     private readonly neoVectorService: NeoVectorService,
-  ) {}
+  ) {
+    this.fence = new GraphFence(neoGraphService);
+  }
 
   /**
    * Create graph representation in Neo4j from semantic model, embeddings included
@@ -326,7 +339,9 @@ export class NeoOntologyService {
    * the size of the model does not decide the memory Neo4j needs (epic #690,
    * OB.3). It still ends whole or not at all: when a batch fails, or Neo4j
    * holds other counts than the model gives, what was written is deleted and
-   * the original error is thrown.
+   * the original error is thrown. Only `beforeBatch` and `inWrite` can forbid
+   * that: they are asked for each batch of the deletion too, because the graph
+   * may be another build's by then (#772).
    */
   async loadGraph(
     ontologyId: string,
@@ -341,6 +356,17 @@ export class NeoOntologyService {
     // The names the rows refer to, which is all their expected counts need
     const written: Mutable<GraphCountInput> = { datasetNodes: [], fieldNodes: [], relationshipEdges: [], metricNodes: [] };
     let done = 0;
+    let refused = false;
+    const beforeBatch = async () => {
+      try {
+        await options.beforeBatch?.();
+      } catch (error) {
+        refused = true;
+        throw error;
+      }
+    };
+    const { inWrite } = options;
+    const isRefusal = (error: unknown) => refused || error instanceof WriteRefusedError;
     const writeAll = async <T extends { yaml: string }>(
       cypher: string,
       param: string,
@@ -349,7 +375,8 @@ export class NeoOntologyService {
       areNodes = true,
     ) => {
       for await (const batch of batchesOf(source, { weigh: (r) => r.yaml.length, maxWeight: MAX_BATCH_YAML_CHARS })) {
-        await this.neoGraphService.writeTransaction((tx) => tx.run(cypher, { [param]: batch, ontologyId }));
+        await beforeBatch();
+        await writeWith(this.neoGraphService, inWrite, (tx) => tx.run(cypher, { [param]: batch, ontologyId }));
         wrote(batch);
         if (areNodes) done += batch.length;
         options.onProgress?.(done, rows.nodeCount);
@@ -374,13 +401,16 @@ export class NeoOntologyService {
       await writeAll(CREATE_METRICS, 'metrics', rows.metrics(), (batch) =>
         written.metricNodes.push(...batch.map(({ datasets }) => ({ datasets }))),
       );
-      await this.neoGraphService.writeTransaction((tx) => tx.run(CREATE_META, { meta: rows.meta, ontologyId }));
+      await beforeBatch();
+      await writeWith(this.neoGraphService, inWrite, (tx) => tx.run(CREATE_META, { meta: rows.meta, ontologyId }));
       await this.checkCounts(ontologyId, graphPayloadCounts(written));
       options.onProgress?.(rows.nodeCount, rows.nodeCount);
     } catch (error) {
+      if (isRefusal(error)) throw error;
       try {
-        await this.deleteGraph(ontologyId);
+        await this.deleteGraph(ontologyId, { beforeBatch, inWrite });
       } catch (cleanupError) {
+        if (isRefusal(cleanupError)) throw cleanupError;
         this.logger.error(
           `Could not remove the unfinished graph of ontology ${ontologyId}: ${
             cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
@@ -408,7 +438,8 @@ export class NeoOntologyService {
   /**
    * Generate and store the embeddings of a graph `loadGraph` has written. The
    * input is built from the model again, so the rows of the load are not kept.
-   * A provider or a write that fails is in the outcome, not thrown.
+   * A provider or a write that fails is in the outcome, not thrown; what
+   * `beforeBatch` throws, and a write that `inWrite` refuses, is.
    *
    * With `onlyMissing` the outcome counts only the nodes that had no vector
    * (`total` 0 when none is missing); it throws when they cannot be read.
@@ -463,7 +494,7 @@ export class NeoOntologyService {
   private async generateAndStoreEmbeddings(
     ontologyId: string,
     input: GraphEmbeddingInput,
-    { onProgress, onlyMissing }: EmbedGraphOptions = {},
+    { onProgress, onlyMissing, beforeBatch, inWrite }: EmbedGraphOptions = {},
   ): Promise<EmbeddingOutcome> {
     let items: GraphEmbeddingItem[] = [
       ...input.datasets.map((d) => ({ kind: 'Dataset' as const, ...d })),
@@ -495,7 +526,8 @@ export class NeoOntologyService {
             ? fieldEmbeddingText({ ...item, datasetLabel: labels.get(item.datasetName) })
             : metricEmbeddingText(item),
       batchSize: EMBEDDING_BATCH_SIZE,
-      storeBatch: (batch, vectors) => this.storeGraphEmbeddings(ontologyId, batch, vectors),
+      storeBatch: (batch, vectors) => this.storeGraphEmbeddings(ontologyId, batch, vectors, inWrite),
+      beforeStore: beforeBatch,
       onProgress,
     });
 
@@ -529,6 +561,7 @@ export class NeoOntologyService {
     ontologyId: string,
     batch: GraphEmbeddingItem[],
     vectors: number[][],
+    inWrite: BatchHooks['inWrite'],
   ): Promise<void> {
     const nodes: Record<'Dataset' | 'Metric', Array<{ name: string; embedding: number[] }>> = { Dataset: [], Metric: [] };
     const fields: Array<{ datasetName: string; name: string; embedding: number[] }> = [];
@@ -536,9 +569,9 @@ export class NeoOntologyService {
       if (item.kind === 'Field') fields.push({ datasetName: item.datasetName, name: item.name, embedding: vectors[i] });
       else nodes[item.kind].push({ name: item.name, embedding: vectors[i] });
     });
-    if (nodes.Dataset.length > 0) await this.neoVectorService.updateNodeEmbeddings(ontologyId, 'Dataset', nodes.Dataset);
-    if (fields.length > 0) await this.neoVectorService.updateFieldEmbeddings(ontologyId, fields);
-    if (nodes.Metric.length > 0) await this.neoVectorService.updateNodeEmbeddings(ontologyId, 'Metric', nodes.Metric);
+    if (nodes.Dataset.length > 0) await this.neoVectorService.updateNodeEmbeddings(ontologyId, 'Dataset', nodes.Dataset, inWrite);
+    if (fields.length > 0) await this.neoVectorService.updateFieldEmbeddings(ontologyId, fields, inWrite);
+    if (nodes.Metric.length > 0) await this.neoVectorService.updateNodeEmbeddings(ontologyId, 'Metric', nodes.Metric, inWrite);
   }
 
   /** The keys (`itemKey`) of the ontology's nodes that have no vector. */
@@ -597,7 +630,7 @@ export class NeoOntologyService {
       const nodesResult = await tx.run(
         `
         MATCH (n {ontologyId: $ontologyId})
-        WHERE NOT n:OntologyMeta AND NOT n:Concept AND NOT n:ConceptRelationship
+        WHERE NOT n:OntologyMeta AND NOT n:Concept AND NOT n:ConceptRelationship AND NOT n:OntologyBuildFence
         RETURN elementId(n) AS id, labels(n) AS labels, properties(n) AS props
         `,
         { ontologyId },
