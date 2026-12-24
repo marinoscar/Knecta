@@ -496,10 +496,10 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `GET /api/semantic-models/runs/:runId/traces` - LLM traces of a generation run, one per call in call order (`semantic_models:read`; prompts can hold warehouse samples: sensitive, never logged)
 
 ### Ontologies
-- `GET /api/ontologies` - List ontologies (paginated; `?dataAgentEnabled=true|false`)
-- `GET /api/ontologies/:id` - Get ontology by ID
+- `GET /api/ontologies` - List ontologies (paginated; `?dataAgentEnabled=true|false`; each with `build`, the progress of its latest build, or null)
+- `GET /api/ontologies/:id` - Get ontology by ID (with `build`)
 - `PATCH /api/ontologies/:id` - Switch "Available in the Data Agent" (`{ dataAgentEnabled }`, `ontologies:write`; audited `ontology.data_agent_availability_changed`). Off: new chats, messages and the stream answer 409 `ONTOLOGY_NOT_AVAILABLE`, MCP treats it as unknown; existing chats stay readable and share links work. Only `apps/api/src/benchmarks/` may pass `allowDisabled` (`apps/api/test/architecture/ontology-availability.spec.ts`)
-- `POST /api/ontologies` - Create ontology from semantic model (201 in `creating`, built in the background: poll `GET` until `ready` or `failed`; no `businessSeed` in the response; a build cut short by an API restart is marked `failed` at start-up and can be retried)
+- `POST /api/ontologies` - Create ontology from semantic model (201 in `creating`, built in the background: five recorded steps in `build`; poll `GET` until `ready` or `failed`; `ready` with `build.status` `partial` when a later step failed; no `businessSeed` in the response; a build cut short by an API restart is marked `failed` at start-up and can be retried)
 - `DELETE /api/ontologies/:id` - Delete ontology (both PG and Neo4j; 409 `ONTOLOGY_BUILDING` while a create, rebuild or retry runs, nothing is deleted)
 - `GET /api/ontologies/:id/graph` - Get graph data for visualization
 - `GET /api/ontologies/:id/graph/overview` - Datasets with field counts, relationships and metrics of the data graph, no fields, YAML or descriptions; at most 5,000 datasets, 20,000 relationships and 5,000 metrics, `truncated` and `totals` (`ontologies:read`)
@@ -736,9 +736,9 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `semantic_model_runs` - Agent execution tracking (status, plan, progress; prompt and completion tokens, LLM calls, provider and model of the run; `report` JSONB: outcome, failed tables with reason codes, validation, review, phases)
 - `semantic_model_elements` - Review state per dataset, field, relationship and metric of a semantic model (kind, key, origin, review and check status, reason code, evidence counts only, `in_model`, `proposal` of a rejected element, edited flag, decision; unique per model, kind and key; cascade with the model)
 - `ontologies` - Graph ontology metadata (status, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from)
-- `ontology_builds` - Latest build of each ontology (kind `create|rebuild|retry`, status, the five steps with counts and error codes, `report` of a rebuild: ids, counts and concept names only; cascade with the ontology)
 - `ontology_field_values` - Value index: distinct values of low-cardinality text columns per ontology (warehouse data: never logged; cascade with the ontology; all deleted when `dataAgent.valueIndex.enabled` is turned off)
 - `ontology_field_value_stats` - Value index: per field, distinct count, indexed or reason skipped, refresh time
+- `ontology_builds` - Latest build per ontology (kind `create|rebuild|retry`, status, five steps with counts and reason codes, `report` of a rebuild: counts, query ids and concept names only, who started it; never a message or value; cascade with the ontology)
 - `ontology_business_models` - Business layer root per ontology (Ossie 0.3.0.dev0: name, description, ai_context, prefixes, rules, annotations, layer version; cascade with the ontology)
 - `ontology_concepts` - Business concepts (entity or value type, extends, identifiers, rules, iri, annotations; read copies of `knecta:domain`/`display_name`/`synonyms`; origin, review status; unique name per ontology)
 - `ontology_concept_relationships` - Relationships grouped under the concept that plays the first role (roles, multiplicity, verbalizations; cascade with the concept)

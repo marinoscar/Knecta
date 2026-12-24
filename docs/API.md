@@ -2428,9 +2428,58 @@ Errors: 404 unknown model; 409 `MODEL_EMPTY` (no stored document; `PUT` and `sug
 
 ### Ontologies
 
-Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the graph slices, creation, deletion, the availability switch, the rebuild action, the value index and verified queries.
+Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the build progress, the graph slices, creation, deletion, the availability switch, the rebuild action, the value index and verified queries.
 
 Every ontology object carries `dataAgentEnabled` ("Available in the Data Agent", default `true`). `GET /ontologies`, `GET /ontologies/:id` and `PATCH /ontologies/:id` also return `benchmarkSuiteKey` (BM.29): the key of the benchmark suite whose gold ontology or generated variant this is, else `null` (read-only). `GET /ontologies` accepts `?dataAgentEnabled=true|false` (any other value is 400).
+
+#### The `build` object (OB.4)
+
+`GET /ontologies`, `GET /ontologies/:id`, `PATCH /ontologies/:id`, `POST /ontologies` and `POST /ontologies/:id/rebuild` return `build`: the progress and outcome of the latest build. It is `null` for an ontology built before builds were recorded. Each new build replaces it.
+
+```json
+"build": {
+  "kind": "create",
+  "status": "running",
+  "percent": 27,
+  "stepIndex": 2,
+  "stepCount": 5,
+  "startedAt": "2026-12-23T10:00:00.000Z",
+  "finishedAt": null,
+  "steps": [
+    { "key": "load_graph", "state": "done", "done": 10501, "total": 10501, "errorCode": null },
+    { "key": "embed_graph", "state": "running", "done": 6400, "total": 10500, "errorCode": null },
+    { "key": "seed_concepts", "state": "waiting", "done": 0, "total": 0, "errorCode": null },
+    { "key": "project_concepts", "state": "waiting", "done": 0, "total": 0, "errorCode": null },
+    { "key": "embed_concepts", "state": "waiting", "done": 0, "total": 0, "errorCode": null }
+  ],
+  "report": null
+}
+```
+
+| Field | Content |
+|---|---|
+| `kind` | `create`, `rebuild` or `retry` |
+| `status` | `running`, `completed`, `partial` or `failed` |
+| `percent` | Whole number. Never goes down within a build. 100 only when `completed`, else at most 99 |
+| `stepIndex`, `stepCount` | 1-based: the running step; between two steps the next one; else the first failed step, or the last. `stepCount` is 5 |
+| `startedAt`, `finishedAt` | `finishedAt` is `null` while the build runs |
+| `steps` | Always five, in this order: `load_graph`, `embed_graph`, `seed_concepts`, `project_concepts`, `embed_concepts` |
+| `steps[].state` | `waiting`, `running`, `done`, `failed` or `skipped` |
+| `steps[].done`, `.total` | Nodes for `load_graph`, texts for the two `embed_` steps, concepts for the other two. 0 while the total is not known |
+| `steps[].errorCode` | For `failed`: `graph_out_of_memory`, `graph_unavailable`, `embedding_failed`, `timeout`, `invalid_model`, `interrupted` or `internal`. For `skipped`: `no_embedding_provider` or `no_datasets`. Else `null` |
+| `report` | Result of a rebuild, see [POST /ontologies/:id/rebuild](#post-ontologiesidrebuild); `null` when there is none |
+
+No step holds a provider or database message.
+
+**Status and outcome.** The ontology stays `creating` until all five steps have ended, or `load_graph` failed. Then:
+
+| Ontology `status` | `build.status` | Meaning |
+|---|---|---|
+| `failed` | `failed` | `load_graph` failed (or a restart cut the build). `errorMessage` says why |
+| `ready` | `completed` | Every step is `done` or `skipped` |
+| `ready` | `partial` | The ontology is usable, but a later step failed or did not run |
+
+**Polling.** Poll `GET /ontologies/:id` (or the list) until `status` is `ready` or `failed`, and show `build` meanwhile. Progress is stored at most once per second. Use `status`, not `build.status`, to stop: for a moment a response can show `creating` with an ended build.
 
 #### Graph slices (OB.8)
 
@@ -2516,6 +2565,7 @@ Create an ontology from a semantic model. The API checks the request, creates th
     "nodeCount": 0,
     "relationshipCount": 0,
     "errorMessage": null,
+    "build": { "kind": "create", "status": "running", "percent": 0, "stepIndex": 1, "stepCount": 5, "...": "..." },
     "createdByUserId": "uuid",
     "createdAt": "2026-12-22T00:00:00.000Z",
     "updatedAt": "2026-12-22T00:00:00.000Z"
@@ -2524,15 +2574,14 @@ Create an ontology from a semantic model. The API checks the request, creates th
 ```
 
 **The background build**, in order:
-1. Builds the graph and its embeddings.
-2. Sets status `ready` with `nodeCount` and `relationshipCount`, or `failed` with `errorMessage`.
-3. Seeds the draft business model (when `ready`). A failed seed never fails the ontology.
-4. Writes the audit event `ontology.created` (meta: `name`, `semanticModelId`, `status`, and `businessSeed`, `businessSeedConcepts` when a seed ran).
-5. Starts the value index refresh (when `ready`).
+1. Runs the five steps of [`build`](#the-build-object-ob4): load the graph, embed it, seed the draft business concepts, project them, embed them. Only a failed `load_graph` fails the ontology.
+2. Sets status `ready` with `nodeCount` and `relationshipCount`, or `failed` with `errorMessage`, and ends the build, in one transaction.
+3. Writes the audit event `ontology.created` (meta: `name`, `semanticModelId`, `status`, `buildStatus`, `failedStep`, `failedStepCode`, and `businessSeed`, `businessSeedConcepts` when a seed ran). `failedStep` is the key of the first failed step and `failedStepCode` its code; both are `null` when no step failed.
+4. Starts the value index refresh (when `ready`). It is not one of the five steps.
 
-Poll `GET /ontologies/:id` (or the list) until the status is `ready` or `failed`. The response has no `businessSeed` field. The status turns `ready` before the business model is seeded, so the business layer can appear shortly after.
+Poll as described under [`build`](#the-build-object-ob4). The response has no `businessSeed` field.
 
-**Restart:** a build runs inside the API process. At start-up the API marks every ontology still `creating` as `failed` with `errorMessage` `The build was interrupted by an API restart. Try the build again.` ([retry](#post-ontologiesidbuildretry)). This assumes one API process per database.
+**Restart:** a build runs inside the API process. At start-up the API marks every ontology still `creating` as `failed` with `errorMessage` `The build was interrupted by an API restart. Try the build again.` ([retry](#post-ontologiesidbuildretry)). Its `running` build ends `failed`; the `running` build of a `ready` ontology ends `partial` (`completed` when every step had ended well). The cut step has `errorCode: "interrupted"`. This assumes one API process per database.
 
 **Error Cases:**
 - 400 Bad Request - Invalid body, or the semantic model is not `ready` or has no data
@@ -2600,6 +2649,7 @@ Rebuild an ontology's Neo4j graph from its linked semantic model. The graph is d
     "relationshipCount": 171,
     "dataAgentEnabled": true,
     "errorMessage": null,
+    "build": { "kind": "rebuild", "status": "completed", "percent": 100, "...": "..." },
     "createdByUserId": "uuid",
     "createdAt": "2026-02-09T00:00:00.000Z",
     "updatedAt": "2026-12-13T00:00:00.000Z",
