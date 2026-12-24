@@ -91,10 +91,21 @@ const NOT_JUDGED: Record<Exclude<WarehouseFailure['class'], 'sql' | 'read_only'>
 
 const quoted = (names: readonly string[]) => names.map((n) => `"${n}"`).join(', ');
 
-/** The word the author wrote at an offset of the statement: a name or a number, never more. */
+/**
+ * The word the author wrote at an offset of the statement: a name or a
+ * number, never more. Of a qualified name (`o.amout`, where the database
+ * points at the qualifier) it is the last part, which is the word that is
+ * wrong; of a quoted name, the name without its quotes.
+ */
 function wordAt(written: string, offset: number): string | null {
-  const found = /^[A-Za-z_][A-Za-z0-9_$]{0,62}|^[0-9][0-9.]{0,30}/.exec(written.slice(offset));
-  return found ? found[0] : null;
+  const text = written.slice(offset);
+  const number = /^[0-9][0-9.]{0,30}/.exec(text);
+  if (number) return number[0];
+  const part = '(?:[A-Za-z_][A-Za-z0-9_$]{0,62}|"(?:[^"\n`]|""){1,63}")';
+  const found = new RegExp(`^${part}(?:\\s*\\.\\s*${part}){0,3}`).exec(text);
+  if (!found) return null;
+  const last = new RegExp(`${part}$`).exec(found[0])![0];
+  return last.startsWith('"') ? last.slice(1, -1).split('""').join('"') : last;
 }
 
 export type ReducedFailure =
