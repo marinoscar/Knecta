@@ -222,7 +222,8 @@ function Fields({ rows, fragment, readOnly, fieldProps, onePerColumn, onAddField
   const nameCell = (r: FieldRow) => {
     const problem = fieldProps(`/fields/${r.index}`, undefined, true);
     return (
-      <Box sx={{ minWidth: 0 }}>
+      // `anywhere` lets the table squeeze this column to a few letters: from `md` a name of ordinary length keeps its line
+      <Box sx={{ minWidth: { xs: 0, md: 170 } }}>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, alignItems: 'center' }}>
           <Typography component="span" variant="body2" sx={{ fontFamily: 'monospace', fontWeight: 600, overflowWrap: 'anywhere', whiteSpace: 'normal' }}>
             {nameOf(r.fragment) || 'No name'}
