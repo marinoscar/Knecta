@@ -16,6 +16,7 @@ import type {
   ReferentMapping,
   RelationshipDocument,
 } from './business.types';
+import { runToEnd, runYielding, type Steps } from '../../common/utils/yield-to-event-loop';
 import { conceptMappingToRow, conceptToRow, rowToConcept, rowToConceptMapping } from './business-rows';
 
 /** A validation problem with the concept it concerns, for editors of one concept. */
@@ -399,19 +400,41 @@ export function mergeMappings(current: ConceptMapping[], imported: ConceptMappin
  * two states. `renames` maps an old name to its new name: a renamed concept
  * is "changed" under its new name, not removed and added.
  */
-export function diffLayers(
-  before: { concepts: ConceptDocument[]; mappings: ConceptMapping[] },
-  after: { concepts: ConceptDocument[]; mappings: ConceptMapping[] },
-  renames: Record<string, string> = {},
-): LayerDiff {
+export function diffLayers(before: LayerState, after: LayerState, renames: Record<string, string> = {}): LayerDiff {
+  return runToEnd(diffSteps(before, after, renames));
+}
+
+/** `diffLayers` in slices, so a large layer does not hold the main thread (#712). */
+export function diffLayersYielding(before: LayerState, after: LayerState, renames: Record<string, string> = {}): Promise<LayerDiff> {
+  return runYielding(diffSteps(before, after, renames));
+}
+
+interface LayerState {
+  concepts: ConceptDocument[];
+  mappings: ConceptMapping[];
+}
+
+function mappingContent(cm: ConceptMapping | undefined): string {
+  if (cm === undefined) return '';
+  const { object_mappings, link_mappings } = normalizeConceptMapping(cm);
+  return canonicalJson(object_mappings ?? []) + canonicalJson(link_mappings ?? []);
+}
+
+/**
+ * Contents are compared only for a concept that is in both states, and only
+ * when it is not the same object in both: an edit of one concept carries every
+ * other concept over as it is, so the cost follows the change, not the layer.
+ */
+function* diffSteps(before: LayerState, after: LayerState, renames: Record<string, string>): Steps<LayerDiff> {
   const oldNameOf = new Map(Object.entries(renames).map(([from, to]) => [to, from]));
-  const beforeConcepts = new Map(before.concepts.map((c) => [c.name, canonicalJson(normalizeConcept(c))]));
-  const beforeMappings = new Map(before.mappings.map((m) => [m.concept, canonicalJson(normalizeConceptMapping(m).object_mappings ?? []) + canonicalJson(normalizeConceptMapping(m).link_mappings ?? [])]));
-  const afterMappings = new Map(after.mappings.map((m) => [m.concept, canonicalJson(normalizeConceptMapping(m).object_mappings ?? []) + canonicalJson(normalizeConceptMapping(m).link_mappings ?? [])]));
+  const beforeConcepts = new Map(before.concepts.map((c) => [c.name, c]));
+  const beforeMappings = new Map(before.mappings.map((m) => [m.concept, m]));
+  const afterMappings = new Map(after.mappings.map((m) => [m.concept, m]));
   const added: string[] = [];
   const changed: string[] = [];
   const seen = new Set<string>();
   for (const c of after.concepts) {
+    yield;
     const old = oldNameOf.get(c.name) ?? c.name;
     seen.add(old);
     const prev = beforeConcepts.get(old);
@@ -419,10 +442,13 @@ export function diffLayers(
       added.push(c.name);
       continue;
     }
-    const renamed = old !== c.name;
-    const docChanged = prev !== canonicalJson(normalizeConcept(c));
-    const mapChanged = (beforeMappings.get(old) ?? '') !== (afterMappings.get(c.name) ?? '');
-    if (renamed || docChanged || mapChanged) changed.push(c.name);
+    const prevMapping = beforeMappings.get(old);
+    const nextMapping = afterMappings.get(c.name);
+    const differs =
+      old !== c.name ||
+      (prev !== c && canonicalJson(normalizeConcept(prev)) !== canonicalJson(normalizeConcept(c))) ||
+      (prevMapping !== nextMapping && mappingContent(prevMapping) !== mappingContent(nextMapping));
+    if (differs) changed.push(c.name);
   }
   const removed = before.concepts.map((c) => c.name).filter((n) => !seen.has(n));
   return { added, changed, removed };
