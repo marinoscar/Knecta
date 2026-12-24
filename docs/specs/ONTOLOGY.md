@@ -18,7 +18,8 @@
 11. [File Inventory](#file-inventory)
 12. [Testing](#testing)
 13. [Configuration](#configuration)
-14. [Business layer](#business-layer)
+14. [Builds](#builds-ob4-694)
+15. [Business layer](#business-layer)
     - [Picture download](#picture-download-537)
 
 ---
@@ -267,7 +268,7 @@ Before batching, the projection, the rebuild and the delete failed at 1,000 tabl
 
 ### Embeddings
 
-`createGraph` (on create and on rebuild) is `loadGraph` (nodes and edges, see [Writing and deleting the graph](#writing-and-deleting-the-graph)) followed by `embedGraph`, which embeds every `Dataset`, `Field` and `Metric` node (DA2.6), in batches of 256 texts (`EMBEDDING_BATCH_SIZE`). The texts are short and name each object the way a question would (`apps/api/src/ontologies/utils/embedding-text.util.ts`):
+A build calls `loadGraph` (nodes and edges, see [Writing and deleting the graph](#writing-and-deleting-the-graph)) and then `embedGraph` (`createGraph` is the two together). `embedGraph` embeds every `Dataset`, `Field` and `Metric` node (DA2.6), in batches of 256 texts (`EMBEDDING_BATCH_SIZE`). The texts are short and name each object the way a question would (`apps/api/src/ontologies/utils/embedding-text.util.ts`):
 
 | Node | Text |
 |---|---|
@@ -275,7 +276,7 @@ Before batching, the projection, the rebuild and the delete failed at 1,000 tabl
 | Field | `<dataset label or name> . <field label or name>: <description>. Synonyms: …` |
 | Metric | `<name>: <description>. Synonyms: …` |
 
-Datasets no longer embed their full YAML. Field embeddings are written by `NeoVectorService.updateFieldEmbeddings`, keyed by `(datasetName, name)` because field names repeat across datasets. An embedding failure is logged and does not fail graph creation; the Data Agent then retrieves by lexical match only. `backfillEmbeddings(ontologyId)` regenerates all three from the stored graph.
+Datasets no longer embed their full YAML. Field embeddings are written by `NeoVectorService.updateFieldEmbeddings`, keyed by `(datasetName, name)` because field names repeat across datasets. An embedding failure is logged and does not fail graph creation; the Data Agent then retrieves by lexical match only. `embedGraph` returns what happened (stored, failed, no provider), and the [build](#builds-ob4-694) records it. `backfillEmbeddings(ontologyId)` regenerates all three from the stored graph.
 
 An ontology created before DA2.6 has dataset embeddings only (from the YAML): the Data Agent falls back to dataset-level search for it and logs a hint to rebuild.
 
@@ -557,7 +558,7 @@ GET /api/ontologies/:id
 
 **Permission:** `ontologies:read`
 
-**Response (200):** Single ontology object with metadata, including `dataAgentEnabled`
+**Response (200):** Single ontology object with metadata, including `dataAgentEnabled` and `build` (see [Builds](#builds-ob4-694); the list has it too)
 
 **Response (404):** Ontology not found
 
@@ -656,9 +657,10 @@ POST /api/ontologies
 **Side Effects:**
 - Creates `Ontology` record with status "creating" and answers with it at once; the response has no `businessSeed`
 - Builds the graph in the background (`OntologiesService.createInBackground`), because on a large semantic model the build takes longer than a proxy waits for a request
-- Updates status to "ready" or "failed" when the graph build ends; clients poll `GET /api/ontologies/:id` or the list
-- When the graph is ready, seeds a draft business model from the semantic model (BO.5, see [Seed](#seed-bo5)). A failed seed is logged and recorded in the audit meta; it never fails the ontology
-- Then writes the audit event `ontology.created` (meta: `name`, `semanticModelId`, `status`, and `businessSeed`, `businessSeedConcepts` when a seed ran) and starts the value index refresh
+- Records the five steps of the [build](#builds-ob4-694) in `ontology_builds`; the responses hold it as `build`
+- Once the graph is loaded and embedded, seeds a draft business model from the semantic model (BO.5, see [Seed](#seed-bo5)), projects it and embeds it. A failed step is recorded; it never fails the ontology
+- Then sets status "ready" or "failed"; clients poll `GET /api/ontologies/:id` or the list
+- Then writes the audit event `ontology.created` (meta: `name`, `semanticModelId`, `status`, `buildStatus`, `failedStep`, `failedStepCode`, and `businessSeed`, `businessSeedConcepts` when a seed ran) and starts the value index refresh
 
 **Process:**
 1. Validate semantic model is "ready"
@@ -667,13 +669,13 @@ POST /api/ontologies
 4. Create Dataset nodes in Neo4j (this and steps 5 and 6 in batches, see [Writing and deleting the graph](#writing-and-deleting-the-graph))
 5. Create Field nodes with HAS_FIELD relationships
 6. Create RELATES_TO relationships between datasets, Metric nodes and the OntologyMeta node, check the counts, then store the embeddings
-7. Update ontology status and counts
-8. Seed the business layer (only when the status is `ready`)
+7. Seed the business layer, project it and embed the concepts (only when the graph loaded)
+8. Set the ontology status and counts, and end the build
 9. Write the audit event and start the value index refresh (refresh only when `ready`)
 
 Steps 3 to 9 run after the response. `OntologiesService.create()` still waits for the whole build; the benchmark suite install and the generated semantics use it.
 
-**Failure:** a build error sets status `failed` with `errorMessage`. A build lives in the API process, so a restart cuts it short. At start-up the API marks every ontology still `creating` as `failed` with `Creation was interrupted by an API restart. Delete this ontology and create it again.` This assumes one API process per database.
+**Failure:** only a failed graph load sets status `failed` with `errorMessage`; a later failed step leaves the ontology `ready` with a `partial` build (see [How a failure ends](#how-a-failure-ends)). A build lives in the API process, so a restart cuts it short. At start-up the API marks every ontology still `creating` as `failed` with `Creation was interrupted by an API restart. Delete this ontology and create it again.` This assumes one API process per database. The recorded build is ended too (see [Restart](#restart)).
 
 ---
 
@@ -887,16 +889,17 @@ Reloads the ontology's graph from its linked semantic model, as graph version 2.
 2. Sets status `creating` atomically (`updateMany ... where status != creating`); if the graph is already being built, returns **409**
 3. Deletes the ontology's physical Neo4j graph, in batches (the business projection is kept)
 4. Recreates it from the semantic model (datasets, fields, relationships, metrics, model context) and regenerates the dataset, field and metric embeddings
-5. Sets status `ready` with new `nodeCount` / `relationshipCount`, or `failed` with `errorMessage`
-6. Invalidates the join path resolver's cached topology (`JoinPathResolverService.invalidate`) and the grounding catalog (`GroundingService.invalidate`), whether the rebuild worked or not
-7. When `ready`: re-validates the verified queries (DA2.15) and the business layer (BO.5, see [Rebuild and the business layer](#rebuild-and-the-business-layer)): no concept is deleted or changed, every mapping is checked against the new semantic model, and the projection is refreshed
-8. Creates audit event `ontology.rebuilt` (meta: `name`, `semanticModelId`, `status`, `nodeCount`, `relationshipCount`, and `businessConcepts`, `businessConceptsWithGaps` when the business layer was checked)
+5. When the graph loaded: checks the business layer (BO.5, see [Rebuild and the business layer](#rebuild-and-the-business-layer)): no concept is deleted or changed, every mapping is checked against the new semantic model, and the projection is refreshed and embedded
+6. Sets status `ready` with new `nodeCount` / `relationshipCount`, or `failed` with `errorMessage`, and ends the [build](#builds-ob4-694)
+7. Invalidates the join path resolver's cached topology (`JoinPathResolverService.invalidate`) and the grounding catalog (`GroundingService.invalidate`), whether the rebuild worked or not
+8. When `ready`: re-validates the verified queries (DA2.15). The ontology is already `ready` while this runs
+9. Creates audit event `ontology.rebuilt` (meta: `name`, `semanticModelId`, `status`, `buildStatus`, `failedStep`, `failedStepCode`, `nodeCount`, `relationshipCount`, and `businessConcepts`, `businessConceptsWithGaps` when the business layer was checked)
 
-**Response (200):** the ontology (same shape as Get Ontology), with status `ready` or `failed`, plus `business: { checked, concepts, mappings, gaps: [{ concept, missingDatasets, missingFields }] }` when the status is `ready`
+**Response (200):** the ontology (same shape as Get Ontology), with status `ready` or `failed` and its `build`, plus `business: { checked, concepts, mappings, gaps: [{ concept, missingDatasets, missingFields }] }` when the status is `ready`
 
 **Response (400):** linked semantic model missing, not ready or empty · **(403)** missing `ontologies:write` · **(404)** ontology not found · **(409)** already being built
 
-The request is synchronous (unlike create): it answers when the graph is built, and the proxy configs (`infra/nginx/nginx.conf`, `infra/deploy/knecta.conf`) give this route 300 s. Questions asked in a chat while the graph is rebuilt may fail (the ontology is not `ready`).
+The request is synchronous (unlike create): it answers when all five steps have ended, and the proxy configs (`infra/nginx/nginx.conf`, `infra/deploy/knecta.conf`) give this route 300 s. Questions asked in a chat while the graph is rebuilt may fail (the ontology is not `ready`).
 
 **Frontend:** a "Rebuild" action on the ontology detail page (hidden without `ontologies:write` or while the status is `creating`), behind a confirmation.
 
@@ -956,6 +959,51 @@ POST /api/ontologies/:id/values/refresh
 **Permission:** `ontologies:write`
 
 Starts a background build and answers **202** with the status (`state: "running"`); poll the status endpoint. **(400)** the value index is switched off, or the ontology is not `ready` · **(404)** not found · **(409)** a build already runs.
+
+---
+
+## Builds (OB.4, #694)
+
+A build is what `POST /api/ontologies` and a rebuild run. The API records which step it is in, how far it is and how it ended. Code: `apps/api/src/ontologies/build/` and `runSteps` / `endBuild` in `ontologies.service.ts`. Response shape: [`API.md`, The `build` object](../API.md#the-build-object-ob4).
+
+### Steps
+
+| Step | Weight | Work | `total` counts |
+|---|---|---|---|
+| `load_graph` | 15 | Load the data graph (a rebuild deletes the old one first) | Nodes |
+| `embed_graph` | 20 | Embed datasets, fields and metrics | Texts |
+| `seed_concepts` | 10 | Create: seed the draft business model. Rebuild: check the stored mappings | Concepts |
+| `project_concepts` | 15 | Project the business layer into Neo4j | Concepts |
+| `embed_concepts` | 40 | Embed the new or changed concepts and relationships | Texts |
+
+`percent` is the weights of the `done` and `skipped` steps plus, for a started step, weight times `done`/`total`, rounded down (`buildPercent`). It is 100 only when the build is `completed`. The value index is not a step.
+
+### How a failure ends
+
+| What failed | Next steps | Ontology | Build |
+|---|---|---|---|
+| `load_graph` | Stay `waiting` | `failed` | `failed` |
+| `embed_graph` | Steps 3 to 5 still run | `ready` | `partial` |
+| `seed_concepts` | Stay `waiting` | `ready` | `partial` |
+| `project_concepts` | Stay `waiting` | `ready` | `partial` |
+| `embed_concepts` | None | `ready` | `partial` |
+
+- One text without a vector fails its embedding step.
+- Without an embedding provider the two embedding steps are `skipped` (`no_embedding_provider`). A new ontology whose semantic model has no datasets skips steps 3 to 5 (`no_datasets`). Skips do not make a build `partial`.
+- A failed step holds a code only: `graph_out_of_memory`, `graph_unavailable`, `embedding_failed`, `timeout`, `invalid_model`, `interrupted` or `internal`. `buildErrorCode` derives it from the class or code of the error and its causes, never from the message.
+- `ontology_builds`, the build logs and the audit meta hold keys, codes, ids and counts: no description, expression, value or provider message. `ontologies.error_message` still holds the message of a failed `load_graph`.
+
+### Storage and order
+
+Table `ontology_builds` (model `OntologyBuild`): one row per ontology, replaced by each new build, deleted with the ontology. Columns: `ontology_id` (key), `kind` (`create` \| `rebuild` \| `retry`), `status` (`running` \| `completed` \| `partial` \| `failed`), `steps` (JSONB, five entries `{ key, state, done, total, errorCode }`), `report` (JSONB, null until #696), `started_by_user_id` (set null when the user is deleted), `started_at`, `finished_at`, `updated_at`. Older ontologies have no row. `retry` is reserved for #696.
+
+- `OntologyBuildRecorder` writes when a step starts or ends and at most once per second in between. A failed write is logged and never fails the build.
+- The ontology stays `creating` until the last step ends, so it cannot be deleted or rebuilt meanwhile.
+- The new ontology status and the end of the build are written in one transaction. The final write is tried three times; if it still fails, the status is written alone.
+
+### Restart
+
+At start-up, after `creating` ontologies are marked `failed`, every build still `running` is ended (`OntologyBuildService.sweepInterrupted`). The running step, or the next waiting one, becomes `failed` with `interrupted`. The build of a `ready` ontology ends `partial`, or `completed` when all steps had ended well; any other ends `failed`. A maintenance command that loads the application without an HTTP server sweeps nothing.
 
 ---
 
@@ -1108,7 +1156,7 @@ Expressions in `requires` and `derived_by` are stored and checked for shape only
 | `business-ontology-read.service.ts` | `BusinessOntologyReadService`: `loadLayer`, `getModel`, `getConcept`, `listConcepts`, `getDomains`, `getConceptMapping`, `exportOntology`, `exportMapping`, `exportConcept`. Writes nothing; exported by `OntologiesModule` for grounding, MCP read tools and slices |
 | `business-concept-reads.ts` | The queries behind `getConcept`, `listConcepts`, `getConceptMapping` and `exportConcept` (#713, see below). Writes nothing |
 | `business-ontology.service.ts` | `BusinessOntologyService`: `createConcept`, `replaceConcept`, `deleteConcept`, `putConceptMapping`, `importLayer`, `validate`, and `seed` and `seedDomains` (both called only by `BusinessSeedService`), and `assignDomain`, `renameDomain`, `removeDomain` (SMQ.20). Not exported |
-| `business-edit.ts` | Pure: `renameConcept`, `conceptReferences`, `mergeOntology`, `mergeMappings`, `diffLayers`, `annotateProblems` |
+| `business-edit.ts` | Pure: `renameConcept`, `conceptReferences`, `mergeOntology`, `mergeMappings`, `diffLayers` (and `diffLayersYielding`), `annotateProblems` |
 | `business-projection.service.ts` | `BusinessProjectionService.refresh(ontologyId, conceptNames?)`, `removeAll(ontologyId)`, `retryIfStale(ontologyId, stale?)`, `generation(ontologyId)`, `isRefreshing(ontologyId)` (BO.6, see [Graph projection](#graph-projection-bo6)) |
 | `business-slices.service.ts`, `business-slices.ts` | `BusinessSlicesService`: `summary`, `overview`, `list`, `neighbourhood`, `hierarchy`, `attributes` from the projection, cached per layer version; pure slicing and response types (BO.7, see [Slices](#slices-bo7)) |
 
@@ -1123,17 +1171,29 @@ Expressions in `requires` and `derived_by` are stored and checked for shape only
 
 The write path, the same for every write (and the seed):
 
-1. One interactive transaction loads the whole layer and the stored semantic model.
+1. One interactive transaction loads the whole layer and the stored semantic model. The seed passes the semantic model it built the documents from, so it is not read again.
 2. The write builds the resulting ontology document and concept mappings (a rename rewrites references; a delete is refused with 409 and the references while another concept, a concept mapping or an ontology rule names the concept).
 3. `validateBusinessModel` runs on the whole result with the mapping document and the semantic model. Any error: 422 with `problems`, each with `concept` and `conceptPath` added so a one-concept editor can find the line. Warnings are returned with the success.
-4. Only what changed is written: added concepts (`createMany`), changed concepts (document or mapping; `version + 1`, relationships and mapping rewritten), removed concepts (cascade). Positions follow the document order. The first write creates the `ontology_business_models` row from the ontology's name; every write increments its `version` with a compare-and-set, so a concurrent write is retried once and then answered with 409.
-5. After commit: one audit event (ids, names and counts) and `BusinessProjectionService.refresh` with the touched names (old and new for a rename). A failed refresh is logged and never undoes the write.
+4. Only what changed is written: added concepts (bulk inserts), changed concepts (document or mapping; `version + 1`, relationships and mapping rewritten), removed concepts (cascade). Positions follow the document order. The first write creates the `ontology_business_models` row from the ontology's name; every write increments its `version` with a compare-and-set, so a concurrent write is retried once and then answered with 409.
+5. After commit: one audit event (ids, names and counts) and `BusinessProjectionService.refresh` with the touched names (old and new for a rename). A failed refresh is logged and never undoes the write. The seed refreshes in a separate step (`BusinessOntologyService.refreshProjection`), after it has let go of its documents.
+
+#### Large layers (#712)
+
+A model of 2,000 tables and 40,000 fields seeds 42,000 concepts. The database engine of Prisma runs inside the API process and keeps the rows of a query, or the values of an insert, several times over outside the JavaScript heap. One query for a whole layer took gigabytes there. These rules keep memory and the main thread bounded:
+
+- `loadLayer` reads the ids in order, then pages of `LAYER_PAGE_SIZE` (1,000) concepts with three flat queries each: concepts, relationships, mappings, only the columns the documents need. No nested `include`. Other requests run between pages. Outside a transaction, a read of more than one page starts again when the layer version moved meanwhile (three attempts in all).
+- A write builds and inserts its rows in batches of `WRITE_BATCH_ROWS` (1,000), in the one transaction. Each batch is one `INSERT ... SELECT` from `jsonb_to_recordset` with the batch as one parameter: `createMany` binds every value and spent most of the seed's transaction doing it. The statements name their columns, so a new column without a default must be added there. A unique violation in them counts as a concurrent write, as before.
+- `validateBusinessModel(input, 'yielding')` and `diffLayersYielding` run the same checks as the synchronous calls, in slices of about 25 ms.
+- The diff compares the content of a concept only when it is not the same object before and after, so an edit pays for the concepts it touched.
+- The answer to an edit reads back the edited concept, not the layer.
+
+Measured at 2,000 tables with a 1 GB heap, without the projection: the seed takes 10 s (8 s in the transaction) and the process stays under 600 MB; an edit of one concept takes 13 s and stays under 500 MB; the main thread is never held longer than 0.4 s.
 
 `GET /business` answers before any write (an empty model: `exists: false`, version 0, counts 0). A concept's `version` covers its document and its mapping; `PUT /concepts/:name` needs it in `If-Match` (428 without, 409 when stale). Origins: `user` (created through the API), `import` (added by an import), `seeded` (BO.5, review status `draft`); concepts created or imported by a person are `reviewed`, and a later edit leaves the review status as it is.
 
 Export writes `version: 0.3.0.dev0` and names files `<ontology>.ontology.yaml`, `<ontology>.mapping.yaml`, `<concept>.yaml` (or `.json`). The mapping document is rebuilt on export (`<ontology>_mapping`, `ontology_ref` the business model name, `semantic_model_ref` the Knecta semantic model name); its concept mappings follow concept order. Export then import (`replace`) of the three Ossie examples is lossless, unknown annotations included.
 
-Tests: `src/ontologies/business/business-edit.spec.ts` (rename, references, merge, diff, problem annotation), `test/business-ontology.integration.spec.ts` (every endpoint for Admin, Contributor and Viewer over an in-memory store; 422, 409, 428, rename, delete, import/export round trip of the Ossie examples, dry run, audit contents), the opt-in `test/business-ontology.pg.integration.spec.ts` (the write path against a real PostgreSQL; set `BUSINESS_IT_DATABASE` and `POSTGRES_PORT`) and `test/architecture/business-ontology.spec.ts` (only the controller calls the write methods (`WRITE_METHODS`, which include `assignDomain`, `renameDomain` and `removeDomain`) and only the seed service calls `seed` and `seedDomains` (`SEED_METHODS`); the suggestion service never imports the write service; only the write service writes the four tables; nothing under `data-agent/`, `mcp/`, `oauth/` or a job imports the write service; a self-test proves the rule fails on a planted import).
+Tests: `src/ontologies/business/business-edit.spec.ts` (rename, references, merge, diff, problem annotation), `test/business-layer-scale.spec.ts` (page borders, batches, one read per seed and edit, #712), `test/business-ontology.integration.spec.ts` (every endpoint for Admin, Contributor and Viewer over an in-memory store; 422, 409, 428, rename, delete, import/export round trip of the Ossie examples, dry run, audit contents), the opt-in `test/business-ontology.pg.integration.spec.ts` (the write path against a real PostgreSQL; set `BUSINESS_IT_DATABASE` and `POSTGRES_PORT`) and `test/architecture/business-ontology.spec.ts` (only the controller calls the write methods (`WRITE_METHODS`, which include `assignDomain`, `renameDomain` and `removeDomain`) and only the seed service calls `seed` and `seedDomains` (`SEED_METHODS`); the suggestion service never imports the write service; only the write service writes the four tables; nothing under `data-agent/`, `mcp/`, `oauth/` or a job imports the write service; a self-test proves the rule fails on a planted import).
 
 ### Graph projection (BO.6)
 
@@ -1152,6 +1212,8 @@ Counts on `Concept`: `attributeCount` (owned attributes), `linkCount` (links it 
 **Refresh.** `refresh(ontologyId, names)` is full (every concept re-projected, nodes not in Postgres removed) when no names are given, the names cover every declared concept, or the projection is stale. Otherwise it is partial: the named concepts plus those that reference them (extends, roles, verbalizations, rules and mappings), found in one pass (`affectedConcepts`). Long CPU phases yield to the event loop, so the API keeps answering. A refresh first marks the projection stale (see Failure). The main write of a small refresh, where the concepts written plus removed are at most 1,000 (`SINGLE_TRANSACTION_CONCEPTS`), is one write transaction: delete the nodes of names that no longer exist, delete the stale owned relationships and the outgoing `EXTENDS`, `MAPS_TO` and incoming `PLAYS` of the re-projected concepts, create the missing nodes and set every property, create the edges, and update `linkCount` / `degree` of their old and new link partners (read from the projection just before the write transaction).
 
 A larger refresh makes the same changes in batches, one transaction each, one after another (`writeInBatches`): first the stale relationship nodes and the removed concepts, then all concept nodes (an edge needs both ends), then for one group of concepts at a time (at most 1,000 concepts and about 1,000 edges; a concept with more is a group of its own) their relationship nodes and edges, and last the counts of link partners. A group's transaction removes its old edges before it creates the new ones, so a batch that the driver repeats doubles nothing. The layer can be read half-written meanwhile. `hooks.onProjectProgress` reports the concepts done. Vectors are written after the main write (see Embeddings). Refreshes of one ontology run one at a time. Callers: every write of BO.4, the seed and the rebuild (BO.5).
+
+**Build hooks (OB.4).** A [build](#builds-ob4-694) follows the refresh through `hooks`: `onProjectProgress` (concepts written), `onProjected` (the main write committed, so `project_concepts` is done and `embed_concepts` starts) and `onEmbedProgress`. The result's `embedding` says how many texts were stored or failed. An error before `onProjected` fails `project_concepts`, one after it fails `embed_concepts`. Concept edits pass no hooks and behave as before.
 
 **Failure.** A refresh sets `ontology_business_models.projection_stale` (migration `business_projection_stale`, written with raw SQL so the model's `updated_at` does not move) before its slow work, and clears it only after the main write has committed and the embedding batches have ended. So the flag means a refresh has not finished: it is running, it failed, or its process died. A failed single-transaction write rolls back, so the previous projection stays. A failed batched write keeps the batches already committed, so the projection is part old and part new until the full refresh that the flag forces. Either way the error is rethrown; the write that called the refresh is not undone. While the flag is set and no refresh runs, the next refresh of any concept is a full one, and `GET /business` and `GET /concepts/:name` call `retryIfStale` first (never fails the read), so a process that died mid-refresh is repaired by the next read. While a refresh of the ontology is queued or running, `retryIfStale` does nothing. `GET /business` returns `projectionStale`, which can therefore be `true` during a refresh.
 
@@ -1257,7 +1319,7 @@ Every ontology starts with a draft business layer derived from its semantic mode
 | Metric | Not a concept. KPIs stay in the semantic model. |
 | Mapping | One concept mapping per dataset: an object mapping from the key (`referent_mappings` over the key attributes, `dataset.field` expressions; over every field when the dataset has no key), and one link mapping identified the same way with a child per field (`object_mapping: { concept: <ValueType>, expression: dataset.field }`) and per relationship (`object_mapping: { concept: To, referent_mappings }` from `to_columns` to `from_columns`). Only a dataset without fields gets no concept mapping (the concept starts as "No data yet"). |
 
-Seeded concepts are `origin: seeded`, `review_status: draft`. The seed goes through the same write path as every write (`BusinessOntologyService.seed`: validation of the whole result, one transaction, audit `ontology.business_seeded` with counts, projection refresh); `BusinessSeedService` is the only caller of `seed` (architecture test). The benchmark fixture model (`apps/api/src/benchmarks/packs/knecta-fixture/osi-model.ts`) seeds 13 concepts and 13 mappings with no validator problem.
+Seeded concepts are `origin: seeded`, `review_status: draft`. The seed goes through the same write path as every write (`BusinessOntologyService.seed`: validation of the whole result, one transaction, audit `ontology.business_seeded` with counts), and the seed service then refreshes the projection. `BusinessSeedService` is the only caller of `seed` (architecture test). The benchmark fixture model (`apps/api/src/benchmarks/packs/knecta-fixture/osi-model.ts`) seeds 13 concepts and 13 mappings with no validator problem.
 
 #### Datasets without a primary key
 
@@ -1277,7 +1339,7 @@ The choice is deterministic: no model call and no warehouse query. A key taken f
 
 It runs:
 
-- **At ontology creation**, after the physical graph is built (`OntologiesService.create`, status `ready` only). A failure is logged and recorded in the audit meta; it never fails the ontology.
+- **At ontology creation**, after the physical graph is built, as the `seed_concepts` step of the [build](#builds-ob4-694), while the ontology is still `creating`. The build then projects the concepts itself. A failure is logged and recorded in the build and the audit meta; it never fails the ontology.
 - **Through `POST /api/ontologies/:id/business/seed`** (`ontologies:write`), body `{ mode?: "initial" | "add_missing" | "fill_domains" | "map_unmapped" }`. `initial` (the default) answers 409 `details.reason: "exists"` when the ontology has a business model. `add_missing` adds concepts only for datasets that no stored mapping references (a dataset is mapped when any expression of any concept mapping names it). It never adds a second concept for a dataset whose seeded concept exists without a mapping (#510): when a stored entity concept without a concept mapping has the name a first seed gives the dataset, the dataset is skipped. `map_unmapped` is what gives that concept its mapping. The pairing is by name only, so a renamed unmapped concept does not count and its dataset is still seeded. `datasets[]` reports a skipped dataset with `skipped`: `already_mapped` (`{ dataset, mapped: true, skipped }`) or `unmapped_concept` (`{ dataset, concept, mapped: false, skipped }`). A dataset without fields whose concept exists is also `unmapped_concept`, and `map_unmapped` reports that concept as `no_matching_dataset`. Names never clash with stored concepts; links of new concepts point at stored concepts by their current names (a renamed concept is found through its mapping), and at an unmapped stored concept by its stored name; stored concepts are never changed, so no link is added to them. With nothing to add it writes nothing and still returns `datasets[]`. Without a business model, `add_missing` is a full seed. 400 when the semantic model has no data.
 - **`fill_domains` seeds no concept** (SMQ.20). It gives the domain of the dataset to each entity concept that has none (see [Domains](#domains-smq20)). Response 201 `{ mode: "fill_domains", dryRun, filled, alreadyAssigned, noDatasetDomain, layerVersion }`. It needs no `If-Match`, because it only fills gaps and never replaces a value. A concept that has a domain is never changed, whoever set it. It also works on a layer that has concepts but no seeded ones, so it is the way to fill domains on an ontology seeded before SMQ.19.
 - **`map_unmapped` seeds no concept** (#508). It repairs concepts that have no mapping (see [Repair](#repair-concepts-without-a-mapping)).
@@ -1389,13 +1451,13 @@ Code: `apps/web/src/components/ontologies/business/domains/` (picker, assign dia
 
 ### Rebuild and the business layer
 
-A rebuild of the physical graph (`OntologiesService.rebuild`) **never deletes or changes a concept, a relationship or a mapping**: a person's edits survive every rebuild. When the graph is `ready`, `BusinessSeedService.afterRebuild`:
+A rebuild of the physical graph (`OntologiesService.rebuild`) **never deletes or changes a concept, a relationship or a mapping**: a person's edits survive every rebuild. When the graph has loaded, while the ontology is still `creating`, `BusinessSeedService.afterRebuild`:
 
 1. loads the stored layer and the semantic model now linked to it;
 2. re-validates every concept mapping against it and reports each concept whose mapping references a dataset (`missingDatasets`) or a field (`missingFields`) the model no longer has, in `business.gaps` of the rebuild response and in the audit meta (`businessConceptsWithGaps`); such a concept and its mapping are kept, so it reads "No data yet" or "Partly mapped" once the status is derived (BO.6) and comes back when the dataset returns;
-3. refreshes the whole projection (`BusinessProjectionService.refresh(ontologyId)`), which derives the statuses and removes nodes that have no row in PostgreSQL. This also runs when the ontology has no concepts, so a rebuild clears concept nodes left behind by a lost deletion.
+3. has the whole projection refreshed (`BusinessProjectionService.refresh(ontologyId)`, run by the build as its own steps), which derives the statuses and removes nodes that have no row in PostgreSQL. This also runs when the ontology has no concepts, so a rebuild clears concept nodes left behind by a lost deletion.
 
-A failure here is logged and reported as `business.checked: false`; it never fails the rebuild. A rebuild does not seed an ontology that has no business model (use the seed endpoint or the backfill).
+A failed check is logged and reported as `business.checked: false`, and the projection is then not refreshed. A failed check or refresh makes the build `partial`; it never fails the rebuild. A rebuild does not seed an ontology that has no business model (use the seed endpoint or the backfill).
 
 Tests: `src/ontologies/business/business-seed.spec.ts` (the fixture seeds with no problem, byte-identical twice, the table above, keyless datasets, self-relationships, names, `add_missing`, mapping gaps), `test/business-seed.integration.spec.ts` (seed at creation, failure recorded, determinism, the seed endpoint for Contributor and Viewer, 409, `add_missing`, create → edit → rebuild keeps the edit, a removed dataset keeps its concept and is reported) and the opt-in `test/business-seed.pg.integration.spec.ts` (the same against a real PostgreSQL, plus the backfill; set `BUSINESS_IT_DATABASE`; `SEED_EXPORT_FILE` writes the fixture's exported YAML).
 
@@ -1568,9 +1630,10 @@ async list(
    ↓
 8. Count nodes and relationships
    ↓
-9. Update ontology status to "ready" with counts (or "failed" with errorMessage)
+9. Embed the graph, then seed, project and embed the business concepts
    ↓
-10. Seed the business layer, write the audit event, start the value index refresh
+10. Update ontology status to "ready" with counts (or "failed" with errorMessage),
+    write the audit event, start the value index refresh
    ↓
 11. Frontend polls until the status is "ready" or "failed"
 ```

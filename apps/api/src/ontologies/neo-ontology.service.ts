@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { NeoGraphService } from '../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../neo-graph/neo-vector.service';
 import { EmbeddingService } from '../embedding/embedding.service';
+import type { EmbeddingProvider } from '../embedding/providers/embedding-provider.interface';
 import { batchesOf, deleteInBatches, toCount } from '../neo-graph/neo-batch.util';
 import {
   asStringArray,
@@ -12,6 +13,8 @@ import {
   type GraphCounts,
   type GraphEmbeddingInput,
 } from './utils/graph-payload.util';
+import { buildErrorCode, errorClass } from './build/build-error-code';
+import type { EmbeddingOutcome, EmbeddingProgress } from './build/embedding-outcome';
 import { ONTOLOGY_GRAPH_VERSION } from './utils/graph-v2.util';
 import {
   datasetEmbeddingText,
@@ -335,9 +338,14 @@ export class NeoOntologyService {
   /**
    * Generate and store the embeddings of a graph `loadGraph` has written. The
    * input is built from the model again, so the rows of the load are not kept.
+   * A provider or a write that fails is in the outcome, not thrown.
    */
-  async embedGraph(ontologyId: string, model: any): Promise<void> {
-    await this.generateAndStoreEmbeddings(ontologyId, graphEmbeddingInput(model));
+  async embedGraph(
+    ontologyId: string,
+    model: any,
+    options: { onProgress?: EmbeddingProgress } = {},
+  ): Promise<EmbeddingOutcome> {
+    return this.generateAndStoreEmbeddings(ontologyId, graphEmbeddingInput(model), options.onProgress);
   }
 
   /**
@@ -377,21 +385,41 @@ export class NeoOntologyService {
    * Generate embeddings for Dataset, Field and Metric nodes (DA2.6) and store
    * them in Neo4j, in batches. Each node gets a short text naming it the way
    * a question would (see `utils/embedding-text.util.ts`); datasets no longer
-   * embed their full YAML. A failure is logged and does not fail the graph:
-   * retrieval then falls back to lexical matching.
+   * embed their full YAML. A failure is logged and returned, and does not fail
+   * the graph: retrieval then falls back to lexical matching.
    */
   private async generateAndStoreEmbeddings(
     ontologyId: string,
     input: GraphEmbeddingInput,
-  ): Promise<void> {
+    onProgress?: EmbeddingProgress,
+  ): Promise<EmbeddingOutcome> {
+    const total = input.datasets.length + input.fields.length + input.metrics.length;
+    let provider: EmbeddingProvider;
     try {
-      const provider = this.embeddingService.getProvider();
+      provider = this.embeddingService.getProvider();
+    } catch {
+      this.logger.warn(`No embedding provider is configured: ontology ${ontologyId} has no embeddings`);
+      return { total, stored: 0, failed: 0, noProvider: true, errorCode: null };
+    }
+
+    let stored = 0;
+    const storedMore = (count: number) => {
+      stored += count;
+      onProgress?.(stored, total);
+    };
+    storedMore(0);
+    try {
       const labels = new Map(input.datasets.map((d) => [d.name, d.label]));
 
+      const embed = async (texts: string[]): Promise<number[][]> => {
+        const vectors = await provider.generateEmbeddings(texts);
+        if (vectors.length !== texts.length) throw new Error('the provider returned another number of vectors than texts');
+        return vectors;
+      };
       const embedAll = async (texts: string[]): Promise<number[][]> => {
         const out: number[][] = [];
         for (let i = 0; i < texts.length; i += EMBEDDING_BATCH_SIZE) {
-          out.push(...(await provider.generateEmbeddings(texts.slice(i, i + EMBEDDING_BATCH_SIZE))));
+          out.push(...(await embed(texts.slice(i, i + EMBEDDING_BATCH_SIZE))));
         }
         return out;
       };
@@ -407,17 +435,19 @@ export class NeoOntologyService {
           'Dataset',
           input.datasets.map((d, i) => ({ name: d.name, embedding: vectors[i] })),
         );
+        storedMore(input.datasets.length);
       }
 
       for (let i = 0; i < input.fields.length; i += EMBEDDING_BATCH_SIZE) {
         const chunk = input.fields.slice(i, i + EMBEDDING_BATCH_SIZE);
-        const vectors = await provider.generateEmbeddings(
+        const vectors = await embed(
           chunk.map((f) => fieldEmbeddingText({ ...f, datasetLabel: labels.get(f.datasetName) })),
         );
         await this.neoVectorService.updateFieldEmbeddings(
           ontologyId,
           chunk.map((f, j) => ({ datasetName: f.datasetName, name: f.name, embedding: vectors[j] })),
         );
+        storedMore(chunk.length);
       }
 
       if (input.metrics.length > 0) {
@@ -427,8 +457,17 @@ export class NeoOntologyService {
           'Metric',
           input.metrics.map((m, i) => ({ name: m.name, embedding: vectors[i] })),
         );
+        storedMore(input.metrics.length);
       }
+    } catch (error) {
+      // The kind of error only: a provider may repeat its input in the message.
+      this.logger.warn(
+        `Embeddings of ontology ${ontologyId} are incomplete: ${stored} of ${total} stored (${errorClass(error)})`,
+      );
+      return { total, stored, failed: total - stored, noProvider: false, errorCode: buildErrorCode(error, 'embed_graph') };
+    }
 
+    try {
       // Kept for the deprecated NeoVectorService.searchSimilar; scoped search needs no index.
       await this.neoVectorService.ensureVectorIndex(
         'dataset_embedding',
@@ -437,15 +476,11 @@ export class NeoOntologyService {
         provider.getDimensions(),
         'cosine',
       );
-
-      this.logger.log(`Embeddings stored for ontology ${ontologyId}`);
     } catch (error) {
-      // Log but don't fail graph creation if embedding generation fails
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      this.logger.warn(
-        `Failed to generate embeddings for ontology ${ontologyId}: ${errorMessage}`,
-      );
+      this.logger.warn(`Could not ensure the dataset vector index (${errorClass(error)})`);
     }
+    this.logger.log(`Embeddings stored for ontology ${ontologyId}`);
+    return { total, stored, failed: 0, noProvider: false, errorCode: null };
   }
 
   /**

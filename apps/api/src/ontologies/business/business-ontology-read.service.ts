@@ -1,6 +1,7 @@
 import { Inject, Injectable, NotFoundException, Optional, forwardRef } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import type { OntologyBusinessModel, Prisma } from '@prisma/client';
 import { dump } from 'js-yaml';
+import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   BUILT_IN_ENTITY_ROOT,
@@ -180,7 +181,49 @@ export interface ConceptDetail {
 
 export type ExportFormat = 'yaml' | 'json';
 
-const CONCEPT_INCLUDE = { relationships: true, mapping: true } as const;
+/**
+ * Concepts read per query by `loadLayer` (#712). The database engine holds
+ * the rows of one query several times over outside the JavaScript heap, so
+ * the page, not the layer, sets what a read costs there.
+ */
+export const LAYER_PAGE_SIZE = 1000;
+
+/** Reads of a layer that a write overtook before the last one is returned as it is. */
+const LAYER_READ_ATTEMPTS = 3;
+
+// What the documents and the bookkeeping need: not the read copies (domain,
+// display name, synonyms), the authors or the creation times.
+const CONCEPT_COLUMNS = {
+  id: true,
+  name: true,
+  type: true,
+  description: true,
+  extends: true,
+  identifyBy: true,
+  derivedBy: true,
+  requires: true,
+  iri: true,
+  annotations: true,
+  origin: true,
+  reviewStatus: true,
+  position: true,
+  version: true,
+  updatedAt: true,
+} as const;
+const RELATIONSHIP_COLUMNS = {
+  conceptId: true,
+  name: true,
+  description: true,
+  roles: true,
+  multiplicity: true,
+  verbalizes: true,
+  derivedBy: true,
+  requires: true,
+  iri: true,
+  annotations: true,
+  position: true,
+} as const;
+const MAPPING_COLUMNS = { conceptId: true, objectMappings: true, linkMappings: true } as const;
 
 /**
  * Reads of the business layer (epic #202, BO.4). No method here writes, so
@@ -196,7 +239,14 @@ export class BusinessOntologyReadService {
     @Optional() @Inject(forwardRef(() => BusinessProjectionService)) private readonly projection?: InstanceType<typeof BusinessProjectionService>,
   ) {}
 
-  /** Load the whole layer. Throws 404 when the ontology does not exist. */
+  /**
+   * Load the whole layer. Throws 404 when the ontology does not exist.
+   * Concepts, relationships and mappings are read in pages of
+   * `LAYER_PAGE_SIZE` concepts, each as a flat query; requests are answered
+   * between pages. A read of several pages outside a transaction starts
+   * again when a write changed the layer meanwhile (its version moved). Inside one, the
+   * writer's compare-and-set on the version it read finds that out.
+   */
   async loadLayer(
     ontologyId: string,
     options: { withSemanticModel?: boolean; client?: BusinessDbClient } = {},
@@ -212,32 +262,65 @@ export class BusinessOntologyReadService {
       },
     });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
-    const [modelRow, conceptRows] = await Promise.all([
-      db.ontologyBusinessModel.findUnique({ where: { ontologyId } }),
-      db.ontologyConcept.findMany({
-        where: { ontologyId },
-        include: CONCEPT_INCLUDE,
-        orderBy: [{ position: 'asc' }, { name: 'asc' }],
-      }),
-    ]);
 
-    const concepts: StoredConcept[] = conceptRows.map((row) => {
-      const relationships = (row.relationships ?? []).map((r) => ({
-        ...(r as unknown as RelationshipRowData),
-        roles: (r.roles ?? []) as unknown as RelationshipRowData['roles'],
-        annotations: (r.annotations ?? null) as Annotations | null,
-      }));
+    for (let attempt = 1; ; attempt++) {
+      // The version is read before the concepts, so a write in between always shows.
+      const modelRow = await db.ontologyBusinessModel.findUnique({ where: { ontologyId } });
+      const concepts = await this.readConcepts(db, ontologyId);
+      if (!options.client && attempt < LAYER_READ_ATTEMPTS && concepts.length > LAYER_PAGE_SIZE) {
+        if ((await this.getLayerVersion(ontologyId)) !== (modelRow?.version ?? 0)) continue;
+      }
+      return this.assembleLayer(ontology, modelRow, concepts, options.withSemanticModel === true);
+    }
+  }
+
+  /** One stored concept as `loadLayer` returns it, without reading the layer; null when there is none. */
+  async loadStoredConcept(ontologyId: string, name: string): Promise<StoredConcept | null> {
+    return (await readConceptsByName(this.prisma, ontologyId, [name]))[0] ?? null;
+  }
+
+  /** Every concept of the layer, in position order. */
+  private async readConcepts(db: BusinessDbClient, ontologyId: string): Promise<StoredConcept[]> {
+    // The database decides the order once; the pages follow the ids.
+    const order = await db.ontologyConcept.findMany({
+      where: { ontologyId },
+      select: { id: true },
+      orderBy: [{ position: 'asc' }, { name: 'asc' }],
+    });
+    const concepts: StoredConcept[] = [];
+    for (let i = 0; i < order.length; i += LAYER_PAGE_SIZE) {
+      if (i > 0) await yieldToEventLoop();
+      const page = await this.readConceptPage(db, order.slice(i, i + LAYER_PAGE_SIZE).map((c) => c.id));
+      for (const c of page) concepts.push(c);
+    }
+    return concepts;
+  }
+
+  /** The concepts of these ids with their relationships and mappings, in the order of the ids. */
+  private async readConceptPage(db: BusinessDbClient, ids: string[]): Promise<StoredConcept[]> {
+    const [rows, relationshipRows, mappingRows] = await Promise.all([
+      db.ontologyConcept.findMany({ where: { id: { in: ids } }, select: CONCEPT_COLUMNS }),
+      db.ontologyConceptRelationship.findMany({ where: { conceptId: { in: ids } }, select: RELATIONSHIP_COLUMNS }),
+      db.ontologyConceptMapping.findMany({ where: { conceptId: { in: ids } }, select: MAPPING_COLUMNS }),
+    ]);
+    const rowById = new Map(rows.map((r) => [r.id, r]));
+    const mappingOf = new Map(mappingRows.map((m) => [m.conceptId, m]));
+    const relationshipsOf = new Map<string, typeof relationshipRows>();
+    for (const r of relationshipRows) {
+      const list = relationshipsOf.get(r.conceptId);
+      if (list) list.push(r);
+      else relationshipsOf.set(r.conceptId, [r]);
+    }
+    const out: StoredConcept[] = [];
+    for (const id of ids) {
+      const row = rowById.get(id);
+      if (!row) continue; // Deleted since the ids were read.
       const document = rowToConcept(
-        { ...(row as unknown as Parameters<typeof rowToConcept>[0]), annotations: (row.annotations ?? null) as Annotations | null },
-        relationships,
+        row as unknown as Parameters<typeof rowToConcept>[0],
+        (relationshipsOf.get(id) ?? []) as unknown as RelationshipRowData[],
       );
-      const mapping = row.mapping
-        ? rowToConceptMapping(row.name, {
-            objectMappings: (row.mapping.objectMappings ?? []) as unknown as ConceptMappingRowData['objectMappings'],
-            linkMappings: (row.mapping.linkMappings ?? []) as unknown as ConceptMappingRowData['linkMappings'],
-          })
-        : null;
-      return {
+      const mapping = mappingOf.get(id);
+      out.push({
         id: row.id,
         name: row.name,
         version: row.version,
@@ -246,10 +329,18 @@ export class BusinessOntologyReadService {
         position: row.position,
         updatedAt: row.updatedAt,
         document,
-        mapping,
-      };
-    });
+        mapping: mapping ? rowToConceptMapping(row.name, mapping as unknown as ConceptMappingRowData) : null,
+      });
+    }
+    return out;
+  }
 
+  private assembleLayer(
+    ontology: { id: string; name: string; description: string | null; semanticModel: unknown },
+    modelRow: OntologyBusinessModel | null,
+    concepts: StoredConcept[],
+    withSemanticModel: boolean,
+  ): BusinessLayer {
     const model = modelRow
       ? {
           id: modelRow.id,
@@ -282,7 +373,7 @@ export class BusinessOntologyReadService {
         name: ontology.name,
         description: ontology.description ?? null,
         semanticModelName: semanticModel?.name ?? null,
-        ...(options.withSemanticModel ? { semanticModel: semanticModel?.model ?? null } : {}),
+        ...(withSemanticModel ? { semanticModel: semanticModel?.model ?? null } : {}),
       },
       model,
       document,
@@ -641,8 +732,10 @@ function conceptDetail(stored: StoredConcept, around: ConceptSurroundings): Conc
 export function describeConcept(layer: BusinessLayer, stored: StoredConcept): ConceptDetail {
   const docs = layer.document.concepts;
   const name = stored.document.name;
+  const mappingOf = new Map(layer.mappings.map((m) => [m.concept, m]));
   return conceptDetail(stored, {
-    known: layer.concepts,
+    // From the documents: a layer that a write just left has no stored rows (#712).
+    known: docs.map((d) => ({ document: d, mapping: mappingOf.get(d.name) ?? null })),
     types: docs,
     // Without the semantic model (not loaded) the dataset and field checks cannot run.
     semanticModel: layer.ontology.semanticModel ?? null,

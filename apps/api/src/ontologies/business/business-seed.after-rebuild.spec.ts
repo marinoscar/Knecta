@@ -29,6 +29,12 @@ describe('BusinessSeedService.afterRebuild without concepts', () => {
     expect(refresh).toHaveBeenCalledWith('onto-1');
   });
 
+  it('leaves the projection to a caller that follows it (OB.4)', async () => {
+    const refresh = jest.fn();
+    await expect(setup(refresh).afterRebuild('onto-1', { project: false })).resolves.toMatchObject({ checked: true });
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
   it('still reports when the refresh fails', async () => {
     const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const refresh = jest.fn().mockRejectedValue(new Error('down'));

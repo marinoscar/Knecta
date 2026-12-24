@@ -7,6 +7,8 @@ import { NeoVectorService } from '../../neo-graph/neo-vector.service';
 import { NEO_BATCH_ROWS, batchesOf, breather, deleteInBatches } from '../../neo-graph/neo-batch.util';
 import { EmbeddingService } from '../../embedding/embedding.service';
 import type { EmbeddingProvider } from '../../embedding/providers/embedding-provider.interface';
+import { buildErrorCode, type BuildErrorCode } from '../build/build-error-code';
+import type { EmbeddingOutcome, EmbeddingProgress } from '../build/embedding-outcome';
 import { BusinessOntologyReadService } from './business-ontology-read.service';
 import {
   affectedConcepts,
@@ -43,6 +45,9 @@ export const SINGLE_TRANSACTION_CONCEPTS = 1000;
 export interface ProjectionHooks {
   /** Concepts fully written (node, relationships and edges) and concepts to write; after each batch. */
   onProjectProgress?: (done: number, total: number) => void;
+  /** The main write has committed; the vectors of the new and changed texts come next. */
+  onProjected?: () => void;
+  onEmbedProgress?: EmbeddingProgress;
 }
 
 /** What the main write does to a node's vector: leave it, or remove it (and its hash). */
@@ -66,7 +71,11 @@ export interface ProjectionRefreshResult {
   removed: string[];
   /** Vectors stored (texts embedded and written to their nodes). */
   embedded: number;
+  /** The embedding phase: texts that were new or changed, and what became of them. */
+  embedding: EmbeddingOutcome;
 }
+
+const NOTHING_TO_EMBED: EmbeddingOutcome = { total: 0, stored: 0, failed: 0, noProvider: false, errorCode: null };
 
 // ---------------------------------------------------------------------------
 // Cypher. None of these writes a Dataset, Field or Metric node: Dataset is
@@ -395,7 +404,7 @@ export class BusinessProjectionService {
     const full = conceptNames === undefined || wasStale || (allNames.length > 0 && allNames.every((n) => requested.has(n)));
     const { project, removed } = full ? { project: allNames, removed: [] as string[] } : affectedConcepts(input, conceptNames);
     if (!full && project.length === 0 && removed.length === 0) {
-      return { full, projected: [], removed: [], embedded: 0 };
+      return { full, projected: [], removed: [], embedded: 0, embedding: NOTHING_TO_EMBED };
     }
 
     // True once this refresh has set the flag itself (it was not set before).
@@ -472,15 +481,20 @@ export class BusinessProjectionService {
         hooks.onProjectProgress?.(project.length, project.length);
       }
 
+      hooks.onProjected?.();
+
       // Never throws: a batch that fails leaves its nodes without a vector,
       // and without a hash they are pending again at the next refresh.
-      const embedded = provider ? await this.storeEmbeddings(ontologyId, provider, pending) : 0;
+      const embedding = provider
+        ? await this.storeEmbeddings(ontologyId, provider, pending, hooks.onEmbedProgress)
+        : { ...NOTHING_TO_EMBED, noProvider: true };
+      const embedded = embedding.stored;
 
       await this.setStale(ontologyId, false);
       this.logger.log(
         `Projected business layer of ontology ${ontologyId}: ${full ? 'full' : 'partial'}, ${project.length} concepts, ${removed.length} removed, ${embedded} embedded`,
       );
-      return { full, projected: project, removed, embedded };
+      return { full, projected: project, removed, embedded, embedding };
     } catch (error) {
       // Already set by the mark above; written again only when that did not happen.
       if (!marked) {
@@ -715,15 +729,19 @@ export class BusinessProjectionService {
    * batch is embedded: the vectors held in memory are those of one batch
    * (#535). A batch whose embedding call or write fails is skipped: its nodes
    * have no vector and no hash (the main write removed them), so the next
-   * refresh embeds them again. Never throws. Returns the vectors stored.
+   * refresh embeds them again. Never throws.
    */
   private async storeEmbeddings(
     ontologyId: string,
     provider: EmbeddingProvider,
     pending: PendingEmbedding[],
-  ): Promise<number> {
+    onProgress?: EmbeddingProgress,
+  ): Promise<EmbeddingOutcome> {
+    const total = pending.length;
     let stored = 0;
     let failedBatches = 0;
+    let errorCode: BuildErrorCode | null = null;
+    onProgress?.(stored, total);
     for (let i = 0; i < pending.length; i += EMBEDDING_BATCH_SIZE) {
       const chunk = pending.slice(i, i + EMBEDDING_BATCH_SIZE);
       try {
@@ -748,8 +766,10 @@ export class BusinessProjectionService {
           await Promise.all(sent);
         });
         stored += chunk.length;
+        onProgress?.(stored, total);
       } catch (error) {
         failedBatches += 1;
+        errorCode ??= buildErrorCode(error, 'embed_concepts');
         // Counts and the kind of error only: a provider may echo its input in the message.
         this.logger.warn(
           `Embedding batch of ${chunk.length} business texts of ontology ${ontologyId} failed (${errorKind(error)}); the next refresh retries them`,
@@ -758,10 +778,10 @@ export class BusinessProjectionService {
     }
     if (failedBatches > 0) {
       this.logger.warn(
-        `Business projection of ontology ${ontologyId}: ${failedBatches} embedding batches failed, ${pending.length - stored} of ${pending.length} nodes left without a vector`,
+        `Business projection of ontology ${ontologyId}: ${failedBatches} embedding batches failed, ${total - stored} of ${total} nodes left without a vector`,
       );
     }
-    return stored;
+    return { total, stored, failed: total - stored, noProvider: false, errorCode };
   }
 
   private provider(): EmbeddingProvider | null {

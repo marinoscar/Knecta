@@ -533,6 +533,33 @@ describe('BusinessProjectionService embedding batches (#535)', () => {
     expect(staleFlags(again.prisma)).toEqual([false]);
   });
 
+  it('reports the main write, then the texts embedded, and returns the outcome (OB.4)', async () => {
+    const run = async (t: ReturnType<typeof setup>) => {
+      const steps: string[] = [];
+      const result = await t.service.refresh(ONTOLOGY_ID, undefined, {
+        onProjectProgress: (done, total) => steps.push(`project ${done}/${total}`),
+        onProjected: () => steps.push('projected'),
+        onEmbedProgress: (done, total) => steps.push(`embed ${done}/${total}`),
+      });
+      return { steps, embedding: result!.embedding };
+    };
+
+    const good = await run(setup({ layer: largeLayer() }));
+    expect(good.steps.slice(-5)).toEqual(['projected', 'embed 0/300', 'embed 100/300', 'embed 200/300', 'embed 300/300']);
+    expect(good.steps[0]).toMatch(/^project /);
+    expect(good.embedding).toEqual({ total: 300, stored: 300, failed: 0, noProvider: false, errorCode: null });
+
+    const failing = setup({ layer: largeLayer() });
+    failing.generateEmbeddings.mockRejectedValueOnce(Object.assign(new Error('x'), { status: 408 }));
+    const bad = await run(failing);
+    expect(bad.steps.slice(-3)).toEqual(['embed 0/300', 'embed 100/300', 'embed 200/300']);
+    expect(bad.embedding).toEqual({ total: 300, stored: 200, failed: 100, noProvider: false, errorCode: 'timeout' });
+
+    const none = await run(setup({ layer: largeLayer(), provider: false }));
+    expect(none.steps.at(-1)).toBe('projected');
+    expect(none.embedding).toMatchObject({ noProvider: true, failed: 0 });
+  });
+
   it('logs no embedding text or description when a batch fails', async () => {
     const t = setup({ layer: largeLayer() });
     // Both kinds of failure repeat the text in the message, as a provider or the database may.
