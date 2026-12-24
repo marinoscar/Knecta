@@ -247,7 +247,6 @@ import type {
   OntologyGraphDataset,
   OntologyGraphOverview,
   OntologyGraphSearchResponse,
-  OntologyRebuildResult,
   VerifiedQuery,
   VerifiedQueriesResponse,
   VerifiedQueryPayload,
@@ -589,8 +588,14 @@ export async function deleteOntology(id: string): Promise<void> {
   await api.delete<void>(`/ontologies/${id}`);
 }
 
-export async function rebuildOntology(id: string): Promise<OntologyRebuildResult> {
-  return api.post<OntologyRebuildResult>(`/ontologies/${id}/rebuild`);
+/** Starts a rebuild in the background (202): the ontology comes back `creating`, with its running `build`. */
+export async function rebuildOntology(id: string): Promise<Ontology> {
+  return api.post<Ontology>(`/ontologies/${id}/rebuild`);
+}
+
+/** Continues the last build from its first failed step, in the background (202). */
+export async function retryOntologyBuild(id: string): Promise<Ontology> {
+  return api.post<Ontology>(`/ontologies/${id}/build/retry`);
 }
 
 // Verified queries (DA2.15): listing needs ontologies:read, changes ontologies:write

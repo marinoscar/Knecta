@@ -1,0 +1,245 @@
+/**
+ * Who may build an ontology, against a real PostgreSQL (OB.6, #696): the lock
+ * that decides between simultaneous rebuilds, retries and deletions, also of
+ * two API processes, a restart during a retry, and a creation that failed in
+ * step 1 and gets its concepts from the retry.
+ *
+ * Opt-in: runs only when BUSINESS_IT_DATABASE names a database with all
+ * migrations applied, on the server given by POSTGRES_HOST / POSTGRES_PORT /
+ * POSTGRES_USER / POSTGRES_PASSWORD. It deletes what it creates. Neo4j is a stub.
+ *   BUSINESS_IT_DATABASE=appdb POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_PASSWORD=postgres \
+ *     npx jest --config ./test/jest.config.js ontology-build.pg
+ */
+import { randomUUID } from 'crypto';
+import { Prisma, PrismaClient } from '@prisma/client';
+import { buildOsiModel } from '../src/benchmarks/packs/knecta-fixture/osi-model';
+import { DataAgentService } from '../src/data-agent/data-agent.service';
+import { initialSteps, type BuildStep } from '../src/ontologies/build/build-steps';
+import { OntologyBuildService } from '../src/ontologies/build/ontology-build.service';
+import { BusinessOntologyReadService } from '../src/ontologies/business/business-ontology-read.service';
+import { BusinessOntologyService } from '../src/ontologies/business/business-ontology.service';
+import type { BusinessProjectionService } from '../src/ontologies/business/business-projection.service';
+import { BusinessSeedService } from '../src/ontologies/business/business-seed.service';
+import { CREATION_INTERRUPTED_MESSAGE, OntologiesService } from '../src/ontologies/ontologies.service';
+import type { PrismaService } from '../src/prisma/prisma.service';
+
+const database = process.env.BUSINESS_IT_DATABASE;
+const describeIfDb = database ? describe : describe.skip;
+
+const EMBEDDED = { total: 1, stored: 1, failed: 0, noProvider: false, errorCode: null };
+
+/** One API process: its own connections and its own services. The builds stop at `gate`. */
+function apiProcess(url: string) {
+  const prisma = new PrismaClient({ datasourceUrl: url });
+  const db = prisma as unknown as PrismaService;
+  const state = { gate: Promise.resolve() };
+  const neo = {
+    deleteGraph: jest.fn(async () => undefined),
+    loadGraph: jest.fn(async () => {
+      await state.gate;
+      return { nodeCount: 3, relationshipCount: 1 };
+    }),
+    embedGraph: jest.fn(async () => {
+      await state.gate;
+      return EMBEDDED;
+    }),
+  };
+  const projection = {
+    refresh: jest.fn(async (_id: string, _names?: unknown, hooks?: { onProjected?: () => void }) => {
+      await state.gate;
+      hooks?.onProjected?.();
+      return { embedding: EMBEDDED };
+    }),
+    removeAll: jest.fn(async () => undefined),
+  } as unknown as BusinessProjectionService;
+  const reader = new BusinessOntologyReadService(db);
+  const writer = new BusinessOntologyService(db, reader, projection);
+  const seeder = new BusinessSeedService(db, writer, reader, projection);
+  const service = new OntologiesService(
+    db, neo as any, { invalidate: jest.fn() } as any, undefined, undefined, undefined, seeder, projection, undefined, new OntologyBuildService(db),
+  );
+  const idle = async () => {
+    while ((service as any).runningBuilds.size > 0) await new Promise((resolve) => setTimeout(resolve, 5));
+  };
+  /** Holds the builds of this process until the returned function is called. */
+  const hold = () => {
+    let release!: () => void;
+    state.gate = new Promise<void>((resolve) => (release = resolve));
+    return release;
+  };
+  return { prisma, neo, service, idle, hold };
+}
+
+describeIfDb('Ontology builds on PostgreSQL (integration)', () => {
+  let one: ReturnType<typeof apiProcess>;
+  let two: ReturnType<typeof apiProcess>;
+  let userId: string;
+  let connectionId: string;
+  let semanticModelId: string;
+
+  beforeAll(async () => {
+    const user = encodeURIComponent(process.env.POSTGRES_USER || 'postgres');
+    const password = encodeURIComponent(process.env.POSTGRES_PASSWORD || '');
+    const url = `postgresql://${user}:${password}@${process.env.POSTGRES_HOST || '127.0.0.1'}:${process.env.POSTGRES_PORT || '5432'}/${database}`;
+    one = apiProcess(url);
+    two = apiProcess(url);
+    [userId, connectionId, semanticModelId] = [randomUUID(), randomUUID(), randomUUID()];
+    await one.prisma.user.create({ data: { id: userId, email: `ob6-it-${userId}@example.test` } as any });
+    await one.prisma.dataConnection.create({ data: { id: connectionId, name: 'ob6-it', dbType: 'postgresql', host: 'localhost', port: 5432 } as any });
+    await one.prisma.semanticModel.create({
+      data: { id: semanticModelId, name: 'ob6-it', connectionId, databaseName: 'db', status: 'ready', model: buildOsiModel() as any },
+    });
+  });
+
+  afterAll(async () => {
+    if (!one) return;
+    await one.prisma.dataConnection.delete({ where: { id: connectionId } }).catch(() => undefined);
+    await one.prisma.auditEvent.deleteMany({ where: { actorUserId: userId } }).catch(() => undefined);
+    await one.prisma.user.delete({ where: { id: userId } }).catch(() => undefined);
+    await one.prisma.$disconnect();
+    await two.prisma.$disconnect();
+  });
+
+  const steps = (...states: BuildStep['state'][]): BuildStep[] =>
+    initialSteps().map((s, i) => ({ ...s, state: states[i], errorCode: states[i] === 'failed' ? 'graph_unavailable' : null }));
+  const GRAPH_FAILED = steps('done', 'done', 'done', 'failed', 'waiting');
+
+  async function ontology(status: 'ready' | 'failed', build?: { status: any; steps: BuildStep[] }): Promise<string> {
+    const { id } = await one.prisma.ontology.create({
+      data: {
+        name: 'ob6-it',
+        semanticModelId,
+        status,
+        ...(build ? { build: { create: { kind: 'create', startedAt: new Date(), ...build, steps: build.steps as unknown as Prisma.InputJsonValue } } } : {}),
+      },
+    });
+    return id;
+  }
+  const read = (id: string) => one.prisma.ontology.findUnique({ where: { id }, include: { build: true } });
+  const audits = (id: string) => one.prisma.auditEvent.findMany({ where: { targetId: id }, orderBy: { createdAt: 'asc' } });
+  const outcome = (results: PromiseSettledResult<any>[]) =>
+    results.map((r) => (r.status === 'fulfilled' ? 'ok' : (r.reason.response?.code ?? r.reason.message))).sort();
+
+  type Process = ReturnType<typeof apiProcess>;
+  const retry = (p: Process, id: string) => p.service.retryBuild(id, userId);
+  const rebuild = (p: Process, id: string) => p.service.rebuildInBackground(id, userId);
+  const remove = (p: Process, id: string) => p.service.delete(id, userId);
+
+  it.each([
+    ['retry against retry', retry, retry],
+    ['retry against rebuild', retry, rebuild],
+    ['rebuild against rebuild', rebuild, rebuild],
+  ] as const)('%s, ten times from two processes: exactly one starts', async (_name, first, second) => {
+    for (let round = 0; round < 10; round++) {
+      const id = await ontology('ready', { status: 'partial', steps: GRAPH_FAILED });
+      const release = [one.hold(), two.hold()];
+      const results = await Promise.allSettled([first(one, id), second(two, id), first(two, id), second(one, id)]);
+      expect(outcome(results)).toEqual(['ONTOLOGY_BUILDING', 'ONTOLOGY_BUILDING', 'ONTOLOGY_BUILDING', 'ok']);
+      await expect(remove(one, id)).rejects.toMatchObject({ status: 409, response: { code: 'ONTOLOGY_BUILDING' } });
+      release.forEach((go) => go());
+      await Promise.all([one.idle(), two.idle()]);
+      expect(await read(id)).toMatchObject({ status: 'ready', build: { status: 'completed' } });
+      const builds = (await audits(id)).filter((a) => a.action !== 'ontology.business_seeded');
+      expect(builds).toHaveLength(1);
+    }
+  });
+
+  it('delete against retry: either the ontology is gone, or the retry runs and it stays', async () => {
+    for (let round = 0; round < 10; round++) {
+      const id = await ontology('ready', { status: 'partial', steps: GRAPH_FAILED });
+      const [deleted, retried] = await Promise.allSettled([remove(one, id), retry(two, id)]);
+      await two.idle();
+      expect([deleted.status, retried.status].sort()).toEqual(['fulfilled', 'rejected']);
+      if (deleted.status === 'fulfilled') expect(await read(id)).toBeNull();
+      else expect(await read(id)).toMatchObject({ status: 'ready', build: { status: 'completed' } });
+    }
+  });
+
+  it('a chat can be started while a retry runs, and not while a rebuild does', async () => {
+    const id = await ontology('ready', { status: 'partial', steps: GRAPH_FAILED });
+    const chats = new DataAgentService(one.prisma as any, {} as any);
+    const release = one.hold();
+    await retry(one, id);
+    await expect(chats.createChat({ name: 'Ventas', ontologyId: id } as any, userId)).resolves.toMatchObject({ ontologyId: id });
+    release();
+    await one.idle();
+    const releaseRebuild = one.hold();
+    await rebuild(one, id);
+    await expect(chats.createChat({ name: 'Ventas', ontologyId: id } as any, userId)).rejects.toMatchObject({ status: 409 });
+    releaseRebuild();
+    await one.idle();
+  });
+
+  it('a restart during a retry ends the build and keeps the ontology ready; the retry can go on', async () => {
+    const id = await ontology('ready', { status: 'partial', steps: GRAPH_FAILED });
+    const release = one.hold();
+    await retry(one, id);
+    expect(await read(id)).toMatchObject({ status: 'ready', build: { status: 'running' } });
+
+    // Process `two` starts: the build of `one` is what the old process left behind.
+    await two.service.onApplicationBootstrap();
+    const swept = await read(id);
+    expect(swept).toMatchObject({ status: 'ready', build: { status: 'partial', finishedAt: expect.any(Date) } });
+    expect((swept!.build!.steps as unknown as BuildStep[])[3]).toMatchObject({ key: 'project_concepts', state: 'failed', errorCode: 'interrupted' });
+
+    await expect(retry(two, id)).resolves.toMatchObject({ status: 'ready', build: { kind: 'retry', status: 'running' } });
+    await two.idle();
+    release();
+    await one.idle();
+    expect(await read(id)).toMatchObject({ status: 'ready', build: { status: 'completed' } });
+  });
+
+  it('a restart during a full retry leaves a failed ontology that can be retried', async () => {
+    const id = await ontology('failed');
+    const release = one.hold();
+    await retry(one, id);
+    await two.service.onApplicationBootstrap();
+    expect(await read(id)).toMatchObject({ status: 'failed', errorMessage: CREATION_INTERRUPTED_MESSAGE, build: { status: 'failed' } });
+    await retry(two, id);
+    await two.idle();
+    release();
+    await one.idle();
+    expect(await read(id)).toMatchObject({ status: 'ready', build: { status: 'completed' } });
+  });
+
+  it('a creation that failed in step 1, then a retry: ready with the concepts of a creation', async () => {
+    one.neo.loadGraph.mockRejectedValueOnce(new Error('down'));
+    const created = (await one.service.create({ name: 'ob6-it', semanticModelId } as any, userId)) as any;
+    expect(created).toMatchObject({ status: 'failed', build: { status: 'failed' } });
+    expect(await one.prisma.ontologyConcept.count({ where: { ontologyId: created.id } })).toBe(0);
+
+    await expect(retry(one, created.id)).resolves.toMatchObject({ status: 'creating', build: { kind: 'retry', percent: 0 } });
+    await one.idle();
+
+    const healthy = (await one.service.create({ name: 'ob6-it', semanticModelId } as any, userId)) as any;
+    const names = async (ontologyId: string) =>
+      (await one.prisma.ontologyConcept.findMany({ where: { ontologyId }, orderBy: { name: 'asc' } })).map((c) => c.name);
+    const concepts = await names(created.id);
+    expect(concepts.length).toBeGreaterThan(0);
+    expect(concepts).toEqual(await names(healthy.id));
+    const after = await read(created.id);
+    expect(after).toMatchObject({
+      status: 'ready',
+      nodeCount: 3,
+      errorMessage: null,
+      build: { kind: 'retry', status: 'completed', report: { concepts: { checked: concepts.length, gaps: [] } } },
+    });
+    expect((await audits(created.id)).at(-1)).toMatchObject({
+      action: 'ontology.build_retried',
+      meta: { step: 'load_graph', outcome: 'completed' },
+    });
+  });
+
+  it('a rebuild of an ontology whose failed creation has no build row seeds the concepts too, and the next one changes none', async () => {
+    const id = await ontology('failed');
+    await rebuild(one, id);
+    await one.idle();
+    const rows = () =>
+      one.prisma.ontologyConcept.findMany({ where: { ontologyId: id }, orderBy: { name: 'asc' }, include: { mapping: true, relationships: true } });
+    const before = await rows();
+    expect(before.length).toBeGreaterThan(0);
+    await rebuild(one, id);
+    await one.idle();
+    expect(await rows()).toEqual(before);
+  });
+});

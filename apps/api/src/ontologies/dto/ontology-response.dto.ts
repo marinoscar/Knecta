@@ -38,6 +38,39 @@ export class OntologyBuildStepDto {
   errorCode!: BuildStepCode | null;
 }
 
+class OntologyBuildVerifiedQueriesDto {
+  @ApiProperty({ example: 8 })
+  checked!: number;
+
+  @ApiProperty({ type: [String], format: 'uuid', description: 'Ids of the verified queries that no longer ran and were disabled' })
+  disabled!: string[];
+
+  @ApiProperty({
+    type: [String],
+    format: 'uuid',
+    required: false,
+    description: 'Ids of the active verified queries not checked, because their SQL does not tell which connection they use; absent when none',
+  })
+  notChecked?: string[];
+}
+
+class OntologyBuildConceptsDto {
+  @ApiProperty({ example: 120 })
+  checked!: number;
+
+  @ApiProperty({ type: [String], description: 'Names of the concepts mapped to a table or field the semantic model no longer has' })
+  gaps!: string[];
+}
+
+/** Result of a rebuild (#696): counts, ids and concept names only. */
+export class OntologyBuildReportDto implements BuildReport {
+  @ApiProperty({ type: OntologyBuildVerifiedQueriesDto, required: false })
+  verifiedQueries?: OntologyBuildVerifiedQueriesDto;
+
+  @ApiProperty({ type: OntologyBuildConceptsDto, required: false })
+  concepts?: OntologyBuildConceptsDto;
+}
+
 /** The latest build of an ontology (OB.4, #694). */
 export class OntologyBuildDto {
   @ApiProperty({ enum: BUILD_KINDS })
@@ -67,8 +100,12 @@ export class OntologyBuildDto {
   @ApiProperty({ type: [OntologyBuildStepDto] })
   steps!: OntologyBuildStepDto[];
 
-  @ApiProperty({ type: Object, nullable: true, description: 'Result of a rebuild; null until one is recorded' })
-  report!: BuildReport | null;
+  @ApiProperty({
+    type: OntologyBuildReportDto,
+    nullable: true,
+    description: 'Result of a rebuild, written when it ends; a retry keeps it. Null for a creation and while a rebuild runs',
+  })
+  report!: OntologyBuildReportDto | null;
 }
 
 class OntologySemanticModelDto {

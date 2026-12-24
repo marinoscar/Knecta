@@ -119,8 +119,6 @@ export function parseView(value: string | null): GraphViewMode {
 export interface OntologyGraphPanelProps {
   ontologyId: string;
   canWrite: boolean;
-  /** Changes when the ontology graph was built again: the dataset graph is loaded again. */
-  graphKey?: string;
   /** Name of the semantic model, for the concept drawer's Data tab. */
   semanticModelName?: string | null;
   /** The semantic model, for the drawer's "Semantic model" download (BO.11). */
@@ -156,7 +154,6 @@ export function OntologyGraphPanel({ ontologyName, onFullscreenChange, ...props 
 function GraphPanelBody({
   ontologyId,
   canWrite,
-  graphKey,
   semanticModelName,
   semanticModelId,
   onDatasetOverview,
@@ -260,7 +257,7 @@ function GraphPanelBody({
   const entry = parseEntry(params.get('entry'), conceptCount, isPhone);
   const exploring = businessView && hasConcepts && entry === 'explore';
   // The dataset graph: its overview gives the concept cards their KPIs, the rest waits for the Physical view.
-  const physical = usePhysicalGraph({ ontologyId, needsOverview: exploring, physical: !businessView, reloadKey: graphKey });
+  const physical = usePhysicalGraph({ ontologyId, needsOverview: exploring, physical: !businessView });
   const datasetOverview = physical.overview;
   useEffect(() => {
     if (datasetOverview) onDatasetOverview?.(datasetOverview);

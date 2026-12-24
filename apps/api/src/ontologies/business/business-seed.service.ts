@@ -79,14 +79,13 @@ export interface CreationSeedResult {
 
 /** What `OntologiesService.rebuild` reports about the business layer. */
 export interface RebuildBusinessReport {
-  /** False when the re-validation could not run; the concepts are untouched either way. */
+  /** False when the re-validation, or the missing seed, could not run; stored concepts are untouched either way. */
   checked: boolean;
   concepts: number;
   mappings: number;
   /** Concepts whose mapping references a dataset or field the new semantic model lacks. */
   gaps: MappingGap[];
-  reason?: string;
-  /** Only when the re-validation could not run. */
+  /** Only when `checked` is false. */
   errorCode?: BuildErrorCode;
 }
 
@@ -124,7 +123,8 @@ function message(error: unknown): string {
  *
  * A rebuild never deletes or changes a concept: `afterRebuild` only reads,
  * reports mappings that no longer match the semantic model and refreshes the
- * projection (which derives the statuses).
+ * projection (which derives the statuses). Only when the ontology has no
+ * business layer at all, because its creation failed, does it seed one (#696).
  *
  * `mapUnmapped` (#508) repairs concepts that were seeded without a mapping:
  * it goes through `seed` too, and changes nothing but the mapping (and
@@ -387,18 +387,23 @@ export class BusinessSeedService {
   /**
    * After a rebuild: re-validate every stored mapping against the new
    * semantic model, report concepts whose mapped dataset (or field) is gone,
-   * and refresh the projection. Writes no concept. Never throws.
+   * and refresh the projection. Changes no concept. An ontology without a
+   * business model and concepts, whose creation never got that far, is seeded
+   * as at creation (#696). Never throws.
    */
-  async afterRebuild(ontologyId: string, { project = true }: ProjectOption = {}): Promise<RebuildBusinessReport> {
+  async afterRebuild(ontologyId: string, userId: string, { project = true }: ProjectOption = {}): Promise<RebuildBusinessReport> {
     let report: RebuildBusinessReport;
     try {
-      const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
-      report = {
-        checked: true,
-        concepts: layer.concepts.length,
-        mappings: layer.mappings.length,
-        gaps: findMappingGaps(layer.mappings, layer.ontology.semanticModel),
-      };
+      const stored = await this.checkLayer(ontologyId);
+      if (!stored) {
+        const seed = await this.seedAtCreation(ontologyId, userId, { project });
+        const seeded = { checked: seed.status !== 'failed', concepts: seed.conceptCount, mappings: 0, gaps: [], errorCode: seed.errorCode };
+        // Without datasets nothing was written: the refresh below still clears what a lost deletion left.
+        if (seed.reason !== 'no_datasets') return seeded;
+        report = { checked: true, concepts: 0, mappings: 0, gaps: [] };
+      } else {
+        report = stored;
+      }
     } catch (error) {
       this.logger.error(`Business re-validation after rebuild of ontology ${ontologyId} failed (${errorClass(error)})`);
       return {
@@ -406,7 +411,6 @@ export class BusinessSeedService {
         concepts: 0,
         mappings: 0,
         gaps: [],
-        reason: message(error).slice(0, 500),
         errorCode: buildErrorCode(error, 'seed_concepts'),
       };
     }
@@ -422,6 +426,18 @@ export class BusinessSeedService {
       );
     }
     return report;
+  }
+
+  /** The re-validation of `afterRebuild`; null when nothing is stored. The layer is let go when it returns (#712). */
+  private async checkLayer(ontologyId: string): Promise<RebuildBusinessReport | null> {
+    const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
+    if (layer.model === null && layer.concepts.length === 0) return null;
+    return {
+      checked: true,
+      concepts: layer.concepts.length,
+      mappings: layer.mappings.length,
+      gaps: findMappingGaps(layer.mappings, layer.ontology.semanticModel),
+    };
   }
 
   /**

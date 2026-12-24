@@ -510,7 +510,7 @@ describeDoctorPg('Ontology Doctor end to end (OD.20, #588)', () => {
 
     const refreshed = await valueIndexBuilt();
     const rebuilt = await authorized(http().post(`/api/ontologies/${ontologyId}/rebuild`)).send();
-    expect([rebuilt.status, rebuilt.body.data?.status]).toEqual([200, 'ready']);
+    expect([rebuilt.status, rebuilt.body.data?.status]).toEqual([202, 'creating']);
     await valueIndexBuilt(refreshed);
 
     const after = await checkUp('quick');

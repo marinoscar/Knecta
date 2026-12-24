@@ -1,10 +1,6 @@
 import { BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
-import {
-  CREATION_INTERRUPTED_MESSAGE,
-  ONTOLOGY_BUILDING,
-  ONTOLOGY_BUILDING_MESSAGE,
-  OntologiesService,
-} from './ontologies.service';
+import { ONTOLOGY_BUILDING, ONTOLOGY_BUILDING_MESSAGE } from './build/ontology-build.service';
+import { CREATION_INTERRUPTED_MESSAGE, OntologiesService } from './ontologies.service';
 
 /** Every text of the graph got its vector. */
 const embedGraph = jest.fn(async () => ({ total: 3, stored: 3, failed: 0, noProvider: false, errorCode: null }));
@@ -356,7 +352,7 @@ describe('OntologiesService.createInBackground (#535)', () => {
     expect(t.prisma.ontology.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: t.ontologyId, status: 'creating' } }),
     );
-    expect(errorLog).toHaveBeenCalledWith(`Background creation of ontology ${t.ontologyId} failed (Error)`);
+    expect(errorLog).toHaveBeenCalledWith(`Background build of ontology ${t.ontologyId} failed (Error)`);
   });
 
   it('only logs when marking the row failed rejects too', async () => {
@@ -628,7 +624,7 @@ describe('OntologiesService.delete while the graph is being built (#535)', () =>
     expect(error.getResponse()).toEqual({ code: ONTOLOGY_BUILDING, message: ONTOLOGY_BUILDING_MESSAGE });
     expect(ONTOLOGY_BUILDING).toBe('ONTOLOGY_BUILDING');
     expect(ONTOLOGY_BUILDING_MESSAGE).toBe(
-      'The ontology is still being built. Wait until it is ready or failed, then delete it.',
+      'The ontology is still being built. Wait until the build ends, then delete it.',
     );
 
     expect(neo.deleteGraph).not.toHaveBeenCalled();

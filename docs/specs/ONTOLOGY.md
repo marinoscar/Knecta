@@ -690,7 +690,7 @@ POST /api/ontologies
 
 Steps 3 to 9 run after the response. `OntologiesService.create()` still waits for the whole build; the benchmark suite install and the generated semantics use it.
 
-**Failure:** only a failed graph load sets status `failed` with `errorMessage`; a later failed step leaves the ontology `ready` with a `partial` build (see [How a failure ends](#how-a-failure-ends)). A build lives in the API process, so a restart cuts it short. At start-up the API marks every ontology still `creating` as `failed` with `Creation was interrupted by an API restart. Delete this ontology and create it again.` This assumes one API process per database. The recorded build is ended too (see [Restart](#restart)).
+**Failure:** only a failed graph load sets status `failed` with `errorMessage`; a later failed step leaves the ontology `ready` with a `partial` build (see [How a failure ends](#how-a-failure-ends)). A build lives in the API process, so a restart cuts it short. At start-up the API marks every ontology still `creating` as `failed` with `The build was interrupted by an API restart. Try the build again.` A [retry](#8-retry-a-build) then builds it from step 1, concepts included. This assumes one API process per database. The recorded build is ended too (see [Restart](#restart)).
 
 ---
 
@@ -706,9 +706,9 @@ DELETE /api/ontologies/:id
 
 **Response (404):** Ontology not found
 
-**Response (409):** code `ONTOLOGY_BUILDING`, message `The ontology is still being built. Wait until it is ready or failed, then delete it.`
+**Response (409):** code `ONTOLOGY_BUILDING`, message `The ontology is still being built. Wait until the build ends, then delete it.`
 
-An ontology whose status is `creating` (a create or a rebuild in progress) is not deleted: the build keeps writing nodes to Neo4j after the graph is deleted, which would leave nodes with no ontology. Nothing is deleted and no audit event is written. An ontology left `creating` by an API restart is marked `failed` at start-up (see Create Ontology, Failure), so it never stays undeletable.
+An ontology with a create, a rebuild or a retry in progress is not deleted: the build keeps writing nodes to Neo4j after the graph is deleted, which would leave nodes with no ontology. Nothing is deleted and no audit event is written. An ontology left `creating` by an API restart is marked `failed` at start-up (see Create Ontology, Failure), so it never stays undeletable. The deletion claims the ontology itself (status `creating` until the record is gone), so no build can start under it.
 
 **Side Effects:**
 - Deletes ontology record from PostgreSQL
@@ -899,24 +899,58 @@ POST /api/ontologies/:id/rebuild
 
 Reloads the ontology's graph from its linked semantic model, as graph version 2. The ontology keeps its id, so its chats and preferences are kept.
 
-**Steps:**
+**In the request** (`OntologiesService.rebuildInBackground`):
 1. Checks the ontology exists (404) and that its semantic model exists, is `ready` and has model data (400)
-2. Sets status `creating` atomically (`updateMany ... where status != creating`); if the graph is already being built, returns **409**
-3. Deletes the ontology's physical Neo4j graph, in batches (the business projection is kept)
-4. Recreates it from the semantic model (datasets, fields, relationships, metrics, model context) and regenerates the dataset, field and metric embeddings
-5. When the graph loaded: checks the business layer (BO.5, see [Rebuild and the business layer](#rebuild-and-the-business-layer)): no concept is deleted or changed, every mapping is checked against the new semantic model, and the projection is refreshed and embedded
-6. Sets status `ready` with new `nodeCount` / `relationshipCount`, or `failed` with `errorMessage`, and ends the [build](#builds-ob4-694)
-7. Invalidates the join path resolver's cached topology (`JoinPathResolverService.invalidate`) and the grounding catalog (`GroundingService.invalidate`), whether the rebuild worked or not
-8. When `ready`: re-validates the verified queries (DA2.15, see [Verified queries and connections](#verified-queries-and-connections)). The ontology is already `ready` while this runs
-9. Creates audit event `ontology.rebuilt` (meta: `name`, `semanticModelId`, `status`, `buildStatus`, `failedStep`, `failedStepCode`, `nodeCount`, `relationshipCount`, and `businessConcepts`, `businessConceptsWithGaps` when the business layer was checked, and `verifiedQueriesChecked`, `verifiedQueriesDisabled` and, when some were not checked, `verifiedQueriesNotChecked` when verified queries were looked at)
+2. Claims the ontology and sets status `creating` (see [One build at a time](#one-build-at-a-time)); **409** `ONTOLOGY_BUILDING` while a build runs
+3. Answers **202** with the ontology and its `build`
 
-**Response (200):** the ontology (same shape as Get Ontology), with status `ready` or `failed` and its `build`, plus `business: { checked, concepts, mappings, gaps: [{ concept, missingDatasets, missingFields }] }` when the status is `ready`
+**In the background**, the five steps of a build:
+1. `load_graph`: deletes the ontology's physical Neo4j graph, in batches (the business projection is kept), and recreates it from the semantic model (datasets, fields, relationships, metrics, model context)
+2. `embed_graph`: generates the dataset, field and metric embeddings
+3. `seed_concepts`: checks the business layer (BO.5, see [Rebuild and the business layer](#rebuild-and-the-business-layer)): no concept is deleted or changed
+4. `project_concepts` and 5. `embed_concepts`: refreshes the projection
 
-**Response (400):** linked semantic model missing, not ready or empty · **(403)** missing `ontologies:write` · **(404)** ontology not found · **(409)** already being built
+Then, once each:
+- re-validates the verified queries (DA2.15, see [Verified queries and connections](#verified-queries-and-connections)), when the graph was loaded
+- sets status `ready` with new `nodeCount` / `relationshipCount`, or `failed` with `errorMessage`, in one transaction with the end of the build and its `report`
+- invalidates the join path resolver's cached topology (`JoinPathResolverService.invalidate`) and the grounding catalog (`GroundingService.invalidate`), whether the rebuild worked or not
+- creates audit event `ontology.rebuilt` (meta: `name`, `semanticModelId`, `status`, `buildStatus`, `failedStep`, `failedStepCode`, `nodeCount`, `relationshipCount`, and `verifiedQueriesChecked`, `verifiedQueriesDisabled`, `verifiedQueriesNotChecked`, `businessConcepts`, `businessConceptsWithGaps` when they were checked)
+- when `ready`: refreshes the value index and emits the rebuild event the Ontology Doctor listens to
 
-The request is synchronous (unlike create): it answers when all five steps have ended, and the proxy configs (`infra/nginx/nginx.conf`, `infra/deploy/knecta.conf`) give this route 300 s. Questions asked in a chat while the graph is rebuilt may fail (the ontology is not `ready`).
+**`build.report`** (`BuildReport`, `build/build-steps.ts`): `{ verifiedQueries?: { checked, disabled: [ids], notChecked?: [ids] }, concepts?: { checked, gaps: [concept names] } }`. It never holds a question, SQL or an error message.
 
-**Frontend:** a "Rebuild" action on the ontology detail page (hidden without `ontologies:write` or while the status is `creating`), behind a confirmation.
+**Response (400):** linked semantic model missing, not ready or empty · **(403)** missing `ontologies:write` · **(404)** ontology not found · **(409)** `ONTOLOGY_BUILDING`
+
+`OntologiesService.rebuild()` does the same and waits for the end; the benchmark suite install uses it and fails when the ontology does not end `ready`. Questions asked in a chat while the graph is rebuilt may fail (the ontology is not `ready`).
+
+**Frontend:** a "Rebuild" action on the ontology detail page (hidden without `ontologies:write`, while the status is `creating`, and after a failed build, where the card offers "Try again"), behind a confirmation.
+
+---
+
+### 8. Retry a Build
+
+```http
+POST /api/ontologies/:id/build/retry
+```
+
+**Permission:** `ontologies:write`
+
+Continues the last build from its first failed step, in the background, and answers **202** with the ontology and its `build` (kind `retry`).
+
+- **The ontology is `failed`: all five steps run**, exactly as a rebuild, and the status is `creating` meanwhile. This is also the case when the graph had been loaded and a restart cut a later step short. The row then never got the counts and the model hash of that graph, so nothing says which semantic model it was built from, and it is not trusted. It is the repair of a failed creation from before builds were recorded, too. Concepts whose text did not change keep their embeddings.
+- **The ontology is `ready`: only the first failed step and the later ones that are not done run.** The status stays `ready` and questions keep working. After a failed `embed_graph` that is one step, because the build went on without it. `embed_graph` embeds only the nodes without a vector (`embedGraph(..., { onlyMissing: true })`). `project_concepts` always refreshes the whole projection, so it does not matter whether a read has repaired a stale one in between. The percentage starts from the steps that are done.
+
+A retry of later steps loads no graph, so verified queries, the value index and the rebuild event stay out of it. It drops the grounding catalog, which knows which nodes have a vector. Audit event: `ontology.build_retried` with `{ step, outcome }`; a retry of all steps writes `ontology.rebuilt` as well.
+
+**Response (400), (403), (404):** as for a rebuild · **(409)** `ONTOLOGY_BUILDING` while a build runs, `NOTHING_TO_RETRY` when the ontology is `ready` and no step failed
+
+#### One build at a time
+
+`OntologyBuildService.claimRebuild`, `claimRetry` and `claimDeletion` decide who may work on an ontology. Each locks its row (`SELECT ... FOR NO KEY UPDATE`), reads the status and the build, and writes its claim in the same transaction. So one of several simultaneous requests wins, also when they reach different API processes. A build runs when the status is `creating`, or when the build row of a `ready` ontology says a retry is `running`.
+
+**Restart.** At start-up a retry on a `ready` ontology is ended as `partial`, with the step it was in `failed` (`interrupted`), and the ontology stays `ready`. A retry of all steps ends `failed`, like a creation. Both can be tried again.
+
+Tests: `src/ontologies/ontologies.build.spec.ts` (a retry from each step, both 409 codes), `test/ontology-build.pg.integration.spec.ts` (opt-in, real PostgreSQL: simultaneous requests from two processes, a restart, a failed creation that ends `ready` with its concepts).
 
 ---
 
@@ -932,7 +966,7 @@ For a version 1 ontology (or if reading fails) `semanticContext` is `null` and t
 
 ---
 
-### 8. Value index status
+### 9. Value index status
 
 ```http
 GET /api/ontologies/:id/values
@@ -965,7 +999,7 @@ Returns the state of the ontology's value index, never its values:
 
 **Response (404):** ontology not found
 
-### 9. Refresh the value index
+### 10. Refresh the value index
 
 ```http
 POST /api/ontologies/:id/values/refresh
@@ -1010,7 +1044,7 @@ A build is what `POST /api/ontologies` and a rebuild run. The API records which 
 
 ### Storage and order
 
-Table `ontology_builds` (model `OntologyBuild`): one row per ontology, replaced by each new build, deleted with the ontology. Columns: `ontology_id` (key), `kind` (`create` \| `rebuild` \| `retry`), `status` (`running` \| `completed` \| `partial` \| `failed`), `steps` (JSONB, five entries `{ key, state, done, total, errorCode }`), `report` (JSONB, null until #696), `started_by_user_id` (set null when the user is deleted), `started_at`, `finished_at`, `updated_at`. Older ontologies have no row. `retry` is reserved for #696.
+Table `ontology_builds` (model `OntologyBuild`): one row per ontology, replaced by each new build, deleted with the ontology. Columns: `ontology_id` (key), `kind` (`create` \| `rebuild` \| `retry`), `status` (`running` \| `completed` \| `partial` \| `failed`), `steps` (JSONB, five entries `{ key, state, done, total, errorCode }`), `report` (JSONB: what a rebuild or retry checked, `BuildReport` under [Rebuild Ontology](#7-rebuild-ontology); null otherwise), `started_by_user_id` (set null when the user is deleted), `started_at`, `finished_at`, `updated_at`. Older ontologies have no row.
 
 - `OntologyBuildRecorder` writes when a step starts or ends and at most once per second in between. A failed write is logged and never fails the build.
 - The ontology stays `creating` until the last step ends, so it cannot be deleted or rebuilt meanwhile.
@@ -1090,7 +1124,7 @@ A verified query runs on one connection. With several sources (#648, `verified-q
 - A table name that datasets of two sources share, or SQL whose tables cannot be matched: 422 `VERIFIED_QUERY_SOURCE_AMBIGUOUS`, until the SQL names the schema or database or the request sends `sourceKey`.
 - A `sourceKey` the model does not have, or that does not hold the tables: 422 `VERIFIED_QUERY_SOURCE_INVALID`.
 
-`data_agent_verified_queries.source_key` holds the `sourceKey` only when the tables alone do not tell the source, and every later check uses it. A rebuild disables an active query that is now across sources or whose stored key is no longer valid. One whose source cannot be told stays active, is not checked and is listed in `verifiedQueries.notChecked`. With one source every statement runs on it. Routes: [`docs/API.md`](../API.md#verified-queries-da215).
+`data_agent_verified_queries.source_key` holds the `sourceKey` only when the tables alone do not tell the source, and every later check uses it. A rebuild disables an active query that is now across sources or whose stored key is no longer valid. One whose source cannot be told stays active, is not checked, and its id is in `build.report.verifiedQueries.notChecked`. With one source every statement runs on it. Routes: [`docs/API.md`](../API.md#verified-queries-da215).
 
 On screen, the add or edit dialog shows a **Connection** choice when the SQL does not tell which connection it reads, or when one is already stored. **Validate** and **Enable** on a stored query ask for it in a "Choose the connection" dialog.
 
@@ -1483,13 +1517,13 @@ Code: `apps/web/src/components/ontologies/business/domains/` (picker, assign dia
 
 ### Rebuild and the business layer
 
-A rebuild of the physical graph (`OntologiesService.rebuild`) **never deletes or changes a concept, a relationship or a mapping**: a person's edits survive every rebuild. When the graph has loaded, while the ontology is still `creating`, `BusinessSeedService.afterRebuild`:
+A rebuild of the physical graph (`OntologiesService.rebuild`) or a retry **never deletes or changes a concept, a relationship or a mapping**: a person's edits survive every rebuild. When the graph is `ready`, `BusinessSeedService.afterRebuild`:
 
 1. loads the stored layer and the semantic model now linked to it;
-2. re-validates every concept mapping against it and reports each concept whose mapping references a dataset (`missingDatasets`) or a field (`missingFields`) the model no longer has, in `business.gaps` of the rebuild response and in the audit meta (`businessConceptsWithGaps`); such a concept and its mapping are kept, so it reads "No data yet" or "Partly mapped" once the status is derived (BO.6) and comes back when the dataset returns;
-3. has the whole projection refreshed (`BusinessProjectionService.refresh(ontologyId)`, run by the build as its own steps), which derives the statuses and removes nodes that have no row in PostgreSQL. This also runs when the ontology has no concepts, so a rebuild clears concept nodes left behind by a lost deletion.
+2. re-validates every concept mapping against it and reports each concept whose mapping references a dataset (`missingDatasets`) or a field (`missingFields`) the model no longer has, by name in `build.report.concepts.gaps` and in the audit meta (`businessConceptsWithGaps`); such a concept and its mapping are kept, so it reads "No data yet" or "Partly mapped" once the status is derived (BO.6) and comes back when the dataset returns;
+3. refreshes the whole projection (`BusinessProjectionService.refresh(ontologyId)`), which derives the statuses and removes nodes that have no row in PostgreSQL. This also runs when the ontology has no concepts, so a rebuild clears concept nodes left behind by a lost deletion.
 
-A failed check is logged and reported as `business.checked: false`, and the projection is then not refreshed. A failed check or refresh makes the build `partial`; it never fails the rebuild. A rebuild does not seed an ontology that has no business model (use the seed endpoint or the backfill).
+A failure here is logged and ends the step `seed_concepts` as `failed`, so the build is `partial`; the ontology is `ready` all the same. **An ontology with no business model and no concepts is seeded** as at creation (#696): its creation failed before that step. One whose concepts a person deleted keeps its business model row and is not seeded again.
 
 Tests: `src/ontologies/business/business-seed.spec.ts` (the fixture seeds with no problem, byte-identical twice, the table above, keyless datasets, self-relationships, names, `add_missing`, mapping gaps), `test/business-seed.integration.spec.ts` (seed at creation, failure recorded, determinism, the seed endpoint for Contributor and Viewer, 409, `add_missing`, create → edit → rebuild keeps the edit, a removed dataset keeps its concept and is reported) and the opt-in `test/business-seed.pg.integration.spec.ts` (the same against a real PostgreSQL, plus the backfill; set `BUSINESS_IT_DATABASE`; `SEED_EXPORT_FILE` writes the fixture's exported YAML).
 
@@ -2057,7 +2091,7 @@ File: `apps/api/test/ontologies.integration.spec.ts`
 - ✅ 204 on success
 - ✅ 404 for non-existent ontology
 - ✅ Deletes Neo4j graph
-- ✅ 409 `ONTOLOGY_BUILDING` while the status is `creating`, nothing deleted (`src/ontologies/ontologies.service.spec.ts`)
+- ✅ 409 `ONTOLOGY_BUILDING` while the status is `creating`, nothing deleted (`src/ontologies/ontologies.service.spec.ts`); the same during a retry on a `ready` ontology (`src/ontologies/ontologies.build.spec.ts`, `test/ontology-build.pg.integration.spec.ts`)
 
 **GET /api/ontologies/:id/graph**
 - ✅ 401 if not authenticated
@@ -2248,7 +2282,7 @@ The Ontology feature provides a graph-based visualization layer on top of semant
 - **Interactive graph visualization** using Cytoscape (cards, layered layout)
 - **YAML integration** for node-level detail inspection
 - **Consistent RBAC** enforcement across PostgreSQL and Neo4j
-- **Synchronous graph creation** with status tracking
+- **Background graph builds** with step-by-step progress and retry
 - **Safe deletion** with coordinated cleanup across databases
 - **Type safety** with TypeScript and Zod validation
 - **Comprehensive testing** with integration tests for both databases

@@ -3,7 +3,7 @@ import { act, screen, within } from '@testing-library/react';
 import { render } from '../../../utils/test-utils';
 import { failedBuild, ontologyBuild, partialBuild } from '../../../helpers/ontologyBuild';
 import { OntologyBuildCard } from '../../../../components/ontologies/build/OntologyBuildCard';
-import { errorText } from '../../../../components/ontologies/build/buildText';
+import { conceptGapsText, errorText, rebuildReport, retryStepNumber } from '../../../../components/ontologies/build/buildText';
 
 const steps = () => within(screen.getByRole('list', { name: 'Steps of the build' })).getAllByRole('listitem');
 
@@ -117,13 +117,48 @@ describe('OntologyBuildCard', () => {
     expect(errorText('constructor')).toBe(errorText(null));
   });
 
-  it.each(['graph_out_of_memory', 'graph_unavailable', 'embedding_failed', 'timeout', 'invalid_model', 'interrupted', 'internal', 'no_embedding_provider', 'no_datasets'])(
-    'has one sentence with a next action for %s',
-    (code) => {
-      expect(errorText(code)).not.toBe(errorText('unknown'));
-      expect(errorText(code)).toMatch(/^[^.]+rebuild[^.]*\.$/);
-    },
-  );
+  // A failed step is retried; a skipped one runs again only in a rebuild.
+  it.each([
+    ...['graph_out_of_memory', 'graph_unavailable', 'embedding_failed', 'timeout', 'invalid_model', 'interrupted', 'internal'].map((code) => [code, /^[^.]+try again[^.]*\.$/] as const),
+    ...['no_embedding_provider', 'no_datasets'].map((code) => [code, /^[^.]+rebuild[^.]*\.$/] as const),
+  ])('has one sentence with a next action for %s', (code, sentence) => {
+    expect(errorText(code)).not.toBe(errorText('unknown'));
+    expect(errorText(code)).toMatch(sentence);
+  });
+
+  it('words a retry: the ontology is usable meanwhile, unless its graph is being loaded', () => {
+    const build = ontologyBuild({ kind: 'retry' });
+    const { rerender } = render(<OntologyBuildCard build={build} />);
+    expect(screen.getByRole('heading', { name: 'Trying the build again' })).toBeInTheDocument();
+    expect(screen.getByText(/You can use the ontology and ask questions meanwhile\./)).toBeInTheDocument();
+    rerender(<OntologyBuildCard build={build} opensWhenDone />);
+    expect(screen.queryByText(/meanwhile/)).not.toBeInTheDocument();
+    expect(screen.getByText(/open when all five steps are done/)).toBeInTheDocument();
+  });
+
+  it('gives the step a retry starts from: the first that failed', () => {
+    const failed = { state: 'failed', errorCode: 'embedding_failed' } as const;
+    expect(retryStepNumber(partialBuild())).toBe(4);
+    expect(retryStepNumber(ontologyBuild({ status: 'partial', stepIndex: 5, steps: { embed_graph: failed, embed_concepts: failed } }))).toBe(2);
+    expect(retryStepNumber(ontologyBuild({ steps: { load_graph: failed } }))).toBeNull(); // running
+    expect(retryStepNumber(ontologyBuild({ status: 'completed', steps: { embed_graph: { state: 'done' } } }))).toBeNull();
+    expect(retryStepNumber(null)).toBeNull();
+  });
+
+  it.each([
+    ['no report', null],
+    ['an empty report', {}],
+    ['nothing to act on', { verifiedQueries: { checked: 4, disabled: [] }, concepts: { checked: 9, gaps: [] } }],
+    ['parts of another shape', { verifiedQueries: 3, concepts: { gaps: 'Order' } }],
+  ])('has nothing to say about a rebuild with %s', (_name, report) => {
+    expect(rebuildReport(ontologyBuild({ kind: 'rebuild', status: 'completed', report: report as never }))).toBeNull();
+  });
+
+  it('names the first concepts that lost their data', () => {
+    expect(conceptGapsText(['Order'])).toBe('A business concept points to a table or field that the semantic model no longer has: Order.');
+    expect(conceptGapsText(['Order', 'Invoice', 'Store'])).toMatch(/: Order, Invoice and Store\.$/);
+    expect(conceptGapsText(['Order', 'Invoice', 'Store', 'Return', 'Region'])).toMatch(/: Order, Invoice, Store and 2 more\.$/);
+  });
 
   it('places buttons and extra content given by the page', () => {
     render(

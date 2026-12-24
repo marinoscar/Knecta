@@ -5,7 +5,8 @@
  * needs it opens: the Physical view, or a business view that draws KPIs. The
  * whole graph is asked for only in the Physical view and only when it can be
  * drawn at once; a larger one loads its datasets one by one. What was loaded
- * is kept until the ontology or `reloadKey` changes.
+ * is kept until the ontology changes; the page mounts the panel again when a
+ * build ends.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getOntologyGraph, getOntologyGraphDataset, getOntologyGraphOverview } from '../services/api';
@@ -24,8 +25,6 @@ export interface PhysicalGraphOptions {
   needsOverview: boolean;
   /** The Physical view is open. */
   physical: boolean;
-  /** Changes when the graph was built again: everything is loaded again. */
-  reloadKey?: string;
 }
 
 export interface PhysicalGraphState {
@@ -64,14 +63,14 @@ interface Stored {
 const empty = (key: string): Stored => ({ key, overview: null, graph: null, error: null, details: {}, centreId: null, selectedId: null });
 const messageOf = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
 
-export function usePhysicalGraph({ ontologyId, needsOverview, physical, reloadKey = '' }: PhysicalGraphOptions): PhysicalGraphState {
-  const key = `${ontologyId}|${reloadKey}`;
+export function usePhysicalGraph({ ontologyId, needsOverview, physical }: PhysicalGraphOptions): PhysicalGraphState {
+  const key = ontologyId;
   const [stored, setStored] = useState<Stored>(() => empty(key));
   const [attempt, setAttempt] = useState(0);
   const [depth, setDepth] = useState<1 | 2>(1);
   const requested = useRef(new Set<string>());
 
-  // What belongs to another ontology or an older build is not shown, and a late answer for it is dropped.
+  // What belongs to another ontology is not shown, and a late answer for it is dropped.
   const state = useMemo(() => (stored.key === key ? stored : empty(key)), [stored, key]);
   const keyRef = useRef(key);
   keyRef.current = key;
@@ -114,7 +113,6 @@ export function usePhysicalGraph({ ontologyId, needsOverview, physical, reloadKe
 
   const loadDataset = useCallback(
     (name: string) => {
-      // Per key: a dataset loaded before a rebuild is loaded again after it.
       const asked = `${key}|${name}`;
       if (requested.current.has(asked)) return;
       requested.current.add(asked);
