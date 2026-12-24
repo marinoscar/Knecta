@@ -4022,7 +4022,7 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.valueIndex.enabled` | true | boolean | Off deletes every stored value and statistic |
 | `dataAgent.valueIndex.maxValuesPerField` | 1000 | 1 to 10000 | A field with more distinct values is not indexed |
 | `dataAgent.valueIndex.maxFieldsPerOntology` | 200 | 1 to 2000 | Cap on indexed fields per ontology |
-| `dataAgent.valueIndex.denyPatterns` | see schema | up to 100 regular expressions | Field names never indexed |
+| `dataAgent.valueIndex.denyPatterns` | see schema | up to 100 regular expressions | Field names never indexed; a name is tested as written and with spaces, hyphens and dots as `_` |
 | `dataAgent.verifiedQueries.threshold` | 0.75 | 0 to 1 | Cosine similarity a verified query needs to be shown |
 | `dataAgent.verifiedQueries.maxExamples` | 3 | 0 to 10 | Verified queries added to the prompt |
 | `dataAgent.guards.metricConformance.enabled` | true | boolean | Compares each ontology metric with the SQL that ran; a metric computed differently gets the caveat "`<metric>` was not applied as defined" and `metadata.guards.metricConformance` (DA4.4). Detection only |

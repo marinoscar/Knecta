@@ -444,6 +444,16 @@ The optional `semanticModel` block of system settings (`semanticModelSettingsSch
 { "semanticModel": { "profiling": { "sampleRows": 2000, "maxSampleValues": 5 }, "describe": { "columnsPerCall": 40 } } }
 ```
 
+### Sensitive-column patterns (`dataAgent.valueIndex.denyPatterns`, #738)
+
+Up to 100 case-insensitive regular expressions (1-200 characters each) that say which columns are sensitive. The value index stores no value of a matching column, a dataset query test hides it, and semantic model generation, AI drafts, suggestions, suggested questions and the empty-result probe read or send no value of it.
+
+- **Two spellings are tested:** the name as written, and the name normalised: lower case, with each run of spaces, hyphens (Unicode dashes included) and dots turned into one `_`. A name is sensitive when a pattern matches either. So `e_?mail` matches `E-Mail`, and `(first|last|full)_?name` matches `Full Name` and `full.name`.
+- **Write a pattern with `_` between words.** A pattern written for the name as it is (`^full name$`, `^E-Mail$`) works too, anchors included.
+- **A separator is replaced, never dropped:** `Pass Port` is `pass_port`, which `passport` does not match. A name with a separator is newly matched only where its spelling with `_` already was: `Voice Mail` like `voice_mail`.
+- **After an upgrade, the value index of an existing ontology skips more fields from its next refresh.** Values stored before stay until then: refresh the index (`POST /api/ontologies/:id/values/refresh`) to remove them.
+- One function decides, for every reader: `compileDenyPatterns` in `apps/api/src/ontologies/value-index/deny-patterns.ts`.
+
 ### Data Agent answer-time guards (`dataAgent.guards`, epic #166)
 
 The `dataAgent` block of system settings (`dataAgentSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds a `guards` object: one switch per answer-time guard. Every guard and every key has a default, so stored settings without `guards` keep working. The agent service reads the block on each question and passes it to the graph (`DataAgentGraphDeps.guards`; `DEFAULT_GUARD_SETTINGS` when absent).
