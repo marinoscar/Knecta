@@ -567,7 +567,7 @@ describeIfDb('A dataset query over several connections, run in DuckDB (PostgreSQ
     expect(result.stepResults![0].error).toBeUndefined();
     // 40 customers, 80 orders: two orders each; one customer has the marked segment
     expect(result.stepResults![0].sqlResult).toMatchObject({ rowCount: 2 });
-    expect(result.executedQueries![0]).toMatchObject({ sql, queryDatasets: ['order_customers'], rowCount: 2 });
+    expect(result.executedQueries![0]).toMatchObject({ sql, queryDatasets: ['order_customers'], runnableOnSource: false, rowCount: 2 });
     // Each connection was opened, read-only, and got only a SELECT of one table built in code
     expect(new Set(t.opened)).toEqual(new Set(t.modelSources.slice(0, 2).map((s) => s.connectionId)));
     const sent = overFixture();

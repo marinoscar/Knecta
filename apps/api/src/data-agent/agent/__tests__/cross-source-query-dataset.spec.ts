@@ -12,11 +12,7 @@ import { CROSS_SOURCE_ENGINE_CONNECTION, CROSS_SOURCE_ENGINE_KEY } from '../../.
 import { twoSourceModel } from '../../../semantic-models/sources/__tests__/two-sources.fixture';
 import { analytical, answer, buildPack, grounding, planOf, queriesOf, routerQuery, simple, type Replies } from './shop-world.fixture';
 
-/**
- * In the stored query of the dataset. No statement the agent sends holds it: code puts the query in
- * front at the warehouse boundary. (The graph of this fixture hands out `source` as stored, which the
- * real graph never does for a query dataset, so prompts are not searched for it here: #674's specs do.)
- */
+/** In the stored query of the dataset, and in nothing the agent shows or the model reads. */
 const MARKER = 'query_marker_676a';
 
 jest.mock('../../../semantic-models/sources/__tests__/two-sources.fixture', () => {
@@ -79,12 +75,31 @@ describe('a question over a dataset whose query reads two connections (#676)', (
     expect(run.statements.every((s) => s.sql.includes('order_customers') && !s.sql.includes(MARKER))).toBe(true);
     expect(run.state.databaseType).toBe('duckdb');
     expect(run.purposes).toEqual(['route', 'narrative']);
+    // Nothing the model read, the stream carried or the message keeps holds the query
+    expect(JSON.stringify([run.calls, run.events, run.state.executedQueries, run.state.explainerOutput])).not.toContain(MARKER);
+    // (`queryDatasets` and `runnableOnSource: false` come from the wrapped discovery service: the PostgreSQL spec has them)
+    expect(run.state.executedQueries).toEqual([expect.objectContaining({ sourceKey: CROSS_SOURCE_ENGINE_KEY, dialect: 'duckdb' })]);
   });
 
   it('analytical tier: the SQL is written for DuckDB and run there', async () => {
     const run = await ask({ route: analytical(), plan: planOf(['order_customers']), queries: queriesOf({ sql: SQL, datasets: ['order_customers'] }) });
     expect(run.state.cannotAnswer).toBeNull();
     expect(inEngine(run.statements)).toBe(true);
-    expect(run.calls.find((c) => c.purpose === 'query_generation')!.messages.join('\n').toLowerCase()).toContain('duckdb');
+    const prompt = run.calls.find((c) => c.purpose === 'query_generation')!.messages.join('\n');
+    expect(prompt.toLowerCase()).toContain('duckdb');
+    // The prompt names the relation, never a table of either connection as the place to read it
+    expect(prompt).toContain('Relation: `order_customers`');
+    expect(prompt).not.toMatch(/Source: `[^`]*order_customers/);
+    expect(JSON.stringify([run.calls, run.events])).not.toContain(MARKER);
+  });
+
+  it('the context pack: the dataset is a query dataset of the stand-in source, with the tables it reads and no query', async () => {
+    const { pack } = await ask({ route: analytical(), plan: planOf(['order_customers']), queries: queriesOf({ sql: SQL, datasets: ['order_customers'] }) });
+    const dataset = pack.datasets.find((d) => d.name === 'order_customers')!;
+    expect(dataset).toMatchObject({ source: '', sourceKind: 'query', sourceKey: CROSS_SOURCE_ENGINE_KEY });
+    expect(dataset.sourceTables!.map((t) => t.toLowerCase())).toEqual(['erp.public.orders', 'ops.public.customers']);
+    expect(JSON.stringify(pack)).not.toContain(MARKER);
+    // The pack says which connections the answer has, DuckDB among them
+    expect(JSON.stringify(pack.connections ?? {})).toContain(CROSS_SOURCE_ENGINE_KEY);
   });
 });

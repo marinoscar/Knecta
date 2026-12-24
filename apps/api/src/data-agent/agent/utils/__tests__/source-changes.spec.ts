@@ -316,3 +316,44 @@ describe('SourceChangeGuard', () => {
     });
   });
 });
+
+describe('a dataset whose query reads several connections (#676)', () => {
+  /** As the graph shows it: no source, the tables it reads; a statement names it by its own name, in DuckDB. */
+  const ACROSS = { name: 'order_customers', source: '', sourceKind: 'query', sourceTables: ['shop.public.orders', 'crm.public.customers'], yaml: yamlOf('order_customers', ['order_id', 'customer_id', 'total']) };
+  const DUCK = { databaseType: 'duckdb', schemas: [...SCHEMAS, ACROSS] };
+  /** What the Doctor names when a table the query reads is gone: the dataset, with the table and its connection as the cause. */
+  const BROKEN: BreakingSubject = {
+    kind: 'dataset',
+    name: 'order_customers',
+    findingCode: 'query_table_removed',
+    cause: { kind: 'table', name: 'crm:public.customers', dataset: 'order_customers' },
+  };
+  const FIELD = column('order_customers', 'total', { findingCode: 'query_table_removed' });
+  const reads = 'SELECT c.customer_id, SUM(c.total) AS total FROM order_customers c GROUP BY c.customer_id';
+
+  it('is needed by a statement that reads it, by its name in a plan, and by a mapped object', () => {
+    expect(names(matchBreakingSubjects([BROKEN], { ...DUCK, statements: [reads] }))).toEqual(['order_customers']);
+    expect(names(matchBreakingSubjects([BROKEN], { ...DUCK, datasets: ['order_customers'] }))).toEqual(['order_customers']);
+    expect(names(matchBreakingSubjects([BROKEN], { ...DUCK, objects: ['order_customers'] }))).toEqual(['order_customers']);
+    expect(names(matchBreakingSubjects([FIELD], { ...DUCK, statements: [reads] }))).toEqual(['order_customers.total']);
+  });
+
+  it('is not needed by a question about a table of one of its connections', () => {
+    expect(matchBreakingSubjects([BROKEN, FIELD], { ...DUCK, databaseType: 'postgresql', statements: ['SELECT amount FROM sales.orders'], datasets: ['orders'] })).toEqual([]);
+  });
+
+  it('the guard refuses the question with `source_changed`, and names the dataset, never a query', async () => {
+    const NOW = Date.parse('2026-12-20T12:00:00.000Z');
+    const read = jest.fn(async (): Promise<OpenBreakingSubjects> => ({ runId: 'run-1', checkedAt: new Date(NOW - 3_600_000).toISOString(), subjects: [BROKEN] }));
+    const guard = new SourceChangeGuard({ ontologyId: 'ont-1', maxAgeHours: 48, read, now: () => NOW });
+
+    const refusal = await guard.check({ ...DUCK, statements: [reads], datasets: ['order_customers'] });
+
+    expect(refusal).toMatchObject({ reason: 'source_changed', changedElements: [{ kind: 'dataset', name: 'order_customers', findingCode: 'query_table_removed' }] });
+    expect(refusal!.detail).toContain('order_customers');
+    expect(refusal!.detail).not.toMatch(/select/i);
+    expect(guard.outcome()).toMatchObject({ checked: true, matched: ['order_customers'] });
+    // And a question that does not need it passes
+    expect(await guard.check({ ...DUCK, databaseType: 'postgresql', statements: ['SELECT amount FROM sales.orders'] })).toBeNull();
+  });
+});
