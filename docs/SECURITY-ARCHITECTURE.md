@@ -1593,7 +1593,6 @@ Limits are per user per minute, held in the API process, and answer 429 `RATE_LI
 
 #### Known limits
 
-- **A model without a query dataset** has no datasets-only check on agent SQL, and a bracketed join escapes the join check ([#736](https://github.com/marinoscar/knecta/issues/736)).
 - **Exact-value rules** across connections apply to PostgreSQL inputs; other engines are read as before.
 - **Error positions** on a PostgreSQL database with `SQL_ASCII` encoding can be off after non-ASCII text.
 - **CI coverage.** Of the opt-in PostgreSQL specs named `test/dataset-query*.pg*`, CI runs `dataset-query-e2e.pg` only. Run the others by hand ([TESTING.md](TESTING.md)).

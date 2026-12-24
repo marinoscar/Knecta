@@ -241,7 +241,6 @@ A question that needs a metric over data of two connections is also refused.
 
 Known limits:
 
-- A model with no query dataset does not limit the Data Agent's SQL to the model's tables ([#736](https://github.com/marinoscar/knecta/issues/736)).
 - The rule that values are carried exactly or refused applies to PostgreSQL tables. Other databases are read as before.
 - On a PostgreSQL database with `SQL_ASCII` encoding, an error's line or column can be off after non-English characters.
 

@@ -1200,7 +1200,7 @@ TZ=Asia/Tokyo QUERY_CROSS_ADV_PG_PORT=54704 npx jest --config ./test/jest.config
 ONTOLOGY_DOCTOR_IT=1 npx jest --config ./test/jest.config.js -w 1 test/ontology-doctor-query-cross-source.adversarial
 ```
 
-Test titles that start with `DEFECT:` record the fault that was found. The fix commit (`c79fd5ce`) reports two failures that remain: one asserts a 40-digit numeric that DuckDB cannot hold, and one is [#740](https://github.com/marinoscar/knecta/issues/740).
+Test titles that start with `DEFECT:` record the fault that was found. The fix commit (`c79fd5ce`) reported two failures that remained: one asserts a 40-digit numeric that DuckDB cannot hold, and one was [#740](https://github.com/marinoscar/knecta/issues/740), fixed since ([names in the SQL a driver builds](specs/DATABASE-CONNECTIONS.md#names-in-the-sql-a-driver-builds)).
 
 ## S3 Credentials in DuckDB
 
