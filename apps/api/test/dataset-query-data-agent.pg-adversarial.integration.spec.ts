@@ -53,8 +53,16 @@ const SETUP = `
 const RAW = `${S}.customers_raw`;
 const ACTIVE = `SELECT c.customer_id, c.name FROM ${RAW} c WHERE NOT c.deleted`;
 
+/**
+ * The two tables of the schema, as table datasets of every model here: a statement of a model with a query dataset
+ * reads datasets only (`TABLE_NOT_A_DATASET`), and several statements below read these tables beside the dataset.
+ */
+const TABLES = (): Array<[string, string]> => [
+  ['orders_rows', `${database}.${S}.orders`],
+  ['customers_raw_rows', `${database}.${S}.customers_raw`],
+];
 const modelOf = (datasets: Array<[string, string]>) => ({
-  semantic_model: [{ name: 'shop', datasets: datasets.map(([name, source]) => ({ name, source, fields: [{ name: 'customer_id' }, { name: 'name' }] })) }],
+  semantic_model: [{ name: 'shop', datasets: [...datasets, ...TABLES()].map(([name, source]) => ({ name, source, fields: [{ name: 'customer_id' }, { name: 'name' }] })) }],
 });
 
 async function admin(text: string): Promise<any[]> {
@@ -392,8 +400,14 @@ describeIfDb('Wrapping a statement over a query dataset on PostgreSQL (adversari
       return { state, events, sent };
     }
 
-    it('expand takes it as another relation and sends it byte for byte', () => {
-      expect(new QueryDatasets(model(), sources).expand(ALONE, { connectionId: CONNECTION, databaseName: database })).toEqual({ ok: true, sql: ALONE, datasets: [] });
+    // Until the second fix round this pinned `{ ok: true, sql: ALONE, datasets: [] }`: sent byte for byte, to the table
+    it('expand refuses it: the name of a query dataset with a schema in front is a table, never the dataset', () => {
+      expect(new QueryDatasets(model(), sources).expand(ALONE, { connectionId: CONNECTION, databaseName: database })).toMatchObject({
+        ok: false,
+        code: 'DATASET_REFERENCE_NOT_SUPPORTED',
+        repairable: true,
+        datasets: ['big_customers'],
+      });
     });
 
     it('control: the bare name reads the dataset in the simple tier', async () => {

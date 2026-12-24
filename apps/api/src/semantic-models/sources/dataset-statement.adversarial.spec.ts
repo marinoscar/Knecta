@@ -16,8 +16,16 @@ import { withQueryDatasets } from './dataset-statement-discovery';
 const QUERY = `SELECT c.customer_id, c.name FROM sales.customers_raw c WHERE c.name <> 'QDS_MARKER'`;
 const SOURCES = [{ key: 'main', connectionId: 'c1', databaseName: 'shop', dbType: 'postgresql' }];
 const TARGET = { connectionId: 'c1', databaseName: 'shop' };
+/**
+ * The tables the statements below read beside the query dataset. A statement of a model with a query dataset reads
+ * datasets only (`TABLE_NOT_A_DATASET`), so they are table datasets of every model here.
+ */
+const TABLES: Array<[string, string]> = [
+  ['t_rows', 'shop.public.t'],
+  ['sales_rows', 'shop.public.sales'],
+];
 const modelOf = (datasets: Array<[string, string]>) => ({
-  semantic_model: [{ name: 'shop', datasets: datasets.map(([name, source]) => ({ name, source, fields: [] })) }],
+  semantic_model: [{ name: 'shop', datasets: [...datasets, ...TABLES].map(([name, source]) => ({ name, source, fields: [] })) }],
 });
 const datasets = new QueryDatasets(modelOf([['ds', QUERY]]), SOURCES);
 const expand = (sql: string, qds: QueryDatasets = datasets): ExpandedStatement => qds.expand(sql, TARGET);
@@ -77,9 +85,19 @@ describe('a statement that reads a query dataset is sent with its query, as one 
     ['a comment', 'SELECT 1 -- FROM ds'],
     ['a column alias', 'SELECT 1 AS ds'],
     ['a table alias', 'SELECT ds.a FROM public.t AS ds'],
-    ['a name it is a prefix of', 'SELECT * FROM ds_archive'],
   ])('a name only in %s prepends nothing', (_case, sql) => {
     expect(expand(sql)).toEqual({ ok: true, sql, datasets: [] });
+  });
+
+  // Until the second fix round these were sent as written; a statement of such a model now reads datasets only
+  it.each([
+    ['a name the dataset name is a prefix of', 'SELECT * FROM ds_archive', 'ds_archive'],
+    ['the dataset name as a schema', 'SELECT * FROM ds.t', 'ds.t'],
+    ['a table that is no dataset', 'SELECT * FROM public.other', 'public.other'],
+  ])('%s is a table that is no dataset: refused', (_case, sql, table) => {
+    const out = expand(sql);
+    expect(out).toMatchObject({ ok: false, code: 'TABLE_NOT_A_DATASET', repairable: true });
+    expect(!out.ok && out.message).toContain(`\`${table}\``);
   });
 
   it('datasets whose names are prefixes of each other, and a CTE of one query named like the other', () => {
@@ -240,7 +258,6 @@ describe('forms that must neither be sent bare nor be read as something else', (
   it.each([
     ['dollar-quoted text that names the dataset', 'SELECT $$ FROM ds $$ AS s'],
     ['tagged dollar quotes with an apostrophe', "SELECT $t$ ' FROM ds $t$ AS s"],
-    ['the dataset name as a schema', 'SELECT * FROM ds.t'],
     ['the dataset name as a column of another relation', 'SELECT t.ds FROM public.t'],
   ])('%s: sent as written', (_case, sql) => {
     expect(expand(sql)).toEqual({ ok: true, sql, datasets: [] });

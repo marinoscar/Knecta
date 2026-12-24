@@ -14,7 +14,9 @@ import { withQueryDatasets } from './dataset-statement-discovery';
 
 const MARKER = 'QDS_MARKER';
 const QUERY = `SELECT c.customer_id, c.name\nFROM sales.customers_raw c\nWHERE c.name <> '${MARKER}'`;
-const modelOf = (query: string, name = 'ds') => ({ semantic_model: [{ name: 'shop', datasets: [{ name, source: query, fields: [] }] }] });
+/** A statement of a model with a query dataset reads datasets only: the tables the statements below read are table datasets. */
+const TABLES = ['t', 'u', 'orders'].map((table) => ({ name: `${table}_rows`, source: `shop.public.${table}`, fields: [] }));
+const modelOf = (query: string, name = 'ds') => ({ semantic_model: [{ name: 'shop', datasets: [{ name, source: query, fields: [] }, ...TABLES] }] });
 const sourcesOf = (dbType: string) => [{ key: 'main', connectionId: 'c1', databaseName: 'shop', dbType }];
 const TARGET = { connectionId: 'c1', databaseName: 'shop' };
 
@@ -142,6 +144,20 @@ describe('a refused statement of a model with query datasets', () => {
     );
   });
 
+  // PostgreSQL points at the qualifier of `o.amout` and at the quote of `"amout"`: the word that is wrong is the name
+  it.each([
+    ['qualified by an alias', 'SELECT o.order_id, o.amout FROM public.orders o', 'o.amout', 'amout'],
+    ['qualified by a quoted alias', 'SELECT "o"."amout" FROM public.orders "o"', '"o".', 'amout'],
+    ['quoted', 'SELECT "amout" FROM public.orders', '"amout"', 'amout'],
+    ['quoted, with a doubled quote', 'SELECT "am""out" FROM public.orders', '"am""out"', 'am"out'],
+    ['a number', 'SELECT 12.5x FROM public.orders', '12.5x', '12.5'],
+  ])('the word of the place, %s, is the name itself', async (_case, written, at, word) => {
+    const inner = failingWith({ error: `column does not exist (${MARKER})`, code: '42703', position: written.indexOf(at) });
+    const { data } = await wrapped(inner).validateQuery('c1', written, 'shop');
+    expect(data.error).toContain(`, at \`${word}\` of the SQL as written`);
+    expect(data.error).not.toContain(MARKER);
+  });
+
   it('a thrown error keeps its code and its class, and loses its message', async () => {
     const boom = Object.assign(new Error(`connection terminated unexpectedly while reading '${MARKER}'`), { code: '08006' });
     const inner = { validateQuery: jest.fn(), executeQuery: jest.fn().mockRejectedValue(boom) };
@@ -247,8 +263,6 @@ describe('a name of a query dataset in a form that is not the plain relation', (
     ['a sample', 'SELECT * FROM ds TABLESAMPLE SYSTEM (10)'],
     ['a table function', 'SELECT * FROM ds(1)'],
     ['TABLE', 'TABLE ds'],
-    ['an alias without AS', 'SELECT * FROM public.t ds'],
-    ['a column of that name', 'SELECT ds FROM public.t'],
     ['a bracketed join after JOIN', 'SELECT * FROM public.t x JOIN (ds JOIN public.u ON true) ON true'],
     ['a name in a string given to IDENTIFIER', "SELECT * FROM IDENTIFIER('ds')"],
   ])('%s is refused, with a sentence that says how to write it', (_case, sql) => {
@@ -260,6 +274,15 @@ describe('a name of a query dataset in a form that is not the plain relation', (
     expect(out.message).toContain('"ds"');
     expect(out.message).not.toContain(MARKER);
     if (out.code === DATASET_REFERENCE_NOT_SUPPORTED) expect(out.message).toContain('`ds`');
+  });
+
+  // Refused until the second fix round, which looks at the places of relations only
+  it.each([
+    ['an alias without AS', 'SELECT * FROM public.t ds'],
+    ['a column of that name', 'SELECT ds FROM public.t'],
+    ['a function of that name', 'SELECT ds(a) FROM public.t'],
+  ])('%s reads no dataset and is sent as written', (_case, sql) => {
+    expect(datasets.expand(sql, TARGET)).toEqual({ ok: true, sql, datasets: [] });
   });
 
   it('the keyword of a dataset named after a reserved word is not the dataset', () => {

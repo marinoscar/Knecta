@@ -533,6 +533,24 @@ describe('joins and tables behind a query dataset', () => {
     const sql = 'SELECT state FROM customers_raw';
     expect(findInlinedQueryTables(sql, datasets as any)).toHaveLength(1);
   });
+
+  describe('the name of a query dataset with a schema in front is a table, not the dataset', () => {
+    it.each([
+      ['alone', 'SELECT b.state FROM public.big_customers b'],
+      ['joined', 'SELECT b.state, SUM(o.amount) FROM public.orders o JOIN public.big_customers b ON o.customer_id = b.customer_id GROUP BY b.state'],
+    ])('%s: the join check and the simple tier name it as no dataset', (_case, sql) => {
+      expect(joins(sql).join('\n')).toContain('the SQL reads the table public.big_customers, which is not a dataset');
+      const simple = findInlinedQueryTables(sql, DATASETS as any);
+      expect(simple).toHaveLength(1);
+      expect(simple[0]).toContain('The dataset big_customers is read by its own name alone');
+    });
+
+    it('the plain name, and a model of tables only, get no such violation', () => {
+      expect(findInlinedQueryTables('SELECT b.state FROM big_customers b', DATASETS as any)).toEqual([]);
+      const tables = DATASETS.filter((d: any) => d.sourceKind !== 'query');
+      expect(findInlinedQueryTables('SELECT b.state FROM public.big_customers b', tables as any)).toEqual([]);
+    });
+  });
 });
 
 describe('a model without a query dataset', () => {
@@ -544,8 +562,17 @@ describe('a model without a query dataset', () => {
 
   it('with a query dataset, a statement that does not name it is sent byte for byte', () => {
     const datasets = new QueryDatasets(modelWith(QUERY), SOURCES);
-    for (const sql of ['SELECT 1', '  SELECT * FROM public.orders ;  ', '-- c\nWITH a AS (SELECT 1 AS x) SELECT * FROM a -- end', 'SELECT * FROM public.big_customers', 'SELEC nonsense']) {
+    for (const sql of ['SELECT 1', '  SELECT * FROM public.orders ;  ', '-- c\nWITH a AS (SELECT 1 AS x) SELECT * FROM a -- end']) {
       expect(datasets.expand(sql, { connectionId: 'conn-1', databaseName: 'db' })).toEqual({ ok: true, sql, datasets: [] });
     }
+  });
+
+  // Until the second fix round both were pinned as sent byte for byte; such a model now sends only what it reads as datasets
+  it('with a query dataset, its name with a schema in front, a table that is no dataset and a text that is no statement are refused', () => {
+    const datasets = new QueryDatasets(modelWith(QUERY), SOURCES);
+    const at = { connectionId: 'conn-1', databaseName: 'db' };
+    expect(datasets.expand('SELECT * FROM public.big_customers', at)).toMatchObject({ ok: false, code: 'DATASET_REFERENCE_NOT_SUPPORTED', repairable: true });
+    expect(datasets.expand('SELECT * FROM public.no_dataset', at)).toMatchObject({ ok: false, code: 'TABLE_NOT_A_DATASET', repairable: true });
+    expect(datasets.expand('SELEC nonsense', at)).toMatchObject({ ok: false, code: 'STATEMENT_NOT_READ', repairable: true });
   });
 });

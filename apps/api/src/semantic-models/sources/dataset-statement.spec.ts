@@ -1,5 +1,7 @@
 import {
   DATASET_NAME_REDEFINED,
+  DATASET_REFERENCE_NOT_SUPPORTED,
+  TABLE_NOT_A_DATASET,
   QUERY_DATASET_ENGINE_NOT_SUPPORTED,
   QUERY_DATASET_OTHER_CONNECTION,
   QueryDatasets,
@@ -39,8 +41,44 @@ describe('QueryDatasets (#674)', () => {
   });
 
   it('a statement that names no query dataset is returned as it is', () => {
-    for (const sql of ['SELECT * FROM public.orders', 'SELECT * FROM public.big_customers', 'not sql at all', "SELECT 'big_customers' AS label FROM public.orders"]) {
+    for (const sql of ['SELECT * FROM public.orders', 'SELECT * FROM orders', "SELECT 'big_customers' AS label FROM public.orders", 'SELECT big_customers FROM shop.public.orders']) {
       expect(datasets.expand(sql, at)).toEqual({ ok: true, sql, datasets: [] });
+    }
+  });
+
+  it('a statement of a model with a query dataset reads datasets only', () => {
+    // The name of a query dataset with a schema in front is a table of the database, never the dataset
+    expect(datasets.expand('SELECT * FROM public.big_customers', at)).toMatchObject({ ok: false, code: DATASET_REFERENCE_NOT_SUPPORTED, repairable: true, datasets: ['big_customers'] });
+    for (const sql of ['SELECT * FROM public.customers', 'SELECT * FROM other.orders', 'SELECT * FROM crm.public.orders', 'SELECT * FROM generate_series(1, 3) g', 'SELECT * FROM orders_raw']) {
+      const out = datasets.expand(sql, at);
+      expect(out).toMatchObject({ ok: false, code: TABLE_NOT_A_DATASET, repairable: true, datasets: [] });
+      expect(out.ok ? '' : out.message).toContain('`big_customers`');
+    }
+    expect(datasets.expand('not sql at all', at)).toMatchObject({ ok: false, code: STATEMENT_NOT_READ, repairable: true });
+  });
+
+  it('reads table datasets with and without their schema, CTEs, derived tables and joins of both kinds', () => {
+    for (const sql of [
+      'SELECT o.id FROM shop.public.orders o JOIN big_customers b ON b.id = o.customer_id',
+      'SELECT o.id FROM orders o LEFT JOIN big_customers b ON b.id = o.customer_id WHERE o.total > 1 ORDER BY o.id LIMIT 5',
+      'WITH recent AS (SELECT * FROM public.orders WHERE total > 1) SELECT r.id FROM recent r JOIN big_customers b ON b.id = r.customer_id',
+      'SELECT s.id FROM (SELECT id, customer_id FROM public.orders) s, big_customers b WHERE b.id = s.customer_id',
+      'SELECT b.id FROM big_customers b WHERE EXISTS (SELECT 1 FROM public.orders o WHERE o.customer_id = b.id)',
+      'SELECT id FROM public.orders UNION ALL SELECT id FROM big_customers',
+    ]) {
+      expect(datasets.expand(sql, at)).toMatchObject({ ok: true, datasets: ['big_customers'] });
+    }
+  });
+
+  it('a CTE read outside the statement that declares it is a table there, and is refused', () => {
+    const sql = 'SELECT * FROM (WITH recent AS (SELECT * FROM public.orders) SELECT * FROM recent) s JOIN recent r ON r.id = s.id';
+    expect(datasets.expand(sql, at)).toMatchObject({ ok: false, code: TABLE_NOT_A_DATASET });
+  });
+
+  it('a model without a query dataset is not looked at: any text goes as it is', () => {
+    const tablesOnly = new QueryDatasets(modelOf(ORDERS), [MAIN]);
+    for (const sql of ['SELECT * FROM public.anything', 'not sql at all', "SELECT E'\\'' FROM ONLY (x)"]) {
+      expect(tablesOnly.expand(sql, at)).toEqual({ ok: true, sql, datasets: [] });
     }
   });
 
@@ -100,7 +138,7 @@ describe('QueryDatasets (#674)', () => {
     const across = { name: 'both', fields: [] };
     setDatasetQuery(across, 'SELECT a.id FROM shop.public.customers a JOIN crm.public.accounts b ON b.id = a.id', ['main', 'crm']);
     const all = new QueryDatasets(modelOf(BIG, across), [MAIN, other]);
-    expect(all.expand('SELECT * FROM both', at)).toMatchObject({ ok: false, code: QUERY_DATASET_NOT_SUPPORTED_YET, repairable: false });
+    expect(all.expand('SELECT * FROM "both"', at)).toMatchObject({ ok: false, code: QUERY_DATASET_NOT_SUPPORTED_YET, repairable: false });
     expect(all.expand('SELECT * FROM big_customers', { connectionId: 'c2', databaseName: 'crm' })).toMatchObject({
       ok: false,
       code: QUERY_DATASET_OTHER_CONNECTION,
