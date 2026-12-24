@@ -7,9 +7,11 @@ import {
   buildContainmentSql,
   buildIntegerRangeSql,
   buildJoinProbeSql,
+  buildKeyCopySql,
   buildUniquenessSql,
   parseContainmentRow,
   parseIntegerRangeRow,
+  parseKeyCopyRow,
   parseUniquenessRow,
 } from './relationship-proof-sql';
 
@@ -24,6 +26,8 @@ describe('relationship proof SQL', () => {
     buildJoinProbeSql(from, to, false),
     buildJoinProbeSql(from, to, true),
     buildIntegerRangeSql({ tableRef: '"public"."orders"', columns: ['id'] }),
+    buildKeyCopySql({ tableRef: '"public"."orders"', column: 'id', other: 'legacy_id', castToText: false }),
+    buildKeyCopySql({ tableRef: '"public"."orders"', column: 'id', other: 'legacy_id', castToText: true }),
   ];
 
   it.each(['postgresql', 'snowflake', 'duckdb'] as const)('passes the read-only validator (%s)', (dialect) => {
@@ -83,6 +87,23 @@ describe('relationship proof SQL', () => {
     const sql = buildIntegerRangeSql({ tableRef: '"public"."orders"', columns: ['id'] });
     expect(sql).toMatch(/AS value_distinct,\s+CAST\(MAX/);
     expect(sql).not.toMatch(/AS (min|max)/i);
+  });
+
+  it('counts the rows whose other column repeats the key, as counts only (#758)', () => {
+    expect(buildKeyCopySql({ tableRef: '"public"."stores"', column: 'co"de', other: 'natural_key', castToText: false })).toBe(
+      [
+        'SELECT',
+        '  COUNT(*) AS key_rows,',
+        '  SUM(CASE WHEN t."co""de" = t."natural_key" THEN 1 ELSE 0 END) AS same_rows',
+        'FROM "public"."stores" t WHERE t."co""de" IS NOT NULL',
+      ].join('\n'),
+    );
+    expect(buildKeyCopySql({ tableRef: '"public"."stores"', column: 'code', other: 'natural_key', castToText: true })).toContain(
+      'CAST(t."code" AS VARCHAR) = CAST(t."natural_key" AS VARCHAR)',
+    );
+    expect(parseKeyCopyRow(['853', 852n])).toEqual({ rows: 853, same: 852 });
+    // SUM over no row is null
+    expect(parseKeyCopyRow([0, null])).toEqual({ rows: 0, same: 0 });
   });
 
   it('parses rows (strings and bigints from drivers)', () => {

@@ -9,8 +9,10 @@ import { KeyReadRequest, buildKeyReadSql, parseKeyRead } from '../../../../../di
 import {
   RelationshipProofRequest,
   buildIntegerRangeSql,
+  buildKeyCopySql,
   buildUniquenessSql,
   parseIntegerRangeRow,
+  parseKeyCopyRow,
   parseUniquenessRow,
 } from '../../../../../discovery/relationship-proof-sql';
 import { quoteIdent } from '../../../../../discovery/table-profile-sql';
@@ -123,6 +125,10 @@ export async function duckWarehouse(tables: Table[]) {
       if (request.kind === 'integer_range') {
         const sql = buildIntegerRangeSql({ tableRef: quoteIdent(request.table), columns: [request.column] });
         return { data: parseIntegerRangeRow((await query(connectionId, sql))[0]) };
+      }
+      if (request.kind === 'key_copy') {
+        const sql = buildKeyCopySql({ ...request, tableRef: quoteIdent(request.table) });
+        return { data: parseKeyCopyRow((await query(connectionId, sql))[0]) };
       }
       throw new Error(`the proof across sources asks for no ${request.kind}`);
     },

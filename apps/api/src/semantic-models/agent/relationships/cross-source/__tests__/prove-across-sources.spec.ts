@@ -74,7 +74,7 @@ describe('the outcomes of the proof (design record 12.4)', () => {
     ['20 distinct keys', pair(codes(20), codes(60)), {}, ['passed', null]],
     ['no key matches', pair(range(30, (i) => `x-${i}`), codes(60)), {}, ['failed', 'join_empty']],
     ['fewer than half match', pair([...codes(9), ...range(21, (i) => `x-${i}`)], codes(60)), {}, ['failed', 'low_containment']],
-    ['another column of the target matches as well', pair(codes(40), codes(60), { other: codes(60) }), {}, ['failed', 'no_better_than_chance']],
+    ['another column of the target matches as well, in other rows', pair(codes(40), codes(60), { other: codes(60).reverse() }), {}, ['failed', 'no_better_than_chance']],
     ['the target is not unique', pair(codes(40), [...codes(40), ...codes(40)], { toKey: false }), {}, ['inconclusive', 'target_not_unique']],
     ['a float with a fraction', pair(range(30, (i) => i + 0.5), range(30, (i) => i + 0.5), { type: ['float', 'float'] }), {}, ['inconclusive', 'unsupported_type']],
     ['a date', pair(range(30, (i) => `2020-01-${(i % 28) + 1}`), codes(30), { type: ['date', 'text'] }), {}, ['inconclusive', 'unsupported_type']],
@@ -167,6 +167,38 @@ describe('serial numbers are no shared key', () => {
   it('then needs the names or a person to say so', async () => {
     const { proof } = await prove(besideSerialId(), join({ nameEvidence: false }));
     expect(outcome(proof)).toEqual(['inconclusive', 'no_decoy_columns']);
+  });
+});
+
+describe('a target column that repeats the key (#758)', () => {
+  const oneDifferent = () => codes(60).map((c, i) => (i === 59 ? 'x-1' : c));
+
+  it('is left out: the join passes with name evidence, and is inconclusive without', async () => {
+    const tables = pair(codes(40), codes(60), { other: oneDifferent() });
+    const { proof, calls } = await prove(tables);
+    expect(outcome(proof)).toEqual(['passed', null]);
+    expect(proof.evidence.decoys).toMatchObject({ status: 'skipped', reason: 'no_decoy_columns', copiesLeftOut: 1 });
+    expect(calls.filter((c) => (c.request as any)?.kind === 'key_copy').map((c) => c.connectionId)).toEqual(['conn-b']);
+    expect(outcome((await prove(tables, join({ nameEvidence: false }))).proof)).toEqual(['inconclusive', 'no_decoy_columns']);
+  });
+
+  it('gives its place to the next column, whose chance match still fails the join', async () => {
+    const tables = pair(codes(40), codes(60), { other: oneDifferent() });
+    tables[1].columns.push(column('shuffled', 'text', codes(60).reverse()));
+    const { proof } = await prove(tables);
+    expect(outcome(proof)).toEqual(['failed', 'no_better_than_chance']);
+    expect(proof.evidence.decoys).toMatchObject({ status: 'failed', count: 1, copiesLeftOut: 1 });
+  });
+
+  it('is inconclusive when the copies cannot be counted', async () => {
+    const tables = pair(codes(40), codes(60), { other: codes(60) });
+    const warehouse = await duckWarehouse(tables);
+    const counts = warehouse.runner.runRelationshipProof;
+    warehouse.runner.runRelationshipProof = (c, d, request) =>
+      request.kind === 'key_copy' ? Promise.reject(Object.assign(new Error('canceling statement'), { code: '57014' })) : counts(c, d, request);
+    const proof = await proveAcrossSources(join(), AT, { datasets: tables.map(datasetOf), profiles: [], sampleKeys: 5000 }, warehouse.runner);
+    expect(outcome(proof)).toEqual(['inconclusive', 'timeout']);
+    await warehouse.close();
   });
 });
 

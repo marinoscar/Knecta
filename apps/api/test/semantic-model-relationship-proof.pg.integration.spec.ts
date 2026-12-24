@@ -240,6 +240,43 @@ describeIfDb('Relationship proof on the fixture database (PostgreSQL integration
     expect(p).toMatchObject({ checkStatus: 'inconclusive', reasonCode: 'timeout' });
   });
 
+  it('a column that repeats the key is no decoy, a chance match is (#758)', async () => {
+    const client = new Client({ ...pg, database });
+    await client.connect();
+    try {
+      // One row of eight differs. `copy_code` is a varchar beside a uuid key: the two have no common "="
+      await client.query(`
+        CREATE TABLE ${FIXTURE_SCHEMA}.copy_target AS
+          SELECT md5(i::text)::uuid AS code, CASE WHEN i = 1 THEN NULL ELSE md5(i::text)::uuid::varchar END AS copy_code, md5((9 - i)::text)::uuid AS shuffled
+          FROM generate_series(1, 8) i;
+        CREATE TABLE ${FIXTURE_SCHEMA}.copy_source AS SELECT code::varchar AS code FROM ${FIXTURE_SCHEMA}.copy_target;`);
+    } finally {
+      await client.end();
+    }
+    const dataset = (name: string, fields: Record<string, string>) => ({
+      name,
+      source: `${database}.${FIXTURE_SCHEMA}.${name}`,
+      fields: Object.entries(fields).map(([column, type]) => ({
+        name: column,
+        expression: { dialects: [{ dialect: 'ANSI_SQL', expression: column }] },
+        custom_extensions: [{ vendor_name: 'COMMON', data: JSON.stringify({ knecta: { data_type: type } }) }],
+      })),
+    });
+    const prove = (target: Record<string, string>) =>
+      proveRelationship(
+        {
+          id: 'x', name: 'x', from: 'copy_source', to: 'copy_target', fromColumns: ['code'], toColumns: ['code'],
+          fromSchema: FIXTURE_SCHEMA, fromTable: 'copy_source', toSchema: FIXTURE_SCHEMA, toTable: 'copy_target', origin: 'inferred', nameEvidence: true,
+        },
+        { connectionId: 'conn-it', database: database!, datasets: [dataset('copy_source', { code: 'character varying' }), dataset('copy_target', target)] as any, profiles: [] },
+        discovery,
+      );
+    const copy = await prove({ code: 'uuid', copy_code: 'character varying' });
+    expect(copy).toMatchObject({ checkStatus: 'passed', evidence: { decoys: { status: 'skipped', reason: 'no_decoy_columns', copiesLeftOut: 1 } } });
+    const chance = await prove({ code: 'uuid', copy_code: 'character varying', shuffled: 'uuid' });
+    expect(chance).toMatchObject({ checkStatus: 'failed', reasonCode: 'no_better_than_chance', evidence: { decoys: { copiesLeftOut: 1 } } });
+  });
+
   it('evidence holds no warehouse value', () => {
     const text = JSON.stringify([...proofs.values()]);
     for (const v of ['Cancelled', 'holiday24', '02108', 'California']) expect(text).not.toContain(v);

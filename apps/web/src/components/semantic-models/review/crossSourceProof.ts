@@ -18,6 +18,13 @@ export function shareText(ratio: number): string {
   return `${Number.isInteger(r) ? r.toFixed(0) : r.toFixed(1)}%`;
 }
 
+/** Says that columns of the target were left out of the comparison because they repeat its key (#758), in a proof of either kind; null when none was. */
+export function copiesLeftOutNote(ev: RelationshipEvidence): string | null {
+  const copies = ev.decoys?.copiesLeftOut ?? 0;
+  if (copies <= 0) return null;
+  return copies === 1 ? '1 other column was left out of the comparison: it repeats the key.' : `${n(copies)} other columns were left out of the comparison: they repeat the key.`;
+}
+
 export function isCrossSource(ev: RelationshipEvidence): boolean {
   return ev.kind === 'cross_source';
 }
@@ -100,8 +107,9 @@ export function crossSourceSteps(el: Pick<ModelElement, 'summary'>, ev: Relation
 
   const decoys = ev.decoys;
   const leftOut = decoys?.denseLeftOut ?? 0;
-  const leftOutNote =
+  const denseNote =
     leftOut > 0 ? `${n(leftOut)} other ${leftOut === 1 ? 'column was' : 'columns were'} left out of the comparison: serial numbers match by chance.` : null;
+  const leftOutNote = [denseNote, copiesLeftOutNote(ev)].filter(Boolean).join(' ') || null;
   const notes = (...parts: (string | null)[]) => {
     const note = parts.filter(Boolean).join(' ');
     return note ? { note } : {};

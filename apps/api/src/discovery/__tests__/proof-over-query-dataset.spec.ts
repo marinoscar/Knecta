@@ -120,6 +120,17 @@ describe('proof statements over a query dataset (#673)', () => {
     onlyReadOnlyPath();
   });
 
+  it('key_copy counts over the query (#758)', async () => {
+    executeReadOnlyQuery.mockResolvedValue({ columns: [], rows: [['8', '7']], rowCount: 1 });
+    const { data } = await service.runRelationshipProof('conn-1', 'db', { kind: 'key_copy', ...ofQuery(), column: 'customer_id', other: 'total', castToText: false });
+    expect(data).toEqual({ rows: 8, same: 7 });
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0].startsWith(`WITH knecta_rows AS (\n${SQL}\n)\nSELECT`)).toBe(true);
+    expect(sent()[0]).toContain('FROM knecta_rows t WHERE t."customer_id" IS NOT NULL');
+    expect(() => validateReadOnly(sent()[0], { dialect: 'postgresql' })).not.toThrow();
+    onlyReadOnlyPath();
+  });
+
   it('every statement sent is one read-only statement for the shared validator', async () => {
     await service.runRelationshipProof('conn-1', 'db', { kind: 'uniqueness', ...ofQuery(), columns: ['customer_id'] });
     await service.runRelationshipProof('conn-1', 'db', { kind: 'probe', from: { ...customers, columns: ['customer_id'] }, to: { ...ofQuery(), columns: ['customer_id'] }, castToText: false });
@@ -147,6 +158,7 @@ describe('proof statements over a query dataset (#673)', () => {
       () => service.runRelationshipProof('conn-1', 'db', { kind: 'probe', from: { ...customers, columns: ['customer_id'] }, to: { ...ofQuery(sql), columns: ['customer_id'] }, castToText: false }),
       () => service.runRelationshipProof('conn-1', 'db', { kind: 'containment', from: { ...ofQuery(sql), columns: ['customer_id'] }, to: { ...customers, columns: ['customer_id'] }, castToText: false }),
       () => service.runRelationshipProof('conn-1', 'db', { kind: 'integer_range', ...ofQuery(sql), column: 'customer_id' }),
+      () => service.runRelationshipProof('conn-1', 'db', { kind: 'key_copy', ...ofQuery(sql), column: 'customer_id', other: 'total', castToText: false }),
       () => service.readKeys('conn-1', 'db', { kind: 'sample', table: { ...ofQuery(sql), columns: [{ name: 'customer_id', kind: 'text' }] }, limit: 10 }),
     ];
     for (const request of requests) {

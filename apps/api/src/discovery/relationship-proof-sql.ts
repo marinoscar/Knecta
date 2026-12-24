@@ -34,7 +34,9 @@ export type RelationshipProofRequest =
   | ({ kind: 'uniqueness'; columns: string[] } & ProofRelationRef)
   | { kind: 'containment'; from: ProofTable; to: ProofTable; castToText: boolean }
   | { kind: 'probe'; from: ProofTable; to: ProofTable; castToText: boolean }
-  | ({ kind: 'integer_range'; column: string } & ProofRelationRef);
+  | ({ kind: 'integer_range'; column: string } & ProofRelationRef)
+  /** #758: how many rows of the target hold the same value in its key `column` and in `other`. */
+  | ({ kind: 'key_copy'; column: string; other: string; castToText: boolean } & ProofRelationRef);
 
 /**
  * What a statement reads: a table by its names, or (#673) a query dataset by
@@ -80,7 +82,14 @@ export interface IntegerRangeCounts {
   span: number;
 }
 
-export type RelationshipProofResult = UniquenessCounts | ContainmentCounts | ProbeResult | IntegerRangeCounts;
+export interface KeyCopyCounts {
+  /** Rows with a non-null key. */
+  rows: number;
+  /** Those whose other column equals the key in the same row; a null there is not equal. */
+  same: number;
+}
+
+export type RelationshipProofResult = UniquenessCounts | ContainmentCounts | ProbeResult | IntegerRangeCounts | KeyCopyCounts;
 
 const col = (alias: string, name: string, castToText: boolean) => {
   const ref = `${alias}.${quoteIdent(name)}`;
@@ -170,6 +179,16 @@ export function buildIntegerRangeSql(side: ProofSide): string {
   ].join('\n');
 }
 
+/** Rows of `tableRef` with a non-null key, and those where `other` equals the key in the same row (#758). One read of the table. */
+export function buildKeyCopySql({ tableRef, column, other, castToText }: { tableRef: string; column: string; other: string; castToText: boolean }): string {
+  return [
+    'SELECT',
+    '  COUNT(*) AS key_rows,',
+    `  SUM(CASE WHEN ${col('t', column, castToText)} = ${col('t', other, castToText)} THEN 1 ELSE 0 END) AS same_rows`,
+    `FROM ${tableRef} t WHERE ${notNull('t', [column])}`,
+  ].join('\n');
+}
+
 function num(v: unknown): number {
   if (v === null || v === undefined) return 0;
   const n = typeof v === 'number' ? v : typeof v === 'bigint' ? Number(v) : Number(String(v));
@@ -187,4 +206,8 @@ export function parseContainmentRow(row: unknown[] | undefined): ContainmentCoun
 export function parseIntegerRangeRow(row: unknown[] | undefined): IntegerRangeCounts {
   const distinct = num(row?.[0]);
   return { distinct, span: distinct === 0 ? 0 : num(row?.[1]) };
+}
+
+export function parseKeyCopyRow(row: unknown[] | undefined): KeyCopyCounts {
+  return { rows: num(row?.[0]), same: num(row?.[1]) };
 }

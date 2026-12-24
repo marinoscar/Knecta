@@ -8,6 +8,9 @@ import { PROOF_STATEMENT_TIMEOUT_MS } from '../../../../discovery/relationship-p
 import {
   DECOY_MARGIN,
   DEFAULT_PROOF_TIMEOUT_MS,
+  MAX_DECOYS,
+  MAX_DECOY_TRIES,
+  isKeyCopy,
   proofErrorReason,
   proveRelationship,
   ProveContext,
@@ -73,7 +76,8 @@ const ROWS: Rows = {
     customer_ref: String((i % 20) + 1),
     note: SENTINEL,
   })),
-  clones: Array.from({ length: 20 }, (_, i) => ({ id: i + 1, legacy_id: i + 1 })),
+  // The same numbers in other rows: a chance match, not a copy of the key (#758)
+  clones: Array.from({ length: 20 }, (_, i) => ({ id: i + 1, legacy_id: 20 - i })),
   tags: [{ label: 'a' }, { label: 'a' }, { label: 'b' }],
   lines: [
     { order_id: 1, line_no: 1, qty: 1 },
@@ -293,6 +297,124 @@ describe('proveRelationship (SMQ.7)', () => {
   });
 });
 
+describe('a target column that repeats the key (#758)', () => {
+  type Target = Record<string, unknown>[];
+  const code = (i: number) => `K-${i * 7}`;
+
+  /** `sales.store_code` against `stores.code`, whose other columns are those of `target`. */
+  async function prove(target: Target, over: Partial<ProposedRelationship> = {}, opts: Parameters<typeof inMemoryProofRunner>[1] = {}, context: Partial<ProveContext> = {}) {
+    const columns = Object.keys(target[0]);
+    const rows: Rows = { stores: target, sales: target.map((r) => ({ store_code: r.code })) };
+    const base = ctx(context, {
+      sales: [{ name: 'store_code', dataType: 'character varying' }],
+      stores: columns.map((name) => ({ name, dataType: 'character varying', pk: name === 'code' })),
+    });
+    for (const p of base.profiles) for (const c of p.columns) c.distinctCount = new Set((rows[p.name] ?? []).map((r) => r[c.name])).size;
+    const r = inMemoryProofRunner(rows, opts);
+    const proof = await proveRelationship(rel('sales', ['store_code'], 'stores', ['code'], { nameEvidence: true, ...over }), base, r);
+    return { proof, calls: r.calls, copies: r.calls.filter((c) => c.kind === 'key_copy') };
+  }
+  /** `n` stores; the natural key repeats the key except in the first `different` rows. */
+  const stores = (n: number, different: number, extra: (i: number) => Record<string, unknown> = () => ({})): Target =>
+    Array.from({ length: n }, (_, i) => ({ code: code(i), natural_key: i < different ? `other-${i}` : code(i), ...extra(i) }));
+
+  it.each([
+    [8, 1],
+    [853, 1],
+    [100, 5],
+  ])('a copy in a target of %i rows, %i of them different, is left out and the join passes', async (n, different) => {
+    const { proof, copies } = await prove(stores(n, different, (i) => ({ label: `L-${i}` })));
+    expect(proof.checkStatus).toBe('passed');
+    expect(proof.evidence.decoys).toMatchObject({ status: 'passed', count: 1, bestContainment: 0, copiesLeftOut: 1 });
+    expect(copies).toEqual([{ kind: 'key_copy', schema: 'public', table: 'stores', column: 'code', other: 'natural_key', castToText: true }]);
+  });
+
+  it.each([
+    [30, 3],
+    [100, 6],
+  ])('a column that differs in more rows (%i rows, %i different) is no copy: the join fails', async (n, different) => {
+    const { proof } = await prove(stores(n, different, (i) => ({ label: `L-${i}` })));
+    expect(proof).toMatchObject({ checkStatus: 'failed', reasonCode: 'no_better_than_chance' });
+    expect(proof.evidence.decoys).not.toHaveProperty('copiesLeftOut');
+  });
+
+  it('a real chance match behind a copy still fails', async () => {
+    const { proof } = await prove(stores(40, 0, (i) => ({ shuffled: code((i + 1) % 40) })));
+    expect(proof).toMatchObject({ checkStatus: 'failed', reasonCode: 'no_better_than_chance' });
+    expect(proof.evidence.decoys).toMatchObject({ status: 'failed', count: 1, bestContainment: 1, copiesLeftOut: 1 });
+  });
+
+  it('only copies: passes with name evidence, inconclusive without', async () => {
+    const skipped = { status: 'skipped', reason: 'no_decoy_columns', count: 0, copiesLeftOut: 1 };
+    const named = await prove(stores(20, 1));
+    expect(named.proof.checkStatus).toBe('passed');
+    expect(named.proof.evidence.decoys).toMatchObject(skipped);
+    const unnamed = await prove(stores(20, 1), { nameEvidence: false });
+    expect(unnamed.proof).toMatchObject({ checkStatus: 'inconclusive', reasonCode: 'no_decoy_columns' });
+    expect(unnamed.proof.evidence.decoys).toMatchObject(skipped);
+  });
+
+  it('a target of two rows: a copy needs both rows to be equal', async () => {
+    expect((await prove(stores(2, 0))).proof.checkStatus).toBe('passed');
+    // One row equal, the other holding the first key: every key is found, and one equal row says nothing
+    const { proof } = await prove([{ code: 'a', other: 'a' }, { code: 'b', other: 'c' }, { code: null, other: 'b' }]);
+    expect(proof).toMatchObject({ checkStatus: 'failed', reasonCode: 'no_better_than_chance' });
+  });
+
+  it('an empty value differs from the key', async () => {
+    const withNulls = (nulls: number) => stores(20, 0).map((r, i) => (i < nulls ? { ...r, natural_key: null } : r));
+    expect((await prove(withNulls(1))).proof.evidence.decoys).toMatchObject({ copiesLeftOut: 1 });
+    expect((await prove(withNulls(3))).proof).toMatchObject({ checkStatus: 'failed', reasonCode: 'no_better_than_chance' });
+  });
+
+  it.each([
+    ['timeout', { delayMs: (q: { kind: string }) => (q.kind === 'key_copy' ? 200 : 0) }, { timeoutMs: 30 }],
+    ['permission_denied', { fail: (q: { kind: string }) => (q.kind === 'key_copy' ? Object.assign(new Error('permission denied'), { code: '42501' }) : null) }, {}],
+    ['query_failed', { fail: (q: { kind: string }) => (q.kind === 'key_copy' ? new Error('broken') : null) }, {}],
+  ])('a copy count that cannot run (%s) is inconclusive, neither passed nor failed', async (reasonCode, opts, context) => {
+    const { proof } = await prove(stores(20, 0), { origin: 'declared' }, opts, context);
+    expect(proof).toMatchObject({ checkStatus: 'inconclusive', reasonCode, fullyMatching: false });
+    expect(proof.evidence.decoys.status).toBe('not_run');
+  });
+
+  it('counts copies only for a column that would fail the join', async () => {
+    const { proof, copies } = await prove(Array.from({ length: 20 }, (_, i) => ({ code: code(i), label: `L-${i}` })));
+    expect(proof.checkStatus).toBe('passed');
+    expect(copies).toHaveLength(0);
+    expect(proof.evidence.decoys).not.toHaveProperty('copiesLeftOut');
+  });
+
+  it('compares with two columns that are no copies, and tries a bounded number', async () => {
+    const wide = (copies: number) =>
+      stores(20, 0, (i) => ({
+        ...Object.fromEntries(Array.from({ length: copies - 1 }, (_, n) => [`copy_${n}`, code(i)])),
+        x: `X-${i}`, y: `Y-${i}`, z: `Z-${i}`,
+      }));
+    const decoyReads = (calls: { kind: string }[]) => calls.filter((c) => c.kind === 'containment').length - 1;
+    const some = await prove(wide(3));
+    expect(some.proof.evidence.decoys).toMatchObject({ status: 'passed', count: MAX_DECOYS, copiesLeftOut: 3 });
+    expect(decoyReads(some.calls)).toBe(3 + MAX_DECOYS);
+    const many = await prove(wide(MAX_DECOY_TRIES + 2), { nameEvidence: false });
+    expect(many.proof).toMatchObject({ checkStatus: 'inconclusive', reasonCode: 'no_decoy_columns' });
+    expect(decoyReads(many.calls)).toBe(MAX_DECOY_TRIES);
+  });
+
+  it.each([
+    [853, 852, true],
+    [498, 497, true],
+    [120, 119, true],
+    [8, 7, true],
+    [100, 95, true],
+    [100, 94, false],
+    [2, 2, true],
+    [2, 1, false],
+    [1, 1, false],
+    [0, 0, false],
+  ])('isKeyCopy: %i rows, %i equal: %s', (rows, same, expected) => {
+    expect(isKeyCopy({ rows, same })).toBe(expected);
+  });
+});
+
 describe('proof helpers', () => {
   it('typeFamily', () => {
     expect(typeFamily('integer')).toBe('integer');
@@ -303,7 +425,7 @@ describe('proof helpers', () => {
     expect(typeFamily('jsonb')).toBe('other');
   });
 
-  it('pickDecoys takes up to two columns of the same family, most distinct first', () => {
+  it('pickDecoys takes the columns of the same family, most distinct first', () => {
     const c = ctx();
     const orders = c.datasets.find((d) => d.name === 'orders');
     const profile = c.profiles.find((p) => p.name === 'orders');

@@ -127,6 +127,17 @@ describe('the proof in words', () => {
     ]);
   });
 
+  it.each([
+    ['across connections', { ...PROOF, decoys: { status: 'passed', count: 1, copiesLeftOut: 2 } }, '2 other columns were left out of the comparison: they repeat the key.'],
+    ['across connections, next to serial numbers', { ...PROOF, decoys: { status: 'passed', count: 0, denseLeftOut: 1, copiesLeftOut: 1 } }, '1 other column was left out of the comparison: serial numbers match by chance. 1 other column was left out of the comparison: it repeats the key.'],
+    ['inside one connection', { decoys: { status: 'passed', count: 1, copiesLeftOut: 1 } }, '1 other column was left out of the comparison: it repeats the key.'],
+    ['when nothing is left to compare with', { decoys: { status: 'skipped', reason: 'no_decoy_columns', count: 0, copiesLeftOut: 1 } }, 'Skipped: the target has no other column to compare with. 1 other column was left out of the comparison: it repeats the key.'],
+    ['when another column matched as well', { decoys: { status: 'failed', count: 1, bestContainment: 0.9, copiesLeftOut: 1 } }, 'An unrelated column matched 90%. 1 other column was left out of the comparison: it repeats the key.'],
+  ])('says that columns that repeat the key were left out: %s', (_name, evidence, note) => {
+    const step = proofSteps(rel({ ...across, evidence })).find((s) => s.id === 'decoys');
+    expect(step?.outcome).toMatchObject({ note });
+  });
+
   it('leaves out what the proof stopped before', () => {
     const stopped = rel({ ...across, checkStatus: 'inconclusive', reasonCode: 'duckdb_failed', evidence: { kind: 'cross_source', sampledKeys: null, matchedKeys: null, matchRate: null, coercions: [], uniqueness: { status: 'not_run' }, decoys: { status: 'not_run', count: 0 }, denseIntegers: { status: 'not_run' } } });
     expect(proofSteps(stopped)).toEqual([expect.objectContaining({ id: 'containment', outcome: { kind: 'check', status: 'inconclusive', note: 'The proof stopped before any keys were compared.' } })]);

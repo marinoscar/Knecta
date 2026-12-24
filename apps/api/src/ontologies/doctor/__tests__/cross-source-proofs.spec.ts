@@ -71,6 +71,10 @@ function discoveryOf(orders: Rows, accounts: Rows, fail: { [connectionId: string
         const all = (connectionId === 'connection-1' ? orders : accounts)[request.columns[0]] ?? [];
         return { data: { rows: all.length, distinct: distinct(all).length } };
       }
+      if (request.kind === 'key_copy') {
+        const [keys, other] = [request.column, request.other].map((c) => (connectionId === 'connection-1' ? orders : accounts)[c] ?? []);
+        return { data: { rows: keys.length, same: keys.filter((k, i) => k === other[i]).length } };
+      }
       if (request.kind !== 'integer_range') throw new Error('a statement of the proof inside one source');
       const n = values(connectionId, request.column).map(Number);
       return { data: { distinct: n.length, span: Math.max(...n) - Math.min(...n) + 1 } };
@@ -253,8 +257,13 @@ describe('Ontology Doctor: every other outcome of the proof between two sources'
       evidence: expect.objectContaining({ reason, sourceKeys: ['ventas', 'ops'] }),
     });
 
-  it('is degraded when another column of the target matches as well', async () => {
+  it('raises nothing when the other column repeats the key (#758)', async () => {
     const result = await prove(discoveryOf({ account_code: codes(100) }, { account_code: codes(100), label: codes(100) }));
+    expect(result.findings).toEqual([]);
+  });
+
+  it('is degraded when another column of the target matches as well', async () => {
+    const result = await prove(discoveryOf({ account_code: codes(100) }, { account_code: codes(100), label: codes(100).reverse() }));
     expect(only(result)).toMatchObject({
       code: 'relationship_proof_failed',
       severity: 'degraded',
