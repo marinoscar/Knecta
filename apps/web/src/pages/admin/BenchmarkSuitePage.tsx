@@ -260,7 +260,8 @@ export default function BenchmarkSuitePage() {
               canRun={canRun}
               canWriteOntology={canWriteOntology}
               canOpenOntology={hasPermission('ontologies:read')}
-              blocked={operationBlocked}
+              // The API generates a model from one connection only (409 `GENERATED_SEMANTICS_NOT_SUPPORTED`, #649)
+              blocked={detail.sources?.length ? 'this suite reads several connections and is measured with its gold semantics only.' : operationBlocked}
             />
           )}
 
