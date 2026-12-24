@@ -114,6 +114,8 @@ export interface SemanticModelRunReport {
 export interface RunLiveProgress {
   currentStep?: string | null;
   currentStepLabel?: string | null;
+  /** Tables whose profiling ended, failed ones included; only while `profile_tables` runs (#755). */
+  profiledTables?: number;
   completedTables?: number;
   totalTables?: number;
   failedTables?: string[];
