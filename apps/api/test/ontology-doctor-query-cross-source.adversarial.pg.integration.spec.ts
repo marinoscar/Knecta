@@ -3,7 +3,6 @@
  * connections, when a source misbehaves. Same setup as
  * `ontology-doctor-query-cross-source.pg.integration.spec.ts`.
  *
- * Tests titled `DEFECT:` fail until the product is fixed.
  * Opt-in: runs only with ONTOLOGY_DOCTOR_IT=1 (see ./helpers/doctor-pg.helper).
  */
 import request from 'supertest';
@@ -248,7 +247,7 @@ describeDoctorPg('#676 adversarial: the Ontology Doctor over two connections', (
     expect(run.run.verdict).toBe('needs_treatment');
   });
 
-  it('DEFECT: a lost grant on one connection is a permission problem (inconclusive), not a breaking query', async () => {
+  it('a lost grant on one connection is a permission problem (inconclusive), not a breaking query', async () => {
     const role = `od676_ro_${process.pid}`;
     await crm.query(`CREATE ROLE ${role} LOGIN PASSWORD 'x'`);
     try {

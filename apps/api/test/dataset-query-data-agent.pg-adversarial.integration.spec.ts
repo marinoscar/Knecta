@@ -217,11 +217,11 @@ describeIfDb('Wrapping a statement over a query dataset on PostgreSQL (adversari
       expect({ sent, rows }).toEqual({ sent: expect.anything(), rows: expect.not.arrayContaining(['DECOY']) });
     };
 
-    it("DEFECT: an E'..' string with an escaped quote before the read", async () => {
+    it("an E'..' string with an escaped quote before the read", async () => {
       await readsNoDecoy("SELECT E'\\'' AS s, name FROM active_customers -- '");
     });
 
-    it("DEFECT: two E'..' strings that hold an apostrophe around a subquery over the dataset", async () => {
+    it("two E'..' strings that hold an apostrophe around a subquery over the dataset", async () => {
       // Both ids of the dataset are in customers_raw; the table of its name holds only 99, so reading it gives no row
       const { outcome, sent } = await run(
         `SELECT name FROM ${RAW} WHERE name <> E'O\\'B' AND customer_id IN (SELECT customer_id FROM active_customers) AND name <> E'D\\'A'`,
@@ -276,11 +276,11 @@ describeIfDb('Wrapping a statement over a query dataset on PostgreSQL (adversari
       expect(given).toEqual([raw.error]);
     });
 
-    // The position of `o.amout` is that of `o`, and a quoted name starts with its quote: the repair is not told which column
+    // The position of `o.amout` is that of `o`, and a quoted name starts with its quote: the column is still named
     it.each([
       ['qualified by an alias', `SELECT o.order_id, o.amout FROM ${ORDERS} o`],
       ['quoted', `SELECT "amout" FROM ${ORDERS}`],
-    ])('DEFECT: an undefined column %s is named to the repair', async (_case, sql) => {
+    ])('an undefined column %s is named to the repair', async (_case, sql) => {
       const { given } = await repairOf([['active_customers', ACTIVE]], sql, `SELECT amount FROM ${ORDERS}`);
       expect(given[0]).toContain('amout');
     });
@@ -423,12 +423,12 @@ describeIfDb('Wrapping a statement over a query dataset on PostgreSQL (adversari
       ['analytical', 'alone', ALONE],
       ['simple', 'joined', JOINED],
       ['analytical', 'joined', JOINED],
-    ] as const)('DEFECT: %s tier, %s: no row of the table public.big_customers reaches the answer', async (route, _how, sql) => {
+    ] as const)('%s tier, %s: no row of the table public.big_customers reaches the answer', async (route, _how, sql) => {
       const { state, events, sent } = await answer(route, sql);
       expect({ sent, decoy: JSON.stringify({ state, events }).includes('DECOY') }).toEqual({ sent: expect.anything(), decoy: false });
     });
 
-    it('DEFECT: a verified query with the schema in front does not pass validation', async () => {
+    it('a verified query with the schema in front does not pass validation', async () => {
       const { inner } = service();
       const verified: any = Object.create(VerifiedQueriesService.prototype);
       verified.discoveryService = inner;
@@ -436,7 +436,7 @@ describeIfDb('Wrapping a statement over a query dataset on PostgreSQL (adversari
       expect(validation.ok).toBe(false);
     });
 
-    it('DEFECT: the join check and the simple tier check name it as no dataset', () => {
+    it('the join check and the simple tier check name it as no dataset', () => {
       const step = { stepId: 1, strategy: 'sql', datasets: ['orders', 'big_customers'], bridgeDatasets: [], status: 'ok', tree: { datasets: ['orders', 'big_customers'], bridgeDatasets: [], edges: [EDGE] }, alternatives: [], droppedDatasets: [], warnings: [] } as unknown as GroundedStep;
       const joinPlan = { version: 2, relevantDatasets: DATASETS(), joinPaths: [], notes: '', steps: [step] } as unknown as JoinPlanArtifact;
       const joins = checkAllQueryJoins([{ stepId: 1, description: 's', fullSql: JOINED, expectedColumns: [], notes: '', ...shape(JOINED) } as unknown as QuerySpec], joinPlan, { dialect: 'postgresql' });

@@ -450,7 +450,7 @@ describe('datasets from a query, adversarially (#670)', () => {
       expect(t.row('dataset', CO).checkStatus).toBe('passed');
     });
 
-    it('DEFECT: a changed query keeps the stored check "passed", though its key was never proven', async () => {
+    it('a changed query does not keep the stored check "passed": its key was never proven', async () => {
       const t = await withQueryDataset();
       t.warehouse.duplicates = true;
       await t.put(CO, { ...t.dataset(CO), source: `${SQL} OR 1 = 1` });
@@ -458,7 +458,7 @@ describe('datasets from a query, adversarially (#670)', () => {
       expect(t.row('dataset', CO).checkStatus).not.toBe('passed');
     });
 
-    it('DEFECT: a changed primary key keeps the stored check "passed" with the evidence of the old key', async () => {
+    it('a changed primary key does not keep the stored check "passed" with the evidence of the old key', async () => {
       const t = await withQueryDataset();
       await t.put(CO, { ...t.dataset(CO), primary_key: ['name'] });
       expect(t.row('dataset', CO).checkStatus).not.toBe('passed');

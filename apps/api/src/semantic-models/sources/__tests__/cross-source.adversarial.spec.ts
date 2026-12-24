@@ -2,8 +2,6 @@
  * #676 adversarial: attacks on the rules of a query over several connections,
  * on the locked DuckDB session and on the Data Agent's stand-in source. The
  * connections are spies; DuckDB is the real engine.
- *
- * Tests titled `DEFECT:` fail until the product is fixed.
  */
 import { prepareCrossSourceQuery, withCrossSourceRelation } from '../cross-source-relation';
 import { CROSS_SOURCE_ENGINE_CONNECTION } from '../dataset-relation';
@@ -82,7 +80,7 @@ describe('#676 adversarial: the rules refuse before any connection', () => {
     expect(d.openReadOnlySession).not.toHaveBeenCalled();
   });
 
-  // The walker of the parsed statement takes everything after `ON cond` as part of the condition
+  // What follows a comma behind `ON cond` is a relation of its own, never part of the condition
   it.each([
     ['sqlite_master', 'sqlite_master'],
     ['duckdb_databases without a call', 'duckdb_databases'],
@@ -92,14 +90,14 @@ describe('#676 adversarial: the rules refuse before any connection', () => {
     ['query() with a quoted name', `"query"('SELECT 42 AS a')`],
     ['a generator', 'range(1000000000)'],
     ['a name that is no source', 'hidden_table'],
-  ])('DEFECT: %s written after a comma behind JOIN ... ON is refused', async (_n, extra) => {
+  ])('%s written after a comma behind JOIN ... ON is refused', async (_n, extra) => {
     const d = connections();
     const prepared = prepare(`SELECT o.id ${JOIN}, ${extra}`);
     expect(prepared.ok).toBe(false);
     expect(d.listColumns).not.toHaveBeenCalled();
   });
 
-  it('DEFECT: a table of a source listed after a comma behind JOIN ... ON is read', async () => {
+  it('a table of a source listed after a comma behind JOIN ... ON is read', async () => {
     const out = await run(`SELECT o.id, r.id ${JOIN}, shop.public.returns r`);
     expect(out.result?.rows).toEqual([[1, 7], [2, 7]]);
   });
@@ -126,10 +124,10 @@ describe('#676 adversarial: what passes the rules is harmless in the locked sess
     expect(['refused', 'query_fails']).toContain(await fails(sql));
   });
 
-  it('DEFECT: the settings of the engine cannot be read', async () => {
+  it('the settings of the engine cannot be read', async () => {
     expect(['refused', 'query_fails']).toContain(await fails(`SELECT current_setting('enable_external_access') ${JOIN}`));
   });
-  it('DEFECT: a quoted function name is held to the same denied list', () => {
+  it('a quoted function name is held to the same denied list', () => {
     expect(prepare(`SELECT "getenv"('HOME') ${JOIN}`).ok).toBe(false);
   });
 });
@@ -145,18 +143,18 @@ describe('#676 adversarial: the result is the query\'s', () => {
     }
   });
 
-  it('DEFECT: DISTINCT ON (x) * returns every column', async () => {
+  it('DISTINCT ON (x) * returns every column', async () => {
     const out = await run('SELECT DISTINCT ON (o.customer_id) * FROM shop.public.orders o ORDER BY o.customer_id');
     expect(out.result!.columns.map((c: any) => (typeof c === 'string' ? c : c.name))).toEqual(['id', 'customer_id', 'amount']);
   });
 
-  it('DEFECT: a column alias list on a table renames by position in the whole table', async () => {
+  it('a column alias list on a table renames by position in the whole table', async () => {
     // As PostgreSQL: the second column of orders is customer_id, called `amount` here
     const out = await run('SELECT o.amount FROM shop.public.orders AS o(id, amount) ORDER BY 1');
     expect(out.result!.rows).toEqual([[10], [11]]);
   });
 
-  it('DEFECT: a column qualified by the table name, with no alias, is found', async () => {
+  it('a column qualified by the table name, with no alias, is found', async () => {
     const out = await run('SELECT orders.id FROM shop.public.orders ORDER BY 1');
     expect(out.result!.rows).toEqual([[1], [2]]);
   });

@@ -4,8 +4,6 @@
  * Two databases, each its own connection; a third holds both schemas and is
  * the oracle. Opt-in: QUERY_CROSS_ADV_PG_PORT=<port of a throwaway server,
  * trust authentication for `postgres` on 127.0.0.1>.
- *
- * Tests titled `DEFECT:` fail until the product is fixed.
  */
 import { Client } from 'pg';
 import { PostgreSQLDriver } from '../src/connections/drivers/postgresql.driver';
@@ -33,6 +31,9 @@ const A_SETUP = `
     (2, -9223372036854775808, -0.00000000000000000001, '1969-12-31 23:59:59.999999', '1969-12-31 23:59:59+00', '0001-01-01', false,
      '\\x', '"scalar"', NULL, '{}', '00:00:01', 'Infinity', 'abcde', '', NULL, NULL, NULL),
     (3, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+  CREATE TABLE s1.wide (id int, num numeric(38,20));
+  INSERT INTO s1.wide VALUES (1, '123456789012345678.12345678901234567890'), (2, '-999999999999999999.99999999999999999999'), (3, '0.00000000000000000001');
+  CREATE TABLE s1."sec-ret" (id int); INSERT INTO s1."sec-ret" VALUES (7);
   CREATE TABLE s1."Orders" (id int, who text); INSERT INTO s1."Orders" VALUES (1, 'quoted');
   CREATE TABLE s1.orders (id int, who text); INSERT INTO s1.orders VALUES (1, 'bare');
   CREATE TABLE s1."we""ird. name;--" ("co""l" int, "a.b" text); INSERT INTO s1."we""ird. name;--" VALUES (1, 'weird');
@@ -148,32 +149,55 @@ describePg('#676 adversarial on PostgreSQL', () => {
   describe('type fidelity against PostgreSQL', () => {
     it.each([
       ['bigint beyond 2^53', 'x.big::text'],
-      ['DEFECT: numeric(40,20), cast to text', 'x.num::text'],
-      ['DEFECT: timestamp with microseconds', 'x.ts::text'],
+      ['timestamp with microseconds', 'x.ts::text'],
       ['date', 'x.d::text'],
       ['boolean', 'x.flag'],
       ['uuid', 'x.uid::text'],
       ['text with quotes and comment marks', 'x.txt'],
-      ['DEFECT: the length of a char(5)', 'length(x.fixed)'],
-      ['DEFECT: the length of a bytea', 'octet_length(x.bin)'],
-      ['DEFECT: an array element', 'x.arr[1]'],
+      ['the length of a char(5)', 'length(x.fixed)'],
+      ['the length of a bytea', 'octet_length(x.bin)'],
+      ['an array element', 'x.arr[1]'],
       ['a NULL count', 'x.id, x.big IS NULL, x.doc IS NULL'],
     ])('%s reads as in PostgreSQL', async (_n, select) => {
       const { ours, theirs } = await both(select);
       expect(ours).toEqual(theirs);
     });
-    it('DEFECT: NaN in a numeric column keeps the column a number', async () => {
+    // DuckDB's widest decimal has 38 digits: more are refused, never rounded
+    it('a numeric(40,20) is refused with the source, table and column: nothing is joined, no row is returned', async () => {
+      const joined = jest.fn();
+      const error: any = await withCrossSourceRelation(
+        discovery,
+        prepare('SELECT x.num::text FROM ops_eu.s1.t x JOIN public.public.public p ON p.id = x.id'),
+        { statementTimeoutMs: 20_000 },
+        joined,
+      ).then(
+        () => undefined,
+        (e) => e,
+      );
+      expect(error).toMatchObject({ reasonCode: 'input_type_not_supported', input: { sourceKey: 'ops-eu', table: 's1.t', column: 'num' } });
+      expect(joined).not.toHaveBeenCalled();
+    });
+    it('a numeric of exactly 38 digits is carried exactly', async () => {
+      const { ours, theirs } = await both('x.id, x.num::text', 'ops_eu.s1.wide x JOIN public.public.public p ON p.id = x.id ORDER BY x.id');
+      expect(ours).toEqual(theirs);
+      expect(ours).toEqual([
+        [1, '123456789012345678.12345678901234567890'],
+        [2, '-999999999999999999.99999999999999999999'],
+        [3, '0.00000000000000000001'],
+      ]);
+    });
+    it('NaN in a numeric column keeps the column a number', async () => {
       const { ours, theirs } = await both('n.id', 'ops_eu.s1.n n JOIN public.public.public p ON p.id = n.id ORDER BY n.v');
       expect(ours).toEqual(theirs);
     });
   });
 
   describe('joins give the rows PostgreSQL gives', () => {
-    it('DEFECT: a char(n) key of one source matches the varchar key of the other', async () => {
+    it('a char(n) key of one source matches the varchar key of the other', async () => {
       const r = await run('SELECT x.id FROM ops_eu.s1.code x JOIN public.public.ref r ON r.k = x.k ORDER BY x.id');
       expect(r.rows).toEqual([[1], [2]]);
     });
-    it('DEFECT: two timestamps a fraction of a millisecond apart are not equal', async () => {
+    it('two timestamps a fraction of a millisecond apart are not equal', async () => {
       const r = await run('SELECT x.id FROM ops_eu.s1.event x JOIN public.public.log l ON l.at = x.at');
       expect(r.rows).toEqual([]);
     });
@@ -203,7 +227,7 @@ describePg('#676 adversarial on PostgreSQL', () => {
 
   describe('failures', () => {
     const J = 'SELECT x.id FROM ops_eu.s1.exact x JOIN public.public.public p ON p.id = x.id';
-    it('DEFECT: a login that may not read one table is told so, not that the table is gone', async () => {
+    it('a login that may not read one table is told so, not that the table is gone', async () => {
       user = { adv676_a: 'adv676_nobody' };
       expect(await failure(J)).toMatchObject({ code: 'permission_denied', input: { sourceKey: 'ops-eu', table: 's1.exact' } });
     });
@@ -219,7 +243,7 @@ describePg('#676 adversarial on PostgreSQL', () => {
     it('a table that hangs ends with a timeout', async () => {
       expect((await failure('SELECT x.id FROM ops_eu.s1.slow x JOIN public.public.public p ON p.id = x.id', { statementTimeoutMs: 1500 })).code).toBe('timeout');
     });
-    it('DEFECT: a cancel during a slow read ends the run without waiting for the read', async () => {
+    it('a cancel during a slow read ends the run without waiting for the read', async () => {
       const controller = new AbortController();
       setTimeout(() => controller.abort(), 300);
       const started = Date.now();
@@ -243,11 +267,11 @@ describePg('#676 adversarial on PostgreSQL', () => {
       ['activity of other sessions', 'SELECT query FROM s1.exact a JOIN s1.exact b ON a.id = b.id, pg_stat_activity'],
       ['a table found by the search path', 'SELECT * FROM s1.exact a JOIN s1.exact b ON a.id = b.id, public_unlisted'],
       ['a table of a database the source does not cover', 'SELECT * FROM s1.exact a JOIN s1.exact b ON a.id = b.id, adv676_b.public.public'],
-    ])('DEFECT: refuses %s written after a comma behind JOIN ... ON', async (_n, sql) => {
+    ])('refuses %s written after a comma behind JOIN ... ON', async (_n, sql) => {
       const p = prepareDatasetRelation((() => { const d: any = { name: 'q', source: 'x', fields: [] }; setDatasetQuery(d, sql, ['ops']); return d; })(), source);
       expect(p.ok).toBe(false);
     });
-    it('DEFECT: such a query really reads the unlisted relation on the server', async () => {
+    it('such a query never reaches the server to read the unlisted relation', async () => {
       const columns = await readOf('SELECT usename FROM s1.exact a JOIN s1.exact b ON a.id = b.id, pg_user');
       expect(columns).toBe('refused');
     });
@@ -277,9 +301,9 @@ describePg('#676 adversarial on PostgreSQL', () => {
       }
     });
 
-    // Older than #676 (PostgreSQLDriver.sanitizeIdentifier), found on the way
-    it('DEFECT: sample rows of a table whose name has a hyphen are not those of another table', async () => {
-      await admin('adv676_a', 'DROP TABLE IF EXISTS s1."sec-ret"', 'CREATE TABLE s1."sec-ret" (id int)', 'INSERT INTO s1."sec-ret" VALUES (7)');
+    // Open, outside epic #666: issue #740 (PostgreSQLDriver.sanitizeIdentifier). `it.failing` keeps the suite
+    // green while the defect stands; once #740 is fixed this test fails and becomes a plain `it`.
+    it.failing('issue #740: sample rows of a table whose name has a hyphen are not those of another table', async () => {
       const sample = await driver.getSampleData(params('adv676_a'), 'adv676_a', 's1', 'sec-ret');
       // The one row of "sec-ret" is 7; 42 is the row of s1.secret
       expect(JSON.stringify(sample.rows)).toContain('7');

@@ -2,7 +2,6 @@
  * #675 adversarial review: what breaks under a query dataset must be seen. The
  * stages of the real pipeline over the fixture ontology with one query
  * dataset; only the warehouse is scripted (harness as in query-datasets.spec.ts).
- * A test named "DEFECT: ..." states the behaviour that is wanted and fails today.
  */
 import Ajv2020 from 'ajv/dist/2020';
 import { Logger } from '@nestjs/common';
@@ -372,7 +371,7 @@ describe('Ontology Doctor, query datasets: adversarial (#675)', () => {
     });
 
     it.each(['The server does not support SSL connections', 'self-signed certificate in certificate chain'])(
-      'DEFECT: a session that cannot open (%s) is inconclusive, not "the query no longer runs"',
+      'a session that cannot open (%s) is inconclusive, not "the query no longer runs"',
       async (message) => {
         const s = setup({ input: plain(), script: { openFault: new Error(message) } });
         const { prepared } = await s.check();
@@ -507,13 +506,13 @@ describe('Ontology Doctor, query datasets: adversarial (#675)', () => {
       }
     });
 
-    it('DEFECT: another table gone under the same query dataset is another finding (new fingerprint)', async () => {
+    it('another table gone under the same query dataset is another finding (new fingerprint)', async () => {
       const [ledger, archive] = await Promise.all([setup(dropped('ops.ledger')).check(), setup(dropped('crm.archive')).check()]);
       expect(of(archive.prepared, 'query_table_removed')[0].evidence.tables).toEqual(['crm.archive']);
       expect(of(archive.prepared, 'query_table_removed')[0].fingerprint).not.toBe(of(ledger.prepared, 'query_table_removed')[0].fingerprint);
     });
 
-    it('DEFECT: an acknowledged removed table does not silence a second table that goes later', async () => {
+    it('an acknowledged removed table does not silence a second table that goes later', async () => {
       const first = await setup(dropped('ops.ledger')).check();
       const acked = new Set(first.prepared.filter((f) => f.severity === 'breaking').map((f) => f.fingerprint));
       const both = setup({
@@ -530,7 +529,7 @@ describe('Ontology Doctor, query datasets: adversarial (#675)', () => {
       expect(judgeRun(later.layers, later.prepared, (f) => acked.has(f)).verdict).toBe('needs_treatment');
     });
 
-    it('DEFECT: a function dropped is not explained by an unrelated column removed from a table the query reads', async () => {
+    it('a function dropped is not explained by an unrelated column removed from a table the query reads', async () => {
       // The query reads sales.orders, never its order_date column
       const s = setup({
         warehouse: (w) => dropColumn(w, ORDERS, 'order_date'),
@@ -541,7 +540,7 @@ describe('Ontology Doctor, query datasets: adversarial (#675)', () => {
       const [failed] = of(prepared, 'query_dry_run_failed');
       expect(column.subject.key).toBe('orders.order_date');
       expect(failed.evidence).toMatchObject({ reason: 'query_fails', engineCode: '42883' });
-      // Folded under the column, acknowledging the column hides the failure: verdict, alert and list
+      // Were it folded under the column, acknowledging the column would hide the failure from the verdict, the alert and the list
       expect(failed.causedBy).toBeNull();
     });
 

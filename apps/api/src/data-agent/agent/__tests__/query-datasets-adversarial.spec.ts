@@ -435,11 +435,11 @@ describe('deep research corroboration over a query dataset', () => {
 });
 
 /** A database names what it read: the error of a statement sent with the query in front can quote the query. */
-describe('DEFECT: a database error after wrapping carries the text of the dataset query', () => {
+describe('a database error after wrapping never carries the text of the dataset query', () => {
   const DB_ERROR = `invalid input syntax for type integer: "${MARKER}"`;
   const failing = () => fakeWarehouse({ validateQuery: jest.fn().mockResolvedValue({ data: { ok: false, error: DB_ERROR }, timings }) });
 
-  it.each(['simple', 'analytical'] as const)('DEFECT: %s tier keeps it out of prompts, events, stored metadata and logs', async (route) => {
+  it.each(['simple', 'analytical'] as const)('%s tier keeps it out of prompts, events, stored metadata and logs', async (route) => {
     const run = await answer({ route, inner: failing() });
     const leaked = Object.entries({
       prompts: run.tracer.getTraces().map((t) => t.promptMessages),
@@ -452,7 +452,7 @@ describe('DEFECT: a database error after wrapping carries the text of the datase
     expect(leaked).toEqual([]);
   });
 
-  it('DEFECT: verified query validation, answer review and own-ontology benchmark return it', async () => {
+  it('verified query validation, answer review and own-ontology benchmark do not return it', async () => {
     const model = modelWith(QUERY);
     const statement = 'SELECT COUNT(*) AS n FROM big_customers';
     const verified: any = Object.create(VerifiedQueriesService.prototype);
@@ -528,7 +528,7 @@ describe('joins and tables behind a query dataset', () => {
   });
 
   // The query reads public.customers_raw: with `public` on the search path the bare name is that table
-  it('DEFECT: a read of the table behind the dataset written without its schema is a violation', () => {
+  it('a read of the table behind the dataset written without its schema is a violation', () => {
     const datasets = [DATASETS[0], { ...DATASETS[1], sourceTables: ['db.public.customers_raw'] }];
     const sql = 'SELECT state FROM customers_raw';
     expect(findInlinedQueryTables(sql, datasets as any)).toHaveLength(1);

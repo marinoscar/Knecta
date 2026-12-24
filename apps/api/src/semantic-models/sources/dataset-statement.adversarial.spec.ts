@@ -215,8 +215,8 @@ describe('on DuckDB (data lake connections)', () => {
     expect(data.error).not.toContain('LINE');
   });
 
-  // DuckDB reads E'..' with backslash escapes; the token scan does not, and takes `FROM ds` for part of a string
-  it("DEFECT: an E'..' string with an escaped quote hides the read of the dataset", () => {
+  // DuckDB reads E'..' with backslash escapes: `FROM ds` behind it is SQL, not part of a string
+  it("an E'..' string with an escaped quote does not hide the read of the dataset", () => {
     const sql = "SELECT E'\\'' AS s, name FROM ds -- '";
     const out = over(QUERY).expand(sql, TARGET);
     expect(out.ok && !out.sql.includes('QDS_MARKER')).toBe(false);
@@ -224,28 +224,27 @@ describe('on DuckDB (data lake connections)', () => {
 });
 
 /**
- * PostgreSQL reads `\'` inside E'..' as a quote; `statementTokens` does not, so
- * the string it sees runs on to the next apostrophe and swallows `FROM ds`.
- * No token has the name, the grammar is not asked and the statement is sent as
- * written: a table `ds` is read in place of the dataset.
+ * PostgreSQL reads `\'` inside E'..' as a quote. A scan that did not would run
+ * the string on to the next apostrophe, swallow `FROM ds`, and send the
+ * statement as written: a table `ds` read in place of the dataset.
  */
-describe("DEFECT: an E'..' string with an escaped quote hides the read of a query dataset", () => {
+describe("an E'..' string with an escaped quote does not hide the read of a query dataset", () => {
   it.each([
     ['one E string and a closing comment', "SELECT E'\\'' AS s, name FROM ds -- '"],
     ['two E strings that hold an apostrophe', "SELECT name FROM public.t WHERE a <> E'O\\'B' AND b IN (SELECT customer_id FROM ds) AND c <> E'D\\'A'"],
     ['in the first branch of a UNION', "SELECT E'\\'' AS s FROM public.t UNION ALL SELECT name FROM ds WHERE name <> '' -- '"],
-  ])('DEFECT: %s', (_case, sql) => {
+  ])('%s', (_case, sql) => {
     const out = expand(sql);
     expect({ sql, sentBare: out.ok && !out.sql.includes('QDS_MARKER') }).toEqual({ sql, sentBare: false });
   });
 });
 
 /**
- * Words that code takes as reserved, and so ignores unless they follow FROM or
- * JOIN, but that PostgreSQL accepts bare as a table name.
+ * Words that look reserved but that PostgreSQL accepts bare as a table name, so
+ * also where they do not follow FROM or JOIN directly.
  */
-describe('DEFECT: a dataset named with a word PostgreSQL does not reserve is sent bare', () => {
-  it.each(['pivot', 'semi', 'anti', 'qualify', 'show', 'describe', 'asof', 'positional', 'summarize', 'unpivot'])('DEFECT: %s', (name) => {
+describe('a dataset named with a word PostgreSQL does not reserve is never sent bare', () => {
+  it.each(['pivot', 'semi', 'anti', 'qualify', 'show', 'describe', 'asof', 'positional', 'summarize', 'unpivot'])('%s', (name) => {
     const named = new QueryDatasets(modelOf([[name, QUERY]]), SOURCES);
     for (const sql of [`SELECT x.name FROM public.t, ${name} x`, `SELECT x.name FROM ONLY ${name} x`]) {
       const out = expand(sql, named);
@@ -285,9 +284,9 @@ describe('forms that must neither be sent bare nor be read as something else', (
 
 /**
  * A dataset with an ordinary name. Each statement below reads public.sales only
- * and never the dataset; it is refused because a word of it equals the name.
+ * and never the dataset, though a word of it equals the name: it is sent.
  */
-describe('DEFECT: a dataset with a common name refuses ordinary statements that do not read it', () => {
+describe('a dataset with a common name does not refuse ordinary statements that do not read it', () => {
   const sentAsWritten = (name: string, sql: string) => {
     const out = expand(sql, new QueryDatasets(modelOf([[name, QUERY]]), SOURCES));
     expect({ sql, out: out.ok ? 'sent' : out.code }).toEqual({ sql, out: 'sent' });
@@ -301,10 +300,10 @@ describe('DEFECT: a dataset with a common name refuses ordinary statements that 
     'SELECT EXTRACT(year FROM date) AS y FROM public.sales',
     'SELECT created_at::date AS d FROM public.sales',
     "SELECT date '2026-01-01' AS d FROM public.sales",
-  ])('DEFECT: a dataset named date: %s', (sql) => sentAsWritten('date', sql));
+  ])('a dataset named date: %s', (sql) => sentAsWritten('date', sql));
 
   it.each([
     'SELECT count(*) orders FROM public.sales',
     'WITH t AS (SELECT count(*) AS orders FROM public.sales) SELECT orders FROM t',
-  ])('DEFECT: a dataset named orders: %s', (sql) => sentAsWritten('orders', sql));
+  ])('a dataset named orders: %s', (sql) => sentAsWritten('orders', sql));
 });
