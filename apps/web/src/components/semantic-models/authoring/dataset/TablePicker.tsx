@@ -46,7 +46,10 @@ import type { ModelSource } from './modelSource';
 export interface TablePickerProps {
   modelId: string;
   source: ModelSource;
-  onUse: (draft: TableDraft) => void;
+  /** "Use this table": the draft of the dataset the API makes from it. */
+  onUse?: (draft: TableDraft) => void;
+  /** Only choose a table ("Insert a table" of the query step, #672): nothing is asked of the API for it. */
+  pick?: (table: AvailableTable) => void;
   onBack: () => void;
   onClose: () => void;
 }
@@ -55,7 +58,7 @@ const SEARCH_DELAY_MS = 300;
 const keyOf = (t: AvailableTable) => `${t.schema}.${t.table}`;
 const COLUMNS = { xs: '44px minmax(0, 1fr)', sm: '44px minmax(0, 1fr) 110px 150px' };
 
-export function TablePicker({ modelId, source, onUse, onBack, onClose }: TablePickerProps) {
+export function TablePicker({ modelId, source, onUse, pick, onBack, onClose }: TablePickerProps) {
   const { isPhone } = useBreakpoint();
   const [schema, setSchema] = useState<string | undefined>(undefined);
   const [typed, setTyped] = useState('');
@@ -97,12 +100,17 @@ export function TablePicker({ modelId, source, onUse, onBack, onClose }: TablePi
 
   const use = async () => {
     if (!picked) return;
+    if (pick) {
+      const table = data?.items.find((t) => keyOf(t) === picked);
+      if (table) pick(table);
+      return;
+    }
     const mine = seq.current;
     setUsing(true);
     setUseError(null);
     try {
       const draft = await datasetFromTable(modelId, picked);
-      if (mine === seq.current) onUse({ ...draft, table: picked });
+      if (mine === seq.current) onUse?.({ ...draft, table: picked });
     } catch (err) {
       if (mine === seq.current) setUseError(tablesErrorMessage(err));
     } finally {
@@ -201,7 +209,7 @@ export function TablePicker({ modelId, source, onUse, onBack, onClose }: TablePi
             Back
           </Link>
           <Typography id="table-picker-title" component="h2" variant="h6">
-            Add dataset from a table
+            {pick ? 'Insert a table' : 'Add dataset from a table'}
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
             Connection {source.connectionName} · database{' '}
@@ -278,11 +286,11 @@ export function TablePicker({ modelId, source, onUse, onBack, onClose }: TablePi
       </DialogContent>
       <DialogActions sx={{ px: { xs: 2, sm: 3 }, py: 1.5, flexWrap: 'wrap', gap: 1, '& .MuiButton-root': { minHeight: 44 } }}>
         <Typography variant="body2" color="text.secondary" sx={{ flex: { xs: '1 1 100%', sm: '1 1 240px' } }}>
-          No AI call: the dataset is filled from the database catalog.
+          {pick ? 'Its full name goes into the query, where the cursor is.' : 'No AI call: the dataset is filled from the database catalog.'}
         </Typography>
         <Button onClick={onClose}>Cancel</Button>
         <Button variant="contained" disabled={!picked || using} startIcon={using ? <CircularProgress size={16} color="inherit" /> : undefined} onClick={() => void use()}>
-          Use this table
+          {pick ? 'Insert' : 'Use this table'}
         </Button>
       </DialogActions>
     </Dialog>
