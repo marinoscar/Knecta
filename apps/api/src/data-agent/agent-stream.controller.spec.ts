@@ -2,6 +2,8 @@
  * The SSE route for Data Agent answers (DA2.10): unbuffered, and every agent
  * event (including message_chunk and step_result) is written as it happens.
  */
+import { Logger } from '@nestjs/common';
+import { ChatDeletedError } from './chat-deleted';
 import { OntologyNotAvailableException } from './ontology-availability';
 import { AgentStreamController } from './agent-stream.controller';
 
@@ -83,6 +85,44 @@ describe('AgentStreamController', () => {
     expect(call[call.length - 1]).toEqual({ mode: 'deep_research' });
     const events = writes.filter((w) => w.startsWith('data: ')).map((w) => JSON.parse(w.slice(6)));
     expect(events.map((e) => e.type)).toEqual(['research_brief', 'report', 'message_complete']);
+  });
+
+  describe('an agent that rejects', () => {
+    async function run(error: Error) {
+      const dataAgentService = {
+        findChatById: jest.fn().mockResolvedValue({ id: chatId, ontologyId: 'ont-1', llmProvider: null }),
+        assertOntologyAvailableForAgent: jest.fn().mockResolvedValue({ id: 'ont-1' }),
+        claimMessage: jest.fn().mockResolvedValue(true),
+        getLastUserMessage: jest.fn().mockResolvedValue({ content: 'Revenue by month?' }),
+        getMessageMode: jest.fn().mockResolvedValue('standard'),
+      };
+      const agentService = { executeAgent: jest.fn().mockRejectedValue(error) };
+      const settings = { getSettings: jest.fn().mockResolvedValue({ features: {}, agentConfigs: {} }) };
+      const logged = jest.spyOn(Logger.prototype, 'log').mockImplementation();
+      const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const controller = new AgentStreamController(dataAgentService as any, agentService as any, settings as any);
+      const { reply, raw, writes } = fakeReply();
+      await controller.streamResponse(chatId, messageId, 'user-1', reply);
+      const calls = { log: logged.mock.calls.slice(), error: errors.mock.calls.slice() };
+      logged.mockRestore();
+      errors.mockRestore();
+      const events = writes.filter((w) => w.startsWith('data: ')).map((w) => JSON.parse(w.slice(6)));
+      return { events, raw, calls };
+    }
+
+    it('sends one chat_deleted error for a deleted chat and logs ids only, not as an error (#747)', async () => {
+      const { events, raw, calls } = await run(new ChatDeletedError());
+      expect(events).toEqual([{ type: 'message_error', message: new ChatDeletedError().message, code: 'chat_deleted' }]);
+      expect(raw.end).toHaveBeenCalledTimes(1);
+      expect(calls.error).toEqual([]);
+      expect(calls.log).toEqual([[`Answer ${messageId} of chat ${chatId} ended: the chat was deleted`]]);
+    });
+
+    it('sends any other error without a code and logs it as an error', async () => {
+      const { events, calls } = await run(new Error('boom'));
+      expect(events).toEqual([{ type: 'message_error', message: 'boom' }]);
+      expect(calls.error).toHaveLength(1);
+    });
   });
 
   describe('answer-now (DA4.15)', () => {
