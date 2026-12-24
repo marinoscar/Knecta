@@ -77,15 +77,18 @@ function setup(stored: AnswerReview | null = null, patch: Partial<AnswerFeedback
       puts.push(body);
       return HttpResponse.json({ data: { ...review, ...body } });
     }),
-    http.get('*/api/ontologies/:id/graph', () =>
+    http.get('*/api/ontologies/:id/graph/overview', () =>
       HttpResponse.json({
         data: {
-          nodes: [
-            { id: 'd1', label: 'Dataset', name: 'work_orders', properties: { label: 'Work orders' } },
-            { id: 'd2', label: 'Dataset', name: 'permits', properties: { label: 'Permits' } },
-            { id: 'f1', label: 'Field', name: 'region', properties: {} },
+          ontologyId: 'o1',
+          datasets: [
+            { name: 'work_orders', label: 'Work orders', fieldCount: 1 },
+            { name: 'permits', label: 'Permits', fieldCount: 0 },
           ],
-          edges: [],
+          relationships: [],
+          metrics: [],
+          totals: { datasets: 2, fields: 1, relationships: 0, metrics: 0 },
+          truncated: false,
         },
       }),
     ),

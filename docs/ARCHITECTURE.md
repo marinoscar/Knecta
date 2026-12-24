@@ -538,7 +538,7 @@ flowchart LR
 **Design decisions**
 
 - **Neo4j stays the source of truth for structure**, but join resolution runs in process over a cached topology. The tree over several datasets, ambiguity detection and direction labelling are simple in code and awkward in Cypher; the topology is small (names and edges, no YAML).
-- **Exact vector search, no vector index per ontology.** An ontology is about a thousand nodes. Exact cosine similarity scoped by `ontologyId` is fast at that size and avoids the shared-index problem where hits from other ontologies crowd out the right one.
+- **Exact vector search, no vector index per ontology.** Many ontologies are about a thousand nodes, and exact cosine similarity scoped by `ontologyId` is fast at that size. A 2,000-table model gives about 42,000 nodes; the [build scale check](TESTING.md#ontology-build-scale-check-epic-690) builds that size but does not measure this search. The scoped exact search also avoids the shared-index problem where hits from other ontologies crowd out the right one.
 - **Embeddings are optional at runtime.** If embedding fails or an ontology was built before field embeddings existed, grounding degrades to dataset-level or lexical retrieval and records a warning, instead of failing.
 - **PostgreSQL holds Knecta's own data**; the warehouse is never written to. Value index rows and verified queries are warehouse-derived or user-authored data stored in PostgreSQL, with the access rules in `docs/SECURITY-ARCHITECTURE.md`.
 

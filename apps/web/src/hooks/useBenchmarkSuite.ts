@@ -4,12 +4,16 @@
 // and ontology (counts). Each part loads on its own, so one failing endpoint
 // leaves the others on screen. While the suite is installing, reloading or
 // restoring, or a benchmark on it is queued or running, it reloads every 5 s.
+// While only its ontology is being built (a rebuild, #696), it asks for the
+// ontology alone, and reloads everything once when the build ends.
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getBenchmarkSuite, getBenchmarkSuiteChanges, getBenchmarks } from '../services/benchmarks';
 import { getOntology, getSemanticModel } from '../services/api';
 import { SUITE_BUSY_STATES, isBenchmarkLive, type BenchmarkListItem, type BenchmarkSuiteChanges, type BenchmarkSuiteDetail } from '../types/benchmarks';
 import type { Ontology, SemanticModel } from '../types';
+import { isOntologyBuilding } from '../components/ontologies/build/buildText';
+import { useOntologyBuildPolling } from './useOntologyBuildPolling';
 import { BENCHMARKS_POLL_MS, isSuiteInstalled, type Part } from './useBenchmarksOverview';
 
 /** The suite page lists this many of the suite's newest benchmarks. */
@@ -29,6 +33,10 @@ export interface BenchmarkSuiteData {
   benchmarkLive: boolean;
   /** Something is under way: the page polls. */
   polling: boolean;
+  /** The ontology of the suite is being built. */
+  ontologyBuilding: boolean;
+  /** Put the ontology a rebuild answered with in place, and follow its build. */
+  followOntology: (ontology: Ontology) => void;
   reload: () => Promise<void>;
 }
 
@@ -51,7 +59,15 @@ export function useBenchmarkSuite(key: string): BenchmarkSuiteData {
     };
   }, []);
 
+  /** Raised by `followOntology`, so a read that began before it does not undo it. */
+  const followed = useRef(0);
+  const followOntology = useCallback((next: Ontology) => {
+    followed.current += 1;
+    setOntology(next);
+  }, []);
+
   const reload = useCallback(async () => {
+    const followedBefore = followed.current;
     const [suiteResult, benchmarksResult] = await Promise.allSettled([
       getBenchmarkSuite(key),
       getBenchmarks({ page: 1, pageSize: SUITE_BENCHMARKS_PAGE_SIZE, suiteKey: key }),
@@ -85,7 +101,9 @@ export function useBenchmarkSuite(key: string): BenchmarkSuiteData {
     if (changesResult.status === 'fulfilled') setChanges({ data: changesResult.value, error: null });
     else setChanges((c) => ({ data: c.data, error: message(changesResult.reason, 'Could not load the changes from factory') }));
     setModel(modelResult.status === 'fulfilled' ? modelResult.value : null);
-    setOntology(ontologyResult.status === 'fulfilled' ? ontologyResult.value : null);
+    if (followed.current !== followedBefore) return;
+    // A failed read does not end the following of a build.
+    setOntology((prev) => (ontologyResult.status === 'fulfilled' ? ontologyResult.value : prev && isOntologyBuilding(prev) ? prev : null));
   }, [key]);
 
   useEffect(() => {
@@ -105,5 +123,14 @@ export function useBenchmarkSuite(key: string): BenchmarkSuiteData {
     return () => window.clearInterval(timer);
   }, [polling, reload]);
 
-  return { suite, changes, benchmarks, model, ontology, busy, benchmarkLive, polling, reload };
+  const ontologyBuilding = ontology !== null && isOntologyBuilding(ontology);
+  useOntologyBuildPolling(ontologyBuilding && !polling, async () => {
+    if (!ontology) return;
+    const next = await getOntology(ontology.id);
+    if (!mounted.current) return;
+    setOntology((prev) => (prev?.id === next.id ? next : prev));
+    if (!isOntologyBuilding(next)) await reload();
+  });
+
+  return { suite, changes, benchmarks, model, ontology, busy, benchmarkLive, polling, ontologyBuilding, followOntology, reload };
 }

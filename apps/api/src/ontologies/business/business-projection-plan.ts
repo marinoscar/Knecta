@@ -15,8 +15,8 @@
 import { createHash } from 'crypto';
 import type { ConceptDocument, ConceptMapping, OntologyDocument, RelationshipDocument, RelationshipKind } from './business.types';
 import { knectaAnnotations } from './business-validator';
-import { conceptReferences } from './business-edit';
-import { deriveStatus, type MappingStatus, type MappingStatusReason } from './mapping-status';
+import { conceptsReferencing } from './business-edit';
+import { deriveStatus, type ConceptStatus, type MappingStatus, type MappingStatusReason } from './mapping-status';
 import { indexSemanticModel } from './business-expressions';
 
 /** Characters of a concept description that go into its embedding text (epic L6). */
@@ -140,18 +140,12 @@ export function affectedConcepts(
   input: Pick<ProjectionInput, 'document' | 'mappings'>,
   names: string[],
 ): { project: string[]; removed: string[] } {
+  const requested = new Set(names);
   const declared = new Set(input.document.concepts.map((c) => c.name));
-  const project = new Set<string>();
-  const removed: string[] = [];
-  for (const name of new Set(names)) {
-    if (declared.has(name)) project.add(name);
-    else removed.push(name);
-    for (const ref of conceptReferences(input.document as OntologyDocument, input.mappings, name)) {
-      if (ref.concept && declared.has(ref.concept)) project.add(ref.concept);
-    }
-  }
+  const referrers = conceptsReferencing(input.document as OntologyDocument, input.mappings, requested);
+  const removed = [...requested].filter((n) => !declared.has(n));
   // Document order, so writes are deterministic.
-  return { project: input.document.concepts.map((c) => c.name).filter((n) => project.has(n)), removed };
+  return { project: input.document.concepts.map((c) => c.name).filter((n) => requested.has(n) || referrers.has(n)), removed };
 }
 
 /**
@@ -160,6 +154,33 @@ export function affectedConcepts(
  * always computed over the whole layer.
  */
 export function buildBusinessProjection(input: ProjectionInput, only?: ReadonlySet<string>): BusinessProjection {
+  const steps = projectionSteps(input, only);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/**
+ * The same, awaiting `breathe` between concepts: a layer of tens of thousands
+ * of concepts takes seconds, and other requests must run meanwhile (#690).
+ */
+export async function buildBusinessProjectionInSlices(
+  input: ProjectionInput,
+  only: ReadonlySet<string> | undefined,
+  breathe: () => Promise<void> | undefined,
+): Promise<BusinessProjection> {
+  const steps = projectionSteps(input, only);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+    const pause = breathe();
+    if (pause) await pause;
+  }
+}
+
+/** Builds the projection; yields after each concept so that a caller can pause. */
+function* projectionSteps(input: ProjectionInput, only?: ReadonlySet<string>): Generator<void, BusinessProjection> {
   const docs = input.document.concepts;
   const declared = new Map(docs.map((d) => [d.name, d]));
   const mappingOf = new Map(input.mappings.map((m) => [m.concept, m]));
@@ -174,8 +195,13 @@ export function buildBusinessProjection(input: ProjectionInput, only?: ReadonlyS
   // lookup per role instead of a scan of the layer (BO.18).
   const types = new Map<string, ConceptDocument['type']>();
   for (const d of docs) if (!types.has(d.name)) types.set(d.name, d.type);
-  const statuses = new Map(docs.map((d) => [d.name, deriveStatus(d, mappingOf.get(d.name) ?? null, model, types)]));
+  const statuses = new Map<string, ConceptStatus>();
+  for (const d of docs) {
+    statuses.set(d.name, deriveStatus(d, mappingOf.get(d.name) ?? null, model, types));
+    yield;
+  }
   for (const doc of docs) {
+    yield;
     const st = statuses.get(doc.name)!;
     for (const rel of st.relationships) {
       if (rel.kind !== 'link') continue;
@@ -193,6 +219,7 @@ export function buildBusinessProjection(input: ProjectionInput, only?: ReadonlyS
 
   const out: BusinessProjection = { concepts: [], relationships: [], plays: [], extends: [], mapsTo: [] };
   for (const doc of docs) {
+    yield;
     if (only && !only.has(doc.name)) continue;
     const k = knectaAnnotations(doc);
     const st = statuses.get(doc.name)!;

@@ -93,7 +93,8 @@ describeDoctorPg('An ontology over two connections on PostgreSQL (#648)', () => 
   let opsConnectionId: string;
   const graph = {
     deleteGraph: jest.fn().mockResolvedValue(undefined),
-    createGraph: jest.fn().mockResolvedValue({ nodeCount: 4, relationshipCount: 1 }),
+    loadGraph: jest.fn().mockResolvedValue({ nodeCount: 4, relationshipCount: 1 }),
+    embedGraph: jest.fn().mockResolvedValue({ total: 0, stored: 0, failed: 0, noProvider: false, errorCode: null }),
     getGraph: jest.fn(),
   };
 
@@ -378,19 +379,25 @@ describeDoctorPg('An ontology over two connections on PostgreSQL (#648)', () => 
       const gone = await stored({ sql: ON_SHOP, sourceKey: 'gone' });
       const across = await stored({ sql: ACROSS });
 
+      // The rebuild runs in the background (#696); its audit row is written last
       const res = await auth(http().post(`/api/ontologies/${ontologyId}/rebuild`));
-      expect(res.status).toBeLessThan(300);
+      expect(res.status).toBe(202);
+      const rebuilt = () =>
+        prisma.auditEvent.findFirst({ where: { action: 'ontology.rebuilt', targetId: ontologyId }, orderBy: { createdAt: 'desc' } });
+      for (let i = 0; i < 600 && !(await rebuilt()); i++) await new Promise((done) => setTimeout(done, 100));
 
-      const report = res.body.data.verifiedQueries;
-      expect(report.notChecked).toEqual([{ id: untold.id, question: 'How many?', reason: 'source_ambiguous' }]);
+      const built = await auth(http().get(`/api/ontologies/${ontologyId}`));
+      expect(built.body.data.status).toBe('ready');
+      const report = built.body.data.build.report.verifiedQueries;
+      expect(report.notChecked).toEqual([untold.id]);
       expect(report.checked).toBe(4);
-      expect(report.disabled.map((d: any) => d.id).sort()).toEqual([gone.id, across.id].sort());
+      expect([...report.disabled].sort()).toEqual([gone.id, across.id].sort());
       for (const q of [good, keyed, untold]) expect((await row(q.id)).status).toBe('active');
       expect((await row(untold.id)).lastValidatedAt).toBeNull();
 
-      const [, , sources] = graph.createGraph.mock.calls.at(-1)!;
+      const [, , { sources }] = graph.loadGraph.mock.calls.at(-1)!;
       expect(sources.map((s: any) => s.key)).toEqual(['shop', 'ops']);
-      const audit = await prisma.auditEvent.findFirst({ where: { action: 'ontology.rebuilt' }, orderBy: { createdAt: 'desc' } });
+      const audit = await rebuilt();
       expect(audit.meta.verifiedQueriesNotChecked).toEqual([untold.id]);
       expect(JSON.stringify(audit)).not.toContain(SQL_MARK);
     });

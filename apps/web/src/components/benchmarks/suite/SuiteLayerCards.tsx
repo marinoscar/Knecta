@@ -15,6 +15,8 @@ import { Link as RouterLink } from 'react-router-dom';
 import type { Ontology, SemanticModel } from '../../../types';
 import type { BenchmarkSuiteDetail } from '../../../types/benchmarks';
 import { StatusChip } from '../../../ui';
+import { OntologyBuildStatus } from '../../ontologies/build/OntologyBuildStatus';
+import { isBuildRunning, listLine, rebuildLabel } from '../../ontologies/build/buildText';
 import { formatDay } from '../format';
 
 const BUTTON_SX = { minHeight: { xs: 44, sm: 'auto' } } as const;
@@ -93,6 +95,10 @@ export function SuiteLayerCards(props: SuiteLayerCardsProps) {
   const categoryCount = Object.keys(suite.categories ?? {}).length || counts.categories;
   const vi = suite.valueIndex;
   const sources = suite.sources ?? [];
+  /** A build that runs, failed or lost a part: its progress or outcome takes the place of the chip. */
+  const build = ontology?.build;
+  const showBuild = Boolean(build && listLine(build));
+  const canRebuild = Boolean(ont?.outOfDate) || ontology?.status === 'failed' || props.rebuilding;
 
   return (
     <Box
@@ -166,13 +172,13 @@ export function SuiteLayerCards(props: SuiteLayerCardsProps) {
 
       <LayerCard
         title="Ontology"
-        chip={ont ? <StatusChip status={ont.status} label={`${ont.status.charAt(0).toUpperCase()}${ont.status.slice(1)}`} /> : <StatusChip status="draft" label="Not created" />}
+        chip={showBuild ? null : ont ? <StatusChip status={ont.status} label={`${ont.status.charAt(0).toUpperCase()}${ont.status.slice(1)}`} /> : <StatusChip status="draft" label="Not created" />}
         actions={
           ont ? (
             <>
-              {ont.outOfDate && props.canWriteOntology && (
+              {canRebuild && props.canWriteOntology && (
                 <Button variant="contained" startIcon={<SyncIcon />} onClick={props.onRebuild} disabled={props.rebuilding || operationBlocked !== null} sx={BUTTON_SX}>
-                  {props.rebuilding ? 'Rebuilding…' : 'Rebuild'}
+                  {rebuildLabel(build, props.rebuilding ? 'rebuild' : null)}
                 </Button>
               )}
               {props.canOpenOntology && (
@@ -186,12 +192,18 @@ export function SuiteLayerCards(props: SuiteLayerCardsProps) {
       >
         {ont ? (
           <>
+            {ontology && showBuild && (
+              <Box role="group" aria-label="Ontology build">
+                <OntologyBuildStatus ontology={ontology} fullWidth />
+              </Box>
+            )}
+            {build && showBuild && !isBuildRunning(build) && <Line>Open the ontology to see why and try again.</Line>}
             <Line>
               {ontology ? `${fmt(ontology.nodeCount)} nodes · ${fmt(ontology.relationshipCount)} relationships` : 'Counts not available'}
               {vi ? ` · value index ${fmt(vi.fieldsIndexed)} fields` : ''}
             </Line>
             <Line>Built {formatDay(ont.builtAt) ?? 'at an unknown time'}.</Line>
-            {ont.outOfDate && (
+            {ont.outOfDate && !props.rebuilding && (
               <Alert severity="warning" sx={{ py: 0, overflowWrap: 'anywhere' }}>
                 {outOfDateText(ont.outOfDate)}
               </Alert>

@@ -65,7 +65,7 @@ describe('Business seed (Integration)', () => {
       const o = await find!(args);
       return o ? { ...o, semanticModel: { ...o.semanticModel, model: currentModel } } : null;
     });
-    neo().createGraph.mockResolvedValue({ nodeCount: 40, relationshipCount: 60 });
+    neo().loadGraph.mockResolvedValue({ nodeCount: 40, relationshipCount: 60 });
     neo().deleteGraph.mockResolvedValue(undefined);
     refreshSpy = jest.spyOn(context.module.get(BusinessProjectionService), 'refresh');
   });
@@ -89,6 +89,16 @@ describe('Business seed (Integration)', () => {
     for (let i = 0; i < 500 && !built(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
     expect(built()).toBe(true);
     return { ...res.body.data, status: store.ontologies.get(id).status as string };
+  }
+
+  /** A rebuild through the route, waited for: its last write is the `ontology.rebuilt` audit event. */
+  async function rebuild(auth: Record<string, string>, id: string): Promise<any> {
+    const last = () => audits().filter((a: any) => a.action === 'ontology.rebuilt' && a.targetId === id).at(-1);
+    const before = last();
+    await request(server()).post(`/api/ontologies/${id}/rebuild`).set(auth).expect(202);
+    for (let i = 0; i < 500 && last() === before; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(last()).not.toBe(before);
+    return last();
   }
 
   const createdAuditOf = (id: string) => audits().find((a: any) => a.action === 'ontology.created' && a.targetId === id);
@@ -139,9 +149,51 @@ describe('Business seed (Integration)', () => {
     expect(createdAuditOf(created.id).meta).toMatchObject({ businessSeed: 'failed', businessSeedConcepts: 0 });
   });
 
+  it('records the five steps of the build and returns them on create, get and list (OB.4)', async () => {
+    const contributor = await createMockContributorUser(context);
+    const p = context.prismaMock;
+    const builds = new Map<string, any>();
+    p.$transaction.mockImplementation(async (arg: any) => (typeof arg === 'function' ? arg(p) : Promise.all(arg)));
+    p.ontologyBuild.upsert.mockImplementation(((args: any) => {
+      builds.set(args.where.ontologyId, { ...args.update, report: null });
+      return Promise.resolve(args.update);
+    }) as any);
+    refreshSpy.mockImplementation(async (_id: string, _names: undefined, hooks: any) => {
+      hooks.onProjected();
+      hooks.onEmbedProgress(0, 8);
+      return { embedding: { total: 8, stored: 5, failed: 3, noProvider: false, errorCode: 'embedding_failed' } };
+    });
+
+    const res = await request(server())
+      .post('/api/ontologies')
+      .set(authHeader(contributor.accessToken))
+      .send({ name: 'Nómina', semanticModelId })
+      .expect(201);
+    expect(res.body.data.build).toMatchObject({ kind: 'create', status: 'running', percent: 0, stepIndex: 1, stepCount: 5, finishedAt: null });
+    const id: string = res.body.data.id;
+    for (let i = 0; i < 500 && !createdAuditOf(id); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(createdAuditOf(id).meta).toMatchObject({
+      status: 'ready',
+      buildStatus: 'partial',
+      failedStep: 'embed_concepts',
+      failedStepCode: 'embedding_failed',
+    });
+    const stored = { ...store.ontologies.get(id), build: builds.get(id) };
+    p.ontology.findUnique.mockResolvedValue(stored);
+    p.ontology.findMany.mockResolvedValue([stored]);
+    p.ontology.count.mockResolvedValue(1);
+    const one = await request(server()).get(`/api/ontologies/${id}`).set(authHeader(contributor.accessToken)).expect(200);
+    const list = await request(server()).get('/api/ontologies').set(authHeader(contributor.accessToken)).expect(200);
+    expect(one.body.data).toMatchObject({ status: 'ready', build: { status: 'partial', percent: 60, stepIndex: 5 } });
+    expect(one.body.data.build.steps.map((s: any) => s.state)).toEqual(['done', 'done', 'done', 'done', 'failed']);
+    expect(one.body.data.build.steps[2]).toMatchObject({ done: store.concepts.length, total: store.concepts.length });
+    expect(list.body.data.items[0].build).toEqual(one.body.data.build);
+  });
+
   it('does not seed when the graph could not be built', async () => {
     const contributor = await createMockContributorUser(context);
-    neo().createGraph.mockRejectedValueOnce(new Error('neo4j down'));
+    neo().loadGraph.mockRejectedValueOnce(new Error('neo4j down'));
     const created = await createOntology(contributor.accessToken);
     expect(created.status).toBe('failed');
     expect(createdAuditOf(created.id).meta).not.toHaveProperty('businessSeed');
@@ -467,10 +519,9 @@ describe('Business seed (Integration)', () => {
       const snapshot = JSON.stringify(store.concepts.map(({ updatedAt, ...c }) => c));
 
       refreshSpy.mockClear();
-      const rebuilt = await request(server()).post(`/api/ontologies/${created.id}/rebuild`).set(auth).expect(200);
-      expect(rebuilt.body.data.business).toMatchObject({ checked: true, gaps: [] });
-      expect(rebuilt.body.data.business.concepts).toBe(store.concepts.length);
-      expect(refreshSpy).toHaveBeenCalledWith(created.id);
+      const audit = await rebuild(auth, created.id);
+      expect(audit.meta).toMatchObject({ businessConcepts: store.concepts.length, businessConceptsWithGaps: [] });
+      expect(refreshSpy).toHaveBeenCalledWith(created.id, undefined, expect.anything());
 
       // Nothing about any concept changed; the edit is there.
       expect(JSON.stringify(store.concepts.map(({ updatedAt, ...c }) => c))).toBe(snapshot);
@@ -489,12 +540,10 @@ describe('Business seed (Integration)', () => {
       def.datasets = def.datasets.filter((d: any) => d.name !== 'inventory');
       def.relationships = def.relationships.filter((r: any) => r.from !== 'inventory');
 
-      const rebuilt = await request(server()).post(`/api/ontologies/${created.id}/rebuild`).set(auth).expect(200);
-      expect(rebuilt.body.data.business.gaps).toEqual([{ concept: 'Inventory', missingDatasets: ['inventory'], missingFields: [] }]);
+      const audit = await rebuild(auth, created.id);
       expect(store.mappings).toHaveLength(mappingsBefore);
       const inv = await request(server()).get(`/api/ontologies/${created.id}/business/concepts/Inventory/mapping`).set(auth).expect(200);
       expect(JSON.stringify(inv.body.data.mapping)).toContain('inventory.units_on_hand');
-      const audit = audits().find((a: any) => a.action === 'ontology.rebuilt');
       expect(audit.meta).toMatchObject({ businessConceptsWithGaps: ['Inventory'] });
     });
   });

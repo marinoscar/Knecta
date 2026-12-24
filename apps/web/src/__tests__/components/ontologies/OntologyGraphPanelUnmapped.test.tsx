@@ -52,7 +52,7 @@ const summary = (none: number): BusinessSummary => ({
 const NOTICE = 'unmapped-concepts-notice';
 
 function renderPanel(canWrite: boolean, route = '/?entry=explore') {
-  return render(<OntologyGraphPanel ontologyId="o1" canWrite={canWrite} graph={null} />, { wrapperOptions: { route } });
+  return render(<OntologyGraphPanel ontologyId="o1" canWrite={canWrite} />, { wrapperOptions: { route } });
 }
 
 describe('OntologyGraphPanel: unmapped concepts (#508)', () => {

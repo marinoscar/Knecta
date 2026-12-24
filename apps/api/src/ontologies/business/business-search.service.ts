@@ -1,4 +1,5 @@
 import { HttpException, HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import neo4j, { type ManagedTransaction } from 'neo4j-driver';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NeoGraphService } from '../../neo-graph/neo-graph.service';
@@ -15,7 +16,7 @@ import type { RelationshipDocument } from './business.types';
 import type { BusinessSearchQuery, BusinessSearchType } from './dto/business-search.dto';
 import {
   candidateId,
-  rankBusinessSearch,
+  BusinessSearchRanker,
   type BusinessSearchCandidate,
   type BusinessSearchMode,
   type BusinessSearchResult,
@@ -41,6 +42,9 @@ export const MIN_VECTOR_SCORE = 0.6;
 
 const SNIPPET_CHARS = 200;
 const TITLE_CHARS = 120;
+
+/** Rows read at a time from Postgres: the layer is never held whole. */
+export const SEARCH_PAGE_SIZE = 2000;
 
 /** Nodes asked from a vector index before the ontology filter. */
 export const ANN_CANDIDATES = 500;
@@ -164,36 +168,10 @@ export class BusinessSearchService {
     });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
 
-    // Concepts are read for every type: a KPI's concept is kept only when it exists in Postgres.
-    const [model, concepts] = await Promise.all([
-      this.prisma.ontologyBusinessModel.findUnique({
-        where: { ontologyId },
-        select: { requires: true, projectionStale: true },
-      }),
-      this.prisma.ontologyConcept.findMany({
-        where: { ontologyId },
-        select: {
-          name: true,
-          type: true,
-          displayName: true,
-          domain: true,
-          description: true,
-          synonyms: true,
-          requires: true,
-          relationships: {
-            select: {
-              name: true,
-              description: true,
-              verbalizes: true,
-              requires: true,
-              annotations: true,
-            },
-            orderBy: [{ position: 'asc' }, { name: 'asc' }],
-          },
-        },
-        orderBy: [{ position: 'asc' }, { name: 'asc' }],
-      }),
-    ]);
+    const model = await this.prisma.ontologyBusinessModel.findUnique({
+      where: { ontologyId },
+      select: { requires: true, projectionStale: true },
+    });
 
     // One embedding call for the query, only when a type is searched by meaning.
     const embedStart = performance.now();
@@ -238,22 +216,97 @@ export class BusinessSearchService {
     }
     const graphMs = Math.round(performance.now() - graphStart);
 
-    const candidates = buildCandidates(
-      types,
-      concepts as ConceptRow[],
-      model?.requires ?? [],
-      graph.metrics
-    );
-    const results = rankBusinessSearch(q, candidates, embedding ? graph.vector : [], query.limit);
+    const ranker = new BusinessSearchRanker(q, embedding ? graph.vector : [], query.limit);
+    await this.addCandidates(ranker, ontologyId, types, model?.requires ?? [], graph.metrics);
+    const results = ranker.results();
     const mode: BusinessSearchMode = embedding ? 'hybrid' : 'lexical';
     const tookMs = Math.round(performance.now() - started);
 
     this.logger.log(
       `Business search ontology=${ontologyId} qLength=${q.length} types=${[...types].join(',')} mode=${mode}` +
-        `${degraded ? ` reason=${degraded}` : ''} candidates=${candidates.length} vectorHits=${graph.vector.length}` +
+        `${degraded ? ` reason=${degraded}` : ''} candidates=${ranker.count} vectorHits=${graph.vector.length}` +
         ` results=${results.length} embedMs=${embedMs} graphMs=${graphMs} tookMs=${tookMs}`
     );
     return { results, tookMs, mode };
+  }
+
+  /**
+   * Gives the ranker every candidate of the requested types, one page of rows
+   * at a time: concepts first, because sentences and titles use their display
+   * names, then relationships. Only the names stay in memory.
+   */
+  private async addCandidates(
+    ranker: BusinessSearchRanker,
+    ontologyId: string,
+    types: ReadonlySet<BusinessSearchType>,
+    modelRequires: string[],
+    metrics: GraphRead['metrics'],
+  ): Promise<void> {
+    // Concepts are read for every type: a KPI's concept is kept only when it exists in Postgres.
+    const owners = new Map<string, ConceptNames>();
+    const displayNames = new Map<string, string>();
+    const texts = types.has('concept') || types.has('rule');
+    for await (const page of this.conceptPages(ontologyId, texts)) {
+      for (const c of page) {
+        owners.set(c.id, { name: c.name, title: c.displayName ?? c.name });
+        displayNames.set(c.name, c.displayName ?? c.name);
+        for (const candidate of conceptCandidates(types, c)) ranker.add(candidate);
+      }
+    }
+    if (types.has('relationship') || types.has('rule')) {
+      for await (const page of this.relationshipPages(ontologyId)) {
+        for (const rel of page) {
+          const owner = owners.get(rel.conceptId);
+          // Its concept was added after the concepts were read.
+          if (!owner) continue;
+          for (const candidate of relationshipCandidates(types, owner, rel, displayNames)) ranker.add(candidate);
+        }
+      }
+    }
+    if (types.has('rule')) {
+      modelRequires.forEach((rule, i) => ranker.add(ruleCandidate(`#${i + 1}`, rule, null, 'Ontology rule')));
+    }
+    if (types.has('kpi')) for (const m of metrics) ranker.add(metricCandidate(m, displayNames));
+  }
+
+  /**
+   * The concepts of the ontology by id, in flat queries: a nested read of the
+   * relationships of more than 32,767 concepts fails in the database client.
+   */
+  private conceptPages(ontologyId: string, texts: boolean): AsyncGenerator<ConceptRow[]> {
+    return pagesById((page) =>
+      this.prisma.ontologyConcept.findMany({
+        where: { ontologyId, ...page.where },
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          displayName: true,
+          ...(texts ? { domain: true, description: true, synonyms: true, requires: true } : {}),
+        },
+        orderBy: { id: 'asc' },
+        take: page.take,
+      }) as unknown as Promise<ConceptRow[]>,
+    );
+  }
+
+  private relationshipPages(ontologyId: string): AsyncGenerator<RelationshipRow[]> {
+    return pagesById((page) =>
+      this.prisma.ontologyConceptRelationship.findMany({
+        where: { ontologyId, ...page.where },
+        select: {
+          id: true,
+          conceptId: true,
+          name: true,
+          description: true,
+          verbalizes: true,
+          requires: true,
+          annotations: true,
+        },
+        orderBy: { id: 'asc' },
+        take: page.take,
+      }),
+    );
   }
 
   /**
@@ -330,118 +383,118 @@ export class BusinessSearchService {
   }
 }
 
-/** The concept rows the search reads (a Prisma select). */
+/** A concept row the search reads. */
 export interface ConceptRow {
+  id: string;
   name: string;
   type: 'entity' | 'value';
   displayName: string | null;
-  domain: string | null;
-  description: string | null;
-  synonyms: string[];
-  requires: string[];
-  relationships: Array<{
-    name: string;
-    description: string | null;
-    verbalizes: string[];
-    requires: string[];
-    annotations: unknown;
-  }>;
+  // Absent when neither concepts nor rules are searched.
+  domain?: string | null;
+  description?: string | null;
+  synonyms?: string[];
+  requires?: string[];
 }
 
-/** Build the searchable candidates of the requested types. Pure. */
-export function buildCandidates(
-  types: ReadonlySet<BusinessSearchType>,
-  concepts: ConceptRow[],
-  modelRequires: string[],
-  metrics: GraphRead['metrics']
-): BusinessSearchCandidate[] {
+/** A relationship row the search reads. */
+export interface RelationshipRow {
+  id: string;
+  conceptId: string;
+  name: string;
+  description: string | null;
+  verbalizes: string[];
+  requires: string[];
+  annotations: Prisma.JsonValue;
+}
+
+interface ConceptNames {
+  name: string;
+  title: string;
+}
+
+/** Pages of rows in id order, each read after the last id of the one before. */
+async function* pagesById<T extends { id: string }>(
+  read: (page: { where: { id?: { gt: string } }; take: number }) => Promise<T[]>,
+): AsyncGenerator<T[]> {
+  let last: string | undefined;
+  for (;;) {
+    const rows = await read({ where: last === undefined ? {} : { id: { gt: last } }, take: SEARCH_PAGE_SIZE });
+    if (rows.length > 0) yield rows;
+    if (rows.length < SEARCH_PAGE_SIZE) return;
+    last = rows[rows.length - 1].id;
+  }
+}
+
+/** The candidates of one concept: itself and its rules. */
+function conceptCandidates(types: ReadonlySet<BusinessSearchType>, c: ConceptRow): BusinessSearchCandidate[] {
   const out: BusinessSearchCandidate[] = [];
-  const known = new Set(concepts.map((c) => c.name));
-  const displayNames = new Map(concepts.map((c) => [c.name, c.displayName ?? c.name]));
-  const titleOf = (name: string) => displayNames.get(name) ?? name;
-
-  for (const c of concepts) {
-    const title = c.displayName ?? c.name;
-    if (types.has('concept')) {
-      out.push({
-        type: 'concept',
-        key: c.name,
-        title,
-        subtitle: [c.type === 'value' ? 'Value type' : 'Entity', c.domain]
-          .filter(Boolean)
-          .join(' · '),
-        snippet: truncate(c.description, SNIPPET_CHARS),
-        concept: c.name,
-        nameTerms: [c.name, ...(c.displayName ? [c.displayName] : [])],
-        synonymTerms: c.synonyms ?? [],
-        sentenceTerms: [],
-      });
-    }
-    for (const rel of c.relationships ?? []) {
-      const key = `${c.name}.${rel.name}`;
-      const sentences = (rel.verbalizes ?? [])
-        .map((v) =>
-          relationshipEmbeddingText({ verbalizes: [v] } as RelationshipDocument, displayNames)
-        )
-        .filter((s) => s.trim().length > 0);
-      if (types.has('relationship')) {
-        out.push({
-          type: 'relationship',
-          key,
-          title: truncate(sentences[0], TITLE_CHARS) ?? `${title} ${humanize(rel.name)}`,
-          subtitle: `${title} · ${humanize(rel.name)}`,
-          snippet:
-            truncate(rel.description, SNIPPET_CHARS) ??
-            truncate(sentences.slice(1).join('; '), SNIPPET_CHARS),
-          // The concept that plays the first role: the owner.
-          concept: c.name,
-          nameTerms: [rel.name],
-          synonymTerms: knectaAnnotations({ annotations: rel.annotations }).synonyms,
-          sentenceTerms: sentences,
-        });
-      }
-      if (types.has('rule')) {
-        (rel.requires ?? []).forEach((rule, i) =>
-          out.push(
-            ruleCandidate(
-              `${key}#${i + 1}`,
-              rule,
-              c.name,
-              `Rule of ${title} · ${humanize(rel.name)}`
-            )
-          )
-        );
-      }
-    }
-    if (types.has('rule')) {
-      (c.requires ?? []).forEach((rule, i) =>
-        out.push(ruleCandidate(`${c.name}#${i + 1}`, rule, c.name, `Rule of ${title}`))
-      );
-    }
+  const title = c.displayName ?? c.name;
+  if (types.has('concept')) {
+    out.push({
+      type: 'concept',
+      key: c.name,
+      title,
+      subtitle: [c.type === 'value' ? 'Value type' : 'Entity', c.domain].filter(Boolean).join(' · '),
+      snippet: truncate(c.description, SNIPPET_CHARS),
+      concept: c.name,
+      nameTerms: [c.name, ...(c.displayName ? [c.displayName] : [])],
+      synonymTerms: c.synonyms ?? [],
+      sentenceTerms: [],
+    });
   }
-
   if (types.has('rule')) {
-    modelRequires.forEach((rule, i) =>
-      out.push(ruleCandidate(`#${i + 1}`, rule, null, 'Ontology rule'))
-    );
-  }
-
-  if (types.has('kpi')) {
-    for (const m of metrics) {
-      out.push({
-        type: 'kpi',
-        key: m.name,
-        title: m.name,
-        subtitle: 'KPI',
-        snippet: truncate(m.description, SNIPPET_CHARS),
-        concept: m.concepts.find((n) => known.has(n)) ?? null,
-        nameTerms: [m.name],
-        synonymTerms: m.synonyms,
-        sentenceTerms: [],
-      });
-    }
+    (c.requires ?? []).forEach((rule, i) => out.push(ruleCandidate(`${c.name}#${i + 1}`, rule, c.name, `Rule of ${title}`)));
   }
   return out;
+}
+
+/** The candidates of one relationship: its sentences and its rules. */
+function relationshipCandidates(
+  types: ReadonlySet<BusinessSearchType>,
+  owner: ConceptNames,
+  rel: RelationshipRow,
+  displayNames: ReadonlyMap<string, string>,
+): BusinessSearchCandidate[] {
+  const out: BusinessSearchCandidate[] = [];
+  const key = `${owner.name}.${rel.name}`;
+  if (types.has('relationship')) {
+    const sentences = (rel.verbalizes ?? [])
+      .map((v) => relationshipEmbeddingText({ verbalizes: [v] } as RelationshipDocument, displayNames))
+      .filter((s) => s.trim().length > 0);
+    out.push({
+      type: 'relationship',
+      key,
+      title: truncate(sentences[0], TITLE_CHARS) ?? `${owner.title} ${humanize(rel.name)}`,
+      subtitle: `${owner.title} · ${humanize(rel.name)}`,
+      snippet: truncate(rel.description, SNIPPET_CHARS) ?? truncate(sentences.slice(1).join('; '), SNIPPET_CHARS),
+      // The concept that plays the first role: the owner.
+      concept: owner.name,
+      nameTerms: [rel.name],
+      synonymTerms: knectaAnnotations({ annotations: rel.annotations }).synonyms,
+      sentenceTerms: sentences,
+    });
+  }
+  if (types.has('rule')) {
+    (rel.requires ?? []).forEach((rule, i) =>
+      out.push(ruleCandidate(`${key}#${i + 1}`, rule, owner.name, `Rule of ${owner.title} · ${humanize(rel.name)}`)),
+    );
+  }
+  return out;
+}
+
+/** The candidate of one KPI; its concept is the first that exists in Postgres. */
+function metricCandidate(m: GraphRead['metrics'][number], known: ReadonlyMap<string, unknown>): BusinessSearchCandidate {
+  return {
+    type: 'kpi',
+    key: m.name,
+    title: m.name,
+    subtitle: 'KPI',
+    snippet: truncate(m.description, SNIPPET_CHARS),
+    concept: m.concepts.find((n) => known.has(n)) ?? null,
+    nameTerms: [m.name],
+    synonymTerms: m.synonyms,
+    sentenceTerms: [],
+  };
 }
 
 function ruleCandidate(

@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
 import { render } from '../utils/test-utils';
+import { mockViewportWidth } from '../utils/viewport';
 import OntologiesPage from '../../pages/OntologiesPage';
+import { completedWithoutSearch, failedBuild, ontologyBuild, partialBuild } from '../helpers/ontologyBuild';
 import { ONTOLOGY_BUILD_POLL_MS } from '../../hooks/useOntologyBuildPolling';
 
 // Mock usePermissions to control permissions
@@ -628,6 +630,112 @@ describe('OntologiesPage', () => {
       expect(
         await screen.findByText('Creating the ontology. This can take a few minutes for a large model.'),
       ).toBeInTheDocument();
+    });
+  });
+
+  describe('Build progress (#695)', () => {
+    let restoreViewport: () => void = () => undefined;
+
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      restoreViewport();
+      restoreViewport = () => undefined;
+    });
+
+    const row = (over: object) => ({
+      id: 'onto-b', name: 'Upstream operations', description: null, status: 'ready', nodeCount: 2140, relationshipCount: 30,
+      semanticModel: { name: 'Upstream' }, createdAt: '2026-12-21T00:00:00Z', updatedAt: '2026-12-21T00:00:00Z', ...over,
+    });
+    const creating = row({ status: 'creating', nodeCount: 0, relationshipCount: 0, build: ontologyBuild() });
+    const list = (item: object) => HttpResponse.json({ data: { items: [item], total: 1, page: 1, pageSize: 20, totalPages: 1 } });
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+    it.each([1440, 390])('shows the bar, percentage and step of a build at %i px', async (width) => {
+      restoreViewport = mockViewportWidth(width);
+      server.use(http.get('*/api/ontologies', () => list(creating)));
+      render(<OntologiesPage />);
+      expect(await screen.findByText('Creating')).toBeInTheDocument();
+      expect(screen.getByText('27%')).toBeInTheDocument();
+      expect(screen.getByRole('progressbar', { name: 'Progress of the build of Upstream operations' })).toHaveAttribute('aria-valuenow', '27');
+      expect(screen.getByText('Step 2 of 5 · Make data searchable')).toBeInTheDocument();
+      expect(screen.getByText('When ready')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'View Upstream operations' })).toBeInTheDocument();
+    });
+
+    it.each([
+      ['a first build', creating],
+      ['a rebuild', row({ build: ontologyBuild({ kind: 'rebuild' }) })],
+      ['a build with no record', row({ status: 'creating', nodeCount: 0, build: null })],
+    ])('does not delete during %s, and says why', async (_name, item) => {
+      server.use(http.get('*/api/ontologies', () => list(item)));
+      render(<OntologiesPage />);
+      const button = await screen.findByRole('button', { name: 'Delete Upstream operations' });
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      act(() => button.focus());
+      await advance(1_000);
+      expect(button).toHaveAccessibleDescription('You can delete it when the build ends');
+      fireEvent.click(button);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('stays Ready, with nothing more in the row, when search by meaning was skipped', async () => {
+      server.use(http.get('*/api/ontologies', () => list(row({ build: completedWithoutSearch() }))));
+      render(<OntologiesPage />);
+      expect(await screen.findByText('Ready')).toBeInTheDocument();
+      expect(screen.queryByText(/without search/)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Delete Upstream operations' })).not.toHaveAttribute('aria-disabled');
+    });
+
+    it.each([
+      ['partial', row({ build: partialBuild() }), 'Partial', 'Business concepts are not connected'],
+      ['failed', row({ status: 'failed', nodeCount: 0, build: failedBuild() }), 'Failed', 'Stopped at step 1 of 5'],
+    ])('says in one line how a %s build ended, and does not poll', async (_name, item, chip, line) => {
+      let calls = 0;
+      server.use(http.get('*/api/ontologies', () => { calls += 1; return list(item); }));
+      render(<OntologiesPage />);
+      expect(await screen.findByText(chip)).toBeInTheDocument();
+      expect(screen.getByText(line)).toBeInTheDocument();
+      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+      await advance(ONTOLOGY_BUILD_POLL_MS * 2);
+      expect(calls).toBe(1);
+    });
+
+    it('shows a retry as "Retrying"', async () => {
+      server.use(http.get('*/api/ontologies', () => list(row({ build: ontologyBuild({ kind: 'retry' }) }))));
+      render(<OntologiesPage />);
+      expect(await screen.findByText('Retrying')).toBeInTheDocument();
+      expect(screen.queryByText('Rebuilding')).not.toBeInTheDocument();
+    });
+
+    it('polls a rebuild of a ready ontology, keeps the last state on a failed poll, and stops when it ends', async () => {
+      const rebuilding = row({ build: ontologyBuild({ kind: 'rebuild', percent: 84, stepIndex: 5, steps: { embed_graph: { state: 'done' }, seed_concepts: { state: 'done' }, project_concepts: { state: 'done' }, embed_concepts: { state: 'running', done: 6, total: 10 } } }) });
+      let calls = 0;
+      server.use(
+        http.get('*/api/ontologies', () => {
+          calls += 1;
+          if (calls === 2) return HttpResponse.json({ message: 'down' }, { status: 500 });
+          return list(calls === 1 ? rebuilding : row({ build: ontologyBuild({ kind: 'rebuild', status: 'completed', percent: 100 }) }));
+        }),
+      );
+      render(<OntologiesPage />);
+      expect(await screen.findByText('Rebuilding')).toBeInTheDocument();
+      expect(screen.getByText('Step 5 of 5 · Make concepts searchable')).toBeInTheDocument();
+      expect(screen.getByText('2,140')).toBeInTheDocument();
+
+      await advance(ONTOLOGY_BUILD_POLL_MS);
+      await waitFor(() => expect(calls).toBe(2));
+      expect(screen.getByText('84%')).toBeInTheDocument();
+      expect(screen.queryByText('down')).not.toBeInTheDocument();
+
+      await advance(ONTOLOGY_BUILD_POLL_MS);
+      expect(await screen.findByText('Ready')).toBeInTheDocument();
+      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+      await advance(ONTOLOGY_BUILD_POLL_MS * 3);
+      expect(calls).toBe(3);
     });
   });
 });

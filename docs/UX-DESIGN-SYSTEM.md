@@ -1093,7 +1093,7 @@ interface ResponsiveListProps<T> {
 - Table: sticky header, `size="small"`, first column grows (or the one with `grow`), others `nowrap`, a container that scrolls sideways so the page never does. Rows are focusable and open with Enter when `onRowClick` is set; clicks on controls inside a row (buttons, links, checkboxes) do not open the row.
 - Cards: `<ul>` of `renderCard(item)`, 12 px gap; with `selection`, a 44 px checkbox beside each card and a "Select all" row.
 - Low-value columns (Last tested, Updated, Created) get `hideBelow: 'lg'`; their values still appear on the card.
-- Paging is the caller's: put `TablePagination` in `footer`.
+- Paging is the caller's: put `TablePagination` in `footer`. Below `md` a pagination footer wraps and does not scroll sideways.
 
 ### 8.4 `StatusChip`
 
@@ -1249,6 +1249,16 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 </tr>
 </table>
 
+**Build progress card** (ontology detail, #695; `components/ontologies/build/OntologyBuildCard.tsx`; every word in `buildText.ts`). The pattern for a background job with named steps: an outlined card above the tabs with a title, "Step 2 of 5", the elapsed time, a large percentage and a bar, then the steps as an ordered list, and a line saying the person can leave the page.
+
+- Each step has an icon and a word for its state (never colour alone). The running step has its count and a thin bar.
+- Counts and percentages are only those the API reports. Elapsed time is counted from the recorded start. **No remaining time** is shown.
+- `role="status"` holds the step, or the outcome, so it is announced **when the step changes**, not on each count or second. Bars have accessible names. The spinning icon stops under reduced motion.
+- A completed build shows no card; if it skipped its search steps for lack of an embedding provider, the page shows one info line and the chip stays Ready. A `partial` or `failed` one keeps it, with a warning or error border, what is missing and one sentence with a next action per error code (never the raw code).
+- A partial build offers **Retry from step N** and **Open the graph**. A failed one offers **Try again** and **Delete**, and the header then hides **Rebuild** and **Delete**. Retry, try again and delete need their permission (`ontologies:write`, `ontologies:delete`). A build started on the page moves the focus to the card.
+- In a list, the status cell shows the chip and, for a running build, the percentage, a thin bar and the step; for a partial or failed one, one line. Delete is blocked while a build runs: the button stays focusable (`aria-disabled`) and its tooltip says "You can delete it when the build ends". An ontology that is not ready shows "–" for its counts.
+- A failed ontology keeps its tabs; the Graph tab is an `EmptyState`, "No graph was built". Node and relationship chips show only when `ready`.
+
 **Doctor tab** (ontology detail, OD.8; `components/ontologies/doctor/`; see `docs/specs/ONTOLOGY-DOCTOR.md`, "Web"). A fifth tab after Graph, Glossary, Verified queries and Review, for `ontologies:read`; its badge counts the breaking findings of the last check-up and is absent at 0. Top to bottom: a pill bar (Diagnosis, History, Schedule, Export), the verdict card with the run buttons (`ontologies:write`), four cards "What was examined", severity filters, and the findings grouped by business concept ("Whole ontology" last). A finding card puts the recommended treatment, with one button, beside the finding from `md` and under it below. A severity is a `StatusChip`, so it always has its word.
 
 **Full examination** (OD.10) stands under **Run check-up** with a hint about its cost and time, and always asks through `useConfirm`, also when a treatment starts it. Its progress counts relationships, metrics or verified queries; the bar is indeterminate until the number is known. A quick check-up keeps its findings while the model is the same, and each says "Found by the full examination on" its date. When the model changed, the Semantic model card says that those results are older than the model.
@@ -1372,6 +1382,7 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 - **Explore.** Search field (meaning, not keywords), results grouped Concepts, Relationships, KPIs, Rules in rank order with a "matched by" hint and a relevance bar; choosing one draws that concept's neighbourhood ("12 of 2,900 concepts", never more than 150 cards, "Show more" widens in steps of 60). A lexical answer says so. Filters (domain, hops) live in the URL.
 - **Browse.** "Kinds of things" (a tree of "is a kind of"; a concept with two parents appears under both) beside a `ResponsiveList` of concepts (50 per page) filtered by domain, Calculated, Not connected and Needs attention, with a name search. On a phone the tree collapses behind a "Kinds of things" button.
 - **Glossary.** A tab beside Graph and Verified queries: every concept A to Z with its domain and meaning, a letter index, "Read more", and a print layout.
+- **Partial layer** (#699; `business/LayerNotice.tsx`). Above the API's safety limit, an info `Alert` "Part of this business model is not shown" gives the true totals above the graph panel views and the Glossary; links left out of a graph view are told as "Showing X of Y links". Hidden in full screen. Screens: `ontology-over-limit`, `ontology-over-limit-glossary`.
 
 **Concept drawer** (BO.10 #212, BO.11 #213; `business/ConceptDrawer.tsx`, one `Concept*Tab.tsx` per tab).
 
@@ -1707,8 +1718,9 @@ Contract:
 
 `/admin/settings/benchmarks/suites/:key` (`pages/admin/BenchmarkSuitePage.tsx`, spec `docs/specs/BENCHMARKS.md` §5, §11.6; mock `docs/benchmarks/mocks/06-suite-factory-settings.html`) is a wide page under the Benchmarks card (same route guard). It uses `PageContainer` and `PageHeader` directly, because its title is the suite's, with a back link to **Benchmarks** (omitted below `sm`). Data: `hooks/useBenchmarkSuite.ts`.
 
-- **Header:** the suite title and description; chips "Built in · v3" and a state chip (`Factory` in the success tone, `Modified from factory` in the warning tone, or the operation under way: Installing, Reloading data, Restoring, Install failed). Primary **Run benchmark** links to `/admin/settings/benchmarks/new?suite=<key>` (hidden without `benchmarks:run`; disabled while the suite is not installed, busy, or its ontology is out of date). Secondary **Restore factory settings** (hidden without `benchmarks:run` and `ontologies:write`). A line under the chips says why Restore and Reload data are unavailable when they are.
+- **Header:** the suite title and description; chips "Built in · v3" and a state chip (`Factory` in the success tone, `Modified from factory` in the warning tone, or the operation under way: Installing, Reloading data, Restoring, Install failed). Primary **Run benchmark** links to `/admin/settings/benchmarks/new?suite=<key>` (hidden without `benchmarks:run`; disabled while the suite is not installed, busy, its ontology is being built, or its ontology is out of date). Secondary **Restore factory settings** (hidden without `benchmarks:run` and `ontologies:write`). A line under the chips says why Restore and Reload data are unavailable when they are.
 - **Layers** (`components/benchmarks/suite/SuiteLayerCards.tsx`): four outlined cards in a grid, each titled with an `h2` (they are the first sections under the page's `h1`, so no heading level is skipped), (one column below `sm`, two to `lg`, four from `lg`). **Data**: tables and rows, database name, read-only role, **Reload data** (confirmed with `useConfirm`). **Semantic model**: `Factory` or `Modified · 3 changes`, counts, **Edit semantic model** linking to the existing editor `/semantic-models/:id` (needs `semantic_models:read`). **Ontology**: status chip, nodes, relationships, value index fields, built date, the **Available in the Data Agent** switch (`ontologies:write`), a warning `Alert` "Ontology out of date …" with **Rebuild** when the model changed after the last build, and **Open ontology**. **Questions**: count in categories, verified examples, **View questions** (a read-only dialog, full screen on a phone, filterable by category; each question expands to its reference SQL in a copyable code block, or its expected outcome).
+- **While the suite's ontology is built** (#696): the Ontology card shows the progress in place of its status chip. **Restore factory settings**, **Reload data**, **Run benchmark** and the generated semantics actions (**Generate**, **Regenerate**, **Delete**) wait. A partial or failed build stays on the card, with a line that says to open the ontology to see why and try again.
 - **Changes from factory** (`SuiteChangesTable.tsx`): a `ResponsiveList` with Element, Kind, Change (Added, Removed, Changed chips), Factory and Now; a changed element shows only the properties that differ; an added one reads "Not present" on the factory side. Empty: an `As shipped` chip.
 - **Generated semantics** (`components/benchmarks/suite/GeneratedSemanticsSection.tsx`, BM.28 #295, spec §4.3): an outlined section, shown once the suite is installed, for the second semantic model Knecta's own agent writes for the suite (`GET /api/benchmarks/suites/:key/generated`). A state chip: `Not generated` (draft), `Generating` (info, with an indeterminate progress bar in an info `Alert`; the section polls every 5 seconds), `Ready` (success), `Stale` (warning, with a warning `Alert` "Made with other settings, suite version or data. Benchmarks refuse it until you regenerate it."), `Failed` (error, the API's message in an error `Alert`). Facts in a two-column grid (four from `md`): Model ("openai · gpt-5.5"), Cost ("$0.412", "at least …" when a price is unknown), Usage ("15 model calls · 48,210 tokens"), Generated (date), the score against gold (Relationships, Metrics, Primary keys as "F1 91.4% (16 of 18 matched)"; Metrics "Inconclusive" when it could not be scored) and **Open generated ontology** (needs `ontologies:read`). Actions (hidden without `benchmarks:run`; 44 px): **Generate** (state none) or **Regenerate**: needs `ontologies:write` as well (disabled with "… needs the ontologies:write permission" otherwise); it first asks for the cost (the benchmark estimate's `generation` line, `estimateGeneratedSemantics` in `services/benchmarks.ts`) and shows it in a `useConfirm` dialog ("Estimated cost about $0.39, from the last generation at today's prices", "no cost estimate" when none has run, "the last generation cost …" when regenerating an up-to-date model); a reused variant says "nothing was spent". **Delete** (outlined, error colour) confirms with `useConfirm` (destructive). Both are disabled while a generation runs, the suite is busy or a benchmark on it is live, with the reason on a line under the text. A refused request (409) shows in an `ErrorBanner`.
 - **Benchmarks on this suite** (`SuiteBenchmarksList.tsx`): name (a link to the benchmark, §9.7h), a semantics chip per run (`Factory`, `Modified`, `Generated` when every ontology arm ran on the generated variant, `Not recorded`), status, accuracy with its interval, start time. Empty state "No benchmark on this suite yet".
@@ -1803,7 +1815,7 @@ Contract:
 |---|---|---|---|
 | Draft | `draft` | default | `EditNote` |
 | Waiting | `pending`, `queued` | default | `HourglassEmpty` |
-| Live (in progress) | `planning`, `running`, `in_progress`, `generating`, `executing`, `creating`, `importing`, `parsing`, `converting`, `uploading`, `connecting` | **info** | `Autorenew` |
+| Live (in progress) | `planning`, `running`, `in_progress`, `generating`, `executing`, `creating`, `rebuilding`, `retrying`, `importing`, `parsing`, `converting`, `uploading`, `connecting` | **info** | `Autorenew` |
 | Done | `completed`, `complete`, `succeeded`, `ready`, `active`, `healthy` | **success** | `CheckCircleOutlined` |
 | Partial | `partial`, `degraded`, `needs_attention` | **warning** | `WarningAmber` |
 | Failed | `failed`, `error`, `revoked`, `breaking`, `needs_treatment` | **error** | `ErrorOutlined` |
@@ -1818,7 +1830,7 @@ Domain mapping, as seen in the app:
 |---|---|
 | Semantic model | `draft`, `generating`, `ready`, `failed` |
 | Model or import run | `pending`, `running`/`in_progress`, `completed`, `failed`, `cancelled`, `partial` |
-| Ontology | `creating`, `ready`, `failed` |
+| Ontology | `creating`, `ready`, `failed`; shown from its latest build also as `rebuilding` (a rebuild runs), `retrying` (a retry of the last build runs) and `partial` (ready, but a step failed). The Status filter keeps the first three |
 | Data import | `pending`, `parsing`, `importing`, `completed`, `failed` |
 | Connection test | rendered as "Connected" / "Failed" chips (success / error) |
 | Access token | `active`, `expired`, `revoked` |
@@ -2144,6 +2156,15 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `semantic-model-proposal` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.status` | desktop, phone | light, dark |
 | `semantic-model-datasets-field` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | phone | light, dark |
 | `ontologies` | `/ontologies` | desktop, phone | light |
+| `ontologies-building` | `/ontologies` (builds that run, lost a part or failed) | desktop, phone | light, dark |
+| `ontology-build-running` | `/ontologies/o-b1` (a first build) | desktop, phone | light, dark |
+| `ontology-build-rebuilding` | `/ontologies/o-b2` (a rebuild) | desktop, phone | light, dark |
+| `ontology-build-partial` | `/ontologies/o-b3` (a partial build) | desktop, phone | light, dark |
+| `ontology-build-retrying` | `/ontologies/o-b3` (a retry from step 4) | desktop, phone | light, dark |
+| `ontology-build-report` | `/ontologies/o-b2` (what a rebuild reported) | desktop, phone | light, dark |
+| `ontology-build-failed-old` | `/ontologies/o-b5` (failed before builds were recorded) | desktop, phone | light, dark |
+| `ontology-build-no-search` | `/ontologies/o-b2` (ready, search by meaning skipped) | desktop, phone | light, dark |
+| `ontology-build-failed` | `/ontologies/o-b5` (a failed build) | desktop, phone | light, dark |
 | `ontology-detail` | `/ontologies/o-1 (Business view; a phone opens on Browse)` | desktop, phone | light, dark |
 | `ontology-business` | `/ontologies/o-1?entry=explore (the graph on a phone)` | phone | light, dark |
 | `ontology-mapping` | `/ontologies/o-1?view=mapping` | desktop, phone | light, dark |
@@ -2162,6 +2183,11 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `ontology-glossary` | `/ontologies/o-2?section=glossary` | desktop, phone | light, dark |
 | `ontology-highlight` | `/ontologies/o-1?concept=Customer (neighbours lit)` | desktop | light, dark |
 | `ontology-physical` | `/ontologies/o-1?view=physical` | desktop, phone | light, dark |
+| `ontology-over-limit` | `/ontologies/o-2?entry=overview` (a layer above the safety limit) | desktop, phone | light, dark |
+| `ontology-over-limit-glossary` | `/ontologies/o-2?section=glossary` (the same) | desktop, phone | light, dark |
+| `ontology-physical-large` | `/ontologies/o-9?view=physical` (2,000 datasets) | desktop, phone | light, dark |
+| `ontology-physical-large-search` | the same, with a search typed | desktop, phone | light, dark |
+| `ontology-physical-large-dataset` | the same, with a dataset found and opened | desktop, phone | light, dark |
 | `ontology-concept` | `/ontologies/o-1?concept=Customer (drawer, Overview)` | desktop, phone | light, dark |
 | `ontology-concept-data` | ...?concept=Customer&tab=data | desktop, phone | light, dark |
 | `ontology-concept-unconnected` | ...?concept=WeatherReading (the unconnected case) | desktop, phone | light, dark |
@@ -2259,6 +2285,8 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `benchmarks-compare` | `/admin/settings/benchmarks/<id>/compare/<id>` | desktop, phone | light, dark |
 | `benchmarks-trial` | `/admin/settings/benchmarks/<id>/trials/<trialId>` | desktop, phone | light, dark |
 | `benchmarks-suite` | `/admin/settings/benchmarks/suites/knecta-fixture` | desktop, phone | light, dark |
+| `benchmarks-suite-rebuilding` | `/admin/settings/benchmarks/suites/knecta-fixture` (its ontology is being rebuilt) | desktop, phone | light, dark |
+| `benchmarks-suite-partial` | the same, with a partial build of its ontology | desktop, phone | light, dark |
 | `login` | `/login` (signed out) | desktop, phone | light |
 | `login-password` | `/login` | desktop, phone | light, dark |
 | `login-password-only` | `/login` | desktop | dark |

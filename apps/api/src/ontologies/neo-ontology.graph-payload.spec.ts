@@ -7,10 +7,11 @@
  * `NeoVectorService` does), then reads it back through `getGraph`.
  */
 import { Test, TestingModule } from '@nestjs/testing';
-import { NeoOntologyService } from './neo-ontology.service';
+import { NeoOntologyService, type LoadGraphOptions } from './neo-ontology.service';
 import { NeoGraphService } from '../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../neo-graph/neo-vector.service';
 import { EmbeddingService } from '../embedding/embedding.service';
+import { countRecords } from '../../test/helpers/neo-graph-load.fake';
 import { buildOsiModel } from '../benchmarks/packs/knecta-fixture/osi-model';
 
 const EMBEDDING_DIMENSIONS = 1536;
@@ -70,6 +71,8 @@ describe('NeoOntologyService.getGraph payload (fixture ontology)', () => {
         }),
       ),
       readTransaction: jest.fn(async (work: any) => {
+        // The count check at the end of the load
+        if (!nodes) return work({ run: async () => ({ records: countRecords(writes) }) });
         const run = jest
           .fn()
           .mockResolvedValueOnce({ records: nodes.map(mockRecord) })
@@ -171,7 +174,7 @@ describe('NeoOntologyService.getGraph payload (fixture ontology)', () => {
 
 describe('NeoOntologyService.createGraph and the sources of a model (#648)', () => {
   /** The rows of datasets and relationships sent to Neo4j, which stores no null property. */
-  async function written(sources: Parameters<NeoOntologyService['createGraph']>[2]) {
+  async function written(sources: LoadGraphOptions['sources']) {
     const writes: Array<{ query: string; params: any }> = [];
     const run = jest.fn(async (query: string, params?: any) => {
       writes.push({ query, params });
@@ -180,7 +183,14 @@ describe('NeoOntologyService.createGraph and the sources of a model (#648)', () 
     const module = await Test.createTestingModule({
       providers: [
         NeoOntologyService,
-        { provide: NeoGraphService, useValue: { writeTransaction: jest.fn(async (work: any) => work({ run })) } },
+        {
+          provide: NeoGraphService,
+          useValue: {
+            writeTransaction: jest.fn(async (work: any) => work({ run })),
+            // The count check at the end of the load
+            readTransaction: jest.fn(async (work: any) => work({ run: async () => ({ records: countRecords(writes) }) })),
+          },
+        },
         { provide: EmbeddingService, useValue: { getProvider: () => { throw new Error('none'); } } },
         { provide: NeoVectorService, useValue: {} },
       ],
@@ -197,7 +207,7 @@ describe('NeoOntologyService.createGraph and the sources of a model (#648)', () 
         },
       ],
     };
-    await module.get(NeoOntologyService).createGraph('o', model, sources);
+    await module.get(NeoOntologyService).createGraph('o', model, { sources });
     const find = (fragment: string) => writes.find((w) => w.query.includes(fragment))!;
     return { datasets: find('CREATE (ds:Dataset'), relationships: find(':RELATES_TO') };
   }

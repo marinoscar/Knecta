@@ -32,6 +32,7 @@ import {
   type RelationshipKind,
   type RoleDocument,
 } from './business.types';
+import { runToEnd, runYielding, type Steps } from '../../common/utils/yield-to-event-loop';
 import { expressionFieldRefs, indexSemanticModel, type SemanticModelIndex } from './business-expressions';
 
 // ---------------------------------------------------------------------------
@@ -468,7 +469,7 @@ function resolvePlaceholder(slots: RoleSlot[], ph: { concept: string; role?: str
   return all.length === 1 ? all[0] : -1;
 }
 
-function checkOntology(doc: unknown, p: Problems): ConceptIndex | null {
+function* checkOntology(doc: unknown, p: Problems): Steps<ConceptIndex | null> {
   if (!isObject(doc)) {
     p.error('shape', '', 'The ontology document must be an object with "name" and "concepts".');
     return null;
@@ -510,10 +511,11 @@ function checkOntology(doc: unknown, p: Problems): ConceptIndex | null {
     if (doc.concepts.length === 0) {
       p.warning('shape', '/concepts', 'The ontology has no concepts; an Ossie document needs at least one.');
     }
-    doc.concepts.forEach((c, i) => {
-      const info = shapeConcept(c, join('/concepts', i), p);
+    for (let i = 0; i < doc.concepts.length; i++) {
+      const info = shapeConcept(doc.concepts[i], join('/concepts', i), p);
       if (info) infos.push(info);
-    });
+      yield;
+    }
   }
 
   // duplicate_name
@@ -539,6 +541,7 @@ function checkOntology(doc: unknown, p: Problems): ConceptIndex | null {
   const index = new ConceptIndex(infos.filter((i) => !BUILT_INS.has(i.doc.name)));
 
   for (const info of infos) {
+    yield;
     const c = info.doc;
     const extendsList = Array.isArray(c.extends) ? c.extends.filter(isNonEmptyString) : [];
 
@@ -646,6 +649,7 @@ function checkOntology(doc: unknown, p: Problems): ConceptIndex | null {
   }
 
   // bad_extends: value types reach a built-in value type; no cycles
+  yield;
   checkExtendsGraph(infos, index, p);
 
   return index;
@@ -873,7 +877,7 @@ function checkLinkMapping(lm: unknown, path: string, mappedConcept: string | und
   }
 }
 
-function checkMapping(doc: unknown, ctx: MappingContext): void {
+function* checkMapping(doc: unknown, ctx: MappingContext): Steps<void> {
   const { p } = ctx;
   if (!isObject(doc)) {
     p.error('shape', '', 'The mapping document must be an object.');
@@ -901,11 +905,13 @@ function checkMapping(doc: unknown, ctx: MappingContext): void {
     return;
   }
   const seen = new Set<string>();
-  doc.concept_mappings.forEach((cm, i) => {
+  for (let i = 0; i < doc.concept_mappings.length; i++) {
+    yield;
+    const cm: unknown = doc.concept_mappings[i];
     const path = join('/concept_mappings', i);
     if (!isObject(cm)) {
       p.error('shape', path, 'A concept mapping must be an object with "concept".');
-      return;
+      continue;
     }
     checkUnknownKeys(cm, ['concept', 'object_mappings', 'link_mappings'], path, 'a concept mapping', p);
     let concept: string | undefined;
@@ -935,7 +941,7 @@ function checkMapping(doc: unknown, ctx: MappingContext): void {
         else checkLinkMapping(entry, join(path, key, j), concept, true, ctx);
       });
     }
-  });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -946,16 +952,29 @@ function checkMapping(doc: unknown, ctx: MappingContext): void {
  * Validate an ontology document, and optionally a mapping document against it
  * and a semantic model. Problems of the ontology come first, then those of
  * the mapping; each carries `document` and a JSON pointer `path`.
+ *
+ * With `yielding` the same checks run in slices and other requests are
+ * answered in between: whole layers go up to tens of thousands of concepts
+ * (#712).
  */
-export function validateBusinessModel(input: BusinessValidationInput): BusinessValidationResult {
+export function validateBusinessModel(input: BusinessValidationInput): BusinessValidationResult;
+export function validateBusinessModel(input: BusinessValidationInput, mode: 'yielding'): Promise<BusinessValidationResult>;
+export function validateBusinessModel(
+  input: BusinessValidationInput,
+  mode?: 'yielding',
+): BusinessValidationResult | Promise<BusinessValidationResult> {
+  return mode === 'yielding' ? runYielding(validationSteps(input)) : runToEnd(validationSteps(input));
+}
+
+function* validationSteps(input: BusinessValidationInput): Steps<BusinessValidationResult> {
   const onto = new Problems('ontology');
-  const index = checkOntology(input.ontology, onto);
-  const problems = [...onto.list];
+  const index = yield* checkOntology(input.ontology, onto);
+  let problems = onto.list;
   if (input.mapping !== undefined) {
     const map = new Problems('mapping');
     const model = input.semanticModel === undefined ? null : indexSemanticModel(input.semanticModel);
-    checkMapping(input.mapping, { index, model, p: map });
-    problems.push(...map.list);
+    yield* checkMapping(input.mapping, { index, model, p: map });
+    problems = problems.concat(map.list);
   }
   return { problems };
 }

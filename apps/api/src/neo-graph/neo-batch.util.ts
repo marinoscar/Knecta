@@ -1,0 +1,84 @@
+/**
+ * Batches for large Neo4j writes and deletions (epic #690, OB.3). Neo4j limits
+ * the memory of all transactions together (70% of its heap), so a write that
+ * grows with the ontology is split into transactions of a bounded size.
+ */
+import neo4j from 'neo4j-driver';
+import { yieldToEventLoop } from '../common/utils/yield-to-event-loop';
+import type { NeoGraphService } from './neo-graph.service';
+
+/** Most rows, or nodes deleted, in one transaction. */
+export const NEO_BATCH_ROWS = 1000;
+
+/** Longest time a loop of synchronous work holds the main thread before it lets other work run. */
+export const MAX_SLICE_MS = 50;
+
+/**
+ * A function to await between the items of a long synchronous loop: it lets
+ * other requests run once the loop has held the main thread for `sliceMs`, and
+ * returns at once (undefined) otherwise.
+ */
+export function breather(sliceMs = MAX_SLICE_MS): () => Promise<void> | undefined {
+  let since = Date.now();
+  return () => {
+    if (Date.now() - since < sliceMs) return undefined;
+    return yieldToEventLoop().then(() => {
+      since = Date.now();
+    });
+  };
+}
+
+/**
+ * Split rows into batches of at most `maxRows` rows and about `maxWeight` of
+ * weight (one heavier row is a batch of its own). `rows` is read lazily: only
+ * the rows of one batch exist at a time when it is a generator.
+ */
+export async function* batchesOf<T>(
+  rows: Iterable<T>,
+  options: { maxRows?: number; weigh?: (row: T) => number; maxWeight?: number } = {},
+): AsyncGenerator<T[]> {
+  const { maxRows = NEO_BATCH_ROWS, weigh = () => 0, maxWeight = Infinity } = options;
+  const breathe = breather();
+  let batch: T[] = [];
+  let weight = 0;
+  for (const row of rows) {
+    const w = weigh(row);
+    if (batch.length > 0 && (batch.length >= maxRows || weight + w > maxWeight)) {
+      yield batch;
+      batch = [];
+      weight = 0;
+    }
+    batch.push(row);
+    weight += w;
+    const pause = breathe();
+    if (pause) await pause;
+  }
+  if (batch.length > 0) yield batch;
+}
+
+/**
+ * Run a deletion statement, one transaction per batch, until it deletes less
+ * than a full batch. The statement takes `$ontologyId` and `$limit` and returns
+ * the nodes it deleted as `deleted`. Returns how many were deleted.
+ */
+export async function deleteInBatches(
+  neoGraph: Pick<NeoGraphService, 'writeTransaction'>,
+  cypher: string,
+  ontologyId: string,
+): Promise<number> {
+  let total = 0;
+  for (;;) {
+    const deleted = await neoGraph.writeTransaction(async (tx) => {
+      const result = await tx.run(cypher, { ontologyId, limit: neo4j.int(NEO_BATCH_ROWS) });
+      return toCount(result?.records?.[0]?.get('deleted'));
+    });
+    total += deleted || 0;
+    // Only a full batch is a reason to go on: an answer without a count ends the loop
+    if (!(deleted >= NEO_BATCH_ROWS)) return total;
+  }
+}
+
+/** A Cypher count as a number (the driver returns its own integer type). */
+export function toCount(value: unknown): number {
+  return neo4j.isInt(value as object) ? (value as { toNumber(): number }).toNumber() : Number(value ?? 0);
+}

@@ -49,7 +49,7 @@ function Location() {
 function renderPanel(route = '/', options: { shell?: boolean } = {}) {
   const panel = (
     <>
-      <OntologyGraphPanel ontologyId="onto-1" canWrite graph={null} semanticModelName="sales_model" ontologyName="Asset maintenance" />
+      <OntologyGraphPanel ontologyId="onto-1" canWrite semanticModelName="sales_model" ontologyName="Asset maintenance" />
       <Location />
     </>
   );

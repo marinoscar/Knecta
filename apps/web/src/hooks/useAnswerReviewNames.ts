@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { getOntologyGraph } from '../services/api';
+import { getOntologyGraphOverview } from '../services/api';
 import { getConceptAttributes, listConcepts } from '../services/businessOntology';
 
 export interface ReviewNameOption {
@@ -25,18 +25,19 @@ const SEARCH_DEBOUNCE_MS = 300;
 /** The dataset names of an ontology, and which of `stored` are gone. */
 export function useReviewDatasets(ontologyId: string, stored: readonly string[]): ReviewNames {
   const [options, setOptions] = useState<ReviewNameOption[] | null>(null);
+  // Some datasets were left out: a name that is not listed may still exist.
+  const [partial, setPartial] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let live = true;
     setError(null);
-    getOntologyGraph(ontologyId)
-      .then((graph) => {
+    getOntologyGraphOverview(ontologyId)
+      .then((overview) => {
         if (!live) return;
-        const datasets = graph.nodes
-          .filter((n) => n.label === 'Dataset')
-          .map((n) => ({ name: n.name, label: typeof n.properties.label === 'string' ? n.properties.label : null }));
+        const datasets = overview.datasets.map(({ name, label }) => ({ name, label }));
+        setPartial(overview.datasets.length < overview.totals.datasets);
         setOptions(datasets.sort((a, b) => (a.label || a.name).localeCompare(b.label || b.name)));
       })
       .catch(() => live && setError("Couldn't load the datasets."));
@@ -46,10 +47,10 @@ export function useReviewDatasets(ontologyId: string, stored: readonly string[])
   }, [ontologyId, attempt]);
 
   const stale = useMemo(() => {
-    if (!options) return NONE;
+    if (!options || partial) return NONE;
     const known = new Set(options.map((o) => o.name));
     return new Set(stored.filter((s) => !known.has(s)));
-  }, [options, stored]);
+  }, [options, partial, stored]);
 
   const open = () => {
     if (error) setAttempt((a) => a + 1);

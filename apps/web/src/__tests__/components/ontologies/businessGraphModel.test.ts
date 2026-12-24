@@ -12,10 +12,10 @@ import {
 } from '../../../components/ontologies/business/businessGraphModel';
 import type { BusinessElement } from '../../../components/ontologies/business/businessGraphModel';
 import type { Neighbourhood } from '../../../services/businessOntology';
-import { salesNeighbourhood, salesPhysicalGraph } from '../../fixtures/businessNeighbourhood';
+import { salesNeighbourhood, salesOverview } from '../../fixtures/businessNeighbourhood';
 
 const build = (view: 'business' | 'mapping' = 'business', hood: Neighbourhood = salesNeighbourhood) =>
-  buildBusinessElements(hood, { view, kpis: attachKpis(hood.concepts, salesPhysicalGraph) });
+  buildBusinessElements(hood, { view, kpis: attachKpis(hood.concepts, salesOverview) });
 const byId = (els: BusinessElement[], id: string) => els.find((e) => e.data.id === id);
 const classesOf = (el: BusinessElement | undefined) => String(el?.classes ?? '').split(' ');
 
@@ -166,25 +166,21 @@ describe('buildBusinessElements', () => {
 
 describe('attachKpis', () => {
   it('draws a metric over several datasets once, on the owner of its first dataset', () => {
-    const graph = {
-      nodes: [
-        { id: 'a', label: 'Dataset' as const, name: 'sales.returns', properties: {} },
-        { id: 'b', label: 'Dataset' as const, name: 'sales.orders', properties: {} },
-        { id: 'm', label: 'Metric' as const, name: 'return_rate', properties: { label: 'Return rate' } },
+    const overview = {
+      datasets: [
+        { name: 'sales.returns', label: null, fieldCount: 0 },
+        { name: 'sales.orders', label: null, fieldCount: 0 },
       ],
-      edges: [
-        { id: 'u1', source: 'm', target: 'a', type: 'USES', properties: {} },
-        { id: 'u2', source: 'm', target: 'b', type: 'USES', properties: {} },
-      ],
+      metrics: [{ name: 'return_rate', label: 'Return rate', datasets: [0, 1] }],
     };
     const concepts = [
       { ...salesNeighbourhood.concepts[0], name: 'Order', sources: ['sales.orders'] },
       { ...salesNeighbourhood.concepts[2], name: 'Return', sources: ['sales.returns'] },
     ];
-    expect(attachKpis(concepts, graph)).toEqual({ Return: ['Return rate'] });
+    expect(attachKpis(concepts, overview)).toEqual({ Return: ['Return rate'] });
   });
 
-  it('returns nothing without a graph', () => {
+  it('returns nothing without the overview', () => {
     expect(attachKpis(salesNeighbourhood.concepts, null)).toEqual({});
   });
 
@@ -193,7 +189,7 @@ describe('attachKpis', () => {
       { ...salesNeighbourhood.concepts[1], name: 'A', sources: ['x', 'sales.orders'] },
       { ...salesNeighbourhood.concepts[0], name: 'B', sources: ['sales.orders'] },
     ];
-    expect(attachKpis(concepts, salesPhysicalGraph)).toEqual({ B: ['Revenue', 'Average order value'] });
+    expect(attachKpis(concepts, salesOverview)).toEqual({ B: ['Revenue', 'Average order value'] });
   });
 });
 
