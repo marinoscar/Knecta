@@ -114,7 +114,7 @@ Endpoints returning lists support pagination with the following query parameters
 
 **Query Parameters:**
 - `code` (string) - Authorization code from Google
-- `state` (string, optional) - CSRF protection state
+- `state` (string, required) - Must match the state cookie set by `GET /auth/google` in the same browser (HttpOnly, 10 minutes, single use). A callback without it is refused with an error response, not a redirect.
 
 **Response:** HTTP 302 redirect to frontend with access token in query parameter
 - Sets HttpOnly refresh token cookie
@@ -138,7 +138,7 @@ Endpoints returning lists support pagination with the following query parameters
 
 **Query Parameters:**
 - `code` (string) - Authorization code from Microsoft
-- `state` (string, optional) - CSRF protection state
+- `state` (string, required) - Must match the state cookie set by `GET /auth/microsoft` in the same browser (HttpOnly, 10 minutes, single use). A callback without it is refused with an error response, not a redirect. The ID token is also checked (nonce, issuer, object id, and, for a multi-tenant setting, a verified email).
 
 **Response:** HTTP 302 redirect to frontend with access token in query parameter
 - Sets HttpOnly refresh token cookie
@@ -401,8 +401,8 @@ The Device Authorization Flow enables input-constrained devices (CLI tools, IoT 
   "data": {
     "deviceCode": "a4f3b8c9d2e1f5a6b7c8d9e0f1a2b3c4",
     "userCode": "ABCD-1234",
-    "verificationUri": "http://localhost:8319/device",
-    "verificationUriComplete": "http://localhost:8319/device?code=ABCD-1234",
+    "verificationUri": "http://localhost:8319/activate",
+    "verificationUriComplete": "http://localhost:8319/activate?code=ABCD-1234",
     "expiresIn": 900,
     "interval": 5
   }
@@ -445,6 +445,8 @@ The Device Authorization Flow enables input-constrained devices (CLI tools, IoT 
 
 **Error Responses (400 Bad Request):**
 
+The body is the one of RFC 8628 section 3.5, `{ "error", "error_description" }`, sent as is and not in the usual error envelope.
+
 While authorization is pending:
 ```json
 {
@@ -469,15 +471,13 @@ Code has expired:
 }
 ```
 
-User denied authorization:
+User denied authorization (or revoked the session before the exchange):
 ```json
 {
   "error": "access_denied",
   "error_description": "User denied the authorization request"
 }
 ```
-
-**Error Response (401 Unauthorized):**
 
 Invalid device code:
 ```json
@@ -486,6 +486,8 @@ Invalid device code:
   "error_description": "Invalid device code"
 }
 ```
+
+A request body without `deviceCode` is also 400, in the usual error envelope.
 
 **Usage:**
 1. Device requests code from `/auth/device/code`
@@ -514,7 +516,7 @@ Authorization: Bearer <token>
 ```json
 {
   "data": {
-    "verificationUri": "http://localhost:8319/device"
+    "verificationUri": "http://localhost:8319/activate"
   }
 }
 ```
@@ -529,7 +531,7 @@ Authorization: Bearer <token>
 ```json
 {
   "data": {
-    "verificationUri": "http://localhost:8319/device",
+    "verificationUri": "http://localhost:8319/activate",
     "userCode": "ABCD-1234",
     "clientInfo": {
       "deviceName": "My CLI Tool",
@@ -580,7 +582,7 @@ Authorization: Bearer <token>
 ---
 
 #### GET /auth/device/sessions
-**Requires Authentication** - List current user's approved device sessions.
+**Requires Authentication** - List the current user's device sessions: devices that hold a live refresh token, and codes approved but not yet exchanged for tokens. A signed-in device has status `approved`, and `expiresAt` is that of its refresh token.
 
 **Query Parameters:**
 | Parameter | Type | Required | Default | Description |
@@ -602,7 +604,7 @@ Authorization: Bearer <token>
           "userAgent": "my-cli/1.0.0"
         },
         "createdAt": "2024-01-01T12:00:00.000Z",
-        "expiresAt": "2024-01-01T12:15:00.000Z"
+        "expiresAt": "2024-01-15T12:00:00.000Z"
       }
     ],
     "total": 5,
@@ -634,6 +636,8 @@ Authorization: Bearer <token>
 
 **Error Cases:**
 - 404 Not Found - Session not found or doesn't belong to current user
+
+**Effect:** the code becomes `denied` and every refresh token issued for it is revoked in one transaction (audited `auth.device_session_revoked`, ids and a count). The device's next refresh answers 401; the user's other sessions are not affected. An access token it already holds works until it expires (15 minutes by default). Tokens issued before device sessions were linked to their tokens (migration `20261224170000_refresh_token_device_code`) are not reached.
 
 **Use Case:** Revoke access for lost or compromised devices.
 
@@ -1231,11 +1235,26 @@ If-Match: 1
 
 The storage system provides file upload and management capabilities with support for large files (GB scale) through resumable multipart uploads.
 
+#### Upload limits
+
+Both upload routes apply `MAX_FILE_SIZE` (bytes, default 10 GB) and `ALLOWED_MIME_TYPES` (comma-separated types or families such as `image/*`; default JPEG, PNG, GIF, WebP, PDF, CSV, `.xlsx`, `.xls`; video is not included). The type is determined by Knecta and stored; the declared type is not. What the check can and cannot tell is in [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md#upload-validation).
+
+| Code | HTTP | When |
+|------|------|------|
+| `FILE_TOO_LARGE` | 413 | Over `MAX_FILE_SIZE`, or over 100 MB on the simple upload; `details.maxBytes` |
+| `FILE_TYPE_NOT_ALLOWED` | 415 | Unknown content, content or declared type that does not agree with the extension, or a type not allowed; `details.reason`, `details.allowedTypes` |
+| `FILE_SIZE_MISMATCH` | 400 | Completion only: the stored file does not have the size declared at init |
+| `UPLOAD_NOT_FOUND` | 400 | Completion only: no file was found in storage |
+
+The data import upload (`POST /data-imports/upload`) is a separate path with its own checks; these limits do not apply to it.
+
 #### Initialize Resumable Upload
 
 `POST /api/storage/objects/upload/init`
 
 **Requires Authentication** - Initialize a multipart upload for large files. Returns presigned URLs for direct-to-S3 uploads.
+
+The declared `size` must be within `MAX_FILE_SIZE`. The type is the one the file extension names; `mimeType` must agree with it (or be `application/octet-stream`) and the type must be allowed (see [Upload limits](#upload-limits)). Errors: 413 `FILE_TOO_LARGE`, 415 `FILE_TYPE_NOT_ALLOWED`. Nothing is created on an error.
 
 **Request Body:**
 ```json
@@ -1290,6 +1309,8 @@ The storage system provides file upload and management capabilities with support
 
 **Requires Authentication** - Finalize multipart upload after all parts are uploaded.
 
+The stored file is then checked: its size against `MAX_FILE_SIZE` and the declared size, and its leading bytes against the type the upload was started with. Errors: 400 `FILE_SIZE_MISMATCH` or `UPLOAD_NOT_FOUND`, 413 `FILE_TOO_LARGE`, 415 `FILE_TYPE_NOT_ALLOWED`. A refused upload is removed from storage, its record deleted (kept as `failed` when storage cannot delete it) and audited `storage:upload:rejected`.
+
 **Request Body:**
 ```json
 {
@@ -1329,7 +1350,7 @@ The storage system provides file upload and management capabilities with support
 
 `POST /api/storage/objects`
 
-**Requires Authentication** - Direct upload for small files (< 100MB) using multipart/form-data.
+**Requires Authentication** - Direct upload for files up to 100 MB (and `MAX_FILE_SIZE` when that is lower) using multipart/form-data. The type is determined from the content before anything is stored. Errors: 413 `FILE_TOO_LARGE`, 415 `FILE_TYPE_NOT_ALLOWED` (see [Upload limits](#upload-limits)). A refused file is not stored.
 
 **Request:**
 - Content-Type: `multipart/form-data`
@@ -1343,7 +1364,7 @@ The storage system provides file upload and management capabilities with support
     "name": "document.pdf",
     "size": 1048576,
     "mimeType": "application/pdf",
-    "status": "uploading"
+    "status": "processing"
   }
 }
 ```
@@ -5018,7 +5039,8 @@ Audit: `auth.password_sign_in_switched` (`enabled`, `previous`), when the value 
 | 404 | Not Found - Resource not found |
 | 409 | Conflict - Resource already exists or version mismatch (optimistic concurrency) |
 | 410 | Gone - Resource no longer available (e.g., revoked or expired share link) |
-| 413 | Payload Too Large - The request body is over the route's limit |
+| 413 | Payload Too Large - The request body or the uploaded file is over the route's limit |
+| 415 | Unsupported Media Type - An uploaded file type is not allowed |
 | 423 | Locked - Password sign-in is locked |
 | 429 | Too Many Requests - A rate limit was reached |
 | 502 | Bad Gateway - A model or embedding call failed |
@@ -5042,6 +5064,9 @@ The common codes; routes with their own codes list them in their sections.
 | `VALIDATION_ERROR` | 400 | Invalid body on some benchmark and domain routes |
 | `ONTOLOGY_NOT_AVAILABLE` | 409 | The ontology is switched off for the Data Agent, or being deleted |
 | `PAYLOAD_TOO_LARGE` | 413 | Request body over the route's transport limit |
+| `FILE_TOO_LARGE` | 413 | A storage upload over the size limit |
+| `FILE_TYPE_NOT_ALLOWED` | 415 | A storage upload of an unknown or not allowed type |
+| `FILE_SIZE_MISMATCH` | 400 | A completed resumable upload does not have the declared size |
 | `CONTEXT_EXCEEDS_MODEL_WINDOW` | 422 | A semantic model's generation context does not fit the model |
 | `CONFLICT` | 409 | Resource already exists or version mismatch (also a failed `If-Match` on settings) |
 | `BENCHMARK_RUNNING` | 409 | A benchmark on the suite is queued or running |
@@ -5134,6 +5159,10 @@ The API uses a **same-origin architecture**. Both the frontend and API are serve
 - API: `http://localhost:8319/api`
 
 This eliminates CORS complexity and improves security. No cross-origin requests are required by the web app. The exception is for browser-based AI clients: OAuth discovery, `/oauth/token`, `/oauth/revoke`, `/oauth/register` and `/data-agent/mcp` accept any origin, without credentials.
+
+Every other route allows a browser to call it with credentials only from the origin of `APP_URL`, or from the origins in `CORS_ORIGIN` when it is set (one origin, or several separated by commas, each `scheme://host[:port]`). The caller's origin is never reflected. `*` and unreadable entries are ignored with a start-up warning, and an unreadable `APP_URL` with no usable `CORS_ORIGIN` allows no cross-origin request.
+
+Set `CORS_ORIGIN` only when the web app is served from another origin than `APP_URL`, for example a developer's web build with an absolute `VITE_API_BASE_URL` that calls the API directly. It replaces the `APP_URL` origin, it does not add to it.
 
 ---
 

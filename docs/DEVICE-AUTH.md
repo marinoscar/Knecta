@@ -182,7 +182,6 @@ Content-Type: application/json
 **While Pending:**
 ```json
 {
-  "statusCode": 400,
   "error": "authorization_pending",
   "error_description": "User has not yet authorized this device"
 }
@@ -389,7 +388,7 @@ Approve or deny a device authorization request.
 ---
 
 #### GET /api/auth/device/sessions
-List the current user's device codes in status `approved` (see [Device Session Management](#device-session-management)).
+List the current user's device sessions (see [Device Session Management](#device-session-management)).
 
 **Query Parameters:**
 | Parameter | Type | Required | Default | Description |
@@ -417,7 +416,7 @@ Authorization: Bearer <token>
           "userAgent": "My CLI Tool/1.0.0 (linux)"
         },
         "createdAt": "2024-01-01T12:00:00.000Z",
-        "expiresAt": "2024-01-01T12:15:00.000Z"
+        "expiresAt": "2024-01-15T12:00:00.000Z"
       }
     ],
     "total": 5,
@@ -430,7 +429,7 @@ Authorization: Bearer <token>
 ---
 
 #### DELETE /api/auth/device/sessions/:id
-Revoke an approved device code that has not been exchanged yet (see [Revoking a Session](#revoking-a-session)).
+Revoke a device session and the refresh tokens issued for it (see [Revoking a Session](#revoking-a-session)).
 
 **Parameters:**
 - `id` (path) - Session ID to revoke
@@ -513,7 +512,7 @@ async function loginWithDeviceFlow() {
       } else if (errorCode === 'slow_down') {
         // Increase polling interval
         console.log('\nSlowing down polling...');
-        pollInterval += 1000;
+        pollInterval += 5000;
       } else if (errorCode === 'expired_token') {
         console.error('\n✗ Code expired. Please try again.');
         process.exit(1);
@@ -600,7 +599,7 @@ def login_with_device_flow():
                 continue
             elif error_code == 'slow_down':
                 print('\nSlowing down polling...')
-                poll_interval += 1
+                poll_interval += 5
             elif error_code == 'expired_token':
                 print('\n✗ Code expired. Please try again.')
                 sys.exit(1)
@@ -697,7 +696,7 @@ function DeviceAuthScreen() {
           setTimeout(poll, pollInterval);
         } else if (errorCode === 'slow_down') {
           // Increase interval
-          setTimeout(poll, pollInterval + 1000);
+          setTimeout(poll, pollInterval + 5000);
         } else {
           // Handle error
           console.error('Auth error:', errorCode);
@@ -772,7 +771,7 @@ deviceAuth: {
 
 ## Device Session Management
 
-The sessions API lists device codes in status `approved`, that is, approved by the user and not yet exchanged for tokens. It does not list the devices that already hold tokens.
+A device session is a device code that a user approved. The sessions API lists devices that hold a live refresh token, and codes approved but not yet exchanged for tokens. It is an API only: the web app and the CLI have no screen or command for it.
 
 ### Viewing Active Sessions
 
@@ -784,12 +783,10 @@ Authorization: Bearer <token>
 **Response shows:**
 - User code for identification
 - Client information (device name, user agent)
-- Authorization timestamp
-- Expiration time
+- Creation time of the code
+- Status `approved`, and the expiry of the device's refresh token (of the code, when not yet exchanged)
 
 ### Revoking a Session
-
-A user can revoke an approved code before the device exchanges it:
 
 ```http
 DELETE /api/auth/device/sessions/{session_id}
@@ -797,8 +794,13 @@ Authorization: Bearer <token>
 ```
 
 **Effect:**
-- The code is marked as denied, so the device cannot exchange it for tokens
-- Refresh tokens that were already issued are **not** revoked. To cut off a device that already signed in, use **Sign out everywhere else** in Settings > Sign-in and security (`POST /api/auth/logout-others`), or `POST /api/auth/logout-all`. An administrator can use **Sign out of all devices** on the Users page. An access token already issued stays valid until it expires
+- The code is marked as denied, so a code not yet exchanged gives no tokens
+- Every refresh token issued for the code, rotations included, is revoked in the same transaction. The device's next refresh answers 401, and the user's other sessions are not affected
+- Audited `auth.device_session_revoked` (ids and a count)
+
+**Limits:**
+- An access token the device already holds works until it expires (15 minutes by default)
+- Tokens issued before the migration `20261224170000_refresh_token_device_code` have no link to their device and are not revoked. To cut those off, use **Sign out everywhere else** in Settings > Sign-in and security (`POST /api/auth/logout-others`), or `POST /api/auth/logout-all`. An administrator can use **Sign out of all devices** on the Users page
 
 ### Session Lifecycle
 
@@ -807,7 +809,7 @@ Authorization: Bearer <token>
 3. **Denied**: User denied or session revoked
 4. **Expired**: Code expired before use or marked as used
 
-**Note:** After a device obtains tokens using an approved code, the code is marked as expired (used). The device then uses refresh tokens for subsequent authentications. Such a code no longer appears in the sessions list, and a daily job (02:00) deletes records past their expiry.
+**Note:** After a device obtains tokens, its code is marked as expired (used) and the device goes on with refresh tokens, each carrying the code. The session stays listed, as `approved`, while one of them is live. A daily job (02:00) deletes expired codes, but keeps a code while a refresh token that has not expired points at it.
 
 ---
 
@@ -836,8 +838,8 @@ Authorization: Bearer <token>
 ### User Control
 - **Explicit approval required**: Users must actively approve each device
 - **Deny option**: Users can explicitly deny authorization
-- **Session management**: Signing out other devices revokes a device's refresh token
-- **Logging**: Approvals, denials and revocations are written to the API log. No `audit_events` row is written
+- **Session management**: Revoking a device session, or signing out other devices, revokes the device's refresh tokens
+- **Logging**: Approvals, denials and revocations are written to the API log. A revocation is also an `audit_events` row (`auth.device_session_revoked`); approvals and denials are not
 
 ### Input Validation
 - User codes normalized (uppercase, whitespace removed)
@@ -853,15 +855,12 @@ Authorization: Bearer <token>
 
 ## Error Handling
 
-Device authorization is meant to use the OAuth 2.0 error codes of RFC 8628, described below.
-
-> **Current behaviour.** The token endpoint raises these errors, but the API's global exception filter (`apps/api/src/common/filters/http-exception.filter.ts`) replaces the body with the standard envelope: `{ "statusCode": 400, "code": "BAD_REQUEST", "message": "An unexpected error occurred", "timestamp": "...", "path": "..." }` (401 and `UNAUTHORIZED` for an invalid device code). The `error` and `error_description` fields are not sent, so a client cannot tell pending, denied and expired apart. A client should keep polling at `interval` on a 400 and stop when `expiresIn` has passed.
+The token endpoint answers with the OAuth 2.0 error codes of RFC 8628. Every error is status 400 with the body below, sent as is and not in the API's usual error envelope. (A request body without `deviceCode` is a validation error in the usual envelope.)
 
 ### Error Response Format
 
 ```json
 {
-  "statusCode": 400,
   "error": "authorization_pending",
   "error_description": "User has not yet authorized this device"
 }
@@ -920,7 +919,7 @@ if (error === 'slow_down') {
 
 #### access_denied
 **Status:** 400 Bad Request
-**Meaning:** User explicitly denied authorization
+**Meaning:** User denied authorization, or revoked the session before the exchange
 **Action:** Inform user and stop polling
 
 ```json
@@ -933,7 +932,7 @@ if (error === 'slow_down') {
 ---
 
 #### invalid_grant
-**Status:** 401 Unauthorized
+**Status:** 400 Bad Request
 **Meaning:** Invalid device code provided
 **Action:** Verify device code and restart flow if necessary
 

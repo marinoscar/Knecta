@@ -656,7 +656,7 @@ See the [SSE Streaming](#sse-streaming) section for the full list of events.
 
 ### Ownership Scoping
 
-There is none: the service does not filter by user, so a role's permissions apply to every import and run.
+None, by design. Data imports are system-level, shared by everyone with the `data_imports` permissions, like connections and semantic models: a role's permissions apply to every import and run, whoever created it. `createdByUserId` records the creator and does not restrict access.
 
 ---
 
@@ -739,6 +739,8 @@ Checks before the upload to S3:
 2. **Size**: at most 100 MB (the multipart limit and the service)
 3. **MIME type**: an unexpected type is logged, not rejected
 
+This is the data import's own upload path. The storage upload limits (`MAX_FILE_SIZE`, `ALLOWED_MIME_TYPES`) and content detection do not apply to it.
+
 The S3 keys are `data-imports/{importId}/source/{fileName}` (the original file name) and `data-imports/{importId}/tables/{tableName}.parquet`.
 
 ### S3 Credential Security
@@ -749,7 +751,7 @@ The connection created in the last phase stores the S3 secret access key encrypt
 
 - All endpoints require a valid JWT Bearer token (`Authorization: Bearer <token>`)
 - RBAC is enforced at the NestJS guard layer using the `@Auth({ permissions: [...] })` decorator
-- There is no ownership scoping (see [Ownership Scoping](#ownership-scoping))
+- Imports are shared by design, with no ownership scoping (see [Ownership Scoping](#ownership-scoping))
 
 ### Rate Limiting
 
