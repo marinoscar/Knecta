@@ -10,8 +10,11 @@
  * The cardinality rules (`applyCardinality`) run after the build has counted
  * the candidates' distinct values: at most `maxValuesPerField` values, at most
  * `maxFieldsPerOntology` fields, lowest distinct count first.
+ *
+ * A field of a query dataset (#673) is a candidate under the same rules: its
+ * column is one of the query result, and the build reads it through the query.
  */
-import { sourceNames } from '../../semantic-models/sources/dataset-source';
+import { isQueryDataset, sourceNames } from '../../semantic-models/sources/dataset-source';
 import type { OSIAIContextValue, OSICustomExtension, OSIDataset, OSIField, OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import { knectaValue } from '../../semantic-models/agent/osi/knecta-extensions';
 import type { SkippedField, ValueFieldCandidate } from './value-index.types';
@@ -173,8 +176,10 @@ export function selectFieldCandidates(
 
   for (const dataset of datasets) {
     if (!dataset?.name) continue;
-    const [table, schema = '', database = defaultDatabase] = [...(sourceNames(dataset.source) ?? [])].reverse();
-    const location = table ? { database, schema, table } : null;
+    const query = isQueryDataset(dataset);
+    const [table, schema = '', database = defaultDatabase] = query ? [] : [...(sourceNames(dataset.source) ?? [])].reverse();
+    // A query dataset has no table: its fields are read through its query
+    const location = query ? { database: '', schema: '', table: '' } : table ? { database, schema, table } : null;
     const keys = keyColumnsOf(dataset);
     for (const field of dataset.fields ?? []) {
       if (!field?.name) continue;
@@ -194,6 +199,7 @@ export function selectFieldCandidates(
           const t = knectaValue(field, 'data_type');
           return typeof t === 'string' && t !== '';
         })(),
+        ...(query ? { query: true } : {}),
       });
     }
   }

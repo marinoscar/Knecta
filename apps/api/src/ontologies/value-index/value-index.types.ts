@@ -47,7 +47,11 @@ export type ValueSkipReason =
   /** The connection of its source could not be opened (a model with several sources, #648). */
   | 'source_unavailable'
   /** The model does not tell which of its sources the dataset is in. */
-  | 'source_unresolved';
+  | 'source_unresolved'
+  /** The stored query of a query dataset no longer passes the read-only rules: nothing was sent (#673). */
+  | 'query_not_read_only'
+  /** A query dataset that no one connection reads: several sources, or an engine without dataset queries. */
+  | 'query_not_supported';
 
 /** A field the build will count and maybe index. */
 export interface ValueFieldCandidate {
@@ -60,6 +64,11 @@ export interface ValueFieldCandidate {
   column: string;
   /** False when the model records no `data_type`: values decide (numbers and dates are not text). */
   typeKnown: boolean;
+  /**
+   * True for a field of a query dataset (#673): `column` is a column of the
+   * query result, read through the query; `database`, `schema` and `table` are empty.
+   */
+  query?: boolean;
 }
 
 export interface SkippedField {
