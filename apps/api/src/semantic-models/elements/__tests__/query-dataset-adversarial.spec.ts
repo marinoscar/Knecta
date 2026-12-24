@@ -11,6 +11,8 @@ import { checkElementSchema, createElementSchema, datasetFromQuerySchema, remapF
 import { ElementAuthoringService } from '../element-authoring.service';
 import { ElementCheckService } from '../element-check.service';
 import { FieldRemapService } from '../field-remap.service';
+import { MetricRecheckService } from '../metric-recheck.service';
+import { RelationshipRecheckService } from '../relationship-recheck.service';
 import { SemanticModelElementsService } from '../semantic-model-elements.service';
 import { authoringDocument, typed } from './authoring-fixtures';
 import { createFakePrisma } from './fake-prisma';
@@ -88,6 +90,10 @@ async function setup(options: Options = {}) {
       if (warehouse.openError) throw warehouse.openError;
       return session;
     }),
+    // The readers that do not go through the session of #669: the relationship proof and the metric dry run
+    runRelationshipProof: jest.fn(async () => ({ data: { kind: 'uniqueness', rows: 3, distinct: 3 } })),
+    validateQuery: jest.fn(async () => ({ data: { ok: true }, timings: { elapsedMs: 1, connectMs: 0, reused: true } })),
+    executeQuery: jest.fn(async () => ({ data: { columns: [], rows: [[3]], rowCount: 1 }, timings: { elapsedMs: 1, connectMs: 0, reused: true } })),
   };
   const sources = { sourcesOf: async () => [{ key: 'shop', connectionId: 'conn-1', connectionName: 'Shop', dbType: 'postgresql', databaseName: 'db' }] };
   const settings: any = {
@@ -99,6 +105,9 @@ async function setup(options: Options = {}) {
   const authoring = new ElementAuthoringService(prisma, elements, events, queryChecks);
   const checks = new ElementCheckService(prisma, discovery as any, settings, queryChecks);
   const remaps = new FieldRemapService(prisma, discovery as any, elements, events, queryChecks);
+  prisma.dataConnection = { findUnique: async () => ({ dbType: 'postgresql' }) };
+  const proofs = new RelationshipRecheckService(prisma, discovery as any, events);
+  const metricChecks = new MetricRecheckService(prisma, discovery as any, settings, events);
 
   const id = model.id as string;
   const version = () => prisma.models[0].modelVersion as number;
@@ -115,7 +124,7 @@ async function setup(options: Options = {}) {
   const remap = (key: string, toColumn: string, dryRun = false) =>
     remaps.remap(id, row('field', key).id, remapFieldSchema.parse({ toColumn, dryRun }), version(), { id: USER, canReadOntologies: true });
   const snapshot = () => JSON.stringify([prisma.models, prisma.elements]);
-  return { authoring, prisma, warehouse, session, discovery, events, id, version, def, row, dataset, driverCalls, fromQuery, create, put, check, remap, snapshot };
+  return { proofs, metricChecks, authoring, prisma, warehouse, session, discovery, events, id, version, def, row, dataset, driverCalls, fromQuery, create, put, check, remap, snapshot };
 }
 
 async function refusal(p: Promise<unknown>): Promise<any> {
@@ -444,6 +453,193 @@ describe('datasets from a query, adversarially (#670)', () => {
       const t = await withQueryDataset();
       await t.put(CO, { ...t.dataset(CO), primary_key: ['name'] });
       expect(t.row('dataset', CO).checkStatus).not.toBe('passed');
+    });
+  });
+
+  describe('a replace and the stored check of the dataset (review of #670)', () => {
+    it('a changed query sets a passed check back to not_checked, without reason or old evidence, and proves nothing', async () => {
+      const t = await withQueryDataset();
+      expect(t.row('dataset', CO)).toMatchObject({ checkStatus: 'passed', reviewStatus: 'needs_review' });
+      await t.put(CO, { ...t.dataset(CO), source: `${SQL} OR 1 = 1` });
+      const row = t.row('dataset', CO);
+      expect(row).toMatchObject({ checkStatus: 'not_checked', reasonCode: null, reviewStatus: 'needs_review' });
+      expect(row.evidence).toEqual({ queryEdited: true });
+      expect(keyStatements(t)).toEqual([]);
+    });
+
+    it('a failed check also resets: the old reason code and evidence are about the old query', async () => {
+      const t = await setup();
+      t.warehouse.duplicates = true;
+      await t.fromQuery(BODY);
+      expect(t.row('dataset', CO)).toMatchObject({ checkStatus: 'failed', reasonCode: 'KEY_NOT_UNIQUE' });
+      t.warehouse.statements.length = 0;
+      await t.put(CO, { ...t.dataset(CO), source: `${SQL} OR 1 = 1` });
+      const row = t.row('dataset', CO);
+      expect(row).toMatchObject({ checkStatus: 'not_checked', reasonCode: null });
+      expect(row.evidence).toEqual({ queryEdited: true });
+      expect(keyStatements(t)).toEqual([]);
+    });
+
+    it('a failed check resets on a changed primary key too', async () => {
+      const t = await setup();
+      t.warehouse.nulls = true;
+      await t.fromQuery(BODY);
+      expect(t.row('dataset', CO)).toMatchObject({ checkStatus: 'failed', reasonCode: 'KEY_HAS_NULLS' });
+      await t.put(CO, { ...t.dataset(CO), primary_key: ['customer_id', 'name'] });
+      const row = t.row('dataset', CO);
+      expect(row).toMatchObject({ checkStatus: 'not_checked', reasonCode: null });
+      expect(row.evidence).toEqual({ primaryKeyEdited: true });
+    });
+
+    it('the same query with other comments and white space, the same key, and a new name keep the check', async () => {
+      const t = await withQueryDataset();
+      const evidence = JSON.stringify(t.row('dataset', CO).evidence);
+      await t.put(CO, { ...t.dataset(CO), source: `/* note */ ${SQL.replace(/\n/g, '  \n ')} ;`, primary_key: ['CUSTOMER_ID'] });
+      expect(t.row('dataset', CO).checkStatus).toBe('passed');
+      await t.put(CO, { ...t.dataset(CO), name: 'customer_totals' });
+      expect(t.row('dataset', 'customer_totals').checkStatus).toBe('passed');
+      expect(JSON.stringify(t.row('dataset', 'customer_totals').evidence)).toBe(evidence);
+    });
+
+    it('a dry run of a changed query writes nothing', async () => {
+      const t = await withQueryDataset();
+      const before = t.snapshot();
+      await t.put(CO, { ...t.dataset(CO), source: `${SQL} OR 1 = 1` }, true);
+      expect(t.snapshot()).toBe(before);
+    });
+
+    it('a table dataset is not touched by the rule', async () => {
+      const t = await setup();
+      const before = { ...t.row('dataset', 'orders') };
+      await t.put('orders', { ...t.dataset('orders'), primary_key: ['order_id', 'customer_id'] });
+      expect(t.row('dataset', 'orders')).toMatchObject({ checkStatus: before.checkStatus, reasonCode: before.reasonCode });
+    });
+  });
+
+  describe('a replace that describes a new query counts as a query test (review of #670)', () => {
+    const OTHER_USER = '00000000-0000-4000-8000-000000000002';
+    const putAs = (t: Setup, fragment: unknown, dryRun = true) =>
+      t.authoring.replace(t.id, t.row('dataset', CO).id, replaceElementSchema.parse({ fragment, dryRun }), t.version(), OTHER_USER);
+
+    it('the 21st in a minute is 429 RATE_LIMITED before anything runs; a replace that keeps the query is not counted', async () => {
+      const t = await withQueryDataset();
+      const changed = { ...t.dataset(CO), source: `${SQL} OR 1 = 1` };
+      t.session.describe.mockClear();
+      // Not counted, however many: no statement runs
+      for (let i = 0; i < 25; i++) await putAs(t, { ...t.dataset(CO), description: `d${i}` });
+      expect(t.session.describe).not.toHaveBeenCalled();
+      for (let i = 0; i < 20; i++) await putAs(t, changed);
+      expect(t.session.describe).toHaveBeenCalledTimes(20);
+      const before = t.snapshot();
+      expect(await refusal(putAs(t, changed))).toMatchObject({ status: 429, code: 'RATE_LIMITED' });
+      expect(await refusal(putAs(t, changed, false))).toMatchObject({ status: 429, code: 'RATE_LIMITED' });
+      expect(t.session.describe).toHaveBeenCalledTimes(20);
+      expect(t.snapshot()).toBe(before);
+      // Still allowed: it runs nothing
+      await putAs(t, { ...t.dataset(CO), description: 'still' }, false);
+      expect(t.dataset(CO).description).toBe('still');
+    });
+
+    it('the limit is the one of the query test: a test counts against the replaces of the same user', async () => {
+      const t = await withQueryDataset();
+      const queryChecks: DatasetQueryCheckService = (t.authoring as any).queryChecks;
+      // As the controllers of the test and of the create do, once per request
+      for (let i = 0; i < 5; i++) queryChecks.checkRateLimit(USER);
+      const changed = { ...t.dataset(CO), source: `${SQL} OR 1 = 1` };
+      for (let i = 0; i < 15; i++) await t.put(CO, changed, true);
+      expect(await refusal(t.put(CO, changed, true))).toMatchObject({ status: 429, code: 'RATE_LIMITED' });
+      expect(() => queryChecks.checkRateLimit(USER)).toThrow(HttpException);
+    });
+  });
+
+  describe('readers that do not know a query dataset yet send nothing to the warehouse (review of #670, until #673)', () => {
+    const REASON = 'QUERY_DATASET_NOT_SUPPORTED_YET';
+    const toCustomers = (extra: Record<string, unknown> = {}) => ({ name: 'co_to_customers', from: CO, to: 'customers', from_columns: ['customer_id'], to_columns: ['customer_id'], ...extra });
+    const metric = (name: string, formula: string) => ({ name, expression: expr(formula) });
+    const noWarehouse = (t: Setup) => {
+      expect(t.discovery.runRelationshipProof).not.toHaveBeenCalled();
+      expect(t.discovery.validateQuery).not.toHaveBeenCalled();
+      expect(t.discovery.executeQuery).not.toHaveBeenCalled();
+      expect(t.discovery.openReadOnlySession).not.toHaveBeenCalled();
+      expect(t.warehouse.statements).toEqual([]);
+      expect(t.driverCalls()).toBe(0);
+    };
+
+    it.each([
+      ['from a query dataset', toCustomers()],
+      ['to a query dataset', { name: 'orders_to_co', from: 'orders', to: CO, from_columns: ['customer_id'], to_columns: ['customer_id'] }],
+    ])('check of a relationship %s: inconclusive, never passed, no driver call', async (_name, fragment) => {
+      const t = await withQueryDataset();
+      const r = await t.check({ kind: 'relationship', fragment });
+      expect(r.valid).toBe(true);
+      expect(r.check).toMatchObject({ status: 'inconclusive', reasonCode: REASON });
+      noWarehouse(t);
+      expect(JSON.stringify([r, t.prisma.audits, logs])).not.toContain(MARKER);
+    });
+
+    it('check of a relationship to a query dataset that is not saved yet (datasetFragment): the same', async () => {
+      const t = await setup();
+      const r = await t.check({
+        kind: 'relationship',
+        fragment: { name: 'orders_to_co', from: 'orders', to: CO, from_columns: ['customer_id'], to_columns: ['customer_id'] },
+        datasetFragment: queryFragment(),
+      });
+      expect(r.check).toMatchObject({ status: 'inconclusive', reasonCode: REASON });
+      expect(t.discovery.runRelationshipProof).not.toHaveBeenCalled();
+      expect(t.discovery.listTables).not.toHaveBeenCalled();
+      expect(t.warehouse.statements).toEqual([]);
+    });
+
+    it('a relationship between two tables is still proven on the warehouse', async () => {
+      const t = await withQueryDataset();
+      await t.check({ kind: 'relationship', fragment: { name: 'orders_customers_again', from: 'orders', to: 'customers', from_columns: ['customer_id'], to_columns: ['customer_id'] }, elementId: undefined });
+      expect(t.discovery.runRelationshipProof).toHaveBeenCalled();
+      const sent = JSON.stringify(t.discovery.runRelationshipProof.mock.calls);
+      expect(sent).not.toContain('SELECT');
+      expect(sent).not.toContain(MARKER);
+    });
+
+    it('"Run the proof again" on a stored relationship with a query dataset: stored inconclusive, no driver call', async () => {
+      const t = await withQueryDataset();
+      await t.authoring.create(t.id, createElementSchema.parse({ kind: 'relationship', fragment: toCustomers() }), t.version(), USER);
+      for (const fn of Object.values(t.discovery)) fn.mockClear();
+      const row = t.row('relationship', 'co_to_customers');
+      const r = await t.proofs.recheck(t.id, row.id, t.version(), USER);
+      expect(r.element).toMatchObject({ checkStatus: 'inconclusive', reasonCode: REASON });
+      expect(t.row('relationship', 'co_to_customers')).toMatchObject({ checkStatus: 'inconclusive', reasonCode: REASON, reviewStatus: 'needs_review' });
+      expect(t.row('relationship', 'co_to_customers').evidence.warehouseQueries).toBe(0);
+      noWarehouse(t);
+      expect(JSON.stringify([r, t.prisma.audits, logs])).not.toContain(MARKER);
+    });
+
+    it('check of a metric over a query dataset: the dry run is inconclusive and sends nothing', async () => {
+      const t = await withQueryDataset();
+      const r = await t.check({ kind: 'metric', fragment: metric('co_average', 'SUM(customer_orders.amount) / COUNT(DISTINCT customer_orders.customer_id)') });
+      expect(r.valid).toBe(true);
+      expect(r.check).toMatchObject({ status: 'inconclusive', reasonCode: REASON });
+      expect((r.check!.evidence as any).checks.dry_run).toBe('inconclusive');
+      noWarehouse(t);
+    });
+
+    it('"Check again" on a stored metric over a query dataset: stored inconclusive, no driver call', async () => {
+      const t = await withQueryDataset();
+      await t.authoring.create(t.id, createElementSchema.parse({ kind: 'metric', fragment: metric('co_average', 'SUM(customer_orders.amount) / COUNT(DISTINCT customer_orders.customer_id)') }), t.version(), USER);
+      for (const fn of Object.values(t.discovery)) fn.mockClear();
+      const row = t.row('metric', 'co_average');
+      const r = await t.metricChecks.recheck(t.id, row.id, t.version(), USER);
+      expect(r.element).toMatchObject({ checkStatus: 'inconclusive', reasonCode: REASON });
+      expect(t.row('metric', 'co_average')).toMatchObject({ checkStatus: 'inconclusive', reasonCode: REASON });
+      noWarehouse(t);
+    });
+
+    it('a metric over tables alone still dry-runs in a model that has a query dataset, and its statement names no query dataset', async () => {
+      const t = await withQueryDataset();
+      const r = await t.check({ kind: 'metric', fragment: metric('order_average', 'SUM(orders.amount) / COUNT(DISTINCT orders.customer_id)') });
+      expect(r.check?.status).toBe('passed');
+      expect(t.discovery.validateQuery).toHaveBeenCalled();
+      const sent = JSON.stringify([t.discovery.validateQuery.mock.calls, t.discovery.executeQuery.mock.calls]);
+      expect(sent).not.toContain(CO);
+      expect(sent).not.toContain(MARKER);
     });
   });
 });
