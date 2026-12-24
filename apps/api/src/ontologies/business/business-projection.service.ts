@@ -1,14 +1,16 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import neo4j, { type ManagedTransaction } from 'neo4j-driver';
+import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NeoGraphService } from '../../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../../neo-graph/neo-vector.service';
+import { NEO_BATCH_ROWS, batchesOf, breather, deleteInBatches } from '../../neo-graph/neo-batch.util';
 import { EmbeddingService } from '../../embedding/embedding.service';
 import type { EmbeddingProvider } from '../../embedding/providers/embedding-provider.interface';
 import { BusinessOntologyReadService } from './business-ontology-read.service';
 import {
   affectedConcepts,
-  buildBusinessProjection,
+  buildBusinessProjectionInSlices,
   embeddingHash,
   type BusinessProjection,
   type ProjectedConcept,
@@ -33,6 +35,15 @@ export const BUSINESS_GRAPH_INDEXES = [
 const AWAIT_INDEXES = 'CALL db.awaitIndexes(300)';
 
 const EMBEDDING_BATCH_SIZE = 100;
+
+/** Most concepts a refresh writes, or removes, in one transaction; above that it writes in batches (OB.3). */
+export const SINGLE_TRANSACTION_CONCEPTS = 1000;
+
+/** Progress of a refresh, for whoever waits for it. */
+export interface ProjectionHooks {
+  /** Concepts fully written (node, relationships and edges) and concepts to write; after each batch. */
+  onProjectProgress?: (done: number, total: number) => void;
+}
 
 /** What the main write does to a node's vector: leave it, or remove it (and its hash). */
 type EmbeddingAction = 'keep' | 'clear';
@@ -73,6 +84,11 @@ export interface ProjectionRefreshResult {
 // in an earlier transaction, so their statistics are current and the planner
 // finds their index without a hint (which would fail on a graph that lacks
 // the index). The statements of one transaction are pipelined (see write()).
+//
+// Batches (#690, OB.3): a refresh of more than SINGLE_TRANSACTION_CONCEPTS
+// concepts runs the same statements over batches, one transaction each, and
+// finds the nodes to remove in code: `NOT ... IN $keep` over a whole layer
+// is what the *ByName and *ByKey deletions replace (see writeInBatches()).
 //
 // Memory (#535): the main write carries no vector. setConceptEmbeddings and
 // setRelationshipEmbeddings store the vectors of one embedding batch, in a
@@ -167,9 +183,24 @@ export const PROJECTION_CYPHER = {
     UNWIND $rows AS row
     MATCH (r:ConceptRelationship {ontologyId: $ontologyId, key: row.key}) USING INDEX SEEK r:ConceptRelationship(ontologyId, key)
     SET r.embedding = row.embedding, r.embeddingHash = row.embeddingHash`,
-  removeAll: `
-    CALL { MATCH (r:ConceptRelationship {ontologyId: $ontologyId}) DETACH DELETE r }
-    CALL { MATCH (c:Concept {ontologyId: $ontologyId}) DETACH DELETE c }`,
+  removeRelationshipsByKey: `
+    MATCH (r:ConceptRelationship {ontologyId: $ontologyId}) USING INDEX SEEK r:ConceptRelationship(ontologyId, key)
+    WHERE r.key IN $keys
+    DETACH DELETE r`,
+  removeConceptsByName: `
+    MATCH (c:Concept {ontologyId: $ontologyId}) USING INDEX SEEK c:Concept(ontologyId, name)
+    WHERE c.name IN $names
+    DETACH DELETE c`,
+  removeSomeRelationships: `
+    MATCH (r:ConceptRelationship {ontologyId: $ontologyId})
+    WITH r LIMIT $limit
+    DETACH DELETE r
+    RETURN count(*) AS deleted`,
+  removeSomeConcepts: `
+    MATCH (c:Concept {ontologyId: $ontologyId})
+    WITH c LIMIT $limit
+    DETACH DELETE c
+    RETURN count(*) AS deleted`,
 } as const;
 
 function int(n: number) {
@@ -231,8 +262,9 @@ function upsertRow<K extends Record<string, string>>(
  *
  * Postgres is the source of truth; the projection is rebuilt from it, never
  * edited in place. A refresh is one main Neo4j write transaction (nodes,
- * properties and edges, no vector), then one small write transaction per
- * embedding batch: the memory a refresh needs for vectors is one batch, not
+ * properties and edges, no vector), or several batches when it covers more
+ * than SINGLE_TRANSACTION_CONCEPTS concepts (OB.3), then one small write
+ * transaction per embedding batch: the memory a refresh needs for vectors is one batch, not
  * the whole layer (#535). A refresh that writes sets `projection_stale` on
  * the business model before its slow work and clears it once the main write
  * has committed and the embedding batches are done: a refresh that fails, or
@@ -264,20 +296,24 @@ export class BusinessProjectionService {
    * Re-project the named concepts and every concept that references them
    * (its document or mapping names one of them). Names may include concepts
    * that no longer exist (deleted, the old name of a rename): their nodes are
-   * removed. Without names, or while the projection is stale, the whole
-   * ontology. Throws, leaving the projection marked stale, when it fails.
+   * removed. The whole ontology without names, when the names cover every
+   * concept, or while the projection is stale. Throws, leaving the projection
+   * marked stale, when it fails.
    */
-  async refresh(ontologyId: string, conceptNames?: string[]): Promise<ProjectionRefreshResult | null> {
-    return this.serialize(ontologyId, () => this.doRefresh(ontologyId, conceptNames));
+  async refresh(
+    ontologyId: string,
+    conceptNames?: string[],
+    hooks: ProjectionHooks = {},
+  ): Promise<ProjectionRefreshResult | null> {
+    return this.serialize(ontologyId, () => this.doRefresh(ontologyId, conceptNames, hooks));
   }
 
   /** Remove the whole business projection of an ontology (its Concept and ConceptRelationship nodes). */
   async removeAll(ontologyId: string): Promise<void> {
-    await this.serialize(ontologyId, () =>
-      this.neoGraph.writeTransaction(async (tx) => {
-        await tx.run(PROJECTION_CYPHER.removeAll, { ontologyId });
-      }),
-    );
+    await this.serialize(ontologyId, async () => {
+      await deleteInBatches(this.neoGraph, PROJECTION_CYPHER.removeSomeRelationships, ontologyId);
+      await deleteInBatches(this.neoGraph, PROJECTION_CYPHER.removeSomeConcepts, ontologyId);
+    });
     this.logger.log(`Removed the business projection of ontology ${ontologyId}`);
   }
 
@@ -337,7 +373,11 @@ export class BusinessProjectionService {
     }
   }
 
-  private async doRefresh(ontologyId: string, conceptNames?: string[]): Promise<ProjectionRefreshResult | null> {
+  private async doRefresh(
+    ontologyId: string,
+    conceptNames: string[] | undefined,
+    hooks: ProjectionHooks,
+  ): Promise<ProjectionRefreshResult | null> {
     let layer;
     try {
       layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
@@ -346,9 +386,13 @@ export class BusinessProjectionService {
       throw error;
     }
     const wasStale = layer.model?.projectionStale === true;
-    const full = conceptNames === undefined || wasStale;
     const input = { document: layer.document, mappings: layer.mappings, semanticModel: layer.ontology.semanticModel ?? null };
     const allNames = layer.document.concepts.map((c) => c.name);
+    // Names that cover the whole layer (a new ontology, a replacing import)
+    // make a full refresh: every concept is written anyway, so there are no
+    // referrers to look for (#692).
+    const requested = new Set(conceptNames);
+    const full = conceptNames === undefined || wasStale || (allNames.length > 0 && allNames.every((n) => requested.has(n)));
     const { project, removed } = full ? { project: allNames, removed: [] as string[] } : affectedConcepts(input, conceptNames);
     if (!full && project.length === 0 && removed.length === 0) {
       return { full, projected: [], removed: [], embedded: 0 };
@@ -384,9 +428,11 @@ export class BusinessProjectionService {
       const roleConcepts = layer.document.concepts
         .filter((c) => projectSet.has(c.name))
         .flatMap((c) => (c.relationships ?? []).flatMap((r) => (r.roles ?? []).map((role) => role.concept)));
-      const built = full
-        ? buildBusinessProjection(input)
-        : buildBusinessProjection(input, new Set([...project, ...partnerCandidates, ...roleConcepts]));
+      const built = await buildBusinessProjectionInSlices(
+        input,
+        full ? undefined : new Set([...project, ...partnerCandidates, ...roleConcepts]),
+        breather(),
+      );
       const relationships = built.relationships.filter((r) => projectSet.has(r.owner));
       const keys = new Set(relationships.map((r) => r.key));
       const plan: BusinessProjection = {
@@ -407,13 +453,24 @@ export class BusinessProjectionService {
 
       const provider = this.provider();
       if (provider) await this.ensureVectorIndexes(provider);
-      const { clear, pending } = await this.embeddingPlan(ontologyId, plan, full, project, provider);
+      const named = [...project, ...removed];
+      const existing =
+        provider || full || named.length > SINGLE_TRANSACTION_CONCEPTS
+          ? await this.existingHashes(ontologyId, full, named)
+          : new Map<string, string | null>();
+      const { clear, pending } = await this.embeddingPlan(plan, existing, provider);
 
       // The main write: no vector in it. A node whose text is new or changed
       // loses its old vector and hash here and gets the new ones below.
-      await this.neoGraph.writeTransaction(async (tx) => {
-        await this.write(tx, ontologyId, { full, project, removed, keep: allNames, plan, counts, clear });
-      });
+      const gone = full ? conceptsNotIn(existing, projectSet) : removed;
+      if (project.length + gone.length > SINGLE_TRANSACTION_CONCEPTS) {
+        await this.writeInBatches(ontologyId, { project, gone, existing, plan, counts, clear }, hooks);
+      } else {
+        await this.neoGraph.writeTransaction(async (tx) => {
+          await this.write(tx, ontologyId, { full, project, removed, keep: allNames, plan, counts, clear });
+        });
+        hooks.onProjectProgress?.(project.length, project.length);
+      }
 
       // Never throws: a batch that fails leaves its nodes without a vector,
       // and without a hash they are pending again at the next refresh.
@@ -460,10 +517,16 @@ export class BusinessProjectionService {
     // whole write, which rolls the transaction back.
     const sent: Array<Promise<unknown>> = [];
     const send = (cypher: string, params: Record<string, unknown>) => {
-      sent.push(tx.run(cypher, { ...p, ...params }));
+      const run = Promise.resolve(tx.run(cypher, { ...p, ...params }));
+      // A failure while later statements are still being sent is not unhandled: `Promise.all` below reports it.
+      run.catch(() => undefined);
+      sent.push(run);
     };
-    const sendRows = (cypher: string, rows: unknown[]) => {
-      if (rows.length > 0) send(cypher, { rows });
+    // Serializing the rows of a large layer is synchronous: requests are answered between statements.
+    const sendRows = async (cypher: string, rows: unknown[]) => {
+      if (rows.length === 0) return;
+      send(cypher, { rows });
+      await yieldToEventLoop();
     };
 
     if (full || removed.length > 0) {
@@ -484,24 +547,24 @@ export class BusinessProjectionService {
       // Distinct: MATCH-then-CREATE, unlike MERGE, would create a repeated name twice.
       send(PROJECTION_CYPHER.createConcepts, { names: [...new Set(plan.concepts.map((c) => c.name))] });
     }
-    sendRows(
+    await sendRows(
       PROJECTION_CYPHER.upsertConcepts,
       plan.concepts.map((c) => upsertRow({ name: c.name }, conceptProps(c), clear.has(`c:${c.name}`))),
     );
     if (plan.relationships.length > 0) {
       send(PROJECTION_CYPHER.createRelationships, { keys: [...new Set(plan.relationships.map((r) => r.key))] });
     }
-    sendRows(
+    await sendRows(
       PROJECTION_CYPHER.upsertRelationships,
       plan.relationships.map((r) => upsertRow({ key: r.key }, relationshipProps(r), clear.has(`r:${r.key}`))),
     );
-    sendRows(
+    await sendRows(
       PROJECTION_CYPHER.createPlays,
       plan.plays.map((x) => ({ ...x, position: int(x.position) })),
     );
-    sendRows(PROJECTION_CYPHER.createExtends, plan.extends);
-    sendRows(PROJECTION_CYPHER.createMapsTo, plan.mapsTo);
-    sendRows(
+    await sendRows(PROJECTION_CYPHER.createExtends, plan.extends);
+    await sendRows(PROJECTION_CYPHER.createMapsTo, plan.mapsTo);
+    await sendRows(
       PROJECTION_CYPHER.updateCounts,
       counts.map((c) => ({ name: c.name, linkCount: int(c.linkCount), degree: int(c.degree) })),
     );
@@ -509,24 +572,90 @@ export class BusinessProjectionService {
   }
 
   /**
-   * Which nodes lose their vector in the main write (`clear`: text new,
-   * changed or empty) and which are embedded after it (`pending`: text new
-   * or changed). A node whose stored hash matches its text is in neither and
-   * keeps its vector. Calls no embedding provider.
+   * The main write of a large refresh, in batches that run one after another,
+   * each in its own transaction (OB.3): removals, then every concept node (an
+   * edge needs both ends), then the relationship nodes and edges of a group of
+   * concepts at a time. A group drops its old edges in the transaction that
+   * writes the new ones, so each concept changes at once and a batch that the
+   * driver repeats after an uncertain commit writes nothing twice. The layer
+   * can be read half-written meanwhile: `projection_stale` stays set until the
+   * refresh ends, and a refresh that fails here is repeated in full.
    */
-  private async embeddingPlan(
+  private async writeInBatches(
     ontologyId: string,
-    plan: BusinessProjection,
-    full: boolean,
-    names: string[],
-    provider: EmbeddingProvider | null,
-  ): Promise<{ clear: Set<string>; pending: PendingEmbedding[] }> {
-    const clear = new Set<string>();
-    const pending: PendingEmbedding[] = [];
-    if (!provider) return { clear, pending };
-    const providerName = provider.getProviderName();
-    const dims = provider.getDimensions();
+    args: {
+      project: string[];
+      /** Concepts whose nodes are removed. */
+      gone: string[];
+      /** Ids of the nodes the projection holds (of the concepts in `project` and `gone`, or all). */
+      existing: ReadonlyMap<string, string | null>;
+      plan: BusinessProjection;
+      counts: ProjectedConcept[];
+      clear: ReadonlySet<string>;
+    },
+    hooks: ProjectionHooks,
+  ): Promise<void> {
+    const { project, gone, existing, plan, counts, clear } = args;
+    const commit = (statements: Array<[cypher: string, params: Record<string, unknown>]>) =>
+      this.neoGraph.writeTransaction((tx) =>
+        Promise.all(statements.map(([cypher, params]) => tx.run(cypher, { ontologyId, ...params }))),
+      );
 
+    const planned = new Set(plan.relationships.map((r) => r.key));
+    const staleKeys = [...existing.keys()].filter((id) => id.startsWith('r:') && !planned.has(id.slice(2))).map((id) => id.slice(2));
+    for await (const keys of batchesOf(staleKeys)) await commit([[PROJECTION_CYPHER.removeRelationshipsByKey, { keys }]]);
+    for await (const names of batchesOf(gone)) await commit([[PROJECTION_CYPHER.removeConceptsByName, { names }]]);
+
+    for await (const batch of batchesOf(plan.concepts)) {
+      await commit([
+        [PROJECTION_CYPHER.createConcepts, { names: [...new Set(batch.map((c) => c.name))] }],
+        [
+          PROJECTION_CYPHER.upsertConcepts,
+          { rows: batch.map((c) => upsertRow({ name: c.name }, conceptProps(c), clear.has(`c:${c.name}`))) },
+        ],
+      ]);
+    }
+
+    const relationshipsOf = groupBy(plan.relationships, (r) => r.owner);
+    const playsOf = groupBy(plan.plays, (x) => x.key);
+    const extendsOf = groupBy(plan.extends, (e) => e.from);
+    const mapsToOf = groupBy(plan.mapsTo, (m) => m.concept);
+    const edgesOf = (name: string) =>
+      (relationshipsOf.get(name) ?? []).reduce((n, r) => n + (playsOf.get(r.key)?.length ?? 0), 0) +
+      (extendsOf.get(name)?.length ?? 0) +
+      (mapsToOf.get(name)?.length ?? 0);
+    let done = 0;
+    hooks.onProjectProgress?.(done, project.length);
+    for await (const owners of batchesOf(project, { weigh: edgesOf, maxWeight: NEO_BATCH_ROWS })) {
+      const relationships = owners.flatMap((o) => relationshipsOf.get(o) ?? []);
+      const keys = [...new Set(relationships.map((r) => r.key))];
+      await commit([
+        [PROJECTION_CYPHER.removeOutgoingEdges, { project: owners }],
+        [PROJECTION_CYPHER.removePlays, { project: owners }],
+        [PROJECTION_CYPHER.createRelationships, { keys }],
+        [
+          PROJECTION_CYPHER.upsertRelationships,
+          { rows: relationships.map((r) => upsertRow({ key: r.key }, relationshipProps(r), clear.has(`r:${r.key}`))) },
+        ],
+        [
+          PROJECTION_CYPHER.createPlays,
+          { rows: keys.flatMap((k) => playsOf.get(k) ?? []).map((x) => ({ ...x, position: int(x.position) })) },
+        ],
+        [PROJECTION_CYPHER.createExtends, { rows: owners.flatMap((o) => extendsOf.get(o) ?? []) }],
+        [PROJECTION_CYPHER.createMapsTo, { rows: owners.flatMap((o) => mapsToOf.get(o) ?? []) }],
+      ]);
+      done += owners.length;
+      hooks.onProjectProgress?.(done, project.length);
+    }
+
+    for await (const batch of batchesOf(counts)) {
+      const rows = batch.map((c) => ({ name: c.name, linkCount: int(c.linkCount), degree: int(c.degree) }));
+      await commit([[PROJECTION_CYPHER.updateCounts, { rows }]]);
+    }
+  }
+
+  /** The nodes the projection holds, by id (`c:<name>`, `r:<key>`), with their embedding hash: all, or those of `names`. */
+  private async existingHashes(ontologyId: string, full: boolean, names: string[]): Promise<Map<string, string | null>> {
     const existing = new Map<string, string | null>();
     const result = await this.neoGraph.readTransaction((tx) =>
       full
@@ -536,6 +665,25 @@ export class BusinessProjectionService {
     for (const record of result?.records ?? []) {
       existing.set(record.get('id') as string, (record.get('hash') as string | null) ?? null);
     }
+    return existing;
+  }
+
+  /**
+   * Which nodes lose their vector in the main write (`clear`: text new,
+   * changed or empty) and which are embedded after it (`pending`: text new
+   * or changed). A node whose stored hash matches its text is in neither and
+   * keeps its vector. Calls no embedding provider.
+   */
+  private async embeddingPlan(
+    plan: BusinessProjection,
+    existing: ReadonlyMap<string, string | null>,
+    provider: EmbeddingProvider | null,
+  ): Promise<{ clear: Set<string>; pending: PendingEmbedding[] }> {
+    const clear = new Set<string>();
+    const pending: PendingEmbedding[] = [];
+    if (!provider) return { clear, pending };
+    const providerName = provider.getProviderName();
+    const dims = provider.getDimensions();
 
     const consider = (kind: PendingEmbedding['kind'], key: string, text: string) => {
       const id = `${kind === 'concept' ? 'c' : 'r'}:${key}`;
@@ -549,8 +697,15 @@ export class BusinessProjectionService {
       clear.add(id);
       pending.push({ kind, key, text, hash });
     };
-    for (const c of plan.concepts) consider('concept', c.name, c.embeddingText);
-    for (const r of plan.relationships) consider('relationship', r.key, r.embeddingText);
+    const breathe = breather();
+    for (const c of plan.concepts) {
+      consider('concept', c.name, c.embeddingText);
+      await breathe();
+    }
+    for (const r of plan.relationships) {
+      consider('relationship', r.key, r.embeddingText);
+      await breathe();
+    }
     return { clear, pending };
   }
 
@@ -653,6 +808,23 @@ export class BusinessProjectionService {
   private async setStale(ontologyId: string, stale: boolean): Promise<void> {
     await this.prisma.$executeRaw`UPDATE ontology_business_models SET projection_stale = ${stale} WHERE ontology_id = ${ontologyId}::uuid`;
   }
+}
+
+/** The concepts among the ids of `existingHashes` that `names` lacks. */
+function conceptsNotIn(existing: ReadonlyMap<string, unknown>, names: ReadonlySet<string>): string[] {
+  const out: string[] = [];
+  for (const id of existing.keys()) if (id.startsWith('c:') && !names.has(id.slice(2))) out.push(id.slice(2));
+  return out;
+}
+
+function groupBy<T>(rows: readonly T[], keyOf: (row: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const group = groups.get(keyOf(row));
+    if (group) group.push(row);
+    else groups.set(keyOf(row), [row]);
+  }
+  return groups;
 }
 
 function message(error: unknown): string {

@@ -9,6 +9,7 @@ import {
 import { NeoGraphService } from '../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../neo-graph/neo-vector.service';
 import { EmbeddingService } from '../embedding/embedding.service';
+import { countRecords, type SentStatement } from '../../test/helpers/neo-graph-load.fake';
 
 // Helper to create mock Neo4j record
 const mockRecord = (data: Record<string, any>) => ({
@@ -744,6 +745,10 @@ describe('NeoOntologyService', () => {
         };
         return work(tx);
       });
+      mockNeoGraphService.readTransaction.mockImplementation(async (work: any) => {
+        const last = runs.map((r) => r.query.includes('CREATE (ds:Dataset')).lastIndexOf(true);
+        return work({ run: async () => ({ records: countRecords(runs.slice(last)) }) });
+      });
     });
 
     const findRun = (fragment: string) => runs.find((r) => r.query.includes(fragment));
@@ -838,14 +843,21 @@ describe('NeoOntologyService', () => {
         ]),
       );
       expect(indexRuns.every((r) => r.query.includes('IF NOT EXISTS'))).toBe(true);
-      // 1 index transaction + 2 graph transactions
-      expect(mockNeoGraphService.writeTransaction).toHaveBeenCalledTimes(3);
+      // 1 index transaction + 5 batches (datasets, fields, relationships, metrics, meta) per graph
+      expect(mockNeoGraphService.writeTransaction).toHaveBeenCalledTimes(11);
     });
 
     it('still creates the graph when index creation fails', async () => {
       mockNeoGraphService.writeTransaction
         .mockRejectedValueOnce(new Error('no schema rights'))
-        .mockImplementation(async (work: any) => work({ run: jest.fn().mockResolvedValue({ records: [] }) }));
+        .mockImplementation(async (work: any) =>
+          work({
+            run: jest.fn(async (query: string, params?: any) => {
+              runs.push({ query, params });
+              return { records: [] };
+            }),
+          }),
+        );
 
       await expect(service.createGraph('ont-1', v2Model)).resolves.toEqual({
         nodeCount: 12,
@@ -897,8 +909,17 @@ describe('NeoOntologyService', () => {
     let embedded: NeoOntologyService;
 
     beforeEach(() => {
+      const sent: SentStatement[] = [];
       mockNeoGraphService.writeTransaction.mockImplementation(async (work: any) =>
-        work({ run: jest.fn().mockResolvedValue({ records: [] }) }),
+        work({
+          run: jest.fn(async (query: string, params?: any) => {
+            sent.push({ query, params });
+            return { records: [] };
+          }),
+        }),
+      );
+      mockNeoGraphService.readTransaction.mockImplementation(async (work: any) =>
+        work({ run: async () => ({ records: countRecords(sent) }) }),
       );
       provider = {
         generateEmbeddings: jest.fn(async (texts: string[]) => texts.map((_, i) => [i, 0.5])),

@@ -11,6 +11,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { load } from 'js-yaml';
+import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
 import { PrismaService } from '../../prisma/prisma.service';
 import type {
   ConceptDocument,
@@ -692,6 +693,8 @@ export class BusinessOntologyService {
               details: { reason: 'stale', currentVersion: layerVersion },
             });
           }
+          // The steps below are synchronous and slow on a large layer: requests are answered between them.
+          await yieldToEventLoop();
           const m = mutate(layer);
           const mappingDocument = m.mappingDocument ?? mappingDocumentOf({ ...layer, document: m.ontology }, m.mappings);
           const { problems } = validateBusinessModel({
@@ -702,6 +705,7 @@ export class BusinessOntologyService {
           const mappingList = isObject(mappingDocument) && Array.isArray(mappingDocument.concept_mappings)
             ? (mappingDocument.concept_mappings as ConceptMapping[])
             : m.mappings;
+          await yieldToEventLoop();
           const annotated = annotateProblems(problems, m.ontology, mappingList);
           const valid = isValid({ problems });
           if (options.dryRun) {
@@ -713,6 +717,7 @@ export class BusinessOntologyService {
             { concepts: m.ontology.concepts, mappings: m.mappings },
             m.renames,
           );
+          await yieldToEventLoop();
           const nextVersion = await this.apply(tx, ontologyId, layer, m, diff, options);
           return { dryRun: false, diff, problems: annotated, valid, layerVersion: nextVersion };
         }, TX_OPTIONS);

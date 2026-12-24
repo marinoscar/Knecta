@@ -82,53 +82,69 @@ export interface GraphPayload {
 }
 
 /**
- * The physical graph of a semantic model as plain rows. Pure: the model is not
- * changed. Throws `BadRequestException` for a model without datasets.
+ * The rows of the physical graph, built one at a time as they are read: the
+ * YAML of 2,000 tables and 40,000 fields is never held, or built, at once
+ * (epic #690, OB.3). Each call of a function starts a new pass.
  */
-export function buildGraphPayload(model: unknown): GraphPayload {
-  // Parse and validate the model
+export interface GraphRows {
+  datasets(): Generator<GraphDatasetRow>;
+  fields(): Generator<GraphFieldRow>;
+  relationships(): Generator<GraphRelationshipRow>;
+  metrics(): Generator<GraphMetricRow>;
+  meta: GraphPayload['meta'];
+  /** Rows of every kind that becomes a node, plus the OntologyMeta node. */
+  nodeCount: number;
+}
+
+/** The semantic model's definition. Throws `BadRequestException` for a model without datasets. */
+function definitionOf(model: unknown): OSISemanticModel['semantic_model'][number] {
   const osiModel = model as OSISemanticModel;
   if (!osiModel.semantic_model || !Array.isArray(osiModel.semantic_model)) {
     throw new BadRequestException('Invalid OSI model structure');
   }
 
   const definition = osiModel.semantic_model[0];
-  if (!definition || !Array.isArray(definition.datasets)) {
+  if (!definition || !Array.isArray(definition.datasets) || definition.datasets.length === 0) {
     throw new BadRequestException('Semantic model has no datasets');
   }
+  return definition;
+}
+
+/**
+ * The rows of a semantic model's physical graph. Pure: the model is not
+ * changed. Throws `BadRequestException` for a model without datasets.
+ */
+export function graphRows(model: unknown): GraphRows {
+  const definition = definitionOf(model);
+  const datasets = definition.datasets;
+  const metrics = (Array.isArray(definition.metrics) ? definition.metrics : []).filter((m) => m && m.name);
 
   // Knecta values sit in the Knecta extension since SMQ.4. The graph stores
   // each element in the pre-SMQ.4 shape (values back in ai_context, dataset
   // label at the top) so every graph reader and prompt sees what it saw
   // before; models stored earlier are already in that shape.
-  const datasets = definition.datasets.map((d) => withKnectaInline(d, 'dataset'));
-  if (datasets.length === 0) {
-    throw new BadRequestException('Semantic model has no datasets');
+  function* datasetRows(): Generator<GraphDatasetRow> {
+    for (const raw of datasets) {
+      const dataset = withKnectaInline(raw, 'dataset');
+      yield {
+        name: dataset.name || '',
+        label: dataset.label || '',
+        source: dataset.source || '',
+        description: dataset.description || '',
+        yaml: yaml.dump(dataset, YAML_OPTIONS),
+        primaryKey: asStringArray(dataset.primary_key),
+        uniqueKeys: JSON.stringify(Array.isArray(dataset.unique_keys) ? dataset.unique_keys : []),
+        synonyms: extractSynonyms(dataset.ai_context),
+        aiContext: flattenAiContext(dataset.ai_context),
+      };
+    }
   }
 
-  // Build arrays for batch Cypher
-  const datasetNodes: GraphDatasetRow[] = [];
-
-  const fieldNodes: GraphFieldRow[] = [];
-
-  // Extract datasets and fields
-  for (const dataset of datasets) {
-    datasetNodes.push({
-      name: dataset.name || '',
-      label: dataset.label || '',
-      source: dataset.source || '',
-      description: dataset.description || '',
-      yaml: yaml.dump(dataset, YAML_OPTIONS),
-      primaryKey: asStringArray(dataset.primary_key),
-      uniqueKeys: JSON.stringify(Array.isArray(dataset.unique_keys) ? dataset.unique_keys : []),
-      synonyms: extractSynonyms(dataset.ai_context),
-      aiContext: flattenAiContext(dataset.ai_context),
-    });
-
-    // Extract fields
-    if (dataset.fields && Array.isArray(dataset.fields)) {
-      for (const field of dataset.fields) {
-        fieldNodes.push({
+  function* fieldRows(): Generator<GraphFieldRow> {
+    for (const raw of datasets) {
+      const dataset = withKnectaInline(raw, 'dataset');
+      for (const field of Array.isArray(dataset.fields) ? dataset.fields : []) {
+        yield {
           datasetName: dataset.name,
           name: field.name || '',
           // First dialect expression
@@ -139,66 +155,141 @@ export function buildGraphPayload(model: unknown): GraphPayload {
           synonyms: extractSynonyms(field.ai_context),
           isTime: field.dimension?.is_time === true,
           aiContext: flattenAiContext(field.ai_context),
-        });
+        };
       }
     }
   }
 
-  // Extract relationships (from = many side, to = one side)
-  const relationships = (definition.relationships || []).map((r) => withKnectaInline(r, 'relationship'));
-  const relationshipEdges: GraphRelationshipRow[] = [];
+  // Relationships (from = many side, to = one side). Every reader of the edge
+  // joins on these names in SQL, so they are source columns; the document names
+  // fields, which differ once one is remapped (#584).
+  function* relationshipRows(): Generator<GraphRelationshipRow> {
+    const byName = new Map<string, (typeof datasets)[number]>();
+    for (const d of datasets) if (!byName.has(d.name)) byName.set(d.name, d);
+    const joinColumns = (dataset: string, columns: unknown) =>
+      JSON.stringify(sourceColumnsOf(byName.get(dataset), asStringArray(columns)));
 
-  // Every reader of the edge joins on these names in SQL, so they are source
-  // columns; the document names fields, which differ once one is remapped (#584)
-  const joinColumns = (dataset: string, columns: unknown) =>
-    JSON.stringify(sourceColumnsOf(datasets.find((d) => d.name === dataset), asStringArray(columns)));
-
-  for (const rel of relationships) {
-    relationshipEdges.push({
-      name: rel.name || '',
-      fromDataset: rel.from || '',
-      toDataset: rel.to || '',
-      fromColumns: joinColumns(rel.from, rel.from_columns),
-      toColumns: joinColumns(rel.to, rel.to_columns),
-      yaml: yaml.dump(rel, YAML_OPTIONS),
-      from: rel.from || '',
-      to: rel.to || '',
-      aiContext: flattenAiContext(rel.ai_context),
-    });
+    for (const raw of definition.relationships || []) {
+      const rel = withKnectaInline(raw, 'relationship');
+      yield {
+        name: rel.name || '',
+        fromDataset: rel.from || '',
+        toDataset: rel.to || '',
+        fromColumns: joinColumns(rel.from, rel.from_columns),
+        toColumns: joinColumns(rel.to, rel.to_columns),
+        yaml: yaml.dump(rel, YAML_OPTIONS),
+        from: rel.from || '',
+        to: rel.to || '',
+        aiContext: flattenAiContext(rel.ai_context),
+      };
+    }
   }
 
-  // Extract metrics and resolve the datasets each one uses
-  const metrics = Array.isArray(definition.metrics) ? definition.metrics : [];
-  const metricNodes: GraphMetricRow[] = [];
+  // Metrics, with the datasets each one uses
+  function* metricRows(): Generator<GraphMetricRow> {
+    for (const metric of metrics) {
+      const expressions = expressionsByDialect(metric.expression);
+      const usedDatasets = resolveMetricDatasets(Object.values(expressions), datasets);
+      yield {
+        name: metric.name,
+        description: metric.description || '',
+        expressions: JSON.stringify(expressions),
+        synonyms: extractSynonyms(metric.ai_context),
+        aiContext: flattenAiContext(metric.ai_context),
+        yaml: yaml.dump(metric, YAML_OPTIONS),
+        datasets: usedDatasets,
+        unresolved: usedDatasets.length === 0,
+      };
+    }
+  }
 
-  for (const metric of metrics) {
+  const fieldCount = datasets.reduce((n, d) => n + (Array.isArray(d.fields) ? d.fields.length : 0), 0);
+  return {
+    datasets: datasetRows,
+    fields: fieldRows,
+    relationships: relationshipRows,
+    metrics: metricRows,
+    meta: {
+      name: definition.name || '',
+      description: definition.description || '',
+      aiContext: flattenAiContext(definition.ai_context),
+      graphVersion: ONTOLOGY_GRAPH_VERSION,
+    },
+    nodeCount: datasets.length + fieldCount + metrics.length + 1,
+  };
+}
+
+/**
+ * The physical graph of a semantic model as plain rows, all at once. Pure: the
+ * model is not changed. Throws `BadRequestException` for a model without datasets.
+ */
+export function buildGraphPayload(model: unknown): GraphPayload {
+  const rows = graphRows(model);
+  return {
+    datasetNodes: [...rows.datasets()],
+    fieldNodes: [...rows.fields()],
+    relationshipEdges: [...rows.relationships()],
+    metricNodes: [...rows.metrics()],
+    meta: rows.meta,
+  };
+}
+
+/** What the embedding texts of the graph's nodes are made of. */
+export interface GraphEmbeddingInput {
+  datasets: Array<{ name: string; label: string; description: string; synonyms: string[] }>;
+  fields: Array<{
+    datasetName: string;
+    name: string;
+    label: string;
+    description: string;
+    synonyms: string[];
+  }>;
+  metrics: Array<{ name: string; description: string; synonyms: string[] }>;
+}
+
+/** The embedding input of a semantic model: the values of `graphRows`, without building any YAML. */
+export function graphEmbeddingInput(model: unknown): GraphEmbeddingInput {
+  const definition = definitionOf(model);
+  const input: GraphEmbeddingInput = { datasets: [], fields: [], metrics: [] };
+  for (const raw of definition.datasets) {
+    const dataset = withKnectaInline(raw, 'dataset');
+    input.datasets.push({
+      name: dataset.name || '',
+      label: dataset.label || '',
+      description: dataset.description || '',
+      synonyms: extractSynonyms(dataset.ai_context),
+    });
+    for (const field of Array.isArray(dataset.fields) ? dataset.fields : []) {
+      input.fields.push({
+        datasetName: dataset.name,
+        name: field.name || '',
+        label: field.label || '',
+        description: field.description || '',
+        synonyms: extractSynonyms(field.ai_context),
+      });
+    }
+  }
+  for (const metric of Array.isArray(definition.metrics) ? definition.metrics : []) {
     if (!metric || !metric.name) continue;
-    const expressions = expressionsByDialect(metric.expression);
-    const usedDatasets = resolveMetricDatasets(Object.values(expressions), datasets);
-    metricNodes.push({
+    input.metrics.push({
       name: metric.name,
       description: metric.description || '',
-      expressions: JSON.stringify(expressions),
       synonyms: extractSynonyms(metric.ai_context),
-      aiContext: flattenAiContext(metric.ai_context),
-      yaml: yaml.dump(metric, YAML_OPTIONS),
-      datasets: usedDatasets,
-      unresolved: usedDatasets.length === 0,
     });
   }
-
-  const meta = {
-    name: definition.name || '',
-    description: definition.description || '',
-    aiContext: flattenAiContext(definition.ai_context),
-    graphVersion: ONTOLOGY_GRAPH_VERSION,
-  };
-
-  return { datasetNodes, fieldNodes, relationshipEdges, metricNodes, meta };
+  return input;
 }
 
 /** Number of nodes per label and of relationships per type. */
 export type GraphCounts = Record<string, number>;
+
+/** The part of a payload its counts depend on. */
+export interface GraphCountInput {
+  datasetNodes: ReadonlyArray<Pick<GraphDatasetRow, 'name'>>;
+  fieldNodes: ReadonlyArray<Pick<GraphFieldRow, 'datasetName'>>;
+  relationshipEdges: ReadonlyArray<Pick<GraphRelationshipRow, 'fromDataset' | 'toDataset'>>;
+  metricNodes: ReadonlyArray<Pick<GraphMetricRow, 'datasets'>>;
+}
 
 /**
  * What the statements of `createGraph` leave in Neo4j for a payload. They find
@@ -206,7 +297,7 @@ export type GraphCounts = Record<string, number>;
  * has creates nothing (and no Field node either), and a name that two datasets
  * share creates one per dataset.
  */
-export function graphPayloadCounts(payload: GraphPayload): GraphCounts {
+export function graphPayloadCounts(payload: GraphCountInput): GraphCounts {
   const byName = new Map<string, number>();
   for (const d of payload.datasetNodes) byName.set(d.name, (byName.get(d.name) ?? 0) + 1);
   const named = (name: string) => byName.get(name) ?? 0;
