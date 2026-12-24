@@ -1003,7 +1003,7 @@ BUSINESS_NEO4J_URL=bolt://localhost:7688 BUSINESS_NEO4J_PASSWORD=changeme123 \
 docker rm -f neo4j-bo
 ```
 
-`BUSINESS_NEO4J_USER` defaults to `neo4j`. The opt-in PostgreSQL specs (`test/business-layer-cascade.pg.integration.spec.ts`, `business-ontology.pg.integration.spec.ts`, `business-seed.pg.integration.spec.ts`) need `BUSINESS_IT_DATABASE` and `POSTGRES_PORT`.
+`BUSINESS_NEO4J_USER` defaults to `neo4j`. The opt-in PostgreSQL specs (`test/business-layer-cascade.pg.integration.spec.ts`, `business-ontology.pg.integration.spec.ts`, `business-seed.pg.integration.spec.ts`, `business-reads.pg.integration.spec.ts`) need `BUSINESS_IT_DATABASE` and `POSTGRES_PORT`.
 
 ### The scale script
 

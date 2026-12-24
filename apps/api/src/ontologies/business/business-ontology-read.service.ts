@@ -21,6 +21,16 @@ import { businessModelRowToOntology, buildMappingDocument, rowToConcept, rowToCo
 import { classifyRelationship } from './business-validator';
 import { conceptReferences } from './business-edit';
 import { listDomains, type DomainList } from './business-domains';
+import {
+  LAYER_ORDER,
+  readConceptsById,
+  readConceptsByName,
+  readReferrers,
+  readRoleTypes,
+  readSemanticModelIndex,
+  readSubtypes,
+  readSupertypes,
+} from './business-concept-reads';
 import { deriveStatus, type ConceptStatus, type MappedSource, type MappingStatus, type MappingStatusReason } from './mapping-status';
 // Circular file import (the projection builds its own reader): resolved lazily through forwardRef.
 import { BusinessProjectionService } from './business-projection.service';
@@ -96,6 +106,25 @@ export interface BusinessModelSummary {
   /** True while the Neo4j projection is behind Postgres (a refresh failed; reads retry it). */
   projectionStale: boolean;
   updatedAt: Date | null;
+}
+
+/** A concept without what other concepts say about it: no hierarchy, no referrers. */
+export type ConceptSummary = Omit<ConceptDetail, 'kindOf' | 'subtypes' | 'inherited' | 'referencedBy'>;
+
+export interface ConceptPageQuery {
+  /** Exact, letter case ignored. */
+  domain?: string;
+  /** Part of the name or display name, letter case ignored. */
+  query?: string;
+  offset: number;
+  limit: number;
+}
+
+export interface ConceptPage {
+  /** Concepts that match, on every page. */
+  total: number;
+  /** One page, in layer order. */
+  concepts: ConceptSummary[];
 }
 
 export interface ConceptRelationshipView {
@@ -247,8 +276,7 @@ export class BusinessOntologyReadService {
 
   /** One stored concept as `loadLayer` returns it, without reading the layer; null when there is none. */
   async loadStoredConcept(ontologyId: string, name: string): Promise<StoredConcept | null> {
-    const rows = await this.prisma.ontologyConcept.findMany({ where: { ontologyId, name }, select: { id: true } });
-    return rows.length > 0 ? ((await this.readConceptPage(this.prisma, [rows[0].id]))[0] ?? null) : null;
+    return (await readConceptsByName(this.prisma, ontologyId, [name]))[0] ?? null;
   }
 
   /** Every concept of the layer, in position order. */
@@ -432,12 +460,80 @@ export class BusinessOntologyReadService {
     return rows.map((r) => r.name);
   }
 
-  /** `GET /concepts/:name`: one concept with its relationships, rules and hierarchy. */
+  /**
+   * `GET /concepts/:name`: one concept with its relationships, rules and
+   * hierarchy. Reads the concept, its supertypes and what refers to it, never
+   * the whole layer; the answer is that of `describeConcept` over the layer.
+   */
   async getConcept(ontologyId: string, name: string): Promise<ConceptDetail> {
-    const layer = await this.loadLayer(ontologyId, { withSemanticModel: true });
-    const stored = findConcept(layer, name);
-    if (layer.model?.projectionStale) await this.retryProjection(ontologyId, true);
-    return describeConcept(layer, stored);
+    const stored = await this.readConcept(ontologyId, name);
+    const db = this.prisma;
+    const [model, supertypes, semanticModel, subtypes] = await Promise.all([
+      db.ontologyBusinessModel.findUnique({ where: { ontologyId }, select: { projectionStale: true } }),
+      readSupertypes(db, ontologyId, stored),
+      readSemanticModelIndex(db, ontologyId),
+      readSubtypes(db, ontologyId, stored.name),
+    ]);
+    const known = [stored, ...supertypes];
+    const [types, referencedBy] = await Promise.all([
+      readRoleTypes(db, ontologyId, known.map((c) => c.document)),
+      readReferrers(db, ontologyId, stored.name, subtypes),
+    ]);
+    if (model?.projectionStale) await this.retryProjection(ontologyId, true);
+    return conceptDetail(stored, { known, types, semanticModel, subtypes, referencedBy });
+  }
+
+  /**
+   * One page of concepts in layer order (MCP `list_concepts`). Filters on
+   * names, display names and domains alone, then reads only the concepts of
+   * the page.
+   */
+  async listConcepts(ontologyId: string, q: ConceptPageQuery): Promise<ConceptPage> {
+    const db = this.prisma;
+    await this.requireOntology(ontologyId);
+    const domain = q.domain?.trim().toLowerCase();
+    const query = q.query?.trim().toLowerCase();
+    let total: number;
+    let ids: string[];
+    if (domain || query) {
+      // One flat read of short columns; letter case is compared here, not by the database's locale.
+      const rows = await db.ontologyConcept.findMany({
+        where: { ontologyId },
+        select: { id: true, name: true, displayName: true, domain: true },
+        orderBy: LAYER_ORDER,
+      });
+      const matching = rows.filter(
+        (c) =>
+          (!domain || (c.domain ?? '').toLowerCase() === domain) &&
+          (!query || c.name.toLowerCase().includes(query) || (c.displayName ?? '').toLowerCase().includes(query)),
+      );
+      total = matching.length;
+      ids = matching.slice(q.offset, q.offset + q.limit).map((c) => c.id);
+    } else {
+      const [count, rows] = await Promise.all([
+        db.ontologyConcept.count({ where: { ontologyId } }),
+        db.ontologyConcept.findMany({ where: { ontologyId }, select: { id: true }, orderBy: LAYER_ORDER, skip: q.offset, take: q.limit }),
+      ]);
+      total = count;
+      ids = rows.map((r) => r.id);
+    }
+    if (ids.length === 0) return { total, concepts: [] };
+    const [stored, semanticModel] = await Promise.all([readConceptsById(db, ontologyId, ids), readSemanticModelIndex(db, ontologyId)]);
+    const types = await readRoleTypes(db, ontologyId, stored.map((c) => c.document));
+    return { total, concepts: stored.map((c) => summarizeConcept(c, types, semanticModel)) };
+  }
+
+  private async requireOntology(ontologyId: string): Promise<void> {
+    const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true } });
+    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+  }
+
+  /** One stored concept by its exact name; 404 when the ontology or the concept does not exist. */
+  private async readConcept(ontologyId: string, name: string): Promise<StoredConcept> {
+    await this.requireOntology(ontologyId);
+    const [stored] = await readConceptsByName(this.prisma, ontologyId, [name]);
+    if (!stored) throw conceptNotFound(name);
+    return stored;
   }
 
   /** Re-project a stale layer (BO.6). Never throws; true when the retry succeeded. */
@@ -450,8 +546,7 @@ export class BusinessOntologyReadService {
     ontologyId: string,
     name: string,
   ): Promise<{ concept: string; version: number; mapping: ConceptMapping | null }> {
-    const layer = await this.loadLayer(ontologyId);
-    const stored = findConcept(layer, name);
+    const stored = await this.readConcept(ontologyId, name);
     return { concept: stored.name, version: stored.version, mapping: stored.mapping };
   }
 
@@ -473,7 +568,7 @@ export class BusinessOntologyReadService {
 
   /** One concept in the Ossie shape, with its version. */
   async exportConcept(ontologyId: string, name: string): Promise<{ document: ConceptDocument; version: number }> {
-    const stored = findConcept(await this.loadLayer(ontologyId), name);
+    const stored = await this.readConcept(ontologyId, name);
     return { document: stored.document, version: stored.version };
   }
 }
@@ -484,8 +579,12 @@ export class BusinessOntologyReadService {
 
 export function findConcept(layer: BusinessLayer, name: string): StoredConcept {
   const stored = layer.concepts.find((c) => c.name === name);
-  if (!stored) throw new NotFoundException(`Concept "${name}" not found in this ontology`);
+  if (!stored) throw conceptNotFound(name);
   return stored;
+}
+
+function conceptNotFound(name: string): NotFoundException {
+  return new NotFoundException(`Concept "${name}" not found in this ontology`);
 }
 
 /** The mapping document of a layer; its name is `<ontology name>_mapping`. */
@@ -516,10 +615,13 @@ export function serializeDocument(doc: unknown, format: ExportFormat): { body: s
   };
 }
 
+/** The ontology's concepts, or a map from name to type, to tell attributes from links. */
+type ConceptTypes = Parameters<typeof classifyRelationship>[1];
+
 function relationshipView(
   owner: string,
   rel: RelationshipDocument,
-  concepts: ReadonlyArray<Pick<ConceptDocument, 'name' | 'type'>>,
+  concepts: ConceptTypes,
   status?: ConceptStatus,
 ): ConceptRelationshipView {
   const rs = status?.relationships.find((r) => r.name === rel.name);
@@ -552,29 +654,25 @@ export function supertypesOf(documents: ConceptDocument[], name: string): string
   return out;
 }
 
-export function describeConcept(layer: BusinessLayer, stored: StoredConcept): ConceptDetail {
-  const docs = layer.document.concepts;
+/** What a concept's detail needs from the rest of the layer. */
+interface ConceptSurroundings {
+  /** At least the concept and its supertypes. */
+  known: ReadonlyArray<Pick<StoredConcept, 'document' | 'mapping'>>;
+  types: ConceptTypes;
+  /** The stored semantic model or an index of it; null skips the dataset and field checks. */
+  semanticModel: unknown;
+  /** Direct subtypes, in layer order. */
+  subtypes: string[];
+  /** Names of the referring concepts, sorted. */
+  referencedBy: string[];
+}
+
+/** The part of a concept's detail that needs no other concept than those playing its roles. */
+export function summarizeConcept(stored: StoredConcept, types: ConceptTypes, semanticModel: unknown): ConceptSummary {
   const doc = stored.document;
-  // Without the semantic model (not loaded) the dataset and field checks cannot run.
-  const semanticModel = layer.ontology.semanticModel ?? null;
-  const mappingOf = (n: string) => layer.mappings.find((m) => m.concept === n) ?? null;
-  const status = deriveStatus(doc, stored.mapping, semanticModel, docs);
-  const views = (doc.relationships ?? []).map((r) => relationshipView(doc.name, r, docs, status));
-  const kindOf = supertypesOf(docs, doc.name);
-  const inherited = kindOf.flatMap((owner) => {
-    const ownerDoc = docs.find((d) => d.name === owner);
-    if (!ownerDoc) return [];
-    const ownerStatus = deriveStatus(ownerDoc, mappingOf(owner), semanticModel, docs);
-    return (ownerDoc.relationships ?? []).map((r) => ({ ...relationshipView(owner, r, docs, ownerStatus), owner }));
-  });
+  const status = deriveStatus(doc, stored.mapping, semanticModel, types);
+  const views = (doc.relationships ?? []).map((r) => relationshipView(doc.name, r, types, status));
   const annotations = doc.annotations ?? {};
-  const referencedBy = [
-    ...new Set(
-      conceptReferences(layer.document, layer.mappings, doc.name)
-        .map((r) => r.concept)
-        .filter((c): c is string => typeof c === 'string'),
-    ),
-  ].sort();
   const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
   return {
     name: doc.name,
@@ -593,10 +691,6 @@ export function describeConcept(layer: BusinessLayer, stored: StoredConcept): Co
     links: views.filter((v) => v.kind === 'link'),
     flags: views.filter((v) => v.kind === 'flag'),
     rules: doc.requires ?? [],
-    kindOf,
-    subtypes: docs.filter((d) => (d.extends ?? []).includes(doc.name)).map((d) => d.name),
-    inherited,
-    referencedBy,
     hasMapping: stored.mapping !== null,
     status: status.status,
     statusReason: status.reason,
@@ -604,4 +698,54 @@ export function describeConcept(layer: BusinessLayer, stored: StoredConcept): Co
     sources: status.sources,
     updatedAt: stored.updatedAt,
   };
+}
+
+function conceptDetail(stored: StoredConcept, around: ConceptSurroundings): ConceptDetail {
+  const { hasMapping, status, statusReason, statusReasons, sources, updatedAt, ...own } = summarizeConcept(
+    stored,
+    around.types,
+    around.semanticModel,
+  );
+  const kindOf = supertypesOf(around.known.map((c) => c.document), stored.document.name);
+  const inherited = kindOf.flatMap((owner) => {
+    const from = around.known.find((c) => c.document.name === owner);
+    if (!from) return [];
+    const ownerStatus = deriveStatus(from.document, from.mapping, around.semanticModel, around.types);
+    return (from.document.relationships ?? []).map((r) => ({ ...relationshipView(owner, r, around.types, ownerStatus), owner }));
+  });
+  return {
+    ...own,
+    kindOf,
+    subtypes: around.subtypes,
+    inherited,
+    referencedBy: around.referencedBy,
+    hasMapping,
+    status,
+    statusReason,
+    statusReasons,
+    sources,
+    updatedAt,
+  };
+}
+
+/** One concept of a layer that is already loaded. To read a single concept, use `getConcept`. */
+export function describeConcept(layer: BusinessLayer, stored: StoredConcept): ConceptDetail {
+  const docs = layer.document.concepts;
+  const name = stored.document.name;
+  const mappingOf = new Map(layer.mappings.map((m) => [m.concept, m]));
+  return conceptDetail(stored, {
+    // From the documents: a layer that a write just left has no stored rows (#712).
+    known: docs.map((d) => ({ document: d, mapping: mappingOf.get(d.name) ?? null })),
+    types: docs,
+    // Without the semantic model (not loaded) the dataset and field checks cannot run.
+    semanticModel: layer.ontology.semanticModel ?? null,
+    subtypes: docs.filter((d) => (d.extends ?? []).includes(name)).map((d) => d.name),
+    referencedBy: [
+      ...new Set(
+        conceptReferences(layer.document, layer.mappings, name)
+          .map((r) => r.concept)
+          .filter((c): c is string => typeof c === 'string'),
+      ),
+    ].sort(),
+  });
 }

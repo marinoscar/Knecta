@@ -1,5 +1,9 @@
 import { HttpException, Logger, NotFoundException } from '@nestjs/common';
-import { ANN_CANDIDATES, BusinessSearchService, SEARCH_CYPHER, type ConceptRow } from './business-search.service';
+import { randomUUID } from 'crypto';
+import { fakeFindMany } from '../../../test/helpers/business-concept-reads.fake';
+import { buildCandidates, rankBusinessSearch, type NestedConceptRow as ConceptRow } from '../../../test/helpers/whole-layer-search';
+import { ANN_CANDIDATES, BusinessSearchService, MIN_VECTOR_SCORE, SEARCH_CYPHER, SEARCH_PAGE_SIZE } from './business-search.service';
+import { candidateId } from './business-search-ranking';
 import { businessSearchQuerySchema, type BusinessSearchQuery } from './dto/business-search.dto';
 
 const ONTOLOGY_ID = '22222222-2222-2222-2222-222222222222';
@@ -153,6 +157,19 @@ const GRAPH: FakeGraph = {
   ],
 };
 
+/** The nested fixture rows as the flat tables hold them, with ids in no useful order. */
+const TABLES = new WeakMap<ConceptRow[], { concepts: any[]; relationships: any[] }>();
+function tablesOf(rows: ConceptRow[]) {
+  let tables = TABLES.get(rows);
+  if (!tables) {
+    const concepts = rows.map(({ relationships: _r, ...c }) => ({ id: randomUUID(), ontologyId: ONTOLOGY_ID, ...c }));
+    const relationships = rows.flatMap((c, i) => c.relationships.map((r) => ({ id: randomUUID(), ontologyId: ONTOLOGY_ID, conceptId: concepts[i].id, ...r })));
+    tables = { concepts, relationships };
+    TABLES.set(rows, tables);
+  }
+  return tables;
+}
+
 /** Stub embeddings for the queries of the tests. */
 const QUERY_VECTORS: Record<string, number[]> = {
   'how much comes out of the ground': vec({ output: 1 }),
@@ -177,7 +194,8 @@ function setup(opts: {
     ontologyBusinessModel: {
       findUnique: jest.fn().mockResolvedValue({ requires: opts.modelRequires ?? [], projectionStale: opts.stale ?? false }),
     },
-    ontologyConcept: { findMany: jest.fn().mockResolvedValue(opts.concepts ?? CONCEPTS) },
+    ontologyConcept: { findMany: jest.fn(fakeFindMany(() => tablesOf(opts.concepts ?? CONCEPTS).concepts)) },
+    ontologyConceptRelationship: { findMany: jest.fn(fakeFindMany(() => tablesOf(opts.concepts ?? CONCEPTS).relationships)) },
   };
   const generateEmbedding = jest.fn(async (text: string) => {
     if (opts.provider === 'fail') throw new Error(`Provider rejected input "${text}"`);
@@ -483,4 +501,59 @@ describe('business search at scale (BO.8, epic 4.9)', () => {
     expect(res.results[0]).toMatchObject({ key: target, matchedBy: 'name' });
     expect(res.results).toHaveLength(50);
   });
+
+  it('reads flat pages with only one page of rows in each, and descriptions only where they are searched', async () => {
+    const { service, prisma } = setup({ concepts, graph, provider: 'off' });
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    await service.search(ONTOLOGY_ID, query('valve 1506', { types: 'relationship' }));
+    const calls = (table: { findMany: jest.Mock }) => table.findMany.mock.calls.map((c: any[]) => c[0]);
+    expect(calls(prisma.ontologyConcept)).toHaveLength(Math.ceil((N + 1) / SEARCH_PAGE_SIZE));
+    expect(calls(prisma.ontologyConceptRelationship)).toHaveLength(Math.ceil((N + 1) / SEARCH_PAGE_SIZE));
+    for (const args of [...calls(prisma.ontologyConcept), ...calls(prisma.ontologyConceptRelationship)]) {
+      expect(args).toMatchObject({ where: { ontologyId: ONTOLOGY_ID }, take: SEARCH_PAGE_SIZE, orderBy: { id: 'asc' } });
+      expect(args.include).toBeUndefined();
+      for (const v of Object.values(args.select)) expect(v).toBe(true);
+    }
+    expect(calls(prisma.ontologyConcept)[0].select).toEqual({ id: true, name: true, type: true, displayName: true });
+  });
+
+  it('gives the results of the whole-layer ranking, by words and by meaning (#713)', async () => {
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const modelRequires = ['Valve1506.size > 0', 'Lease.area > 0'];
+    const near = targetVector.map((x, i) => x + graph.relationships[7].embedding![i]);
+    const everyType = 'concept,relationship,kpi,rule';
+    const small = [everyType, 'concept', 'relationship', 'kpi', 'rule', 'relationship,kpi'];
+    const cases: Array<{ rows: ConceptRow[]; nodes: FakeGraph; embed?: (t: string) => number[]; types: string[]; queries: string[]; limits: number[] }> = [
+      { rows: CONCEPTS, nodes: GRAPH, types: small, queries: ['how much comes out of the ground', 'which well produces product', 'borehole depth', 'throughput'], limits: [1, 3, 20] },
+      // More than one page, with words and meaning pointing at different candidates.
+      { rows: concepts, nodes: graph, embed: () => near, types: [everyType], queries: ['valve 1506', 'size of tank'], limits: [1, 20] },
+    ];
+    for (const { rows, nodes, embed, types, queries, limits } of cases) {
+      const metrics = nodes.metricNodes.map((m) => ({ name: m.key, description: m.description, synonyms: m.synonyms, concepts: m.concepts }));
+      for (const [t, q, limit, provider] of combinations(types, queries, limits, ['on', 'off'] as const)) {
+        const { service, neo } = setup({ concepts: rows, graph: nodes, embed, provider, modelRequires });
+        const parsed = query(q, { types: t, limit: String(limit) });
+        const res = await service.search(ONTOLOGY_ID, parsed);
+        // The vector hits the service was given, read back from the same graph.
+        const hits = res.mode === 'lexical' ? [] : await vectorHits(neo, parsed, embed ? embed(q) : (QUERY_VECTORS[q] ?? vec({ people: 1 })));
+        expect(res.results).toEqual(rankBusinessSearch(q, buildCandidates(new Set(parsed.types), rows, modelRequires, metrics), hits, limit));
+      }
+    }
+  });
+
+  function combinations<A, B, C, D>(as: A[], bs: B[], cs: C[], ds: readonly D[]): Array<[A, B, C, D]> {
+    return as.flatMap((a) => bs.flatMap((b) => cs.flatMap((c) => ds.map((d): [A, B, C, D] => [a, b, c, d]))));
+  }
+
+  async function vectorHits(neo: ReturnType<typeof fakeNeo>, parsed: BusinessSearchQuery, embedding: number[]) {
+    const params = { ontologyId: ONTOLOGY_ID, embedding, minScore: MIN_VECTOR_SCORE, topK: { toNumber: () => Math.max(parsed.limit * 2, 20) } };
+    const cypher = { concept: SEARCH_CYPHER.conceptsExact, relationship: SEARCH_CYPHER.relationshipsExact, kpi: SEARCH_CYPHER.metricVectors };
+    const out: Array<{ id: string; score: number }> = [];
+    for (const type of ['concept', 'relationship', 'kpi'] as const) {
+      if (!parsed.types.includes(type)) continue;
+      const records = (await neo.neoGraph.readTransaction((tx) => tx.run(cypher[type], params))) as { records: Array<{ get: (k: string) => any }> };
+      out.push(...records.records.map((rec) => ({ id: candidateId(type, rec.get('key')), score: rec.get('score') })));
+    }
+    return out;
+  }
 });

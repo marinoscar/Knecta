@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
+import { installConceptReads } from './business-concept-reads.fake';
 
 /**
  * In-memory stand-in for the four business layer tables on the shared Prisma
@@ -146,6 +147,7 @@ export function installBusinessStore(prismaMock: any): BusinessStore {
     const data = rows.map((r: any) => ({ ...r, ...extra, ontologyId, createdByUserId: userId, updatedByUserId: userId }));
     return (await delegate.createMany({ data })).count;
   });
+  installConceptReads(prismaMock, store);
   prismaMock.$transaction.mockImplementation(async (arg: any) => (typeof arg === 'function' ? arg(prismaMock) : Promise.all(arg)));
   prismaMock.auditEvent.create.mockResolvedValue({});
   return store;
