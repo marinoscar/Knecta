@@ -6,7 +6,7 @@ import type { CannotAnswerArtifact } from '../types';
 import type { StatementRoute } from './source-routing';
 import type { SqlFailure } from '../../diagnostics/sql-error-log';
 import { sentDatasetsOf } from '../../../semantic-models/sources/dataset-statement-discovery';
-import { isDatasetStatementRefused } from '../../../semantic-models/sources/dataset-statement';
+import { isDatasetStatementRefused, QUERY_DATASET_FAILS } from '../../../semantic-models/sources/dataset-statement';
 import { datasetQueryRefusal } from './dataset-queries';
 
 /** Rows a step's full query may return; the warehouse sends at most one more. */
@@ -71,7 +71,9 @@ export type ValidatedQueryOutcome =
       refused?: true;
       /**
        * Stopped by `route`, or by a query dataset the statement names that
-       * cannot be read (#674): the last statement was not sent, and why.
+       * cannot be read (#674): the last statement was not sent, and why. Also
+       * when the database refused the query of a dataset: the statement was
+       * sent, and no repair of it can help.
        */
       notRouted?: CannotAnswerArtifact;
       /** As on a success, when the statement that failed was sent with dataset queries in front. */
@@ -368,8 +370,16 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
     report({ ok: true, rowCount: data.rowCount, truncated: data.truncated === true, durationMs: metrics.executeMs, ...sent });
     return { ok: true, sql, result: data, repaired, metrics, ...sent, ...(conformanceRepair ? { conformanceRepair } : {}) };
   } catch (err) {
-    // The stored query of a dataset stopped passing its rules after the dry run: the statement never left
-    if (isDatasetStatementRefused(err)) return stopAt(datasetQueryRefusal(err));
+    if (isDatasetStatementRefused(err)) {
+      const stopped = datasetQueryRefusal(err);
+      // The database refused the query of a dataset: the statement was sent, and its record says so, without the database's message
+      if (err.code === QUERY_DATASET_FAILS) {
+        metrics.executeMs = Date.now() - started;
+        report({ ok: false, rowCount: null, truncated: false, durationMs: metrics.executeMs, error: stopped.detail ?? stopped.reason, queryDatasets: [...err.datasets] });
+      }
+      // Else the stored query of a dataset stopped passing its rules after the dry run: the statement never left
+      return stopAt(stopped);
+    }
     const sent = datasetsOf(err);
     metrics.executeMs = Date.now() - started;
     report({ ok: false, rowCount: null, truncated: false, durationMs: metrics.executeMs, error: messageOf(err), ...sent });

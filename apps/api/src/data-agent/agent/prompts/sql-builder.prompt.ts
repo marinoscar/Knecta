@@ -168,7 +168,7 @@ export function buildSqlBuilderPrompt(
 
   // Build dataset schema section with full YAML from semantic model
   const schemaSection = joinPlan.relevantDatasets
-    .map((ds) => `### ${ds.name}${bridgeNames.has(ds.name) ? ' (bridge table)' : ''}\n${datasetSourceLine(ds)}\n${ds.description}\n\n\`\`\`yaml\n${ds.yaml}\n\`\`\``)
+    .map((ds) => `### ${ds.name}${bridgeNames.has(ds.name) ? ' (bridge table)' : ''}\n${datasetSourceLine(ds, databaseType)}\n${ds.description}\n\n\`\`\`yaml\n${ds.yaml}\n\`\`\``)
     .join('\n\n');
 
   // Join paths section (older join plans only; version 2 lists joins per step)

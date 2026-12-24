@@ -9,7 +9,7 @@
  * the check that a statement names the dataset instead of the tables its
  * query reads. Names and codes only: never the text of a query.
  */
-import type { DatasetStatementRefusedError } from '../../../semantic-models/sources/dataset-statement';
+import { datasetRelationName, QUERY_DATASET_FAILS, type DatasetStatementRefusedError } from '../../../semantic-models/sources/dataset-statement';
 import { sourceNames } from '../../../semantic-models/sources/dataset-source';
 import type { CannotAnswerArtifact } from '../types';
 import { DATASET_QUERY_REFUSED, refusal } from './source-routing';
@@ -36,10 +36,16 @@ export function queryDatasetFields(d: QueryDatasetFields | null | undefined): Qu
 
 export const isQueryDatasetRecord = (d: QueryDatasetFields | null | undefined): boolean => d?.sourceKind === 'query';
 
-/** The name a statement writes for a dataset record: as grounding gave it, else the dataset name, quoted unless it is a plain identifier. */
-export function relationNameOf(d: QueryDatasetFields & { name: string }): string {
-  if (d.relation) return d.relation;
-  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(d.name) ? d.name : `"${d.name.replace(/"/g, '""')}"`;
+/**
+ * The name a statement writes for a dataset record: exactly the name of the
+ * CTE that code puts in front of the statement on that engine
+ * (`datasetRelationName`: bare for a plain identifier, quoted the way the
+ * engine quotes for any other name and for a reserved word). `databaseType`
+ * is the engine the statement runs on; without it the name is written as
+ * PostgreSQL takes it.
+ */
+export function relationNameOf(d: QueryDatasetFields & { name: string }, databaseType?: string | null): string {
+  return d.relation || datasetRelationName(d.name, databaseType);
 }
 
 /**
@@ -48,20 +54,30 @@ export function relationNameOf(d: QueryDatasetFields & { name: string }): string
  * show: the line gives the relation name and says that it is the only way to
  * read it.
  */
-export function datasetSourceLine(d: QueryDatasetFields & { name: string; source: string }): string {
+export function datasetSourceLine(d: QueryDatasetFields & { name: string; source: string }, databaseType?: string | null): string {
   if (!isQueryDatasetRecord(d)) return `Source: \`${d.source}\``;
-  return `Relation: \`${relationNameOf(d)}\` (read it by exactly this name after FROM or JOIN, with no schema in front; never declare a CTE with this name)`;
+  return `Relation: \`${relationNameOf(d, databaseType)}\` (read it by exactly this name after FROM or JOIN, with no schema in front; never declare a CTE with this name)`;
 }
 
 /** What stands in brackets after a dataset name where a prompt shows `name (source)`. */
-export function datasetSourceLabel(d: QueryDatasetFields & { name: string; source: string }): string {
-  return isQueryDatasetRecord(d) ? `relation ${relationNameOf(d)}` : d.source;
+export function datasetSourceLabel(d: QueryDatasetFields & { name: string; source: string }, databaseType?: string | null): string {
+  return isQueryDatasetRecord(d) ? `relation ${relationNameOf(d, databaseType)}` : d.source;
 }
 
-/** The refusal of an answer whose statement names a query dataset that cannot be read. Nothing was sent. */
+/**
+ * The refusal of an answer whose statement names a query dataset that cannot
+ * be read: nothing was sent. With `QUERY_DATASET_FAILS` the statement was
+ * sent and the database refused the query of the dataset; the reason is the
+ * same, because in both cases the dataset has to be corrected in the semantic
+ * model and no other SQL of the answer can help.
+ */
 export function datasetQueryRefusal(error: Pick<DatasetStatementRefusedError, 'message' | 'code' | 'datasets'>): CannotAnswerArtifact {
+  const outcome =
+    error.code === QUERY_DATASET_FAILS
+      ? 'The question was not answered: the mistake is in the query of the dataset, not in the SQL of this answer. Correct the query of the dataset in the semantic model.'
+      : 'The question was not answered, and no query was sent to the database. Check the dataset in the semantic model.';
   return {
-    ...refusal(DATASET_QUERY_REFUSED, `${error.message} The question was not answered, and no query was sent to the database. Check the dataset in the semantic model.`),
+    ...refusal(DATASET_QUERY_REFUSED, `${error.message} ${outcome}`),
     missingDatasets: [...error.datasets],
   };
 }
@@ -74,6 +90,11 @@ const unquote = (s: string) => s.trim().replace(/^["`\[]|["`\]]$/g, '');
  * query dataset: the statement inlines the dataset instead of naming it. A
  * table that a table dataset also has is that dataset, and is not listed.
  * Returns, per such table, the query datasets that read it.
+ *
+ * A table written without its schema is found too, when the queries read
+ * exactly one table of that name: the engine then resolves the bare name to
+ * that table whenever its schema is the default one. With two tables of that
+ * name in different schemas nothing says which is meant, and none is listed.
  */
 export function inlinedQueryTables(
   tables: ReadonlyArray<{ name: string; schema: string | null }>,
@@ -83,11 +104,24 @@ export function inlinedQueryTables(
   const queries = datasets.filter((d) => isQueryDatasetRecord(d) && (d.sourceTables?.length ?? 0) > 0);
   if (queries.length === 0) return [];
   const found = new Map<string, Set<string>>();
+  /** `schema.table` of every table the queries read, by table name. */
+  const schemasOf = (name: string): string[] => [
+    ...new Set(
+      queries.flatMap((d) => d.sourceTables!.map((text) => (sourceNames(text) ?? []).map(lower)).filter((parts) => parts.length >= 2 && parts[parts.length - 1] === name).map((parts) => parts[parts.length - 2])),
+    ),
+  ];
   for (const t of tables) {
-    if (!t.schema || datasetOf(t) !== null) continue;
+    if (datasetOf(t) !== null) continue;
     const name = lower(unquote(t.name));
-    // The analysis gives `database.schema` as the schema of a three-part name: the last part is the schema
-    const schema = lower(sourceNames(t.schema)?.at(-1) ?? unquote(t.schema));
+    let schema: string;
+    if (t.schema) {
+      // The analysis gives `database.schema` as the schema of a three-part name: the last part is the schema
+      schema = lower(sourceNames(t.schema)?.at(-1) ?? unquote(t.schema));
+    } else {
+      const schemas = schemasOf(name);
+      if (schemas.length !== 1) continue;
+      schema = schemas[0];
+    }
     const readers = queries.filter((d) =>
       d.sourceTables!.some((text) => {
         const parts = (sourceNames(text) ?? []).map(lower);

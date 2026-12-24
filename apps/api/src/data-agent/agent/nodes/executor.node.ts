@@ -227,7 +227,7 @@ export function createExecutorNode(
     // Build schema reference string from joinPlan YAML for repair/python prompts
     const joinPlan = state.joinPlan;
     const datasetSchemas = joinPlan?.relevantDatasets
-      .map((ds) => `### ${ds.name} (${datasetSourceLabel(ds)})\n\`\`\`yaml\n${ds.yaml}\n\`\`\``)
+      .map((ds) => `### ${ds.name} (${datasetSourceLabel(ds, state.databaseType)})\n\`\`\`yaml\n${ds.yaml}\n\`\`\``)
       .join('\n\n') || '';
 
     // DIAG2.2: classified and stored without the text

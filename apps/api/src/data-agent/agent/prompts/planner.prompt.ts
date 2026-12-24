@@ -51,7 +51,7 @@ export function buildPlannerPrompt(
   if (relevantDatasetDetails && relevantDatasetDetails.length > 0) {
     datasetsSection = 'Available datasets and their schemas (from semantic model):\n\n' +
       relevantDatasetDetails
-        .map((ds) => `### ${ds.name}\n${datasetSourceLine(ds)}\n${ds.description}\n\n\`\`\`yaml\n${ds.yaml}\n\`\`\``)
+        .map((ds) => `### ${ds.name}\n${datasetSourceLine(ds, databaseType)}\n${ds.description}\n\n\`\`\`yaml\n${ds.yaml}\n\`\`\``)
         .join('\n\n');
   } else if (relevantDatasets.length > 0) {
     datasetsSection = `Datasets found via semantic search: ${relevantDatasets.join(', ')}`;

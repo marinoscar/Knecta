@@ -455,7 +455,7 @@ export function buildSecondRoute(input: SecondRouteInput): CorroborationBuild<Se
 
   const dataset = input.datasets.find((d) => lower(d.name) === lower(route.other.datasets[0]));
   // A query dataset (#674) is read by its own name: its query is put in front when the statement is sent
-  const relation = dataset && isQueryRef(dataset) ? relationNameOf(dataset) : dataset?.source ? tableRefOfSource(dataset.source, input.dialect) : null;
+  const relation = dataset && isQueryRef(dataset) ? relationNameOf(dataset, input.dialect) : dataset?.source ? tableRefOfSource(dataset.source, input.dialect) : null;
   if (!dataset || !relation) return notApplicable(`the dataset of ${route.other.name} is not in the context pack`);
   const sql = `SELECT ${route.other.expression} AS corroborate_second_route FROM ${relation}`;
   return {

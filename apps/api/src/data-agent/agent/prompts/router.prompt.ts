@@ -80,7 +80,7 @@ export function buildRouterPrompt(input: RouterPromptInput): string {
   let datasetsSection =
     input.datasets.length > 0
       ? input.datasets
-          .map((ds) => `### ${ds.name}\n${datasetSourceLine(ds)}\n${ds.description}\n\n\`\`\`yaml\n${ds.yaml}\n\`\`\``)
+          .map((ds) => `### ${ds.name}\n${datasetSourceLine(ds, input.databaseType)}\n${ds.description}\n\n\`\`\`yaml\n${ds.yaml}\n\`\`\``)
           .join('\n\n')
       : 'No datasets matched the question.';
   if (input.otherDatasetNames.length > 0) {
