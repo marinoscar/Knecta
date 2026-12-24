@@ -37,18 +37,18 @@ const STEP_CONSEQUENCE: Record<OntologyBuildStepKey, string> = {
 };
 
 const ERROR_SENTENCE: Record<string, string> = {
-  graph_out_of_memory: 'The graph database ran out of memory: ask your administrator to give it more memory, then rebuild.',
-  graph_unavailable: 'The graph database did not answer: check that it is running, then rebuild.',
-  embedding_failed: 'The embedding service did not answer as expected: check its key and limits, then rebuild.',
-  timeout: 'This step took too long and was stopped: rebuild to try again.',
-  invalid_model: 'The semantic model has a problem: check the semantic model, then rebuild.',
-  interrupted: 'The server restarted during the build: rebuild to run it again.',
-  internal: 'Something went wrong on the server: rebuild, and tell your administrator if it happens again.',
+  graph_out_of_memory: 'The graph database ran out of memory: ask your administrator to give it more memory, then try again.',
+  graph_unavailable: 'The graph database did not answer: check that it is running, then try again.',
+  embedding_failed: 'The embedding service did not answer as expected: check its key and limits, then try again.',
+  timeout: 'This step took too long and was stopped: try again.',
+  invalid_model: 'The semantic model has a problem: check the semantic model, then try again.',
+  interrupted: 'The server restarted during the build: try again to finish it.',
+  internal: 'Something went wrong on the server: try again, and tell your administrator if it happens again.',
   no_embedding_provider: 'No embedding provider is set up: ask your administrator to add one, then rebuild.',
   no_datasets: 'The semantic model has no tables: add some to it, then rebuild.',
 };
 
-const GENERAL_ERROR = 'This step did not finish: rebuild, and tell your administrator if it happens again.';
+const GENERAL_ERROR = 'This step did not finish: try again, and tell your administrator if it happens again.';
 
 /** One sentence with a next action. An unknown code gets a general sentence, never the code. */
 export function errorText(code: string | null | undefined): string {
@@ -96,10 +96,23 @@ export function isOntologyBuilding(ontology: Pick<Ontology, 'status' | 'build'>)
   return ontology.status === 'creating' || isBuildRunning(ontology.build);
 }
 
-/** The status to show: the ontology's own, or what its build adds to it ("Rebuilding", "Partial"). */
+const RUNNING_STATUS: Record<OntologyBuild['kind'], string> = { create: 'creating', rebuild: 'rebuilding', retry: 'retrying' };
+
+/** The Rebuild button: what runs, or what was just asked for (`starting`) while the API has not answered. */
+export function rebuildLabel(build: OntologyBuild | null | undefined, starting: 'rebuild' | 'retry' | null): string {
+  const kind = isBuildRunning(build) ? build.kind : starting;
+  if (kind === null) return 'Rebuild';
+  return kind === 'retry' ? 'Retrying…' : 'Rebuilding…';
+}
+
+/** A rebuild or a retry ended well. */
+export const buildDoneText = (build: Pick<OntologyBuild, 'kind'> | null | undefined): string =>
+  build?.kind === 'retry' ? 'The build is complete' : 'Ontology rebuilt';
+
+/** The status to show: the ontology's own, or what its build adds to it ("Rebuilding", "Retrying", "Partial"). */
 export function ontologyDisplayStatus(ontology: Pick<Ontology, 'status' | 'build'>): string {
   const { status, build } = ontology;
-  if (isBuildRunning(build)) return build.kind === 'create' ? 'creating' : 'rebuilding';
+  if (isBuildRunning(build)) return RUNNING_STATUS[build.kind];
   return status === 'ready' && build?.status === 'partial' ? 'partial' : status;
 }
 
@@ -140,10 +153,16 @@ function missingText(build: OntologyBuild): string {
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+const RUNNING_TITLE: Record<OntologyBuild['kind'], string> = {
+  create: 'Building the ontology',
+  rebuild: 'Rebuilding from the semantic model',
+  retry: 'Trying the build again',
+};
+
 export function cardTitle(build: OntologyBuild): string {
   if (build.status === 'failed') return `The build stopped at step ${currentStepNumber(build)}`;
   if (build.status === 'partial') return `Ready, but ${missingText(build)}`;
-  return build.kind === 'rebuild' ? 'Rebuilding from the semantic model' : 'Building the ontology';
+  return RUNNING_TITLE[build.kind];
 }
 
 /** The sentence under the title of a build that failed or lost a part. */
@@ -170,8 +189,48 @@ export function listLine(build: OntologyBuild): string | null {
 }
 
 /** Under the steps while a build runs. `opensWhenDone`: the page shows nothing else until it ends. */
-export function footerText(opensWhenDone: boolean): string {
-  return opensWhenDone
-    ? 'You can leave this page: the build continues. The graph, glossary and Data Agent open when all five steps are done.'
-    : 'You can leave this page: the build continues. Chats and preferences are kept. Questions asked while it rebuilds may fail.';
+export function footerText(kind: OntologyBuild['kind'], opensWhenDone: boolean): string {
+  const rest = [
+    'You can leave this page: the build continues.',
+    kind === 'rebuild' && 'Chats and preferences are kept. Questions asked while it rebuilds may fail.',
+    opensWhenDone && `The graph, glossary and Data Agent open ${kind === 'rebuild' ? 'again ' : ''}when all five steps are done.`,
+    // A retry of steps 2 to 5 leaves the ontology ready.
+    kind === 'retry' && !opensWhenDone && 'You can use the ontology and ask questions meanwhile.',
+  ];
+  return rest.filter(Boolean).join(' ');
+}
+
+/** The step a retry starts from, counted from 1; null when no step failed. */
+export function retryStepNumber(build: OntologyBuild | null | undefined): number | null {
+  if (!build || isBuildRunning(build)) return null;
+  const index = build.steps.findIndex((s) => s.state === 'failed');
+  return index >= 0 ? index + 1 : null;
+}
+
+/** What the end of a rebuild reported; null when nothing needs attention. Any part of the report can be absent. */
+export function rebuildReport(build: OntologyBuild | null | undefined): { disabledQueries: number; conceptGaps: string[] } | null {
+  if (!build || isBuildRunning(build)) return null;
+  const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+  const disabledQueries = list(build.report?.verifiedQueries?.disabled).length;
+  const conceptGaps = list(build.report?.concepts?.gaps).filter((n): n is string => typeof n === 'string');
+  return disabledQueries > 0 || conceptGaps.length > 0 ? { disabledQueries, conceptGaps } : null;
+}
+
+export const disabledQueriesText = (n: number): string =>
+  `${formatCount(n)} verified ${n === 1 ? 'query no longer runs and was' : 'queries no longer run and were'} disabled.`;
+
+/** "Business concepts point to a table or field that the semantic model no longer has: Order, Invoice, Store and 2 more." */
+export function conceptGapsText(names: string[]): string {
+  const shown = names.slice(0, 3);
+  const more = names.length - shown.length;
+  const list = more > 0 ? `${shown.join(', ')} and ${formatCount(more)} more` : shown.join(', ').replace(/, ([^,]*)$/, ' and $1');
+  return `${names.length === 1 ? 'A business concept points' : 'Business concepts point'} to a table or field that the semantic model no longer has: ${list}.`;
+}
+
+/** Why a rebuild or a retry did not start. `conflict`: the page is out of date and should ask the API again. */
+export function buildStartError(err: unknown): { message: string; conflict: boolean } {
+  const { code, status } = (err ?? {}) as { code?: unknown; status?: unknown };
+  if (code === 'NOTHING_TO_RETRY') return { message: 'Nothing is left to retry: no step of the last build failed.', conflict: true };
+  if (code === 'ONTOLOGY_BUILDING' || status === 409) return { message: 'A build of this ontology is already running.', conflict: true };
+  return { message: err instanceof Error && err.message ? err.message : 'The build could not be started', conflict: false };
 }

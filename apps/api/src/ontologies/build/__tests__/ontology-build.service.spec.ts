@@ -26,7 +26,7 @@ describe('OntologyBuildService', () => {
   afterEach(() => jest.restoreAllMocks());
 
   it('start replaces the row of the previous build', async () => {
-    await service.start('ont-1', 'create', 'user-1');
+    await service.start('ont-1', 'user-1');
     const data = {
       kind: 'create',
       status: 'running',
@@ -44,25 +44,14 @@ describe('OntologyBuildService', () => {
     expect(table.findUnique).not.toHaveBeenCalled();
   });
 
-  it('start of a retry keeps the steps that are done', async () => {
-    const steps = initialSteps();
-    Object.assign(steps[0], { state: 'done', done: 9, total: 9 });
-    Object.assign(steps[1], { state: 'failed', errorCode: 'embedding_failed' });
-    table.findUnique.mockResolvedValue({ steps });
-    const recorder = await service.start('ont-1', 'retry', undefined);
-    expect(recorder.snapshot().steps.map((s) => s.state)).toEqual(['done', 'waiting', 'waiting', 'waiting', 'waiting']);
-    expect(table.upsert.mock.calls[0][0].update.startedByUserId).toBeNull();
-  });
-
   it('a database that is down fails nothing, and only the error class is logged', async () => {
     const down = new TypeError('Descripción secreta');
     table.upsert.mockRejectedValue(down);
-    table.findUnique.mockRejectedValue(down);
-    const recorder = await service.start('ont-1', 'retry', 'user-1');
+    const recorder = await service.start('ont-1', 'user-1');
     await recorder.stepStarted('load_graph', 1);
     await recorder.stepEnded('load_graph', 'done');
     const logged = JSON.stringify([...warn.mock.calls, ...error.mock.calls]);
-    expect(warn).toHaveBeenCalledTimes(4);
+    expect(warn).toHaveBeenCalledTimes(3);
     expect(logged).toContain('TypeError');
     expect(logged).not.toContain('secreta');
   });
@@ -87,7 +76,7 @@ describe('OntologyBuildService', () => {
     });
 
     it('leaves the builds of this process alone, until they end', async () => {
-      const recorder = await service.start('a', 'rebuild', 'user-1');
+      const recorder = await service.start('a', 'user-1');
       table.findMany.mockResolvedValue([row('a', 'creating'), row('b', 'creating')]);
       await service.sweepInterrupted(new Set(['b']));
       expect(table.updateMany).not.toHaveBeenCalled();

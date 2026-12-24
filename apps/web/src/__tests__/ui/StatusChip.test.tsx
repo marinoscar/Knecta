@@ -17,6 +17,7 @@ describe('StatusChip', () => {
     ['failed', 'MuiChip-colorError'],
     ['partial', 'MuiChip-colorWarning'],
     ['rebuilding', 'MuiChip-colorInfo'],
+    ['retrying', 'MuiChip-colorInfo'],
     ['importing', 'MuiChip-colorInfo'],
     ['active', 'MuiChip-colorSuccess'],
     ['expired', 'MuiChip-colorDefault'],

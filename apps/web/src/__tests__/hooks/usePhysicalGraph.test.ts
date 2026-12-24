@@ -85,18 +85,6 @@ describe('usePhysicalGraph', () => {
     expect(api.getOntologyGraphDataset).toHaveBeenCalledTimes(2);
   });
 
-  it('loads everything again after a rebuild and forgets what was chosen', async () => {
-    const hook = render(options({ physical: true, reloadKey: '1' }));
-    await waitFor(() => expect(hook.result.current.graph).not.toBeNull());
-    act(() => hook.result.current.setSelectedId('neo-d-orders'));
-    hook.rerender(options({ physical: true, reloadKey: '2' }));
-    expect(hook.result.current.graph).toBeNull();
-    expect(hook.result.current.selectedId).toBeNull();
-    await waitFor(() => expect(hook.result.current.graph).not.toBeNull());
-    expect(api.getOntologyGraphOverview).toHaveBeenCalledTimes(2);
-    expect(api.getOntologyGraph).toHaveBeenCalledTimes(2);
-  });
-
   it('drops the late answer of another ontology', async () => {
     const first = deferred<ReturnType<typeof overviewOf>>();
     api.getOntologyGraphOverview.mockImplementation((id: string) => (id === 'o1' ? first.promise : Promise.resolve(overviewOf(small, 'o2'))));

@@ -6,6 +6,7 @@ import { server } from '../mocks/server';
 import { render } from '../utils/test-utils';
 import OntologyDetailPage from '../../pages/OntologyDetailPage';
 import { ConfirmProvider } from '../../ui';
+import { ontologyBuild } from '../helpers/ontologyBuild';
 import { cyInstances, lastCy } from '../helpers/cytoscapeMock';
 
 let mockCanWrite = true;
@@ -53,18 +54,20 @@ const rebuilt = {
   updatedAt: '2026-02-10T00:00:00Z',
 };
 
+const rebuilding = { ...rebuilt, status: 'creating', build: ontologyBuild({ kind: 'rebuild' }) };
+
 describe('OntologyDetailPage — Rebuild', () => {
   beforeEach(() => {
     mockCanWrite = true;
   });
 
-  it('asks for confirmation, rebuilds and shows the new counts', async () => {
+  it('asks for confirmation, then shows the progress card at once', async () => {
     const user = userEvent.setup();
     let calls = 0;
     server.use(
       http.post('*/api/ontologies/:id/rebuild', () => {
         calls += 1;
-        return HttpResponse.json({ data: rebuilt });
+        return HttpResponse.json({ data: rebuilding }, { status: 202 });
       }),
     );
 
@@ -76,9 +79,9 @@ describe('OntologyDetailPage — Rebuild', () => {
     expect(within(dialog).getByText(/Chats and preferences are kept/i)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: /^rebuild$/i }));
 
-    expect(await screen.findByText('Ontology graph rebuilt')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Rebuilding from the semantic model' })).toBeInTheDocument();
     expect(calls).toBe(1);
-    expect(screen.getByText('Nodes: 40')).toBeInTheDocument();
+    expect(screen.queryByText('Ontology graph rebuilt')).not.toBeInTheDocument();
   });
 
   it('does nothing when the confirmation is cancelled', async () => {
@@ -202,24 +205,6 @@ describe('OntologyDetailPage — Verified queries (DA2.15)', () => {
     await user.click(await screen.findByRole('tab', { name: /verified queries/i }));
     expect((await screen.findAllByText('Revenue by region')).length).toBeGreaterThan(0);
     expect(screen.queryByLabelText('Show Fields')).not.toBeInTheDocument();
-  });
-
-  it('reports verified queries a rebuild disabled', async () => {
-    const user = userEvent.setup();
-    server.use(
-      http.post('*/api/ontologies/:id/rebuild', () =>
-        HttpResponse.json({
-          data: {
-            ...rebuilt,
-            verifiedQueries: { checked: 3, disabled: [{ id: 'vq-2', question: 'Orders by channel', error: 'column gone' }] },
-          },
-        }),
-      ),
-    );
-    renderPage();
-    await user.click(await screen.findByRole('button', { name: /^rebuild$/i }));
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /^rebuild$/i }));
-    expect(await screen.findByText(/1 verified query no longer runs and was disabled/i)).toBeInTheDocument();
   });
 });
 

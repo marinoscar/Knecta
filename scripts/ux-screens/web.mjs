@@ -796,14 +796,18 @@ const BUILDS = {
   rebuilding: ontologyBuild({ kind: 'rebuild', percent: 84, stepIndex: 5 }, [['done', 152, 152], ['done', 151, 151], ['done', 160, 160], ['done', 160, 160], ['running', 192, 320]]),
   partial: ontologyBuild({ status: 'partial', percent: 45, stepIndex: 4 }, [['done', 2140, 2140], ['done', 2139, 2139], ['done', 2139, 2139], ['failed', 900, 2139, 'graph_out_of_memory']]),
   failed: ontologyBuild({ status: 'failed', percent: 5, stepIndex: 1 }, [['failed', 16000, 42001, 'graph_out_of_memory']]),
+  // Retry from step 4 (#696): the ontology stays ready.
+  retrying: ontologyBuild({ kind: 'retry', percent: 52, stepIndex: 4 }, [['done', 2140, 2140], ['done', 2139, 2139], ['done', 2139, 2139], ['running', 1000, 2139]]),
+  // A rebuild (#696) that disabled verified queries and found concepts without their table or field.
+  rebuilt: ontologyBuild({ kind: 'rebuild', status: 'completed', percent: 100, stepIndex: 5, report: { verifiedQueries: { checked: 14, disabled: ['vq-1', 'vq-2'] }, concepts: { checked: 160, gaps: ['Sales territory'] } } }, BUILD_STEPS.map(() => ['done', 152, 152])),
   // Ended well, with no embedding provider: steps 2 and 5 skipped.
   noSearch: ontologyBuild({ status: 'completed', percent: 100, stepIndex: 5 }, [['done', 152, 152], ['skipped', 0, 0, 'no_embedding_provider'], ['done', 160, 160], ['done', 160, 160], ['skipped', 0, 0, 'no_embedding_provider']]),
 };
 const buildOntology = (over) => ({ ...ontologies[0], createdAt: ago(80), ...over });
-// The two whose pages show a graph are about sales, as the mocked graph is.
+// The two whose pages show a graph are about sales, as the mocked graph is. A rebuild makes the ontology `creating` (#696).
 const BUILD_ONTOLOGIES = [
   buildOntology({ id: 'o-b1', name: 'Upstream operations', description: 'Wells, facilities, production and maintenance', semanticModel: { name: 'Upstream operations', status: 'ready' }, status: 'creating', nodeCount: 0, relationshipCount: 0, build: BUILDS.building }),
-  buildOntology({ id: 'o-b2', name: 'Sales', description: 'Customers, orders and products', nodeCount: 152, relationshipCount: 171, build: BUILDS.rebuilding }),
+  buildOntology({ id: 'o-b2', name: 'Sales', description: 'Customers, orders and products', status: 'creating', nodeCount: 152, relationshipCount: 171, build: BUILDS.rebuilding }),
   buildOntology({ id: 'o-b3', name: 'Retail sales', description: 'Stores, products and returns', semanticModel: { name: 'Retail sales', status: 'ready' }, nodeCount: 2140, relationshipCount: 2391, build: BUILDS.partial }),
   buildOntology({ id: 'o-b4', name: 'Asset maintenance', description: 'Equipment, work orders and crews', semanticModel: { name: 'Asset maintenance', status: 'ready' }, build: null }),
   buildOntology({ id: 'o-b5', name: 'General ledger', description: 'Accounts and journal entries', semanticModel: { name: 'General ledger', status: 'ready' }, status: 'failed', nodeCount: 0, relationshipCount: 0, errorMessage: 'Graph creation failed', dataAgentEnabled: false, build: BUILDS.failed }),
@@ -815,6 +819,9 @@ const buildRespond = (id, over) => (method, path) => {
   if (/\/api\/ontologies$/.test(p)) return page(BUILD_ONTOLOGIES);
   return id && p.endsWith(`/ontologies/${id}`) ? { ...BUILD_ONTOLOGIES.find((o) => o.id === id), ...over } : undefined;
 };
+/** The benchmark suite's own ontology with a build. */
+const suiteBuildRespond = (over) => (method, path) =>
+  method === 'GET' && /\/ontologies\/o-bench$/.test(path) ? buildOntology({ id: 'o-bench', name: 'Knecta fixture', nodeCount: 213, relationshipCount: 402, ...over }) : undefined;
 const DATASETS = ['customers', 'orders', 'order_items', 'products', 'territories', 'sales_reps', 'returns'];
 const DATASET_LABELS = { customers: 'Customers', orders: 'Sales orders', order_items: 'Order line items', products: 'Product catalogue', territories: 'Sales territories', sales_reps: 'Sales representatives', returns: 'Product returns' };
 // Joins as the API returns them: a relationship name and JSON-encoded column lists.
@@ -2305,7 +2312,11 @@ const SHOTS = [
   { name: 'ontology-build-running', path: '/ontologies/o-b1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: buildRespond('o-b1') },
   { name: 'ontology-build-rebuilding', path: '/ontologies/o-b2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 2000, respond: buildRespond('o-b2') },
   { name: 'ontology-build-partial', path: '/ontologies/o-b3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 2000, respond: buildRespond('o-b3') },
-  { name: 'ontology-build-no-search', path: '/ontologies/o-b2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000, respond: buildRespond('o-b2', { build: BUILDS.noSearch }) },
+  { name: 'ontology-build-retrying', path: '/ontologies/o-b3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 2000, respond: buildRespond('o-b3', { build: BUILDS.retrying }) },
+  { name: 'ontology-build-report', path: '/ontologies/o-b2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000, respond: buildRespond('o-b2', { status: 'ready', build: BUILDS.rebuilt }) },
+  // Failed before builds were recorded: no card, so the Graph tab offers "Try again".
+  { name: 'ontology-build-failed-old', path: '/ontologies/o-b5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: buildRespond('o-b5', { build: null, errorMessage: 'Creation was interrupted by an API restart. Try the build again.' }) },
+  { name: 'ontology-build-no-search', path: '/ontologies/o-b2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000, respond: buildRespond('o-b2', { status: 'ready', build: BUILDS.noSearch }) },
   { name: 'ontology-build-failed', path: '/ontologies/o-b5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: buildRespond('o-b5') },
   // The Graph tab: Business (Explore) on a desktop; a phone opens on Browse (BO.15), so its Business shot asks for Explore.
   { name: 'ontology-detail', phoneScroll: true, path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
@@ -2539,6 +2550,9 @@ const SHOTS = [
   { name: 'benchmarks-compare', path: `/admin/settings/benchmarks/${BENCH.ids.release}/compare/${BENCH.ids.baseline}`, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'benchmarks-trial', path: BENCH_TRIAL, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'benchmarks-suite', path: '/admin/settings/benchmarks/suites/knecta-fixture', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
+  // Its ontology is being rebuilt, and a rebuild that lost a part (#696).
+  { name: 'benchmarks-suite-rebuilding', path: '/admin/settings/benchmarks/suites/knecta-fixture', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { desktop: 900, phone: 1500 }, settle: 1500, respond: suiteBuildRespond({ status: 'creating', build: BUILDS.rebuilding }) },
+  { name: 'benchmarks-suite-partial', path: '/admin/settings/benchmarks/suites/knecta-fixture', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { desktop: 900, phone: 1500 }, settle: 1500, respond: suiteBuildRespond({ build: BUILDS.partial }) },
   { name: 'login', path: '/login', viewports: ['desktop', 'phone'], modes: ['light'], signedOut: true },
   // Email and password sign-in (epic #381, issue #390, mocks 01-04 and 11). `mock` answers a request first.
   { name: 'login-password', path: '/login', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], signedOut: true, mock: PASSWORD_ON },
