@@ -2,6 +2,8 @@
 
 This is the research record behind the deep research mode of the Data Agent (epic [#333](https://github.com/marinoscar/Knecta/issues/333)). It keeps the audit, the desk research, the comparison with other products and the decisions as they were when the epic was opened. It is a record, not a specification. How the agent behaves today is in [DATA_AGENT.md](../specs/DATA_AGENT.md). The target design in this document is a proposal. Nothing in it is built. It follows the shape of [data-agent-v2.md](data-agent-v2.md) and [ontology-landscape-2026-12.md](ontology-landscape-2026-12.md).
 
+**Note (2026-12-24).** The statement above that nothing is built describes the study date. The epic has since been built: see [Results (#352)](#results-352) and [DATA_AGENT_RESEARCH.md](../specs/DATA_AGENT_RESEARCH.md).
+
 **Note (2026-12-22).** The setting `dataAgent.businessOntology.enabled` was removed in #538. The Data Agent now always grounds on business concepts. What this record says about that switch describes the state at the study date.
 
 **Note (2026-12-22, #540).** The setting `dataAgent.research.enabled` and the refusal `RESEARCH_DISABLED` were removed by owner decision. Deep research is always available; `standard` is still the default mode, and the caps and `budgetUsd` still apply. What this record says about that switch, including the defaults and conditions under "Results (#352)", is history. The mode was still unmeasured when the switch was removed: the conditions below were not met by a run.

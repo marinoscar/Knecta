@@ -2,6 +2,8 @@
 
 **Date:** 2026-12-23. **Status:** design record of epic [#618](https://github.com/marinoscar/knecta/issues/618). Nothing here is built yet. Every route in section 5 is **planned**.
 
+**Status note (2026-12-24).** Epic #618 has since been merged ([#633](https://github.com/marinoscar/knecta/pull/633)). The status line above and the text below are kept as written; how the product behaves is in [SEMANTIC-MODELS.md](../specs/SEMANTIC-MODELS.md).
+
 This is the reference for child issues [#619](https://github.com/marinoscar/knecta/issues/619) to [#626](https://github.com/marinoscar/knecta/issues/626). It is complete on its own: build from it. How the product behaves today is in [SEMANTIC-MODELS.md](../specs/SEMANTIC-MODELS.md). Where an issue or a mock differs from this document, this document wins. Section 12 lists the points decided while it was written.
 
 **Several connections.** A model reads one or more sources (connection and database), and a dataset belongs to one of them: [semantic-models-across-connections.md](semantic-models-across-connections.md), binding where the two differ. `tables/available` and `elements/from-table` take `sourceKey`, or `connectionId` and `database`; `POST elements` and `elements/check` take the same as `datasetSource` for a dataset. Every check runs on the connection of its dataset.
