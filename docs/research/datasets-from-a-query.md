@@ -517,11 +517,11 @@ Built. The detail is in [DATA_AGENT.md](../specs/DATA_AGENT.md#19-query-datasets
 **Data Agent**
 
 - Prompts show a query dataset by name and fields, with a `Relation:` line in place of `Source:`. Generated SQL names the dataset (`FROM customers c`).
-- Code puts one CTE per query dataset the statement names in front of it at the warehouse boundary, merged with the statement's own CTEs, after checking the stored query again (`sources/dataset-statement.ts`, `dataset-statement-discovery.ts`). A statement that declares a CTE with a dataset's name is refused.
+- Code puts one CTE per query dataset the statement names in front of it at the warehouse boundary, merged with the statement's own CTEs, after checking the stored query again (`sources/dataset-statement.ts`, `dataset-statement-discovery.ts`). A statement that declares a CTE with a dataset's name is refused. So is any reference to a dataset other than its plain name.
 - The stored and streamed SQL is the statement as the model wrote it, with the dataset names in `executedQueries[].queryDatasets`. A repair never changes a prepended CTE.
 - `checkAllQueryJoins` runs on the statement as written. A statement that reads the tables behind a query dataset in place of naming it is refused.
 - A relation name without a schema that equals a query dataset's name resolves to it **first**.
-- A dataset whose query cannot be read ends in `cannotAnswer` with reason `dataset_query_refused`, and nothing is sent.
+- A dataset whose query cannot be read ends in `cannotAnswer` with reason `dataset_query_refused`, and nothing is sent. The same reason ends an answer whose statement was sent and failed inside the dataset's query.
 - MCP `get_dataset_schema` returns `sourceKind` and `sourceTables`, never the text. A diagnostics bundle never holds it.
 - The schema-only control arm is untouched.
 
@@ -760,12 +760,29 @@ Where this section and an earlier point differ, this section says what was built
 
 Where section 14.2 or an earlier point differs, these points say what was built.
 
-108. **The stored SQL is the model's statement plus dataset names**, not the full statement with its CTEs as section 14.2 first said. No query text may be in an SSE event or message metadata. So a copied statement does not run on the warehouse by itself, while its entry still says `runnableOnSource: true`.
+108. **The stored SQL is the model's statement plus dataset names**, not the full statement with its CTEs as section 14.2 first said. No query text may be in an SSE event or message metadata. So a copied statement does not run on the warehouse by itself, and its entry says `runnableOnSource: false`.
 109. **Lineage names the dataset only**, not the tables its query reads beneath it.
-110. **A prompt quotes a relation name with double quotes** unless it is a plain identifier, whatever the dialect (`relationNameOf`). The CTE is quoted for the dialect and also quotes reserved words. `datasetRelationName`, which gives the dialect's form, has no caller.
-111. **The refusal of a table behind a query dataset** covers the join check and the simple tier only, with the datasets of the step or pack, and tables written with their schema. It is **not** applied to verified queries.
-112. **Refusal codes:** `DATASET_NAME_REDEFINED` and `STATEMENT_NOT_READ` are repairable; a query that no longer passes the rules, another connection, several sources and an engine without dataset queries end in `dataset_query_refused`.
+110. **One function writes the relation name in the prompt and in the CTE** (`datasetRelationName`): quoted for the dialect, reserved words too. The explainer prompt has no database type and uses the default form.
+111. **The refusal of a table behind a query dataset** covers the join check and the simple tier only, with the datasets of the step or pack. A table is flagged with its schema, and without it when the queries read exactly one table of that name. It is **not** applied to verified queries.
+112. **Refusal codes:** `DATASET_NAME_REDEFINED`, `STATEMENT_NOT_READ` and `DATASET_REFERENCE_NOT_SUPPORTED` are repairable. A query that no longer passes the rules, another connection, several sources, an engine without dataset queries and `QUERY_DATASET_FAILS` end in `dataset_query_refused`.
 113. **A graph built earlier** is read without the query but has no `sourceTables` until a rebuild.
-114. **Open follow-ups:** the Ontology Doctor's verified query dry runs do not add the CTE (#675); a query over several connections is not supported (#676); the web does not show `queryDatasets` or the new reason yet.
+114. **Open follow-ups:** the Ontology Doctor's verified query dry runs do not add the CTE (#675); a query over several connections is not supported (#676); the web words the new reason and says which query datasets a statement reads.
 115. **Not verified:** a model call, the answer benchmark, the component checks, a graph database, Snowflake and a file connection. The file connection check that section 11 gives to #674 was not done.
 
+### Found in the review of #674 (2026-12-24)
+
+Six defects were found and fixed.
+
+116. **A statement was sent bare** for `ONLY` and for bracketed joins: the database would have read a table with the dataset's name.
+117. **So was a quoted name in another letter case.**
+118. **Database errors reached the agent raw** and could quote a dataset's query.
+119. **An apostrophe in a comment hid a dataset's name** in a statement the parser could not read.
+120. **A table behind a query dataset was not flagged** when written without its schema.
+121. **Line numbers of database errors were counted in the sent text**, with the CTEs in front, not in the statement as written.
+
+The rule now fails closed: a statement that carries a dataset's name is sent only when the parser and a token scan agree that every use is a plain read. Otherwise it is refused. Database errors are reduced to a kind, a code and a place ([DATA_AGENT.md](../specs/DATA_AGENT.md#19-query-datasets)).
+
+Not changed, and open:
+
+122. **The SQL parser does not give the join check the tables of a bracketed join** (`FROM (a JOIN b ON ...)`) of table datasets. This gap existed before #674. It is to be filed.
+123. **A schema-qualified name equal to a dataset's name is sent as written.** The declared-source checks are what must stop it. This is under test.

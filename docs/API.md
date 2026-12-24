@@ -3019,7 +3019,7 @@ A verified query is a question and the SQL that answers it, approved for one ont
 
 `validate` stores the failure and disables an active query before answering 422 when the query itself is at fault: across connections, or a stored `sourceKey` that is no longer valid and none sent. Nothing is stored for any other 422. A successful `validate` keeps a sent `sourceKey` that was needed.
 
-**Query datasets (#674).** The SQL may read a dataset built from a query by the dataset name, with no schema (`FROM customers c`). The dry run adds the dataset's checked query as a CTE; the stored SQL keeps the name. A dataset whose query cannot be read fails the validation.
+**Query datasets (#674).** The SQL may read a dataset built from a query by the dataset name, with no schema (`FROM customers c`). The dry run adds the dataset's checked query as a CTE; the stored SQL keeps the name. A dataset whose query cannot be read fails the validation, and so does any reference to it other than its plain name. For a model with query datasets, a database error in `error` is reduced to a kind, the engine's code, dataset names and, when provable, a place in the SQL as written.
 
 **Validation:** the SQL must pass the read-only validator for the connection's dialect, then a dry run on the connection. `validation` is `{ ok: true, stage: "dry_run", method: "explain", skipped? }` (`skipped` when the driver cannot dry-run) or `{ ok: false, stage: "read_only" | "dry_run" | "connection", error }`.
 
@@ -3120,7 +3120,7 @@ A reviewer records what the right answer was and why the agent missed it: one re
 
 **Checks.** Only what differs from the stored review is checked, so a dataset renamed later does not block saving another field.
 
-- Corrected SQL goes through the read-only validator and the warehouse dry run, the same two calls a verified query passes on save. It is never executed in full, no row is read or stored, and no model repairs it. It may read a dataset built from a query by the dataset name; the dry run adds the dataset's query (#674), and a dataset that cannot be read gives `SQL_CHECK_FAILED`.
+- Corrected SQL goes through the read-only validator and the warehouse dry run, the same two calls a verified query passes on save. It is never executed in full, no row is read or stored, and no model repairs it. It may read a dataset built from a query by the dataset name; the dry run adds the dataset's query (#674), and a dataset that cannot be read or is referenced in a form other than its plain name gives `SQL_CHECK_FAILED`. For a model with query datasets, the `message` of a database error is reduced to a kind, the engine's code, dataset names and, when provable, a place in the SQL as written.
 - `correctedSqlCheckedAt` is when the dry run accepted the SQL. It is null without SQL, when the engine cannot dry-run the statement, and when a model with several connections cannot tell from the SQL which one it reads (it is then saved after the read-only check only).
 - With several connections the dry run is on the connection of the SQL's tables. SQL across connections gives `SQL_CROSS_SOURCE` and is not saved.
 - An unreachable warehouse gives `SQL_CHECK_FAILED`: the SQL is not saved.
@@ -3877,7 +3877,7 @@ Run the agent for a pending assistant message and stream its progress as Server-
 
 **Answers across connections (#649).** A semantic model with several connections is answered in both modes. No new event type: the join step sends `tool_start`/`tool_end`/`tool_error` named `combine_findings`, then `tool_end` (`query_database`) and `step_result` for the joined result; the per-connection part steps send no `step_result`. `metadata` adds `sourcesUsed: [{ sourceKey, label }]` and `crossSource: true` (more than one), `sourceKey` on `stepResults[]` and `executedQueries[]` (a combine entry has `kind: "combine"`, engine `duckdb`, no `sourceKey`), and `partOf`/`combine` on steps. `metadata.cannotAnswer` is `{ reason, detail, sourceKeys? }` with `reason` one of `several_connections`, `connections_not_related`, `connection_link_not_checked`, `connection_unknown`, `cross_source_metric`, `input_truncated` or `combine_failed`. The absence of these fields means one connection. Details: `docs/specs/DATA_AGENT.md`, section 18.
 
-**Query datasets (#674).** `metadata.cannotAnswer.reason` can also be `dataset_query_refused`, with `missingDatasets`: a dataset built from a query cannot be read, and no query was sent. An `executedQueries[]` entry has `queryDatasets: [name]` when its statement names such datasets; `sql` is the statement as written, without their queries. No event or metadata holds a dataset's query. Details: `docs/specs/DATA_AGENT.md`, section 19.
+**Query datasets (#674).** `metadata.cannotAnswer.reason` can also be `dataset_query_refused`, with `missingDatasets`: a dataset built from a query cannot be read. Usually no query was sent; when the dataset's query fails on the database, a statement was sent. For a model with query datasets, database errors in events and metadata are reduced to a kind, a code and a place. An `executedQueries[]` entry has `queryDatasets: [name]` when its statement names such datasets; `sql` is the statement as written, without their queries. No event or metadata holds a dataset's query. Details: `docs/specs/DATA_AGENT.md`, section 19.
 
 The full list of progress events (phases, steps, tools, LLM calls) is in `docs/specs/DATA_AGENT.md`, section 11 "Events and message metadata". The stored message, shared chats and a reload show the final content only; chunks and early results are not stored.
 
@@ -3955,7 +3955,7 @@ Revoke a share link. Sets `isActive` to false (soft revoke). Takes effect immedi
 #### GET /data-agent/share/:shareToken
 **Public endpoint** - View a publicly shared chat. No authentication required.
 
-Returns sanitized chat data with messages. Internal IDs, tool calls, token usage, and discovery internals are stripped from the message metadata. `executedQueries` (DA4.20) keeps `sql`, `kind`, `origin` and `rowCount` (plus `runnableOnSource` and, for a combine, `standaloneSql`); ids, step links, timings and errors are dropped.
+Returns sanitized chat data with messages. Internal IDs, tool calls, token usage, and discovery internals are stripped from the message metadata. `executedQueries` (DA4.20) keeps `sql`, `kind`, `origin` and `rowCount` (plus `runnableOnSource`, `queryDatasets` (names only) and, for a combine, `standaloneSql`); ids, step links, timings and errors are dropped.
 
 **Response (200):**
 ```json
