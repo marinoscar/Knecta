@@ -1,6 +1,6 @@
 # Datasets from a query
 
-**Date:** 2026-12-23. **Status:** design record of epic [#666](https://github.com/marinoscar/knecta/issues/666). Routes and changes are described as **planned**, unless a section says it is built. How the product behaves today is in the specs.
+**Date:** 2026-12-23. **Status:** design record of epic [#666](https://github.com/marinoscar/knecta/issues/666). Routes and changes are described as **planned**, unless a section says it is built. How the product behaves today is in the specs. What was delivered is listed at the end ([As delivered](#as-delivered)).
 
 This is the reference for child issues [#667](https://github.com/marinoscar/knecta/issues/667) to [#677](https://github.com/marinoscar/knecta/issues/677). It is binding: build from it. Where an issue or a mock differs from this document, this document wins; section 21 lists the points where it does. The owner decided the two points that changed something approved or told (section 21, points 1 and 13), and the branch the epic is built on (section 19), on 2026-12-23.
 
@@ -841,3 +841,33 @@ Where this section and an earlier point differ, this section says what was built
 145. **The inputs are read again for every run**, also for each statement of a relationship proof. Nothing is cached, so no rows are held after the run and a result never mixes old and new rows.
 146. **Not supported:** a metric that mixes such a dataset with a dataset of a connection; relationship proposals by generation for a query dataset; a verified query that reads such a dataset with a warehouse table.
 147. **Not verified:** a real file connection, Snowflake and a model call. The data lake side of the integration test is a stand-in DuckDB session.
+
+## As delivered
+
+Where this list and an earlier section differ, the specs say how the product behaves.
+
+| Issue | Built |
+|---|---|
+| [#667](https://github.com/marinoscar/knecta/issues/667) | This design record and the mocks |
+| [#668](https://github.com/marinoscar/knecta/issues/668) | A query recognised as a dataset source, the read-only rules, the tables a query reads, the settings |
+| [#669](https://github.com/marinoscar/knecta/issues/669) | The read-only test of a query with its columns and first rows |
+| [#670](https://github.com/marinoscar/knecta/issues/670) | Create, replace and check a dataset from a query, with the primary key proof |
+| [#671](https://github.com/marinoscar/knecta/issues/671) | The AI draft of a query from a request in plain language |
+| [#672](https://github.com/marinoscar/knecta/issues/672) | The web screens: the query step, Ask AI, Test query and the read-only layers |
+| [#673](https://github.com/marinoscar/knecta/issues/673) | Proofs, metrics, drift, regeneration, value index, import and export over a query dataset |
+| [#674](https://github.com/marinoscar/knecta/issues/674) | The ontology graph and the Data Agent answering over a query dataset |
+| [#675](https://github.com/marinoscar/knecta/issues/675) | The Ontology Doctor checks of query datasets |
+| [#676](https://github.com/marinoscar/knecta/issues/676) | Queries over two or more connections, run in DuckDB |
+| [#677](https://github.com/marinoscar/knecta/issues/677) | Documentation, screenshots and the end-to-end spec with a stand-in chat model |
+
+No paid answer benchmark and no live model call were run: no model key was provided.
+
+Known limits and follow-up issues:
+
+- [#686](https://github.com/marinoscar/knecta/issues/686): a DuckDB statement is not stopped when its time limit fires.
+- [#736](https://github.com/marinoscar/knecta/issues/736): a model without a query dataset has no datasets-only check on agent SQL, and a bracketed join escapes the join check.
+- [#738](https://github.com/marinoscar/knecta/issues/738): the sensitive-column patterns miss names with spaces or hyphens.
+- [#740](https://github.com/marinoscar/knecta/issues/740): the PostgreSQL driver strips characters from a table name and can read another table.
+- AI draft traces have no reader and no retention.
+- A metric that mixes a dataset over several connections with a dataset of one connection is not run.
+- Snowflake and real file connections have not been exercised.

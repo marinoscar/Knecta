@@ -47,12 +47,14 @@ There are two kinds:
 | Button | **Run check-up** | **Full examination** |
 | Reads | The list of tables and columns in the warehouse, and what Knecta has stored | The same, plus your data |
 | Also tests | Nothing on your data | Proves every relationship, and test-runs every metric and active verified query |
-| Cost | No query on your data | Uses warehouse compute and can take several minutes; asks you to confirm |
+| Cost | Reads no row. Each dataset from a query is run once with zero rows | Uses warehouse compute and can take several minutes; asks you to confirm |
 | Finds | A removed or changed column or table, lost access, broken references | Also a join that no longer matches, rows without a match, a formula or query the warehouse refuses |
 
 A quick check-up keeps the results of the last full examination while the semantic model has not changed. Such a finding says "Found by the full examination on" and the date.
 
 When the model uses several connections, each is checked on its own. A connection that cannot be reached is one finding that names it and what stands on it; the others are still checked, and the verdict is **Needs attention** at best. The full examination proves a relationship between two connections by comparing a sample of keys, and does not run a metric that uses data from two.
+
+A dataset built from a query is checked through its query; see [Datasets from a query](SEMANTIC-MODEL-AUTHORING.md#the-ontology-doctor) for what is checked and how to treat each finding.
 
 A check-up runs in the background. You can leave the page, or **Cancel** it. One runs at a time for each ontology.
 

@@ -26,6 +26,7 @@ A draft that breaks the Ossie schema or Knecta's rules cannot be saved: the prob
 
 On the **Datasets** tab press **Add dataset**, then choose:
 
+- **From a query.** The result of one read-only query. See [Datasets from a query](#datasets-from-a-query).
 - **From a table.** Pick a table that is not in the model yet. Fields, data types, keys, comments and declared foreign keys come from the database catalog. No AI call. You can also open **Schema changes** and press **Add without AI** on a new table.
 - **By hand.** Start from an empty dataset. It needs a name, a source (`database.schema.table`) and at least one field.
 
@@ -52,28 +53,185 @@ The **Relationships** section has three sources: the foreign keys of the databas
 
 **Save and accept** accepts the new dataset, its fields and the ticked relationships. It works only when the check of the dataset and of every ticked relationship passed: untick the ones that failed, or save without accepting.
 
-## Add a dataset from a query
+## Datasets from a query
 
-A dataset can be the result of a read-only query. On the **Datasets** tab press **Add dataset**, then choose **From a query**. The choice is hidden when an administrator turned query datasets off.
+A dataset can be the result of one read-only query, such as a join of two tables. Knecta then treats the result as one table with its own fields, key, relationships and metrics. Nothing is created or copied in your database.
 
-1. Write the query, or press **Ask AI** and describe the dataset.
-2. Press **Test query**. You see the columns, the first rows and the checks. Nothing is stored.
-3. Press **Continue to the dataset**. Name it, choose the primary key and save.
+To add one, open the **Datasets** tab, press **Add dataset** and choose **From a query**. The choice is hidden when an administrator turned query datasets off.
 
-### Read two connections in one query
+<img src="../ux/screenshots/web-semantic-model-query-dataset-choice-desktop-dark.png" alt="Add dataset dialog with the choices From a table, From a query and By hand" width="100%">
 
-1. In the query step press **Connection** (the + button) and choose the other connection. A note says what changes.
-2. Write DuckDB SQL. Start each table with its source, such as `shop_warehouse.public.orders`. **Insert a table** asks which connection and writes the name for you. If a connection has no fixed database, the name also holds the database. Type it yourself when the model uses none of its databases yet.
+It works on PostgreSQL, Snowflake, S3 and Azure Blob connections.
+
+### When to use a query
+
+| You want | Use |
+|---|---|
+| Two tables that are always read together, such as customers and their details | A query |
+| Rows of several tables with the same columns, stacked into one list | A query |
+| Tables that are related but are asked about on their own, such as orders and customers | One dataset for each, and a relationship |
+| A shape that other tools also need, or that is large or slow to compute | A view in the database, added with **From a table** |
+
+Prefer relationships. A relationship is checked on its own, and the Data Agent can see it. What happens inside a query is part of the dataset's definition and nothing checks those joins for you. A view is better when the database should own the logic.
+
+### Write the query
+
+The query step holds an editor. Write one `SELECT`, or `WITH` followed by a `SELECT`. Name every table with its schema, such as `public.customers`. **Insert a table** lists the tables and writes the name for you. **Format** tidies the text. Give every result column a name of its own, with `AS` where needed: each column becomes a field.
+
+<img src="../ux/screenshots/web-semantic-model-query-dataset-empty-desktop-dark.png" alt="New dataset from a query with an empty editor, the connection, Insert a table, Format and Ask AI" width="100%">
+
+A model with several connections shows which one the query reads. Choose it before you write.
+
+### Ask AI
+
+Press **Ask AI** and say what the dataset should hold, for example: customers with their details in one dataset. To change the query, say what to change.
+
+<img src="../ux/screenshots/web-semantic-model-query-dataset-ask-ai-desktop-dark.png" alt="Ask AI panel next to the query editor with a drafted query" width="100%">
+
+**What the AI sees:**
+
+- what you typed, your earlier messages and the query in the editor
+- the model's saved generation context
+- the names from the database catalog: tables, columns, data types, keys and comments
+
+**What it never sees:** rows, values, samples or your test results. Comments, the context and your request are sent as written, so do not type a real value or a secret into them.
+
+The draft is checked in code: it must be read-only and name tables that exist. Column names are not checked until you test. The AI never runs the query and never saves anything. A large catalog is cut to fit, and the answer says so.
+
+### Test query
+
+Press **Test query**. Knecta checks the rules, checks that the tables exist, and runs the query read-only. You see the columns, the first rows (50 unless an administrator changed it) and the number of rows. **Continue to the dataset** works only after a test that passed on the text now in the editor.
+
+<img src="../ux/screenshots/web-semantic-model-query-dataset-tested-desktop-dark.png" alt="Passed test with the tables read and the first rows, the email column hidden" width="100%">
+
+**What happens to the rows:**
+
+- They are shown to you only. Knecta does not store or log them, and the AI never sees them.
+- Columns whose names look sensitive, such as `email` or `full_name`, show as **[hidden]**. This goes by the name of the column in the result, so a column renamed with `AS` is not hidden.
+
+<img src="../ux/screenshots/web-semantic-model-query-dataset-tested-phone-dark.png" alt="Passed test on a phone, with the first rows as cards" width="320">
+
+A test that does not pass says why, with a line number when there is one.
+
+<img src="../ux/screenshots/web-semantic-model-query-dataset-failed-desktop-dark.png" alt="Test that did not pass, with the problem listed" width="100%">
+
+### Why a query is read-only
+
+A query that is not read-only is refused. Three layers protect your data:
+
+1. **Knecta reads the query first.** It must be one `SELECT`. Anything that changes data, locks rows or holds several statements is refused before a connection is opened.
+2. **A read-only session, where the database offers one.** PostgreSQL does. The database itself then refuses a write.
+3. **The login's own rights.** Ask for a connection login that can only read. This is the only layer that stops every side effect.
+
+**Snowflake and file connections have no read-only session.** There the first and third layers are your protection. The test result says so.
+
+<img src="../ux/screenshots/web-semantic-model-query-dataset-blocked-desktop-dark.png" alt="A query that changes data, blocked before it reaches the database" width="100%">
+
+Also know this: anyone who may edit semantic models can test a query, and sees any table that the connection's login can read in that database, not only the tables of the model. Administrators should read [Security](../SECURITY-ARCHITECTURE.md#datasets-from-a-query).
+
+### The primary key
+
+Press **Continue to the dataset**, name the dataset and choose its **primary key**: the fields that tell one row apart. A query has no key of its own, so this is required.
+
+<img src="../ux/screenshots/web-semantic-model-query-dataset-dataset-desktop-dark.png" alt="New dataset filled from the query result, with the source, the primary key and one field per column" width="100%">
+
+**Check** runs the query read-only, compares its columns with the fields, and proves that the key is unique and never empty. A dataset whose check failed can be saved, not accepted. When the key is not unique, choose more columns or change the query.
+
+### Read several connections in one query
+
+1. In the query step press **Connection** (the + button) and choose another connection of the model. A note says what changes.
+2. Write DuckDB SQL. Start each table with its source, such as `shop_warehouse.public.orders`. **Insert a table** asks which connection and writes the name. If a connection has no fixed database, the name also holds the database; type it yourself when the model uses none of its databases yet.
 3. Press **Test query**. You see how many rows were read on each connection and how long the join took.
 4. Continue and save as above.
 
-Keep in mind:
+<img src="../ux/screenshots/web-semantic-model-query-dataset-connections-desktop-dark.png" alt="Query over two connections, with a chip for each connection and the note that the query runs in Knecta" width="100%">
 
-- Knecta reads each table on its own connection, read-only, and joins the rows itself. A table with more rows than the limit is not read, and the query does not run.
-- It is slower than a query on one connection, and it works only inside Knecta. The export keeps the query, but other tools cannot run it.
-- You cannot change the connections of a stored dataset. Add a new dataset instead.
+Knecta reads each table on its own connection, read-only, then joins the rows itself in DuckDB. So:
 
-Design picture: [a query over two connections](../ux/mocks/semantic-model-query-datasets/05-two-connections.png). Rules: [Several connections](../specs/SEMANTIC-MODELS.md#several-connections-676).
+- Each table has a row limit, 10,000 unless an administrator changed it. A table with more rows is not read, and the query does not run. This is **input too large**. Knecta never answers from part of a table. Filtering inside the query does not help, because the whole table is read; use a smaller table or a view.
+- It is slower than a query on one connection.
+- It works only inside Knecta. The export keeps the query, but other tools cannot run it.
+
+<img src="../ux/screenshots/web-semantic-model-query-dataset-connections-too-large-desktop-dark.png" alt="Test stopped because one table has more rows than the limit" width="100%">
+
+Rules: [Several connections](../specs/SEMANTIC-MODELS.md#several-connections-676).
+
+### Change the query later
+
+Open the dataset and press **Edit query**. Test the new text, press **Use this query**, then save.
+
+<img src="../ux/screenshots/web-semantic-model-query-dataset-stored-desktop-dark.png" alt="Stored query dataset with its source, fields and relationships" width="100%">
+
+| What changes in the result | What happens |
+|---|---|
+| A new column | A field is added to your draft |
+| A column of a field is gone | The save is refused until the field is out of the dataset |
+| Same columns | Fields keep their texts |
+
+- To keep a field, keep its column name with `AS`.
+- To drop a field, remove it with the trash button first. A field that a relationship or a metric uses cannot be removed until you change or reject that element.
+- The dataset goes back to **Not checked**. Press **Check** again.
+- Relationships and metrics keep their last check result even though the rows may differ now. Check them again.
+- Rebuild the ontology, and check verified queries that use the dataset.
+- You cannot change the connections of a stored dataset. Add a new dataset.
+
+**Schema changes** compares a query dataset with the columns its query returns, without reading a row.
+
+<img src="../ux/screenshots/web-semantic-model-query-dataset-drift-desktop-dark.png" alt="Schema changes listing query datasets that changed or could not be checked" width="100%">
+
+### The Ontology Doctor
+
+The [Ontology Doctor](ONTOLOGY-DOCTOR.md) checks every query dataset.
+
+| Check-up | What it does with a query |
+|---|---|
+| Quick | Checks the read-only rules and that the tables exist, runs the query with zero rows and compares its columns with the fields |
+| Full | Also reads up to 1,000 sample rows, proves the key, and tests relationships, metrics and verified queries through the query |
+
+A failure that only rows cause, such as a division by zero, passes the quick check-up. The full examination finds it when the failing row is in the sample. Sample rows are never kept.
+
+<img src="../ux/screenshots/web-ontology-doctor-query-datasets-desktop-dark.png" alt="Doctor findings for datasets from a query" width="100%">
+
+| Finding | What it means | What to do |
+|---|---|---|
+| The query reads a table that is gone | A table was dropped or renamed | **Edit query** |
+| The query no longer runs, or fails when rows are read | The database refuses it | **Edit query** |
+| The query is not read-only | It breaks the rules, or tried to write | **Edit query** so that it only reads |
+| The query no longer returns a column | A field or the key uses a column that is gone | Remap the field, or edit the query |
+| A query column changed its type | The result type differs from the stored one | Correct the field, or edit the query |
+| The query returns a new column | No field uses it | Add a field if you want it |
+| The key repeats or is empty (full only) | The key does not tell rows apart | Choose another key, or edit the query |
+| Could not be checked | The connection, a permission, the time limit or the row limit stopped the check | Fix that, then run the check-up again |
+
+"Could not be checked" never counts as healthy.
+
+<img src="../ux/screenshots/web-ontology-doctor-query-dataset-table-removed-desktop-dark.png" alt="Finding for a query that reads a removed table, with what it affects and the treatment" width="100%">
+
+### Ask the Data Agent about it
+
+After you add or change the dataset, rebuild the ontology. The Data Agent then treats the dataset as one table with the dataset's name. It never sees the query or the tables behind it. Knecta puts the query in front of the agent's SQL itself, after checking it again. So the SQL shown under an answer does not run on your database on its own.
+
+<img src="../ux/screenshots/web-agent-query-dataset-desktop-dark.png" alt="Answer that used a query dataset, with a note about it" width="100%">
+
+The agent may say it cannot answer:
+
+| What the answer says | Why | What to do |
+|---|---|---|
+| A query dataset cannot be read | The query is not read-only any more, fails, or its connection runs no dataset query | Open the dataset and fix the query |
+| A result it needs was too large | A query over several connections reads a table over the row limit | Use smaller tables, or ask an administrator about the limit |
+| A data element changed or no longer works | Only when an administrator turned this on: a check-up found the element broken | Fix it, then run a check-up |
+
+A question that needs a metric over data of two connections is also refused.
+
+<img src="../ux/screenshots/web-agent-query-dataset-refusal-desktop-dark.png" alt="The Data Agent says a query dataset cannot be read and offers to open it" width="100%">
+
+### Not supported yet
+
+- Generation does not create datasets from a query, and proposes no relationship for one. Add it yourself.
+- A metric cannot mix a dataset over several connections with a dataset of one connection.
+- A verified query cannot read a dataset over several connections together with a database table.
+- MySQL, SQL Server and Databricks connections.
+- Snowflake, file connections and the quality of AI drafts have not been tried against the real services.
 
 ## Edit a dataset or a field
 
@@ -148,6 +306,8 @@ The editors open full screen. The main button is at the bottom, with **Check** a
 | Checks | 30 a minute |
 | Suggestions | 30 a minute |
 | Table list and table drafts | 60 a minute each |
+| Query tests, shared with creating a dataset from a query | 20 a minute |
+| Ask AI for a query | 20 a minute |
 | Fields one dataset draft describes | 400 |
 
 A check of a new dataset counts once for the dataset and once for each ticked relationship. A row whose check could not run is shown as **Could not be checked**.

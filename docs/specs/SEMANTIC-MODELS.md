@@ -691,7 +691,7 @@ A table whose columns were not read, or whose read failed, is left out and count
 
 **Audit.** `semantic_model.dataset_query_drafted`, one entry per request: `semanticModelId`, `sourceKeys`, `tableCount` (in the prompt), `catalogTables`, `refine`, `historyTurns`, `outcome`, `calls`, `problemCodes`, `traceId`. `outcome` is `drafted`, `no_query`, `refused`, `write_requested`, `llm_error`, `invalid_response`, or an error code in lower case (`error` without one); an error ending holds only the fields known by then. No entry for a 400, a 429, a switched-off 403 or a 404 model. Never the request or a query. Column reads write no log line; table listing and foreign key reads log schema names.
 
-**Model.** Phase `queryDraft` of `agentConfigs.semanticModel` ([SETTINGS.md](SETTINGS.md)). The agent configuration page does not list it yet (#672).
+**Model.** Phase `queryDraft` of `agentConfigs.semanticModel` ([SETTINGS.md](SETTINGS.md)). The agent configuration page lists it as **Query draft**.
 
 **Limits.** 20 drafts per user per minute, in the API process (429 `RATE_LIMITED`).
 

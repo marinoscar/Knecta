@@ -1097,6 +1097,21 @@ QUERY_CROSS_IT_DATABASE=qds676 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
 
 `apps/api/test/ontology-doctor-query-cross-source.pg.integration.spec.ts` checks the Ontology Doctor on such a dataset. Like the other Doctor PostgreSQL specs, it runs with `ONTOLOGY_DOCTOR_IT=1` and reads the server from `AUTH_E2E_PG_*`.
 
+## Datasets From a Query, End to End (#677)
+
+`apps/api/test/dataset-query-e2e.pg.integration.spec.ts` follows a dataset from a query through the HTTP API: test, create and check, a relationship and a metric, the ontology build, a Data Agent answer, both Ontology Doctor check-ups, a dropped column and the source changes guard. It does this over one connection and over two. The warehouses, logins, checks, Neo4j graph and DuckDB are real. The Data Agent's chat model and the embeddings are stand-ins, so no key is used and no model's accuracy is measured. The semantic model starts as one table dataset that the spec writes.
+
+It runs only with `BENCHMARK_E2E_IT=1`. CI runs it in the job **Benchmarks End to End (fake model)**. To run it locally you need PostgreSQL and Neo4j. `POSTGRES_DB` is a migrated, throwaway Knecta database whose user can create databases and roles:
+
+```bash
+cd apps/api
+BENCHMARK_E2E_IT=1 POSTGRES_HOST=127.0.0.1 POSTGRES_DB=appdb_677 \
+  NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=knecta-neo4j \
+  npx jest --config ./test/jest.config.js 'dataset-query-e2e\.pg' -w 1
+```
+
+Without Neo4j, a local run can add `E2E_MEMORY_GRAPH=1`, which holds the graph in memory. It is refused when `CI` is set. The spec switches `dataAgent.guards.sourceChanges` on and lowers `dataAgent.research.intermediateRowCap` for one step, and puts both back.
+
 ## Test Configuration
 
 ### Backend Configuration

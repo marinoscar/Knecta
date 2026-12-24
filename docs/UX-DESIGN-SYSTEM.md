@@ -2139,6 +2139,24 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `semantic-model-drift-connections` | `/semantic-models/m-1` (schema changes of a model over several connections, full height) | desktop, phone | dark |
 | `semantic-model-dataset-connection` | `/semantic-models/m-1/datasets?dataset=orders` (the connection in the dataset list and detail, full height) | desktop, phone | dark |
 | `semantic-model-add-dataset-connection` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (which connection the table is on) | desktop, phone | dark |
+| `semantic-model-query-dataset-choice` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (Add dataset with From a query chosen) | desktop, phone | light, dark |
+| `semantic-model-query-dataset-empty` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (the empty query step) | desktop, phone | light, dark |
+| `semantic-model-query-dataset-ask-ai` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (the Ask AI panel) | desktop, phone | light, dark |
+| `semantic-model-query-dataset-tested` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (a passed test with its rows) | desktop, phone | light, dark |
+| `semantic-model-query-dataset-tested-checks` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (its Checks tab) | desktop, phone | light, dark |
+| `semantic-model-query-dataset-tested-columns` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (its Columns tab) | desktop, phone | light, dark |
+| `semantic-model-query-dataset-tested-no-session` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (an engine with no read-only session) | desktop, phone | light, dark |
+| `semantic-model-query-dataset-blocked` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (a query refused by the read-only rules) | desktop, phone | light, dark |
+| `semantic-model-query-dataset-failed` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (a test that did not pass) | desktop, phone | light, dark |
+| `semantic-model-query-dataset-dataset` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (the dataset step) | desktop, phone | light, dark |
+| `semantic-model-query-dataset-connections` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (a query over two connections) | desktop, phone | light, dark |
+| `semantic-model-query-dataset-connections-result` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (the rows read on each connection) | desktop, phone | light, dark |
+| `semantic-model-query-dataset-connections-too-large` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (a table over the row limit) | desktop, phone | light, dark |
+| `semantic-model-query-dataset-connections-dataset` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (the dataset step over two connections) | desktop, phone | light, dark |
+| `semantic-model-query-dataset-card` | `/semantic-models/m-1/datasets?dataset=customers_360` (a stored query dataset) | desktop, phone | light, dark |
+| `semantic-model-query-dataset-card-connections` | `/semantic-models/m-1/datasets?dataset=customer_support` (one over two connections) | desktop, phone | light, dark |
+| `semantic-model-query-dataset-stored` | `/semantic-models/m-1/datasets?dataset=customers_360&edit=1` (the editor with the query as the source) | desktop, phone | light, dark |
+| `semantic-model-query-dataset-drift` | `/semantic-models/m-1` (schema changes with query datasets) | desktop, phone | light, dark |
 | `semantic-model-import-connections` | `/semantic-models/m-1` (import: a connection chosen for each source of the document) | desktop, phone | dark |
 | `semantic-model-import-connections-checked` | `/semantic-models/m-1` (import: the dry run, per connection) | desktop, phone | dark |
 | `semantic-model-proposal` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.status` | desktop, phone | light, dark |
@@ -2201,6 +2219,10 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `ontology-doctor-finding-unreadable` | `/ontologies/o-1?section=doctor&finding=f-6` (a table that could not be read) | desktop, phone | dark |
 | `ontology-doctor-finding-missing` | `/ontologies/o-1?section=doctor&finding=f-99` (a finding that is not in the check-up) | desktop, phone | dark |
 | `ontology-doctor-export-menu` | `/ontologies/o-1?section=doctor` (the **Export report** menu) | desktop, phone | dark |
+| `ontology-doctor-query-datasets` | `/ontologies/o-1?section=doctor` (findings about datasets from a query) | desktop, phone | light, dark |
+| `ontology-doctor-query-dataset-table-removed` | `/ontologies/o-1?section=doctor&finding=q-1` (a removed table) | desktop, phone | light, dark |
+| `ontology-doctor-query-dataset-dry-run-failed` | `/ontologies/o-1?section=doctor&finding=q-2` (a query that no longer runs) | desktop, phone | light, dark |
+| `ontology-doctor-query-dataset-key-not-unique` | `/ontologies/o-1?section=doctor&finding=q-3` (a repeated key) | desktop, phone | light, dark |
 | `ontology-doctor-export` | `/ontologies/o-1?section=doctor&view=export` (the Export section, sample open) | desktop, phone | light, dark |
 | `ontology-doctor-healthy` | `/ontologies/o-1?section=doctor` (a healthy verdict) | desktop, phone | light, dark |
 | `ontology-doctor-partial` | `/ontologies/o-1?section=doctor` (nothing found, one layer partly examined, full results older than the model) | desktop, phone | dark |
@@ -2220,6 +2242,9 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `agent-streaming` | `/agent/ch-1` (while an answer is written) | 360 px (`w360`), phone, tablet, 900 px, 1024 px, desktop | light, dark |
 | `agent-answered` | `/agent/ch-1` (answered, progress folded) | 360 px (`w360`), phone, tablet, desktop | light, dark |
 | `agent-insights-sheet` | `/agent/ch-6` (Insights as a sheet) | 360 px (`w360`) | light, dark |
+| `agent-query-dataset` | `/agent/ch-677` (an answer over a query dataset) | desktop, phone | light, dark |
+| `agent-query-dataset-queries` | `/agent/ch-677` (its SQL) | desktop, phone | light, dark |
+| `agent-query-dataset-refusal` | `/agent/ch-677-no` (cannot answer: a query dataset cannot be read) | desktop, phone | light, dark |
 | `data-imports` | `/data-imports` | desktop | light |
 | `settings-hub` | `/settings` | desktop, phone | light |
 | `settings-appearance` | `/settings/appearance` | desktop, phone | light |
