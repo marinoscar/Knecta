@@ -1060,6 +1060,16 @@ Without `NEO4J_HOST` the two ontology steps are reported as skipped and the rest
 
 The epic's other real-database specs: `ELEMENT_AUTHORING_IT=1` for `semantic-model-element-authoring.pg`, and `SMA_TABLES_IT_DATABASE=<throwaway database>` with `POSTGRES_*` for `semantic-model-authoring-tables.pg`. CI runs all three in the job **Ontology Doctor End to End**.
 
+## Query Dataset Readers Tests (#673)
+
+`apps/api/test/dataset-query-readers.pg.integration.spec.ts` runs drift, the value index, import, export and the tables that are not in the model over datasets from a query, on a real PostgreSQL through the real driver. It checks the result columns after a table changes and that the read-only session stops a function that writes. No LLM key is needed. It runs only when `QUERY_READERS_IT_DATABASE` names a throwaway database; the login in `POSTGRES_*` must be allowed to create roles. The test creates and drops its own schema and role.
+
+```bash
+cd apps/api
+QUERY_READERS_IT_DATABASE=qds673 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
+  npx jest --config ./test/jest.config.js dataset-query-readers.pg
+```
+
 ## Test Configuration
 
 ### Backend Configuration
