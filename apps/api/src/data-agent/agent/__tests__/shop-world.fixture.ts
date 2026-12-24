@@ -163,9 +163,13 @@ export interface Replies {
   route?: RouterOutput;
   plan?: unknown;
   queries?: unknown;
+  /** Replies of the generation calls in order, in place of `queries`; the last one repeats. */
+  queryRounds?: unknown[];
   repair?: RouterQuery | null;
   /** Reply of the plain calls: the SQL repair and the explanation. */
   text?: string;
+  /** Replies of the combine calls, in order (write, repair); the last one repeats. */
+  combine?: string[];
 }
 
 const usage = { usage_metadata: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } };
@@ -183,6 +187,10 @@ export interface RunInput {
   /** Outcome of each dry run, in order; then `ok`. */
   dryRuns?: Array<{ ok: boolean; error?: string }>;
   rows?: unknown[][];
+  /** Answers a statement per connection, in place of `rows`; may throw. `cap`: the row cap it was run with. */
+  result?: (connectionId: string, sql: string, cap: number) => { columns: string[]; rows: unknown[][]; truncated?: boolean };
+  /** `dataAgent.research.intermediateRowCap`, as `agent.service.ts` passes it for several connections. */
+  combineInputRowCap?: number;
 }
 
 export async function answer(input: RunInput) {
@@ -196,8 +204,10 @@ export async function answer(input: RunInput) {
       statements.push({ call: 'dry_run', connectionId, database, sql });
       return { data: dryRuns.shift() ?? { ok: true }, timings };
     }),
-    executeQuery: jest.fn(async (connectionId: string, sql: string, _maxRows: number, database?: string) => {
+    executeQuery: jest.fn(async (connectionId: string, sql: string, maxRows: number, database?: string) => {
       statements.push({ call: 'execute', connectionId, database, sql });
+      const own = input.result?.(connectionId, sql, maxRows);
+      if (own) return { data: { truncated: false, ...own, rowCount: own.rows.length }, timings };
       const rows = input.rows ?? [[1, 100], [2, 80]];
       return { data: { rowCount: rows.length, columns: ['customer_id', 'total'], rows, truncated: false }, timings };
     }),
@@ -205,9 +215,11 @@ export async function answer(input: RunInput) {
   const structured: Record<string, () => unknown> = {
     route_question: () => input.replies.route,
     create_plan: () => input.replies.plan,
-    generate_queries: () => input.replies.queries,
+    generate_queries: () => (rounds.length > 1 ? rounds.shift() : (rounds[0] ?? input.replies.queries)),
     repair_query: () => input.replies.repair ?? null,
   };
+  const rounds = [...(input.replies.queryRounds ?? [])];
+  const combine = [...(input.replies.combine ?? [])];
   const llm: any = {
     withStructuredOutput: (_schema: unknown, opts: { name: string }) => ({
       invoke: async () => {
@@ -215,7 +227,11 @@ export async function answer(input: RunInput) {
         return { parsed: structured[opts.name](), raw: usage };
       },
     }),
-    invoke: async () => ({ content: input.replies.text ?? 'Customer 1 leads.', ...usage }),
+    invoke: async (messages: any) => {
+      const combining = Array.isArray(messages) && String(messages[0]?.content).startsWith('You combine the results');
+      if (!combining) return { content: input.replies.text ?? 'Customer 1 leads.', ...usage };
+      return { content: combine.length > 1 ? combine.shift() : (combine[0] ?? 'CANNOT_COMBINE: no reply'), ...usage };
+    },
     bindTools: jest.fn(),
   };
   const graph = buildDataAgentGraph({
@@ -231,6 +247,7 @@ export async function answer(input: RunInput) {
     tracer,
     webSearchTool: null,
     fastPath: input.fastPath ?? true,
+    ...(input.combineInputRowCap ? { combineInputRowCap: input.combineInputRowCap } : {}),
   } as any);
   const { pack } = input;
   const state: any = await graph.invoke({

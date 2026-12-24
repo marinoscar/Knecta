@@ -10,8 +10,11 @@
  */
 import { connectionOfDataset, promptConnection, type RunSource } from '../../semantic-models/sources/run-sources';
 import { definitionOf } from '../../semantic-models/elements/element-document';
+import { knectaValue } from '../../semantic-models/agent/osi/knecta-extensions';
+import { keyColumnKind } from '../../semantic-models/agent/relationships/cross-source/key-columns';
+import type { KeyColumnKind } from '../../discovery/key-read-sql';
 import { CROSS_SOURCE_METRIC } from '../../semantic-models/agent/metrics/metric-checks';
-import type { OntologyTopology, TopologyEdge } from '../join-paths/join-path-resolver';
+import type { OntologyTopology, TopologyEdge, TopologyMarker } from '../join-paths/join-path-resolver';
 import { connectionOfDecision, decideQuerySource } from '../verified-queries/verified-query-source';
 
 /** Where one statement runs. */
@@ -135,6 +138,16 @@ export class AnswerSources {
     return { ...topology, edges: topology.edges.map((e) => this.markEdge(e)) };
   }
 
+  /** Marks the same relationships and allows none of them: what the datasets of one source are joined through. */
+  get withinOne(): TopologyMarker {
+    return {
+      markTopology: (topology) => {
+        const marked = this.markTopology(topology);
+        return { ...marked, edges: marked.edges.map((e) => (e.crossSource ? { ...e, usable: false } : e)) };
+      },
+    };
+  }
+
   /** A metric over several sources: no statement on one warehouse computes it. */
   isCrossSourceMetric(name: string, datasets: readonly string[]): boolean {
     const element = this.input.elements.find((e) => e.kind === 'metric' && (e.key === name || e.key.endsWith(`::${name}`)) && e.reasonCode === CROSS_SOURCE_METRIC);
@@ -167,6 +180,18 @@ export class AnswerSources {
 
   databaseTypeOf(sourceKey: string | null | undefined): string | null {
     return this.input.sources.find((s) => s.key === sourceKey)?.dbType ?? null;
+  }
+
+  /**
+   * How a column is compared with the key of another source, from its declared
+   * type: `not_a_key` for a type the check of a relationship refuses (a date,
+   * a boolean); null when the model declares no type.
+   */
+  keyKindOf(dataset: string, column: string): KeyColumnKind | 'not_a_key' | null {
+    const stored = this.datasets.get(lc(dataset)) as { fields?: unknown } | undefined;
+    const field = (Array.isArray(stored?.fields) ? stored.fields : []).find((f) => typeof f?.name === 'string' && lc(f.name) === lc(column));
+    const type = field ? knectaValue(field, 'data_type') : null;
+    return typeof type === 'string' && type ? (keyColumnKind(type) ?? 'not_a_key') : null;
   }
 
   private placeOf(dataset: string) {

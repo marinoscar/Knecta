@@ -76,6 +76,19 @@ export function researchLimitsOf(settings: ResearchSettings): ResearchLimits {
   };
 }
 
+/** `metadata.sourcesUsed` and `crossSource` (#649): from the statements that ran; empty while the model has one connection. */
+export function sourcesMetadata(
+  sources: AnswerSources | null | undefined,
+  executed: ReadonlyArray<{ sourceKey?: string }> | null | undefined,
+): Pick<DataAgentMessageMetadata, 'sourcesUsed' | 'crossSource'> {
+  const keys = sources ? [...new Set((executed ?? []).flatMap((q) => (q.sourceKey ? [q.sourceKey] : [])))] : [];
+  if (keys.length === 0) return {};
+  return {
+    sourcesUsed: keys.map((sourceKey) => ({ sourceKey, label: sources!.label(sourceKey) ?? sourceKey })),
+    ...(keys.length > 1 ? { crossSource: true } : {}),
+  };
+}
+
 /** Options of `executeAgent`. */
 export interface ExecuteAgentOptions {
   /** BM.20: verified queries left out of this run's verified examples (benchmark trials only). */
@@ -460,6 +473,8 @@ export class DataAgentAgentService {
       evidenceInPrompt: agentSettings.evidenceInPrompt,
       sqlErrors,
       ...(sourceChanges ? { sourceChanges } : {}),
+      // #649: results of several connections are complete or refused
+      ...(sources ? { combineInputRowCap: agentSettings.research.intermediateRowCap } : {}),
     });
 
     // A failed run's metadata: its activity, then its diagnostics
@@ -639,6 +654,7 @@ export class DataAgentAgentService {
           : {}),
         // Executed queries (DA4.20): every statement that ran, in run order (never logged)
         ...(finalState.executedQueries?.length ? { executedQueries: finalState.executedQueries } : {}),
+        ...sourcesMetadata(sources, finalState.executedQueries),
         ...(contextPack.verifiedExamples?.length
           ? { verifiedExamples: contextPack.verifiedExamples.map((e) => ({ id: e.id, score: e.score })) }
           : {}),
@@ -871,7 +887,7 @@ export class DataAgentAgentService {
           connectionId: ctx.connectionId,
           databaseName: ctx.databaseName,
           databaseType: ctx.databaseType,
-          ...(ctx.sources ? { sources: ctx.sources } : {}),
+          ...(ctx.sources ? { sources: ctx.sources, combineInputRowCap: agentSettings.research.intermediateRowCap } : {}),
           emit: onEvent,
           tracer,
           webSearchTool: ctx.webSearchTool,
@@ -986,6 +1002,7 @@ export class DataAgentAgentService {
           : {}),
         ...(sourceChangesOutcome ? { guards: { sourceChanges: sourceChangesOutcome } } : {}),
         ...(run.executedQueries.length ? { executedQueries: run.executedQueries } : {}),
+        ...sourcesMetadata(ctx.sources, run.executedQueries),
         ...(report?.evidence?.datasets?.length ? { datasetsUsed: report.evidence.datasets } : {}),
       };
       // A Standard follow-up after a research answer keeps its context (section 1)

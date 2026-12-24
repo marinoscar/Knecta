@@ -11,7 +11,7 @@ import type { CannotAnswerArtifact } from '../types';
  * holds dataset, relationship, metric and source names, never SQL or a value.
  */
 
-/** The question needs datasets of several connections; results of two are not brought together yet. */
+/** The question needs datasets of several connections, and their results cannot be joined with certainty (`detail` says why). */
 export const SEVERAL_CONNECTIONS = 'several_connections';
 /** ... and no relationship is declared between them. */
 export const CONNECTIONS_NOT_RELATED = 'connections_not_related';
@@ -22,12 +22,19 @@ export const CONNECTION_UNKNOWN = 'connection_unknown';
 /** The metric reads several connections: no statement on one computes it. */
 export const CROSS_SOURCE_METRIC_REFUSED = 'cross_source_metric';
 
+/** One of the results to combine was cut at its row limit: the answer would be incomplete. */
+export const INPUT_TRUNCATED = 'input_truncated';
+/** The results of the connections were read, but no valid statement combined them. */
+export const COMBINE_FAILED = 'combine_failed';
+
 export type SourceRefusalReason =
   | typeof SEVERAL_CONNECTIONS
   | typeof CONNECTIONS_NOT_RELATED
   | typeof CONNECTION_LINK_NOT_CHECKED
   | typeof CONNECTION_UNKNOWN
-  | typeof CROSS_SOURCE_METRIC_REFUSED;
+  | typeof CROSS_SOURCE_METRIC_REFUSED
+  | typeof INPUT_TRUNCATED
+  | typeof COMBINE_FAILED;
 
 const REASONS: ReadonlySet<string> = new Set([
   SEVERAL_CONNECTIONS,
@@ -35,6 +42,8 @@ const REASONS: ReadonlySet<string> = new Set([
   CONNECTION_LINK_NOT_CHECKED,
   CONNECTION_UNKNOWN,
   CROSS_SOURCE_METRIC_REFUSED,
+  INPUT_TRUNCATED,
+  COMBINE_FAILED,
 ]);
 
 export type SourceRefusal = CannotAnswerArtifact & { reason: SourceRefusalReason; detail: string };
@@ -45,7 +54,7 @@ export function isSourceRefusal<T extends { reason: string }>(cannotAnswer: T | 
 
 const NOTHING_RUN = 'It was not answered from one connection alone, because that would be incomplete.';
 const NOT_SENT = 'The query was not run, because an answer from one connection alone would be incomplete.';
-const refusal = (reason: SourceRefusalReason, text: string, sourceKeys?: string[]): SourceRefusal => ({
+export const refusal = (reason: SourceRefusalReason, text: string, sourceKeys?: string[]): SourceRefusal => ({
   reason,
   detail: text,
   ...(sourceKeys && sourceKeys.length > 0 ? { sourceKeys } : {}),
@@ -58,7 +67,7 @@ export interface StepNeed {
   resolution?: Pick<JoinResolution, 'status' | 'blocked' | 'disconnected'>;
 }
 
-export type AnswerRoute = { status: 'source'; source: QuerySource } | { status: 'refused'; cannotAnswer: SourceRefusal } | { status: 'none' };
+export type AnswerRoute = { status: 'source'; source: QuerySource } | { status: 'several'; sourceKeys: string[] } | { status: 'refused'; cannotAnswer: SourceRefusal } | { status: 'none' };
 
 export function metricRefusal(names: readonly string[], outcome = NOTHING_RUN): SourceRefusal {
   return refusal(
@@ -91,24 +100,53 @@ function acrossRefusal(sources: AnswerSources, steps: readonly StepNeed[], sourc
       sourceKeys,
     );
   }
-  return refusal(SEVERAL_CONNECTIONS, `${across}, and results of several connections cannot be combined in one answer yet. ${outcome}`, sourceKeys);
+  return refusal(SEVERAL_CONNECTIONS, `${across}, which one query cannot read together. ${outcome}`, sourceKeys);
 }
+
+/** The data is in several connections, and nothing else stands against an answer that joins them. */
+export const canBeJoined = (r: Pick<CannotAnswerArtifact, 'reason'>): boolean => r.reason === SEVERAL_CONNECTIONS;
 
 /**
  * The one connection that holds everything the steps need, or the refusal.
- * `carried`: datasets of earlier results the answer builds on. `none`: no
- * step reads a dataset.
+ * `several`: the needs span connections, and every step is connected through
+ * relationships that may be used; `planAcross` (`combine/split-plan.ts`)
+ * splits it. `carried`: datasets of earlier results the answer builds on.
+ * `none`: no step reads a dataset.
  */
 export function routeSteps(sources: AnswerSources, steps: readonly StepNeed[], carried: readonly string[] = []): AnswerRoute {
   if (steps.every((s) => s.datasets.length === 0)) return { status: 'none' };
   const needed = [...new Set([...steps.flatMap((s) => s.datasets), ...carried])];
   const at = sources.forDatasets(needed);
   if (at.status === 'source') return at;
-  if (at.status === 'cross_source') return { status: 'refused', cannotAnswer: acrossRefusal(sources, steps, at.sourceKeys) };
+  if (at.status === 'cross_source') {
+    const cannotAnswer = acrossRefusal(sources, steps, at.sourceKeys);
+    return canBeJoined(cannotAnswer) ? { status: 'several', sourceKeys: at.sourceKeys } : { status: 'refused', cannotAnswer };
+  }
   return {
     status: 'refused',
     cannotAnswer: unknownConnection(at.datasets),
   };
+}
+
+/** The results of the connections were read, or could not be read right, and nothing valid joined them. */
+export function combineRefusal(sourceKeys: string[]): SourceRefusal {
+  return refusal(
+    COMBINE_FAILED,
+    `The question needs data of several connections (${sourceKeys.join(', ')}), and no valid statement joined their results on the declared relationships, ` +
+      'even after one correction. No answer is given, because a wrong join gives wrong figures. Asking for fewer figures at once can help.',
+    sourceKeys,
+  );
+}
+
+/** A result to combine was cut: the figures would miss rows. */
+export function truncatedRefusal(connection: string, datasets: readonly string[], rowCap: number, sourceKeys: string[], suggestResearch: boolean): SourceRefusal {
+  return refusal(
+    INPUT_TRUNCATED,
+    `The question joins data of several connections, and the result read from connection ${connection} (${list(datasets)}) has more than ${rowCap} rows. ` +
+      'It was cut there, so the answer would be incomplete and none is given. ' +
+      `Ask a narrower question (a shorter period, fewer groups or a filter)${suggestResearch ? ', or ask it in Deep research' : ''}.`,
+    sourceKeys,
+  );
 }
 
 /** No source is guessed for these datasets; none named: it is not known what the data came from. */

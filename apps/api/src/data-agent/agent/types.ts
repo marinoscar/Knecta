@@ -26,6 +26,7 @@ import type { FollowUp } from './suggestions/follow-ups';
 import type { ExecutedQuery } from './executed-queries/types';
 import type { ActivityEvent } from './utils/activity';
 import type { MessageDiagnostics } from '../diagnostics/types';
+import type { CombineOutcome, StepCombine } from './combine/types';
 
 // ─── Planner Artifacts ───
 
@@ -46,6 +47,10 @@ export interface PlanStep {
   measureDatasets?: string[];
   /** Datasets whose columns the step groups by (DA2.8). */
   groupByDatasets?: string[];
+  /** Set by code on a step that joins, in memory, the results of steps on several connections (#649). */
+  combine?: StepCombine;
+  /** Set by code on a step that reads one connection for the step with this id to combine (#649). */
+  partOf?: number;
 }
 
 export interface PlanArtifact {
@@ -141,8 +146,12 @@ export interface GroundedStep {
   droppedDatasets: string[];
   /** Explicit warnings for the SQL Builder prompt. */
   warnings: string[];
-  /** The connection the step runs on (#649). Absent while the model has one connection. */
+  /** The connection the step runs on (#649). Absent while the model has one connection, and on a combine step. */
   sourceKey?: string;
+  /** The step joins results of several connections in memory; `tree` holds the relationships between them too (#649). */
+  combine?: StepCombine;
+  /** The step reads one connection for the step with this id to combine (#649). */
+  partOf?: number;
   /** Relationship names the generated query used (set by the SQL Builder's join check). */
   relationshipsUsed?: string[];
   /**
@@ -176,7 +185,8 @@ export interface GroundingTimings {
  */
 export interface JoinPlanArtifact {
   version?: 2;
-  relevantDatasets: Array<{ name: string; description: string; source: string; yaml: string }>;
+  /** `sourceKey`: the connection of the dataset, when the model has several (#649). */
+  relevantDatasets: Array<{ name: string; description: string; source: string; yaml: string; sourceKey?: string }>;
   joinPaths: JoinPath[];
   notes: string;
   steps?: GroundedStep[];
@@ -217,6 +227,8 @@ export interface QuerySpec {
    * the `validate` phase, so the Executor runs it without a second dry run.
    */
   dryRunPassed?: boolean;
+  /** `duckdb`: written while the answer ran, over the results of steps on several connections (#649). */
+  engine?: 'duckdb';
 }
 
 // ─── Executor Artifacts ───
@@ -296,6 +308,12 @@ export interface StepResult {
    * result column and how many distinct values. Never the values.
    */
   stepValues?: Array<{ stepId: number; column: string; count: number }>;
+  /** The connection the step's query ran on, by source key (#649). Absent while the model has one connection, and on a combine step. */
+  sourceKey?: string;
+  /** The step's result is an input of the step with this id, not the answer (#649). */
+  partOf?: number;
+  /** What was combined, and how the keys of the connections matched (#649): names, step ids and counts only. */
+  combine?: CombineOutcome;
 }
 
 /** A step's query result as data (DA2.8), bounded by the row cap. */
@@ -702,6 +720,13 @@ export interface DataAgentMessageMetadata {
    * and on answers that ran no query. Never logged.
    */
   executedQueries?: ExecutedQuery[];
+  /**
+   * The connections the answer's queries ran on, by source key, with the name
+   * prompts and people see (#649). Absent while the model has one connection.
+   */
+  sourcesUsed?: Array<{ sourceKey: string; label: string }>;
+  /** True when that is more than one: their results were joined in memory. */
+  crossSource?: boolean;
   /** Guard outcomes (DA4.4: `metricConformance`; OD.17: `sourceChanges`); absent when no such guard ran. */
   guards?: MessageGuardOutcomes;
   /**

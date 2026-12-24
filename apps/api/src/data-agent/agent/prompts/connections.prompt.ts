@@ -21,7 +21,7 @@ export function buildConnectionsSection(pack: PackConnections | null | undefined
   const parts = [
     `## Connections\n\nThe datasets are in different database connections:\n\n${lines.join('\n')}\n\n` +
       '- One SQL statement reads ONE connection, in the SQL dialect of that connection. Never join or combine datasets of two connections in SQL.\n' +
-      '- When the question needs datasets of several connections, name every one of them in the datasets you list. Never leave one out or answer from the others alone.',
+      '- When the question needs datasets of several connections, name every one of them in the datasets you list, in one step: the system reads each connection on its own and joins the results. Never leave one out or answer from the others alone.',
   ];
   if (pack.relationships.length > 0) {
     parts.push(

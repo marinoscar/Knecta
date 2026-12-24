@@ -1,7 +1,7 @@
 import type { GroundedStep, JoinCheckSource, JoinPath, JoinPlanArtifact, QuerySpec } from '../types';
 import type { JoinTreeEdge } from '../../../ontologies/join-paths/join-path-resolver';
 import { stepDatasetScope } from '../nodes/grounding.node';
-import { analyzeSql, datasetOfTable, tableKey } from '../sql/sql-analysis';
+import { analyzeSql, datasetOfTable, datasetsIn, tableKey, tableRef } from '../sql/sql-analysis';
 import type { DatasetTableRef, SqlAnalysis, SqlDialect } from '../sql/sql-analysis';
 import { neutraliseStepRefs } from '../sql/step-values';
 
@@ -90,7 +90,9 @@ function declaredViolations(spec: QuerySpec, step: GroundedStep | undefined): st
 
   const scope = stepDatasetScope(step);
   const scopeByLower = new Map(scope.map((d) => [lower(d), d]));
-  const edges = allowedEdges(step);
+  // A combine in memory joins through the relationships between connections, and only those (#649)
+  const combine = spec.engine === 'duckdb' ? step.combine : undefined;
+  const edges = combine ? stepEdges(step).filter((e) => e.crossSource) : allowedEdges(step);
   const allowedNames = [...new Set(edges.map((e) => e.relationshipName))];
 
   if (datasetsUsed.length === 0) {
@@ -139,6 +141,11 @@ function declaredViolations(spec: QuerySpec, step: GroundedStep | undefined): st
     while (parent.get(r) !== r) r = parent.get(r)!;
     return r;
   };
+  for (const { datasets } of combine?.inputs ?? []) {
+    // One result: its datasets were joined by the query of their connection
+    const own = datasets.filter((d) => usedSet.has(d));
+    for (const d of own.slice(1)) parent.set(find(d), find(own[0]));
+  }
   const reported = new Set<string>();
   for (const e of usedEdges) {
     if (!usedSet.has(e.fromDataset) || !usedSet.has(e.toDataset)) {
@@ -167,7 +174,8 @@ function declaredViolations(spec: QuerySpec, step: GroundedStep | undefined): st
 
 /** Options of `checkAllQueryJoins`: with a dialect, the statements themselves are checked (DA4.3). */
 export interface JoinCheckOptions {
-  dialect: SqlDialect | null;
+  /** The dialect of the statements; per step when they run on several connections (#649). */
+  dialect: SqlDialect | null | ((stepId: number) => SqlDialect | null);
 }
 
 /**
@@ -182,10 +190,10 @@ export function joinCheckReport(
 ): { violations: string[]; checks: QueryJoinCheck[] } {
   if (!joinPlan?.steps || joinPlan.steps.length === 0) return { violations: [], checks: [] };
   const byId = new Map(joinPlan.steps.map((s) => [s.stepId, s]));
-  const sql: SqlJoinCheckInput | undefined = options
-    ? { dialect: options.dialect, datasets: (joinPlan.relevantDatasets ?? []).map((d) => ({ name: d.name, source: d.source })) }
-    : undefined;
-  const checks = querySpecs.map((spec) => checkQueryJoinsDetailed(spec, byId.get(spec.stepId), sql));
+  const datasets = (joinPlan.relevantDatasets ?? []).map(tableRef);
+  const sqlOf = (stepId: number): SqlJoinCheckInput | undefined =>
+    options ? { dialect: typeof options.dialect === 'function' ? options.dialect(stepId) : options.dialect, datasets: datasetsIn(datasets, byId.get(stepId)?.sourceKey) } : undefined;
+  const checks = querySpecs.map((spec) => checkQueryJoinsDetailed(spec, byId.get(spec.stepId), sqlOf(spec.stepId)));
   return { violations: checks.flatMap((c) => c.violations), checks };
 }
 
@@ -297,7 +305,7 @@ export function applyUsedJoins(joinPlan: JoinPlanArtifact, querySpecs: QuerySpec
     if (!spec) return step;
     const used = [...new Set(spec.relationshipsUsed ?? [])];
     const seen = new Set<string>();
-    const edges = allowedEdges(step).filter((e) => {
+    const edges = (spec.engine === 'duckdb' && step.combine ? stepEdges(step).filter((e) => e.crossSource) : allowedEdges(step)).filter((e) => {
       if (!used.includes(e.relationshipName) || seen.has(e.relationshipName)) return false;
       seen.add(e.relationshipName);
       return true;

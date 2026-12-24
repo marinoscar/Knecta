@@ -189,9 +189,9 @@ function sampleTable(columns: string[], rows: unknown[][]): string {
 
 /**
  * The prompt of a combine. Tables with join keys get a line that names them
- * and a rule to join on them.
+ * and a rule to join on them. `rules`: more rules, one line each.
  */
-export function buildCombinePrompt(tables: ReadonlyArray<DescribedTable>): string {
+export function buildCombinePrompt(tables: ReadonlyArray<DescribedTable>, rules: readonly string[] = []): string {
   const blocks = tables.map(
     (t) =>
       `### ${t.name} (${t.data.rowCount} row${t.data.rowCount === 1 ? '' : 's'})\n` +
@@ -211,6 +211,7 @@ export function buildCombinePrompt(tables: ReadonlyArray<DescribedTable>): strin
     (tables.some((t) => t.keys?.length)
       ? '- Join two tables only on their join keys, by equality of the key with the same name. Never join on the columns a key was made from.\n'
       : '') +
+    rules.map((rule) => `- ${rule}\n`).join('') +
     '- Give each output column a clear name.\n' +
     '- If the step cannot be answered from these tables, reply exactly: CANNOT_COMBINE: <the reason in a few words>\n\n' +
     'Reply with the SQL only, in a ```sql block.'
@@ -261,6 +262,8 @@ export interface CombineTable {
   /** The complete result. */
   data: StepResultData;
   keys?: JoinKey[];
+  /** DuckDB type per column (lower-case name) that the caller decided; the others are inferred. */
+  columnTypes?: Readonly<Record<string, string>>;
 }
 
 export interface DescribedTable extends CombineTable {
@@ -275,6 +278,8 @@ export function typedTableOf(table: CombineTable): { typed: TypedTable; describe
   const columns = names.map((name, i) => {
     const inferred = inferColumnType(table.data.rows.map((r) => r[i]));
     const kind = kinds.get(name.toLowerCase());
+    const decided = table.columnTypes?.[name.toLowerCase()];
+    if (decided) return { name, type: decided };
     return { name, type: kind ? keyColumnType(kind, inferred) : inferred };
   });
   return {
@@ -295,6 +300,10 @@ export interface LockedCombineRequest {
   queryId: string;
   /** Default `buildCombinePrompt`. */
   prompt?: (tables: DescribedTable[]) => string;
+  /** Reads the loaded tables before the statement is written. */
+  inspect?: (session: CombineSession, tables: DescribedTable[]) => Promise<void>;
+  /** One more check of the statement, after the table check and the dry run: the violation in words, or null. */
+  check?: (sql: string) => string | null;
 }
 
 export interface LockedCombineDeps {
@@ -364,6 +373,7 @@ async function combineIn(
 ): Promise<LockedCombineOutcome> {
   const { emit, phase } = deps;
   const tables = described.map((t) => t.name);
+  await req.inspect?.(session, described);
   const system = (req.prompt ?? buildCombinePrompt)(described);
   const question = new HumanMessage(req.question);
   const toolError = (error: string) => emit({ type: 'tool_error', phase, name: 'combine_findings', error });
@@ -383,10 +393,10 @@ async function combineIn(
     if (tableProblem) return tableProblem;
     try {
       await session.query(`EXPLAIN ${sql}`);
-      return null;
     } catch (err) {
       return messageOf(err);
     }
+    return req.check?.(sql) ?? null;
   };
 
   const reply = await deps.call('write', [new SystemMessage(system), question]);

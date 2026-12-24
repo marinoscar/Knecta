@@ -82,6 +82,7 @@ export function sqlDialectOf(databaseType: string | null | undefined): SqlDialec
       return 'databricks';
     case 's3':
     case 'azure_blob':
+    case 'duckdb': // a combine of step results
       return 'duckdb';
     default:
       return null;
@@ -97,7 +98,16 @@ export function tableKey(table: { name: string; schema: string | null }): string
 export interface DatasetTableRef {
   name: string;
   source: string;
+  /** Its connection, when the model has several (#649). */
+  sourceKey?: string | null;
 }
+
+/** The datasets a statement of one connection can read: two connections may hold a table of the same name. */
+export const datasetsIn = <T extends DatasetTableRef>(datasets: T[], sourceKey: string | null | undefined): T[] =>
+  sourceKey ? datasets.filter((d) => !d.sourceKey || d.sourceKey === sourceKey) : datasets;
+
+/** A dataset as `DatasetTableRef`, with its connection when it has one. */
+export const tableRef = (d: DatasetTableRef): DatasetTableRef => ({ name: d.name, source: d.source, ...(d.sourceKey ? { sourceKey: d.sourceKey } : {}) });
 
 const unquote = (s: string) => s.trim().replace(/^["`\[]|["`\]]$/g, '');
 
@@ -639,7 +649,7 @@ function renameColumns(info: DerivedInfo, names: Array<string | null>): DerivedI
 }
 
 /** Top-level AND conjuncts of a condition. */
-function splitAnd(node: any): any[] {
+export function splitAnd(node: any): any[] {
   if (!node || typeof node !== 'object') return [];
   if (node.type === 'binary_expr' && String(node.operator).toUpperCase() === 'AND') {
     return [...splitAnd(node.left), ...splitAnd(node.right)];
@@ -655,7 +665,7 @@ export function groupByNodes(ast: any): any[] {
   return [];
 }
 
-function collectColumnRefs(node: any, out: any[]): void {
+export function collectColumnRefs(node: any, out: any[]): void {
   if (!node || typeof node !== 'object' || subqueryAst(node)) return;
   if (Array.isArray(node)) {
     for (const n of node) collectColumnRefs(n, out);

@@ -949,6 +949,27 @@ describe('DataAgentService', () => {
         }),
       );
     });
+
+    it('shows the joined result of several connections, not the rows read to join it (#649)', async () => {
+      mockPrisma.dataChatShare.findFirst.mockResolvedValue({ id: 's', chatId: mockChatId, isActive: true, expiresAt: null, createdAt: new Date() } as any);
+      mockPrisma.dataChatShare.update.mockResolvedValue({} as any);
+      const rows = (value: string) => ({ sqlResult: { columns: ['c'], rows: [[value]] } });
+      const metadata = {
+        stepResults: [
+          { stepId: 2, partOf: 1, ...rows('customer row') },
+          { stepId: 3, partOf: 1, ...rows('order row') },
+          { stepId: 1, ...rows('total') },
+        ],
+      };
+      mockPrisma.dataChat.findUnique.mockResolvedValue({
+        name: 'c',
+        ontology: null,
+        messages: [{ role: 'assistant', content: 'a', status: 'complete', createdAt: new Date(), metadata, llmTraces: [] }],
+      } as any);
+      const { messages } = await service.getSharedChat('token');
+      expect((messages[0].metadata as any).stepResults.map((r: any) => r.stepId)).toEqual([1]);
+      expect(JSON.stringify(messages)).not.toMatch(/customer row|order row/);
+    });
   });
 
   describe('persistTraces', () => {

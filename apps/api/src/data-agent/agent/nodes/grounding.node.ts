@@ -13,10 +13,12 @@ import type {
   JoinResolution,
   JoinTree,
   OntologyTopology,
+  TopologyMarker,
 } from '../../../ontologies/join-paths/join-path-resolver';
 import { DEFAULT_MAX_DEPTH } from '../../../ontologies/join-paths/join-path-resolver';
 import type { AnswerSources } from '../../../ontologies/sources/answer-sources';
 import { isSourceRefusal, metricRefusal, routeSteps, stateSource, type AnswerRoute } from '../utils/source-routing';
+import { needOf, planAcross } from '../combine/split-plan';
 import { classifyFanOut, FanOutResolver, pureFanOutResolver, worseFanOut } from '../utils/fan-out';
 
 /**
@@ -37,7 +39,7 @@ import { classifyFanOut, FanOutResolver, pureFanOutResolver, worseFanOut } from 
 export interface GroundingJoinResolver {
   getTopology(ontologyId: string): Promise<OntologyTopology>;
   /** `sources`: the connections of the model, when it has several (#649). */
-  resolve(ontologyId: string, requiredDatasets: string[], options?: { sources?: AnswerSources }): Promise<JoinResolution>;
+  resolve(ontologyId: string, requiredDatasets: string[], options?: { sources?: TopologyMarker }): Promise<JoinResolution>;
   /** Direction labels for the fan-out guard (DA2.8); the pure resolver is used when absent. */
   labelDirections?: FanOutResolver['labelDirections'];
 }
@@ -160,6 +162,21 @@ export function classifyStepFanOut(
   return { classification, measureDatasets, reasons };
 }
 
+/** The joins of a step. Datasets of one connection are joined within it when they can be (#649). */
+async function resolveDatasets(
+  resolver: GroundingJoinResolver,
+  ontologyId: string,
+  datasets: string[],
+  sources: AnswerSources | null | undefined,
+): Promise<JoinResolution> {
+  if (!sources) return resolver.resolve(ontologyId, datasets);
+  if (sources.forDatasets(datasets).status === 'source') {
+    const own = await resolver.resolve(ontologyId, datasets, { sources: sources.withinOne });
+    if (own.status !== 'not_connected') return own;
+  }
+  return resolver.resolve(ontologyId, datasets, { sources });
+}
+
 /** Ground one plan step: validate its datasets and resolve its join tree. */
 export async function groundStep(
   step: PlanStep,
@@ -203,7 +220,7 @@ export async function groundStep(
     grounded.status = 'single';
     grounded.tree = { datasets: [...datasets], bridgeDatasets: [], edges: [] };
   } else {
-    const resolution = await (sources ? resolver.resolve(ontologyId, datasets, { sources }) : resolver.resolve(ontologyId, datasets));
+    const resolution = await resolveDatasets(resolver, ontologyId, datasets, sources);
     switch (resolution.status) {
       case 'ok':
         grounded.status = 'ok';
@@ -242,14 +259,21 @@ export async function groundStep(
       const name = resolveName(raw);
       if (name !== null && !measures.includes(name)) measures.push(name);
     }
-    const labeler: FanOutResolver = resolver.labelDirections
-      ? { labelDirections: resolver.labelDirections.bind(resolver) }
-      : pureFanOutResolver;
-    grounded.fanOut = classifyStepFanOut(grounded, measures, labeler);
+    return describeStep(grounded, measures, resolver);
   }
 
   grounded.warnings = stepWarnings(grounded);
   return grounded;
+}
+
+/** A step with its fan-out classification and the warnings for the SQL Builder. */
+function describeStep(grounded: GroundedStep, measureDatasets: string[], resolver: GroundingJoinResolver): GroundedStep {
+  const labeler: FanOutResolver = resolver.labelDirections
+    ? { labelDirections: resolver.labelDirections.bind(resolver) }
+    : pureFanOutResolver;
+  const described: GroundedStep = { ...grounded, fanOut: classifyStepFanOut(grounded, measureDatasets, labeler) };
+  described.warnings = stepWarnings(described);
+  return described;
 }
 
 /** The "cannot answer" artifact for the first SQL step that cannot be grounded, or null. */
@@ -293,8 +317,9 @@ export function cannotAnswerFromSteps(
 /**
  * The one connection of a plan (#649), for a model with several: it holds
  * every dataset the steps name, their bridges and the datasets of the results
- * the answer builds on. Otherwise the refusal: nothing is answered from one
- * connection when the question needs two.
+ * the answer builds on; `several` when the plan is split over connections.
+ * Otherwise the refusal: nothing is answered from one connection when the
+ * question needs two.
  */
 function routePlan(sources: AnswerSources, plan: PlanArtifact, steps: GroundedStep[], state: DataAgentStateType): AnswerRoute {
   const named = new Set((plan.metrics ?? []).map((m) => m.trim().toLowerCase()));
@@ -302,11 +327,7 @@ function routePlan(sources: AnswerSources, plan: PlanArtifact, steps: GroundedSt
     (m) => m.crossSource && [m.name, ...m.synonyms].some((n) => named.has(n.trim().toLowerCase())),
   );
   if (crossing.length > 0) return { status: 'refused', cannotAnswer: metricRefusal(crossing.map((m) => m.name)) };
-  const needs = steps.map((s) => ({
-    datasets: stepDatasetScope(s),
-    resolution: { status: s.status === 'not_connected' ? ('not_connected' as const) : ('ok' as const), blocked: s.blocked, disconnected: s.disconnected },
-  }));
-  return routeSteps(sources, needs, state.carriedDatasets);
+  return routeSteps(sources, steps.map(needOf), state.carriedDatasets);
 }
 
 /** Version 1 join paths (for the web panel and lineage): every tree and alternative, de-duplicated. */
@@ -365,7 +386,7 @@ export function createGroundingNode(
     });
 
     try {
-      const plan = state.plan!;
+      let plan = state.plan!;
       const topology = await joinPathResolver.getTopology(ontologyId);
 
       // Datasets with YAML already loaded: the context pack (candidates and bridges)
@@ -384,10 +405,9 @@ export function createGroundingNode(
 
       // ── Resolve each step's join tree ──
       const resolveStart = Date.now();
-      const steps: GroundedStep[] = [];
-      for (const step of plan.steps) {
-        steps.push(await groundStep(step, resolveName, joinPathResolver, ontologyId, state.sources));
-      }
+      const ground = (step: PlanStep) => groundStep(step, resolveName, joinPathResolver, ontologyId, state.sources);
+      let steps: GroundedStep[] = [];
+      for (const step of plan.steps) steps.push(await ground(step));
       const resolveMs = Date.now() - resolveStart;
       // DA5.1: how many joins the resolver returned for the plan's steps (a count only)
       activity?.('grounding', 'joins_resolved', {
@@ -410,7 +430,23 @@ export function createGroundingNode(
       if (route?.status === 'source') {
         for (const step of steps) if (isSqlStep(step)) step.sourceKey = route.source.sourceKey;
       }
-      const cannotAnswer = route?.status === 'refused' ? route.cannotAnswer : cannotAnswerFromSteps(steps, topology.datasets);
+      let refused = route?.status === 'refused' ? route.cannotAnswer : null;
+      if (route?.status === 'several') {
+        const across = await planAcross({
+          sources: state.sources!,
+          plan,
+          steps,
+          carried: state.carriedDatasets,
+          ground,
+          describe: (step, measures) => describeStep(step, measures, joinPathResolver),
+        });
+        if (across.status === 'refused') refused = across.cannotAnswer;
+        else {
+          ({ plan, steps } = across);
+          planWarnings.push(...across.warnings);
+        }
+      }
+      const cannotAnswer = refused ?? cannotAnswerFromSteps(steps, topology.datasets);
       if (cannotAnswer) {
         const joinPlan: JoinPlanArtifact = {
           version: 2,
@@ -445,7 +481,7 @@ export function createGroundingNode(
         .filter((n) => known.has(n))
         .map((n) => {
           const d = known.get(n)!;
-          return { name: d.name, description: d.description ?? '', source: d.source ?? '', yaml: d.yaml ?? '' };
+          return { name: d.name, description: d.description ?? '', source: d.source ?? '', yaml: d.yaml ?? '', ...(state.sources?.sourceKeyOf(d.name) ? { sourceKey: state.sources.sourceKeyOf(d.name)! } : {}) };
         });
 
       const joinPlan: JoinPlanArtifact = {

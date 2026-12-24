@@ -11,7 +11,10 @@ import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer, traceStructured } from '../utils/data-agent-tracer';
 import { ChartIntentSchema } from '../charts/build-chart-spec';
 import { applyUsedJoins, joinCheckReport, QueryJoinCheck } from '../utils/join-check';
-import { sqlDialectOf } from '../sql/sql-analysis';
+import { checkPart, sidesOf } from '../combine/check-part';
+import { databaseTypeOfStep, dialectOfStep, sharesConnection } from '../utils/step-engine';
+import { combineRefusal } from '../utils/source-routing';
+import { datasetsIn, sqlDialectOf, tableRef } from '../sql/sql-analysis';
 import { PLACEHOLDER_FEEDBACK, stepValueProblems } from '../sql/step-values';
 import { buildVerifiedExamplesSection } from '../prompts/verified-examples.prompt';
 import {
@@ -119,7 +122,7 @@ export function createSqlBuilderNode(
       const joinPlan = state.joinPlan ?? { relevantDatasets: [], joinPaths: [], notes: '' };
 
       // A plan with no SQL step needs no query (python-only analysis)
-      const needsSql = plan.steps.some((s) => s.strategy === 'sql' || s.strategy === 'sql_then_python');
+      const needsSql = plan.steps.some((s) => (s.strategy === 'sql' || s.strategy === 'sql_then_python') && !s.combine);
       if (!needsSql) {
         emit({ type: 'phase_artifact', phase: 'sql_builder', artifact: [] });
         emit({ type: 'phase_complete', phase: 'sql_builder' });
@@ -148,11 +151,21 @@ export function createSqlBuilderNode(
             description: ds.description,
             source: ds.source,
             yaml: ds.yaml,
+            ...(state.sources?.sourceKeyOf(ds.name) ? { sourceKey: state.sources.sourceKeyOf(ds.name)! } : {}),
           })),
         };
       }
 
-      const dialectType = (databaseType === 's3' || databaseType === 'azure_blob') ? 'DuckDB' : databaseType;
+      const engineName = (type: string) => (type === 's3' || type === 'azure_blob' ? 'DuckDB' : type);
+      const dialectType = engineName(databaseType);
+      // #649: steps on several connections; those that feed a combine are checked for what it needs
+      const combines = plan.steps.filter((s) => s.combine);
+      const engines = { sources: state.sources, databaseType, joinPlan: enrichedJoinPlan };
+      const stepDialects = state.sources && !databaseType
+        ? Object.fromEntries(plan.steps.map((s) => [s.id, engineName(databaseTypeOfStep(engines, s.id))]))
+        : null;
+      // The combine statement is written later, when its tables exist
+      const ownQueries = (queries: any[] | null | undefined) => normalizeQuerySpecs(queries).filter((q) => !combines.some((s) => s.id === q.stepId));
 
       const systemPrompt = buildSqlBuilderPrompt(
         plan,
@@ -161,6 +174,7 @@ export function createSqlBuilderNode(
         state.revisionDiagnosis,
         !!webSearchTool,
         state.semanticContext,
+        ...(stepDialects ? [stepDialects] : []),
       ) + buildSqlBuilderFollowUpSection(plan, state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples)
         + (dependencyContext ? `\n\n${dependencyContext}` : '');
 
@@ -199,7 +213,7 @@ export function createSqlBuilderNode(
           );
           nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(response.raw));
           // Null-safe access: response.parsed can be null when structured output fails
-          querySpecs = normalizeQuerySpecs(response.parsed?.queries);
+          querySpecs = ownQueries(response.parsed?.queries);
           if (querySpecs.length === 0) {
             lastFailure = 'structured output produced no queries';
           }
@@ -215,22 +229,45 @@ export function createSqlBuilderNode(
       }
 
       // ── Requirements check (DA3.3): what the question states, against the SQL of every step ──
+      // With a combine (#649) the statement that ranks and cuts is not written yet: not checked, and reported so.
       // Requirements already accepted as unmet (a previous send-back) are not sent back again.
-      const checkSpecs = (specs: QuerySpec[]) => (grounded ? checkRequirements(grounded.requirements, specs.map((q) => q.fullSql), state.contextPack) : []);
+      const checkSpecs = (specs: QuerySpec[]) => (grounded ? checkRequirements(grounded.requirements, combines.length > 0 ? [] : specs.map((q) => q.fullSql), state.contextPack) : []);
       let requirementChecks = checkSpecs(querySpecs);
       const requirementViolations = unmetRequirementViolations(requirementChecks, acceptedUnmetKeys(state.requirementsReport));
       const requirementsSentBack = requirementViolations.length > 0;
 
       // ── Join check: relationships must come from the step's join tree or alternatives,
       //    and the joins parsed from each statement must be those relationships (DA4.3) ──
-      const joinCheckOptions = { dialect: sqlDialectOf(databaseType) };
+      const joinCheckOptions = { dialect: state.sources ? (stepId: number) => dialectOfStep(engines, stepId) : sqlDialectOf(databaseType) };
+      const checkParts = (specs: QuerySpec[]) => {
+        const found = { problems: [] as string[], advice: [] as string[] };
+        const tables = enrichedJoinPlan.relevantDatasets.map(tableRef);
+        for (const { combine } of combines) {
+          for (const { stepId, sourceKey } of combine!.inputs) {
+            const spec = specs.find((q) => q.stepId === stepId);
+            const part = spec
+              ? checkPart(spec.fullSql, dialectOfStep(engines, stepId), sidesOf(combine!.links, stepId), datasetsIn(tables, sourceKey))
+              : { problems: ['there is no query for this step'], advice: [] };
+            found.problems.push(...part.problems.map((p) => `Step ${stepId}: ${p}.`));
+            found.advice.push(...part.advice.map((p) => `Step ${stepId}: ${p}.`));
+          }
+        }
+        return found;
+      };
       let joinReport = joinCheckReport(querySpecs, enrichedJoinPlan, joinCheckOptions);
       let joinChecks: QueryJoinCheck[] = joinReport.checks;
       let violations = joinReport.violations;
       // ── References to earlier steps and placeholders (#558): what nothing can fill is sent back once.
       //    One that is left does not cost the answer: the executor stops only that step. ──
-      const placeholderProblems = stepValueProblems({ steps: plan.steps, querySpecs, dialect: joinCheckOptions.dialect });
-      if (violations.length > 0 || requirementsSentBack || placeholderProblems.length > 0) {
+      const placeholderProblems = stepValueProblems({
+        steps: plan.steps.filter((s) => !s.combine),
+        querySpecs,
+        dialect: joinCheckOptions.dialect,
+        ...(state.sources ? { shares: (id: number, earlier: number) => sharesConnection(engines, id, earlier) } : {}),
+      });
+      let parts = checkParts(querySpecs);
+      const partProblems = [...parts.problems, ...parts.advice];
+      if (violations.length > 0 || requirementsSentBack || placeholderProblems.length > 0 || partProblems.length > 0) {
         // The one regeneration: join violations, unmet requirements, placeholders, or several of them
         const joinFailed = violations.length > 0;
         const originalSpecs = querySpecs;
@@ -242,6 +279,9 @@ export function createSqlBuilderNode(
             : []),
           ...(placeholderProblems.length > 0
             ? ['Your previous queries hold values that cannot be filled in:\n' + placeholderProblems.map((v) => `- ${v}`).join('\n') + `\n${PLACEHOLDER_FEEDBACK}`]
+            : []),
+          ...(partProblems.length > 0
+            ? ['The results of these queries are joined to those of other connections, and cannot be as they are:\n' + partProblems.map((v) => `- ${v}`).join('\n')]
             : []),
         ].join('\n\n');
         const retryMessages = [
@@ -264,14 +304,16 @@ export function createSqlBuilderNode(
                 ? 'query_generation_join_check_retry'
                 : requirementsSentBack
                   ? 'query_generation_requirements_retry'
-                  : 'query_generation_placeholder_retry',
+                  : placeholderProblems.length > 0
+                    ? 'query_generation_placeholder_retry'
+                    : 'query_generation_parts_retry',
               structuredOutput: true,
             },
             retryMessages,
             structuredLlm,
           );
           nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(response.raw));
-          regenerated = normalizeQuerySpecs(response.parsed?.queries);
+          regenerated = ownQueries(response.parsed?.queries);
         } catch (invokeError) {
           if (isLlmTimeoutError(invokeError)) throw invokeError;
           violations = [
@@ -297,6 +339,7 @@ export function createSqlBuilderNode(
           joinChecks = joinCheckReport(querySpecs, enrichedJoinPlan, joinCheckOptions).checks;
         }
         requirementChecks = checkSpecs(querySpecs);
+        parts = checkParts(querySpecs);
 
         if (violations.length > 0) {
           // Second violation: the step fails. Nothing is executed; no free-form join runs.
@@ -318,6 +361,15 @@ export function createSqlBuilderNode(
             tokensUsed: nodeTokens,
           };
         }
+      }
+
+      // #649: a result that cannot be joined, or not completely, after the one regeneration
+      if (parts.problems.length > 0) {
+        const cannotAnswer = combineRefusal([...new Set(combines.flatMap((s) => s.combine!.inputs.map((i) => i.sourceKey)))]);
+        emit({ type: 'phase_artifact', phase: 'sql_builder', artifact: querySpecs });
+        emit({ type: 'token_update', phase: 'sql_builder', tokensUsed: nodeTokens });
+        emit({ type: 'phase_complete', phase: 'sql_builder' });
+        return { querySpecs: [], cannotAnswer, currentPhase: 'sql_builder', error: `SQL Builder error: ${parts.problems.join(' ')}`, tokensUsed: nodeTokens };
       }
 
       // ── Column validation against YAML schemas (defense-in-depth) ──

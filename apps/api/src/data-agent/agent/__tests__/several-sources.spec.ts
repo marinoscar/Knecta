@@ -1,8 +1,9 @@
 /**
  * #649: an answer over a model with two connections, `ventas` (database `erp`)
  * and `ops`, through the real grounding, resolver, router, planner and
- * executor. Code picks the connection; what does not fit on one is refused
- * before a warehouse is asked.
+ * executor. Code picks the connection; what fits on none and cannot be joined
+ * is refused before a warehouse is asked. Answers that join two connections:
+ * `combined-answer.spec.ts`.
  */
 import { AnswerSources, type SourceElement } from '../../../ontologies/sources/answer-sources';
 import { twoSourceModel } from '../../../semantic-models/sources/__tests__/two-sources.fixture';
@@ -102,13 +103,6 @@ describe('a model with two connections (#649)', () => {
       expectRefused(await ask(across), 'connection_link_not_checked');
     });
 
-    it.each([
-      ['its check passed', element({ checkStatus: 'passed' })],
-      ['a person accepted it', element({ reviewStatus: 'accepted', decidedAt: new Date() })],
-    ])('a relationship that may be used, as %s: not combined yet', async (_name, e) => {
-      expectRefused(await ask(across, { elements: [e] }), 'several_connections');
-    });
-
     it('accepted by a check alone, or rejected, does not count as confirmed', async () => {
       expectRefused(await ask(across, { elements: [element({ reviewStatus: 'accepted' })] }), 'connection_link_not_checked');
       expectRefused(await ask(across, { elements: [element({ checkStatus: 'passed', reviewStatus: 'rejected' })] }), 'connection_link_not_checked');
@@ -119,11 +113,13 @@ describe('a model with two connections (#649)', () => {
     });
 
     it('steps that each fit on one connection, but not on the same', async () => {
-      expectRefused(await ask({ route: analytical(), plan: planOf(['orders'], ['ops_orders']) }), 'several_connections');
+      expectRefused(await ask({ route: analytical(), plan: planOf(['orders'], ['ops_orders']) }), 'connection_link_not_checked');
     });
 
-    it('datasets of an earlier result in another connection', async () => {
-      expectRefused(await ask({ route: simple(opsQuery()) }, { state: { carriedDatasets: ['orders'] } }), 'several_connections');
+    it('datasets of an earlier result in another connection: the full path decides, on the relationship', async () => {
+      const run = await ask({ route: simple(opsQuery()), plan: planOf(['ops_orders']) }, { state: { carriedDatasets: ['orders'] } });
+      expect(run.purposes).toEqual(['route', 'plan_generation']);
+      expectRefused(run, 'connection_link_not_checked');
     });
 
     it('SQL that reads the other connection than its step', async () => {

@@ -5,7 +5,7 @@ import { CannotAnswerArtifact, GroundedStep, JoinPlanArtifact, QuerySpec, Requir
 import { EmitFn } from '../graph';
 import type { QuerySource } from '../../../ontologies/sources/answer-sources';
 import { promptDatabaseType } from '../prompts/connections.prompt';
-import { routeSteps, statementRoute, stateSource } from '../utils/source-routing';
+import { canBeJoined, routeSteps, statementRoute, stateSource } from '../utils/source-routing';
 import { buildRouterPrompt } from '../prompts/router.prompt';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer, traceStructured } from '../utils/data-agent-tracer';
@@ -42,6 +42,9 @@ import { buildRequirementsReport, checkRequirements, unmetRequirementViolations 
  * plan, a version 2 join plan with the edges used, and the query spec
  * (marked `dryRunPassed`, so the Executor does not dry-run it again).
  */
+
+/** Why a query goes to the analytical tier when its data is in several connections (#649). */
+const NEEDS_SEVERAL_CONNECTIONS = 'the question needs data of several connections';
 
 type DatasetDetail = { name: string; description: string; source: string; yaml: string };
 
@@ -155,19 +158,27 @@ export function createValidateNode(
       // ── Which connection the query runs on (#649), when the model has several ──
       const { sources } = state;
       let place: QuerySource | null = null;
-      /** The refusal when the query does not read one connection; sets `place` otherwise. */
-      const notOnOneConnection = async (q: RouterQuery): Promise<CannotAnswerArtifact | null> => {
+      /**
+       * Null when the query reads one connection, which sets `place`. Else the
+       * refusal, or `several`: the plan of the analytical tier is split over
+       * connections, one query cannot be.
+       */
+      const notOnOneConnection = async (q: RouterQuery): Promise<CannotAnswerArtifact | 'several' | null> => {
         if (!sources) return null;
         const datasets = [...new Set(q.datasetsUsed.map((d) => resolveName(d)).filter((d): d is string => d !== null))];
         const across = datasets.length > 1 && sources.forDatasets(datasets).status !== 'source';
         const resolution = across ? await joinPathResolver.resolve(ontologyId, datasets, { sources }) : undefined;
         const answer = routeSteps(sources, [{ datasets, resolution }], state.carriedDatasets);
+        if (answer.status === 'several') return 'several';
         if (answer.status === 'refused') return answer.cannotAnswer;
         // The tables of the statement have to be there too, those it does not list included
         const route = statementRoute(sources, answer.status === 'source' ? answer.source.sourceKey : null, state.contextPack?.metrics);
         const [main, reconcile] = [route(q.sql), q.reconcileSql ? route(q.reconcileSql) : null];
+        for (const statement of [main, reconcile]) {
+          if (!statement || statement.ok) continue;
+          return canBeJoined(statement.cannotAnswer) ? 'several' : statement.cannotAnswer;
+        }
         if (!main.ok) return main.cannotAnswer;
-        if (reconcile && !reconcile.ok) return reconcile.cannotAnswer;
         place = main.source;
         return null;
       };
@@ -218,6 +229,7 @@ export function createValidateNode(
       };
 
       const elsewhere = await notOnOneConnection(query);
+      if (elsewhere === 'several') return escalate(NEEDS_SEVERAL_CONNECTIONS, {});
       if (elsewhere) return refuse(elsewhere, {});
       let outcome = await attempt(query);
       let repairs = 0;
@@ -301,6 +313,7 @@ export function createValidateNode(
         const brokenRepair = await brokenIn(repaired, null);
         if (brokenRepair) return refuse(brokenRepair, { repairs, violations: firstViolations });
         const repairedElsewhere = await notOnOneConnection(repaired);
+        if (repairedElsewhere === 'several') return escalate(NEEDS_SEVERAL_CONNECTIONS, { repairs, violations: firstViolations });
         if (repairedElsewhere) return refuse(repairedElsewhere, { repairs, violations: firstViolations });
         query = repaired;
         outcome = await attempt(query);
@@ -344,7 +357,7 @@ export function createValidateNode(
           .filter((d) => known.has(d))
           .map((d) => {
             const k = known.get(d)!;
-            return { name: k.name, description: k.description ?? '', source: k.source ?? '', yaml: k.yaml ?? '' };
+            return { name: k.name, description: k.description ?? '', source: k.source ?? '', yaml: k.yaml ?? '', ...(state.sources?.sourceKeyOf(k.name) ? { sourceKey: state.sources.sourceKeyOf(k.name)! } : {}) };
           }),
         joinPaths: joinPathsFromSteps([step]),
         notes: '',
