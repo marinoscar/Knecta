@@ -9,6 +9,7 @@ import {
 import type { DataAgentActivityRecord, DataAgentStreamEvent, DataChatMessage } from '../../types';
 import { readStoredActivityLogOpen } from '../../hooks/useActivityLogPreference';
 import type { AnswerNowState } from './ResearchRunPanel';
+import { useConnectionName } from './ConnectionNames';
 import {
   activityEventsFromMetadata,
   activityLineText,
@@ -243,13 +244,14 @@ export function AgentProgressFeed({
   onLogOpenChange,
 }: AgentProgressFeedProps) {
   const finished = messageStatus !== 'generating';
+  const connectionName = useConnectionName();
   const useStored = events.length === 0 && Array.isArray(storedActivity) && storedActivity.length > 0;
   const feed = useMemo(
     () =>
       useStored
-        ? buildProgressFeed(activityEventsFromMetadata(storedActivity), { ended: true, subQuestionText })
-        : buildProgressFeed(events, { ended: finished, subQuestionText }),
-    [useStored, storedActivity, events, finished, subQuestionText],
+        ? buildProgressFeed(activityEventsFromMetadata(storedActivity), { ended: true, subQuestionText, connectionName })
+        : buildProgressFeed(events, { ended: finished, subQuestionText, connectionName }),
+    [useStored, storedActivity, events, finished, subQuestionText, connectionName],
   );
   const live = isStreaming && !finished;
   const now = useNow(live);

@@ -113,6 +113,12 @@ describe('GeneratedSemanticsService', () => {
     });
   });
 
+  it('refuses a suite over several connections (#649)', async () => {
+    const { service, prisma } = make(readyRow());
+    await expect(service.generate('knecta-two-sources', admin)).rejects.toMatchObject({ response: { code: 'GENERATED_SEMANTICS_NOT_SUPPORTED' } });
+    expect(prisma.benchmarkSuiteInstall.updateMany).not.toHaveBeenCalled();
+  });
+
   it('requireCurrent: not generated, stale, or ready', async () => {
     await expect(make(readyRow({ generatedStatus: 'none', generatedOntologyId: null })).service.requireCurrent(KEY)).rejects.toMatchObject({
       response: { code: 'GENERATED_SEMANTICS_NOT_READY' },

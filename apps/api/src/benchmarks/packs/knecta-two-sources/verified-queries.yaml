@@ -1,0 +1,22 @@
+# Verified queries of the two-source suite (#649). Each reads ONE connection:
+# a verified query across connections is refused by the product. None is the
+# text of a benchmark question.
+
+verifiedQueries:
+  - question: What was net revenue per customer region in 2024?
+    notes: Net revenue is the sum of order line totals on orders that are not Cancelled.
+    sql: |
+      SELECT c.region, SUM(oi.line_total) AS net_revenue
+      FROM bench_erp.order_items oi
+      JOIN bench_erp.orders o ON o.order_id = oi.order_id
+      JOIN bench_erp.customers c ON c.customer_code = o.customer_code
+      WHERE o.status <> 'Cancelled' AND o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2025-01-01'
+      GROUP BY c.region
+
+  - question: How many tickets did each support team close?
+    sql: |
+      SELECT a.team, COUNT(*) AS closed_tickets
+      FROM bench_support.tickets t
+      JOIN bench_support.agents a ON a.agent_id = t.agent_id
+      WHERE t.status = 'Closed'
+      GROUP BY a.team

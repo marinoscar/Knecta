@@ -378,18 +378,21 @@ export const PLACEHOLDER_FEEDBACK =
   "the step depends on; or compute the value from the step's own datasets.";
 
 export interface StepRefProblemInput {
+  /** Whether a step may use values of an earlier one; absent: always (one connection). */
+  shares?: (stepId: number, earlierId: number) => boolean;
   /** Every plan step, in plan order. */
   steps: Array<{ id: number; strategy: string }>;
   querySpecs: Array<{ stepId: number; fullSql: string; reconcileSql?: string; expectedColumns?: string[] }>;
-  dialect: SqlDialect | null;
+  dialect: SqlDialect | null | ((stepId: number) => SqlDialect | null);
 }
 
 /** The references and placeholders of generated queries that cannot be filled, one sentence each. */
-export function stepValueProblems({ steps, querySpecs, dialect }: StepRefProblemInput): string[] {
+export function stepValueProblems({ steps, querySpecs, dialect: dialectOf, shares }: StepRefProblemInput): string[] {
   const order = new Map(steps.filter((s) => s.strategy !== 'python').map((s, i) => [s.id, i]));
   const specById = new Map(querySpecs.map((q) => [q.stepId, q]));
   const problems = new Set<string>();
   for (const spec of querySpecs) {
+    const dialect = typeof dialectOf === 'function' ? dialectOf(spec.stepId) : dialectOf;
     for (const [field, sql] of [['fullSql', spec.fullSql], ['reconcileSql', spec.reconcileSql]] as const) {
       if (!sql) continue;
       const where = `Step ${spec.stepId}${field === 'reconcileSql' ? ' (reconcileSql)' : ''}`;
@@ -399,6 +402,10 @@ export function stepValueProblems({ steps, querySpecs, dialect }: StepRefProblem
         const target = order.get(ref.stepId);
         if (target === undefined || (own !== undefined && target >= own)) {
           problems.add(`${where}: ${label} does not name an earlier SQL step of the plan.`);
+          continue;
+        }
+        if (shares && !shares(spec.stepId, ref.stepId)) {
+          problems.add(`${where}: ${label} is a value of another connection, which this query cannot use; the results are joined later.`);
           continue;
         }
         const columns = specById.get(ref.stepId)?.expectedColumns ?? [];

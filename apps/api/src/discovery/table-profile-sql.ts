@@ -55,10 +55,9 @@ export function quoteIdent(id: string): string {
 export function profileTableRef(dialect: ProfileDialect, database: string, schema: string, table: string): string {
   switch (dialect) {
     case 'snowflake':
-      return `${quoteIdent(database)}.${quoteIdent(schema)}.${quoteIdent(table)}`;
+    // Data lakes: bucket or container, folder and file; the driver reads the table at this address
     case 'duckdb':
-      // Data lake files are registered as views with simple names
-      return quoteIdent(table);
+      return `${quoteIdent(database)}.${quoteIdent(schema)}.${quoteIdent(table)}`;
     default:
       return `${quoteIdent(schema)}.${quoteIdent(table)}`;
   }

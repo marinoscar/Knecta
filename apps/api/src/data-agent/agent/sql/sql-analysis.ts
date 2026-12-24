@@ -17,7 +17,13 @@ export type SqlDialect = 'postgresql' | 'snowflake' | 'mysql' | 'sqlserver' | 'd
 export interface SqlAnalysis {
   parsed: true;
   /** Base tables the statement reads, one entry per reference (CTE names excluded). */
-  tables: Array<{ name: string; alias: string | null; schema: string | null }>;
+  tables: Array<{
+    name: string;
+    alias: string | null;
+    schema: string | null;
+    /** Only when the statement names a database (or catalog) in front of the schema. */
+    database?: string;
+  }>;
   /**
    * Joins, with each side named by its table key (`tableKey`: `schema.name` or
    * `name`). A side on a CTE or subquery is traced to the base table of its
@@ -82,6 +88,7 @@ export function sqlDialectOf(databaseType: string | null | undefined): SqlDialec
       return 'databricks';
     case 's3':
     case 'azure_blob':
+    case 'duckdb': // a combine of step results
       return 'duckdb';
     default:
       return null;
@@ -97,7 +104,16 @@ export function tableKey(table: { name: string; schema: string | null }): string
 export interface DatasetTableRef {
   name: string;
   source: string;
+  /** Its connection, when the model has several (#649). */
+  sourceKey?: string | null;
 }
+
+/** The datasets a statement of one connection can read: two connections may hold a table of the same name. */
+export const datasetsIn = <T extends DatasetTableRef>(datasets: T[], sourceKey: string | null | undefined): T[] =>
+  sourceKey ? datasets.filter((d) => !d.sourceKey || d.sourceKey === sourceKey) : datasets;
+
+/** A dataset as `DatasetTableRef`, with its connection when it has one. */
+export const tableRef = (d: DatasetTableRef): DatasetTableRef => ({ name: d.name, source: d.source, ...(d.sourceKey ? { sourceKey: d.sourceKey } : {}) });
 
 const unquote = (s: string) => s.trim().replace(/^["`\[]|["`\]]$/g, '');
 
@@ -369,10 +385,11 @@ class Analyzer {
         return { kind: 'derived', alias: name, qualifiers: [lower(name)], info: scope.ctes.get(lower(table))! };
       }
       const key = tableKey({ name: table, schema: schema ?? null });
-      const seen = `${lower(key)}|${alias ? lower(alias) : ''}`;
+      const database = ident(item.schema) ? ident(item.db) : null;
+      const seen = `${database ? lower(database) : ''}|${lower(key)}|${alias ? lower(alias) : ''}`;
       if (!this.tableSeen.has(seen)) {
         this.tableSeen.add(seen);
-        this.tables.push({ name: table, alias: alias ?? null, schema: schema ?? null });
+        this.tables.push({ name: table, alias: alias ?? null, schema: schema ?? null, ...(database ? { database } : {}) });
       }
       const qualifiers = alias ? [lower(alias), lower(table), lower(key)] : [lower(table), lower(key)];
       return { kind: 'table', key, qualifiers };
@@ -639,7 +656,7 @@ function renameColumns(info: DerivedInfo, names: Array<string | null>): DerivedI
 }
 
 /** Top-level AND conjuncts of a condition. */
-function splitAnd(node: any): any[] {
+export function splitAnd(node: any): any[] {
   if (!node || typeof node !== 'object') return [];
   if (node.type === 'binary_expr' && String(node.operator).toUpperCase() === 'AND') {
     return [...splitAnd(node.left), ...splitAnd(node.right)];
@@ -655,7 +672,7 @@ export function groupByNodes(ast: any): any[] {
   return [];
 }
 
-function collectColumnRefs(node: any, out: any[]): void {
+export function collectColumnRefs(node: any, out: any[]): void {
   if (!node || typeof node !== 'object' || subqueryAst(node)) return;
   if (Array.isArray(node)) {
     for (const n of node) collectColumnRefs(n, out);

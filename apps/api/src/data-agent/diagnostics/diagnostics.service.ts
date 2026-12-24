@@ -4,11 +4,12 @@ import { SystemSettingsService } from '../../settings/system-settings/system-set
 import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
 import { priceOverridesSchema, type PriceOverride } from '../../llm/pricing';
 import { buildBundle, type BundleFeedbackInput, type BundleQuestionInput, type BundleReviewInput, type BundleTraceInput } from './build-bundle';
-import { redactBundle } from './redact';
+import { redactBundle, UNDECIDED_DIALECT } from './redact';
 import { sqlDialectForDatabaseType } from '../../ontologies/verified-queries/verified-query-match';
 import type { DiagnosticBundle, DiagnosticBundleLevel } from './bundle.types';
 import { modelNamesOfDocument, NO_MODEL_NAMES, type ModelNames } from './error-info';
-import { firstSourceType } from '../../semantic-models/sources/legacy-source';
+import { decideQuerySource } from '../../ontologies/verified-queries/verified-query-source';
+import { MODEL_SOURCES_INCLUDE, toModelSources } from '../../semantic-models/sources/source-rows';
 
 /**
  * Who the caller already authorised the read for. The service checks nothing:
@@ -66,7 +67,8 @@ interface BundleContext {
   sensitiveValues: string[] | null;
   modelNames: ModelNames;
   /** Dialect of the ontology's connection; null when it is not known. */
-  connectionDialect: string | null;
+  /** The dialect a reviewer's SQL is read in for its redaction (`RedactBundleOptions.connectionDialect`). */
+  dialectOf: (sql: string | null | undefined) => string | null;
 }
 
 interface MessageRow {
@@ -248,31 +250,42 @@ export class DiagnosticsService {
     }
     const parsedPrices = priceOverridesSchema.safeParse(settings?.benchmarks?.prices ?? []);
     const prices = parsedPrices.success ? parsedPrices.data : [];
-    const { modelNames, connectionDialect } = await this.loadModelNames(ontologyId);
-    if (level !== 'shareable') return { prices, sensitiveValues: [], modelNames, connectionDialect };
-    return { prices, sensitiveValues: await this.loadSensitiveValues(ontologyId, settings), modelNames, connectionDialect };
+    const { modelNames, dialectOf } = await this.loadModelNames(ontologyId);
+    if (level !== 'shareable') return { prices, sensitiveValues: [], modelNames, dialectOf };
+    return { prices, sensitiveValues: await this.loadSensitiveValues(ontologyId, settings), modelNames, dialectOf };
   }
 
   /**
    * Dataset, table and field names of the ontology's semantic model, for the
    * identifiers of an error (#544). None when the model cannot be read: an
    * error then has its category and code only. With them the SQL dialect of
-   * its connection, for the redaction of a reviewer's SQL (#545).
+   * the connection a statement runs on, for the redaction of a reviewer's SQL
+   * (#545); unknown when several connections could be meant (#649).
    */
-  private async loadModelNames(ontologyId: string): Promise<{ modelNames: ModelNames; connectionDialect: string | null }> {
+  private async loadModelNames(ontologyId: string): Promise<Pick<BundleContext, 'modelNames' | 'dialectOf'>> {
     try {
       const row = await this.prisma.ontology.findUnique({
         where: { id: ontologyId },
-        select: { semanticModel: { select: { model: true, connection: { select: { dbType: true } } } } },
+        select: { semanticModel: { select: { model: true, sources: MODEL_SOURCES_INCLUDE } } },
       });
-      const dialect = sqlDialectForDatabaseType(firstSourceType(row?.semanticModel));
+      const model = row?.semanticModel?.model;
+      const sources = toModelSources(row?.semanticModel?.sources);
+      const dialects = new Set(sources.map((s) => sqlDialectForDatabaseType(s.dbType)));
       return {
-        modelNames: modelNamesOfDocument(row?.semanticModel?.model),
-        connectionDialect: dialect === 'generic' ? null : dialect,
+        modelNames: modelNamesOfDocument(model),
+        dialectOf: (sql) => {
+          let [dialect] = dialects;
+          if (dialects.size > 1) {
+            const decision = sql ? decideQuerySource(model, sources, sql) : null;
+            dialect = sqlDialectForDatabaseType(decision?.status === 'source' ? decision.source.dbType : null);
+            if (dialect === 'generic') return UNDECIDED_DIALECT;
+          }
+          return !dialect || dialect === 'generic' ? null : dialect;
+        },
       };
     } catch {
       this.logger.warn(`Diagnostics: the semantic model of ontology=${ontologyId} could not be read; errors will name no identifier`);
-      return { modelNames: NO_MODEL_NAMES, connectionDialect: null };
+      return { modelNames: NO_MODEL_NAMES, dialectOf: () => null };
     }
   }
 
@@ -322,7 +335,7 @@ export class DiagnosticsService {
     const full = buildBundle({ message, chat, question, traces, feedback, review, prices: context.prices, modelNames: context.modelNames, now: new Date() });
     if (level === 'full') return full;
     return redactBundle(full, {
-      connectionDialect: context.connectionDialect,
+      connectionDialect: context.dialectOf(full.review?.correctedSql as string | null | undefined),
       sensitiveValues:
         context.sensitiveValues === null ? null : [...context.sensitiveValues, ...literalsOfMessage(message.metadata)],
     });

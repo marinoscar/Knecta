@@ -1,5 +1,5 @@
 import type { DataLineage, JoinPlanArtifact, PlanArtifact, QuerySpec, StepResult } from '../types';
-import { analyzeSql, datasetOfTable, sqlDialectOf, tableKey } from './sql-analysis';
+import { analyzeSql, datasetOfTable, datasetsIn, sqlDialectOf, tableKey, tableRef } from './sql-analysis';
 import type { DatasetTableRef, SqlAnalysis } from './sql-analysis';
 
 /**
@@ -16,6 +16,8 @@ export interface LineageInput {
   /** Context pack datasets (name and source table). */
   packDatasets: DatasetTableRef[] | null | undefined;
   databaseType: string | null | undefined;
+  /** Per step, when the steps ran on several connections (#649). */
+  databaseTypeOf?: (stepId: number) => string;
 }
 
 export interface LineageResult {
@@ -68,20 +70,24 @@ export function buildDataLineage(input: LineageInput): LineageResult {
   // No SQL ran (python only, or nothing): the plan describes the data
   if (statements.length === 0) return { lineage: planLineage(input, rowCount, undefined), unanalysed: [] };
 
-  const dialect = sqlDialectOf(input.databaseType);
-  const analyses: SqlAnalysis[] = [];
+  const analyses: Array<SqlAnalysis & { sourceKey?: string }> = [];
+  const sourceOf = new Map(input.stepResults.map((r) => [r.stepId, r.sourceKey]));
   const unanalysed: LineageResult['unanalysed'] = [];
+  const combined = new Set(input.stepResults.filter((r) => r.combine).map((r) => r.stepId));
   for (const s of statements) {
+    // A combine reads results of other steps: its joins are the relationships between the connections (#649)
+    if (combined.has(s.stepId)) continue;
+    const dialect = sqlDialectOf(input.databaseTypeOf ? input.databaseTypeOf(s.stepId) : input.databaseType);
     const a = dialect ? analyzeSql(s.sql, dialect) : { parsed: false as const, reason: 'unsupported_dialect: the SQL parser does not support this database' };
-    if (a.parsed) analyses.push(a);
+    if (a.parsed) analyses.push({ ...a, sourceKey: sourceOf.get(s.stepId) });
     else unanalysed.push({ stepId: s.stepId, reason: a.reason });
   }
   // One statement that cannot be analysed: the whole lineage comes from the plan
   if (unanalysed.length > 0) return { lineage: planLineage(input, rowCount, 'plan'), unanalysed };
 
-  const refs: DatasetTableRef[] = [
+  const allRefs: DatasetTableRef[] = [
     ...(input.packDatasets ?? []),
-    ...(input.joinPlan?.relevantDatasets ?? []).map((d) => ({ name: d.name, source: d.source })),
+    ...(input.joinPlan?.relevantDatasets ?? []).map(tableRef),
   ];
   const datasets: string[] = [];
   const joins: DataLineage['joins'] = [];
@@ -95,6 +101,7 @@ export function buildDataLineage(input: LineageInput): LineageResult {
   };
 
   for (const a of analyses) {
+    const refs = datasetsIn(allRefs, a.sourceKey);
     const nameOf = new Map<string, string>();
     for (const t of a.tables) {
       const key = tableKey(t);
@@ -118,6 +125,11 @@ export function buildDataLineage(input: LineageInput): LineageResult {
       const column = table ? `${table}.${f.column}` : f.column;
       add(filters, seen.filters, `${column} ${f.operator} ${f.value ?? '(expression)'}${f.clause === 'having' ? ' (after aggregation)' : ''}`);
     }
+  }
+
+  for (const edge of combined.size > 0 ? (input.joinPlan?.joinPaths ?? []).flatMap((p) => p.edges) : []) {
+    const known = [...combined].some((id) => input.stepResults.find((r) => r.stepId === id)!.combine!.links.some((l) => l.relationship === edge.relationshipName));
+    if (known) joins.push({ from: edge.fromDataset, to: edge.toDataset, on: `${edge.fromColumns.join(', ')} = ${edge.toColumns.join(', ')}` });
   }
 
   return {

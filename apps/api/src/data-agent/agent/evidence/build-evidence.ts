@@ -3,7 +3,7 @@ import type { ContextPack } from '../../../ontologies/grounding/grounding.types'
 import type { JoinTreeEdge } from '../../../ontologies/join-paths/join-path-resolver';
 import { normalizeSql } from '../../../ontologies/verified-queries/verified-query-match';
 import type { JoinPlanArtifact, PlanArtifact, QuerySpec, StepResult, VerificationReport } from '../types';
-import { analyzeSql, datasetOfTable, sqlDialectOf, tableKey } from '../sql/sql-analysis';
+import { analyzeSql, datasetOfTable, datasetsIn, sqlDialectOf, tableKey, tableRef } from '../sql/sql-analysis';
 import type { DatasetTableRef, SqlAnalysis, SqlAnalysisResult } from '../sql/sql-analysis';
 import { matchingEdges } from '../utils/join-check';
 import { METRIC_CONFORMANCE_CHECK } from '../verification/metric-conformance-check';
@@ -91,6 +91,21 @@ export function metricUsage(
 }
 
 /**
+ * The metrics whose datasets the steps read. Asked with several connections
+ * (#649), where two may hold a table of the same name and a formula alone
+ * does not tell them apart; no join plan keeps every metric.
+ */
+export function metricsInReach<T extends { datasets?: string[] }>(
+  metrics: readonly T[] | null | undefined,
+  joinPlan: Pick<JoinPlanArtifact, 'steps'> | null | undefined,
+): T[] {
+  const steps = joinPlan?.steps ?? [];
+  if (steps.length === 0) return [...(metrics ?? [])];
+  const read = new Set(steps.flatMap((s) => [...s.datasets, ...s.bridgeDatasets]));
+  return (metrics ?? []).filter((m) => (m.datasets ?? []).every((d) => read.has(d)));
+}
+
+/**
  * The metrics of a single statement that it names but does not apply as
  * defined (the metric conformance repair, DA4.4). Empty when none.
  */
@@ -142,6 +157,8 @@ export interface BuildEvidenceInput {
   caveats: string[];
   /** Connection type (`DatabaseType`): picks the parser dialect. */
   databaseType: string | null | undefined;
+  /** Per step, when the steps ran on several connections (#649). */
+  databaseTypeOf?: (stepId: number) => string;
   /**
    * Statement analyses by step id, when the caller already has them; missing
    * steps are analysed here.
@@ -160,8 +177,8 @@ export interface BuildEvidenceInput {
 /** Datasets SQL tables map to: the pack's, then the join plan's. */
 function datasetRefs(input: BuildEvidenceInput): DatasetTableRef[] {
   return [
-    ...(input.contextPack?.datasets ?? []).map((d) => ({ name: d.name, source: d.source })),
-    ...(input.joinPlan?.relevantDatasets ?? []).map((d) => ({ name: d.name, source: d.source })),
+    ...(input.contextPack?.datasets ?? []).map(tableRef),
+    ...(input.joinPlan?.relevantDatasets ?? []).map(tableRef),
   ];
 }
 
@@ -193,10 +210,10 @@ function literalsOf(value: string): string[] {
 
 export function buildEvidence(input: BuildEvidenceInput): Evidence {
   const statements = executedStatements(input.stepResults, input.querySpecs);
-  const dialect = sqlDialectOf(input.databaseType);
   const parsed: Array<{ stmt: ExecutedStatement; analysis: SqlAnalysis }> = [];
   const unparsed: Array<{ stepId: number; reason: string }> = [];
   for (const stmt of statements) {
+    const dialect = sqlDialectOf(input.databaseTypeOf ? input.databaseTypeOf(stmt.stepId) : input.databaseType);
     const a: SqlAnalysisResult =
       input.analysis?.get(stmt.stepId) ??
       (dialect ? analyzeSql(stmt.sql, dialect) : { parsed: false, reason: 'unsupported_dialect: the SQL parser does not support this database' });
@@ -212,10 +229,29 @@ export function buildEvidence(input: BuildEvidenceInput): Evidence {
   const filters: Evidence['filters'] = [];
   const seen = { datasets: new Set<string>(), columns: new Set<string>(), joins: new Set<string>(), filters: new Set<string>() };
   let grain: string | null = null;
+  /** A combine joins results in memory (#649): only the relationships between the connections, and its own filters, are of the data. */
+  const addCombine = (stmt: ExecutedStatement, analysis: SqlAnalysis) => {
+    const edges = edgesFor(input, stmt.stepId);
+    for (const l of stmt.result.combine!.links) {
+      const e = edges.find((x) => x.relationshipName === l.relationship && x.fromDataset === l.from && x.toDataset === l.to);
+      const on = e ? e.fromColumns.map((c, i) => `${e.fromDataset}.${c} = ${e.toDataset}.${e.toColumns[i] ?? ''}`).join(' AND ') : '';
+      add(joins, seen.joins, `${l.relationship}|${l.from}|${l.to}|${on}`, { relationship: l.relationship, from: l.from, to: l.to, on });
+    }
+    for (const f of analysis.filters) {
+      const operator = f.clause === 'having' ? `${f.operator} (after aggregation)` : f.operator;
+      const value = f.value ?? '(expression)';
+      add(filters, seen.filters, `${f.column}|${operator}|${value}`, { column: f.column, operator, value });
+    }
+  };
 
   if (source === 'parsed_sql') {
-    const refs = datasetRefs(input);
+    const allRefs = datasetRefs(input);
     for (const { stmt, analysis } of parsed) {
+      if (stmt.result.combine) {
+        addCombine(stmt, analysis);
+        continue;
+      }
+      const refs = datasetsIn(allRefs, stmt.result.sourceKey);
       const nameOf = new Map<string, string>();
       for (const t of analysis.tables) {
         const name = datasetOfTable(t, refs) ?? tableKey(t);
@@ -251,7 +287,11 @@ export function buildEvidence(input: BuildEvidenceInput): Evidence {
     }
     // Grain: the GROUP BY of the last statement, with table keys mapped to datasets
     const last = parsed[parsed.length - 1]?.analysis;
-    if (last) {
+    if (last && parsed[parsed.length - 1].stmt.result.combine) {
+      const keys = last.groupBy.map((g) => g.slice(g.lastIndexOf('.') + 1));
+      grain = keys.length > 0 ? keys.join(', ') : last.hasAggregate ? 'single total' : null;
+    } else if (last) {
+      const refs = datasetsIn(allRefs, parsed[parsed.length - 1].stmt.result.sourceKey);
       const keys = last.tables.map((t) => ({ key: lower(tableKey(t)), alias: t.alias ? lower(t.alias) : null, name: datasetOfTable(t, refs) ?? tableKey(t) }));
       const mapped = last.groupBy.map((g) => {
         const lg = lower(g);
@@ -281,7 +321,7 @@ export function buildEvidence(input: BuildEvidenceInput): Evidence {
 
   const metrics = metricUsage(
     statements.map((s) => s.sql),
-    (input.contextPack?.metrics ?? []).map((m) => ({ name: m.name, expression: m.expression })),
+    metricsInReach(input.contextPack?.metrics, input.databaseTypeOf ? input.joinPlan : null).map((m) => ({ name: m.name, expression: m.expression })),
   );
 
   const now = input.now ?? new Date(0).toISOString();
@@ -289,7 +329,8 @@ export function buildEvidence(input: BuildEvidenceInput): Evidence {
     // DA4.20: the id of the statement in `metadata.executedQueries`; `step-<id>` only when none was recorded
     queryId: s.result.queryId ?? `step-${s.stepId}`,
     sql: s.sql,
-    engine: 'warehouse',
+    engine: s.result.combine ? ('duckdb' as const) : ('warehouse' as const),
+    ...(s.result.sourceKey ? { sourceKey: s.result.sourceKey } : {}),
     rowCount: s.result.sqlResult?.rowCount ?? 0,
     truncated: s.result.sqlResult?.truncated === true,
     executedAt: s.result.executedAt ?? now,

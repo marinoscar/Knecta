@@ -774,6 +774,16 @@ describe('McpToolsService', () => {
       expect(result.structuredContent).not.toHaveProperty('evidence');
     });
 
+    it.each(['connection_link_not_checked', 'input_truncated', 'cross_source_metric'])('carries the reason %s of an answer over several connections (#649)', async (reason) => {
+      const content = 'I cannot answer this: the data is in two connections.';
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({ type: 'message_complete', status: 'complete', content, metadata: { cannotAnswer: { reason, detail: content, sourceKeys: ['ops', 'erp'] } } });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Revenue?' }, {});
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toEqual(expect.objectContaining({ status: 'cannot_answer', reason, answer: content }));
+    });
+
     it('returns the evidence receipt of a data answer next to the lineage (DA4.4)', async () => {
       const evidence = {
         concepts: [], path: [], mappings: [],

@@ -20,6 +20,8 @@ export interface VerifiedExample {
    */
   verifiedBy?: string | null;
   verifiedAt?: string | null;
+  /** The connection it runs on (#649). Absent while the model has one, or none was stored with the query. */
+  sourceKey?: string;
 }
 
 /** Recorded in `metadata.verifiedQueryUsed` when the generated SQL matches an example. */

@@ -77,7 +77,7 @@ describe('Benchmark suites API (Integration)', () => {
     context.prismaMock.ontology.findMany.mockResolvedValue([]);
     const res = await request(context.app.getHttpServer()).get(base).set(authHeader(admin.accessToken)).expect(200);
     const list = res.body.data;
-    expect(list.map((s: any) => s.key)).toEqual(['knecta-fixture', 'knecta-scale']);
+    expect(list.map((s: any) => s.key)).toEqual(['knecta-fixture', 'knecta-scale', 'knecta-two-sources']);
     expect(list[0]).toMatchObject({ key: 'knecta-fixture', kind: 'built_in', state: 'not_installed', install: null });
     expect(list[1]).toMatchObject({ key: 'knecta-scale', kind: 'built_in', state: 'not_installed', install: null });
   });

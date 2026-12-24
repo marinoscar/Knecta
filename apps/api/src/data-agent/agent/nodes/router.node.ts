@@ -5,6 +5,8 @@ import { DataAgentStateType } from '../state';
 import { PlanArtifact, RouterOutput, RouterQuery, RoutingInfo } from '../types';
 import { EmitFn } from '../graph';
 import { mappedObjects, neededByStatements, type SourceChangeGuard } from '../utils/source-changes';
+import { promptDatabaseType } from '../prompts/connections.prompt';
+import { metricRefusal } from '../utils/source-routing';
 import { buildRouterPrompt, buildRouterRequiredConceptsSection } from '../prompts/router.prompt';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer, traceStructured } from '../utils/data-agent-tracer';
@@ -268,7 +270,7 @@ export function createRouterNode(
     };
 
     const prompt = buildRouterPrompt({
-      databaseType: state.databaseType,
+      databaseType: promptDatabaseType(state),
       clarificationRound: state.clarificationRound,
       datasets: state.relevantDatasetDetails ?? [],
       otherDatasetNames: otherDatasetNames(state),
@@ -484,6 +486,14 @@ export function createRouterNode(
             objects: mappedObjects(output.requiredConcepts, state.contextPack, state.userQuestion),
           })
         : null;
+    // #649: a metric over several connections is never written as one statement
+    const crossingMetrics =
+      state.sources && route === 'simple' && !sourceChanged
+        ? mappedObjects(output.requiredConcepts, state.contextPack, state.userQuestion).filter((name) =>
+            state.contextPack?.metrics.some((m) => m.crossSource && m.name === name),
+          )
+        : [];
+    const refused = sourceChanged ?? (crossingMetrics.length > 0 ? metricRefusal(crossingMetrics) : null);
 
     emit({
       type: 'phase_artifact',
@@ -493,7 +503,7 @@ export function createRouterNode(
         intent: output.intent,
         ...(plan ? { plan } : {}),
         ...(route === 'simple' ? { query } : {}),
-        ...(sourceChanged ? { cannotAnswer: sourceChanged } : {}),
+        ...(refused ? { cannotAnswer: refused } : {}),
       },
     });
     if (escalationReason) emit({ type: 'route_escalated', phase: 'router', reason: escalationReason });
@@ -504,7 +514,7 @@ export function createRouterNode(
       routing,
       plan,
       routerQuery: route === 'simple' ? query : null,
-      ...(sourceChanged ? { cannotAnswer: sourceChanged } : {}),
+      ...(refused ? { cannotAnswer: refused } : {}),
       ...(conceptCoverageResult ? { conceptCoverage: conceptCoverageResult } : {}),
       ...(questionRequirements ? { questionRequirements } : {}),
       currentPhase: 'router',

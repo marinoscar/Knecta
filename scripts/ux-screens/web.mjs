@@ -26,6 +26,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 import { benchmarkFixtures } from './benchmark-fixtures.mjs';
 import { doctorFixtures } from './doctor-fixtures.mjs';
+import { crossSourceFixtures } from './cross-source-fixtures.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const webDir = join(root, 'apps/web');
@@ -975,6 +976,17 @@ const sm646Respond = (method, path) => {
   return undefined;
 };
 
+// #650: the models list, with one connection, two and four.
+const SM650_MODELS = [
+  { ...model('m-1', 'Ventas y operaciones', 'ready', { id: 'w-1', name: 'Ventas Warehouse', dbType: 'snowflake', databaseName: 'ANALYTICS' }, 11, 126, 9, 18, 90), sources: SM646_SOURCES },
+  {
+    ...model('m-2', 'Cadena de suministro', 'ready', { id: 'w-2', name: 'Operaciones', dbType: 'postgresql', databaseName: 'erp' }, 24, 301, 31, 22, 60 * 7),
+    sources: [SM646_SOURCES[1], SM646_SOURCES[0], SM647_SOURCES[2], { key: 'archivo', connectionId: 'w-3', connectionName: 'Archivo S3', dbType: 's3', databaseName: null }],
+  },
+  models[1], models[2],
+];
+const sm650Respond = (method, path) => (method === 'GET' && /\/semantic-models$/.test(new URL(path, 'http://x').pathname) ? page(SM650_MODELS) : undefined);
+
 const smModel = (m) => (m.id === 'm-1'
   ? { ...m, model: SM_DOCUMENT, modelVersion: 7, specVersion: '0.1.1', specValid: true, specProblems: [], lastRun: { id: 'r-1', outcome: 'completed_with_warnings', failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out' }, { table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out' }] }, failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out', runId: 'r-1' }, { table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out', runId: 'r-1' }] }
   : m);
@@ -1840,6 +1852,8 @@ const openInsights = async (p) => {
 // Benchmarks (epic #237): sample figures, computed from seeded sample trials.
 const BENCH = benchmarkFixtures({ root, ago, now });
 const DOCTOR = doctorFixtures({ ago });
+// #649: answers over two connections, and the suite that measures them.
+const crossSourceRespond = crossSourceFixtures({ ago, suiteDetail: BENCH.respond('GET', '/benchmarks/suites/knecta-fixture') })(smModel(models[0]));
 const BENCH_TRIAL = `/admin/settings/benchmarks/${BENCH.ids.release}/trials/${BENCH.ids.trial}`;
 // BO.9: the business layer of o-1 (shapes of services/businessOntology.ts).
 const concept = (name, displayName, summary, status, sources, extra = {}) => ({
@@ -1942,6 +1956,12 @@ async function openEvidenceReceipt(p) {
 /** Bring a part of the answer card to the top of the thread (DA4.21 shots). */
 async function scrollAnswerTo(p, testId) {
   await p.getByTestId(testId).first().evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(600);
+}
+
+/** Bring a part of the page to the middle of its scroll area (#649 shots). */
+async function centreOn(p, testId) {
+  await p.getByTestId(testId).last().evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await p.waitForTimeout(600);
 }
 
@@ -2366,6 +2386,8 @@ const SHOTS = [
   { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'connections-linked', path: '/connections?connection=c-3', viewports: ['desktop', 'phone'], modes: ['dark'] },
   { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop'], modes: ['light', 'dark'] },
+  // #650: the models list with models over two and over four connections
+  { name: 'semantic-models-connections', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: sm650Respond },
   { name: 'semantic-model-detail', path: '/semantic-models/m-1', viewports: ['desktop'], modes: ['light'] },
   // SMQ.11: the metrics review (mock 1) with the panel of a metric the checks rejected; on a phone the panel is a full-screen drawer.
   { name: 'semantic-model-metrics', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, action: async (p) => { await p.getByText('sum_store_id', { exact: true }).first().click(); await p.waitForTimeout(500); } },
@@ -2460,15 +2482,15 @@ const SHOTS = [
   { name: 'semantic-model-wizard-context-over', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, contextWindow: 65_000, action: wizardToContext },
   { name: 'semantic-model-run-view', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: startWizardRun },
   // #646: a run over two connections: the wizard's step 3, the run page, the runs list, its report, and the review of what it found
-  { name: 'semantic-model-run-connections', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1000, mock: sm646Stream, action: startWizardRun },
-  { name: 'semantic-model-run-page-connections', path: '/semantic-models/runs/r-646', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: sm646Respond },
-  { name: 'semantic-model-runs-connections', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1000, respond: sm646Respond, action: async (p) => { await p.getByRole('tab', { name: 'Runs' }).click(); await p.waitForTimeout(800); } },
-  { name: 'semantic-model-run-report-connections', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1500, respond: sm646Respond },
-  { name: 'semantic-model-overview-connections', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: sm646Respond },
-  { name: 'semantic-model-relationships-across-list', path: '/semantic-models/m-1/relationships', viewports: ['phone'], modes: ['dark'], tall: true, settle: 1200, respond: sm646Respond, action: sm646Across },
-  { name: 'semantic-model-relationships-across', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, respond: sm646Respond, action: async (p) => { await sm646Across(p); await p.getByText('purchase_orders.item_code → products.product_sku', { exact: true }).first().click(); await p.waitForTimeout(500); } },
+  { name: 'semantic-model-run-connections', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, mock: sm646Stream, action: startWizardRun },
+  { name: 'semantic-model-run-page-connections', path: '/semantic-models/runs/r-646', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm646Respond },
+  { name: 'semantic-model-runs-connections', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, respond: sm646Respond, action: async (p) => { await p.getByRole('tab', { name: 'Runs' }).click(); await p.waitForTimeout(800); } },
+  { name: 'semantic-model-run-report-connections', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500, respond: sm646Respond },
+  { name: 'semantic-model-overview-connections', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm646Respond },
+  { name: 'semantic-model-relationships-across-list', path: '/semantic-models/m-1/relationships', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm646Respond, action: sm646Across },
+  { name: 'semantic-model-relationships-across', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, respond: sm646Respond, action: async (p) => { await sm646Across(p); await p.getByText('purchase_orders.item_code → products.product_sku', { exact: true }).first().click(); await p.waitForTimeout(500); } },
   {
-    name: 'semantic-model-datasets-connection-filter', path: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: sm646Respond,
+    name: 'semantic-model-datasets-connection-filter', path: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm646Respond,
     action: async (p) => { await p.getByRole('combobox', { name: 'Connection' }).click(); await p.getByRole('option', { name: 'Operaciones' }).click(); await p.getByText('1–2 of 2').waitFor(); await p.waitForTimeout(500); },
   },
   { name: 'semantic-model-datasets', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', phonePath: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
@@ -2497,12 +2519,12 @@ const SHOTS = [
   },
   // #647: a model on several connections: its schema changes per connection, the connection of a dataset, of a table to add, and of an imported document
   {
-    name: 'semantic-model-drift-connections', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: sm647Respond,
+    name: 'semantic-model-drift-connections', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm647Respond,
     action: async (p, vp) => { await headerAction(p, vp, 'Schema changes'); await p.getByRole('region', { name: 'Finanzas' }).waitFor(); await p.waitForTimeout(500); },
   },
-  { name: 'semantic-model-dataset-connection', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, maxHeight: { desktop: 1400 }, settle: 1200, respond: sm647Respond },
+  { name: 'semantic-model-dataset-connection', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { desktop: 1400 }, settle: 1200, respond: sm647Respond },
   {
-    name: 'semantic-model-add-dataset-connection', path: '/semantic-models/m-1/datasets?dataset=orders&addDataset=1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: sm647Respond,
+    name: 'semantic-model-add-dataset-connection', path: '/semantic-models/m-1/datasets?dataset=orders&addDataset=1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: sm647Respond,
     action: async (p) => {
       await p.getByRole('button', { name: 'Continue' }).click();
       await p.getByRole('radio', { name: /Another connection/ }).check();
@@ -2511,9 +2533,9 @@ const SHOTS = [
       await p.waitForTimeout(500);
     },
   },
-  { name: 'semantic-model-import-connections', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: sm647Respond, mock: sm647Unmapped, action: sm647Map },
+  { name: 'semantic-model-import-connections', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: sm647Respond, mock: sm647Unmapped, action: sm647Map },
   {
-    name: 'semantic-model-import-connections-checked', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: sm647Respond, mock: sm647Unmapped,
+    name: 'semantic-model-import-connections-checked', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: sm647Respond, mock: sm647Unmapped,
     action: async (p, vp) => {
       await sm647Map(p, vp);
       await p.getByRole('button', { name: 'Dry run' }).click();
@@ -2788,6 +2810,24 @@ const SHOTS = [
   // DA4.21: a data answer as a card (headline, how the question was read, chart), then its table and actions.
   { name: 'agent-answer-card', path: '/agent/ch-5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'answer-card') },
   { name: 'agent-answer-card-table', path: '/agent/ch-5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'result-table') },
+  // #649: an answer over two connections, its evidence and its queries, a refusal, and the suite that measures it.
+  { name: 'agent-cross-connection', path: '/agent/ch-649', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: crossSourceRespond, action: (p, vp) => (vp === 'phone' ? centreOn(p, 'connections-read') : scrollAnswerTo(p, 'answer-card')) },
+  { name: 'agent-cross-connection-evidence', path: '/agent/ch-649', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: crossSourceRespond, action: async (p, vp) => {
+    // Open by default from `sm`, collapsed on a phone
+    if (vp === 'phone') await p.getByRole('button', { name: /how i read your question/i }).click();
+    await p.waitForTimeout(400);
+    await p.getByRole('button', { name: /^details/i }).click();
+    await p.waitForTimeout(600);
+    await p.getByRole('button', { name: /how i read your question/i }).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await p.waitForTimeout(400);
+  } },
+  { name: 'agent-cross-connection-queries', path: '/agent/ch-649', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: crossSourceRespond, action: async (p, vp) => {
+    await openInsights(p, vp);
+    await p.getByTestId('sql-queries-section').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await centreOn(p, vp === 'phone' ? 'query-joined-on' : 'query-connection');
+  } },
+  { name: 'agent-connection-refusal', path: '/agent/ch-649-no', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: crossSourceRespond, action: (p) => centreOn(p, 'source-refusal') },
+  { name: 'benchmark-suite-two-sources', path: '/admin/settings/benchmarks/suites/knecta-two-sources', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, respond: crossSourceRespond },
   { name: 'ontology-verified-queries', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p) => { await p.getByRole('tab', { name: 'Verified queries' }).click(); await p.waitForTimeout(600); } },
   // #648: a model over two connections: the stored one in the list, and the choice when the SQL does not tell.
   { name: 'ontology-verified-queries-sources', path: '/ontologies/o-1?section=verified', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: twoSourcesRespond },

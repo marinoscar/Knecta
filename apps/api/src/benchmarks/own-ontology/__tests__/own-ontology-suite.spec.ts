@@ -22,6 +22,7 @@ import { BenchmarksApiService } from '../../api/benchmarks-api.service';
 import { FakePrisma } from '../../runner/__tests__/fake-prisma';
 
 jest.spyOn(metrics, 'getMeter').mockReturnValue({ createCounter: () => ({ add: () => undefined }) } as any);
+import { twoSourceModel } from '../../../semantic-models/sources/__tests__/two-sources.fixture';
 
 const ONTOLOGY = '22222222-2222-4222-8222-222222222222';
 const KEY = `ontology:${ONTOLOGY}`;
@@ -51,7 +52,7 @@ function fakeDb(opts: { queries?: any[]; ontology?: Record<string, unknown> | nu
           // Switched off for the Data Agent: still a valid suite
           dataAgentEnabled: false,
           sourceModelHash: hashSemanticModel(MODEL),
-          semanticModel: { connectionId: 'conn-1', databaseName: 'wh', model: MODEL },
+          semanticModel: { sources: [{ key: 'main', connectionId: 'conn-1', databaseName: 'wh', connection: { name: 'Main', dbType: 'postgresql' } }], model: MODEL },
           ...(opts.ontology ?? {}),
         };
   const filterQ = (where: any) =>
@@ -166,6 +167,25 @@ describe('OwnOntologySuiteService', () => {
     const edited = [1, 2, 3, 4, 5].map((n) => vq(n, n === 3 ? { sql: 'SELECT 99' } : {}));
     const changed = await new OwnOntologySuiteService(fakeDb({ queries: edited }) as any).trial({ suiteKey: KEY, suiteVersion: version }, ids, vq(3).id);
     expect(changed).toEqual({ ok: false, reason: 'the verified queries changed since the benchmark started' });
+  });
+
+  it('runs each reference on the connection of its tables; one it cannot tell is an error, not a run elsewhere (#649)', async () => {
+    const source = (key: string, databaseName: string) => ({ key, connectionId: `conn-${key}`, databaseName, connection: { name: key, dbType: 'postgresql' } });
+    const queries = [
+      vq(1, { sql: 'SELECT COUNT(*) FROM erp.public.orders' }),
+      vq(2, { sql: 'SELECT COUNT(*) FROM ops.public.orders' }),
+      vq(3, { sql: 'SELECT COUNT(*) FROM public.orders', sourceKey: 'ops' }),
+      vq(4, { sql: 'SELECT COUNT(*) FROM public.orders' }),
+      vq(5, { sql: 'SELECT COUNT(*) FROM erp.public.orders a JOIN ops.public.customers b ON a.customer_id = b.id' }),
+    ];
+    const service = new OwnOntologySuiteService(
+      fakeDb({ queries, ontology: { semanticModel: { model: twoSourceModel(), sources: [source('ventas', 'erp'), source('ops', 'ops')] } } }) as any,
+    );
+    const at = (n: number) => service.trial({ suiteKey: KEY, suiteVersion: ontologySuiteVersion(queries) }, queries.map((q) => q.id), vq(n).id);
+    expect(await at(1)).toMatchObject({ ok: true, target: { connectionId: 'conn-ventas', databaseName: 'erp' } });
+    expect(await at(2)).toMatchObject({ ok: true, target: { connectionId: 'conn-ops', databaseName: 'ops' } });
+    expect(await at(3)).toMatchObject({ ok: true, target: { connectionId: 'conn-ops', databaseName: 'ops' } });
+    for (const n of [4, 5]) expect(await at(n)).toEqual({ ok: false, reason: expect.stringContaining('ventas') });
   });
 });
 

@@ -63,10 +63,13 @@ export interface RedactBundleOptions {
   /**
    * SQL dialect of the ontology's connection, for the reviewer's corrected
    * SQL: an answer that ran no query recorded none. Null or absent: the
-   * dialect of the run.
+   * dialect of the run. `UNDECIDED_DIALECT`: the SQL is removed.
    */
   connectionDialect?: string | null;
 }
+
+/** It cannot be told which connection a statement runs on, so not how its literals and comments are read (#649). */
+export const UNDECIDED_DIALECT = 'undecided';
 
 // ─── SQL literals ───
 
@@ -399,6 +402,12 @@ export const KNOWN_CODES: ReadonlySet<string> = new Set<string>([
   'no_matching_data',
   'no_data_yet',
   'source_changed',
+  'several_connections',
+  'connections_not_related',
+  'connection_link_not_checked',
+  'connection_unknown',
+  'cross_source_metric',
+  'combine_failed',
   // Source changes guard (OD.17): why the check did not run
   'no_diagnosis',
   'diagnosis_too_old',
@@ -639,7 +648,9 @@ class Redactor {
   // ── SQL ──
 
   private sqlString(sql: string, dialect?: string | null): string | null {
-    const result = redactSqlLiterals(sql, dialect ?? this.dialect);
+    const readIn = dialect ?? this.dialect;
+    if (readIn === UNDECIDED_DIALECT) return null;
+    const result = redactSqlLiterals(sql, readIn);
     if (!result.ok) return null;
     this.counts.sqlStatements++;
     this.counts.sqlLiterals += result.literals;
@@ -1080,8 +1091,10 @@ function safeDetail(value: unknown, depth = 0): unknown {
 export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptions): DiagnosticBundle {
   // A deep copy: nothing of the result shares an object with the input
   const bundle: DiagnosticBundle = structuredClone(input);
+  // The run's dialect, for SQL that does not state its own. A Deep research run can use connections of two engines
+  const warehouses = new Set(bundle.queries.filter((q) => q.engine === 'warehouse' && q.dialect).map((q) => q.dialect));
   const dialect =
-    bundle.queries.find((q) => q.engine === 'warehouse' && q.dialect)?.dialect ??
+    (warehouses.size > 1 ? UNDECIDED_DIALECT : [...warehouses][0]) ??
     bundle.queries.find((q) => q.dialect && q.dialect !== 'duckdb')?.dialect ??
     null;
   // Sub-questions a reflection added were written by a call that read result rows
@@ -1211,11 +1224,14 @@ export function redactBundle(input: DiagnosticBundle, options: RedactBundleOptio
         : null,
     },
     steps: bundle.steps.map((s) => {
+      // Read in the dialect of the step's own statement: the steps of one answer can run on two engines, or in memory (#649)
+      const own = new Set(bundle.queries.filter((q) => q.stepId === s.stepId && q.subQuestionId === null && q.dialect).map((q) => q.dialect));
+      const readIn = own.size === 1 ? [...own][0] : null;
       const sql = {
-        executed: r.sql(s.sql.executed),
-        original: r.sql(s.sql.original),
-        repaired: r.sql(s.sql.repaired),
-        reconcile: r.sql(s.sql.reconcile),
+        executed: r.sql(s.sql.executed, readIn),
+        original: r.sql(s.sql.original, readIn),
+        repaired: r.sql(s.sql.repaired, readIn),
+        reconcile: r.sql(s.sql.reconcile, readIn),
       };
       return {
       ...s,

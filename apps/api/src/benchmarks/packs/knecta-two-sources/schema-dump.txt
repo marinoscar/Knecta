@@ -1,0 +1,58 @@
+# Schema dump, format 1: tables, columns, types and declared keys of the suite database.
+
+TABLE bench_erp.customers
+  customer_code VARCHAR
+  customer_name VARCHAR NOT NULL
+  segment VARCHAR NOT NULL
+  region VARCHAR NOT NULL
+  PRIMARY KEY (customer_code)
+
+TABLE bench_erp.products
+  product_code VARCHAR
+  product_name VARCHAR NOT NULL
+  category VARCHAR NOT NULL
+  unit_price NUMERIC(10, 2) NOT NULL
+  PRIMARY KEY (product_code)
+
+TABLE bench_erp.orders
+  order_id INTEGER
+  customer_code VARCHAR NOT NULL
+  order_date DATE NOT NULL
+  status VARCHAR NOT NULL
+  PRIMARY KEY (order_id)
+  FOREIGN KEY (customer_code) REFERENCES bench_erp.customers (customer_code)
+
+TABLE bench_erp.order_items
+  order_item_id INTEGER
+  order_id INTEGER NOT NULL
+  product_code VARCHAR NOT NULL
+  quantity INTEGER NOT NULL
+  line_total NUMERIC(12, 2) NOT NULL
+  PRIMARY KEY (order_item_id)
+  FOREIGN KEY (order_id) REFERENCES bench_erp.orders (order_id)
+  FOREIGN KEY (product_code) REFERENCES bench_erp.products (product_code)
+
+TABLE bench_support.agents
+  agent_id INTEGER
+  agent_name VARCHAR NOT NULL
+  team VARCHAR NOT NULL
+  PRIMARY KEY (agent_id)
+
+TABLE bench_support.tickets
+  ticket_id INTEGER
+  customer_ref VARCHAR NOT NULL
+  product_ref VARCHAR
+  agent_id INTEGER NOT NULL
+  opened_on DATE NOT NULL
+  priority VARCHAR NOT NULL
+  status VARCHAR NOT NULL
+  hours_spent NUMERIC(6, 2) NOT NULL
+  PRIMARY KEY (ticket_id)
+  FOREIGN KEY (agent_id) REFERENCES bench_support.agents (agent_id)
+
+TABLE bench_support.web_sessions
+  session_id INTEGER
+  started_on DATE NOT NULL
+  landing_page VARCHAR NOT NULL
+  page_views INTEGER NOT NULL
+  PRIMARY KEY (session_id)

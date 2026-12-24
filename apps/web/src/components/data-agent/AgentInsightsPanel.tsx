@@ -27,7 +27,7 @@ import {
   ExpandMore,
   Storage,
 } from '@mui/icons-material';
-import type { DataChatMessage, DataAgentStreamEvent } from '../../types';
+import type { DataChatMessage, DataAgentStreamEvent, StepCombineOutcome } from '../../types';
 import {
   extractPlan,
   extractStepStatuses,
@@ -53,6 +53,9 @@ import {
 import { SqlQueriesSection } from './SqlQueriesSection';
 import { GroundingSection } from './GroundingSection';
 import { RequirementsSection } from './RequirementsSection';
+import { JOINED_IN_KNECTA, answeringSteps, combinesOf, connectionsRead, livePartsOf, matchText, partsOf } from './answerSources';
+import { MessageConnectionNames } from './ConnectionNames';
+import { ConnectionsChip } from './ConnectionsChip';
 import { useElapsedTimer } from '../../hooks/useElapsedTimer';
 import { useMessageInsights } from '../../hooks/useMessageInsights';
 import { JoinGraphDialog } from './JoinGraphDialog';
@@ -70,17 +73,20 @@ const tileIcon = { fontSize: 16, color: 'text.secondary' } as const;
 /**
  * The joins of an answer as sentences: the declared relationship's name from
  * the join plan, else the lineage's join condition. Never invents a relationship.
+ * One between two connections says how its keys matched in memory (#649).
  */
 export function describeJoins(
   joinPlan: { joinPaths?: Array<{ edges?: Array<{ fromDataset: string; toDataset: string; relationshipName?: string }> }> } | null | undefined,
   dataLineage: { joins?: Array<{ from: string; to: string; on: string }> } | null | undefined,
+  combines: readonly StepCombineOutcome[] = [],
 ): string[] {
   const out: string[] = [];
   for (const path of joinPlan?.joinPaths ?? []) {
     for (const e of path.edges ?? []) {
-      const s = e.relationshipName
+      const link = combines.flatMap((c) => c.links).find((l) => l.relationship === e.relationshipName);
+      const s = (e.relationshipName
         ? `${e.fromDataset} → ${e.toDataset}, joined on the declared relationship "${e.relationshipName}"`
-        : `${e.fromDataset} → ${e.toDataset}, joined on a declared relationship`;
+        : `${e.fromDataset} → ${e.toDataset}, joined on a declared relationship`) + (link ? `. ${JOINED_IN_KNECTA}: ${matchText(link)}` : '');
       if (!out.includes(s)) out.push(s);
     }
   }
@@ -191,7 +197,18 @@ interface AgentInsightsPanelProps {
   diagnosticsEnabled?: boolean;
 }
 
-export function AgentInsightsPanel({
+/** The Insights panel; an answer over several connections names them by the labels it stored (#649). */
+export function AgentInsightsPanel(props: AgentInsightsPanelProps) {
+  const assistants = props.messages.filter((m) => m.role === 'assistant');
+  const shown = assistants.find((m) => m.id === props.selectedMessageId) ?? assistants[assistants.length - 1];
+  return (
+    <MessageConnectionNames sources={shown?.metadata?.sourcesUsed}>
+      <InsightsPanelBody {...props} />
+    </MessageConnectionNames>
+  );
+}
+
+function InsightsPanelBody({
   messages,
   streamEvents,
   isStreaming,
@@ -231,14 +248,24 @@ export function AgentInsightsPanel({
     enabled: !isLiveMode && !!targetMessage,
   });
 
+  // The steps that only read an input for a join in memory (#649): no steps of the plan of their own.
+  // The Planner's trace does not know them, so the stored plan leads when there are any.
+  const parts = useMemo(
+    () => (isLiveMode ? livePartsOf(streamEvents) : partsOf(metadata?.stepResults, metadata?.plan?.steps, metadata?.joinPlan?.steps)),
+    [isLiveMode, streamEvents, metadata],
+  );
+  const storedPlan = !isLiveMode && parts.size > 0 && metadata?.plan ? { ...metadata.plan, steps: answeringSteps(metadata.plan.steps) } : null;
+  const combines = useMemo(() => combinesOf(metadata ?? undefined), [metadata]);
+  const connections = connectionsRead(metadata ?? undefined);
+
   // Extract data — use trace-derived insights in history mode, stream events in live mode
   const plan = isLiveMode
     ? extractPlan(streamEvents, metadata, true)
-    : insights?.plan ?? extractPlan(streamEvents, metadata, false);
+    : storedPlan ?? insights?.plan ?? extractPlan(streamEvents, metadata, false);
 
   const stepStatuses = isLiveMode
     ? extractStepStatuses(plan, streamEvents, metadata, true)
-    : insights?.stepStatuses.length
+    : !storedPlan && insights?.stepStatuses.length
       ? insights.stepStatuses
       : extractStepStatuses(plan, streamEvents, metadata, false);
 
@@ -299,13 +326,16 @@ export function AgentInsightsPanel({
       planSteps: plan?.steps,
       subQuestions: isLiveMode ? extractLiveSubQuestions(streamEvents) : research?.brief?.subQuestions,
       findings: research?.report?.findings,
+      parts,
+      combines,
+      evidence: metadata?.evidence,
       research: Boolean(research) || (metadata as any)?.mode === 'deep_research',
     };
     const entries = executedQueries
       ? entriesFromExecutedQueries(executedQueries, ctx)
       : entriesFromTraceQueries(insights?.sqlQueries ?? []);
     return { entries, view: buildSqlQueriesView(entries, ctx) };
-  }, [executedQueries, insights?.sqlQueries, plan, research, metadata, isLiveMode, streamEvents]);
+  }, [executedQueries, insights?.sqlQueries, plan, research, metadata, isLiveMode, streamEvents, parts, combines]);
 
   // Verification & lineage — metadata only
   const verificationReport = insights?.verificationReport ?? metadata?.verificationReport;
@@ -321,9 +351,9 @@ export function AgentInsightsPanel({
     sqlEntries.entries.length > 0 || isLiveMode || executedQueries ? String(sqlEntries.entries.length) : '--';
 
   // Data used: datasets and joins in words
-  const joinSentences = useMemo(() => describeJoins(joinPlan, dataLineage), [joinPlan, dataLineage]);
+  const joinSentences = useMemo(() => describeJoins(joinPlan, dataLineage, combines.map((c) => c.combine)), [joinPlan, dataLineage, combines]);
   const hasJoinGraph = Boolean(joinPlan && joinPlan.relevantDatasets.length > 0);
-  const hasDataUsed = Boolean(dataLineage) || hasJoinGraph;
+  const hasDataUsed = connections.length > 1 || Boolean(dataLineage) || hasJoinGraph;
   const datasetCount = dataLineage?.datasets?.length ?? (hasJoinGraph ? joinPlan!.relevantDatasets.length : 0);
   const dataUsedHint = datasetCount > 0 ? `${datasetCount} ${datasetCount === 1 ? 'dataset' : 'datasets'}` : null;
 
@@ -466,6 +496,11 @@ export function AgentInsightsPanel({
       {/* Data used: datasets, joins as business sentences, the join graph */}
       {hasDataUsed && (
         <InsightsGroup id="dataUsed" title="Data used" hint={dataUsedHint} sections={sections}>
+          {connections.length > 1 && (
+            <Box sx={{ px: 2, pb: 1 }}>
+              <ConnectionsChip sourceKeys={connections} />
+            </Box>
+          )}
           {/* Data lineage: datasets, joins in words, grain, rows */}
           {dataLineage && (
             <>

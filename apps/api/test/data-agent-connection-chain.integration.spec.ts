@@ -505,13 +505,18 @@ describe('Data Agent Connection Chain — databaseName Threading (Integration)',
           status: 'ready',
           semanticModel: {
             id: randomUUID(),
-            connectionId: randomUUID(),
-            databaseName: 'adventureworks',  // semantic model's DB — this is what we want
-            connection: {
-              id: randomUUID(),
-              dbType: 'postgresql',
-              databaseName: 'wellconnect',   // connection's DB — this must NOT be used
-            },
+            sources: [
+              {
+                key: 'main',
+                connectionId: randomUUID(),
+                databaseName: 'adventureworks',  // the source's DB — this is what we want
+                connection: {
+                  name: 'Main',
+                  dbType: 'postgresql',
+                  databaseName: 'wellconnect',   // connection's DB — this must NOT be used
+                },
+              },
+            ],
           },
         },
       };
@@ -541,8 +546,9 @@ describe('Data Agent Connection Chain — databaseName Threading (Integration)',
               include: expect.objectContaining({
                 semanticModel: expect.objectContaining({
                   select: expect.objectContaining({
-                    databaseName: true,
-                    connectionId: true,
+                    sources: expect.objectContaining({
+                      select: expect.objectContaining({ databaseName: true, connectionId: true }),
+                    }),
                   }),
                 }),
               }),
@@ -583,9 +589,9 @@ describe('Data Agent Connection Chain — databaseName Threading (Integration)',
           status: 'creating',   // not ready
           semanticModel: {
             id: randomUUID(),
-            connectionId: randomUUID(),
-            databaseName: 'adventureworks',
-            connection: { id: randomUUID(), dbType: 'postgresql' },
+            sources: [
+              { key: 'main', connectionId: randomUUID(), databaseName: 'adventureworks', connection: { name: 'Main', dbType: 'postgresql' } },
+            ],
           },
         },
       });

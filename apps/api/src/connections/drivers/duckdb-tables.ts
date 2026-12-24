@@ -58,10 +58,10 @@ export async function createTypedTable(session: Pick<TableSession, 'exec'>, { na
  * that holds only these tables and is locked down before `use` starts. The
  * session is closed whatever happens.
  */
-export async function withLockedTables<T>(
+export async function withLockedTables<T, S extends TableSession = DuckDBSession>(
   tables: readonly TypedTable[],
-  use: (session: TableSession) => Promise<T>,
-  open: () => Promise<TableSession> = () => DuckDBSession.createInMemory(),
+  use: (session: S) => Promise<T>,
+  open: () => Promise<S> = () => DuckDBSession.createInMemory() as Promise<TableSession> as Promise<S>,
 ): Promise<T> {
   const session = await open();
   try {

@@ -138,7 +138,7 @@ The **Regenerate** dialog names the context the run will read, for example who s
 
 ## Relationships between connections
 
-A model can use tables from more than one connection, for example customers from your sales system and invoices from your accounting system. No database holds both, so nothing says how they are linked. Knecta looks for keys that may be the same, then compares a sample of their values. It stores counts, never the values.
+A model can use tables from more than one connection, for example customers from your sales system and invoices from your accounting system. No database holds both, so nothing says how they are linked. Knecta looks for keys that may be the same, then compares a sample of their values. It stores counts, never the values. Building and asking questions of such a model is covered in [semantic models across several connections](SEMANTIC-MODELS-ACROSS-CONNECTIONS.md).
 
 In the **Relationships** tab, such a relationship can end up like this:
 

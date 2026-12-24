@@ -150,7 +150,8 @@ function executedSql(stepResults: StepResult[], querySpecs: QuerySpec[]): string
   const specByStep = new Map(querySpecs.map((q) => [q.stepId, q]));
   if (stepResults.length > 0) {
     return stepResults
-      .filter((r) => r.sqlResult || r.repairedSql)
+      // A combine reads results held in memory (#649): no later query can reuse its text
+      .filter((r) => (r.sqlResult || r.repairedSql) && !r.combine)
       .map((r) => r.repairedSql || specByStep.get(r.stepId)?.fullSql || '')
       .filter((s) => s.trim())
       .map(capSql);

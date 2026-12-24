@@ -279,6 +279,13 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
    */
   async generate(key: string, user: RequestUser, options: { regenerate?: boolean } = {}) {
     const suite = this.registry.load(key);
+    if (suite.manifest.sources) {
+      // #649: the variant is generated from one connection and one schema
+      throw new ConflictException({
+        code: 'GENERATED_SEMANTICS_NOT_SUPPORTED',
+        message: `Suite "${key}" reads several connections: it is measured with its gold semantics only`,
+      });
+    }
     if (!user.permissions?.includes(PERMISSIONS.ONTOLOGIES_WRITE)) {
       throw new ForbiddenException('Generating the suite semantic model builds an ontology as you: it also needs ontologies:write');
     }

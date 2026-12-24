@@ -20,15 +20,17 @@ import sql from 'react-syntax-highlighter/dist/esm/languages/hljs/sql';
 import { sqlHighlightStyle } from '../benchmarks/trial/sqlHighlightStyle';
 import {
   COMBINE_NOTE,
-  KIND_LABELS,
+  JOINED_NOTE,
   ORIGIN_LABELS,
   buildCopyAllText,
   copyTextOf,
   describeQueryResult,
+  kindLabelOf,
   needsCombineNote,
   type SqlQueriesView,
   type SqlQueryEntry,
 } from './executedQueries';
+import { useConnectionName } from './ConnectionNames';
 
 SyntaxHighlighter.registerLanguage('sql', sql);
 
@@ -132,6 +134,7 @@ function QueryEntry({ entry, displayLabel }: { entry: SqlQueryEntry; displayLabe
   const origin = ORIGIN_LABELS[entry.origin];
   const dialect = dialectLabel(entry);
   const meta = describeQueryResult(entry);
+  const connectionName = useConnectionName();
   return (
     <Box sx={{ py: 1 }} data-testid="sql-query-entry">
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
@@ -150,10 +153,16 @@ function QueryEntry({ entry, displayLabel }: { entry: SqlQueryEntry; displayLabe
         </Button>
       </Box>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mb: 1 }}>
-        <Chip size="small" variant="outlined" label={KIND_LABELS[entry.kind]} />
+        <Chip size="small" variant="outlined" label={kindLabelOf(entry)} />
+        {entry.sourceKey && <Chip size="small" variant="outlined" label={connectionName(entry.sourceKey)} data-testid="query-connection" />}
         {origin && <Chip size="small" variant="outlined" color={entry.origin === 'repaired' ? 'warning' : 'info'} label={origin} />}
         {dialect && <Chip size="small" variant="outlined" label={dialect} />}
       </Box>
+      {(entry.joinedOn ?? []).map((line) => (
+        <Typography key={line} variant="body2" color="text.secondary" sx={{ mb: 1, overflowWrap: 'anywhere' }} data-testid="query-joined-on">
+          Joined on {line}
+        </Typography>
+      ))}
       <SqlCode code={entry.standaloneSql || entry.sql} label={entry.label} />
       {entry.standaloneSql && (
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
@@ -162,7 +171,7 @@ function QueryEntry({ entry, displayLabel }: { entry: SqlQueryEntry; displayLabe
       )}
       {needsCombineNote(entry) && (
         <Alert severity="info" variant="outlined" sx={{ mt: 1, py: 0, '& .MuiAlert-message': { typography: 'caption' } }}>
-          {COMBINE_NOTE}
+          {entry.joined ? JOINED_NOTE : COMBINE_NOTE}
         </Alert>
       )}
       {(meta || entry.error) && (
@@ -201,7 +210,8 @@ export interface SqlQueriesSectionProps {
 
 export function SqlQueriesSection({ view, entries }: SqlQueriesSectionProps) {
   const [copiedAll, copyAll] = useCopy();
-  const copyAllText = useMemo(() => buildCopyAllText(entries), [entries]);
+  const connectionName = useConnectionName();
+  const copyAllText = useMemo(() => buildCopyAllText(entries, connectionName), [entries, connectionName]);
   return (
     <Box sx={{ p: 2 }} data-testid="sql-queries-section" data-insights-section="sql">
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>

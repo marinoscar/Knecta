@@ -33,7 +33,8 @@ describe('table profiling SQL (SMQ.6)', () => {
   it('builds the table reference per dialect', () => {
     expect(profileTableRef('postgresql', 'db', 'sales', 'orders')).toBe('"sales"."orders"');
     expect(profileTableRef('snowflake', 'DB', 'S', 'T')).toBe('"DB"."S"."T"');
-    expect(profileTableRef('duckdb', 'db', 'main', 'file_view')).toBe('"file_view"');
+    // #650: without its folder and bucket, the driver cannot tell which file is meant
+    expect(profileTableRef('duckdb', 'my-bucket', 'sales', 'orders')).toBe('"my-bucket"."sales"."orders"');
     expect(profileDialectFor('s3')).toBe('duckdb');
     expect(profileDialectFor('mysql')).toBeNull();
   });

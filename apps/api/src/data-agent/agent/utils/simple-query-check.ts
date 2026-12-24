@@ -142,7 +142,11 @@ export async function checkSimpleQuery(query: RouterQuery, ctx: SimpleCheckConte
       violations.push(`Relationship "${rel}" is not declared in the ontology. Join only through the listed relationships.`);
       continue;
     }
-    const inScope = named.filter((e) => used.has(e.fromDataset) && used.has(e.toDataset));
+    const inScope = named.filter((e) => !e.crossSource && used.has(e.fromDataset) && used.has(e.toDataset));
+    if (named.every((e) => e.crossSource)) {
+      violations.push(`Relationship "${rel}" connects datasets of different connections and cannot be joined in SQL.`);
+      continue;
+    }
     if (inScope.length === 0) {
       const e = named[0];
       violations.push(

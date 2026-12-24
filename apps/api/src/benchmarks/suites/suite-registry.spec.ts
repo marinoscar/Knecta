@@ -11,9 +11,9 @@ import type { BenchmarkPackManifest } from './suite.types';
 describe('SuiteRegistry', () => {
   const registry = new SuiteRegistry();
 
-  it('lists the built-in suites (knecta-fixture, knecta-scale) with their manifest data', () => {
+  it('lists the built-in suites (knecta-fixture, knecta-scale, knecta-two-sources) with their manifest data', () => {
     const suites = registry.list();
-    expect(suites.map((s) => s.key)).toEqual(['knecta-fixture', 'knecta-scale']);
+    expect(suites.map((s) => s.key)).toEqual(['knecta-fixture', 'knecta-scale', 'knecta-two-sources']);
     const fixture = suites[0];
     expect(fixture).toMatchObject({
       key: 'knecta-fixture',
@@ -57,7 +57,7 @@ describe('SuiteRegistry', () => {
     expect(() => registry.getManifest('no-such-suite')).toThrow(NotFoundException);
   });
 
-  it.each(['knecta-fixture', 'knecta-scale'])('manifest counts of %s match the pack content', (key) => {
+  it.each(['knecta-fixture', 'knecta-scale', 'knecta-two-sources'])('manifest counts of %s match the pack content', (key) => {
     const suite = registry.load(key);
     const m = suite.manifest;
     const data = m.buildData();

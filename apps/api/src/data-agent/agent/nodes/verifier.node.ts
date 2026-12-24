@@ -6,7 +6,7 @@ import { checkEmptyResultProbe } from '../verification/empty-result-check';
 import { metricConformanceCheck } from '../verification/metric-conformance-check';
 import { buildEvidence, metricConformanceOutcome } from '../evidence/build-evidence';
 import type { MetricConformanceOutcome } from '../evidence/types';
-import { sqlDialectOf } from '../sql/sql-analysis';
+import { answeringPlan, answeringSteps, databaseTypeOfStep, dialectOfStep } from '../utils/step-engine';
 import { executedSqlByStep } from '../sql/sql-lineage';
 import { EmitFn } from '../graph';
 import { buildVerifierPrompt } from '../prompts/verifier.prompt';
@@ -150,6 +150,7 @@ function evaluateMetricConformance(state: DataAgentStateType): MetricConformance
       joinPlan: state.joinPlan,
       caveats: [],
       databaseType: state.databaseType,
+      ...(state.sources ? { databaseTypeOf: (stepId: number) => databaseTypeOfStep(state, stepId) } : {}),
       includeConcepts: false,
     }),
   );
@@ -178,7 +179,7 @@ export function runStepCodeChecks(state: DataAgentStateType): CodeCheckResult[] 
       reconcile,
       reconcileError: r.reconcile?.error,
       sql: executedSql.get(r.stepId),
-      dialect: sqlDialectOf(state.databaseType),
+      dialect: dialectOfStep(state, r.stepId),
     });
     // DA3.2: the empty-result probe's outcome, when the Executor probed the step's filters
     if (r.emptyResultProbe) checks.push(checkEmptyResultProbe(r.emptyResultProbe));
@@ -187,6 +188,18 @@ export function runStepCodeChecks(state: DataAgentStateType): CodeCheckResult[] 
     }
   }
   return results;
+}
+
+/**
+ * What the SQL Builder is told of a failed verification. A diagnosis can hold
+ * figures of a result; when results of several connections were joined, it is
+ * reduced to the names of the checks made in code, so no value of one
+ * connection reaches a statement of another (#649).
+ */
+export function diagnosisForSql(state: Pick<DataAgentStateType, 'stepResults'>, report: Pick<VerificationReport, 'checks' | 'diagnosis'>): string {
+  if (!state.stepResults?.some((r) => r.combine)) return report.diagnosis;
+  const code = report.checks.filter((c) => c.source === 'code' && c.outcome === 'failed').map((c) => `the ${c.name} check failed on step ${c.stepId}`);
+  return `${code.length > 0 ? code.join('; ') : 'an acceptance check of the plan failed on the joined result'}. Check the grain, the filters and the columns each query returns for the join.`;
 }
 
 export function createVerifierNode(
@@ -207,9 +220,11 @@ export function createVerifierNode(
     acceptanceChecks: string[],
     codeChecks: VerificationCheck[],
   ): Promise<{ report: VerificationReport; tokens: { prompt: number; completion: number; total: number } }> => {
-    const plan = state.plan!;
-    const stepResults = state.stepResults || [];
-    const resultData = state.resultData ?? {};
+    // #649: results that only feed a combine are not the answer
+    const plan = answeringPlan(state.plan!);
+    const stepResults = answeringSteps(state.stepResults || []);
+    const resultData: Record<number, StepResultData> = { ...(state.resultData ?? {}) };
+    for (const r of state.stepResults ?? []) if (r.partOf !== undefined) delete resultData[r.stepId];
     const resultFiles: Record<number, string> = {};
     for (const id of Object.keys(resultData)) resultFiles[Number(id)] = `step_${id}.json`;
     const prompt = buildVerifierPrompt(plan, stepResults, webSearchTool !== null, {
@@ -263,7 +278,7 @@ export function createVerifierNode(
       const stepResults = state.stepResults || [];
 
       // Check if all steps errored — nothing to verify
-      const hasResults = stepResults.some((r) => r.sqlResult || r.pythonResult);
+      const hasResults = answeringSteps(stepResults).some((r) => r.sqlResult || r.pythonResult);
       if (!hasResults) {
         const noSpecs = !state.querySpecs || state.querySpecs.length === 0;
         const diagnosis = noSpecs
@@ -350,7 +365,7 @@ export function createVerifierNode(
 
       if (report.status === 'failed') {
         stateUpdate.revisionCount = state.revisionCount + 1;
-        stateUpdate.revisionDiagnosis = report.diagnosis;
+        stateUpdate.revisionDiagnosis = diagnosisForSql(state, report);
         stateUpdate.revisionTarget = report.recommendedTarget;
       }
 

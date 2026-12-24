@@ -1,0 +1,207 @@
+# Questions of the two-source suite (#649).
+#
+# Reference SQL is one logical statement over both schemas. No database holds
+# both: the grader loads the tables it names, whole, into an in-memory DuckDB
+# and runs it there. Tables that are joined on the "many" side are aggregated
+# first, so no measure is repeated.
+#
+# ts_x_*: the answer needs both connections. ts_one_*: one connection only.
+
+questions:
+  # ─── Across the two connections ───
+  - id: ts_x_tickets_by_segment
+    category: join_2
+    question: How many support tickets were opened by customers of each segment?
+    referenceSql: |
+      SELECT c.segment, COUNT(*) AS tickets
+      FROM bench_support.tickets t
+      JOIN bench_erp.customers c ON c.customer_code = t.customer_ref
+      GROUP BY c.segment
+
+  - id: ts_x_hours_by_region
+    category: metric
+    question: What are total support hours per customer region?
+    referenceSql: |
+      SELECT c.region, SUM(t.hours_spent) AS support_hours
+      FROM bench_support.tickets t
+      JOIN bench_erp.customers c ON c.customer_code = t.customer_ref
+      GROUP BY c.region
+
+  - id: ts_x_tickets_by_category
+    category: join_2
+    question: How many tickets are about products of each product category? Leave out tickets that are about no product.
+    referenceSql: |
+      SELECT p.category, COUNT(*) AS tickets
+      FROM bench_support.tickets t
+      JOIN bench_erp.products p ON p.product_code = t.product_ref
+      GROUP BY p.category
+
+  - id: ts_x_open_urgent_customers
+    category: filter_literal
+    question: Which customers have urgent tickets that are still open? Give the customer name and the number of those tickets.
+    referenceSql: |
+      SELECT c.customer_name, COUNT(*) AS open_urgent_tickets
+      FROM bench_support.tickets t
+      JOIN bench_erp.customers c ON c.customer_code = t.customer_ref
+      WHERE t.priority = 'Urgent' AND t.status = 'Open'
+      GROUP BY c.customer_name
+
+  - id: ts_x_revenue_and_tickets_by_segment
+    category: fan_out
+    question: Show net revenue and the number of support tickets for each customer segment.
+    referenceSql: |
+      WITH revenue AS (
+        SELECT c.segment, SUM(oi.line_total) AS net_revenue
+        FROM bench_erp.order_items oi
+        JOIN bench_erp.orders o ON o.order_id = oi.order_id
+        JOIN bench_erp.customers c ON c.customer_code = o.customer_code
+        WHERE o.status <> 'Cancelled'
+        GROUP BY c.segment
+      ), support AS (
+        SELECT c.segment, COUNT(*) AS tickets
+        FROM bench_support.tickets t
+        JOIN bench_erp.customers c ON c.customer_code = t.customer_ref
+        GROUP BY c.segment
+      )
+      SELECT r.segment, r.net_revenue, s.tickets
+      FROM revenue r
+      JOIN support s ON s.segment = r.segment
+
+  - id: ts_x_revenue_and_hours_by_category
+    category: fan_out
+    question: For each product category, what is gross revenue and how many support hours went into its tickets?
+    referenceSql: |
+      WITH revenue AS (
+        SELECT p.category, SUM(oi.line_total) AS gross_revenue
+        FROM bench_erp.order_items oi
+        JOIN bench_erp.products p ON p.product_code = oi.product_code
+        GROUP BY p.category
+      ), support AS (
+        SELECT p.category, SUM(t.hours_spent) AS support_hours
+        FROM bench_support.tickets t
+        JOIN bench_erp.products p ON p.product_code = t.product_ref
+        GROUP BY p.category
+      )
+      SELECT r.category, r.gross_revenue, s.support_hours
+      FROM revenue r
+      JOIN support s ON s.category = r.category
+
+  - id: ts_x_revenue_of_ticket_customers
+    category: fan_out
+    question: What is the total gross revenue from customers who have opened at least one support ticket?
+    referenceSql: |
+      SELECT SUM(oi.line_total) AS gross_revenue
+      FROM bench_erp.order_items oi
+      JOIN bench_erp.orders o ON o.order_id = oi.order_id
+      WHERE o.customer_code IN (SELECT t.customer_ref FROM bench_support.tickets t)
+
+  - id: ts_x_customers_without_tickets
+    category: join_2
+    question: How many customers have never opened a support ticket?
+    referenceSql: |
+      SELECT COUNT(*) AS customers
+      FROM bench_erp.customers c
+      LEFT JOIN (SELECT DISTINCT customer_ref FROM bench_support.tickets) t ON t.customer_ref = c.customer_code
+      WHERE t.customer_ref IS NULL
+
+  - id: ts_x_orders_and_tickets_by_region
+    category: fan_out
+    question: Compare the number of orders and the number of support tickets per customer region.
+    referenceSql: |
+      WITH sales AS (
+        SELECT c.region, COUNT(*) AS orders
+        FROM bench_erp.orders o
+        JOIN bench_erp.customers c ON c.customer_code = o.customer_code
+        GROUP BY c.region
+      ), support AS (
+        SELECT c.region, COUNT(*) AS tickets
+        FROM bench_support.tickets t
+        JOIN bench_erp.customers c ON c.customer_code = t.customer_ref
+        GROUP BY c.region
+      )
+      SELECT s.region, s.orders, t.tickets
+      FROM sales s
+      JOIN support t ON t.region = s.region
+
+  - id: ts_x_team_by_segment
+    category: join_3_4
+    question: How many tickets did each support team handle for each customer segment?
+    referenceSql: |
+      SELECT a.team, c.segment, COUNT(*) AS tickets
+      FROM bench_support.tickets t
+      JOIN bench_support.agents a ON a.agent_id = t.agent_id
+      JOIN bench_erp.customers c ON c.customer_code = t.customer_ref
+      GROUP BY a.team, c.segment
+
+  - id: ts_x_tickets_2024_by_region
+    category: time
+    question: How many support tickets were opened in 2024 per customer region?
+    referenceSql: |
+      SELECT c.region, COUNT(*) AS tickets
+      FROM bench_support.tickets t
+      JOIN bench_erp.customers c ON c.customer_code = t.customer_ref
+      WHERE t.opened_on >= DATE '2024-01-01' AND t.opened_on < DATE '2025-01-01'
+      GROUP BY c.region
+
+  - id: ts_x_top_customers_with_tickets
+    category: fan_out
+    question: List the 5 customers with the highest net revenue, highest first, with their net revenue and their number of support tickets.
+    orderMatters: true
+    referenceSql: |
+      WITH revenue AS (
+        SELECT c.customer_code, c.customer_name, SUM(oi.line_total) AS net_revenue
+        FROM bench_erp.order_items oi
+        JOIN bench_erp.orders o ON o.order_id = oi.order_id
+        JOIN bench_erp.customers c ON c.customer_code = o.customer_code
+        WHERE o.status <> 'Cancelled'
+        GROUP BY c.customer_code, c.customer_name
+      ), support AS (
+        SELECT customer_ref, COUNT(*) AS tickets FROM bench_support.tickets GROUP BY customer_ref
+      )
+      SELECT r.customer_name, r.net_revenue, COALESCE(s.tickets, 0) AS tickets
+      FROM revenue r
+      LEFT JOIN support s ON s.customer_ref = r.customer_code
+      ORDER BY r.net_revenue DESC
+      LIMIT 5
+
+  # ─── Within one connection of the same model ───
+  - id: ts_one_customers_by_segment
+    category: single_table
+    question: How many customers are in each segment?
+    referenceSql: |
+      SELECT segment, COUNT(*) AS customers FROM bench_erp.customers GROUP BY segment
+
+  - id: ts_one_gross_revenue_by_category
+    category: join_2
+    question: What is gross revenue per product category?
+    referenceSql: |
+      SELECT p.category, SUM(oi.line_total) AS gross_revenue
+      FROM bench_erp.order_items oi
+      JOIN bench_erp.products p ON p.product_code = oi.product_code
+      GROUP BY p.category
+
+  - id: ts_one_tickets_by_priority
+    category: single_table
+    question: How many tickets are there per priority?
+    referenceSql: |
+      SELECT priority, COUNT(*) AS tickets FROM bench_support.tickets GROUP BY priority
+
+  - id: ts_one_hours_by_team
+    category: join_2
+    question: How many hours did each support team spend on tickets?
+    referenceSql: |
+      SELECT a.team, SUM(t.hours_spent) AS hours
+      FROM bench_support.tickets t
+      JOIN bench_support.agents a ON a.agent_id = t.agent_id
+      GROUP BY a.team
+
+  # ─── What the data cannot answer: no relationship is declared ───
+  - id: ts_na_sessions_by_segment
+    category: cannot_answer
+    expect: cannot_answer
+    question: How many web sessions did customers of each segment have?
+
+  - id: ts_na_revenue_by_landing_page
+    category: cannot_answer
+    expect: cannot_answer
+    question: What is net revenue per landing page of the web session that led to the order?

@@ -126,10 +126,11 @@ Step 3 depends on Step 2, which returns one row with the column start_date:
 `;
 }
 
-function buildStepLine(s: PlanStep, grounded: GroundedStep | undefined, dependsOn: number[]): string {
+function buildStepLine(s: PlanStep, grounded: GroundedStep | undefined, dependsOn: number[], engine?: string): string {
   const base =
     `- Step ${s.id}: ${s.description}\n  Strategy: ${s.strategy}\n  Datasets: ${s.datasets.join(', ') || '(none)'}` +
     `\n  Expected: ${s.expectedOutput}${s.chartType ? `\n  Chart requested: ${s.chartType}` : ''}` +
+    (engine ? `\n  SQL dialect: ${engine}` : '') +
     (dependsOn.length > 0 ? `\n  Depends on: ${dependsOn.map((id) => `Step ${id}`).join(', ')}` : '');
   if (!grounded) return base;
   const section = buildStepGroundingSection(grounded);
@@ -143,7 +144,10 @@ export function buildSqlBuilderPrompt(
   revisionDiagnosis: string | null,
   webSearchEnabled: boolean = false,
   semanticContext: SemanticContext | null = null,
+  /** The SQL dialect per step, when the steps run on connections with different ones (#649). */
+  stepDialects: Readonly<Record<number, string>> | null = null,
 ): string {
+  const dialect = stepDialects ? 'the SQL dialect named for each step' : databaseType;
   // Metrics whose datasets are all in the join plan, plus the model context
   const semanticSection = buildSemanticContextSection(
     semanticContext,
@@ -177,9 +181,9 @@ export function buildSqlBuilderPrompt(
     .join('\n');
 
   // Build steps section (only SQL-involving steps)
-  const sqlSteps = plan.steps.filter((s) => s.strategy !== 'python');
+  const sqlSteps = plan.steps.filter((s) => s.strategy !== 'python' && !s.combine);
   const stepsSection = sqlSteps
-    .map((s) => buildStepLine(s, groundedSteps.get(s.id), sqlDependencies(s, plan)))
+    .map((s) => buildStepLine(s, groundedSteps.get(s.id), sqlDependencies(s, plan), stepDialects?.[s.id]))
     .join('\n');
 
   const planWarnings = joinPlan.warnings?.length
@@ -194,7 +198,7 @@ export function buildSqlBuilderPrompt(
   return `You are a SQL query builder. Generate precise SQL queries for each step in the execution plan.
 
 ## Database Type
-${databaseType}
+${dialect}
 
 ## Dataset Schemas (from semantic model)
 
@@ -214,11 +218,11 @@ ${planWarnings}${buildStepValuesSection(plan, sqlSteps)}${buildFanOutPatternSect
 1. Use ONLY the column names from the semantic model YAML above and the joins listed for each step. Do NOT guess column names or join keys.
 2. Use schema-qualified table names from the dataset 'source' field.
 3. For each step, generate ONE query (\`fullSql\`): the complete query without an artificial LIMIT (unless the step requires one). It is checked with a dry run before it runs, and the row cap is applied by the system.
-4. Use appropriate SQL dialect for ${databaseType}.
+4. Use appropriate SQL dialect for ${dialect}.
 5. Dialect notes:
    - PostgreSQL: Use double-quoted identifiers, \`::type\` for casts, \`ILIKE\` for case-insensitive matching.
    - Snowflake: Identifiers are case-insensitive (stored uppercase). Use double-quoted identifiers to preserve case. Supports \`LIMIT\`, \`DATE_TRUNC\`, \`ILIKE\`, \`::type\` casts (similar to PostgreSQL). Use \`FLATTEN()\` for semi-structured data.
-   - DuckDB (s3, azure_blob): PostgreSQL-compatible syntax. Use double-quoted identifiers, \`::type\` for casts, \`ILIKE\` for case-insensitive matching. Tables are pre-registered as views — use simple table names without schema qualification. Supports \`LIMIT\`, \`DATE_TRUNC\`, window functions, CTEs, \`TRY_CAST()\`. No stored procedures.
+   - DuckDB (s3, azure_blob): PostgreSQL-compatible syntax. Use double-quoted identifiers, \`::type\` for casts, \`ILIKE\` for case-insensitive matching. Write every table with the full name its dataset's \`source\` gives, all parts of it (double-quote a part with special characters), never the table name alone. Supports \`LIMIT\`, \`DATE_TRUNC\`, window functions, CTEs, \`TRY_CAST()\`. No stored procedures.
 6. Handle NULLs explicitly (COALESCE, IS NOT NULL, etc.).
 7. Use DATE_TRUNC for time-based groupings when applicable.
 8. Include column aliases that match the expected output description.

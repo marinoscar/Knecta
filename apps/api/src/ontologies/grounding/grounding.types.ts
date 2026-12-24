@@ -15,6 +15,7 @@ import type {
 } from '../join-paths/join-path-resolver';
 import type { OntologyMetric, OntologyModelContext } from '../neo-ontology.service';
 import type { FieldValueList, ValueMatch } from '../value-index/value-index.types';
+import type { AnswerSources, PackConnections } from '../sources/answer-sources';
 import type { VerifiedExample } from '../verified-queries/verified-query.types';
 
 export type RetrievalNodeType = 'dataset' | 'field' | 'metric';
@@ -55,6 +56,8 @@ export interface ContextPackDataset {
   reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value' | 'verified' | 'dependency' | 'bridge' | ConceptReason>;
   /** True when the YAML was trimmed to fit the schema token budget. */
   trimmed: boolean;
+  /** The connection that holds it (#649); null when it cannot be told. Absent while the model has one connection. */
+  sourceKey?: string | null;
 }
 
 /** Reason of a dataset brought into the pack by a matched business concept (BO.13). */
@@ -118,6 +121,8 @@ export interface ContextPackJoins {
   alternatives?: JoinTree[];
   alternativesTruncated?: boolean;
   disconnected?: Array<[string, string]>;
+  /** Relationships between connections that would connect them but may not be used (#649). */
+  blocked?: JoinResolution['blocked'];
   groups?: ContextPackJoinGroup[];
 }
 
@@ -127,6 +132,8 @@ export interface ContextPackMetric extends OntologyMetric {
   expression: string;
   /** True when the metric itself matched the question (not only included because its datasets are in the pack). */
   matched: boolean;
+  /** It reads several connections of the model (#649): no single statement computes it. */
+  crossSource?: true;
 }
 
 export interface ContextPackTimings {
@@ -235,6 +242,8 @@ export interface ContextPack {
    * `dataAgent.verifiedQueries.threshold`, best first.
    */
   verifiedExamples: VerifiedExample[];
+  /** Which connection holds what (#649). Absent while the model has one connection. */
+  connections?: PackConnections;
   /** User preferences, passed through for the prompts. */
   preferences: GroundingPreference[];
   /**
@@ -276,6 +285,8 @@ export interface GroundingConversationMessage {
 export interface GroundingOptions {
   /** Database type of the connection, used to pick metric expressions. */
   databaseType?: string;
+  /** The connections of the model, when it has several (#649); `databaseType` is then not read. */
+  sources?: AnswerSources;
   /** Overrides `dataAgent.grounding.maxDatasets`. */
   maxDatasets?: number;
   /** Overrides `dataAgent.grounding.schemaTokenBudget`. */

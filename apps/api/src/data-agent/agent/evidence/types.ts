@@ -33,6 +33,8 @@ export interface EvidenceQuery {
   queryId: string;
   sql: string;
   engine: 'warehouse' | 'duckdb';
+  /** The connection it ran on, by source key (#649). Absent while the model has one connection, and on a combine. */
+  sourceKey?: string;
   rowCount: number;
   truncated: boolean;
   executedAt: string;
