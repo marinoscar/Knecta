@@ -24,7 +24,7 @@
 
 ## Feature Overview
 
-The Data Agent Interactive Charts feature extends the Data Agent with native visualization capabilities, replacing static PNG chart generation with interactive MUI X Charts rendered in the frontend. When a visualization would enhance the answer, the Planner requests a chart type, the SQL Builder names which result columns to plot, and the API **builds the `ChartSpec` in code from the query result** (since DA2.12, see [Charts Built in Code](#charts-built-in-code-da212)). The frontend renders it as a theme-aware, interactive chart with hover tooltips, zooming, and responsive layout.
+The Data Agent Interactive Charts feature extends the Data Agent with native visualization capabilities, replacing static PNG chart generation with interactive MUI X Charts rendered in the frontend. When a visualization would enhance the answer, the Planner requests a chart type, the SQL Builder names which result columns to plot, and the API **builds the `ChartSpec` in code from the query result** (since DA2.12, see [Charts Built in Code](#charts-built-in-code-da212)). The frontend renders it as a theme-aware, interactive chart with hover tooltips and responsive layout.
 
 ### Core Capabilities
 
@@ -50,13 +50,16 @@ The Data Agent Interactive Charts feature extends the Data Agent with native vis
 - **MUI X Charts Free Tier**: Advanced chart types (heatmaps, funnel charts, radar) require MUI X Pro license
 - **Maximum 8 Pie Slices**: `buildChartSpec` keeps the top 7 slices and groups the rest into "Other"
 - **No Multi-Axis Charts**: Single y-axis per chart (limitation of free tier)
-- **No Chart Customization**: Users cannot adjust colors, styles, or chart options (future enhancement)
-- **PostgreSQL Data Only**: Charts can only visualize data from connected PostgreSQL databases
+- **Limited Customization**: Users can switch between the chart types that fit the result, see the figures as a table and download a PNG, but cannot adjust colors or styles
 - **Static Chart Specs**: Once generated, chart specs cannot be edited without re-running the step
 
 ---
 
 ## Charts Built in Code (DA2.12)
+
+![An answer card with a headline, the How I read your question block and a bar chart built from the result rows](../ux/screenshots/web-agent-answer-card-desktop-dark.png)
+
+*A chart in an answer card. Sample data.*
 
 > This section describes the current behaviour and supersedes the earlier design below where they differ: the executor no longer makes an LLM call (`chart_gen_step_*`) to write a `ChartSpec`, and `buildChartSpecPrompt` was removed.
 
@@ -112,6 +115,10 @@ Chart problems never set `StepResult.error` (which would feed the verifier as a 
 - `Chart not shown: <reason>` when no chart could be built;
 - the builder's notes (categories cut, slices grouped, rows with nulls left out).
 
+### Switching the chart type (DA4.21)
+
+`buildChartSpec` also records, on the spec, the other types that fit the same result (`chartAlternatives`, stored as `chartSpec.alternatives`). In the web app `ChartPanel.tsx` lets the reader switch between them, open a table view and download the chart as a PNG. See [the answer card](DATA_AGENT.md#16-reference).
+
 ### Python charts
 
 Matplotlib images from `sql_then_python` / `python` steps **without** `chartType` are unchanged. A `python` step **with** `chartType` is charted from the structured result of its most recent dependency that has one.
@@ -126,6 +133,8 @@ Older messages keep their stored LLM-written `chartSpec` and render unchanged (`
 - `apps/api/src/data-agent/agent/nodes/__tests__/executor-charts.spec.ts`: no `chart_gen_*` call or structured-output call, full result used, fallback, caveats, python step with `chartType`, Python charts unchanged.
 
 ---
+
+> **Design record.** The sections from here on are the original design and do not describe the current code where they differ from the sections above. In particular, `@mui/x-charts` is now version 8 (`apps/web/package.json`); there is no `buildChartSpecPrompt` or navigator node; the SQL Builder, not only the Planner, takes part in charting; and chart specs reach the client in `phase_artifact` and in `message_complete` metadata (`stepResults[].chartSpec`), not in `step_complete`.
 
 ## Problem Statement
 
@@ -473,7 +482,7 @@ cd apps/web && npm install @mui/x-charts
 **Verification**:
 ```bash
 npm list @mui/x-charts
-# Should show: @mui/x-charts@7.x.x
+# Should show: @mui/x-charts@8.x.x
 ```
 
 ---

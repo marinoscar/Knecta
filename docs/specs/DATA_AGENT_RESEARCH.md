@@ -32,6 +32,10 @@ There are two modes. The user chooses one per question.
 
 ### Who chooses
 
+![The question box with Deep research selected and a line explaining what it does](../ux/screenshots/web-agent-research-toggle-desktop-dark.png)
+
+*Choosing Deep research for one question. Sample data.*
+
 - **The user, in the question box.** Standard is selected by default and the control returns to Standard after each question is sent (#349).
 - **"Investigate further"** on a completed Standard data answer reruns the question in Deep research (decision in section 10).
 - **MCP `ask_question`** and **a benchmark arm** (`agentMode`) take the same `mode` value (#348).
@@ -140,7 +144,7 @@ An ontology whose business layer has no concept ends in `cannot_answer` (`no_mat
 
 **Tracing and events.** Every call is traced with phase `research_scope`. The loop's traces store each tool call with its name and, in place of the arguments, the record (`outcome`, `concepts`, `truncated`, `used`, `max`, `durationMs`): search text never reaches a trace. Events: `phase_start research_scope`, per tool call `tool_start` (`args: {}`) and `tool_end` (`outcome`, `result: "<n> concepts"`), `research_brief` (for `brief`, `clarification` and `cannot_answer`), `token_update`, `phase_complete`. The log line holds the ontology id, outcome, counts and timing only.
 
-**Phase key.** `research_scope` is a phase of `DATA_AGENT_PHASES` (settings `agentConfigs.dataAgent.<provider>.phases.research_scope`), default effort the planner's (`provider`), a structured-output phase (thinking off on Anthropic). The admin page's per-phase list does not show it yet (web, #357 or later).
+**Phase key.** `research_scope` is a phase of `DATA_AGENT_PHASES` (settings `agentConfigs.dataAgent.<provider>.phases.research_scope`), default effort the planner's (`provider`), a structured-output phase (thinking off on Anthropic). The Agent configuration page lists it, marked "Deep research only", with `research_reflect`.
 
 ### Locate as built (#343)
 
@@ -287,7 +291,7 @@ phase_start / phase_artifact / phase_complete research_reflect   → stop
 
 ### Combine as built (#345)
 
-Code: `apps/api/src/data-agent/agent/research/combine.ts` (pure helpers and `combineFindings`), wired in `investigate.node.ts`; DuckDB limits and quoting in `apps/api/src/connections/drivers/duckdb.util.ts`. It runs only inside the investigate stage, so only in a Deep research run (`dataAgent.research.enabled`, default off). Standard mode is unchanged.
+Code: `apps/api/src/data-agent/agent/research/combine.ts` (pure helpers and `combineFindings`), wired in `investigate.node.ts`; DuckDB limits and quoting in `apps/api/src/connections/drivers/duckdb.util.ts`. It runs only inside the investigate stage, so only in a Deep research run. Standard mode is unchanged.
 
 **Which way a dependent sub-question goes.** Its inputs are the dependencies' results (`dependencyOf`): the last step with rows, the statement that produced them (the repaired one when repaired) and its engine.
 
@@ -356,7 +360,7 @@ The raw finding gains graph-state fields the stage reads: `pack` (the sub-run's 
 
 ### Report as built (#347)
 
-Code: `apps/api/src/data-agent/agent/research/report.node.ts` (the stage), `research/report/value-slots.ts` (slots, formatting, placement), `research/report/sentence-buffer.ts` (streaming) and `research/prompts/report.prompt.ts`. Types `ResearchReport` and `ResearchUnanswered` in `research/types.ts`. The research graph (#348) calls it after corroboration, behind `dataAgent.research.enabled` (default off).
+Code: `apps/api/src/data-agent/agent/research/report.node.ts` (the stage), `research/report/value-slots.ts` (slots, formatting, placement), `research/report/sentence-buffer.ts` (streaming) and `research/prompts/report.prompt.ts`. Types `ResearchReport` and `ResearchUnanswered` in `research/types.ts`. The research graph (#348) calls it after corroboration.
 
 **Signature.**
 
@@ -479,9 +483,17 @@ The graph sends the stages' events; `executeAgent` sends `message_start`, `disco
 
 ### Web view as built (#349)
 
+![A running research answer with the brief, the activity line with Answer now, and findings that are confirmed, running or waiting](../ux/screenshots/web-agent-research-running-desktop-dark.png)
+
+*A research run in progress. Sample data.*
+
+![A research report with the number of findings confirmed, the direct answer and a finding with its evidence](../ux/screenshots/web-agent-research-report-desktop-dark.png)
+
+*The finished report. Sample data.*
+
 Code: `apps/web/src/components/data-agent/` (`ChatInput.tsx`, `ResearchBriefCard.tsx`, `ResearchRunPanel.tsx`, `ResearchReport.tsx`, `researchView.ts`), `hooks/useDataAgentFeatures.ts`, `hooks/useDataChat.ts`, `pages/DataAgentPage.tsx`, `pages/SharedChatPage.tsx`.
 
-- **The mode control.** A two-button group, "Answer mode", always sits under the question box: Standard (selected) and Deep research, each 44 px high. Choosing Deep research shows "Investigates step by step. Usually 1 to 4 minutes." and a different placeholder. Sending passes the mode to `sendDataAgentMessage` (`mode` is sent only for `deep_research`) and the control returns to Standard.
+- **The mode control.** A two-button group, "Answer mode", always sits under the question box: Standard (selected) and Deep research, each 44 px high. Choosing Deep research shows "Deep research plans the work through your business concepts, runs several queries and returns a report with its evidence. Takes a few minutes." and a different placeholder. Sending passes the mode to `sendDataAgentMessage` (`mode` is sent only for `deep_research`) and the control returns to Standard.
 - **The run.** A message whose metadata or stream carries research events (`buildResearchRun`, keyed by `subQuestionId` and `stepId`) shows `ResearchRunPanel` in place of the plain progress feed: the brief card (goal, concepts with their mapping status, period, population, "No data yet" chips), the progress feed of #357, a "Findings" list with one row per sub-question (Waiting, Running, Done, then the finding's status chip and statement as `finding` arrives), the stop notice of `research_stopped`, and a footer with the elapsed time and "X of Y queries" (Y is known from the first `sub_question_complete`). **Answer now** sits on the activity line (DA5.2, #472), the 44 px line above the findings card, not in the card's footer; it calls `answerResearchNow`, and the button then reads "Writing the report…" and stays disabled; a 409 `RESEARCH_NOT_RUNNING` says the run already ended. The answer text comes from `message_chunk`, `text` and `report` events, never from `responsePreview`.
 - **A clarification.** `clarification_requested` options are buttons; the reply is sent with `mode: deep_research` again when the question was a research question.
 - **The report.** A completed message with `metadata.research.report.answer` renders `ResearchReport` (`researchReportOf`): a "Deep research" label, "x of n findings confirmed", queries, model calls and time; the stop reason when `stoppedBy` is set; the direct answer; "What we found" with one collapsible item per finding (the primary one open), its status chip, the reason when not confirmed, its chart (built in code, #355's `ChartPanel`) or its row and column count, its evidence (`EvidenceReceipt`, #338) and **View queries (n)**; "What we could not answer", with each reason code in words (`no_data_yet` reads "not mapped to data yet"); when an item is `no_data_yet`, a note says these concepts have no dataset mapped, which says nothing about whether the tables hold data, with **Open the ontology** for a user with `ontologies:read` (the brief card carries the same note under its "No data yet" chips); "Assumptions"; "Outside context" when present; and the brief, collapsed. Result rows of a finding are not stored, so no finding table is shown. **View queries** opens the Insights panel on the finding's group of executed queries (`focusInsightsFinding`; the group carries `data-insights-finding=<finding id>`, else `sq:<sub-question id>`), where each query has its Copy action (#353). Limitations (`metadata.caveats`) follow the report.
@@ -799,6 +811,10 @@ The model-call kinds (`llm_sent`, `llm_field`, `llm_slow`, `llm_retry`, `llm_tim
 
 ## 6. Settings
 
+![The Deep research administration page with the limits of one answer: sub-questions, queries, model calls, time, spend and rows](../ux/screenshots/web-admin-deep-research-desktop-dark.png)
+
+*Administration, Deep research. The values shown are sample settings, not the defaults.*
+
 Block `dataAgent` of system settings (`PUT`/`PATCH /api/system-settings`; defaults in `apps/api/src/common/schemas/settings.schema.ts`; also documented in [SETTINGS.md](SETTINGS.md)). The `research` block is added by #341. A value outside its range is refused by the schema (400).
 
 Administrators set the `research` block without editing JSON on the **Deep research** card (Administration > AI, `/admin/settings/deep-research`, `system_settings:read` to view, `system_settings:write` to save; DRD.1, #447): a field per cap, each refused in the form outside its range, saved with `PATCH /api/system-settings` of `dataAgent.research` only. The `research_scope` and `research_reflect` phases are tuned per provider in **Agent configuration** under "Advanced: per phase".
@@ -958,7 +974,7 @@ Deep research adds a model-driven navigation step and more warehouse queries. It
 - **Logs and audit hold ids, names, counts, outcomes and timings only.** Never a question, a concept description or definition, search text, a brief, a finding statement, a value-index value, a result row, SQL or a report. This follows `AGENTS.md` ("Data Agent rules", "Business ontology rules").
 - The concept tools log the tool name, the number of results and the timing. Concept names may be logged (they are names, not descriptions); the search text is not (request URLs carry `q=[redacted]` as today).
 - The research caps are logged as the name of the cap that stopped a run and the counts used (`research_stopped cap=maxQueries used=20 messageId=...`).
-- Audit: no new event type is required. If #351 is merged, the answer audit event carries `mode`; it carries no question text.
+- Audit: no new event type is required. The answer audit event `data_agent.answer_completed` (#351) carries `mode`; it carries no question text.
 - The `answer-now` route is audited `data_agent.answer_now`: ids and outcome (`stopping`, `already_stopping`, `not_running`) only (#348).
 
 ### Access and guards
@@ -1001,7 +1017,7 @@ The three decisions that the research record (section 13) left for the owner, an
 
 ### 10.2 "Investigate further"
 
-**Decided (2026-12-21, coordinator, owner may revisit).** A completed Standard data answer offers "Investigate further". It reruns the same question in Deep research mode (`mode: deep_research`, a new assistant message in the same chat). The run receives the Standard answer's evidence (its SQL, datasets, filters and caveats) as context for the **first finding's sub-question**, so scope and the sub-run do not start blind. The Standard answer is **not counted as a finding** unless its query is run again inside the research run: a finding exists only for a statement that ran in this run, through the same checks. If the first sub-question's own run returns the same result, the finding stands on that run, not on the earlier message. The button is hidden when `research.enabled` is off and is not offered on a clarification, a `cannotAnswer` or a conversational answer. **Built in part (#349):** the web button reruns the question in Deep research mode, shown and hidden as above. **Not built yet:** the API does not pass the Standard answer's evidence to the research run; that context comes with a later issue.
+**Decided (2026-12-21, coordinator, owner may revisit).** A completed Standard data answer offers "Investigate further". It reruns the same question in Deep research mode (`mode: deep_research`, a new assistant message in the same chat). The run receives the Standard answer's evidence (its SQL, datasets, filters and caveats) as context for the **first finding's sub-question**, so scope and the sub-run do not start blind. The Standard answer is **not counted as a finding** unless its query is run again inside the research run: a finding exists only for a statement that ran in this run, through the same checks. If the first sub-question's own run returns the same result, the finding stands on that run, not on the earlier message. The button is left out when the chat's ontology is unavailable and is not offered on a clarification, a `cannotAnswer` or a conversational answer. **Built in part (#349):** the web button reruns the question in Deep research mode, shown and hidden as above (Deep research itself has no switch since #540). **Not built yet:** the API does not pass the Standard answer's evidence to the research run; that context comes with a later issue.
 
 ### 10.3 The brief does not wait
 
