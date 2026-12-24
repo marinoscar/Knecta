@@ -381,7 +381,7 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
 
-/** Toolbar count text: `7 datasets · 7 joins`, plus metrics and fields when shown; `7 of 2,000 datasets` when only a part is drawn. */
+/** Toolbar count text: `7 datasets · 7 joins`, plus metrics and fields when shown. It counts what is drawn. */
 export function countText(counts: ReturnType<typeof countElements>, opts: Pick<GraphViewOptions, 'showMetrics'>): string {
   const parts = [plural(counts.datasets, 'dataset'), plural(counts.joins, 'join')];
   if (opts.showMetrics && counts.metrics > 0) parts.push(plural(counts.metrics, 'metric'));
