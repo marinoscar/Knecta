@@ -57,8 +57,9 @@ describe('parseImportDocument', () => {
     expect(errCode(() => parseImportDocument('- 1\n- 2'))).toMatchObject({ code: 'IMPORT_UNREADABLE' });
   });
 
-  it('refuses the Ossie 0.3 shape and other versions', () => {
-    expect(errCode(() => parseImportDocument({ version: '0.3.0.dev0', datasets: [] }))).toMatchObject({
+  it('reads the Ossie 0.3 development shape and refuses other versions', () => {
+    expect(parseImportDocument({ version: '0.3.0.dev0', datasets: [] })).toEqual({ version: '0.3.0.dev0', datasets: [] });
+    expect(errCode(() => parseImportDocument({ version: '0.3.0', datasets: [] }))).toMatchObject({
       code: 'OSSIE_VERSION_UNSUPPORTED',
       problems: [{ pointer: '/version' }],
     });

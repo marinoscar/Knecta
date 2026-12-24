@@ -37,6 +37,9 @@ export const KNECTA_03_VENDOR = 'KNECTA';
 /** The 0.3 dialect name under which a non-portable ANSI_SQL expression is kept. */
 export const NONPORTABLE_ANSI_DIALECT = 'ANSI_SQL';
 
+/** Knecta's entry of a field: its `is_time: false` is the exporter's, the stored field has none. The import takes both out. */
+export const IS_TIME_IMPLICIT = 'is_time_implicit';
+
 export type Ossie03FindingCode =
   /** Only the first semantic model of the wrapper is exported. */
   | 'extra_semantic_model_dropped'
@@ -108,6 +111,12 @@ const CARDINALITY: Record<string, 'ManyToOne' | 'OneToOne' | 'OneToMany'> = {
   onetomany: 'OneToMany',
   one_to_many: 'OneToMany',
 };
+
+/** The 0.3 cardinality of a Knecta one, in whatever spelling; undefined when 0.3 has none for it. */
+export function toOssie03Cardinality(value: string): (typeof CARDINALITY)[string] | undefined {
+  const key = value.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  return CARDINALITY[key] ?? CARDINALITY[key.replace(/_/g, '')];
+}
 
 const DEFAULT_AGGREGATIONS = new Set([
   'sum', 'avg', 'min', 'max', 'count', 'count_distinct', 'median', 'stddev', 'variance', 'none',
@@ -246,9 +255,10 @@ class Exporter {
     }
 
     const isTime = isObject(field.dimension) && typeof field.dimension.is_time === 'boolean' ? field.dimension.is_time : undefined;
+    const implicit = isTime === undefined && !!datatype && TEMPORAL_DATATYPES.has(datatype);
     if (isTime !== undefined) {
       out.dimension = { is_time: isTime };
-    } else if (datatype && TEMPORAL_DATATYPES.has(datatype)) {
+    } else if (implicit) {
       out.dimension = { is_time: false };
       this.add(at, 'is_time_made_explicit', false);
     }
@@ -262,7 +272,7 @@ class Exporter {
       this.add(at, 'default_aggregation_unrecognised', true, String(agg));
     }
 
-    const extensions = this.extensions(field, at);
+    const extensions = this.extensions(field, at, implicit ? { [IS_TIME_IMPLICIT]: true } : {});
     if (extensions) out.nonportable_extensions = extensions;
     return out;
   }
@@ -300,10 +310,9 @@ class Exporter {
     const out: Obj = { name: rel.name, from: rel.from, to: rel.to, from_columns: rel.from_columns, to_columns: rel.to_columns };
     const raw = ext.cardinality;
     if (typeof raw === 'string' && raw.trim()) {
-      const key = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
-      const mapped = CARDINALITY[key] ?? CARDINALITY[key.replace(/_/g, '')];
+      const mapped = toOssie03Cardinality(raw);
       if (mapped) out.cardinality = mapped;
-      else if (key.replace(/_/g, '') === 'manytomany') this.add(at, 'cardinality_not_representable', true, raw);
+      else if (raw.toLowerCase().replace(/[\s_-]+/g, '') === 'manytomany') this.add(at, 'cardinality_not_representable', true, raw);
       else this.add(at, 'cardinality_unrecognised', true, raw);
     } else if (raw !== undefined && raw !== null) {
       this.add(at, 'cardinality_unrecognised', true, String(raw));

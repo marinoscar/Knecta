@@ -4,13 +4,13 @@ import { MAX_IMPORT_DOCUMENT_CHARS } from '../interchange/import-document';
 
 /**
  * `POST /api/semantic-models/:id/import` (SMQ.15, #323). The Ossie document
- * is checked by the structural validator and the Ossie schema, which answer
- * 422 with located problems; this schema only checks the envelope.
+ * (0.1.1, or 0.3.0.dev0, which is read as 0.1.1) is checked by the structural
+ * validator and the Ossie schema of its version, which answer 422 with located problems; this schema only checks the envelope.
  */
 const document = z.union([z.string().min(1).max(MAX_IMPORT_DOCUMENT_CHARS), z.record(z.unknown())]);
 
 export const importModelSchema = z.object({
-  /** Ossie 0.1.1 document: YAML or JSON text, or a JSON object. */
+  /** Ossie 0.1.1 or 0.3.0.dev0 document (its `version` says which): YAML or JSON text, or a JSON object. */
   document,
   /** How to read text: `json` is strict JSON; `yaml` (default) reads YAML and JSON. */
   format: z.enum(['yaml', 'json']).optional(),

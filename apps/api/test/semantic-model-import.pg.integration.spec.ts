@@ -182,7 +182,7 @@ describeIfDb('Semantic model import, validate and export on PostgreSQL (integrat
     expect(dry.problems.length).toBe(err.body.details.problems.length);
     expect((await stored()).modelVersion).toBe(v);
 
-    expect(await httpError(interchange.importDocument(modelId, { document: { version: '0.3.0.dev0', datasets: [] }, mode: 'replace', dryRun: true }, undefined, userId))).toMatchObject({
+    expect(await httpError(interchange.importDocument(modelId, { document: { version: '0.2.0', datasets: [] }, mode: 'replace', dryRun: true }, undefined, userId))).toMatchObject({
       status: 422,
       body: { code: 'OSSIE_VERSION_UNSUPPORTED' },
     });

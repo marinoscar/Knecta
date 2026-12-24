@@ -33,6 +33,7 @@ import {
   mergeDocuments,
   parseImportDocument,
 } from './import-document';
+import { LossyMapping, ReadDocument, keepStoredWording, readAsStored, readImportDocument, relocate } from './import-ossie-03';
 import { datasetTable, isQueryDataset, parseDatasetSource, sourceOfDataset, tableKey } from '../sources/dataset-source';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
@@ -95,7 +96,10 @@ export interface ImportResult {
   /** Dry run only: the source of the model each dataset of the document goes to. */
   sourceMapping?: { dataset: string; sourceKey: string }[];
   normalization: unknown;
+  /** The Ossie version of the document as given: `0.1.1` or `0.3.0.dev0`. */
   specVersion: string;
+  /** What of a 0.3 document is left out, with pointers into it; empty for 0.1.1. */
+  lossy: LossyMapping[];
   /** The model version before (dry run) or after (applied) the import. */
   modelVersion: number;
   /** Applied only: what the element reconcile did. */
@@ -107,7 +111,11 @@ export interface ValidateResult {
   stored: boolean;
   modelVersion: number;
   validatedAt: string;
+  /** The schema of the document's own version. */
   ossie: { specVersion: string; valid: boolean; problems: LocatedProblem[]; truncated: boolean };
+  /** What an import of a 0.3 document would leave out; empty for 0.1.1. */
+  lossy: LossyMapping[];
+  /** For a 0.3 document, the checks of the 0.1.1 shape it is read as. */
   knecta: {
     valid: boolean;
     problems: LocatedProblem[];
@@ -118,9 +126,10 @@ export interface ValidateResult {
 }
 
 /**
- * SMQ.15 (#323): import an Ossie 0.1.1 document into a semantic model (replace
- * or merge, with a dry run) and validate a model against Ossie and Knecta's
- * own checks. Logs and audit meta hold ids, counts and codes only: never a
+ * SMQ.15 (#323): import an Ossie document into a semantic model (replace or
+ * merge, with a dry run) and validate a model against Ossie and Knecta's own
+ * checks. A 0.3.0.dev0 document (#768) is read as 0.1.1 first, the only shape
+ * that is stored; everything said about it points into the text as given. Logs and audit meta hold ids, counts and codes only: never a
  * document, a description, an expression or a source.
  */
 @Injectable()
@@ -152,18 +161,14 @@ export class SemanticModelInterchangeService {
     if (!existing) throw new NotFoundException(`Semantic model with ID ${id} not found`);
     if (expectedVersion !== undefined && expectedVersion !== existing.modelVersion) throw this.stale(existing.modelVersion);
 
-    let imported: Record<string, any>;
-    try {
-      imported = parseImportDocument(request.document, request.format);
-    } catch (err) {
-      if (err instanceof ImportDocumentError) {
-        throw new UnprocessableEntityException({ code: err.code, message: err.message, details: { problems: err.problems } });
-      }
-      throw err;
-    }
+    const read = this.read(request);
+    const { specVersion, lossy } = read;
+    if (!read.document) return this.unread(id, request, read, existing.modelVersion);
 
     // The imported document on its own: the schema always, the structure in replace mode
-    const own = checkDocument(imported);
+    const own = checkDocument(read.document);
+    own.errors = relocate(own.errors, read);
+    own.warnings = relocate(own.warnings, read);
     const ownBlocking = own.errors.filter((p) => request.mode === 'replace' || p.source === 'ossie');
     // Which source of the model each dataset goes to; the keys of the document are replaced by the model's
     const modelSources = toModelSources(existing.sources);
@@ -172,16 +177,22 @@ export class SemanticModelInterchangeService {
         ? mapImportSources(own.checked.document as Record<string, any>, { sources: modelSources, sourceMap: request.sourceMap, stored: existing.model })
         : null;
     if (mapped) own.checked.document = mapped.document;
+    if (read.schema && ownBlocking.length === 0) {
+      own.checked.document = keepStoredWording(own.checked.document, existing.model, modelSources) as Record<string, unknown>;
+    }
     // A dataset whose source is a query: the rules of a dataset query and a primary key, in code. Nothing runs (#673)
     if (mapped) {
       const limits = await this.queryDatasetSettings();
       ownBlocking.push(
-        ...checkImportQueries(own.checked.document, {
-          sources: modelSources,
-          enabled: limits.enabled,
-          maxQueryLength: limits.maxQueryLength,
-          stored: existing.model,
-        }).problems,
+        ...relocate(
+          checkImportQueries(own.checked.document, {
+            sources: modelSources,
+            enabled: limits.enabled,
+            maxQueryLength: limits.maxQueryLength,
+            stored: existing.model,
+          }).problems,
+          read,
+        ),
       );
     }
     let final: DocumentCheck | null = null;
@@ -206,8 +217,8 @@ export class SemanticModelInterchangeService {
       this.logger.warn(`Semantic model ${id} import refused (${request.mode}): ${problems.length} problem(s)`);
       throw new UnprocessableEntityException({
         code: 'IMPORT_INVALID',
-        message: `The document is not a valid Ossie ${own.checked.schema.specVersion} semantic model: ${problems.length} problem(s)`,
-        details: { specVersion: own.checked.schema.specVersion, problems, truncated },
+        message: `The document is not a valid Ossie ${specVersion} semantic model: ${problems.length} problem(s)`,
+        details: { specVersion, problems, truncated },
       });
     }
 
@@ -221,7 +232,9 @@ export class SemanticModelInterchangeService {
     }
 
     let next = final && problems.length === 0 ? final.checked.document : null;
-    const sources = next ? await this.checkSources(existing, next) : this.skippedSources();
+    let sources = next ? await this.checkSources(existing, next) : this.skippedSources();
+    // In a merge the sources are those of the result
+    if (request.mode === 'replace') sources = this.sourcesAt(sources, read);
     // A table a query reads that the catalog does not list: the query cannot run, so the import is refused
     const gone = sources.missing.filter((m) => m.sourceKind === 'query');
     if (gone.length > 0) {
@@ -239,13 +252,16 @@ export class SemanticModelInterchangeService {
         throw new UnprocessableEntityException({
           code: 'IMPORT_INVALID',
           message: `The document has ${problems.length} dataset query problem(s)`,
-          details: { specVersion: own.checked.schema.specVersion, problems, truncated: gone.length > MAX_SCHEMA_PROBLEMS },
+          details: { specVersion, problems, truncated: gone.length > MAX_SCHEMA_PROBLEMS },
         });
       }
       next = null;
     }
     const delta = next ? diffDocuments(existing.model, next) : null;
-    const warnings = [...(final?.warnings ?? own.warnings), ...this.sourceWarnings(sources)];
+    const warnings = [
+      ...(final?.warnings ?? own.warnings),
+      ...this.sourceWarnings(sources).map((w) => (request.mode === 'merge' ? { ...w, document: 'result' as const } : w)),
+    ];
 
     const result: ImportResult = {
       dryRun,
@@ -261,7 +277,8 @@ export class SemanticModelInterchangeService {
       sources,
       ...(dryRun && mapped && problems.length === 0 ? { sourceMapping: mapped.mapping } : {}),
       normalization: (final ?? own).checked.normalization,
-      specVersion: own.checked.schema.specVersion,
+      specVersion,
+      lossy,
       modelVersion: existing.modelVersion,
     };
     if (dryRun || !next || !delta) return result;
@@ -330,6 +347,8 @@ export class SemanticModelInterchangeService {
       semanticModelId: id,
       mode: request.mode,
       format: typeof request.document === 'string' ? (request.format ?? 'yaml') : 'object',
+      specVersion,
+      lossyMappings: lossy.length,
       documentChanged: delta.documentChanged,
       added: delta.counts.total.added,
       changed: delta.counts.total.changed,
@@ -347,11 +366,60 @@ export class SemanticModelInterchangeService {
     return result;
   }
 
+  /** The document of a request, read in the shape of either version; 422 when it cannot be. */
+  private read(body: { document?: string | Record<string, unknown>; format?: ImportFormat }): ReadDocument {
+    try {
+      return readImportDocument(parseImportDocument(body.document, body.format));
+    } catch (err) {
+      if (err instanceof ImportDocumentError) {
+        throw new UnprocessableEntityException({ code: err.code, message: err.message, details: { problems: err.problems } });
+      }
+      throw err;
+    }
+  }
+
+  /** A 0.3 document that fails its schema, or says what 0.1.1 cannot: 422, or the answer of a dry run. */
+  private unread(id: string, request: ImportRequest, { specVersion, schema, problems: all, lossy }: ReadDocument, modelVersion: number): ImportResult {
+    const problems = all.slice(0, MAX_SCHEMA_PROBLEMS).map((p) => (request.mode === 'merge' ? { ...p, document: 'imported' as const } : p));
+    if (request.dryRun !== true) {
+      this.logger.warn(`Semantic model ${id} import refused (${request.mode}): ${problems.length} problem(s)`);
+      throw new UnprocessableEntityException({
+        code: 'IMPORT_INVALID',
+        message: `The document is not a valid Ossie ${specVersion} semantic model: ${problems.length} problem(s)`,
+        details: { specVersion, problems, truncated: schema?.truncated === true || all.length > problems.length },
+      });
+    }
+    return {
+      dryRun: true,
+      mode: request.mode,
+      valid: false,
+      problems,
+      warnings: [],
+      fixedIssues: [],
+      diff: null,
+      counts: null,
+      modelChanged: false,
+      documentChanged: false,
+      sources: this.skippedSources(),
+      normalization: { versionAdded: false, knectaValuesMoved: { elements: 0, values: 0 } },
+      specVersion,
+      lossy,
+      modelVersion,
+    };
+  }
+
+  /** The source check with its pointers in the document as given. */
+  private sourcesAt(check: SourceCheck, { pointerOf }: ReadDocument): SourceCheck {
+    const at = <T extends { pointer: string }>(entry: T): T => ({ ...entry, pointer: pointerOf(entry.pointer) });
+    return { ...check, missing: check.missing.map(at), unchecked: check.unchecked.map(at) };
+  }
+
   /**
    * Validate against Ossie and Knecta's checks. Without a document, the stored
    * model is checked and its spec columns are updated (the model version is
    * unchanged). With a document (YAML or JSON text, or an object), that
-   * document is checked and nothing is stored.
+   * document is checked and nothing is stored. A 0.3 document is checked
+   * against the 0.3 schema, then by Knecta in the 0.1.1 shape it is read as.
    */
   async validate(
     id: string,
@@ -360,32 +428,27 @@ export class SemanticModelInterchangeService {
     const existing = await this.prisma.semanticModel.findUnique({ where: { id }, include: { sources: MODEL_SOURCES_INCLUDE } });
     if (!existing) throw new NotFoundException(`Semantic model with ID ${id} not found`);
     const stored = body.document === undefined;
-    let input: Record<string, any>;
+    let read: ReadDocument;
     if (stored) {
       if (!existing.model || typeof existing.model !== 'object' || Array.isArray(existing.model)) {
         throw new UnprocessableEntityException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document to validate' });
       }
-      input = existing.model as Record<string, any>;
+      read = readAsStored(existing.model as Record<string, any>);
     } else {
-      try {
-        input = parseImportDocument(body.document, body.format);
-      } catch (err) {
-        if (err instanceof ImportDocumentError) {
-          throw new UnprocessableEntityException({ code: err.code, message: err.message, details: { problems: err.problems } });
-        }
-        throw err;
-      }
+      read = this.read(body);
     }
-    const check = checkDocument(input);
-    const sources = check.structuralValid
-      ? await this.checkSources(existing, check.checked.document)
+    const check = read.document && checkDocument(read.document);
+    const sources = check?.structuralValid
+      ? this.sourcesAt(await this.checkSources(existing, check.checked.document), read)
       : this.skippedSources();
     const at = new Date();
     if (stored) {
-      await this.prisma.semanticModel.update({ where: { id }, data: ossieSpecColumns(check.checked, at) });
+      await this.prisma.semanticModel.update({ where: { id }, data: ossieSpecColumns(check!.checked, at) });
     }
-    const ossie = check.errors.filter((p) => p.source === 'ossie');
-    const knecta = check.errors.filter((p) => p.source === 'knecta');
+    const found = [...read.problems, ...relocate(check?.errors ?? [], read)];
+    const ossie = found.filter((p) => p.source === 'ossie');
+    const knecta = found.filter((p) => p.source === 'knecta');
+    const schema = read.schema ?? check!.checked.schema;
     this.logger.log(
       `Semantic model ${id} validated (${stored ? 'stored' : 'given'} document): ${ossie.length} schema problem(s), ` +
         `${knecta.length} structural error(s), ${sources.missing.length} source(s) missing, source check ${sources.status}`,
@@ -394,12 +457,13 @@ export class SemanticModelInterchangeService {
       stored,
       modelVersion: existing.modelVersion,
       validatedAt: at.toISOString(),
-      ossie: { specVersion: check.checked.schema.specVersion, valid: check.checked.schema.valid, problems: ossie, truncated: check.checked.schema.truncated },
+      ossie: { specVersion: schema.specVersion, valid: schema.valid, problems: ossie, truncated: schema.truncated },
+      lossy: read.lossy,
       knecta: {
-        valid: check.structuralValid,
+        valid: check?.structuralValid === true,
         problems: knecta,
-        warnings: [...check.warnings, ...this.sourceWarnings(sources)],
-        fixedIssues: check.fixedIssues,
+        warnings: [...relocate(check?.warnings ?? [], read), ...this.sourceWarnings(sources)],
+        fixedIssues: check?.fixedIssues ?? [],
         sources,
       },
     };
