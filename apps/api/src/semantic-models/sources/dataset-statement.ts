@@ -12,23 +12,26 @@
  * holds it then goes where every statement of its caller goes: the drivers'
  * read-only validator and the read-only path of the engine.
  *
- * What is refused, with a code and never the text of a query:
+ * What is refused, with a code and never the text of a query (see `expand`):
  * - a statement that declares a CTE with the name of a query dataset (it
  *   would shadow the dataset, or be shadowed by it);
- * - a statement that names a query dataset and cannot be read;
- * - a statement that uses the name of a query dataset in any form that is not
- *   positively understood (see `expand`): it is never sent as written, where
- *   the engine would read a table of that name;
+ * - a statement that cannot be read, or reads differently under two lexical
+ *   readings;
+ * - a statement that reads a relation that is no dataset of the model, or a
+ *   query dataset in any form but its accepted name: it is never sent as
+ *   written, where the engine would read a table of that name;
  * - a query dataset whose stored query no longer passes the rules, that reads
  *   several sources (#676), that is on another connection than the statement,
  *   or whose engine runs no dataset query.
+ * A model without a query dataset is not concerned: its statements go as
+ * they are.
  *
  * This file also says what the graph, the prompts and the MCP tools may show
  * of a query dataset: its kind and the tables it reads, never the query.
  */
-import { ident, parseSelect, sqlDialectOf, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import { ident as identOf, parseSelect, sqlDialectOf, subqueryAst, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
 import { definitionOf } from '../elements/element-document';
-import { datasetQueryReads, relationAlias, statementTokens, type StatementToken } from './dataset-query';
+import { LexicalDisagreementError, datasetQueryReads, isReservedName, relationAlias, statementTokens, type StatementToken } from './dataset-query';
 import { checkedDatasetCte, datasetQueryDialect, isDatasetQueryNotSupported, isDatasetQueryRefused, QUERY_NOT_READ_ONLY } from './dataset-relation';
 import { QUERY_DATASET_NOT_SUPPORTED_YET, formatDatasetSource, isQueryDataset, parseDatasetSource, type SourceRef } from './dataset-source';
 
@@ -56,6 +59,13 @@ export const STATEMENT_NOT_READ = 'STATEMENT_NOT_READ';
  * its two readings do not agree on where the dataset is read.
  */
 export const DATASET_REFERENCE_NOT_SUPPORTED = 'DATASET_REFERENCE_NOT_SUPPORTED';
+/**
+ * A statement of a model with a query dataset reads a relation that is no
+ * dataset of the model: a table, or a function after FROM. Such a statement
+ * reads datasets only, so that no table with the name of a query dataset is
+ * reachable through it.
+ */
+export const TABLE_NOT_A_DATASET = 'TABLE_NOT_A_DATASET';
 /** The statement ran with the query of the dataset in front, and the database refused that query. */
 export const QUERY_DATASET_FAILS = 'QUERY_DATASET_FAILS';
 /** The query dataset is on another connection than the statement. */
@@ -67,6 +77,7 @@ export type StatementRefusalCode =
   | typeof DATASET_NAME_REDEFINED
   | typeof STATEMENT_NOT_READ
   | typeof DATASET_REFERENCE_NOT_SUPPORTED
+  | typeof TABLE_NOT_A_DATASET
   | typeof QUERY_DATASET_FAILS
   | typeof QUERY_NOT_READ_ONLY
   | typeof QUERY_DATASET_NOT_SUPPORTED_YET
@@ -157,18 +168,22 @@ export function datasetRelationName(name: string, databaseType?: string | null):
   return relationAlias(name, datasetQueryDialect(databaseType) ?? sqlDialectOf(databaseType) ?? 'postgresql');
 }
 
-const PLAIN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
 /**
  * How the engine compares two names. PostgreSQL folds a bare name to lower
  * case and Snowflake to upper case, and both keep a quoted name as written;
  * DuckDB compares without case, quoted or not. An engine no dataset query
- * runs on is compared without case, so that a mention always ends in a refusal.
+ * runs on is compared without case.
  */
 function nameKey(text: string, quoted: boolean, dialect: SqlDialect): string {
   if (dialect === 'postgresql') return quoted ? text : text.toLowerCase();
   if (dialect === 'snowflake') return quoted ? text : text.toUpperCase();
   return text.toLowerCase();
+}
+
+/** PostgreSQL keeps the first 63 bytes of a name: two names with the same ones are one name to it. */
+function loose(text: string, dialect: SqlDialect): string {
+  const lower = text.toLowerCase();
+  return dialect === 'postgresql' ? Buffer.from(lower, 'utf8').subarray(0, 63).toString('latin1') : lower;
 }
 
 /** The text inside a quoted identifier. */
@@ -177,52 +192,271 @@ function unquoted(raw: string): string {
   return raw.slice(1, -1).split(close + close).join(close);
 }
 
-/** How a token with the name of a query dataset is used, by the tokens around it. */
-type NameUse =
-  /** The plain relation after FROM, JOIN or a comma: the one form that is supplied. */
-  | 'relation'
-  /** The name of a CTE the statement declares. */
-  | 'declared'
-  /** Anything else: ONLY, brackets, another letter case, a table function, a sample, a column, an alias without AS. */
-  | 'unknown';
-
-interface NameToken {
-  dataset: string;
-  use: NameUse;
+/** One name of a relation as the statement writes it. */
+interface NamePart {
+  text: string;
+  quoted: boolean;
 }
 
-/** What the tokens of a statement say about the query datasets; null when it cannot be tokenized. */
-type TokenReading = { tokens: NameToken[]; leadingWith: { start: number; end: number } | null; start: number } | null;
+/** A relation the tokens of a statement place after FROM or JOIN. */
+interface RelationToken {
+  /** `database.schema.table`, as many parts as are written. */
+  parts: NamePart[];
+  /** ONLY, LATERAL or TABLE in front of it. */
+  modifier: string | null;
+  /** Inside brackets that are no subquery: `FROM (a JOIN b …)`, `FROM (a)`. */
+  bracketed: boolean;
+  /** Followed by an opening bracket: a function after FROM. */
+  fn: boolean;
+  /** The string that is the first argument of that function: `IDENTIFIER('name')` reads the table it names. */
+  argument: string | null;
+}
+
+/** What the tokens alone say; the second reading of a statement. */
+interface TokenReading {
+  relations: RelationToken[];
+  /** The names declared as CTEs. */
+  ctes: NamePart[];
+  leadingWith: { start: number; end: number } | null;
+  /** Where the first token starts. */
+  start: number;
+}
 
 const isWord = (t: StatementToken | undefined, ...words: string[]): boolean => !!t && t.type === 'word' && words.includes(t.value.toUpperCase());
+const isName = (t: StatementToken | undefined): boolean => !!t && (t.type === 'word' || t.type === 'quoted_identifier');
 
-/** The names a parsed statement declares as CTEs and reads without a schema, at every depth. */
-function namesOf(root: unknown): { ctes: string[]; bare: string[]; hasLeadingWith: boolean } {
-  const ctes: string[] = [];
-  const bare: string[] = [];
+/** Functions whose brackets hold a FROM that is no FROM clause: `EXTRACT(year FROM d)`, `TRIM(BOTH 'x' FROM s)`. */
+const FROM_INSIDE = ['EXTRACT', 'SUBSTRING', 'TRIM', 'OVERLAY', 'POSITION', 'DATE_PART'];
+/** Words that end the FROM list of their level. */
+const AFTER_FROM = ['WHERE', 'GROUP', 'HAVING', 'ORDER', 'LIMIT', 'WINDOW', 'UNION', 'INTERSECT', 'EXCEPT', 'MINUS', 'OFFSET', 'FETCH', 'FOR', 'QUALIFY', 'RETURNING'];
+/** What follows a WITH that declares no CTE: `WITH ORDINALITY`, `WITH TIME ZONE`, `WITH TIES`. */
+const WITH_NO_CTE = ['ORDINALITY', 'TIME', 'TIES', 'LOCAL', 'NO', 'DATA', 'CHECK', 'OFFSET'];
+
+/**
+ * The relations and the CTE names of a statement, by its tokens: the name
+ * that stands where a relation is expected, which is directly after FROM or
+ * JOIN, after ONLY, LATERAL or TABLE there, after a comma of a FROM list, or
+ * after an opening bracket there that opens no subquery. A FROM list ends at
+ * the next clause of its level; the FROM inside EXTRACT and its like, and IS
+ * DISTINCT FROM, start none. A name anywhere else (a column, an alias, a
+ * type, a function, a literal) is no relation.
+ */
+function readTokens(sql: string, all: StatementToken[]): TokenReading {
+  interface Level {
+    inFrom: boolean;
+    expect: boolean;
+    bracketed: boolean;
+    fromInside: boolean;
+    inWith: boolean;
+    expectCte: boolean;
+    modifier: string | null;
+  }
+  const level = (over: Partial<Level> = {}): Level => ({ inFrom: false, expect: false, bracketed: false, fromInside: false, inWith: false, expectCte: false, modifier: null, ...over });
+  const stack: Level[] = [level()];
+  const relations: RelationToken[] = [];
+  const ctes: NamePart[] = [];
+  const partOf = (t: StatementToken): NamePart => {
+    const raw = sql.slice(t.start, t.end);
+    return t.type === 'quoted_identifier' ? { text: unquoted(raw), quoted: true } : { text: raw, quoted: false };
+  };
+  /** `name [ (columns) ] AS [ [NOT] MATERIALIZED ] (`: a CTE of that name. */
+  const declaresCte = (i: number): boolean => {
+    let at = i + 1;
+    if (all[at]?.type === 'open_paren') {
+      let depth = 0;
+      for (; at < all.length; at += 1) {
+        if (all[at].type === 'open_paren') depth += 1;
+        else if (all[at].type === 'close_paren' && (depth -= 1) === 0) break;
+      }
+      at += 1;
+    }
+    if (!isWord(all[at], 'AS')) return false;
+    at += 1;
+    if (isWord(all[at], 'NOT')) at += 1;
+    if (isWord(all[at], 'MATERIALIZED')) at += 1;
+    return all[at]?.type === 'open_paren';
+  };
+
+  for (let i = 0; i < all.length; i += 1) {
+    const t = all[i];
+    const top = stack[stack.length - 1];
+    if (t.type === 'open_paren') {
+      if (top.expect) {
+        const subquery = isWord(all[i + 1], 'SELECT', 'WITH', 'VALUES', 'TABLE');
+        top.expect = false;
+        top.modifier = null;
+        stack.push(subquery ? level() : level({ inFrom: true, expect: true, bracketed: true }));
+      } else {
+        stack.push(level({ fromInside: isWord(all[i - 1], ...FROM_INSIDE) }));
+      }
+      continue;
+    }
+    if (t.type === 'close_paren') {
+      if (stack.length > 1) stack.pop();
+      continue;
+    }
+    if (t.type === 'comma') {
+      if (top.inFrom) {
+        top.expect = true;
+        top.modifier = null;
+      }
+      if (top.inWith) top.expectCte = true;
+      continue;
+    }
+    if (!isName(t)) {
+      top.expect = false;
+      continue;
+    }
+    const bare = t.type === 'word';
+    if (top.inWith && top.expectCte) {
+      if (bare && isWord(t, 'RECURSIVE') && isName(all[i + 1])) continue;
+      top.expectCte = false;
+      if (declaresCte(i)) {
+        ctes.push(partOf(t));
+        continue;
+      }
+    }
+    if (top.expect) {
+      if (bare && isWord(t, 'ONLY', 'LATERAL', 'TABLE')) {
+        top.modifier = t.value.toUpperCase();
+        continue;
+      }
+      // Whatever name stands here is the relation, also one that is a clause word elsewhere (`FROM t, qualify x`)
+      if (!(bare && isWord(t, 'SELECT', 'WITH', 'VALUES'))) {
+        const parts = [partOf(t)];
+        let j = i;
+        while (all[j + 1]?.type === 'dot' && isName(all[j + 2])) {
+          parts.push(partOf(all[j + 2]));
+          j += 2;
+        }
+        const fn = all[j + 1]?.type === 'open_paren';
+        const argument = fn && all[j + 2]?.type === 'string' ? sql.slice(all[j + 2].start, all[j + 2].end) : null;
+        relations.push({ parts, modifier: top.modifier, bracketed: top.bracketed, fn, argument });
+        top.expect = false;
+        top.modifier = null;
+        i = j;
+        continue;
+      }
+      top.expect = false;
+      top.modifier = null;
+    }
+    if (!bare) continue;
+    if (isWord(t, 'WITH')) {
+      if (isName(all[i + 1]) && !isWord(all[i + 1], ...WITH_NO_CTE)) {
+        top.inWith = true;
+        top.expectCte = true;
+      }
+    } else if (isWord(t, 'SELECT', 'VALUES')) {
+      top.inWith = false;
+      top.expectCte = false;
+      top.inFrom = false;
+    } else if (isWord(t, 'FROM')) {
+      const distinctFrom = isWord(all[i - 1], 'DISTINCT') && isWord(all[i - 2], 'IS', 'NOT');
+      if (!top.fromInside && !distinctFrom) {
+        top.inFrom = true;
+        top.expect = true;
+      }
+    } else if (isWord(t, 'JOIN')) {
+      top.inFrom = true;
+      top.expect = true;
+    } else if (isWord(t, 'TABLE') && isName(all[i + 1]) && !isWord(all[i - 1], 'CREATE', 'ALTER', 'DROP', 'TRUNCATE')) {
+      // `TABLE name` stands for `SELECT * FROM name`
+      top.expect = true;
+      top.modifier = 'TABLE';
+    } else if (isWord(t, ...AFTER_FROM)) {
+      top.inFrom = false;
+    }
+  }
+  const first = all[0];
+  const second = all[1];
+  const leadingWith = isWord(first, 'WITH') ? { start: first.start, end: isWord(second, 'RECURSIVE') ? second.end : first.end } : null;
+  return { relations, ctes, leadingWith, start: first ? first.start : sql.length };
+}
+
+/** A table the grammar places after FROM or JOIN. */
+interface ParsedTable {
+  name: string;
+  qualified: boolean;
+  /** Named like a CTE that is visible where the table is read. */
+  inCteScope: boolean;
+  sampled: boolean;
+}
+
+/** What the grammar says; the first reading of a statement. */
+interface ParsedReading {
+  tables: ParsedTable[];
+  /** The CTE names, at every depth. */
+  ctes: string[];
+  /** FROM items that are neither a table nor a subquery: a function, a bracketed join, values. */
+  others: number;
+  hasLeadingWith: boolean;
+}
+
+/**
+ * The tables and CTEs of a parsed statement, at every depth. A CTE is
+ * visible in the statement it leads and in the CTEs after it, and in itself
+ * only when the list is recursive: a table of that name read anywhere else
+ * is a table of the database.
+ */
+function readParsed(root: unknown, nameOf: (name: string) => string = (name) => name): ParsedReading {
+  const out: ParsedReading = { tables: [], ctes: [], others: 0, hasLeadingWith: false };
+  const ident = (node: unknown): string | null => {
+    const name = identOf(node);
+    return name === null ? null : nameOf(name);
+  };
   const seen = new Set<unknown>();
-  const walk = (node: any): void => {
+  const walk = (node: any, scope: ReadonlySet<string>): void => {
     if (!node || typeof node !== 'object' || seen.has(node)) return;
     seen.add(node);
     if (Array.isArray(node)) {
-      node.forEach(walk);
+      for (const child of node) walk(child, scope);
       return;
     }
-    const declared = Array.isArray(node.with) ? node.with : Array.isArray(node.with?.value) ? node.with.value : [];
-    for (const cte of declared) {
-      const name = ident(cte?.name);
-      if (name) ctes.push(name);
+    let inner = scope;
+    const declared: any[] = Array.isArray(node.with) ? node.with : Array.isArray(node.with?.value) ? node.with.value : [];
+    if (declared.length > 0) {
+      const recursive = declared.some((cte) => cte?.recursive) || !!node.with?.recursive;
+      const visible = new Set(scope);
+      for (const cte of declared) {
+        const name = ident(cte?.name);
+        if (name) out.ctes.push(name);
+        if (name && recursive) visible.add(name.toLowerCase());
+        walk(cte, new Set(visible));
+        if (name) visible.add(name.toLowerCase());
+      }
+      inner = visible;
     }
-    for (const item of Array.isArray(node.from) ? node.from : []) {
-      const table = ident(item?.table);
-      // Only the plain form: an item with a sample or anything else beside its name and alias is not counted
-      if (table && !ident(item?.db) && !ident(item?.schema) && !item?.tablesample) bare.push(table);
+    if (Array.isArray(node.from)) {
+      for (const item of node.from) {
+        if (!item || typeof item !== 'object') continue;
+        const table = item.expr ? null : ident(item.table);
+        if (table) {
+          const qualified = !!ident(item.db) || !!ident(item.schema);
+          out.tables.push({ name: table, qualified, inCteScope: !qualified && inner.has(table.toLowerCase()), sampled: !!item.tablesample });
+        } else if (!(item.expr && (subqueryAst(item.expr) || item.expr.type === 'values')) && item.type !== 'dual') {
+          out.others += 1;
+        }
+        walk(item, inner);
+      }
     }
-    Object.values(node).forEach(walk);
+    for (const [key, value] of Object.entries(node)) {
+      if (key !== 'with' && key !== 'from') walk(value, inner);
+    }
+    if (node.from && !Array.isArray(node.from)) walk(node.from, inner);
   };
-  walk(root);
+  walk(root, new Set());
   const top = (root as { with?: unknown } | null)?.with;
-  return { ctes, bare, hasLeadingWith: Array.isArray(top) ? top.length > 0 : !!top };
+  out.hasLeadingWith = Array.isArray(top) ? top.length > 0 : !!top;
+  return out;
+}
+
+/** A table dataset as a statement may read it. */
+interface DatasetTable {
+  dataset: string;
+  connectionId: string | null;
+  database: string | null;
+  schema: string;
+  table: string;
 }
 
 /**
@@ -232,6 +466,8 @@ function namesOf(root: unknown): { ctes: string[]; bare: string[]; hasLeadingWit
  */
 export class QueryDatasets {
   private readonly byName = new Map<string, { name: string; dataset: unknown }>();
+  /** The tables of the table datasets: what a statement of this model may read beside the query datasets. */
+  private readonly tables: DatasetTable[] = [];
 
   constructor(
     model: unknown,
@@ -239,7 +475,15 @@ export class QueryDatasets {
   ) {
     const datasets = definitionOf(model)?.datasets;
     for (const d of Array.isArray(datasets) ? datasets : []) {
-      if (typeof d?.name === 'string' && d.name.trim() && isQueryDataset(d, sources)) this.byName.set(lc(d.name), { name: d.name, dataset: d });
+      if (typeof d?.name !== 'string' || !d.name.trim()) continue;
+      if (isQueryDataset(d, sources)) {
+        this.byName.set(lc(d.name), { name: d.name, dataset: d });
+        continue;
+      }
+      const parsed = parseDatasetSource(d, sources);
+      if (parsed.kind === 'table') {
+        this.tables.push({ dataset: d.name, connectionId: parsed.connectionId, database: parsed.database, schema: parsed.schema, table: parsed.table });
+      }
     }
   }
 
@@ -271,111 +515,31 @@ export class QueryDatasets {
   }
 
   /**
-   * The first reading, by the grammar: every relation without a schema whose
-   * name is that of a query dataset (once per place it is read), and the
-   * names of query datasets the statement declares as CTEs itself. Null when
-   * the statement cannot be read in that dialect.
-   */
-  named(sql: string, dialect: SqlDialect): { used: string[]; declared: string[]; hasLeadingWith: boolean; reads: Map<string, number> } | null {
-    const parsed = parseSelect(sql, dialect);
-    if (!parsed.parsed) return null;
-    const { ctes, bare, hasLeadingWith } = namesOf(parsed.root);
-    const own = (names: string[]) => [...this.byName.values()].filter((d) => names.some((n) => lc(n) === lc(d.name))).map((d) => d.name);
-    const reads = new Map<string, number>();
-    for (const table of bare) {
-      const entry = this.byName.get(lc(table));
-      if (entry) reads.set(entry.name, (reads.get(entry.name) ?? 0) + 1);
-    }
-    return { used: own(bare), declared: own(ctes), hasLeadingWith, reads };
-  }
-
-  /**
-   * The second reading, by the tokens alone: comments are no tokens and a
-   * string is one token, so neither hides nor fakes a name. Every word or
-   * quoted name that equals a query dataset without regard to case is
-   * classified by the tokens around it. Three uses are no read of a relation
-   * of that name and are left out: a part of a dotted name (`ds.column`,
-   * `schema.ds`), a name after AS (an alias), and the bare keyword of a
-   * dataset whose name is a reserved word (`order` in ORDER BY).
-   */
-  private tokensOf(sql: string, dialect: SqlDialect, aliasDialect: SqlDialect): TokenReading {
-    let all: StatementToken[];
-    try {
-      all = statementTokens(sql, dialect);
-    } catch {
-      return null;
-    }
-    const entries = [...this.byName.values()].map((d) => {
-      const quoted = relationAlias(d.name, aliasDialect) !== d.name;
-      return { name: d.name, loose: lc(d.name), key: nameKey(d.name, quoted, dialect), reserved: quoted && PLAIN_NAME.test(d.name) };
-    });
-    /** `name [ (columns) ] AS [ [NOT] MATERIALIZED ] (`: a CTE of that name. */
-    const declaresCte = (i: number): boolean => {
-      let at = i + 1;
-      if (all[at]?.type === 'open_paren') {
-        let depth = 0;
-        for (; at < all.length; at += 1) {
-          if (all[at].type === 'open_paren') depth += 1;
-          else if (all[at].type === 'close_paren' && (depth -= 1) === 0) break;
-        }
-        at += 1;
-      }
-      if (!isWord(all[at], 'AS')) return false;
-      at += 1;
-      if (isWord(all[at], 'NOT')) at += 1;
-      if (isWord(all[at], 'MATERIALIZED')) at += 1;
-      return all[at]?.type === 'open_paren';
-    };
-
-    const tokens: NameToken[] = [];
-    all.forEach((t, i) => {
-      const prev = all[i - 1];
-      const next = all[i + 1];
-      if (t.type === 'string') {
-        // A table named by a string: IDENTIFIER('ds') and TABLE('ds') read the table of that name
-        if (prev?.type !== 'open_paren' || !isWord(all[i - 2], 'IDENTIFIER', 'TABLE')) return;
-        const text = sql.slice(t.start, t.end).toLowerCase();
-        for (const d of entries) if (text.includes(d.loose)) tokens.push({ dataset: d.name, use: 'unknown' });
-        return;
-      }
-      if (t.type !== 'word' && t.type !== 'quoted_identifier') return;
-      const quoted = t.type === 'quoted_identifier';
-      const raw = sql.slice(t.start, t.end);
-      const text = quoted ? unquoted(raw) : raw;
-      const loose = text.toLowerCase();
-      for (const d of entries) {
-        if (d.loose !== loose) continue;
-        if (prev?.type === 'dot' || next?.type === 'dot' || isWord(prev, 'AS')) continue;
-        const afterFrom = isWord(prev, 'FROM', 'JOIN');
-        if (d.reserved && !quoted && !afterFrom) continue;
-        if (declaresCte(i)) tokens.push({ dataset: d.name, use: 'declared' });
-        else if (nameKey(text, quoted, dialect) !== d.key) tokens.push({ dataset: d.name, use: 'unknown' });
-        else if ((afterFrom || prev?.type === 'comma') && next?.type !== 'open_paren' && !isWord(next, 'TABLESAMPLE', 'SAMPLE')) tokens.push({ dataset: d.name, use: 'relation' });
-        else tokens.push({ dataset: d.name, use: 'unknown' });
-      }
-    });
-    const first = all[0];
-    const second = all[1];
-    const leadingWith = isWord(first, 'WITH') ? { start: first.start, end: isWord(second, 'RECURSIVE') ? second.end : first.end } : null;
-    return { tokens, leadingWith, start: first ? first.start : sql.length };
-  }
-
-  /**
    * The statement as it is sent to `target`: with the query of every query
-   * dataset it names in front. Decided again on every call: the stored
-   * queries are checked at this moment, and a refusal sends nothing.
+   * dataset it reads in front. Decided again on every call: the stored
+   * queries are checked at this moment, and a refusal sends nothing. A model
+   * without a query dataset is not looked at: its statements go as they are.
    *
-   * Two readings decide, the grammar and the tokens, and neither alone:
-   * - no token has the name of a query dataset (parts of dotted names and
-   *   aliases after AS aside): the statement is returned as it is, whatever
-   *   it holds;
-   * - else the statement is sent only when the grammar reads it, every such
-   *   token is the plain relation after FROM, JOIN or a comma, written so
-   *   that the engine resolves it to the CTE, and the grammar found as many
-   *   reads of each dataset as the tokens did. The CTE then answers for
-   *   every read of that name, at every depth;
-   * - anything else is refused: the statement is never sent as written, where
-   *   the engine would look for a table with the name of the dataset.
+   * For a model with one, a statement is sent only when all of this holds:
+   * 1. every lexical reading of the text gives the same tokens (strings with
+   *    and without backslash escapes, and what else the read-only validator
+   *    varies), so no reading hides a name in a string or a comment;
+   * 2. the grammar reads the whole statement;
+   * 3. every relation it reads is a table of a table dataset on the
+   *    connection of the statement, a query dataset in its accepted name
+   *    form (what `datasetRelationName` prints, as the engine compares
+   *    names), a CTE the statement declares, or a derived table. A table
+   *    that is no dataset, a function after FROM, or the name of a query
+   *    dataset in any other form (a schema in front, ONLY, brackets, a
+   *    sample, other quoting or letter case, a longer spelling the engine
+   *    would cut to the name) is refused;
+   * 4. the tokens that stand where a relation stands (after FROM or JOIN, in
+   *    a FROM list) are the relations the grammar found: a relation only one
+   *    reading sees is refused.
+   * A name of a dataset in the place of a column, an alias, a type, a
+   * function or a literal is none of this and changes nothing. So a statement
+   * that is sent reads datasets only, and a table that has the name of a
+   * query dataset is not reachable through it.
    */
   expand(sql: string, target: StatementTarget): ExpandedStatement {
     if (this.isEmpty || typeof sql !== 'string') return { ok: true, sql, datasets: [] };
@@ -399,27 +563,54 @@ export class QueryDatasets {
     // The grammar of the connection the statement runs on; one the parser lacks is read as PostgreSQL to find names only
     const dialect = sqlDialectOf(engine) ?? 'postgresql';
     const queryDialect = datasetQueryDialect(engine);
-    const plainName = (name: string) => `\`${relationAlias(name, queryDialect ?? dialect)}\``;
+    const aliasDialect = queryDialect ?? dialect;
+    const plainName = (name: string) => `\`${relationAlias(name, aliasDialect)}\``;
+    const howToRead = `Read a dataset that is a table by its table, and ${this.names.length === 1 ? 'the dataset' : 'each of the datasets'} ${this.names
+      .map((n) => `"${n}"`)
+      .join(', ')} by exactly ${this.names.map(plainName).join(', ')} directly after FROM or JOIN.`;
 
-    const read = this.tokensOf(sql, dialect, queryDialect ?? dialect);
-    if (!read) {
-      // No tokens: the name anywhere in the text, whatever surrounds it, is a mention
-      const text = sql.toLowerCase();
-      const mentioned = this.names.filter((name) => text.includes(lc(name)));
-      if (mentioned.length === 0) return { ok: true, sql, datasets: [] };
+    // 1. One lexical reading
+    let all: StatementToken[];
+    try {
+      all = statementTokens(sql, dialect);
+    } catch (error) {
       return refuse(
         STATEMENT_NOT_READ,
         true,
-        mentioned,
-        `The statement names ${list(mentioned)}, a dataset that is read through its own query, and the statement could not be read to supply it. ` +
-          'Write one plain SELECT that names the dataset after FROM or JOIN.',
+        [],
+        error instanceof LexicalDisagreementError
+          ? 'The statement reads differently depending on how a backslash in a string is taken, so it was not sent. ' +
+              "Write every string without a backslash escape: no E'…' string, a quote inside a string doubled (''), and no backslash before a quote."
+          : 'The statement could not be read (a string, a quoted name or a comment does not end), so it was not sent. Write one plain SELECT.',
       );
     }
-    if (read.tokens.length === 0) return { ok: true, sql, datasets: [] };
-    const mentioned = inModelOrder(read.tokens.map((t) => t.dataset));
+    const read = readTokens(sql, all);
 
-    const named = this.named(sql, dialect);
-    const declared = inModelOrder([...(named?.declared ?? []), ...read.tokens.filter((t) => t.use === 'declared').map((t) => t.dataset)]);
+    // The names of the query datasets as the engine compares them
+    const entries = [...this.byName.values()].map((d) => {
+      const alias = relationAlias(d.name, aliasDialect);
+      const quoted = alias !== d.name;
+      return { name: d.name, loose: loose(d.name, dialect), key: nameKey(d.name, quoted, dialect), reserved: isReservedName(d.name, aliasDialect) };
+    });
+    const datasetsLike = (text: string) => entries.filter((d) => d.loose === loose(text, dialect));
+
+    // 2. The grammar reads it
+    // The grammar does not read a doubled quote inside a quoted name: such a name is given to it under another one
+    const standIns = new Map<string, string>();
+    let forGrammar = sql;
+    for (const t of [...all].reverse()) {
+      if (t.type !== 'quoted_identifier') continue;
+      const raw = sql.slice(t.start, t.end);
+      const inner = unquoted(raw);
+      if (raw[0] !== '"' || inner.length === raw.length - 2) continue;
+      const standIn = `qds_quoted_name_${standIns.size}_`;
+      standIns.set(standIn, inner);
+      forGrammar = `${forGrammar.slice(0, t.start)}"${standIn}"${forGrammar.slice(t.end)}`;
+    }
+    const statement = parseSelect(forGrammar, dialect);
+    const parsed = statement.parsed ? readParsed(statement.root, (name) => standIns.get(name) ?? name) : null;
+
+    const declared = inModelOrder([...(parsed?.ctes ?? []), ...read.ctes.map((c) => c.text)].flatMap((name) => datasetsLike(name).map((d) => d.name)));
     if (declared.length > 0) {
       return refuse(
         DATASET_NAME_REDEFINED,
@@ -429,38 +620,155 @@ export class QueryDatasets {
           'Name the dataset directly after FROM or JOIN and give your own CTEs other names.',
       );
     }
-    if (!named) {
+
+    // 3. Every relation, by the tokens: the form of each is known only there (quotes, ONLY, brackets)
+    const last = (r: RelationToken) => r.parts[r.parts.length - 1];
+    const written = (r: RelationToken) => r.parts.map((p) => (p.quoted ? `"${p.text}"` : p.text)).join('.');
+    const cteKeys = new Set(read.ctes.map((c) => nameKey(c.text, c.quoted, dialect)));
+    const tablesHere = this.tables.filter((t) => t.connectionId === target.connectionId);
+    const isDatasetTable = (r: RelationToken): boolean => {
+      const names = r.parts.map((p) => lc(p.text));
+      const table = names[names.length - 1];
+      const schema = names.length > 1 ? names[names.length - 2] : null;
+      const db = names.length > 2 ? names[names.length - 3] : null;
+      if (names.length > 3) return false;
+      const found = tablesHere.filter(
+        (t) =>
+          lc(t.table) === table &&
+          (schema === null || lc(t.schema) === schema) &&
+          (db === null || (t.database !== null && lc(t.database) === db)) &&
+          (!database || !t.database || db !== null || lc(t.database) === lc(database)),
+      );
+      // Without its schema only when one table of that name is a dataset here
+      return schema === null ? new Set(found.map((t) => `${lc(t.database ?? '')}.${lc(t.schema)}`)).size === 1 : found.length > 0;
+    };
+    /** Per lower-case name, how the grammar saw the tables without a schema: all inside the scope of a CTE of that name, or not. */
+    const scoped = new Map<string, { inside: number; outside: number }>();
+    for (const t of parsed?.tables ?? []) {
+      if (t.qualified) continue;
+      const entry = scoped.get(lc(t.name)) ?? { inside: 0, outside: 0 };
+      if (t.inCteScope) entry.inside += 1;
+      else entry.outside += 1;
+      scoped.set(lc(t.name), entry);
+    }
+
+    const notSupported = new Set<string>();
+    const notDatasets: string[] = [];
+    const used = new Set<string>();
+    let otherForms = 0;
+    for (const r of read.relations) {
+      const name = last(r);
+      const like = datasetsLike(name.text);
+      const plain = r.parts.length === 1 && !r.modifier && !r.bracketed && !r.fn;
+      if (plain && cteKeys.has(nameKey(name.text, name.quoted, dialect)) && like.length === 0) {
+        const scope = scoped.get(lc(name.text));
+        // A CTE read where it is visible; read outside too, the name is a table there
+        if (scope && scope.outside === 0) continue;
+        notDatasets.push(written(r));
+        continue;
+      }
+      if (r.parts.length > 1 && !r.fn && !r.bracketed && isDatasetTable(r)) continue;
+      if (like.length > 0) {
+        const exact = like.filter((d) => d.key === nameKey(name.text, name.quoted, dialect) && (name.quoted || !d.reserved));
+        if (plain && exact.length === 1) used.add(exact[0].name);
+        else for (const d of like) notSupported.add(d.name);
+        continue;
+      }
+      if (r.fn || r.bracketed) {
+        otherForms += 1;
+        // A table named by a string: the function reads the table of that name
+        const byString = r.argument ? entries.filter((d) => r.argument!.toLowerCase().includes(d.name.toLowerCase())) : [];
+        if (byString.length > 0) {
+          for (const d of byString) notSupported.add(d.name);
+          continue;
+        }
+        if (r.fn) notDatasets.push(`${written(r)}(…)`);
+        continue;
+      }
+      if (!isDatasetTable(r)) notDatasets.push(written(r));
+    }
+
+    if (notSupported.size > 0) {
+      const names = inModelOrder(notSupported);
+      return refuse(
+        DATASET_REFERENCE_NOT_SUPPORTED,
+        true,
+        names,
+        `The statement reads ${list(names)} in a form that cannot be read as the dataset, which is read through its own query. ` +
+          `Read the dataset by exactly ${names.map(plainName).join(', ')} directly after FROM or JOIN: ` +
+          'no schema in front, no ONLY, no brackets around it or around a join, no other quoting or letter case, no table function and no sample. ' +
+          'A column of it is written `alias.column`.',
+      );
+    }
+    if (!parsed) {
+      const mentioned = inModelOrder(read.relations.flatMap((r) => datasetsLike(last(r).text).map((d) => d.name)));
       return refuse(
         STATEMENT_NOT_READ,
         true,
         mentioned,
-        `The statement names ${list(mentioned)}, a dataset that is read through its own query, and the statement could not be read to supply it. ` +
-          `Write one plain SELECT that reads the dataset by its plain name (${mentioned.map(plainName).join(', ')}) directly after FROM or JOIN.`,
+        `The statement could not be read, so it was not sent: in this model ${this.names.length === 1 ? 'the dataset' : 'the datasets'} ${list(this.names)} ` +
+          `${this.names.length === 1 ? 'is' : 'are'} read through ${this.names.length === 1 ? 'its' : 'their'} own query, and every relation of a statement must be recognised. ` +
+          `Write one plain SELECT, with any WITH clause at its start. ${howToRead}`,
       );
     }
-    const relations = new Map<string, number>();
-    for (const t of read.tokens) if (t.use === 'relation') relations.set(t.dataset, (relations.get(t.dataset) ?? 0) + 1);
-    const notUnderstood = inModelOrder([
-      ...read.tokens.filter((t) => t.use === 'unknown').map((t) => t.dataset),
-      // The two readings must find the same reads of each dataset
-      ...this.names.filter((n) => (relations.get(n) ?? 0) !== (named.reads.get(n) ?? 0)),
-    ]);
-    if (notUnderstood.length > 0) {
+
+    // 4. Both readings find the same relations
+    const count = (names: string[]) => {
+      const counts = new Map<string, number>();
+      for (const n of names) counts.set(n, (counts.get(n) ?? 0) + 1);
+      return counts;
+    };
+    const byTokens = count(read.relations.filter((r) => !r.fn).map((r) => `${r.parts.length > 1 ? 'q' : 'u'}:${lc(last(r).text)}`));
+    const byGrammar = count(parsed.tables.map((t) => `${t.qualified ? 'q' : 'u'}:${lc(t.name)}`));
+    const differing = [...new Set([...byTokens.keys(), ...byGrammar.keys()])].filter((k) => byTokens.get(k) !== byGrammar.get(k));
+    if (differing.length > 0 || otherForms > 0 || parsed.others > 0 || parsed.tables.some((t) => t.sampled && datasetsLike(t.name).length > 0)) {
+      const names = inModelOrder([
+        ...differing.flatMap((k) => datasetsLike(k.slice(2)).map((d) => d.name)),
+        ...parsed.tables.filter((t) => t.sampled).flatMap((t) => datasetsLike(t.name).map((d) => d.name)),
+      ]);
+      if (names.length > 0) {
+        return refuse(
+          DATASET_REFERENCE_NOT_SUPPORTED,
+          true,
+          names,
+          `The statement uses the name ${list(names)} where a relation stands, in a form that cannot be read as the dataset, which is read through its own query. ` +
+            `Read the dataset by exactly ${names.map(plainName).join(', ')} directly after FROM or JOIN: ` +
+            'no schema in front, no ONLY, no brackets around it or around a join, no other quoting or letter case, no table function and no sample.',
+        );
+      }
+      if (notDatasets.length === 0) {
+        return refuse(
+          STATEMENT_NOT_READ,
+          true,
+          [],
+          'The relations of the statement could not be read for certain, so it was not sent. ' +
+            `Write each table directly after FROM or JOIN, as \`schema.table\`: no brackets around a join, no ONLY, no function after FROM. ${howToRead}`,
+        );
+      }
+    }
+    if (notDatasets.length > 0) {
+      const tables = [...new Set(notDatasets)];
       return refuse(
-        DATASET_REFERENCE_NOT_SUPPORTED,
+        TABLE_NOT_A_DATASET,
         true,
-        notUnderstood,
-        `The statement uses the name ${list(notUnderstood)} in a form that cannot be read as the dataset, which is read through its own query. ` +
-          `Read the dataset by exactly its plain name (${notUnderstood.map(plainName).join(', ')}) directly after FROM or JOIN: ` +
-          'no ONLY, no brackets around it or around a join, no schema, no other quoting or letter case, no table function and no sample. ' +
-          'Do not use the name for a column, an alias or anything else.',
+        [],
+        `The statement reads ${tables.map((t) => `\`${t}\``).join(', ')}, which is not a dataset. A statement reads datasets only. ${howToRead}`,
       );
     }
-    const used = inModelOrder(relations.keys());
-    if (used.length === 0) return { ok: true, sql, datasets: [] };
+    if (parsed.hasLeadingWith !== !!read.leadingWith) {
+      // A WITH that does not lead the text (inside brackets): nothing is merged on a guess
+      return refuse(
+        STATEMENT_NOT_READ,
+        true,
+        inModelOrder(used),
+        'The WITH clause of the statement does not start it, so it was not sent. Write one SELECT, with any WITH clause at its start.',
+      );
+    }
+    const usedNames = inModelOrder(used);
+    if (usedNames.length === 0) return { ok: true, sql, datasets: [] };
 
     const ctes: Array<{ dataset: string; text: string; queryStart: number }> = [];
-    for (const name of used) {
+    for (const name of usedNames) {
       const { dataset } = this.byName.get(lc(name))!;
       const parsed = parseDatasetSource(dataset, this.sources);
       if (parsed.kind !== 'query') continue;
@@ -501,17 +809,6 @@ export class QueryDatasets {
     }
     if (ctes.length === 0) return { ok: true, sql, datasets: [] };
 
-    if (named.hasLeadingWith !== !!read.leadingWith) {
-      // A WITH that does not lead the text (inside brackets): nothing is merged on a guess
-      return refuse(
-        STATEMENT_NOT_READ,
-        true,
-        used,
-        `The statement names ${list(used)}, a dataset that is read through its own query, and its WITH clause does not start the statement. ` +
-          'Write one SELECT, with any WITH clause at its start.',
-      );
-    }
-
     // The query of a dataset stands on lines of its own: no line of the sent text holds both a query and what the author wrote
     const own = read.leadingWith;
     const head = own ? `${sql.slice(own.start, own.end)} ` : 'WITH ';
@@ -523,7 +820,7 @@ export class QueryDatasets {
       text += cte.text + (i < ctes.length - 1 ? ',\n' : own ? ',' : '\n');
     });
     layout.written.push({ sent: text.length, written: rest, length: sql.length - rest });
-    const expanded: ExpandedStatement = { ok: true, sql: text + sql.slice(rest), datasets: used };
+    const expanded: ExpandedStatement = { ok: true, sql: text + sql.slice(rest), datasets: usedNames };
     // Not listed with the fields: offsets for `locateInStatement`, which nothing stores or prints
     Object.defineProperty(expanded, 'layout', { value: layout, enumerable: false });
     return expanded;

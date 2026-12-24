@@ -669,15 +669,21 @@ function quoteName(name: string, dialect: SqlDialect): string {
 
 const words = (text: string): string[] => text.trim().split(/\s+/);
 
-/** Words PostgreSQL and DuckDB do not take as a bare alias or CTE name. */
+/**
+ * Words PostgreSQL does not take as a bare table, alias or CTE name: its
+ * reserved key words, those that may only name a function or a type included.
+ */
 const POSTGRES_RESERVED = words(`
-  all analyse analyze and anti any array as asc asof asymmetric authorization binary both case cast check collate collation column
+  all analyse analyze and any array as asc asymmetric authorization binary both case cast check collate collation column
   concurrently constraint create cross current_catalog current_date current_role current_schema current_time current_timestamp
-  current_user default deferrable desc describe distinct do else end except false fetch for foreign freeze from full grant group
+  current_user default deferrable desc distinct do else end except false fetch for foreign freeze from full grant group
   having ilike in initially inner intersect into is isnull join lateral leading left like limit localtime localtimestamp natural
-  not notnull null offset on only or order outer overlaps pivot pivot_longer pivot_wider placing positional primary qualify
-  references returning right select semi session_user show similar some summarize symmetric system_user table tablesample then to
-  trailing true union unique unpivot user using variadic verbose when where window with`);
+  not notnull null offset on only or order outer overlaps placing primary references returning right select session_user
+  similar some symmetric system_user table tablesample then to trailing true union unique user using variadic verbose when
+  where window with`);
+
+/** What DuckDB reserves beyond PostgreSQL; PostgreSQL reads each of these bare as a name. */
+const DUCKDB_RESERVED = words(`anti asof describe pivot pivot_longer pivot_wider positional qualify semi show summarize unpivot`);
 
 /** Snowflake's reserved words. Only these are quoted there: a quoted alias no longer folds to upper case. */
 const SNOWFLAKE_RESERVED = words(`
@@ -700,11 +706,11 @@ const OTHER_RESERVED = words(`
 
 const RESERVED_ALIASES: Record<SqlDialect, ReadonlySet<string>> = {
   postgresql: new Set(POSTGRES_RESERVED),
-  duckdb: new Set(POSTGRES_RESERVED),
+  duckdb: new Set([...POSTGRES_RESERVED, ...DUCKDB_RESERVED]),
   snowflake: new Set(SNOWFLAKE_RESERVED),
-  mysql: new Set([...POSTGRES_RESERVED, ...SNOWFLAKE_RESERVED, ...OTHER_RESERVED]),
-  sqlserver: new Set([...POSTGRES_RESERVED, ...SNOWFLAKE_RESERVED, ...OTHER_RESERVED]),
-  databricks: new Set([...POSTGRES_RESERVED, ...SNOWFLAKE_RESERVED, ...OTHER_RESERVED]),
+  mysql: new Set([...POSTGRES_RESERVED, ...DUCKDB_RESERVED, ...SNOWFLAKE_RESERVED, ...OTHER_RESERVED]),
+  sqlserver: new Set([...POSTGRES_RESERVED, ...DUCKDB_RESERVED, ...SNOWFLAKE_RESERVED, ...OTHER_RESERVED]),
+  databricks: new Set([...POSTGRES_RESERVED, ...DUCKDB_RESERVED, ...SNOWFLAKE_RESERVED, ...OTHER_RESERVED]),
 };
 
 /**
@@ -723,14 +729,60 @@ export function relationAlias(alias: string, dialect: SqlDialect): string {
 /** A token of a statement with its place in the text (`end` exclusive). */
 export type StatementToken = SqlTokenSpan;
 
+/** The statement reads differently under two of the lexical rules its text could depend on. */
+export class LexicalDisagreementError extends Error {
+  constructor() {
+    super('the statement reads differently depending on how its strings and comments are taken');
+    this.name = 'LexicalDisagreementError';
+  }
+}
+
+/** Whether a reserved word of the dialect: a name that is one is only read in quotes. */
+export function isReservedName(name: string, dialect: SqlDialect): boolean {
+  return !!RESERVED_ALIASES[dialect]?.has(name.toLowerCase());
+}
+
 /**
- * The tokens of a statement by the lexical rules of its dialect, without its
- * comments: a string or a quoted name is one token, whatever it holds. For
- * the reading of a statement that names a query dataset
- * (`dataset-statement.ts`). Throws when the text cannot be tokenized.
+ * The tokens of a statement, without its comments: a string or a quoted name
+ * is one token, whatever it holds. For the reading of a statement of a model
+ * with query datasets (`dataset-statement.ts`).
+ *
+ * The statement is read under every combination of lexical rules the
+ * read-only validator tries (`ruleVariants`: backslash escapes in strings,
+ * and the rules a dialect leaves open). The tokens are returned only when
+ * every reading gives the same ones; else `LexicalDisagreementError` is
+ * thrown, because what one reading takes for a string another takes for SQL.
+ * Throws the tokenizer's error when no reading tokenizes it.
  */
 export function statementTokens(sql: string, dialect: SqlDialect): StatementToken[] {
-  return tokenizeSqlSpans(sql, defaultLexicalRules(dialect)).filter((t) => t.type !== 'comment');
+  let first: StatementToken[] | null = null;
+  let shape = '';
+  for (const rules of ruleVariants(sql, dialect)) {
+    let tokens: StatementToken[];
+    try {
+      tokens = tokenizeSqlSpans(sql, rules).filter((t) => t.type !== 'comment');
+    } catch (error) {
+      if (first) throw new LexicalDisagreementError();
+      // The first reading failed: another that succeeds disagrees with it
+      for (const other of ruleVariants(sql, dialect).slice(1)) {
+        try {
+          tokenizeSqlSpans(sql, other);
+        } catch {
+          continue;
+        }
+        throw new LexicalDisagreementError();
+      }
+      throw error;
+    }
+    const own = tokens.map((t) => `${t.type}:${t.start}:${t.end}`).join(' ');
+    if (!first) {
+      first = tokens;
+      shape = own;
+    } else if (own !== shape) {
+      throw new LexicalDisagreementError();
+    }
+  }
+  return first ?? [];
 }
 
 /**
