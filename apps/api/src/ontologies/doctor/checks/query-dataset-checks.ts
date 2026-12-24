@@ -6,6 +6,14 @@
  * Two layers: what the query reads and whether it runs is the warehouse; the
  * stored query against the rules, and its result against the fields, is the
  * semantic model. Names, types, codes and counts only: never the query.
+ *
+ * Identity. A finding about the dataset as a whole carries its cause in the
+ * subject (`DoctorSubject.cause`), which is part of the fingerprint: the set of
+ * tables that are gone, the reason and the engine's code of a failure, the
+ * rules that refuse the query. Another table gone, or another failure, under
+ * the same dataset is then another finding: it is new to the alert, and an
+ * acknowledgement of the first does not cover it. A finding about one column
+ * of the result names that column in its subject, as a table's does.
  */
 import type { ColumnInfo, QueryColumn } from '../../../connections/drivers/driver.interface';
 import { knectaValue } from '../../../semantic-models/agent/osi/knecta-extensions';
@@ -26,7 +34,8 @@ import {
   type DoctorSubject,
   type RawFinding,
 } from '../doctor.types';
-import { queryDatasetsOf, type QueryDatasetRead, type QueryDatasetReads } from '../query-dataset-reader';
+import { findingCause } from '../fingerprint';
+import { queryDatasetsOf, type QueryDatasetReads } from '../query-dataset-reader';
 import { renameCandidates } from '../rename-candidates';
 import { checkResult, firstNames, sortedNames } from './check-helpers';
 import { examinationIncomplete } from './full/examination';
@@ -92,7 +101,7 @@ export function runQueryDatasetChecks({ model, sources, reads, index, renameSugg
       if (kind === 'not_read_only') {
         // The first rule is the reason; a table the model's sources do not have is the only one that is no write
         const reason = rules.length > 0 && rules.every((r) => r === 'unknown_table') ? 'query_table_not_in_model' : (rules.find((r) => r !== 'unknown_table') ?? 'query_not_read_only');
-        add('query_not_read_only', 'breaking', 'semantic_model', { reason, rules: sortedNames(rules) });
+        add('query_not_read_only', 'breaking', 'semantic_model', { reason, rules: sortedNames(rules) }, doctorSubject.queryDataset(dataset, findingCause([reason, ...rules])));
       } else if (kind === 'unreadable') {
         add('query_unreadable', 'inconclusive', 'semantic_model', { reason: 'not_parsed' });
       } else {
@@ -102,11 +111,14 @@ export function runQueryDatasetChecks({ model, sources, reads, index, renameSugg
     }
 
     if (read.missingTables.length > 0) {
-      add('query_table_removed', 'breaking', 'warehouse', {
-        tables: firstNames(read.missingTables),
-        count: read.missingTables.length,
-        existenceConfirmed: read.existenceConfirmed,
-      });
+      // One finding for the dataset, whose identity is the set of tables that are gone
+      add(
+        'query_table_removed',
+        'breaking',
+        'warehouse',
+        { tables: firstNames(read.missingTables), count: read.missingTables.length, existenceConfirmed: read.existenceConfirmed },
+        doctorSubject.queryDataset(dataset, findingCause([], read.missingTables)),
+      );
     }
 
     const { dryRun } = read;
@@ -117,8 +129,16 @@ export function runQueryDatasetChecks({ model, sources, reads, index, renameSugg
         // With a missing grant the treatment names the tables the query reads
         add('query_dry_run_inconclusive', 'inconclusive', 'warehouse', { reason: dryRun.reason, ...engineCode, ...(dryRun.reason === 'permission_denied' ? { tables: firstNames(read.reads) } : {}) });
       }
-      else if (dryRun.reason === 'query_not_read_only') add('query_not_read_only', 'breaking', 'semantic_model', { reason: WRITE_REFUSED });
-      else add('query_dry_run_failed', 'breaking', 'warehouse', { reason: dryRun.reason, ...engineCode, tables: firstNames(read.reads) });
+      else if (dryRun.reason === 'query_not_read_only') add('query_not_read_only', 'breaking', 'semantic_model', { reason: WRITE_REFUSED }, doctorSubject.queryDataset(dataset, findingCause([WRITE_REFUSED])));
+      else {
+        add(
+          'query_dry_run_failed',
+          'breaking',
+          'warehouse',
+          { reason: dryRun.reason, ...engineCode, tables: firstNames(read.reads) },
+          doctorSubject.queryDataset(dataset, findingCause([dryRun.reason, dryRun.engineCode])),
+        );
+      }
       continue;
     }
     ran += 1;

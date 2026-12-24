@@ -172,6 +172,14 @@ export interface DoctorSubject {
   field?: string;
   /** The dataset's source table. */
   source?: string;
+  /**
+   * What makes this finding another one than a finding of the same code on the same key (#675):
+   * the stable cause, as codes and names (the tables that are gone, the reason and the engine's
+   * code of a failure, the rules that refuse a query). Part of the fingerprint when set
+   * (`findingFingerprint`); only the findings about a dataset query set it. Never text of the
+   * warehouse or of a query.
+   */
+  cause?: string;
 }
 
 /** A dependent element. `name` of a verified query is its id: the question text is never stored. */
@@ -206,6 +214,8 @@ export const doctorSubject = {
     ...(source ? { source } : {}),
   }),
   dataset: (name: string): DoctorSubject => ({ kind: 'dataset', key: name, dataset: name }),
+  /** A dataset from a query, with the cause of the finding (#675): another cause is another finding. */
+  queryDataset: (name: string, cause: string | undefined): DoctorSubject => ({ kind: 'dataset', key: name, dataset: name, ...(cause ? { cause } : {}) }),
   field: (dataset: string, field: string): DoctorSubject => ({ kind: 'field', key: `${dataset}.${field}`, dataset, field }),
   relationship: (name: string): DoctorSubject => ({ kind: 'relationship', key: name }),
   /** By element key (`name`, or `dataset::name` for a metric declared on a dataset). */
@@ -271,7 +281,7 @@ export interface DoctorCheckResult {
 /** A finding as it is stored and returned. */
 export interface DoctorFinding extends RawFinding {
   id: string;
-  /** sha256(code + '|' + subject.kind + ':' + subject.key), stable across runs. */
+  /** sha256(code + '|' + subject.kind + ':' + subject.key), with '|' + subject.cause where the subject has one; stable across runs. */
   fingerprint: string;
   /** Fingerprint of the root finding that explains this one (folded). */
   causedBy: string | null;
