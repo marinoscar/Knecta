@@ -473,7 +473,7 @@ An owner with `ontologies:write` can switch an ontology off for the Data Agent (
 ### `get_dataset_schema`
 
 Input: `{ ontologyId: uuid, dataset: string (1 to 512) }`.
-Output: `{ ontologyId, dataset, description, columns: [{ name, type, description, nullable }], truncated? }`. Metadata only: no sample values and no rows.
+Output: `{ ontologyId, dataset, description, sourceKind: 'table' | 'query', sourceTables?: string[], columns: [{ name, type, description, nullable }], truncated? }`. Metadata only: no sample values and no rows. `sourceKind` is `query` when the dataset is built from a query (#674); `sourceTables` then lists the tables it reads. The query is never returned.
 
 ### Concept tools (BO.14): `list_concepts` and `get_concept`
 
@@ -553,7 +553,7 @@ Output:
 | `complete` | The Data Agent finished. `answer`, and when present `charts`, `lineage`, `evidence`, `followUps`, `caveats`. |
 | `partial` | The run is still going when the tool stops waiting: `mcp.askQuestionTimeoutSeconds` in Standard mode, longer in Deep research (below). `chatId` names the chat where the answer will appear. |
 | `clarification_needed` | The agent needs more detail. `clarificationQuestions` lists questions and default assumptions. Ask again with the answers. |
-| `cannot_answer` | The ontology cannot answer the question. `answer` states the reason and the related data that exists; `missingConcepts` lists the words the data has nothing for, when known. No query was run for a missing concept. Used for every cannot-answer outcome, whatever its reason; `reason` carries it. `no_data_yet` (BO.13): the business model defines the concept, but no data is mapped to it yet; `answer` quotes its definition. `missingConcepts` is unchanged. `source_changed` (OD.17, only with `dataAgent.guards.sourceChanges.enabled` on): the question needs an element that changed in the source or no longer works; `answer` names it. No MCP tool reads the Ontology Doctor's diagnosis itself. On a model with several connections (#649) `reason` can also be `several_connections`, `connections_not_related`, `connection_link_not_checked`, `connection_unknown`, `cross_source_metric`, `input_truncated` or `combine_failed` ([DATA_AGENT.md](DATA_AGENT.md#18-answers-across-connections)). |
+| `cannot_answer` | The ontology cannot answer the question. `answer` states the reason and the related data that exists; `missingConcepts` lists the words the data has nothing for, when known. No query was run for a missing concept. Used for every cannot-answer outcome, whatever its reason; `reason` carries it. `no_data_yet` (BO.13): the business model defines the concept, but no data is mapped to it yet; `answer` quotes its definition. `missingConcepts` is unchanged. `source_changed` (OD.17, only with `dataAgent.guards.sourceChanges.enabled` on): the question needs an element that changed in the source or no longer works; `answer` names it. No MCP tool reads the Ontology Doctor's diagnosis itself. `dataset_query_refused` (#674): a dataset the question needs is built from a query that cannot be read, so no query was sent ([DATA_AGENT.md](DATA_AGENT.md#19-query-datasets)). On a model with several connections (#649) `reason` can also be `several_connections`, `connections_not_related`, `connection_link_not_checked`, `connection_unknown`, `cross_source_metric`, `input_truncated` or `combine_failed` ([DATA_AGENT.md](DATA_AGENT.md#18-answers-across-connections)). |
 
 A question about the data itself (what a term means, which datasets exist, how they relate) is answered from the ontology's definitions and returns `complete` with no rows or charts, `lineage` with a null `rowCount`, and the caveat "Answered from the ontology's definitions; no data was queried." There is no separate status. The audit entry is unchanged.
 
@@ -604,8 +604,8 @@ Scope `ontologies:read`. Three resources:
 | URI | Content |
 |---|---|
 | `knecta://ontologies` | Ready ontologies available in the Data Agent: `id`, `name`, `description`, `datasetCount`, `fieldCount` |
-| `knecta://ontologies/{id}` | One ontology and its datasets |
-| `knecta://ontologies/{ontologyId}/datasets/{datasetName}` | Dataset schema as YAML, with `sample_data` removed |
+| `knecta://ontologies/{id}` | One ontology and its datasets (a query dataset has an empty `source`, `sourceKind` and `sourceTables`) |
+| `knecta://ontologies/{ontologyId}/datasets/{datasetName}` | Dataset schema as YAML, with `sample_data` removed (and no `source` for a query dataset) |
 
 ---
 

@@ -512,15 +512,24 @@ An architecture spec (`apps/api/test/architecture/dataset-relation.spec.ts`) fin
 
 ### 14.2 Ontology and Data Agent (#674)
 
-- Prompts show a query dataset by name and fields, with no `Source` line. Generated SQL names the dataset (`FROM customers c`).
-- Code prepends one CTE per query dataset the statement uses, merged with the statement's own CTEs. A statement that defines a CTE with a dataset's name is refused. The stored final SQL is the full statement. A repair never changes a prepended CTE.
-- `checkAllQueryJoins` (`data-agent/agent/utils/join-check.ts`) runs on the statement before the CTEs are added. A statement that inlines the query's tables instead of naming the dataset is refused.
-- A relation name that equals a query dataset's name resolves to it **first**. Today `datasetOfTable` matches table names of `source` before dataset names, which would pick a table dataset over the same table.
-- `simple-query-check.ts`, `sql-lineage.ts`, `corroboration-sql.ts`, `diagnostics/error-info.ts`, `concept-coverage.ts`, `information.ts` resolve a query dataset by name; lineage shows the dataset and, beneath it, the tables its query reads.
-- The graph has a dataset node with `sourceKind: "query"` and the tables read; the join path resolver is unchanged.
-- Verified queries may name a query dataset; validation prepends the CTEs the same way.
-- MCP `get_dataset_schema` returns `sourceKind` and the tables, never the text. A `shareable` diagnostics bundle never holds it.
+Built. The detail is in [DATA_AGENT.md](../specs/DATA_AGENT.md#19-query-datasets) and [ONTOLOGY.md](../specs/ONTOLOGY.md).
+
+**Data Agent**
+
+- Prompts show a query dataset by name and fields, with a `Relation:` line in place of `Source:`. Generated SQL names the dataset (`FROM customers c`).
+- Code puts one CTE per query dataset the statement names in front of it at the warehouse boundary, merged with the statement's own CTEs, after checking the stored query again (`sources/dataset-statement.ts`, `dataset-statement-discovery.ts`). A statement that declares a CTE with a dataset's name is refused.
+- For a model with a query dataset, every relation a statement reads is a dataset, a CTE of the statement or a derived table. A statement that cannot be read one way only is refused.
+- The stored and streamed SQL is the statement as the model wrote it, with the dataset names in `executedQueries[].queryDatasets`. A repair never changes a prepended CTE.
+- `checkAllQueryJoins` runs on the statement as written. A statement that reads the tables behind a query dataset in place of naming it is refused.
+- A relation name without a schema that equals a query dataset's name resolves to it **first**. A schema in front of that name never reads the query dataset: it is a table dataset's table, or the statement is refused.
+- A dataset whose query cannot be read ends in `cannotAnswer` with reason `dataset_query_refused`, and nothing is sent. The same reason ends an answer whose statement was sent and failed inside the dataset's query.
+- MCP `get_dataset_schema` returns `sourceKind` and `sourceTables`, never the text. A diagnostics bundle never holds it.
 - The schema-only control arm is untouched.
+
+**Ontology**
+
+- The graph has a Dataset node with `sourceKind: "query"`, `sourceTables`, an empty `source` and no `source` in its YAML; the join path resolver is unchanged. Readers remove the query from graphs built earlier. RDF has `knecta:sourceKind` and `knecta:readsTable`.
+- Verified queries and a review's corrected SQL may name a query dataset; their dry runs, and the own-ontology benchmark, add the CTEs the same way. So they read datasets only (points 124 to 128).
 
 ## 15. Ontology Doctor (#675)
 
@@ -752,25 +761,71 @@ Where this section and an earlier point differ, this section says what was built
 106. **Small changes:** a source without a database takes the one a query's tables name; `tableOfDataset` gives the dataset name for a query dataset; `buildMetricSql` takes `relationOf`.
 107. **Not exercised:** Snowflake, file connections and DuckDB sessions on a real driver, a model call, the export headers over HTTP, the web and benchmarks.
 
+### Found while building #674 (2026-12-24)
+
+Where section 14.2 or an earlier point differs, these points say what was built.
+
+108. **The stored SQL is the model's statement plus dataset names**, not the full statement with its CTEs as section 14.2 first said. No query text may be in an SSE event or message metadata. So a copied statement does not run on the warehouse by itself, and its entry says `runnableOnSource: false`.
+109. **Lineage names the dataset only**, not the tables its query reads beneath it.
+110. **One function writes the relation name in the prompt and in the CTE** (`datasetRelationName`): quoted for the dialect, and each dialect has its own reserved words, which must be quoted. A statement is accepted only in that form: on PostgreSQL only the first 63 bytes of a name count and a longer spelling is refused, and a doubled quote inside a name works. The explainer prompt has no database type and uses the default form.
+111. **The refusal of a table behind a query dataset** covers the join check and the simple tier only, with the datasets of the step or pack. A table is flagged with its schema, and without it when the queries read exactly one table of that name. It is **not** applied to verified queries.
+112. **Refusal codes:** `DATASET_NAME_REDEFINED`, `STATEMENT_NOT_READ`, `DATASET_REFERENCE_NOT_SUPPORTED` and `TABLE_NOT_A_DATASET` are repairable. A query that no longer passes the rules, another connection, several sources, an engine without dataset queries and `QUERY_DATASET_FAILS` end in `dataset_query_refused`.
+113. **A graph built earlier** is read without the query but has no `sourceTables` until a rebuild.
+114. **Open follow-ups:** the Ontology Doctor's verified query dry runs do not add the CTE (#675); a query over several connections is not supported (#676); the web words the new reason and says which query datasets a statement reads.
+115. **Not verified:** a model call, the answer benchmark, the component checks, a graph database, Snowflake and a file connection. The file connection check that section 11 gives to #674 was not done.
+
+### Found in the review of #674 (2026-12-24)
+
+Six defects were found and fixed.
+
+116. **A statement was sent bare** for `ONLY` and for bracketed joins: the database would have read a table with the dataset's name.
+117. **So was a quoted name in another letter case.**
+118. **Database errors reached the agent raw** and could quote a dataset's query.
+119. **An apostrophe in a comment hid a dataset's name** in a statement the parser could not read.
+120. **A table behind a query dataset was not flagged** when written without its schema.
+121. **Line numbers of database errors were counted in the sent text**, with the CTEs in front, not in the statement as written.
+
+The rule was made to fail closed (replaced after the second review, point 127): a statement that carried a dataset's name was sent only when the parser and a token scan agreed that every use was a plain read. Otherwise it was refused. Database errors are reduced to a kind, a code and a place ([DATA_AGENT.md](../specs/DATA_AGENT.md#19-query-datasets)).
+
+Not changed, and open:
+
+122. **The SQL parser does not give the join check the tables of a bracketed join** (`FROM (a JOIN b ON ...)`) of table datasets. This gap existed before #674. It is to be filed.
+123. **A schema-qualified name equal to a dataset's name was sent as written.** The second review showed that it returned a real table's rows (point 125). It is now refused.
+
+### Found in the second review of #674 (2026-12-24)
+
+124. **A quote escaped with a backslash in an `E` string returned a real table's rows.** The two readings of the text did not agree with the database's.
+125. **A schema-qualified name equal to a dataset's name returned a real table's rows.**
+126. **Common dataset names refused ordinary SQL:** a column, alias, type, function or literal with a dataset's name was taken for a read of the dataset.
+127. **Decision: the case-by-case checks are replaced by an allow-list and lexical agreement.** For a model with a query dataset, every relation must be a table dataset's table on the statement's connection, a query dataset in its accepted name form, a CTE of the statement or a derived table. Every lexical variant of the read-only validator must read the statement the same way, and the SQL parser must read it. A dataset's name is looked for only where a relation stands. A model without a query dataset is unchanged. The join check and the simple tier also flag `schema.<query dataset name>`.
+128. **The costs** are listed under "Limits" in [DATA_AGENT.md](../specs/DATA_AGENT.md#limits):
+    - a verified query, corrected SQL or benchmark reference SQL that reads a table which is no dataset now fails validation, and a rebuild would disable such a verified query;
+    - statements the parser cannot read are refused although the database would run them;
+    - functions after `FROM`, `ONLY` and bracketed joins are refused;
+    - a table dataset's name without a schema is resolved by the database's search path;
+    - Snowflake errors have no position;
+    - no answer benchmark was run: no model key was provided.
+129. **Open, pre-existing:** a model without a query dataset has no such check, so agent SQL there can read any table the warehouse login can read. To be tracked in its own issue.
+
 ### Found while building #675 (2026-12-24)
 
 Where this section and an earlier point differ, this section says what was built.
 
-108. **The time limit of a statement over a dataset query is a 30 second constant** in the Doctor (`QUERY_DRY_RUN_TIMEOUT_MS`), not `testTimeoutSeconds` or a new setting. It also limits the key proof.
-109. **`ontologies/field-dependents.ts` has no table to query dataset link**, unlike section 15.2. Only `dependency-index.ts` has it.
-110. **A verified query that names a query dataset is `inconclusive`** in a full examination (`query_dataset_not_supported_yet`) and is never sent, until it is dry-run with the wrapping of #674.
-111. **A finding stores its reason in lower case** (`query_dataset_not_supported_yet`, `query_not_read_only`), and the export now holds both.
-112. **`dataset_without_table` is no longer raised for a query dataset.**
-113. **A function that writes is found only by the full examination** (`query_not_read_only`, `write_refused`). Quick check-ups keep that finding while the model is the same.
-114. **A zero-row run does not find a failure that needs rows.**
+130. **The time limit of a statement over a dataset query is a 30 second constant** in the Doctor (`QUERY_DRY_RUN_TIMEOUT_MS`), not `testTimeoutSeconds` or a new setting. It also limits the key proof.
+131. **`ontologies/field-dependents.ts` has no table to query dataset link**, unlike section 15.2. Only `dependency-index.ts` has it.
+132. **A verified query that names a query dataset is `inconclusive`** in a full examination (`query_dataset_not_supported_yet`) and is never sent, until it is dry-run with the wrapping of #674.
+133. **A finding stores its reason in lower case** (`query_dataset_not_supported_yet`, `query_not_read_only`), and the export now holds both.
+134. **`dataset_without_table` is no longer raised for a query dataset.**
+135. **A function that writes is found only by the full examination** (`query_not_read_only`, `write_refused`). Quick check-ups keep that finding while the model is the same.
+136. **A zero-row run does not find a failure that needs rows.**
 
 ### Found in the review of #675 (2026-12-24)
 
 Four defects were found and fixed. Where these points and an earlier one differ, these say what was built.
 
-115. **An acknowledged finding hid a second breakage.** The identity was the code and the dataset. It now also holds the cause (the set of missing tables, the reason and engine code, the rule codes, or the key reason and fields), so a new breakage is a new finding and alerts. There is one `query_table_removed` finding per dataset, not per table: a changed set of tables is a new finding, also when one of two tables comes back. Other codes keep their fingerprints.
-116. **A failing query was folded under any removed column of a table it reads.** It now folds only when the run fails for a missing column and the parsed query names that column of that table. An engine with no "undefined column" code never folds under a column.
-117. **One hanging query could fail the whole check-up.** A statement now gets at most 30 seconds and never more than the check-up has left. What cannot run is `inconclusive` (`time_limit` or `timeout`) and the run completes. A session that does not open is `connection_unavailable`, not a fault of the query.
-118. **An error that only rows raise passed both tiers.** The full examination now reads a sample of at most 1000 rows of each query dataset, also one with no primary key, and keeps none. A failure is `query_dry_run_failed` with `fails_on_rows`, kept by later quick check-ups while the model is the same. This replaces point 114 for the full examination.
-119. **Still not caught:** an error in rows beyond the sample; any such error in a quick check-up; a verified query that reads a query dataset (not run yet, `inconclusive`); a lost permission is `inconclusive`, so the source changes guard does not refuse, as for a table dataset; and a finding of the full examination is not kept after the model changes.
+137. **An acknowledged finding hid a second breakage.** The identity was the code and the dataset. It now also holds the cause (the set of missing tables, the reason and engine code, the rule codes, or the key reason and fields), so a new breakage is a new finding and alerts. There is one `query_table_removed` finding per dataset, not per table: a changed set of tables is a new finding, also when one of two tables comes back. Other codes keep their fingerprints.
+138. **A failing query was folded under any removed column of a table it reads.** It now folds only when the run fails for a missing column and the parsed query names that column of that table. An engine with no "undefined column" code never folds under a column.
+139. **One hanging query could fail the whole check-up.** A statement now gets at most 30 seconds and never more than the check-up has left. What cannot run is `inconclusive` (`time_limit` or `timeout`) and the run completes. A session that does not open is `connection_unavailable`, not a fault of the query.
+140. **An error that only rows raise passed both tiers.** The full examination now reads a sample of at most 1000 rows of each query dataset, also one with no primary key, and keeps none. A failure is `query_dry_run_failed` with `fails_on_rows`, kept by later quick check-ups while the model is the same. This replaces point 136 for the full examination.
+141. **Still not caught:** an error in rows beyond the sample; any such error in a quick check-up; a verified query that reads a query dataset (not run yet, `inconclusive`); a lost permission is `inconclusive`, so the source changes guard does not refuse, as for a table dataset; and a finding of the full examination is not kept after the model changes.
 

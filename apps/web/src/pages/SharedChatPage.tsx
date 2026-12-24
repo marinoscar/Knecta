@@ -26,7 +26,7 @@ import { ChatMessage } from '../components/data-agent/ChatMessage';
 import { getSharedChat } from '../services/api';
 import type { SharedChatData, DataChatMessage, ChartSpec, SharedLlmTrace, MessageResearchMetadata } from '../types';
 import { verificationMessageDisplay } from '../components/data-agent/verificationStatus';
-import { answeringSteps, sourceRefusalOf } from '../components/data-agent/answerSources';
+import { answeringSteps, datasetQueryRefusalText, sourceRefusalOf } from '../components/data-agent/answerSources';
 import { VerificationChecks } from '../components/data-agent/VerificationChecks';
 
 // Helper to format duration in ms
@@ -147,6 +147,8 @@ export default function SharedChatPage() {
             // Limitations and the evidence receipt (DA4.5); the share's evidence has no ids, timings or names.
             caveats: msg.metadata.caveats,
             evidence: msg.metadata.evidence,
+            // Names the query datasets a statement reads (#674), under its SQL in the receipt
+            executedQueries: msg.metadata.executedQueries,
             durationMs: msg.metadata.durationMs,
             revisionsUsed: msg.metadata.revisionsUsed,
             // Deep research (DA4.16): the shared brief and report, read-only. The share shape has no
@@ -711,7 +713,7 @@ function InsightsPanel({ message, traces, onClose }: InsightsPanelProps) {
               {typeof metadata.cannotAnswer === 'object' &&
               metadata.cannotAnswer !== null &&
               'reason' in metadata.cannotAnswer
-                ? sourceRefusalOf(metadata.cannotAnswer.reason)?.title ?? metadata.cannotAnswer.reason
+                ? datasetQueryRefusalText(metadata.cannotAnswer) ?? sourceRefusalOf(metadata.cannotAnswer.reason)?.title ?? metadata.cannotAnswer.reason
                 : 'The agent was unable to fully answer this question.'}
             </Typography>
           </Box>

@@ -6,7 +6,7 @@
  * so every helper then gives nothing and the screens show what they always did.
  */
 import type { CombineLinkCounts, DataAgentStreamEvent, DataChatMessage, SourceRefusalReason, StepCombineOutcome, StepSourceFields } from '../../types';
-import { elementPath } from '../ontologies/doctor/treatmentLinks';
+import { datasetPath, elementPath } from '../ontologies/doctor/treatmentLinks';
 import type { ReceiptEvidence } from './EvidenceReceipt';
 
 type Metadata = DataChatMessage['metadata'];
@@ -146,6 +146,10 @@ export const SOURCE_REFUSAL_TEXT: Record<SourceRefusalReason, { title: string; w
     title: 'The results could not be joined',
     words: 'the results of several connections could not be joined correctly',
   },
+  dataset_query_refused: {
+    title: 'A query dataset cannot be read',
+    words: 'a dataset it needs is built from a query that can no longer be read, so nothing was run',
+  },
 };
 
 /** The text of a refusal code of #649; null for any other reason. */
@@ -153,6 +157,29 @@ export function sourceRefusalOf(reason: string | null | undefined): { code: Sour
   if (!reason || !Object.prototype.hasOwnProperty.call(SOURCE_REFUSAL_TEXT, reason)) return null;
   const code = reason as SourceRefusalReason;
   return { code, ...SOURCE_REFUSAL_TEXT[code] };
+}
+
+/**
+ * A query dataset that cannot be read (#674), in a sentence: which dataset, and
+ * who can fix it. Names only, never the query. Null for any other refusal.
+ */
+export function datasetQueryRefusalText(cannotAnswer: { reason?: string | null; missingDatasets?: string[] | null } | null | undefined): string | null {
+  if (cannotAnswer?.reason !== 'dataset_query_refused') return null;
+  const names = unique((cannotAnswer.missingDatasets ?? []).map((n) => (typeof n === 'string' ? n.trim() : '')));
+  const which =
+    names.length === 0
+      ? 'the query behind a dataset this question needs is'
+      : names.length === 1
+        ? `the query behind the dataset ${names[0]} is`
+        : `the queries behind the datasets ${names.join(', ')} are`;
+  const fix = names.length > 1 ? 'them' : 'it';
+  return `Cannot answer: ${which} not read-only any more, or cannot run as written. Nothing was run. Someone with edit rights must fix ${fix} in the semantic model.`;
+}
+
+/** Where the query of that dataset is fixed, when the refusal names exactly one; else the model's datasets. */
+export function datasetQueryFixPath(modelId: string, missingDatasets: readonly string[] | null | undefined): string {
+  const names = unique([...(missingDatasets ?? [])]);
+  return datasetPath(modelId, names.length === 1 ? names[0] : null, null);
 }
 
 /** What a reader who may not check the relationship can do. */

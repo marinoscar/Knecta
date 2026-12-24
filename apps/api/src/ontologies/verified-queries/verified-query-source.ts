@@ -13,7 +13,7 @@
 import { UnprocessableEntityException } from '@nestjs/common';
 import { analyzeSql, ident, parseSelect, sqlDialectOf, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
 import { definitionOf } from '../../semantic-models/elements/element-document';
-import { datasetTable } from '../../semantic-models/sources/dataset-source';
+import { datasetTable, parseDatasetSource } from '../../semantic-models/sources/dataset-source';
 import type { RunSource } from '../../semantic-models/sources/run-sources';
 import type { VerifiedQueryConnection } from './verified-query-dry-run';
 
@@ -34,10 +34,16 @@ interface TableName {
   table: string;
 }
 
-/** A dataset's table; `sourceKey` is null when the model does not tell its source. */
+/**
+ * A dataset's table; `sourceKey` is null when the model does not tell its
+ * source. A query dataset (#674) has no table: a statement reads it by the
+ * dataset's own name, with no schema (`query`), on the one source its query
+ * reads.
+ */
 interface ModelTable extends TableName {
   sourceKey: string | null;
   dataset: string;
+  query?: true;
 }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -67,21 +73,30 @@ function tablesOf(sql: string, dialect: SqlDialect): TableName[] | null {
 
 function modelTables(model: unknown, sources: readonly RunSource[]): ModelTable[] {
   const datasets = definitionOf(model)?.datasets;
-  return (Array.isArray(datasets) ? datasets : []).flatMap((d: { name?: unknown }) => {
+  return (Array.isArray(datasets) ? datasets : []).flatMap((d: { name?: unknown }): ModelTable[] => {
     const ref = datasetTable(d, sources);
-    return ref ? [{ sourceKey: ref.sourceKey, database: ref.database, schema: ref.schema, table: ref.table, dataset: String(d.name ?? '') }] : [];
+    if (ref) return [{ sourceKey: ref.sourceKey, database: ref.database, schema: ref.schema, table: ref.table, dataset: String(d.name ?? '') }];
+    const parsed = parseDatasetSource(d, sources);
+    if (parsed.kind !== 'query' || typeof d.name !== 'string' || !d.name.trim()) return [];
+    // Over several sources no connection runs it (#676): its source stays unknown, and the statement is refused where it is sent
+    const sourceKey = parsed.sourceKeys.length === 1 ? parsed.sourceKeys[0] : null;
+    return [{ sourceKey, database: null, schema: null, table: d.name, dataset: d.name, query: true as const }];
   });
 }
 
 /** The datasets a table of the statement can be: by its names, else by the dataset's own name. */
 function datasetsOfTable(name: TableName, tables: readonly ModelTable[]): ModelTable[] {
+  // A name with no schema that is a query dataset's name is that dataset, before any table of the name
+  const queries = name.schema ? [] : tables.filter((t) => t.query && same(t.dataset, name.table));
+  if (queries.length > 0) return queries;
   const found = tables.filter(
     (t) =>
+      !t.query &&
       same(t.table, name.table) &&
       (!name.schema || same(t.schema!, name.schema)) &&
       (!name.database || !t.database || same(t.database, name.database)),
   );
-  return found.length > 0 || name.schema ? found : tables.filter((t) => same(t.dataset, name.table));
+  return found.length > 0 || name.schema ? found : tables.filter((t) => !t.query && same(t.dataset, name.table));
 }
 
 /** Where the statement runs, read in one dialect; null when that dialect cannot tell. */

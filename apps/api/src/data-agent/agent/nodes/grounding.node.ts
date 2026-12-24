@@ -20,6 +20,7 @@ import type { AnswerSources } from '../../../ontologies/sources/answer-sources';
 import { isSourceRefusal, metricRefusal, routeSteps, stateSource, type AnswerRoute } from '../utils/source-routing';
 import { needOf, planAcross } from '../combine/split-plan';
 import { classifyFanOut, FanOutResolver, pureFanOutResolver, worseFanOut } from '../utils/fan-out';
+import { queryDatasetFields } from '../utils/dataset-queries';
 
 /**
  * Grounding phase (DA2.7, epic #108 sections 6.3 and 6.4). Replaces the
@@ -49,10 +50,10 @@ export interface GroundingDatasetSource {
   getDatasetsByNames(
     ontologyId: string,
     names: string[],
-  ): Promise<Array<{ name: string; description: string; source: string; yaml: string }>>;
+  ): Promise<Array<{ name: string; description: string; source: string; yaml: string; sourceKind?: 'query'; sourceTables?: string[] }>>;
 }
 
-type DatasetDetail = { name: string; description: string; source: string; yaml: string };
+type DatasetDetail = { name: string; description: string; source: string; yaml: string; sourceKind?: 'query'; sourceTables?: string[] };
 
 const isSqlStep = (step: Pick<PlanStep, 'strategy'>): boolean =>
   step.strategy === 'sql' || step.strategy === 'sql_then_python';
@@ -397,6 +398,7 @@ export function createGroundingNode(
             description: d.description,
             source: d.source,
             yaml: d.yaml,
+            ...queryDatasetFields(d),
           }))
         : state.relevantDatasetDetails ?? [];
       for (const d of packDetails) known.set(d.name, d);
@@ -481,7 +483,7 @@ export function createGroundingNode(
         .filter((n) => known.has(n))
         .map((n) => {
           const d = known.get(n)!;
-          return { name: d.name, description: d.description ?? '', source: d.source ?? '', yaml: d.yaml ?? '', ...(state.sources?.sourceKeyOf(d.name) ? { sourceKey: state.sources.sourceKeyOf(d.name)! } : {}) };
+          return { name: d.name, description: d.description ?? '', source: d.source ?? '', yaml: d.yaml ?? '', ...queryDatasetFields(d), ...(state.sources?.sourceKeyOf(d.name) ? { sourceKey: state.sources.sourceKeyOf(d.name)! } : {}) };
         });
 
       const joinPlan: JoinPlanArtifact = {

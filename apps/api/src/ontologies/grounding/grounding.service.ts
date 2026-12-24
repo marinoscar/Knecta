@@ -457,6 +457,7 @@ export class GroundingService {
         return {
           name,
           source: detail.source,
+          ...(detail.sourceKind === 'query' ? { sourceKind: detail.sourceKind, sourceTables: detail.sourceTables ?? [] } : {}),
           description: detail.description,
           yaml: detail.yaml,
           role: isCandidate ? 'candidate' : 'bridge',

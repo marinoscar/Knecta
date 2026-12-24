@@ -3,7 +3,8 @@ import * as yaml from 'js-yaml';
 import type { OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import { withKnectaInline } from '../../semantic-models/agent/osi/knecta-extensions';
 import { sourceColumnsOf } from '../../semantic-models/elements/source-columns';
-import { sourceOfDataset, statedSourceKey, type SourceRef } from '../../semantic-models/sources/dataset-source';
+import { isQueryDataset, sourceOfDataset, statedSourceKey, type SourceRef } from '../../semantic-models/sources/dataset-source';
+import { queryDatasetView, withoutDatasetQuery } from '../../semantic-models/sources/dataset-statement';
 import {
   ONTOLOGY_GRAPH_VERSION,
   expressionsByDialect,
@@ -28,9 +29,14 @@ export function asStringArray(value: unknown): string[] {
 export interface GraphDatasetRow {
   name: string;
   label: string;
+  /** The table of a table dataset. Empty for a query dataset: the graph never holds a query (#674). */
   source: string;
   /** The source of the model the dataset belongs to (#648); null, and then no property, when that cannot be told. */
   sourceKey: string | null;
+  /** `"query"` for a dataset whose source is a query (#674); null, and then no property, for a table dataset. */
+  sourceKind: 'query' | null;
+  /** The tables the query of a query dataset reads (`schema.table`); null, and then no property, for a table dataset. */
+  sourceTables: string[] | null;
   description: string;
   yaml: string;
   primaryKey: string[];
@@ -118,6 +124,8 @@ export function buildGraphPayload(model: unknown, sources: readonly SourceRef[] 
   const sourceKeys = definition.datasets.map((d) =>
     sources.length > 0 ? (sourceOfDataset(d, sources)?.key ?? null) : statedSourceKey(d),
   );
+  // A query dataset (#674): the graph says that it is one and which tables it reads, never the query
+  const queryViews = definition.datasets.map((d) => queryDatasetView(d, sources));
   const isCrossSource = (from: string, to: string): boolean | null => {
     const [a, b] = [from, to].map((name) => sourceKeys[datasets.findIndex((d) => d.name === name)] ?? null);
     return a === null || b === null ? null : a !== b;
@@ -130,13 +138,16 @@ export function buildGraphPayload(model: unknown, sources: readonly SourceRef[] 
 
   // Extract datasets and fields
   for (const [i, dataset] of datasets.entries()) {
+    const query = queryViews[i];
     datasetNodes.push({
       name: dataset.name || '',
       label: dataset.label || '',
-      source: dataset.source || '',
+      source: query ? '' : dataset.source || '',
       sourceKey: sourceKeys[i],
+      sourceKind: query ? query.sourceKind : null,
+      sourceTables: query ? query.sourceTables : null,
       description: dataset.description || '',
-      yaml: yaml.dump(dataset, YAML_OPTIONS),
+      yaml: yaml.dump(query ? withoutDatasetQuery(dataset) : dataset, YAML_OPTIONS),
       primaryKey: asStringArray(dataset.primary_key),
       uniqueKeys: JSON.stringify(Array.isArray(dataset.unique_keys) ? dataset.unique_keys : []),
       synonyms: extractSynonyms(dataset.ai_context),
@@ -214,6 +225,47 @@ export function buildGraphPayload(model: unknown, sources: readonly SourceRef[] 
   };
 
   return { datasetNodes, fieldNodes, relationshipEdges, metricNodes, meta };
+}
+
+/** What a reader of a Dataset node gets of its source: a query dataset has a kind and tables, never a query. */
+export interface DatasetNodeSource {
+  /** The table of a table dataset; empty for a query dataset. */
+  source: string;
+  /** Absent on a table dataset. */
+  sourceKind?: 'query';
+  /** The tables the query reads; empty when the graph was built before it recorded them. */
+  sourceTables?: string[];
+}
+
+/**
+ * The source of a Dataset node as it leaves the graph (#674). A graph built
+ * before query datasets were written this way holds the query as `source`:
+ * it is recognised and left out here, so that no reader gets it whatever the
+ * age of the graph. A table dataset comes back with its `source` and nothing
+ * else.
+ */
+export function datasetNodeSource(node: { source?: unknown; sourceKind?: unknown; sourceTables?: unknown }): DatasetNodeSource {
+  const source = typeof node.source === 'string' ? node.source : '';
+  if (node.sourceKind === 'query') return { source: '', sourceKind: 'query', sourceTables: asStringArray(node.sourceTables) };
+  if (isQueryDataset({ source })) return { source: '', sourceKind: 'query', sourceTables: [] };
+  return { source };
+}
+
+/**
+ * The YAML of a Dataset node as it leaves the graph: that of a graph built
+ * before #674 holds the query of a query dataset under `source`, which is
+ * taken out. YAML that cannot be read is not passed on.
+ */
+export function datasetNodeYaml(node: { source?: unknown; sourceKind?: unknown; yaml?: unknown }): string {
+  const text = typeof node.yaml === 'string' ? node.yaml : '';
+  if (node.sourceKind === 'query' || !isQueryDataset({ source: node.source })) return text;
+  try {
+    const document = yaml.load(text);
+    if (!document || typeof document !== 'object' || Array.isArray(document)) return '';
+    return yaml.dump(withoutDatasetQuery(document), YAML_OPTIONS);
+  } catch {
+    return '';
+  }
 }
 
 /** Number of nodes per label and of relationships per type. */

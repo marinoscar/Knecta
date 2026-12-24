@@ -20,6 +20,7 @@ import { neededByStatements, type SourceChangeGuard } from '../utils/source-chan
 import type { SqlErrorLog, SqlFailure } from '../../diagnostics/sql-error-log';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
 import { buildRequirementsReport, checkRequirements, unmetRequirementViolations } from '../utils/question-requirements';
+import { queryDatasetFields } from '../utils/dataset-queries';
 
 /**
  * Simple tier checks (fast path, DA2.13; epic #108 section 6.3 VALIDATE).
@@ -46,7 +47,7 @@ import { buildRequirementsReport, checkRequirements, unmetRequirementViolations 
 /** Why a query goes to the analytical tier when its data is in several connections (#649). */
 const NEEDS_SEVERAL_CONNECTIONS = 'the question needs data of several connections';
 
-type DatasetDetail = { name: string; description: string; source: string; yaml: string };
+type DatasetDetail = { name: string; description: string; source: string; yaml: string; sourceKind?: 'query'; sourceTables?: string[] };
 
 interface AttemptOutcome {
   check: SimpleCheckResult;
@@ -138,7 +139,7 @@ export function createValidateNode(
       const topology = state.sources ? state.sources.markTopology(stored) : stored;
       const known = new Map<string, DatasetDetail>();
       const packDetails: DatasetDetail[] = state.contextPack?.datasets?.length
-        ? state.contextPack.datasets.map((d) => ({ name: d.name, description: d.description, source: d.source, yaml: d.yaml }))
+        ? state.contextPack.datasets.map((d) => ({ name: d.name, description: d.description, source: d.source, yaml: d.yaml, ...queryDatasetFields(d) }))
         : state.relevantDatasetDetails ?? [];
       for (const d of packDetails) known.set(d.name, d);
       const resolveName = buildDatasetNameResolver(topology.datasets, packDetails);
@@ -152,7 +153,7 @@ export function createValidateNode(
           const fetched = await datasetSource.getDatasetsByNames(ontologyId, [...new Set(missing)]);
           for (const d of fetched) known.set(d.name, d);
         }
-        return new Map([...known.values()].map((d) => [d.name, { name: d.name, source: d.source, yaml: d.yaml }]));
+        return new Map([...known.values()].map((d) => [d.name, { name: d.name, source: d.source, yaml: d.yaml, ...queryDatasetFields(d) }]));
       };
 
       // ── Which connection the query runs on (#649), when the model has several ──
@@ -357,7 +358,7 @@ export function createValidateNode(
           .filter((d) => known.has(d))
           .map((d) => {
             const k = known.get(d)!;
-            return { name: k.name, description: k.description ?? '', source: k.source ?? '', yaml: k.yaml ?? '', ...(state.sources?.sourceKeyOf(k.name) ? { sourceKey: state.sources.sourceKeyOf(k.name)! } : {}) };
+            return { name: k.name, description: k.description ?? '', source: k.source ?? '', yaml: k.yaml ?? '', ...queryDatasetFields(k), ...(state.sources?.sourceKeyOf(k.name) ? { sourceKey: state.sources.sourceKeyOf(k.name)! } : {}) };
           }),
         joinPaths: joinPathsFromSteps([step]),
         notes: '',

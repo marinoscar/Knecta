@@ -2,6 +2,7 @@ import { buildSemanticContextSection, SemanticContext } from './metrics.prompt';
 import { buildValuesSection } from './values.prompt';
 import { buildClarificationSection, buildRequiredConceptsSection } from './clarification.prompt';
 import type { TopologyEdge } from '../../../ontologies/join-paths/join-path-resolver';
+import { datasetSourceLine } from '../utils/dataset-queries';
 
 /** Maximum names listed for ontology datasets outside the context pack. */
 export const MAX_OTHER_DATASET_NAMES = 150;
@@ -26,7 +27,7 @@ export function buildPlannerRelationshipsSection(declared: TopologyEdge[]): stri
 export function buildPlannerPrompt(
   conversationContext: string,
   relevantDatasets: string[],
-  relevantDatasetDetails?: Array<{ name: string; description: string; source: string; yaml: string }>,
+  relevantDatasetDetails?: Array<{ name: string; description: string; source: string; yaml: string; sourceKind?: 'query'; sourceTables?: string[] }>,
   userPreferences?: Array<{ key: string; value: string }>,
   clarificationRound?: number,
   webSearchEnabled: boolean = false,
@@ -50,7 +51,7 @@ export function buildPlannerPrompt(
   if (relevantDatasetDetails && relevantDatasetDetails.length > 0) {
     datasetsSection = 'Available datasets and their schemas (from semantic model):\n\n' +
       relevantDatasetDetails
-        .map((ds) => `### ${ds.name}\nSource: \`${ds.source}\`\n${ds.description}\n\n\`\`\`yaml\n${ds.yaml}\n\`\`\``)
+        .map((ds) => `### ${ds.name}\n${datasetSourceLine(ds, databaseType)}\n${ds.description}\n\n\`\`\`yaml\n${ds.yaml}\n\`\`\``)
         .join('\n\n');
   } else if (relevantDatasets.length > 0) {
     datasetsSection = `Datasets found via semantic search: ${relevantDatasets.join(', ')}`;

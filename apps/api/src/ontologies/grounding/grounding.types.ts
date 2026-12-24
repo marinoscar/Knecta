@@ -37,7 +37,12 @@ export interface RetrievalHit {
 
 export interface ContextPackDataset {
   name: string;
+  /** The table of a table dataset; empty for a query dataset, whose query never enters a pack (#674). */
   source: string;
+  /** `"query"`: the dataset is read through a query, and SQL names it by the dataset name. Absent on a table dataset. */
+  sourceKind?: 'query';
+  /** The tables the query of a query dataset reads (`schema.table`); never the query. */
+  sourceTables?: string[];
   description: string;
   /** Dataset YAML; trimmed to the relevant fields when `trimmed` is true. */
   yaml: string;

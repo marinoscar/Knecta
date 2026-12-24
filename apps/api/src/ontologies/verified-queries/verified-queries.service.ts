@@ -25,6 +25,7 @@ import type {
 } from './verified-query.types';
 import { isReadOnlyViolation, validateReadOnly } from '../../connections/drivers/read-only-sql';
 import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../../semantic-models/sources/source-rows';
+import { discoveryOverModel } from '../sources/load-query-datasets';
 
 /** What the check of a statement needs of the ontology: its model and the sources it reads. */
 interface QueryScope {
@@ -304,7 +305,7 @@ export class VerifiedQueriesService {
     if (refused && !isFaultOfQuery) throw refused;
     const kept = sourceKey && !refused ? sourceKeyToStore(scope.model, scope.sources, existing.sql, sourceKey) : existing.sourceKey;
     const isOtherSource = kept !== existing.sourceKey;
-    const validation = await this.validationOf(decision, existing.sql);
+    const validation = await this.validationOf(decision, existing.sql, scope);
     const disable = !validation.ok && existing.status === 'active';
     const item = await this.prisma.dataAgentVerifiedQuery.update({
       where: { id },
@@ -352,7 +353,7 @@ export class VerifiedQueriesService {
           (result.notChecked ??= []).push({ id: row.id, question: row.question, reason: 'source_ambiguous' });
           continue;
         }
-        const validation = await this.validationOf(decision, row.sql);
+        const validation = await this.validationOf(decision, row.sql, scope);
         result.checked++;
         await this.prisma.dataAgentVerifiedQuery.update({
           where: { id: row.id },
@@ -394,15 +395,15 @@ export class VerifiedQueriesService {
    */
   private async checkSql(scope: QueryScope, sql: string, sourceKey?: string | null): Promise<VerifiedQueryValidation> {
     const decision = decideQuerySource(scope.model, scope.sources, sql, sourceKey);
-    if (decision.status === 'source') return this.runValidation(connectionOfDecision(decision), sql);
+    if (decision.status === 'source') return this.runValidation(connectionOfDecision(decision), sql, scope);
     // Something else than a query names no table to decide by: say what is wrong with it
     const notReadOnly = this.readOnlyProblem(scope.sources, sql);
     if (notReadOnly !== null) return { ok: false, stage: 'read_only', error: notReadOnly };
     throw sourceRefusedError(decision);
   }
 
-  private async validationOf(decision: QuerySourceDecision, sql: string): Promise<VerifiedQueryValidation> {
-    if (decision.status === 'source') return this.runValidation(connectionOfDecision(decision), sql);
+  private async validationOf(decision: QuerySourceDecision, sql: string, scope: QueryScope): Promise<VerifiedQueryValidation> {
+    if (decision.status === 'source') return this.runValidation(connectionOfDecision(decision), sql, scope);
     const { code, message } = sourceRefusal(decision);
     return { ok: false, stage: 'source', code, error: message };
   }
@@ -421,9 +422,14 @@ export class VerifiedQueriesService {
     return problem;
   }
 
-  /** The dry run of `dryRunVerifiedQuery`, without its classification: here any failure counts. */
-  async runValidation(connection: VerifiedQueryConnection, sql: string): Promise<VerifiedQueryValidation> {
-    return (await dryRunVerifiedQuery(this.discoveryService, connection, sql)).validation;
+  /**
+   * The dry run of `dryRunVerifiedQuery`, without its classification: here any failure counts.
+   * With the model (`scope`), SQL that names a query dataset is dry-run with the checked query
+   * of the dataset in front (#674); a dataset whose query is refused fails the validation.
+   */
+  async runValidation(connection: VerifiedQueryConnection, sql: string, scope?: QueryScope): Promise<VerifiedQueryValidation> {
+    const discovery = scope ? discoveryOverModel(this.discoveryService, scope.model, scope.sources) : this.discoveryService;
+    return (await dryRunVerifiedQuery(discovery, connection, sql)).validation;
   }
 
   // ─── Helpers ──────────────────────────────────────────────────────────────

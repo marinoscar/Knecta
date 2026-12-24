@@ -25,6 +25,7 @@ const SQLSTATE_KIND: Readonly<Record<string, string>> = {
   '22012': 'division by zero',
   '22P02': 'invalid text for the data type',
   '0A000': 'feature not supported',
+  '25006': 'a write in a read-only transaction',
 };
 
 /** SQLSTATE classes, for a code that is not listed above. */
@@ -36,10 +37,11 @@ const SQLSTATE_CLASS_KIND: Readonly<Record<string, string>> = {
 
 /** Kinds told from the words of a message; only the kind on the right is ever returned. First match wins. */
 const MESSAGE_KIND: readonly (readonly [RegExp, string])[] = [
+  [/read[- ]only (?:transaction|session|mode|database)/i, 'a write in a read-only transaction'],
   [/division by zero|divide by zero/i, 'division by zero'],
   [/function\b.*\b(?:does not exist|not found|unknown)|(?:unknown|undefined|no such|invalid) function|no function matches/i, 'undefined function'],
   [/ambiguous/i, 'ambiguous column'],
-  [/column\b.*\b(?:does not exist|not found|cannot be resolved)|(?:unknown|undefined|no such) column|invalid identifier|referenced column|unresolved_column/i, 'undefined column'],
+  [/column\b.*\b(?:does not exist|not found|cannot be resolved)|(?:unknown|undefined|no such) column|invalid identifier|referenced column|unresolved_column|does not have a column/i, 'undefined column'],
   [/(?:table|relation|object)\b.*\b(?:does not exist|not found)|(?:unknown|no such) table/i, 'undefined table'],
   [/group by|must appear in the group|not an aggregate|aggregate function/i, 'grouping error'],
   [/syntax error|parser error|parse error|unexpected (?:token|keyword|end)/i, 'syntax error'],

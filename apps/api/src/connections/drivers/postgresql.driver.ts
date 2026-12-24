@@ -19,7 +19,7 @@ import {
   SessionOptions,
   WarehouseSession,
 } from './driver.interface';
-import { validationFailure, isDryRunnable } from './query-helpers';
+import { validationFailure, isDryRunnable, withStatementErrorPlace } from './query-helpers';
 
 /** Statement timeout for agent SQL, in milliseconds. */
 export const PG_STATEMENT_TIMEOUT_MS = 30000;
@@ -676,14 +676,17 @@ export class PostgreSQLSession implements WarehouseSession {
     const cap = Math.max(0, Math.floor(maxRows));
 
     await this.client.query('BEGIN TRANSACTION READ ONLY');
+    // What stands in front of the statement in the text that is sent; an error's position is counted without it
+    let prefix = '';
     try {
       let fields: Array<{ name: string }>;
       let rawRows: Record<string, unknown>[];
 
       if (isDryRunnable(sql)) {
         // DECLARE takes the statement as is; the newline ends a trailing line comment.
+        prefix = `DECLARE ${PG_CURSOR_NAME} NO SCROLL CURSOR FOR\n`;
         const declare: QueryConfig & { queryMode: 'extended' } = {
-          text: `DECLARE ${PG_CURSOR_NAME} NO SCROLL CURSOR FOR\n${sql}\n`,
+          text: `${prefix}${sql}\n`,
           queryMode: 'extended',
         };
         await this.client.query(declare);
@@ -706,7 +709,7 @@ export class PostgreSQLSession implements WarehouseSession {
       return { columns, rows, rowCount: rows.length, truncated };
     } catch (error) {
       await this.rollback();
-      throw error;
+      throw withStatementErrorPlace(error, sql, prefix);
     }
   }
 
@@ -765,7 +768,7 @@ export class PostgreSQLSession implements WarehouseSession {
       return { ok: true };
     } catch (error) {
       if (this.broken) throw error; // a dropped connection is not a SQL error
-      return validationFailure(error);
+      return validationFailure(error, { sql, prefix: 'EXPLAIN\n' });
     }
   }
 

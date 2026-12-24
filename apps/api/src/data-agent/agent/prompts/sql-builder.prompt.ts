@@ -2,6 +2,7 @@ import { PlanArtifact, JoinPlanArtifact, GroundedStep, GroundedJoinTree, PlanSte
 import { buildSemanticContextSection, SemanticContext } from './metrics.prompt';
 import { buildValuesSection } from './values.prompt';
 import type { JoinTreeEdge } from '../../../ontologies/join-paths/join-path-resolver';
+import { datasetSourceLine } from '../utils/dataset-queries';
 
 /** One join edge as an ordered line: tables, ON condition, relationship name, direction and context. */
 export function formatJoinEdge(e: JoinTreeEdge, index: number, indent: string): string {
@@ -167,7 +168,7 @@ export function buildSqlBuilderPrompt(
 
   // Build dataset schema section with full YAML from semantic model
   const schemaSection = joinPlan.relevantDatasets
-    .map((ds) => `### ${ds.name}${bridgeNames.has(ds.name) ? ' (bridge table)' : ''}\nSource: \`${ds.source}\`\n${ds.description}\n\n\`\`\`yaml\n${ds.yaml}\n\`\`\``)
+    .map((ds) => `### ${ds.name}${bridgeNames.has(ds.name) ? ' (bridge table)' : ''}\n${datasetSourceLine(ds, databaseType)}\n${ds.description}\n\n\`\`\`yaml\n${ds.yaml}\n\`\`\``)
     .join('\n\n');
 
   // Join paths section (older join plans only; version 2 lists joins per step)
