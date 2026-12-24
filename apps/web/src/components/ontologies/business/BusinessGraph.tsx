@@ -18,7 +18,6 @@ import {
 } from '@mui/icons-material';
 import type { Core, EventObject } from 'cytoscape';
 import type { ConceptListRow, MappingStatus, Neighbourhood } from '../../../services/businessOntology';
-import type { OntologyGraph } from '../../../types';
 import { EmptyState } from '../../../ui';
 import { GraphCanvas } from '../graph/GraphCanvas';
 import { runSchemaLayout } from '../graph/graphLayout';
@@ -34,7 +33,7 @@ import {
   conceptId,
   countBusinessElements,
 } from './businessGraphModel';
-import type { BusinessView } from './businessGraphModel';
+import type { BusinessView, KpiSource } from './businessGraphModel';
 import { CARD, FAR_ZOOM, buildBusinessLegend, buildBusinessStylesheet, toBusinessCardElements } from './businessGraphStyle';
 import { useGraphPng } from '../graph/useGraphPng';
 import { CardLabelLayer } from './CardLabelLayer';
@@ -56,8 +55,8 @@ export interface BusinessGraphProps {
   onViewChange?: (view: GraphViewMode) => void;
   entry?: GraphEntry;
   onEntryChange?: (entry: GraphEntry) => void;
-  /** The dataset graph, used to attach KPIs to concepts through the mapping. */
-  physicalGraph?: OntologyGraph | null;
+  /** The overview of the dataset graph, used to attach KPIs to concepts through the mapping. */
+  kpiSource?: KpiSource | null;
   /** The selected concept (URL `?concept=`); null for none. */
   selectedConcept?: string | null;
   onSelectConcept?: (name: string | null) => void;
@@ -245,7 +244,7 @@ export function BusinessGraph({
   onViewChange,
   entry = 'explore',
   onEntryChange,
-  physicalGraph,
+  kpiSource,
   selectedConcept,
   onSelectConcept,
   onRecentre,
@@ -276,7 +275,7 @@ export function BusinessGraph({
   }, [selectedConcept]);
   useEffect(() => setRelationshipNode(null), [neighbourhood]);
 
-  const kpis = useMemo(() => attachKpis(neighbourhood.concepts, physicalGraph), [neighbourhood, physicalGraph]);
+  const kpis = useMemo(() => attachKpis(neighbourhood.concepts, kpiSource), [neighbourhood, kpiSource]);
   const model = useMemo(() => buildBusinessElements(neighbourhood, { view, kpis }), [neighbourhood, view, kpis]);
   const elements = useMemo(() => toBusinessCardElements(model, fontFamily), [model, fontFamily]);
   const stylesheet = useMemo(() => buildBusinessStylesheet(theme), [theme]);

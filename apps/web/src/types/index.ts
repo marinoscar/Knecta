@@ -747,6 +747,47 @@ export interface OntologyGraph {
   edges: GraphEdge[];
 }
 
+/**
+ * The dataset graph without fields or YAML (`GET /ontologies/:id/graph/overview`).
+ * `from`, `to` and a metric's `datasets` are indices into `datasets`.
+ */
+export interface OntologyGraphOverview {
+  ontologyId: string;
+  datasets: Array<{ name: string; label: string | null; fieldCount: number }>;
+  relationships: Array<{ name: string; from: number; to: number }>;
+  metrics: Array<{ name: string; label: string | null; datasets: number[] }>;
+  totals: { datasets: number; fields: number; relationships: number; metrics: number };
+  /** A limit was reached: the lists are shorter than `totals`. */
+  truncated: boolean;
+}
+
+/** One dataset with its fields, YAML, relationships and metrics (`GET /ontologies/:id/graph/datasets/:name`). */
+export interface OntologyGraphDataset {
+  dataset: GraphNode;
+  fields: GraphNode[];
+  relationships: GraphEdge[];
+  /** The datasets at the other end of `relationships`. */
+  related: GraphNode[];
+  metrics: GraphNode[];
+  metricEdges: GraphEdge[];
+  truncated: boolean;
+}
+
+export interface OntologyGraphSearchItem {
+  type: 'dataset' | 'field' | 'metric';
+  name: string;
+  label: string | null;
+  /** The dataset of a field; the dataset itself for a dataset. */
+  dataset: string | null;
+  /** The datasets a metric uses. */
+  datasets?: string[];
+}
+
+export interface OntologyGraphSearchResponse {
+  items: OntologyGraphSearchItem[];
+  truncated: boolean;
+}
+
 // ==========================================
 // Chart Specification Types
 // ==========================================

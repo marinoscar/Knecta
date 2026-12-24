@@ -45,4 +45,12 @@ describe('redactUrl (BO.8)', () => {
     // Other data-agent routes are not touched.
     expect(redactUrl('/api/data-agent/chats/1/messages?search=x')).toBe('/api/data-agent/chats/1/messages?search=x');
   });
+
+  it('redacts the data graph search text (OB.8, #698) and only there', () => {
+    const graph = '/api/ontologies/66666666-6666-4666-8666-666666666666/graph';
+    expect(redactUrl(`${graph}/search?q=secret%20words&limit=5`)).toBe(`${graph}/search?q=${REDACTED}&limit=5`);
+    expect(redactUrl(`${graph}/search/?q=x`)).toBe(`${graph}/search/?q=${REDACTED}`);
+    expect(redactUrl(`${graph}/overview?q=x`)).toBe(`${graph}/overview?q=x`);
+    expect(redactUrl(`${graph}/datasets/search?q=x`)).toBe(`${graph}/datasets/search?q=x`);
+  });
 });

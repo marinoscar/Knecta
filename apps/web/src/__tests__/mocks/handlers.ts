@@ -526,6 +526,22 @@ metrics:
     });
   }),
 
+  http.get(`${API_BASE}/ontologies/:id/graph/overview`, ({ params }) => {
+    return HttpResponse.json({
+      data: {
+        ontologyId: params.id,
+        datasets: [
+          { name: 'orders', label: null, fieldCount: 1 },
+          { name: 'customers', label: null, fieldCount: 0 },
+        ],
+        relationships: [{ name: 'orders_to_customers', from: 0, to: 1 }],
+        metrics: [],
+        totals: { datasets: 2, fields: 1, relationships: 1, metrics: 0 },
+        truncated: false,
+      },
+    });
+  }),
+
   http.get(`${API_BASE}/ontologies/:id/graph`, () => {
     return HttpResponse.json({
       data: {

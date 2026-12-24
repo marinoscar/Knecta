@@ -47,7 +47,7 @@ The Ontology feature transforms semantic models into interactive graph-based rep
 
 ### Current Limitations
 
-- **Graph payload**: `GET /api/ontologies/:id/graph` returns the whole graph in one response (no paging); embeddings are left out (BO.2), but every node still carries its `yaml`
+- **Graph payload**: `GET /api/ontologies/:id/graph` returns the whole graph in one response (no paging); embeddings are left out (BO.2), but every node still carries its `yaml`. Screens read [slices](#5a-graph-slices-ob8) instead where the whole graph is too much
 - **Read-Only Visualization**: Currently no support for graph-based editing (edit via semantic model)
 - **Graph Algorithms**: Join path resolution only (see [Join Path Resolution](#join-path-resolution)); no centrality or other analysis
 
@@ -263,6 +263,7 @@ An ontology created before DA2.6 has dataset embeddings only (from the YAML): th
 **Embeddings never leave the API.** They are read only by Cypher inside the API (vector search, `getGroundingCatalog`'s `embedding IS NOT NULL` check). No HTTP or MCP response carries a vector:
 
 - `getGraph` (behind `GET /api/ontologies/:id/graph` and the RDF export) copies node and edge properties through `toGraphResponseProperties`, which drops every key in `GRAPH_RESPONSE_HIDDEN_PROPERTIES` (`['embedding']`, `apps/api/src/ontologies/neo-ontology.service.ts`). Add a property there to keep it out of the response; the deny-list is applied in that one place.
+- The graph slices (`GraphSlicesService`, OB.8) read `embedding: null` in Cypher and then apply the same deny-list.
 - Every other read (`listDatasets`, `getDatasetsByNames`, `getAllRelationships`, `getMetricsByNames`, `getGroundingCatalog`, `findJoinPaths`) returns named properties only, never a whole node, so the MCP tools `get_ontology` and `get_dataset_schema` and the Data Agent's join plan in message metadata carry no vector.
 - `apps/api/src/ontologies/neo-ontology.graph-payload.spec.ts` builds the benchmark fixture ontology with a 1536-number embedding on each node and asserts the graph response holds no array of more than 64 numbers. On that fixture (86 nodes, 95 edges) the response falls from about 2.8 MB to about 78 KB.
 
@@ -744,6 +745,31 @@ GET /api/ontologies/:id/graph
 **Response (404):** Ontology not found
 
 **Note:** Returns graph data (nodes and edges) that the web graph view turns into Cytoscape elements. Node and edge `properties` are the stored properties except `embedding`: embeddings never leave the API.
+
+### 5a. Graph slices (OB.8)
+
+```http
+GET /api/ontologies/:id/graph/overview
+GET /api/ontologies/:id/graph/datasets/:name
+GET /api/ontologies/:id/graph/search?q=&limit=
+```
+
+**Permission:** `ontologies:read`. Code: `graph-slices.controller.ts` and `graph-slices.service.ts` in `apps/api/src/ontologies/`. `GET /graph` above is unchanged. Response examples are in [`docs/API.md`](../API.md), "Graph slices".
+
+| Route | Returns | Limits |
+|---|---|---|
+| `overview` | `{ ontologyId, datasets: [{ name, label, fieldCount }], relationships: [{ name, from, to }], metrics: [{ name, label, datasets }], totals, truncated }`; `from`, `to` and `datasets` are indices into `datasets`; no fields, YAML or descriptions | 5,000 datasets, 20,000 relationships, 5,000 metrics |
+| `datasets/:name` | `{ dataset, fields, relationships, related, metrics, metricEdges, truncated }`, nodes and edges as in `GET /graph`; `related` (the datasets at the other end) comes without `yaml`; 404 `DATASET_NOT_FOUND` | 2,000 fields, 500 relationships, 500 metrics |
+| `search` | `{ items: [{ type, name, label, dataset, datasets? }], truncated }`; names and labels that contain `q`, ignoring case; datasets, then metrics, then fields; exact matches, then prefixes | `q` 1-200; `limit` 20 by default, at most 50 |
+
+Rules:
+
+- Read-only. Every statement filters by `ontologyId` and has an explicit `LIMIT` (`GRAPH_SLICE_CYPHER`).
+- `truncated` says that a limit left something out. In the overview, `totals` still holds the real counts.
+- The search text is never logged or audited.
+- An unknown ontology is 404 and one that is not `ready` is 400, as for `GET /graph`.
+
+How the web app uses them: [`docs/ONTOLOGY-EXPERIENCE.md`](../ONTOLOGY-EXPERIENCE.md), "Physical view".
 
 ---
 

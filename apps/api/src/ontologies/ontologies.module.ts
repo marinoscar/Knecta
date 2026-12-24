@@ -5,6 +5,8 @@ import { LlmModule } from '../llm/llm.module';
 import { OntologiesController } from './ontologies.controller';
 import { OntologiesService } from './ontologies.service';
 import { NeoOntologyService } from './neo-ontology.service';
+import { GraphSlicesController } from './graph-slices.controller';
+import { GraphSlicesService } from './graph-slices.service';
 import { JoinPathResolverService } from './join-paths/join-path-resolver.service';
 import { GroundingService } from './grounding/grounding.service';
 import { BusinessTermsReader } from './grounding/business-terms.reader';
@@ -32,10 +34,11 @@ import { StarterQuestionsService } from './suggestions/starter-questions.service
 // (LlmModule imports PrismaModule only, so there is no import cycle).
 @Module({
   imports: [PrismaModule, SettingsModule, DiscoveryModule, LlmModule],
-  controllers: [OntologiesController, VerifiedQueriesController, BusinessOntologyController],
+  controllers: [OntologiesController, GraphSlicesController, VerifiedQueriesController, BusinessOntologyController],
   providers: [
     OntologiesService,
     NeoOntologyService,
+    GraphSlicesService,
     JoinPathResolverService,
     GroundingService,
     BusinessTermsReader,

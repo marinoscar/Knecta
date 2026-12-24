@@ -2428,9 +2428,69 @@ Errors: 404 unknown model; 409 `MODEL_EMPTY` (no stored document; `PUT` and `sug
 
 ### Ontologies
 
-Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers creation, deletion, the availability switch, the rebuild action, the value index and verified queries.
+Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the graph slices, creation, deletion, the availability switch, the rebuild action, the value index and verified queries.
 
 Every ontology object carries `dataAgentEnabled` ("Available in the Data Agent", default `true`). `GET /ontologies`, `GET /ontologies/:id` and `PATCH /ontologies/:id` also return `benchmarkSuiteKey` (BM.29): the key of the benchmark suite whose gold ontology or generated variant this is, else `null` (read-only). `GET /ontologies` accepts `?dataAgentEnabled=true|false` (any other value is 400).
+
+#### Graph slices (OB.8)
+
+Small reads of the physical graph, so that a screen does not load all of it. All three need `ontologies:read`, only read, and use the usual `{ data }` envelope. `GET /ontologies/:id/graph` is unchanged: it still returns the whole graph, with every node's `yaml`. Errors of all three: 404 unknown ontology; 400 when the ontology is not `ready`; 403 without the permission.
+
+##### GET /ontologies/:id/graph/overview
+
+Datasets, relationships and metrics, ordered by name. No fields, YAML or descriptions.
+
+```json
+{
+  "data": {
+    "ontologyId": "uuid",
+    "datasets": [
+      { "name": "customers", "label": "Customers", "fieldCount": 5 },
+      { "name": "orders", "label": "Orders", "fieldCount": 8 }
+    ],
+    "relationships": [{ "name": "fk_orders_customer_id", "from": 1, "to": 0 }],
+    "metrics": [{ "name": "total_revenue", "label": "Total revenue", "datasets": [1] }],
+    "totals": { "datasets": 2, "fields": 13, "relationships": 1, "metrics": 1 },
+    "truncated": false
+  }
+}
+```
+
+`from`, `to` and `metrics[].datasets` are indices into `datasets`. A metric's datasets are in the order of the semantic model. At most 5,000 datasets, 20,000 relationships and 5,000 metrics are returned. `truncated: true` means something is left out (a relationship or metric end whose dataset was cut is left out too); `totals` always holds the real counts.
+
+##### GET /ontologies/:id/graph/datasets/:name
+
+One dataset (`:name` URL-encoded) with its neighbours.
+
+| Key | Content |
+|---|---|
+| `dataset` | The dataset node, with `yaml` |
+| `fields` | Its field nodes, with `yaml`, in model order |
+| `relationships` | Its `RELATES_TO` edges, in both directions |
+| `related` | The datasets at the other end of `relationships`, **without `yaml`** |
+| `metrics`, `metricEdges` | The metrics that use the dataset, and their `USES` edges |
+| `truncated` | `true` when something is left out |
+
+Nodes and edges have the shape, ids and properties of `GET /ontologies/:id/graph`, without embeddings. At most 2,000 fields, 500 relationships and 500 metrics. 404 `DATASET_NOT_FOUND`.
+
+##### GET /ontologies/:id/graph/search?q=&limit=
+
+Datasets, metrics and fields whose name or label contains `q`, ignoring case. Datasets come first, then metrics, then fields; within each, exact matches, then prefixes, then the rest. `q` is trimmed, 1 to 200 characters. `limit` is 1 to 50, default 20. An invalid value is 400. `q` is never logged or audited (request URLs carry `q=[redacted]`).
+
+```json
+{
+  "data": {
+    "items": [
+      { "type": "dataset", "name": "customers", "label": "Customers", "dataset": "customers" },
+      { "type": "metric", "name": "customer_count", "label": "Customer count", "dataset": null, "datasets": ["customers"] },
+      { "type": "field", "name": "customer_id", "label": "Customer ID", "dataset": "orders" }
+    ],
+    "truncated": false
+  }
+}
+```
+
+`dataset` is the dataset itself, or the dataset of a field; it is `null` for a metric, which has `datasets`. `truncated: true` means there are more matches than `limit`.
 
 #### POST /ontologies
 Create an ontology from a semantic model. The API checks the request, creates the ontology and answers at once; the build continues in the background, because on a large semantic model it takes longer than a proxy waits for a request.

@@ -89,6 +89,7 @@ export function toCardElements(
     const displayLabel = String(el.data.displayLabel ?? name);
     const lines = [{ text: displayLabel, maxLines: 2 }];
     if (name && name !== displayLabel) lines.push({ text: name, maxLines: 1 });
+    if (typeof el.data.note === 'string') lines.push({ text: el.data.note, maxLines: 1 });
     const card = fitCardText(lines, cardMetrics(kind), measure);
     return {
       group: 'nodes',

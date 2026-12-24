@@ -121,6 +121,43 @@ export class FakeCollection {
     return new FakeCollection(this.cy, this.items.filter((el) => el.group === 'nodes'));
   }
 
+  union(other: FakeCollection): FakeCollection {
+    return new FakeCollection(this.cy, [...new Set([...this.items, ...other.items])]);
+  }
+
+  difference(other: FakeCollection): FakeCollection {
+    return new FakeCollection(this.cy, this.items.filter((el) => !other.items.includes(el)));
+  }
+
+  /** The nodes joined to these by an edge, and those edges. */
+  neighborhood(): FakeCollection {
+    const ids = new Set(this.items.map((el) => el.data.id));
+    const edges = this.cy.store.filter((el) => el.group === 'edges' && (ids.has(el.data.source) || ids.has(el.data.target)));
+    const other = new Set(edges.flatMap((el) => [el.data.source, el.data.target]).filter((id) => !ids.has(id)));
+    return new FakeCollection(this.cy, [...this.cy.store.filter((el) => el.group === 'nodes' && other.has(el.data.id)), ...edges]);
+  }
+
+  nonempty(): boolean {
+    return this.items.length > 0;
+  }
+
+  empty(): boolean {
+    return this.items.length === 0;
+  }
+
+  /** One collection per element. */
+  toArray(): FakeCollection[] {
+    return this.items.map((el) => new FakeCollection(this.cy, [el]));
+  }
+
+  outerWidth(): number {
+    return this.items[0] ? sizeOf(this.items[0]).w : 0;
+  }
+
+  outerHeight(): number {
+    return this.items[0] ? sizeOf(this.items[0]).h : 0;
+  }
+
   edges(): FakeCollection {
     return new FakeCollection(this.cy, this.items.filter((el) => el.group === 'edges'));
   }
@@ -225,8 +262,9 @@ export class FakeCollection {
     return this;
   }
 
-  /** Position of the first node. */
-  position(): { x: number; y: number } {
+  /** Position of the first node; with a value, moves the nodes there. */
+  position(next?: { x: number; y: number }): { x: number; y: number } {
+    if (next) for (const el of this.items) el.position = { ...next };
     return { ...(this.items[0]?.position ?? { x: 0, y: 0 }) };
   }
 
@@ -319,6 +357,11 @@ export class FakeCy {
     const added = defs.map(toFakeElement);
     this.store.push(...added);
     return new FakeCollection(this, added);
+  }
+
+  /** An empty collection. */
+  collection(): FakeCollection {
+    return new FakeCollection(this, []);
   }
 
   elements(selector?: string): FakeCollection {

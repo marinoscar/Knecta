@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Autocomplete, Box, Chip, Paper, TextField, ToggleButton, ToggleButtonGroup, Typography, alpha, useTheme } from '@mui/material';
 import {
   AccountTreeOutlined as GraphIcon,
@@ -13,7 +14,7 @@ import { buildElements, countElements, countText, legendEntries } from './graph/
 import type { GraphFocus } from './graph/graphModel';
 import { GraphCanvas } from './graph/GraphCanvas';
 import { buildGraphLegend, buildGraphStylesheet, graphFontFamily, smallestCardText, toCardElements } from './graph/graphStyle';
-import { runSchemaLayout } from './graph/graphLayout';
+import { runSchemaLayout, runScopedLayout } from './graph/graphLayout';
 import { centreOnNode, fitGraph, zoomBy, ZOOM_STEP } from './graph/graphCamera';
 import { useGraphPng } from './graph/useGraphPng';
 import { GraphToolbar } from './business/GraphToolbar';
@@ -24,6 +25,20 @@ export interface MetricGroupSelection {
   title: string;
   dataset: GraphNode | null;
   metrics: GraphNode[];
+}
+
+/** A large ontology (#698): only the part around one node is drawn. */
+export interface GraphScope {
+  /** Ids of the nodes drawn. */
+  visible: ReadonlySet<string>;
+  centreId: string;
+  centreLabel: string;
+  depth: 1 | 2;
+  onDepthChange: (depth: 1 | 2) => void;
+  /** Draw the part around this node instead. */
+  onCentre: (id: string) => void;
+  /** Replaces the search over the nodes drawn. */
+  search: ReactNode;
 }
 
 interface OntologyGraphProps {
@@ -46,6 +61,8 @@ interface OntologyGraphProps {
   selectedNodeId?: string | null;
   /** The selected node changed (tap, search, background tap, `Esc`). */
   onSelectionChange?: (id: string | null) => void;
+  /** Draw a part of `graph`; focus mode is off, and "Centre" takes its place. */
+  scope?: GraphScope;
 }
 
 /** Below this many datasets the graph fits on screen: no Focus control. */
@@ -95,6 +112,7 @@ export function OntologyGraph({
   downloadable = true,
   selectedNodeId,
   onSelectionChange,
+  scope,
 }: OntologyGraphProps) {
   const theme = useTheme();
   const fontFamily = graphFontFamily(theme);
@@ -131,8 +149,8 @@ export function OntologyGraph({
   }, [focus, selected]);
 
   const model = useMemo(
-    () => buildElements(graph, { showFields, showMetrics, showJoinLabels, expanded, expandedGroups, focus }),
-    [graph, showFields, showMetrics, showJoinLabels, expanded, expandedGroups, focus],
+    () => buildElements(graph, { showFields, showMetrics, showJoinLabels, expanded, expandedGroups, focus, visible: scope?.visible }),
+    [graph, showFields, showMetrics, showJoinLabels, expanded, expandedGroups, focus, scope?.visible],
   );
   const elements = useMemo(() => toCardElements(model, fontFamily), [model, fontFamily]);
   const stylesheet = useMemo(() => buildGraphStylesheet(theme), [theme]);
@@ -199,7 +217,7 @@ export function OntologyGraph({
   );
 
   // Entering, moving or leaving focus re-runs the layout (new elements) and fits.
-  const focusKey = focus ? `${focus.nodeId}:${focus.depth}` : '';
+  const focusKey = scope ? `${scope.centreId}:${scope.depth}` : focus ? `${focus.nodeId}:${focus.depth}` : '';
   const focusKeyRef = useRef(focusKey);
   useEffect(() => {
     if (focusKeyRef.current === focusKey) return;
@@ -212,13 +230,17 @@ export function OntologyGraph({
     if (selectedNodeId === undefined || selectedNodeId === selectedRef.current) return;
     selectedRef.current = selectedNodeId;
     setSelected(selectedNodeId);
-    if (selectedNodeId) centreOnNode(cy, selectedNodeId);
+    // The new centre of a large ontology is shown with what is around it, clear of the chip over the canvas.
+    if (selectedNodeId && selectedNodeId === scope?.centreId) fitGraph(cy);
+    else if (selectedNodeId) centreOnNode(cy, selectedNodeId);
     // Centre only when the requested node changes, not when the instance is replaced.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedNodeId]);
 
   const datasetTotal = useMemo(() => (graph.nodes ?? []).filter((n) => n.label === 'Dataset').length, [graph]);
-  const focusAvailable = datasetTotal >= FOCUS_MIN_DATASETS;
+  const focusAvailable = !scope && datasetTotal >= FOCUS_MIN_DATASETS;
+  // A metric group is drawn at its dataset: that is what it centres on.
+  const centreTarget = scope && selected ? selected.replace(/^mg:/, '') : null;
   const focusLabel = focus
     ? String(model.find((el) => el.data.id === focus.nodeId)?.data.displayLabel ?? graph.nodes.find((n) => n.id === focus.nodeId)?.name ?? focus.nodeId)
     : '';
@@ -228,11 +250,16 @@ export function OntologyGraph({
     else if (data.kind === 'metricGroup') setExpandedGroups((prev) => new Set(prev).add(String(data.datasetId)));
   }, []);
 
+  const layoutCentre = scope?.centreId;
+  const layout = useCallback(
+    (instance: Core, aspect: number) => (layoutCentre ? runScopedLayout(instance, aspect, layoutCentre) : runSchemaLayout(instance, aspect)),
+    [layoutCentre],
+  );
   const relayout = useCallback(() => {
     if (!cy) return;
-    runSchemaLayout(cy, cy.width() / Math.max(cy.height(), 1));
+    layout(cy, cy.width() / Math.max(cy.height(), 1));
     fitGraph(cy);
-  }, [cy]);
+  }, [cy, layout]);
 
   const search = (
     <Autocomplete<SearchOption>
@@ -275,7 +302,7 @@ export function OntologyGraph({
       <GraphCanvas
         elements={elements}
         stylesheet={stylesheet}
-        layout={runSchemaLayout}
+        layout={layout}
         legend={legend}
         legendPlacement={toolbar ? 'bottom-left' : 'top-right'}
         onNodeTap={handleNodeTap}
@@ -290,7 +317,7 @@ export function OntologyGraph({
               view="physical"
               views={['physical']}
               {...toolbarProps}
-              search={search}
+              search={scope ? scope.search : search}
               onFit={() => fitGraph(cy)}
               onZoomIn={() => zoomBy(cy, ZOOM_STEP)}
               onZoomOut={() => zoomBy(cy, 1 / ZOOM_STEP)}
@@ -304,6 +331,17 @@ export function OntologyGraph({
                         pressed: !!focus,
                         disabled: !focus && !selected,
                         onClick: () => setFocus(focus ? null : selected ? { nodeId: selected, depth: 1 } : null),
+                      },
+                    ]
+                  : []),
+                ...(scope
+                  ? [
+                      {
+                        key: 'centre',
+                        label: centreTarget && centreTarget !== scope.centreId ? 'Centre on the selection' : 'Centre (select another node first)',
+                        Icon: FocusIcon,
+                        disabled: !centreTarget || centreTarget === scope.centreId,
+                        onClick: () => centreTarget && scope.onCentre(centreTarget),
                       },
                     ]
                   : []),
@@ -323,6 +361,30 @@ export function OntologyGraph({
         }
         overlay={
           <>
+            {scope && (
+              <Box sx={{ position: 'absolute', top: 8, left: 8, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', zIndex: 1, maxWidth: 'calc(100% - 16px)' }}>
+                <Chip
+                  size="small"
+                  icon={<FocusIcon aria-hidden />}
+                  label={`Centred on ${scope.centreLabel}`}
+                  sx={{ bgcolor: alpha(theme.palette.background.paper, 0.92), border: 1, borderColor: 'divider', maxWidth: 320 }}
+                />
+                <ToggleButtonGroup
+                  size="small"
+                  exclusive
+                  value={scope.depth}
+                  onChange={(_e, next: 1 | 2 | null) => next && scope.onDepthChange(next)}
+                  aria-label="Hops around the centre"
+                  sx={{ bgcolor: alpha(theme.palette.background.paper, 0.92) }}
+                >
+                  {([1, 2] as const).map((hops) => (
+                    <ToggleButton key={hops} value={hops} aria-label={hops === 1 ? '1 hop' : '2 hops'} sx={{ py: 0.25, px: 1, minWidth: { xs: 44, sm: 32 }, minHeight: { xs: 44, sm: 'auto' } }}>
+                      {hops}
+                    </ToggleButton>
+                  ))}
+                </ToggleButtonGroup>
+              </Box>
+            )}
             {focus && (
               <Box sx={{ position: 'absolute', top: 8, left: 8, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', zIndex: 1, maxWidth: 'calc(100% - 16px)' }}>
                 <Chip

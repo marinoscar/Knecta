@@ -126,7 +126,7 @@ The graph does not move. Each card is tinted by its status and names the tables 
 
 ### 4.4 Physical view
 
-**Built.** Datasets and joins as before; Show Fields opens the cards (below). The Data Agent still uses this graph. Design intent: [05-physical-view.png](ux/mocks/ontology/05-physical-view.png).
+**Built.** Datasets and joins; Show Fields opens the cards (below). The Data Agent still uses this graph. Design intent: [05-physical-view.png](ux/mocks/ontology/05-physical-view.png).
 
 <table>
 <tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-physical-desktop-light.png" width="420" alt="Physical view, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-physical-desktop-dark.png" width="420" alt="Physical view, desktop, dark"></td></tr>
@@ -136,6 +136,23 @@ The graph does not move. Each card is tinted by its status and names the tables 
 <img src="ux/screenshots/web-ontology-physical-fields-desktop-light.png" width="420" alt="Physical view with fields shown, desktop, light">
 
 The tables and joins, for engineers. This is also what the Data Agent uses to write SQL, and it does not change.
+
+**Loading (#698).** The data graph is loaded only when this view opens, not with the page. The business Explore view reads only the small overview, to put KPIs on concepts. If that fails, the concepts are drawn without KPIs and a message offers a retry.
+
+- **Up to 150 datasets.** The whole graph is drawn, as before.
+- **More than 150 datasets.** The view draws a part, around one dataset or metric. It starts from the dataset with the most relationships, with one hop around it (two on request), and at most 150 datasets.
+- **It says what is not drawn.** A note above the canvas reads "Showing N of M datasets, around X". It adds how many datasets or metrics within reach are left out by a limit. The toolbar count covers only what is drawn ("27 datasets · 32 joins · 4 metrics"); the total ("of 2,000") is only in the note.
+- **Layout.** When a dataset with many neighbours would give one very wide line, the part is laid out in rows around the centre. Graphs of up to 150 datasets keep their layout.
+- **Moving.** Search for a dataset, field or metric (at least 2 characters) to draw what is around it; a field also opens in the inspector. When there are more matches, the list ends with "Only the first matches are listed. Type more to narrow them." "Centre on the selection" in the toolbar, or a related dataset that is not drawn, moves the centre. These take the place of dataset search and focus.
+- **Details on demand.** A dataset's fields and YAML are loaded when it is opened. With Show Fields, fields are listed for the datasets you have opened. Joins of datasets not opened yet show the relationship name, not the columns. A very large dataset is marked as only partly loaded.
+- **Download PNG** saves the part that is drawn.
+
+<table>
+<tr><td align="center"><b>More than 150 datasets, light</b><br><img src="ux/screenshots/web-ontology-physical-large-desktop-light.png" width="420" alt="Physical view of a large ontology, desktop, light"></td><td align="center"><b>More than 150 datasets, dark</b><br><img src="ux/screenshots/web-ontology-physical-large-desktop-dark.png" width="420" alt="Physical view of a large ontology, desktop, dark"></td></tr>
+<tr><td align="center"><b>Search, light</b><br><img src="ux/screenshots/web-ontology-physical-large-search-desktop-light.png" width="420" alt="Search in the Physical view, desktop, light"></td><td align="center"><b>Search, dark</b><br><img src="ux/screenshots/web-ontology-physical-large-search-desktop-dark.png" width="420" alt="Search in the Physical view, desktop, dark"></td></tr>
+<tr><td align="center"><b>One dataset, light</b><br><img src="ux/screenshots/web-ontology-physical-large-dataset-desktop-light.png" width="420" alt="Dataset inspector on a large ontology, desktop, light"></td><td align="center"><b>One dataset, dark</b><br><img src="ux/screenshots/web-ontology-physical-large-dataset-desktop-dark.png" width="420" alt="Dataset inspector on a large ontology, desktop, dark"></td></tr>
+<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-physical-large-phone-light.png" width="200" alt="Physical view of a large ontology, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-physical-large-phone-dark.png" width="200" alt="Physical view of a large ontology, phone, dark"></td></tr>
+</table>
 
 ### 4.5 Scale: start at the domains
 
@@ -304,7 +321,7 @@ The document is checked as it is typed. A mistake is marked on its line with a p
 
 **Built (#467).** The last button of the graph toolbar, "Full screen (F)", shows only the canvas and its tools: no top bar, navigation, page header or tabs. F toggles it on the Graph tab when focus is not in a text field. Design intent: [ontology-fullscreen mocks](ux/mocks/ontology-fullscreen/README.md); screenshots `web-ontology-fullscreen-*` in `docs/ux/screenshots/`.
 
-- **Layout.** One floating toolbar on top: ontology name, Domains / Explore / Browse, search, Business / Mapping / Physical, the view's own tools ("Show every concept", "Centre here"; in the overview, Show, Arrange and "Auto arrange"; Physical keeps dataset search, focus and join labels), a "More" menu and "Exit full screen (Esc)". Zoom, fit and re-arrange sit at the bottom right; the legend at the bottom left folds to one line. The depth switch, the domain chip and "Show more" stay just under the toolbar.
+- **Layout.** One floating toolbar on top: ontology name, Domains / Explore / Browse, search, Business / Mapping / Physical, the view's own tools ("Show every concept", "Centre here"; in the overview, Show, Arrange and "Auto arrange"; Physical keeps dataset search, focus and join labels; above 150 datasets, its search and "Centre on the selection" replace the first two), a "More" menu and "Exit full screen (Esc)". Zoom, fit and re-arrange sit at the bottom right; the legend at the bottom left folds to one line. The depth switch, the domain chip and "Show more" stay just under the toolbar.
 - **Drawer and search.** The concept drawer covers the right edge from top to bottom and the floating tools move clear of it. Search results open as a popover under the toolbar instead of a side panel.
 - **State.** Full screen is not in the URL and the panel never remounts: switching view, entry or concept keeps it, and leaving returns to the same view, concept and query.
 - **Esc.** Where the browser supports Keyboard Lock, Escape is locked: a tap closes a popup and holding it (600 ms) leaves. Elsewhere the browser's Esc leaves and the page follows `fullscreenchange`. Where there is no Fullscreen API (iPhone Safari), the mode hides the app shell only and Esc leaves.
