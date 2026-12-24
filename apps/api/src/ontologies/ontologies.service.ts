@@ -7,6 +7,7 @@ import {
   Optional,
   type OnApplicationBootstrap,
 } from '@nestjs/common';
+import { HttpAdapterHost } from '@nestjs/core';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma/prisma.service';
 import { NeoOntologyService } from './neo-ontology.service';
@@ -27,6 +28,8 @@ import { UpdateOntologyDto } from './dto/update-ontology.dto';
 import { exportGraphToTurtle } from './utils/rdf-exporter.util';
 import { hashSemanticModel } from '../semantic-models/utils/semantic-model-hash';
 import { BusinessProjectionService } from './business/business-projection.service';
+import { toBuildView } from './build/build-steps';
+import { OntologyBuildService } from './build/ontology-build.service';
 
 /** Error message of an ontology whose creation was cut short by an API restart (#535). */
 export const CREATION_INTERRUPTED_MESSAGE =
@@ -41,13 +44,15 @@ export const ONTOLOGY_BUILDING_MESSAGE =
 
 /**
  * What the list, get and availability routes load with an ontology: its
- * semantic model's name and status, and the benchmark suite install that owns
- * it (BM.29, #300), as its gold ontology or its generated variant.
+ * semantic model's name and status, the benchmark suite install that owns
+ * it (BM.29, #300), as its gold ontology or its generated variant, and its
+ * latest build (OB.4, #694).
  */
 const ONTOLOGY_VIEW_INCLUDE = {
   semanticModel: { select: { name: true, status: true } },
   benchmarkSuiteInstalls: { select: { suiteKey: true }, take: 1 },
   benchmarkGeneratedInstalls: { select: { suiteKey: true }, take: 1 },
+  build: { select: { kind: true, status: true, steps: true, report: true, startedAt: true, finishedAt: true } },
 } as const;
 
 /**
@@ -79,6 +84,8 @@ export class OntologiesService implements OnApplicationBootstrap {
     @Optional() private readonly businessSeedService?: BusinessSeedService,
     @Optional() private readonly businessProjection?: BusinessProjectionService,
     @Optional() private readonly events?: EventEmitter2,
+    @Optional() private readonly builds?: OntologyBuildService,
+    @Optional() private readonly host?: HttpAdapterHost,
   ) {}
 
   /**
@@ -86,8 +93,19 @@ export class OntologiesService implements OnApplicationBootstrap {
    * ontology still `creating` when the API starts was cut short by a restart:
    * nothing will finish it. Mark it failed so the person can delete it and
    * create it again. Never throws: a failure here is logged, not fatal.
+   *
+   * The recorded builds come second (OB.4): how one ended depends on the
+   * status its ontology ends with. A maintenance command loads the application
+   * without a server and sweeps nothing: the builds it finds may be running in
+   * the API beside it.
    */
   async onApplicationBootstrap(): Promise<void> {
+    if (this.host && !this.host.httpAdapter) return;
+    await this.sweepInterruptedCreations();
+    await this.builds?.sweepInterrupted(this.runningBuilds);
+  }
+
+  private async sweepInterruptedCreations(): Promise<void> {
     try {
       const rows =
         (await this.prisma.ontology.findMany({
@@ -669,6 +687,7 @@ export class OntologiesService implements OnApplicationBootstrap {
       nodeCount: ontology.nodeCount,
       relationshipCount: ontology.relationshipCount,
       errorMessage: ontology.errorMessage,
+      build: toBuildView(ontology.build),
       createdByUserId: ontology.createdByUserId,
       createdAt: ontology.createdAt,
       updatedAt: ontology.updatedAt,

@@ -27,6 +27,7 @@ import { PERMISSIONS } from '../common/constants/roles.constants';
 import { CreateOntologyDto } from './dto/create-ontology.dto';
 import { OntologyQueryDto } from './dto/ontology-query.dto';
 import { UpdateOntologyDto } from './dto/update-ontology.dto';
+import { OntologyListResponseDto, OntologyResponseDto } from './dto/ontology-response.dto';
 import { ValueIndexService } from './value-index/value-index.service';
 
 @ApiTags('Ontologies')
@@ -52,7 +53,7 @@ export class OntologiesController {
   })
   @ApiQuery({ name: 'sortBy', required: false, enum: ['name', 'status', 'createdAt', 'updatedAt'] })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'] })
-  @ApiResponse({ status: 200, description: 'Paginated list of ontologies' })
+  @ApiResponse({ status: 200, description: 'Paginated list of ontologies, each with its latest build', type: OntologyListResponseDto })
   async list(@Query() query: OntologyQueryDto) {
     return this.service.list(query);
   }
@@ -61,7 +62,7 @@ export class OntologiesController {
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({ summary: 'Get ontology by ID' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Ontology found' })
+  @ApiResponse({ status: 200, description: 'Ontology found, with its latest build', type: OntologyResponseDto })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   async getById(@Param('id', ParseUUIDPipe) id: string) {
     return this.service.getById(id);

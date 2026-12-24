@@ -464,6 +464,72 @@ describe('OntologiesService.onApplicationBootstrap (#535)', () => {
   });
 });
 
+describe('OntologiesService recorded builds (OB.4, #694)', () => {
+  const steps = [
+    { key: 'load_graph', state: 'done', done: 10501, total: 10501, errorCode: null },
+    { key: 'embed_graph', state: 'running', done: 6400, total: 10500, errorCode: null },
+  ];
+  const build = { kind: 'create', status: 'running', steps, report: null, startedAt: new Date(), finishedAt: null };
+
+  function setup(host?: any) {
+    const prisma: any = {
+      ontology: {
+        findMany: jest.fn().mockResolvedValue([]),
+        findUnique: jest.fn(),
+        count: jest.fn().mockResolvedValue(2),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
+    const builds: any = { sweepInterrupted: jest.fn().mockResolvedValue(undefined) };
+    const none = undefined;
+    const service = new OntologiesService(prisma, {} as any, {} as any, none, none, none, none, none, none, builds, host);
+    return { prisma, builds, service };
+  }
+
+  it('list and get return the build, null without a row; the list reads them in its one query', async () => {
+    const { prisma, service } = setup();
+    prisma.ontology.findMany.mockResolvedValue([{ id: 'a', build }, { id: 'b', build: null }]);
+    const { items } = await service.list({ page: 1, pageSize: 20, sortBy: 'name', sortOrder: 'asc' } as any);
+    expect(items[0].build).toMatchObject({ kind: 'create', percent: 27, stepIndex: 2, stepCount: 5, report: null });
+    expect(items[1].build).toBeNull();
+    expect(prisma.ontology.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.ontology.findMany.mock.calls[0][0].include.build).toBeDefined();
+
+    prisma.ontology.findUnique.mockResolvedValue({ id: 'a', build });
+    expect((await service.getById('a')).build).toMatchObject({ status: 'running', percent: 27 });
+  });
+
+  it('sweeps the builds after the ontologies, also when no ontology was creating or that sweep failed', async () => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { prisma, builds, service } = setup();
+    await service.onApplicationBootstrap();
+    expect(builds.sweepInterrupted).toHaveBeenCalledTimes(1);
+
+    prisma.ontology.findMany.mockResolvedValue([{ id: 'a' }]);
+    await service.onApplicationBootstrap();
+    expect(builds.sweepInterrupted.mock.invocationCallOrder[1]).toBeGreaterThan(
+      prisma.ontology.updateMany.mock.invocationCallOrder[0],
+    );
+
+    prisma.ontology.findMany.mockRejectedValue(new Error('down'));
+    await service.onApplicationBootstrap();
+    expect(builds.sweepInterrupted).toHaveBeenCalledTimes(3);
+    jest.restoreAllMocks();
+  });
+
+  it('sweeps nothing in a maintenance command, which has no HTTP adapter', async () => {
+    const command = setup({ httpAdapter: undefined });
+    await command.service.onApplicationBootstrap();
+    expect(command.prisma.ontology.findMany).not.toHaveBeenCalled();
+    expect(command.builds.sweepInterrupted).not.toHaveBeenCalled();
+
+    const api = setup({ httpAdapter: {} });
+    await api.service.onApplicationBootstrap();
+    expect(api.builds.sweepInterrupted).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('OntologiesService.delete while the graph is being built (#535)', () => {
   const ontologyId = 'ont-1';
 
