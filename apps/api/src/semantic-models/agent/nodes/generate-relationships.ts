@@ -1,4 +1,4 @@
-import { TableKeys, statedSourceKey } from '../../sources/dataset-source';
+import { TableKeys, isQueryDataset, statedSourceKey } from '../../sources/dataset-source';
 import { candidateEnds } from '../types/relationship-candidate';
 import { z } from 'zod';
 import { AgentStateType } from '../state';
@@ -75,7 +75,8 @@ export function createGenerateRelationshipsNode(
     };
     const datasetSummaries = state.datasets.map(ds => ({
       name: ds.name,
-      source: ds.source,
+      // A query dataset is named as a query: its text never enters a prompt (#673)
+      source: isQueryDataset(ds) ? 'a query' : ds.source,
       ...connectionOf(ds),
       primaryKey: ds.primary_key || [],
       columns: (ds.fields || []).map(f => f.name),

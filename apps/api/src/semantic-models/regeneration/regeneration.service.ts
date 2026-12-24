@@ -1,6 +1,8 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
+import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { SemanticModelsService } from '../semantic-models.service';
 import { definitionOf } from '../elements/element-document';
@@ -18,10 +20,10 @@ import {
   tableNameKey,
 } from './regeneration-types';
 import { readModelDrift } from './source-drift';
-import { SourceRef, TableKeys, datasetTable, sourceOfDataset } from '../sources/dataset-source';
+import { SourceRef, TableKeys, datasetTable, isQueryDataset, sourceOfDataset } from '../sources/dataset-source';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead, toModelSources } from '../sources/source-rows';
 import { unknownSource } from '../sources/source-choice';
-import { runTableName, sourceOfPair } from '../sources/run-sources';
+import { queryTableName, runTableName, sourceOfPair } from '../sources/run-sources';
 import {
   TableReference,
   assertSelectionSize,
@@ -78,7 +80,14 @@ export class SemanticModelRegenerationService {
     private readonly discovery: DiscoveryService,
     private readonly semanticModels: SemanticModelsService,
     private readonly generationContext: GenerationContextService,
+    @Optional() private readonly systemSettings?: SystemSettingsService,
   ) {}
+
+  /** `semanticModel.queryDatasets`: the time limit of a read of a stored query. Reading one needs no switch. */
+  private async queryDatasetLimits() {
+    const settings = await this.systemSettings?.getSettings();
+    return resolveSemanticModelSettings(settings?.semanticModel).queryDatasets;
+  }
 
   /** `POST /api/semantic-models/:id/runs`: a pending run bound to the model. */
   async createRun(modelId: string, body: CreateRegenerationRunBody, userId: string, expectedVersion?: number) {
@@ -117,7 +126,7 @@ export class SemanticModelRegenerationService {
     }
 
     const sources: SourceRef[] = sourcesToRead(model);
-    const { datasets, selection } = await this.resolveScope(modelId, model.model, body, sources);
+    const { datasets, selection, queryDatasets } = await this.resolveScope(modelId, model.model, body, sources);
     assertSelectionSize(selection);
     const added = sourcesOfSelection(selection).filter((pair) => !sourceOfPair(pair, sources));
     if (added.length > 0) await this.semanticModels.assertNewSources(added.map((s) => s.connectionId));
@@ -136,14 +145,24 @@ export class SemanticModelRegenerationService {
       kind: 'regeneration',
       scope: body.scope,
       datasets,
-      tables: selection.map(runTableName),
+      // A query dataset is no table of the run's selection: it is named `(query).<dataset>`
+      tables: [...selection.map(runTableName), ...queryDatasets.map(queryTableName)],
+      ...(queryDatasets.length > 0 ? { queryDatasets } : {}),
       includeMetrics: body.includeMetrics ?? false,
       baseModelVersion,
     };
+    // A run of query datasets only reads no table: it is on the connection of the first of them
+    const first = definitionOf(model.model)!.datasets?.find((d: unknown) => isObj(d) && d.name === queryDatasets[0]);
+    const querySource = sourceOfDataset(first, sources) ?? sources[0];
+    const columns =
+      selection.length > 0
+        ? runSelectionColumns(selection)
+        : { connectionId: querySource.connectionId, databaseName: querySource.databaseName ?? '', selectedSchemas: [], selectedTables: [], selection: [] };
     const run = await this.prisma.semanticModelRun.create({
       data: {
         semanticModelId: modelId,
-        ...runSelectionColumns(selection),
+        ...columns,
+        selectedTables: plan.tables,
         name: model.name,
         instructions,
         status: 'pending',
@@ -162,6 +181,7 @@ export class SemanticModelRegenerationService {
           scope: plan.scope,
           datasets: plan.datasets.length,
           tables: plan.tables.length,
+          ...(queryDatasets.length > 0 ? { queryDatasets: queryDatasets.length } : {}),
           ...(added.length > 0 ? { sourcesAdded: added.map(({ connectionId, databaseName }) => ({ connectionId, databaseName })) } : {}),
           includeMetrics: plan.includeMetrics,
           baseModelVersion: plan.baseModelVersion,
@@ -183,7 +203,7 @@ export class SemanticModelRegenerationService {
     doc: unknown,
     body: CreateRegenerationRunBody,
     sources: readonly SourceRef[],
-  ): Promise<{ datasets: string[]; selection: TableReference[] }> {
+  ): Promise<{ datasets: string[]; selection: TableReference[]; queryDatasets: string[] }> {
     const def = definitionOf(doc)!;
     const modelDatasets: Obj[] = (Array.isArray(def.datasets) ? def.datasets : []).filter(isObj);
     if (body.scope === 'datasets') {
@@ -194,8 +214,14 @@ export class SemanticModelRegenerationService {
       }
       const selection: TableReference[] = [];
       const noSource: string[] = [];
+      // A query dataset is described again from the profile of its query, which the run never rewrites (#673)
+      const queryDatasets: string[] = [];
       for (const n of names) {
         const dataset = modelDatasets.find((d) => d.name === n);
+        if (isQueryDataset(dataset, sources)) {
+          queryDatasets.push(n);
+          continue;
+        }
         const table = datasetTable(dataset, sources);
         const source = sourceOfDataset(dataset, sources);
         if (table && source) selection.push(tableIn(source, table.schema, table.table, table.database));
@@ -208,7 +234,7 @@ export class SemanticModelRegenerationService {
           details: { keys: noSource },
         });
       }
-      return { datasets: names, selection: normalizeSelection(selection) };
+      return { datasets: names, selection: normalizeSelection(selection), queryDatasets };
     }
 
     const asked = (body.tables ?? []).map((t) => ({ name: tableNameOf(t), at: this.locate(t, sources) }));
@@ -217,10 +243,23 @@ export class SemanticModelRegenerationService {
       if (outstanding.length === 0) {
         throw new ConflictException({ code: 'NO_FAILED_TABLES', message: 'The model has no failed table to retry' });
       }
-      const failed = outstanding.map((f) => ({ name: tableNameKey(f.table), at: locateFailed(f, sources) }));
-      if (!body.tables) return { datasets: [], selection: normalizeSelection(failed.map((f) => f.at)) };
+      // A failed query dataset is still in the model: it is tried again by its name
+      const failedQueries = outstanding.filter((f) => f.sourceKind === 'query' && f.dataset);
+      const failed = outstanding
+        .filter((f) => f.sourceKind !== 'query')
+        .map((f) => ({ name: tableNameKey(f.table), at: locateFailed(f, sources) }));
+      if (!body.tables) {
+        const queryDatasets = failedQueries.map((f) => f.dataset!);
+        return { datasets: queryDatasets, selection: normalizeSelection(failed.map((f) => f.at)), queryDatasets };
+      }
       const notFailed: string[] = [];
+      const queryDatasets: string[] = [];
       const selection = body.tables.flatMap((t, i) => {
+        const query = failedQueries.find((f) => tableNameKey(f.table) === tableNameKey(asked[i].name));
+        if (query) {
+          if (!queryDatasets.includes(query.dataset!)) queryDatasets.push(query.dataset!);
+          return [];
+        }
         const same = failed.filter((f) => f.name === tableNameKey(asked[i].name));
         const there = same.filter((f) => sameReference(f.at, asked[i].at));
         // A plain name is of the first source; when it did not fail there, wherever a table of that name did
@@ -231,9 +270,10 @@ export class SemanticModelRegenerationService {
       if (notFailed.length > 0) {
         throw new BadRequestException({ code: 'NOT_FAILED_TABLES', message: 'These tables are not failed tables of the model', details: { keys: notFailed } });
       }
-      return { datasets: [], selection: normalizeSelection(selection) };
+      return { datasets: queryDatasets, selection: normalizeSelection(selection), queryDatasets };
     }
 
+    // A table that only a query reads is not in the model: `TableKeys` holds the tables of table datasets
     const keys = new TableKeys(modelDatasets, sources);
     const present = new Set(modelDatasets.map((d) => keys.ofDataset(d)).filter(Boolean));
     const already = asked.filter(({ name, at }) => {
@@ -248,7 +288,7 @@ export class SemanticModelRegenerationService {
         details: { keys: already.map((t) => t.name) },
       });
     }
-    return { datasets: [], selection: normalizeSelection(asked.map((t) => t.at)) };
+    return { datasets: [], selection: normalizeSelection(asked.map((t) => t.at)), queryDatasets: [] };
   }
 
   /** Where a table of the request is; 400 `UNKNOWN_SOURCE` for a key the model does not have. */
@@ -273,7 +313,7 @@ export class SemanticModelRegenerationService {
     const runs = await this.prisma.semanticModelRun.findMany({
       where: { semanticModelId: modelId, status: 'completed' },
       orderBy: { createdAt: 'desc' },
-      select: { id: true, report: true },
+      select: { id: true, report: true, plan: true },
       take: 50,
     });
     return outstandingFailedTables(doc, runs, sources);
@@ -329,6 +369,13 @@ export class SemanticModelRegenerationService {
     const failed = await this.failedTables(modelId, model.model, sources);
     const drift = await readModelDrift(this.discovery, model.model, sources, runs.flatMap(schemasOfRun), failed, {
       onReadFailed: (errorName, reason) => this.logger.warn(`Drift catalog read failed (${errorName}, ${reason})`),
+      // A query dataset is read through its query, with zero rows, in a read-only session (#673)
+      queryDatasets: {
+        discovery: this.discovery,
+        sources,
+        statementTimeoutMs: (await this.queryDatasetLimits()).testTimeoutSeconds * 1000,
+        onReadFailed: (errorName, reason) => this.logger.warn(`Drift read of a query dataset failed (${errorName}, ${reason})`),
+      },
     });
     this.logger.log(`Drift of model ${modelId}: ${drift.status} ${JSON.stringify(drift.counts)}`);
     return {

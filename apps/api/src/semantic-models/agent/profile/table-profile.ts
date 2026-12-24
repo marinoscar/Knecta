@@ -93,6 +93,13 @@ export interface TableProfile extends SourceScope {
   /** Columns found unique on the sample that are not the primary key (filled into `unique_keys`). */
   uniqueKeyCandidates: string[];
   warehouseQueries: number;
+  /**
+   * Set when this is the profile of a query dataset (#673): the name of the
+   * dataset. `table` is then `(query).<dataset>`, which is no table.
+   */
+  queryDataset?: string;
+  /** `schema.table` of the tables the query reads: what a prompt may say of it, never the query. */
+  queryReads?: string[];
 }
 
 /** Evidence of a column without any warehouse value (no samples, no min/max). */
