@@ -33,6 +33,31 @@ function parse(text: string, format: InterchangeFormat): unknown {
   }
 }
 
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** A dataset of the document: under `semantic_model[0]` in 0.1.1, at the root in 0.3 (#768). */
+function documentDataset(document: unknown, name: string): Obj | null {
+  if (!isObj(document) || document.semantic_model !== undefined) return findDataset(document, name);
+  const datasets = Array.isArray(document.datasets) ? document.datasets : [];
+  return datasets.filter(isObj).find((d) => d.name === name) ?? null;
+}
+
+/** The source key a dataset states: Knecta's 0.1.1 extension, or its 0.3 one, whose data is an object. */
+function statedKey(dataset: Obj | null): string | null {
+  const entries = Array.isArray(dataset?.nonportable_extensions) ? dataset.nonportable_extensions.filter(isObj) : [];
+  const knecta = entries.find((e) => typeof e.vendor_name === 'string' && e.vendor_name.toUpperCase() === 'KNECTA');
+  const key = isObj(knecta?.data) ? knecta.data.source_key : knectaValue(dataset, 'source_key');
+  return typeof key === 'string' && key.trim() ? key.trim() : null;
+}
+
+/** The database a dataset's source names: the first of three names, as text or as a 0.3 `identifier`. */
+function statedDatabase(dataset: Obj | null, source: string): string | null {
+  const own = dataset?.source;
+  const names = isObj(own) && Array.isArray(own.identifier) ? own.identifier : sourceNames(source);
+  return names?.length === 3 && typeof names[0] === 'string' && names[0].trim() ? names[0].trim() : null;
+}
+
 /** The sources to ask about, from the error of a dry run; null for any other error. */
 export function unmappedSources(err: unknown, text: string, format: InterchangeFormat): UnmappedSources | null {
   if (!(err instanceof ApiError) || err.code !== 'IMPORT_SOURCE_UNMAPPED') return null;
@@ -41,15 +66,14 @@ export function unmappedSources(err: unknown, text: string, format: InterchangeF
   const sources = new Map<string, DocumentSource>();
   const nameless: string[] = [];
   for (const { dataset, source } of unmapped) {
-    const stated = knectaValue(findDataset(document, dataset), 'source_key');
-    const names = sourceNames(source);
-    const name = typeof stated === 'string' && stated.trim() ? stated.trim() : names?.length === 3 ? names[0] : null;
+    const own = documentDataset(document, dataset);
+    const name = statedKey(own) ?? statedDatabase(own, source);
     if (!name) nameless.push(dataset);
     else {
       const id = name.toLowerCase();
-      const own = sources.get(id) ?? { name, datasets: [] };
-      own.datasets.push(dataset);
-      sources.set(id, own);
+      const asked = sources.get(id) ?? { name, datasets: [] };
+      asked.datasets.push(dataset);
+      sources.set(id, asked);
     }
   }
   return { sources: [...sources.values()], nameless };

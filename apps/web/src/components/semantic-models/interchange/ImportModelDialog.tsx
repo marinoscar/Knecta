@@ -1,6 +1,6 @@
 /**
  * "Import" of the semantic model page (SMQ.15, #323): bring in an Ossie
- * 0.1.1 document, safely.
+ * 0.1.1 document, or one of the 0.3 development version (#768), safely.
  *
  * The user chooses a file (or drops one, or pastes the text), its format and
  * a mode. "Dry run" sends it with `dryRun: true`: nothing is saved, and the
@@ -14,6 +14,9 @@
  * #647: when the document names a database or source key the model does not
  * have, the dialog asks which connection of the model each one is. The
  * answers go with the next dry run and with the apply of the same document.
+ *
+ * #768: the dry run of a 0.3 document says which version was read, that the
+ * model is stored as 0.1.1, and what of the document will be left out.
  */
 import { useState, type ChangeEvent, type DragEvent } from 'react';
 import {
@@ -21,7 +24,6 @@ import {
   AlertTitle,
   Box,
   Button,
-  Chip,
   CircularProgress,
   Dialog,
   DialogActions,
@@ -62,6 +64,8 @@ import type { SemanticModelSource } from '../../../types';
 import { severalSources } from '../modelSources';
 import { ImportSourceStep } from './ImportSourceStep';
 import { datasetsPerSource, mergeSources, sourceCheckLines, unmappedSources, type UnmappedSources } from './importSources';
+import { KeyList } from './KeyList';
+import { Ossie03Notice } from './Ossie03Notice';
 import { ProblemList } from './ProblemList';
 
 export interface ImportModelDialogProps {
@@ -88,8 +92,6 @@ const KIND_LABEL: Record<ElementKind, string> = {
   metric: 'Metrics',
 };
 
-const MAX_KEYS = 50;
-
 function readText(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -107,20 +109,11 @@ function plural(n: number, word: string): string {
   return `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
 }
 
-function KeyList({ title, keys, color }: { title: string; keys: string[]; color: 'success' | 'info' | 'error' }) {
-  if (keys.length === 0) return null;
+function DiffTitle({ word, n }: { word: string; n: number }) {
   return (
-    <Box sx={{ mt: 1 }}>
-      <Typography variant="caption" color="text.secondary" component="p">
-        {`${title} · ${keys.length.toLocaleString('en-US')}`}
-      </Typography>
-      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.5 }}>
-        {keys.slice(0, MAX_KEYS).map((k) => (
-          <Chip key={k} label={k} size="small" color={color} variant="outlined" sx={{ maxWidth: '100%' }} />
-        ))}
-        {keys.length > MAX_KEYS && <Chip size="small" label={`and ${(keys.length - MAX_KEYS).toLocaleString('en-US')} more`} />}
-      </Box>
-    </Box>
+    <Typography variant="caption" color="text.secondary" component="p">
+      {`${word} · ${n.toLocaleString('en-US')}`}
+    </Typography>
   );
 }
 
@@ -156,9 +149,9 @@ function DiffSummary({ result }: { result: ImportResult }) {
           <Typography variant="subtitle2" component="h4">
             {KIND_LABEL[k]}
           </Typography>
-          <KeyList title="Added" keys={diff[k].added} color="success" />
-          <KeyList title="Changed" keys={diff[k].changed} color="info" />
-          <KeyList title="Removed" keys={diff[k].removed} color="error" />
+          <KeyList title={<DiffTitle word="Added" n={diff[k].added.length} />} keys={diff[k].added} color="success" />
+          <KeyList title={<DiffTitle word="Changed" n={diff[k].changed.length} />} keys={diff[k].changed} color="info" />
+          <KeyList title={<DiffTitle word="Removed" n={diff[k].removed.length} />} keys={diff[k].removed} color="error" />
         </Box>
       ))}
     </Box>
@@ -308,7 +301,7 @@ export function ImportModelDialog({ open, modelId, modelVersion, sources: modelS
       <DialogTitle id="import-model-title">Import an Ossie document</DialogTitle>
       <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         <Typography variant="body2" color="text.secondary">
-          An Ossie 0.1.1 semantic model, as YAML or JSON. A dry run shows what would change; nothing is saved until you apply it. Imported
+          An Ossie 0.1.1 or 0.3 (development version) semantic model, as YAML or JSON. A dry run shows what would change; nothing is saved until you apply it. Imported
           elements need review again.
         </Typography>
 
@@ -464,6 +457,7 @@ export function ImportModelDialog({ open, modelId, modelVersion, sources: modelS
                 {preview.modelChanged ? '; model properties change too.' : '.'}
               </Alert>
             )}
+            <Ossie03Notice specVersion={preview.specVersion} lossy={preview.lossy} when="import" />
             {perSource.length > 0 && (
               <Box component="section" aria-label="Datasets per connection">
                 <Typography variant="subtitle2" component="h4">
