@@ -304,6 +304,25 @@ describe('exportToOssie03 (SMQ.17)', () => {
     });
   });
 
+  describe('metric label → display_name (#765)', () => {
+    it.each<[string, Record<string, unknown>, unknown]>([
+      ['only the label', { label: 'Total revenue' }, undefined],
+      ['other values too', { label: 'Total revenue', unit: 'EUR' }, [{ vendor_name: 'KNECTA', data: { unit: 'EUR' } }]],
+    ])('a metric with %s: display_name, and no label in the extension', (_name, values, extensions) => {
+      const r = exported((def) => {
+        def.metrics[0].custom_extensions = [knecta(values)];
+      });
+      const metric = (r.document.metrics as any[])[0];
+      expect(metric.display_name).toBe('Total revenue');
+      expect(metric.nonportable_extensions).toEqual(extensions);
+      expect(validateOssie03Document(r.document).problems).toEqual([]);
+    });
+
+    it('a metric without a label has no display_name', () => {
+      expect((exported().document.metrics as any[])[0]).not.toHaveProperty('display_name');
+    });
+  });
+
   describe('Knecta default_aggregation → extended_metadata.default_aggregation', () => {
     it('a known aggregation is carried', () => {
       const r = exported((def) => {
