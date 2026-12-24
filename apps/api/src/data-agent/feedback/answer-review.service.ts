@@ -22,6 +22,8 @@ import {
   datasetNamesOf,
 } from './answer-review.types';
 import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../../semantic-models/sources/source-rows';
+import { QueryDatasets } from '../../semantic-models/sources/dataset-statement';
+import { withQueryDatasets } from '../../semantic-models/sources/dataset-statement-discovery';
 
 /** Longest check message returned to the reviewer. */
 const MAX_MESSAGE_LENGTH = 1000;
@@ -257,7 +259,10 @@ export class AnswerReviewService {
     if (decision.status === 'cross_source') return problem('SQL_CROSS_SOURCE', sourceRefusal(decision).message);
     if (decision.status !== 'source') return { dryRun: false };
     try {
-      const { data } = await this.discoveryService.validateQuery(decision.source.connectionId, sql, decision.database);
+      // SQL that names a query dataset is dry-run with the checked query of the dataset in front (#674)
+      // Through the one boundary that sends such a statement: a refusal and a database error come back with names and codes only
+      const discoveryService = withQueryDatasets(this.discoveryService, new QueryDatasets(ontology.model, ontology.sources));
+      const { data } = await discoveryService.validateQuery(decision.source.connectionId, sql, decision.database);
       return data.ok ? { dryRun: data.skipped !== true } : problem('SQL_CHECK_FAILED', data.error);
     } catch (error) {
       return problem(isReadOnlyViolation(error) ? 'SQL_NOT_READ_ONLY' : 'SQL_CHECK_FAILED', error);

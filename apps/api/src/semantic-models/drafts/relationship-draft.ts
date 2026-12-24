@@ -10,8 +10,9 @@ import { relationshipName } from '../agent/relationships/relationship-proposals'
 import { definitionOf } from '../elements/element-document';
 import { sourceColumnOf } from '../elements/source-columns';
 import { buildDatasetFacts, datasetsOf, fieldsOf, profileFromEvidence } from '../suggestions/suggestion-input';
-import { sourceOfDataset, type SourceRef } from '../sources/dataset-source';
-import { promptConnection, type RunSource } from '../sources/run-sources';
+import { datasetPlaceKey } from '../sources/dataset-relation';
+import type { SourceRef } from '../sources/dataset-source';
+import { promptConnectionOfDataset, type RunSource } from '../sources/run-sources';
 import { fieldType } from './dataset-draft';
 import { clone, fitDatasets, freeName, isObj, norm, resolveDataset, setRelationshipDescription, text } from './draft-document';
 import {
@@ -92,7 +93,7 @@ export function relationshipPromptDatasets(
       const uniqueKeys: string[][] = Array.isArray(d.unique_keys) ? d.unique_keys.filter((k: unknown) => Array.isArray(k)) : [];
       return {
         name: d.name,
-        connection: promptConnection(sourceOfDataset(d, sources)?.key, sources),
+        connection: promptConnectionOfDataset(d, sources),
         label: facts.label,
         description: facts.description,
         primaryKey: facts.primaryKey,
@@ -232,8 +233,9 @@ export function finalizeRelationshipDrafts(candidate: unknown, ctx: Relationship
         check_status: undefined,
       });
     }
-    const [fromSource, toSource] = [from, to].map((d) => sourceOfDataset(d, ctx.sources ?? []));
-    const isCrossSource = !!fromSource && !!toSource && fromSource.key !== toSource.key;
+    // Where each end is read: its source, or DuckDB for a dataset whose query reads several (#676)
+    const [fromPlace, toPlace] = [from, to].map((d) => datasetPlaceKey(d, ctx.sources ?? []));
+    const isCrossSource = !!fromPlace && !!toPlace && fromPlace !== toPlace;
     if (isCrossSource || knectaValue(fragment, 'cross_source') !== undefined) {
       setKnectaValues(fragment, { cross_source: isCrossSource || undefined });
     }

@@ -8,6 +8,8 @@ const ENGINES: Record<string, string> = {
   // Data lakes are queried with DuckDB
   s3: 'DuckDB',
   azure_blob: 'DuckDB',
+  // Where a statement over datasets of several connections runs (#676); no connection has this type
+  duckdb: 'DuckDB',
 };
 
 export function warehouseEngineName(databaseType: string | null | undefined): string | null {

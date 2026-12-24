@@ -604,7 +604,7 @@ The Data Agent and the semantic model agent send SQL written by an LLM. The LLM 
 - it is exactly one statement (a trailing `;` is ignored; `;` inside literals and comments does not count);
 - it starts with `SELECT` or `WITH` (optionally inside parentheses), or with a read-only discovery statement where the dialect supports it: `EXPLAIN`/`SHOW` on PostgreSQL; `EXPLAIN`/`SHOW`/`DESCRIBE` on Snowflake; `FROM`-first, `DESCRIBE`, `SHOW`, `SUMMARIZE` on DuckDB;
 - no write keyword appears outside literals and comments (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `UPSERT`, `REPLACE`, `DROP`, `CREATE`, `ALTER`, `TRUNCATE`, `RENAME`, `UNDROP`, `GRANT`, `REVOKE`, `COPY`, `CALL`, `EXEC`, `EXECUTE`, `PUT`, `UNLOAD`, `INSTALL`, `ATTACH`, `DETACH`, `PRAGMA`, `VACUUM`, `REINDEX`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `INTO`). A word followed by `(` is a function call (`REPLACE(name, 'a', 'b')` is allowed) and a word after `.` is a qualified column (`t.update` is allowed). `'DELETE'` in a literal and `updated_at` as a column are allowed;
-- it has no locking read (`FOR UPDATE`, `FOR SHARE`, `FOR NO KEY UPDATE`, `FOR KEY SHARE`) and calls none of a short list of functions with side effects outside the data (`pg_terminate_backend`, `pg_read_file`, `lo_import`, `dblink`, `set_config`, `SYSTEM$CANCEL*`, `SYSTEM$ABORT*`, `LOAD_FILE`, `SLEEP`, `BENCHMARK`, and similar);
+- it has no locking read (`FOR UPDATE`, `FOR SHARE`, `FOR NO KEY UPDATE`, `FOR KEY SHARE`) and calls none of a short list of functions with side effects outside the data (`pg_terminate_backend`, `pg_read_file`, `lo_import`, `dblink`, `set_config`, every Snowflake `SYSTEM$` function, `LOAD_FILE`, `SLEEP`, `BENCHMARK`, and similar);
 - a `WITH` statement's main statement is a `SELECT` (data-modifying CTEs are rejected).
 
 Lexical rules that differ between engines (backslash escapes in strings, `#` and `//` comments, dollar quoting, `[bracket]` and backtick identifiers) are fixed by the driver's dialect where they are certain. Where they are not (for example backslash escapes on PostgreSQL depend on `standard_conforming_strings`), the statement is checked under every interpretation and must pass all of them. A nested block comment opener and MySQL executable comments (`/*! ... */`) are always rejected.
@@ -617,9 +617,9 @@ Known false rejections: a bare column named like a write keyword (`update`, `int
 
 | Driver | Engine layer | Statement timeout |
 |---|---|---|
-| PostgreSQL | The session sets `default_transaction_read_only = on`, and each query also runs in `BEGIN TRANSACTION READ ONLY`; the statement is sent over the extended query protocol (as a `DECLARE ... CURSOR FOR <sql>`), which accepts one statement only | `SET statement_timeout = 30000` (30 s), set when the session opens |
-| Snowflake | No read-only session or transaction mode exists. The statement is sent with `MULTI_STATEMENT_COUNT = 1`, so Snowflake refuses a second statement. The connection's role is the boundary: use a read-only role | `ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = 30` |
-| S3 / Azure Blob (DuckDB) | In-memory session (no database file to open read-only). Before agent SQL runs: `disabled_filesystems = 'LocalFileSystem'` (no server files can be read or written), extension auto-install and auto-load off, `lock_configuration = true` (no statement can undo it). The lock is applied once when the session opens and lasts for the session's life, so a pooled session stays locked. A second statement is refused by the validator | None. DuckDB has no statement timeout setting and `Database.interrupt()` did not stop a running query in `duckdb` 1.4.4 when tested. The row cap bounds what is read |
+| PostgreSQL | The session sets `default_transaction_read_only = on`, and each query also runs in `BEGIN TRANSACTION READ ONLY`; the statement is sent over the extended query protocol (as a `DECLARE ... CURSOR FOR <sql>`), which accepts one statement only | `SET statement_timeout = 30000` (30 s), set when the session opens, or the caller's `statementTimeoutMs` (1 s to 1 h). The client gives up 5 seconds later |
+| Snowflake | No read-only session or transaction mode exists. The statement is sent with `MULTI_STATEMENT_COUNT = 1`, so Snowflake refuses a second statement. The connection's role is the boundary: use a read-only role | `ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = 30`, or the caller's `statementTimeoutMs` rounded up to seconds (1 s to 1 h) |
+| S3 / Azure Blob (DuckDB) | In-memory session (no database file to open read-only). Before agent SQL runs: `disabled_filesystems = 'LocalFileSystem'` (no server files can be read or written), extension auto-install and auto-load off, `lock_configuration = true` (no statement can undo it). The lock is applied once when the session opens and lasts for the session's life, so a pooled session stays locked. A second statement is refused by the validator | None by default. DuckDB has no statement timeout setting. With `statementTimeoutMs`, the call fails at the limit and the session closes itself; **the statement is not stopped** ("DuckDB time limit" below). The row cap bounds what is read |
 | MySQL, SQL Server, Databricks | No agent SQL path: these drivers implement only the connection test, and schema discovery (`getDiscoveryDriver`) refuses them. When discovery is added, the driver must call `validateReadOnly` and add: MySQL `START TRANSACTION READ ONLY` and `max_execution_time`; SQL Server no session-level read-only mode (use a read-only login, `db_datareader`), a request timeout; Databricks no read-only session mode (grant `SELECT` only), `SET STATEMENT_TIMEOUT = 30` | n/a |
 
 The validator runs before every pooled execution and every dry run as well: `DiscoveryService` calls it before it takes a session from the pool, and each session method calls it again before sending the statement.
@@ -640,7 +640,7 @@ Why: Snowflake and Databricks offer no read-only session mode, and functions wit
 Every driver with an agent SQL path (`getDiscoveryDriver`: PostgreSQL, Snowflake, S3, Azure Blob) implements, besides `executeReadOnlyQuery`:
 
 - `validateQuery(params, sql): Promise<{ ok: true; skipped?: boolean } | { ok: false; error: string }>`: a **dry run**. The warehouse parses, binds and plans the statement without running it. `error` is the warehouse's message (a bad column, a syntax error). A statement that is not read-only throws `ReadOnlyViolationError` before any connection is opened.
-- `openSession(params): Promise<WarehouseSession>`: a reusable session (`query(sql, maxRows)`, `validate(sql)`, `isAlive()`, `close()`), set up read-only where the engine allows it and with its statement timeout.
+- `openSession(params, options?): Promise<WarehouseSession>`: a reusable session (`query(sql, maxRows)`, `validate(sql)`, `isAlive()`, `close()`), set up read-only where the engine allows it and with its statement timeout.
 - `executeReadOnlyQuery` returns `{ columns, rows, rowCount, truncated }`. `rowCount` is the number of rows returned (at most `maxRows`); `truncated` is true when more rows existed.
 
 | Driver | Dry run | Row cap at the warehouse |
@@ -662,6 +662,23 @@ The statement is never rewritten for the cap, so a query's own `ORDER BY` and `L
 - Pooled sessions hold decrypted credentials in memory only, as a live connection always did. Credentials and SQL are never logged; pool logs carry the connection id and counts.
 
 Settings are environment variables (see `infra/compose/.env.example`), read when the API starts.
+
+### Optional driver capabilities for a dataset query (#669)
+
+Added for the test of a dataset query ([SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#testing-a-dataset-query-669)). All are in `apps/api/src/connections/drivers/driver.interface.ts`. A caller treats an absent one as "cannot tell", never as a pass.
+
+| Capability | What it does | PostgreSQL | Snowflake | S3 / Azure Blob |
+|---|---|---|---|---|
+| `openSession(params, { statementTimeoutMs })` | Time limit of each statement of the session. Absent: the default above | Server and client limit | Session parameter | Client timer; the statement is not stopped |
+| `WarehouseSession.describe(sql)` | `[{ name, dataType, fromTable? }]` from the result metadata. The caller passes a statement that returns no row. Validated read-only first | `format_type` names without modifiers; `fromTable` for a plain column of one table | Statement metadata, `unknown` if none | `DESCRIBE` |
+| `WarehouseSession.readOnlySession` | True when the engine itself refuses a write in the session | True | Absent | Absent |
+| `DiscoveryDriver.canWriteTables(params, database, tables)` | Whether the login may insert, update, delete or truncate any of the tables (catalog query, table-level privileges) | Yes | Absent | Absent |
+
+`DiscoveryService.openReadOnlySession(connectionId, database, options)` opens a session of its own, outside the pool; the caller closes it. `DiscoveryService.canWriteTables` returns null when the driver cannot answer.
+
+**DuckDB time limit**, measured on `duckdb` 1.4.4 (an 8-second statement with a 1-second limit): `Database.interrupt()` and `Database.close()` do not stop a running statement, because the binding queues both behind it, and `Connection.interrupt` does not exist. When the limit fires, the call rejects at the limit, the session closes itself and takes no further statement, and the DuckDB instance is released when the abandoned statement ends. Until its natural end the statement keeps running and keeps its threads and memory (`DUCKDB_THREADS`, `DUCKDB_MEMORY_LIMIT`). Follow-up: ([#686](https://github.com/marinoscar/knecta/issues/686)).
+
+Not verified on a real engine: Snowflake's column types, time limit and error positions; DuckDB's `describe`.
 
 ---
 

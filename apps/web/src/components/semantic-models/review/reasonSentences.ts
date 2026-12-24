@@ -55,6 +55,9 @@ const AGGREGATION_WORD: Record<string, string> = {
   count_distinct: 'distinct count',
 };
 
+/** The reason of a proof or a dry run that was not run because a dataset it needs reads a query. */
+export const QUERY_DATASET_NOT_SUPPORTED_YET = 'QUERY_DATASET_NOT_SUPPORTED_YET';
+
 export const REASON_SENTENCES: Record<string, Sentence> = {
   // Metric checks (SMQ.8)
   parse_error: (p) => (p.detail ? `The expression does not parse (${p.detail}).` : 'The expression does not parse.'),
@@ -105,6 +108,8 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   low_containment: 'Fewer than half of the source values are found in the target.',
   no_decoy_columns: 'The target has no other column of the same type to compare against, and neither a declared key nor the column names support the join.',
   unsupported_engine: 'The proof cannot run on this type of database.',
+  // A relationship proof or a metric dry run that touches a dataset from a query (epic #666): not run, never a pass
+  [QUERY_DATASET_NOT_SUPPORTED_YET]: 'Not checked yet: one of its datasets comes from a query. Knecta cannot prove this yet.',
   // A draft relationship of a dataset that is not stored yet (#624)
   no_table: 'The source of the new dataset does not name a table.',
   SOURCE_NOT_FOUND: 'The table of the new dataset was not found on the data source.',
@@ -131,9 +136,76 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   cross_source_metric: 'Uses tables of several connections, so it cannot be tested.',
   source_unknown: 'The model does not say which of its connections this dataset is in, so it could not be checked.',
   other_source: 'The table is on another connection, so it was not checked.',
+  // A dataset whose source is a query, read by a proof, a dry run, a regeneration or the value index (#673)
+  QUERY_NOT_READ_ONLY: 'Not checked: the stored query is not read-only. Edit the query.',
+  query_not_read_only: 'The stored query is not read-only, so nothing was sent to the database. Edit the query.',
+  query_table_missing: 'The query reads a table that no longer exists.',
+  query_column_missing: 'The query names a column that no longer exists.',
+  query_fails: 'The database refused the query.',
+  query_table_not_in_model: 'The query reads a table outside the connections of the model, so nothing was sent to the database.',
+  query_not_read: 'The query could not be read.',
+  query_not_supported: 'This type of connection runs no dataset query.',
+  multi_source_not_supported: 'The query reads tables of several connections, which Knecta cannot run yet.',
+  source_unresolved: 'The connection of the query is not one of the connections of the model.',
+  engine_not_supported: 'This type of connection runs no dataset query.',
+  not_supported: 'The connection cannot run the query.',
+  connection_unavailable: 'The connection did not answer.',
+  // #676: a proof or a dry run over a dataset whose query reads several connections; nothing ran over a part of the rows or an inexact copy
+  input_too_large: 'A dataset it uses has a query over several connections, and a table that query reads has more rows than Knecta reads. Nothing ran, so it was not checked.',
+  input_type_not_supported:
+    'A dataset it uses has a query over several connections, and a column of a table that query reads has a type or a value that Knecta cannot carry exactly into the join. Nothing was joined, so it was not checked. Leave the column out of the query, or create a view in that database that casts it.',
   // Review
   referenced: 'Other elements of the model use it.',
 };
+
+/** Reasons that read differently for a query than for a table: there is no one table to name. */
+const QUERY_SENTENCES: Record<string, string> = {
+  timeout: 'The database did not answer the query in time.',
+  permission_denied: 'The login of a connection can no longer read a table of the query, or cannot tell whether it exists.',
+  discovery_failed: 'Its tables could not be listed, so it is not known whether one is gone.',
+  source_unknown: 'The model does not say which of its connections the query runs on.',
+  // #676: a query over several connections; nothing is compared over a part of the rows
+  input_too_large: 'A table the query reads has more rows than Knecta reads for a query over several connections.',
+  // Nothing was joined. A cast in the query does not help: the table is read before the query runs
+  input_type_not_supported:
+    'A column of a table the query reads has a type or a value that Knecta cannot carry exactly into the join of a query over several connections. Leave the column out of the query, or create a view in that database that casts it.',
+};
+
+/** Reasons a person settles by changing the query, so "Edit query" is offered beside them. */
+const QUERY_EDIT_REASONS = new Set([
+  'QUERY_NOT_READ_ONLY',
+  'query_not_read_only',
+  'query_table_missing',
+  'query_column_missing',
+  'query_fails',
+  'query_table_not_in_model',
+  'multi_source_not_supported',
+  'source_unresolved',
+  // The column is left out of the query, or the query reads a view that casts it
+  'input_type_not_supported',
+]);
+
+export const queryReasonNeedsEdit = (code: string | null | undefined): boolean => !!code && QUERY_EDIT_REASONS.has(code);
+
+/**
+ * Why a query dataset was not checked (schema changes, #673): what was not
+ * done, then why. Never empty: a dataset that was not compared never reads
+ * as unchanged.
+ */
+export function queryNotCheckedSentence(code: string | null | undefined): string {
+  if (!code) return 'Not checked: the query could not be read.';
+  const known = QUERY_SENTENCES[code] ?? REASON_SENTENCES[code];
+  if (typeof known !== 'string') return `Not checked. Reason: ${words(code).toLowerCase()}.`;
+  if (known.startsWith('Not checked')) return known;
+  // A name keeps its capital
+  return `Not checked: ${known.startsWith('Knecta') ? known : `${known.charAt(0).toLowerCase()}${known.slice(1)}`}`;
+}
+
+/** Why a query dataset could not be generated again, or read: the same reasons without "Not checked". */
+export function queryReasonSentence(code: string | null | undefined): string | null {
+  if (!code) return null;
+  return QUERY_SENTENCES[code] ?? reasonSentence(code);
+}
 
 /** "aggregates_key" → "Aggregates key". */
 function words(code: string): string {

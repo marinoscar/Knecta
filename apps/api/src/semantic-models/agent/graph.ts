@@ -35,6 +35,8 @@ export interface GenerationSettings {
   columnsPerCall: number;
   /** `dataAgent.valueIndex.denyPatterns`: matching columns get no sample values */
   denyPatterns: string[];
+  /** `semanticModel.queryDatasets.testTimeoutSeconds`: time limit of a statement over a query dataset (#673). */
+  queryTimeoutSeconds?: number;
   /** SMQ.7: `semanticModel.proveRelationships.enabled` */
   proveRelationships: boolean;
   /** SMQ.8: `semanticModel.metrics.maxPerModel` */
@@ -211,7 +213,12 @@ export function buildAgentGraph(
   const workflow = new StateGraph(AgentState)
     .addNode('profile_tables', phase('profile_tables', createProfileTablesNode(
       discovery, semanticModelsService, runId, emitProgress,
-      { sampleRows: settings.sampleRows, maxSampleValues: settings.maxSampleValues, denyPatterns: settings.denyPatterns },
+      {
+        sampleRows: settings.sampleRows,
+        maxSampleValues: settings.maxSampleValues,
+        denyPatterns: settings.denyPatterns,
+        queryTimeoutSeconds: settings.queryTimeoutSeconds,
+      },
     ) as NodeFn))
     .addNode('describe_datasets', phase('describe_datasets', (async (state) => {
       // SMC.7: the first model call comes next; a context that does not fit fails the run here

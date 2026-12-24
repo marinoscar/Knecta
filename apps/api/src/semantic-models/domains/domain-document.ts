@@ -13,7 +13,7 @@
  * of the model hash, of the element content or of any prompt.
  */
 import { datasetLabel, readKnectaExtension, setKnectaValues } from '../agent/osi/knecta-extensions';
-import { parseDatasetSource } from '../sources/dataset-source';
+import { datasetTable } from '../sources/dataset-source';
 
 export const DOMAIN_ORIGINS = ['schema', 'ai', 'user'] as const;
 export type DomainOrigin = (typeof DOMAIN_ORIGINS)[number];
@@ -220,7 +220,7 @@ export interface DomainDatasetInfo {
 
 export function domainDatasets(document: unknown): DomainDatasetInfo[] {
   return datasetsOf(definitionOf(document)).map((ds) => {
-    const source = parseDatasetSource(ds);
+    const source = datasetTable(ds);
     return {
       name: ds.name as string,
       label: datasetLabel(ds) ?? null,

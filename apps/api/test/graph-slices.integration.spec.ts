@@ -256,6 +256,41 @@ describe('Graph slice endpoints (Integration)', () => {
     });
   });
 
+  describe('a graph built before #674, whose Dataset nodes hold the query', () => {
+    const MARKER = 'zz_marker_7f3';
+    const QUERY = `SELECT c.id -- ${MARKER}\nFROM sales.customers_raw c WHERE c.note <> '${MARKER}'`;
+    // As the query was written then: the text as `source` and inside the YAML.
+    const legacy = (name: string) =>
+      props(name, { source: QUERY, yaml: `name: ${name}\nsource: ${JSON.stringify(QUERY)}\nfields:\n  - name: id\n` });
+
+    it('GET /graph/datasets/:name gives no query, of the dataset itself', async () => {
+      rows.dataset = [{ id: id(10), props: legacy('orders') }];
+      const get = await viewerGet();
+      const { data } = (await get('datasets/orders')).body;
+      expect(JSON.stringify(data)).not.toContain(MARKER);
+      expect(data.dataset.properties).toMatchObject({ source: '', sourceKind: 'query', sourceTables: [] });
+      expect(data.dataset.properties.yaml).toContain('name: id');
+    });
+
+    it('GET /graph/datasets/:name gives no query, of a related dataset', async () => {
+      rows.datasetRelationships = [
+        { id: 'r1', source: id(10), target: id(9), props: { name: 'orders_customers' }, otherId: id(9), otherProps: legacy('customers') },
+      ];
+      const get = await viewerGet();
+      const { data } = (await get('datasets/orders')).body;
+      expect(JSON.stringify(data)).not.toContain(MARKER);
+      expect(data.related[0].properties).toMatchObject({ source: '', sourceKind: 'query' });
+      expect(data.related[0].properties).not.toHaveProperty('yaml');
+    });
+
+    it('the overview and the search read neither the source nor the YAML of a node', () => {
+      const { datasets, relationships, searchDatasets, searchMetrics, searchFields } = GRAPH_SLICE_CYPHER;
+      for (const cypher of [datasets, relationships, searchDatasets, searchMetrics, searchFields]) {
+        expect(cypher).not.toMatch(/\.source\b|\.yaml\b|properties\(|\{\.\*/);
+      }
+    });
+  });
+
   describe('GET /graph/search', () => {
     const hit = (name: string, extra: Row = {}) => ({ name, label: name, dataset: null, datasets: null, ...extra });
 

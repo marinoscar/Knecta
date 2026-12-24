@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dataset from a query: ask AI</title>
+<link rel="stylesheet" href="mocks.css">
+</head>
+<body>
+<div id="root"></div>
+<script src="shared.js"></script>
+<script src="query.js"></script>
+<script>
+// Static design mock with invented people and data. Not application code.
+const dlg = `<div class="dlg w2">
+  ${qHead('Step 1 of 2 · write or ask for the query, test it, then describe the dataset', NOT_CHECKED)}
+  <div style="display:flex;border-top:1px solid #3a475f">
+    <div class="edbody" style="flex:1;min-width:0;padding-bottom:20px">
+      <div class="row sp">${steps(0)}<span class="row" style="gap:8px"><span class="small muted">Reads from</span>${conn('Shop warehouse', 'PostgreSQL')}<span class="btn sm o" style="height:30px">${ic('add','s')}Connection</span></span></div>
+      <div class="ainote">${ic('spark')}<span><b>Drafted by AI.</b> Read it, then test it. Nothing is stored until you save the dataset.</span></div>
+      <div>${qBar(true)}${sqlBox(Q1)}
+        <div class="help"><span>Reads ${tbl('shop.public.customers')} ${tbl('shop.public.customer_details')}</span><span>PostgreSQL SQL · one SELECT</span></div></div>
+      <div class="inote">${ic('lock')}<span><b>Only reading is possible.</b> Knecta refuses anything that is not one <code>SELECT</code> before it reaches the database, and runs it in a read-only session. No insert, update or delete.</span></div>
+    </div>
+    ${aiPanel(600)}
+  </div>
+  ${qFoot(`${ic('info','s')}<span>Not tested yet. Test runs the query read-only and shows the first rows.</span>`, 'test').replace('margin-top:14px', 'margin-top:0')}
+</div>`;
+render(frame('02', 'Step 1, the query: ask AI in plain language; the draft lands in the editor and can be changed by hand or by asking again',
+  datasetsPage(`<div class="scrim" style="padding-top:36px">${dlg}</div>`), '', 'min-height:900px'));
+</script>
+</body>
+</html>

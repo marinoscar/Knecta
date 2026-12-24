@@ -7,6 +7,7 @@ import type { WarehouseErrorClass } from '../../../../connections/drivers/wareho
 import {
   CROSS_SOURCE_METRIC,
   checkMetricStatic,
+  createEngineMetricDryRunner,
   createValidatedMetricDryRunner,
   dryRunMetric,
   metricFragment,
@@ -17,8 +18,11 @@ import { metricCheckContext, metricProposalFromFragment } from '../../../../sema
 import { documentDatasets } from '../../../../semantic-models/elements/relationship-recheck';
 import type { DependencyIndex } from '../../dependency-index';
 import { doctorSubject, emptyAffects, type DoctorEvidence, type DoctorSeverity } from '../../doctor.types';
-import { firstNames } from '../check-helpers';
+import type { RunSource } from '../../../../semantic-models/sources/run-sources';
+import { doctorReason, firstNames } from '../check-helpers';
 import {
+  aboutInput,
+  engineDiscovery,
   examineElements,
   testedOn,
   warehouseOfDatasets,
@@ -38,6 +42,8 @@ export interface MetricDryRunInput {
   index: DependencyIndex;
   /** Metrics whose failure is known (`knownFailures`): not run, and not counted as unchecked. */
   known: ReadonlySet<string>;
+  /** The sources of the model: with them the dry run reads a query dataset through its query (#675). */
+  sources?: readonly RunSource[];
   /** `ontologyDoctor.full.maxMetrics`. */
   max: number;
 }
@@ -134,7 +140,7 @@ export async function runMetricDryRuns(ctx: FullCheckContext, input: MetricDryRu
   /** What can be said without the warehouse; `verdict` is set when that decides it. */
   function checkStatic({ name, fragment, dataset }: Element, { databaseType }: ExaminationWarehouse) {
     const proposal = metricProposalFromFragment(name, fragment, databaseType);
-    const context = metricCheckContext(input.model, dataset);
+    const context = { ...metricCheckContext(input.model, dataset), sources: input.sources };
     if (proposal.expression.trim() === '') {
       return { proposal, context, datasetsUsed: [] as string[], sourcesUsed: undefined, missing: undefined, verdict: inconclusive({ reason: 'no_expression' }) };
     }
@@ -157,10 +163,21 @@ export async function runMetricDryRuns(ctx: FullCheckContext, input: MetricDryRu
     const { proposal, context, verdict } = checkStatic(element, watched.warehouse);
     if (verdict) return verdict;
 
+    const engine = engineDiscovery(ctx, watched);
     const dryRun = async (expression: string): Promise<DryRunVerdict> => {
       const run = await dryRunMetric(metricFragment({ ...proposal, expression }), context, {
         dryRunEnabled: true,
         dryRun: createValidatedMetricDryRunner(watched.client, connectionId, databaseName),
+        // #676: a formula over a dataset whose query reads several sources is computed in DuckDB,
+        // each table read on its own connection within the time the examination has left
+        ...(engine && input.sources
+          ? {
+              dryRunInEngine: createEngineMetricDryRunner(engine, input.model, input.sources, {
+                deadlineAt: ctx.gate.deadlineAt,
+                signal: ctx.gate.signalOf(watched.warehouse),
+              }),
+            }
+          : {}),
       });
       if (run.outcome === 'passed') return { status: 'passed' };
       const failure = watched.lastFailure();
@@ -172,7 +189,7 @@ export async function runMetricDryRuns(ctx: FullCheckContext, input: MetricDryRu
       if (failure) return { status: 'failed', runs: false, evidence: { reason: 'dry_run_failed', ...engineCode } };
       if (run.reason === 'returns_null' || run.reason === 'no_rows') return { status: 'failed', runs: true, evidence: { reason: 'returns_null' } };
       if (run.outcome === 'failed') return { status: 'failed', runs: false, evidence: { reason: 'dry_run_failed' } };
-      return inconclusive({ reason: run.reason ?? 'dry_run_error' });
+      return inconclusive({ reason: doctorReason(run.reason ?? 'dry_run_error'), ...aboutInput(run.input) });
     };
 
     const stored = await dryRun(proposal.expression);

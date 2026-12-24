@@ -17,7 +17,7 @@
  * Logs hold ids, counts and reason codes only: never a description, a message
  * of the reviewer or a prompt.
  */
-import { fallbackModelName, promptConnection, severalSources } from '../../sources/run-sources';
+import { fallbackModelName, promptConnectionOfDataset, severalSources } from '../../sources/run-sources';
 import { statedSourceKey } from '../../sources/dataset-source';
 import { AgentStateType } from '../state';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
@@ -227,7 +227,7 @@ export function createVerifyModelNode(
     const promptFor = (names?: Set<string>) =>
       buildVerifierPrompt({
         modelName,
-        view: compactView(semanticModel, names, (d) => promptConnection(statedSourceKey(d), state.sources)),
+        view: compactView(semanticModel, names, (d) => promptConnectionOfDataset(d, state.sources ?? [], { stated: true })),
         severalConnections: severalSources(state.sources),
         knownIssues: knownFor(names),
         instructions: state.instructions || undefined,

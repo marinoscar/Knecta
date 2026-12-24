@@ -5,6 +5,9 @@ import { findPlaceholders, placeholderError, UNFILLED_PLACEHOLDER } from '../sql
 import type { CannotAnswerArtifact } from '../types';
 import type { StatementRoute } from './source-routing';
 import type { SqlFailure } from '../../diagnostics/sql-error-log';
+import { sentDatasetsOf } from '../../../semantic-models/sources/dataset-statement-discovery';
+import { isDatasetStatementRefused, QUERY_DATASET_FAILS } from '../../../semantic-models/sources/dataset-statement';
+import { datasetQueryRefusal } from './dataset-queries';
 
 /** Rows a step's full query may return; the warehouse sends at most one more. */
 export const EXECUTOR_ROW_CAP = FULL_QUERY_ROW_CAP;
@@ -42,6 +45,12 @@ export type ValidatedQueryOutcome =
       repaired: boolean;
       metrics: WarehouseQueryMetrics;
       /**
+       * The query datasets `sql` names (#674): the checked query of each was
+       * put in front of it when it was sent. `sql` stays the statement as
+       * written, which every check, repair, record and prompt reads.
+       */
+      queryDatasets?: string[];
+      /**
        * Metric conformance repair (DA4.4): `repaired` when the conformance
        * problem was sent back and the repaired SQL ran, `kept_original` when
        * the repair returned nothing or failed its dry run and the original
@@ -60,8 +69,15 @@ export type ValidatedQueryOutcome =
       metrics: WarehouseQueryMetrics;
       /** Stopped by `refuse`. */
       refused?: true;
-      /** Stopped by `route`: the last statement was not sent, and why. */
+      /**
+       * Stopped by `route`, or by a query dataset the statement names that
+       * cannot be read (#674): the last statement was not sent, and why. Also
+       * when the database refused the query of a dataset: the statement was
+       * sent, and no repair of it can help.
+       */
       notRouted?: CannotAnswerArtifact;
+      /** As on a success, when the statement that failed was sent with dataset queries in front. */
+      queryDatasets?: string[];
     };
 
 /**
@@ -81,6 +97,8 @@ export interface QueryExecutionRecord {
   error?: string;
   /** The text is a repair of the one given (dry-run failure or metric conformance). */
   repaired: boolean;
+  /** The query datasets `sql` names, whose queries were put in front of it when it was sent (#674). */
+  queryDatasets?: string[];
 }
 
 export interface RunValidatedQueryOptions {
@@ -150,6 +168,12 @@ export interface RunValidatedQueryOptions {
 export function errorCodeOf(err: unknown): string | number | undefined {
   const code = (err as { code?: unknown } | null | undefined)?.code;
   return typeof code === 'string' || typeof code === 'number' ? code : undefined;
+}
+
+/** The query datasets of a wrapped warehouse call, as a field to spread; nothing when the statement named none. */
+function datasetsOf(value: unknown): { queryDatasets?: string[] } {
+  const names = sentDatasetsOf(value);
+  return names.length > 0 ? { queryDatasets: names } : {};
 }
 
 function messageOf(err: unknown): string {
@@ -320,6 +344,8 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
       }
     }
   } catch (err) {
+    // A query dataset the statement names cannot be read: nothing was sent, and no repair changes that
+    if (isDatasetStatementRefused(err)) return stopAt(datasetQueryRefusal(err));
     fail('final', 'execute', messageOf(err), errorCodeOf(err));
     return { ok: false, sql, error: messageOf(err), stage: 'execute', repaired, metrics };
   }
@@ -334,18 +360,31 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
     }
   };
   try {
-    const { data, timings } = await opts.discoveryService.executeQuery(target.connectionId, sql, maxRows, target.databaseName);
+    const executed = await opts.discoveryService.executeQuery(target.connectionId, sql, maxRows, target.databaseName);
+    const { data, timings } = executed;
+    const sent = datasetsOf(executed);
     metrics.executeMs = timings?.elapsedMs ?? Date.now() - started;
     addConnect(timings);
     metrics.rows = data.rowCount;
     metrics.truncated = data.truncated === true;
-    report({ ok: true, rowCount: data.rowCount, truncated: data.truncated === true, durationMs: metrics.executeMs });
-    return { ok: true, sql, result: data, repaired, metrics, ...(conformanceRepair ? { conformanceRepair } : {}) };
+    report({ ok: true, rowCount: data.rowCount, truncated: data.truncated === true, durationMs: metrics.executeMs, ...sent });
+    return { ok: true, sql, result: data, repaired, metrics, ...sent, ...(conformanceRepair ? { conformanceRepair } : {}) };
   } catch (err) {
+    if (isDatasetStatementRefused(err)) {
+      const stopped = datasetQueryRefusal(err);
+      // The database refused the query of a dataset: the statement was sent, and its record says so, without the database's message
+      if (err.code === QUERY_DATASET_FAILS) {
+        metrics.executeMs = Date.now() - started;
+        report({ ok: false, rowCount: null, truncated: false, durationMs: metrics.executeMs, error: stopped.detail ?? stopped.reason, queryDatasets: [...err.datasets] });
+      }
+      // Else the stored query of a dataset stopped passing its rules after the dry run: the statement never left
+      return stopAt(stopped);
+    }
+    const sent = datasetsOf(err);
     metrics.executeMs = Date.now() - started;
-    report({ ok: false, rowCount: null, truncated: false, durationMs: metrics.executeMs, error: messageOf(err) });
+    report({ ok: false, rowCount: null, truncated: false, durationMs: metrics.executeMs, error: messageOf(err), ...sent });
     fail('final', 'execute', messageOf(err), errorCodeOf(err));
-    return { ok: false, sql, error: messageOf(err), stage: 'execute', repaired, metrics, ...(await refused(sql, messageOf(err))) };
+    return { ok: false, sql, error: messageOf(err), stage: 'execute', repaired, metrics, ...sent, ...(await refused(sql, messageOf(err))) };
   }
 }
 

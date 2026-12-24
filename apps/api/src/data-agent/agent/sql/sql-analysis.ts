@@ -1,4 +1,4 @@
-import { sourceNames } from '../../../semantic-models/sources/dataset-source';
+import { isQueryDataset, sourceNames } from '../../../semantic-models/sources/dataset-source';
 import { Parser } from 'node-sql-parser';
 
 /**
@@ -106,6 +106,10 @@ export interface DatasetTableRef {
   source: string;
   /** Its connection, when the model has several (#649). */
   sourceKey?: string | null;
+  /** `"query"`: the dataset is read through a query, and SQL names it by its own name with no schema (#674). */
+  sourceKind?: 'query';
+  /** The tables its query reads; never the query. */
+  sourceTables?: string[];
 }
 
 /** The datasets a statement of one connection can read: two connections may hold a table of the same name. */
@@ -113,7 +117,15 @@ export const datasetsIn = <T extends DatasetTableRef>(datasets: T[], sourceKey: 
   sourceKey ? datasets.filter((d) => !d.sourceKey || d.sourceKey === sourceKey) : datasets;
 
 /** A dataset as `DatasetTableRef`, with its connection when it has one. */
-export const tableRef = (d: DatasetTableRef): DatasetTableRef => ({ name: d.name, source: d.source, ...(d.sourceKey ? { sourceKey: d.sourceKey } : {}) });
+export const tableRef = (d: DatasetTableRef): DatasetTableRef => ({
+  name: d.name,
+  source: d.source,
+  ...(d.sourceKey ? { sourceKey: d.sourceKey } : {}),
+  ...(d.sourceKind === 'query' ? { sourceKind: d.sourceKind, ...(d.sourceTables ? { sourceTables: d.sourceTables } : {}) } : {}),
+});
+
+/** A dataset that is read through a query: by its kind, or by a `source` that is a query (a record written before #674). */
+export const isQueryRef = (d: Pick<DatasetTableRef, 'source' | 'sourceKind'>): boolean => d.sourceKind === 'query' || isQueryDataset({ source: d.source });
 
 const unquote = (s: string) => s.trim().replace(/^["`\[]|["`\]]$/g, '');
 
@@ -121,11 +133,21 @@ const unquote = (s: string) => s.trim().replace(/^["`\[]|["`\]]$/g, '');
  * The dataset a parsed table reads: the dataset whose `source` ends with the
  * table (and its schema, when the SQL names one), else the dataset of that
  * name. Null when none or several match.
+ *
+ * A query dataset (#674) is a relation of its own name: a name with no schema
+ * that equals it resolves to it first, before any table of that name, and a
+ * name with a schema never does.
  */
 export function datasetOfTable(table: { name: string; schema: string | null }, datasets: DatasetTableRef[]): string | null {
   const name = lower(unquote(table.name));
   const schema = table.schema ? lower(unquote(table.schema)) : null;
+  if (!schema) {
+    const queries = [...new Set(datasets.filter((d) => isQueryRef(d) && lower(d.name) === name).map((d) => d.name))];
+    if (queries.length === 1) return queries[0];
+    if (queries.length > 1) return null;
+  }
   const bySource = datasets.filter((d) => {
+    if (isQueryRef(d)) return false;
     const parts = (sourceNames(d.source) ?? []).map(lower);
     if (parts[parts.length - 1] !== name) return false;
     return !schema || (parts.length > 1 && parts[parts.length - 2] === schema);

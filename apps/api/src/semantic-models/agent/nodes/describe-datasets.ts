@@ -7,7 +7,8 @@
  *
  * Logs hold table names, counts, reason codes and token totals only.
  */
-import { datasetNameFor, setSourceKey } from '../../sources/dataset-source';
+import { datasetNameFor, keepDatasetQuery, setSourceKey } from '../../sources/dataset-source';
+import { definitionOf } from '../../elements/element-document';
 import {
   databaseOfProfile,
   failedTableScope,
@@ -79,7 +80,9 @@ export function createDescribeDatasetsNode(
     const failedTables: string[] = [...(state.failedTables ?? [])];
     const failedTableDetails: FailedTable[] = [...(state.failedTableDetails ?? [])];
     const names: string[] = [];
-    for (const p of profiles) names.push(datasetNameFor({ sourceKey: p.sourceKey, schema: p.schema, table: p.name }, names));
+    // A query dataset keeps its name: it is described again, never created by a run
+    for (const p of profiles) names.push(p.queryDataset ?? datasetNameFor({ sourceKey: p.sourceKey, schema: p.schema, table: p.name }, names));
+    const stored: unknown[] = definitionOf(state.regeneration?.base)?.datasets ?? [];
     const results: (OSIDataset | null)[] = new Array(profiles.length).fill(null);
     const tokensUsed = { ...state.tokensUsed };
     const report: RunDescribeReport = { calls: 0, batches: 0, retries: 0, droppedNames: 0, needsReview: [], fieldsWithoutSynonyms: 0 };
@@ -179,7 +182,10 @@ export function createDescribeDatasetsNode(
               profile.columns.filter((c) => c.sampleValues.length > 0).map((c) => [c.name.toLowerCase(), c.sampleValues]),
             );
             injectFieldDataTypes(result.dataset, columnsOf(profile), samples);
-            if (named.sourceKey) setSourceKey(result.dataset, named.sourceKey);
+            if (profile.queryDataset) {
+              // The run describes the fields; the query, its sources and its key stay as stored (#673)
+              keepDatasetQuery(result.dataset, stored.find((d) => (d as { name?: unknown } | null)?.name === profile.queryDataset));
+            } else if (named.sourceKey) setSourceKey(result.dataset, named.sourceKey);
             results[i] = result.dataset;
             report.needsReview.push(...result.needsReview);
             report.fieldsWithoutSynonyms = (report.fieldsWithoutSynonyms ?? 0) + countFieldsWithoutSynonyms(result.dataset);
@@ -202,6 +208,7 @@ export function createDescribeDatasetsNode(
             failedTableDetails.push({
               table: profile.table,
               ...failedTableScope(state.tables[positions[i]], sources),
+              ...(profile.queryDataset ? { sourceKind: 'query' as const, dataset: profile.queryDataset } : {}),
               reasonCode: result.reasonCode,
               message: truncateMessage(result.message),
             });

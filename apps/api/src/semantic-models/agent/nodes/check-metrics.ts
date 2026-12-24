@@ -18,7 +18,9 @@ import { Logger } from '@nestjs/common';
 import { AgentStateType } from '../state';
 import { SemanticModelsService } from '../../semantic-models.service';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
-import { applyDefaultAggregations, checkMetrics, createValidatedMetricDryRunner, type CheckMetricsOptions, type MetricDryRunner, type MetricOutcome } from '../metrics/metric-checks';
+import type { CrossSourceDiscovery } from '../../sources/cross-source-relation';
+import { CROSS_SOURCE_ENGINE_TYPE, isCrossSourceQueryDataset } from '../../sources/dataset-relation';
+import { applyDefaultAggregations, checkMetrics, createEngineMetricDryRunner, createValidatedMetricDryRunner, type CheckMetricsOptions, type MetricDryRunner, type MetricOutcome } from '../metrics/metric-checks';
 import { SourceReads } from '../utils/source-reads';
 import { connectionOfDataset, severalSources, sourceAt } from '../../sources/run-sources';
 import { repairFailedMetrics } from '../metrics/repair-metrics';
@@ -60,6 +62,7 @@ export function createCheckMetricsNode(
       relationships: state.relationships ?? [],
       profiles: state.tableProfiles ?? [],
       foreignKeys: state.foreignKeys ?? [],
+      sources: state.sources,
     };
     const reads = new SourceReads();
     /** A metric is run in the source of its datasets (the checks let none of two sources through). */
@@ -77,10 +80,23 @@ export function createCheckMetricsNode(
     const opts: CheckMetricsOptions = {
       dryRunEnabled: settings.dryRunEnabled,
       dryRun: canDryRun ? dryRunInOwnSource : undefined,
+      // #676: a formula over a dataset whose query reads several sources runs in DuckDB
+      dryRunInEngine:
+        canDryRun && state.sources && typeof (discoveryService as Partial<CrossSourceDiscovery>).openReadOnlySession === 'function'
+          ? (sql) => createEngineMetricDryRunner(discoveryService as typeof discoveryService & CrossSourceDiscovery, { semantic_model: [{ name: 'check', datasets: state.datasets }] }, state.sources!)(sql)
+          : undefined,
       onQueryFailed: (name, error) => errors.set(name, error),
     };
+    const inEngine = (names: string[]) => {
+      const used = state.datasets.filter((d) => names.includes(d.name));
+      return used.length > 0 && used.every((d) => isCrossSourceQueryDataset(d, state.sources ?? []));
+    };
     const engineOf = (o: MetricOutcome) =>
-      warehouseEngineName(sourceAt({ sourceKey: connectionOf(o.evidence.datasetsUsed)?.sourceKey }, state.sources)?.dbType);
+      warehouseEngineName(
+        inEngine(o.evidence.datasetsUsed)
+          ? CROSS_SOURCE_ENGINE_TYPE
+          : sourceAt({ sourceKey: connectionOf(o.evidence.datasetsUsed)?.sourceKey }, state.sources)?.dbType,
+      );
     let outcomes = await checkMetrics(proposals, ctx, opts);
     let tokensUsed = state.tokensUsed;
     let repairCounts: { repairAttempted: number; repaired: number } | null = null;

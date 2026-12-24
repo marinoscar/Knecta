@@ -137,6 +137,7 @@ export function createCrossSourceRelationshipsNode(
               profiles,
               sampleKeys: options.sampleKeys,
               timeoutMs: options.timeoutMs,
+              sources,
               signal,
               schedule: (at, read) => reads.run({ key: at.sourceKey, connectionId: at.connectionId }, read),
             },

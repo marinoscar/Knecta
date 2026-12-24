@@ -171,6 +171,8 @@ export class McpServerService {
                   name: d.name,
                   description: d.description || '',
                   source: d.source || '',
+                  // A dataset built from a query (#674) has no table to name; the query is never returned
+                  ...(d.sourceKind === 'query' ? { sourceKind: d.sourceKind, sourceTables: d.sourceTables ?? [] } : {}),
                 })),
               }),
             },

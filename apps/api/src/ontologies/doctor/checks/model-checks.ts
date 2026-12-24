@@ -22,7 +22,7 @@ import {
   doctorSubject,
   emptyAffects,
 } from '../doctor.types';
-import { checkResult, firstNames, sortedNames } from './check-helpers';
+import { checkResult, doctorReason, firstNames, sortedNames } from './check-helpers';
 
 /** The columns of `semantic_model_elements` the checks read. */
 export interface ModelElementRow {
@@ -171,7 +171,7 @@ export function runModelChecks({ model, catalog, index, elements }: ModelCheckIn
   for (const e of elements) {
     if (!e.inModel || e.reviewStatus === 'rejected') continue;
     const sourceKeys = catalog && e.kind === 'relationship' ? joinedSources(catalog, endsOf.get(e.key) ?? []) : [];
-    const evidence: DoctorEvidence = { ...(e.reasonCode ? { reason: e.reasonCode } : {}), ...(sourceKeys.length > 0 ? { sourceKeys } : {}) };
+    const evidence: DoctorEvidence = { ...(e.reasonCode ? { reason: doctorReason(e.reasonCode) } : {}), ...(sourceKeys.length > 0 ? { sourceKeys } : {}) };
     if (e.checkStatus === 'inconclusive') {
       // A finding above says more about the element than a check without a result
       if (reported.has(`${e.kind}:${e.key}`)) continue;

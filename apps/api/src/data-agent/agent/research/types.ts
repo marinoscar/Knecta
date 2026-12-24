@@ -331,7 +331,10 @@ export interface CorroborationQuery {
   engine: 'warehouse';
   dialect: string;
   sql: string;
-  runnableOnSource: true;
+  /** False when the statement reads a query dataset (`queryDatasets`): it does not run on its own (#674). */
+  runnableOnSource: boolean;
+  /** The query datasets the statement names: names only, never a query. */
+  queryDatasets?: string[];
   rowCount: number | null;
   truncated: boolean;
   durationMs: number;

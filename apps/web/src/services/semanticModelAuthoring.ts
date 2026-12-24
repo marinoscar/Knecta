@@ -158,6 +158,10 @@ export interface AvailableTables {
   schema: string | null;
   items: AvailableTable[];
   total: number;
+  /** #676: the database that was read; empty when the connection has none to name. Absent from an older API. */
+  database?: string;
+  /** #676: whether the source fixes its database. False: a query over several connections writes the database in front of the schema. */
+  databaseFixed?: boolean;
 }
 
 export interface AvailableTablesQuery {

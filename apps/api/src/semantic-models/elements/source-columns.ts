@@ -7,7 +7,12 @@
  * differ once a field is remapped to a renamed column, so whatever turns a
  * document into SQL goes through these functions. A model whose fields are
  * named like their columns comes back unchanged.
+ *
+ * The columns of a query dataset are those of its query's result (#673). They
+ * are read by a run of zero rows and remembered per model version
+ * (`QueryColumnsCache`): only a change of the model can change the query.
  */
+import { createHash } from 'crypto';
 import type { OSIDataset, OSIField } from '../agent/osi/types';
 
 type Obj = Record<string, any>;
@@ -60,4 +65,69 @@ export function withSourceColumns(dataset: OSIDataset): OSIDataset {
       ? { unique_keys: dataset.unique_keys.map((k) => (Array.isArray(k) ? sourceColumnsOf(dataset, k) : k)) }
       : {}),
   };
+}
+
+// ─── The columns of a query dataset ──────────────────────────────────────────
+
+/** Most entries the cache keeps, over all models. */
+export const QUERY_COLUMNS_CACHE_SIZE = 200;
+/** How long an entry is used: the tables under a query can change while the model does not. */
+export const QUERY_COLUMNS_CACHE_TTL_MS = 10 * 60_000;
+
+/**
+ * The result columns of query datasets, per model version (#673). Bounded and
+ * in memory: an entry is the answer of one zero-row run. The key holds the
+ * model, its version and a digest of the query and its sources, never the
+ * query text. A newer version of a model drops the entries of its older ones;
+ * over the size limit the entry read longest ago goes first. Names and types
+ * only: no value is ever stored here.
+ */
+export class QueryColumnsCache<T> {
+  private readonly entries = new Map<string, { modelId: string; modelVersion: number; at: number; columns: T }>();
+
+  constructor(
+    private readonly maxEntries = QUERY_COLUMNS_CACHE_SIZE,
+    private readonly ttlMs = QUERY_COLUMNS_CACHE_TTL_MS,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  private keyOf(modelId: string, modelVersion: number, dataset: unknown): string {
+    const d = isObj(dataset) ? dataset : {};
+    const extension = Array.isArray(d.custom_extensions) ? d.custom_extensions : [];
+    const digest = createHash('sha256').update(JSON.stringify([d.source ?? null, extension])).digest('hex');
+    return `${modelId}:${modelVersion}:${digest}`;
+  }
+
+  get(modelId: string, modelVersion: number, dataset: unknown): T | undefined {
+    const key = this.keyOf(modelId, modelVersion, dataset);
+    const entry = this.entries.get(key);
+    if (!entry) return undefined;
+    if (this.now() - entry.at > this.ttlMs) {
+      this.entries.delete(key);
+      return undefined;
+    }
+    // Read last, dropped last
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+    return entry.columns;
+  }
+
+  set(modelId: string, modelVersion: number, dataset: unknown, columns: T): void {
+    for (const [key, entry] of this.entries) {
+      if (entry.modelId === modelId && entry.modelVersion < modelVersion) this.entries.delete(key);
+    }
+    const key = this.keyOf(modelId, modelVersion, dataset);
+    this.entries.delete(key);
+    this.entries.set(key, { modelId, modelVersion, at: this.now(), columns });
+    while (this.entries.size > this.maxEntries) this.entries.delete(this.entries.keys().next().value as string);
+  }
+
+  /** Forgets a model: it was deleted, or its columns must be read again. */
+  forget(modelId: string): void {
+    for (const [key, entry] of this.entries) if (entry.modelId === modelId) this.entries.delete(key);
+  }
 }

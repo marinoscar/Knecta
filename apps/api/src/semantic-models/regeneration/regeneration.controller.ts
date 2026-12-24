@@ -32,7 +32,10 @@ export class SemanticModelRegenerationController {
       'model version). The run stores the context and the one-off instructions together in `instructions` (context first). ' +
       'The run regenerates only the tables in scope and merges the result into the model: accepted or edited elements ' +
       'are kept (the new version becomes a proposal), rejected elements stay rejected, elements of other datasets are ' +
-      'not touched. Audited `semantic_models:run:create` (ids and counts). ' +
+      'not touched. A dataset whose source is a query is in scope like any other (scopes `datasets` and `failed_tables`): its fields are described again ' +
+      'from a profile of the query, read in a read-only session; the run never rewrites the query, its `source`, `source_keys` and `primary_key` stay as stored, ' +
+      'and the run names it `(query).<dataset>` in its tables. Scope `new_tables` takes tables only: a table that only a query reads is not in the model. ' +
+      'Audited `semantic_models:run:create` (ids and counts). ' +
       LARGE_BODY_DESCRIPTION,
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -71,13 +74,20 @@ export class SemanticModelRegenerationController {
       'New tables in the model schemas, removed tables, new columns, removed columns and changed column types. ' +
       'Read-only catalog listings, no model call. A listing that fails is reported inconclusive with a reason code. ' +
       'Each source of the model is read on its own connection. With several, every entry has its `sourceKey`, and `sources` says per source ' +
-      '`checked`, `partial` or `unavailable`; the datasets of an unavailable source are in `inconclusiveTables`.',
+      '`checked`, `partial` or `unavailable`; the datasets of an unavailable source are in `inconclusiveTables`. ' +
+      'A dataset whose source is a query is compared with the result of its query: a table it reads that is gone (`removedTables`), a result column no field reads (`newColumns`), ' +
+      'a field whose column left the result (`removedColumns`) and a changed type (`changedTypes`), each with `sourceKind: "query"` and an empty `table`. ' +
+      'The columns come from a zero-row run in a read-only session; a query that cannot be read is in `inconclusiveTables` with `sourceKind: "query"` and a reason code ' +
+      '(`query_not_read_only`, with nothing sent; `query_table_missing`, `query_column_missing`, `query_fails`, `timeout`, `permission_denied`, `connection_unavailable`, ...), never "no drift". ' +
+      'A query never adds a `newTables` entry. 20 per user per minute (429).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'The drift report' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 409, description: 'MODEL_EMPTY or MODEL_SOURCE_MISSING' })
-  async drift(@Param('id', ParseUUIDPipe) id: string) {
+  @ApiResponse({ status: 429, description: 'TOO_MANY_REQUESTS (details.retryAfterSeconds): 20 per user per minute' })
+  async drift(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser) {
+    this.service.checkDriftRateLimit(user.id);
     return this.service.drift(id);
   }
 }

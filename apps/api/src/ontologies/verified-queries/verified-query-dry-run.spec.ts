@@ -1,4 +1,5 @@
 /** OD.10 (#578): the classified dry run of one verified query; `validate` and revalidation store its `validation`. */
+import { DatasetStatementRefusedError } from '../../semantic-models/sources/dataset-statement';
 import { dryRunVerifiedQuery } from './verified-query-dry-run';
 
 const connection = { connectionId: 'c1', databaseName: 'warehouse', dbType: 'postgresql' };
@@ -55,5 +56,34 @@ describe('dryRunVerifiedQuery', () => {
     const result = await run(discovery, 'DROP TABLE t');
     expect(result).toMatchObject({ outcome: 'failed', errorCode: 'read_only_violation', validation: { ok: false, stage: 'read_only' } });
     expect(discovery.validateQuery).not.toHaveBeenCalled();
+  });
+
+  describe('a statement of a model with query datasets (#675)', () => {
+    it.each(['TABLE_NOT_A_DATASET', 'STATEMENT_NOT_READ', 'DATASET_REFERENCE_NOT_SUPPORTED', 'DATASET_NAME_REDEFINED'])(
+      'a refusal the wrapped dry run answers with (%s) keeps its code, and the routes get the same failed validation',
+      async (code) => {
+        const out = await run(answering({ ok: false, error: 'The statement was not sent.', code }));
+        expect(out).toEqual({
+          outcome: 'failed',
+          errorCode: 'query_failed',
+          refusal: { code, datasets: [] },
+          validation: { ok: false, stage: 'dry_run', error: 'The statement was not sent.' },
+        });
+      },
+    );
+
+    it.each(['QUERY_DATASET_FAILS', 'QUERY_NOT_READ_ONLY', 'QUERY_DATASET_NOT_SUPPORTED_YET', 'QUERY_DATASET_OTHER_CONNECTION', 'QUERY_DATASET_ENGINE_NOT_SUPPORTED'] as const)(
+      'a refusal that is thrown (%s) keeps its code and its datasets',
+      async (code) => {
+        const error = new DatasetStatementRefusedError({ code, datasets: ['top_customers'], problemCodes: [], message: 'The dataset "top_customers" cannot be read.' });
+        const out = await run(throwing(error));
+        expect(out.refusal).toEqual({ code, datasets: ['top_customers'] });
+        expect(out.validation).toEqual({ ok: false, stage: 'dry_run', error: 'The dataset "top_customers" cannot be read.' });
+      },
+    );
+
+    it('an engine code is no refusal', async () => {
+      expect((await run(answering({ ok: false, error: 'column does not exist', code: '42703' }))).refusal).toBeUndefined();
+    });
   });
 });

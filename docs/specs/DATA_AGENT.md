@@ -22,6 +22,7 @@ This is the specification of the Data Agent, version 2 (epic [#108](https://gith
 16. [Reference](#16-reference)
 17. [Diagnostics](#17-diagnostics)
 18. [Answers across connections](#18-answers-across-connections)
+19. [Query datasets](#19-query-datasets)
 
 Deep research mode (epic #333) is specified in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md). The send-message call takes `mode` (`standard`, the default, or `deep_research`); a `deep_research` message runs the research graph (`agent/research/graph.ts`, #348) in place of the graph below. With the mode absent or `standard`, everything in this file is unchanged: no research code runs, the pending message is stored as `{}` and the final metadata has no `mode`.
 
@@ -863,11 +864,11 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `activity` | the answer's `activity` events (at most 200, `llm_thinking` reduced to the last text per call); not on benchmark trials, never in a share or MCP answer (DA5.1) | new |
 | `diagnostics` | the run context (with the semantic model and ontology `versions`, #543) and derived signals ([section 17](#17-diagnostics), DIAG.1); benchmark trials too; never in a share or MCP answer | new |
 
-From the message metadata, the public share view strips ids, tool calls, token usage (`tokensUsed`) and discovery internals and keeps `plan`, `stepResults`, `verificationReport`, `dataLineage`, a reduced `joinPlan` (dataset names and descriptions and `joinPaths`), `cannotAnswer`, `caveats`, `durationMs`, `revisionsUsed`, `evidence` without ids, timings or names (`shareEvidence`: no `queries[].queryId` or `executedAt`, and `verifiedQuery` reduced to `question` and `verifiedAt`) and `executedQueries` reduced to `sql`, `kind`, `origin`, `rowCount`, plus `runnableOnSource` and `standaloneSql` so a combine statement can still be copied (`shareExecutedQueries`: no ids, step or finding links, timings, dialect or error). The grounding decisions and versions are never in it. Beside the metadata, each entry of a message's `traces` holds only the fields listed in [Chat sharing](#chat-sharing).
+From the message metadata, the public share view strips ids, tool calls, token usage (`tokensUsed`) and discovery internals and keeps `plan`, `stepResults`, `verificationReport`, `dataLineage`, a reduced `joinPlan` (dataset names and descriptions and `joinPaths`), `cannotAnswer`, `caveats`, `durationMs`, `revisionsUsed`, `evidence` without ids, timings or names (`shareEvidence`: no `queries[].queryId` or `executedAt`, and `verifiedQuery` reduced to `question` and `verifiedAt`) and `executedQueries` reduced to `sql`, `kind`, `origin`, `rowCount`, plus `runnableOnSource` and `standaloneSql` so a combine statement can still be copied, and `queryDatasets` (names only) so it can say why a statement does not run on its own (`shareExecutedQueries`: no ids, step or finding links, timings, dialect or error). The grounding decisions and versions are never in it. Beside the metadata, each entry of a message's `traces` holds only the fields listed in [Chat sharing](#chat-sharing).
 
 ### Executed queries (DA4.20, #353)
 
-`metadata.executedQueries` is the one source of truth for the SQL a user sees and copies: the statements that ran, in run order, each with exactly the text sent to the engine after any repair. The SQL Queries section of the Insights panel, the evidence receipt's `queries[].queryId` and the research report link to these entries; none keeps a second copy of the SQL. Types in `agent/executed-queries/types.ts` (web mirror `ExecutedQuery` in `apps/web/src/types/index.ts`).
+`metadata.executedQueries` is the one source of truth for the SQL a user sees and copies: the statements that ran, in run order, each with the text sent to the engine after any repair (for a statement over a query dataset, without the dataset's query: [section 19](#19-query-datasets)). The SQL Queries section of the Insights panel, the evidence receipt's `queries[].queryId` and the research report link to these entries; none keeps a second copy of the SQL. Types in `agent/executed-queries/types.ts` (web mirror `ExecutedQuery` in `apps/web/src/types/index.ts`).
 
 ```ts
 interface ExecutedQuery {
@@ -877,8 +878,9 @@ interface ExecutedQuery {
   origin: 'model' | 'compiled' | 'repaired' | 'code';
   engine: 'warehouse' | 'duckdb';
   dialect: string;                             // connection type (`postgresql`, ...); `duckdb` for file sources and DuckDB
-  sql: string;                                 // exactly the text sent to the engine, after any repair
-  runnableOnSource: boolean;                   // false for a DuckDB combine over finding tables
+  sql: string;                                 // the text sent to the engine, after any repair; with `queryDatasets`, without their CTEs (section 19)
+  queryDatasets?: string[];                    // query datasets the statement names (section 19)
+  runnableOnSource: boolean;                   // false for a DuckDB combine over finding tables and for a statement with `queryDatasets`
   standaloneSql?: string;                      // combine only, see below
   rowCount: number | null; truncated: boolean; // rowCount null when the statement failed
   durationMs: number;                          // execution time; the dry run is not counted
@@ -1300,7 +1302,7 @@ A signal holds a code, and at most a phase, a step id, a count and a name define
 | `guard_fired` | an answer-time guard acted or found something | `routing.conceptCoverage`, `routing.ambiguousDate`, `stepResults[].emptyResultProbe` and `metricRepair`, `requirements`, `answerCheck`, `research.report.answerCheck`, `guards.metricConformance`, `guards.sourceChanges.matched`, `fanOut[]` (`fan_out` or `multi_fact`) | `conceptCoverage`, `ambiguousDate`, `emptyResultProbe`, `requirementsCheck`, `answerNumbers`, `metricConformance`, `sourceChanges`, `fanOut` |
 | `check_inconclusive` | a check could not run or decide | `verificationReport.status`, `evidence.checks[]` (and each finding's), `guards.metricConformance.checked`, `guards.sourceChanges.checked`, `routing.conceptCoverage.checked`, `requirements.checked[]`, `stepResults[].emptyResultProbe.outcome`, `joinPlan.steps[].joinCheckSource` `declared`, `research.corroboration[]` | `verification`, `verification_skipped`, `evidence_check`, `metricConformance`, `sourceChanges`, `conceptCoverage`, `requirementsCheck`, `emptyResultProbe`, `join_check`, `total_check`, `second_route` |
 | `clarification_asked` | the run ended with questions; `count` is the questions | status `clarification_needed` or `clarificationQuestions` | none |
-| `cannot_answer` | the run ended without an answer the ontology can give | `cannotAnswer`, `research.scopeOutcome` | `sql_generation_failed`, `no_matching_data`, `no_data_yet`, `source_changed`; any other reason has no name |
+| `cannot_answer` | the run ended without an answer the ontology can give | `cannotAnswer`, `research.scopeOutcome` | `sql_generation_failed`, `no_matching_data`, `no_data_yet`, `source_changed`, `dataset_query_refused` (section 19) and the reasons of section 18; any other reason has no name |
 | `budget_exhausted` | a Deep research cap stopped the run | `research.report.stoppedBy` | `maxSubQuestions`, `maxQueries`, `maxLlmCalls`, `maxConceptToolCalls`, `maxDurationSeconds`, `budgetUsd` |
 
 `guard_fired` for `emptyResultProbe` means the probe ran (a query returned no rows), whatever it found.
@@ -1708,7 +1710,7 @@ A part query runs through `runValidatedQuery` like any other statement. A `{{ste
 The combine step runs `combine/linked-combine.ts` on the shared locked DuckDB session (`combine/locked-combine.ts`), the one Deep research uses (DATA_AGENT_RESEARCH.md, "Combine as built").
 
 1. The part check is run again on the SQL that actually ran.
-2. Each part's rows become a typed table `step_<id>`. A cut input is refused (`input_truncated`).
+2. Each part's rows become a typed table `step_<id>`. A cut input is refused (`input_truncated`). Column types are decided by the shared loader: a decimal column loads as `DECIMAL(38, scale)` with every fraction digit kept (`DOUBLE`, not exact, when digits and scale pass 38), bytes load as `BLOB`, and dates are in UTC. A timestamp that arrives as a JavaScript `Date` keeps milliseconds only. This changed for answers across connections too (#676). The PostgreSQL driver reads `date` and `timestamp` without time zone as UTC, whatever the time zone of the API process.
 3. Join keys are normalised as the relationship proof normalises them: numbers without an empty fraction, text trimmed and lower-cased, NULL never matches, decimals at a common scale. Inexact numbers, text against a fraction, dates and booleans are refused.
 4. One model call writes the statement. It sees the table schemas and 5 sample rows, as data. It uses the `sql` phase's model, and one repair uses the repair model. It may answer `CANNOT_COMBINE: <reason>`.
 5. The statement passes the read-only validator, a table check (only `step_` tables, no file or table functions), a dry run, and a join check (`combine/check-combine-joins.ts`). Tables join only on equality of the link's key between the two link tables. Cross joins, natural joins, comma joins and other equalities are refused. So is **fan-out**: an aggregate that would count rows more than once, re-aggregating an average, ratio, distinct or extreme value, and `SUM(DISTINCT)`.
@@ -1764,3 +1766,140 @@ A combined answer always states, per combine step: that it joins data of several
 - A large join key set is limited by `intermediateRowCap`. A narrower question, or grouping at a coarser grain, can help.
 - Keys that are formatted differently in the two systems (a prefix, leading text) do not match. The caveat for an empty join says so.
 - In Deep research, the guard that stops a value moving between connections recognises **text values only, not numbers** (DATA_AGENT_RESEARCH.md, "Several connections").
+
+---
+
+## 19. Query datasets
+
+A query dataset is a dataset whose `source` is a read-only query ([SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#query-as-a-dataset-source-668)). The agent treats it as **one relation, named by the dataset** (#674). The model never writes or sees its query. No prompt, log, audit row, SSE event or message metadata holds it. Models without a query dataset behave and prompt as before.
+
+### Prompts
+
+The router, planner and SQL Builder print one line in place of `Source:`:
+
+```
+Relation: `customers` (read it by exactly this name after FROM or JOIN, with no schema in front; never declare a CTE with this name)
+```
+
+A table dataset keeps its `Source:` line. Other prompts print `relation customers`, and an information answer says "Built from a query in the semantic model". One function writes the name in the prompt and in the CTE (`datasetRelationName`): bare for a plain identifier that is not a reserved word of the engine, else quoted the way the engine quotes. The explainer prompt has no database type and uses the default (PostgreSQL) form.
+
+### The CTE at the warehouse boundary
+
+`agent.service.ts` wraps the discovery service of the run (`withQueryDatasets`, `semantic-models/sources/dataset-statement-discovery.ts`), so every dry run and execution of both graphs passes through it. For each query dataset the statement names, `QueryDatasets.expand` (`sources/dataset-statement.ts`):
+
+1. checks the stored query against the read-only rules again;
+2. puts `WITH <dataset> AS (<query>)` in front, merged with the statement's own `WITH`;
+3. sends the result through the read-only validator and the engine's read-only path, as every statement.
+
+The join check, the repair, the lineage, the record of executed queries and later prompts see only the statement as written. A repair therefore never changes a prepended CTE. Lineage names the dataset, not the tables behind it.
+
+### What a statement may read
+
+For a model with at least one query dataset, every statement is checked before it is sent, also one that names no query dataset. A model without a query dataset is not checked: its statements go as they are, byte for byte.
+
+**Datasets only.** Every relation the statement reads must be one of these:
+
+- a table dataset's table on the connection of the statement, written with its schema, or without it when only one such table has that name;
+- a query dataset, in its accepted name form;
+- a CTE the statement declares, read where it is visible;
+- a derived table.
+
+Anything else is refused with `TABLE_NOT_A_DATASET`: a table that is no dataset, a function after `FROM`, or a table dataset under another schema or database. A schema in front of a query dataset's name is refused too.
+
+**One reading.** The statement is read under every lexical variant the read-only validator uses. If the readings differ (for example over a quote escaped with a backslash), it is refused with `STATEMENT_NOT_READ`.
+
+**The parser must read it.** A statement the SQL parser cannot read is refused with `STATEMENT_NOT_READ`, even if it names no query dataset. The parser and a scan of the tokens must also find the same relations. A relation only one of them sees is refused.
+
+**Accepted name form.** A query dataset is named as `datasetRelationName` prints it for the engine:
+
+- a word the engine's dialect reserves must be quoted;
+- the engine's rule for letter case applies;
+- PostgreSQL keeps only the first 63 bytes of a name, so a longer spelling of the dataset is refused;
+- a name with a double quote is read when the quote is doubled.
+
+A name without a schema that equals a query dataset's name resolves to that dataset first, before a table of the same name. A name with a schema never does: it is a table dataset's table, or it is refused.
+
+**Relation position only.** A dataset's name is looked for only where a relation stands: after `FROM` or `JOIN`, or in a `FROM` list. A column, alias, type, function or literal with that name is not a read of the dataset and is not refused.
+
+### What is stored and streamed
+
+`executedQueries[].sql` is the statement as the model wrote it, and `executedQueries[].queryDatasets` names the datasets whose query was put in front. Such a statement does not run on the warehouse by itself: the datasets are not objects of the database. Its entry has `runnableOnSource: false`. The public share view keeps the SQL and `queryDatasets` (names only).
+
+### Joins
+
+The joins inside a dataset's query are the dataset's definition. They are not join-checked at answer time. Joins between datasets are declared relationships, as for any dataset.
+
+A statement that reads a table behind a query dataset instead of naming the dataset is a violation in the join check and in the simple tier check. The table is flagged when written with its schema. It is also flagged without the schema when the queries read exactly one table of that name. A table that a table dataset also reads is that dataset, not a violation. This rule needs `sourceTables` (a rebuild fills them).
+
+Both checks also flag `schema.<name of a query dataset>` when no table dataset has that table: the dataset is read by its own name alone.
+
+The two checks know the datasets of the step or pack and are **not** applied to verified queries. In the join check they need a statement the SQL parser can read. They come on top of the check at the warehouse boundary ([What a statement may read](#what-a-statement-may-read)).
+
+### Refusals
+
+A refusal holds dataset names and codes, never the query.
+
+| Code | When | Result |
+|---|---|---|
+| `DATASET_NAME_REDEFINED` | The statement declares a CTE with a query dataset's name | Failed dry run; repairable (one repair) |
+| `STATEMENT_NOT_READ` | The statement cannot be read one way only: the lexical readings differ; a string, quoted name or comment does not end; the SQL parser cannot read it; its relations cannot be told for certain (`ONLY` or a bracketed join over table datasets); or its `WITH` does not start it | Failed dry run; repairable |
+| `TABLE_NOT_A_DATASET` | The statement reads a relation that is no dataset of the model, no CTE of the statement and no derived table: another table, a function after `FROM`, or a table dataset under another schema or database | Failed dry run; repairable |
+| `DATASET_REFERENCE_NOT_SUPPORTED` | A query dataset's name stands where a relation stands, in a form other than its accepted name: a schema in front; `ONLY`; brackets around it or around a join; other quoting or letter case; a longer spelling the engine would cut to the name; a table function or a string in `IDENTIFIER(...)` or `TABLE(...)`; `TABLESAMPLE` or `SAMPLE`; or the two readings disagree about it | Failed dry run; repairable |
+| `QUERY_DATASET_FAILS` | The statement was sent and the database places the error inside the dataset's query | `dataset_query_refused`; not repairable |
+| `QUERY_NOT_READ_ONLY` | The stored query no longer passes the rules | `dataset_query_refused` |
+| `QUERY_DATASET_OTHER_CONNECTION` | A statement that runs on a connection reads a dataset whose query reads several connections; or it names a one-connection query dataset of another connection (a DuckDB statement included) | `dataset_query_refused` |
+| `QUERY_DATASET_INPUT_TOO_LARGE` | A table that a query over several connections reads has more rows than the cap | `input_truncated` |
+| `QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED` | A column that a query over several connections reads has a type that cannot be carried faithfully ([types](SEMANTIC-MODELS.md#several-connections-676)). The message names the dataset and says to cast or drop the column | `dataset_query_refused` |
+| `QUERY_DATASET_NOT_SUPPORTED_YET` | A query over several connections that cannot be placed on the DuckDB engine | `dataset_query_refused` |
+| `QUERY_DATASET_ENGINE_NOT_SUPPORTED` | The connection's engine runs no dataset query | `dataset_query_refused` |
+
+`cannotAnswer.reason` `dataset_query_refused` carries `missingDatasets`, and no repair is tried. For the codes refused before sending, no warehouse statement is sent. With `QUERY_DATASET_FAILS` a statement was sent; when that happens at execution, its `executedQueries` entry holds the reduced error. In a Deep research report the sub-question is listed as unanswered. Diagnostics know the reason code, and a bundle never holds a `source` that is a query.
+
+### Database errors
+
+A database message can quote the query of a dataset. So for a model with query datasets, every database error is replaced where the statement is sent (`sources/dataset-statement-discovery.ts`), before it reaches a prompt, an event or metadata. This applies to every statement of such a model, also one that names no query dataset.
+
+What is left:
+
+- the kind of the error, from a fixed list;
+- the engine's code;
+- the names of the datasets whose query was put in front;
+- only when the place is provably in the statement as written: line, column and the word there, counted in that statement. Of a qualified name the word is its last part. Of a quoted name it is the text inside the quotes.
+
+PostgreSQL gives a position, DuckDB a line only, Snowflake none. A failure that does not judge the statement (connection, permission, timeout) is named as such. An error with no place counts as the statement's, so it gets the one repair even if the dataset's query caused it. Errors of the read-only validator and of the application itself are kept.
+
+### Across connections
+
+A query dataset over one source belongs to that connection, and a statement that names it is routed there ([section 18](#18-answers-across-connections)).
+
+**A query that reads several connections (#676).** No connection can run it. The dataset sits on a stand-in DuckDB source of the answer. The model writes DuckDB SQL and reads the dataset by its name. It never sees the query or the tables behind it.
+
+- Each table is read on its own connection with one read-only statement built in code, and loaded into a locked in-memory DuckDB session ([SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#several-connections-676)).
+- Each such dataset of a statement is first run with zero rows, so a failure is put on the dataset (`QUERY_DATASET_FAILS`).
+- A table over `dataAgent.research.intermediateRowCap` rows gives `cannotAnswer` with `input_truncated` and `missingDatasets`. No partial result is used.
+- Every rule of this section holds: datasets only, one reading, the accepted name form, reduced database errors and no query in any prompt, event or metadata.
+- A DuckDB statement reads such datasets only. A step that also needs a dataset of a connection goes through [answers across connections](#18-answers-across-connections).
+
+### Verified queries and reviews
+
+A verified query and an answer review's corrected SQL may name a query dataset. Their dry runs, and the benchmark of your own ontology, add the CTE the same way ([ONTOLOGY.md](ONTOLOGY.md#verified-queries-and-connections)). The [Ontology Doctor](ONTOLOGY-DOCTOR.md#query-datasets)'s verified query dry runs do the same (#675, #676). A verified query that reads a dataset over several connections together with a warehouse table is refused.
+
+### Limits
+
+These hold for a model with at least one query dataset.
+
+- A verified query, an answer review's corrected SQL or a benchmark reference SQL that reads a table which is no dataset now fails validation. A rebuild would disable such a verified query.
+- A statement the SQL parser cannot read is refused, although the database would run it. Examples seen: `SUBSTRING(x FROM 1 FOR 3)`, `FETCH FIRST n ROWS ONLY`, `IS NOT DISTINCT FROM`, a comma `FROM` item after a `JOIN ... ON`, and `QUALIFY` on DuckDB.
+- Functions after `FROM` are refused (`generate_series`, `unnest`, file readers).
+- `ONLY` and bracketed joins are refused, over table datasets too.
+- A table dataset's name without a schema is accepted when it is unambiguous among the datasets. The database then resolves it by its search path.
+- Snowflake errors have no position.
+- None of this is measured by an answer benchmark yet. It was not run: no model key was provided.
+
+A model without a query dataset has no such check. Agent SQL there can read any table the warehouse login can read. This existed before #674 and is tracked in [#736](https://github.com/marinoscar/knecta/issues/736).
+
+### Not verified
+
+No model call, paid benchmark or component check was run for this. It is not verified on Snowflake, on a file connection (DuckDB) or with a graph database.
+
+Tests: `agent/__tests__/query-datasets.spec.ts`, `data-agent/agent/__tests__/query-datasets-adversarial.spec.ts`, `agent/__tests__/query-datasets-run.spec.ts`, `sources/dataset-statement.spec.ts`, `sources/dataset-statement-relations.spec.ts`, `sources/dataset-statement-errors.spec.ts`, `sources/dataset-statement.adversarial.spec.ts`, `apps/api/test/architecture/dataset-query-data-agent.spec.ts`, `apps/api/test/dataset-query-data-agent.pg-adversarial.integration.spec.ts`.

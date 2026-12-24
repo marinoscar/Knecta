@@ -10,11 +10,13 @@ import {
   SampleDataResult,
   ColumnStatsResult,
   ColumnValueOverlapResult,
+  QueryColumn,
   QueryResult,
   QueryValidationResult,
+  SessionOptions,
   WarehouseSession,
 } from './driver.interface';
-import { errorMessage, isDryRunnable, stripTrailingSemicolons } from './query-helpers';
+import { errorMessage, isDryRunnable, statementErrorPlace, stripTrailingSemicolons, withStatementErrorPlace } from './query-helpers';
 import { DuckDBSession, DuckDBSessionOptions, ViewLocation, validateReadOnly, mapDuckDBType } from './duckdb.util';
 import { catalogOf, hasReservedName, mayNameOwnTables, withoutReservedNames, withRealNames } from './reserved-lake-names';
 import { analyzeSql } from '../../data-agent/agent/sql/sql-analysis';
@@ -416,7 +418,7 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
    * any agent SQL can reach it. The lock lasts for the life of the session,
    * so a pooled session stays locked.
    */
-  async openSession(params: ConnectionParams): Promise<WarehouseSession> {
+  async openSession(params: ConnectionParams, options: SessionOptions = {}): Promise<WarehouseSession> {
     const session = await DuckDBSession.create(this.buildSessionOptions(params));
     try {
       await session.lockDown();
@@ -428,7 +430,7 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
       (database) => this.listSchemas(params, database),
       (database, schema) => this.listTables(params, database, schema),
     );
-    return new DataLakeSession(session, (sql) => this.resolveViews(params, sql, folders));
+    return new DataLakeSession(session, (sql) => this.resolveViews(params, sql, folders), options.statementTimeoutMs);
   }
 
   // ----------------------------------------
@@ -506,10 +508,12 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
         throw new Error(`No bucket or container is known for table "${ref.name}": write it as database.schema.table`);
       }
       const schema = ref.schema ?? (options?.['defaultSchema'] as string | undefined);
-      const at = schema ? { schema, name: ref.name } : await folders.find(database, ref.name);
+      // S9: a name written with its folder is a table only when the folder lists it. In DuckDB
+      // `data.csv` is also a file name: nothing is registered or sent for a name the catalog lacks
+      const at = schema ? await folders.findIn(database, schema, ref.name) : await folders.find(database, ref.name);
       if (!at) {
-        // The regular expression also finds names that are no tables (a CTE): DuckDB judges those
-        if (!exact) continue;
+        // The regular expression also finds bare names that are no tables (a CTE): DuckDB judges those
+        if (!exact && !schema) continue;
         // In DuckDB's words, which the error classes and name suggestions read
         throw new Error(`Catalog Error: Table with name ${ref.name} does not exist!`);
       }
@@ -535,6 +539,8 @@ const FOLDERS_AT_ONCE = 8;
 /** The tables of each database, listed when a statement first names a table without its folder. */
 export class LakeFolders {
   private readonly listed = new Map<string, { at: number; tables: TableInfo[] }>();
+  /** The tables of one folder, by database and folder. */
+  private readonly folders = new Map<string, { at: number; tables: TableInfo[] }>();
 
   constructor(
     private readonly listSchemas: (database: string) => Promise<SchemaInfo[]>,
@@ -556,6 +562,24 @@ export class LakeFolders {
       throw new Error(`Ambiguous table name "${name}": it can be ${places}. Write it as schema.table`);
     }
     return found[0] ? { schema: found[0].schema, name: found[0].name } : null;
+  }
+
+  /**
+   * The table of this name in one folder, as the listing of the folder names
+   * it: as written, else with letter case aside when that is one table. Null
+   * when the folder has none.
+   */
+  async findIn(database: string, schema: string, name: string): Promise<{ schema: string; name: string } | null> {
+    const key = JSON.stringify([database, schema]);
+    let known = this.folders.get(key);
+    if (!known || Date.now() - known.at >= FOLDERS_TTL_MS) {
+      known = { at: Date.now(), tables: await this.listTables(database, schema) };
+      this.folders.set(key, known);
+    }
+    const names = [...new Set(known.tables.map((t) => t.name))];
+    if (names.includes(name)) return { schema, name };
+    const alike = names.filter((n) => n.toLowerCase() === name.toLowerCase());
+    return alike.length === 1 ? { schema, name: alike[0] } : null;
   }
 
   private async tablesOf(database: string): Promise<TableInfo[]> {
@@ -592,22 +616,26 @@ export class DataLakeSession implements WarehouseSession {
   constructor(
     private readonly session: DuckDBSession,
     private readonly viewsFor: (sql: string) => Promise<LakeView[]>,
+    /** Time limit of a statement; absent: none, as before #669. */
+    private readonly statementTimeoutMs?: number,
   ) {}
 
   async query(sql: string, maxRows: number): Promise<QueryResult> {
     validateReadOnly(sql);
+    this.assertOpen();
     const cap = Math.max(0, Math.floor(maxRows));
     let statement = sql;
     try {
       statement = await this.prepare(sql);
       // Reads at most cap + 1 rows from the result stream, then stops.
-      const { columns, rows } = await this.session.queryCapped(statement, cap + 1);
+      const { columns, rows } = await this.withinTimeLimit(this.session.queryCapped(statement, cap + 1));
       const truncated = rows.length > cap;
       const kept = rows.slice(0, cap);
       // DuckDB names a column without an alias after its expression, table name included
       return { columns: statement === sql ? columns : columns.map(withRealNames), rows: kept, rowCount: kept.length, truncated };
     } catch (error) {
-      throw statement === sql ? error : named(error);
+      // A statement sent as written: the line DuckDB names is a line of it
+      throw statement === sql ? withStatementErrorPlace(error, sql) : named(error);
     }
   }
 
@@ -622,8 +650,70 @@ export class DataLakeSession implements WarehouseSession {
       return { ok: true };
     } catch (error) {
       if (this.closed) throw error;
-      return { ok: false, error: statement === sql ? errorMessage(error) : withRealNames(errorMessage(error)) };
+      if (statement !== sql) return { ok: false, error: withRealNames(errorMessage(error)) };
+      // `EXPLAIN` stands on a line of its own in front of the statement
+      return { ok: false, error: errorMessage(error), ...statementErrorPlace(error, stripTrailingSemicolons(sql), 'EXPLAIN\n') };
     }
+  }
+
+  /**
+   * The result columns of a statement with DuckDB's type names, from
+   * `DESCRIBE`, which binds the statement and reads no row (#669). DuckDB
+   * does not say which table a column comes from.
+   */
+  async describe(sql: string): Promise<QueryColumn[]> {
+    validateReadOnly(sql);
+    this.assertOpen();
+    let statement = sql;
+    try {
+      statement = await this.prepare(sql);
+      const { columns, rows } = await this.withinTimeLimit(
+        this.session.query(`DESCRIBE\n${stripTrailingSemicolons(statement)}\n`),
+      );
+      const name = columns.indexOf('column_name');
+      const type = columns.indexOf('column_type');
+      if (rows.length > 0 && (name < 0 || type < 0)) throw new Error('DESCRIBE is not supported for this statement');
+      // DuckDB names a column without an alias after its expression, table name included
+      const real = (column: string) => (statement === sql ? column : withRealNames(column));
+      return rows.map((row) => ({ name: real(String(row[name])), dataType: String(row[type]).toLowerCase() }));
+    } catch (error) {
+      throw statement === sql ? error : named(error);
+    }
+  }
+
+  /**
+   * DuckDB has no statement timeout. Past the limit the call fails with a
+   * timeout, DuckDB is asked to stop (`interrupt`) and the session is closed,
+   * so it takes no further statement and is released without waiting for the
+   * caller.
+   *
+   * What this does not do: stop the statement. Measured on `duckdb` 1.4.4
+   * (#669): the binding queues `interrupt` and `close` behind the statement
+   * that is running, so it runs to its end, on the session's `threads` and
+   * within its `memory_limit`, and the instance is freed right after.
+   */
+  private async withinTimeLimit<T>(work: Promise<T>): Promise<T> {
+    const limit = this.statementTimeoutMs;
+    if (typeof limit !== 'number' || !Number.isFinite(limit) || limit <= 0) return work;
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        this.session.interrupt();
+        void this.close().catch(() => undefined);
+        reject(new Error('statement timeout'));
+      }, limit);
+    });
+    try {
+      return await Promise.race([work, expired]);
+    } finally {
+      if (timer) clearTimeout(timer);
+      work.catch(() => undefined); // an abandoned statement can reject after the race is over
+    }
+  }
+
+  /** A session closed by the time limit runs nothing more. */
+  private assertOpen(): void {
+    if (this.closed) throw new Error('connection closed: the session was closed');
   }
 
   async isAlive(): Promise<boolean> {

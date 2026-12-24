@@ -52,7 +52,7 @@
  * The score holds table, column, dataset and metric names, counts and
  * reasons: never a metric value or any other warehouse value.
  */
-import { sourceNames } from '../../semantic-models/sources/dataset-source';
+import { isQueryDataset, sourceNames } from '../../semantic-models/sources/dataset-source';
 import type { OSIDataset, OSIMetric, OSIRelationship, OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import { knectaValue } from '../../semantic-models/agent/osi/knecta-extensions';
 import { AGGREGATE_FUNCTIONS, type MetricAst, normaliseMetricAst, tryParseMetricExpression } from '../../semantic-models/agent/metrics/metric-expression';
@@ -515,13 +515,23 @@ function sourceRef(d: OSIDataset): string {
 
 export type MetricSql = { sql: string } | { error: string };
 
+export interface MetricSqlOptions {
+  /**
+   * What stands after FROM for a dataset, without an alias (#673): the query
+   * of a query dataset in brackets. Null or absent: the dataset is named by
+   * the table of its `source`. A query dataset without it is an error
+   * (`query_dataset`): its name is never taken for a table.
+   */
+  relationOf?: (dataset: OSIDataset) => string | null;
+}
+
 /**
  * The SELECT that evaluates `metric` in `model`: its datasets joined along
  * that model's relationships (the shortest connection, inner joins), the
  * expression as the only column. An error when the datasets cannot be found
  * or connected.
  */
-export function buildMetricSql(model: unknown, metric: OSIMetric): MetricSql {
+export function buildMetricSql(model: unknown, metric: OSIMetric, options: MetricSqlOptions = {}): MetricSql {
   const original = metricExpression(metric);
   if (!original) return { error: 'no_expression' };
   if (original.includes(';')) return { error: 'not_a_single_expression' };
@@ -570,13 +580,20 @@ export function buildMetricSql(model: unknown, metric: OSIMetric): MetricSql {
       joins.push(p);
     }
   }
-  let from = `${sourceRef(byName.get(root)!)} AS ${ident(root)}`;
+  const inTreeDatasets = [root, ...joins.map((j) => j.name)].map((name) => byName.get(name)!);
+  const relations = new Map<string, string>();
+  for (const d of inTreeDatasets) {
+    const relation = options.relationOf?.(d) ?? null;
+    if (relation === null && isQueryDataset(d)) return { error: `query_dataset: ${d.name}` };
+    relations.set(d.name, relation ?? sourceRef(d));
+  }
+  let from = `${relations.get(root)} AS ${ident(root)}`;
   for (const j of joins) {
     const on = j.rel.from_columns
       .map((c, i) => `${ident(j.rel.from)}.${ident(stripQuotes(c))} = ${ident(j.rel.to)}.${ident(stripQuotes(j.rel.to_columns[i] ?? ''))}`)
       .join(' AND ');
     if (!on) return { error: `relationship_without_columns: ${j.rel.name}` };
-    from += ` JOIN ${sourceRef(byName.get(j.name)!)} AS ${ident(j.name)} ON ${on}`;
+    from += ` JOIN ${relations.get(j.name)} AS ${ident(j.name)} ON ${on}`;
   }
   return { sql: `SELECT (${expression}) AS metric_value FROM ${from}` };
 }

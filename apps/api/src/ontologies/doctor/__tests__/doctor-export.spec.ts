@@ -155,6 +155,8 @@ const ACTIONS: Record<TreatmentAction, true> = {
   edit_field: true,
   edit_metric: true,
   edit_model: true,
+  edit_query: true,
+  choose_key: true,
   regenerate_datasets: true,
   add_tables: true,
   review_relationship: true,
@@ -164,6 +166,7 @@ const ACTIONS: Record<TreatmentAction, true> = {
   revalidate_verified_query: true,
   refresh_value_index: true,
   grant_read_access: true,
+  change_query_input: true,
   test_connection: true,
   open_model_validation: true,
   rerun_checkup: true,
@@ -259,6 +262,9 @@ describe('doctor report allow-list', () => {
       source: 'warehouse.crm.customers',
       statement: PARAMS_SAMPLE.statement,
       hiddenColumns: ['email'],
+      // #675: the dataset whose query reads the tables, and those tables
+      dataset: PARAMS_SAMPLE.dataset,
+      tables: PARAMS_SAMPLE.tables,
     });
     expect(treatment.alternatives).toEqual([{ action: 'rerun_checkup', params: {} }]);
     expect(both([f])).not.toContain('zz_marker');
@@ -382,6 +388,52 @@ describe('doctor report role placeholder', () => {
     MARKER,
   ])('drops %j', (statement) => {
     expect(statementOf(statement)).toBeUndefined();
+  });
+});
+
+describe('doctor report of a dataset query over several connections (#676)', () => {
+  const ABOUT = { reason: 'input_type_not_supported', sourceKeys: ['sales', 'ops'], sourceKey: 'ops', tables: ['crm.accounts'], tableSources: ['ops'], columns: ['billing_period'] };
+  const subject = { kind: 'dataset' as const, key: 'customers_360', dataset: 'customers_360' };
+
+  it.each([
+    'query_dry_run_inconclusive',
+    'query_dry_run_failed',
+    'query_key_inconclusive',
+    'relationship_proof_inconclusive',
+    'metric_dry_run_inconclusive',
+    'verified_query_dry_run_inconclusive',
+  ] as const)('%s keeps the table, its connection and the column a reason is about', (code) => {
+    const out = report([finding(code, { subject, evidence: { ...ABOUT, [MARKER]: MARKER } })]);
+    expect(out.findings[0].evidence).toEqual(ABOUT);
+    expect(problems(out)).toEqual([]);
+  });
+
+  it('keeps the table and the connection of each table that is gone', () => {
+    const evidence = { sourceKeys: ['sales', 'ops'], tables: ['crm.accounts', 'shop.orders'], tableSources: ['ops', 'sales'], count: 2, existenceConfirmed: true };
+    expect(report([finding('query_table_removed', { subject, evidence })]).findings[0].evidence).toEqual(evidence);
+  });
+
+  it('exports the treatment of such a table with names and the code of its reason only', () => {
+    const params = { reason: 'input_type_not_supported', dataset: 'customers_360', table: 'crm.accounts', sourceKey: 'ops', column: 'billing_period' };
+    const f = finding('query_key_inconclusive', {
+      subject,
+      evidence: ABOUT,
+      treatment: { action: 'change_query_input', params: { ...params, [MARKER]: MARKER, sql: MARKER, statement: MARKER }, alternatives: [] },
+    });
+    const out = report([f]);
+    expect(out.findings[0].treatment).toEqual({ action: 'change_query_input', params, alternatives: [] });
+    expect(problems(out)).toEqual([]);
+    expect(both([f])).not.toContain('zz_marker');
+    expect(markdown([f])).toContain(
+      '- Recommended treatment: Leave the column billing_period of the table crm.accounts (connection ops) out of the query of dataset customers_360, or create a view in that database that casts it and read the view instead.',
+    );
+  });
+
+  it('leaves out a reason of the treatment that is no code of the list', () => {
+    const treatment = { action: 'change_query_input' as const, params: { reason: `how many ${MARKER}?`, table: 'crm.accounts' }, alternatives: [] };
+    const f = finding('query_key_inconclusive', { subject, evidence: { reason: 'input_too_large' }, treatment });
+    expect(report([f]).findings[0].treatment.params).toEqual({ table: 'crm.accounts' });
+    expect(both([f])).not.toContain('zz_marker');
   });
 });
 
@@ -643,7 +695,8 @@ describe('a diagnosis of the fixture, exported (OD.12 redaction)', () => {
   const SECRET = 'zzsecret';
   const FULL_AT = new Date('2026-12-19T02:00:00.000Z');
   const FULL_RUN_ID = '33333333-3333-4333-8333-333333333333';
-  const FULL_CODES = CODES.filter((code) => FINDING_CATALOGUE[code].tier === 'full');
+  // The fixture has no dataset from a query: their codes are exported in `query-dataset-export.spec.ts` (#675)
+  const FULL_CODES = CODES.filter((code) => FINDING_CATALOGUE[code].tier === 'full' && !code.startsWith('query_'));
 
   /** The fixture with a planted text in everything a check-up reads and must not repeat. */
   function plantedFixture(vary: (input: DependencyInput) => void): DependencyInput {

@@ -380,7 +380,7 @@ Only `semantic-models/sources/dataset-source.ts` parses or writes a dataset `sou
 - A part that **starts** with `"`, a backtick or `[` is quoted: it ends at the matching character, and a doubled closing character is one literal character. A quote character inside a bare part is literal.
 - Three parts are database, schema and table. Two are schema and table, and the database is that of the dataset's source.
 - More than three bare parts (an older name with a dot in it): when the text starts with the database of one of the model's sources, the next part is the schema and the rest is the table.
-- Anything else names no table: one part, an empty part, an unclosed quote, a query (text that starts with `(`, `select` or `with`). It is reported as not checkable, never guessed.
+- Anything else names no table: one part, an empty part, an unclosed quote, a query. A query is recognised as below; the rest is reported as not checkable, never guessed.
 
 Names keep their letter case and are compared without it.
 
@@ -439,7 +439,7 @@ One run reads every source of its tables and produces one document. A run over o
 
 **Metrics.** A metric over datasets of one source is dry-run there. A metric over several sources is never sent to a warehouse: unless another check rejects it, it is kept with check `not_checked`, reason `cross_source_metric`, review status `needs_review`. `no_join_path` is not checked for it.
 
-**Prompts.** Only with several sources, the describe, relationships, metrics, metric repair and verifier prompts name the source key and SQL engine of each dataset or metric.
+**Prompts.** Only with several sources, the describe, relationships, metrics, metric repair and verifier prompts name the source key and SQL engine of each dataset or metric. A dataset whose query reads several connections is shown as `query over <source keys> (DuckDB)` (#676).
 
 **Model hash.** A model that gets a second source has `source_key` written on every dataset, which changes the model hash, so its ontologies become out of date.
 
@@ -527,8 +527,387 @@ A `failed` pair is stored `rejected`, outside the model, with its proposal. A `p
 
 `elements/:elementId/recheck` and `elements/check` run this proof when the two datasets are in different sources, also while `crossSource.enabled` is off. They do not read the generation context: a link counts only when generation recorded it on the relationship (`source: "context_link"`). A new statement in the context takes effect on the next regeneration.
 
----
+### Query as a dataset source (#668)
 
+Ossie allows a dataset `source` to be a query. The design is in [datasets-from-a-query.md](../research/datasets-from-a-query.md) (sections 6, 7, 9, 10 and 11); it is binding and has the detail.
+
+**Built by #668:** recognising a query, the extension values, the read-only check, the list of tables read, the relation helper and the settings. **Built by #669:** the test of a query ([below](#testing-a-dataset-query-669)). **Built by #671:** the [AI draft](#drafting-a-dataset-query-with-ai-671). **Built by #670:** [creating and checking](#creating-and-checking-a-dataset-from-a-query-670) a query dataset. **Built by #673:** the [other readers of the model](#reading-a-query-dataset-673). **Built by #672:** the web screens. **Built by #674:** the ontology graph and the Data Agent ([DATA_AGENT.md](DATA_AGENT.md#19-query-datasets)). **Built by #675:** the [Ontology Doctor](ONTOLOGY-DOCTOR.md#query-datasets). **Built by #676:** [queries over several connections](#several-connections-676). The sections from #669 to #673 describe a query over one connection; that section says what differs over several.
+
+**How a query is recognised.** `parseDatasetSource(dataset, sources?)` returns `ParsedSource`, with `kind: 'table'`, `'query'` or `'none'`; `datasetTable` gives the table of a table dataset (else null) and `isQueryDataset` answers the question alone. The text is classified before it is split at dots:
+
+1. The extension says `source_kind: "query"`: a query.
+2. Else, after comments, spaces and opening parentheses, it starts with `SELECT` or `WITH`: a query, unless it reads as `database.schema.table` of a database of one of the model's sources.
+3. Else the table rules above; what names no table is `none`.
+
+**Extension values** (Knecta extension of the dataset). The query text is the `source` string only; the document is valid Ossie with and without the extension.
+
+| Value | Rules |
+|-------|-------|
+| `source_kind` | `"query"`; absent on a table dataset |
+| `source_keys` | The sources the query reads: one, or two or more for a [query over several connections](#several-connections-676). A query dataset has no `source_key` |
+
+`setQuerySources` writes both and removes `source_key`; `setDatasetQuery` also sets the query as the `source`, as written; `statedSourceKeys` reads `source_keys`.
+
+**Read-only rules.** Only `checkDatasetQuery(sql, dialect, options?)` in `semantic-models/sources/dataset-query.ts` decides. The options are `maxQueryLength`, `sources`, `sourceKeys` and `datasets`; `analyzeDatasetQuery` takes the same and also returns the tables read. It returns `{ ok, problems: [{ code, line, column, table?, suggestion?, reason? }] }`; `table`, `suggestion` and `reason` come with `unknown_table` only. `query_too_long`, `not_parsed` and a refusal that only the validator or the parser gives are at line 1, column 1. The query is one `SELECT` or `WITH ... SELECT` that the SQL grammar of the dialect can read, with no write, lock, `SELECT ... INTO`, procedure, session or transaction statement. A statement that cannot be read is refused. Messages never echo the SQL.
+
+| Problem code | When |
+|--------------|------|
+| `not_a_select` | Does not lead with `SELECT` or `WITH` and holds no write word |
+| `multiple_statements` | A second statement |
+| `writes_data` | A write, DDL, procedure, session or file word, or a denied function |
+| `locks_rows` | A locking clause or hint |
+| `not_parsed` | No grammar can read it |
+| `query_too_long` | Longer than `semanticModel.queryDatasets.maxQueryLength` ([SETTINGS.md](SETTINGS.md)) |
+| `unknown_table` | A table rule below is broken |
+
+**Tables read.** `datasetQueryReads(sql, dialect, sources, options?)` lists `{ sourceKey, database, schema, table }` from the parsed statement. It is derived when needed and never stored.
+
+- It covers joins, subqueries, `UNION ALL` branches and CTE bodies. CTE names are not tables.
+- Every table reference names at least a schema.
+- A bare name, the name of a dataset included, a table in no source of the model, or a function in `FROM` other than `generate_series` and `unnest` is `unknown_table`. A schema-qualified name is not refused for being the table of a dataset.
+- A table is in a source by its database; a name without one needs exactly one source. Whether the table exists is not checked here; the test checks it (below). Without `sources`, only the schema and function rules apply.
+- A construct the walk does not know makes the statement `not_parsed`.
+- **Read twice (#676).** The SQL parser lists the tables, and a token scan lists what stands in relation positions. The two must agree. Otherwise the problem is `unknown_table` with `reason: not_read_for_certain`.
+- A table after a comma that follows `JOIN ... ON` is read.
+- A table in a system catalog is refused: `unknown_table` with `reason: system_catalog` (`pg_catalog`, `information_schema`, `pg_toast`, `pg_temp*`, Snowflake's `snowflake` database and `account_usage` family, and DuckDB's `system` and `temp` catalogs).
+- A function, a path or a literal in relation position is refused.
+
+**Relation helper.** `datasetRelationSql(dataset, dialect, alias, sources?)` gives what stands after `FROM`, with the alias: the quoted table reference of a table dataset, or `(<query>) AS <alias>` for a query. `datasetCteSql` gives `<name> AS (<query>)`, or null for a table dataset. Code that writes SQL over a dataset uses it and builds no reference of its own. The record's section 11 has the other forms and caveats.
+
+### Testing a dataset query (#669)
+
+`POST /api/semantic-models/:id/dataset-queries/test` with `{ sql, sourceKeys? }` (`semantic_models:write`; request, response and errors in [API.md](../API.md#test-a-dataset-query-qds3)). It tells whether the query works, which columns it gives and its first rows. It stores nothing and calls no model. Code: `apps/api/src/semantic-models/dataset-queries/` (`dataset-query-test.ts` pure parts, `dataset-query-test.service.ts`, `dataset-query-test.controller.ts`).
+
+`sourceKeys` names the sources the query reads. It may be left out when the model has exactly one. Two or more keys make a [query over several connections](#several-connections-676).
+
+**Check order.** A later check is `not_run` when an earlier one stops the test.
+
+| Step | Check | What happens |
+|------|-------|--------------|
+| 1 | `read_only` | `analyzeDatasetQuery`: the rules above, before any connection. A read-only problem fails `read_only`. A table rule problem alone passes `read_only` and fails `tables_exist`. Either way no connection is opened |
+| 2 | `tables_exist` | Each table read, against the live catalog. PostgreSQL asks the catalog, whatever the login was granted; other engines list the schema's tables |
+| 3 | `column_names` | A zero-row run gives the columns and types. A name that is empty or used twice fails the check; `runs` then counts as passed and no row is read |
+| 4 | `runs` | The first rows. Then the row count, which never fails a check |
+
+**Status.** `read_only` failed: `blocked`. Else another check failed: `failed`. Else a check `inconclusive` or `not_run`: `inconclusive`. Else `passed`. Rows, row count and `truncated` are filled only for `passed`.
+
+**Problem codes.** Those of the read-only rules above (with `line` and `column`), plus:
+
+| Code | When |
+|------|------|
+| `unknown_table` | A table rule, a table missing from the catalog (`table`, `suggestion`, no position), or the database does not know it |
+| `unknown_column` | The database does not know a column (`columnName`, and `suggestion` from the columns of the tables read, at most 20 tables) |
+| `duplicate_column` | Two result columns have the same name, compared without letter case |
+| `unnamed_column` | A result column has no name, or PostgreSQL's `?column?` |
+| `query_failed` | The database refused the statement for another reason (`engineCode` when it gives one) |
+| `input_type_not_supported` | [Several connections](#several-connections-676): a column that is read has a type that cannot be carried faithfully (`table`, `columnName`). `runs` is `inconclusive` |
+| `permission_denied` | Several connections: the login may not read an input (`table`, and `columnName` when known). `runs` is `inconclusive`; never reported as a missing table |
+| `write_refused` | The read-only session or the driver's validator refused a statement the rules let through. `read_only` fails, so the status is `blocked` |
+
+A position is given for a database error only when the engine reports one inside the query text. PostgreSQL counts in code points, and Knecta converts that to UTF-16 units, as the editor counts. Accepted limit: on a `SQL_ASCII` database the column after a non-ASCII character can still be off. Snowflake's unit is not verified.
+
+**Unknown column.** The database's message is read for the column name only when the engine's code means undefined column (PostgreSQL `42703`, Snowflake `000904`), or, on an engine without codes, when the message starts in the engine's own form of that error. Otherwise the problem is `query_failed`, with `engineCode` when there is one: another error's message can quote a row value.
+
+**Inconclusive codes** (on a check, never a pass):
+
+| Code | When |
+|------|------|
+| `connection_unavailable` | No session or catalog answer: connection down, lost, or the warehouse cannot do it now |
+| `timeout` | The time limit |
+| `permission_denied` | The login may not read the catalog or the table |
+| `not_supported` | The engine has no such operation |
+| `columns_unknown` | A driver with no column metadata returned no column names (no current driver with a catalog) |
+| `database_unknown` | A table names no database and its source has none |
+
+**The three statements.** The query goes between brackets on its own lines, without its trailing semicolon:
+
+1. `SELECT * FROM (<query>) AS q LIMIT 0` (columns and types)
+2. `SELECT * FROM (<query>) AS q LIMIT <testRowLimit + 1>` (at most `testRowLimit` rows are returned)
+3. `SELECT COUNT(*) AS n FROM (<query>) AS q` (no count: `rowCount: null` and `rowCountReason` `timeout` or `unavailable`)
+
+They run in one session of their own, outside the warehouse pool, each with a time limit of `semanticModel.queryDatasets.testTimeoutSeconds`. The catalog lookups and the login check are separate calls without that limit.
+
+**Per engine.**
+
+| Engine | `readOnlySession` | `readOnlyLogin` | Columns | Time limit |
+|--------|-------------------|-----------------|---------|------------|
+| PostgreSQL | `in_place` | `true` or `false` (table-level `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE` on a table read gives `false`) | Types without modifiers; `fromTable` for a plain column of a table the query reads | Server statement timeout, plus a client limit 5 seconds later |
+| Snowflake | `not_offered` | `unknown` | Types from statement metadata, `unknown` if none; no `fromTable` | Session statement timeout, in whole seconds |
+| S3, Azure Blob (DuckDB) | `not_offered` | `unknown` | `DESCRIBE`; no `fromTable` | Client timer; the statement is not stopped |
+
+`not_offered` does not make a test `inconclusive`. `readOnlySession` is `not_checked` and `readOnlyLogin` `unknown` when no session was opened. `readOnlyLogin` is also `unknown` when its lookup fails or the query reads no table.
+
+**Time limit on file connections.** Measured on `duckdb` 1.4.4 (an 8-second statement with a 1-second limit): neither `Database.interrupt()` nor `Database.close()` stops a running statement, and `Connection.interrupt` does not exist. At the limit the call fails, the session closes itself and takes no further statement, and the instance is released when the abandoned statement ends. Until then the statement runs on, holding its threads and memory (`DUCKDB_THREADS`, `DUCKDB_MEMORY_LIMIT`). Follow-up: ([#686](https://github.com/marinoscar/knecta/issues/686)). Details: [DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md#optional-driver-capabilities-for-a-dataset-query-669).
+
+Not verified on a real engine: Snowflake's column types, time limit and error positions; DuckDB's zero-row run. PostgreSQL has an integration spec, `apps/api/test/dataset-query-test.pg.integration.spec.ts`.
+
+**Masking.** A sensitive result column has every value replaced by `"[hidden]"` and carries `hidden: true`. A column is sensitive when its name, or any column it derives from, matches `dataAgent.valueIndex.denyPatterns`, whatever its alias (`email AS contact` is hidden). Derivation is proven only for one `SELECT` over tables (also `WITH x AS (...) SELECT * FROM x`). Otherwise, and when a deny-pattern name appears in the query, every result column is hidden. The value index and the profile samples use the same function (`sensitiveColumnsOfQuery`), computed from the stored query each time. The default patterns also hide names such as `full_name` and `customer_name`. It is a safeguard on screen, not access control. **Known limit:** where a default pattern joins words it allows only an underscore or nothing, so names such as `E-Mail` or `Full Name` are not matched. They are shared with the value index; the owner was asked on 2026-12-23 and has not decided ([#738](https://github.com/marinoscar/knecta/issues/738)).
+
+**Result values.** Nested lists and structs are converted at every depth: a bigint becomes a string, a date ISO text and binary data `"[binary]"`. A cycle, or nesting deeper than 32, becomes `"[nested]"`.
+
+**Privacy.** The rows go into the response and nowhere else: never stored, logged, audited, traced or sent to a model. No log line, audit row or error holds the query text, a row value or a database message; a failure is a code, a position and a name of the query. The log line holds the model id, status, check codes, counts and duration. The audit event `semantic_model.dataset_query_tested` holds the source key, status, column count, row count and duration. A request refused with a 4xx writes no audit event.
+
+**Limits.** 20 tests per user per minute, in the API process (429 `RATE_LIMITED`).
+
+**Sensitive columns of other readers.** See **Masking** above: the value index skips such a field with `deny_pattern`, and the profile sends no sample values for it.
+
+### Drafting a dataset query with AI (#671)
+
+`POST /api/semantic-models/:id/dataset-queries/draft` (`semantic_models:write`; request, response and errors in [API.md](../API.md#draft-a-dataset-query-with-ai-qds5)). A person describes a dataset in plain language, and may send the query in the editor to refine it. The answer is a proposed query. No element is created or changed, and no query runs on a warehouse. Code: `apps/api/src/semantic-models/dataset-queries/dataset-query-draft.*.ts` (`catalog` and `prompt` are pure).
+
+It needs `semanticModel.queryDatasets.enabled` and `ai.enabled`. `sourceKeys` may be left out when the model has exactly one source. Two or more keys ask for [DuckDB SQL over several connections](#several-connections-676).
+
+**What the model sees.**
+
+- The request, the current query and the history, as the person typed them. The client sends the history with each request; it is not stored as a conversation.
+- The saved generation context, whole and first.
+- The engine, the database name and the rules of a dataset query.
+- The catalog as names only: tables and views, columns, data types, not null, primary, unique and foreign keys, and table and column comments (cut at 300 characters).
+
+**What it never sees:** a data value, a sample, a row, a statistic, a column default, a row estimate or a test result. The draft code calls no query, sample or statistics method (`apps/api/test/architecture/dataset-query-draft.spec.ts`). Comments and the context are free text and are sent as written.
+
+**How tables are chosen**, in code, in this order:
+
+1. The tables the current query reads (read from the text when the query does not pass the check).
+2. Tables whose name, comment or column names match words of the request and of the person's earlier turns, best first.
+3. Tables one foreign key away from those.
+4. The model's own tables, then the others, while there is room.
+
+| Limit | Value |
+|-------|-------|
+| Schemas listed | 20, those of the current query's and the model's tables first |
+| Tables whose columns are read | 80, in the order above |
+| Tables in the prompt | 40 |
+| Size of the catalog | About 12,000 tokens (characters ÷ 4). A table of the current query enters even over it |
+| Columns of one table | 150; the rest are counted |
+
+A table whose columns were not read, or whose read failed, is left out and counted. When no table fits whole, tables are listed shortened: names, keys, column names and types, and "(N more columns not listed)".
+
+**The cut note.** When tables or schemas are left out, or tables are shortened, the prompt says so, and `explanation` of a draft (or of an answer with no query) ends with "The catalog was cut to fit: 40 of 300 tables were considered (...)", the schemas that were not read, and the shortening. The count covers every table of the schemas that were listed.
+
+**The check, in code.** The answer passes `analyzeDatasetQuery` (the [read-only rules](#query-as-a-dataset-source-668) above, for the one source), then every table it reads is looked up in the catalog listings, comparing names as the engine reads them (`datasetQueryNameMatch`): `"Customers"` is not `customers` on PostgreSQL. A missing one is `unknown_table` with the nearest name. A table of a schema that was not listed is not called missing. **Column names are not checked**; the [test](#testing-a-dataset-query-669) runs the query and finds them.
+
+**Retry.** A refused draft is asked for once more with its problems (the refused query cut at 4,000 characters, at most 20 problems). If it is refused again, the response is `sql: null` with `problems`.
+
+**Other outcomes.**
+
+- A request to change data: `sql: null` and the problem `write_requested`, from the model's flag. Any query beside the flag is dropped.
+- The model writes no query (for example the catalog does not hold what is asked): `sql: null`, empty `problems`, the reason in `explanation`, no retry.
+- `changed` lists the lines of the new query that are new or differ from `currentSql`. Removed lines are not listed.
+
+**What is stored.** One `llm_traces` row per call (`semantic_model_id`, phase `queryDraft`, purpose `draft_dataset_query`). It holds the prompt, so the request, history, query and catalog names, and the answer. Traces are sensitive and never logged. Nothing else is stored.
+
+**Audit.** `semantic_model.dataset_query_drafted`, one entry per request: `semanticModelId`, `sourceKeys`, `tableCount` (in the prompt), `catalogTables`, `refine`, `historyTurns`, `outcome`, `calls`, `problemCodes`, `traceId`. `outcome` is `drafted`, `no_query`, `refused`, `write_requested`, `llm_error`, `invalid_response`, or an error code in lower case (`error` without one); an error ending holds only the fields known by then. No entry for a 400, a 429, a switched-off 403 or a 404 model. Never the request or a query. Column reads write no log line; table listing and foreign key reads log schema names.
+
+**Model.** Phase `queryDraft` of `agentConfigs.semanticModel` ([SETTINGS.md](SETTINGS.md)). The agent configuration page lists it as **Query draft**.
+
+**Limits.** 20 drafts per user per minute, in the API process (429 `RATE_LIMITED`).
+
+**Tests.** No LLM key is provided, so no live model call was made: the tests answer for the model. How good the drafts are has not been measured.
+
+### Creating and checking a dataset from a query (#670)
+
+Routes and error codes: [API.md](../API.md#add-a-dataset-from-a-query-qds4). Code: `dataset-queries/dataset-query-check.ts` (pure) and `dataset-query-check.service.ts`, and the authoring files in `elements/`. All need `semantic_models:write`. `semanticModel.queryDatasets.enabled` gates them: off, a write or check of a query dataset, and a remap or field check on one, answer 403 `QUERY_DATASETS_DISABLED`. Stored datasets keep working.
+
+**Flow of `POST elements/from-query`**, in this order:
+
+1. The rate limit of the query test (20 per user per minute).
+2. `If-Match`, the model, a given primary key, the name and same-source conflicts. Nothing has run yet.
+3. The [test of the query](#testing-a-dataset-query-669), on the server. A result held by the client is never taken. Blocked or failed is 422; inconclusive is 503 `CONNECTION_UNAVAILABLE` and nothing is created.
+4. The primary key names are matched to the result columns, without letter case when no name matches as written.
+5. The fragment is built: a field per result column, the query as `source`, `source_kind` and `source_keys`.
+6. The check below runs.
+7. The dataset and its fields are stored: origin `user`, `needs_review`. The dataset row holds the check outcome. A key that is not unique or holds a null, or an inconclusive check, does not stop the create; it is returned in `check` and `warnings`.
+
+**Check steps**, for `from-query` and `elements/check`. Every statement runs in the read-only session of the query test, each under `testTimeoutSeconds`. The first step that does not pass ends the check.
+
+| Step | Failed reason code | Evidence keys |
+|---|---|---|
+| Read-only rules | `QUERY_NOT_READ_ONLY` (`QUERY_TABLE_NOT_FOUND` when only a table rule is broken) | `problems` |
+| `elements/check` only: a primary key is stated | `PRIMARY_KEY_REQUIRED` | none |
+| Tables exist in the live catalog | `QUERY_TABLE_NOT_FOUND` | `problems` |
+| Zero-row run, usable column names | `QUERY_FAILS` | `problems` |
+| Every plain field's column is in the result | `QUERY_COLUMN_MISSING` | `fields`, `computedFields`, `resultColumns`, `missingColumns` |
+| The stated type fits the result type | `QUERY_TYPE_MISMATCH` | the counts, `mismatched: [{ field, column, expected, actual }]` |
+| Every key column is in the result | `QUERY_COLUMN_MISSING` | the counts, `primaryKey`, `missingColumns` |
+| The primary key has no null | `KEY_HAS_NULLS` | the counts, `primaryKey` |
+| The primary key has no duplicate | `KEY_NOT_UNIQUE` | the counts, `primaryKey` |
+
+A passed check adds `readOnlySession`. A step that cannot run (lost connection, time limit, no permission to read a table) is `inconclusive`, never `passed`, with evidence `step`. A refusal of a key statement by the database's read-only session (SQLSTATE 25006) is `QUERY_NOT_READ_ONLY`. Computed fields have no column to look for. A type nobody stated or the engine does not tell is not compared. Evidence holds names, types, counts, codes and positions: never the query or a value.
+
+**The two key statements**, over the relation of the dataset (`datasetRelationSql`, alias `q`), nulls first because two rows with no key also group as a duplicate:
+
+```sql
+SELECT 1 AS n FROM <relation> WHERE "k1" IS NULL OR "k2" IS NULL LIMIT 1
+SELECT 1 AS n FROM <relation> GROUP BY "k1", "k2" HAVING COUNT(*) > 1 LIMIT 1
+```
+
+A row from the first is `KEY_HAS_NULLS`, a row from the second `KEY_NOT_UNIQUE`.
+
+**Same source.** Two query datasets are the same when their normalised text is equal: without comments, white space folded, no trailing semicolon; literals, names and letter case as written (`normalizedDatasetQuery`). A query dataset and a table dataset may read the same table.
+
+**Primary key.** A query declares none, so every write of a query dataset needs one (422 `PRIMARY_KEY_REQUIRED`).
+
+**`POST elements`** takes a query dataset when the read-only rules pass and it has a primary key. It opens no connection and runs no check, so the row is `not_checked`.
+
+**`PUT elements/:elementId`** follows the same rules. When the normalised query changes, the columns of the new result are read first (zero-row run, on a dry run too). A field of the fragment whose column is gone is 409 `QUERY_DROPS_FIELDS` with `details.fields` and `details.dependents`: the relationships that join on such a field and the metrics whose formula names its column. Nothing is rewritten. A field the fragment leaves out may go when its column is gone; one whose column is still there is 422 `FIELDS_REMOVED` as usual. A query that fails is 422; one that cannot be run is 503 and nothing is written. That zero-row run, on a dry run too, counts toward the 20 query tests per user per minute (429 `RATE_LIMITED`); a replace that keeps the query runs nothing and is not counted. A changed query or primary key resets the stored check (see **Review** below).
+
+**`POST elements/check`** answers 200 `valid: false` for a refused query (problem at `/source`, code `query`, no connection opened) and for a missing primary key (`/primary_key`). `run: false` skips the check; a changed query that leaves a stored field out still runs a zero-row run. A field of a query dataset is checked against the query result.
+
+**Remap.** `toColumn` is a column of the query result (409 `COLUMN_NOT_FOUND`; 503 `CATALOG_UNAVAILABLE` when the columns cannot be read).
+
+**Review.** A filtered bulk accept leaves out a dataset whose check failed or is inconclusive. `PATCH` and an accept by ids do not refuse it. The row holds the outcome of the create until a replace changes the normalised query (`evidence: { queryEdited: true }`) or the primary key (`{ primaryKeyEdited: true }`): the check status is then `not_checked` with no reason code, and nothing is proved again. A replace that changes neither keeps the result. `elements/check` stores nothing and `recheck` takes no dataset.
+
+**Origin and audit.** Origin is `user`. `from-query` writes `semantic_model.dataset_query_tested` and `semantic_model.element_created`. The create, replace, check and remap rows carry `sourceKind: "query"`, never the query. Only the authoring routes use `DatasetQueryCheckService`; no MCP tool and no Data Agent code does (`apps/api/test/architecture/semantic-model-authoring.spec.ts`).
+
+**Known limit.** The 429 of a replace is tested at service level, not over HTTP.
+
+**Not exercised:** Snowflake and DuckDB.
+
+**A source that is neither a name nor a query (#676).** `POST elements`, `PUT` and `elements/check` refuse it for a dataset that is not a query dataset: a source starting with a statement word, or holding SQL characters (`; ( ) , ' = < > * --`, `/*`) outside quotes. It is 422 `MODEL_INVALID` at `/source`, and `check` answers `valid: false`. A stored source sent back unchanged is accepted. Import and `PATCH` use their own narrower rule: a source with a space outside quotes that the model does not already store is refused (`QUERY_NOT_READ_ONLY`, inside `IMPORT_INVALID` on import).
+
+**`PATCH /api/semantic-models/:id` (#676).** A query dataset that a `model` body adds or changes (its `source`, sources or `primary_key`) is checked as in an import: rules, `primary_key`, sources and tables by catalog listing, no query run. The feature switch applies. A failure is 422 with the first problem's code (`QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `PRIMARY_KEY_REQUIRED`, `QUERY_DATASETS_DISABLED`, `SOURCE_REQUIRED`, `SOURCE_NOT_DISCOVERABLE`) and `details { problems, truncated }`. Nothing is saved. A stored dataset sent back unchanged is not judged again. A table listing that fails does not block the write.
+
+### Reading a query dataset (#673)
+
+Design record: [datasets-from-a-query.md](../research/datasets-from-a-query.md), sections 14.1 and 21. Code: `sources/dataset-relation.ts` (pure), `sources/dataset-relation-session.ts`, `discovery/discovery.service.ts` (`relationRefs`), `elements/dataset-columns.service.ts`, `regeneration/query-drift.ts`, `interchange/import-queries.ts`.
+
+Every reader checks the stored query against the [read-only rules](#query-as-a-dataset-source-668) again before anything connects. The length limit is not applied again. A query over several sources is read as [below](#several-connections-676).
+
+**Proofs and dry runs.** Both forms are built in code:
+
+| Reader | Form |
+|---|---|
+| Relationship proof, recheck and the key reads between two connections | A CTE in front of the statement: `WITH knecta_from_rows AS (<query>) ...` |
+| Metric dry run | The query in brackets under the dataset's name, run through `runValidatedQuery` |
+
+The measures and reason codes are those of a table. The rules are checked twice: before the check starts, and again where the statement is built. The whole statement then passes `validateReadOnly` and runs on the driver's read-only path.
+
+| Outcome of `inconclusive` | When |
+|---|---|
+| `QUERY_NOT_READ_ONLY` | The stored query no longer passes the rules (nothing is sent), or PostgreSQL refuses a write (`25006`) |
+| `QUERY_DATASET_NOT_SUPPORTED_YET` | A metric that mixes a dataset over several connections with a dataset of a connection, the proof step of a generation run for such a dataset, or a caller that passes no sources or cannot open connections |
+| `unsupported_engine` | The connection runs no dataset query |
+
+**Columns.** The columns of a query dataset are those of its result, read by a zero-row run and used by the remap of a field, the check of a field and `GET .../elements/:elementId/columns`. They are cached in the API process per model version and query, for at most 10 minutes and 200 entries. Limits:
+
+- The tables under a query can change while the model does not, so an answer can be up to 10 minutes old. A column that is not in the cached answer is looked for in a new run.
+- Only a successful answer is cached. Only a run counts toward the 20 query tests per user per minute.
+- `queryDatasets.enabled` is looked at before the cache: while it is off, the columns route, the remap of a field and the check of a field of a query dataset answer 403 `QUERY_DATASETS_DISABLED`, a cached answer included.
+
+**Read-only session.** Drift, the profile of a regeneration and the value index read a stored query in a session of their own (`withDatasetRelation`), with `testTimeoutSeconds` for each statement. Each statement passes `validateReadOnly`. They work while `queryDatasets.enabled` is off.
+
+**Import.** `POST import` checks each query dataset in code: the rules for the source or sources it names, a `primary_key`, `enabled`, and the tables it reads by catalog listing. No query is run. A failure is a problem in `IMPORT_INVALID`, on a dry run too (codes in [API.md](../API.md#post-semantic-modelsidimport)). Imported query datasets get `source_kind` and `source_keys`. A `source` that is neither a table nor a query and has a space outside quotes is refused unless the model already stores it.
+
+**Export.** Both `spec=0.1.1` and `spec=0.3` write the query as the `source` string. A query over several connections is also [marked as lossy](#several-connections-676). There is no 0.3 import.
+
+**Prompts.** No prompt of the generation steps, the element drafts or the suggestions holds a dataset's query text. A description prompt names the dataset and the tables the query reads; the others say "a query". The [query draft](#drafting-a-dataset-query-with-ai-671) is the exception by design: it sends the query in the editor.
+
+**Not exercised:** Snowflake, file connections on a real driver, and a model call.
+
+### Several connections (#676)
+
+A query dataset with two or more `source_keys` reads tables of several connections. Knecta runs it itself, in DuckDB. Code: `sources/dataset-query.ts` (rules), `sources/cross-source-relation.ts` (reading and running), `sources/dataset-relation.ts`.
+
+**How to write it.** The query is DuckDB SQL. Each table carries its source in front:
+
+- `<source>.<schema>.<table>`;
+- `<source>.<database>.<schema>.<table>` where the source has no fixed database.
+
+`<source>` is the source key with `-` written as `_` (`shop-warehouse` is `shop_warehouse`). A name that is not a plain identifier is written in double quotes. Two databases of one connection are two sources.
+
+**Refused before any connection.**
+
+| Refused | Problem |
+|---|---|
+| A table with no source, or with a name that is no source of the model | `unknown_table`, `reason: source_missing` |
+| A source of the model that the query does not name in `sourceKeys` | `unknown_table`, `reason: source_not_chosen` |
+| A file or a path, a function that reads a file or the network, or another function in `FROM` | `unknown_table`, `reason: not_a_table` or `source_missing` |
+| A system catalog | `unknown_table`, `reason: system_catalog` |
+| Tables that the parser and the token scan do not read the same way | `unknown_table`, `reason: not_read_for_certain` |
+| A table name used as a column | `unknown_table`, `reason: table_as_column` |
+| `ATTACH`, any write, a second statement | The [read-only rules](#query-as-a-dataset-source-668) |
+
+A key in `sourceKeys` that the model does not have is 422 `SOURCE_NOT_FOUND`. Every source must be on an engine that runs dataset queries.
+
+**How it runs.**
+
+1. For each table, code builds one read-only `SELECT` of the columns the query names. It takes all columns when the select list cannot be attributed to a table with certainty (`*`, `NATURAL`, `EXCLUDE`, `PIVOT`, `UNPIVOT`, `COLUMNS`, `SUMMARIZE`, a column alias list, a whole row). The statement is checked again and runs on the read-only path of that table's connection.
+2. It reads at most `dataAgent.research.intermediateRowCap` rows (default 10000). A table over the cap ends the read with `input_too_large`, naming the source and the table. No result over part of the rows is ever computed.
+3. The connections are closed. The rows are loaded into an in-memory DuckDB session, which is then locked (`DUCKDB_MEMORY_LIMIT`, `DUCKDB_THREADS`).
+4. The query runs there, with each table name replaced by the name of its loaded input.
+
+**Types: faithful or refused.** On PostgreSQL only the types below are read. A column of any other type (interval, `timetz`, money, enums, geometry, other arrays, user types) is refused before any row is read. Snowflake and file connections are read as before: by the catalog type where it is plain, else by the values.
+
+| PostgreSQL type | Loaded as |
+|---|---|
+| `boolean` | `BOOLEAN` |
+| `smallint`, `integer`, `bigint` | `BIGINT` |
+| `real` | `FLOAT` |
+| `double precision` | `DOUBLE` (`NaN` and `Infinity` kept) |
+| `numeric`, `decimal` | read as text; `DECIMAL(p,s)` when the declared precision and scale fit, else `DECIMAL(38,scale)` (the declared scale or the widest of the values; 9 with neither). Over 38 digits is refused. With `NaN` or `Infinity`: `DOUBLE` only if every finite number is exact, else refused |
+| `date` | read as text; `DATE` |
+| `timestamp` | read as text; `TIMESTAMP`, microseconds kept |
+| `timestamptz` | read in UTC; `TIMESTAMPTZ` |
+| `time` without time zone | read as text; `TIME` |
+| `varchar`, `text` | `VARCHAR` |
+| `char(n)` | `VARCHAR`, trailing spaces removed |
+| `uuid` | `UUID` |
+| `bytea` | read as hex; `BLOB` |
+| `json`, `jsonb` | read as text; `VARCHAR` |
+| `smallint[]`, `integer[]`, `bigint[]` | `BIGINT[]` |
+| `text[]`, `varchar[]` | `VARCHAR[]` |
+| `boolean[]` | `BOOLEAN[]` |
+
+Arrays must be one-dimensional with lower bound 1. A value that does not match the expected form (an `infinity` date, for example) is refused. A refusal is `input_type_not_supported`, naming source, table and column. It is `inconclusive` everywhere, like `input_too_large`: test, checks, proofs, metric dry runs, value index, Doctor. The Data Agent refuses the answer (`dataset_query_refused`). A date or a timestamp does not depend on the time zone of the API process.
+
+**Permissions and cancel.** A login that lost the right to read a table or column is `inconclusive` with `permission_denied`, naming source and table. It is never reported as a missing table. A cancel returns promptly, without waiting for a slow read. A DuckDB statement that is already running can go on ([#686](https://github.com/marinoscar/knecta/issues/686)).
+
+Nothing is attached. No connection sees the tables of another. The rows are read again for each run; nothing is cached.
+
+**Test.** The response adds `inputs: [{ sourceKey, table, rows, durationMs }]`, `joinMs` (time in DuckDB) and `inputRowCap`. A table over the cap is the problem `input_too_large`, and `runs` is `inconclusive`. `readOnlySession` is `in_place` only when every connection's session is read-only.
+
+**Draft.** The model gets the catalog of each chosen source, with the prefixed names, and is asked for DuckDB SQL. The table and size limits are shared between the sources.
+
+**Create, replace, check, columns.** The routes take several `sourceKeys`. The dataset stores them all. The key proof runs in DuckDB over the same inputs. A create whose test hits the cap is 503 `CONNECTION_UNAVAILABLE` (`details.reason: input_too_large`) and stores nothing.
+
+**Other readers.**
+
+| Reader | Behaviour |
+|---|---|
+| Relationship check and recheck | Proven on sampled keys, as a [relationship between connections](#relationships-between-connections-645), with the keys read through the dataset's query. `input_too_large` is `inconclusive` |
+| Proof step of a generation run | Does not read such a dataset: `inconclusive`, `QUERY_DATASET_NOT_SUPPORTED_YET`. A recheck proves it |
+| AI drafts | The prompt shows `query over <source keys> (DuckDB)`. A drafted relationship with such a dataset at either end is marked `cross_source` |
+| Formulas | Formulas over such a dataset are written, checked and rewritten (field remap, replace) in the DuckDB dialect |
+| Metric dry run | Runs in DuckDB when every dataset of the metric is of this kind. A metric that mixes one with a dataset of a connection is `inconclusive` with `QUERY_DATASET_NOT_SUPPORTED_YET` |
+| Drift | Columns are compared by name and by kind of type (number, text, time, other), because DuckDB types them. An entry carries `sourceKeys`; a removed or unreadable table carries its `sourceKey` |
+| Value index | Read through DuckDB. A field whose input is over the cap is skipped with `input_too_large` |
+| Ontology graph | The Dataset node carries `sourceKeys`. A relationship with it has `crossSource: true` |
+| Data Agent | [DATA_AGENT.md](DATA_AGENT.md#19-query-datasets) |
+| Ontology Doctor | [ONTOLOGY-DOCTOR.md](ONTOLOGY-DOCTOR.md#query-datasets) |
+
+**Export and import.** The export keeps the query as the `source` string in both versions. Another tool cannot run it, so the export marks it: the dataset counts in `X-Ossie-Lossy-Mappings` (then sent for 0.1.1 too) and is named in `X-Ossie-Lossy-Datasets`. Import checks the rules in code and looks each table up on its own source. It never runs the query.
+
+**Web.** In the query step, "+ Connection" adds a second connection, and a note explains the change. "Insert a table" asks which connection and inserts the prefixed name. A test shows the rows read on each connection and the join time. The connections of a stored dataset cannot be changed with "Edit query". For a source with no fixed database whose database the model cannot tell yet, the person types the database.
+
+**Limits.**
+
+Not supported yet:
+
+- The proof step of a generation run does not read such a dataset (`inconclusive`, `QUERY_DATASET_NOT_SUPPORTED_YET`). A recheck proves it.
+- A metric that mixes such a dataset with a table of a connection is not run.
+- No relationship candidate is proposed for such a dataset. A person adds one.
+- A verified query that reads such a dataset together with a table of a connection is refused: 422 on create and validate. The Ontology Doctor reports `query_dataset_not_supported_yet`.
+
+Also:
+
+- In the Ontology Doctor's dependency index, the impact of a source table is on such a dataset as a whole, not on single fields.
+- Nothing is cached. The inputs are read again for every statement, so each test, answer and check-up reads the tables again.
+- The query is valid inside Knecta only.
+
+**Tests.** `apps/api/test/dataset-query-cross-source.pg.integration.spec.ts` uses real PostgreSQL databases. Its data lake side is a stand-in DuckDB session. No real file connection, Snowflake or model call was exercised.
+
+---
 ## API Endpoints
 
 All endpoints require authentication. Base path: `/api/semantic-models`
@@ -1711,7 +2090,7 @@ The dry run (last) builds the SQL with `buildMetricSql` and runs it through `run
 **Portable form and repair** (#563).
 
 - `portableMetricExpression` (`agent/metrics/portable-expression.ts`, code, no model) rewrites `AGG(x) FILTER (WHERE c)` to `AGG(CASE WHEN c THEN x END)` on every warehouse (`COUNT(*)` to `COUNT(CASE WHEN c THEN 1 END)`; `DISTINCT` stays; `count_if(x)` takes both conditions joined with `AND`). Nothing else in the text changes. The text is left as it is when it does not parse or a filter has no exact form (several arguments, a function that is not a known aggregate). `pickExpression` (`ontologies/utils/graph-v2.util.ts`) and the earlier-turn metric definitions in the Data Agent's conversation context apply the same rewrite, so existing ontologies need no rebuild; what is stored does not change.
-- Metrics that fail only because the warehouse refused the formula (not a transient error) then get **one** structured call together (`agent/metrics/repair-metrics.ts`, `agent/prompts/repair-metrics-prompt.ts`; phase `metrics`), each with its warehouse error (at most 500 characters). A repaired formula is taken only when it uses the same columns and passes every check and the dry run again; otherwise the metric stays `dry_run_failed`. A failed call changes nothing and never fails the run. The error text goes into the prompt only (and so the LLM trace), never into evidence, state, the report or a log.
+- Metrics that fail only because the warehouse refused the formula (not a transient error) then get **one** structured call together (`agent/metrics/repair-metrics.ts`, `agent/prompts/repair-metrics-prompt.ts`; phase `metrics`), each with its warehouse error (at most 500 characters; for a metric whose dry run read a query dataset, only the kind and the code of the error, such as `undefined column (SQLSTATE 42703)`, never the message, which can quote the query). A repaired formula is taken only when it uses the same columns and passes every check and the dry run again; otherwise the metric stays `dry_run_failed`. A failed call changes nothing and never fails the run. The error text goes into the prompt only (and so the LLM trace), never into evidence, state, the report or a log.
 - `evidence.repaired` is `true` when the formula that passed is not the one written (portable form or repair), `false` when a repair was tried and the metric stays rejected.
 
 **Element rows** (`elements/metric-elements.ts`): a kept metric gets an element with check status `passed`, `inconclusive` or `not_checked` ([cross-source](#generation-over-several-sources-644)) and review status `needs_review`. A rejected metric gets an element with its `proposal`, review status `rejected`, check status `failed` and the reason code. Evidence holds names and codes only: never a value, the SQL or a warehouse error text.
@@ -2347,6 +2726,8 @@ The same `POST .../elements/:elementId/recheck` also takes a metric (datasets an
 
 **Field name and column name.** After a remap a field and its column can have different names. Whatever turns the document into SQL reads the column: the relationship proof, the metric checks and the `fromColumns` / `toColumns` of the ontology graph (`sourceColumnsOf`, `withSourceColumns`). A model whose fields are named like their columns gives the same result as before.
 
+**Query datasets.** For a field of a [query dataset](#creating-and-checking-a-dataset-from-a-query-670) the columns are those of the query result, read by a zero-row run and [cached](#reading-a-query-dataset-673).
+
 **Dry run.** `dryRun: true` returns the same response and writes nothing. `If-Match` is then optional, but a stale one is still 409.
 
 **Audit** `semantic_model.field_remapped`: model and element ids, dataset, field, the two column names and the model version. Logs hold ids, names and counts. Neither holds a formula, SQL or a question.
@@ -2368,7 +2749,8 @@ All are under `/api/semantic-models/:id` and need `semantic_models:write`. Reque
 | Route | Does | Stores | `If-Match` | Limit per user per minute | Error codes |
 |---|---|---|---|---|---|
 | `POST elements` | Add one element; a dataset with up to 20 relationships | the element, and a new source | required | none | 400 `UNKNOWN_SOURCE`, `METRIC_SCOPE_NOT_SUPPORTED`, `INVALID_IF_MATCH`; 404 `DATASET_NOT_FOUND`; 409 `ELEMENT_EXISTS`, `MODEL_EMPTY`, `MODEL_VERSION_STALE`; 422 `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`, `SOURCE_REQUIRED`, `SOURCE_NOT_DISCOVERABLE`; 403 (`connections:read`); 428; 503 `BULK_TIMEOUT` |
-| `PUT elements/:elementId` | Replace one element, rename included; `dryRun` | the element (not on `dryRun`) | required, also on `dryRun` | none | 400 `INVALID_IF_MATCH`; 404 `ELEMENT_NOT_FOUND`; 409 `ELEMENT_EXISTS`, `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`, `MODEL_VERSION_STALE`; 422 `FIELDS_REMOVED`, `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`; 428; 503 `BULK_TIMEOUT` |
+| `POST elements/from-query` | [Dataset from a query](#creating-and-checking-a-dataset-from-a-query-670) | the dataset and its fields | required | 20 (with the query test) | see [API.md](../API.md#add-a-dataset-from-a-query-qds4) |
+| `PUT elements/:elementId` | Replace one element, rename included; `dryRun` | the element (not on `dryRun`) | required, also on `dryRun` | none; 20 (with the query test) when a [query dataset](#creating-and-checking-a-dataset-from-a-query-670)'s query changes | 400 `INVALID_IF_MATCH`; 404 `ELEMENT_NOT_FOUND`; 409 `ELEMENT_EXISTS`, `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`, `MODEL_VERSION_STALE`; 422 `FIELDS_REMOVED`, `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`; 428; 503 `BULK_TIMEOUT`; the [query dataset](#creating-and-checking-a-dataset-from-a-query-670) codes |
 | `POST elements/check` | Check a fragment that is not stored | the audit row only | optional | 30 | 400 `UNKNOWN_SOURCE`; 403; 422 `SOURCE_REQUIRED`, `SOURCE_NOT_DISCOVERABLE`; 404 `ELEMENT_NOT_FOUND`, `DATASET_NOT_FOUND`; 409 `ELEMENT_NOT_IN_MODEL`, `MODEL_EMPTY`, `MODEL_VERSION_STALE`; 429. An invalid fragment is 200 `valid: false` |
 | `GET tables/available` | Tables that are not in the model | nothing | none | 60 | 400 `UNKNOWN_SOURCE`; 403; 422 `SOURCE_NOT_DISCOVERABLE`; 409 `MODEL_SOURCE_MISSING`; 404 `SCHEMA_NOT_FOUND`; 409 `MODEL_EMPTY`; 429; 503 `CATALOG_UNAVAILABLE` |
 | `POST elements/from-table` | Dataset fragment of one table from the catalog | nothing | none | 60 | 400 `UNKNOWN_SOURCE`; 403; 422 `SOURCE_NOT_DISCOVERABLE`; 409 `MODEL_SOURCE_MISSING`; 404 `TABLE_NOT_FOUND`; 409 `TABLE_IN_MODEL`, `MODEL_EMPTY`; 429; 503 `CATALOG_UNAVAILABLE` |
@@ -2382,13 +2764,13 @@ The editors also use the older routes for review and checks: `PATCH elements/:el
 | Write | Review status | Check status | Also |
 |---|---|---|---|
 | `POST elements` | `needs_review` | `not_checked` | Origin `user`. A rejected key used again starts over. Runs nothing on the data source |
-| `PUT elements/:elementId` | unchanged | unchanged, but a changed join or formula goes back to `not_checked` | Origin unchanged; marked edited. Dependents: see below |
+| `PUT elements/:elementId` | unchanged | unchanged, but a changed join or formula, or the query or primary key of a query dataset, goes back to `not_checked` | Origin unchanged; marked edited. Dependents: see below |
 | `elements/check`, `tables/available`, `from-table`, `draft`, `suggestions` | unchanged | unchanged | Store no element |
 | `recheck` (relationship or metric) | unchanged | `passed`, `failed` or `inconclusive` | Writes the proof's cardinality, or the portable formula that passed; raises the model version |
 | Accept (`PATCH`, `bulk`) | `accepted` | unchanged | 409 `RELATIONSHIP_NOT_PROVEN` for a relationship whose check `failed`; 409 `METRIC_DOES_NOT_RUN` for a metric whose dry run failed |
 | Reject (`PATCH`, `bulk`) | `rejected` | unchanged | The element leaves the document and is kept as a proposal |
 
-Datasets and fields have no stored check: `recheck` does not take them, so their rows stay `not_checked` and can be accepted. A dataset and each field are separate rows. `inconclusive` can be accepted through the API. The editors are stricter: **Save and accept** needs a passed check.
+`recheck` takes no dataset or field. A table dataset and a field have no stored check, so their rows stay `not_checked` and can be accepted; a [query dataset](#creating-and-checking-a-dataset-from-a-query-670) created with `from-query` holds the outcome of that check, which does not block an accept by itself. A dataset and each field are separate rows. `inconclusive` can be accepted through the API. The editors are stricter: **Save and accept** needs a passed check.
 
 What each check runs is in the table under [Create, replace and check](#create-replace-and-check-sma2); what a rename does to dependents is there too.
 
@@ -2440,7 +2822,9 @@ A person adds, replaces or checks one element without sending the whole document
 | relationship | The SMQ.7 proof, or the [proof across sources](#relationships-between-connections-645). With `datasetFragment`, the unsaved dataset's table is looked up first. A passed proof with rows (across sources: sampled keys) without a match adds the `rows_without_match` warning |
 | metric | The checks of generation and the dry run (`semanticModel.metrics.dryRun.enabled`). A plain single-column aggregate is the `plain_aggregate` warning, not a failure. With `elementId`, the duplicate check leaves out the stored metric |
 
-Each check runs on the connection of the dataset concerned ([table](#which-connection-a-read-or-check-uses-647)); `datasetSource` names it for a dataset that is not stored yet (a new dataset's `fragment`, or a relationship's `datasetFragment`; 400 elsewhere) and overrides its `source_key`. Without it, a `source_key` the model does not have, or a source that cannot be told, is 422 `SOURCE_REQUIRED`. A check that cannot run (no table in the source, unsupported engine, unreadable catalog, a table hidden from the login) is `inconclusive`, never `passed`.
+Each check runs on the connection of the dataset concerned ([table](#which-connection-a-read-or-check-uses-647)); `datasetSource` names it for a dataset that is not stored yet (a new dataset's `fragment`, or a relationship's `datasetFragment`; 400 elsewhere) and overrides its `source_key`. Without it, a `source_key` the model does not have, or a source that cannot be told, is 422 `SOURCE_REQUIRED`. A dataset from a query, and a field of one, are checked against the query instead ([Creating and checking a dataset from a query](#creating-and-checking-a-dataset-from-a-query-670)). A relationship with a query dataset at either end, and a metric whose dry run would read one, are `inconclusive` (`QUERY_DATASET_NOT_SUPPORTED_YET`) and send nothing to the warehouse, here and in `recheck`.
+
+A check that cannot run (no table in the source, unsupported engine, unreadable catalog, a table hidden from the login) is `inconclusive`, never `passed`.
 
 **Audit and logs.** `semantic_model.element_created`, `element_replaced` and `candidate_checked` hold ids, kinds, keys, counts and outcomes: never a description, formula or other value of a fragment. Create and replace announce the model change (`announceModelChange`); check does not.
 
@@ -2741,7 +3125,7 @@ A person can regenerate one or more datasets of a stored model, retry the tables
 | Field | Type | Notes |
 |---|---|---|
 | `scope` | `datasets` \| `failed_tables` \| `new_tables` | Required |
-| `datasets` | string[] (1-200) | Required for `datasets`: dataset names of the model. Each must name a `schema.table` source |
+| `datasets` | string[] (1-200) | Required for `datasets`: dataset names of the model. Each names a `schema.table` source or a query |
 | `tables` | array (1-200), see below | Required for `new_tables` (tables not in the model). Optional for `failed_tables` (default: every outstanding failed table) |
 | `instructions` | string (any length) | One-off instructions of this run, read after the context |
 | `includeMetrics` | boolean (default `false`) | Propose and check metrics again; off, `propose_metrics` is skipped with `metrics.answerReason: not_in_scope` |
@@ -2769,6 +3153,8 @@ The scope is stored in the run's `plan` column: `{ kind: "regeneration", scope, 
 The run's `instructions` column stores what the run reads: the context, a blank line, then the one-off `instructions` (either may be absent). Without a context it holds the one-off instructions unchanged, so every prompt is byte-identical to a run without the feature. The audit meta of `semantic_models:run:create` adds `contextMode`, `contextLength` and `contextSaved` (never the text).
 
 **Failed tables.** A table is an outstanding failed table when a completed run of the model reported it in `report.datasets.failed` and no dataset of the model has it as its source. `GET /api/semantic-models/:id` returns them as `failedTables: [{ table, sourceKey?, database?, reasonCode, message, runId }]` (newest first); retrying one that succeeds removes it from the list.
+
+**Query datasets.** `datasets` and `failed_tables` take a [query dataset](#reading-a-query-dataset-673). The run names it `(query).<dataset>` in `plan.tables`, `selectedTables`, progress and failed entries, and lists it in `plan.queryDatasets`; it is never in the stored selection of tables. Its fields are described from a profile of the query, read in the read-only session with the usual sample size and deny patterns. The run never rewrites the query: `source`, `source_keys` and `primary_key` stay as stored (`unique_keys` can change with the sample). A field whose column left the result is flagged `column_missing`. A query that cannot be read fails with a reason code (such as `query_not_read_only`, `query_fails`, `query_column_missing`, `timeout`), stays in the model and is listed in `failedTables` with `sourceKind: "query"` until a later run describes it. `new_tables` takes tables only; a table that only a query reads is not in the model.
 
 ### How the graph runs
 
@@ -2815,7 +3201,7 @@ A regeneration run's report adds a `regeneration` block: `semanticModelId`, `sco
 
 ### Schema drift
 
-`GET /api/semantic-models/:id/drift` (`semantic_models:read`) compares the model with the live catalog: read-only, no model call, no warehouse values. It lists the tables of each schema the model uses (and the schemas its runs selected) and the columns of each table in the model. Each source is read on its own connection, sources in parallel, and compared on its own. Response:
+`GET /api/semantic-models/:id/drift` (`semantic_models:read`; 20 per user per minute, 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds`) compares the model with the live catalog: read-only, no model call, no warehouse values. It lists the tables of each schema the model uses (and the schemas its runs selected) and the columns of each table in the model. Each source is read on its own connection, sources in parallel, and compared on its own. Response:
 
 ```json
 {
@@ -2837,6 +3223,8 @@ A regeneration run's report adds a `regeneration` block: `semanticModelId`, `sco
 A catalog read that fails makes that schema (`schemas[].status: inconclusive` with `reasonCode`) or table inconclusive (never "no drift"); `status` is `partial` when some reads failed and `inconclusive` when none succeeded. A field with a computed expression is counted in `uncheckedFields`.
 
 **Several sources.** The response adds `sources: [{ key, status, reasonCode? }]`, and every entry of `schemas`, `newTables`, `removedTables`, `newColumns`, `removedColumns`, `changedTypes` and `inconclusiveTables` carries `sourceKey`, and `database` when the source has several databases. A source's `status` is `checked`; `partial` when some of its reads failed; `unavailable` when none answered. A source with nothing to read (no dataset in the model and no schema from a run) is left out of `sources`. The datasets of an unavailable source are in `inconclusiveTables`: nothing is said about their changes. A dataset whose source cannot be told is there with `source_unknown`, and makes the overall status `partial` (or `inconclusive` when nothing was read). With one source there is no `sources` and no `sourceKey`. Type comparison uses the field's stored `data_type` (compared case-insensitively); a field with no stored type is not compared. 409 `MODEL_EMPTY` when the model has no document.
+
+**Query datasets.** A [query dataset](#reading-a-query-dataset-673) is compared through its query: a table it reads that the listing no longer has (`removedTables`), and its result columns, read by a zero-row run, against its fields (`newColumns`, `removedColumns`, `changedTypes`). Its entries have `sourceKind: "query"`, and the column entries an empty `table`. It never adds a `newTables` entry. When it cannot be compared it is in `inconclusiveTables` with a reason code, never "no drift": `query_not_read_only` or `query_table_not_in_model` (nothing is sent), `multi_source_not_supported`, `source_unresolved`, `engine_not_supported`, `query_table_missing`, `query_column_missing`, `query_fails`, `timeout`, `permission_denied`, `not_supported`, `connection_unavailable`, or the reason of a listing that failed. Limits: a query that names a dropped column fails as `query_column_missing` and is not in `removedColumns` (only a `SELECT *` style query is); a table the login can no longer see looks removed. The web drift dialog shows these entries in their own group, with a sentence for each reason code. For a query over several connections, an `inconclusiveTables` entry names the table the reason is about (`table`, `sourceKey`) and, for `input_type_not_supported`, its `column`. Names only.
 
 Code: `apps/api/src/semantic-models/regeneration/`. Tests: `regeneration/__tests__/` (merge rules, drift, proposals), `apps/api/test/benchmark/__tests__/generation-regeneration-replay.spec.ts` (a stubbed regeneration of one dataset and a failed-table retry through the real graph on the fixture suite) and `apps/api/test/semantic-model-regeneration.pg.integration.spec.ts` (drift and run creation on PostgreSQL, opt-in with `SMQ_REGEN_IT_DATABASE`).
 

@@ -5,7 +5,16 @@
  * diff per element kind, the element a pointer falls in, and the dataset
  * sources to check on the connection. No database, no logging.
  */
-import { SourceRef, databaseOfSource, setSourceKey, sourceCovering, statedSourceKey } from '../sources/dataset-source';
+import {
+  SourceRef,
+  databaseOfSource,
+  isQueryDataset,
+  setDatasetQuery,
+  setSourceKey,
+  sourceCovering,
+  statedSourceKey,
+  statedSourceKeys,
+} from '../sources/dataset-source';
 import * as jsYaml from 'js-yaml';
 import { validateAndFixModel } from '../agent/validation/structural-validator';
 import { CheckedOssieDocument, checkOssieDocument } from '../agent/osi/ossie-document';
@@ -43,6 +52,8 @@ export interface LocatedProblem {
   message: string;
   /** Machine-readable reason, where there is one. */
   code?: string;
+  /** The rule of a dataset query that refused it (the code `analyzeDatasetQuery` gives); never the query. */
+  rule?: string;
   /** The element the pointer falls in, so a screen can jump to it. */
   element?: { kind: ElementKind; key: string } | null;
   /** Merge only: whether the pointer is into the imported document or the merged result. */
@@ -386,6 +397,10 @@ const datasetsOf = (doc: unknown): Obj[] => {
  * unmapped, never guessed. Returns a copy in which `source_key` is that of the
  * model: always with several sources, and with one source only where the
  * document states a key. The text of `source` does not change. Pure.
+ *
+ * A query dataset (#673) goes to the source its `source_keys` name, else to
+ * the only source; its extension then says so (`setDatasetQuery`). An
+ * unmapped one is listed without its query.
  */
 export function mapImportSources(doc: Record<string, any>, { sources, sourceMap = {}, stored }: ImportSources): MappedSources {
   const document = clone(doc);
@@ -415,6 +430,19 @@ export function mapImportSources(doc: Record<string, any>, { sources, sourceMap 
   };
 
   for (const dataset of datasetsOf(document)) {
+    if (isQueryDataset(dataset, sources)) {
+      const stated = statedSourceKeys(dataset);
+      const found = stated.map((k) => sources.find((s) => s.key === (wanted.get(k.trim().toLowerCase()) ?? k)) ?? null);
+      const own = stated.length === 0 && sources.length === 1 ? [sources[0]] : found;
+      if (own.length === 0 || own.some((s) => s === null)) {
+        // Never the query text
+        unmapped.push({ dataset: dataset.name, source: '' });
+        continue;
+      }
+      mapping.push({ dataset: dataset.name, sourceKey: own[0]!.key });
+      setDatasetQuery(dataset, dataset.source, own.map((s) => s!.key));
+      continue;
+    }
     const source = resolve(dataset);
     if (!source) {
       unmapped.push({ dataset: dataset.name, source: typeof dataset.source === 'string' ? dataset.source : '' });

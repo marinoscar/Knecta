@@ -1,3 +1,5 @@
+import { definitionOf } from './elements/element-document';
+import { parseDatasetSource, tableKey } from './sources/dataset-source';
 import {
   Injectable,
   Logger,
@@ -35,7 +37,11 @@ import { joinContextParts, readableParts, storedRunParts, textAsParts } from './
 import { countParts, countRunParts, runContextSummary } from './context/run-context-summary';
 import { sourceNotDiscoverable, assertCanListTables } from '../connections/source-discoverable';
 import { generationPlan, plannedDescription } from './sources/generation-plan';
-import { MODEL_SOURCES_INCLUDE, modelsOnConnection, toModelSources } from './sources/source-rows';
+import { MODEL_SOURCES_INCLUDE, modelsOnConnection, toModelSources, type ModelSourceRow } from './sources/source-rows';
+import { checkChangedQueries, IMPORT_QUERY_CODES } from './interchange/import-queries';
+import { resolveSemanticModelSettings } from '../common/schemas/settings.schema';
+import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
+import { DiscoveryService } from '../discovery/discovery.service';
 import { describeRunSources } from './sources/run-source-views';
 import {
   assertSelectionSize,
@@ -79,7 +85,18 @@ export interface SemanticModelExport {
   problems: OssieSchemaProblem[];
   /** 0.3 only: mappings that could not carry information portably (reason codes, never values). */
   findings: Ossie03ExportFinding[];
+  /**
+   * What the document cannot carry portably: the lossy mappings of the 0.3
+   * adapter, plus, in both versions, each dataset whose query reads several
+   * sources (#676).
+   */
   lossyMappings: number;
+  /**
+   * #676: the datasets whose `source` is a query over several sources of the
+   * model. The query is kept as it is, but it names Knecta's sources and runs
+   * in DuckDB: no other reader of the document can run it.
+   */
+  crossSourceQueryDatasets: string[];
 }
 
 /** A safe file name stem: letters, digits, dot, dash and underscore. */
@@ -95,7 +112,66 @@ export class SemanticModelsService {
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly events?: EventEmitter2,
+    @Optional() private readonly systemSettings?: SystemSettingsService,
+    @Optional() private readonly discovery?: DiscoveryService,
   ) {}
+
+  /**
+   * S5: a dataset from a query that a `model` body adds or changes is taken
+   * only as an import takes one (`interchange/import-queries.ts`): the
+   * read-only rules, a primary key, the length limit, the switch, and the
+   * tables it reads looked up by listing. Nothing runs. A query dataset sent
+   * back as it is stored is not judged. Refused with 422 and the import's
+   * problem codes; problems name the dataset and a rule, never the query.
+   */
+  private async assertQueryDatasetsWritable(existing: { id: string; model: unknown; sources: ModelSourceRow[] }, document: unknown): Promise<void> {
+    const sources = toModelSources(existing.sources);
+    const settings = await this.systemSettings?.getSettings();
+    const limits = resolveSemanticModelSettings(settings?.semanticModel).queryDatasets;
+    const { problems, queries } = checkChangedQueries(document, { sources, enabled: limits.enabled, maxQueryLength: limits.maxQueryLength, stored: existing.model });
+
+    if (problems.length === 0 && this.discovery) {
+      // The tables each new or changed query reads, one listing per schema of its source
+      const listed = new Map<string, Promise<Set<string> | null>>();
+      const tablesOf = (connectionId: string, database: string, schema: string) => {
+        const key = JSON.stringify([connectionId, database.toLowerCase(), schema.toLowerCase()]);
+        if (!listed.has(key)) {
+          listed.set(
+            key,
+            this.discovery!.listTables(connectionId, database, schema).then(
+              (res) => new Set((res.data ?? []).map((t) => t.name.toLowerCase())),
+              // A listing that cannot be made says nothing about the table: as in an import, it does not block
+              () => null,
+            ),
+          );
+        }
+        return listed.get(key)!;
+      };
+      for (const query of queries) {
+        for (const read of query.reads) {
+          const source = sources.find((s) => s.key === read.sourceKey) ?? query.source;
+          const names = await tablesOf(source.connectionId, read.database ?? source.databaseName ?? '', read.schema);
+          if (names && !names.has(read.table.toLowerCase())) {
+            problems.push({
+              source: 'knecta',
+              severity: 'error',
+              code: IMPORT_QUERY_CODES.tableNotFound,
+              pointer: query.pointer,
+              message: `Dataset "${query.dataset}": its query reads ${tableKey(read)}, which is not a table or view on the connection`,
+              element: { kind: 'dataset', key: query.dataset },
+            });
+          }
+        }
+      }
+    }
+    if (problems.length === 0) return;
+    this.logger.warn(`Semantic model ${existing.id} update refused: ${problems.length} dataset query problem(s)`);
+    throw new UnprocessableEntityException({
+      code: problems[0].code,
+      message: `The model has ${problems.length} dataset query problem(s)`,
+      details: { problems: problems.slice(0, 100), truncated: problems.length > 100 },
+    });
+  }
 
   /**
    * List semantic models with pagination and filtering
@@ -185,6 +261,7 @@ export class SemanticModelsService {
     // Verify model exists
     const existing = await this.prisma.semanticModel.findUnique({
       where: { id },
+      include: { sources: MODEL_SOURCES_INCLUDE },
     });
 
     if (!existing) {
@@ -239,6 +316,9 @@ export class SemanticModelsService {
           },
         });
       }
+
+      // S5: a new or changed dataset from a query, by the checks of an import; nothing runs
+      await this.assertQueryDatasetsWritable({ id, model: existing.model, sources: (existing.sources ?? []) as ModelSourceRow[] }, checked.document);
 
       // Use the auto-fixed, normalized model
       data.model = checked.document;
@@ -431,6 +511,16 @@ export class SemanticModelsService {
       this.logger.warn(`Semantic model ${id} exported with ${problems.length} Ossie ${specVersion} schema problem(s)`);
     }
 
+    // #676: a query over several sources stays in `source` as written; it is listed as lossy in both versions
+    const exportedDatasets: unknown[] = definitionOf(model.model)?.datasets ?? [];
+    const crossSourceQueryDatasets = exportedDatasets
+      .filter((d) => {
+        const parsed = parseDatasetSource(d, []);
+        return parsed.kind === 'query' && parsed.sourceKeys.length > 1;
+      })
+      .map((d) => String((d as { name?: unknown }).name ?? ''));
+    const lossyMappings = findings.filter((f) => f.lossy).length + crossSourceQueryDatasets.length;
+
     const json = query.format === 'json';
     const body = json ? `${JSON.stringify(document, null, 2)}\n` : toYaml(document as any);
     const suffix = query.spec === '0.3' ? '.ossie-0.3' : '';
@@ -446,7 +536,8 @@ export class SemanticModelsService {
         fields: model.fieldCount ?? null,
         relationships: model.relationshipCount ?? null,
         metrics: model.metricCount ?? null,
-        lossyMappings: findings.filter((f) => f.lossy).length,
+        lossyMappings,
+        ...(crossSourceQueryDatasets.length > 0 ? { crossSourceQueryDatasets: crossSourceQueryDatasets.length } : {}),
       });
     }
     return {
@@ -459,7 +550,8 @@ export class SemanticModelsService {
       schemaValid,
       problems,
       findings,
-      lossyMappings: findings.filter((f) => f.lossy).length,
+      lossyMappings,
+      crossSourceQueryDatasets,
     };
   }
 

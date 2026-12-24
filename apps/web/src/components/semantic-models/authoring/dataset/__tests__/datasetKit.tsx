@@ -86,7 +86,7 @@ export const ok = (data: unknown): Reply => ({ data });
 export const fail = (status: number, code: string, details?: unknown, message = code): Reply => ({ status, error: { code, message, details } });
 
 /** Requests that only read, or check and draft without storing. */
-const HARMLESS = ['elements/check', 'elements/draft', 'elements/from-table'];
+const HARMLESS = ['elements/check', 'elements/draft', 'elements/from-table', 'dataset-queries/test', 'dataset-queries/draft'];
 
 /**
  * Serves `routes`, keyed `METHOD path` with the model's prefix left out

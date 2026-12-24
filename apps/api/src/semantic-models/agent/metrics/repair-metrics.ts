@@ -10,6 +10,11 @@
  * fit the model. The error texts can quote a
  * warehouse value: they are in the prompt only, never in evidence, state, the
  * report or a log.
+ *
+ * #673: the error of a metric whose dry run read a query dataset is not the
+ * message of the database, which can quote the person's query. It is the kind
+ * and the code of the error (`dry-run-error-kind.ts`), put in its place where
+ * the dry run fails (`dryRunMetric`), so the message never reaches this file.
  */
 import { z } from 'zod';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';

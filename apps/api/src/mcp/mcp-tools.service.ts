@@ -136,6 +136,7 @@ export const MCP_TOOL_DEFINITIONS = {
     readOnly: true,
     description:
       'Describe the columns of one dataset in an ontology: names, types and descriptions. ' +
+      'sourceKind says whether the dataset is a table or is built from a query (then sourceTables lists the tables it reads; the query is never returned). ' +
       'Use it when you need column-level detail. Returns metadata only, never sample values or data rows.',
   },
   ask_question: {
@@ -190,6 +191,9 @@ const getDatasetSchemaOutput = {
   ontologyId: z.string(),
   dataset: z.string(),
   description: z.string(),
+  // What the dataset is read from (#674): a table, or a query of the semantic model. The query is never returned
+  sourceKind: z.enum(['table', 'query']),
+  sourceTables: z.array(z.string()).optional(),
   columns: z.array(
     z.object({
       name: z.string(),
@@ -787,6 +791,9 @@ export class McpToolsService {
         ontologyId: ontology.id,
         dataset: dataset.name,
         description: dataset.description || '',
+        sourceKind: dataset.sourceKind === 'query' ? 'query' : 'table',
+        // The tables a query dataset reads; its query is never returned
+        ...(dataset.sourceKind === 'query' ? { sourceTables: dataset.sourceTables ?? [] } : {}),
         columns,
       },
       'columns',

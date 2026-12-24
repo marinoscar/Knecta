@@ -4,6 +4,9 @@ import { initialSteps, toBuildView, type BuildStatus, type BuildStep } from './b
 import { OntologyBuildService } from './build/ontology-build.service';
 import type { ProjectionHooks } from './business/business-projection.service';
 import { OntologiesService } from './ontologies.service';
+import { NeoOntologyService } from './neo-ontology.service';
+import { setDatasetQuery } from '../semantic-models/sources/dataset-source';
+import { fakeGraphStore } from '../../test/helpers/neo-graph-load.fake';
 
 const ID = 'ont-1';
 const USER = 'user-1';
@@ -538,5 +541,45 @@ describe('OntologiesService: the steps of a build', () => {
       t.prisma.semanticModel.findUnique.mockResolvedValue({ id: 'sm-1', status: 'draft', model });
       await expect(t.service.retryBuild(ID, USER)).rejects.toMatchObject({ status: 400 });
     });
+  });
+});
+
+describe('OntologiesService: a build of a model with a query dataset (#674, #690)', () => {
+  /** Only in the text of the query: a literal and a comment. */
+  const MARKER = 'zz_marker_7f3';
+  const queryModel = () => {
+    const dataset = { name: 'big', fields: [{ name: 'id', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'id' }] } }] };
+    setDatasetQuery(dataset, `SELECT c.id -- ${MARKER}\nFROM sales.customers_raw c WHERE c.note <> '${MARKER}'`, ['main']);
+    return { semantic_model: [{ name: 'M', datasets: [dataset] }] };
+  };
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each(['create', 'rebuild'] as const)('%s: the query is in no statement, step, report, answer, audit event or log line', async (kind) => {
+    const logs = (['log', 'warn', 'error', 'debug', 'verbose'] as const).map((level) =>
+      jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined),
+    );
+    const t = setup();
+    t.prisma.semanticModel.findUnique.mockResolvedValue({ id: 'sm-1', status: 'ready', model: queryModel() });
+    // The real graph writer, over a fake Neo4j
+    const store = fakeGraphStore();
+    const texts: string[] = [];
+    const provider = {
+      getDimensions: () => 1,
+      generateEmbeddings: async (batch: string[]) => (texts.push(...batch), batch.map(() => [1])),
+    };
+    const vectors = { updateNodeEmbeddings: jest.fn(), updateFieldEmbeddings: jest.fn(), ensureVectorIndex: jest.fn() };
+    const graph = new NeoOntologyService(store.neoGraph as any, { getProvider: () => provider } as any, vectors as any);
+    t.neo.loadGraph.mockImplementation((id: string, m: any, o: any) => graph.loadGraph(id, m, o));
+    t.neo.embedGraph.mockImplementation((id: string, m: any, o: any) => graph.embedGraph(id, m, o));
+
+    const answer = await t[kind]();
+
+    expect(t.buildRow.status).toBe('completed');
+    const sent = store.transactions.flat();
+    expect(sent.find((s) => s.params?.datasets)!.params.datasets).toEqual([expect.objectContaining({ source: '', sourceKind: 'query' })]);
+    expect(texts.length).toBeGreaterThan(0);
+    const out = JSON.stringify([sent, texts, t.seen, t.row, t.buildRow, answer, t.audit(), t.events.emit.mock.calls, logs.flatMap((s) => s.mock.calls)]);
+    expect(out).not.toContain(MARKER);
   });
 });

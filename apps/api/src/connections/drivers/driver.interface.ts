@@ -111,7 +111,36 @@ export interface QueryResult {
  */
 export type QueryValidationResult =
   | { ok: true; skipped?: boolean }
-  | { ok: false; error: string; code?: string };
+  | {
+      ok: false;
+      error: string;
+      code?: string;
+      /** Where the engine says the error is, in the statement given: offset of a character from 0. */
+      position?: number;
+      /** The same as a line, from 1, when the engine gives only that. */
+      line?: number;
+    };
+
+/** A column of a statement's result, as the engine names its type. Names only: never a value. */
+export interface QueryColumn {
+  name: string;
+  /** The engine's own type name (PostgreSQL `format_type`, Snowflake column type, DuckDB result type). */
+  dataType: string;
+  /**
+   * The table the column is read from, only when the engine itself says so
+   * (PostgreSQL: the column is a plain column of one table). Never guessed.
+   */
+  fromTable?: { schema: string; table: string };
+}
+
+/** How a session is opened. */
+export interface SessionOptions {
+  /**
+   * Time limit of each statement of the session, in milliseconds. Absent: the
+   * driver's default for agent SQL (30 s; none in DuckDB).
+   */
+  statementTimeoutMs?: number;
+}
 
 /**
  * A live warehouse session that the connection pool can keep and reuse
@@ -124,6 +153,20 @@ export interface WarehouseSession {
   query(sql: string, maxRows: number): Promise<QueryResult>;
   /** Dry run: compiles and plans the statement without running it. */
   validate(sql: string): Promise<QueryValidationResult>;
+  /**
+   * The columns of the statement's result, with their types, read from the
+   * result metadata on the session's read-only path (#669). The caller passes
+   * a statement that returns no row (`… LIMIT 0`); no row is read. Absent on an
+   * engine whose driver cannot tell the types.
+   */
+  describe?(sql: string): Promise<QueryColumn[]>;
+  /**
+   * True when the engine itself refuses a write in this session (PostgreSQL:
+   * read-only transactions). Absent or false: the engine offers no such
+   * session (Snowflake, DuckDB), and the validator and the login are the
+   * protection.
+   */
+  readonly readOnlySession?: boolean;
   /** True while the session can still run statements (cheap round trip). */
   isAlive(): Promise<boolean>;
   /** Closes the session. Never throws. */
@@ -176,10 +219,17 @@ export interface DiscoveryDriver extends DatabaseDriver {
    * granted". Read-only catalog query.
    */
   listTableAccess?(params: ConnectionParams, database: string, tables: readonly { schema: string; table: string }[]): Promise<TableAccess[]>;
+  /**
+   * Whether the login may change any of the tables (insert, update, delete or
+   * truncate), for the "read-only login" layer of a dataset query (#669). Only
+   * about these tables; a table that does not exist is left out. Implemented
+   * only by an engine that can answer from its catalog. Read-only catalog query.
+   */
+  canWriteTables?(params: ConnectionParams, database: string, tables: readonly { schema: string; table: string }[]): Promise<boolean>;
   /** Opens a session, runs one read-only statement with the row cap, closes the session. */
   executeReadOnlyQuery(params: ConnectionParams, sql: string, maxRows?: number): Promise<QueryResult>;
   /** Opens a session, dry-runs the statement, closes the session. */
   validateQuery(params: ConnectionParams, sql: string): Promise<QueryValidationResult>;
   /** Opens a reusable read-only session (used by the warehouse connection pool). */
-  openSession(params: ConnectionParams): Promise<WarehouseSession>;
+  openSession(params: ConnectionParams, options?: SessionOptions): Promise<WarehouseSession>;
 }

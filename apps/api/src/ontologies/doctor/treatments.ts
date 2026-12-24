@@ -17,7 +17,7 @@ import {
   type TreatmentAction,
   type TreatmentOption,
 } from './doctor.types';
-import { buildGrantStatement, granteeOf, type GrantConnection } from './grant-statements';
+import { buildGrantStatement, buildGrantStatements, granteeOf, type GrantConnection } from './grant-statements';
 
 export interface TreatmentContext {
   /** The index of the same model the finding was raised on. */
@@ -158,7 +158,94 @@ function tableUnreadable(finding: RawFinding, { connection, dbTypes }: Treatment
   );
 }
 
+// ─── Datasets from a query (#675) ─────────────────────────────────────────────
+
+/** "Edit the query of dataset X": the dataset by name, never its query. */
+const editQuery: TreatmentRule = ({ subject }) => treatment(option('edit_query', subject.dataset ? { dataset: subject.dataset } : {}));
+
+/** One likely new name: point the field at it. Otherwise the query is what a person changes. */
+function queryColumnMissing(finding: RawFinding): Treatment {
+  const { dataset, field: column } = finding.subject;
+  const edit = option('edit_query', dataset ? { dataset } : {});
+  const candidates = namesIn(finding, 'renameCandidates');
+  const fields = namesIn(finding, 'fields').map((key) => (dataset && key.startsWith(`${dataset}.`) ? key.slice(dataset.length + 1) : key));
+  if (!dataset || !column || candidates.length !== 1 || fields.length === 0) return treatment(edit);
+  return treatment(option('remap_field', { dataset, ...oneOrMore('field', 'fields', fields), toColumn: candidates[0] }), [edit]);
+}
+
+/** Reasons that say the connection, not the query, kept it from running. */
+const CONNECTION_REASONS: ReadonlySet<string> = new Set(['connection_unavailable', 'connection_failed', 'credentials_unreadable']);
+
+/**
+ * Reasons that are about a table a dataset query reads (#676): another run ends the same way until
+ * the table can be read (`permission_denied`), is narrowed (`input_too_large`) or its column is left
+ * out or cast (`input_type_not_supported`). The treatment says which, never "run it again" alone.
+ */
+const INPUT_REASONS: ReadonlySet<string> = new Set(['input_type_not_supported', 'input_too_large', 'permission_denied']);
+
+/** The dataset whose query is meant: of the finding, or the one dataset its evidence names. */
+function queryDatasetOf(finding: RawFinding): string | undefined {
+  if (finding.subject.dataset) return finding.subject.dataset;
+  const named = namesIn(finding, 'datasets');
+  return named.length === 1 ? named[0] : undefined;
+}
+
+/**
+ * What to do about the table that kept a check over a dataset query from running; null for any
+ * other reason. Names only: the dataset, the table, the key of its source and the column.
+ */
+function queryInput(finding: RawFinding, { connection, dbTypes }: TreatmentContext): Treatment | null {
+  const { evidence } = finding;
+  const reason = typeof evidence.reason === 'string' ? evidence.reason : '';
+  if (!INPUT_REASONS.has(reason)) return null;
+  const dataset = queryDatasetOf(finding);
+  const tables = namesIn(finding, 'tables');
+  if (reason === 'permission_denied' && tables.length > 0) {
+    // The login may not read a table the query reads: the grant names each of them
+    const dbType = dbTypes?.get(sourceKeyOf(evidence) ?? '') ?? connection.dbType;
+    return treatment(option('grant_read_access', { ...(dataset ? { dataset } : {}), tables, statement: buildGrantStatements({ dbType, grantee: null, sources: tables }) }));
+  }
+  const sources = namesIn(finding, 'tableSources');
+  const columns = reason === 'input_type_not_supported' ? namesIn(finding, 'columns') : [];
+  const sourceKey = tables.length === 1 ? (sources[0] ?? sourceKeyOf(evidence)) : null;
+  return treatment(
+    option('change_query_input', {
+      reason,
+      ...(dataset ? { dataset } : {}),
+      ...(tables.length === 1 ? { table: tables[0] } : {}),
+      ...(sourceKey ? { sourceKey } : {}),
+      ...(tables.length === 1 && columns.length === 1 ? { column: columns[0] } : {}),
+    }),
+  );
+}
+
+function queryNotRun(finding: RawFinding, ctx: TreatmentContext): Treatment {
+  const { evidence, subject } = finding;
+  const reason = typeof evidence.reason === 'string' ? evidence.reason : '';
+  if (CONNECTION_REASONS.has(reason)) return treatment(option('test_connection'));
+  if (reason === 'source_unresolved') return treatment(option('edit_query', subject.dataset ? { dataset: subject.dataset } : {}));
+  return queryInput(finding, ctx) ?? treatment(option('rerun_checkup'));
+}
+
+/**
+ * A proof or a dry run of the full examination that did not finish. When its evidence names the
+ * table of a dataset query that kept it from running (#676), the treatment is about that table;
+ * a denied permission that names no table is left to another examination, as before.
+ */
+const examinedAgain: TreatmentRule = (finding, ctx) => {
+  const { reason } = finding.evidence;
+  const aboutTable = reason !== 'permission_denied' || namesIn(finding, 'tables').length > 0;
+  return (aboutTable ? queryInput(finding, ctx) : null) ?? treatment(option('rerun_checkup'));
+};
+
 const regenerate: TreatmentRule = (finding) => treatment(option('regenerate_datasets', { datasets: datasetsOf(finding) }));
+
+/** #675: when the query of a dataset it reads fails, that query is what a person corrects; the SQL of the verified query otherwise. */
+function verifiedQueryFails(finding: RawFinding): Treatment {
+  const edit = option('edit_verified_query', subjectParams(finding.subject));
+  const [dataset] = finding.evidence.reason === 'query_dataset_fails' ? namesIn(finding, 'datasets') : [];
+  return dataset ? treatment(option('edit_query', { dataset }), [edit]) : treatment(edit);
+}
 
 /** A `Record` over the union, so a code without a treatment fails typecheck. */
 const TREATMENTS: Readonly<Record<DoctorFindingCode, TreatmentRule>> = {
@@ -170,6 +257,15 @@ const TREATMENTS: Readonly<Record<DoctorFindingCode, TreatmentRule>> = {
   connection_unavailable: always('test_connection'),
   new_table: (finding) => treatment(option('add_tables', { tables: namesIn(finding, 'tables') })),
   new_column: regenerate,
+
+  query_table_removed: editQuery,
+  query_dry_run_failed: editQuery,
+  query_dry_run_inconclusive: queryNotRun,
+  query_not_read_only: editQuery,
+  query_unreadable: editQuery,
+  query_column_missing: queryColumnMissing,
+  query_column_type_changed: (finding) => treatment(option('edit_model', subjectParams(finding.subject)), [option('edit_query', finding.subject.dataset ? { dataset: finding.subject.dataset } : {})]),
+  query_new_column: (finding) => treatment(option('edit_model', subjectParams(finding.subject))),
 
   model_schema_invalid: always('open_model_validation'),
   model_rule_broken: onSubject('edit_model'),
@@ -193,11 +289,13 @@ const TREATMENTS: Readonly<Record<DoctorFindingCode, TreatmentRule>> = {
 
   relationship_proof_failed: onSubject('review_relationship'),
   relationship_orphan_rows: onSubject('review_relationship'),
-  relationship_proof_inconclusive: always('rerun_checkup'),
+  relationship_proof_inconclusive: examinedAgain,
   metric_dry_run_failed: onSubject('edit_metric'),
-  metric_dry_run_inconclusive: always('rerun_checkup'),
-  verified_query_dry_run_failed: onSubject('edit_verified_query'),
-  verified_query_dry_run_inconclusive: always('rerun_checkup'),
+  metric_dry_run_inconclusive: examinedAgain,
+  verified_query_dry_run_failed: verifiedQueryFails,
+  verified_query_dry_run_inconclusive: examinedAgain,
+  query_key_not_unique: ({ subject }) => treatment(option('choose_key', subject.dataset ? { dataset: subject.dataset } : {}), [option('edit_query', subject.dataset ? { dataset: subject.dataset } : {})]),
+  query_key_inconclusive: (finding, ctx) => queryInput(finding, ctx) ?? treatment(option('rerun_checkup')),
   examination_incomplete: always('rerun_checkup'),
 };
 
@@ -212,8 +310,14 @@ export function buildTreatment(finding: RawFinding, ctx: TreatmentContext): Trea
  * caller who may read connections: never store, log or export the result.
  */
 export function withGrantRole(treatment: Treatment, connection: GrantConnection): Treatment {
-  const { source, hiddenColumns } = treatment.params;
-  if (treatment.action !== 'grant_read_access' || typeof source !== 'string') return treatment;
+  const { source, hiddenColumns, tables } = treatment.params;
+  if (treatment.action !== 'grant_read_access') return treatment;
+  // #675: the tables a dataset query reads
+  if (Array.isArray(tables) && tables.length > 0) {
+    const statement = buildGrantStatements({ dbType: connection.dbType, grantee: granteeOf(connection), sources: tables });
+    return { ...treatment, params: { ...treatment.params, statement } };
+  }
+  if (typeof source !== 'string') return treatment;
   const statement = buildGrantStatement({
     dbType: connection.dbType,
     grantee: granteeOf(connection),

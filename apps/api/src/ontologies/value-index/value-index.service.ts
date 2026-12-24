@@ -12,8 +12,19 @@ import { DiscoveryService } from '../../discovery/discovery.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import {
   resolveDataAgentSettings,
+  resolveSemanticModelSettings,
   ValueIndexSettings,
 } from '../../common/schemas/settings.schema';
+import {
+  type PreparedRelation,
+  type RelationSession,
+  prepareDatasetRelation,
+  quoteColumn,
+  INPUT_TOO_LARGE,
+  INPUT_TYPE_NOT_SUPPORTED,
+  relationFailureCode,
+  withDatasetRelation,
+} from '../../semantic-models/sources/dataset-relation-session';
 import { applyCardinality, looksNonText, selectFieldCandidates } from './field-selection';
 import { MAX_VALUE_LENGTH, normalizeValue, questionPhrases } from './normalize';
 import type {
@@ -53,6 +64,13 @@ interface LocatedCandidate {
   connectionId: string;
 }
 
+/** The fields of one query dataset, read through its query in one read-only session. */
+interface QueryDatasetFields {
+  dataset: string;
+  relation: PreparedRelation;
+  candidates: ValueFieldCandidate[];
+}
+
 interface MatchRow {
   phrase: string;
   dataset_name: string;
@@ -70,7 +88,11 @@ interface MatchRow {
  * reads the warehouse only through `DiscoveryService` (read-only path); a
  * field that fails is recorded and the rest go on. A model with several
  * sources is read source by source: one that cannot be opened marks its fields
- * and the others are indexed (#648). Matching at question time
+ * and the others are indexed (#648). The fields of a query dataset are read
+ * through its query, in a read-only session of its own and behind the
+ * read-only validator; a stored query that no longer passes the rules of a
+ * dataset query is skipped with a reason and reaches no warehouse (#673).
+ * Matching at question time
  * (`matchQuestion`, `fieldValueLists`) is plain SQL, no LLM.
  *
  * Values are warehouse data: they are never logged (counts only) and never
@@ -167,8 +189,12 @@ export class ValueIndexService {
       throw new ConflictException({ code: 'MODEL_SOURCE_MISSING', message: 'The semantic model has no connection to read from' });
     }
     const { candidates: found, skipped } = selectFieldCandidates(model, sources[0].databaseName ?? '', settings);
-    const candidates = await this.locate(found, model, sources, skipped);
-    progress.fieldsTotal = candidates.length * 2;
+    const candidates = await this.locate(found.filter((c) => !c.query), model, sources, skipped);
+    // Query datasets: the rules first, in code; a refused query is skipped and nothing connects
+    const queryFields = this.prepareQueryDatasets(found.filter((c) => c.query), model, sources, skipped);
+    const queryTimeoutMs = (await this.queryTimeoutSeconds()) * 1000;
+    const relations = new Map(queryFields.map((q) => [q.dataset, q.relation]));
+    progress.fieldsTotal = (candidates.length + queryFields.reduce((n, q) => n + q.candidates.length, 0)) * 2;
 
     // ── Count the candidates' distinct values ──
     const connections = new Map(candidates.map((c) => [c.candidate, c.connectionId]));
@@ -185,6 +211,35 @@ export class ValueIndexService {
       }
       progress.fieldsDone++;
     }
+    for (const { dataset, relation, candidates: fields } of queryFields) {
+      const done = new Set<ValueFieldCandidate>();
+      try {
+        await withDatasetRelation(this.discoveryService, relation, { statementTimeoutMs: queryTimeoutMs }, async (session) => {
+          for (const candidate of fields) {
+            try {
+              counted.push({ candidate, distinctCount: await countDistinct(session, candidate.column) });
+            } catch (error) {
+              skipped.push({ dataset, field: candidate.field, reason: 'stats_failed' });
+              this.logger.warn(
+                `Value index: could not count ${dataset}.${candidate.field} of ontology ${ontologyId} (${relationFailureCode(error)})`,
+              );
+            }
+            done.add(candidate);
+            progress.fieldsDone++;
+          }
+        });
+      } catch (error) {
+        // The session did not open: none of its fields was read
+        // (#676: or a table of a query over several sources is over the row cap)
+        const code = relationFailureCode(error, true);
+        const reason = code === INPUT_TOO_LARGE ? INPUT_TOO_LARGE : code === INPUT_TYPE_NOT_SUPPORTED ? INPUT_TYPE_NOT_SUPPORTED : 'source_unavailable';
+        for (const candidate of fields.filter((c) => !done.has(c))) {
+          skipped.push({ dataset, field: candidate.field, reason });
+          progress.fieldsDone++;
+        }
+        this.logger.warn(`Value index: query dataset ${dataset} of ontology ${ontologyId} could not be read (${relationFailureCode(error, true)})`);
+      }
+    }
 
     const { selected, skipped: cardinalitySkipped } = applyCardinality(counted, settings);
     skipped.push(...cardinalitySkipped);
@@ -199,10 +254,15 @@ export class ValueIndexService {
         return { fieldsIndexed, fieldsSkipped: skipped.length, valuesStored };
       }
       try {
-        const raw = await this.discoveryService.getDistinctColumnValues(
-          connections.get(candidate)!, candidate.database, candidate.schema, candidate.table, candidate.column,
-          undefined, settings.maxValuesPerField + 1, null,
-        );
+        const limit = settings.maxValuesPerField + 1;
+        const raw = candidate.query
+          ? await withDatasetRelation(this.discoveryService, relations.get(candidate.dataset)!, { statementTimeoutMs: queryTimeoutMs }, (session) =>
+              distinctValues(session, candidate.column, limit),
+            )
+          : await this.discoveryService.getDistinctColumnValues(
+              connections.get(candidate)!, candidate.database, candidate.schema, candidate.table, candidate.column,
+              undefined, limit, null,
+            );
         const values = [...new Set(raw.filter((v) => typeof v === 'string' && v.length > 0 && v.length <= MAX_VALUE_LENGTH))];
         if (raw.length > settings.maxValuesPerField) {
           skipped.push({ dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'too_many_values' });
@@ -270,6 +330,53 @@ export class ValueIndexService {
       else skipped.push({ dataset: candidate.dataset, field: candidate.field, reason: 'source_unavailable' });
     }
     return out;
+  }
+
+  /**
+   * The query datasets among the candidates, each checked against the rules of
+   * a dataset query, in code. One that is refused has its fields skipped with
+   * the reason; no connection is opened for it.
+   */
+  private prepareQueryDatasets(
+    candidates: readonly ValueFieldCandidate[],
+    model: unknown,
+    sources: readonly ModelSource[],
+    skipped: SkippedField[],
+  ): QueryDatasetFields[] {
+    const datasets: unknown[] = definitionOf(model)?.datasets ?? [];
+    const out = new Map<string, QueryDatasetFields>();
+    const refused = new Map<string, SkippedField['reason']>();
+    for (const candidate of candidates) {
+      const name = candidate.dataset;
+      if (!out.has(name) && !refused.has(name)) {
+        const relation = prepareDatasetRelation(datasets.find((d) => (d as { name?: unknown } | null)?.name === name), sources, { datasets, crossSource: true });
+        if (relation.ok) out.set(name, { dataset: name, relation, candidates: [] });
+        else {
+          const reason =
+            relation.reasonCode === 'source_unresolved'
+              ? 'source_unresolved'
+              : relation.reasonCode === 'query_not_read_only' || relation.reasonCode === 'query_table_not_in_model'
+                ? 'query_not_read_only'
+                : 'query_not_supported';
+          refused.set(name, reason);
+          this.logger.warn(`Value index: query dataset ${name} is not read (${relation.reasonCode})`);
+        }
+      }
+      const reason = refused.get(name);
+      if (reason) skipped.push({ dataset: name, field: candidate.field, reason });
+      else out.get(name)!.candidates.push(candidate);
+    }
+    return [...out.values()];
+  }
+
+  /** `semanticModel.queryDatasets.testTimeoutSeconds`: the time limit of a statement over a query dataset. */
+  private async queryTimeoutSeconds(): Promise<number> {
+    try {
+      const settings: any = await this.systemSettingsService?.getSettings();
+      return resolveSemanticModelSettings(settings?.semanticModel).queryDatasets.testTimeoutSeconds;
+    } catch {
+      return resolveSemanticModelSettings(undefined).queryDatasets.testTimeoutSeconds;
+    }
   }
 
   private async canOpen(connectionId: string, database: string): Promise<boolean> {
@@ -525,4 +632,20 @@ export function rankMatches(matches: ValueMatch[], limit: number = MAX_VALUE_MAT
 
 function cmp(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** Distinct values of one column of a query dataset. A count: never a value. */
+async function countDistinct(session: RelationSession, column: string): Promise<number> {
+  const result = await session.query(`SELECT COUNT(DISTINCT ${quoteColumn(column)}) AS "n" FROM ${session.relation()}`, 1);
+  return Number(result.rows[0]?.[0]);
+}
+
+/** At most `limit` distinct values of one column of a query dataset, as text. Never logged. */
+async function distinctValues(session: RelationSession, column: string, limit: number): Promise<string[]> {
+  const q = quoteColumn(column);
+  const result = await session.query(
+    `SELECT DISTINCT CAST(${q} AS VARCHAR) AS "value" FROM ${session.relation()} WHERE ${q} IS NOT NULL LIMIT ${Math.max(1, Math.floor(limit))}`,
+    limit,
+  );
+  return result.rows.map((row) => row[0]).filter((v): v is string => typeof v === 'string');
 }

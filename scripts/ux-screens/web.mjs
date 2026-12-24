@@ -28,10 +28,14 @@ import { benchmarkFixtures } from './benchmark-fixtures.mjs';
 import { doctorFixtures } from './doctor-fixtures.mjs';
 import { largeGraphRespond } from './large-graph-fixture.mjs';
 import { crossSourceFixtures } from './cross-source-fixtures.mjs';
+import { queryDatasetFixtures, QD_CROSS_SQL, QD_FAILING_SQL, QD_TESTS } from './query-dataset-fixtures.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const webDir = join(root, 'apps/web');
-const outDir = join(root, 'docs/ux/screenshots');
+// A check that is not kept (a dark-only screen in light, say): UX_SCREENS_OUT writes elsewhere than docs/ux/screenshots.
+const outDir = process.env.UX_SCREENS_OUT ?? join(root, 'docs/ux/screenshots');
+// UX_SCREENS_MODES=light (or dark, or light,dark) takes the named shots in these modes instead of their own.
+const MODES = process.env.UX_SCREENS_MODES?.split(',').map((m) => m.trim()).filter((m) => m === 'light' || m === 'dark') ?? null;
 mkdirSync(outDir, { recursive: true });
 // Another checkout may already be previewing on the default port: set UX_SCREENS_PORT.
 const PORT = Number(process.env.UX_SCREENS_PORT ?? 4319);
@@ -222,6 +226,88 @@ const sma5Model = () => {
   model.model.semantic_model[0].datasets.find((d) => d.name === 'order_items').fields = [smField('order_item_id', 'Order item id', 'integer', 'Identifier of the order line.', { pk: true })];
   return model;
 };
+// QDS.6 (#672, mocks of docs/ux/mocks/semantic-model-query-datasets/): a dataset from a query. Made-up names and values only.
+const QDS_SQL = [
+  'SELECT c.customer_id,', '       c.full_name,', '       c.email,', '       d.segment,', '       d.loyalty_tier,', '       d.city,', '       d.signed_up_at',
+  'FROM public.customers c', 'JOIN public.customer_details d', '  ON d.customer_id = c.customer_id',
+].join('\n');
+const QDS_BLOCKED_SQL = `${QDS_SQL};\nDELETE FROM public.customer_details WHERE loyalty_tier IS NULL`;
+const QDS_READS = ['customers', 'customer_details'].map((table) => ({ sourceKey: 'main', database: 'retail', schema: 'public', table }));
+const QDS_COLUMNS = [
+  ['customer_id', 'integer', 'customers'], ['full_name', 'text', 'customers'], ['email', 'text', 'customers', true], ['segment', 'text', 'customer_details'],
+  ['loyalty_tier', 'text', 'customer_details'], ['city', 'text', 'customer_details'], ['signed_up_at', 'timestamp', 'customer_details'],
+].map(([name, dataType, table, hidden]) => ({ name, dataType, fromTable: `retail.public.${table}`, ...(hidden ? { hidden: true } : {}) }));
+const QDS_ROWS = [
+  [1041, 'María Fernández', '[hidden]', 'Retail', 'Gold', 'San José', '2024-03-11T09:12:00Z'], [1042, 'José Ramírez', '[hidden]', 'Wholesale', 'Silver', 'Heredia', '2024-03-14T16:40:00Z'],
+  [1043, 'Camila Ortega', '[hidden]', 'Retail', 'Bronze', 'Cartago', '2024-04-02T11:05:00Z'], [1044, 'Andrés Morales', '[hidden]', 'Retail', 'Gold', 'Alajuela', '2024-04-19T08:31:00Z'],
+  [1045, 'Valentina Rojas', '[hidden]', 'Wholesale', 'Gold', 'San José', '2024-05-06T14:22:00Z'],
+];
+const QDS_CHECKS = (outcomes) => ['read_only', 'tables_exist', 'runs', 'column_names'].map((name, i) => ({ name, outcome: outcomes[i] }));
+const QDS_PASSED = {
+  status: 'passed', checks: QDS_CHECKS(['passed', 'passed', 'passed', 'passed']), problems: [], columns: QDS_COLUMNS, reads: QDS_READS, rows: QDS_ROWS,
+  rowCount: 18204, rowCountReason: null, truncated: true, durationMs: 840, readOnlyLogin: true, readOnlySession: 'in_place',
+};
+// A blocked query opens no connection, so the two layers behind the rules were not checked (record §21)
+const QDS_BLOCKED = {
+  status: 'blocked', checks: QDS_CHECKS(['failed', 'not_run', 'not_run', 'not_run']), problems: [{ code: 'writes_data', line: 11, column: 1 }, { code: 'multiple_statements', line: 11, column: 1 }],
+  columns: [], reads: [], rows: [], rowCount: null, rowCountReason: null, truncated: false, durationMs: 3, readOnlyLogin: 'unknown', readOnlySession: 'not_checked',
+};
+const qdsRespond = (test = QDS_PASSED) => (method, path) => {
+  const p = path.split('?')[0];
+  if (/\/dataset-queries\/test$/.test(p)) return test;
+  if (/\/dataset-queries\/draft$/.test(p)) return { sql: QDS_SQL, explanation: 'Each customer with the details kept in customer_details, joined on customer_id. One row per customer.', reads: QDS_READS, changed: [], problems: [], traceId: 'tr-q1' };
+  if (/\/elements\/check$/.test(p)) return sma5Check({ status: 'passed', reasonCode: null, evidence: { fields: 7, computedFields: 0, resultColumns: 7, primaryKey: ['customer_id'], readOnlySession: 'in_place' } });
+  if (method === 'GET' && /\/semantic-models\/m-1$/.test(p)) return sma5Model();
+  return undefined;
+};
+/** "Add dataset", "From a query", Continue: the query step. */
+const qdsQueryStep = async (p) => {
+  await p.getByRole('radio', { name: /From a query/ }).check();
+  await p.getByRole('button', { name: 'Continue', exact: true }).click();
+  await p.getByRole('heading', { name: 'New dataset from a query' }).waitFor();
+};
+const qdsAskAi = async (p) => {
+  await p.getByRole('button', { name: 'Ask AI' }).click();
+  await p.getByLabel('Ask for a query or a change').fill('Customers with their segment, loyalty tier and city');
+  await p.getByRole('button', { name: 'Send to the AI' }).click();
+  await p.getByText('In the editor').waitFor();
+};
+const qdsWrite = async (p, sql) => {
+  await p.getByRole('textbox', { name: 'Query' }).fill(sql);
+};
+const qdsTest = async (p, text) => {
+  await p.getByRole('button', { name: 'Test query' }).click();
+  await p.getByText(text).first().waitFor();
+};
+/** A tab of the test result (#677): "Checks" or "Columns". */
+const qdsTab = async (p, name) => {
+  await p.getByRole('tab', { name: new RegExp(`^${name}`) }).click();
+  await p.waitForTimeout(400);
+};
+/** The dialog scrolls inside itself: bring a part of the query step to the top of what it shows. */
+const qdsShow = async (p, part) => {
+  await part.first().evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(400);
+};
+const qdsLayers = (p) => qdsShow(p, p.getByText('How read-only is enforced'));
+const qdsResult = (p) => qdsShow(p, p.getByRole('tablist', { name: 'Test result' }));
+/** The query step of a model on two connections, with the second connection added: the query runs in Knecta (#676). */
+const qdsCrossStep = async (p) => {
+  await qdsQueryStep(p);
+  await p.getByRole('button', { name: 'Connection', exact: true }).click();
+  await p.getByRole('menuitem', { name: /Operations/ }).click();
+  await p.getByRole('list', { name: 'Connections the query reads' }).waitFor();
+};
+/** From a passed test to the dataset step, with a name and a primary key. */
+const qdsToDataset = async (p, name) => {
+  await p.getByRole('button', { name: /Continue to the dataset|Continue/ }).last().click();
+  await p.getByRole('heading', { name: 'New dataset', exact: true }).waitFor();
+  await p.getByLabel(/^Name/).first().fill(name);
+  await sma6Pick(p, /Primary key/, 'customer_id');
+  await p.getByRole('heading', { name: 'New dataset', exact: true }).click();
+  await p.waitForTimeout(500);
+};
+
 // #647: the same model on three connections. `public.gift_cards` is new on two of them; one connection does not answer.
 const SM647_SOURCES = [
   { key: 'operaciones', connectionId: 'w-2', connectionName: 'Operaciones', dbType: 'postgresql', databaseName: 'retail' },
@@ -548,7 +634,11 @@ const SM16_DRIFT = {
   newColumns: [{ dataset: 'orders', table: 'public.orders', column: 'sales_channel', dataType: 'character varying' }],
   removedColumns: [{ dataset: 'orders', table: 'public.orders', field: 'orders.legacy_flag', column: 'legacy_flag' }],
   changedTypes: [{ dataset: 'customers', table: 'public.customers', field: 'customers.postal_code', column: 'postal_code', modelType: 'integer', liveType: 'character varying' }],
-  inconclusiveTables: [{ dataset: 'stores', table: 'public.stores', reasonCode: 'permission_denied' }],
+  // #673: a dataset from a query has no table; one that was not compared says why
+  inconclusiveTables: [
+    { dataset: 'stores', table: 'public.stores', reasonCode: 'permission_denied' },
+    { dataset: 'store_sales', table: '', reasonCode: 'query_table_missing', sourceKind: 'query' },
+  ],
   uncheckedFields: 2,
   counts: { newTables: 2, removedTables: 0, newColumns: 1, removedColumns: 1, changedTypes: 1 },
 };
@@ -1506,11 +1596,14 @@ const systemSettings = {
   ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearch: false, sharing: true },
   auth: { password: { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 } },
   agents: {},
-  // Semantic models card (SMQ.21, #484; SMC.10, #645): domains and relationships between connections, as the API defaults them.
-  semanticModel: { domains: { enabled: true, max: 12 }, describe: { columnsPerCall: 40 }, crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 } },
+  // Semantic models card (SMQ.21, #484; SMC.10, #645; QDS.6, #672): domains, relationships between connections and datasets from a query, as the API defaults them.
+  semanticModel: {
+    domains: { enabled: true, max: 12 }, describe: { columnsPerCall: 40 }, crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
+    queryDatasets: { enabled: true, maxQueryLength: 20000, testRowLimit: 50, testTimeoutSeconds: 30, ai: { enabled: true } },
+  },
   // Ontology Doctor card (OD.13, #581), as the API defaults it.
   ontologyDoctor: {
-    enabled: true, schedule: { enabled: true, quickTimeUtc: '06:00', fullWeekday: 0, fullTimeUtc: '02:00' }, quick: { timeoutSeconds: 120 },
+    enabled: true, schedule: { enabled: true, quickTimeUtc: '06:00', fullWeekday: 0, fullTimeUtc: '02:00' }, quick: { timeoutSeconds: 120, maxQueryDatasets: 50 },
     full: { timeoutSeconds: 900, maxRelationships: 200, maxMetrics: 200, maxVerifiedQueries: 200, concurrency: 2, orphanWarnPercent: 1 },
     retention: { runsPerOntology: 200 }, renameSuggestion: { enabled: true },
   },
@@ -1842,6 +1935,8 @@ const BENCH = benchmarkFixtures({ root, ago, now });
 const DOCTOR = doctorFixtures({ ago });
 // #649: answers over two connections, and the suite that measures them.
 const crossSourceRespond = crossSourceFixtures({ ago, suiteDetail: BENCH.respond('GET', '/benchmarks/suites/knecta-fixture') })(smModel(models[0]));
+// #677: datasets from a query on a model with two connections (query-dataset-fixtures.mjs).
+const QDF = queryDatasetFixtures({ ago, baseModel: () => smModel(models[0]), smField, smExt, smRow, datasetRows: SM12_DATASET_ROWS, fieldRows: SM12_FIELD_ROWS, check: sma5Check });
 const BENCH_TRIAL = `/admin/settings/benchmarks/${BENCH.ids.release}/trials/${BENCH.ids.trial}`;
 // BO.9: the business layer of o-1 (shapes of services/businessOntology.ts).
 const concept = (name, displayName, summary, status, sources, extra = {}) => ({
@@ -2586,6 +2681,61 @@ const SHOTS = [
   ].map(({ name, check = () => SMA5_CHECKS[0], ...shot }) => ({
     name: `semantic-model-add-dataset-${name}`, path: '/semantic-models/m-1/datasets?dataset=orders&addDataset=1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: sma5Respond(check), ...shot,
   })),
+  // QDS.6 (#672) and #677: a dataset from a query. The choice with its three ways, the empty query step, Ask AI, a
+  // passed test with its three tabs, an engine without a read-only session, a refused query, one that fails on a
+  // line, and the dataset step.
+  ...[
+    { name: 'choice', action: async (p) => { await p.getByRole('radio', { name: /From a query/ }).check(); await p.waitForTimeout(300); } },
+    { name: 'empty', action: async (p) => { await qdsQueryStep(p); await p.waitForTimeout(400); } },
+    { name: 'ask-ai', action: async (p) => { await qdsQueryStep(p); await qdsAskAi(p); await p.waitForTimeout(500); } },
+    { name: 'tested', tall: true, action: async (p) => { await qdsQueryStep(p); await qdsWrite(p, QDS_SQL); await qdsTest(p, 'Test passed'); await p.waitForTimeout(500); } },
+    { name: 'tested-checks', tall: true, action: async (p) => { await qdsQueryStep(p); await qdsWrite(p, QDS_SQL); await qdsTest(p, 'Test passed'); await qdsTab(p, 'Checks'); await qdsResult(p); } },
+    { name: 'tested-columns', tall: true, action: async (p) => { await qdsQueryStep(p); await qdsWrite(p, QDS_SQL); await qdsTest(p, 'Test passed'); await qdsTab(p, 'Columns'); await qdsResult(p); } },
+    {
+      name: 'tested-no-session', tall: true, respond: qdsRespond(QD_TESTS.noSession),
+      action: async (p) => { await qdsQueryStep(p); await qdsWrite(p, QDS_SQL); await qdsTest(p, 'Test passed'); await qdsTab(p, 'Checks'); await qdsLayers(p); },
+    },
+    {
+      name: 'blocked', tall: true, respond: qdsRespond(QDS_BLOCKED),
+      action: async (p) => { await qdsQueryStep(p); await qdsWrite(p, QDS_BLOCKED_SQL); await qdsTest(p, 'This query was not sent to the database'); await p.waitForTimeout(500); },
+    },
+    {
+      name: 'failed', tall: true, respond: qdsRespond(QD_TESTS.failed),
+      action: async (p) => { await qdsQueryStep(p); await qdsWrite(p, QD_FAILING_SQL); await qdsTest(p, 'The query did not pass the test'); await p.waitForTimeout(500); },
+    },
+    { name: 'dataset', tall: true, action: async (p) => { await qdsQueryStep(p); await qdsWrite(p, QDS_SQL); await qdsTest(p, 'Test passed'); await qdsToDataset(p, 'customers_360'); } },
+  ].map(({ name, ...shot }) => ({
+    name: `semantic-model-query-dataset-${name}`, path: '/semantic-models/m-1/datasets?dataset=orders&addDataset=1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: qdsRespond(), ...shot,
+  })),
+  // #676, #677: the same on a model with two connections. The query reads both, so it runs in Knecta: the chips, the
+  // note, each table with its source in front, the rows read per connection, a table over the row cap, and the dataset step.
+  ...[
+    { name: 'connections', tall: true, action: async (p) => { await qdsCrossStep(p); await qdsWrite(p, QD_CROSS_SQL); await qdsTest(p, 'Test passed'); await p.waitForTimeout(500); } },
+    { name: 'connections-result', tall: true, action: async (p) => { await qdsCrossStep(p); await qdsWrite(p, QD_CROSS_SQL); await qdsTest(p, 'Test passed'); await qdsResult(p); } },
+    {
+      name: 'connections-too-large', tall: true, respond: QDF.cross(QD_TESTS.tooLarge),
+      action: async (p) => { await qdsCrossStep(p); await qdsWrite(p, QD_CROSS_SQL); await qdsTest(p, 'Could not be tested'); await p.waitForTimeout(500); },
+    },
+    // A column of a table has a type that cannot be carried between connections: named, with what to do; nothing is joined
+    {
+      name: 'connections-type-not-supported', tall: true, respond: QDF.cross(QD_TESTS.typeNotCarried),
+      action: async (p) => { await qdsCrossStep(p); await qdsWrite(p, QD_CROSS_SQL); await qdsTest(p, 'Could not be tested'); await p.waitForTimeout(500); },
+    },
+    { name: 'connections-dataset', tall: true, action: async (p) => { await qdsCrossStep(p); await qdsWrite(p, QD_CROSS_SQL); await qdsTest(p, 'Test passed'); await qdsToDataset(p, 'customer_support'); } },
+  ].map(({ name, ...shot }) => ({
+    name: `semantic-model-query-dataset-${name}`, path: '/semantic-models/m-1/datasets?dataset=orders&addDataset=1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: QDF.cross(), ...shot,
+  })),
+  // #673, #677: stored query datasets. Their card on the Datasets tab (one connection, then "Warehouse + Operations"),
+  // the editor with the query as the source, and the schema changes with the group of queries over several connections.
+  ...[
+    { name: 'card', path: '/semantic-models/m-1/datasets?dataset=customers_360', tall: true, maxHeight: { desktop: 1400 } },
+    { name: 'card-connections', path: '/semantic-models/m-1/datasets?dataset=customer_support', tall: true, maxHeight: { desktop: 1400 } },
+    { name: 'stored', path: '/semantic-models/m-1/datasets?dataset=customers_360&edit=1', tall: true, action: async (p) => { await p.getByRole('heading', { name: 'Edit customers_360' }).waitFor(); await p.waitForTimeout(500); } },
+    {
+      name: 'drift', path: '/semantic-models/m-1', tall: true,
+      action: async (p, vp) => { await headerAction(p, vp, 'Schema changes'); await p.getByRole('region', { name: 'Queries over several connections' }).waitFor(); await p.waitForTimeout(500); },
+    },
+  ].map(({ name, ...shot }) => ({ name: `semantic-model-query-dataset-${name}`, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: QDF.stored, ...shot })),
   // A stored dataset in the editor, one of its fields with a new name, and what a rename changes
   ...[
     { name: 'edit-dataset', tall: true, action: sma5OpenStored },
@@ -2821,6 +2971,22 @@ const SHOTS = [
     await centreOn(p, vp === 'phone' ? 'query-joined-on' : 'query-connection');
   } },
   { name: 'agent-connection-refusal', path: '/agent/ch-649-no', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: crossSourceRespond, action: (p) => centreOn(p, 'source-refusal') },
+  // #674, #677: an answer over a dataset from a query. The receipt and the Insights panel say that the statement reads
+  // a query dataset, never its query; and the refusal when that query can no longer be read.
+  { name: 'agent-query-dataset', path: '/agent/ch-677', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: QDF.agent, action: async (p, vp) => {
+    // Open by default from `sm`, collapsed on a phone
+    if (vp === 'phone') await p.getByRole('button', { name: /how i read your question/i }).click();
+    await p.waitForTimeout(400);
+    await p.getByRole('button', { name: /^details/i }).click();
+    await p.waitForTimeout(600);
+    await centreOn(p, 'query-datasets-note');
+  } },
+  { name: 'agent-query-dataset-queries', path: '/agent/ch-677', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: QDF.agent, action: async (p, vp) => {
+    await openInsights(p, vp);
+    await p.getByTestId('sql-queries-section').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await centreOn(p, 'query-datasets-note');
+  } },
+  { name: 'agent-query-dataset-refusal', path: '/agent/ch-677-no', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: QDF.agent, action: (p) => centreOn(p, 'source-refusal') },
   { name: 'benchmark-suite-two-sources', path: '/admin/settings/benchmarks/suites/knecta-two-sources', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, respond: crossSourceRespond },
   { name: 'ontology-verified-queries', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p) => { await p.getByRole('tab', { name: 'Verified queries' }).click(); await p.waitForTimeout(600); } },
   // #648: a model over two connections: the stored one in the list, and the choice when the SQL does not tell.
@@ -2885,6 +3051,14 @@ const SHOTS = [
   // OD.12 (#580): the export menu of the diagnosis, and the Export section with its sample open.
   { name: 'ontology-doctor-export-menu', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.diagnosis, action: async (p) => { const b = p.getByRole('button', { name: 'Export report' }); await b.evaluate((el) => el.scrollIntoView({ block: 'center' })); await b.click(); await p.waitForTimeout(400); } },
   { name: 'ontology-doctor-export', path: '/ontologies/o-1?section=doctor&view=export', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.diagnosis, action: async (p) => { await p.getByRole('button', { name: 'Sample of the JSON' }).click(); await p.waitForTimeout(400); } },
+  // #675, #677: the findings about datasets from a query: a table its query reads is gone (with the connection), the
+  // query no longer runs, and its primary key repeats; each with its treatment.
+  { name: 'ontology-doctor-query-datasets', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: QDF.doctor },
+  ...[['table-removed', 'q-1'], ['dry-run-failed', 'q-2'], ['key-not-unique', 'q-3']].map(([name, id]) => ({
+    name: `ontology-doctor-query-dataset-${name}`, path: `/ontologies/o-1?section=doctor&finding=${id}`, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: QDF.doctor,
+  })),
+  // #676, #677: a query over two connections that could not be checked for the type of a column, with what to do about the column
+  { name: 'ontology-doctor-query-dataset-input-type', path: '/ontologies/o-1?section=doctor&finding=q-4', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: QDF.doctorInput },
   { name: 'ontology-doctor-healthy', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: DOCTOR.healthy },
   { name: 'ontology-doctor-partial', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1200, respond: DOCTOR.partial },
   { name: 'ontology-doctor-first-run', path: '/ontologies/o-1?section=doctor', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: DOCTOR.respondNever },
@@ -3025,7 +3199,7 @@ try {
   const browser = await chromium.launch({ headless: false });
   for (const shot of SHOTS.filter((s) => only.length === 0 || only.includes(s.name))) {
     for (const vp of shot.viewports) {
-      for (const mode of shot.modes) {
+      for (const mode of MODES?.length ? MODES : shot.modes) {
         const context = await browser.newContext({ viewport: VIEWPORTS[vp], deviceScaleFactor: 2, colorScheme: mode, isMobile: vp === 'phone', hasTouch: vp === 'phone', timezoneId: shot.timezoneId });
         // Each shot has its own context, so what is seeded here never reaches another shot.
         await context.addInitScript(([m, chatListHidden]) => {
@@ -3102,7 +3276,7 @@ try {
           await p.waitForTimeout(400);
         }
         await p.screenshot({ path: join(outDir, file), fullPage: shot.fullPage ?? false });
-        console.log(`wrote docs/ux/screenshots/${file}`);
+        console.log(`wrote ${process.env.UX_SCREENS_OUT ? join(outDir, file) : `docs/ux/screenshots/${file}`}`);
         await context.close();
       }
     }

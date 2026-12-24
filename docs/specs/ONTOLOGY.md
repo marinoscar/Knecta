@@ -149,8 +149,11 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
   ontologyId: string;        // UUID namespace isolation
   name: string;              // Dataset name (e.g., "customers")
   label: string;             // Display label (OSI `label`; may be empty)
-  source: string;            // Schema-qualified table name (e.g., "public.customers")
+  source: string;            // Schema-qualified table name (e.g., "public.customers"); empty for a query dataset
+  sourceKind?: 'query';      // Query dataset only (#674)
+  sourceTables?: string[];   // Query dataset only: the tables its query reads
   sourceKey?: string;        // Key of the model source (connection) the dataset is in; absent when it cannot be told
+  sourceKeys?: string[];     // Query over several connections only (#676): every source it reads; no sourceKey then
   description?: string;      // Business description
   yaml: string;              // Full OSI YAML for this dataset
   embedding: number[];       // Embedding of name, label, description and synonyms (not the YAML)
@@ -161,6 +164,10 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
   aiContext: string;         // ai_context instructions + examples, flattened
 }
 ```
+
+**Query datasets (#674).** A dataset whose `source` is a query is a Dataset node like any other, with its fields and relationships. Its `source` is empty, `sourceKind` is `query`, `sourceTables` lists the tables read (`database.schema.table` or `schema.table`; empty when they cannot be told) and its `yaml` has no `source`. The query is in no node property. A graph built earlier may still hold the query as `source`: every reader removes it on the way out (`datasetNodeSource` and `datasetNodeYaml` in `utils/graph-payload.util.ts`) and returns `sourceKind: "query"` with no tables. A rebuild fills `sourceTables` and removes the stored text. A query that reads [several connections](SEMANTIC-MODELS.md#several-connections-676) has `sourceKeys` and no `sourceKey`. Its relationships are marked as between connections.
+
+Neither the batched build ([Writing and deleting the graph](#writing-and-deleting-the-graph)) nor the [graph slice routes](#5a-graph-slices-ob8) (`graph/overview`, `graph/datasets/:name`, `graph/search`) carry a query dataset's query: overview and search return no source, and the dataset route cleans a graph built before #674 on read (`withoutQueryText`).
 
 #### Field Node
 
@@ -245,7 +252,7 @@ A metric whose datasets cannot be resolved is still loaded, with `unresolved: tr
 }
 ```
 
-`sourceKey` and `crossSource` (#648) are written when a graph is built, so an existing graph has them only after a rebuild. `GET /api/ontologies/:id/graph` returns them with the other properties. A relationship with `crossSource: true` is a declared relationship like any other.
+`sourceKey` and `crossSource` (#648) are written when a graph is built, so an existing graph has them only after a rebuild. `GET /api/ontologies/:id/graph` returns them with the other properties. A relationship with `crossSource: true` is a declared relationship like any other. A dataset whose query [reads several connections](SEMANTIC-MODELS.md#several-connections-676) is on none of them, so a relationship between it and a dataset on a connection has `crossSource: true` (#676).
 
 ### Indexes (Neo4j)
 
@@ -853,6 +860,8 @@ GET /api/ontologies/:id/rdf
 | RELATES_TO edge | `knecta:Relationship` | `knecta:Rel_<name>` | `rdfs:label`, `knecta:fromDataset`, `knecta:toDataset`, `knecta:fromColumns`, `knecta:toColumns` |
 | Metric node (v2) | `knecta:Metric` | `knecta:Metric_<name>` | `rdfs:label`, `rdfs:comment`, `knecta:expression_<DIALECT>` (one per dialect), `knecta:synonym`, `knecta:aiContext`, `knecta:usesDataset`, `knecta:unresolved` (only when true); linked from the ontology by `knecta:hasMetric` |
 
+A query dataset (#674) has no `knecta:source`. It has `knecta:sourceKind "query"` and one `knecta:readsTable` per table its query reads (none for a graph built earlier, until a rebuild). The query is never exported.
+
 **Library:** n3 (Node.js RDF serializer)
 
 **Frontend Integration:**
@@ -995,7 +1004,7 @@ Returns the state of the ontology's value index, never its values:
 }
 ```
 
-`state` is `running` while a build runs (then `progress` has `fieldsDone`, `fieldsTotal`, `startedAt`). `reasonSkipped` is one of `not_text`, `calculated`, `key`, `time`, `sensitive`, `deny_pattern`, `no_source`, `stats_failed`, `no_values`, `too_many_values`, `field_cap`, `values_failed`, and with several connections `source_unavailable`, `source_unresolved`.
+`state` is `running` while a build runs (then `progress` has `fieldsDone`, `fieldsTotal`, `startedAt`). `reasonSkipped` is one of `not_text`, `calculated`, `key`, `time`, `sensitive`, `deny_pattern`, `no_source`, `stats_failed`, `no_values`, `too_many_values`, `input_too_large`, `field_cap`, `values_failed`, with several connections `source_unavailable`, `source_unresolved`, and for a query dataset `query_not_read_only`, `query_not_supported`.
 
 **Response (404):** ontology not found
 
@@ -1083,6 +1092,17 @@ A background job runs after a successful ontology create and rebuild, and on `PO
 
 With several sources (#648) each field is read on the connection of its dataset. Each connection and database is opened once first: the fields of one that does not open are skipped with `source_unavailable`, those of a dataset whose source the model does not tell with `source_unresolved`, and the rest are indexed. Values stored for a skipped field by an earlier build are removed, as for any field a run did not refresh. A model with no connection fails the build (`MODEL_SOURCE_MISSING`). The log names the class of a warehouse error, not its text.
 
+**Query datasets (#673).** A field of a dataset whose source is a [query](SEMANTIC-MODELS.md#reading-a-query-dataset-673) is a candidate under the same rules, deny patterns and caps; its column is a column of the query result. The stored query is checked against the read-only rules first, then read in a read-only session with `semanticModel.queryDatasets.testTimeoutSeconds` for each statement (`COUNT(DISTINCT)`, then `SELECT DISTINCT` up to the cap). This works while `semanticModel.queryDatasets.enabled` is off. Skip reasons:
+
+| `reasonSkipped` | When |
+|---|---|
+| `query_not_read_only` | The stored query no longer passes the rules, a table outside the model included. Nothing is sent |
+| `query_not_supported` | A connection that runs no dataset query |
+| `input_too_large` | A query over several connections reads a table with more rows than `dataAgent.research.intermediateRowCap` (#676) |
+| `source_unresolved` | The model has no source the query names |
+| `source_unavailable` | The session did not open |
+| `stats_failed`, `values_failed` | The count or the read of one field failed |
+
 The ontology detail page shows the indexed field count, the build progress and the last refresh time next to the other counts, with a refresh button for `ontologies:write`.
 
 ### Settings
@@ -1123,6 +1143,8 @@ A verified query runs on one connection. With several sources (#648, `verified-q
 - Tables of several sources: refused, 422 `VERIFIED_QUERY_CROSS_SOURCE`. No cross-source form is stored.
 - A table name that datasets of two sources share, or SQL whose tables cannot be matched: 422 `VERIFIED_QUERY_SOURCE_AMBIGUOUS`, until the SQL names the schema or database or the request sends `sourceKey`.
 - A `sourceKey` the model does not have, or that does not hold the tables: 422 `VERIFIED_QUERY_SOURCE_INVALID`.
+
+A verified query may name a query dataset after `FROM` or `JOIN`, by the dataset name with no schema (#674). It belongs to the connection the dataset's query reads. Its dry run (create, update, validate, rebuild) adds the dataset's checked query as a CTE; a dataset whose query is refused fails the validation. The stored SQL keeps the dataset name. The check of the Data Agent that refuses a table behind a query dataset is not applied to verified queries ([DATA_AGENT.md](DATA_AGENT.md#19-query-datasets)).
 
 `data_agent_verified_queries.source_key` holds the `sourceKey` only when the tables alone do not tell the source, and every later check uses it. A rebuild disables an active query that is now across sources or whose stored key is no longer valid. One whose source cannot be told stays active, is not checked, and its id is in `build.report.verifiedQueries.notChecked`. With one source every statement runs on it. Routes: [`docs/API.md`](../API.md#verified-queries-da215).
 

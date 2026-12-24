@@ -407,7 +407,8 @@ export interface GroundedStepData extends StepSourceFields {
 }
 
 export interface JoinPlanData {
-  relevantDatasets: Array<{ name: string; description: string; source: string; yaml?: string }>;
+  /** A query dataset (#674) has no table: `source` is empty, `sourceKind` is 'query' and `sourceTables` names what its query reads. */
+  relevantDatasets: Array<{ name: string; description: string; source: string; yaml?: string; sourceKind?: 'query'; sourceTables?: string[] }>;
   joinPaths: Array<{
     datasets: string[];
     edges: JoinEdgeData[];
@@ -466,6 +467,7 @@ export function joinPlanToGraph(joinPlan: JoinPlanData): OntologyGraphType {
       properties: {
         name: ds.name,
         source: ds.source,
+        ...(ds.sourceKind === 'query' ? { sourceKind: 'query', sourceTables: ds.sourceTables ?? [] } : {}),
         description: ds.description,
         yaml: ds.yaml || '',
       },
@@ -672,6 +674,7 @@ interface QueryToolEvent {
   result?: string;
   durationMs?: number;
   executedQuery?: ExecutedQuery;
+  queryDatasets?: string[];
   warehouse?: { rows?: number; truncated?: boolean; repaired?: boolean; executeMs?: number; validateMs?: number; connectMs?: number };
 }
 
@@ -718,6 +721,7 @@ export function extractLiveExecutedQueries(streamEvents: DataAgentStreamEvent[])
         truncated: Boolean(e.warehouse?.truncated),
         durationMs: typeof executeMs === 'number' ? executeMs : typeof e.durationMs === 'number' ? e.durationMs : NaN, // unknown: the panel shows no time
         executedAt: '',
+        ...(Array.isArray(e.queryDatasets) && e.queryDatasets.length > 0 ? { queryDatasets: e.queryDatasets } : {}),
       };
     }
     pendingSql.delete(keyOf(e));

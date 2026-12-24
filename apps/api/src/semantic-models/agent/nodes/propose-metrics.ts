@@ -8,7 +8,7 @@
  */
 import { Logger } from '@nestjs/common';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
-import { fallbackModelName, promptConnection, severalSources } from '../../sources/run-sources';
+import { fallbackModelName, promptConnectionOfDataset, severalSources } from '../../sources/run-sources';
 import { AgentStateType } from '../state';
 import { SemanticModelsService } from '../../semantic-models.service';
 import { OSIDataset, OSIRelationship } from '../osi/types';
@@ -27,7 +27,7 @@ import { warehouseEngineName } from '../metrics/warehouse-engine';
 import { candidateFromRaw } from '../describe/describe-table';
 import type { MetricsProposalReport } from '../report/run-report';
 import type { TableProfile } from '../profile/table-profile';
-import { byDataset, statedSourceKey } from '../../sources/dataset-source';
+import { byDataset } from '../../sources/dataset-source';
 
 const logger = new Logger('ProposeMetrics');
 
@@ -154,7 +154,7 @@ export function createProposeMetricsNode(
       const rels = relationships.filter((r) => names.has(r.from) && names.has(r.to));
       return buildProposeMetricsPrompt({
         modelName,
-        datasets: metricPromptDatasets(datasets, rels, state.tableProfiles ?? [], (d) => promptConnection(statedSourceKey(d), state.sources)),
+        datasets: metricPromptDatasets(datasets, rels, state.tableProfiles ?? [], (d) => promptConnectionOfDataset(d, state.sources ?? [], { stated: true })),
         relationships: promptRelationships(rels),
         maxMetrics: settings.maxPerModel,
         context: state.instructions,

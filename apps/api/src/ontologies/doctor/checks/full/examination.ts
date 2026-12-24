@@ -10,6 +10,8 @@
  */
 import { classifyThrownDryRunError, classifyWarehouseError, type WarehouseFailure } from '../../../../connections/drivers/warehouse-error';
 import type { DiscoveryService } from '../../../../discovery/discovery.service';
+import type { CrossSourceDiscovery } from '../../../../semantic-models/sources/cross-source-relation';
+import { CROSS_SOURCE_ENGINE_CONNECTION, CROSS_SOURCE_ENGINE_KEY, CROSS_SOURCE_ENGINE_TYPE } from '../../../../semantic-models/sources/dataset-relation';
 import { createConcurrencyLimiter } from '../../../../semantic-models/agent/utils/concurrency';
 import { orAborted } from '../../../../semantic-models/catalog/catalog-listing';
 import { emptyAffects, type DoctorCheckResult, type DoctorLayer, type DoctorLayerStatus, type DoctorLayerSummary, type RawFinding } from '../../doctor.types';
@@ -55,9 +57,43 @@ export function warehouseOfDatasets(ctx: Pick<FullCheckContext, 'warehouse' | 'w
   return placed.length === found.length ? placed[0] : 'source_unresolved';
 }
 
-/** What a finding says about where it was tested; nothing with one source. */
+/**
+ * #676: where a statement over datasets whose query reads several sources is
+ * tested. No connection: each table of such a query is read on its own, and
+ * the statement runs in a DuckDB session. It has a breaker of its own, so a
+ * source that is down stops these elements after the same number of failures.
+ */
+export function engineWarehouse(discovery: ExaminationClient): ExaminationWarehouse {
+  return { discovery, sourceKey: CROSS_SOURCE_ENGINE_KEY, connectionId: CROSS_SOURCE_ENGINE_CONNECTION, databaseName: '', databaseType: CROSS_SOURCE_ENGINE_TYPE };
+}
+
+export const isEngineWarehouse = (warehouse: Pick<ExaminationWarehouse, 'sourceKey'> | null | undefined): boolean => warehouse?.sourceKey === CROSS_SOURCE_ENGINE_KEY;
+
+/** What a finding says about where it was tested; nothing with one source, and nothing for DuckDB, which is no source. */
 export const testedOn = (warehouse: ExaminationWarehouse | null): { sourceKey?: string } =>
-  warehouse?.sourceKey ? { sourceKey: warehouse.sourceKey } : {};
+  warehouse?.sourceKey && !isEngineWarehouse(warehouse) ? { sourceKey: warehouse.sourceKey } : {};
+
+/**
+ * The discovery service as a statement that runs in DuckDB needs it (#676):
+ * the connections of its tables are opened through the watched warehouse, so
+ * they stop with the examination and count for the breaker. Null when the
+ * examination was given no such service.
+ */
+export function engineDiscovery(ctx: Pick<FullCheckContext, 'engine'>, watched: WatchedWarehouse): (ExaminationClient & CrossSourceDiscovery) | null {
+  const { engine } = ctx;
+  if (!engine) return null;
+  return {
+    ...watched.client,
+    openReadOnlySession: (...args) => watched.watch(() => engine.openReadOnlySession(...args)),
+    listColumns: (...args) => watched.watch(() => engine.listColumns(...args)),
+  };
+}
+
+/** The table a reason is about, as evidence: its name and its source (#676). */
+export const aboutInput = (
+  input: { sourceKey: string; table: string; column?: string } | undefined,
+): { tables?: string[]; tableSources?: string[]; sourceKey?: string; columns?: string[] } =>
+  input ? { tables: [input.table], tableSources: [input.sourceKey], sourceKey: input.sourceKey, ...(input.column ? { columns: [input.column] } : {}) } : {};
 
 /** What every full-tier check takes beside its own elements. */
 export interface FullCheckContext {
@@ -66,6 +102,8 @@ export interface FullCheckContext {
   warehouse: ExaminationWarehouse;
   /** Where each dataset is, for a model with several sources (or databases); null when that cannot be told. */
   warehouseOf?: (dataset: string) => ExaminationWarehouse | null;
+  /** #676: opens the connections of a query over several sources; absent: such a dataset is not read. */
+  engine?: CrossSourceDiscovery;
   /** Called after each element that was looked at. A rejection ends the check with that error. */
   onProgress?: (done: number, total: number) => void | Promise<void>;
 }
@@ -118,6 +156,11 @@ export class ExaminationGate {
   close(): void {
     clearTimeout(this.timer);
     this.options.signal.removeEventListener('abort', this.onRunEnded);
+  }
+
+  /** End of the examination, in ms since the epoch: a statement gets no more time than is left until then. */
+  get deadlineAt(): number {
+    return this.options.deadlineAt;
   }
 
   /** Aborted when the examination has to stop, whatever the reason. */
@@ -392,9 +435,10 @@ export function knownFailures(findings: readonly RawFinding[]): KnownFailures {
   const relationships = new Set<string>();
   const metrics = new Set<string>();
   const verifiedQueries = new Set<string>();
-  for (const { severity, layer, affects, subject } of findings) {
+  for (const { code, severity, layer, affects, subject } of findings) {
     if (severity !== 'breaking') continue;
-    if (layer === 'warehouse') {
+    // A stored query the rules refuse, one that fails when rows are read, or one whose result lost a column, is as much a known cause (#675)
+    if (layer === 'warehouse' || code === 'query_not_read_only' || code === 'query_dry_run_failed' || code === 'query_column_missing') {
       affects.relationships.forEach((r) => relationships.add(r.key));
       affects.metrics.forEach((r) => metrics.add(r.key));
       affects.verifiedQueries.forEach((r) => verifiedQueries.add(r.key));

@@ -20,6 +20,11 @@ export interface WrittenElements {
   element: ModelElement;
   fields?: ModelElement[];
   relationships?: ModelElement[];
+  /**
+   * Why nothing of this write may be accepted, after "It was not accepted: "
+   * (the check the API ran when it stored a query dataset did not pass).
+   */
+  notAccepted?: string;
 }
 
 export type SaveStep = 'write' | 'check' | 'accept';
@@ -116,7 +121,9 @@ export async function runSaveSequence(o: SaveSequenceOptions): Promise<SaveOutco
   let accepted = element.reviewStatus === 'accepted';
   const already = accepted;
   if (o.accept && !broken) {
-    if (isChecked(element) && element.checkStatus !== 'passed') {
+    if (written.notAccepted) {
+      notes.push(`It was not accepted: ${written.notAccepted}.`);
+    } else if (isChecked(element) && element.checkStatus !== 'passed') {
       const why = NOT_ACCEPTED[element.checkStatus as Exclude<CheckStatus, 'passed'>];
       notes.push(accepted ? `It is still accepted from before, but ${why}.` : `It was not accepted: ${why}.`);
     } else {

@@ -27,6 +27,13 @@ export const INPUT_TRUNCATED = 'input_truncated';
 /** The results of the connections were read, but no valid statement combined them. */
 export const COMBINE_FAILED = 'combine_failed';
 
+/**
+ * A query dataset the statement names cannot be read (#674): its stored query
+ * no longer passes the read-only rules, it reads several connections, or its
+ * engine runs no dataset query. Nothing was sent to a warehouse.
+ */
+export const DATASET_QUERY_REFUSED = 'dataset_query_refused';
+
 export type SourceRefusalReason =
   | typeof SEVERAL_CONNECTIONS
   | typeof CONNECTIONS_NOT_RELATED
@@ -34,7 +41,8 @@ export type SourceRefusalReason =
   | typeof CONNECTION_UNKNOWN
   | typeof CROSS_SOURCE_METRIC_REFUSED
   | typeof INPUT_TRUNCATED
-  | typeof COMBINE_FAILED;
+  | typeof COMBINE_FAILED
+  | typeof DATASET_QUERY_REFUSED;
 
 const REASONS: ReadonlySet<string> = new Set([
   SEVERAL_CONNECTIONS,
@@ -44,6 +52,7 @@ const REASONS: ReadonlySet<string> = new Set([
   CROSS_SOURCE_METRIC_REFUSED,
   INPUT_TRUNCATED,
   COMBINE_FAILED,
+  DATASET_QUERY_REFUSED,
 ]);
 
 export type SourceRefusal = CannotAnswerArtifact & { reason: SourceRefusalReason; detail: string };

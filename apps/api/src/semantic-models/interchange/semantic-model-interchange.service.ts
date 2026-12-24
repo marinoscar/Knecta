@@ -33,7 +33,12 @@ import {
   mergeDocuments,
   parseImportDocument,
 } from './import-document';
-import { parseDatasetSource, sourceOfDataset } from '../sources/dataset-source';
+import { datasetTable, isQueryDataset, parseDatasetSource, sourceOfDataset, tableKey } from '../sources/dataset-source';
+import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
+import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import { analyzeDatasetQuery, type DatasetQueryRead } from '../sources/dataset-query';
+import { datasetQueryDialect } from '../sources/dataset-relation';
+import { checkImportQueries, IMPORT_QUERY_CODES } from './import-queries';
 import { MODEL_SOURCES_INCLUDE, ModelSource, ModelSourceRow, sourcesToRead, toModelSources } from '../sources/source-rows';
 
 /** Most distinct database and schema pairs listed by one source check. */
@@ -53,8 +58,15 @@ export interface SourceCheck {
   /** `checked`: every source was looked up; `inconclusive`: some could not be; `skipped`: no lookup ran. */
   status: 'checked' | 'inconclusive' | 'skipped';
   checked: number;
-  missing: { dataset: string; source: string; pointer: string }[];
-  unchecked: { dataset: string; source: string; pointer: string; reason: 'unparsed_source' | 'source_unknown' | 'listing_failed' | 'limit' }[];
+  /** For a query dataset (`sourceKind: 'query'`) `source` is a table its query reads, never the query. */
+  missing: { dataset: string; source: string; pointer: string; sourceKind?: 'query' }[];
+  unchecked: {
+    dataset: string;
+    source: string;
+    pointer: string;
+    reason: 'unparsed_source' | 'source_unknown' | 'listing_failed' | 'limit' | 'query_not_read';
+    sourceKind?: 'query';
+  }[];
   reason?: 'discovery_unavailable' | 'no_datasets';
 }
 
@@ -62,7 +74,7 @@ export interface SourceCheck {
 interface SchemaGroup {
   database: string;
   schema: string;
-  items: { entry: ReturnType<typeof datasetSources>[number]; table: string }[];
+  items: { entry: ReturnType<typeof datasetSources>[number] & { sourceKind?: 'query' }; table: string }[];
 }
 
 export interface ImportResult {
@@ -119,7 +131,14 @@ export class SemanticModelInterchangeService {
     private readonly prisma: PrismaService,
     @Optional() private readonly discovery?: DiscoveryService,
     @Optional() private readonly events?: EventEmitter2,
+    @Optional() private readonly systemSettings?: SystemSettingsService,
   ) {}
+
+  /** `semanticModel.queryDatasets`: whether a query dataset may be written, and how long its query may be. */
+  private async queryDatasetSettings() {
+    const settings = await this.systemSettings?.getSettings();
+    return resolveSemanticModelSettings(settings?.semanticModel).queryDatasets;
+  }
 
   async importDocument(id: string, request: ImportRequest, expectedVersion: number | undefined, userId: string): Promise<ImportResult> {
     const dryRun = request.dryRun === true;
@@ -153,6 +172,18 @@ export class SemanticModelInterchangeService {
         ? mapImportSources(own.checked.document as Record<string, any>, { sources: modelSources, sourceMap: request.sourceMap, stored: existing.model })
         : null;
     if (mapped) own.checked.document = mapped.document;
+    // A dataset whose source is a query: the rules of a dataset query and a primary key, in code. Nothing runs (#673)
+    if (mapped) {
+      const limits = await this.queryDatasetSettings();
+      ownBlocking.push(
+        ...checkImportQueries(own.checked.document, {
+          sources: modelSources,
+          enabled: limits.enabled,
+          maxQueryLength: limits.maxQueryLength,
+          stored: existing.model,
+        }).problems,
+      );
+    }
     let final: DocumentCheck | null = null;
     let problems: LocatedProblem[];
     if (request.mode === 'merge') {
@@ -189,9 +220,31 @@ export class SemanticModelInterchangeService {
       });
     }
 
-    const next = final && problems.length === 0 ? final.checked.document : null;
-    const delta = next ? diffDocuments(existing.model, next) : null;
+    let next = final && problems.length === 0 ? final.checked.document : null;
     const sources = next ? await this.checkSources(existing, next) : this.skippedSources();
+    // A table a query reads that the catalog does not list: the query cannot run, so the import is refused
+    const gone = sources.missing.filter((m) => m.sourceKind === 'query');
+    if (gone.length > 0) {
+      problems = gone.slice(0, MAX_SCHEMA_PROBLEMS).map((m) => ({
+        source: 'knecta' as const,
+        severity: 'error' as const,
+        code: IMPORT_QUERY_CODES.tableNotFound,
+        pointer: m.pointer,
+        message: `Dataset "${m.dataset}": its query reads ${m.source}, which is not a table or view on the connection`,
+        element: { kind: 'dataset' as const, key: m.dataset },
+        ...(request.mode === 'merge' ? { document: 'result' as const } : {}),
+      }));
+      if (!dryRun) {
+        this.logger.warn(`Semantic model ${id} import refused (${request.mode}): ${problems.length} table(s) of a query not found`);
+        throw new UnprocessableEntityException({
+          code: 'IMPORT_INVALID',
+          message: `The document has ${problems.length} dataset query problem(s)`,
+          details: { specVersion: own.checked.schema.specVersion, problems, truncated: gone.length > MAX_SCHEMA_PROBLEMS },
+        });
+      }
+      next = null;
+    }
+    const delta = next ? diffDocuments(existing.model, next) : null;
     const warnings = [...(final?.warnings ?? own.warnings), ...this.sourceWarnings(sources)];
 
     const result: ImportResult = {
@@ -370,8 +423,25 @@ export class SemanticModelInterchangeService {
     const groups = new Map<ModelSource, Map<string, SchemaGroup>>(sources.map((s) => [s, new Map()]));
     for (const entry of all) {
       const dataset = datasets.get(entry.dataset) ?? entry;
+      if (isQueryDataset(dataset, sources)) {
+        // The tables its query reads are looked up, by listing only: the query is never run
+        const reads = this.queryReads(dataset, sources);
+        const at = { dataset: entry.dataset, pointer: entry.pointer, sourceKind: 'query' as const };
+        if (!reads) {
+          out.unchecked.push({ ...at, source: '', reason: 'query_not_read' });
+          continue;
+        }
+        for (const { source: readOn, read } of reads) {
+          const database = read.database ?? readOn.databaseName ?? '';
+          const bySchema = groups.get(readOn)!;
+          const k = `${database.toLowerCase()}\u0000${read.schema.toLowerCase()}`;
+          if (!bySchema.has(k)) bySchema.set(k, { database, schema: read.schema, items: [] });
+          bySchema.get(k)!.items.push({ entry: { ...at, source: tableKey(read) }, table: read.table });
+        }
+        continue;
+      }
       const source = sourceOfDataset(dataset, sources);
-      const parsed = parseDatasetSource(dataset, sources);
+      const parsed = datasetTable(dataset, sources);
       if (!parsed || !source) {
         out.unchecked.push({ ...entry, reason: parsed ? 'source_unknown' : 'unparsed_source' });
         continue;
@@ -390,6 +460,29 @@ export class SemanticModelInterchangeService {
     }
     if (out.unchecked.length > 0) out.status = 'inconclusive';
     return out;
+  }
+
+  /**
+   * The tables the query of a query dataset reads, by the rules alone; null
+   * when the query does not pass them or no one source reads it.
+   */
+  private queryReads(dataset: unknown, sources: readonly ModelSource[]): { source: ModelSource; read: DatasetQueryRead }[] | null {
+    const sql = (dataset as { source?: unknown } | null)?.source;
+    if (typeof sql !== 'string') return null;
+    const parsed = parseDatasetSource(dataset, sources);
+    if (parsed.kind === 'query' && parsed.sourceKeys.length > 1) {
+      // #676: each table of a query over several sources is looked up on its own source
+      const named = parsed.sourceKeys.map((key) => sources.find((s) => s.key === key));
+      if (named.some((s) => !s || !datasetQueryDialect(s.dbType))) return null;
+      const analysis = analyzeDatasetQuery(sql, 'duckdb', { maxQueryLength: Number.MAX_SAFE_INTEGER, sources, sourceKeys: parsed.sourceKeys, crossSource: true });
+      if (!analysis.ok) return null;
+      return analysis.reads.map((read) => ({ source: sources.find((s) => s.key === read.sourceKey)!, read }));
+    }
+    const source = sourceOfDataset(dataset, sources);
+    const dialect = datasetQueryDialect(source?.dbType);
+    if (!source || !dialect) return null;
+    const analysis = analyzeDatasetQuery(sql, dialect, { maxQueryLength: Number.MAX_SAFE_INTEGER, sources, sourceKeys: [source.key] });
+    return analysis.ok ? analysis.reads.map((read) => ({ source, read })) : null;
   }
 
   /** The tables of one source, one schema after the other. */
@@ -423,9 +516,12 @@ export class SemanticModelInterchangeService {
     const out: LocatedProblem[] = sources.missing.map((m) => ({
       source: 'knecta' as const,
       severity: 'warning' as const,
-      code: 'SOURCE_NOT_FOUND',
+      code: m.sourceKind === 'query' ? IMPORT_QUERY_CODES.tableNotFound : 'SOURCE_NOT_FOUND',
       pointer: m.pointer,
-      message: `Dataset "${m.dataset}": its source is not a table or view on the connection`,
+      message:
+        m.sourceKind === 'query'
+          ? `Dataset "${m.dataset}": its query reads ${m.source}, which is not a table or view on the connection`
+          : `Dataset "${m.dataset}": its source is not a table or view on the connection`,
       element: { kind: 'dataset' as const, key: m.dataset },
     }));
     if (sources.status === 'inconclusive') {

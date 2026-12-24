@@ -16,6 +16,7 @@ import type { KeyColumnKind } from '../../discovery/key-read-sql';
 import { CROSS_SOURCE_METRIC } from '../../semantic-models/agent/metrics/metric-checks';
 import type { OntologyTopology, TopologyEdge, TopologyMarker } from '../join-paths/join-path-resolver';
 import { connectionOfDecision, decideQuerySource } from '../verified-queries/verified-query-source';
+import { CROSS_SOURCE_ENGINE, isCrossSourceQueryDataset } from '../../semantic-models/sources/dataset-relation';
 
 /** Where one statement runs. */
 export interface QuerySource {
@@ -76,21 +77,35 @@ const lc = (s: string) => s.trim().toLowerCase();
 export class AnswerSources {
   private readonly datasets = new Map<string, unknown>();
   private readonly graphKeys: Map<string, string>;
+  /**
+   * #676: datasets whose query reads several sources. They are on no
+   * connection: a statement over them runs in DuckDB, and for routing they
+   * are of the stand-in source `CROSS_SOURCE_ENGINE`.
+   */
+  private readonly inEngine = new Set<string>();
 
   constructor(private readonly input: AnswerSourcesInput) {
     const datasets = definitionOf(input.model)?.datasets;
     for (const d of Array.isArray(datasets) ? datasets : []) {
-      if (typeof d?.name === 'string') this.datasets.set(lc(d.name), d);
+      if (typeof d?.name !== 'string') continue;
+      this.datasets.set(lc(d.name), d);
+      if (isCrossSourceQueryDataset(d, input.sources)) this.inEngine.add(lc(d.name));
     }
     this.graphKeys = new Map(Object.entries(input.graphSourceKeys ?? {}).map(([name, key]) => [lc(name), key]));
   }
 
   get keys(): string[] {
-    return this.input.sources.map((s) => s.key);
+    return this.all.map((s) => s.key);
+  }
+
+  /** The sources a statement can run on: those of the model, and DuckDB when a dataset reads several of them. */
+  private get all(): RunSource[] {
+    return this.inEngine.size > 0 ? [...this.input.sources, CROSS_SOURCE_ENGINE] : [...this.input.sources];
   }
 
   /** The source key of a dataset: as the graph states it, else as the stored model tells it; null when neither does. */
   sourceKeyOf(dataset: string): string | null {
+    if (this.inEngine.has(lc(dataset))) return CROSS_SOURCE_ENGINE.key;
     const stated = this.graphKeys.get(lc(dataset));
     if (stated && this.input.sources.some((s) => s.key === stated)) return stated;
     return this.placeOf(dataset)?.sourceKey ?? null;
@@ -104,7 +119,7 @@ export class AnswerSources {
     const sourceKeys = unique(keyed.map((d) => d.key!));
     if (sourceKeys.length > 1) return { status: 'cross_source', sourceKeys, datasets: unique(names) };
 
-    const source = this.input.sources.find((s) => s.key === sourceKeys[0])!;
+    const source = this.all.find((s) => s.key === sourceKeys[0])!;
     const databases = unique(names.map((n) => this.placeOf(n)?.database ?? '').filter(Boolean));
     return {
       status: 'source',
@@ -158,7 +173,7 @@ export class AnswerSources {
   describe(datasets: readonly string[], relationships: readonly TopologyEdge[], metrics: readonly { name: string; crossSource?: boolean }[]): PackConnections {
     const keyed = datasets.map((name) => ({ name, key: this.sourceKeyOf(name) }));
     return {
-      connections: this.input.sources
+      connections: this.all
         .map((s) => ({ sourceKey: s.key, label: this.label(s.key) ?? s.key, datasets: keyed.filter((d) => d.key === s.key).map((d) => d.name) }))
         .filter((c) => c.datasets.length > 0),
       unknown: keyed.filter((d) => d.key === null).map((d) => d.name),
@@ -175,11 +190,11 @@ export class AnswerSources {
 
   /** A source as prompts name it: its key and SQL engine. */
   label(sourceKey: string | null | undefined): string | null {
-    return promptConnection(sourceKey, this.input.sources) ?? null;
+    return promptConnection(sourceKey, this.all) ?? null;
   }
 
   databaseTypeOf(sourceKey: string | null | undefined): string | null {
-    return this.input.sources.find((s) => s.key === sourceKey)?.dbType ?? null;
+    return this.all.find((s) => s.key === sourceKey)?.dbType ?? null;
   }
 
   /**

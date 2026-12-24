@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dataset from a query: two connections</title>
+<link rel="stylesheet" href="mocks.css">
+</head>
+<body>
+<div id="root"></div>
+<script src="shared.js"></script>
+<script src="query.js"></script>
+<script>
+// Static design mock with invented people and data. Not application code.
+const rows = [[1042,'María Fernández','maria.fernandez@ejemplo.com','Jorge Castillo','Customer','2026-11-28 10:15'],[1043,'José Ramírez','jose.ramirez@ejemplo.com','Lucía Herrera','Customer','2026-12-02 15:42'],[1047,'Camila Ortega','camila.ortega@ejemplo.com','<span class="nodesc">null</span>','<span class="nodesc">null</span>','<span class="nodesc">null</span>']];
+const c2 = [['customer_id','integer'],['full_name','varchar'],['email','varchar'],['account_owner','varchar'],['lifecycle_stage','varchar'],['last_contact_at','timestamp']];
+const dlg = `<div class="dlg ed">
+  ${qHead('Step 1 of 2 · write or ask for the query, test it, then describe the dataset', stChip('ok', 'Test passed'))}
+  <div class="edbody" style="border-top:1px solid #3a475f">
+    <div class="row sp">${steps(0)}<span class="row" style="gap:8px"><span class="small muted">Reads from</span>${conn('Shop warehouse', 'PostgreSQL')}${conn('CRM', 'Snowflake')}<span class="btn sm o" style="height:30px">${ic('add','s')}Connection</span></span></div>
+    <div class="inote">${ic('hub')}<span><b>Two connections: the query runs in Knecta.</b> Knecta reads each table from its own connection, read-only, and joins them in DuckDB. Write it in DuckDB SQL and start each table with its connection name. This is slower than a query on one connection because the rows are copied first.</span></div>
+    <div>${qBar(false)}${sqlBox(Q2)}
+      <div class="help"><span>Reads ${tbl('shop_warehouse.public.customers')} ${tbl('crm.sales.accounts')}</span><span>DuckDB SQL · one SELECT</span></div></div>
+    <div>
+      <div class="row sp" style="border-bottom:1px solid #3a475f"><div class="ptabs" style="border:0"><div class="on">Result · first 50 rows</div><div>Checks · 5 of 5</div><div>Columns · 6</div></div>
+        <span class="row small" style="gap:14px;color:var(--muted)"><span><b style="color:var(--text)">1,284</b> rows</span><span><b style="color:var(--text)">2.1 s</b></span>${RO}</span></div>
+      <div class="row wrap small" style="gap:18px;margin:10px 0;color:var(--muted)"><span>${ic('storage','s')} Shop warehouse: <b style="color:var(--text)">1,284</b> rows read in 0.4 s</span><span>${ic('storage','s')} CRM: <b style="color:var(--text)">1,310</b> rows read in 1.5 s</span><span>${ic('hub','s')} Joined in 0.2 s</span></div>
+      <div class="ft"><table>
+        <tr>${c2.map(([c, t]) => `<th><span class="mono" style="color:var(--text);font-size:12.5px">${c}</span><div class="xs" style="font-weight:400">${t}</div></th>`).join('')}</tr>
+        ${rows.map((r) => `<tr>${r.map((v, i) => `<td style="height:40px;font-size:13px;${i === 0 ? 'font-family:JetBrains Mono;font-size:12.5px' : ''}">${v}</td>`).join('')}</tr>`).join('')}
+      </table></div>
+    </div>
+  </div>
+  ${qFoot(`${ic('ok','s')}<span>The query runs and only reads, on both connections.</span>`, 'ok')}
+</div>`;
+render(frame('05', 'Step 1, tables from two connections: each is read on its own connection, and Knecta joins them',
+  datasetsPage(`<div class="scrim" style="padding-top:36px">${dlg}</div>`), '', 'min-height:1130px'));
+</script>
+</body>
+</html>

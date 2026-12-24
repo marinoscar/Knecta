@@ -11,7 +11,7 @@ import type { OSIDataset, OSIRelationship } from '../agent/osi/types';
 import { relationshipFragment, relationshipName } from '../agent/relationships/relationship-proposals';
 import { injectFieldDataTypes } from '../agent/utils/inject-field-data-types';
 import { sourceColumnOf } from '../elements/source-columns';
-import { TableKeys, parseDatasetSource, setSourceKey, statedSourceKey } from '../sources/dataset-source';
+import { TableKeys, datasetTable, setSourceKey, statedSourceKey } from '../sources/dataset-source';
 
 export interface CatalogTable {
   schema: string;
@@ -69,7 +69,7 @@ export function relationshipsFromForeignKeys(
 ): OSIRelationship[] {
   const all = [dataset, ...modelDatasets];
   const keys = new TableKeys(all);
-  const at = { sourceKey: statedSourceKey(dataset), database: parseDatasetSource(dataset)?.database };
+  const at = { sourceKey: statedSourceKey(dataset), database: datasetTable(dataset)?.database };
   const datasetOf = (schema: string, table: string): OSIDataset | undefined => {
     const key = keys.of({ ...at, schema, table });
     return key ? all.find((d) => keys.ofDataset(d) === key) : undefined;

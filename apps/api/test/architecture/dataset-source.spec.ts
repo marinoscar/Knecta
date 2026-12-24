@@ -118,6 +118,6 @@ describe('dataset sources are read in one place (#639)', () => {
     expect(usageOf('const hit = lc(ds.source).endsWith(table);').parses).toHaveLength(1);
     expect(usageOf("const parseSource = (s: string) => s;").parses).toHaveLength(1);
     expect(usageOf("const t = text.split(/\\./);").splitsOnDots).toBe(true);
-    expect(usageOf("const t = parseDatasetSource(ds); const same = a.source === b.source;")).toEqual({ parses: [], splitsOnDots: false });
+    expect(usageOf("const t = datasetTable(ds); const same = a.source === b.source;")).toEqual({ parses: [], splitsOnDots: false });
   });
 });

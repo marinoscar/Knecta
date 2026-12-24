@@ -7,7 +7,7 @@
  * warehouse values. They decide a score here and go no further.
  */
 import { sourceColumnOf, sourceColumnsOf } from '../../../elements/source-columns';
-import { byDataset, parseDatasetSource } from '../../../sources/dataset-source';
+import { byDataset, datasetTable } from '../../../sources/dataset-source';
 import { RunSource, connectionOfDataset } from '../../../sources/run-sources';
 import type { OSIDataset } from '../../osi/types';
 import type { ColumnProfile, TableProfile } from '../../profile/table-profile';
@@ -63,7 +63,7 @@ export function sourceDatasets(datasets: OSIDataset[], profiles: TableProfile[],
   const profileOf = byDataset(datasets, profiles);
   return datasets.flatMap((dataset): SourceDataset[] => {
     const at = connectionOfDataset(dataset, sources);
-    const ref = parseDatasetSource(dataset, sources);
+    const ref = datasetTable(dataset, sources);
     if (!at || !ref) return [];
     const profile = profileOf(dataset);
     const isUniqueKey = (name: string) =>

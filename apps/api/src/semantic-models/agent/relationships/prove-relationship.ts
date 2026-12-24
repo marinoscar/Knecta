@@ -36,10 +36,21 @@
  *
  * Evidence holds counts, ratios and outcomes: never a warehouse value (the
  * integer check returns a span, kept only as a density ratio).
+ *
+ * A query dataset at either end (#673) is proved the same way, over its query
+ * in place of a table: same statements, measures and reason codes. Its query
+ * must still pass the rules of a dataset query; otherwise nothing is sent and
+ * the outcome is `inconclusive`, `QUERY_NOT_READ_ONLY`.
  */
 import { withSourceColumns } from '../../elements/source-columns';
 import type { OSIDataset } from '../osi/types';
-import { byDataset } from '../../sources/dataset-source';
+import { QUERY_DATASET_NOT_SUPPORTED_YET, byDataset, isQueryDataset, parseDatasetSource } from '../../sources/dataset-source';
+import { QUERY_NOT_READ_ONLY, datasetQueryDialect, datasetReadiness, isDatasetQueryNotSupported, isDatasetQueryRefused, type DatasetRelation } from '../../sources/dataset-relation';
+import { isCrossSourceError, prepareCrossSourceRelation } from '../../sources/cross-source-relation';
+import { INPUT_TOO_LARGE, INPUT_TYPE_NOT_SUPPORTED } from '../../sources/dataset-relation-session';
+
+export { INPUT_TOO_LARGE, INPUT_TYPE_NOT_SUPPORTED };
+import { engineOfDataset, type RunSource } from '../../sources/run-sources';
 import type { TableProfile } from '../profile/table-profile';
 import type {
   ContainmentCounts,
@@ -78,7 +89,20 @@ export type ProofReasonCode =
   | 'timeout'
   | 'permission_denied'
   | 'unsupported_engine'
-  | 'query_failed';
+  | 'query_failed'
+  /** #673: the query of a query dataset no longer passes the read-only rules; nothing was sent. */
+  | typeof QUERY_NOT_READ_ONLY
+  /** A query dataset this proof cannot read: a caller that gives no sources, or that cannot read a query over several (#676). */
+  | typeof QUERY_DATASET_NOT_SUPPORTED_YET
+  /**
+   * #676: a table of a query dataset over several sources has more rows than
+   * the cap; nothing ran over a part of them and the proof is `inconclusive`.
+   */
+  | typeof INPUT_TOO_LARGE
+  /** #676: a column of such a table cannot be loaded exactly; nothing ran and the proof is `inconclusive`. */
+  | typeof INPUT_TYPE_NOT_SUPPORTED;
+
+
 
 export interface RelationshipProofEvidence {
   origin: RelationshipOrigin;
@@ -124,6 +148,52 @@ export interface ProveContext {
   datasets: OSIDataset[];
   profiles: TableProfile[];
   timeoutMs?: number;
+  /**
+   * The sources of the model (#673). With them a query dataset at either end is
+   * read through its query; without them the proof cannot tell the engine of
+   * the query or check its tables, and stays `inconclusive`.
+   */
+  sources?: readonly RunSource[];
+}
+
+/**
+ * Why a query dataset cannot be read by a proof, or null when it can (or is a
+ * table dataset). Decided before any statement, so a query that no longer
+ * passes the rules reaches no warehouse.
+ */
+export function queryDatasetObstacle(
+  dataset: unknown,
+  sources: readonly RunSource[] | undefined,
+  /**
+   * #676: `acrossSources` is set by a caller whose statements read one dataset
+   * each and go through the discovery service, which runs those over a query
+   * of several sources in DuckDB (the proof across sources). Any other caller
+   * cannot read such a dataset yet.
+   */
+  options: { acrossSources?: boolean } = {},
+): typeof QUERY_NOT_READ_ONLY | typeof QUERY_DATASET_NOT_SUPPORTED_YET | 'unsupported_engine' | null {
+  if (!isQueryDataset(dataset, sources ?? [])) return null;
+  if (!sources) return QUERY_DATASET_NOT_SUPPORTED_YET;
+  const parsed = parseDatasetSource(dataset, sources);
+  if (parsed.kind === 'query' && parsed.engine !== 'connection') {
+    // The rules first, whoever asks: a query that no longer passes them is said so
+    const cross = prepareCrossSourceRelation(dataset, sources);
+    if (!cross.ok) {
+      if (cross.reasonCode === 'query_not_read_only' || cross.reasonCode === 'query_table_not_in_model') return QUERY_NOT_READ_ONLY;
+      return cross.reasonCode === 'engine_not_supported' ? 'unsupported_engine' : QUERY_DATASET_NOT_SUPPORTED_YET;
+    }
+    return options.acrossSources ? null : QUERY_DATASET_NOT_SUPPORTED_YET;
+  }
+  const dialect = datasetQueryDialect(engineOfDataset(dataset, sources));
+  if (!dialect) return 'unsupported_engine';
+  const ready = datasetReadiness(dataset, dialect, sources);
+  if (ready.kind === 'refused') return QUERY_NOT_READ_ONLY;
+  return ready.kind === 'several_sources' ? QUERY_DATASET_NOT_SUPPORTED_YET : null;
+}
+
+/** What a statement reads for a dataset: its query when it is a query dataset, else nothing more than its table names. */
+export function relationOf(dataset: unknown, sources: readonly RunSource[] | undefined): { relation?: DatasetRelation } {
+  return sources && isQueryDataset(dataset, sources) ? { relation: { dataset, sources } } : {};
 }
 
 export type TypeFamily = 'integer' | 'decimal' | 'text' | 'temporal' | 'boolean' | 'other';
@@ -148,9 +218,32 @@ export function typeFamily(dataType: string | null | undefined): TypeFamily {
 
 /** Reason code for a statement that could not run. Reads the error's class and message, never logs it. */
 export function proofErrorReason(error: unknown): ProofReasonCode {
+  // The runner checks the rules of a query dataset again on every statement
+  if (isDatasetQueryRefused(error)) return QUERY_NOT_READ_ONLY;
+  if (isDatasetQueryNotSupported(error)) return QUERY_DATASET_NOT_SUPPORTED_YET;
+  // #676: a read of a query over several sources fails with a code of its own, never a database message
+  if (isCrossSourceError(error)) {
+    switch (error.reasonCode) {
+      case 'input_too_large':
+        return INPUT_TOO_LARGE;
+      case 'input_type_not_supported':
+        return INPUT_TYPE_NOT_SUPPORTED;
+      case 'timeout':
+      case 'permission_denied':
+        return error.reasonCode;
+      case 'query_not_read_only':
+        return QUERY_NOT_READ_ONLY;
+      case 'not_supported':
+        return 'unsupported_engine';
+      default:
+        return 'query_failed';
+    }
+  }
   const name = (error as { name?: string })?.name ?? '';
   const code = String((error as { code?: string })?.code ?? '');
   const message = String((error as { message?: string })?.message ?? '');
+  // 25006: PostgreSQL refused a write in the read-only transaction, which only the query of a dataset can ask for
+  if (code === '25006') return QUERY_NOT_READ_ONLY;
   if (name === 'ProofTimeoutError' || code === '57014' || /time(d)?\s?out|canceling statement/i.test(message)) return 'timeout';
   if (code === '42501' || /permission denied|insufficient privilege|not authori[sz]ed|access denied/i.test(message)) return 'permission_denied';
   if (name === 'ProofNotSupportedError' || /not supported for/i.test(message)) return 'unsupported_engine';
@@ -313,6 +406,13 @@ export async function proveRelationship(r: ProposedRelationship, ctx: ProveConte
     return out.data as T;
   };
 
+  // #673: a query dataset is read through its query, in place of a table. The rules of that
+  // query are checked here, before any statement: one that no longer passes sends nothing
+  for (const name of [r.from, r.to]) {
+    const obstacle = queryDatasetObstacle(datasetOf(ctx, name), ctx.sources);
+    if (obstacle) return finish('inconclusive', obstacle);
+  }
+
   // The proof compares and queries source columns, not field names (#584)
   const fromDs = sourceDatasetOf(ctx, r.from);
   const toDs = sourceDatasetOf(ctx, r.to);
@@ -329,8 +429,10 @@ export async function proveRelationship(r: ProposedRelationship, ctx: ProveConte
   ) {
     return finish('failed', 'column_missing');
   }
-  const from = { schema: r.fromSchema, table: r.fromTable, columns: r.fromColumns };
-  const to = { schema: r.toSchema, table: r.toTable, columns: r.toColumns };
+  const fromAt = { schema: r.fromSchema, table: r.fromTable, ...relationOf(datasetOf(ctx, r.from), ctx.sources) };
+  const toAt = { schema: r.toSchema, table: r.toTable, ...relationOf(datasetOf(ctx, r.to), ctx.sources) };
+  const from = { ...fromAt, columns: r.fromColumns };
+  const to = { ...toAt, columns: r.toColumns };
   const supported = r.origin === 'declared' || r.nameEvidence;
 
   try {
@@ -340,7 +442,7 @@ export async function proveRelationship(r: ProposedRelationship, ctx: ProveConte
       evidence.uniqueness = { status: 'declared' };
       targetUnique = true;
     } else {
-      const u = await run<UniquenessCounts>({ kind: 'uniqueness', schema: r.toSchema, table: r.toTable, columns: r.toColumns });
+      const u = await run<UniquenessCounts>({ kind: 'uniqueness', ...toAt, columns: r.toColumns });
       targetUnique = u.rows > 0 && u.rows === u.distinct;
       evidence.uniqueness = { status: targetUnique ? 'unique' : 'not_unique', keyRows: u.rows, keyDistinct: u.distinct };
     }
@@ -401,8 +503,8 @@ export async function proveRelationship(r: ProposedRelationship, ctx: ProveConte
     if (!intKey) {
       evidence.denseIntegers = { status: 'not_applicable' };
     } else {
-      const fr = await run<IntegerRangeCounts>({ kind: 'integer_range', schema: r.fromSchema, table: r.fromTable, column: r.fromColumns[0] });
-      const tr = await run<IntegerRangeCounts>({ kind: 'integer_range', schema: r.toSchema, table: r.toTable, column: r.toColumns[0] });
+      const fr = await run<IntegerRangeCounts>({ kind: 'integer_range', ...fromAt, column: r.fromColumns[0] });
+      const tr = await run<IntegerRangeCounts>({ kind: 'integer_range', ...toAt, column: r.toColumns[0] });
       evidence.denseIntegers = denseIntegerResult(fr, tr);
     }
 

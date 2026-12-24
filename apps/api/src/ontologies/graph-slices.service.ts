@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import neo4j, { ManagedTransaction, Record as NeoRecord } from 'neo4j-driver';
 import { PrismaService } from '../prisma/prisma.service';
 import { NeoGraphService } from '../neo-graph/neo-graph.service';
-import { GraphEdge, GraphNode, toGraphResponseProperties } from './neo-ontology.service';
+import { GraphEdge, GraphNode, toGraphResponseProperties, withoutQueryText } from './neo-ontology.service';
 
 /** Most rows one overview reads; far above the 2,000-table target of epic #690. */
 export const GRAPH_OVERVIEW_LIMITS = { datasets: 5000, relationships: 20000, metrics: 5000 } as const;
@@ -149,6 +149,8 @@ function withoutYaml(props: Record<string, unknown>): Record<string, unknown> {
 
 function toNode(label: GraphNode['label'], id: string, props: Record<string, unknown>): GraphNode {
   const properties = toGraphResponseProperties(props);
+  // A graph built before #674 holds the query of a query dataset: it never leaves the graph
+  if (label === 'Dataset') withoutQueryText(properties);
   return { id, label, name: properties.name as string, properties };
 }
 

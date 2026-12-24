@@ -1,4 +1,4 @@
-import { Client, QueryConfig } from 'pg';
+import { Client, QueryConfig, types as pgTypes } from 'pg';
 import { validateReadOnly } from './read-only-sql';
 import {
   DiscoveryDriver,
@@ -13,11 +13,13 @@ import {
   SampleDataResult,
   ColumnStatsResult,
   ColumnValueOverlapResult,
+  QueryColumn,
   QueryResult,
   QueryValidationResult,
+  SessionOptions,
   WarehouseSession,
 } from './driver.interface';
-import { validationFailure, isDryRunnable } from './query-helpers';
+import { validationFailure, isDryRunnable, withStatementErrorPlace } from './query-helpers';
 
 /** Statement timeout for agent SQL, in milliseconds. */
 export const PG_STATEMENT_TIMEOUT_MS = 30000;
@@ -168,6 +170,7 @@ export class PostgreSQLDriver implements DiscoveryDriver {
       ssl: params.useSsl ? { rejectUnauthorized: false } : undefined,
       connectionTimeoutMillis: 10000,
       query_timeout: queryTimeoutMs,
+      types: UTC_TYPES,
     });
     try {
       await client.connect();
@@ -302,6 +305,36 @@ export class PostgreSQLDriver implements DiscoveryDriver {
         [tables.map((t) => t.schema), tables.map((t) => t.table)],
       );
       return result.rows;
+    } finally {
+      try {
+        await client.end();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+
+  /**
+   * Whether the login may insert, update, delete or truncate any of the tables
+   * (#669). A view counts as its own relation: PostgreSQL answers for the view.
+   */
+  async canWriteTables(
+    params: ConnectionParams,
+    database: string,
+    tables: readonly { schema: string; table: string }[],
+  ): Promise<boolean> {
+    if (tables.length === 0) return false;
+    const client = await this.createClient(params, database);
+    try {
+      const result = await client.query(
+        `SELECT COALESCE(bool_or(has_table_privilege(c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')), false) AS writable
+         FROM (SELECT DISTINCT lower(s) AS s, lower(t) AS t FROM unnest($1::text[], $2::text[]) AS w(s, t)) wanted
+         JOIN pg_namespace n ON lower(n.nspname::text) = wanted.s
+         JOIN pg_class c ON c.relnamespace = n.oid AND lower(c.relname::text) = wanted.t
+         WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')`,
+        [tables.map((t) => t.schema), tables.map((t) => t.table)],
+      );
+      return result.rows[0]?.writable === true;
     } finally {
       try {
         await client.end();
@@ -572,9 +605,11 @@ export class PostgreSQLDriver implements DiscoveryDriver {
     }
   }
 
-  async openSession(params: ConnectionParams): Promise<WarehouseSession> {
-    const client = await this.createClient(params);
-    const session = new PostgreSQLSession(client);
+  async openSession(params: ConnectionParams, options: SessionOptions = {}): Promise<WarehouseSession> {
+    const timeoutMs = statementTimeoutMs(options);
+    // The client's own limit sits behind the server's, so the server's error (57014) is the one seen.
+    const client = await this.createClient(params, undefined, timeoutMs + PG_CLIENT_TIMEOUT_MARGIN_MS);
+    const session = new PostgreSQLSession(client, timeoutMs);
     try {
       await session.setUp();
     } catch (error) {
@@ -583,6 +618,47 @@ export class PostgreSQLDriver implements DiscoveryDriver {
     }
     return session;
   }
+}
+
+const DATE_VALUE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const TIMESTAMP_VALUE = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?$/;
+
+/** The moment a date or a timestamp without time zone names when read as UTC; null for a text of another form. */
+function utcMoment(text: string): Date | null {
+  const m = TIMESTAMP_VALUE.exec(text) ?? DATE_VALUE.exec(text);
+  if (!m) return null;
+  const [year, month, day, hour = '0', minute = '0', second = '0', fraction = ''] = m.slice(1);
+  const moment = new Date(0);
+  // Not Date.UTC, which reads a year under 100 as 19xx
+  moment.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
+  moment.setUTCHours(Number(hour), Number(minute), Number(second), Number((fraction ?? '').padEnd(3, '0').slice(0, 3) || 0));
+  return moment;
+}
+
+/**
+ * How values are read from PostgreSQL. A `date` and a `timestamp` (without
+ * time zone) name no moment: the default parser of `pg` reads them in the time
+ * zone of this process, so `2024-02-29` became another day when the API does
+ * not run in UTC. Here they are read as UTC, the same in every process; a
+ * process in UTC reads what it read before. Everything else is `pg`'s own.
+ */
+const UTC_TYPES = {
+  getTypeParser(oid: number, format?: 'text' | 'binary'): (value: any) => unknown {
+    const fallback = (format === 'binary' ? pgTypes.getTypeParser(oid, 'binary') : pgTypes.getTypeParser(oid, 'text')) as (value: any) => unknown;
+    // 1082 date, 1114 timestamp without time zone
+    if (format === 'binary' || (oid !== 1082 && oid !== 1114)) return fallback;
+    return (value: any) => (typeof value === 'string' ? utcMoment(value) : null) ?? fallback(value);
+  },
+};
+
+/** How long after the server's statement timeout the client gives up by itself. */
+const PG_CLIENT_TIMEOUT_MARGIN_MS = 5000;
+
+/** The statement timeout of a session: the caller's, within 1 s and 1 h, else the default. */
+function statementTimeoutMs(options: SessionOptions): number {
+  const asked = options.statementTimeoutMs;
+  if (typeof asked !== 'number' || !Number.isFinite(asked)) return PG_STATEMENT_TIMEOUT_MS;
+  return Math.min(3_600_000, Math.max(1000, Math.floor(asked)));
 }
 
 /** Name of the server-side cursor that caps the rows read from PostgreSQL. */
@@ -605,8 +681,13 @@ const PG_CURSOR_NAME = '__knecta_capped';
  */
 export class PostgreSQLSession implements WarehouseSession {
   private broken = false;
+  /** PostgreSQL itself refuses a write in this session. */
+  readonly readOnlySession = true;
 
-  constructor(private readonly client: Client) {
+  constructor(
+    private readonly client: Client,
+    private readonly timeoutMs: number = PG_STATEMENT_TIMEOUT_MS,
+  ) {
     // An idle client whose connection drops emits 'error'; without a listener
     // that would crash the process. Mark the session dead instead.
     client.on('error', () => {
@@ -618,7 +699,7 @@ export class PostgreSQLSession implements WarehouseSession {
   }
 
   async setUp(): Promise<void> {
-    await this.client.query(`SET statement_timeout = ${PG_STATEMENT_TIMEOUT_MS}`);
+    await this.client.query(`SET statement_timeout = ${this.timeoutMs}`);
     await this.client.query('SET default_transaction_read_only = on');
   }
 
@@ -627,14 +708,17 @@ export class PostgreSQLSession implements WarehouseSession {
     const cap = Math.max(0, Math.floor(maxRows));
 
     await this.client.query('BEGIN TRANSACTION READ ONLY');
+    // What stands in front of the statement in the text that is sent; an error's position is counted without it
+    let prefix = '';
     try {
       let fields: Array<{ name: string }>;
       let rawRows: Record<string, unknown>[];
 
       if (isDryRunnable(sql)) {
         // DECLARE takes the statement as is; the newline ends a trailing line comment.
+        prefix = `DECLARE ${PG_CURSOR_NAME} NO SCROLL CURSOR FOR\n`;
         const declare: QueryConfig & { queryMode: 'extended' } = {
-          text: `DECLARE ${PG_CURSOR_NAME} NO SCROLL CURSOR FOR\n${sql}\n`,
+          text: `${prefix}${sql}\n`,
           queryMode: 'extended',
         };
         await this.client.query(declare);
@@ -657,6 +741,48 @@ export class PostgreSQLSession implements WarehouseSession {
       return { columns, rows, rowCount: rows.length, truncated };
     } catch (error) {
       await this.rollback();
+      throw withStatementErrorPlace(error, sql, prefix);
+    }
+  }
+
+  /**
+   * The result columns of a statement with their types (#669). The statement
+   * runs in a read-only transaction with the extended protocol, as `query`
+   * does; the caller passes one that returns no row. Type names come from
+   * `format_type` without modifiers (`character varying`, `integer`), and a
+   * column that PostgreSQL traces to a table carries that table.
+   */
+  async describe(sql: string): Promise<QueryColumn[]> {
+    validateReadOnly(sql, { dialect: 'postgresql' });
+    await this.client.query('BEGIN TRANSACTION READ ONLY');
+    try {
+      const statement: QueryConfig & { queryMode: 'extended'; rowMode: 'array' } = { text: sql, queryMode: 'extended', rowMode: 'array' };
+      const { fields } = await this.client.query(statement);
+      const types = [...new Set(fields.map((f) => f.dataTypeID))];
+      const tables = [...new Set(fields.map((f) => f.tableID).filter((id) => id > 0))];
+      const names = await this.client.query(
+        `SELECT 'type' AS kind, t.oid::int AS id, format_type(t.oid, NULL) AS name, NULL::text AS "schema"
+           FROM unnest($1::oid[]) AS t(oid)
+         UNION ALL
+         SELECT 'table', c.oid::int, c.relname::text, n.nspname::text
+           FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE c.oid = ANY($2::oid[])`,
+        [types, tables],
+      );
+      await this.client.query('COMMIT');
+      const typeName = new Map<number, string>();
+      const table = new Map<number, { schema: string; table: string }>();
+      for (const row of names.rows as { kind: string; id: number; name: string | null; schema: string | null }[]) {
+        if (row.kind === 'type') typeName.set(row.id, row.name ?? 'unknown');
+        else if (row.name && row.schema) table.set(row.id, { schema: row.schema, table: row.name });
+      }
+      return fields.map((f) => {
+        // A column id of 0 is an expression: PostgreSQL does not say it comes from one table
+        const from = f.columnID > 0 ? table.get(f.tableID) : undefined;
+        return { name: f.name, dataType: typeName.get(f.dataTypeID) ?? 'unknown', ...(from ? { fromTable: from } : {}) };
+      });
+    } catch (error) {
+      await this.rollback();
       throw error;
     }
   }
@@ -674,7 +800,7 @@ export class PostgreSQLSession implements WarehouseSession {
       return { ok: true };
     } catch (error) {
       if (this.broken) throw error; // a dropped connection is not a SQL error
-      return validationFailure(error);
+      return validationFailure(error, { sql, prefix: 'EXPLAIN\n' });
     }
   }
 

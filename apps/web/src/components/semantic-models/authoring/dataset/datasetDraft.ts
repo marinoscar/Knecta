@@ -177,12 +177,17 @@ export function fieldFromColumn(column: ColumnInfo, taken: Iterable<string>): Fr
   return withKnecta(field, 'data_type', column.dataType);
 }
 
-/** What the dataset still needs before it can be saved, in a sentence; null when nothing. */
-export function datasetMissing(dataset: Fragment): string | null {
+/**
+ * What the dataset still needs before it can be saved, in a sentence; null
+ * when nothing. `query`: its source is a query (#672), which declares no key,
+ * so the person has to choose one.
+ */
+export function datasetMissing(dataset: Fragment, query = false): string | null {
   if (!nameOf(dataset).trim()) return 'Give the dataset a name to save it.';
-  if (typeof dataset.source !== 'string' || !dataset.source.trim()) return 'Give the dataset a source, as database.schema.table, to save it.';
+  if (typeof dataset.source !== 'string' || !dataset.source.trim()) return query ? 'The dataset needs its query to be saved.' : 'Give the dataset a source, as database.schema.table, to save it.';
   const fields = fieldsOf(dataset);
   if (fields.length === 0) return 'Add at least one field to save the dataset.';
   if (fields.some((f) => !nameOf(f).trim())) return 'Every field needs a name.';
+  if (query && strings(dataset.primary_key).length === 0) return 'Choose a primary key to save the dataset: a query declares none.';
   return null;
 }

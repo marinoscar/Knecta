@@ -39,7 +39,7 @@ import { copyKnectaDisplayOnly, withKnectaInline } from '../agent/osi/knecta-ext
 import { DomainAssignments, readDomains, writeDomains } from '../domains/domain-document';
 import { sourceColumnOf } from '../elements/source-columns';
 import { MergeRow } from './regeneration-types';
-import { TableKeys, parseDatasetSource, setSourceKey, statedSourceKey } from '../sources/dataset-source';
+import { TableKeys, datasetTable, isQueryDataset, keepDatasetQuery, setSourceKey, statedSourceKey } from '../sources/dataset-source';
 
 type Obj = Record<string, any>;
 
@@ -147,6 +147,8 @@ export function alignGeneratedNames(current: unknown, generated: unknown): { doc
   const generatedNames = new Set(list(gdef.datasets).map((d) => d.name));
   for (const ds of list(gdef.datasets)) {
     if (typeof ds.name !== 'string') continue;
+    // A query dataset is described again under its own name: it has no table to be found by (#673)
+    if (isQueryDataset(ds) && list(cdef?.datasets).some((c) => c.name === ds.name && isQueryDataset(c))) continue;
     const st = keys.ofDataset(ds);
     const target = st ? bySource.get(st) : undefined;
     let name = ds.name;
@@ -154,7 +156,7 @@ export function alignGeneratedNames(current: unknown, generated: unknown): { doc
     else if (taken.has(ds.name)) {
       const inFront = (prefix: string) => `${prefix}_${ds.name}`.replace(/[^A-Za-z0-9_]/g, '_');
       const isTaken = (n: string) => taken.has(n) || (generatedNames.has(n) && n !== ds.name);
-      const base = inFront(parseDatasetSource(ds)?.schema.toLowerCase() ?? 'new');
+      const base = inFront(datasetTable(ds)?.schema.toLowerCase() ?? 'new');
       const source = statedSourceKey(ds);
       name = isTaken(base) && source ? inFront(source) : base;
       for (let i = 2; isTaken(name); i++) name = `${base}_${i}`;
@@ -174,6 +176,9 @@ export function alignGeneratedNames(current: unknown, generated: unknown): { doc
   }
   return { document: doc, renamed };
 }
+
+/** The key of `liveColumns` for a query dataset: the columns of its result, by its name. */
+export const queryColumnsKey = (dataset: string): string => `query:${dataset}`;
 
 export function mergeRegeneration(input: MergeInput): MergeResult {
   const result: MergeResult = {
@@ -262,6 +267,8 @@ export function mergeRegeneration(input: MergeInput): MergeResult {
     }
 
     const cur: Obj = def.datasets[index];
+    // A run never rewrites the query of a query dataset: whatever it built, the stored query, sources and key stay (#673)
+    keepDatasetQuery(g, cur);
     // The same table: a run that does not say its source leaves the one it has
     if (statedSourceKey(g) === null) setSourceKey(g, statedSourceKey(cur));
     const curFields: Obj[] = Array.isArray(cur.fields) ? cur.fields : (cur.fields = []);
@@ -305,7 +312,7 @@ export function mergeRegeneration(input: MergeInput): MergeResult {
     ds.fields = curFields;
 
     // Fields of the model the run did not produce
-    const live = input.liveColumns?.[tableKeys.ofDataset(ds)] ?? null;
+    const live = input.liveColumns?.[isQueryDataset(ds) ? queryColumnsKey(name) : tableKeys.ofDataset(ds)] ?? null;
     const liveSet = live ? new Set(live.map(norm)) : null;
     for (const f of curFields) {
       if (!isObj(f) || typeof f.name !== 'string' || generatedFieldNames.has(f.name)) continue;

@@ -31,6 +31,7 @@ import { runEmptyResultProbe, warehouseMs } from '../utils/empty-result-probe';
 import { isEmptyResult, ProbeDataset } from '../utils/filter-probe';
 import { z } from 'zod';
 import { buildChartSpec, chooseFallbackIntent, validateChartIntent, ChartIntent } from '../charts/build-chart-spec';
+import { datasetSourceLabel, queryDatasetFields } from '../utils/dataset-queries';
 
 // ─── Chart Specification Validation Schema ───
 
@@ -226,7 +227,7 @@ export function createExecutorNode(
     // Build schema reference string from joinPlan YAML for repair/python prompts
     const joinPlan = state.joinPlan;
     const datasetSchemas = joinPlan?.relevantDatasets
-      .map((ds) => `### ${ds.name} (${ds.source})\n\`\`\`yaml\n${ds.yaml}\n\`\`\``)
+      .map((ds) => `### ${ds.name} (${datasetSourceLabel(ds, state.databaseType)})\n\`\`\`yaml\n${ds.yaml}\n\`\`\``)
       .join('\n\n') || '';
 
     // DIAG2.2: classified and stored without the text
@@ -896,7 +897,7 @@ function probeDatasetsFor(
 ): ProbeDataset[] {
   const all: ProbeDataset[] = state.joinPlan?.relevantDatasets?.length
     ? state.joinPlan.relevantDatasets
-    : (state.contextPack?.datasets ?? []).map((d) => ({ name: d.name, source: d.source, yaml: d.yaml }));
+    : (state.contextPack?.datasets ?? []).map((d) => ({ name: d.name, source: d.source, yaml: d.yaml, ...queryDatasetFields(d) }));
   const wanted = new Set(
     (datasetsUsed && datasetsUsed.length > 0 ? datasetsUsed : [...(grounded?.datasets ?? []), ...(grounded?.bridgeDatasets ?? [])]).map((n) =>
       n.toLowerCase(),

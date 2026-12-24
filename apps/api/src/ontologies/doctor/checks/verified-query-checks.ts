@@ -148,6 +148,9 @@ const NOTHING_READ: VerifiedQueryCatalog = {
   hiddenColumns: new Map(),
 };
 
+/** Note of the queries the catalog comparison left out; a full examination that dry-runs every query drops it. */
+export const QUERIES_NOT_COMPARED = 'queries_not_compared';
+
 /** Every query against the part of the catalog that its tables are in. With one part this is `runVerifiedQueryChecks` over it. */
 export function runSourceQueryChecks({ catalog, ...input }: Omit<VerifiedQueryCheckInput, 'catalog' | 'databaseName'> & { catalog: DoctorCatalog }): DoctorCheckResult {
   const { parts } = catalog;
@@ -212,7 +215,7 @@ export function runVerifiedQueryChecks({ model, databaseName, catalog, index, qu
 
   const notes: string[] = [];
   if (unreadSql > 0) notes.push(`queries_sql_unread:${unreadSql}`);
-  if (notCompared > 0) notes.push(`queries_not_compared:${notCompared}`);
+  if (notCompared > 0) notes.push(`${QUERIES_NOT_COMPARED}:${notCompared}`);
   return checkResult('verified_queries', findings, {
     checked: active.length - unreadSql - notCompared,
     incomplete: notes.length > 0,

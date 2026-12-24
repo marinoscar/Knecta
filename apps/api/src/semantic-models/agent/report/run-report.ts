@@ -34,6 +34,10 @@ export interface FailedTable {
   database?: string | null;
   reasonCode: FailedTableReasonCode | string;
   message: string;
+  /** Set when what failed is a query dataset of a regeneration (#673): `table` is `(query).<dataset>`. */
+  sourceKind?: 'query';
+  /** The query dataset that failed. */
+  dataset?: string;
 }
 
 /** What the run read in one source (#644). Counts and a time only: never a connection name, host or value. */

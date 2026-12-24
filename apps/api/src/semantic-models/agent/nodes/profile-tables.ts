@@ -18,6 +18,8 @@ import type { AgentStateType } from '../state';
 import { SourceReads } from '../utils/source-reads';
 import { FailedTable, truncateMessage } from '../report/run-report';
 import { ProfileSettings, TableProfile, TableProfileError, profileTable } from '../profile/table-profile';
+import { profileQueryDataset } from '../profile/relation-profile';
+import { definitionOf } from '../../elements/element-document';
 import type { SourceScope } from '../../sources/dataset-source';
 import { RunSource, RunTable, failedTableScope, namedSource, runTableName, severalSources, statedScope } from '../../sources/run-sources';
 
@@ -40,8 +42,9 @@ async function readCatalog(
   database: string,
   schemas: Iterable<string>,
 ): Promise<DatabaseCatalog> {
-  const catalog: DatabaseCatalog = { foreignKeys: new Map(), estimates: new Map(), unreadable: true };
   const wanted = [...new Set(schemas)];
+  // Nothing to list (query datasets only) says nothing about the connection
+  const catalog: DatabaseCatalog = { foreignKeys: new Map(), estimates: new Map(), unreadable: wanted.length > 0 };
   for (const schema of wanted) {
     try {
       catalog.foreignKeys.set(schema, (await discovery.getForeignKeys(connectionId, database, schema)).data);
@@ -70,7 +73,10 @@ export function createProfileTablesNode(
   semanticModelsService: SemanticModelsService,
   runId: string,
   emitProgress: (event: object) => void,
-  settings: ProfileSettings,
+  settings: ProfileSettings & {
+    /** `semanticModel.queryDatasets.testTimeoutSeconds`: the time limit of a statement over a query dataset. */
+    queryTimeoutSeconds?: number;
+  },
 ) {
   return async (state: AgentStateType) => {
     const { sources, tables } = state;
@@ -101,14 +107,23 @@ export function createProfileTablesNode(
         const tableKeys = (catalog.foreignKeys.get(table.schema) ?? []).filter(
           (fk) => fk.fromTable === table.table || fk.toTable === table.table,
         );
-        const p = await profileTable(discoveryService, {
-          connectionId: source.connectionId,
-          databaseName: table.database,
-          tableFQN: name,
-          foreignKeys: tableKeys,
-          rowCountEstimate: catalog.estimates.get(name) ?? null,
-          settings,
-        });
+        const p = table.queryDataset
+          ? // A query dataset of a regeneration (#673): the same profile, read through its query in a read-only session
+            await profileQueryDataset(discoveryService, {
+              dataset: storedDataset(state, table.queryDataset),
+              sources,
+              tableName: name,
+              settings,
+              statementTimeoutMs: (settings.queryTimeoutSeconds ?? DEFAULT_QUERY_TIMEOUT_SECONDS) * 1000,
+            })
+          : await profileTable(discoveryService, {
+              connectionId: source.connectionId,
+              databaseName: table.database,
+              tableFQN: name,
+              foreignKeys: tableKeys,
+              rowCountEstimate: catalog.estimates.get(name) ?? null,
+              settings,
+            });
         profiles[i] = { ...p, ...statedScope(table, sources) };
         const inconclusive = p.columns.filter((c) => c.status === 'inconclusive').length;
         logger.log(
@@ -121,6 +136,7 @@ export function createProfileTablesNode(
         failedTableDetails.push({
           table: name,
           ...failedTableScope(table, sources),
+          ...(table.queryDataset ? { sourceKind: 'query' as const, dataset: table.queryDataset } : {}),
           reasonCode,
           message: truncateMessage(err instanceof TableProfileError ? err.message : 'The table could not be profiled'),
         });
@@ -134,7 +150,8 @@ export function createProfileTablesNode(
     /** The tables of the run in one database of one source. */
     const profileDatabase = async (source: RunSource, database: string, indexes: number[]) => {
       const catalog = await reads.run(source, () =>
-        readCatalog(discoveryService, source.connectionId, database, indexes.map((i) => tables[i].schema)),
+        // A query dataset is in no schema of the catalog
+        readCatalog(discoveryService, source.connectionId, database, indexes.filter((i) => !tables[i].queryDataset).map((i) => tables[i].schema)),
       );
       const scope = statedScope({ sourceKey: source.key, database }, sources);
       for (const fk of [...catalog.foreignKeys.values()].flat()) foreignKeys.push({ ...fk, ...scope });
@@ -180,6 +197,15 @@ export function createProfileTablesNode(
       sourceDurations: reads.durations(),
     };
   };
+}
+
+/** Default of `semanticModel.queryDatasets.testTimeoutSeconds`, for a caller that passes none. */
+const DEFAULT_QUERY_TIMEOUT_SECONDS = 30;
+
+/** The stored dataset of a regeneration, by name: the query of a query dataset is read from it, never from the run. */
+function storedDataset(state: AgentStateType, name: string): unknown {
+  const datasets: unknown[] = definitionOf(state.regeneration?.base)?.datasets ?? [];
+  return datasets.find((d) => (d as { name?: unknown } | null)?.name === name) ?? null;
 }
 
 /** The tables of the run per source and database, as indexes, in the order they first appear. */

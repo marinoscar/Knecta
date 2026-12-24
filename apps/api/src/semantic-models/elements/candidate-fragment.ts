@@ -10,7 +10,19 @@
 import { copyKnectaDisplayOnly, knectaValue, setKnectaValues } from '../agent/osi/knecta-extensions';
 import { CheckedOssieDocument, checkOssieDocument } from '../agent/osi/ossie-document';
 import { validateAndFixModel } from '../agent/validation/structural-validator';
-import { SourceRef, TableKeys, parseDatasetSource, sameSourceText, setSourceKey, statedSourceKey } from '../sources/dataset-source';
+import { normalizedDatasetQuery } from '../sources/dataset-query';
+import {
+  SourceRef,
+  TableKeys,
+  datasetTable,
+  isQueryDataset,
+  sameSourceText,
+  setQuerySources,
+  setSourceKey,
+  statedSourceKey,
+  tableSourceProblem,
+  statedSourceKeys,
+} from '../sources/dataset-source';
 import { ElementDocumentError, ElementKind, definitionOf, elementPointer, extractElements, metricKey } from './element-document';
 import { planElementReplace, sameJoin } from './element-replace';
 
@@ -26,8 +38,8 @@ export interface ElementProblem {
   /** JSON Pointer (RFC 6901); '' is the fragment (or the document) itself. */
   pointer: string;
   message: string;
-  /** `structural` for Knecta's own rules, `schema` for the Ossie schema. */
-  code?: 'structural' | 'schema';
+  /** `structural` for Knecta's own rules, `schema` for the Ossie schema, `query` for the rules of a dataset query (#670). */
+  code?: 'structural' | 'schema' | 'query';
 }
 
 export interface Candidate {
@@ -41,6 +53,8 @@ export interface Candidate {
   relationships?: Obj[];
   /** A dataset that is not stored, used as one side of a relationship. */
   datasetFragment?: Obj;
+  /** Stored fields a replaced query dataset may lose: their column left the result of its new query (#670). */
+  removableFields?: readonly string[];
   /** The sources of the model, to tell the tables of its datasets apart. */
   sources?: readonly SourceRef[];
 }
@@ -146,10 +160,35 @@ export function candidateConflicts(document: unknown, c: Candidate): { key: stri
   return { key: taken ? key : null, sourceDataset };
 }
 
-/** The same table: by its key when both datasets name one, else by the text. */
+/** Both are query datasets with the same query, comments and white space aside (#670). */
+export function sameDatasetQuery(a: unknown, b: unknown): boolean {
+  if (!isObj(a) || !isObj(b) || !isQueryDataset(a) || !isQueryDataset(b)) return false;
+  return normalizedDatasetQuery(a.source) === normalizedDatasetQuery(b.source);
+}
+
+/**
+ * #670: why the stored check of a query dataset no longer applies after a
+ * replace: the query changed (comments and white space aside; also to or from
+ * a table), or the primary key names other fields. Null when neither did, or
+ * when no query is involved: a table dataset has no stored check of its own.
+ */
+export function queryCheckOutdated(before: unknown, after: unknown): 'queryEdited' | 'primaryKeyEdited' | null {
+  if (!isObj(before) || !isObj(after) || (!isQueryDataset(before) && !isQueryDataset(after))) return null;
+  if (!sameDatasetQuery(before, after)) return 'queryEdited';
+  const key = (d: Obj) =>
+    JSON.stringify((Array.isArray(d.primary_key) ? d.primary_key : []).map((k: unknown) => (typeof k === 'string' ? k.trim().toLowerCase() : '')).sort());
+  return key(before) === key(after) ? null : 'primaryKeyEdited';
+}
+
+/**
+ * The same source. Tables: by the key when both datasets name one, else by the
+ * text. Queries: by the normalised text. A query and a table are never the
+ * same source, also when the query reads that table.
+ */
 function sameSource(a: Obj, b: Obj, keys: TableKeys): boolean {
   if (typeof a.source !== 'string' || typeof b.source !== 'string' || a.source.trim() === '' || b.source.trim() === '') return false;
-  if (!parseDatasetSource(a) || !parseDatasetSource(b)) return sameSourceText(a, b);
+  if (isQueryDataset(a) || isQueryDataset(b)) return sameDatasetQuery(a, b);
+  if (!datasetTable(a) || !datasetTable(b)) return sameSourceText(a, b);
   const key = keys.ofDataset(a);
   return key !== '' && key === keys.ofDataset(b);
 }
@@ -168,8 +207,14 @@ export function normalizeFragment(kind: ElementKind, fragment: Obj, stored?: Obj
   if (kind === 'metric') moveToExtension(out, 'label', (v) => typeof v === 'string');
   if (kind === 'dataset') {
     copyKnectaDisplayOnly(stored ?? {}, out, 'dataset');
-    // Left out, the source of the dataset stays the one it has
-    if (statedSourceKey(out) === null) setSourceKey(out, statedSourceKey(stored));
+    if (isQueryDataset(out)) {
+      // A query dataset says so, and names its sources; left out, they stay the ones it has
+      const keys = statedSourceKeys(out);
+      setQuerySources(out, keys.length > 0 ? keys : statedSourceKeys(stored));
+    } else if (statedSourceKey(out) === null) {
+      // Left out, the source of the dataset stays the one it has
+      setSourceKey(out, statedSourceKey(stored));
+    }
     for (const f of objects(out.fields)) moveToExtension(f, 'data_type', (v) => typeof v === 'string');
     for (const m of objects(out.metrics)) moveToExtension(m, 'label', (v) => typeof v === 'string');
   }
@@ -201,12 +246,22 @@ function ownProblems(document: unknown, c: Candidate): ElementProblem[] {
   const add = (pointer: string, message: string) => out.push({ pointer, message, code: 'structural' });
   const conflict = candidateConflicts(document, c);
   if (conflict.key !== null) add('/name', `the name "${c.fragment.name}" is taken`);
-  if (conflict.sourceDataset !== null) add('/source', `the dataset "${conflict.sourceDataset}" already uses this table`);
+  if (conflict.sourceDataset !== null) {
+    add('/source', `the dataset "${conflict.sourceDataset}" already uses this ${isQueryDataset(c.fragment) ? 'query' : 'table'}`);
+  }
   if (c.kind === 'metric' && typeof c.fragment.name === 'string' && c.fragment.name.includes('::')) add('/name', 'a metric name cannot contain "::"');
   if ((candidateKey(c, document)?.length ?? 0) > MAX_ELEMENT_KEY) add('/name', 'the name is too long');
+  if (c.kind === 'dataset' && !isQueryDataset(c.fragment, c.sources ?? [])) {
+    // #676: a statement that is not a query (`DELETE FROM shop.decoy`) is not the name of a table.
+    // A stored source stays replaceable as it is
+    const stored = c.replaceKey === undefined ? undefined : extractElements(document).find((e) => e.kind === 'dataset' && e.key === c.replaceKey);
+    const problem = stored?.fragment?.source === c.fragment.source ? null : tableSourceProblem(c.fragment.source, (c.sources ?? []).map((s) => s.databaseName ?? null));
+    if (problem) add('/source', problem);
+  }
   if (c.kind === 'dataset') {
     if (c.replaceKey !== undefined) {
-      const removed = planElementReplace(document, 'dataset', c.replaceKey, c.fragment).removedFields;
+      const removable = new Set(c.removableFields ?? []);
+      const removed = planElementReplace(document, 'dataset', c.replaceKey, c.fragment).removedFields.filter((f) => !removable.has(f));
       if (removed.length > 0) add('/fields', `stored fields are missing: ${removed.join(', ')}`);
     }
     (Array.isArray(c.fragment.fields) ? c.fragment.fields : []).forEach((f: unknown, i: number) => {

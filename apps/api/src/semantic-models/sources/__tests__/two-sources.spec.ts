@@ -109,8 +109,10 @@ describe('relationship candidates', () => {
     expect(tableOfDataset(datasets[2])).toMatchObject({ schema: 'public', table: 'orders' });
   });
 
-  it('tableOfDataset keeps the text of a source that names no table', () => {
-    expect(tableOfDataset({ source: 'select 1' })).toEqual({ schema: '', table: 'select 1' });
+  it('tableOfDataset never takes the text of a query for the name of a table (#673)', () => {
+    // A query dataset is known by its name; its proof reads the query as a relation
+    expect(tableOfDataset({ name: 'totals', source: 'select 1' })).toEqual({ schema: '', table: 'totals' });
+    expect(tableOfDataset({ source: 'select 1' }, 'named')).toEqual({ schema: '', table: 'named' });
     expect(tableOfDataset(undefined, 'named')).toEqual({ schema: '', table: 'named' });
   });
 });

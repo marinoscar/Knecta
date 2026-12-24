@@ -4,7 +4,9 @@ import type { Steps } from '../../common/utils/yield-to-event-loop';
 import type { OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import { withKnectaInline } from '../../semantic-models/agent/osi/knecta-extensions';
 import { sourceColumnsOf } from '../../semantic-models/elements/source-columns';
-import { sourceOfDataset, statedSourceKey, type SourceRef } from '../../semantic-models/sources/dataset-source';
+import { CROSS_SOURCE_ENGINE_KEY, isCrossSourceQueryDataset } from '../../semantic-models/sources/dataset-relation';
+import { isQueryDataset, sourceOfDataset, statedSourceKey, statedSourceKeys, type SourceRef } from '../../semantic-models/sources/dataset-source';
+import { queryDatasetView, withoutDatasetQuery } from '../../semantic-models/sources/dataset-statement';
 import {
   ONTOLOGY_GRAPH_VERSION,
   expressionsByDialect,
@@ -29,9 +31,16 @@ export function asStringArray(value: unknown): string[] {
 export interface GraphDatasetRow {
   name: string;
   label: string;
+  /** The table of a table dataset. Empty for a query dataset: the graph never holds a query (#674). */
   source: string;
   /** The source of the model the dataset belongs to (#648); null, and then no property, when that cannot be told. */
   sourceKey: string | null;
+  /** `"query"` for a dataset whose source is a query (#674); null, and then no property, for a table dataset. */
+  sourceKind: 'query' | null;
+  /** The tables the query of a query dataset reads (`schema.table`); null, and then no property, for a table dataset. */
+  sourceTables: string[] | null;
+  /** #676: the source keys of a dataset whose query reads several sources, in the order it states them; null otherwise (`sourceKey` says the one). */
+  sourceKeys: string[] | null;
   description: string;
   yaml: string;
   primaryKey: string[];
@@ -133,16 +142,29 @@ export function graphRows(model: unknown, sources: readonly SourceRef[] = []): G
   const sourceKeyOf = (raw: unknown): string | null =>
     sources.length > 0 ? (sourceOfDataset(raw, sources)?.key ?? null) : statedSourceKey(raw);
 
+  /**
+   * Where a dataset is read (#676): a dataset whose query reads several
+   * sources is in none of them, it is read in DuckDB.
+   */
+  const placeOf = (raw: unknown): string | null =>
+    isCrossSourceQueryDataset(raw, sources) ? CROSS_SOURCE_ENGINE_KEY : sourceKeyOf(raw);
+
   function* datasetRows(): Generator<GraphDatasetRow> {
     for (const raw of datasets) {
       const dataset = withKnectaInline(raw, 'dataset');
+      // A query dataset (#674): the graph says that it is one and which tables it reads, never the query
+      const query = queryDatasetView(raw, sources);
+      const statedKeys = query ? statedSourceKeys(raw) : [];
       yield {
         name: dataset.name || '',
         label: dataset.label || '',
-        source: dataset.source || '',
+        source: query ? '' : dataset.source || '',
         sourceKey: sourceKeyOf(raw),
+        sourceKind: query ? query.sourceKind : null,
+        sourceTables: query ? query.sourceTables : null,
+        sourceKeys: statedKeys.length > 1 ? statedKeys : null,
         description: dataset.description || '',
-        yaml: yaml.dump(dataset, YAML_OPTIONS),
+        yaml: yaml.dump(query ? withoutDatasetQuery(dataset) : dataset, YAML_OPTIONS),
         primaryKey: asStringArray(dataset.primary_key),
         uniqueKeys: JSON.stringify(Array.isArray(dataset.unique_keys) ? dataset.unique_keys : []),
         synonyms: extractSynonyms(dataset.ai_context),
@@ -179,7 +201,7 @@ export function graphRows(model: unknown, sources: readonly SourceRef[] = []): G
     for (const d of datasets) if (!byName.has(d.name)) byName.set(d.name, d);
     const keyOf = (name: string) => {
       const dataset = byName.get(name);
-      return dataset ? sourceKeyOf(dataset) : null;
+      return dataset ? placeOf(dataset) : null;
     };
     const isCrossSource = (from: string, to: string): boolean | null => {
       const [a, b] = [keyOf(from), keyOf(to)];
@@ -305,6 +327,47 @@ export function* graphEmbeddingInput(model: unknown): Steps<GraphEmbeddingInput>
     });
   }
   return input;
+}
+
+/** What a reader of a Dataset node gets of its source: a query dataset has a kind and tables, never a query. */
+export interface DatasetNodeSource {
+  /** The table of a table dataset; empty for a query dataset. */
+  source: string;
+  /** Absent on a table dataset. */
+  sourceKind?: 'query';
+  /** The tables the query reads; empty when the graph was built before it recorded them. */
+  sourceTables?: string[];
+}
+
+/**
+ * The source of a Dataset node as it leaves the graph (#674). A graph built
+ * before query datasets were written this way holds the query as `source`:
+ * it is recognised and left out here, so that no reader gets it whatever the
+ * age of the graph. A table dataset comes back with its `source` and nothing
+ * else.
+ */
+export function datasetNodeSource(node: { source?: unknown; sourceKind?: unknown; sourceTables?: unknown }): DatasetNodeSource {
+  const source = typeof node.source === 'string' ? node.source : '';
+  if (node.sourceKind === 'query') return { source: '', sourceKind: 'query', sourceTables: asStringArray(node.sourceTables) };
+  if (isQueryDataset({ source })) return { source: '', sourceKind: 'query', sourceTables: [] };
+  return { source };
+}
+
+/**
+ * The YAML of a Dataset node as it leaves the graph: that of a graph built
+ * before #674 holds the query of a query dataset under `source`, which is
+ * taken out. YAML that cannot be read is not passed on.
+ */
+export function datasetNodeYaml(node: { source?: unknown; sourceKind?: unknown; yaml?: unknown }): string {
+  const text = typeof node.yaml === 'string' ? node.yaml : '';
+  if (node.sourceKind === 'query' || !isQueryDataset({ source: node.source })) return text;
+  try {
+    const document = yaml.load(text);
+    if (!document || typeof document !== 'object' || Array.isArray(document)) return '';
+    return yaml.dump(withoutDatasetQuery(document), YAML_OPTIONS);
+  } catch {
+    return '';
+  }
 }
 
 /** Number of nodes per label and of relationships per type. */

@@ -13,6 +13,7 @@
  * fraction as integers, text trimmed and in lower case, the columns of a
  * composite key joined with `CHR(31)`. Nothing else is changed.
  */
+import type { DatasetRelation } from '../semantic-models/sources/dataset-relation';
 import { ProfileDialect, quoteIdent } from './table-profile-sql';
 
 /** How a key column is written as text. */
@@ -27,6 +28,8 @@ export interface KeyTable {
   schema: string;
   table: string;
   columns: KeyColumn[];
+  /** #673: the dataset the keys are of, when it may be a query dataset; its query is then read in place of the table. */
+  relation?: DatasetRelation;
 }
 
 export type KeyReadRequest =

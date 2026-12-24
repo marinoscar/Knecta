@@ -130,6 +130,15 @@ export function exportGraphToTurtle(
       );
     }
 
+    // A query dataset (#674): its kind and the tables it reads, never the query
+    if (dataset.properties.sourceKind === 'query') {
+      writer.addQuad(datasetUri, namedNode('http://knecta.io/ontology#sourceKind'), literal('query'));
+      const tables = Array.isArray(dataset.properties.sourceTables) ? dataset.properties.sourceTables : [];
+      for (const table of tables) {
+        writer.addQuad(datasetUri, namedNode('http://knecta.io/ontology#readsTable'), literal(String(table)));
+      }
+    }
+
     if (dataset.properties.description) {
       writer.addQuad(
         datasetUri,

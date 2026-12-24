@@ -8,10 +8,13 @@ import type { CrossSourceProof, CrossSourceReasonCode } from '../../../../semant
 import { isCrossSourceProof, type AnyRelationshipProof } from '../../../../semantic-models/agent/relationships/cross-source/prove-between';
 import { DEFAULT_PROOF_TIMEOUT_MS, proveRelationship, type RelationshipProof } from '../../../../semantic-models/agent/relationships/prove-relationship';
 import { documentDatasets, proposalFromFragment } from '../../../../semantic-models/elements/relationship-recheck';
+import type { RunSource } from '../../../../semantic-models/sources/run-sources';
+import { doctorReason } from '../check-helpers';
 import type { DependencyIndex } from '../../dependency-index';
 import { doctorSubject, emptyAffects, type DoctorEvidence, type DoctorFindingCode, type DoctorSeverity, type RawFinding } from '../../doctor.types';
 import type { CrossSourceProver } from './cross-source-prover';
-import { examineElements, testedOn, warehouseOfDatasets, type FullCheckContext, type FullCheckResult } from './examination';
+import { statedSourceKeys } from '../../../../semantic-models/sources/dataset-source';
+import { examineElements, isEngineWarehouse, testedOn, warehouseOfDatasets, type FullCheckContext, type FullCheckResult, type WatchedWarehouse } from './examination';
 import { elementsToExamine, type ExaminedElementRow } from './model-elements';
 
 export interface RelationshipProofInput {
@@ -25,6 +28,8 @@ export interface RelationshipProofInput {
   max: number;
   /** `ontologyDoctor.full.orphanWarnPercent`. */
   orphanWarnPercent: number;
+  /** The sources of the model: with them a query dataset at either end is read through its query (#675). */
+  sources?: readonly RunSource[];
   /** Proves the relationships between two sources. */
   crossSource: Pick<CrossSourceProver, 'prove'>;
 }
@@ -58,6 +63,8 @@ function keyCounts({ evidence: e }: CrossSourceProof): DoctorEvidence {
     ...(e.matchRate !== null ? { matchRate: e.matchRate } : {}),
     ...(e.decoys.denseLeftOut ? { denseLeftOut: e.decoys.denseLeftOut } : {}),
     ...(e.zeroPaddingMatchRate !== undefined ? { zeroPaddingMatchRate: e.zeroPaddingMatchRate } : {}),
+    // #676: the table of a dataset over several sources the proof stopped at
+    ...(e.input ? { tables: [e.input.table], tableSources: [e.input.sourceKey] } : {}),
   };
 }
 
@@ -100,8 +107,10 @@ export async function runRelationshipProofs(
     place: ({ element, origin }) => {
       const { from, to } = proposalFromFragment(element.key, origin, element.fragment, datasets);
       const [a, b] = [from, to].map((name) => ctx.warehouseOf?.(name));
-      // One source can cover several databases of its connection, and a statement reads one
-      if (a && b && (a.sourceKey !== b.sourceKey || a.databaseName.toLowerCase() !== b.databaseName.toLowerCase())) return [a, b];
+      // One source can cover several databases of its connection, and a statement reads one.
+      // #676: a dataset whose query reads several sources is always proven across sources, each
+      // statement reading one dataset (as `proveBetween` does)
+      if (a && b && (isEngineWarehouse(a) || isEngineWarehouse(b) || a.sourceKey !== b.sourceKey || a.databaseName.toLowerCase() !== b.databaseName.toLowerCase())) return [a, b];
       return warehouseOfDatasets(ctx, [from, to]);
     },
     unplaced: ({ element }) => ({ finding: findingOf(element.key, 'relationship_proof_inconclusive', 'inconclusive', { reason: 'source_unresolved' }) }),
@@ -109,13 +118,16 @@ export async function runRelationshipProofs(
       const relationship = proposalFromFragment(element.key, origin, element.fragment, datasets);
       const { warehouse, client } = from;
       const proof: AnyRelationshipProof = to
-        ? await input.crossSource.prove({ relationship, datasets, from, to, signal: AbortSignal.any([from, to].map((w) => ctx.gate.signalOf(w.warehouse))) })
+        ? await input.crossSource.prove({ relationship, datasets, sources: input.sources, from, to, signal: AbortSignal.any([from, to].map((w) => ctx.gate.signalOf(w.warehouse))) })
         : await proveRelationship(
             relationship,
-            { connectionId: warehouse.connectionId, database: warehouse.databaseName, datasets, profiles: [], timeoutMs: DEFAULT_PROOF_TIMEOUT_MS },
+            { connectionId: warehouse.connectionId, database: warehouse.databaseName, datasets, profiles: [], timeoutMs: DEFAULT_PROOF_TIMEOUT_MS, sources: input.sources },
             client,
           );
-      const where: DoctorEvidence = to ? { sourceKeys: [...new Set([from, to].map((w) => w.warehouse.sourceKey!))] } : testedOn(warehouse);
+      // The sources of each end: its own, or those the query of a dataset over several reads (#676)
+      const keysOf = (w: WatchedWarehouse, name: string): string[] =>
+        isEngineWarehouse(w.warehouse) ? statedSourceKeys(datasets.find((d) => d.name === name)) : [w.warehouse.sourceKey!];
+      const where: DoctorEvidence = to ? { sourceKeys: [...new Set([...keysOf(from, relationship.from), ...keysOf(to, relationship.to)])] } : testedOn(warehouse);
       const finding = (code: DoctorFindingCode, severity: DoctorSeverity, evidence: DoctorEvidence) => findingOf(element.key, code, severity, { ...evidence, ...where });
 
       if (proof.checkStatus === 'passed') {
@@ -125,11 +137,16 @@ export async function runRelationshipProofs(
       if (severity) return { finding: finding('relationship_proof_failed', severity, { reason: proof.reasonCode!, ...evidenceOf(proof) }) };
       // The proof takes a lost connection for a failed query
       const connectionFailed = [from, to].some((w) => w?.lastFailure()?.class === 'connection');
-      const reason = connectionFailed ? 'connection_failed' : (proof.reasonCode ?? 'query_failed');
+      const reason = connectionFailed ? 'connection_failed' : doctorReason(proof.reasonCode ?? 'query_failed');
       const failed = to && [from, to].find((w) => w.lastFailure() !== null);
       return {
         // Between two sources, `sourceKey` is the one that could not be read
-        finding: finding('relationship_proof_inconclusive', 'inconclusive', { reason, ...evidenceOf(proof), ...(failed ? testedOn(failed.warehouse) : {}) }),
+        finding: finding('relationship_proof_inconclusive', 'inconclusive', {
+          reason,
+          ...evidenceOf(proof),
+          ...(failed ? testedOn(failed.warehouse) : {}),
+          ...(isCrossSourceProof(proof) && proof.evidence.input ? { sourceKey: proof.evidence.input.sourceKey } : {}),
+        }),
         connectionFailed,
       };
     },

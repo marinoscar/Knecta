@@ -64,6 +64,38 @@ describe('VerifiedQueriesService (DA2.15)', () => {
     service = new VerifiedQueriesService(prisma, embedding, discovery);
   });
 
+  describe('SQL over a query dataset (#674)', () => {
+    const QUERY = 'SELECT c.id, c.region FROM sales.customers_raw c WHERE c.active';
+    const SQL = 'SELECT region, COUNT(*) FROM active_customers GROUP BY region';
+    const withDataset = (source: string) => {
+      const ontology = { id: ONTOLOGY, name: 'O', semanticModelId: 'sm-1', status: 'ready' };
+      prisma.ontology.findUnique.mockResolvedValue({
+        ...ontology,
+        semanticModel: {
+          model: { semantic_model: [{ datasets: [{ name: 'active_customers', source, primary_key: ['id'], fields: [] }] }] },
+          sources: [{ key: 'shop', connectionId: 'conn-1', databaseName: 'shop', connection: { name: 'Shop', dbType: 'postgresql' } }],
+        },
+      });
+    };
+
+    it('is dry-run with the checked query of the dataset in front, and stored as written', async () => {
+      withDataset(QUERY);
+      const item = await service.create(ONTOLOGY, { question: 'Active customers by region', sql: SQL }, USER);
+      expect(discovery.validateQuery).toHaveBeenCalledWith('conn-1', `WITH active_customers AS (\n${QUERY}\n)\n${SQL}`, 'shop');
+      expect(prisma.dataAgentVerifiedQuery.create.mock.calls[0][0].data.sql).toBe(SQL);
+      expect(item.status).toBe('active');
+    });
+
+    it('fails its validation, with nothing sent, when the stored query of the dataset writes', async () => {
+      withDataset('SELECT id FROM sales.customers_raw; DELETE FROM sales.customers_raw');
+      const error = await service.create(ONTOLOGY, { question: 'Active customers by region', sql: SQL }, USER).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect(JSON.stringify((error as any).response ?? {})).not.toContain('DELETE');
+      expect(discovery.validateQuery).not.toHaveBeenCalled();
+      expect(prisma.dataAgentVerifiedQuery.create).not.toHaveBeenCalled();
+    });
+  });
+
   describe('create', () => {
     it('validates, embeds and stores an active query, and audits ids only', async () => {
       const item = await service.create(

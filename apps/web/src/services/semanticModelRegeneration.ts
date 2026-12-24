@@ -39,6 +39,8 @@ export interface RegenerationRequest {
 export interface EntryScope {
   sourceKey?: string;
   database?: string;
+  /** #676: the sources of a dataset whose query reads several connections, in place of `sourceKey`. */
+  sourceKeys?: string[];
 }
 
 export interface OutstandingFailedTable extends EntryScope {
@@ -46,6 +48,9 @@ export interface OutstandingFailedTable extends EntryScope {
   reasonCode: string;
   message: string;
   runId: string;
+  /** #673: what failed is a query dataset; `table` is then `(query).<dataset>`, which is no table. */
+  sourceKind?: 'query';
+  dataset?: string;
 }
 
 export function createRegenerationRun(modelId: string, body: RegenerationRequest, modelVersion?: number): Promise<SemanticModelRun> {
@@ -68,6 +73,11 @@ export interface SourceDrift {
   reasonCode?: string;
 }
 
+/** #673: an entry of a dataset whose source is a query. Its `table` is empty: the columns are those of the query's result. */
+export interface FromQuery {
+  sourceKind?: 'query';
+}
+
 export interface SchemaDrift {
   semanticModelId: string;
   modelVersion: number;
@@ -75,12 +85,16 @@ export interface SchemaDrift {
   status: DriftStatus;
   schemas: ({ schema: string; status: 'checked' | 'inconclusive'; reasonCode?: string } & EntryScope)[];
   newTables: ({ table: string; type: string; previouslyFailed: boolean } & EntryScope)[];
-  removedTables: ({ dataset: string; table: string } & EntryScope)[];
-  newColumns: ({ dataset: string; table: string; column: string; dataType: string } & EntryScope)[];
-  removedColumns: ({ dataset: string; table: string; field: string; column: string } & EntryScope)[];
-  changedTypes: ({ dataset: string; table: string; field: string; column: string; modelType: string; liveType: string } & EntryScope)[];
-  /** Without a source key for a dataset whose source is not known (`source_unknown`). */
-  inconclusiveTables: ({ dataset: string; table: string; reasonCode: string } & EntryScope)[];
+  removedTables: ({ dataset: string; table: string } & EntryScope & FromQuery)[];
+  newColumns: ({ dataset: string; table: string; column: string; dataType: string } & EntryScope & FromQuery)[];
+  removedColumns: ({ dataset: string; table: string; field: string; column: string } & EntryScope & FromQuery)[];
+  changedTypes: ({ dataset: string; table: string; field: string; column: string; modelType: string; liveType: string } & EntryScope & FromQuery)[];
+  /**
+   * Without a source key for a dataset whose source is not known (`source_unknown`).
+   * A query dataset that was not compared is here with its reason, never left out.
+   * `column`: of a query over several connections, the column of `table` the reason is about (`input_type_not_supported`).
+   */
+  inconclusiveTables: ({ dataset: string; table: string; column?: string; reasonCode: string } & EntryScope & FromQuery)[];
   uncheckedFields: number;
   counts: { newTables: number; removedTables: number; newColumns: number; removedColumns: number; changedTypes: number };
   failedTables?: OutstandingFailedTable[];
@@ -90,6 +104,18 @@ export interface SchemaDrift {
 
 export function getSchemaDrift(modelId: string): Promise<SchemaDrift> {
   return api.get<SchemaDrift>(`/semantic-models/${modelId}/drift`);
+}
+
+/** Words for a failed schema check. A 429 says when to try again, never the API's own message. */
+export function driftErrorMessage(err: unknown): string {
+  if (err instanceof ApiError && err.status === 429) {
+    const s = Number((err.details as { retryAfterSeconds?: unknown } | undefined)?.retryAfterSeconds);
+    const wait = Number.isFinite(s) && s > 0 ? Math.ceil(s) : null;
+    return wait
+      ? `Too many schema checks in a short time. Try again in ${wait} ${wait === 1 ? 'second' : 'seconds'}.`
+      : 'Too many schema checks in a short time. Try again in a minute.';
+  }
+  return err instanceof Error ? err.message : 'The schema check failed';
 }
 
 /** Total number of changes the drift found. */
@@ -155,7 +181,7 @@ export function regenerationErrorMessage(err: unknown): string {
     case 'UNKNOWN_DATASETS':
       return `These datasets are not in the model: ${keys || 'unknown'}.`;
     case 'DATASET_WITHOUT_TABLE':
-      return `These datasets do not name a schema.table source, so they cannot be regenerated: ${keys || 'unknown'}.`;
+      return `These datasets name neither a table nor a query as their source, so they cannot be regenerated: ${keys || 'unknown'}.`;
     case 'NOT_FAILED_TABLES':
       return `These tables are not on the failed list: ${keys || 'unknown'}.`;
     case 'UNKNOWN_SOURCE':

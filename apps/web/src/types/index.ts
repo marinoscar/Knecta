@@ -62,7 +62,16 @@ export interface AgentPhaseConfig {
   temperature?: number;
 }
 
-export type AgentPhasesConfig = Partial<Record<DataAgentModelPhase, AgentPhaseConfig>>;
+/**
+ * Semantic model phases that can have their own model and effort (SMQ.3), as
+ * the API lists them (`apps/api/src/common/types/agent-phases.ts`).
+ * `queryDraft` drafts the query of a dataset (QDS.5, #671).
+ */
+export type SemanticModelPhase = 'describe' | 'relationships' | 'metrics' | 'verifier' | 'repair' | 'domains' | 'suggest' | 'queryDraft';
+
+export type AgentPhase = DataAgentModelPhase | SemanticModelPhase;
+
+export type AgentPhasesConfig = Partial<Record<AgentPhase, AgentPhaseConfig>>;
 
 export interface AgentProviderConfig {
   temperature?: number;
@@ -153,7 +162,7 @@ export interface OntologyDoctorSystemSettings {
   enabled: boolean;
   /** Times are `HH:mm` in UTC; `fullWeekday` 0 is Sunday. */
   schedule: { enabled: boolean; quickTimeUtc: string; fullWeekday: number; fullTimeUtc: string };
-  quick: { timeoutSeconds: number };
+  quick: { timeoutSeconds: number; maxQueryDatasets: number };
   full: {
     timeoutSeconds: number;
     maxRelationships: number;
@@ -203,6 +212,22 @@ export interface SemanticModelDomainsSettings {
 }
 
 /**
+ * `semanticModel.queryDatasets` (QDS.2, #668): datasets whose source is a
+ * read-only query. Ranges and defaults follow
+ * apps/api/src/common/schemas/settings.schema.ts.
+ */
+export interface SemanticModelQueryDatasetsSettings {
+  enabled: boolean;
+  /** Characters of a query, 1000 to 100000. */
+  maxQueryLength: number;
+  /** Rows a test shows, 1 to 200. */
+  testRowLimit: number;
+  /** Seconds a test may take, 5 to 300. */
+  testTimeoutSeconds: number;
+  ai: { enabled: boolean };
+}
+
+/**
  * `semanticModel.crossSource` (SMC.10, #645): relationships between tables of
  * different connections. `sampleKeys` (100 to 100,000) is the most distinct key
  * values read per check, `maxCandidates` (0 to 200) the most pairs checked per
@@ -216,6 +241,7 @@ export interface SemanticModelCrossSourceSettings {
 
 export interface SemanticModelSystemSettings {
   domains?: SemanticModelDomainsSettings;
+  queryDatasets?: Partial<Omit<SemanticModelQueryDatasetsSettings, 'ai'>> & { ai?: { enabled?: boolean } };
   describe?: { columnsPerCall: number };
   crossSource?: SemanticModelCrossSourceSettings;
   [key: string]: unknown;
@@ -507,7 +533,7 @@ export interface SemanticModel {
   /** Outcome and failed tables of the newest generation run (SMQ.2); null without a run. */
   lastRun?: SemanticModelLastRun | null;
   /** Failed tables of every completed run that no later run recovered (SMQ.16), newest first. */
-  failedTables?: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string; runId: string }[];
+  failedTables?: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string; runId: string; sourceKind?: 'query'; dataset?: string }[];
   /** SMS.1: the model has a saved generation context (the text is read from `GET .../context`). */
   hasGenerationContext?: boolean;
 }
@@ -521,7 +547,7 @@ export interface OssieSchemaProblem {
 export interface SemanticModelLastRun {
   id: string;
   outcome: 'completed' | 'completed_with_warnings' | 'failed' | null;
-  failedTables: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string }[];
+  failedTables: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string; sourceKind?: 'query'; dataset?: string }[];
 }
 
 /** `POST /semantic-models/validate`: structural checks and the Ossie schema; nothing is saved. */
@@ -782,7 +808,7 @@ export interface OntologyValueIndexStatus {
     field: string;
     indexed: boolean;
     distinctCount: number | null;
-    /** A code; `source_unavailable` and `source_unresolved` only for a model with several connections (#648). */
+    /** A code; `source_unavailable` and `source_unresolved` only for a model with several connections (#648), `input_too_large` and `input_type_not_supported` only for a dataset whose query reads several (#676). */
     reasonSkipped: string | null;
     refreshedAt: string;
   }>;
@@ -1111,8 +1137,13 @@ export interface ExecutedQuery {
   origin: ExecutedQueryOrigin;
   engine: 'warehouse' | 'duckdb';
   dialect: string;
-  /** Exactly the text sent to the engine, after any repair. */
+  /** Exactly the text sent to the engine, after any repair; with `queryDatasets`, the statement as it was written. */
   sql: string;
+  /**
+   * The query datasets the statement names (#674): Knecta put the query of each
+   * in front of `sql` when it ran. Names only; the queries are in the semantic model.
+   */
+  queryDatasets?: string[];
   /** False for a DuckDB combine over finding tables. */
   runnableOnSource: boolean;
   /** One statement that runs on the warehouse, for a combine query; absent when that is not possible. */
@@ -1127,7 +1158,7 @@ export interface ExecutedQuery {
 }
 
 /** An executed query of a shared message: no ids or timings. */
-export type SharedExecutedQuery = Pick<ExecutedQuery, 'sql' | 'kind' | 'origin' | 'rowCount'> & {
+export type SharedExecutedQuery = Pick<ExecutedQuery, 'sql' | 'kind' | 'origin' | 'rowCount' | 'queryDatasets'> & {
   standaloneSql?: string;
   runnableOnSource?: boolean;
 };
@@ -1241,7 +1272,9 @@ export type SourceRefusalReason =
   | 'connection_unknown'
   | 'cross_source_metric'
   | 'input_truncated'
-  | 'combine_failed';
+  | 'combine_failed'
+  // A query dataset the question needs cannot be read; `missingDatasets` names it (#674)
+  | 'dataset_query_refused';
 
 export interface ResearchLocatedSubQuestion {
   subQuestionId: string;
@@ -1431,7 +1464,7 @@ export interface DataChatMessage {
     durationMs?: number;
     startedAt?: number;
     stepResults?: StepResultMetadata[];
-    joinPlan?: { relevantDatasets: Array<{ name: string; description: string; source: string; yaml?: string }>; joinPaths: Array<{ datasets: string[]; edges: Array<{ fromDataset: string; toDataset: string; fromColumns: string[]; toColumns: string[]; relationshipName: string }> }>; notes: string; version?: 2; steps?: Array<Record<string, any>>; warnings?: string[]; timings?: { resolveMs: number; totalMs: number } };
+    joinPlan?: { relevantDatasets: Array<{ name: string; description: string; source: string; yaml?: string; sourceKind?: 'query'; sourceTables?: string[] }>; joinPaths: Array<{ datasets: string[]; edges: Array<{ fromDataset: string; toDataset: string; fromColumns: string[]; toColumns: string[]; relationshipName: string }> }>; notes: string; version?: 2; steps?: Array<Record<string, any>>; warnings?: string[]; timings?: { resolveMs: number; totalMs: number } };
     /** `options`: the readings of the question a Deep research clarification offers (DA4.15). */
     clarificationQuestions?: Array<{ question: string; assumption: string; options?: ResearchAlternative[] }>;
     /** Data Agent mode (DA4.15): `deep_research`; absent means standard. */
@@ -1492,6 +1525,7 @@ export interface DataChatMessage {
       sourceKeys?: string[];
       /** Concepts of the question the ontology has no match for (reason 'no_matching_data'). */
       missingConcepts?: string[];
+      /** Datasets the answer lacks; with reason 'dataset_query_refused', the query datasets that cannot be read (#674). */
       missingDatasets?: string[];
       missingJoins?: string[];
       availableDatasets?: string[];

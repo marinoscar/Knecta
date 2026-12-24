@@ -8,6 +8,8 @@ const FULL_EXAMINATION_CODES: ReadonlySet<DoctorFindingCode> = new Set<DoctorFin
   'metric_dry_run_inconclusive',
   'verified_query_dry_run_failed',
   'verified_query_dry_run_inconclusive',
+  'query_key_not_unique',
+  'query_key_inconclusive',
   'examination_incomplete',
 ]);
 
@@ -39,6 +41,7 @@ export const SAME_RESULT: Partial<Record<DoctorFindingCode, Readonly<Record<stri
     source_unresolved: 'Another examination gives the same result until the semantic model says which connection each dataset is on.',
     dry_run_not_built: 'Another examination gives the same result while no test query can be built. Check the formula of the metric and the relationships it needs.',
     unsupported_engine: 'Another examination gives the same result on this type of database. Check by hand that the formula gives the right result.',
+    input_type_not_supported: 'Another examination gives the same result while the column has this type or value.',
   },
   verified_query_dry_run_inconclusive: {
     verified_query_cross_source: 'Another examination gives the same result until the SQL reads tables of one connection only.',
@@ -46,6 +49,18 @@ export const SAME_RESULT: Partial<Record<DoctorFindingCode, Readonly<Record<stri
     source_ambiguous: 'Another examination gives the same result until the SQL names the schema or the database of its tables, so that they are on one connection only.',
     dry_run_skipped: 'Another examination skips it again: this kind of statement has no dry run. Check by hand that the query runs.',
     unsupported_engine: 'Another examination gives the same result on this type of database. Check by hand that the query runs.',
+    query_dataset_not_supported_yet: 'Another examination gives the same result while the SQL reads a dataset whose query reads tables of several connections. Check by hand that the query runs.',
+    input_type_not_supported: 'Another examination gives the same result while the column has this type or value.',
+  },
+  query_dry_run_inconclusive: {
+    query_dataset_not_supported_yet: 'Another examination gives the same result while the query reads tables of several connections. Check by hand that it runs.',
+    unsupported_engine: 'Another examination gives the same result on this type of database. Check by hand that the query runs.',
+    not_supported: 'Another examination gives the same result on this type of database. Check by hand that the query runs.',
+    input_type_not_supported: 'Another examination gives the same result while the column has this type or value.',
+  },
+  query_key_inconclusive: {
+    no_primary_key: 'Another examination gives the same result until the dataset names a primary key. Choose one in the semantic model.',
+    input_type_not_supported: 'Another examination gives the same result while the column has this type or value.',
   },
   examination_incomplete: {
     over_limit: 'Another examination stops at the same limit. An administrator can raise it in the Ontology Doctor settings.',

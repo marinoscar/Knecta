@@ -58,6 +58,9 @@ import type { PhaseModelInfoMap } from './phase-models';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../../semantic-models/sources/source-rows';
 import { loadAnswerSources } from '../../ontologies/sources/load-answer-sources';
 import type { AnswerSources } from '../../ontologies/sources/answer-sources';
+import { queryDatasetFields } from './utils/dataset-queries';
+import { QueryDatasets } from '../../semantic-models/sources/dataset-statement';
+import { withQueryDatasets } from '../../semantic-models/sources/dataset-statement-discovery';
 
 /** Adds `diagnostics` to the metadata a run stores (DIAG.1, #515); returns the metadata unchanged when it cannot be built. */
 type WithDiagnostics = <M extends object>(metadata: M, status: 'complete' | 'failed' | 'clarification_needed', traces?: CollectedTrace[]) => M;
@@ -224,6 +227,8 @@ export class DataAgentAgentService {
                 id: true,
                 modelVersion: true,
                 updatedAt: true,
+                // The stored document: the query datasets of the model are read from it (#674)
+                model: true,
                 sources: MODEL_SOURCES_INCLUDE,
               },
             },
@@ -249,6 +254,13 @@ export class DataAgentAgentService {
       semanticModelId: semanticModel.id,
       sources: modelSources,
     });
+    // Query datasets (#674): the model names each as a relation, and the statement is completed with its
+    // checked query at the moment it is sent. A model with none keeps the service as it is.
+    const queryDatasets = new QueryDatasets(semanticModel.model, modelSources);
+    // #676: a statement over datasets whose query reads several connections runs in DuckDB; the row cap of
+    // its tables is that of a cross-connection input (#649), known once the settings are read below
+    const engineOptions: { rowCap?: number } = {};
+    const discoveryService = withQueryDatasets(this.discoveryService, queryDatasets, engineOptions);
     const connectionId = sources ? '' : modelSources[0].connectionId;
     const databaseName = sources ? '' : (modelSources[0].databaseName ?? '');
     const databaseType = sources ? sources.commonDatabaseType : modelSources[0].dbType;
@@ -274,6 +286,7 @@ export class DataAgentAgentService {
     // summaries (full SQL of the most recent one), message text, clarification
     // exchanges in full, all within a token budget.
     const agentSettings = await this.agentSettings();
+    engineOptions.rowCap = agentSettings.research.intermediateRowCap;
     // DA5.1: activity events, the model call time limit and visible retries
     const activityOptions = this.activityOptions(agentSettings, startedAt);
     const activity = createActivityEmitter(onEvent, activityOptions);
@@ -377,6 +390,7 @@ export class DataAgentAgentService {
       description: ds.description,
       source: ds.source,
       yaml: ds.yaml,
+      ...queryDatasetFields(ds),
     }));
     const semanticContext = this.semanticContextFromPack(contextPack);
     // Every dataset name of the ontology (cached topology, no YAML): the Planner may
@@ -426,6 +440,7 @@ export class DataAgentAgentService {
         phaseModels,
         phaseInfo,
         webSearchTool,
+        discoveryService,
         ontologyId: ontology.id,
         connectionId,
         databaseName,
@@ -454,7 +469,7 @@ export class DataAgentAgentService {
       phaseModels,
       neoOntologyService: this.neoOntologyService,
       joinPathResolver: this.joinPathResolver,
-      discoveryService: this.discoveryService,
+      discoveryService,
       sandboxService: this.sandboxService,
       ontologyId: ontology.id,
       connectionId,
@@ -816,6 +831,8 @@ export class DataAgentAgentService {
     databaseType: string;
     /** The connections of the model, when it has several (#649). */
     sources?: AnswerSources | null;
+    /** The warehouse calls of the run, completing statements over query datasets (#674). */
+    discoveryService: DiscoveryService;
     agentSettings: Awaited<ReturnType<DataAgentAgentService['agentSettings']>>;
     conversationContext: string;
     effectivePreferences: Array<{ key: string; value: string; source: string }>;
@@ -881,7 +898,7 @@ export class DataAgentAgentService {
           phaseModels: ctx.phaseModels,
           neoOntologyService: this.neoOntologyService,
           joinPathResolver: this.joinPathResolver,
-          discoveryService: this.discoveryService,
+          discoveryService: ctx.discoveryService,
           sandboxService: this.sandboxService,
           ontologyId: ctx.ontologyId,
           connectionId: ctx.connectionId,
@@ -1302,6 +1319,7 @@ export class DataAgentAgentService {
         source: d.source,
         role: d.role,
         trimmed: d.trimmed,
+        ...queryDatasetFields(d),
       })),
       joinStatus: pack.joins.status,
       trimmed: pack.trimming.applied,

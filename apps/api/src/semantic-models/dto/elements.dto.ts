@@ -129,6 +129,24 @@ export const createElementSchema = z
 export class CreateElementDto extends createZodDto(createElementSchema) {}
 export type CreateElementBody = z.infer<typeof createElementSchema>;
 
+/**
+ * Body of `POST elements/from-query` (#670). The length a query may have is
+ * the setting `semanticModel.queryDatasets.maxQueryLength` (422
+ * `QUERY_TOO_LONG`). `primaryKey` is optional here so that leaving it out is
+ * answered 422 `PRIMARY_KEY_REQUIRED` by the service, not 400.
+ */
+export const datasetFromQuerySchema = z
+  .object({
+    sql: z.string().min(1).max(100_000),
+    name: z.string().trim().min(1).max(500),
+    sourceKeys: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
+    /** Result columns of the query. */
+    primaryKey: z.array(z.string().trim().min(1).max(500)).max(50).optional(),
+  })
+  .strict();
+export class DatasetFromQueryDto extends createZodDto(datasetFromQuerySchema) {}
+export type DatasetFromQueryBody = z.infer<typeof datasetFromQuerySchema>;
+
 export const replaceElementSchema = z.object({ fragment: fragmentSchema, dryRun: z.boolean().optional() }).strict();
 export class ReplaceElementDto extends createZodDto(replaceElementSchema) {}
 export type ReplaceElementBody = z.infer<typeof replaceElementSchema>;

@@ -1123,7 +1123,18 @@ docker rm -f pg-doctor neo4j-doctor
 
 The variables are those of the CI job **Ontology Doctor End to End** (`.github/workflows/ci.yml`). The PostgreSQL user needs to create databases and roles; each spec makes, migrates and drops a database of its own. Replace the two containers with your own servers if you have them.
 
+A rebuild answers while the ontology is still building, so a spec that rebuilds waits for the `ontology.rebuilt` audit event and then reads `build.report.verifiedQueries` from the ontology.
+
 The other real-database specs of the Doctor are `test/ontology-doctor-*.pg.integration.spec.ts` and run the same way, with `'ontology-doctor.*\.pg'` as the pattern.
+
+`test/ontology-doctor-query-datasets.pg.integration.spec.ts` covers datasets from a query (#675): a dropped table, a dropped column, a repeated key and a function that writes, through the HTTP API, with one PostgreSQL as application database and warehouse. It needs only PostgreSQL (the graph check is replaced by a stand-in) and no LLM key:
+
+```bash
+cd apps/api
+ONTOLOGY_DOCTOR_IT=1 npx jest --config ./test/jest.config.js -w 1 test/ontology-doctor-query-datasets.pg.integration.spec.ts
+```
+
+`test/ontology-doctor-query-datasets-adversarial.pg.integration.spec.ts` needs the same and runs the same way. It breaks the warehouse under a query dataset in many ways (tables, columns, failures that only rows show, access, a query that writes or hangs, an acknowledged finding) and checks that no check-up writes or repeats the query or a value.
 
 **Scale.** To record how the Doctor behaves on a large ontology, seed the 3,000-concept ontology with [the scale script](#the-scale-script) (`--seed`). Create the ontology first and wait until its status is `ready` before you run `--seed`: the seed of a new ontology runs in the background and would otherwise meet the replacement. The targets and the last measured values are in [specs/ONTOLOGY-DOCTOR.md](specs/ONTOLOGY-DOCTOR.md#17-scale).
 
@@ -1140,6 +1151,73 @@ SEMANTIC_AUTHORING_IT=1 NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=knecta-neo4j \
 Without `NEO4J_HOST` the two ontology steps are reported as skipped and the rest runs. With `CI` set they are never skipped.
 
 The epic's other real-database specs: `ELEMENT_AUTHORING_IT=1` for `semantic-model-element-authoring.pg`, and `SMA_TABLES_IT_DATABASE=<throwaway database>` with `POSTGRES_*` for `semantic-model-authoring-tables.pg`. CI runs all three in the job **Ontology Doctor End to End**.
+
+## Query Dataset Readers Tests (#673)
+
+`apps/api/test/dataset-query-readers.pg.integration.spec.ts` runs drift, the value index, import, export and the tables that are not in the model over datasets from a query, on a real PostgreSQL through the real driver. It checks the result columns after a table changes and that the read-only session stops a function that writes. No LLM key is needed. It runs only when `QUERY_READERS_IT_DATABASE` names a throwaway database; the login in `POSTGRES_*` must be allowed to create roles. The test creates and drops its own schema and role.
+
+```bash
+cd apps/api
+QUERY_READERS_IT_DATABASE=qds673 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
+  npx jest --config ./test/jest.config.js dataset-query-readers.pg
+```
+
+## Query Over Several Connections Tests (#676)
+
+`apps/api/test/dataset-query-cross-source.pg.integration.spec.ts` runs a dataset query over several connections on real PostgreSQL databases through the real driver, with DuckDB joining the rows. The data lake side is a stand-in DuckDB session, so no real file connection is exercised. No LLM key is needed. It runs only when `QUERY_CROSS_IT_DATABASE` names a throwaway database. The test also creates and drops `<name>_crm`, so the login in `POSTGRES_*` must be allowed to create databases.
+
+```bash
+cd apps/api
+QUERY_CROSS_IT_DATABASE=qds676 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
+  npx jest --config ./test/jest.config.js dataset-query-cross-source.pg
+```
+
+`apps/api/test/ontology-doctor-query-cross-source.pg.integration.spec.ts` checks the Ontology Doctor on such a dataset. It boots the real application over HTTP, with a real application database and two PostgreSQL databases, each its own connection. It covers:
+
+- the quick check-up and the full examination of a healthy model;
+- a repeated key, a join that matches nothing, a removed table on either connection, one table name on both connections, and a connection that cannot be opened;
+- the export and the Data Agent's guard;
+- the semantic model routes that read a dataset (review, remap, drift, export and import, regeneration, recheck, tables from the catalog);
+- starter questions, verified queries, a rebuild, the value index, the profile and the one row cap.
+
+It needs no Neo4j (the graph is a stand-in) and no model call. Like the other Doctor PostgreSQL specs, it runs with `ONTOLOGY_DOCTOR_IT=1` and reads the server from `AUTH_E2E_PG_*`:
+
+```bash
+ONTOLOGY_DOCTOR_IT=1 npx jest --config ./test/jest.config.js -w 1 test/ontology-doctor-query-cross-source.pg.integration.spec.ts
+```
+
+### Adversarial and security specs of #676
+
+Unit specs run with `npm test`: `src/connections/drivers/__tests__/read-only-sql.security.spec.ts` (validator), `datalake-catalog-only.spec.ts`, and under `src/semantic-models/`: `sources/__tests__/{cross-source-types,cross-source-relation,dataset-query-system-catalog,sensitive-columns,table-source-problem}.spec.ts`, `__tests__/patch-query-datasets.spec.ts`, `regeneration/__tests__/drift-rate-limit.spec.ts`.
+
+Two opt-in specs need a throwaway PostgreSQL server on 127.0.0.1, given as `QUERY_CROSS_ADV_PG_PORT` (`QUERY_CROSS_ADV_PG_PASSWORD` is the password of `postgres`, default `postgres`). They create their own databases.
+
+```bash
+cd apps/api
+QUERY_CROSS_ADV_PG_PORT=54704 npx jest --config ./test/jest.config.js dataset-query-cross-source-fidelity
+# Must start in a zone ahead of UTC; in UTC the spec is skipped
+TZ=Asia/Tokyo QUERY_CROSS_ADV_PG_PORT=54704 npx jest --config ./test/jest.config.js dataset-query-cross-source-timezone
+ONTOLOGY_DOCTOR_IT=1 npx jest --config ./test/jest.config.js -w 1 test/ontology-doctor-query-cross-source.adversarial
+```
+
+Test titles that start with `DEFECT:` record the fault that was found. The fix commit (`c79fd5ce`) reports two failures that remain: one asserts a 40-digit numeric that DuckDB cannot hold, and one is [#740](https://github.com/marinoscar/knecta/issues/740).
+
+## Datasets From a Query, End to End (#677)
+
+`apps/api/test/dataset-query-e2e.pg.integration.spec.ts` follows a dataset from a query through the HTTP API: test, create and check, a relationship and a metric, the ontology build, a Data Agent answer, both Ontology Doctor check-ups, a dropped column and the source changes guard. It does this over one connection and over two. The warehouses, logins, checks, Neo4j graph and DuckDB are real. The Data Agent's chat model and the embeddings are stand-ins, so no key is used and no model's accuracy is measured. The semantic model starts as one table dataset that the spec writes.
+
+It runs only with `BENCHMARK_E2E_IT=1`. CI runs it in the job **Benchmarks End to End (fake model)**. To run it locally you need PostgreSQL and Neo4j. `POSTGRES_DB` is a migrated, throwaway Knecta database whose user can create databases and roles:
+
+```bash
+cd apps/api
+BENCHMARK_E2E_IT=1 POSTGRES_HOST=127.0.0.1 POSTGRES_DB=appdb_677 \
+  NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=knecta-neo4j \
+  npx jest --config ./test/jest.config.js 'dataset-query-e2e\.pg' -w 1
+```
+
+Without Neo4j, a local run can add `E2E_MEMORY_GRAPH=1`, which holds the graph in memory. It is refused when `CI` is set. The spec switches `dataAgent.guards.sourceChanges` on and lowers `dataAgent.research.intermediateRowCap` for one step, and puts both back.
+
+CI runs the other opt-in PostgreSQL specs of query datasets in the job **Dataset Query Integration** (`dataset-query-integration` in `.github/workflows/ci.yml`): `dataset-query-authoring.pg`, `dataset-query-test.pg`, `dataset-query-proofs.pg`, `dataset-query-readers.pg`, `dataset-query-data-agent.pg`, `dataset-query-cross-source.pg` and `dataset-query-cross-source-fidelity.adversarial.pg`, with `dataset-query-cross-source-timezone.pg` as its own step under `TZ=Asia/Tokyo`.
 
 ## Test Configuration
 

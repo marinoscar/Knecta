@@ -138,6 +138,29 @@ describe('name, source and keys of a stored dataset', () => {
     expect(onSaved).not.toHaveBeenCalled();
   });
 
+  it('shows a source that is neither a table name nor a query at the Source field (422 MODEL_INVALID, #676)', async () => {
+    const message = 'the source is neither the name of a table nor a read-only query; a name that reads as SQL is written in quotes';
+    const { onSaved } = open({ 'PUT elements/id-orders': () => fail(422, 'MODEL_INVALID', { problems: [{ pointer: '/source', message }], documentProblems: [] }) });
+    const user = setup();
+    type(/^Source/, 'DELETE FROM shop.decoy');
+    await user.click(button('Save'));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(input(/^Source/)).toHaveAttribute('aria-invalid', 'true');
+    expect(input(/^Source/)).toHaveAccessibleDescription(message);
+    expect(onSaved).not.toHaveBeenCalled();
+  }, 20000);
+
+  it('says the same when the check finds it (valid: false)', async () => {
+    const message = 'the source is neither the name of a table nor a query';
+    open({ 'POST elements/check': () => ok({ valid: false, problems: [{ pointer: '/source', message }], documentProblems: [], warnings: [], check: null }) });
+    const user = setup();
+    type(/^Source/, 'orders;;');
+    await user.click(button('Check'));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(input(/^Source/)).toHaveAttribute('aria-invalid', 'true');
+    expect(button('Save')).toBeDisabled();
+  }, 20000);
+
   it('keeps the draft or takes the stored one after a stale 409', async () => {
     open({ 'PUT elements/id-orders': () => fail(409, 'MODEL_VERSION_STALE') });
     const user = setup();
@@ -186,6 +209,33 @@ describe('name, source and keys of a stored dataset', () => {
     expect(button('Save')).toBeDisabled();
     expect(api.to('PUT elements/id-orders')).toHaveLength(1);
   }, 20000);
+});
+
+describe('the field list of the dataset', () => {
+  /** The `min-width` of each breakpoint that the element's own styles set. jsdom does no layout, so the rules are read. */
+  const minWidths = (element: Element): Record<string, string> => {
+    const found: Record<string, string> = {};
+    const read = (rules: CSSRuleList, media: string) => {
+      for (const rule of Array.from(rules)) {
+        if ('media' in rule) read((rule as CSSMediaRule).cssRules, (rule as CSSMediaRule).media.mediaText);
+        else {
+          const { selectorText, style } = rule as CSSStyleRule;
+          const width = style?.getPropertyValue('min-width');
+          if (width && element.matches(selectorText)) found[media] = width;
+        }
+      }
+    };
+    for (const sheet of Array.from(document.styleSheets)) read(sheet.cssRules, '');
+    return found;
+  };
+
+  it('gives the field name cell a minimum width from md, so a name keeps its line', async () => {
+    open();
+    const edit = await screen.findByRole('button', { name: 'Edit status' });
+    const cell = edit.closest('tr')!.querySelector('td')!;
+    expect(cell).toHaveTextContent('status');
+    expect(minWidths(cell.firstElementChild!)).toMatchObject({ '(min-width:0px)': '0', '(min-width:900px)': '170px' });
+  });
 });
 
 describe('typing while the AI providers are still asked for', () => {

@@ -9,11 +9,14 @@ import type { SourceRef } from '../semantic-models/sources/dataset-source';
 import { batchesOf, deleteInBatches, toCount } from '../neo-graph/neo-batch.util';
 import {
   asStringArray,
+  datasetNodeSource,
+  datasetNodeYaml,
   graphEmbeddingInput,
   graphPayloadCounts,
   graphRows,
   type GraphCountInput,
   type GraphCounts,
+  type DatasetNodeSource,
   type GraphEmbeddingInput,
 } from './utils/graph-payload.util';
 import { errorClass } from './build/build-error-code';
@@ -89,6 +92,36 @@ export function toGraphResponseProperties(
   return properties;
 }
 
+/**
+ * Takes the query of a query dataset out of the properties of a Dataset node
+ * on their way to a response, in place. A graph built before #674 holds it
+ * as `source` and in the YAML: it never leaves the graph, whichever route
+ * reads the node. A table dataset is left as it is.
+ */
+export function withoutQueryText(properties: Record<string, unknown>): Record<string, unknown> {
+  const view = datasetNodeSource(properties);
+  if (view.sourceKind !== 'query') return properties;
+  const yamlText = datasetNodeYaml(properties);
+  Object.assign(properties, view);
+  if ('yaml' in properties) properties.yaml = yamlText;
+  return properties;
+}
+
+/**
+ * The source columns of a Dataset record. A record of a test double may lack
+ * the columns added by #674: a missing one reads as absent.
+ */
+function nodeSourceOf(record: { get(key: string): unknown; has?: (key: string) => boolean }): { source: unknown; sourceKind: unknown; sourceTables: unknown } {
+  const read = (key: string): unknown => {
+    try {
+      return record.has && !record.has(key) ? undefined : record.get(key);
+    } catch {
+      return undefined;
+    }
+  };
+  return { source: read('source'), sourceKind: read('sourceKind'), sourceTables: read('sourceTables') };
+}
+
 export interface GraphNode {
   id: string;
   label: 'Dataset' | 'Field' | 'Metric';
@@ -144,6 +177,9 @@ const CREATE_DATASETS = `
     label: d.label,
     source: d.source,
     sourceKey: d.sourceKey,
+    sourceKind: d.sourceKind,
+    sourceTables: d.sourceTables,
+    sourceKeys: d.sourceKeys,
     description: d.description,
     yaml: d.yaml,
     primaryKey: d.primaryKey,
@@ -581,6 +617,8 @@ export class NeoOntologyService {
 
         // Plain object without hidden properties (no embedding vectors)
         const properties = toGraphResponseProperties(props);
+        // A graph built before #674 holds the query of a query dataset: it never leaves the graph
+        if (label === 'Dataset') withoutQueryText(properties);
 
         return {
           id,
@@ -628,12 +666,13 @@ export class NeoOntologyService {
    */
   async listDatasets(
     ontologyId: string,
-  ): Promise<Array<{ name: string; label: string; description: string; source: string }>> {
+  ): Promise<Array<{ name: string; label: string; description: string } & DatasetNodeSource>> {
     return this.neoGraphService.readTransaction(async (tx) => {
       const result = await tx.run(
         `
         MATCH (d:Dataset {ontologyId: $ontologyId})
-        RETURN d.name AS name, d.label AS label, d.description AS description, d.source AS source
+        RETURN d.name AS name, d.label AS label, d.description AS description, d.source AS source,
+               d.sourceKind AS sourceKind, d.sourceTables AS sourceTables
         ORDER BY d.name
         `,
         { ontologyId },
@@ -643,7 +682,7 @@ export class NeoOntologyService {
         name: record.get('name') as string,
         label: (record.get('label') as string) || '',
         description: (record.get('description') as string) || '',
-        source: (record.get('source') as string) || '',
+        ...datasetNodeSource(nodeSourceOf(record)),
       }));
     });
   }
@@ -654,13 +693,14 @@ export class NeoOntologyService {
   async getDatasetsByNames(
     ontologyId: string,
     names: string[],
-  ): Promise<Array<{ name: string; description: string; source: string; yaml: string }>> {
+  ): Promise<Array<{ name: string; description: string; yaml: string } & DatasetNodeSource>> {
     return this.neoGraphService.readTransaction(async (tx) => {
       const result = await tx.run(
         `
         MATCH (d:Dataset {ontologyId: $ontologyId})
         WHERE d.name IN $names
-        RETURN d.name AS name, d.description AS description, d.source AS source, d.yaml AS yaml
+        RETURN d.name AS name, d.description AS description, d.source AS source, d.yaml AS yaml,
+               d.sourceKind AS sourceKind, d.sourceTables AS sourceTables
         `,
         { ontologyId, names },
       );
@@ -668,8 +708,8 @@ export class NeoOntologyService {
       return result.records.map((record) => ({
         name: record.get('name') as string,
         description: (record.get('description') as string) || '',
-        source: (record.get('source') as string) || '',
-        yaml: (record.get('yaml') as string) || '',
+        ...datasetNodeSource(nodeSourceOf(record)),
+        yaml: datasetNodeYaml({ ...nodeSourceOf(record), yaml: record.get('yaml') }),
       }));
     });
   }
@@ -842,6 +882,7 @@ export class NeoOntologyService {
           embedded: f.embedding IS NOT NULL
         } END) AS fields
         RETURN d.name AS name, d.label AS label, d.source AS source,
+               d.sourceKind AS sourceKind, d.sourceTables AS sourceTables,
                d.description AS description, d.synonyms AS synonyms,
                d.primaryKey AS primaryKey, d.embedding IS NOT NULL AS embedded,
                fields
@@ -868,7 +909,7 @@ export class NeoOntologyService {
         return {
           name: record.get('name') as string,
           label: (record.get('label') as string) || '',
-          source: (record.get('source') as string) || '',
+          ...datasetNodeSource(nodeSourceOf(record)),
           description: (record.get('description') as string) || '',
           synonyms: asStringArray(record.get('synonyms')),
           primaryKey: asStringArray(record.get('primaryKey')),

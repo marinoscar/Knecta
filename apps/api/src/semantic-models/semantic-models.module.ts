@@ -35,8 +35,14 @@ import { DraftsService } from './drafts/drafts.service';
 import { AuthoringTablesController } from './authoring-tables/authoring-tables.controller';
 import { AuthoringTablesService } from './authoring-tables/authoring-tables.service';
 import { SemanticModelSourcesService } from './sources/semantic-model-sources.service';
+import { DatasetQueryTestController } from './dataset-queries/dataset-query-test.controller';
+import { DatasetQueryTestService } from './dataset-queries/dataset-query-test.service';
+import { DatasetQueryCheckService } from './dataset-queries/dataset-query-check.service';
+import { DatasetColumnsService } from './elements/dataset-columns.service';
 import { SourceChoiceService } from './sources/source-choice';
 import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
+import { DatasetQueryDraftController } from './dataset-queries/dataset-query-draft.controller';
+import { DatasetQueryDraftService } from './dataset-queries/dataset-query-draft.service';
 
 @Module({
   imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule, LargeBodyModule],
@@ -54,6 +60,8 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     SuggestionsController,
     DraftsController,
     AuthoringTablesController,
+    DatasetQueryDraftController,
+    DatasetQueryTestController,
   ],
   providers: [
     SemanticModelsService,
@@ -73,8 +81,12 @@ import { TimeFlagFixService } from './time-flags/time-flag-fix.service';
     SuggestionsService,
     DraftsService,
     AuthoringTablesService,
+    DatasetQueryTestService,
+    DatasetQueryCheckService,
+    DatasetColumnsService,
     TimeFlagFixService,
     SemanticModelSourcesService,
+    DatasetQueryDraftService,
     SourceChoiceService,
   ],
   exports: [SemanticModelsService, AgentService, SemanticModelElementsService, SemanticModelSourcesService],

@@ -13,6 +13,7 @@ import {
   ConnectionParams,
   QueryResult,
   QueryValidationResult,
+  SessionOptions,
   TableAccess,
   WarehouseSession,
 } from '../connections/drivers';
@@ -40,6 +41,11 @@ import {
   parseUniquenessRow,
 } from './relationship-proof-sql';
 import { KeyReadRequest, KeyReadResult, buildKeyReadSql, keyReadMaxRows, parseKeyRead } from './key-read-sql';
+import { crossSourceOfRelation, DEFAULT_CROSS_SOURCE_ROW_CAP, withCrossSourceRelation, type PreparedCrossSource } from '../semantic-models/sources/cross-source-relation';
+import { checkedDatasetCte } from '../semantic-models/sources/dataset-relation';
+import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
+import type { ProofRelationRef } from './relationship-proof-sql';
+import type { ProfileDialect } from './table-profile-sql';
 
 /** The connection's engine has no dialect for SQL built in code (profiling, relationship proof). */
 export class ProofNotSupportedError extends Error {
@@ -48,6 +54,38 @@ export class ProofNotSupportedError extends Error {
     this.name = 'ProofNotSupportedError';
   }
 }
+
+/**
+ * What a statement built in code names for each thing it reads (#673): the
+ * quoted table, or, for a query dataset, the name of a CTE that holds its
+ * query, with the `WITH` clause to put in front of the statement. The rules of
+ * a dataset query are checked here, on every statement and before any
+ * connection: a query that does not pass throws `DatasetQueryRefusedError`.
+ */
+export function relationRefs(
+  dialect: ProfileDialect,
+  database: string,
+  reads: readonly { name: string; of: ProofRelationRef }[],
+): { refs: string[]; withClause: string } {
+  const ctes: string[] = [];
+  const refs = reads.map(({ name, of }) => {
+    const cte = of.relation ? checkedDatasetCte(of.relation, dialect, name) : null;
+    if (cte === null) return profileTableRef(dialect, database, of.schema, of.table);
+    ctes.push(cte);
+    return name;
+  });
+  return { refs, withClause: ctes.length > 0 ? `WITH ${ctes.join(',\n')}\n` : '' };
+}
+
+/** Names of the CTEs that hold the query of a query dataset in a statement built in code. */
+const FROM_RELATION = 'knecta_from_rows';
+const TO_RELATION = 'knecta_to_rows';
+const ONE_RELATION = 'knecta_rows';
+
+/** Time limit of a statement over a query dataset of several sources (#676): on each connection and in DuckDB. */
+const CROSS_SOURCE_STATEMENT_MS = 60_000;
+/** How long the row cap of a cross-source input is kept before the setting is read again. */
+const CROSS_SOURCE_ROW_CAP_TTL_MS = 30_000;
 
 /**
  * Warehouse timings of one agent statement (DA2.11). `connectMs` is 0 when a
@@ -106,11 +144,33 @@ export class DiscoveryService {
   private readonly logger = new Logger(DiscoveryService.name);
   private encryptionKey: Buffer;
 
+  private rowCapRead: { at: number; value: number } | null = null;
+
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly warehousePool?: WarehouseConnectionPool,
   ) {
     this.encryptionKey = getEncryptionKey();
+  }
+
+  /**
+   * #676: the most rows one table of a query over several sources may have,
+   * the setting `dataAgent.research.intermediateRowCap`. Read here so that
+   * every reader of such a dataset holds the same number without passing it
+   * along; kept for half a minute, and the default when it cannot be read.
+   */
+  async crossSourceRowCap(): Promise<number> {
+    const now = Date.now();
+    if (this.rowCapRead && now - this.rowCapRead.at < CROSS_SOURCE_ROW_CAP_TTL_MS) return this.rowCapRead.value;
+    let value = DEFAULT_CROSS_SOURCE_ROW_CAP;
+    try {
+      const row = await this.prisma.systemSettings.findUnique({ where: { key: 'global' }, select: { value: true } });
+      value = resolveDataAgentSettings((row?.value as { dataAgent?: unknown } | null | undefined)?.dataAgent as never).research.intermediateRowCap;
+    } catch {
+      value = DEFAULT_CROSS_SOURCE_ROW_CAP;
+    }
+    this.rowCapRead = { at: now, value };
+    return value;
   }
 
   /**
@@ -161,6 +221,35 @@ export class DiscoveryService {
   }
 
   /**
+   * Whether the connection's login may change any of the tables (#669): true,
+   * false, or null when the engine cannot answer from its catalog. It speaks
+   * of these tables only. Read-only catalog query.
+   */
+  async canWriteTables(
+    connectionId: string,
+    database: string,
+    tables: readonly { schema: string; table: string }[],
+  ): Promise<boolean | null> {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    const driver = getDiscoveryDriver(dbType);
+    if (!driver.canWriteTables) return null;
+    return driver.canWriteTables(params, database, tables);
+  }
+
+  /**
+   * Opens a read-only session of its own, outside the pool, with the caller's
+   * statement time limit (#669: the test of a dataset query, whose limit is a
+   * setting; a pooled session keeps the fixed limit of agent SQL). Every
+   * statement the session takes goes through the read-only validator of the
+   * driver first. The caller closes it. Nothing about a statement is logged.
+   */
+  async openReadOnlySession(connectionId: string, databaseName: string | undefined, options: SessionOptions): Promise<WarehouseSession> {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    if (databaseName) params.databaseName = databaseName;
+    return getDiscoveryDriver(dbType).openSession(params, options);
+  }
+
+  /**
    * List databases on a connection
    */
   async listDatabases(connectionId: string) {
@@ -200,19 +289,21 @@ export class DiscoveryService {
   }
 
   /**
-   * List columns for a table
+   * List columns for a table. `quiet` writes no log line: for a caller that
+   * reads many tables in one request and must not log their names.
    */
   async listColumns(
     connectionId: string,
     database: string,
     schema: string,
     table: string,
+    options: { quiet?: boolean } = {},
   ) {
     const { params, dbType } = await this.getConnectionParams(connectionId);
     const driver = getDiscoveryDriver(dbType);
     const columns = await driver.listColumns(params, database, schema, table);
 
-    this.logger.log(`Listed ${columns.length} columns for table ${table} in connection ${connectionId}`);
+    if (!options.quiet) this.logger.log(`Listed ${columns.length} columns for table ${table} in connection ${connectionId}`);
 
     return { data: columns };
   }
@@ -633,7 +724,11 @@ LIMIT ${limit}`;
    * One statement of the relationship proof (SMQ.7, #315), built in code from
    * table and column names (`relationship-proof-sql.ts`), sent through the
    * read-only validator and the driver's read-only path. Returns counts only;
-   * never a warehouse value. Throws `ProofNotSupportedError` for an engine
+   * never a warehouse value. A side that is a query dataset (#673) is read
+   * through its query, written as a CTE in front of the statement: the rules of
+   * a dataset query are checked first (`DatasetQueryRefusedError`, before any
+   * connection), and the whole statement then takes the same path, the
+   * validator on the final text and the read-only session of the engine. Throws `ProofNotSupportedError` for an engine
    * without a dialect, and the driver's error when the statement fails: the
    * caller makes the relationship `inconclusive`. Nothing here is logged but
    * the statement kind and the table names.
@@ -643,38 +738,55 @@ LIMIT ${limit}`;
     database: string,
     request: RelationshipProofRequest,
   ): Promise<{ data: RelationshipProofResult }> {
+    // #676: a statement that reads one query dataset over several sources runs in DuckDB, on no connection
+    if (request.kind === 'uniqueness' || request.kind === 'integer_range') {
+      const cross = crossSourceOfRelation(request.relation);
+      if (cross) {
+        const result =
+          request.kind === 'uniqueness'
+            ? parseUniquenessRow((await this.runOverCrossSource(cross, request, (tableRef) => buildUniquenessSql({ tableRef, columns: request.columns }), 1)).rows[0])
+            : parseIntegerRangeRow((await this.runOverCrossSource(cross, request, (tableRef) => buildIntegerRangeSql({ tableRef, columns: [request.column] }), 1)).rows[0]);
+        this.logger.debug?.(`Relationship proof statement ${request.kind} ran over a query dataset of ${cross.sourceKeys.length} sources`);
+        return { data: result };
+      }
+    }
     const { params, dbType } = await this.getConnectionParams(connectionId);
     const dialect = profileDialectFor(dbType);
     if (!dialect) throw new ProofNotSupportedError(dbType);
-    const ref = (schema: string, table: string) => profileTableRef(dialect, database, schema, table);
     const run = (sql: string, maxRows: number) => this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, maxRows);
+    // A query dataset is read through its query, as a CTE in front of the statement (#673)
+    const one = (of: ProofRelationRef) => {
+      const { refs, withClause } = relationRefs(dialect, database, [{ name: ONE_RELATION, of }]);
+      return { tableRef: refs[0], withClause };
+    };
+    const both = (from: ProofRelationRef & { columns: string[] }, to: ProofRelationRef & { columns: string[] }) => {
+      const { refs, withClause } = relationRefs(dialect, database, [
+        { name: FROM_RELATION, of: from },
+        { name: TO_RELATION, of: to },
+      ]);
+      return { from: { tableRef: refs[0], columns: from.columns }, to: { tableRef: refs[1], columns: to.columns }, withClause };
+    };
     let data: RelationshipProofResult;
     switch (request.kind) {
       case 'uniqueness': {
-        const r = await run(buildUniquenessSql({ tableRef: ref(request.schema, request.table), columns: request.columns }), 1);
+        const { tableRef, withClause } = one(request);
+        const r = await run(withClause + buildUniquenessSql({ tableRef, columns: request.columns }), 1);
         data = parseUniquenessRow(r.rows[0]);
         break;
       }
       case 'containment': {
-        const sql = buildContainmentSql(
-          { tableRef: ref(request.from.schema, request.from.table), columns: request.from.columns },
-          { tableRef: ref(request.to.schema, request.to.table), columns: request.to.columns },
-          request.castToText,
-        );
-        data = parseContainmentRow((await run(sql, 1)).rows[0]);
+        const { from, to, withClause } = both(request.from, request.to);
+        data = parseContainmentRow((await run(withClause + buildContainmentSql(from, to, request.castToText), 1)).rows[0]);
         break;
       }
       case 'probe': {
-        const sql = buildJoinProbeSql(
-          { tableRef: ref(request.from.schema, request.from.table), columns: request.from.columns },
-          { tableRef: ref(request.to.schema, request.to.table), columns: request.to.columns },
-          request.castToText,
-        );
-        data = { hit: (await run(sql, 1)).rows.length > 0 };
+        const { from, to, withClause } = both(request.from, request.to);
+        data = { hit: (await run(withClause + buildJoinProbeSql(from, to, request.castToText), 1)).rows.length > 0 };
         break;
       }
       case 'integer_range': {
-        const r = await run(buildIntegerRangeSql({ tableRef: ref(request.schema, request.table), columns: [request.column] }), 1);
+        const { tableRef, withClause } = one(request);
+        const r = await run(withClause + buildIntegerRangeSql({ tableRef, columns: [request.column] }), 1);
         data = parseIntegerRangeRow(r.rows[0]);
         break;
       }
@@ -689,14 +801,35 @@ LIMIT ${limit}`;
    * to the caller only: nothing of them is logged here.
    */
   async readKeys(connectionId: string, database: string, request: KeyReadRequest): Promise<{ data: KeyReadResult }> {
+    // #676: the keys of a query dataset over several sources are read in DuckDB, on no connection
+    const cross = crossSourceOfRelation(request.table.relation);
+    if (cross) {
+      const result = await this.runOverCrossSource(cross, request.table, (ref) => buildKeyReadSql('duckdb', ref, request), keyReadMaxRows(request));
+      this.logger.debug?.(`Key read ${request.kind} ran over a query dataset of ${cross.sourceKeys.length} sources`);
+      return { data: parseKeyRead(request, result.rows) };
+    }
     const { params, dbType } = await this.getConnectionParams(connectionId);
     const dialect = profileDialectFor(dbType);
     if (!dialect) throw new ProofNotSupportedError(dbType);
-    const tableRef = profileTableRef(dialect, database, request.table.schema, request.table.table);
-    const sql = buildKeyReadSql(dialect, tableRef, request);
+    const { refs, withClause } = relationRefs(dialect, database, [{ name: ONE_RELATION, of: request.table }]);
+    const sql = withClause + buildKeyReadSql(dialect, refs[0], request);
     const result = await this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, keyReadMaxRows(request));
     this.logger.debug?.(`Key read ${request.kind} ran for connection ${connectionId}`);
     return { data: parseKeyRead(request, result.rows) };
+  }
+
+  /**
+   * #676: one statement built in code over a query dataset of several sources.
+   * Each table of the query is read on its own connection (read-only path, row
+   * cap: over it nothing runs and the call fails with `input_too_large`), the
+   * rows are loaded into a locked DuckDB session, and the statement, with the
+   * checked query in front as a CTE, passes the read-only validator and runs
+   * there. The tables are read again for every statement.
+   */
+  private runOverCrossSource(prepared: PreparedCrossSource, of: ProofRelationRef, build: (tableRef: string) => string, maxRows: number): Promise<QueryResult> {
+    const { refs, withClause } = relationRefs('duckdb', '', [{ name: ONE_RELATION, of: { ...of, relation: { ...of.relation!, inDuckDb: true } } }]);
+    const sql = withClause + build(refs[0]);
+    return withCrossSourceRelation(this, prepared, { statementTimeoutMs: CROSS_SOURCE_STATEMENT_MS }, (session) => session.query(sql, maxRows));
   }
 
   /** Profiling SQL built in code: the read-only validator, then the driver's read-only path. */

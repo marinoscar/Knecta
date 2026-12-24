@@ -59,12 +59,15 @@ type DisplayOnlyKind = keyof typeof KNECTA_DISPLAY_ONLY_KEYS;
 
 /**
  * Knecta keys that say which table an element is (#639): `source_key`, the
- * source of the model a dataset belongs to. They are part of the model hash
- * and of an element's content, since another source is another table, but they
- * are never merged into `ai_context`, so no prompt reads them from there. Read
- * and write them with `sources/dataset-source.ts` only.
+ * source of the model a table dataset belongs to; and, for a query dataset
+ * (#668), `source_kind` (`"query"`) and `source_keys`, the sources its query
+ * reads. They are part of the model hash and of an element's content, since
+ * another source is other data, but they are never merged into `ai_context`,
+ * so no prompt reads them from there. The query itself is the `source` text,
+ * never a value here. Read and write them with `sources/dataset-source.ts`
+ * only.
  */
-export const KNECTA_IDENTITY_KEYS = ['source_key'] as const;
+export const KNECTA_IDENTITY_KEYS = ['source_key', 'source_kind', 'source_keys'] as const;
 
 export interface KnectaInlineOptions {
   /**

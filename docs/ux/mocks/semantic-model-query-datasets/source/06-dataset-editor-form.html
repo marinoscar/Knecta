@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dataset from a query: dataset editor</title>
+<link rel="stylesheet" href="mocks.css">
+</head>
+<body>
+<div id="root"></div>
+<script src="shared.js"></script>
+<script src="query.js"></script>
+<script>
+// Static design mock with invented people and data. Not application code.
+const descs = ['Identifier of the customer.','Name as the customer wrote it.','','Commercial segment set by the sales team.','','',''];
+const dlg = `<div class="dlg ed">
+  ${edHead('New dataset', `From a query over <code>customers</code> and <code>customer_details</code> · filled from the query result`, NEEDS, stChip('ok', 'Query tested'))}
+  ${edTabs('Form', aiBtn('Draft descriptions with AI'))}
+  <div class="edbody">
+    <div class="g2">
+      <div>${tf('Name *', 'customers', 'mono')}${helpText('Used in formulas and relationships')}</div>
+      ${tf('Display name', 'Customers')}
+    </div>
+    <div><div class="row sp" style="margin-bottom:8px"><span class="row" style="gap:8px"><b style="font-size:15px">Source *</b>${QCHIP}${RO}</span>
+        <span class="row" style="gap:8px"><span class="btn sm o">${ic('play','s')}Test query</span><span class="btn sm o">${ic('edit','s')}Edit query</span></span></div>
+      ${sqlBox(Q1, 12.5)}
+      <div class="help"><span>Reads ${tbl('shop.public.customers')} ${tbl('shop.public.customer_details')}</span><span>Shop warehouse · PostgreSQL</span></div></div>
+    <div class="g2">
+      <div>${`<div class="tf chips sel"><label>Primary key *</label><span class="row wrap" style="gap:6px">${chipX('customer_id', 1)}</span>${ic('caret')}</div>`}${helpText('A query declares no key: choose the fields that identify a row. Check proves it.')}</div>
+      <div>${tf('Description', 'One row per active customer, with the commercial details the sales team keeps.')}</div>
+    </div>
+    <div class="col" style="gap:10px">
+      <div class="sech"><h3>Fields <span class="muted" style="font-weight:400">· 7, one per column of the query</span></h3>
+        <span class="xs muted">4 have no description</span><span class="btn sm o">${ic('add','s')}Add field</span></div>
+      <div class="ft"><table>
+        <tr><th style="width:200px">Field</th><th style="width:140px">Data type</th><th style="width:150px">From</th><th>Description</th><th></th></tr>
+        ${cols.map(([f,t,src], i) => `<tr><td><b class="mono" style="font-size:13px">${f}</b>${i===0?` <span class="chip oi sm">Key</span>`:i===6?` <span class="chip oi sm">Time</span>`:''}</td><td class="mono" style="font-size:12.5px">${t}</td><td class="small muted">${src}</td><td>${descs[i] || '<span class="nodesc">No description</span>'}</td>
+          <td class="act"><span class="iconbtn">${ic('edit')}</span><span class="iconbtn">${ic('delo')}</span></td></tr>`).join('')}
+      </table></div>
+    </div>
+  </div>
+  ${edFoot(`${ic('info','s')}<span>Check runs the query read-only, compares its columns with the fields, and proves the primary key is unique.</span>`)}
+</div>`;
+render(frame('06', 'Step 2, the dataset editor: the same editor as today; Source shows the query, which can be tested and edited again',
+  datasetsPage(`<div class="scrim" style="padding-top:36px">${dlg}</div>`), '', 'min-height:1370px'));
+</script>
+</body>
+</html>

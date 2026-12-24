@@ -9,7 +9,7 @@ import type { ColumnInfo, TableInfo } from '../../connections/drivers/driver.int
 import { definitionOf } from '../elements/element-document';
 import { knectaValue } from '../agent/osi/knecta-extensions';
 import { fieldColumn } from './merge-regeneration';
-import { parseDatasetSource, tableKey } from '../sources/dataset-source';
+import { datasetTable, tableKey } from '../sources/dataset-source';
 
 type Obj = Record<string, any>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -34,8 +34,11 @@ export interface SchemaDrift {
   newColumns: { dataset: string; table: string; column: string; dataType: string }[];
   removedColumns: { dataset: string; table: string; field: string; column: string }[];
   changedTypes: { dataset: string; table: string; field: string; column: string; modelType: string; liveType: string }[];
-  /** Tables of model datasets whose columns could not be read. */
-  inconclusiveTables: { dataset: string; table: string; reasonCode: string }[];
+  /**
+   * Tables of model datasets whose columns could not be read. `column`: of a query dataset over several
+   * sources, the column of `table` that the reason is about (`input_type_not_supported`, #676); a name only.
+   */
+  inconclusiveTables: { dataset: string; table: string; column?: string; reasonCode: string }[];
   /** Fields with a computed expression: no column to compare. */
   uncheckedFields: number;
   counts: { newTables: number; removedTables: number; newColumns: number; removedColumns: number; changedTypes: number };
@@ -61,7 +64,7 @@ export function modelTables(doc: unknown, notRead?: ReadonlySet<string>): ModelT
   return (Array.isArray(def?.datasets) ? def!.datasets : [])
     .filter((ds: unknown): ds is Obj => isObj(ds) && typeof ds.name === 'string' && !notRead?.has(ds.name))
     .flatMap((ds: Obj) => {
-      const ref = parseDatasetSource(ds);
+      const ref = datasetTable(ds);
       const fields = Array.isArray(ds.fields) ? ds.fields.filter(isObj) : [];
       return ref ? [{ dataset: ds.name, table: tableKey(ref), schema: ref.schema.toLowerCase(), fields }] : [];
     });

@@ -266,6 +266,63 @@ describe('McpToolsService', () => {
       expect(JSON.stringify(result)).not.toContain('SECRET_SAMPLE_VALUE');
     });
 
+    it('get_dataset_schema says what a dataset is read from, and never returns a query (#674)', async () => {
+      const table = await register().get_dataset_schema.cb({ ontologyId: ONTOLOGY_ID, dataset: 'orders' }, {});
+      expect(table.structuredContent.sourceKind).toBe('table');
+      expect(table.structuredContent).not.toHaveProperty('sourceTables');
+
+      neo.getDatasetsByNames.mockResolvedValueOnce([
+        {
+          name: 'big_customers',
+          description: 'Customers worth more than 100',
+          source: '',
+          sourceKind: 'query',
+          sourceTables: ['shop.sales.customers_raw'],
+          yaml: 'name: big_customers\nfields:\n  - name: id\n    ai_context:\n      data_type: integer\n',
+        },
+      ]);
+      const query = await register().get_dataset_schema.cb({ ontologyId: ONTOLOGY_ID, dataset: 'big_customers' }, {});
+      expect(query.structuredContent).toMatchObject({
+        dataset: 'big_customers',
+        sourceKind: 'query',
+        sourceTables: ['shop.sales.customers_raw'],
+        columns: [{ name: 'id', type: 'integer', description: '', nullable: null }],
+      });
+      expect(JSON.stringify(query)).not.toMatch(/select/i);
+    });
+
+    it('a dataset whose query reads several connections is described like any query dataset (#676)', async () => {
+      const node = {
+        name: 'order_customers',
+        description: 'Orders with the customer of the CRM',
+        source: '',
+        sourceKind: 'query',
+        sourceTables: ['shop.public.orders', 'crm.public.customers'],
+        sourceKeys: ['shop', 'crm'],
+        yaml: 'name: order_customers\nfields:\n  - name: order_id\n    ai_context:\n      data_type: integer\n  - name: name\n',
+      };
+      neo.getDatasetsByNames.mockResolvedValueOnce([node]);
+      const schema = await register().get_dataset_schema.cb({ ontologyId: ONTOLOGY_ID, dataset: 'order_customers' }, {});
+      expect(schema.isError).toBeFalsy();
+      expect(schema.structuredContent).toMatchObject({
+        dataset: 'order_customers',
+        sourceKind: 'query',
+        sourceTables: ['shop.public.orders', 'crm.public.customers'],
+        columns: [
+          { name: 'order_id', type: 'integer', description: '', nullable: null },
+          { name: 'name', type: 'unknown', description: '', nullable: null },
+        ],
+      });
+      expect(JSON.stringify(schema)).not.toMatch(/select/i);
+
+      neo.listDatasets.mockResolvedValueOnce([{ name: 'order_customers', description: node.description, source: '', sourceKind: 'query', sourceTables: node.sourceTables, sourceKeys: node.sourceKeys }]);
+      neo.getDatasetsByNames.mockResolvedValueOnce([node]);
+      const ontology = await register().get_ontology.cb({ ontologyId: ONTOLOGY_ID }, {});
+      expect(ontology.isError).toBeFalsy();
+      expect(ontology.structuredContent.datasets).toEqual([{ name: 'order_customers', description: node.description, columnCount: 2 }]);
+      expect(JSON.stringify(ontology)).not.toMatch(/select/i);
+    });
+
     it('returns short error codes for unknown or unready ontologies', async () => {
       prisma.ontology.findUnique.mockResolvedValueOnce(null);
       let result = await register().get_ontology.cb({ ontologyId: ONTOLOGY_ID }, {});

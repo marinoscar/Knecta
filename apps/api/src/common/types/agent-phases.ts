@@ -59,6 +59,9 @@ export type AgentPhasesConfig = Partial<
  *                  fields of one dataset, outside a run (SMS.2, #461; structured
  *                  output). Creative mode raises the temperature by
  *                  `SUGGEST_CREATIVE_TEMPERATURE_BOOST`.
+ * - queryDraft:    drafts the query of a query dataset from a request in
+ *                  plain language, outside a run (QDS.5, #671; structured
+ *                  output). The prompt holds catalog names, never a value.
  */
 export const SEMANTIC_MODEL_PHASES = [
   'describe',
@@ -68,6 +71,7 @@ export const SEMANTIC_MODEL_PHASES = [
   'repair',
   'domains',
   'suggest',
+  'queryDraft',
 ] as const;
 
 export type SemanticModelPhase = (typeof SEMANTIC_MODEL_PHASES)[number];

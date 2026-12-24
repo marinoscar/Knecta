@@ -10,7 +10,9 @@ import { ConflictException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { definitionOf } from '../elements/element-document';
 import { warehouseEngineName } from '../agent/metrics/warehouse-engine';
-import { SourceRef, SourceScope, TableRef, parseDatasetSource, setSourceKey, sourceOfDataset, statedSourceKey } from './dataset-source';
+import { datasetQueryReads } from './dataset-query';
+import { CROSS_SOURCE_ENGINE_TYPE, datasetQueryDialect, isCrossSourceQueryDataset } from './dataset-relation';
+import { SourceRef, SourceScope, TableRef, datasetTable, parseDatasetSource, setSourceKey, sourceOfDataset, statedSourceKey } from './dataset-source';
 import { TableReference, sourcesOfSelection } from './run-selection';
 import { sourceKeyFor } from './source-key';
 import { SourcePair, readModelSources } from './source-rows';
@@ -24,6 +26,34 @@ export interface RunSource extends SourceRef {
 export interface RunTable extends TableRef {
   sourceKey: string;
   database: string;
+  /**
+   * Set for a query dataset a regeneration describes again (#673): the name of
+   * the dataset. It is no table: `schema` is `QUERY_TABLE_SCHEMA`, `table` the
+   * dataset name, and it is never in the stored selection of a run.
+   */
+  queryDataset?: string;
+}
+
+/** The schema part of the name a run shows for a query dataset: `(query).<dataset>`. No catalog has it. */
+export const QUERY_TABLE_SCHEMA = '(query)';
+
+/** `(query).<dataset>`: a query dataset as progress, events and the run report name it. */
+export const queryTableName = (dataset: string): string => `${QUERY_TABLE_SCHEMA}.${dataset}`;
+
+/**
+ * The query datasets a regeneration describes again, as tables of the run.
+ * `document` is the stored model. A dataset that is gone, or is no query
+ * dataset, is left out; one whose source cannot be told is read in the first
+ * source and fails there with its reason. Pure.
+ */
+export function queryRunTables(names: readonly string[], document: unknown, sources: readonly RunSource[]): RunTable[] {
+  const datasets: unknown[] = definitionOf(document)?.datasets ?? [];
+  return names.flatMap((name) => {
+    const dataset = datasets.find((d) => (d as { name?: unknown } | null)?.name === name);
+    if (!dataset || parseDatasetSource(dataset, sources).kind !== 'query' || sources.length === 0) return [];
+    const at = connectionOfDataset(dataset, sources);
+    return [{ sourceKey: at?.sourceKey ?? sources[0].key, database: at?.database ?? '', schema: QUERY_TABLE_SCHEMA, table: name, queryDataset: name }];
+  });
 }
 
 export interface RunScope {
@@ -80,10 +110,11 @@ export async function loadRunScope(
   selection: readonly TableReference[],
   semanticModelId?: string | null,
 ): Promise<RunScope> {
-  if (selection.length === 0) {
+  const modelSources = semanticModelId ? await readModelSources(db, semanticModelId) : [];
+  // A regeneration of query datasets only names no table: it reads the sources of its model (#673)
+  if (selection.length === 0 && modelSources.length === 0) {
     throw new ConflictException({ code: 'MODEL_SOURCE_MISSING', message: 'The run has no connection to read from' });
   }
-  const modelSources = semanticModelId ? await readModelSources(db, semanticModelId) : [];
   const connections = await db.dataConnection.findMany({
     where: { id: { in: [...new Set(selection.map((t) => t.connectionId))] } },
     select: { id: true, name: true, dbType: true },
@@ -144,8 +175,22 @@ export interface RunConnection {
 export function connectionOfDataset(dataset: unknown, sources: readonly RunSource[]): RunConnection | null {
   const source = sourceOfDataset(dataset, sources);
   if (!source) return null;
-  const database = source.databaseName ?? parseDatasetSource(dataset, sources)?.database ?? '';
+  const database = source.databaseName ?? datasetTable(dataset, sources)?.database ?? databaseOfQuery(dataset, source, sources) ?? '';
   return { sourceKey: source.key, connectionId: source.connectionId, database };
+}
+
+/**
+ * The database a query dataset is read in when its source covers every
+ * database of the connection: the one its tables name, when they name one and
+ * the same. Null for a table dataset, and when the query does not tell.
+ */
+function databaseOfQuery(dataset: unknown, source: RunSource, sources: readonly RunSource[]): string | null {
+  const parsed = parseDatasetSource(dataset, sources);
+  const dialect = datasetQueryDialect(source.dbType);
+  if (parsed.kind !== 'query' || !dialect) return null;
+  const reads = datasetQueryReads(parsed.sql, dialect, sources, { sourceKeys: [source.key], maxQueryLength: Number.MAX_SAFE_INTEGER });
+  const databases = new Set(reads.map((read) => read.database?.toLowerCase() ?? ''));
+  return databases.size === 1 && reads[0].database ? reads[0].database : null;
 }
 
 /** The engine of a dataset's connection, for a dialect only: null when it is not known. */
@@ -154,6 +199,15 @@ export function engineOfDataset(dataset: unknown, sources: readonly RunSource[])
 }
 
 /** The databases of a run, for a name or a description. */
+/**
+ * The SQL engine the formulas over a dataset are written for: that of its
+ * source, or DuckDB for a dataset whose query reads several sources (#676),
+ * which is where a statement over it runs. Null when it cannot be told.
+ */
+export function formulaEngineOfDataset(dataset: unknown, sources: readonly RunSource[]): string | null {
+  return isCrossSourceQueryDataset(dataset, sources) ? CROSS_SOURCE_ENGINE_TYPE : engineOfDataset(dataset, sources);
+}
+
 export function databasesLabel(sources: readonly RunSource[]): string {
   return [...new Set(sources.map((s) => s.databaseName ?? '').filter(Boolean))].join(', ');
 }
@@ -168,6 +222,23 @@ export function promptConnection(key: string | null | undefined, sources: readon
   if (!source) return undefined;
   const engine = warehouseEngineName(source.dbType);
   return engine ? `${source.key} (${engine})` : source.key;
+}
+
+/**
+ * Where a dataset is read, as prompts of a model with several sources name it:
+ * the key and engine of its source, or, for a dataset whose query reads several
+ * sources (#676), the engine that runs it and the sources it reads. `stated`
+ * limits a table dataset to the `source_key` it states (a run, whose datasets
+ * all state one). Undefined with one source, or when the source is not known.
+ */
+export function promptConnectionOfDataset(dataset: unknown, sources: readonly RunSource[], options: { stated?: boolean } = {}): string | undefined {
+  if (!severalSources(sources)) return undefined;
+  if (isCrossSourceQueryDataset(dataset, sources)) {
+    const parsed = parseDatasetSource(dataset, sources);
+    const keys = parsed.kind === 'query' ? parsed.sourceKeys : [];
+    return `query over ${keys.join(', ')} (${warehouseEngineName(CROSS_SOURCE_ENGINE_TYPE)})`;
+  }
+  return promptConnection(options.stated ? statedSourceKey(dataset) : sourceOfDataset(dataset, sources)?.key, sources);
 }
 
 // ─── The document ────────────────────────────────────────────────────────────

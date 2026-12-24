@@ -9,6 +9,7 @@ import { GroundingService } from '../../../ontologies/grounding/grounding.servic
 import type { ContextPack, GroundingOptions } from '../../../ontologies/grounding/grounding.types';
 import { JoinPathResolverService } from '../../../ontologies/join-paths/join-path-resolver.service';
 import type { OntologyTopology } from '../../../ontologies/join-paths/join-path-resolver';
+import { queryDatasetView } from '../../../semantic-models/sources/dataset-statement';
 import { twoSourceDatasets } from '../../../semantic-models/sources/__tests__/two-sources.fixture';
 import { buildDataAgentGraph } from '../graph';
 import type { RouterOutput, RouterQuery } from '../types';
@@ -43,12 +44,22 @@ const VERIFIED = [
   { id: 'vq-any', question: 'All orders', sql: 'SELECT COUNT(*) AS n FROM public.orders', notes: null, sourceKey: null, embedding: [1, 0] },
 ];
 
+/** What the graph holds of a dataset's source: for a query dataset (#674) its kind and tables, never the query. */
+const GRAPH_SOURCES = [
+  { key: 'ventas', connectionId: 'conn-ventas', databaseName: 'erp', dbType: 'postgresql' },
+  { key: 'ops', connectionId: 'conn-ops', databaseName: 'ops', dbType: 'snowflake' },
+];
+function nodeSource(d: { source?: unknown }): { source: string; sourceKind?: 'query'; sourceTables?: string[] } {
+  const view = queryDatasetView(d, GRAPH_SOURCES);
+  return view ? { source: '', ...view } : { source: String(d.source ?? '') };
+}
+
 export function grounding(edges = OWN_EDGES) {
   const docs = twoSourceDatasets();
   const catalog = docs.map((d) => ({
     name: d.name,
     label: d.name.replace(/_/g, ' '),
-    source: d.source,
+    ...nodeSource(d),
     description: `${d.name} table`,
     synonyms: [],
     primaryKey: ['id'],
@@ -68,7 +79,7 @@ export function grounding(edges = OWN_EDGES) {
       names.flatMap((n) => {
         const d = docs.find((x) => x.name === n);
         return d
-          ? [{ name: n, description: `${n} table`, source: d.source, yaml: dump({ name: n, source: d.source, fields: (d.fields ?? []).map((f) => ({ name: f.name })) }) }]
+          ? [{ name: n, description: `${n} table`, ...nodeSource(d), yaml: dump({ name: n, ...(nodeSource(d).sourceKind ? {} : { source: d.source }), fields: (d.fields ?? []).map((f) => ({ name: f.name })) }) }]
           : [];
       }),
     ),
@@ -259,7 +270,13 @@ export async function answer(input: RunInput) {
     ...at,
     conversationContext: '',
     relevantDatasets: pack.datasets.map((d) => d.name),
-    relevantDatasetDetails: pack.datasets.map((d) => ({ name: d.name, description: d.description, source: d.source, yaml: d.yaml })),
+    relevantDatasetDetails: pack.datasets.map((d) => ({
+      name: d.name,
+      description: d.description,
+      source: d.source,
+      yaml: d.yaml,
+      ...(d.sourceKind ? { sourceKind: d.sourceKind, sourceTables: d.sourceTables ?? [] } : {}),
+    })),
     semanticContext: semanticContextFromPack(pack),
     contextPack: pack,
     ontologyDatasetNames: ['orders', 'customers', 'ops_orders', 'ops_customers'],

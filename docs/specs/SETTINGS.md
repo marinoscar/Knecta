@@ -383,7 +383,7 @@ phases?: Partial<Record<
 
 ```typescript
 phases?: Partial<Record<
-  'describe' | 'relationships' | 'metrics' | 'verifier' | 'repair' | 'domains' | 'suggest',
+  'describe' | 'relationships' | 'metrics' | 'verifier' | 'repair' | 'domains' | 'suggest' | 'queryDraft',
   { model?: string; reasoningLevel?: string; temperature?: number }
 >>
 ```
@@ -391,7 +391,8 @@ phases?: Partial<Record<
 - A phase override wins over the provider-level `model`, `reasoningLevel` and `temperature`; a field left out falls back to the provider-level value. There is no default effort: with none set, the provider default is inherited.
 - The provider is the one of the run; when none is passed the default provider is used (`azure` and `azure_openai` are the same key).
 - Graph nodes map to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `verify_model` to `verifier`, `repair_model` to `repair` (SMQ.9, #317). `metrics` is used by `propose_metrics`, and `domains` by `suggest_domains` (SMQ.19, #482).
-- On Anthropic, extended thinking is off for `relationships`, `domains` and `suggest` (structured output).
+- On Anthropic, extended thinking is off for `relationships`, `domains`, `suggest` and `queryDraft` (structured output).
+- `queryDraft` (QDS.5, #671) is not a graph node: it is the model of `POST /api/semantic-models/:id/dataset-queries/draft`, on the default provider. No default effort. The agent configuration page lists it with the other phases as **Query draft**. See `docs/specs/SEMANTIC-MODELS.md`, "Drafting a dataset query with AI".
 - `POST /api/semantic-models/:id/elements/draft` (SMA.4, #622) uses `describe`, `relationships` or `metrics` by the kind drafted; its creative mode raises the temperature by 0.4, capped at 1 (see `docs/specs/SEMANTIC-MODELS.md`, "AI drafts (SMA.4)").
 - `suggest` (SMS.2, #461) is not a graph node: it is the model of `POST /api/semantic-models/:id/elements/:elementId/suggestions` (synonym and description suggestions, on the default provider) and of the bulk synonym suggestions of SMS.4. Same rules as the other phases (no default effort; the provider-level values when the entry is absent). **Creative** suggestions raise its temperature by 0.4 (the phase or provider temperature, else 0, plus 0.4, capped at 1; `SUGGEST_CREATIVE_TEMPERATURE_BOOST` in `apps/api/src/llm/phase-defaults.ts`); grounded ones use it unchanged. A model that accepts no temperature (OpenAI reasoning models above effort `none`, Anthropic with thinking) is sent none in either mode. See `docs/specs/SEMANTIC-MODELS.md`, "Suggestions (SMS.2)".
 - PATCH replaces `phases` as a whole for the provider it is sent for, as for the Data Agent.
@@ -416,7 +417,7 @@ Every LLM call of a generation run is stored in `llm_traces` (see `docs/specs/SE
 
 ### Semantic model generation (`semanticModel`, SMQ.6, #314)
 
-The optional `semanticModel` block of system settings (`semanticModelSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) tunes the profile, describe and metric steps of generation. Every key has a default, so stored settings without the block keep working; PATCH merges per sub-block. A run reads the block when it starts. Not to be confused with `agentConfigs.semanticModel` (models per phase, above).
+The optional `semanticModel` block of system settings (`semanticModelSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) tunes the profile, describe and metric steps of generation, and datasets from a query. Every key has a default, so stored settings without the block keep working; PATCH merges per sub-block. A run reads the block when it starts. The `queryDatasets` sub-block can be set through the system settings API now; its card at Administration > Semantic models comes with #672. Not to be confused with `agentConfigs.semanticModel` (models per phase, above).
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -433,6 +434,11 @@ The optional `semanticModel` block of system settings (`semanticModelSettingsSch
 | `semanticModel.domains.enabled` | Boolean | `true` | SMQ.19 (#482): `suggest_domains` suggests a business domain per dataset (database schemas first, then one model call in phase `domains`). Off: a run suggests none, the step is recorded as `domains_disabled` and `POST /semantic-models/:id/domains/suggest` answers `skipped`. Domains already stored are kept. Editable at Administration > Semantic models (`/admin/settings/semantic-models`, SMQ.21) |
 | `semanticModel.domains.max` | Integer 2-30 | `12` | Most domains a suggestion may hold; the smallest are dissolved into unassigned above it. Editable at Administration > Semantic models (`/admin/settings/semantic-models`) |
 | `semanticModel.verifier.tokenBudget` | Integer 1000-500000 | `30000` | Estimated prompt tokens, the generation context not counted, above which the reviewer sees one connected group of datasets per call; a group still over budget is skipped (`model_too_large`, outcome `completed_with_warnings`) |
+| `semanticModel.queryDatasets.enabled` | Boolean | `true` | QDS.2 (#668): datasets from a query. Off: no route creates, changes, checks, tests or drafts one (403 `QUERY_DATASETS_DISABLED`), and a remap or field check on one answers the same; stored ones keep working. Gates the test (#669), draft (#671), and create, replace and check (#670) |
+| `semanticModel.queryDatasets.maxQueryLength` | Integer 1000-100000 | `20000` | Most characters of a dataset query; longer is the problem `query_too_long` |
+| `semanticModel.queryDatasets.testRowLimit` | Integer 1-200 | `50` | Rows a test of a query returns (test route: #669) |
+| `semanticModel.queryDatasets.testTimeoutSeconds` | Integer 5-300 | `30` | Time limit of each statement of a test or check of a query (#669) |
+| `semanticModel.queryDatasets.ai.enabled` | Boolean | `true` | Read by the draft route (#671). Off: no AI draft of a query (403 `QUERY_DRAFT_DISABLED`); the test route is not affected. The web hides **Ask AI** for a user who may read system settings; for others the route's answer turns it off |
 
 ```json
 { "semanticModel": { "profiling": { "sampleRows": 2000, "maxSampleValues": 5 }, "describe": { "columnsPerCall": 40 } } }
@@ -526,7 +532,7 @@ The **Deep research** card in Administration (`/admin/settings/deep-research`; D
 | `research.maxDurationSeconds` | `300` | 30-1800 | Wall time; reaching it ends the run with a partial report |
 | `research.maxParallel` | `3` | 1-8 | Independent sub-questions run at once |
 | `research.budgetUsd` | `2` | 0.05-100 | Spend cap per run, priced with `apps/api/src/llm/pricing.ts` |
-| `research.intermediateRowCap` | `10000` | 100-50000 | Rows of a result that feeds another step (the warehouse aggregates first; it bounds what enters API memory). Over it the dependent step is refused with `input_truncated` and never combined (#345). For a semantic model with several connections it applies in **both** Standard and Deep research mode: each query read from one connection to be joined is cut at this cap, and a cut input refuses the answer ([DATA_AGENT.md](DATA_AGENT.md#18-answers-across-connections)) |
+| `research.intermediateRowCap` | `10000` | 100-50000 | Rows of a result that feeds another step (the warehouse aggregates first; it bounds what enters API memory). Over it the dependent step is refused with `input_truncated` and never combined (#345). For a semantic model with several connections it applies in **both** Standard and Deep research mode: each query read from one connection to be joined is cut at this cap, and a cut input refuses the answer ([DATA_AGENT.md](DATA_AGENT.md#18-answers-across-connections)). It is also the most rows one table of a dataset query over several connections may have, for every reader: the query test, checks, proofs, metric dry runs, the profile, the value index, the Ontology Doctor and the Data Agent. Over it nothing is joined and the outcome is `input_too_large`. The discovery service reads it and keeps it 30 seconds ([SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#several-connections-676)) |
 
 PATCH merges the block key by key: `{ "dataAgent": { "research": { "maxConceptToolCalls": 5 } } }` changes that cap and keeps the others. Every cap is read once at the start of a research run (`research/budget.ts`, #348) and recorded at `metadata.research.limits`; `maxConceptToolCalls` also bounds the concept tools of the scope stage (#341). Defaults, as decided in #352: **every switch stays at its current default because its effect on answers is unmeasured** (`guards.metricConformance.repair` `false`, `evidence.inPrompt` `false`; `metricConformance.enabled` and `suggestions.enabled` `true` because neither changes a prompt or the SQL), and the caps are the design values above, not tuned. No paid benchmark has run ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#defaults-decided-in-352)).
 
@@ -579,7 +585,7 @@ The password policy and the lockout read the block through `PasswordSettingsServ
 
 ### Ontology Doctor (`ontologyDoctor`, epic #565)
 
-The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds the switches and limits of the Ontology Doctor, which checks an ontology against its warehouse, semantic model, business ontology and verified queries ([design record](../research/ontology-doctor.md), section 6.11). The quick check-up uses `enabled`, `quick.timeoutSeconds`, `retention.runsPerOntology` and `renameSuggestion.enabled`; the scheduler uses the `schedule` keys ([specification](ONTOLOGY-DOCTOR.md), section 11.1); a full examination uses the `full` keys. An administrator edits the block in Administration > Ontology Doctor (`/admin/settings/ontology-doctor`).
+The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds the switches and limits of the Ontology Doctor, which checks an ontology against its warehouse, semantic model, business ontology and verified queries ([design record](../research/ontology-doctor.md), section 6.11). The quick check-up uses `enabled`, `quick.timeoutSeconds`, `quick.maxQueryDatasets`, `full.concurrency` (for datasets from a query), `retention.runsPerOntology` and `renameSuggestion.enabled`; the scheduler uses the `schedule` keys ([specification](ONTOLOGY-DOCTOR.md), section 11.1); a full examination uses the `full` keys. An administrator edits the block in Administration > Ontology Doctor (`/admin/settings/ontology-doctor`).
 
 | Key | Default | Range | Meaning |
 |-----|---------|-------|---------|
@@ -589,11 +595,12 @@ The optional `ontologyDoctor` block of system settings (`ontologyDoctorSettingsS
 | `schedule.fullWeekday` | `0` | integer 0-6, 0 is Sunday | Day of the weekly full examination |
 | `schedule.fullTimeUtc` | `"02:00"` | `HH:mm` (UTC) | Time of the full examination on that day |
 | `quick.timeoutSeconds` | `120` | integer 30-900 | Time limit of one quick check-up |
+| `quick.maxQueryDatasets` | `50` | integer 1-500 | Most datasets from a query that one check-up runs with zero rows, and that a full examination proves keys for; the rest is reported as not checked (#675) |
 | `full.timeoutSeconds` | `900` | integer 60-7200 | Time limit of one full examination |
 | `full.maxRelationships` | `200` | integer 1-2000 | Most relationships one full examination proves |
 | `full.maxMetrics` | `200` | integer 1-2000 | Most metrics one full examination dry-runs |
 | `full.maxVerifiedQueries` | `200` | integer 1-2000 | Most verified queries one full examination dry-runs |
-| `full.concurrency` | `2` | integer 1-8 | Warehouse checks run at once in a full examination |
+| `full.concurrency` | `2` | integer 1-8 | Warehouse checks run at once in a full examination; also query datasets read at once in any check-up |
 | `full.orphanWarnPercent` | `1` | 0.1-50 (percent) | Share of from-side rows with no match at or above which a relationship is reported |
 | `retention.runsPerOntology` | `200` | integer 10-5000 | Check-ups kept per ontology; the latest completed full examination is always kept |
 | `renameSuggestion.enabled` | `true` | boolean | Suggest the likely new name of a missing column |

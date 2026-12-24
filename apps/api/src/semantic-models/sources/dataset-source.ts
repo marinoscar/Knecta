@@ -6,9 +6,14 @@
  *
  * `source` is `database.schema.table`. A part is bare unless it needs quotes;
  * a quoted part is in double quotes, with each `"` inside doubled. On reading,
- * a part in backticks or brackets is quoted too. A source that names no table
- * (one part, an empty part, an unclosed quote, a query) gives null: the caller
- * says so, nothing is guessed.
+ * a part in backticks or brackets is quoted too.
+ *
+ * A `source` may also be a query (#668, docs/research/datasets-from-a-query.md
+ * section 6.1). `parseDatasetSource` says which: `table`, `query`, or `none`
+ * for what names no table and is no query (one part, an empty part, an
+ * unclosed quote); the caller says so, nothing is guessed. A text is
+ * classified before it is split at dots, so a query is never read as a table.
+ * Whether a query may run is decided by `dataset-query.ts`, never here.
  *
  * With one source, every dataset belongs to it. With several, the Knecta
  * extension value `source_key` says which; without it, the database in
@@ -16,8 +21,12 @@
  */
 import { readKnectaExtension, setKnectaValues } from '../agent/osi/knecta-extensions';
 
-/** The Knecta extension value of a dataset that names its source. */
+/** The Knecta extension value of a table dataset that names its source. */
 export const SOURCE_KEY_VALUE = 'source_key';
+/** The Knecta extension value that marks a query dataset: `"query"`. Absent on a table dataset. */
+export const SOURCE_KIND_VALUE = 'source_kind';
+/** The Knecta extension value of a query dataset: every source its query reads. It has no `source_key`. */
+export const SOURCE_KEYS_VALUE = 'source_keys';
 
 /** A source of the model, as far as it takes to resolve a dataset (`ModelSource` fits). */
 export interface SourceRef {
@@ -38,6 +47,7 @@ export interface TableRef extends SourceScope {
   table: string;
 }
 
+/** A dataset over one table or view. */
 export interface DatasetSource {
   /** Null when it cannot be told which source the dataset belongs to. */
   sourceKey: string | null;
@@ -47,6 +57,19 @@ export interface DatasetSource {
   schema: string;
   table: string;
 }
+
+/** A dataset whose `source` is a query. */
+export interface DatasetQuerySource {
+  /** The sources the query reads; empty when that cannot be told. */
+  sourceKeys: string[];
+  /** Where it runs: on the connection of its one source, or in DuckDB over several. Derived, never stored. */
+  engine: 'connection' | 'duckdb';
+  /** The query: the `source` text as stored. */
+  sql: string;
+}
+
+/** What the `source` of a dataset is. `none`: no table and no query, so not checkable and never guessed. */
+export type ParsedSource = ({ kind: 'table' } & DatasetSource) | ({ kind: 'query' } & DatasetQuerySource) | { kind: 'none' };
 
 /** One name of a `source`, and whether it can only be written in quotes. */
 export interface SourcePart {
@@ -62,7 +85,37 @@ const lc = (s: string | null | undefined): string => (s ?? '').trim().toLowerCas
 // ─── Reading and writing `source` ────────────────────────────────────────────
 
 const CLOSING: Record<string, string> = { '"': '"', '`': '`', '[': ']' };
-const QUERY = /^(\(|(select|with)\s)/i;
+
+/**
+ * The text reads as a query: after comments, spaces and opening parentheses it
+ * starts with the word SELECT or WITH. `with.schema.table` is a name.
+ */
+function startsAsQuery(text: string): boolean {
+  let at = 0;
+  for (;;) {
+    if (/[\s(]/.test(text[at] ?? '')) at += 1;
+    else if (text.startsWith('--', at)) {
+      const end = text.indexOf('\n', at);
+      if (end < 0) return false;
+      at = end + 1;
+    } else if (text.startsWith('/*', at)) {
+      const end = text.indexOf('*/', at + 2);
+      if (end < 0) return false;
+      at = end + 2;
+    } else break;
+  }
+  return /^(select|with)(?![\w$.])/i.test(text.slice(at));
+}
+
+/** Not a name: a query, or a text in parentheses. Tested before a text is split at dots. */
+const notAName = (text: string) => text.startsWith('(') || startsAsQuery(text);
+
+/** The database of the model's sources the text starts with, the longest first. */
+function leadingDatabase(text: string, databases: Iterable<string | null>): string | undefined {
+  return [...databases]
+    .filter((d): d is string => !!d && text.toLowerCase().startsWith(`${d.toLowerCase()}.`))
+    .sort((a, b) => b.length - a.length)[0];
+}
 
 /** Every part of the text, or null when a quote is not closed or a part is empty. */
 function splitParts(text: string): SourcePart[] | null {
@@ -108,11 +161,9 @@ export function sourceParts(source: unknown, databases: Iterable<string | null> 
   if (typeof source !== 'string') return null;
   const text = source.trim();
   if (text === '') return null;
-  const database = [...databases]
-    .filter((d): d is string => !!d && text.toLowerCase().startsWith(`${d.toLowerCase()}.`))
-    .sort((a, b) => b.length - a.length)[0];
+  const database = leadingDatabase(text, databases);
   // `Select Sales.dbo.t` is a table when `Select Sales` is a database of the model
-  if (!database && QUERY.test(text)) return null;
+  if (!database && notAName(text)) return null;
   const parts = splitParts(text);
   if (!parts || parts.length <= 3) return parts;
   if (!database || parts.some((p) => p.quoted)) return null;
@@ -129,7 +180,34 @@ export function sourceNames(source: unknown, databases: Iterable<string | null> 
 
 /** The first name is quoted too when the text would read as a query with it bare. */
 const needsQuotes = (name: string, isFirst: boolean) =>
-  /[."]/.test(name) || /^[`[]/.test(name) || name !== name.trim() || (isFirst && QUERY.test(name));
+  /[."]/.test(name) || /^[`[]/.test(name) || name !== name.trim() || (isFirst && notAName(name));
+
+/** Characters a statement is written with, and no name of a table has outside quotes. */
+const SQL_CHARACTERS = /[;(),'=<>*]|--|\/\*/;
+/** The words a statement that is not a query starts with. */
+const STATEMENT_START =
+  /^(delete|insert|update|merge|upsert|replace|drop|truncate|alter|create|grant|revoke|call|exec|execute|do|copy|set|reset|vacuum|analyze|attach|detach|install|load|export|import|pragma|use|begin|commit|rollback|lock|comment|refresh|explain|show|describe|values|table)\s/i;
+
+/**
+ * Why a `source` a person writes is not stored as the name of a table (#676):
+ * it is neither names separated by dots, nor a query. `DELETE FROM shop.decoy`
+ * split at its dot into two "names", and was stored and reported as valid;
+ * nothing ever ran it, since a name reaches a database in quotes, but a
+ * statement is not a dataset. A name that starts as a statement or holds a
+ * character of SQL is written in quotes (`"update log".items`). Null when the text is a name; the
+ * caller has ruled out a query. Reading a stored source does not use this.
+ */
+export function tableSourceProblem(source: unknown, databases: Iterable<string | null> = []): string | null {
+  if (typeof source !== 'string' || source.trim() === '') return null;
+  const parts = sourceParts(source, databases);
+  if (!parts) return 'the source is neither the name of a table nor a query';
+  const unquoted = parts.filter((p) => !p.quoted).map((p) => p.name);
+  // A name may hold a space (`Sales.Order Lines`); a statement starts with its word and goes on after a space
+  const statement = STATEMENT_START.test(source.trim()) && !parts[0].quoted;
+  return statement || unquoted.some((name) => SQL_CHARACTERS.test(name))
+    ? 'the source is neither the name of a table nor a read-only query; a name that reads as SQL is written in quotes'
+    : null;
+}
 
 /** The `source` of a table. Without a database it names schema and table only. */
 export function formatDatasetSource(ref: { database?: string | null; schema: string; table: string }): string {
@@ -145,6 +223,39 @@ export function formatDatasetSource(ref: { database?: string | null; schema: str
 export function statedSourceKey(dataset: unknown): string | null {
   const value = readKnectaExtension(dataset)[SOURCE_KEY_VALUE];
   return typeof value === 'string' && value.trim() !== '' ? value : null;
+}
+
+/** The `source_keys` a query dataset states; empty when it states none. */
+export function statedSourceKeys(dataset: unknown): string[] {
+  const value = readKnectaExtension(dataset)[SOURCE_KEYS_VALUE];
+  return Array.isArray(value) ? [...new Set(value.filter((k): k is string => typeof k === 'string' && k.trim() !== ''))] : [];
+}
+
+/**
+ * Whether the `source` of a dataset is a query, decided before the text is
+ * split at dots: the extension says `source_kind: "query"`; or the text starts
+ * as a query and is not a `database.schema.table` of a database of the model's
+ * sources.
+ */
+export function isQueryDataset(dataset: unknown, sources: readonly SourceRef[] = []): boolean {
+  if (!isObj(dataset) || typeof dataset.source !== 'string') return false;
+  if (readKnectaExtension(dataset)[SOURCE_KIND_VALUE] === 'query') return true;
+  const text = dataset.source.trim();
+  return startsAsQuery(text) && !(leadingDatabase(text, databasesOf(sources)) && sourceParts(text, databasesOf(sources)));
+}
+
+/**
+ * Reason code of a check that does not read a query dataset yet (#673 teaches
+ * the relationship proof and the metric dry run to): the check is
+ * `inconclusive` and sends nothing to the warehouse.
+ */
+export const QUERY_DATASET_NOT_SUPPORTED_YET = 'QUERY_DATASET_NOT_SUPPORTED_YET';
+
+/** The sources a query dataset reads: those it states, else the one source of the model. */
+function querySourceKeys(dataset: unknown, sources: readonly SourceRef[]): string[] {
+  const stated = statedSourceKeys(dataset);
+  if (stated.length > 0 || sources.length !== 1) return stated;
+  return [sources[0].key];
 }
 
 /**
@@ -170,20 +281,31 @@ export function sourceOfDataset<T extends SourceRef>(dataset: unknown, sources: 
   if (sources.length <= 1) return sources[0] ?? null;
   const key = statedSourceKey(dataset);
   if (key !== null) return sources.find((s) => s.key === key) ?? null;
+  if (isQueryDataset(dataset, sources)) {
+    // A query over one source belongs to it; over several, to none of them alone
+    const keys = statedSourceKeys(dataset);
+    return keys.length === 1 ? (sources.find((s) => s.key === keys[0]) ?? null) : null;
+  }
   return sourceCovering(databaseOfSource(isObj(dataset) ? dataset.source : null, databasesOf(sources)), sources);
 }
 
 const databasesOf = (sources: readonly SourceRef[]) => sources.map((s) => s.databaseName);
 
 /**
- * The source, database, schema and table of a dataset; null when its `source`
- * names no table. Without `sources`, only what the document says is known.
+ * What the `source` of a dataset is: a table with its source, database, schema
+ * and name, a query, or neither. Without `sources`, only what the document
+ * says is known.
  */
-export function parseDatasetSource(dataset: unknown, sources: readonly SourceRef[] = []): DatasetSource | null {
+export function parseDatasetSource(dataset: unknown, sources: readonly SourceRef[] = []): ParsedSource {
+  if (isQueryDataset(dataset, sources)) {
+    const sourceKeys = querySourceKeys(dataset, sources);
+    return { kind: 'query', sourceKeys, engine: sourceKeys.length > 1 ? 'duckdb' : 'connection', sql: (dataset as Obj).source as string };
+  }
   const names = sourceNames(isObj(dataset) ? dataset.source : null, databasesOf(sources));
-  if (!names || names.length < 2) return null;
+  if (!names || names.length < 2) return { kind: 'none' };
   const source = sourceOfDataset(dataset, sources);
   return {
+    kind: 'table',
     sourceKey: source?.key ?? (sources.length === 0 ? statedSourceKey(dataset) : null),
     connectionId: source?.connectionId ?? null,
     database: names.length === 3 ? names[0] : source?.databaseName || null,
@@ -192,10 +314,60 @@ export function parseDatasetSource(dataset: unknown, sources: readonly SourceRef
   };
 }
 
-/** Writes the source key of a dataset (mutates it); null removes it. */
+/** The table of a table dataset; null for a query dataset and for a `source` that names no table. */
+export function datasetTable(dataset: unknown, sources: readonly SourceRef[] = []): DatasetSource | null {
+  const parsed = parseDatasetSource(dataset, sources);
+  if (parsed.kind !== 'table') return null;
+  const { kind: _kind, ...table } = parsed;
+  return table;
+}
+
+/** Whether a read of the model's first source is about this dataset (#647 reads each dataset from its own). */
+export function inFirstSource(dataset: unknown, sources: readonly SourceRef[]): boolean {
+  return sources.length <= 1 || sourceOfDataset(dataset, sources)?.key === sources[0].key;
+}
+
+/**
+ * Writes the source key of a table dataset (mutates it); null removes it. A
+ * query dataset is skipped: it has `source_keys` and no `source_key`
+ * (`setQuerySources`).
+ */
 export function setSourceKey(dataset: object, key: string | null): void {
   if (key === null && statedSourceKey(dataset) === null) return;
+  if (key !== null && isQueryDataset(dataset)) return;
   setKnectaValues(dataset as Obj, { [SOURCE_KEY_VALUE]: key ?? undefined });
+}
+
+/**
+ * Marks a dataset as a query dataset over these sources (mutates it):
+ * `source_kind: "query"`, `source_keys`, and no `source_key`. The query is the
+ * `source` text; it is never copied into the extension.
+ */
+export function setQuerySources(dataset: object, keys: readonly string[]): void {
+  setKnectaValues(dataset as Obj, { [SOURCE_KIND_VALUE]: 'query', [SOURCE_KEYS_VALUE]: [...new Set(keys)], [SOURCE_KEY_VALUE]: undefined });
+}
+
+/**
+ * Makes a dataset a query dataset (mutates it): the query becomes its `source`
+ * as written, and the extension says so (`setQuerySources`).
+ */
+export function setDatasetQuery(dataset: object, sql: string, keys: readonly string[]): void {
+  (dataset as Obj).source = sql;
+  setQuerySources(dataset, keys);
+}
+
+/**
+ * Gives a dataset the query of a stored query dataset, exactly (mutates it):
+ * the same `source` text, the same `source_keys` and the same primary key. A
+ * regeneration describes the fields of a query dataset and never rewrites its
+ * query (#673), so what a run built is pinned to what is stored. Nothing is
+ * written when `stored` is not a query dataset.
+ */
+export function keepDatasetQuery(dataset: object, stored: unknown): void {
+  if (!isObj(stored) || !isQueryDataset(stored)) return;
+  setDatasetQuery(dataset, stored.source as string, statedSourceKeys(stored));
+  if (Array.isArray(stored.primary_key)) (dataset as Obj).primary_key = [...stored.primary_key];
+  else delete (dataset as Obj).primary_key;
 }
 
 // ─── Comparing tables ────────────────────────────────────────────────────────
@@ -243,7 +415,7 @@ export class TableKeys {
     datasets: Iterable<unknown>,
     private readonly sources: readonly SourceRef[] = [],
   ) {
-    const refs = [...datasets].map((d) => parseDatasetSource(d, sources)).filter((r): r is DatasetSource => r !== null);
+    const refs = [...datasets].map((d) => datasetTable(d, sources)).filter((r): r is DatasetSource => r !== null);
     const named = new Set(refs.map((r) => lc(r.sourceKey)).filter(Boolean));
     this.severalSources = sources.length > 1 || named.size > 1;
     this.onlySource = named.size === 1 ? [...named][0] : null;
@@ -287,13 +459,13 @@ export class TableKeys {
 
   /** The key of a dataset; `''` when its `source` names no table. */
   ofDataset(dataset: unknown): string {
-    const ref = parseDatasetSource(dataset, this.sources);
+    const ref = datasetTable(dataset, this.sources);
     return ref ? this.of(ref) : '';
   }
 
   /** What to write on something derived from a dataset so that it finds it again; undefined while `schema.table` does. */
   labelOf(dataset: unknown): SourceScope | undefined {
-    const ref = parseDatasetSource(dataset, this.sources);
+    const ref = datasetTable(dataset, this.sources);
     if (!ref || this.of(ref) === tableKey(ref)) return undefined;
     return { sourceKey: ref.sourceKey, database: ref.database };
   }
@@ -305,16 +477,37 @@ export class TableKeys {
 
 /**
  * Finds what belongs to a dataset (its profile) among items that name their
- * table. An item that cannot be told apart belongs to none.
+ * table. An item that cannot be told apart belongs to none. A query dataset
+ * has no table: its item names the dataset (`queryDataset`, #673).
  */
-export function byDataset<T extends SourceScope & { table: string }>(
+export function byDataset<T extends SourceScope & { table: string; queryDataset?: string }>(
   datasets: Iterable<unknown>,
   items: readonly T[],
   keys = new TableKeys(datasets),
 ): (dataset: unknown) => T | undefined {
   const byKey = new Map(items.map((item) => [keys.ofName(item.table, item), item]));
   byKey.delete('');
-  return (dataset) => byKey.get(keys.ofDataset(dataset));
+  const byName = new Map(items.filter((item) => item.queryDataset).map((item) => [item.queryDataset as string, item]));
+  return (dataset) =>
+    byName.size > 0 && isQueryDataset(dataset) ? byName.get(String((dataset as Obj).name)) : byKey.get(keys.ofDataset(dataset));
+}
+
+/**
+ * Names of the datasets that one catalog read does not cover. Until #647 and
+ * #648 a read is of the first source: a dataset of another source, or of one
+ * that cannot be told, must not be looked up in it, since "not there" would
+ * mean nothing. Nor must one of two datasets with the same `schema.table` in
+ * another database than the one read.
+ */
+export function datasetsNotRead(datasets: readonly unknown[], sources: readonly SourceRef[] = []): Set<string> {
+  const keys = new TableKeys(datasets, sources);
+  const read = sources[0];
+  const isRead = (dataset: unknown): boolean => {
+    if (sources.length === 0 ? keys.severalSources : !inFirstSource(dataset, sources)) return false;
+    const ref = datasetTable(dataset, sources);
+    return !ref || !keys.inSeveralDatabases(ref) || (!!ref.database && lc(ref.database) === lc(read?.databaseName));
+  };
+  return new Set(datasets.filter((d) => isObj(d) && typeof d.name === 'string' && !isRead(d)).map((d) => (d as Obj).name as string));
 }
 
 // ─── Names ───────────────────────────────────────────────────────────────────

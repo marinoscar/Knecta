@@ -22,6 +22,7 @@ import type { Evidence, EvidenceCheckOutcome, SharedEvidence, StepCombineOutcome
 import { VERIFICATION_STATUS_DISPLAY } from './verificationStatus';
 import { JOINED_IN_KNECTA, evidenceSourceKeys, matchText } from './answerSources';
 import { useConnectionName } from './ConnectionNames';
+import { queryDatasetsNote, queryDatasetsOfStatement } from './executedQueries';
 
 /** The evidence of a message: the owner's (`Evidence`) or the share view's (`SharedEvidence`, no ids, timings or names). */
 export type ReceiptEvidence = Evidence | SharedEvidence;
@@ -100,7 +101,7 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
 
 const mono = { fontFamily: 'monospace', fontSize: '0.8125rem', overflowWrap: 'anywhere' } as const;
 
-function SqlBlock({ sql, caption }: { sql: string; caption: string }) {
+function SqlBlock({ sql, caption, note }: { sql: string; caption: string; note?: string | null }) {
   const [copied, setCopied] = useState(false);
   const handleCopy = () => {
     void navigator.clipboard?.writeText(sql);
@@ -129,6 +130,11 @@ function SqlBlock({ sql, caption }: { sql: string; caption: string }) {
           {sql}
         </SyntaxHighlighter>
       </Box>
+      {note && (
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5, overflowWrap: 'anywhere' }} data-testid="query-datasets-note">
+          {note}
+        </Typography>
+      )}
     </Box>
   );
 }
@@ -139,6 +145,8 @@ interface EvidenceReceiptProps {
   title?: string;
   /** How the answer's steps joined several connections in memory (#649). */
   combines?: readonly StepCombineOutcome[];
+  /** The message's executed queries: they say which query datasets a statement reads (#674). */
+  executedQueries?: ReadonlyArray<{ id?: string; sql?: string; queryDatasets?: string[] }> | null;
 }
 
 /**
@@ -146,7 +154,7 @@ interface EvidenceReceiptProps {
  * built in code by the API (`metadata.evidence`, DA4.4). Closed by default;
  * every part with nothing to show is left out. Renders nothing without evidence.
  */
-export function EvidenceReceipt({ evidence, title = 'How this was answered', combines = [] }: EvidenceReceiptProps) {
+export function EvidenceReceipt({ evidence, title = 'How this was answered', combines = [], executedQueries }: EvidenceReceiptProps) {
   const [open, setOpen] = useState(false);
   const connectionName = useConnectionName();
   if (!evidence) return null;
@@ -366,6 +374,7 @@ export function EvidenceReceipt({ evidence, title = 'How this was answered', com
                 key={i}
                 sql={q.sql}
                 caption={`${ranOn(q)}${q.rowCount.toLocaleString()} ${q.rowCount === 1 ? 'row' : 'rows'}${q.truncated ? ' (truncated)' : ''}`}
+                note={queryDatasetsNote(queryDatasetsOfStatement(q, executedQueries))}
               />
             ))}
           </Part>

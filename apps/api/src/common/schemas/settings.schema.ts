@@ -257,6 +257,12 @@ export function resolvePasswordSettings(systemSettings: unknown): PasswordSettin
  * - `domains` (SMQ.19, #482): `suggest_domains` suggests a business domain
  *   per dataset (schemas first, then one model call). Off, a run suggests
  *   none. `max`: the most domains a suggestion may hold.
+ * - `queryDatasets` (QDS.2, #668; docs/research/datasets-from-a-query.md
+ *   section 7): datasets whose `source` is a query. `enabled` off: no route
+ *   creates, changes, tests or drafts one (stored ones keep working).
+ *   `maxQueryLength`: the most characters of a query. `testRowLimit`: rows a
+ *   test returns. `testTimeoutSeconds`: time limit of each statement of a
+ *   test or check. `ai.enabled` off: no AI draft of a query.
  * - `crossSource` (SMC.10, #645): relationships between tables of different
  *   connections, for a model with several. Off, a run looks for none; a
  *   recheck of an existing one still proves it. `sampleKeys`: the most
@@ -294,6 +300,15 @@ export const semanticModelDomainsSettingsSchema = z.object({
   max: z.number().int().min(2).max(30).default(12),
 });
 
+/** QDS.2 (#668): datasets from a query. */
+export const semanticModelQueryDatasetsSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  maxQueryLength: z.number().int().min(1000).max(100000).default(20000),
+  testRowLimit: z.number().int().min(1).max(200).default(50),
+  testTimeoutSeconds: z.number().int().min(5).max(300).default(30),
+  ai: z.object({ enabled: z.boolean().default(true) }).default({}),
+});
+
 /** SMC.10 (#645): relationships between tables of different connections. */
 export const semanticModelCrossSourceSettingsSchema = z.object({
   enabled: z.boolean().default(true),
@@ -308,6 +323,7 @@ export const semanticModelSettingsSchema = z.object({
   metrics: semanticModelMetricsSettingsSchema.default({}),
   verifier: semanticModelVerifierSettingsSchema.default({}),
   domains: semanticModelDomainsSettingsSchema.default({}),
+  queryDatasets: semanticModelQueryDatasetsSettingsSchema.default({}),
   crossSource: semanticModelCrossSourceSettingsSchema.default({}),
 });
 
@@ -334,6 +350,15 @@ export const semanticModelSettingsPatchSchema = z.object({
     .object({
       enabled: z.boolean().optional(),
       max: semanticModelDomainsSettingsSchema.shape.max.removeDefault().optional(),
+    })
+    .optional(),
+  queryDatasets: z
+    .object({
+      enabled: z.boolean().optional(),
+      maxQueryLength: semanticModelQueryDatasetsSettingsSchema.shape.maxQueryLength.removeDefault().optional(),
+      testRowLimit: semanticModelQueryDatasetsSettingsSchema.shape.testRowLimit.removeDefault().optional(),
+      testTimeoutSeconds: semanticModelQueryDatasetsSettingsSchema.shape.testTimeoutSeconds.removeDefault().optional(),
+      ai: z.object({ enabled: z.boolean() }).optional(),
     })
     .optional(),
   crossSource: z
@@ -693,6 +718,8 @@ export function resolveDataAgentSettings(raw: unknown): DataAgentSettings {
  * - `enabled`: the Doctor as a whole.
  * - `schedule`: when the scheduled check-ups run, in UTC: the quick one daily,
  *   the full one on `fullWeekday` (0 = Sunday).
+ * - `quick.maxQueryDatasets`: most query datasets a check-up runs with zero
+ *   rows (#675); the rest is reported as not checked.
  * - `quick` / `full`: time limit of a run; a full run also caps the
  *   relationships, metrics and verified queries it checks, how many checks run
  *   at once, and the share of orphan rows (percent) that raises a warning.
@@ -714,6 +741,7 @@ export const ontologyDoctorSettingsSchema = z.object({
   quick: z
     .object({
       timeoutSeconds: z.number().int().min(30).max(900).default(120),
+      maxQueryDatasets: z.number().int().min(1).max(500).default(50),
     })
     .default({}),
   full: z

@@ -31,6 +31,7 @@ const STEPS: Record<TreatmentAction, { title: string | null; rest: string[] }> =
   revalidate_verified_query: { title: 'Validate the verified query again', rest: ['confirm'] },
   refresh_value_index: { title: 'Refresh the stored values', rest: ['confirm'] },
   grant_read_access: { title: 'Ask for read access', rest: ['confirm'] },
+  change_query_input: { title: 'What to do', rest: ['confirm'] },
   test_connection: { title: 'Test the connection', rest: ['confirm'] },
   open_model_validation: { title: 'Validate the semantic model', rest: ['rebuild', 'confirm'] },
   rerun_checkup: { title: 'Run the check-up again', rest: [] },
@@ -111,6 +112,8 @@ describe('treatmentSteps: per code', () => {
     'metric_dry_run_inconclusive',
     'verified_query_dry_run_failed',
     'verified_query_dry_run_inconclusive',
+    'query_key_not_unique',
+    'query_key_inconclusive',
     'examination_incomplete',
   ];
 

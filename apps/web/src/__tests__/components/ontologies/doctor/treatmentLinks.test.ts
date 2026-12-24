@@ -14,6 +14,8 @@ const FULL: DoctorFindingCode[] = [
   'metric_dry_run_inconclusive',
   'verified_query_dry_run_failed',
   'verified_query_dry_run_inconclusive',
+  'query_key_not_unique',
+  'query_key_inconclusive',
   'examination_incomplete',
 ];
 
@@ -56,6 +58,8 @@ const CASES: Record<TreatmentAction, Case> = {
   revalidate_verified_query: { params: { queryId: 'q-1' }, expected: { kind: 'link', label: 'Open verified query', to: '/ontologies/onto-1?section=verified&query=q-1' }, needs: 'edit ontologies' },
   refresh_value_index: { params: {}, expected: { kind: 'action', label: 'Refresh stored values', action: 'refresh_value_index' }, needs: 'edit ontologies' },
   grant_read_access: { params: { statement: 'GRANT SELECT ON t TO <role>;' }, expected: { kind: 'copy', label: 'Copy the grant statement', text: 'GRANT SELECT ON t TO <role>;' } },
+  // #676: done in the warehouse or in the query editor; without a dataset in its params there is nowhere to send the person
+  change_query_input: { params: { reason: 'input_too_large', table: 'crm.accounts' }, expected: null },
   test_connection: { params: {}, expected: { kind: 'link', label: 'Open connections', to: '/connections' }, needs: 'test connections' },
   open_model_validation: { params: {}, expected: { kind: 'link', label: 'Open the semantic model', to: '/semantic-models/sm-1' }, needs: 'edit semantic models' },
   rerun_checkup: { params: {}, expected: { kind: 'action', label: 'Run check-up', action: 'rerun_checkup' }, needs: 'edit ontologies' },
@@ -77,6 +81,17 @@ describe('treatmentTarget', () => {
       const { button } = treatmentTarget({ action, params: {} }, bare, ctx());
       expect(JSON.stringify(button)).not.toMatch(/undefined|"null"|=null/);
     }
+  });
+
+  it('leads from a query input to change to the dataset that has the query, when the treatment names it (#677)', () => {
+    const option = { action: 'change_query_input' as const, params: { reason: 'input_type_not_supported', dataset: 'customer_support', table: 'dbo.support_tickets', column: 'location' } };
+    expect(treatmentTarget(option, column, ctx())).toEqual({
+      button: { kind: 'link', label: 'Open the dataset', to: '/semantic-models/sm-1/datasets?dataset=customer_support' },
+      missing: null,
+    });
+    expect(treatmentTarget(option, column, ctx({ hasPermission: () => false }))).toEqual({ button: null, missing: 'edit semantic models' });
+    // The dataset of the finding's subject is not the treatment's: no dataset in the params, no button
+    expect(treatmentTarget({ ...option, params: { reason: 'input_too_large' } }, column, ctx()).button).toBeNull();
   });
 
   it('opens the remap dialog from the finding page, with the write permission', () => {
@@ -172,7 +187,10 @@ describe('treatmentTarget: rerun_checkup by the tier that tests the finding', ()
       const f = finding({ code, evidence: { reason } });
       expect(treatmentTarget(rerun, f, ctx())).toEqual({ button: null, missing: null });
       expect(treatmentTarget(rerun, f, ctx({ hasPermission: () => false }))).toEqual({ button: null, missing: null });
-      expect(treatmentTarget(rerun, finding({ code, evidence: { reason: 'timeout' } }), ctx()).button).toMatchObject({ action: 'full_examination' });
+      // With a reason that another run can change, the check-up that tests the code is offered
+      expect(treatmentTarget(rerun, finding({ code, evidence: { reason: 'timeout' } }), ctx()).button).toMatchObject({
+        action: FULL.includes(code) ? 'full_examination' : 'rerun_checkup',
+      });
     },
   );
 

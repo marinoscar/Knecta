@@ -13,7 +13,7 @@
 import { z } from 'zod';
 import type { OSIDataset, OSIRelationship } from '../osi/types';
 import { candidateEnds, type CandidateSource, type RelationshipCandidate } from '../types/relationship-candidate';
-import { TableKeys, parseDatasetSource, type TableRef } from '../../sources/dataset-source';
+import { TableKeys, datasetTable, isQueryDataset, type TableRef } from '../../sources/dataset-source';
 import { extractFKSuffix, matchTableName } from '../utils/naming-heuristics';
 import { knectaValue } from '../osi/knecta-extensions';
 
@@ -79,9 +79,13 @@ export interface NumberedCandidate {
 
 const norm = (s: unknown) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
 
-/** The table of a dataset. A source that names none keeps its text, so a statement on it fails instead of reading another table. */
-export function tableOfDataset(dataset: Pick<OSIDataset, 'source'> | undefined, name = ''): { schema: string; table: string } {
-  return parseDatasetSource(dataset) ?? { schema: '', table: String(dataset?.source ?? name) };
+/**
+ * The table of a dataset. A source that names none keeps its text, so a statement on it fails instead of reading
+ * another table. A query dataset has no table: it goes by its own name, and its query never stands for a table name.
+ */
+export function tableOfDataset(dataset: (Pick<OSIDataset, 'source'> & { name?: string }) | undefined, name = ''): { schema: string; table: string } {
+  if (isQueryDataset(dataset)) return { schema: '', table: name || dataset?.name || '' };
+  return datasetTable(dataset) ?? { schema: '', table: String(dataset?.source ?? name) };
 }
 
 /** Number the candidates that sit between two selected datasets: `c1`, `c2`, ... in input order. */
@@ -201,7 +205,7 @@ export function sanitiseSelection(
   datasets: OSIDataset[],
 ): SanitisedSelection {
   const keys = new TableKeys(datasets);
-  const scopeOf = (d: OSIDataset) => keys.scopeOf(parseDatasetSource(d) ?? {});
+  const scopeOf = (d: OSIDataset) => keys.scopeOf(datasetTable(d) ?? {});
   const used = new Set<string>();
   const byId = new Map(numbered.map((n) => [n.id.toLowerCase(), n]));
   const picked = new Set<string>();

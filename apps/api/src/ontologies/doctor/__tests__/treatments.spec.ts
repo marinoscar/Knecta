@@ -39,6 +39,7 @@ const ORDERS_SOURCE = 'warehouse.sales.orders';
 const relationship = doctorSubject.relationship('orders_to_customers');
 const metric = doctorSubject.metric('Revenue by region');
 const query = doctorSubject.verifiedQuery('q1');
+const QUERY_DATASET = doctorSubject.dataset('orders');
 
 /** A `Record`, so a new code without a case fails typecheck as well as the test below. */
 const CASES: Record<DoctorFindingCode, [RawFinding, Treatment]> = {
@@ -113,6 +114,26 @@ const CASES: Record<DoctorFindingCode, [RawFinding, Treatment]> = {
   metric_dry_run_inconclusive: [finding('metric_dry_run_inconclusive', metric), of('rerun_checkup')],
   verified_query_dry_run_failed: [finding('verified_query_dry_run_failed', query), of('edit_verified_query', { queryId: 'q1' })],
   verified_query_dry_run_inconclusive: [finding('verified_query_dry_run_inconclusive', query), of('rerun_checkup')],
+  // Datasets from a query (#675): the dataset by name
+  query_table_removed: [finding('query_table_removed', QUERY_DATASET, { tables: ['sales.orders'], count: 1 }), of('edit_query', { dataset: 'orders' })],
+  query_dry_run_failed: [finding('query_dry_run_failed', QUERY_DATASET, { reason: 'query_fails' }), of('edit_query', { dataset: 'orders' })],
+  query_dry_run_inconclusive: [finding('query_dry_run_inconclusive', QUERY_DATASET, { reason: 'timeout' }), of('rerun_checkup')],
+  query_not_read_only: [finding('query_not_read_only', QUERY_DATASET, { reason: 'writes_data' }), of('edit_query', { dataset: 'orders' })],
+  query_unreadable: [finding('query_unreadable', QUERY_DATASET, { reason: 'not_parsed' }), of('edit_query', { dataset: 'orders' })],
+  query_column_missing: [
+    finding('query_column_missing', doctorSubject.column('orders', 'amount'), { fields: ['orders.amount'], renameCandidates: ['total'] }),
+    of('remap_field', { dataset: 'orders', field: 'amount', toColumn: 'total' }, [{ action: 'edit_query', params: { dataset: 'orders' } }]),
+  ],
+  query_column_type_changed: [
+    finding('query_column_type_changed', doctorSubject.column('orders', 'amount'), { fields: ['orders.amount'] }),
+    of('edit_model', { dataset: 'orders', field: 'amount' }, [{ action: 'edit_query', params: { dataset: 'orders' } }]),
+  ],
+  query_new_column: [finding('query_new_column', QUERY_DATASET, { count: 1, columns: ['total'] }), of('edit_model', { dataset: 'orders' })],
+  query_key_not_unique: [
+    finding('query_key_not_unique', QUERY_DATASET, { columns: ['order_id'], reason: 'key_not_unique' }),
+    of('choose_key', { dataset: 'orders' }, [{ action: 'edit_query', params: { dataset: 'orders' } }]),
+  ],
+  query_key_inconclusive: [finding('query_key_inconclusive', QUERY_DATASET, { reason: 'timeout' }), of('rerun_checkup')],
   examination_incomplete: [finding('examination_incomplete', doctorSubject.ontology()), of('rerun_checkup')],
 };
 
@@ -260,6 +281,69 @@ describe('table_unreadable with permission_denied', () => {
   it('does not read `columns` as hidden unless the finding is partial', () => {
     const raw = finding('table_unreadable', subject, { reason: 'permission_denied', columns: ['amount'] });
     expect(buildTreatment(raw, contextOf()).params.hiddenColumns).toBeUndefined();
+  });
+});
+
+describe('a table that kept a check over a dataset query from running (#676)', () => {
+  const dataset = doctorSubject.dataset('customers_360');
+  const ABOUT = { sourceKeys: ['sales', 'ops'], tables: ['crm.accounts'], tableSources: ['ops'], sourceKey: 'ops' };
+  const ctx: TreatmentContext = { ...contextOf(), dbTypes: new Map([['sales', 'postgresql'], ['ops', 'snowflake']]) };
+  const QUERY_CODES = ['query_dry_run_inconclusive', 'query_key_inconclusive'] as const;
+  const OTHER_CODES = [
+    ['relationship_proof_inconclusive', relationship],
+    ['metric_dry_run_inconclusive', metric],
+    ['verified_query_dry_run_inconclusive', query],
+  ] as const;
+
+  it.each(QUERY_CODES)('%s: a column that cannot be carried over is left out or cast, by name', (code) => {
+    const raw = finding(code, dataset, { reason: 'input_type_not_supported', ...ABOUT, columns: ['billing_period'] });
+    expect(buildTreatment(raw, ctx)).toEqual(
+      of('change_query_input', { reason: 'input_type_not_supported', dataset: 'customers_360', table: 'crm.accounts', sourceKey: 'ops', column: 'billing_period' }),
+    );
+    // Without the column the table is still named
+    expect(buildTreatment(finding(code, dataset, { reason: 'input_type_not_supported', ...ABOUT }), ctx).params).toEqual({
+      reason: 'input_type_not_supported',
+      dataset: 'customers_360',
+      table: 'crm.accounts',
+      sourceKey: 'ops',
+    });
+  });
+
+  it.each(QUERY_CODES)('%s: a table over the row limit is narrowed, and its columns are not named', (code) => {
+    const raw = finding(code, dataset, { reason: 'input_too_large', ...ABOUT, columns: ['billing_period'] });
+    expect(buildTreatment(raw, ctx)).toEqual(of('change_query_input', { reason: 'input_too_large', dataset: 'customers_360', table: 'crm.accounts', sourceKey: 'ops' }));
+  });
+
+  it.each(QUERY_CODES)('%s: a table the login may not read gets the grant of its own engine', (code) => {
+    const out = buildTreatment(finding(code, dataset, { reason: 'permission_denied', ...ABOUT }), ctx);
+    expect(out).toMatchObject({ action: 'grant_read_access', params: { dataset: 'customers_360', tables: ['crm.accounts'] }, alternatives: [] });
+    expect(out.params.statement).toContain('TO ROLE <role>;');
+  });
+
+  it.each(QUERY_CODES)('%s: a denied permission that names no table still says what to give, never "run it again"', (code) => {
+    expect(buildTreatment(finding(code, dataset, { reason: 'permission_denied' }), ctx)).toEqual(
+      of('change_query_input', { reason: 'permission_denied', dataset: 'customers_360' }),
+    );
+  });
+
+  it.each(OTHER_CODES)('%s: the same treatments when the evidence names the table', (code, subject) => {
+    const typed = buildTreatment(finding(code, subject, { reason: 'input_type_not_supported', ...ABOUT, columns: ['billing_period'] }), ctx);
+    expect(typed).toEqual(of('change_query_input', { reason: 'input_type_not_supported', table: 'crm.accounts', sourceKey: 'ops', column: 'billing_period' }));
+    const large = buildTreatment(finding(code, subject, { reason: 'input_too_large', ...ABOUT, datasets: ['customers_360'] }), ctx);
+    expect(large).toEqual(of('change_query_input', { reason: 'input_too_large', dataset: 'customers_360', table: 'crm.accounts', sourceKey: 'ops' }));
+    expect(buildTreatment(finding(code, subject, { reason: 'permission_denied', ...ABOUT }), ctx).action).toBe('grant_read_access');
+  });
+
+  it.each(OTHER_CODES)('%s: any other reason, and a denied permission that names no table, is examined again', (code, subject) => {
+    for (const reason of ['timeout', 'permission_denied', 'query_failed', 'connection_failed']) {
+      expect(buildTreatment(finding(code, subject, { reason }), ctx)).toEqual(of('rerun_checkup'));
+    }
+  });
+
+  it('keeps the other treatments of a query that was not run', () => {
+    expect(buildTreatment(finding('query_dry_run_inconclusive', dataset, { reason: 'connection_unavailable', ...ABOUT }), ctx)).toEqual(of('test_connection'));
+    expect(buildTreatment(finding('query_dry_run_inconclusive', dataset, { reason: 'source_unresolved' }), ctx)).toEqual(of('edit_query', { dataset: 'customers_360' }));
+    for (const code of QUERY_CODES) expect(buildTreatment(finding(code, dataset, { reason: 'timeout', ...ABOUT }), ctx)).toEqual(of('rerun_checkup'));
   });
 });
 

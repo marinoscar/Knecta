@@ -5,7 +5,8 @@
  * there" says nothing in another. Pure.
  */
 import { definitionOf } from '../../semantic-models/elements/element-document';
-import { parseDatasetSource } from '../../semantic-models/sources/dataset-source';
+import { isCrossSourceQueryDataset } from '../../semantic-models/sources/dataset-relation';
+import { datasetTable } from '../../semantic-models/sources/dataset-source';
 import type { TableReference } from '../../semantic-models/sources/run-selection';
 import { connectionOfDataset, sourceOfPair, type RunSource } from '../../semantic-models/sources/run-sources';
 import type { CatalogModel, CatalogResult } from './catalog-reader.service';
@@ -69,8 +70,11 @@ export function catalogPartsOf(doc: unknown, sources: readonly RunSource[]): Cat
   const found = new Map<string, Omit<CatalogPart, 'scope' | 'notRead'>>();
   const unresolved: string[] = [];
   // One without a table last: it is counted with the source, and needs no read of its own
-  const hasTable = (d: { source?: unknown }) => parseDatasetSource(d, sources) !== null;
+  const hasTable = (d: { source?: unknown }) => datasetTable(d, sources) !== null;
   for (const d of [...datasets.filter(hasTable), ...datasets.filter((x) => !hasTable(x))]) {
+    // #676: a query over several sources is of none of them, by its own statement: no part reads it, and
+    // nothing about it is unresolved. The query dataset reader checks its tables on each source.
+    if (isCrossSourceQueryDataset(d, sources)) continue;
     const at = connectionOfDataset(d, sources);
     if (!at) {
       unresolved.push(d.name);

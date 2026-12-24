@@ -11,7 +11,7 @@ import { columnKind } from '../../discovery/table-profile-sql';
 import { ALL_EMPTY_DESCRIPTION, validateDescribeAnswer, type DescribeOutput } from '../agent/describe/describe-output';
 import { knectaValue, setKnectaValues } from '../agent/osi/knecta-extensions';
 import type { ColumnProfile, TableProfile } from '../agent/profile/table-profile';
-import { parseDatasetSource } from '../sources/dataset-source';
+import { datasetTable, isQueryDataset } from '../sources/dataset-source';
 import { definitionOf } from '../elements/element-document';
 import { storedFormula } from '../elements/metric-recheck';
 import { sourceColumnOf } from '../elements/source-columns';
@@ -29,7 +29,7 @@ export function profileFromFragment(
   opts: { doc: unknown; evidence: StoredEvidence; evidenceName: string | null; facts: FieldFactsOptions; maxFields: number },
 ): TableProfile {
   const { evidenceName } = opts;
-  const at = parseDatasetSource(dataset);
+  const at = datasetTable(dataset);
   const schema = at?.schema ?? '';
   const facts = buildDatasetFacts(dataset, evidenceName ? opts.evidence.dataset.get(evidenceName) : undefined);
   const primaryKey = new Set(facts.primaryKey.map((k) => k.toLowerCase()));
@@ -67,7 +67,8 @@ export function profileFromFragment(
 
   const relationships: unknown[] = definitionOf(opts.doc)?.relationships ?? [];
   return {
-    table: at ? `${at.schema}.${at.table}` : text(dataset.source) || dataset.name,
+    // A query dataset is named by its dataset: its query text never enters a prompt (#673)
+    table: at ? `${at.schema}.${at.table}` : isQueryDataset(dataset) ? dataset.name : text(dataset.source) || dataset.name,
     schema,
     name: dataset.name,
     status: 'partial',

@@ -324,7 +324,8 @@ describeIfDuckDB.each([
       for (const [table, origin] of [...tables, ...tables, ...[...tables].reverse()]) {
         if (origin) expect(await originsOf(service, originSql(table), 'my-lake')).toEqual([origin]);
         // This bucket has no such folder: an error, not the folder of the default bucket
-        else await expect(service.executeQuery('c1', originSql(table), 10, 'my-lake')).rejects.toThrow('memory/temp/orders.parquet');
+        // (S9: the folder listing says so before DuckDB is asked for an address)
+        else await expect(service.executeQuery('c1', originSql(table), 10, 'my-lake')).rejects.toThrow('Table with name orders does not exist');
       }
       expect(pool.stats('c1')).toMatchObject({ idle: 1, keys: 1 });
     });
@@ -374,7 +375,8 @@ describeIfDuckDB.each([
         for (const text of [(data as { error: string }).error, (thrown as Error).message]) expect(text).not.toMatch(/knecta_|lake_/);
         return (data as { error: string }).error;
       };
-      expect(await errorOf('SELECT 1 FROM main.sales.nope')).toContain('main/sales/nope.parquet');
+      // S9: a table the folder does not list is refused by name, before DuckDB is asked for its address
+      expect(await errorOf('SELECT 1 FROM main.sales.nope')).toContain('Table with name nope does not exist');
       const column = await errorOf('SELECT x FROM main.sales.orders WHERE main.sales.orders.nope = 1');
       expect(column).toContain('main.sales.orders');
       const line = column.split('\n').find((l) => l.startsWith('LINE'))!;

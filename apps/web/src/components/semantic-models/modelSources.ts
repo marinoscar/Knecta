@@ -8,6 +8,7 @@
  */
 import type { SemanticModelSource, SourceChoice, TableRequest } from '../../types';
 import { knectaValue, sourceTable } from './review/datasetDocument';
+import { queryDatasetOf, runTableName, type QueryNamed } from './queryEntries';
 import { sourceNames } from './sourceNames';
 
 /** What the API says about where an entry is; only with several sources or databases. */
@@ -57,11 +58,22 @@ export function tableRequest(entry: TableScope, sources: readonly SemanticModelS
   return severalSources(sources) && entry.sourceKey ? { sourceKey: entry.sourceKey, ...split(entry.table) } : entry.table;
 }
 
+/**
+ * How a retry names what failed (#673). A query dataset has no table and no
+ * place in a catalog: it is retried by the name its run gave it,
+ * `(query).<dataset>`, which the API matches against the failed list.
+ */
+export function failedTableRequest(entry: TableScope & QueryNamed, sources: readonly SemanticModelSource[] | undefined): TableRequest {
+  const dataset = queryDatasetOf(entry);
+  return dataset === null ? tableRequest(entry, sources) : entry.table;
+}
+
 export const requestId = (request: TableRequest): string => (typeof request === 'string' ? request : JSON.stringify(request));
 
 /** "public.returns", or "public.returns (Operations Postgres)" for a table that names its source. */
 export function requestLabel(request: TableRequest, sources: readonly SemanticModelSource[] | undefined): string {
-  if (typeof request === 'string') return request;
+  // A query dataset is named by its dataset, never by the name a run gives it
+  if (typeof request === 'string') return runTableName(request);
   const own = 'sourceKey' in request ? sources?.find((s) => s.key === request.sourceKey) : sources?.find((s) => s.connectionId === request.connectionId && !s.databaseName);
   const label = own && sources ? sourceLabel(own, sources) : 'sourceKey' in request ? request.sourceKey : null;
   const where = 'database' in request ? [label, request.database].filter(Boolean).join(' · ') : label;
@@ -94,15 +106,42 @@ export function placeOfDataset(dataset: unknown, sources: readonly SemanticModel
   if (sources.length === 1) return at(sources[0]);
   const key = knectaValue(dataset, 'source_key');
   if (typeof key === 'string' && key.trim() !== '') return at(sources.find((s) => s.key === key));
+  // #672: a query over one source belongs to it; over several, to none of them alone
+  if (knectaValue(dataset, 'source_kind') === 'query') {
+    const keys = knectaValue(dataset, 'source_keys');
+    return Array.isArray(keys) && keys.length === 1 ? at(sources.find((s) => s.key === keys[0])) : null;
+  }
   if (!named) return null;
   const exact = sources.filter((s) => s.databaseName !== null && lc(s.databaseName) === lc(named));
   const matches = exact.length > 0 ? exact : sources.filter((s) => !s.databaseName);
   return matches.length === 1 ? at(matches[0]) : null;
 }
 
-/** The connection of a dataset in words for a model with several; null with one. */
+/**
+ * #676: the sources of a dataset whose query reads two or more connections,
+ * in the order the dataset states them. Empty for every other dataset; a key
+ * the model no longer has is left out.
+ */
+export function sourcesOfCrossQuery(dataset: unknown, sources: readonly SemanticModelSource[] | undefined): SemanticModelSource[] {
+  if (!severalSources(sources) || knectaValue(dataset, 'source_kind') !== 'query') return [];
+  const keys = knectaValue(dataset, 'source_keys');
+  if (!Array.isArray(keys) || keys.length < 2) return [];
+  return keys.flatMap((key) => sources.find((s) => s.key === key) ?? []);
+}
+
+/** The keys of the sources a dataset is on: one for a table or a query on one connection, several for a query over several; empty when not known. */
+export function sourceKeysOfDataset(dataset: unknown, sources: readonly SemanticModelSource[] | undefined): string[] {
+  const cross = sourcesOfCrossQuery(dataset, sources);
+  if (cross.length > 0) return cross.map((s) => s.key);
+  const place = placeOfDataset(dataset, sources);
+  return place ? [place.source.key] : [];
+}
+
+/** The connection of a dataset in words for a model with several; null with one. A query over several connections names each: "Warehouse + Operations". */
 export function datasetSourceLabel(dataset: unknown, sources: readonly SemanticModelSource[] | undefined): string | null {
   if (!severalSources(sources) || !dataset) return null;
+  const cross = sourcesOfCrossQuery(dataset, sources);
+  if (cross.length > 0) return cross.map((s) => sourceLabel(s, sources)).join(' + ');
   const place = placeOfDataset(dataset, sources);
   return place ? sourceLabel(place.source, sources) : 'Not known';
 }

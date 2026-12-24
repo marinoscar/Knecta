@@ -10,6 +10,8 @@ interface HowIReadQuestionProps {
   evidence?: ReceiptEvidence | null;
   /** How the answer's steps joined several connections in memory (#649). */
   combines?: readonly StepCombineOutcome[];
+  /** The message's executed queries: they say which query datasets a statement of the details reads (#674). */
+  executedQueries?: ReadonlyArray<{ id?: string; sql?: string; queryDatasets?: string[] }> | null;
 }
 
 const FILTER_ORIGIN: Record<string, string> = {
@@ -149,7 +151,7 @@ export function readingRows(evidence: ReceiptEvidence, connections: readonly str
  * never from the answer text. Open from `sm`, collapsed on a phone. The full
  * receipt stays behind "Details". Renders nothing without evidence.
  */
-export function HowIReadQuestion({ evidence, combines }: HowIReadQuestionProps) {
+export function HowIReadQuestion({ evidence, combines, executedQueries }: HowIReadQuestionProps) {
   const theme = useTheme();
   const isPhone = useMediaQuery(theme.breakpoints.down('sm'), { noSsr: true });
   const [open, setOpen] = useState(!isPhone);
@@ -205,7 +207,7 @@ export function HowIReadQuestion({ evidence, combines }: HowIReadQuestionProps) 
             ))}
           </Box>
         )}
-        <EvidenceReceipt evidence={evidence} title="Details" combines={combines} />
+        <EvidenceReceipt evidence={evidence} title="Details" combines={combines} executedQueries={executedQueries} />
       </AccordionDetails>
     </Accordion>
   );
