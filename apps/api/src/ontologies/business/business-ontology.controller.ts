@@ -21,7 +21,7 @@ import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { BusinessOntologyService, parseIfMatch } from './business-ontology.service';
-import { BusinessOntologyReadService, fileStem, serializeDocument } from './business-ontology-read.service';
+import { BusinessOntologyReadService, businessExportFileName, fileStem, serializeDocument } from './business-ontology-read.service';
 import { BusinessSeedService } from './business-seed.service';
 import { BusinessSlicesService } from './business-slices.service';
 import { ConceptAttributesQueryDto, HierarchyQueryDto, ListConceptsQueryDto, NeighbourhoodQueryDto } from './dto/business-slices.dto';
@@ -244,7 +244,7 @@ export class BusinessOntologyController {
   @ApiOperation({
     summary: 'Export the ontology or mapping document (ontologies:read)',
     description:
-      'part=ontology (default) or mapping; format=yaml (default) or json. Ossie draft 0.3.0.dev0, sent as an attachment named <ontology>.ontology.yaml or <ontology>.mapping.yaml.',
+      'part=ontology (default) or mapping; format=yaml (default) or json. Ossie draft 0.3.0.dev0, sent as an attachment named <ontology>.ontology.yaml or <ontology>.mapping.yaml. The mapping names the two documents it reads, each with a relative iri: the ontology export and the 0.3 export of the semantic model (GET /api/semantic-models/{id}/export with spec=0.3), in the same format. Save the three files in one folder under the names the downloads give.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiProduces('application/yaml', 'application/json')
@@ -257,12 +257,12 @@ export class BusinessOntologyController {
   ) {
     const format = query.format ?? 'yaml';
     const part = query.part ?? 'ontology';
-    const doc = part === 'mapping' ? await this.reader.exportMapping(id) : await this.reader.exportOntology(id);
+    const doc = part === 'mapping' ? await this.reader.exportMapping(id, format) : await this.reader.exportOntology(id);
     const name = part === 'mapping' ? (doc as { ontology_ref: { name: string } }).ontology_ref.name : (doc as { name: string }).name;
     const out = serializeDocument(doc, format);
     res
       .header('Content-Type', out.contentType)
-      .header('Content-Disposition', `attachment; filename="${fileStem(name)}.${part}.${out.extension}"`)
+      .header('Content-Disposition', `attachment; filename="${businessExportFileName(name, part, format)}"`)
       .send(out.body);
   }
 

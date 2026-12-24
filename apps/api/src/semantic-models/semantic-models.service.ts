@@ -18,6 +18,7 @@ import { CreateRunDto } from './dto/create-run.dto';
 import { validateAndFixModel } from './agent/validation/structural-validator';
 import { buildErrorRunReport, mergeRunReport, summarizeStoredReport } from './agent/report/run-report';
 import { announceModelChange } from './semantic-model-events';
+import { semanticModelExportFileName } from './export-file-name';
 import { computeModelStats } from './utils/compute-model-stats';
 import { toYaml } from './agent/osi/yaml-serializer';
 import { syncElements } from './elements/element-sync';
@@ -97,12 +98,6 @@ export interface SemanticModelExport {
    * in DuckDB: no other reader of the document can run it.
    */
   crossSourceQueryDatasets: string[];
-}
-
-/** A safe file name stem: letters, digits, dot, dash and underscore. */
-function exportFileStem(name: string): string {
-  const stem = name.trim().replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._]+|_+$/g, '');
-  return stem.length > 0 ? stem.slice(0, 120) : 'semantic_model';
 }
 
 @Injectable()
@@ -523,7 +518,6 @@ export class SemanticModelsService {
 
     const json = query.format === 'json';
     const body = json ? `${JSON.stringify(document, null, 2)}\n` : toYaml(document as any);
-    const suffix = query.spec === '0.3' ? '.ossie-0.3' : '';
     if (userId) {
       await this.createAuditEvent(userId, 'semantic_model.exported', 'semantic_model', id, {
         semanticModelId: id,
@@ -544,7 +538,7 @@ export class SemanticModelsService {
       name: model.name,
       body,
       contentType: json ? 'application/json; charset=utf-8' : 'application/yaml; charset=utf-8',
-      fileName: `${exportFileStem(model.name)}${suffix}.${json ? 'json' : 'yaml'}`,
+      fileName: semanticModelExportFileName(model.name, query.spec, query.format),
       specVersion,
       developmentVersion,
       schemaValid,

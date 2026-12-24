@@ -3,6 +3,8 @@ import type { OntologyBusinessModel, Prisma } from '@prisma/client';
 import { dump } from 'js-yaml';
 import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
 import { PrismaService } from '../../prisma/prisma.service';
+import { definitionOf } from '../../semantic-models/elements/element-document';
+import { semanticModelExportFileName } from '../../semantic-models/export-file-name';
 import {
   BUILT_IN_ENTITY_ROOT,
   OSSIE_SPEC_VERSION,
@@ -555,9 +557,23 @@ export class BusinessOntologyReadService {
     return (await this.loadLayer(ontologyId)).document;
   }
 
-  /** The whole Ossie mapping document (concept mappings in concept order). */
-  async exportMapping(ontologyId: string): Promise<MappingDocument> {
-    return mappingDocumentOf(await this.loadLayer(ontologyId));
+  /**
+   * The whole Ossie mapping document (concept mappings in concept order). Its
+   * references carry, at export only, the `iri` of the file Knecta's own
+   * downloads give the ontology and the 0.3 export of the semantic model in
+   * the same format. `semantic_model_ref.name` is the name inside that export,
+   * which can differ from the model's name in Knecta; without a stored model
+   * the reference is the name alone.
+   */
+  async exportMapping(ontologyId: string, format: ExportFormat = 'yaml'): Promise<MappingDocument> {
+    const layer = await this.loadLayer(ontologyId, { withSemanticModel: true });
+    const doc = mappingDocumentOf(layer);
+    doc.ontology_ref.iri = `./${businessExportFileName(layer.document.name, 'ontology', format)}`;
+    const name = definitionOf(layer.ontology.semanticModel)?.name;
+    if (layer.ontology.semanticModelName !== null && typeof name === 'string' && name.length > 0) {
+      doc.semantic_model_ref = { name, iri: `./${semanticModelExportFileName(layer.ontology.semanticModelName, '0.3', format)}` };
+    }
+    return doc;
   }
 
   /** The layer version alone (one indexed read); 0 before the first write. */
@@ -601,6 +617,11 @@ export function mappingDocumentOf(layer: Pick<BusinessLayer, 'document' | 'ontol
 export function fileStem(name: string): string {
   const stem = name.trim().replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._]+|_+$/g, '');
   return stem.length > 0 ? stem.slice(0, 120) : 'ontology';
+}
+
+/** The file name of a business export; the download and the `ontology_ref` of an exported mapping both use it. */
+export function businessExportFileName(ontologyName: string, part: 'ontology' | 'mapping', format: ExportFormat): string {
+  return `${fileStem(ontologyName)}.${part}.${format}`;
 }
 
 /** Serialise a document as YAML or JSON, with the content type. */
