@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
 import { render } from '../utils/test-utils';
 import { mockViewportWidth } from '../utils/viewport';
 import OntologiesPage from '../../pages/OntologiesPage';
-import { failedBuild, ontologyBuild, partialBuild } from '../helpers/ontologyBuild';
+import { completedWithoutSearch, failedBuild, ontologyBuild, partialBuild } from '../helpers/ontologyBuild';
 import { ONTOLOGY_BUILD_POLL_MS } from '../../hooks/useOntologyBuildPolling';
 
 // Mock usePermissions to control permissions
@@ -664,7 +664,30 @@ describe('OntologiesPage', () => {
       expect(screen.getByText('Step 2 of 5 · Make data searchable')).toBeInTheDocument();
       expect(screen.getByText('When ready')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'View Upstream operations' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Delete Upstream operations' })).toBeInTheDocument();
+    });
+
+    it.each([
+      ['a first build', creating],
+      ['a rebuild', row({ build: ontologyBuild({ kind: 'rebuild' }) })],
+      ['a build with no record', row({ status: 'creating', nodeCount: 0, build: null })],
+    ])('does not delete during %s, and says why', async (_name, item) => {
+      server.use(http.get('*/api/ontologies', () => list(item)));
+      render(<OntologiesPage />);
+      const button = await screen.findByRole('button', { name: 'Delete Upstream operations' });
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      act(() => button.focus());
+      await advance(1_000);
+      expect(button).toHaveAccessibleDescription('You can delete it when the build ends');
+      fireEvent.click(button);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('stays Ready, with nothing more in the row, when search by meaning was skipped', async () => {
+      server.use(http.get('*/api/ontologies', () => list(row({ build: completedWithoutSearch() }))));
+      render(<OntologiesPage />);
+      expect(await screen.findByText('Ready')).toBeInTheDocument();
+      expect(screen.queryByText(/without search/)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Delete Upstream operations' })).not.toHaveAttribute('aria-disabled');
     });
 
     it.each([

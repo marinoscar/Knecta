@@ -30,7 +30,7 @@ import { useOntologies } from '../hooks/useOntologies';
 import { useOntologyBuildPolling } from '../hooks/useOntologyBuildPolling';
 import { usePermissions } from '../hooks/usePermissions';
 import { OntologyBuildStatus } from '../components/ontologies/build/OntologyBuildStatus';
-import { formatCount, isBuildRunning, isOntologyBuilding, listLine } from '../components/ontologies/build/buildText';
+import { deleteBlockedReason, formatCount, isBuildRunning, isOntologyBuilding, listLine } from '../components/ontologies/build/buildText';
 import { BenchmarkSuiteChip } from '../components/ontologies/BenchmarkSuiteChip';
 import { CreateOntologyDialog } from '../components/ontologies/CreateOntologyDialog';
 import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/ontologies/OntologyAvailabilitySwitch';
@@ -55,8 +55,8 @@ const formatDate = (dateString: string) => new Date(dateString).toLocaleString()
 const firstBuild = (o: Ontology) => isBuildRunning(o.build) && o.build.kind === 'create';
 /** The build has more to show than the status chip. */
 const hasBuildLine = (o: Ontology) => Boolean(o.build && listLine(o.build));
-/** The recorded build left no graph to count. */
-const noGraphYet = (o: Ontology) => Boolean(o.build) && o.status !== 'ready' && o.nodeCount === 0;
+/** Not built yet, or its build failed: no graph to count. */
+const noGraphYet = (o: Ontology) => o.status !== 'ready';
 const countOf = (o: Ontology, count: number) => (noGraphYet(o) ? '–' : formatCount(count));
 
 /** A cell that wraps between words, so the build progress fits beside the other columns. */
@@ -170,27 +170,33 @@ export default function OntologiesPage() {
     />
   );
 
-  const rowActions = (ontology: Ontology) => (
-    <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end', '& .MuiIconButton-root': { minWidth: { xs: 44, md: 0 }, minHeight: { xs: 44, md: 0 } } }}>
-      <Tooltip title="View details">
-        <IconButton size="small" aria-label={`View ${ontology.name}`} onClick={() => handleView(ontology.id)}>
-          <VisibilityIcon />
-        </IconButton>
-      </Tooltip>
-      {canDelete && (
-        <Tooltip title="Delete ontology">
-          <IconButton
-            size="small"
-            color="error"
-            aria-label={`Delete ${ontology.name}`}
-            onClick={() => void handleDeleteClick(ontology)}
-          >
-            <DeleteIcon />
+  const rowActions = (ontology: Ontology) => {
+    const blocked = deleteBlockedReason(ontology);
+    return (
+      <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end', '& .MuiIconButton-root': { minWidth: { xs: 44, md: 0 }, minHeight: { xs: 44, md: 0 } } }}>
+        <Tooltip title="View details">
+          <IconButton size="small" aria-label={`View ${ontology.name}`} onClick={() => handleView(ontology.id)}>
+            <VisibilityIcon />
           </IconButton>
         </Tooltip>
-      )}
-    </Box>
-  );
+        {canDelete && (
+          // Kept focusable while blocked, so the keyboard and a screen reader reach the reason.
+          <Tooltip title={blocked ?? 'Delete ontology'} describeChild>
+            <IconButton
+              size="small"
+              color={blocked ? 'default' : 'error'}
+              aria-label={`Delete ${ontology.name}`}
+              aria-disabled={blocked ? true : undefined}
+              onClick={blocked ? undefined : () => void handleDeleteClick(ontology)}
+              sx={blocked ? { color: 'action.disabled', cursor: 'default' } : undefined}
+            >
+              <DeleteIcon />
+            </IconButton>
+          </Tooltip>
+        )}
+      </Box>
+    );
+  };
 
   const columns: Column<Ontology>[] = [
     {

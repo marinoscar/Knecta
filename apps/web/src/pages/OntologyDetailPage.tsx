@@ -13,7 +13,7 @@ import {
   Typography,
   useTheme,
 } from '@mui/material';
-import { Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, UploadFileOutlined as ImportIcon } from '@mui/icons-material';
+import { AccountTree as AccountTreeIcon, Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, UploadFileOutlined as ImportIcon } from '@mui/icons-material';
 import { getOntology, getOntologyGraph, exportOntologyRdf, deleteOntology, rebuildOntology } from '../services/api';
 import type { Ontology, OntologyGraph, GraphNode } from '../types';
 import { NodeInspector } from '../components/ontologies/NodeInspector';
@@ -22,7 +22,7 @@ import { AnswerFeedbackReviewPanel } from '../components/ontologies/AnswerFeedba
 import { ValueIndexStatus } from '../components/ontologies/ValueIndexStatus';
 import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/ontologies/OntologyAvailabilitySwitch';
 import { OntologyBuildCard } from '../components/ontologies/build/OntologyBuildCard';
-import { isBuildRunning, isOntologyBuilding, ontologyDisplayStatus } from '../components/ontologies/build/buildText';
+import { NO_GRAPH, deleteBlockedReason, isBuildRunning, isOntologyBuilding, ontologyDisplayStatus, skippedSearchText } from '../components/ontologies/build/buildText';
 import { usePermissions } from '../hooks/usePermissions';
 import { useOntologyBuildPolling } from '../hooks/useOntologyBuildPolling';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
@@ -38,7 +38,7 @@ const GlossaryPanel = lazy(() => import('../components/ontologies/business/Gloss
 /** Page sections; the URL's `?section=` (the Graph tab when absent). */
 type Section = 'graph' | 'glossary' | 'verified' | 'review' | 'doctor';
 const SECTIONS: Section[] = ['graph', 'glossary', 'verified', 'review', 'doctor'];
-import { APP_BAR_HEIGHT, CardSkeleton, ErrorBanner, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
+import { APP_BAR_HEIGHT, CardSkeleton, EmptyState, ErrorBanner, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
 
 /** The smallest graph canvas worth drawing; below it the page scrolls instead of squashing the graph. */
 const GRAPH_MIN_HEIGHT = 360;
@@ -321,6 +321,8 @@ export default function OntologyDetailPage() {
   /** Its first build is running: no graph to count or to offer yet. */
   const firstBuild = buildRunning && build.kind === 'create';
 
+  const skippedSearch = ontology.status === 'ready' ? skippedSearchText(build) : null;
+
   const actions: PageAction[] = [
     {
       key: 'export',
@@ -351,7 +353,7 @@ export default function OntologyDetailPage() {
       Icon: DeleteIcon,
       color: 'error',
       onClick: () => void handleDelete(),
-      disabled: deleting || isOntologyBuilding(ontology),
+      disabled: deleting || deleteBlockedReason(ontology) !== null,
       hidden: !canDelete,
     },
   ];
@@ -363,8 +365,8 @@ export default function OntologyDetailPage() {
       <PageHeader back={BACK} title={ontology.name} subtitle={ontology.description ?? undefined} actions={actions}>
         <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
           <StatusChip status={ontologyDisplayStatus(ontology)} size="medium" />
-          {!firstBuild && <Chip label={`Nodes: ${ontology.nodeCount}`} variant="outlined" />}
-          {!firstBuild && <Chip label={`Relationships: ${ontology.relationshipCount}`} variant="outlined" />}
+          {ontology.status === 'ready' && <Chip label={`Nodes: ${ontology.nodeCount}`} variant="outlined" />}
+          {ontology.status === 'ready' && <Chip label={`Relationships: ${ontology.relationshipCount}`} variant="outlined" />}
           <Chip label={`Model: ${ontology.semanticModel?.name || 'Unknown'}`} variant="outlined" sx={{ maxWidth: '100%' }} />
           {ontology.status === 'ready' && (
             <ValueIndexStatus
@@ -397,6 +399,12 @@ export default function OntologyDetailPage() {
       {ontology.status === 'failed' && ontology.errorMessage && build?.status !== 'failed' && <ErrorBanner error={ontology.errorMessage} />}
 
       {build && build.status !== 'completed' && <OntologyBuildCard build={build} opensWhenDone={ontology.status === 'creating'} />}
+
+      {skippedSearch && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          {skippedSearch}
+        </Alert>
+      )}
 
       {ontology.status === 'creating' && !buildRunning && (
         <Alert severity="info" sx={{ mb: 2 }}>
@@ -484,6 +492,8 @@ export default function OntologyDetailPage() {
           onNotify={(message, severity) => setSnackbar({ open: true, message, severity })}
         />
       )}
+
+      {tab === 'graph' && ontology.status === 'failed' && <EmptyState Icon={AccountTreeIcon} {...NO_GRAPH} />}
 
       {tab === 'graph' && ontology.status === 'ready' && (
         <>

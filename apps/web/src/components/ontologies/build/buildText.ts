@@ -103,6 +103,20 @@ export function ontologyDisplayStatus(ontology: Pick<Ontology, 'status' | 'build
   return status === 'ready' && build?.status === 'partial' ? 'partial' : status;
 }
 
+/** Why an ontology cannot be deleted now; null when it can. */
+export const deleteBlockedReason = (ontology: Pick<Ontology, 'status' | 'build'>): string | null =>
+  isOntologyBuilding(ontology) ? 'You can delete it when the build ends' : null;
+
+/** A build that ended well but skipped search by meaning: nothing is broken, and nothing is hidden. */
+export function skippedSearchText(build: OntologyBuild | null | undefined): string | null {
+  const skipped = build?.status === 'completed' && build.steps.some((s) => s.state === 'skipped' && s.errorCode === 'no_embedding_provider');
+  return skipped
+    ? 'Ready without search by meaning: no embedding provider is set up. Questions and searches match words only. Ask your administrator to add one, then rebuild.'
+    : null;
+}
+
+export const NO_GRAPH = { title: 'No graph was built', body: 'The message above says why and what to do next.' };
+
 const failedSteps = (build: OntologyBuild) => build.steps.filter((s) => s.state === 'failed');
 
 /** The number of the step the build is at, or stopped at; counted from 1. */

@@ -38,3 +38,12 @@ export const failedBuild = (errorCode = 'graph_out_of_memory') =>
     status: 'failed', percent: 6, stepIndex: 1, finishedAt: '2026-12-23T10:05:00Z',
     steps: { load_graph: { state: 'failed', done: 16_000, total: 42_001, errorCode }, embed_graph: { state: 'waiting', done: 0, total: 0 } },
   });
+
+/** Ended well, but steps 2 and 5 were skipped: no embedding provider is set up. */
+export const completedWithoutSearch = () => {
+  const skipped = { state: 'skipped', done: 0, total: 0, errorCode: 'no_embedding_provider' } as const;
+  return ontologyBuild({
+    status: 'completed', percent: 100, stepIndex: 5, finishedAt: '2026-12-23T10:05:00Z',
+    steps: { embed_graph: skipped, seed_concepts: DONE, project_concepts: DONE, embed_concepts: skipped },
+  });
+};

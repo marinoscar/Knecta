@@ -4,7 +4,7 @@ import { BrowserRouter, MemoryRouter } from 'react-router-dom';
 import OntologyDetailPage from '../OntologyDetailPage';
 import { ONTOLOGY_BUILD_POLL_MS } from '../../hooks/useOntologyBuildPolling';
 import { ConfirmProvider } from '../../ui';
-import { failedBuild, ontologyBuild, partialBuild } from '../../__tests__/helpers/ontologyBuild';
+import { completedWithoutSearch, failedBuild, ontologyBuild, partialBuild } from '../../__tests__/helpers/ontologyBuild';
 import { getOntology, getOntologyGraph, exportOntologyRdf, deleteOntology } from '../../services/api';
 import type { Ontology, OntologyGraph } from '../../types';
 import { getBusinessModel, getMostConnectedConcept, getNeighbourhood, listConcepts } from '../../services/businessOntology';
@@ -730,6 +730,24 @@ describe('OntologyDetailPage - RDF Export', () => {
 
       await advance(ONTOLOGY_BUILD_POLL_MS * 2);
       expect(getOntology).toHaveBeenCalledTimes(1);
+    });
+
+    it('says in the Graph tab of a failed build that there is no graph, and counts nothing', async () => {
+      vi.mocked(getOntology).mockResolvedValue({ ...mockFailedOntology, build: failedBuild() });
+      renderPage();
+      expect(await screen.findByText('No graph was built')).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: 'Glossary' })).toBeInTheDocument();
+      expect(screen.queryByText(/^(Nodes|Relationships):/)).not.toBeInTheDocument();
+    });
+
+    it('says in one line that a ready ontology has no search by meaning, without the card', async () => {
+      vi.mocked(getOntology).mockResolvedValue({ ...mockReadyOntology, build: completedWithoutSearch() });
+      vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+      renderPage();
+      expect(await screen.findByText(/^Ready without search by meaning: no embedding provider is set up/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
+      expect(card()).not.toBeInTheDocument();
+      expect(screen.getByText('Ready', { selector: '.MuiChip-label' })).toBeInTheDocument();
     });
 
     it('follows a rebuild of a ready ontology without loading the graph on every poll', async () => {

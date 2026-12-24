@@ -145,7 +145,7 @@ function BuildStep({ step, build, last }: { step: OntologyBuildStep; build: Onto
         {!last && <Box sx={{ flex: 1, width: 2, minHeight: 12, bgcolor: state === 'done' ? 'success.main' : 'divider' }} />}
       </Box>
       <Box sx={{ flex: 1, minWidth: 0, pt: '3px', pb: last ? 0 : 2.25 }}>
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', columnGap: { xs: 1, sm: 2 }, justifyContent: 'space-between', alignItems: 'baseline' }}>
+        <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, columnGap: 2, justifyContent: 'space-between', alignItems: { xs: 'flex-start', sm: 'baseline' } }}>
           <Typography
             component="span"
             color={state === 'waiting' || state === 'skipped' ? 'text.secondary' : 'text.primary'}
