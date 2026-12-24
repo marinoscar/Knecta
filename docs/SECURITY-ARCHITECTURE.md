@@ -1595,7 +1595,7 @@ Limits are per user per minute, held in the API process, and answer 429 `RATE_LI
 
 - **Exact-value rules** across connections apply to PostgreSQL inputs; other engines are read as before.
 - **Error positions** on a PostgreSQL database with `SQL_ASCII` encoding can be off after non-ASCII text.
-- **CI coverage.** Of the opt-in PostgreSQL specs named `test/dataset-query*.pg*`, CI runs `dataset-query-e2e.pg` only. Run the others by hand ([TESTING.md](TESTING.md)).
+- **CI coverage.** CI runs the opt-in PostgreSQL specs named `test/dataset-query*.pg*`: `dataset-query-e2e.pg` in the job **Benchmarks End to End (fake model)**, the others in the job **Dataset Query Integration** (`dataset-query-integration` in `.github/workflows/ci.yml`; [TESTING.md](TESTING.md#datasets-from-a-query-end-to-end-677)).
 - Snowflake and real file connections have not been exercised.
 
 ### Verified queries

@@ -924,4 +924,4 @@ Known limits and follow-up issues:
 - Error positions on a PostgreSQL database with `SQL_ASCII` encoding can be off after non-ASCII text.
 - A metric that mixes a dataset over several connections with a dataset of one connection is not run.
 - Snowflake and real file connections have not been exercised.
-- Of the opt-in PostgreSQL specs named `test/dataset-query*.pg*`, CI runs `dataset-query-e2e.pg` only ([TESTING.md](../TESTING.md)).
+- Of the opt-in PostgreSQL specs named `test/dataset-query*.pg*`, CI runs `dataset-query-e2e.pg` only ([TESTING.md](../TESTING.md)). Correction (2026-12-24): CI runs the others too, in the job **Dataset Query Integration** ([TESTING.md, "Datasets From a Query, End to End"](../TESTING.md#datasets-from-a-query-end-to-end-677)).
