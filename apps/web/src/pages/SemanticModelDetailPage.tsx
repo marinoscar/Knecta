@@ -43,7 +43,7 @@ import {
 import * as jsYaml from 'js-yaml';
 import { getSemanticModel, exportSemanticModelYaml, deleteSemanticModel } from '../services/api';
 import { getElementSummary, type ElementSummaryCounts } from '../services/semanticModelElements';
-import type { SemanticModel, SemanticModelSource } from '../types';
+import type { SemanticModel, SemanticModelInUseDetails, SemanticModelSource } from '../types';
 import { dbTypeLabel } from '../services/catalog';
 import { ModelSourcesLine, sourcesOfModel } from '../components/semantic-models/ModelSourcesLine';
 import { elementLink, validateSemanticModelDocument, type ImportResult, type ValidateResult } from '../services/semanticModelInterchange';
@@ -60,6 +60,7 @@ import { RelationshipsReviewTab } from '../components/semantic-models/review/Rel
 import { DomainsTab } from '../components/semantic-models/domains/DomainsTab';
 import { modelDomainCounts } from '../components/semantic-models/review/datasetDocument';
 import { useRegenerationFlow } from '../components/semantic-models/regeneration/useRegenerationFlow';
+import { SemanticModelInUseDialog, deleteModelBody, semanticModelInUseOntologies } from '../components/semantic-models/SemanticModelInUseDialog';
 import { ModelContextButton } from '../components/semantic-models/context/ModelContextButton';
 import { ModelContextInfoProvider, type ModelContextInfo } from '../components/semantic-models/context/modelContextInfo';
 import type { GenerationContext } from '../services/semanticModelSuggestions';
@@ -230,6 +231,8 @@ export default function SemanticModelDetailPage() {
   const [validating, setValidating] = useState(false);
   const [validation, setValidation] = useState<ValidateResult | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  // The ontologies that keep it from being deleted (#746). Kept after closing, so the text does not blank mid-transition.
+  const [inUse, setInUse] = useState<{ open: boolean; name: string } & SemanticModelInUseDetails>({ open: false, name: '', ontologies: [] });
   const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'warning' | 'error' }>({
     open: false,
     message: '',
@@ -392,8 +395,8 @@ export default function SemanticModelDetailPage() {
   const handleDelete = async () => {
     if (!model) return;
     const ok = await confirm({
-      title: 'Delete semantic model',
-      body: `Delete "${model.name}"? Ontologies built from it stop working. This cannot be undone.`,
+      title: 'Delete this semantic model?',
+      body: deleteModelBody(model.name),
       confirmLabel: 'Delete',
       destructive: true,
     });
@@ -402,6 +405,8 @@ export default function SemanticModelDetailPage() {
       await deleteSemanticModel(model.id);
       navigate('/semantic-models');
     } catch (err) {
+      const ontologies = semanticModelInUseOntologies(err);
+      if (ontologies) return setInUse({ open: true, name: model.name, ontologies });
       setSnackbar({ open: true, message: err instanceof Error ? err.message : 'Failed to delete semantic model', severity: 'error' });
     }
   };
@@ -653,6 +658,14 @@ export default function SemanticModelDetailPage() {
         />
       )}
       {regeneration.dialogs}
+
+      <SemanticModelInUseDialog
+        open={inUse.open}
+        modelName={inUse.name}
+        ontologies={inUse.ontologies}
+        canOpenOntologies={hasPermission('ontologies:read')}
+        onClose={() => setInUse((s) => ({ ...s, open: false }))}
+      />
 
       <Snackbar
         open={snackbar.open}
