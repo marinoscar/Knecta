@@ -1,28 +1,15 @@
 /**
- * The result columns of a query dataset on the web (#673): how a screen tells
- * that a dataset reads a query, the columns as the pickers take them, and the
- * words for a read that was refused. Pure.
+ * The result columns of a query dataset on the web (#673): the columns as the
+ * pickers take them, and the words for a read that was refused. Pure.
  *
- * The API decides what a query is. The test here is for choosing which route
- * to ask: the Knecta extension `source_kind`, else a source that starts as a
- * query does (SELECT or WITH), which no table name can.
+ * Whether a dataset reads a query is told by `isQueryDataset` (#672,
+ * `authoring/dataset/query/queryDataset`).
  */
 import { ApiError } from '../../services/api';
 import type { DatasetColumns } from '../../services/semanticModelDatasetColumns';
 import { retryAfterSeconds } from '../../services/semanticModelSuggestions';
 import type { ColumnInfo } from '../../types';
-import { knectaValue } from './review/datasetDocument';
 import { queryReasonSentence } from './review/reasonSentences';
-
-/** Comments, white space and opening brackets a query can start with. */
-const LEADING = /^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/|\()+/;
-
-export function isQuerySource(dataset: unknown): boolean {
-  if (typeof dataset !== 'object' || dataset === null) return false;
-  if (knectaValue(dataset, 'source_kind') === 'query') return true;
-  const source = (dataset as { source?: unknown }).source;
-  return typeof source === 'string' && /^(select|with)\b/i.test(source.replace(LEADING, ''));
-}
 
 /** The columns in the shape of a catalog listing. A result says a name and a type, nothing more. */
 export function resultColumns(answer: DatasetColumns, primaryKey: readonly string[] = []): ColumnInfo[] {

@@ -17,6 +17,7 @@ import { queryReasonSentence, reasonSentence } from './reasonSentences';
 import { datasetView, domainsTabPath, findDataset, uniqueKeyBasis } from './datasetDocument';
 import { QueryChip, ReadsChips } from '../authoring/dataset/query/QueryParts';
 import { isQueryDataset, tablesNamedIn, uncheckedSince } from '../authoring/dataset/query/queryDataset';
+import { queryDatasetOf } from '../queryEntries';
 
 export interface FailedTable {
   table: string;
@@ -131,7 +132,7 @@ export function DatasetDetail({
       <Paper variant="outlined" component="section" aria-labelledby="dataset-detail-title" sx={{ p: { xs: 2, sm: 2.5 } }}>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'flex-start', justifyContent: 'space-between', mb: 1.5 }}>
           <Typography id="dataset-detail-title" variant="h6" component="h2" sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
-            {failed ? failed.table : datasetKey}
+            {failed ? (queryDatasetOf(failed) ?? failed.table) : datasetKey}
           </Typography>
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
             {element && !failed && <ReviewStatusChip reviewStatus={element.reviewStatus} checkStatus={element.checkStatus} />}
@@ -143,7 +144,9 @@ export function DatasetDetail({
         {errorSlot && <Box sx={{ mb: 1.5 }}>{errorSlot}</Box>}
         <Typography variant="body2" color="text.secondary">
           {failed
-            ? `A generation run could not build this table. ${reasonSentence(failed.reasonCode) ?? ''}`
+            ? queryDatasetOf(failed) !== null
+              ? `A generation run could not describe this dataset from its query. ${queryReasonSentence(failed.reasonCode) ?? ''}`
+              : `A generation run could not build this table. ${reasonSentence(failed.reasonCode) ?? ''}`
             : element && !element.inModel
               ? `This dataset was rejected, so it is not in the model. Its fields left with it.${canWrite && onReopen ? ' Reopen it to put it back.' : ''}`
               : 'This dataset is not in the model.'}
@@ -190,7 +193,7 @@ export function DatasetDetail({
           {element && <ReviewStatusChip reviewStatus={element.reviewStatus} checkStatus={element.checkStatus} />}
           {canWrite && edit}
           {reopen}
-          {canGenerate && onRegenerate && view.source && !ofQuery && <RegenerateButton onClick={onRegenerate} />}
+          {canGenerate && onRegenerate && view.source && <RegenerateButton onClick={onRegenerate} />}
           {canWrite && onAcceptAll && (
             <Button
               variant="contained"
@@ -221,7 +224,7 @@ export function DatasetDetail({
 
       {failed && (
         <Typography variant="body2" color="error.main" sx={{ mb: 1.5 }}>
-          {failed.table.startsWith('(query).')
+          {queryDatasetOf(failed) !== null
             ? `The last generation run could not describe this dataset again from its query. ${queryReasonSentence(failed.reasonCode) ?? ''}`
             : `The last generation run could not rebuild this table. ${reasonSentence(failed.reasonCode) ?? ''}`}
         </Typography>

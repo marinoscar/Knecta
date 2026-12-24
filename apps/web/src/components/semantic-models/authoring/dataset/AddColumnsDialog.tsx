@@ -13,7 +13,8 @@ import { getDatasetColumns } from '../../../../services/semanticModelDatasetColu
 import { tablesErrorMessage, type Fragment } from '../../../../services/semanticModelAuthoring';
 import type { ColumnInfo } from '../../../../types';
 import { ErrorBanner, ListSkeleton, useBreakpoint } from '../../../../ui';
-import { isQuerySource, queryColumnsErrorMessage, resultColumns } from '../../queryColumns';
+import { queryColumnsErrorMessage, resultColumns } from '../../queryColumns';
+import { isQueryDataset } from './query/queryDataset';
 import { sourceTable } from '../../review/datasetDocument';
 import { columnsToAdd, fieldFromColumn, fieldNames } from './datasetDraft';
 import type { ModelSource } from './modelSource';
@@ -29,7 +30,7 @@ export interface AddColumnsDialogProps {
 
 export function AddColumnsDialog({ source, dataset, stored, onAdd, onClose }: AddColumnsDialogProps) {
   const { isPhone } = useBreakpoint();
-  const ofQuery = useMemo(() => isQuerySource(dataset), [dataset]);
+  const ofQuery = useMemo(() => isQueryDataset(dataset), [dataset]);
   const table = useMemo(() => (ofQuery ? null : sourceTable(dataset)), [dataset, ofQuery]);
   const modelId = stored?.modelId;
   const elementId = stored?.elementId;

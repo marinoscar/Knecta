@@ -10,7 +10,7 @@ import { render } from '../../../__tests__/utils/test-utils';
 import type { OutstandingFailedTable, RegenerationReport } from '../../../services/semanticModelRegeneration';
 import type { SemanticModelSource } from '../../../types';
 import { failedTableRequest, requestLabel } from '../modelSources';
-import { EntryName, queryDatasetOf, queryDatasetOfName, runTableName, runTableWords } from '../queryEntries';
+import { EntryName, failedCountWords, failedNoun, queryDatasetOf, queryDatasetOfName, runTableName, runTableWords } from '../queryEntries';
 import { KeepUpToDateCard, failedHeading } from '../regeneration/KeepUpToDateCard';
 import { RegenerateDialog, regenerationTitle } from '../regeneration/RegenerateDialog';
 import { RegenerationSummary } from '../regeneration/RegenerationSummary';
@@ -56,6 +56,22 @@ describe('the name of a query dataset', () => {
   });
 });
 
+describe('failures that are not all tables', () => {
+  it('counts tables and datasets from a query apart, and names what a retry is about', () => {
+    expect(failedCountWords([TABLE])).toBe('1 table');
+    expect(failedCountWords([QUERY])).toBe('1 dataset from a query');
+    expect(failedCountWords(['public.a', 'public.b', '(query).order_names'])).toBe('2 tables and 1 dataset from a query');
+    expect(failedCountWords([])).toBe('0 tables');
+    expect(failedNoun([TABLE, TABLE])).toBe('tables');
+    expect(failedNoun([QUERY])).toBe('queries');
+    expect(failedNoun(['public.a', '(query).order_names'])).toBe('tables and queries');
+    expect(regenerationTitle({ scope: 'failed_tables' }, undefined, [TABLE, TABLE])).toBe('Retry failed tables');
+    expect(regenerationTitle({ scope: 'failed_tables' }, undefined, [TABLE, QUERY])).toBe('Retry failed tables and queries');
+    expect(regenerationTitle({ scope: 'failed_tables', tables: ['(query).a', '(query).b'] }, undefined, [TABLE])).toBe('Retry failed queries');
+    expect(regenerationTitle({ scope: 'failed_tables', tables: [{ sourceKey: 'sales', schema: 'public', table: 'a' }, '(query).b'] }, SOURCES)).toBe('Retry failed tables and queries');
+  });
+});
+
 describe('the reasons of a query dataset', () => {
   const CODES = [
     'query_not_read_only', 'query_table_missing', 'query_column_missing', 'query_fails', 'timeout', 'permission_denied', 'connection_unavailable',
@@ -97,14 +113,15 @@ describe('the regeneration screens', () => {
     const card = screen.getByRole('region', { name: 'Keep the model up to date' });
     expect(card).toHaveTextContent('order_namesQuery · The query names a column that no longer exists.');
     expect(card).not.toHaveTextContent('(query)');
-    expect(within(card).getByRole('button', { name: 'Retry failed tables' })).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Retry failed tables and queries' })).toBeInTheDocument();
   });
 
   it('retries a failed query dataset from the dialog by the name the API matches', async () => {
     const user = userEvent.setup();
     const onConfirm = vi.fn().mockResolvedValue(undefined);
     render(<RegenerateDialog target={{ scope: 'failed_tables' }} failedTables={[TABLE, QUERY]} onClose={vi.fn()} onConfirm={onConfirm} />);
-    const dialog = screen.getByRole('dialog', { name: 'Retry failed tables' });
+    const dialog = screen.getByRole('dialog', { name: 'Retry failed tables and queries' });
+    expect(within(dialog).getByRole('group', { name: 'Tables and queries to retry' })).toBeInTheDocument();
     expect(dialog).not.toHaveTextContent('(query)');
     const box = within(dialog).getByRole('checkbox', { name: /order_names/ });
     expect(box).toBeChecked();

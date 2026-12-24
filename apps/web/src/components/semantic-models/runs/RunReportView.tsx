@@ -18,7 +18,7 @@ import { usePermissions } from '../../../hooks/usePermissions';
 import { EmptyState, StatusChip } from '../../../ui';
 import type { SemanticModelSource } from '../../../types';
 import { keyLabel, scopeLabel, tableId, type TableScope } from '../modelSources';
-import { EntryName, queryDatasetOf } from '../queryEntries';
+import { EntryName, failedCountWords, queryDatasetOf } from '../queryEntries';
 import { queryReasonSentence, reasonSentence } from '../review/reasonSentences';
 import { CodeText } from '../review/ReviewParts';
 import { AcrossConnectionsReport } from './AcrossConnectionsReport';
@@ -152,7 +152,7 @@ function tiles(report: SemanticModelRunReport, spec: RunReportViewProps['spec'])
     {
       label: 'Datasets',
       value: `${n(report.datasets.generated)} of ${n(report.datasets.selected)}`,
-      sub: failed > 0 ? `${plural(failed, 'table', 'tables')} failed` : 'Every selected table was generated',
+      sub: failed > 0 ? `${failedCountWords(report.datasets.failed)} failed` : 'Every selected table was generated',
       subTone: (failed > 0 ? 'warning' : 'secondary') as Tone,
     },
     { label: 'Relationships', value: `${n(report.relationships.kept)} kept`, sub: relSub },

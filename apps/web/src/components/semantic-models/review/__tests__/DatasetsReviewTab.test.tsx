@@ -723,6 +723,37 @@ describe('DatasetsReviewTab, a dataset from a query', () => {
     expect(await screen.findByRole('dialog', { name: 'Edit orders' })).toBeInTheDocument();
   });
 
+  it('opens the editor on the query step for a link with ?edit=query ("Edit query" of Schema changes), once', async () => {
+    viewport(1400);
+    const user = userEvent.setup();
+    renderTab({ document: withQuery(), source: { connectionId: 'c-1', connectionName: 'Sales Postgres', dbType: 'postgresql', databaseName: 'retail' } as never }, `/semantic-models/${MODEL}/datasets?dataset=order_names&edit=query`);
+    expect(await screen.findByRole('heading', { name: 'Edit the query of order_names' })).toBeInTheDocument();
+    // Under the query step is the editor of the dataset; closing the step leaves it, and the link does not open it again
+    await user.click(within(screen.getAllByRole('dialog').slice(-1)[0]).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Edit the query of order_names' })).not.toBeInTheDocument());
+    expect(screen.getByRole('dialog', { name: 'Edit order_names' })).toBeInTheDocument();
+  });
+
+  it('opens the editor alone for a table dataset, whatever the link says', async () => {
+    viewport(1400);
+    renderTab({ document: withQuery() }, `/semantic-models/${MODEL}/datasets?dataset=orders&edit=query`);
+    expect(await screen.findByRole('dialog', { name: 'Edit orders' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /Edit the query of/ })).not.toBeInTheDocument();
+  });
+
+  it('names what a retry of every failure is about: the dataset, or tables and queries', async () => {
+    viewport(1400);
+    const onRegenerate = vi.fn();
+    const { unmount } = render(
+      <DatasetsReviewTab modelId={MODEL} document={withQuery()} modelVersion={VERSION} lastRun={null} canWrite canGenerate onRegenerate={onRegenerate} failedTables={FAILED} onChanged={vi.fn()} onReload={vi.fn()} />,
+      { wrapperOptions: { route: `/semantic-models/${MODEL}/datasets` } },
+    );
+    expect(await screen.findByRole('button', { name: 'Retry order_names' })).toBeInTheDocument();
+    unmount();
+    renderTab({ document: withQuery(), canGenerate: true, onRegenerate, lastRun: null, failedTables: [...FAILED, { table: 'public.inventory_snapshots', reasonCode: 'timeout', message: 'timed out', runId: 'run-0' }] });
+    expect(await screen.findByRole('button', { name: 'Retry 2 failed tables and queries' })).toBeInTheDocument();
+  });
+
   it('opens no editor from the link without the write permission', async () => {
     viewport(1400);
     renderTab({ document: withQuery(), canWrite: false }, `/semantic-models/${MODEL}/datasets?dataset=orders&edit=1`);

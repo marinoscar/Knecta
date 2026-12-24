@@ -89,7 +89,7 @@ describe('SchemaDriftDialog, datasets from a query', () => {
     await user.click(within(unread).getByRole('button', { name: 'Edit query of store_sales' }));
     expect(onClose).toHaveBeenCalled();
     expect(onEditDataset).toHaveBeenCalledWith('store_sales');
-    expect(editDatasetLink('m-1', 'store sales')).toBe('/semantic-models/m-1/datasets?dataset=store+sales&edit=1');
+    expect(editDatasetLink('m-1', 'store sales')).toBe('/semantic-models/m-1/datasets?dataset=store+sales&edit=query');
   });
 
   it('offers no edit without the write permission', async () => {

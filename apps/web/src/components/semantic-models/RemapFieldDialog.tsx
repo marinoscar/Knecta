@@ -40,7 +40,8 @@ import { applyFieldRemap, previewFieldRemap, remapErrorMessage, type FieldRemapR
 import type { ColumnInfo } from '../../types';
 import { ErrorBanner, useBreakpoint } from '../../ui';
 import { placeOfDataset, severalSources, sourceLabel } from './modelSources';
-import { isQuerySource, queryColumnsErrorMessage, resultColumns } from './queryColumns';
+import { isQueryDataset } from './authoring/dataset/query/queryDataset';
+import { queryColumnsErrorMessage, resultColumns } from './queryColumns';
 import { reasonSentence } from './review/reasonSentences';
 import { fieldSourceColumn, findDataset, findField, sourceTable } from './review/datasetDocument';
 import { problemsOf } from './review/ossieProblems';
@@ -104,7 +105,7 @@ async function loadField(modelId: string, elementId: string, currentColumn: stri
   const { sources } = model;
   const place = placeOfDataset(dataset, sources);
   const connection = severalSources(sources) && place ? sourceLabel(place.source, sources) : null;
-  const ofQuery = isQuerySource(dataset);
+  const ofQuery = isQueryDataset(dataset);
   const loaded = { modelVersion: model.modelVersion, current: fieldSourceColumn(field) ?? currentColumn, usedBy, connection, ofQuery };
   if (ofQuery) {
     // A query has no table in a catalog: the API reads the columns its result has, with a run of zero rows

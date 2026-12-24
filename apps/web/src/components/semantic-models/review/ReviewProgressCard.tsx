@@ -8,6 +8,7 @@ import { Box, Chip, LinearProgress, Paper, Skeleton, Typography } from '@mui/mat
 import { ErrorOutline as FailedIcon, HourglassEmpty as WaitingIcon, TableChart as TableIcon } from '@mui/icons-material';
 import type { ElementSummaryCounts } from '../../../services/semanticModelElements';
 import type { SemanticModelLastRun } from '../../../types';
+import { failedCountWords } from '../queryEntries';
 
 export interface ReviewProgressCardProps {
   summary: ElementSummaryCounts | null;
@@ -43,7 +44,7 @@ export function ReviewProgressCard({ summary, lastRun, error }: ReviewProgressCa
       {summary && summary.checks.failed > 0 && (
         <Chip size="small" color="error" icon={<FailedIcon aria-hidden />} label={`${summary.checks.failed.toLocaleString('en-US')} rejected by checks`} />
       )}
-      {failedTables > 0 && <Chip size="small" color="warning" icon={<TableIcon aria-hidden />} label={`${plural(failedTables, 'table', 'tables')} failed`} />}
+      {failedTables > 0 && <Chip size="small" color="warning" icon={<TableIcon aria-hidden />} label={`${failedCountWords(lastRun?.failedTables ?? [])} failed`} />}
     </Paper>
   );
 }

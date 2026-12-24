@@ -21,9 +21,9 @@ export const MAX_LINKED_TABLES = 20;
 const withList = (path: string, key: string, values: string[], more: string[][] = []) =>
   values.length > 0 ? `${path}?${new URLSearchParams([...values.map((v) => [key, v]), ...more]).toString()}` : path;
 
-/** #673: the Datasets tab with the editor of one dataset open (`?edit=1`), where its query is changed. */
+/** #673: the Datasets tab with the editor of one dataset open on its query (`?edit=query`; `?edit=1` opens the editor alone). */
 export function editDatasetLink(modelId: string, dataset: string): string {
-  return `/semantic-models/${modelId}/datasets?${new URLSearchParams([['dataset', dataset], ['edit', '1']]).toString()}`;
+  return `/semantic-models/${modelId}/datasets?${new URLSearchParams([['dataset', dataset], ['edit', 'query']]).toString()}`;
 }
 
 export function regenerateLink(modelId: string, datasets: string[]): string {

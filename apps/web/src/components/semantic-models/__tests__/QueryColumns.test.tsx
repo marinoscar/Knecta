@@ -12,7 +12,8 @@ import { render } from '../../../__tests__/utils/test-utils';
 import { mockViewportWidth } from '../../../__tests__/utils/viewport';
 import { ApiError } from '../../../services/api';
 import { AddColumnsDialog } from '../authoring/dataset/AddColumnsDialog';
-import { isQuerySource, queryColumnsErrorMessage } from '../queryColumns';
+import { isQueryDataset } from '../authoring/dataset/query/queryDataset';
+import { queryColumnsErrorMessage } from '../queryColumns';
 import { RemapFieldDialog } from '../RemapFieldDialog';
 
 const expr = (e: string) => ({ dialects: [{ dialect: 'ANSI_SQL', expression: e }] });
@@ -66,13 +67,13 @@ const refuse = (status: number, code: string, details?: unknown) => () => HttpRe
 
 describe('telling a dataset from a query', () => {
   it('goes by the extension, else by a source that starts as a query does', () => {
-    expect(isQuerySource(DATASET)).toBe(true);
-    expect(isQuerySource({ source: '  -- the names\n  (SELECT 1 AS n)' })).toBe(true);
-    expect(isQuerySource({ source: '/* x */ with a as (select 1) select * from a' })).toBe(true);
-    expect(isQuerySource({ source: 'retail.public.orders' })).toBe(false);
-    expect(isQuerySource({ source: 'retail.public.selected' })).toBe(false);
-    expect(isQuerySource({ source: 'with_tax.public.orders' })).toBe(false);
-    expect(isQuerySource(null)).toBe(false);
+    expect(isQueryDataset(DATASET)).toBe(true);
+    expect(isQueryDataset({ source: '  -- the names\n  (SELECT 1 AS n)' })).toBe(true);
+    expect(isQueryDataset({ source: '/* x */ with a as (select 1) select * from a' })).toBe(true);
+    expect(isQueryDataset({ source: 'retail.public.orders' })).toBe(false);
+    expect(isQueryDataset({ source: 'retail.public.selected' })).toBe(false);
+    expect(isQueryDataset({ source: 'with_tax.public.orders' })).toBe(false);
+    expect(isQueryDataset(null)).toBe(false);
   });
 });
 

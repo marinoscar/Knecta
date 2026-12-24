@@ -35,11 +35,11 @@ export function useRegenerationFlow({ modelId, modelVersion, failedTables, sourc
   const confirm = useCallback(
     async (request: RegenerationRequest) => {
       const created = await createRegenerationRun(modelId, request, modelVersion);
-      const title = target ? regenerationTitle(target, sources) : 'Regenerating';
+      const title = target ? regenerationTitle(target, sources, failedTables) : 'Regenerating';
       setTarget(null);
       setRun({ id: created.id, title });
     },
-    [modelId, modelVersion, target, sources],
+    [modelId, modelVersion, target, sources, failedTables],
   );
 
   const dialogs = (

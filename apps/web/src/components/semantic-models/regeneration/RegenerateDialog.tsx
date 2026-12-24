@@ -34,7 +34,7 @@ import {
 } from '../../../services/semanticModelRegeneration';
 import type { SemanticModelSource, TableRequest } from '../../../types';
 import { failedTableRequest, requestId, requestLabel, scopeLabel } from '../modelSources';
-import { EntryName, queryDatasetOf } from '../queryEntries';
+import { EntryName, failedNoun, queryDatasetOf } from '../queryEntries';
 import { queryReasonSentence, reasonSentence } from '../review/reasonSentences';
 import { contextSummary, getGenerationContext, type GenerationContext } from '../../../services/semanticModelSuggestions';
 import { ContextButton } from '../context/ContextButton';
@@ -63,14 +63,17 @@ export interface RegenerateDialogProps {
 
 const list = (items: string[]) => (items.length <= 3 ? items.join(', ') : `${items.slice(0, 3).join(', ')} and ${items.length - 3} more`);
 
-export function regenerationTitle(target: RegenerationTarget, sources?: readonly SemanticModelSource[]): string {
+/** `failed`: the outstanding failures, which a retry of all of them (no `tables`) is about. */
+export function regenerationTitle(target: RegenerationTarget, sources?: readonly SemanticModelSource[], failed: readonly OutstandingFailedTable[] = []): string {
   if (target.scope === 'datasets') {
     const ds = target.datasets ?? [];
     return ds.length === 1 ? `Regenerate ${ds[0]}` : `Regenerate ${ds.length} datasets`;
   }
   if (target.scope === 'failed_tables') {
     const t = target.tables ?? [];
-    return t.length === 1 ? `Retry ${requestLabel(t[0], sources)}` : 'Retry failed tables';
+    if (t.length === 1) return `Retry ${requestLabel(t[0], sources)}`;
+    // A query dataset is asked for by the name a run gives it (a string); a table of a named source is never one
+    return `Retry failed ${target.tables ? failedNoun(t.map((x) => (typeof x === 'string' ? x : x.table))) : failedNoun(failed)}`;
   }
   const t = target.tables ?? [];
   return t.length === 1 ? `Add ${requestLabel(t[0], sources)}` : `Add ${t.length} new tables`;
@@ -159,7 +162,7 @@ export function RegenerateDialog({ modelId, target, failedTables = [], sources, 
   return (
     <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="sm" fullScreen={isPhone} aria-labelledby="regenerate-dialog-title">
       <DialogTitle id="regenerate-dialog-title" sx={{ overflowWrap: 'anywhere' }}>
-        {regenerationTitle(target, sources)}
+        {regenerationTitle(target, sources, failedTables)}
       </DialogTitle>
       <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         <Typography variant="body2">{scopeSentence}</Typography>
@@ -178,7 +181,7 @@ export function RegenerateDialog({ modelId, target, failedTables = [], sources, 
         {pickFailed && (
           <Box component="fieldset" sx={{ border: 0, m: 0, p: 0 }}>
             <Typography component="legend" variant="subtitle2" sx={{ mb: 0.5 }}>
-              Tables to retry
+              {failedNoun(failedTables) === 'tables' ? 'Tables to retry' : failedNoun(failedTables) === 'queries' ? 'Datasets to retry' : 'Tables and queries to retry'}
             </Typography>
             {failedTables.length === 0 ? (
               <Typography variant="body2" color="text.secondary">

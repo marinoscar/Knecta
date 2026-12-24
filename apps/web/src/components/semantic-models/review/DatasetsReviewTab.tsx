@@ -103,7 +103,7 @@ import { FieldPanel } from './FieldPanel';
 import { datasetDomain, datasetsOf, fieldSourceColumn, findDataset, findField, isKeyField } from './datasetDocument';
 import { RemapFieldDialog } from '../RemapFieldDialog';
 import { datasetOfTable, datasetSourceLabel, failedTableRequest, placeOfDataset, scopeLabel, severalSources, sourceLabel, tableId } from '../modelSources';
-import { queryDatasetOf } from '../queryEntries';
+import { failedNoun, queryDatasetOf } from '../queryEntries';
 import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
 import type { RegenerationTarget } from '../regeneration/RegenerateDialog';
 
@@ -222,7 +222,7 @@ export function DatasetsReviewTab({
   const [selectedField, setSelectedField] = useState<ModelElement | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   /** #623: the stored dataset open in the editor. Kept apart from the selection, which reloads after every write. */
-  const [editingDataset, setEditingDataset] = useState<StoredElement | null>(null);
+  const [editingDataset, setEditingDataset] = useState<(StoredElement & { onQuery?: boolean }) | null>(null);
   const [addingField, setAddingField] = useState(false);
   const [toast, setToast] = useState<{ text: string; severity: 'success' | 'warning' } | null>(null);
   /** SMS.7: a dataset reopen in flight, and the error of the last action on the open dataset. */
@@ -638,22 +638,23 @@ export function DatasetsReviewTab({
   const openEditor = async (start: () => void) => {
     if (await guard()) start();
   };
-  const editDataset = async (key: string) => {
+  const editDataset = async (key: string, onQuery = false) => {
     setDatasetError(null);
     try {
       // The row of the open dataset can still be on its way, or be gone: renamed elsewhere since the document was loaded
       const row =
         selectedRow?.key === key ? selectedRow : (await listElements(modelId, { kind: 'dataset', dataset: key, pageSize: 1 })).items.find((d) => d.key === key);
       const fragment = findDataset(document, key);
-      if (row?.inModel && fragment) setEditingDataset({ element: row, fragment });
+      if (row?.inModel && fragment) setEditingDataset({ element: row, fragment, onQuery });
       // The list and the document are of different versions: a blank editor would replace the dataset with nothing
       else setDatasetError({ message: STALE_VERSION_MESSAGE, stale: true });
     } catch (err) {
       setDatasetError({ message: err instanceof Error ? err.message : 'The dataset could not be loaded', stale: false });
     }
   };
-  // #673: a link with `?edit=1` (the "Edit query" of Schema changes) opens the editor of its dataset, once
-  const editAsked = params.get('edit') === '1';
+  // #673: a link with `?edit=query` (the "Edit query" of Schema changes) opens the editor of its dataset on its query, once; `?edit=1` the editor alone
+  const editParam = params.get('edit');
+  const editAsked = editParam === '1' || editParam === 'query';
   const editRef = useRef(editDataset);
   editRef.current = editDataset;
   useEffect(() => {
@@ -661,8 +662,8 @@ export function DatasetsReviewTab({
     // The document can still be on its way: the link waits for it
     if (canWrite && datasetParam && !document) return;
     select({ edit: null });
-    if (canWrite && datasetParam) void editRef.current(datasetParam);
-  }, [editAsked, canWrite, datasetParam, document, select]);
+    if (canWrite && datasetParam) void editRef.current(datasetParam, editParam === 'query');
+  }, [editAsked, editParam, canWrite, datasetParam, document, select]);
   /** A save that stopped half way is a warning. */
   const afterEditor = (outcome: SaveOutcome, newKey?: string) => afterWrite(outcome.message, newKey, outcome.complete ? 'success' : 'warning');
   const reloadModel = () => {
@@ -817,7 +818,11 @@ export function DatasetsReviewTab({
           onClick={() => onRegenerate({ scope: 'failed_tables' })}
           sx={{ mt: 1, minHeight: 44 }}
         >
-          {failedTables.length === 1 ? 'Retry the failed table' : `Retry ${failedTables.length.toLocaleString('en-US')} failed tables`}
+          {failedTables.length === 1
+            ? queryDatasetOf(failedTables[0]) !== null
+              ? `Retry ${queryDatasetOf(failedTables[0])}`
+              : 'Retry the failed table'
+            : `Retry ${failedTables.length.toLocaleString('en-US')} failed ${failedNoun(failedTables)}`}
         </Button>
       )}
     </Paper>
@@ -985,6 +990,7 @@ export function DatasetsReviewTab({
           document={document}
           source={editorSource}
           opened={editingDataset}
+          startWithQuery={editingDataset.onQuery === true}
           canWrite={canWrite}
           onSaved={(outcome) => {
             setEditingDataset(null);

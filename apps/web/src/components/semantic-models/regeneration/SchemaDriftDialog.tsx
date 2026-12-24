@@ -37,7 +37,7 @@ import { driftChangeCount, getSchemaDrift, type EntryScope, type SchemaDrift, ty
 import { ErrorBanner, ListSkeleton, useBreakpoint } from '../../../ui';
 import { keyLabel, severalSources, sourceLabel, tableId, tableRequest } from '../modelSources';
 import { queryNotCheckedSentence, queryReasonNeedsEdit, reasonSentence } from '../review/reasonSentences';
-import { QueryChip } from '../queryEntries';
+import { QueryChip } from '../authoring/dataset/query/QueryParts';
 import type { RegenerationTarget } from './RegenerateDialog';
 
 export interface SchemaDriftDialogProps {

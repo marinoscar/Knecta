@@ -88,6 +88,11 @@ export interface DatasetEditorProps {
     /** "Edit query": back to the query step, with the draft of this editor. */
     onEditQuery: (fragment: Fragment) => void;
   };
+  /**
+   * "Edit query" from another screen (#673): a stored query dataset opens with
+   * the query step over it. Read when the editor opens; nothing for any other dataset.
+   */
+  startWithQuery?: boolean;
   canWrite: boolean;
   onSaved: (outcome: SaveOutcome) => void;
   onClose: () => void;
@@ -121,13 +126,13 @@ function columnFieldGone(fragment: Fragment, columns: string[]): string | null {
   return gone === undefined ? null : `The field ${gone} is missing from the draft. Each column of the query is a field: put it back, or take the column out of the query with Edit query.`;
 }
 
-export function DatasetEditor({ modelId, modelVersion, document, source, opened, initialFragment: newFragment, fromTable, query, canWrite, onSaved, onClose, onReload }: DatasetEditorProps) {
+export function DatasetEditor({ modelId, modelVersion, document, source, opened, initialFragment: newFragment, fromTable, query, startWithQuery = false, canWrite, onSaved, onClose, onReload }: DatasetEditorProps) {
   const confirm = useConfirm();
   const [initialFragment] = useState<Fragment>(() => opened?.fragment ?? newFragment ?? emptyDataset(source?.choice));
   const [rows, setRows] = useState<DraftRelationship[]>(() =>
     fromTable ? foreignKeyRows(fromTable.relationships.map((r) => r.fragment), nameOf(initialFragment)) : [],
   );
-  const [open, setOpen] = useState<Open>(null);
+  const [open, setOpen] = useState<Open>(() => (startWithQuery && canWrite && source && opened && isQueryDataset(opened.fragment) ? { kind: 'query' } : null));
   const [compact, setCompact] = useState(false);
   const [notice, setNotice] = useState<{ text: string; severity: 'info' | 'success' | 'warning' | 'error'; reload?: boolean } | null>(null);
   /** The model version a write of a field or relationship made; until it is loaded the form shows the one before. */
@@ -444,7 +449,8 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
         compact={compact}
         onExpand={() => setCompact(false)}
         onAddField={() => setOpen({ kind: 'field', index: null, stored: null })}
-        onAddColumns={source && !isQuery ? () => setOpen({ kind: 'columns' }) : null}
+        // A query dataset has the columns of its stored query (#673); a new one is one field per column already
+        onAddColumns={source && (!isQuery || opened) ? () => setOpen({ kind: 'columns' }) : null}
         {...(querySource ? { query: { source: querySource, from: origin?.from ?? {} } } : {})}
         lockedFields={queryColumns}
         onEditField={(index) => void editField(index)}

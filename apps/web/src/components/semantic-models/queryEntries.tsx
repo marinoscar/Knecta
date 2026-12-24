@@ -8,8 +8,8 @@
  * report). No screen shows that run name: it shows the dataset's name with
  * the "Query" chip.
  */
-import { Box, Chip } from '@mui/material';
-import { DataObject as QueryIcon } from '@mui/icons-material';
+import { Box } from '@mui/material';
+import { QueryChip } from './authoring/dataset/query/QueryParts';
 
 /** The schema part of the name a run gives a query dataset. No catalog has it. */
 export const QUERY_SCHEMA = '(query)';
@@ -36,18 +36,29 @@ export function queryDatasetOf(entry: QueryNamed): string | null {
 /** The name to show for a table or a query dataset of a run: never the `(query).` prefix. */
 export const runTableName = (name: string): string => queryDatasetOfName(name) ?? name;
 
+type Named = string | QueryNamed;
+const isQueryNamed = (e: Named): boolean => (typeof e === 'string' ? queryDatasetOfName(e) : queryDatasetOf(e)) !== null;
+const counted = (n: number, one: string, many: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+
+/** "2 tables", "1 dataset from a query" or "2 tables and 1 dataset from a query": what a run could not generate. */
+export function failedCountWords(entries: readonly Named[]): string {
+  const queries = entries.filter(isQueryNamed).length;
+  const tables = entries.length - queries;
+  return [tables > 0 || queries === 0 ? counted(tables, 'table', 'tables') : null, queries > 0 ? counted(queries, 'dataset from a query', 'datasets from a query') : null]
+    .filter(Boolean)
+    .join(' and ');
+}
+
+/** What a list of failures holds, for a button or a heading: "tables", "queries" or "tables and queries". */
+export function failedNoun(entries: readonly Named[]): string {
+  const queries = entries.filter(isQueryNamed).length;
+  return queries === 0 ? 'tables' : queries === entries.length ? 'queries' : 'tables and queries';
+}
+
 /** The same in a sentence, where no chip can stand: "order_names (a query)". */
 export function runTableWords(name: string): string {
   const dataset = queryDatasetOfName(name);
   return dataset === null ? name : `${dataset} (a query)`;
-}
-
-/**
- * "Query": the source of this dataset is a query, not a table.
- * The same chip as the dataset screens of #672 show (`QueryParts`).
- */
-export function QueryChip() {
-  return <Chip size="small" color="info" variant="outlined" icon={<QueryIcon aria-hidden />} label="Query" />;
 }
 
 const MONO = { fontFamily: 'monospace', overflowWrap: 'anywhere' } as const;

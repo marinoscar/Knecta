@@ -9,7 +9,7 @@ import { Replay as RetryIcon, Sync as DriftIcon } from '@mui/icons-material';
 import type { OutstandingFailedTable } from '../../../services/semanticModelRegeneration';
 import type { SemanticModelSource } from '../../../types';
 import { scopeLabel, tableId } from '../modelSources';
-import { EntryName, queryDatasetOf } from '../queryEntries';
+import { EntryName, failedCountWords, failedNoun, queryDatasetOf } from '../queryEntries';
 import { queryReasonSentence, reasonSentence } from '../review/reasonSentences';
 import type { RegenerationTarget } from './RegenerateDialog';
 
@@ -24,13 +24,7 @@ export interface KeepUpToDateCardProps {
 
 /** "2 tables could not be generated", "1 dataset from a query could not be generated", or both. */
 export function failedHeading(failed: OutstandingFailedTable[]): string {
-  const queries = failed.filter((t) => queryDatasetOf(t) !== null).length;
-  const tables = failed.length - queries;
-  const said = [
-    tables > 0 ? `${tables.toLocaleString('en-US')} ${tables === 1 ? 'table' : 'tables'}` : null,
-    queries > 0 ? `${queries.toLocaleString('en-US')} ${queries === 1 ? 'dataset' : 'datasets'} from a query` : null,
-  ].filter(Boolean);
-  return `${said.join(' and ')} could not be generated`;
+  return `${failedCountWords(failed)} could not be generated`;
 }
 
 export function KeepUpToDateCard({ failedTables, sources, canGenerate, onRegenerate, onCheckDrift }: KeepUpToDateCardProps) {
@@ -70,7 +64,7 @@ export function KeepUpToDateCard({ failedTables, sources, canGenerate, onRegener
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
           {canGenerate && failedTables.length > 0 && (
             <Button variant="contained" startIcon={<RetryIcon aria-hidden />} onClick={() => onRegenerate({ scope: 'failed_tables' })} sx={{ minHeight: 44 }}>
-              {failedTables.every((t) => queryDatasetOf(t) !== null) ? 'Retry failed datasets' : 'Retry failed tables'}
+              Retry failed {failedNoun(failedTables)}
             </Button>
           )}
           <Button variant="outlined" startIcon={<DriftIcon aria-hidden />} onClick={onCheckDrift} sx={{ minHeight: 44 }}>
