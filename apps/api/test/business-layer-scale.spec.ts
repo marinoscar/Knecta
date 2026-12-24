@@ -113,6 +113,23 @@ describe('Business layer at scale (#712)', () => {
     expect(layer.document.concepts[0].description).toBe('Changed meanwhile');
   });
 
+  it('a replacing seed stores over the version the caller read, and by default only over an empty layer (#733)', async () => {
+    await importAll();
+    const seed = (options?: { expectedLayerVersion?: number }) =>
+      writer.seed(ontologyId, { ontology: { name: 'Seed', concepts: [documents()[0], { name: 'Well', type: 'EntityType' }].map((c) => ({ ...c, relationships: [] })) as ConceptDocument[] } }, 'replace', null, options);
+
+    const refused = { status: 409, response: { details: { reason: 'stale', currentVersion: 1 } } };
+    await expect(seed()).rejects.toMatchObject(refused);
+    await expect(seed({ expectedLayerVersion: 2 })).rejects.toMatchObject(refused);
+    expect(store.concepts).toHaveLength(count);
+
+    const result = await seed({ expectedLayerVersion: 1 });
+    expect(result.layerVersion).toBe(2);
+    expect(result.diff.added).toEqual(['Well']);
+    expect(result.diff.removed).toHaveLength(count - 1);
+    expect(store.concepts.map((c) => c.name).sort()).toEqual([name(0), 'Well'].sort());
+  });
+
   it('an edit of one concept writes that concept only and reads the layer once', async () => {
     await importAll();
     const load = jest.spyOn(reader, 'loadLayer');

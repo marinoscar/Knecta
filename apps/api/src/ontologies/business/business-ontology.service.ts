@@ -461,6 +461,10 @@ export class BusinessOntologyService {
    * Nothing else of a stored concept changes (it keeps its origin and review
    * status), and a concept that has a mapping is never touched.
    *
+   * `replace` stores only over the layer version the caller read
+   * (`expectedLayerVersion`, default 0: an ontology without a business model);
+   * any other stored version is a 409.
+   *
    * The caller refreshes the projection (`refreshProjection`) with the names
    * of the diff once it has let go of the documents: a refresh reads the
    * layer again, and the two together need twice the memory (#712).
@@ -475,14 +479,15 @@ export class BusinessOntologyService {
     },
     mode: 'replace' | 'add_missing' | 'map_unmapped',
     userId: string | null,
+    { expectedLayerVersion = 0 }: { expectedLayerVersion?: number } = {},
   ): Promise<WriteResult> {
     const options: WriteOptions = {
       userId,
       origin: 'seeded',
       reviewStatus: 'draft',
       semanticModel: documents.semanticModel,
-      // Replaces nothing but an empty layer: a concept someone wrote since the seed read it stays (409).
-      ...(mode === 'replace' ? { expectedLayerVersion: 0 } : {}),
+      // Replaces only the layer the caller read: a concept someone wrote since then stays (409).
+      ...(mode === 'replace' ? { expectedLayerVersion } : {}),
     };
     const result = await this.write(ontologyId, options, (layer) =>
       mode === 'map_unmapped'
