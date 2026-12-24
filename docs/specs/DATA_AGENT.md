@@ -1793,9 +1793,33 @@ A table dataset keeps its `Source:` line. Other prompts print `relation customer
 
 The join check, the repair, the lineage, the record of executed queries and later prompts see only the statement as written. A repair therefore never changes a prepended CTE. Lineage names the dataset, not the tables behind it.
 
-A relation name without a schema that equals a query dataset's name resolves to that dataset first, before a table of the same name. A name with a schema never does.
+### What a statement may read
 
-A statement is wrapped only when two readings agree: the SQL parser and a scan of the tokens. Both must find the same plain reads of each dataset after `FROM`, `JOIN` or a comma. Anything else that carries a dataset's name is refused and never sent as written. A column or a bare alias named like a query dataset is refused too. A part of a dotted name (`customers.id`, `sales.customers`) and an alias after `AS` are not reads of the dataset.
+For a model with at least one query dataset, every statement is checked before it is sent, also one that names no query dataset. A model without a query dataset is not checked: its statements go as they are, byte for byte.
+
+**Datasets only.** Every relation the statement reads must be one of these:
+
+- a table dataset's table on the connection of the statement, written with its schema, or without it when only one such table has that name;
+- a query dataset, in its accepted name form;
+- a CTE the statement declares, read where it is visible;
+- a derived table.
+
+Anything else is refused with `TABLE_NOT_A_DATASET`: a table that is no dataset, a function after `FROM`, or a table dataset under another schema or database. A schema in front of a query dataset's name is refused too.
+
+**One reading.** The statement is read under every lexical variant the read-only validator uses. If the readings differ (for example over a quote escaped with a backslash), it is refused with `STATEMENT_NOT_READ`.
+
+**The parser must read it.** A statement the SQL parser cannot read is refused with `STATEMENT_NOT_READ`, even if it names no query dataset. The parser and a scan of the tokens must also find the same relations. A relation only one of them sees is refused.
+
+**Accepted name form.** A query dataset is named as `datasetRelationName` prints it for the engine:
+
+- a word the engine's dialect reserves must be quoted;
+- the engine's rule for letter case applies;
+- PostgreSQL keeps only the first 63 bytes of a name, so a longer spelling of the dataset is refused;
+- a name with a double quote is read when the quote is doubled.
+
+A name without a schema that equals a query dataset's name resolves to that dataset first, before a table of the same name. A name with a schema never does: it is a table dataset's table, or it is refused.
+
+**Relation position only.** A dataset's name is looked for only where a relation stands: after `FROM` or `JOIN`, or in a `FROM` list. A column, alias, type, function or literal with that name is not a read of the dataset and is not refused.
 
 ### What is stored and streamed
 
@@ -1805,7 +1829,11 @@ A statement is wrapped only when two readings agree: the SQL parser and a scan o
 
 The joins inside a dataset's query are the dataset's definition. They are not join-checked at answer time. Joins between datasets are declared relationships, as for any dataset.
 
-A statement that reads a table behind a query dataset instead of naming the dataset is a violation in the join check and in the simple tier check. The table is flagged when written with its schema. It is also flagged without the schema when the queries read exactly one table of that name. A table that a table dataset also reads is that dataset, not a violation. The check knows the datasets of the step or pack, needs `sourceTables` (a rebuild fills them), and is **not** applied to verified queries. In the join check it needs a statement the SQL parser can read.
+A statement that reads a table behind a query dataset instead of naming the dataset is a violation in the join check and in the simple tier check. The table is flagged when written with its schema. It is also flagged without the schema when the queries read exactly one table of that name. A table that a table dataset also reads is that dataset, not a violation. This rule needs `sourceTables` (a rebuild fills them).
+
+Both checks also flag `schema.<name of a query dataset>` when no table dataset has that table: the dataset is read by its own name alone.
+
+The two checks know the datasets of the step or pack and are **not** applied to verified queries. In the join check they need a statement the SQL parser can read. They come on top of the check at the warehouse boundary ([What a statement may read](#what-a-statement-may-read)).
 
 ### Refusals
 
@@ -1814,8 +1842,9 @@ A refusal holds dataset names and codes, never the query.
 | Code | When | Result |
 |---|---|---|
 | `DATASET_NAME_REDEFINED` | The statement declares a CTE with a query dataset's name | Failed dry run; repairable (one repair) |
-| `STATEMENT_NOT_READ` | The statement names a query dataset and cannot be read, or its `WITH` does not start it | Failed dry run; repairable |
-| `DATASET_REFERENCE_NOT_SUPPORTED` | The dataset's name is used in a form other than its plain name: `ONLY`; brackets around it or around a join; quoted in another letter case; a table function or a string in `IDENTIFIER(...)` or `TABLE(...)`; `TABLESAMPLE` or `SAMPLE`; a column, a bare alias or any other use; or the two readings disagree | Failed dry run; repairable |
+| `STATEMENT_NOT_READ` | The statement cannot be read one way only: the lexical readings differ; a string, quoted name or comment does not end; the SQL parser cannot read it; its relations cannot be told for certain (`ONLY` or a bracketed join over table datasets); or its `WITH` does not start it | Failed dry run; repairable |
+| `TABLE_NOT_A_DATASET` | The statement reads a relation that is no dataset of the model, no CTE of the statement and no derived table: another table, a function after `FROM`, or a table dataset under another schema or database | Failed dry run; repairable |
+| `DATASET_REFERENCE_NOT_SUPPORTED` | A query dataset's name stands where a relation stands, in a form other than its accepted name: a schema in front; `ONLY`; brackets around it or around a join; other quoting or letter case; a longer spelling the engine would cut to the name; a table function or a string in `IDENTIFIER(...)` or `TABLE(...)`; `TABLESAMPLE` or `SAMPLE`; or the two readings disagree about it | Failed dry run; repairable |
 | `QUERY_DATASET_FAILS` | The statement was sent and the database places the error inside the dataset's query | `dataset_query_refused`; not repairable |
 | `QUERY_NOT_READ_ONLY` | The stored query no longer passes the rules | `dataset_query_refused` |
 | `QUERY_DATASET_OTHER_CONNECTION` | The dataset is read on another connection than the statement | `dataset_query_refused` |
@@ -1833,7 +1862,7 @@ What is left:
 - the kind of the error, from a fixed list;
 - the engine's code;
 - the names of the datasets whose query was put in front;
-- only when the place is provably in the statement as written: line, column and the word there, counted in that statement.
+- only when the place is provably in the statement as written: line, column and the word there, counted in that statement. Of a qualified name the word is its last part. Of a quoted name it is the text inside the quotes.
 
 PostgreSQL gives a position, DuckDB a line only, Snowflake none. A failure that does not judge the statement (connection, permission, timeout) is named as such. An error with no place counts as the statement's, so it gets the one repair even if the dataset's query caused it. Errors of the read-only validator and of the application itself are kept.
 
@@ -1845,8 +1874,22 @@ A query dataset over one source belongs to that connection, and a statement that
 
 A verified query and an answer review's corrected SQL may name a query dataset. Their dry runs, and the benchmark of your own ontology, add the CTE the same way ([ONTOLOGY.md](ONTOLOGY.md#verified-queries-and-connections)). The Ontology Doctor's verified query dry runs do not yet (#675).
 
+### Limits
+
+These hold for a model with at least one query dataset.
+
+- A verified query, an answer review's corrected SQL or a benchmark reference SQL that reads a table which is no dataset now fails validation. A rebuild would disable such a verified query.
+- A statement the SQL parser cannot read is refused, although the database would run it. Examples seen: `SUBSTRING(x FROM 1 FOR 3)`, `FETCH FIRST n ROWS ONLY`, `IS NOT DISTINCT FROM`, a comma `FROM` item after a `JOIN ... ON`, and `QUALIFY` on DuckDB.
+- Functions after `FROM` are refused (`generate_series`, `unnest`, file readers).
+- `ONLY` and bracketed joins are refused, over table datasets too.
+- A table dataset's name without a schema is accepted when it is unambiguous among the datasets. The database then resolves it by its search path.
+- Snowflake errors have no position.
+- None of this is measured by an answer benchmark yet. It was not run: no model key was provided.
+
+A model without a query dataset has no such check. Agent SQL there can read any table the warehouse login can read. This existed before #674 and is to be tracked in its own issue.
+
 ### Not verified
 
 No model call, paid benchmark or component check was run for this. It is not verified on Snowflake, on a file connection (DuckDB) or with a graph database.
 
-Tests: `agent/__tests__/query-datasets.spec.ts`, `data-agent/agent/__tests__/query-datasets-adversarial.spec.ts`, `sources/dataset-statement.spec.ts`, `sources/dataset-statement-errors.spec.ts`, `sources/dataset-statement.adversarial.spec.ts`, `apps/api/test/architecture/dataset-query-data-agent.spec.ts`, `apps/api/test/dataset-query-data-agent.pg-adversarial.integration.spec.ts`.
+Tests: `agent/__tests__/query-datasets.spec.ts`, `data-agent/agent/__tests__/query-datasets-adversarial.spec.ts`, `agent/__tests__/query-datasets-run.spec.ts`, `sources/dataset-statement.spec.ts`, `sources/dataset-statement-relations.spec.ts`, `sources/dataset-statement-errors.spec.ts`, `sources/dataset-statement.adversarial.spec.ts`, `apps/api/test/architecture/dataset-query-data-agent.spec.ts`, `apps/api/test/dataset-query-data-agent.pg-adversarial.integration.spec.ts`.

@@ -517,10 +517,11 @@ Built. The detail is in [DATA_AGENT.md](../specs/DATA_AGENT.md#19-query-datasets
 **Data Agent**
 
 - Prompts show a query dataset by name and fields, with a `Relation:` line in place of `Source:`. Generated SQL names the dataset (`FROM customers c`).
-- Code puts one CTE per query dataset the statement names in front of it at the warehouse boundary, merged with the statement's own CTEs, after checking the stored query again (`sources/dataset-statement.ts`, `dataset-statement-discovery.ts`). A statement that declares a CTE with a dataset's name is refused. So is any reference to a dataset other than its plain name.
+- Code puts one CTE per query dataset the statement names in front of it at the warehouse boundary, merged with the statement's own CTEs, after checking the stored query again (`sources/dataset-statement.ts`, `dataset-statement-discovery.ts`). A statement that declares a CTE with a dataset's name is refused.
+- For a model with a query dataset, every relation a statement reads is a dataset, a CTE of the statement or a derived table. A statement that cannot be read one way only is refused.
 - The stored and streamed SQL is the statement as the model wrote it, with the dataset names in `executedQueries[].queryDatasets`. A repair never changes a prepended CTE.
 - `checkAllQueryJoins` runs on the statement as written. A statement that reads the tables behind a query dataset in place of naming it is refused.
-- A relation name without a schema that equals a query dataset's name resolves to it **first**.
+- A relation name without a schema that equals a query dataset's name resolves to it **first**. A schema in front of that name never reads the query dataset: it is a table dataset's table, or the statement is refused.
 - A dataset whose query cannot be read ends in `cannotAnswer` with reason `dataset_query_refused`, and nothing is sent. The same reason ends an answer whose statement was sent and failed inside the dataset's query.
 - MCP `get_dataset_schema` returns `sourceKind` and `sourceTables`, never the text. A diagnostics bundle never holds it.
 - The schema-only control arm is untouched.
@@ -528,7 +529,7 @@ Built. The detail is in [DATA_AGENT.md](../specs/DATA_AGENT.md#19-query-datasets
 **Ontology**
 
 - The graph has a Dataset node with `sourceKind: "query"`, `sourceTables`, an empty `source` and no `source` in its YAML; the join path resolver is unchanged. Readers remove the query from graphs built earlier. RDF has `knecta:sourceKind` and `knecta:readsTable`.
-- Verified queries and a review's corrected SQL may name a query dataset; their dry runs, and the own-ontology benchmark, add the CTEs the same way.
+- Verified queries and a review's corrected SQL may name a query dataset; their dry runs, and the own-ontology benchmark, add the CTEs the same way. So they read datasets only (points 124 to 128).
 
 ## 15. Ontology Doctor (#675)
 
@@ -762,9 +763,9 @@ Where section 14.2 or an earlier point differs, these points say what was built.
 
 108. **The stored SQL is the model's statement plus dataset names**, not the full statement with its CTEs as section 14.2 first said. No query text may be in an SSE event or message metadata. So a copied statement does not run on the warehouse by itself, and its entry says `runnableOnSource: false`.
 109. **Lineage names the dataset only**, not the tables its query reads beneath it.
-110. **One function writes the relation name in the prompt and in the CTE** (`datasetRelationName`): quoted for the dialect, reserved words too. The explainer prompt has no database type and uses the default form.
+110. **One function writes the relation name in the prompt and in the CTE** (`datasetRelationName`): quoted for the dialect, and each dialect has its own reserved words, which must be quoted. A statement is accepted only in that form: on PostgreSQL only the first 63 bytes of a name count and a longer spelling is refused, and a doubled quote inside a name works. The explainer prompt has no database type and uses the default form.
 111. **The refusal of a table behind a query dataset** covers the join check and the simple tier only, with the datasets of the step or pack. A table is flagged with its schema, and without it when the queries read exactly one table of that name. It is **not** applied to verified queries.
-112. **Refusal codes:** `DATASET_NAME_REDEFINED`, `STATEMENT_NOT_READ` and `DATASET_REFERENCE_NOT_SUPPORTED` are repairable. A query that no longer passes the rules, another connection, several sources, an engine without dataset queries and `QUERY_DATASET_FAILS` end in `dataset_query_refused`.
+112. **Refusal codes:** `DATASET_NAME_REDEFINED`, `STATEMENT_NOT_READ`, `DATASET_REFERENCE_NOT_SUPPORTED` and `TABLE_NOT_A_DATASET` are repairable. A query that no longer passes the rules, another connection, several sources, an engine without dataset queries and `QUERY_DATASET_FAILS` end in `dataset_query_refused`.
 113. **A graph built earlier** is read without the query but has no `sourceTables` until a rebuild.
 114. **Open follow-ups:** the Ontology Doctor's verified query dry runs do not add the CTE (#675); a query over several connections is not supported (#676); the web words the new reason and says which query datasets a statement reads.
 115. **Not verified:** a model call, the answer benchmark, the component checks, a graph database, Snowflake and a file connection. The file connection check that section 11 gives to #674 was not done.
@@ -780,9 +781,24 @@ Six defects were found and fixed.
 120. **A table behind a query dataset was not flagged** when written without its schema.
 121. **Line numbers of database errors were counted in the sent text**, with the CTEs in front, not in the statement as written.
 
-The rule now fails closed: a statement that carries a dataset's name is sent only when the parser and a token scan agree that every use is a plain read. Otherwise it is refused. Database errors are reduced to a kind, a code and a place ([DATA_AGENT.md](../specs/DATA_AGENT.md#19-query-datasets)).
+The rule was made to fail closed (replaced after the second review, point 127): a statement that carried a dataset's name was sent only when the parser and a token scan agreed that every use was a plain read. Otherwise it was refused. Database errors are reduced to a kind, a code and a place ([DATA_AGENT.md](../specs/DATA_AGENT.md#19-query-datasets)).
 
 Not changed, and open:
 
 122. **The SQL parser does not give the join check the tables of a bracketed join** (`FROM (a JOIN b ON ...)`) of table datasets. This gap existed before #674. It is to be filed.
-123. **A schema-qualified name equal to a dataset's name is sent as written.** The declared-source checks are what must stop it. This is under test.
+123. **A schema-qualified name equal to a dataset's name was sent as written.** The second review showed that it returned a real table's rows (point 125). It is now refused.
+
+### Found in the second review of #674 (2026-12-24)
+
+124. **A quote escaped with a backslash in an `E` string returned a real table's rows.** The two readings of the text did not agree with the database's.
+125. **A schema-qualified name equal to a dataset's name returned a real table's rows.**
+126. **Common dataset names refused ordinary SQL:** a column, alias, type, function or literal with a dataset's name was taken for a read of the dataset.
+127. **Decision: the case-by-case checks are replaced by an allow-list and lexical agreement.** For a model with a query dataset, every relation must be a table dataset's table on the statement's connection, a query dataset in its accepted name form, a CTE of the statement or a derived table. Every lexical variant of the read-only validator must read the statement the same way, and the SQL parser must read it. A dataset's name is looked for only where a relation stands. A model without a query dataset is unchanged. The join check and the simple tier also flag `schema.<query dataset name>`.
+128. **The costs** are listed under "Limits" in [DATA_AGENT.md](../specs/DATA_AGENT.md#limits):
+    - a verified query, corrected SQL or benchmark reference SQL that reads a table which is no dataset now fails validation, and a rebuild would disable such a verified query;
+    - statements the parser cannot read are refused although the database would run them;
+    - functions after `FROM`, `ONLY` and bracketed joins are refused;
+    - a table dataset's name without a schema is resolved by the database's search path;
+    - Snowflake errors have no position;
+    - no answer benchmark was run: no model key was provided.
+129. **Open, pre-existing:** a model without a query dataset has no such check, so agent SQL there can read any table the warehouse login can read. To be tracked in its own issue.
