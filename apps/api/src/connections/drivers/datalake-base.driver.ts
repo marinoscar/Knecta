@@ -16,7 +16,7 @@ import {
   SessionOptions,
   WarehouseSession,
 } from './driver.interface';
-import { errorMessage, isDryRunnable, stripTrailingSemicolons } from './query-helpers';
+import { errorMessage, isDryRunnable, statementErrorPlace, stripTrailingSemicolons, withStatementErrorPlace } from './query-helpers';
 import { DuckDBSession, DuckDBSessionOptions, ViewLocation, validateReadOnly, mapDuckDBType } from './duckdb.util';
 import { catalogOf, hasReservedName, mayNameOwnTables, withoutReservedNames, withRealNames } from './reserved-lake-names';
 import { analyzeSql } from '../../data-agent/agent/sql/sql-analysis';
@@ -612,7 +612,8 @@ export class DataLakeSession implements WarehouseSession {
       // DuckDB names a column without an alias after its expression, table name included
       return { columns: statement === sql ? columns : columns.map(withRealNames), rows: kept, rowCount: kept.length, truncated };
     } catch (error) {
-      throw statement === sql ? error : named(error);
+      // A statement sent as written: the line DuckDB names is a line of it
+      throw statement === sql ? withStatementErrorPlace(error, sql) : named(error);
     }
   }
 
@@ -627,7 +628,9 @@ export class DataLakeSession implements WarehouseSession {
       return { ok: true };
     } catch (error) {
       if (this.closed) throw error;
-      return { ok: false, error: statement === sql ? errorMessage(error) : withRealNames(errorMessage(error)) };
+      if (statement !== sql) return { ok: false, error: withRealNames(errorMessage(error)) };
+      // `EXPLAIN` stands on a line of its own in front of the statement
+      return { ok: false, error: errorMessage(error), ...statementErrorPlace(error, stripTrailingSemicolons(sql), 'EXPLAIN\n') };
     }
   }
 

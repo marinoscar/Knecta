@@ -23,6 +23,7 @@ import {
 } from './answer-review.types';
 import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../../semantic-models/sources/source-rows';
 import { QueryDatasets } from '../../semantic-models/sources/dataset-statement';
+import { withQueryDatasets } from '../../semantic-models/sources/dataset-statement-discovery';
 
 /** Longest check message returned to the reviewer. */
 const MAX_MESSAGE_LENGTH = 1000;
@@ -259,12 +260,9 @@ export class AnswerReviewService {
     if (decision.status !== 'source') return { dryRun: false };
     try {
       // SQL that names a query dataset is dry-run with the checked query of the dataset in front (#674)
-      const statement = new QueryDatasets(ontology.model, ontology.sources).expand(sql, {
-        connectionId: decision.source.connectionId,
-        databaseName: decision.database,
-      });
-      if (!statement.ok) return problem('SQL_CHECK_FAILED', statement.message);
-      const { data } = await this.discoveryService.validateQuery(decision.source.connectionId, statement.sql, decision.database);
+      // Through the one boundary that sends such a statement: a refusal and a database error come back with names and codes only
+      const discoveryService = withQueryDatasets(this.discoveryService, new QueryDatasets(ontology.model, ontology.sources));
+      const { data } = await discoveryService.validateQuery(decision.source.connectionId, sql, decision.database);
       return data.ok ? { dryRun: data.skipped !== true } : problem('SQL_CHECK_FAILED', data.error);
     } catch (error) {
       return problem(isReadOnlyViolation(error) ? 'SQL_NOT_READ_ONLY' : 'SQL_CHECK_FAILED', error);
