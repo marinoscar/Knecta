@@ -436,7 +436,7 @@ function MessageBody({
         {card ? (
           <>
             {/* How I read your question, from the evidence receipt (DA4.21) */}
-            <HowIReadQuestion evidence={message.metadata?.evidence} combines={combines} />
+            <HowIReadQuestion evidence={message.metadata?.evidence} combines={combines} executedQueries={message.metadata?.executedQueries} />
 
             {/* Per step: the chart, then the result table from the stored rows */}
             {steps.map((step) => {
