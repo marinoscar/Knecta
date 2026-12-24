@@ -75,6 +75,8 @@ export async function createTestApp(
 
   const neoOntologyMock = {
     createGraph: jest.fn().mockResolvedValue({ nodeCount: 0, relationshipCount: 0 }),
+    loadGraph: jest.fn().mockResolvedValue({ nodeCount: 0, relationshipCount: 0 }),
+    embedGraph: jest.fn().mockResolvedValue({ total: 0, stored: 0, failed: 0, noProvider: false, errorCode: null }),
     getGraph: jest.fn().mockResolvedValue({ nodes: [], edges: [] }),
     deleteGraph: jest.fn().mockResolvedValue(undefined),
     listDatasets: jest.fn().mockResolvedValue([]),

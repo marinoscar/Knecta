@@ -462,11 +462,11 @@ describe('Ontologies (Integration)', () => {
 
       context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
 
-      // Mock NeoOntologyService.createGraph
+      // Mock NeoOntologyService.loadGraph
       const mockNeoOntologyService =
         context.module.get(NeoOntologyService) as any;
-      if (mockNeoOntologyService && mockNeoOntologyService.createGraph) {
-        mockNeoOntologyService.createGraph.mockResolvedValue({
+      if (mockNeoOntologyService && mockNeoOntologyService.loadGraph) {
+        mockNeoOntologyService.loadGraph.mockResolvedValue({
           nodeCount: 25,
           relationshipCount: 30,
         });
@@ -538,8 +538,8 @@ describe('Ontologies (Integration)', () => {
       context.prismaMock.ontology.update.mockResolvedValue({ ...row, status: 'ready' } as any);
       context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
       let release!: (counts: { nodeCount: number; relationshipCount: number }) => void;
-      const createGraph = (context.module.get(NeoOntologyService) as any).createGraph;
-      createGraph.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+      const loadGraph = (context.module.get(NeoOntologyService) as any).loadGraph;
+      loadGraph.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
 
       const response = await request(context.app.getHttpServer())
         .post('/api/ontologies')
@@ -604,11 +604,11 @@ describe('Ontologies (Integration)', () => {
 
       context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
 
-      // Mock NeoOntologyService.createGraph to throw error
+      // Mock NeoOntologyService.loadGraph to throw error
       const mockNeoOntologyService =
         context.module.get(NeoOntologyService) as any;
-      if (mockNeoOntologyService && mockNeoOntologyService.createGraph) {
-        mockNeoOntologyService.createGraph.mockRejectedValue(
+      if (mockNeoOntologyService && mockNeoOntologyService.loadGraph) {
+        mockNeoOntologyService.loadGraph.mockRejectedValue(
           new Error('Neo4j connection failed'),
         );
       }
@@ -722,7 +722,7 @@ describe('Ontologies (Integration)', () => {
 
     beforeEach(() => {
       neo().deleteGraph.mockClear();
-      neo().createGraph.mockClear();
+      neo().loadGraph.mockClear();
     });
 
     it('should return 401 if not authenticated', async () => {
@@ -786,7 +786,7 @@ describe('Ontologies (Integration)', () => {
       });
       context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
       neo().deleteGraph.mockResolvedValue(undefined);
-      neo().createGraph.mockResolvedValue({ nodeCount: 12, relationshipCount: 10 });
+      neo().loadGraph.mockResolvedValue({ nodeCount: 12, relationshipCount: 10 });
 
       const response = await request(context.app.getHttpServer())
         .post(url)
@@ -801,9 +801,9 @@ describe('Ontologies (Integration)', () => {
         data: { status: 'creating', errorMessage: null },
       });
       expect(neo().deleteGraph).toHaveBeenCalledWith(ontologyId);
-      expect(neo().createGraph).toHaveBeenCalledWith(ontologyId, readyModel().model);
+      expect(neo().loadGraph).toHaveBeenCalledWith(ontologyId, readyModel().model, expect.anything());
       expect(neo().deleteGraph.mock.invocationCallOrder[0]).toBeLessThan(
-        neo().createGraph.mock.invocationCallOrder[0],
+        neo().loadGraph.mock.invocationCallOrder[0],
       );
 
       // Same row is kept (chats and preferences reference it)
@@ -829,14 +829,14 @@ describe('Ontologies (Integration)', () => {
       context.prismaMock.ontology.updateMany.mockResolvedValue({ count: 1 });
       context.prismaMock.ontology.update.mockResolvedValue({ ...existing, semanticModel: null });
       context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
-      neo().createGraph.mockResolvedValue({ nodeCount: 1, relationshipCount: 0 });
+      neo().loadGraph.mockResolvedValue({ nodeCount: 1, relationshipCount: 0 });
 
       const invalidate = jest.spyOn(context.module.get(JoinPathResolverService), 'invalidate');
       try {
         await request(context.app.getHttpServer()).post(url).set(authHeader(contributor.accessToken)).expect(200);
         expect(invalidate).toHaveBeenCalledWith(ontologyId);
         expect(invalidate.mock.invocationCallOrder[0]).toBeGreaterThan(
-          neo().createGraph.mock.invocationCallOrder[0],
+          neo().loadGraph.mock.invocationCallOrder[0],
         );
       } finally {
         invalidate.mockRestore();
@@ -857,7 +857,7 @@ describe('Ontologies (Integration)', () => {
       });
       context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
       neo().deleteGraph.mockResolvedValue(undefined);
-      neo().createGraph.mockRejectedValue(new Error('Neo4j down'));
+      neo().loadGraph.mockRejectedValue(new Error('Neo4j down'));
 
       const response = await request(context.app.getHttpServer())
         .post(url)

@@ -149,6 +149,27 @@ describe('OntologyBuildRecorder', () => {
     expect(hooks.onFinished).toHaveBeenCalledTimes(1);
   });
 
+  it('takes the total of a step that started without one with the first count, and never changes it', async () => {
+    const { recorder, last } = setup();
+    await recorder.stepStarted('load_graph', 0);
+    recorder.advance('load_graph', 0, 40);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(last().steps[0]).toMatchObject({ done: 0, total: 40 });
+    recorder.advance('load_graph', 10, 80);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(last().steps[0]).toMatchObject({ done: 10, total: 40 });
+  });
+
+  it('finish writes the statement of the caller with the last row and returns its result', async () => {
+    const write = jest.fn(async (_snapshot, alongside) => alongside?.()) as jest.Mock;
+    const { recorder } = setup(write);
+    await recorder.stepStarted('load_graph', 1);
+    const alongside = jest.fn(async () => 'ready') as jest.Mock;
+    await expect(recorder.finish('failed', undefined, alongside)).resolves.toBe('ready');
+    expect(alongside).toHaveBeenCalledTimes(1);
+    expect(write.mock.calls[0][1]).toBeUndefined();
+  });
+
   it('never calls a build completed when a step is missing', async () => {
     const { recorder, last } = setup();
     await recorder.stepEnded('load_graph', 'done');
