@@ -56,8 +56,7 @@ import {
   relationshipPromptDatasets,
   type RelationshipScope,
 } from './relationship-draft';
-import { sourceOfDataset } from '../sources/dataset-source';
-import { RunSource, connectionOfDataset, promptConnection, severalSources } from '../sources/run-sources';
+import { RunSource, connectionOfDataset, promptConnectionOfDataset, severalSources } from '../sources/run-sources';
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
 import { requireSources } from '../sources/source-rows';
 import { engineOfMetric } from '../elements/metric-source';
@@ -242,7 +241,7 @@ export class DraftsService {
       const prompt = buildDatasetDraftPrompt({
         profile,
         databaseName: at?.database ?? '',
-        connection: promptConnection(at?.sourceKey, model.sources),
+        connection: promptConnectionOfDataset(dataset, model.sources),
         modelName: model.name,
         batch,
         mode: req.mode,
@@ -347,7 +346,7 @@ export class DraftsService {
     const { model, req, stored, form } = job;
     const dataset = req.dataset ? this.datasetName(model.model, req.dataset) : null;
     const { sources } = model;
-    const connectionOf = (d: unknown) => promptConnection(sourceOfDataset(d, sources)?.key, sources);
+    const connectionOf = (d: unknown) => promptConnectionOfDataset(d, sources);
     // With several, the prompt names the engine of each dataset, not one for the model
     const engine = severalSources(sources) ? null : sources[0].dbType;
     const databaseType = form ? engineOfMetric(model.model, { name: text(form.name), fragment: form, dataset: stored?.dataset }, sources) : engine;

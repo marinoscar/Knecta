@@ -14,7 +14,7 @@
  */
 import type { SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
 import { checkDatasetQuery, datasetCteSql, datasetRelationRef, DatasetRelationError } from './dataset-query';
-import { QUERY_DATASET_NOT_SUPPORTED_YET, parseDatasetSource, type SourceRef } from './dataset-source';
+import { QUERY_DATASET_NOT_SUPPORTED_YET, parseDatasetSource, sourceOfDataset, type SourceRef } from './dataset-source';
 
 /** Reason code of a check whose query dataset no longer passes the read-only rules: nothing is sent. */
 export const QUERY_NOT_READ_ONLY = 'QUERY_NOT_READ_ONLY';
@@ -99,6 +99,17 @@ export const CROSS_SOURCE_ENGINE: CrossSourceEngineSource = Object.freeze({
   databaseName: null,
   dbType: CROSS_SOURCE_ENGINE_TYPE,
 });
+
+/**
+ * Where a dataset is read, as one key: the key of its source, or the stand-in
+ * key of DuckDB for a dataset whose query reads several sources. Null when it
+ * cannot be told. Two datasets with different keys cannot be joined in one
+ * statement of a connection.
+ */
+export function datasetPlaceKey(dataset: unknown, sources: readonly SourceRef[]): string | null {
+  if (isCrossSourceQueryDataset(dataset, sources)) return CROSS_SOURCE_ENGINE_KEY;
+  return sourceOfDataset(dataset, sources)?.key ?? null;
+}
 
 /** True for a dataset whose query reads several sources of the model. */
 export function isCrossSourceQueryDataset(dataset: unknown, sources: readonly SourceRef[]): boolean {

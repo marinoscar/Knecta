@@ -18,7 +18,7 @@ import { TypeChange, classifyTypeChange } from '../catalog/type-compatibility';
 import { DatasetQueryCheckService } from '../dataset-queries/dataset-query-check.service';
 import type { RemapFieldBody } from '../dto/elements.dto';
 import { isQueryDataset } from '../sources/dataset-source';
-import { engineOfDataset } from '../sources/run-sources';
+import { formulaEngineOfDataset } from '../sources/run-sources';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../sources/source-rows';
 import { announceModelChange } from '../semantic-model-events';
 import { computeModelStats } from '../utils/compute-model-stats';
@@ -119,7 +119,7 @@ export class FieldRemapService {
     }
 
     const sources = sourcesToRead(model);
-    const databaseType = engineOfDataset(dataset, sources);
+    const databaseType = formulaEngineOfDataset(dataset, sources);
     // #670: a field of a query dataset is pointed at another column of the query's result, not of a table
     const ofQuery = isQueryDataset(dataset, sources);
     // (#673) the result columns of a query are remembered per model version: a remap of each field reads them once

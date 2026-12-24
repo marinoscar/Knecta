@@ -11,7 +11,7 @@ import type { Prisma } from '@prisma/client';
 import { definitionOf } from '../elements/element-document';
 import { warehouseEngineName } from '../agent/metrics/warehouse-engine';
 import { datasetQueryReads } from './dataset-query';
-import { datasetQueryDialect } from './dataset-relation';
+import { CROSS_SOURCE_ENGINE_TYPE, datasetQueryDialect, isCrossSourceQueryDataset } from './dataset-relation';
 import { SourceRef, SourceScope, TableRef, datasetTable, parseDatasetSource, setSourceKey, sourceOfDataset, statedSourceKey } from './dataset-source';
 import { TableReference, sourcesOfSelection } from './run-selection';
 import { sourceKeyFor } from './source-key';
@@ -199,6 +199,15 @@ export function engineOfDataset(dataset: unknown, sources: readonly RunSource[])
 }
 
 /** The databases of a run, for a name or a description. */
+/**
+ * The SQL engine the formulas over a dataset are written for: that of its
+ * source, or DuckDB for a dataset whose query reads several sources (#676),
+ * which is where a statement over it runs. Null when it cannot be told.
+ */
+export function formulaEngineOfDataset(dataset: unknown, sources: readonly RunSource[]): string | null {
+  return isCrossSourceQueryDataset(dataset, sources) ? CROSS_SOURCE_ENGINE_TYPE : engineOfDataset(dataset, sources);
+}
+
 export function databasesLabel(sources: readonly RunSource[]): string {
   return [...new Set(sources.map((s) => s.databaseName ?? '').filter(Boolean))].join(', ');
 }
@@ -213,6 +222,23 @@ export function promptConnection(key: string | null | undefined, sources: readon
   if (!source) return undefined;
   const engine = warehouseEngineName(source.dbType);
   return engine ? `${source.key} (${engine})` : source.key;
+}
+
+/**
+ * Where a dataset is read, as prompts of a model with several sources name it:
+ * the key and engine of its source, or, for a dataset whose query reads several
+ * sources (#676), the engine that runs it and the sources it reads. `stated`
+ * limits a table dataset to the `source_key` it states (a run, whose datasets
+ * all state one). Undefined with one source, or when the source is not known.
+ */
+export function promptConnectionOfDataset(dataset: unknown, sources: readonly RunSource[], options: { stated?: boolean } = {}): string | undefined {
+  if (!severalSources(sources)) return undefined;
+  if (isCrossSourceQueryDataset(dataset, sources)) {
+    const parsed = parseDatasetSource(dataset, sources);
+    const keys = parsed.kind === 'query' ? parsed.sourceKeys : [];
+    return `query over ${keys.join(', ')} (${warehouseEngineName(CROSS_SOURCE_ENGINE_TYPE)})`;
+  }
+  return promptConnection(options.stated ? statedSourceKey(dataset) : sourceOfDataset(dataset, sources)?.key, sources);
 }
 
 // ─── The document ────────────────────────────────────────────────────────────

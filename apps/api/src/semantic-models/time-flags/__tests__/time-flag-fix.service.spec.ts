@@ -6,6 +6,7 @@ import { checkOssieDocument } from '../../agent/osi/ossie-document';
 import { validateAndFixModel } from '../../agent/validation/structural-validator';
 import { hashSemanticModel } from '../../utils/semantic-model-hash';
 import { formatFixTimeFlagsResult } from '../time-flag-cli';
+import { setDatasetQuery } from '../../sources/dataset-source';
 import { TimeFlagFixService } from '../time-flag-fix.service';
 
 const SENTINEL = 'ZZ-SENTINEL-VALUE-ZZ';
@@ -115,6 +116,30 @@ describe('TimeFlagFixService (#561)', () => {
       expect(t.getTopColumnValues).not.toHaveBeenCalled();
       expect(t.flags()).toEqual(['events.created_txt', 'events.comment']);
       expect(logged.join(' ')).toContain('SourceUnknown');
+    });
+
+    it('leaves a field of a dataset whose query reads both sources alone, and reads nothing of either (#676)', async () => {
+      const document = eventsModel(['created_txt', 'comment']);
+      const events = document.semantic_model[0].datasets.find((d: any) => d.name === 'events');
+      events.primary_key = ['created_txt'];
+      setDatasetQuery(events, 'SELECT e.created_txt, n.comment FROM lake.main.events e JOIN ops.main.notes n ON n.id = e.id', ['lake', 'ops']);
+      const t = await setup([document]);
+      t.prisma.sources.splice(0, t.prisma.sources.length);
+      for (const [position, key] of ['lake', 'ops'].entries()) {
+        await t.prisma.semanticModelSource.create({ data: { semanticModelId: 'm1', position, key, connectionId: `conn-${key}`, databaseName: key } });
+      }
+
+      const result = await t.service.fixAll({ dryRun: false });
+
+      expect(result.failed).toEqual([]);
+      expect(result.models[0].written).toBe(false);
+      expect(result.models[0].fields.map((f: any) => [f.key, f.decision, f.reason])).toEqual([
+        ['events.created_txt', 'left', 'probe_failed'],
+        ['events.comment', 'left', 'probe_failed'],
+      ]);
+      // No column of a table of either connection stands in for a column of the query
+      expect(t.getTopColumnValues).not.toHaveBeenCalled();
+      expect(t.flags()).toEqual(['events.created_txt', 'events.comment']);
     });
   });
 

@@ -36,7 +36,7 @@ import { syncElements } from './element-sync';
 import { recheckedElement } from './recheck-response';
 import { SemanticModelElementsService, requireModelVersion, throwStaleModelVersion } from './semantic-model-elements.service';
 import { addModelSources } from '../sources/source-rows';
-import { RunSource, engineOfDataset, keyRejectedDatasets } from '../sources/run-sources';
+import { RunSource, formulaEngineOfDataset, keyRejectedDatasets } from '../sources/run-sources';
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
 import { takeSourceChoiceOfQuery, ChosenSource, SourceChoiceService, assertKnownSource, placeDataset } from '../sources/source-choice';
 
@@ -289,7 +289,7 @@ export class ElementAuthoringService {
     const document = await this.currentDocument(semanticModelId, version);
     const { row, element } = await this.storedElement(semanticModelId, id, document);
     const sources = await this.sources.sourcesOf(semanticModelId);
-    const databaseType = engineOfDataset(extractElements(document).find((e) => e.kind === 'dataset' && e.key === element.dataset)?.fragment, sources);
+    const databaseType = formulaEngineOfDataset(extractElements(document).find((e) => e.kind === 'dataset' && e.key === element.dataset)?.fragment, sources);
     const fragment = normalizeFragment(element.kind, body.fragment, element.fragment);
     if (element.kind === 'dataset') assertKnownSource(fragment, sources, element.fragment);
     const candidate: Candidate = { kind: element.kind, fragment, replaceKey: element.key, sources };
