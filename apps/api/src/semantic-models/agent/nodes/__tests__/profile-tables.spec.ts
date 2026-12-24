@@ -32,7 +32,7 @@ describe('profile_tables node (SMQ.6)', () => {
       getTableComment: jest.fn(async () => { throw new Error('catalog'); }),
       listUniqueConstraints: jest.fn(async () => { throw new Error('catalog'); }),
       profileColumnStats: jest.fn(async () => ({ data: { sampledRows: 2, columns: [{ distinctCount: 2, emptyCount: 0, min: '1', max: '2' }] } })),
-      getTopColumnValues: jest.fn(async () => ({ data: [] })),
+      getTopValuesOfColumns: jest.fn(async () => ({ data: [] })),
     };
     const service = { updateRunProgress: jest.fn().mockResolvedValue(undefined) };
     const events: any[] = [];
@@ -70,7 +70,7 @@ describe('profile_tables node (SMQ.6)', () => {
         profileColumnStats: jest.fn(async () => ({
           data: { sampledRows: 2, columns: [{ distinctCount: 2, emptyCount: 0, min: 'secret-min', max: 'secret-max' }] },
         })),
-        getTopColumnValues: jest.fn(async () => ({ data: [{ value: 'secret-value', count: 2 }] })),
+        getTopValuesOfColumns: jest.fn(async () => ({ data: [['secret-value']] })),
       };
       const events: any[] = [];
       const node = createProfileTablesNode(discovery as any, { updateRunProgress } as any, 'run-1', (e) => events.push(e), {

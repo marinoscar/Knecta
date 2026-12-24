@@ -1,9 +1,12 @@
+import { tableRefsForDuckDb } from '../../connections/drivers/datalake-base.driver';
 import { validateReadOnly } from '../../connections/drivers/read-only-sql';
 import {
   buildColumnStatsSql,
+  buildTopValuesOfColumnsSql,
   buildTopValuesSql,
   columnKind,
   parseColumnStatsRow,
+  parseTopValuesOfColumns,
   profileDialectFor,
   profileTableRef,
   quoteIdent,
@@ -80,6 +83,41 @@ describe('table profiling SQL (SMQ.6)', () => {
     expect(sql).toContain('ORDER BY COUNT(*) DESC');
     expect(sql).toMatch(/LIMIT 10$/);
     expect(() => validateReadOnly(sql, { dialect: 'postgresql' })).not.toThrow();
+  });
+
+  describe('the top values of several columns (#756)', () => {
+    const sql = buildTopValuesOfColumnsSql('"DB"."S"."V"', ['STATUS', 'odd "na.me; DROP TABLE t; --'], 500, 10);
+
+    it('names the relation once and selects only the given columns of its sample', () => {
+      expect(sql.split('"DB"."S"."V"')).toHaveLength(2);
+      expect(sql).toContain('(SELECT "STATUS", "odd ""na.me; DROP TABLE t; --" FROM "DB"."S"."V" LIMIT 500) "knecta_sample"');
+      expect(sql).toContain('WHEN 1 THEN CAST("knecta_sample"."odd ""na.me; DROP TABLE t; --" AS VARCHAR)');
+      expect(sql).toMatch(/WHERE "r" <= 10 ORDER BY "c", "r"$/);
+    });
+
+    it.each(['postgresql', 'snowflake', 'duckdb'] as const)('is one read-only statement on %s, also behind the WITH clause of a query dataset', (dialect) => {
+      expect(() => validateReadOnly(sql, { dialect })).not.toThrow();
+      const over = `WITH knecta_rows AS (SELECT 1 AS a)\n${buildTopValuesOfColumnsSql('knecta_rows', ['a'], 10, 5)}`;
+      expect(() => validateReadOnly(over, { dialect })).not.toThrow();
+    });
+
+    it('the DuckDB driver finds its one table by analysis, not by searching the text', () => {
+      const read = buildTopValuesOfColumnsSql('"lake"."sales"."orders"', ['status', 'region'], 500, 10);
+      expect(tableRefsForDuckDb(read)).toEqual({ exact: true, refs: [{ database: 'lake', schema: 'sales', name: 'orders' }] });
+    });
+
+    it('takes 1 to 50 columns', () => {
+      const names = (n: number) => Array.from({ length: n }, (_, i) => `c${i}`);
+      expect(() => buildTopValuesOfColumnsSql('"t"', names(50), 10, 5)).not.toThrow();
+      expect(() => buildTopValuesOfColumnsSql('"t"', names(51), 10, 5)).toThrow('1 to 50 columns');
+      expect(() => buildTopValuesOfColumnsSql('"t"', [], 10, 5)).toThrow('1 to 50 columns');
+    });
+
+    it('reads positions in every form an engine returns, and ignores what is no position', () => {
+      const rows = [[0, 'a'], ['0', 'b'], [1n, 'c'], ['1.0', 'd'], [2, null], [null, 'x'], [7, 'y'], [-1, 'z'], [2, '']];
+      expect(parseTopValuesOfColumns(rows, 3)).toEqual([['a', 'b'], ['c', 'd'], []]);
+      expect(parseTopValuesOfColumns([], 2)).toEqual([[], []]);
+    });
   });
 
   it('parses the positional result', () => {

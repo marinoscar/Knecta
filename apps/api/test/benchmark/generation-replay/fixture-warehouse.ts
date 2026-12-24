@@ -26,8 +26,10 @@ import { validateReadOnly } from '../../../src/connections/drivers/read-only-sql
 import type { ColumnInfo, ForeignKeyInfo } from '../../../src/connections/drivers/driver.interface';
 import {
   buildColumnStatsSql,
+  buildTopValuesOfColumnsSql,
   buildTopValuesSql,
   parseColumnStatsRow,
+  parseTopValuesOfColumns,
   profileTableRef,
   type ProfileColumnSpec,
 } from '../../../src/discovery/table-profile-sql';
@@ -234,6 +236,11 @@ export function fixtureDiscovery(engine: Engine, catalog: FixtureCatalog = fixtu
       count('getTopColumnValues');
       const r = await run(buildTopValuesSql(ref(schema, name), column, sampleRows, limit));
       return { data: r.rows.map((row) => (row[0] === null || row[0] === undefined ? '' : String(row[0]))).filter((v) => v !== '') };
+    },
+    async getTopValuesOfColumns(_c: string, _d: string, schema: string, name: string, columns: string[], sampleRows: number, limit: number) {
+      count('getTopValuesOfColumns');
+      const r = await run(buildTopValuesOfColumnsSql(ref(schema, name), columns, sampleRows, limit));
+      return { data: parseTopValuesOfColumns(r.rows, columns.length) };
     },
     async runRelationshipProof(_c: string, _d: string, request: RelationshipProofRequest): Promise<{ data: RelationshipProofResult }> {
       count('runRelationshipProof');

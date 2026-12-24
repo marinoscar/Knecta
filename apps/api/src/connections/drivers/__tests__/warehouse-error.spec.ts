@@ -1,5 +1,5 @@
 /** OD.10 (#578): what kind of failure a warehouse error is. */
-import { classifyThrownDryRunError, classifyWarehouseError, type WarehouseErrorClass } from '../warehouse-error';
+import { classifyThrownDryRunError, classifyWarehouseError, isWarehouseTimeout, type WarehouseErrorClass } from '../warehouse-error';
 import { validateReadOnly } from '../read-only-sql';
 
 const error = (message: string, code?: string | number) => Object.assign(new Error(message), code === undefined ? {} : { code });
@@ -86,6 +86,28 @@ describe('classifyWarehouseError', () => {
 
   it('never returns the message', () => {
     expect(JSON.stringify(classifyWarehouseError(error('column Lucía does not exist', '42703')))).not.toContain('Lucía');
+  });
+});
+
+describe('isWarehouseTimeout', () => {
+  it.each<[string, string, string | undefined]>([
+    ['PostgreSQL', 'canceling statement due to statement timeout', '57014'],
+    ['the client of PostgreSQL', 'Query read timeout', undefined],
+    ['Snowflake', 'Statement reached its statement or warehouse timeout of 60 second(s) and was canceled.', '000630'],
+    ['DuckDB', 'statement timeout', undefined],
+    ['the pool', 'Timed out waiting for a warehouse session (limit 5 per connection)', undefined],
+    ['a connection that did not open in time', 'timeout expired', undefined],
+  ])('recognises the time limit of %s', (_name, message, code) => {
+    expect(isWarehouseTimeout(error(message, code))).toBe(true);
+  });
+
+  it.each<[string, unknown]>([
+    ['a missing column that is called so', error('column "session timeout" does not exist', '42703')],
+    ['a permission error', error('permission denied for view v', '42501')],
+    ['a lost connection', error('Connection terminated unexpectedly')],
+    ['nothing', undefined],
+  ])('is false for %s', (_name, value) => {
+    expect(isWarehouseTimeout(value)).toBe(false);
   });
 });
 

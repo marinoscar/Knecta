@@ -5371,7 +5371,7 @@
      "name": "profile_tables",
      "promptTokens": 0,
      "status": "done",
-     "warehouseQueries": 70
+     "warehouseQueries": 64
     },
     {
      "completionTokens": 0,
@@ -15393,7 +15393,7 @@
      "name": "profile_tables",
      "promptTokens": 0,
      "status": "done",
-     "warehouseQueries": 8
+     "warehouseQueries": 7
     },
     {
      "completionTokens": 0,

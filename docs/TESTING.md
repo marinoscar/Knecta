@@ -1252,6 +1252,15 @@ Without Neo4j, a local run can add `E2E_MEMORY_GRAPH=1`, which holds the graph i
 
 CI runs the other opt-in PostgreSQL specs of query datasets in the job **Dataset Query Integration** (`dataset-query-integration` in `.github/workflows/ci.yml`): `dataset-query-authoring.pg`, `dataset-query-test.pg`, `dataset-query-proofs.pg`, `dataset-query-readers.pg`, `dataset-query-data-agent.pg`, `datasets-only.pg` (#736: a decoy schema the login can read is refused in Standard, Deep research and verified query validation), `dataset-query-cross-source.pg` and `dataset-query-cross-source-fidelity.adversarial.pg`, with `dataset-query-cross-source-timezone.pg` as its own step under `TZ=Asia/Tokyo`. The job also runs `semantic-model-relationship-proof.pg`, the relationship proof over tables: the fixture's joins, and the counts of the proof statements (#759).
 
+`apps/api/test/semantic-model-profile-values.pg.integration.spec.ts` checks the statement that reads the top values of up to 50 columns at once (#756): it gives what one statement per column gives, on text, enum and uuid columns with odd names; it falls back to one per column when PostgreSQL refuses it; and after a time limit no second statement is sent. It runs only when `SMQ_VALUES_IT_DATABASE` names a throwaway database, also in the job above, and creates and drops its own schema. The DuckDB cases are in `datalake-addresses.spec.ts`, in the normal suite.
+
+```bash
+cd apps/api
+SMQ_VALUES_IT_DATABASE=it756 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
+  POSTGRES_USER=postgres POSTGRES_PASSWORD=postgres \
+  npx jest --config ./test/jest.config.js semantic-model-profile-values.pg
+```
+
 `apps/api/test/driver-names.pg.integration.spec.ts` checks that the PostgreSQL driver, and the discovery service over it (the distinct values of the value index), read the table they are asked for when names hold a hyphen, a space, a dot, a quote, mixed case or an accent (#740); every odd name has decoy tables beside it. It runs only when `DRIVER_NAMES_IT_DATABASE` names a throwaway database, creates and drops its own schemas, and has its own step in the same CI job:
 
 ```bash

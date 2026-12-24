@@ -14,7 +14,13 @@
  * and the query text, stay out of every message.
  */
 import type { ColumnInfo } from '../../../connections/drivers/driver.interface';
-import { buildColumnStatsSql, buildTopValuesSql, parseColumnStatsRow } from '../../../discovery/table-profile-sql';
+import {
+  buildColumnStatsSql,
+  buildTopValuesOfColumnsSql,
+  buildTopValuesSql,
+  parseColumnStatsRow,
+  parseTopValuesOfColumns,
+} from '../../../discovery/table-profile-sql';
 import {
   type RelationDiscovery,
   type RelationSource,
@@ -93,6 +99,10 @@ export async function profileQueryDataset(discovery: RelationDiscovery, input: P
         profileColumnStats: async (_c, _d, _s, _t, specs, sampleRows) => {
           const result = await session.query(buildColumnStatsSql(session.relation(), specs, sampleRows), 1);
           return { data: parseColumnStatsRow(result.rows[0] ?? [], specs.length) };
+        },
+        getTopValuesOfColumns: async (_c, _d, _s, _t, names, sampleRows, limit) => {
+          const result = await session.query(buildTopValuesOfColumnsSql(session.relation(), names, sampleRows, limit), names.length * limit);
+          return { data: parseTopValuesOfColumns(result.rows, names.length) };
         },
         getTopColumnValues: async (_c, _d, _s, _t, column, sampleRows, limit) => {
           const result = await session.query(buildTopValuesSql(session.relation(), column, sampleRows, limit), limit);

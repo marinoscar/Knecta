@@ -78,7 +78,7 @@ describe('proof statements over a query dataset (#673)', () => {
     onlyReadOnlyPath();
   });
 
-  it('proof statements and key reads carry the time limit of the proof, profiling the default of the driver (#759)', async () => {
+  it('proof statements and key reads carry the time limit of the proof, as profiling does without a pool (#759, #756)', async () => {
     const at = { ...customers, columns: ['customer_id'] };
     const limitOf = () => executeReadOnlyQuery.mock.calls.at(-1)![3];
     for (const request of [
@@ -91,7 +91,7 @@ describe('proof statements over a query dataset (#673)', () => {
       expect(limitOf()).toEqual({ statementTimeoutMs: 60_000 });
     }
     await service.getTopColumnValues('conn-1', 'db', 'public', 'customers', 'segment', 100, 5);
-    expect(limitOf()).toBeUndefined();
+    expect(limitOf()).toEqual({ statementTimeoutMs: 60_000 });
     executeReadOnlyQuery.mockResolvedValue({ columns: [], rows: [], rowCount: 0 });
     await service.readKeys('conn-1', 'db', { kind: 'sample', table: { ...customers, columns: [{ name: 'customer_id', kind: 'text' }] }, limit: 10 });
     expect(limitOf()).toEqual({ statementTimeoutMs: 60_000 });
