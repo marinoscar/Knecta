@@ -105,6 +105,17 @@ const sumNotChecked = (a: NotChecked, b: NotChecked): NotChecked => {
  */
 const saveReserveMs = (timeoutSeconds: number): number => Math.min(60_000, Math.max(10_000, timeoutSeconds * 100));
 
+/**
+ * When the reads of the quick stages that can hang have to be done (#675: a dataset query waiting
+ * for a lock), in ms since the epoch: the time limit of the run, and no more than that of a quick
+ * check-up, less the time the stages after them and the storing need. What is not read by then is
+ * an inconclusive finding, and the run completes.
+ */
+export function quickDeadlineAt({ startedAt, settings, run }: Pick<DoctorRunContext, 'startedAt' | 'settings' | 'run'>): number {
+  const timeoutSeconds = Math.min(settings[run.tier].timeoutSeconds, settings.quick.timeoutSeconds);
+  return startedAt.getTime() + timeoutSeconds * 1000 - saveReserveMs(timeoutSeconds);
+}
+
 @Injectable()
 export class DoctorPipeline {
   private readonly logger = new Logger(DoctorPipeline.name);
@@ -130,7 +141,9 @@ export class DoctorPipeline {
         renameSuggestion: ctx.settings.renameSuggestion.enabled,
         // A dataset from a query has no table of its own: its query is what is checked
         queryDatasets: new Set(queryDatasetsOf(inputs.semanticModel.model, inputs.semanticModel.sources).map((d) => d.name)),
-        failingQueryDatasets: new Set(queryDatasets.reads.datasets.filter((r) => r.dryRun.status === 'failed').map((r) => r.dataset)),
+        queryDatasetsMissingColumn: new Set(
+          queryDatasets.reads.datasets.filter((r) => r.dryRun.status === 'failed' && r.dryRun.reason === 'query_column_missing').map((r) => r.dataset),
+        ),
       });
       return queryDatasets.reads.datasets.length + queryDatasets.reads.overLimit > 0 ? mergeCheckResults(tables, queryDatasets.checks.warehouse) : tables;
     }),
@@ -241,6 +254,7 @@ export class DoctorPipeline {
       concurrency: ctx.settings.full.concurrency,
       unavailable,
       signal: ctx.signal,
+      deadlineAt: quickDeadlineAt(ctx),
       // Names and codes only: never the query, and never the text of a warehouse error
       onReadFailed: (dataset, errorName, reasonCode) =>
         this.logger.warn(`Query dataset ${dataset} of ontology ${ctx.run.ontologyId} was not read (${reasonCode}, ${errorName})`),

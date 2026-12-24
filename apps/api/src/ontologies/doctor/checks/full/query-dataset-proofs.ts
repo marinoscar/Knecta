@@ -3,15 +3,23 @@
  * examination of the datasets whose source is a query. The quick check-up ran
  * each with zero rows; this reads rows, so it proves what that cannot:
  *
+ * - the query still runs when rows are read. A division by zero, or a value
+ *   that no longer casts, is raised only then: a sample of the dataset is read
+ *   through the checked relation, which makes the warehouse work out every
+ *   field of those rows. The rows are dropped at once; only that it failed,
+ *   and the engine's code, is kept;
  * - the primary key is still unique and holds no null;
  * - nothing in the query writes when it really runs. A function that writes
  *   passes the rules and a run of zero rows; the read-only session refuses it
  *   here, and nothing is written.
  *
  * Read-only: the session of `dataset-relation-session.ts`, whose every
- * statement passes the read-only validator. Each statement reads at most one
- * row, and no finding holds the query, a key value or a warehouse message.
+ * statement passes the read-only validator. The sample is at most
+ * `QUERY_ROW_SAMPLE` rows and a key statement at most one; no finding, log line
+ * or result of this module holds the query, a row, a key value or a warehouse
+ * message. A statement gets no more time than the examination has left.
  */
+import { classifyWarehouseError } from '../../../../connections/drivers/warehouse-error';
 import { keyStatements, primaryKeyColumns } from '../../../../semantic-models/dataset-queries/dataset-query-check';
 import {
   isQueryFault,
@@ -23,7 +31,8 @@ import {
 } from '../../../../semantic-models/sources/dataset-relation-session';
 import type { DependencyIndex } from '../../dependency-index';
 import { doctorSubject, type DoctorEvidence, type DoctorFindingCode, type DoctorSeverity, type RawFinding } from '../../doctor.types';
-import { QUERY_DRY_RUN_TIMEOUT_MS, queryDatasetsOf, type QueryDatasetRead } from '../../query-dataset-reader';
+import { findingCause } from '../../fingerprint';
+import { queryDatasetsOf, statementLimitMs, type QueryDatasetRead } from '../../query-dataset-reader';
 import { WRITE_REFUSED } from '../query-dataset-checks';
 import { examineElements, testedOn, type FullCheckContext, type FullCheckResult } from './examination';
 
@@ -40,6 +49,10 @@ export interface QueryDatasetProofInput {
   max: number;
 }
 
+/** Rows read from a query dataset to see that reading rows works. Never kept. */
+export const QUERY_ROW_SAMPLE = 1000;
+/** The query passes a run of zero rows and fails when rows are read. */
+export const FAILS_ON_ROWS = 'fails_on_rows';
 /** The key holds the same value twice. */
 export const KEY_NOT_UNIQUE = 'key_not_unique';
 /** A key column holds a null. */
@@ -49,8 +62,9 @@ export async function runQueryDatasetProofs(ctx: FullCheckContext, input: QueryD
   const ran = new Map(input.reads.flatMap((r) => (r.dryRun.status === 'ok' ? [[r.dataset, r.dryRun.columns] as const] : [])));
   const elements = queryDatasetsOf(input.model, input.sources).filter((d) => ran.has(d.name));
 
-  const findingOf = (dataset: string, code: DoctorFindingCode, severity: DoctorSeverity, evidence: DoctorEvidence): RawFinding => {
-    const subject = doctorSubject.dataset(dataset);
+  const findingOf = (dataset: string, code: DoctorFindingCode, severity: DoctorSeverity, evidence: DoctorEvidence, cause?: string): RawFinding => {
+    // The cause is part of the identity: another failure under the same dataset is another finding
+    const subject = doctorSubject.queryDataset(dataset, cause);
     return {
       code,
       severity,
@@ -71,45 +85,73 @@ export async function runQueryDatasetProofs(ctx: FullCheckContext, input: QueryD
     unplaced: (dataset) => ({ finding: findingOf(dataset.name, 'query_key_inconclusive', 'inconclusive', { reason: 'source_unresolved' }) }),
     examine: async (dataset, watched) => {
       const where = testedOn(watched.warehouse);
-      const finding = (code: DoctorFindingCode, severity: DoctorSeverity, evidence: DoctorEvidence) =>
-        findingOf(dataset.name, code, severity, { ...evidence, ...where });
-
-      const key = primaryKeyColumns(dataset, ran.get(dataset.name) ?? []);
-      if (key.fields.length === 0) return { finding: finding('query_key_inconclusive', 'inconclusive', { reason: 'no_primary_key' }) };
-      // The quick check-up reports the missing column; without it there is no key to prove
-      if (key.missing.length > 0 || key.columns.length === 0) return { finding: null };
+      const finding = (code: DoctorFindingCode, severity: DoctorSeverity, evidence: DoctorEvidence, cause?: string) =>
+        findingOf(dataset.name, code, severity, { ...evidence, ...where }, cause);
 
       // The rules again: the stored query is judged on every read
       const prepared = prepareDatasetRelation(dataset, input.sources);
       if (!prepared.ok) return { finding: null };
 
+      const key = primaryKeyColumns(dataset, ran.get(dataset.name) ?? []);
+      // The quick check-up reports a key column that is missing; without it there is no key to prove
+      const provable = key.fields.length > 0 && key.missing.length === 0 && key.columns.length > 0;
+      const keyNotProven = (reason: string) => finding('query_key_inconclusive', 'inconclusive', { reason });
+
+      const statementTimeoutMs = statementLimitMs(ctx.gate.deadlineAt);
+      // No time left to start a statement: not checked, which the examination reports
+      if (statementTimeoutMs === null) return { finding: keyNotProven('timeout') };
+
+      let opened = false;
+      /** Set once the sample was read: a failure after it is one of a key statement. */
+      let rowsRead = false;
       try {
         const found = await watched.watch(() =>
-          withDatasetRelation(input.discovery, prepared, { statementTimeoutMs: QUERY_DRY_RUN_TIMEOUT_MS }, async (session) => {
+          withDatasetRelation(input.discovery, prepared, { statementTimeoutMs, onOpened: () => (opened = true) }, async (session) => {
+            // Rows first. The session drops them: not even their number is kept here
+            await session.sampleRows(QUERY_ROW_SAMPLE);
+            rowsRead = true;
+            if (!provable) return null;
             const statements = keyStatements(session.relation(), key.columns);
             const duplicates = (await session.query(statements.duplicates, 1)).rowCount > 0;
             const nulls = (await session.query(statements.nulls, 1)).rowCount > 0;
             return { duplicates, nulls };
           }),
         );
+        if (!found) return { finding: key.fields.length === 0 ? keyNotProven('no_primary_key') : null };
         if (!found.duplicates && !found.nulls) return { finding: null };
+        const reason = found.duplicates ? KEY_NOT_UNIQUE : KEY_HAS_NULLS;
         return {
-          finding: finding('query_key_not_unique', 'degraded', {
-            columns: key.fields,
-            reason: found.duplicates ? KEY_NOT_UNIQUE : KEY_HAS_NULLS,
-            ...(found.duplicates && found.nulls ? { hasNulls: true } : {}),
-          }),
+          finding: finding(
+            'query_key_not_unique',
+            'degraded',
+            { columns: key.fields, reason, ...(found.duplicates && found.nulls ? { hasNulls: true } : {}) },
+            findingCause([reason], key.fields),
+          ),
         };
       } catch (error) {
         // Cut short by a limit of the examination: not checked, which the caller reports
         if (ctx.gate.signalOf(watched.warehouse).aborted) throw error;
-        const reason = relationFailureCode(error);
-        if (reason === 'query_not_read_only') return { finding: finding('query_not_read_only', 'breaking', { reason: WRITE_REFUSED }) };
-        const connectionFailed = watched.lastFailure()?.class === 'connection';
+        const code = relationFailureCode(error, !opened);
+        // A session that did not open judged nothing, whatever its error looks like
+        const reason = !opened && isQueryFault(code) ? 'connection_unavailable' : code;
+        if (reason === 'query_not_read_only') return { finding: finding('query_not_read_only', 'breaking', { reason: WRITE_REFUSED }, findingCause([WRITE_REFUSED])) };
+        if (isQueryFault(reason) && !rowsRead) {
+          // The same relation ran with zero rows a moment ago: it is reading rows that fails
+          const { engineCode } = classifyWarehouseError(error);
+          return {
+            finding: finding(
+              'query_dry_run_failed',
+              'breaking',
+              { reason: FAILS_ON_ROWS, ...(engineCode ? { engineCode } : {}), sampleRows: QUERY_ROW_SAMPLE },
+              findingCause([FAILS_ON_ROWS, engineCode]),
+            ),
+          };
+        }
+        const lost = watched.lastFailure()?.class === 'connection';
         return {
-          // A statement the warehouse refuses now ran with zero rows a moment ago: the key was not judged
-          finding: finding('query_key_inconclusive', 'inconclusive', { reason: isQueryFault(reason) ? 'query_fails' : connectionFailed ? 'connection_failed' : reason }),
-          connectionFailed,
+          // A key statement the warehouse refuses over a query that reads rows: the key was not judged
+          finding: keyNotProven(isQueryFault(reason) ? 'query_fails' : lost ? 'connection_failed' : reason),
+          connectionFailed: lost || !opened,
         };
       }
     },

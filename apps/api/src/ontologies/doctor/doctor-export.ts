@@ -184,6 +184,7 @@ type ReasonCode =
   | 'query_fails'
   | 'query_column_missing'
   | 'query_table_missing'
+  | 'fails_on_rows'
   | 'not_supported'
   | 'connection_unavailable'
   | 'key_not_unique'
@@ -278,6 +279,7 @@ const REASONS: Readonly<Record<ReasonCode, true>> = {
   query_fails: true,
   query_column_missing: true,
   query_table_missing: true,
+  fails_on_rows: true,
   not_supported: true,
   connection_unavailable: true,
   key_not_unique: true,
@@ -351,7 +353,7 @@ const EVIDENCE: Readonly<Record<DoctorFindingCode, Rules>> = {
 
   // Datasets from a query (#675): names, types, codes and counts; never the query
   query_table_removed: { ...SOURCE, tables: names, count, existenceConfirmed: flag },
-  query_dry_run_failed: { ...SOURCE, reason, engineCode, tables: names },
+  query_dry_run_failed: { ...SOURCE, reason, engineCode, tables: names, sampleRows: count },
   query_dry_run_inconclusive: { ...SOURCE, reason, engineCode, tables: names },
   query_not_read_only: { ...SOURCE, reason, rules: ruleCodes },
   query_unreadable: { ...SOURCE, reason },

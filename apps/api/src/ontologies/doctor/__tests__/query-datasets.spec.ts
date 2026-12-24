@@ -378,8 +378,10 @@ describe('Ontology Doctor: datasets from a query (#675)', () => {
       const { prepared, judged } = await s.check('full');
 
       expect(queryCodes(prepared)).toEqual([]);
+      // Rows first: one sample of the dataset through its relation, to see that reading rows works
+      expect(s.statements.filter((sql) => /\) AS "?knecta_relation"? LIMIT 1000$/.test(sql))).toHaveLength(1);
       // The key: duplicates and nulls, each one row at most, each through the validator
-      const keyStatements = s.statements.filter((sql) => !/LIMIT 0$/.test(sql));
+      const keyStatements = s.statements.filter((sql) => !/LIMIT (?:0|1000)$/.test(sql));
       expect(keyStatements).toHaveLength(2);
       for (const sql of s.statements) expect(() => validateReadOnly(sql, { dialect: 'postgresql' })).not.toThrow();
       // The proof read the dataset through its query: no "not supported yet"

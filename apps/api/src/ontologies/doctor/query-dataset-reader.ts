@@ -29,8 +29,22 @@ import {
 } from '../../semantic-models/sources/dataset-relation-session';
 import { isQueryDataset } from '../../semantic-models/sources/dataset-source';
 
-/** Time limit of one statement over a dataset query, in ms. */
+/** Longest time limit of one statement over a dataset query, in ms; less when the check-up has less time left. */
 export const QUERY_DRY_RUN_TIMEOUT_MS = 30_000;
+/** With less time than this left, a statement is not started: it could only time out. */
+export const MIN_STATEMENT_MS = 1_000;
+/** How long after the end of its time a statement is waited for, so that the warehouse's own limit is what ends it. */
+const BUDGET_GRACE_MS = 2_000;
+
+/** Not run: the check-up had no time left for it. Says nothing about the query. */
+export const TIME_LIMIT = 'time_limit';
+
+/** The limit of the next statement, or null when there is no time left to start one. */
+export function statementLimitMs(deadlineAt: number | undefined, now = Date.now()): number | null {
+  if (deadlineAt === undefined) return QUERY_DRY_RUN_TIMEOUT_MS;
+  const left = deadlineAt - now;
+  return left < MIN_STATEMENT_MS ? null : Math.min(QUERY_DRY_RUN_TIMEOUT_MS, Math.floor(left));
+}
 
 /** The discovery calls the reader makes (`DiscoveryService`). */
 export interface QueryDatasetDiscovery extends RelationDiscovery {
@@ -90,6 +104,13 @@ export interface QueryDatasetReadInput {
   /** Sources whose connection the catalog read found down: nothing is tried there. */
   unavailable: ReadonlyMap<string, string>;
   signal: AbortSignal;
+  /**
+   * When the reading has to be done, in ms since the epoch: what is left of the check-up's own time
+   * limit. A statement gets no more time than is left, and a dataset whose turn comes after it is
+   * not run (`time_limit`), so a query that hangs never ends the check-up. Absent: no limit but
+   * that of each statement.
+   */
+  deadlineAt?: number;
   /** Told the class name of an error, never its message. */
   onReadFailed?: (dataset: string, errorName: string, reasonCode: string) => void;
 }
@@ -129,13 +150,19 @@ export async function readQueryDatasets(discovery: QueryDatasetDiscovery, input:
   const allDatasets: unknown[] = definitionOf(input.model)?.datasets ?? [];
   const limit = createConcurrencyLimiter(Math.max(1, input.concurrency));
 
+  // The time of this reading: a read that is still out when it ends is given up, and the check-up goes on
+  const budget = new AbortController();
+  const timer = input.deadlineAt === undefined ? null : setTimeout(() => budget.abort(new Error(TIME_LIMIT)), Math.max(0, input.deadlineAt + BUDGET_GRACE_MS - Date.now()));
+  timer?.unref?.();
+  const within = AbortSignal.any([signal, budget.signal]);
+
   // One listing per schema of a connection, shared by the datasets that read it
   const listings = new Map<string, Promise<Set<string> | null>>();
   const listed = (prepared: PreparedRelation, database: string, schema: string): Promise<Set<string> | null> => {
     const key = JSON.stringify([prepared.source.connectionId, lc(database), lc(schema)]);
     let listing = listings.get(key);
     if (!listing) {
-      listing = orAborted(discovery.listTables(prepared.source.connectionId, database, schema), signal).then(
+      listing = orAborted(discovery.listTables(prepared.source.connectionId, database, schema), within).then(
         (res) => new Set((res.data ?? []).map((t) => lc(t.name))),
         () => {
           signal.throwIfAborted();
@@ -164,10 +191,10 @@ export async function readQueryDatasets(discovery: QueryDatasetDiscovery, input:
     const database = (read: { database: string | null }) => read.database ?? prepared.database ?? '';
     let access: TableAccess[] | null = null;
     try {
-      access = await orAborted(discovery.listTableAccess(prepared.source.connectionId, prepared.database ?? '', prepared.reads), signal);
+      access = await orAborted(discovery.listTableAccess(prepared.source.connectionId, prepared.database ?? '', prepared.reads), within);
     } catch (error) {
       signal.throwIfAborted();
-      input.onReadFailed?.(dataset.name, (error as Error)?.name ?? 'Error', 'access_not_read');
+      input.onReadFailed?.(dataset.name, (error as Error)?.name ?? 'Error', budget.signal.aborted ? TIME_LIMIT : 'access_not_read');
     }
     const exists = access && new Set(access.map((row) => `${lc(row.schema)}.${lc(row.table)}`));
     out.existenceConfirmed = exists !== null;
@@ -182,23 +209,42 @@ export async function readQueryDatasets(discovery: QueryDatasetDiscovery, input:
     }
 
     // 3. The run of zero rows, also when a table is gone: the warehouse then says how the query fails
+    const statementTimeoutMs = budget.signal.aborted ? null : statementLimitMs(input.deadlineAt);
+    if (statementTimeoutMs === null) {
+      // Its turn came when the time of the check-up was spent: not run, so not judged
+      input.onReadFailed?.(dataset.name, 'TimeLimit', TIME_LIMIT);
+      return { ...out, dryRun: { status: 'inconclusive', reason: TIME_LIMIT } };
+    }
+    // Where it failed decides what it says: before the session is open no statement was judged
+    let opened = false;
     try {
       const columns = await orAborted(
-        withDatasetRelation(discovery, prepared, { statementTimeoutMs: QUERY_DRY_RUN_TIMEOUT_MS }, (session) => session.columns()),
-        signal,
+        withDatasetRelation(discovery, prepared, { statementTimeoutMs, onOpened: () => (opened = true) }, (session) => session.columns()),
+        within,
       );
       out.dryRun = { status: 'ok', columns };
     } catch (error) {
       signal.throwIfAborted();
-      const reason = relationFailureCode(error);
-      const failure = reason === 'connection_unavailable' ? classifyThrownDryRunError(error) : classifyWarehouseError(error);
+      if (budget.signal.aborted) {
+        // Still out after its own limit and the time of the check-up: given up
+        input.onReadFailed?.(dataset.name, 'TimeLimit', 'timeout');
+        return { ...out, dryRun: { status: 'inconclusive', reason: 'timeout' } };
+      }
+      const code = relationFailureCode(error, !opened);
+      // A session that did not open judged nothing, whatever its error looks like
+      const reason = !opened && isQueryFault(code) ? 'connection_unavailable' : code;
+      const failure = !opened || reason === 'connection_unavailable' ? classifyThrownDryRunError(error) : classifyWarehouseError(error);
       input.onReadFailed?.(dataset.name, (error as Error)?.name ?? 'Error', reason);
       out.dryRun = { status: isQueryFault(reason) ? 'failed' : 'inconclusive', reason, ...engineCodeOf(failure) };
     }
     return out;
   };
 
-  const datasets = await Promise.all(selected.map((dataset) => limit(() => readOne(dataset))));
-  signal.throwIfAborted();
-  return { datasets, overLimit: all.length - selected.length };
+  try {
+    const datasets = await Promise.all(selected.map((dataset) => limit(() => readOne(dataset))));
+    signal.throwIfAborted();
+    return { datasets, overLimit: all.length - selected.length };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }

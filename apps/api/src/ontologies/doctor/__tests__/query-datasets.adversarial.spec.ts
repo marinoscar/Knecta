@@ -6,6 +6,7 @@
  */
 import Ajv2020 from 'ajv/dist/2020';
 import { Logger } from '@nestjs/common';
+import { createHash } from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { DEFAULT_ONTOLOGY_DOCTOR_SETTINGS } from '../../../common/schemas/settings.schema';
@@ -13,11 +14,13 @@ import { validateReadOnly } from '../../../connections/drivers/read-only-sql';
 import { setDatasetQuery } from '../../../semantic-models/sources/dataset-source';
 import type { DependencyInput } from '../dependency-index';
 import type { DoctorInputs } from '../doctor-inputs.service';
-import { DoctorPipeline, type DoctorRunContext } from '../doctor-pipeline.service';
+import { DoctorPipeline, quickDeadlineAt, type DoctorRunContext } from '../doctor-pipeline.service';
 import { DoctorReadService } from '../doctor-read.service';
 import { DoctorAlertService } from '../doctor-alert.service';
 import { toReportJson, toReportMarkdown, type DoctorReportRun } from '../doctor-export';
-import { FINDING_CATALOGUE, type DoctorFinding, type DoctorFindingCode } from '../doctor.types';
+import { FINDING_CATALOGUE, doctorSubject, type DoctorFinding, type DoctorFindingCode } from '../doctor.types';
+import { findingCause, findingFingerprint } from '../fingerprint';
+import { readQueryDatasets, statementLimitMs } from '../query-dataset-reader';
 import type { DoctorTrigger } from '../doctor-run.types';
 import { expectedPhysicalCounts } from '../checks/graph-checks';
 import { hashSemanticModel } from '../../../semantic-models/utils/semantic-model-hash';
@@ -417,8 +420,10 @@ describe('Ontology Doctor, query datasets: adversarial (#675)', () => {
     });
 
     it('a runtime error of the key statement is inconclusive, so the run is not healthy', async () => {
-      const s = setup({ input: plain(), script: { rows: () => { throw engineError(`division by zero ${MARKER}`, '22012'); } } });
+      // Only the key statements: the sample of rows before them is read, so the error says nothing certain of the query
+      const s = setup({ input: plain(), script: { rows: (sql) => { if (/HAVING COUNT|IS NULL/.test(sql)) throw engineError(`division by zero ${MARKER}`, '22012'); return []; } } });
       const { prepared, judged } = await s.check('full');
+      expect(of(prepared, 'query_dry_run_failed')).toEqual([]);
       expect(of(prepared, 'query_key_inconclusive')[0].evidence.reason).toBe('query_fails');
       expect(judged.verdict).toBe('needs_attention');
     });
@@ -688,6 +693,7 @@ describe('Ontology Doctor, query datasets: adversarial (#675)', () => {
         'not_a_select', 'multiple_statements', 'writes_data', 'locks_rows', 'not_parsed', 'query_too_long', 'query_table_not_in_model', 'query_not_read_only',
         'write_refused', 'query_dataset_not_supported_yet', 'unsupported_engine', 'source_unresolved', 'connection_unavailable', 'timeout', 'permission_denied',
         'not_supported', 'query_fails', 'query_column_missing', 'query_table_missing', 'connection_failed', 'no_primary_key', 'key_not_unique', 'key_has_nulls',
+        'fails_on_rows', 'time_limit',
       ];
       const serverText = readFileSync(join(__dirname, '../finding-text.ts'), 'utf8');
       const { prepared, judged } = await setup({ input: plain(), script: { describeFault: engineError('x', '42601') } }).check();
@@ -705,6 +711,350 @@ describe('Ontology Doctor, query datasets: adversarial (#675)', () => {
       const table = cli.slice(cli.indexOf('const CODE_SENTENCES'), cli.indexOf('};', cli.indexOf('const CODE_SENTENCES')));
       const codes = [...table.matchAll(/^\s+([a-z_]+):/gm)].map((m) => m[1]).sort();
       expect(codes).toEqual(Object.keys(FINDING_CATALOGUE).sort());
+    });
+  });
+
+  describe('the fixes of the review', () => {
+    const only = () => plain(ONLY_SQL);
+    const sample = (fault: () => never) => ({ rows: (sql: string) => (/LIMIT 1000$/.test(sql) ? fault() : []) });
+
+    describe('identity (defect 1)', () => {
+      it('a finding without a cause has the fingerprint it always had, and a cause makes another one', () => {
+        const subject = doctorSubject.dataset('top_customers');
+        const plainHash = createHash('sha256').update('query_dry_run_failed|dataset:top_customers').digest('hex');
+        expect(findingFingerprint({ code: 'query_dry_run_failed', subject })).toBe(plainHash);
+        expect(findingFingerprint({ code: 'query_dry_run_failed', subject: { ...subject, cause: '' } })).toBe(plainHash);
+        const withCause = findingFingerprint({ code: 'query_dry_run_failed', subject: doctorSubject.queryDataset('top_customers', findingCause(['query_fails', '42883'])) });
+        expect(withCause).not.toBe(plainHash);
+        expect(withCause).toBe(createHash('sha256').update('query_dry_run_failed|dataset:top_customers|42883,query_fails').digest('hex'));
+      });
+
+      it('a cause holds codes and a digest of names: never a message, whatever the order or the case', () => {
+        expect(findingCause(['query_fails', `syntax error at or near "${MARKER}"`, null, undefined, 42883])).toBe('42883,query_fails');
+        expect(findingCause([], ['ops.Ledger', 'crm.archive'])).toBe(findingCause([], ['CRM.archive', 'ops.ledger', 'ops.ledger']));
+        expect(findingCause([], ['ops.ledger'])).not.toBe(findingCause([], ['ops.ledger', 'crm.archive']));
+        expect(findingCause([], [MARKER])).not.toContain(MARKER);
+        expect(findingCause([null, ''], [])).toBeUndefined();
+      });
+
+      it('another failure of the same query is another finding; the same failure keeps its identity', async () => {
+        const run = async (code: string) => of((await setup({ input: plain(), script: { describeFault: engineError(MARKER, code) } }).check()).prepared, 'query_dry_run_failed')[0];
+        const [syntax, again, fn] = [await run('42601'), await run('42601'), await run('42883')];
+        expect(again.fingerprint).toBe(syntax.fingerprint);
+        expect(fn.fingerprint).not.toBe(syntax.fingerprint);
+        expect(JSON.stringify([syntax, fn])).not.toContain(MARKER);
+      });
+
+      it('an acknowledged failure does not silence another failure that comes later', async () => {
+        const first = await setup({ input: plain(), script: { describeFault: engineError('x', '42601') } }).check();
+        const acked = new Set(first.prepared.filter((f) => f.severity === 'breaking').map((f) => f.fingerprint));
+        expect(judgeRun(first.layers, first.prepared, (f) => acked.has(f)).verdict).not.toBe('needs_treatment');
+        const later = await setup({ input: plain(), script: { describeFault: engineError('x', '42883') } }).check();
+        expect(judgeRun(later.layers, later.prepared, (f) => acked.has(f)).verdict).toBe('needs_treatment');
+      });
+
+      it('another rule that refuses the stored query is another finding', async () => {
+        const run = async (sql: string) => of((await setup({ input: plain(sql) }).check()).prepared, 'query_not_read_only')[0];
+        const [write, lock] = [await run('DELETE FROM crm.customers'), await run('SELECT c.customer_id, c.name, 1 AS total FROM crm.customers c FOR UPDATE')];
+        expect(write.fingerprint).not.toBe(lock.fingerprint);
+        expect((await run('DELETE FROM crm.customers')).fingerprint).toBe(write.fingerprint);
+      });
+
+      it('the restored table leaves a finding for the one still gone, which is not the acknowledged pair', async () => {
+        const both = await setup({ input: only(), warehouse: (w) => void w.tables.set('unused.x', []), script: { describeFault: engineError('gone', '42P01') } }).check();
+        const one = await setup({ input: only(), warehouse: (w) => void w.tables.set('crm.archive', []), script: { describeFault: engineError('gone', '42P01') } }).check();
+        const [pair] = of(both.prepared, 'query_table_removed');
+        const [single] = of(one.prepared, 'query_table_removed');
+        expect([pair.evidence.count, single.evidence.tables]).toEqual([2, ['ops.ledger']]);
+        expect(single.fingerprint).not.toBe(pair.fingerprint);
+        // The subject is still the dataset: the guard and the pages name it as before
+        expect([pair.subject.key, pair.subject.kind]).toEqual(['top_customers', 'dataset']);
+      });
+    });
+
+    describe('folding under a removed column (defect 2)', () => {
+      const missingColumn = { describeFault: engineError('no column', '42703') };
+
+      it('the query names the removed column of that table and fails for a missing column: folded', async () => {
+        const s = setup({ warehouse: (w) => dropColumn(w, ORDERS, 'amount'), script: missingColumn });
+        const { prepared } = await s.check();
+        const [column] = of(prepared, 'column_removed');
+        const [failed] = of(prepared, 'query_dry_run_failed');
+        expect(column.evidence.queryDatasets).toEqual(['top_customers']);
+        expect(failed.causedBy).toBe(column.fingerprint);
+      });
+
+      it('the query fails for a missing column, but does not name the one that was removed: not folded, not listed', async () => {
+        const s = setup({ warehouse: (w) => dropColumn(w, ORDERS, 'order_date'), script: missingColumn });
+        const { prepared, judged } = await s.check();
+        const [column] = of(prepared, 'column_removed');
+        expect(column.evidence.queryDatasets).toBeUndefined();
+        expect(of(prepared, 'query_dry_run_failed')[0].causedBy).toBeNull();
+        expect(judged.verdict).toBe('needs_treatment');
+      });
+
+      it('a column the query does not tie to a table (unqualified, in a join) is not known: not folded', async () => {
+        const sql = `SELECT c.customer_id, c.name, SUM(amount) AS total FROM crm.customers c JOIN sales.orders o ON o.customer_id = c.customer_id GROUP BY c.customer_id, c.name`;
+        const s = setup({ input: fixture(sql), warehouse: (w) => dropColumn(w, ORDERS, 'amount'), script: missingColumn });
+        const { prepared } = await s.check();
+        expect(of(prepared, 'column_removed')[0].evidence.queryDatasets).toBeUndefined();
+        expect(of(prepared, 'query_dry_run_failed')[0].causedBy).toBeNull();
+      });
+
+      it('acknowledging the unrelated column leaves the failing query open', async () => {
+        const s = setup({ warehouse: (w) => dropColumn(w, ORDERS, 'order_date'), script: { describeFault: engineError('x', '42883') } });
+        const { prepared, layers } = await s.check();
+        const acked = new Set(of(prepared, 'column_removed').map((f) => f.fingerprint));
+        expect(judgeRun(layers, prepared, (f) => acked.has(f)).verdict).toBe('needs_treatment');
+        expect(openBreaking(prepared, acked).map((f) => f.code)).toContain('query_dry_run_failed');
+      });
+
+      it('a removed table still explains the query that reads it, and only that query', async () => {
+        const input = fixture(SQL, (i) => void i.model.semantic_model[0].datasets.push(queryDataset('archive_only', `SELECT a.customer_id, a.name, a.total FROM crm.archive a`)));
+        const s = setup({ input, warehouse: (w) => { w.tables.set('crm.archive', []); w.tables.delete(ORDERS); }, script: { describeFault: engineError('x', '42P01') } });
+        const { prepared } = await s.check();
+        const [table] = of(prepared, 'table_removed');
+        expect(table.evidence.queryDatasets).toEqual(['top_customers']);
+        const failed = of(prepared, 'query_dry_run_failed');
+        expect(failed.find((f) => f.subject.key === 'top_customers')!.causedBy).toBe(table.fingerprint);
+        expect(failed.find((f) => f.subject.key === 'archive_only')!.causedBy).toBeNull();
+      });
+    });
+
+    describe('a query that hangs (defect 3)', () => {
+      const hang = () => new Promise<never>(() => undefined);
+      const sources = ONE_SOURCE;
+      const modelOf = (names: string[]) => plain(SQL, (i) => void i.model.semantic_model[0].datasets.push(...names.map((n) => queryDataset(n)))).model;
+
+      it('gets no more time than the check-up has left, and the datasets after it are not run: nothing rejects', async () => {
+        const limits: number[] = [];
+        const discovery = {
+          listTables: async () => ({ data: [{ name: 'customers' }, { name: 'orders' }] }),
+          listTableAccess: async () => ACCESS_ALL,
+          openReadOnlySession: jest.fn(async (_c: string, _d: unknown, options: { statementTimeoutMs: number }) => {
+            limits.push(options.statementTimeoutMs);
+            return { readOnlySession: true, describe: hang, query: hang, close: async () => undefined };
+          }),
+        };
+        const started = Date.now();
+        const reads = await readQueryDatasets(discovery as never, {
+          model: modelOf(['second', 'third']),
+          sources,
+          max: 50,
+          concurrency: 1,
+          unavailable: new Map(),
+          signal: new AbortController().signal,
+          deadlineAt: started + 1500,
+        });
+        expect(reads.datasets.map((r) => [r.dataset, r.dryRun.status, (r.dryRun as { reason?: string }).reason])).toEqual([
+          ['top_customers', 'inconclusive', 'timeout'],
+          ['second', 'inconclusive', 'time_limit'],
+          ['third', 'inconclusive', 'time_limit'],
+        ]);
+        // One session, with the time that was left and not the fixed 30 s
+        expect(limits).toHaveLength(1);
+        expect(limits[0]).toBeLessThanOrEqual(1500);
+        expect(Date.now() - started).toBeLessThan(6000);
+      }, 10_000);
+
+      it('a statement is never given more than 30 s, nor started with under a second left', () => {
+        expect(statementLimitMs(undefined)).toBe(30_000);
+        expect(statementLimitMs(1_000_000, 0)).toBe(30_000);
+        expect(statementLimitMs(10_000, 4_000)).toBe(6_000);
+        expect(statementLimitMs(10_000, 9_500)).toBeNull();
+        expect(statementLimitMs(10_000, 20_000)).toBeNull();
+      });
+
+      it('the time of the quick stages ends before the limit of the run, at the shortest limit too', () => {
+        const startedAt = new Date(1_000_000);
+        const at = (tier: 'quick' | 'full', quick: number, full = 900) => {
+          const settings = structuredClone(DEFAULT_ONTOLOGY_DOCTOR_SETTINGS);
+          settings.quick.timeoutSeconds = quick;
+          settings.full.timeoutSeconds = full;
+          return (quickDeadlineAt({ startedAt, settings, run: { id: 'r', ontologyId: 'o', tier, trigger: 'manual' } }) - startedAt.getTime()) / 1000;
+        };
+        expect(at('quick', 30)).toBe(20);
+        expect(at('quick', 120)).toBe(108);
+        // A full examination gives its quick stages the time of a quick check-up, and no more than its own
+        expect(at('full', 120)).toBe(108);
+        expect(at('full', 900, 60)).toBe(50);
+      });
+
+      it('datasets not run for lack of time are inconclusive findings: the run completes and is not healthy', async () => {
+        const s = setup({ input: plain(), settings: (all) => void (all.quick.timeoutSeconds = 30) });
+        // The time of the check-up is spent before the query datasets are read
+        const now = jest.spyOn(Date, 'now');
+        const real = Date.now();
+        now.mockImplementation(() => real + 25_000);
+        const { prepared, judged } = await s.check();
+        now.mockRestore();
+        expect(lines(prepared)).toEqual(['query_dry_run_inconclusive inconclusive top_customers']);
+        expect(of(prepared, 'query_dry_run_inconclusive')[0].evidence.reason).toBe('time_limit');
+        expect(s.sessions.opened).toBe(0);
+        expect(judged.verdict).toBe('needs_attention');
+        expect(await guard(prepared)).toEqual([]);
+      });
+    });
+
+    describe('a session that cannot open (defect 4)', () => {
+      it.each<[string, unknown]>([
+        ['an error that looks like one of SQL', engineError('syntax error', '42601')],
+        ['a missing table by its code', engineError('relation does not exist', '42P01')],
+        ['a thrown string', `boom ${MARKER}`],
+      ])('%s while opening says nothing of the query', async (_what, fault) => {
+        const s = setup({ input: plain(), script: { openFault: fault as Error } });
+        const { prepared, judged } = await s.check();
+        expect(lines(prepared)).toEqual(['query_dry_run_inconclusive inconclusive top_customers']);
+        expect(of(prepared, 'query_dry_run_inconclusive')[0].evidence.reason).toBe('connection_unavailable');
+        expect(judged.verdict).toBe('needs_attention');
+        expect(JSON.stringify(prepared) + logged.join('\n')).not.toContain(MARKER);
+      });
+
+      it('the same error from the statement itself is the query that no longer runs', async () => {
+        const s = setup({ input: plain(), script: { describeFault: engineError('syntax error', '42601') } });
+        expect(lines((await s.check()).prepared)).toEqual(['query_dry_run_failed breaking top_customers']);
+      });
+
+      it('in the full examination a session that opened for the run of zero rows and not for the rows is inconclusive', async () => {
+        const s = setup({ input: plain() });
+        const open = s.discovery.openReadOnlySession.getMockImplementation()!;
+        let n = 0;
+        s.discovery.openReadOnlySession.mockImplementation(async () => {
+          if (n++ > 0) throw new Error('self-signed certificate in certificate chain');
+          return open();
+        });
+        const { prepared, judged } = await s.check('full');
+        expect(lines(prepared)).toEqual(['query_key_inconclusive inconclusive top_customers']);
+        expect(of(prepared, 'query_key_inconclusive')[0].evidence.reason).toBe('connection_unavailable');
+        expect(judged.verdict).toBe('needs_attention');
+      });
+    });
+
+    describe('lost permission is judged as for a table (gap 5)', () => {
+      it('where the engine tells a hidden table from a removed one: both inconclusive, neither named to the guard', async () => {
+        const s = setup({
+          input: only(),
+          warehouse: (w) => {
+            onlyWarehouse(w);
+            w.columnErrors.set(ORDERS, new Error('permission denied for table orders'));
+          },
+          script: { access: [{ schema: 'crm', table: 'archive' }, { schema: 'ops', table: 'ledger' }], describeFault: engineError('permission denied', '42501') },
+        });
+        const { prepared, judged } = await s.check();
+        const [table] = of(prepared, 'table_unreadable');
+        const [query] = of(prepared, 'query_dry_run_inconclusive');
+        expect([table.severity, table.evidence.reason]).toEqual(['inconclusive', 'permission_denied']);
+        expect([query.severity, query.evidence.reason]).toEqual(['inconclusive', 'permission_denied']);
+        expect(prepared.filter((f) => f.severity === 'breaking')).toEqual([]);
+        expect(judged.verdict).toBe('needs_attention');
+        expect(await guard(prepared)).toEqual([]);
+        // Both are treated by a grant
+        expect([table.treatment.action, query.treatment.action]).toEqual(['grant_read_access', 'grant_read_access']);
+      });
+
+      it('where the engine cannot tell: both are "removed or no longer visible", breaking, and named to the guard', async () => {
+        const s = setup({
+          input: only(),
+          warehouse: (w) => {
+            w.tables.set('crm.archive', []);
+            w.tables.delete(ORDERS);
+          },
+          script: { access: null, describeFault: engineError('permission denied', '42501') },
+        });
+        const { prepared } = await s.check();
+        const [table] = of(prepared, 'table_removed');
+        const [query] = of(prepared, 'query_table_removed');
+        expect([table.severity, table.evidence.existenceConfirmed]).toEqual(['breaking', false]);
+        expect([query.severity, query.evidence.existenceConfirmed, query.evidence.tables]).toEqual(['breaking', false, ['ops.ledger']]);
+        expect(await guard(prepared)).toEqual(expect.arrayContaining(['dataset orders', 'dataset top_customers']));
+      });
+    });
+
+    describe('errors that only rows show (gap 6)', () => {
+      const divides = sample(() => {
+        throw engineError(`division by zero ${MARKER}`, '22012');
+      });
+
+      it('the quick check-up cannot see it; the full examination reads a sample and reports the query as failing on rows', async () => {
+        const s = setup({ input: plain(), script: divides });
+        const quick = await s.check();
+        expect(lines(quick.prepared)).toEqual([]);
+        const { prepared, judged } = await s.check('full');
+        expect(lines(prepared)).toEqual(['query_dry_run_failed breaking top_customers']);
+        const [failed] = of(prepared, 'query_dry_run_failed');
+        expect(failed.evidence).toEqual({ reason: 'fails_on_rows', engineCode: '22012', sampleRows: 1000 });
+        expect(failed.layer).toBe('semantic_model');
+        expect(judged.verdict).toBe('needs_treatment');
+        expect(await guard(prepared)).toEqual(expect.arrayContaining(['dataset top_customers', 'relationship top_to_customers', 'metric Top total']));
+        // The sample: one statement, the checked relation with a limit, through the validator, before the key
+        const rows = s.statements.filter((sql) => /LIMIT 1000$/.test(sql));
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatch(/^SELECT \* FROM \(\n[\s\S]*\n\) AS "?knecta_relation"? LIMIT 1000$/);
+        expect(() => validateReadOnly(rows[0], { dialect: 'postgresql' })).not.toThrow();
+        expect(s.statements.filter((sql) => /HAVING COUNT/.test(sql))).toEqual([]);
+        expect(JSON.stringify(prepared) + logged.join('\n')).not.toContain(MARKER);
+      });
+
+      it('the rows that were read are kept nowhere', async () => {
+        const s = setup({ input: plain(), script: { rows: (sql) => (/LIMIT 1000$/.test(sql) ? [[MARKER, 1], [MARKER, 2]] : []) } });
+        const { prepared, judged, layers } = await s.check('full');
+        expect(judged.verdict).toBe('healthy');
+        expect(JSON.stringify([prepared, layers, judged]) + logged.join('\n')).not.toContain(MARKER);
+      });
+
+      it('it has a sentence of its own, is exported, and the next quick check-up keeps it while the model is the same', async () => {
+        const input = plain();
+        const s = setup({ input, script: divides });
+        const full = await s.check('full');
+        const [failed] = of(full.prepared, 'query_dry_run_failed');
+        const { out, text, problems } = exported(full.prepared, full.judged, 'full');
+        expect(problems).toEqual([]);
+        expect(out.findings.find((f) => f.code === 'query_dry_run_failed')!.evidence).toEqual({ reason: 'fails_on_rows', engineCode: '22012', sampleRows: 1000 });
+        expect(text).toContain('fails when rows are read');
+        expect(text).not.toContain('no longer runs');
+
+        const quick = await s.check();
+        expect(of(quick.prepared, 'query_dry_run_failed')[0]).toMatchObject({ fingerprint: failed.fingerprint, carriedFromRunId: expect.any(String), evidence: { reason: 'fails_on_rows' } });
+        expect(quick.judged.verdict).toBe('needs_treatment');
+
+        (input.model.semantic_model[0].datasets[0] as any).description = 'edited';
+        const after = await s.check();
+        expect(of(after.prepared, 'query_dry_run_failed')).toEqual([]);
+        expect(after.layers.find((l) => l.layer === 'semantic_model')!.notes).toEqual(expect.arrayContaining([expect.stringMatching(/^full_results_stale:/)]));
+        expect(after.judged.verdict).not.toBe('healthy');
+      });
+
+      it('another error on rows is another finding', async () => {
+        const run = async (code: string) =>
+          of((await setup({ input: plain(), script: sample(() => { throw engineError('x', code); }) }).check('full')).prepared, 'query_dry_run_failed')[0].fingerprint;
+        expect(await run('22012')).not.toBe(await run('22P02'));
+      });
+
+      it('a dataset without a primary key has its rows read too', async () => {
+        const input = plain(SQL, (i) => void delete (i.model.semantic_model[0].datasets.find((d) => d.name === 'top_customers') as any).primary_key);
+        const { prepared } = await setup({ input, script: divides }).check('full');
+        expect(lines(prepared)).toEqual(['query_dry_run_failed breaking top_customers']);
+      });
+
+      it.each<[string, string, string]>([
+        ['a timeout', '57014', 'timeout'],
+        ['a missing grant', '42501', 'permission_denied'],
+      ])('%s while reading rows is inconclusive, never "fails"', async (_what, code, reason) => {
+        const { prepared, judged } = await setup({ input: plain(), script: sample(() => { throw engineError('x', code); }) }).check('full');
+        expect(lines(prepared)).toEqual(['query_key_inconclusive inconclusive top_customers']);
+        expect(of(prepared, 'query_key_inconclusive')[0].evidence.reason).toBe(reason);
+        expect(judged.verdict).toBe('needs_attention');
+      });
+    });
+
+    describe('a verified query over a query dataset (item 7)', () => {
+      it('is inconclusive in the full examination, and its sentence says it was not checked', async () => {
+        const { prepared, judged } = await setup().check('full');
+        const [query] = of(prepared, 'verified_query_dry_run_inconclusive');
+        expect(query).toMatchObject({ severity: 'inconclusive', evidence: { reason: 'query_dataset_not_supported_yet' } });
+        expect(judged.verdict).toBe('needs_attention');
+        expect(exported(prepared, judged, 'full').text).toContain('This check does not run such a query yet, so it was not checked.');
+      });
     });
   });
 });

@@ -131,7 +131,7 @@ const REASONS: Record<string, string> = {
   query_failed: 'A query on the warehouse failed.',
   unsupported_engine: 'This check does not run on this type of database.',
   query_not_read_only: 'A dataset it reads has a query that no longer passes the read-only rules, so nothing was run.',
-  query_dataset_not_supported_yet: 'It reads a dataset whose source is a query, which this check cannot run yet.',
+  query_dataset_not_supported_yet: 'It reads a dataset whose source is a query. This check does not run such a query yet, so it was not checked.',
   no_rows: 'No row of the source table has a value in the joined columns.',
   join_empty: 'Joining the two tables returns no rows.',
   target_not_unique: 'The target columns are not unique, so the join can repeat rows.',
@@ -213,8 +213,10 @@ const QUERY_REASONS: Record<string, string> = {
   query_table_not_in_model: 'It reads a table that is not on a connection of the model.',
   query_not_read_only: 'It no longer passes the read-only rules.',
   write_refused: 'It calls something that writes: the read-only session stopped it, and nothing was written.',
-  query_dataset_not_supported_yet: 'It reads tables of several connections, which this check cannot run yet.',
+  query_dataset_not_supported_yet: 'It reads tables of several connections. This check does not run such a query yet, so it was not checked.',
   query_fails: 'The warehouse returned an error for it.',
+  fails_on_rows: 'It runs with no rows, and the warehouse returns an error once it reads rows, as a division by zero or a value that no longer converts does.',
+  time_limit: 'The check-up had no time left to run it.',
   query_column_missing: 'It names a column that the warehouse no longer has.',
   query_table_missing: 'It names a table that the warehouse no longer has.',
   not_supported: 'This type of database cannot run a dataset query in a check.',
@@ -550,10 +552,16 @@ export const FINDING_TEXT: Readonly<Record<DoctorFindingCode, (f: FindingTextInp
           : `It reads ${what}, which the warehouse no longer has. Nothing that uses this dataset can be answered.`,
     };
   },
-  query_dry_run_failed: (f) => ({
-    title: `The query of dataset ${f.subject.key} no longer runs`,
-    sentence: `The warehouse refuses it.${reason(f.evidence, QUERY_REASONS)} Nothing that uses this dataset can be answered.`,
-  }),
+  query_dry_run_failed: (f) =>
+    f.evidence.reason === 'fails_on_rows'
+      ? {
+          title: `The query of dataset ${f.subject.key} fails when rows are read`,
+          sentence: `${reason(f.evidence, QUERY_REASONS).trim()} Questions that use this dataset can fail.`,
+        }
+      : {
+          title: `The query of dataset ${f.subject.key} no longer runs`,
+          sentence: `The warehouse refuses it.${reason(f.evidence, QUERY_REASONS)} Nothing that uses this dataset can be answered.`,
+        },
   query_dry_run_inconclusive: (f) => ({
     title: `The query of dataset ${f.subject.key} could not be checked`,
     sentence: `${reason(f.evidence, QUERY_REASONS).trim() || 'It was not run.'} The dataset and what depends on it are not reported as healthy.`,
