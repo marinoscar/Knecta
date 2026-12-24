@@ -14,6 +14,8 @@
  * POSTGRES_PASSWORD. The test drops and recreates the schema knecta_bench.
  *   SMQ_PROVE_IT_DATABASE=smq_315 POSTGRES_HOST=127.0.0.1 POSTGRES_PASSWORD=postgres \
  *     npx jest --config ./test/jest.config.js semantic-model-relationship-proof.pg
+ * It also compares the proof statements with those they replaced (#759), in a
+ * schema of its own that it drops.
  * Set SMQ_PROVE_IT_OUT to a file path to write the proof table (names,
  * outcomes, counts and ratios; never a value) and the precision, recall and F1.
  */
@@ -21,6 +23,15 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { Client } from 'pg';
 import { DiscoveryService } from '../src/discovery/discovery.service';
+import {
+  buildContainmentSql,
+  buildUniquenessSql,
+  parseContainmentRow,
+  parseUniquenessRow,
+  type ContainmentCounts,
+  type ProofSide,
+  type UniquenessCounts,
+} from '../src/discovery/relationship-proof-sql';
 import { encrypt, getEncryptionKey } from '../src/common/utils/encryption.util';
 import { buildFixtureData, insertStatements, TABLE_ORDER, FIXTURE_SCHEMA } from '../src/benchmarks/packs/knecta-fixture/data';
 import { buildOsiModel } from '../src/benchmarks/packs/knecta-fixture/osi-model';
@@ -169,6 +180,13 @@ describeIfDb('Relationship proof on the fixture database (PostgreSQL integration
     }
   });
 
+  afterAll(async () => {
+    const client = new Client({ ...pg, database });
+    await client.connect();
+    await client.query(`DROP SCHEMA IF EXISTS ${FIXTURE_SCHEMA} CASCADE`);
+    await client.end();
+  });
+
   const proofOf = (from: string, col: string, to: string) => {
     const r = proposals.find((x) => x.from === from && x.fromColumns.join() === col && x.to === to);
     expect(r).toBeDefined();
@@ -225,5 +243,119 @@ describeIfDb('Relationship proof on the fixture database (PostgreSQL integration
   it('evidence holds no warehouse value', () => {
     const text = JSON.stringify([...proofs.values()]);
     for (const v of ['Cancelled', 'holiday24', '02108', 'California']) expect(text).not.toContain(v);
+  });
+});
+
+/** The statements as they were before #759, which named a relation up to four times: the reference for the counts. */
+const REFERENCE = {
+  uniqueness(side: ProofSide): string {
+    const nn = side.columns.map((c) => `t."${c}" IS NOT NULL`).join(' AND ');
+    const cols = side.columns.map((c) => `t."${c}"`).join(', ');
+    return `SELECT (SELECT COUNT(*) FROM ${side.tableRef} t WHERE ${nn}),
+      (SELECT COUNT(*) FROM (SELECT DISTINCT ${cols} FROM ${side.tableRef} t WHERE ${nn}) d)`;
+  },
+  containment(from: ProofSide, to: ProofSide, castToText: boolean): string {
+    const ref = (alias: string, c: string) => (castToText ? `CAST(${alias}."${c}" AS VARCHAR)` : `${alias}."${c}"`);
+    const cols = from.columns.map((c) => `f."${c}"`).join(', ');
+    const nn = from.columns.map((c) => `f."${c}" IS NOT NULL`).join(' AND ');
+    const on = from.columns.map((c, i) => `${ref('t', to.columns[i])} = ${ref('f', c)}`).join(' AND ');
+    const exists = `EXISTS (SELECT 1 FROM ${to.tableRef} t WHERE ${on})`;
+    return `SELECT (SELECT COUNT(*) FROM ${from.tableRef} f WHERE ${nn}),
+      (SELECT COUNT(*) FROM (SELECT DISTINCT ${cols} FROM ${from.tableRef} f WHERE ${nn}) d),
+      (SELECT COUNT(*) FROM (SELECT DISTINCT ${cols} FROM ${from.tableRef} f WHERE ${nn} AND ${exists}) m),
+      (SELECT COUNT(*) FROM ${from.tableRef} f WHERE ${nn} AND NOT ${exists})`;
+  },
+};
+
+describeIfDb('Proof statements that read each relation once (#759, PostgreSQL integration)', () => {
+  jest.setTimeout(60000);
+  const S = 'smq_759_proof';
+  let client: Client;
+  const side = (table: string, ...columns: string[]): ProofSide => ({ tableRef: `"${S}"."${table}"`, columns });
+  const row = async (sql: string) => (await client.query({ text: sql, rowMode: 'array' })).rows[0] as unknown[];
+
+  beforeAll(async () => {
+    if (!process.env.ENCRYPTION_KEY) process.env.ENCRYPTION_KEY = 'smq-315-prove-it-key-32-bytes!!!';
+    client = new Client({ ...pg, database });
+    await client.connect();
+    await client.query(`
+      DROP SCHEMA IF EXISTS ${S} CASCADE;
+      CREATE SCHEMA ${S};
+      CREATE TABLE ${S}.child (id int, code text, a int, b text, amount numeric(10, 2), approx double precision, day date);
+      INSERT INTO ${S}.child VALUES
+        (1, '1', 1, 'x', 1.00, 9007199254740992, '2026-01-01'),
+        (1, '1', 1, 'x', 1.0, 9007199254740992, '2026-01-01'),
+        (2, '02', 1, 'y', 2.50, 5, '2026-01-02'),
+        (3, 'c', 2, NULL, 3.00, 5, NULL),
+        (9, '9', 9, 'x', 9.00, 77, '2030-01-01'),
+        (9, '9', 9, 'x', 9.00, 77, '2030-01-01'),
+        (NULL, NULL, NULL, 'x', NULL, NULL, NULL),
+        (NULL, 'c', 1, 'x', 1.00, NULL, '2026-01-01');
+      CREATE TABLE ${S}.parent (id int, code text, a int, b text, big bigint, day timestamp);
+      INSERT INTO ${S}.parent VALUES
+        (1, '1', 1, 'x', 9007199254740992, '2026-01-01'),
+        (2, '2', 1, 'y', 9007199254740993, '2026-01-02 10:00'),
+        (2, '2', 1, 'y', 5, '2026-01-02 10:00'),
+        (3, 'c', 2, NULL, NULL, NULL),
+        (NULL, NULL, 9, NULL, NULL, NULL);
+      CREATE TABLE ${S}.nothing (id int, code text);
+      CREATE TABLE ${S}.only_nulls (id int);
+      INSERT INTO ${S}.only_nulls VALUES (NULL), (NULL);
+      CREATE VIEW ${S}.limit_seconds AS
+        SELECT g AS id FROM generate_series(1, (SELECT setting::int / 1000 FROM pg_settings WHERE name = 'statement_timeout')) g;
+    `);
+  });
+
+  afterAll(async () => {
+    await client.query(`DROP SCHEMA IF EXISTS ${S} CASCADE`);
+    await client.end();
+  });
+
+  const containments: [string, ProofSide, ProofSide, boolean, ContainmentCounts][] = [
+    ['nulls, duplicates on both sides and orphans', side('child', 'id'), side('parent', 'id'), false, { fromRows: 6, fromDistinct: 4, matchedDistinct: 3, orphanRows: 2 }],
+    ['the other direction', side('parent', 'id'), side('child', 'id'), false, { fromRows: 4, fromDistinct: 3, matchedDistinct: 3, orphanRows: 0 }],
+    ['a composite key with a null in one column', side('child', 'a', 'b'), side('parent', 'a', 'b'), false, { fromRows: 6, fromDistinct: 3, matchedDistinct: 2, orphanRows: 2 }],
+    ['a composite key cast to text', side('child', 'id', 'b'), side('parent', 'code', 'b'), true, { fromRows: 5, fromDistinct: 3, matchedDistinct: 2, orphanRows: 2 }],
+    ['an integer and a text, cast', side('child', 'id'), side('parent', 'code'), true, { fromRows: 6, fromDistinct: 4, matchedDistinct: 2, orphanRows: 3 }],
+    ['a text and an integer, cast', side('child', 'code'), side('parent', 'id'), true, { fromRows: 7, fromDistinct: 4, matchedDistinct: 1, orphanRows: 5 }],
+    ['a decimal and an integer, not cast', side('child', 'amount'), side('parent', 'id'), false, { fromRows: 7, fromDistinct: 4, matchedDistinct: 2, orphanRows: 3 }],
+    ['one key equal to two keys of the target when the types differ', side('child', 'approx'), side('parent', 'big'), false, { fromRows: 6, fromDistinct: 3, matchedDistinct: 2, orphanRows: 2 }],
+    ['a date and a timestamp', side('child', 'day'), side('parent', 'day'), false, { fromRows: 6, fromDistinct: 3, matchedDistinct: 1, orphanRows: 3 }],
+    ['an empty target', side('child', 'id'), side('nothing', 'id'), false, { fromRows: 6, fromDistinct: 4, matchedDistinct: 0, orphanRows: 6 }],
+    ['an empty source', side('nothing', 'id'), side('parent', 'id'), false, { fromRows: 0, fromDistinct: 0, matchedDistinct: 0, orphanRows: 0 }],
+    ['a source with nulls only', side('only_nulls', 'id'), side('parent', 'id'), false, { fromRows: 0, fromDistinct: 0, matchedDistinct: 0, orphanRows: 0 }],
+    ['a target with nulls only, cast', side('child', 'id'), side('only_nulls', 'id'), true, { fromRows: 6, fromDistinct: 4, matchedDistinct: 0, orphanRows: 6 }],
+  ];
+
+  it.each(containments)('containment: %s', async (_, from, to, castToText, expected) => {
+    const counts = parseContainmentRow(await row(buildContainmentSql(from, to, castToText)));
+    expect(counts).toEqual(parseContainmentRow(await row(REFERENCE.containment(from, to, castToText))));
+    expect(counts).toEqual(expected);
+  });
+
+  const keys: [string, ProofSide, UniquenessCounts][] = [
+    ['nulls and duplicates', side('child', 'id'), { rows: 6, distinct: 4 }],
+    ['a composite key', side('child', 'a', 'b'), { rows: 6, distinct: 3 }],
+    ['no rows', side('nothing', 'id'), { rows: 0, distinct: 0 }],
+    ['nulls only', side('only_nulls', 'id'), { rows: 0, distinct: 0 }],
+  ];
+
+  it.each(keys)('uniqueness: %s', async (_, of, expected) => {
+    const counts = parseUniquenessRow(await row(buildUniquenessSql(of)));
+    expect(counts).toEqual(parseUniquenessRow(await row(REFERENCE.uniqueness(of))));
+    expect(counts).toEqual(expected);
+  });
+
+  it('a proof statement runs with a limit of 60 seconds in the engine, agent SQL with 30', async () => {
+    const connection = {
+      id: 'conn-it', dbType: 'postgresql', host: pg.host, port: pg.port, databaseName: database,
+      username: pg.user, encryptedCredential: encrypt(pg.password, getEncryptionKey()), useSsl: false, options: null,
+    };
+    const discovery = new DiscoveryService({ dataConnection: { findUnique: async () => connection } } as any);
+    // The view has one row per second of the session's limit
+    const { data } = await discovery.runRelationshipProof('conn-it', database!, { kind: 'uniqueness', schema: S, table: 'limit_seconds', columns: ['id'] });
+    expect(data).toEqual({ rows: 60, distinct: 60 });
+    const agent = await discovery.executeQuery('conn-it', `SELECT COUNT(*)::int AS n FROM ${S}.limit_seconds`);
+    expect(agent.data.rows).toEqual([[30]]);
   });
 });

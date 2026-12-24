@@ -23,6 +23,7 @@ const mockSession = {
     calls.push(`query:${sql}`);
     return { columns: ['id'], rows: [[1]] };
   }),
+  interrupt: jest.fn(),
   close: jest.fn(async () => {
     calls.push('close');
   }),
@@ -87,6 +88,13 @@ describe.each([
     // The statement is not rewritten; the driver reads at most maxRows + 1 rows
     expect(mockSession.queryCapped).toHaveBeenCalledWith('SELECT id FROM orders', 11);
     expect(result).toMatchObject({ rowCount: 1, truncated: false });
+  });
+
+  it('takes a time limit from the caller (#759)', async () => {
+    mockSession.queryCapped.mockImplementationOnce(() => new Promise(() => undefined));
+    await expect(makeDriver().executeReadOnlyQuery(params, 'SELECT id FROM orders', 10, { statementTimeoutMs: 20 })).rejects.toThrow('statement timeout');
+    expect(mockSession.interrupt).toHaveBeenCalled();
+    expect(mockSession.close).toHaveBeenCalled();
   });
 
   it.each([

@@ -479,7 +479,7 @@ The step runs in generation and regeneration with several sources. It is skipped
 2. The keys of the `to` side that are in that sample, looked up by MD5 (10,000 hashes per statement). No value of one connection is written into a statement of the other.
 3. Both lists go into one in-memory DuckDB session that is locked down, counts the matches and is closed.
 
-Only the key columns are read, and for the decoy check other columns of the target, which return a count only. Every statement is built in code, has a `LIMIT`, passes `validateReadOnly` and takes the driver's read-only path, with 60 s per statement. Key values are never stored, logged or audited.
+Only the key columns are read, and for the decoy check other columns of the target, which return a count only. Every statement is built in code, has a `LIMIT`, passes `validateReadOnly` and takes the driver's read-only path, with [60 s per statement](#proof-statements-and-time-limit-759). Key values are never stored, logged or audited.
 
 **Coercions**, listed in the evidence: every key is compared as text (`text_cast`); text is trimmed (`trim`) and lower-cased (`case`), and empty text is no key; a number with an empty fraction is written as an integer (`integral_numbers`); the columns of a composite key are joined (`composite_key`). A float with a fraction is `unsupported_type`. A decimal with a fraction keeps its scale in the key text (`0.50` and `0.5000` do not match).
 
@@ -2201,7 +2201,7 @@ See "profile_tables and describe_datasets" above. The text below describes the n
 
 `generate_relationships` and `prove_relationships` replace the old overlap-only review. Code builds the numbered candidates (declared foreign keys, naming matches, type-only matches only when the target is a declared unique key). The model may only pick candidate ids or propose a relationship as an exact pair of dataset and column names; an invented id or name is dropped and counted (`unknownIds`, `droppedNames`). An empty answer is retried once; if the call fails, only declared keys continue and `selectionFailed` is set. Declared foreign keys are always kept and proven.
 
-`prove_relationships` runs read-only SQL (`discovery/relationship-proof-sql.ts`, 60 s per statement) for every column of a composite key:
+`prove_relationships` runs read-only SQL (`discovery/relationship-proof-sql.ts`, [60 s per statement](#proof-statements-and-time-limit-759)) for every column of a composite key:
 
 | Step | Failing reason code |
 |------|---------------------|
@@ -2214,6 +2214,18 @@ See "profile_tables and describe_datasets" above. The text below describes the n
 Declared or name evidence waives the dense-integer guard. When no decoy column exists the step is `inconclusive` (`no_decoy_columns`) unless declared or name evidence exists. Orphans (source values with no target) are counted and reported. A statement that times out, is denied, runs on an engine without support or fails is `inconclusive` (`timeout`, `permission_denied`, `unsupported_engine`, `query_failed`); a failed step outranks an inconclusive one.
 
 Result: `passed` is stored `accepted` only when the relationship is declared, fully matching and has no orphans, otherwise `needs_review`; `inconclusive` is kept as `needs_review`; `failed` is stored `rejected`, outside the model, with its proposal so a person can review it. Cardinality (`one_to_one`, `many_to_one`) is stored in the Knecta extension. A junction table becomes two many-to-one relationships and its dataset is marked `junction: true`. With `semanticModel.proveRelationships.enabled` off, the old overlap path runs, every relationship inside a source is `not_checked` and the phase is `skipped`. Relationships between connections have [their own proof](#relationships-between-connections-645).
+
+##### Proof statements and time limit (#759)
+
+**Each relation is read once.** A relation can be a view that is expensive to compute, so the uniqueness and containment statements name each side once.
+
+- Uniqueness groups the non-null keys: the number of groups is the distinct count, the sum of their sizes the row count.
+- Containment groups the non-null `from` keys with their row count, left joins the distinct non-null `to` keys, and derives the four counts (rows, distinct keys, matched keys, orphan rows).
+- With the text cast, `from` keys are still counted on their own values; only the comparison is on text.
+- When types differ, one `from` key can equal several distinct `to` keys (the number 1 and the texts `1` and `01` in Snowflake). The join is grouped by the `from` key again, so each key counts once.
+- The statements hold no `WITH` of their own: the one of a query dataset goes in front.
+
+**Time limit.** The engine stops a statement of the proof, or a key read of the proof across sources, after 60 s (`PROOF_STATEMENT_TIMEOUT_MS`, passed to the driver as `statementTimeoutMs`). The caller waits 20 s longer (`DEFAULT_PROOF_TIMEOUT_MS`, 80 s), because its wait includes connecting (at most 15 s in Snowflake). So the engine stops the statement itself, and it does not keep running next to the following ones. Both give `timeout`. In DuckDB the call ends at the limit but [the statement is not stopped](DATABASE-CONNECTIONS.md#optional-driver-capabilities-for-a-dataset-query-669). Profiling, metric dry runs and agent SQL keep the driver's default (30 s; none in DuckDB).
 
 Evidence on the fixture: all 18 gold relationships passed and the planted wrong join failed `no_better_than_chance`; F1 of what enters the model was 0.947.
 

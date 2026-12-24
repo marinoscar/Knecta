@@ -391,10 +391,11 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
     params: ConnectionParams,
     sql: string,
     maxRows = 100,
+    options?: SessionOptions,
   ): Promise<QueryResult> {
     // Validate first: exactly one read-only statement (shared validator)
     validateReadOnly(sql);
-    const session = await this.openSession(params);
+    const session = await this.openSession(params, options);
     try {
       return await session.query(sql, maxRows);
     } finally {

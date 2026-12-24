@@ -4,8 +4,10 @@
  * orphans, decoys, the dense integer guard, composite keys, timeouts and
  * permission errors, and that evidence holds numbers only.
  */
+import { PROOF_STATEMENT_TIMEOUT_MS } from '../../../../discovery/relationship-proof-sql';
 import {
   DECOY_MARGIN,
+  DEFAULT_PROOF_TIMEOUT_MS,
   proofErrorReason,
   proveRelationship,
   ProveContext,
@@ -310,8 +312,18 @@ describe('proof helpers', () => {
     expect(pickDecoys(orders, profile, 'id', 'boolean')).toEqual([]);
   });
 
+  it('waits longer than the time limit of the engine, connecting included, so the engine stops the statement (#759)', () => {
+    expect(PROOF_STATEMENT_TIMEOUT_MS).toBe(60_000);
+    // Snowflake connects for at most 15 s
+    expect(DEFAULT_PROOF_TIMEOUT_MS - PROOF_STATEMENT_TIMEOUT_MS).toBeGreaterThan(15_000);
+  });
+
   it('proofErrorReason', () => {
     expect(proofErrorReason(Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }))).toBe('timeout');
+    // Snowflake's own time limit
+    expect(
+      proofErrorReason(Object.assign(new Error('Statement reached its statement or warehouse timeout of 60 second(s) and was canceled.'), { code: '000630' })),
+    ).toBe('timeout');
     expect(proofErrorReason(new Error('permission denied for schema x'))).toBe('permission_denied');
     expect(proofErrorReason(Object.assign(new Error('Relationship proof is not supported for mysql'), { name: 'ProofNotSupportedError' }))).toBe('unsupported_engine');
     expect(proofErrorReason(new Error('syntax error'))).toBe('query_failed');

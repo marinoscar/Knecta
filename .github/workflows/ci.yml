@@ -238,7 +238,8 @@ jobs:
 
   # Datasets from a query (epic #666, #677) on a real PostgreSQL: authoring and
   # checks, the query test, proofs, the readers of a model, queries over two
-  # connections (DuckDB) and the Data Agent's executor. Each spec is opt-in by
+  # connections (DuckDB) and the Data Agent's executor. Also the relationship
+  # proof over tables (#315, #759). Each spec is opt-in by
   # its own variable, set here. The whole path through the HTTP API
   # (dataset-query-e2e.pg) runs in "Benchmarks End to End (fake model)".
   # No Neo4j, no provider key.
@@ -273,6 +274,7 @@ jobs:
       QUERY_PROOFS_IT_DATABASE: postgres
       QUERY_READERS_IT_DATABASE: postgres
       QUERY_CROSS_IT_DATABASE: postgres
+      SMQ_PROVE_IT_DATABASE: postgres
       QUERY_CROSS_ADV_PG_PORT: '5432'
       QUERY_CROSS_ADV_PG_PASSWORD: postgres
     steps:
@@ -296,6 +298,7 @@ jobs:
           'dataset-query-data-agent\.pg'
           'dataset-query-cross-source\.pg'
           'dataset-query-cross-source-fidelity\.adversarial\.pg'
+          'semantic-model-relationship-proof\.pg'
         working-directory: apps/api
 
       # Skipped in a process in UTC, so it has its own step and time zone.
