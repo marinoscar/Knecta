@@ -305,23 +305,32 @@ export function fieldValuesDiffer(a: FieldValues, b: FieldValues): boolean {
 
 // ------------------------------------------------------------------ evidence
 
+/**
+ * How a unique key is known: a declared constraint, a check over the whole
+ * table, or the sampled rows (all rows of a small table; in older evidence
+ * possibly only some of them).
+ */
+export type UniqueKeyBasis = 'declared' | 'full' | 'sample';
+
+const UNIQUE_KEY_BASES: readonly unknown[] = ['declared', 'full', 'sample'] satisfies UniqueKeyBasis[];
+
 export interface UniqueKeyEvidence {
   columns: string[];
-  basis: 'declared' | 'sample';
+  basis: UniqueKeyBasis;
 }
 
 /** Unique keys the generation run recorded with their basis (dataset element evidence, SMQ.12). */
 export function uniqueKeyEvidence(evidence: Record<string, unknown> | null | undefined): UniqueKeyEvidence[] {
   const list = evidence && Array.isArray(evidence.uniqueKeys) ? evidence.uniqueKeys : [];
   return list
-    .filter((k): k is Obj => isObj(k) && Array.isArray(k.columns) && (k.basis === 'declared' || k.basis === 'sample'))
+    .filter((k): k is Obj => isObj(k) && Array.isArray(k.columns) && UNIQUE_KEY_BASES.includes(k.basis))
     .map((k) => ({ columns: strings(k.columns), basis: k.basis }));
 }
 
 const sameColumns = (a: string[], b: string[]) => a.length === b.length && a.every((c, i) => c.toLowerCase() === b[i].toLowerCase());
 
 /** How a unique key of the dataset is known to be unique, or null when nothing says so. */
-export function uniqueKeyBasis(evidence: Record<string, unknown> | null | undefined, columns: string[]): 'declared' | 'sample' | null {
+export function uniqueKeyBasis(evidence: Record<string, unknown> | null | undefined, columns: string[]): UniqueKeyBasis | null {
   return uniqueKeyEvidence(evidence).find((k) => sameColumns(k.columns, columns))?.basis ?? null;
 }
 
