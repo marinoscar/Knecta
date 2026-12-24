@@ -17,9 +17,9 @@ const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
 
 describe('shared output rules', () => {
   it.each([
-    ['postgresql', 0, '3da1606e5a9273b1eb379b71c96842df25c7b80ca2289133562d1da730e20961'],
-    ['snowflake', 1, 'aab73f54a39be322c1281c12dcbe6f8aa37798548a2b0880b33b7fcf49c91a25'],
-    ['s3', 2, '4d182d304c7952b30b3c29c172a432e7b76b2855f42a3a1760329774857ea7c0'],
+    ['postgresql', 0, '444e372749db976ca16e7d0ec6a25385cd5919cb611eb732673729a4df029a36'],
+    ['snowflake', 1, '3b59c54401703c3827819cf89aacd5f21d0162c01d8a800666e155a4462a76d7'],
+    ['s3', 2, '49fcbf5dcf7aa941afa007cccd3dc464c91a2a454933355d3185a7784b6b0344'],
   ] as const)('leave the router instructions byte-identical (%s, round %i)', (db, round, hash) => {
     expect(sha(buildRouterInstructions(db, round))).toBe(hash);
   });

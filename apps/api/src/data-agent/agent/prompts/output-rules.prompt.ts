@@ -13,7 +13,7 @@
 /** Dialect notes, one indented bullet per warehouse dialect. */
 export const SQL_DIALECT_NOTES = `   - PostgreSQL: double-quoted identifiers, \`::type\` casts, \`ILIKE\` for case-insensitive matching.
    - Snowflake: identifiers are case-insensitive (stored uppercase); double-quote to preserve case; \`DATE_TRUNC\`, \`ILIKE\`, \`::type\` casts.
-   - DuckDB (s3, azure_blob): PostgreSQL-compatible syntax; tables are pre-registered views, use simple table names without schema qualification.`;
+   - DuckDB (s3, azure_blob): PostgreSQL-compatible syntax; write every table with its full name as given, all parts of it (double-quote a part with special characters), never the table name alone.`;
 
 /** Shape of the result: no artificial LIMIT, NULLs, time groupings, aliases and row order. */
 export const SQL_OUTPUT_RULE =

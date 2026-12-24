@@ -222,9 +222,15 @@ jobs:
       # multi-connection-e2e: one semantic model over two databases, from the
       # connections to the answer (epic #635). benchmarks-e2e.pg also matches
       # the two-source suite (two-sources-benchmarks-e2e.pg).
+      # benchmark-generated-semantics.pg is opt-in by BENCHMARK_SUITE_IT, set for
+      # this step only; no other spec of these patterns reads it.
       - name: Run the benchmarks end-to-end test
-        run: npx jest --config ./test/jest.config.js benchmarks-e2e.pg research-e2e.pg multi-connection-e2e.pg -w 1
+        run: >-
+          npx jest --config ./test/jest.config.js -w 1
+          benchmarks-e2e.pg research-e2e.pg multi-connection-e2e.pg benchmark-generated-semantics.pg
         working-directory: apps/api
+        env:
+          BENCHMARK_SUITE_IT: '1'
 
   # Ontology Doctor (epic #565) on a real PostgreSQL and Neo4j: tables,
   # catalog reads under a restricted login, check-ups and the end-to-end
