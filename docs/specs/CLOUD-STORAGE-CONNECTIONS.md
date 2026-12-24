@@ -730,7 +730,7 @@ async getColumnStats(
 
 #### `executeReadOnlyQuery(params, sql, maxRows)` → DuckDB SQL Execution
 
-Used by the Data Agent, profiling, relationship proofs, metric dry runs, the value index, verified queries and the Doctor. The statement is validated (one read-only statement), a DuckDB session is opened and locked down, and a view is created for each table the statement reads, under the name the statement uses. The SQL is not rewritten. See [Table Name Resolution Detail](#table-name-resolution-detail).
+Used by the Data Agent, profiling, relationship proofs, metric dry runs, the value index, verified queries and the Doctor. The statement is validated (one read-only statement), a DuckDB session is opened and locked down, and a view is created for each table the statement reads, under the name the statement uses. The SQL is not rewritten, except for [reserved names](#table-name-resolution-detail). See [Table Name Resolution Detail](#table-name-resolution-detail).
 
 ```
 s3://{bucket}/{pathPrefix}/{schema}/{table}.parquet          (single file)
@@ -1189,11 +1189,11 @@ DuckDB-specific guidance:
 - Avoid: stored procedures, temporary tables (use CTEs instead), database-specific types
 ```
 
-The prompts are built in `apps/api/src/data-agent/agent/prompts/`. They ask for the dataset `source` as the table name. The DuckDB line of the SQL prompt still says to use simple table names without a schema. A simple name fails when several folders have it.
+The prompts are built in `apps/api/src/data-agent/agent/prompts/`. They ask for the dataset `source` as the table name. For DuckDB, both SQL prompts ask for the full name the `source` gives, all parts of it, never the table name alone, because a bare name fails when several folders have it.
 
 ### Table Name Resolution Detail
 
-`datalake-base.driver.ts` resolves each table a statement reads to a bucket or container, a folder and a file (#705). It registers a view under the name the statement uses, so the SQL is not rewritten.
+`datalake-base.driver.ts` resolves each table a statement reads to a bucket or container, a folder and a file (#705). It registers a view under the name the statement uses, so the SQL is not rewritten, except for reserved names (below).
 
 | Name in the statement | Read from | View created in |
 |---|---|---|
@@ -1213,13 +1213,20 @@ The prompts are built in `apps/api/src/data-agent/agent/prompts/`. They ask for 
 
 Profiling, the value index, relationship proofs and key reads write the full three-part name.
 
+**Reserved names (#706).** DuckDB keeps some names for itself (`drivers/reserved-lake-names.ts`):
+
+- A bucket or container named `main`, `temp`, `system` or `memory` gets the catalog alias `__knecta_lake_<name>`.
+- A two-part name whose folder is `temp`, `system` or `memory` gets the session's own catalog (`memory`) in front.
+- DuckDB's parser (`json_serialize_sql`) gives the positions of the names, and only those identifiers change. The result is parsed again and must be the same statement, otherwise it is an error.
+- Error texts and column labels show the real name. Other statements are passed on unchanged.
+
 **Limits**
 
-- A bucket or container named `temp`, `system` or `main` cannot be used in a three-part name, because DuckDB reserves these names. Its tables are therefore not profiled.
-- A two-part name whose folder is `temp`, `system` or `memory` is refused: DuckDB reads it as an ambiguous catalog or schema.
+- With a reserved name, `PIVOT` without an `IN` list is refused.
+- With a reserved bucket or container name, a full table name inside `* EXCLUDE` or `* RENAME` is refused, as in `* EXCLUDE (main.sales.orders.id)` or `* RENAME (main.sales.orders.id AS key)`. The error says what to write instead, the column alone: `EXCLUDE (id)` or `RENAME (id AS key)`.
 - One statement cannot use a name both as a bucket (three parts) and as a folder (two parts). Write both with three parts.
 - A bare name that exists in several folders is now an error, also when one of them is `default`. Earlier releases read `default/`. A stored verified query with a bare name may need its folder.
-- Not tested against real S3 or Azure. The tests use a real DuckDB over local Parquet files with a stand-in for the cloud SDKs (`drivers/__tests__/datalake-addresses.spec.ts`).
+- Not tested against real S3 or Azure. The tests use a real DuckDB over local Parquet files with a stand-in for the cloud SDKs (`drivers/__tests__/datalake-addresses.spec.ts`, and `drivers/__tests__/reserved-lake-names.spec.ts` for reserved names).
 
 ### What Works Unchanged
 
