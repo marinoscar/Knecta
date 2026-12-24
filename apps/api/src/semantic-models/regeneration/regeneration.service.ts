@@ -1,4 +1,5 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
@@ -71,6 +72,9 @@ const sameReference = (a: TableReference, b: TableReference): boolean =>
  * catalog (schema drift). The run itself executes on the stream route like
  * any generation run; `persist_model` merges it into the model.
  */
+/** Drift checks one user may ask for in a minute: each reads the catalog of every source and runs each dataset query with zero rows. */
+export const DRIFT_RATE_LIMIT = 20;
+
 @Injectable()
 export class SemanticModelRegenerationService {
   private readonly logger = new Logger(SemanticModelRegenerationService.name);
@@ -342,6 +346,23 @@ export class SemanticModelRegenerationService {
       base: inlineKnectaDocument(model.model, { keepDisplayOnly: true }) as Record<string, unknown>,
       baseRows: rows as unknown as MergeRow[],
     };
+  }
+
+  /** One request of the drift route per call; 429 (details.retryAfterSeconds) over 20 per user per minute (S8). */
+  readonly driftLimiter = new InMemoryRateLimiter(DRIFT_RATE_LIMIT, 60_000);
+
+  checkDriftRateLimit(userId: string): void {
+    const hit = this.driftLimiter.hit(userId);
+    if (!hit.allowed) {
+      throw new HttpException(
+        {
+          code: 'TOO_MANY_REQUESTS',
+          message: 'Too many drift checks; try again later',
+          details: { retryAfterSeconds: hit.retryAfterSeconds },
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
   }
 
   /**
