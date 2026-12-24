@@ -3,6 +3,7 @@
  * "based on a verified query" label, cosine similarity for retrieval, and the
  * datasets a verified SQL statement references.
  */
+import { sourceNames } from '../../semantic-models/sources/dataset-source';
 import {
   LexicalRules,
   SqlDialect,
@@ -155,10 +156,7 @@ export function datasetsReferencedBySql(
 
   const out: string[] = [];
   for (const d of datasets) {
-    const sourceParts = (d.source ?? '')
-      .split('.')
-      .map((p) => p.replace(/^["`[]|["`\]]$/g, '').toLowerCase())
-      .filter(Boolean);
+    const sourceParts = (sourceNames(d.source) ?? []).map((p) => p.toLowerCase());
     const keys = new Set<string>();
     for (let i = 0; i < sourceParts.length; i++) keys.add(sourceParts.slice(i).join('.'));
     if (d.name) keys.add(d.name.toLowerCase());

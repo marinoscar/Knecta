@@ -1,0 +1,199 @@
+{
+  "version": "0.1.1",
+  "semantic_model": [
+    {
+      "name": "odd",
+      "datasets": [
+        {
+          "name": "two",
+          "source": "public.orders",
+          "fields": [
+            {
+              "name": "two_id",
+              "expression": {
+                "dialects": [
+                  {
+                    "dialect": "ANSI_SQL",
+                    "expression": "two_id"
+                  }
+                ]
+              },
+              "label": "two_id",
+              "ai_context": {
+                "synonyms": []
+              },
+              "custom_extensions": [
+                {
+                  "vendor_name": "COMMON",
+                  "data": "{\"knecta\":{\"data_type\":\"text\"}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "one",
+          "source": "orders",
+          "fields": [
+            {
+              "name": "one_id",
+              "expression": {
+                "dialects": [
+                  {
+                    "dialect": "ANSI_SQL",
+                    "expression": "one_id"
+                  }
+                ]
+              },
+              "label": "one_id",
+              "ai_context": {
+                "synonyms": []
+              },
+              "custom_extensions": [
+                {
+                  "vendor_name": "COMMON",
+                  "data": "{\"knecta\":{\"data_type\":\"text\"}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "quoted",
+          "source": "\"My DB\".\"Sales\".\"Order Lines\"",
+          "fields": [
+            {
+              "name": "quoted_id",
+              "expression": {
+                "dialects": [
+                  {
+                    "dialect": "ANSI_SQL",
+                    "expression": "quoted_id"
+                  }
+                ]
+              },
+              "label": "quoted_id",
+              "ai_context": {
+                "synonyms": []
+              },
+              "custom_extensions": [
+                {
+                  "vendor_name": "COMMON",
+                  "data": "{\"knecta\":{\"data_type\":\"text\"}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "brackets",
+          "source": "[db].[dbo].[t]",
+          "fields": [
+            {
+              "name": "brackets_id",
+              "expression": {
+                "dialects": [
+                  {
+                    "dialect": "ANSI_SQL",
+                    "expression": "brackets_id"
+                  }
+                ]
+              },
+              "label": "brackets_id",
+              "ai_context": {
+                "synonyms": []
+              },
+              "custom_extensions": [
+                {
+                  "vendor_name": "COMMON",
+                  "data": "{\"knecta\":{\"data_type\":\"text\"}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "query",
+          "source": "SELECT a.b FROM x.y.z",
+          "fields": [
+            {
+              "name": "query_id",
+              "expression": {
+                "dialects": [
+                  {
+                    "dialect": "ANSI_SQL",
+                    "expression": "query_id"
+                  }
+                ]
+              },
+              "label": "query_id",
+              "ai_context": {
+                "synonyms": []
+              },
+              "custom_extensions": [
+                {
+                  "vendor_name": "COMMON",
+                  "data": "{\"knecta\":{\"data_type\":\"text\"}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "dotted",
+          "source": "db.public.order.items",
+          "fields": [
+            {
+              "name": "dotted_id",
+              "expression": {
+                "dialects": [
+                  {
+                    "dialect": "ANSI_SQL",
+                    "expression": "dotted_id"
+                  }
+                ]
+              },
+              "label": "dotted_id",
+              "ai_context": {
+                "synonyms": []
+              },
+              "custom_extensions": [
+                {
+                  "vendor_name": "COMMON",
+                  "data": "{\"knecta\":{\"data_type\":\"text\"}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "spaces",
+          "source": "db.public.Order Lines",
+          "fields": [
+            {
+              "name": "spaces_id",
+              "expression": {
+                "dialects": [
+                  {
+                    "dialect": "ANSI_SQL",
+                    "expression": "spaces_id"
+                  }
+                ]
+              },
+              "label": "spaces_id",
+              "ai_context": {
+                "synonyms": []
+              },
+              "custom_extensions": [
+                {
+                  "vendor_name": "COMMON",
+                  "data": "{\"knecta\":{\"data_type\":\"text\"}}"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

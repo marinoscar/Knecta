@@ -82,6 +82,18 @@ describe('Semantic model element authoring (Integration, #620)', () => {
     expect(store.models[0].modelVersion).toBe(1);
   });
 
+  it('403 for a check that names a connection without connections:read, also for one side of a relationship (#647)', async () => {
+    const stored: any = await context.prismaMock.user.findUnique({ where: { id: user.id } } as any);
+    for (const ur of stored.userRoles) {
+      ur.role.rolePermissions = ur.role.rolePermissions.filter((rp: any) => rp.permission.name !== 'connections:read');
+    }
+    const body = { kind: 'relationship', fragment: returnsToOrders(), datasetFragment: returnsDataset(), run: false };
+    await post('/check', { ...body, datasetSource: { connectionId: MODEL_ID, database: 'lake' } }).expect(403);
+    // A source of the model needs no more than semantic_models:write
+    const res = await post('/check', { ...body, datasetSource: { sourceKey: 'shop' } }).expect(200);
+    expect(res.body.data.valid).toBe(true);
+  });
+
   it('428 without If-Match, 400 for an unreadable one, 409 for a stale one', async () => {
     const missing = await post('', metric()).expect(428);
     expect(missing.body.code).toBe('PRECONDITION_REQUIRED');
@@ -103,6 +115,7 @@ describe('Semantic model element authoring (Integration, #620)', () => {
     await post('', { kind: 'dataset', fragment: {}, relationships: Array(21).fill({}) }, '1').expect(400);
     await post('', { ...metric(), extra: 1 }, '1').expect(400);
     await post('/check', { kind: 'metric', fragment: {}, datasetFragment: {} }).expect(400);
+    await post('/check', { kind: 'relationship', fragment: returnsToOrders(), datasetSource: { sourceKey: 'shop' } }).expect(400);
     await put(MODEL_ID, {}, '1').expect(400);
     await put('not-a-uuid', { fragment: {} }, '1').expect(400);
     expect((await post('', { ...metric(), dataset: 'orders' }, '1').expect(400)).body.code).toBe('METRIC_SCOPE_NOT_SUPPORTED');

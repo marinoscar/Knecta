@@ -12,6 +12,8 @@ export interface ConnectionTestResult {
   success: boolean;
   message: string;
   latencyMs: number;
+  /** The database a successful test opened, when the driver tells (PostgreSQL). */
+  database?: string;
 }
 
 export interface DatabaseDriver {
@@ -38,6 +40,10 @@ export interface TableInfo {
   database: string;
   type: 'TABLE' | 'VIEW';
   rowCountEstimate?: number;
+  /** Absent when the engine's table listing does not give it. */
+  columnCount?: number;
+  /** The catalog comment; absent when there is none or the listing does not give it. */
+  comment?: string;
 }
 
 export interface ColumnInfo {

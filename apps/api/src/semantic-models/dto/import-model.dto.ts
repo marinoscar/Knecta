@@ -16,6 +16,11 @@ export const importModelSchema = z.object({
   format: z.enum(['yaml', 'json']).optional(),
   mode: z.enum(['replace', 'merge']),
   dryRun: z.boolean().optional().default(false),
+  /** A database or `source_key` of the document to the key of a source of the model. */
+  sourceMap: z
+    .record(z.string().min(1).max(255), z.string().min(1).max(100))
+    .refine((map) => Object.keys(map).length <= 100, 'At most 100 entries')
+    .optional(),
 });
 
 export class ImportModelDto extends createZodDto(importModelSchema) {}

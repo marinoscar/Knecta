@@ -2,6 +2,8 @@ import type { DiscoveryService } from '../../../discovery/discovery.service';
 import type { QueryResult } from '../../../connections/drivers';
 import { FULL_QUERY_ROW_CAP } from './result-caveats';
 import { findPlaceholders, placeholderError, UNFILLED_PLACEHOLDER } from '../sql/step-values';
+import type { CannotAnswerArtifact } from '../types';
+import type { StatementRoute } from './source-routing';
 import type { SqlFailure } from '../../diagnostics/sql-error-log';
 
 /** Rows a step's full query may return; the warehouse sends at most one more. */
@@ -58,6 +60,8 @@ export type ValidatedQueryOutcome =
       metrics: WarehouseQueryMetrics;
       /** Stopped by `refuse`. */
       refused?: true;
+      /** Stopped by `route`: the last statement was not sent, and why. */
+      notRouted?: CannotAnswerArtifact;
     };
 
 /**
@@ -83,6 +87,13 @@ export interface RunValidatedQueryOptions {
   discoveryService: Pick<DiscoveryService, 'validateQuery' | 'executeQuery'>;
   connectionId: string;
   databaseName?: string;
+  /**
+   * Where the statement runs, when the model has several connections (#649):
+   * asked about every text before it is sent, the repaired one too, and used
+   * in place of `connectionId` and `databaseName`. A text it refuses is not
+   * sent and not repaired. Absent: `connectionId` and `databaseName`.
+   */
+  route?: StatementRoute;
   sql: string;
   maxRows?: number;
   /**
@@ -184,6 +195,21 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
       // Recording never changes the query's outcome
     }
   };
+  /** Where the current text runs; `route` replaces it, for each text. */
+  let target: { connectionId: string; databaseName?: string } = opts;
+  const notRouted = (statement: string): CannotAnswerArtifact | null => {
+    if (!opts.route) return null;
+    const routed = opts.route(statement);
+    if (!routed.ok) return routed.cannotAnswer;
+    target = routed.source;
+    return null;
+  };
+  const stopAt = (stopped: CannotAnswerArtifact): ValidatedQueryOutcome => {
+    const error = stopped.detail ?? stopped.reason;
+    fail('final', 'validate', error, stopped.reason);
+    return { ok: false, sql, error, stage: 'validate', repaired, metrics, notRouted: stopped };
+  };
+
   /** The driver's code of the last failed dry run. */
   let dryRunCode: string | number | undefined;
 
@@ -201,7 +227,7 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
     if (placeholders !== null) return placeholders;
     const started = Date.now();
     try {
-      const { data, timings } = await opts.discoveryService.validateQuery(opts.connectionId, sql, opts.databaseName);
+      const { data, timings } = await opts.discoveryService.validateQuery(target.connectionId, sql, target.databaseName);
       metrics.validateMs += timings?.elapsedMs ?? Date.now() - started;
       addConnect(timings);
       if (data.ok) {
@@ -223,6 +249,8 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
   let conformanceRepair: 'repaired' | 'kept_original' | undefined;
   const refused = async (statement: string, error: string | null, optional = false): Promise<{ refused?: true }> =>
     opts.refuse && (await opts.refuse(statement, error, optional)) ? { refused: true } : {};
+  const elsewhere = notRouted(sql);
+  if (elsewhere) return stopAt(elsewhere);
   try {
     const firstError = opts.skipDryRun ? checkPlaceholders(sql) : await dryRun(sql);
     if (firstError !== null) {
@@ -248,6 +276,8 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
         fail('final', 'validate', firstError, firstCode);
         return { ok: false, sql, error: firstError, stage: 'validate', repaired, metrics, ...stopRepaired };
       }
+      const repairedElsewhere = notRouted(fixed.trim());
+      if (repairedElsewhere) return stopAt(repairedElsewhere);
       fail('first', 'validate', firstError, firstCode);
       sql = fixed.trim();
       repaired = true;
@@ -273,7 +303,7 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
         let passes = false;
         if (candidate && candidate !== sql) {
           try {
-            passes = !(await refused(candidate, null, true)).refused && (await dryRun(candidate)) === null;
+            passes = !notRouted(candidate) && !(await refused(candidate, null, true)).refused && (await dryRun(candidate)) === null;
           } catch {
             passes = false;
           }
@@ -284,6 +314,7 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
           metrics.repaired = true;
           conformanceRepair = 'repaired';
         } else {
+          notRouted(sql); // the original runs where it was routed
           conformanceRepair = 'kept_original';
         }
       }
@@ -303,7 +334,7 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
     }
   };
   try {
-    const { data, timings } = await opts.discoveryService.executeQuery(opts.connectionId, sql, maxRows, opts.databaseName);
+    const { data, timings } = await opts.discoveryService.executeQuery(target.connectionId, sql, maxRows, target.databaseName);
     metrics.executeMs = timings?.elapsedMs ?? Date.now() - started;
     addConnect(timings);
     metrics.rows = data.rowCount;

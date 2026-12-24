@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mock 01: choose tables across connections</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap">
+<style>
+body{margin:0;background:#0b1220}
+a{color:#6cb4e8}a:hover{color:#9acff2}
+input[type=checkbox]{accent-color:#6cb4e8;width:18px;height:18px;margin:0}
+button{font:inherit;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="frame" style="width: 1440px">
+<div style="box-sizing: border-box; background: #0b1220; color: #e8edf5; font-family: Inter, system-ui, sans-serif; font-size: 14px">
+<div style="display: flex; align-items: center; justify-content: space-between; padding: 14px 32px; border-bottom: 1px solid #253047; background: #141d2e">
+<div style="font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; font-size: 22px"><span style="color: #6cb4e8">k</span>necta</div>
+<div style="display: flex; align-items: center; gap: 12px; color: #a0aabb"><span>María López</span><div style="width: 34px; height: 34px; border-radius: 50%; background: #253047; color: #e8edf5; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 13px">ML</div></div>
+</div>
+<div style="max-width: 1376px; margin: 0 auto; padding: 28px 32px 32px; display: flex; flex-direction: column; gap: 20px">
+<div style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
+<div>
+<a href="#models" style="text-decoration: none; font-size: 13px">← Semantic models</a>
+<h1 style="margin: 6px 0 4px; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 30px; font-weight: 700">New semantic model</h1>
+<div style="color: #a0aabb">Pick tables from any connection. The model uses whichever connections your tables come from.</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-weight: 500">
+<span style="width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; background: #6cb4e8; color: #0b1220">1</span><span>Choose tables</span>
+<span style="width: 40px; height: 1px; background: #253047"></span>
+<span style="width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; background: #253047; color: #a0aabb">2</span><span style="color: #a0aabb">Name and context</span>
+<span style="width: 40px; height: 1px; background: #253047"></span>
+<span style="width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; background: #253047; color: #a0aabb">3</span><span style="color: #a0aabb">Generate</span>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start">
+<div style="flex: 1 1 250px; background: #141d2e; border: 1px solid #253047; border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 12px; letter-spacing: 0.08em; color: #a0aabb; font-weight: 600; margin-bottom: 6px">CONNECTIONS</div>
+<label style="display: flex; align-items: center; gap: 8px; border: 1px solid #253047; border-radius: 8px; padding: 0 12px; height: 44px"><span style="color: #a0aabb; font-size: 13px">Filter</span><input type="text" placeholder="Name or type" aria-label="Filter connections" style="flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; color: #e8edf5; font: inherit"></label>
+<div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px"><button style="height: 44px; padding: 0 12px; border-radius: 22px; font-size: 13px; border: 1px solid #6cb4e8; background: #1c2a42; color: #e8edf5">All 5</button><button style="height: 44px; padding: 0 12px; border-radius: 22px; font-size: 13px; border: 1px solid #253047; background: transparent; color: #e8edf5">Warehouses 4</button><button style="height: 44px; padding: 0 12px; border-radius: 22px; font-size: 13px; border: 1px solid #253047; background: transparent; color: #e8edf5">Files 1</button><button style="height: 44px; padding: 0 12px; border-radius: 22px; font-size: 13px; border: 1px solid #253047; background: transparent; color: #e8edf5">With selected 2</button></div>
+<button style="text-align: left; background: #1c2a42; border: 0; color: #e8edf5; border-radius: 6px; padding: 10px 10px; display: flex; justify-content: space-between"><span>All connections</span><span style="color: #a0aabb">1,601</span></button>
+<div style="display: flex; align-items: center; gap: 8px; padding: 10px 10px 4px; font-weight: 600"><span style="width: 9px; height: 9px; border-radius: 50%; background: #6cb4e8"></span>Ventas Warehouse</div>
+<div style="padding-left: 26px; color: #a0aabb; font-size: 12px">Snowflake · 2 databases</div>
+<div style="display: flex; flex-direction: column; gap: 2px; padding-left: 18px">
+<div style="padding: 7px 8px; display: flex; justify-content: space-between"><span>▾ ANALYTICS</span><span style="color: #a0aabb">412</span></div>
+<div style="padding: 7px 8px 7px 26px; display: flex; justify-content: space-between; background: #1c2a42; border-radius: 6px"><span>SALES</span><span style="color: #6cb4e8">6 of 38</span></div>
+<div style="padding: 7px 8px 7px 26px; display: flex; justify-content: space-between"><span>FINANCE</span><span style="color: #a0aabb">0 of 61</span></div>
+<div style="padding: 7px 8px 7px 26px; display: flex; justify-content: space-between"><span>MARKETING</span><span style="color: #a0aabb">0 of 313</span></div>
+<div style="padding: 7px 8px; display: flex; justify-content: space-between"><span>▸ RAW</span><span style="color: #a0aabb">655</span></div>
+</div>
+<div style="display: flex; align-items: center; gap: 8px; padding: 10px 10px 4px; font-weight: 600"><span style="width: 9px; height: 9px; border-radius: 2px; background: #fb923c"></span>Operaciones</div>
+<div style="padding-left: 26px; color: #a0aabb; font-size: 12px">PostgreSQL · 3 databases</div>
+<div style="display: flex; flex-direction: column; gap: 2px; padding-left: 18px">
+<div style="padding: 7px 8px; display: flex; justify-content: space-between"><span>▾ erp</span><span style="color: #a0aabb">195</span></div>
+<div style="padding: 7px 8px 7px 26px; display: flex; justify-content: space-between"><span>public</span><span style="color: #6cb4e8">5 of 143</span></div>
+<div style="padding: 7px 8px 7px 26px; display: flex; justify-content: space-between"><span>audit</span><span style="color: #a0aabb">0 of 52</span></div>
+<div style="padding: 7px 8px; display: flex; justify-content: space-between"><span>▸ crm</span><span style="color: #a0aabb">88</span></div>
+<div style="padding: 7px 8px; display: flex; justify-content: space-between"><span>▸ reporting</span><span style="color: #a0aabb">41</span></div>
+</div>
+<div style="display: flex; align-items: center; gap: 8px; padding: 10px 10px 4px; font-weight: 600"><span style="width: 9px; height: 9px; background: #2dd4bf; transform: rotate(45deg)"></span>Lago de datos</div>
+<div style="padding-left: 26px; color: #a0aabb; font-size: 12px">S3 · 1 bucket</div>
+<div style="padding: 7px 8px 7px 26px; display: flex; justify-content: space-between"><span>▸ ventas-raw</span><span style="color: #a0aabb">22</span></div>
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 10px 4px; font-weight: 600"><span>▸ Finanzas</span><span style="color: #a0aabb; font-weight: 400">188</span></div>
+<div style="padding-left: 26px; color: #a0aabb; font-size: 12px">SQL Server · not opened yet</div>
+<div style="padding: 10px 10px 4px; font-weight: 600; color: #a0aabb">Lakehouse</div>
+<div style="padding-left: 26px; color: #a0aabb; font-size: 12px">Databricks · cannot list tables yet</div>
+<a href="#connections" style="text-decoration: none; font-weight: 500; padding: 12px 10px 4px; border-top: 1px solid #253047; margin-top: 8px">+ New connection</a>
+</div>
+<div style="flex: 999 1 540px; min-width: 0; background: #141d2e; border: 1px solid #253047; border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+<label style="flex: 1 1 240px; display: flex; align-items: center; gap: 8px; border: 1px solid #6cb4e8; border-radius: 8px; padding: 0 12px; height: 44px"><span style="color: #a0aabb">Search</span><input type="text" value="order" readonly aria-label="Search tables" style="flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; color: #e8edf5; font: inherit"></label>
+<button style="height: 44px; padding: 0 14px; border-radius: 22px; border: 1px solid #6cb4e8; background: #1c2a42; color: #e8edf5">Tables and views ▾</button>
+<button style="height: 44px; padding: 0 14px; border-radius: 22px; border: 1px solid #253047; background: transparent; color: #e8edf5">Sort: name ▾</button>
+</div>
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; color: #a0aabb">
+<span>47 matches in 3 connections · showing 1–7</span>
+<span style="display: flex; gap: 8px"><button style="height: 44px; padding: 0 12px; background: transparent; border: 0; color: #6cb4e8; font-weight: 600">Select all 47 matches</button><button style="height: 44px; padding: 0 12px; background: transparent; border: 0; color: #a0aabb">Clear</button></span>
+</div>
+<div style="overflow-x: auto">
+<div style="min-width: 660px">
+<div style="display: grid; grid-template-columns: 34px minmax(0,2.3fr) minmax(0,1.5fr) 80px 70px 70px; gap: 10px; padding: 8px 10px; font-size: 12px; letter-spacing: 0.06em; color: #a0aabb; font-weight: 600; border-bottom: 1px solid #253047"><span></span><span>TABLE</span><span>SOURCE</span><span>TYPE</span><span style="text-align: right">ROWS</span><span style="text-align: right">COLUMNS</span></div>
+
+<label style="display: grid; grid-template-columns: 34px minmax(0,2.3fr) minmax(0,1.5fr) 80px 70px 70px; gap: 10px; padding: 11px 10px; align-items: center; border-bottom: 1px solid #253047; cursor: pointer; background: #1c2a42">
+<input type="checkbox" checked>
+<span style="min-width: 0"><span style="display: block; font-weight: 600; font-family: ui-monospace, Menlo, monospace; font-size: 13px">ORDERS</span><span style="display: block; color: #a0aabb; font-size: 12px; margin-top: 2px">One row per customer order</span></span>
+<span style="min-width: 0"><span style="display: block">Ventas Warehouse</span><span style="display: block; color: #a0aabb; font-size: 12px; margin-top: 2px">ANALYTICS.SALES</span></span>
+<span><span style="border: 1px solid #253047; border-radius: 10px; padding: 2px 8px; font-size: 12px">Table</span></span>
+<span style="text-align: right">1.2M</span>
+<span style="text-align: right">24</span>
+</label>
+
+<label style="display: grid; grid-template-columns: 34px minmax(0,2.3fr) minmax(0,1.5fr) 80px 70px 70px; gap: 10px; padding: 11px 10px; align-items: center; border-bottom: 1px solid #253047; cursor: pointer; background: #1c2a42">
+<input type="checkbox" checked>
+<span style="min-width: 0"><span style="display: block; font-weight: 600; font-family: ui-monospace, Menlo, monospace; font-size: 13px">ORDER_LINES</span><span style="display: block; color: #a0aabb; font-size: 12px; margin-top: 2px">Products and quantities of each order</span></span>
+<span style="min-width: 0"><span style="display: block">Ventas Warehouse</span><span style="display: block; color: #a0aabb; font-size: 12px; margin-top: 2px">ANALYTICS.SALES</span></span>
+<span><span style="border: 1px solid #253047; border-radius: 10px; padding: 2px 8px; font-size: 12px">Table</span></span>
+<span style="text-align: right">4.9M</span>
+<span style="text-align: right">18</span>
+</label>
+
+<label style="display: grid; grid-template-columns: 34px minmax(0,2.3fr) minmax(0,1.5fr) 80px 70px 70px; gap: 10px; padding: 11px 10px; align-items: center; border-bottom: 1px solid #253047; cursor: pointer; background: transparent">
+<input type="checkbox" >
+<span style="min-width: 0"><span style="display: block; font-weight: 600; font-family: ui-monospace, Menlo, monospace; font-size: 13px">ORDER_RETURNS</span><span style="display: block; color: #a0aabb; font-size: 12px; margin-top: 2px">Returned order lines</span></span>
+<span style="min-width: 0"><span style="display: block">Ventas Warehouse</span><span style="display: block; color: #a0aabb; font-size: 12px; margin-top: 2px">ANALYTICS.SALES</span></span>
+<span><span style="border: 1px solid #253047; border-radius: 10px; padding: 2px 8px; font-size: 12px">Table</span></span>
+<span style="text-align: right">81K</span>
+<span style="text-align: right">12</span>
+</label>
+
+<label style="display: grid; grid-template-columns: 34px minmax(0,2.3fr) minmax(0,1.5fr) 80px 70px 70px; gap: 10px; padding: 11px 10px; align-items: center; border-bottom: 1px solid #253047; cursor: pointer; background: #1c2a42">
+<input type="checkbox" checked>
+<span style="min-width: 0"><span style="display: block; font-weight: 600; font-family: ui-monospace, Menlo, monospace; font-size: 13px">purchase_orders</span><span style="display: block; color: #a0aabb; font-size: 12px; margin-top: 2px">Orders placed with suppliers</span></span>
+<span style="min-width: 0"><span style="display: block">Operaciones</span><span style="display: block; color: #a0aabb; font-size: 12px; margin-top: 2px">erp.public</span></span>
+<span><span style="border: 1px solid #253047; border-radius: 10px; padding: 2px 8px; font-size: 12px">Table</span></span>
+<span style="text-align: right">312K</span>
+<span style="text-align: right">31</span>
+</label>
+
+<label style="display: grid; grid-template-columns: 34px minmax(0,2.3fr) minmax(0,1.5fr) 80px 70px 70px; gap: 10px; padding: 11px 10px; align-items: center; border-bottom: 1px solid #253047; cursor: pointer; background: transparent">
+<input type="checkbox" >
+<span style="min-width: 0"><span style="display: block; font-weight: 600; font-family: ui-monospace, Menlo, monospace; font-size: 13px">order_status_history</span><span style="display: block; color: #a0aabb; font-size: 12px; margin-top: 2px">No description in the source</span></span>
+<span style="min-width: 0"><span style="display: block">Operaciones</span><span style="display: block; color: #a0aabb; font-size: 12px; margin-top: 2px">erp.public</span></span>
+<span><span style="border: 1px solid #253047; border-radius: 10px; padding: 2px 8px; font-size: 12px">Table</span></span>
+<span style="text-align: right">2.1M</span>
+<span style="text-align: right">7</span>
+</label>
+
+<label style="display: grid; grid-template-columns: 34px minmax(0,2.3fr) minmax(0,1.5fr) 80px 70px 70px; gap: 10px; padding: 11px 10px; align-items: center; border-bottom: 1px solid #253047; cursor: pointer; background: transparent">
+<input type="checkbox" >
+<span style="min-width: 0"><span style="display: block; font-weight: 600; font-family: ui-monospace, Menlo, monospace; font-size: 13px">V_ORDER_SUMMARY</span><span style="display: block; color: #a0aabb; font-size: 12px; margin-top: 2px">Daily totals per region</span></span>
+<span style="min-width: 0"><span style="display: block">Ventas Warehouse</span><span style="display: block; color: #a0aabb; font-size: 12px; margin-top: 2px">ANALYTICS.SALES</span></span>
+<span><span style="border: 1px solid #253047; border-radius: 10px; padding: 2px 8px; font-size: 12px">View</span></span>
+<span style="text-align: right">—</span>
+<span style="text-align: right">15</span>
+</label>
+
+<label style="display: grid; grid-template-columns: 34px minmax(0,2.3fr) minmax(0,1.5fr) 80px 70px 70px; gap: 10px; padding: 11px 10px; align-items: center; border-bottom: 1px solid #253047; cursor: pointer; background: transparent">
+<input type="checkbox" >
+<span style="min-width: 0"><span style="display: block; font-weight: 600; font-family: ui-monospace, Menlo, monospace; font-size: 13px">orders_2025</span><span style="display: block; color: #a0aabb; font-size: 12px; margin-top: 2px">Parquet files, 48 parts</span></span>
+<span style="min-width: 0"><span style="display: block">Lago de datos</span><span style="display: block; color: #a0aabb; font-size: 12px; margin-top: 2px">ventas-raw.default</span></span>
+<span><span style="border: 1px solid #253047; border-radius: 10px; padding: 2px 8px; font-size: 12px">Files</span></span>
+<span style="text-align: right">—</span>
+<span style="text-align: right">22</span>
+</label>
+
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; color: #a0aabb"><span>Row counts are estimates. "—" means the source does not report one.</span><span style="display: flex; align-items: center; gap: 6px"><button style="height: 44px; min-width: 44px; background: transparent; border: 1px solid #253047; border-radius: 8px; color: #a0aabb">‹</button><span>Page 1 of 7</span><button style="height: 44px; min-width: 44px; background: transparent; border: 1px solid #253047; border-radius: 8px; color: #e8edf5">›</button></span></div>
+</div>
+<div style="flex: 1 1 280px; background: #141d2e; border: 1px solid #253047; border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><span style="font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 600; font-size: 18px">Selected</span><span style="color: #fb923c; font-weight: 600">11 tables</span></div>
+
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; border: 1px solid #253047; border-radius: 8px; padding: 4px 4px 4px 12px"><span style="min-width: 0"><span style="display: block; font-family: ui-monospace, Menlo, monospace; font-size: 13px">ORDERS</span><span style="display: block; color: #a0aabb; font-size: 12px">Ventas Warehouse</span></span><button aria-label="Remove table" style="width: 44px; height: 44px; background: transparent; border: 0; color: #a0aabb; font-size: 18px">×</button></div>
+
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; border: 1px solid #253047; border-radius: 8px; padding: 4px 4px 4px 12px"><span style="min-width: 0"><span style="display: block; font-family: ui-monospace, Menlo, monospace; font-size: 13px">ORDER_LINES</span><span style="display: block; color: #a0aabb; font-size: 12px">Ventas Warehouse</span></span><button aria-label="Remove table" style="width: 44px; height: 44px; background: transparent; border: 0; color: #a0aabb; font-size: 18px">×</button></div>
+
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; border: 1px solid #253047; border-radius: 8px; padding: 4px 4px 4px 12px"><span style="min-width: 0"><span style="display: block; font-family: ui-monospace, Menlo, monospace; font-size: 13px">purchase_orders</span><span style="display: block; color: #a0aabb; font-size: 12px">Operaciones</span></span><button aria-label="Remove table" style="width: 44px; height: 44px; background: transparent; border: 0; color: #a0aabb; font-size: 18px">×</button></div>
+
+<a href="#more" style="text-decoration: none; font-weight: 500">+ 8 more in other schemas</a>
+<div style="border-top: 1px solid #253047; padding-top: 12px; display: flex; flex-direction: column; gap: 8px; color: #a0aabb">
+<div style="display: flex; justify-content: space-between"><span>Connections used</span><span style="color: #e8edf5">2</span></div>
+<div style="display: flex; justify-content: space-between"><span>Columns to profile</span><span style="color: #e8edf5">about 260</span></div>
+<div style="display: flex; justify-content: space-between"><span>Estimated time</span><span style="color: #e8edf5">5 to 8 minutes</span></div>
+</div>
+<div style="border: 1px solid #fbbf24; border-radius: 8px; padding: 12px; color: #e8edf5; font-size: 13px; line-height: 1.5"><strong style="color: #fbbf24">Tables from two connections.</strong> Relationships between them are proved on sampled keys and joined in DuckDB, not in one warehouse.</div>
+</div>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center">
+<a href="#models" style="text-decoration: none; font-weight: 600; padding: 12px 4px">Cancel</a>
+<a href="Context.dc.html" style="text-decoration: none; height: 44px; padding: 0 22px; border-radius: 8px; background: #6cb4e8; color: #0b1220; font-weight: 600; display: inline-flex; align-items: center">Next: name and context →</a>
+</div>
+</div>
+</div>
+</div>
+</body>
+</html>

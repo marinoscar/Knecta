@@ -8,6 +8,8 @@ import type { BaseChatModel } from '@langchain/core/language_models/chat_models'
 import type { LlmService } from '../../llm/llm.service';
 import type { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import type { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { modelWindowTokens } from '../../llm/model-windows';
+import type { PhaseWindow } from '../context/context-window';
 
 /** A domain suggestion spends tokens: at most this many per user per minute. */
 export const DOMAIN_SUGGEST_RATE_LIMIT = 10;
@@ -41,10 +43,22 @@ export async function domainsChatModel(
   resolveConfig: () => Promise<AgentConfig>,
   logger: Pick<Logger, 'warn'>,
 ): Promise<BaseChatModel> {
+  return (await domainsChatModelWithWindow(llmService, resolveConfig, logger)).llm;
+}
+
+/** The same model with its name and context window (SMC.7). */
+export async function domainsChatModelWithWindow(
+  llmService: Pick<LlmService, 'resolveSemanticModelPhaseConfig' | 'getChatModel'>,
+  resolveConfig: () => Promise<AgentConfig>,
+  logger: Pick<Logger, 'warn'>,
+): Promise<{ llm: BaseChatModel; window: PhaseWindow }> {
   try {
     const { provider, agentConfig } = await resolveConfig();
-    const { config } = await llmService.resolveSemanticModelPhaseConfig(provider, agentConfig, 'domains');
-    return await llmService.getChatModel(provider, config);
+    const { config, info } = await llmService.resolveSemanticModelPhaseConfig(provider, agentConfig, 'domains');
+    return {
+      llm: await llmService.getChatModel(provider, config),
+      window: { phase: 'domains', model: info?.model, windowTokens: modelWindowTokens(provider, info?.model) },
+    };
   } catch (error) {
     logger.warn(`No chat model for the domains phase (${(error as Error)?.name ?? 'Error'})`);
     throw new ConflictException({

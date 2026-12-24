@@ -102,7 +102,7 @@ describeIfDb('Regeneration and schema drift on PostgreSQL (integration, no model
     const checked = checkOssieDocument(raw);
     expect(checked.schema.valid).toBe(true);
     await prisma.semanticModel.create({
-      data: { id: modelId, name: 'smq16', connectionId, databaseName: database!, model: checked.document as any, status: 'ready' },
+      data: { id: modelId, name: 'smq16', connectionId, databaseName: database!, sources: { create: { connectionId, databaseName: database!, key: 'shop', position: 0 } }, model: checked.document as any, status: 'ready' },
     });
 
     const models = new SemanticModelsService(prisma as unknown as PrismaService);
@@ -126,6 +126,8 @@ describeIfDb('Regeneration and schema drift on PostgreSQL (integration, no model
     if (!prisma) return;
     await prisma.semanticModel.deleteMany({ where: { id: modelId } });
     await prisma.auditEvent.deleteMany({ where: { actorUserId: userId } });
+    await prisma.semanticModelRun.deleteMany({ where: { connectionId } });
+    await prisma.semanticModel.deleteMany({ where: { connectionId } });
     await prisma.dataConnection.deleteMany({ where: { id: connectionId } });
     await prisma.user.deleteMany({ where: { id: userId } });
     await prisma.$disconnect();

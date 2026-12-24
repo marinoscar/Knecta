@@ -46,3 +46,16 @@ describe('redactUrl (BO.8)', () => {
     expect(redactUrl('/api/data-agent/chats/1/messages?search=x')).toBe('/api/data-agent/chats/1/messages?search=x');
   });
 });
+
+describe('redactUrl (#640)', () => {
+  it.each(['/api/catalog/connections', '/api/catalog/tables', '/api/catalog/tables/'])('redacts q of %s only', (path) => {
+    expect(redactUrl(`${path}?connectionIds=abc&q=customer%20list&page=2`)).toBe(
+      `${path}?connectionIds=abc&q=${REDACTED}&page=2`,
+    );
+  });
+
+  it('leaves the other catalog routes unchanged', () => {
+    const url = '/api/catalog/tables/columns?connectionId=abc&database=db&schema=s&table=t';
+    expect(redactUrl(url)).toBe(url);
+  });
+});

@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { DocElement, ElementKind, definitionOf, extractElements } from '../../elements/element-document';
 import { datasetLabel, knectaValue } from '../osi/knecta-extensions';
 import type { TableProfile } from '../profile/table-profile';
+import { byDataset } from '../../sources/dataset-source';
 import { truncateMessage } from '../report/run-report';
 
 // ─── Finding types ────────────────────────────────────────────────────────────
@@ -47,6 +48,8 @@ export interface VerifyFinding {
    * quote a description, so it never reaches a log or the run report.
    */
   suggestedFix?: string;
+  /** The source of the element's dataset, in a run with several (#644). */
+  sourceKey?: string;
   /** Reported, not a failure (an isolated dataset): no review status change. */
   informational?: boolean;
   status: 'open' | 'repaired';
@@ -63,6 +66,7 @@ export interface StoredFinding {
   message: string;
   status: VerifyFinding['status'];
   pass: number;
+  sourceKey?: string;
   informational?: boolean;
   hasSuggestedFix?: boolean;
 }
@@ -76,6 +80,7 @@ export function storedFinding(f: VerifyFinding): StoredFinding {
     message: f.message,
     status: f.status,
     pass: f.pass,
+    ...(f.sourceKey ? { sourceKey: f.sourceKey } : {}),
     ...(f.informational ? { informational: true } : {}),
     ...(f.suggestedFix ? { hasSuggestedFix: true } : {}),
   };
@@ -138,15 +143,6 @@ export function normaliseText(s: unknown): string {
     .trim();
 }
 
-/** `schema.table` of a dataset source, lower case and unquoted: the key a table profile is found by. */
-export function schemaTable(source: unknown): string {
-  return lc(source)
-    .split('.')
-    .map((p) => p.replace(/^"|"$/g, ''))
-    .slice(-2)
-    .join('.');
-}
-
 const DATE_TYPE = /date|time/i;
 
 export interface ConsistencyResult {
@@ -168,7 +164,7 @@ export function consistencyFindings(doc: unknown, profiles: TableProfile[] = [],
     (d: unknown) => isObj(d) && typeof (d as Obj).name === 'string' && (d as Obj).name !== '',
   );
   const relationships: Obj[] = (Array.isArray(def.relationships) ? def.relationships : []).filter(isObj);
-  const byTable = new Map(profiles.map((p) => [lc(p.table), p]));
+  const profileOf = byDataset(datasets, profiles);
   const add = (f: Omit<VerifyFinding, 'source' | 'status' | 'pass'>) =>
     findings.push({ ...f, source: 'consistency', status: 'open', pass });
 
@@ -188,7 +184,7 @@ export function consistencyFindings(doc: unknown, profiles: TableProfile[] = [],
 
   for (const ds of datasets) {
     const name: string = ds.name;
-    const profile = byTable.get(schemaTable(ds.source || name));
+    const profile = profileOf(ds);
     const fields: Obj[] = (Array.isArray(ds.fields) ? ds.fields : []).filter(
       (f: unknown) => isObj(f) && typeof (f as Obj).name === 'string',
     );
@@ -388,7 +384,12 @@ function firstExpression(expr: unknown): string | undefined {
  * instructions, data types, time flags, keys and joins, metric expressions.
  * Never a sample value, a min or a max.
  */
-export function compactView(doc: unknown, datasetNames?: Set<string>): Record<string, unknown> {
+export function compactView(
+  doc: unknown,
+  datasetNames?: Set<string>,
+  /** The connection of a dataset and its engine, in a run with several sources. */
+  connectionOf: (dataset: unknown) => string | undefined = () => undefined,
+): Record<string, unknown> {
   const def = definitionOf(doc);
   if (!def) return { datasets: [], relationships: [], metrics: [] };
   const datasets: Obj[] = (Array.isArray(def.datasets) ? def.datasets : []).filter(
@@ -415,6 +416,7 @@ export function compactView(doc: unknown, datasetNames?: Set<string>): Record<st
   return {
     datasets: datasets.map((ds) => ({
       key: ds.name,
+      ...(connectionOf(ds) ? { connection: connectionOf(ds) } : {}),
       ...(datasetLabel(ds) ? { label: datasetLabel(ds) } : {}),
       ...(short(ds.description) ? { description: short(ds.description) } : {}),
       ...aiContextOf(ds),

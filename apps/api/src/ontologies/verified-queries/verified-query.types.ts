@@ -20,6 +20,8 @@ export interface VerifiedExample {
    */
   verifiedBy?: string | null;
   verifiedAt?: string | null;
+  /** The connection it runs on (#649). Absent while the model has one, or none was stored with the query. */
+  sourceKey?: string;
 }
 
 /** Recorded in `metadata.verifiedQueryUsed` when the generated SQL matches an example. */
@@ -31,7 +33,9 @@ export interface VerifiedQueryUsed {
 /** Outcome of the read-only validator and the warehouse dry run. */
 export type VerifiedQueryValidation =
   | { ok: true; stage: 'dry_run'; skipped?: boolean; method: 'explain' }
-  | { ok: false; stage: 'read_only' | 'dry_run' | 'connection'; error: string };
+  | { ok: false; stage: 'read_only' | 'dry_run' | 'connection'; error: string }
+  /** It cannot run on one connection of the model (#648); `error` names source keys only. */
+  | { ok: false; stage: 'source'; code: string; error: string };
 
 /** One verified query disabled because it no longer passes the dry run. */
 export interface DisabledVerifiedQuery {
@@ -43,4 +47,9 @@ export interface DisabledVerifiedQuery {
 export interface VerifiedQueryRevalidation {
   checked: number;
   disabled: DisabledVerifiedQuery[];
+  /**
+   * Still active but not checked: the SQL does not tell which connection of
+   * the model it reads, and nobody said it (#648). Absent when there is none.
+   */
+  notChecked?: Array<{ id: string; question: string; reason: 'source_ambiguous' }>;
 }

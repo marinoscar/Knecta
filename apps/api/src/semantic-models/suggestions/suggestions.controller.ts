@@ -1,11 +1,11 @@
 import { Body, Controller, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
+import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../../common/body-limit/large-body';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { BulkSynonymSuggestionsDto, SuggestionsRequestDto } from '../dto/suggestions.dto';
 import { SemanticModelElementsService } from '../elements/semantic-model-elements.service';
-import { GENERATION_CONTEXT_MAX_LENGTH } from '../context/generation-context';
 import { SuggestionsService } from './suggestions.service';
 
 /**
@@ -21,19 +21,21 @@ export class SuggestionsController {
   ) {}
 
   @Post('elements/:elementId/suggestions')
+  @AcceptsLargeBody()
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
     summary: 'Suggest synonyms or descriptions for a dataset, field or metric, or descriptions for a relationship (semantic_models:write)',
     description:
-      `Body { target: synonyms|description, mode: grounded|creative (default grounded), context? (at most ${GENERATION_CONTEXT_MAX_LENGTH} characters; ` +
+      'Body { target: synonyms|description, mode: grounded|creative (default grounded), context? (any length; ' +
       'used instead of the saved generation context for this request only, "" for none), count? (synonyms 1-8, default 8; descriptions at most 3) }. ' +
       'One model call on the `suggest` phase of agentConfigs.semanticModel, with what the model already stores (names, labels, type, description, ' +
       'synonyms, profile counts, at most semanticModel.profiling.maxSampleValues sample values, neighbouring field names) and the context; ' +
       'the warehouse is not queried. Creative mode adds plausible business terms (kind creative) to the grounded ones. Code drops duplicates of the ' +
       'existing synonyms, the raw name and each other, and flags a synonym that another field (or dataset, or metric) already uses as its name, label or synonym ' +
       '(`conflict`). A relationship takes the target description only (stored as its ai_context.instructions). Never changes the model or the element. 30 per user per minute. The call is traced in llm_traces (traceId); audited ' +
-      'semantic_model.suggestions_requested with ids, target, mode, counts and contextUsed only.',
+      'semantic_model.suggestions_requested with ids, target, mode, counts and contextUsed only. ' +
+      LARGE_BODY_DESCRIPTION,
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'elementId', type: String, format: 'uuid' })
@@ -46,6 +48,8 @@ export class SuggestionsController {
   @ApiResponse({ status: 400, description: 'Invalid body, or SUGGESTIONS_NOT_SUPPORTED for synonyms of a relationship' })
   @ApiResponse({ status: 404, description: 'Model or element not found' })
   @ApiResponse({ status: 409, description: 'ELEMENT_NOT_IN_MODEL (a rejected element) or MODEL_EMPTY' })
+  @ApiResponse({ status: 413, description: LARGE_BODY_413 })
+  @ApiResponse({ status: 422, description: 'CONTEXT_EXCEEDS_MODEL_WINDOW: the context does not fit the configured model (details.contextTokens, promptTokens, modelWindowTokens, phase, model)' })
   @ApiResponse({ status: 429, description: 'Over 30 requests per minute (details.retryAfterSeconds)' })
   @ApiResponse({ status: 502, description: 'SUGGESTIONS_FAILED (model call failed) or SUGGESTIONS_INVALID_RESPONSE' })
   async suggest(
@@ -59,13 +63,14 @@ export class SuggestionsController {
   }
 
   @Post('suggestions/synonyms')
+  @AcceptsLargeBody()
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
   @ApiOperation({
     summary: 'Suggest synonyms for many fields in one request (semantic_models:write)',
     description:
       'Body { elementIds?: uuid[] (1-200 field elements, with or without synonyms), datasets?: string[] (only fields of these datasets), ' +
-      `mode: grounded|creative (default grounded), context? (at most ${GENERATION_CONTEXT_MAX_LENGTH} characters, this request only, "" for none), ` +
+      'mode: grounded|creative (default grounded), context? (any length, this request only, "" for none), ' +
       'countPerField? (1-8, default 5) }. Without elementIds: every field that is in the model, not rejected and has no synonym. At most 200 fields ' +
       '(`truncated` true when more matched). Fields are grouped by dataset and sent in batches of at most min(40, ' +
       'semanticModel.describe.columnsPerCall), two batches at a time, one model call each on the `suggest` phase, each traced in llm_traces ' +
@@ -73,7 +78,8 @@ export class SuggestionsController {
       'invalid_response) and the others go on; 502 SUGGESTIONS_FAILED only when every batch failed. Unknown, non-field, rejected or ' +
       'out-of-model element ids and unknown datasets are listed in `skipped` too. Never changes the model or an element. 5 requests per user ' +
       'per minute (separate from the 30 of one element). One audit entry semantic_model.suggestions_requested with bulk: true, ids, counts and ' +
-      'outcome only; the batches add none.',
+      'outcome only; the batches add none. ' +
+      LARGE_BODY_DESCRIPTION,
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({
@@ -85,6 +91,8 @@ export class SuggestionsController {
   @ApiResponse({ status: 400, description: 'Invalid body' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 409, description: 'MODEL_EMPTY' })
+  @ApiResponse({ status: 413, description: LARGE_BODY_413 })
+  @ApiResponse({ status: 422, description: 'CONTEXT_EXCEEDS_MODEL_WINDOW: the context does not fit the configured model (details.contextTokens, promptTokens, modelWindowTokens, phase, model)' })
   @ApiResponse({ status: 429, description: 'Over 5 bulk requests per minute (details.retryAfterSeconds)' })
   @ApiResponse({ status: 502, description: 'SUGGESTIONS_FAILED: every batch failed' })
   async suggestSynonymsBulk(

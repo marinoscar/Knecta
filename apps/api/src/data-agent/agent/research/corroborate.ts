@@ -1,10 +1,13 @@
 import { Logger } from '@nestjs/common';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
+import type { AnswerSources } from '../../../ontologies/sources/answer-sources';
 import { buildEvidence, executedStatements } from '../evidence/build-evidence';
 import type { Evidence } from '../evidence/types';
 import type { EmitFn } from '../graph';
-import { sqlDialectOf } from '../sql/sql-analysis';
+import { datasetsIn, sqlDialectOf, tableRef } from '../sql/sql-analysis';
 import type { StepResultData } from '../types';
+import { databaseTypeOfStep } from '../utils/step-engine';
+import { statementRoute, type StatementRoute } from '../utils/source-routing';
 import { runValidatedQuery } from '../utils/validated-query';
 import type { SqlErrorLog } from '../../diagnostics/sql-error-log';
 import type { ResearchBudget } from './budget';
@@ -53,6 +56,8 @@ export interface ResearchCorroborateDeps {
   databaseName?: string;
   /** Connection type (`DatabaseType`): the SQL dialect. */
   databaseType: string;
+  /** The connections of the model, when it has several (#649): each finding is checked on the one it came from. */
+  sources?: AnswerSources | null;
   budget: ResearchBudget;
   emit?: EmitFn;
   /** Called with each corroboration statement as it ends (the research graph records it, #353). */
@@ -188,7 +193,6 @@ const fmtRatio = (r: number | null) => (r === null ? 'n/a' : r.toFixed(3));
 
 interface Runner {
   deps: ResearchCorroborateDeps;
-  dialect: string;
   queries: CorroborationQuery[];
 }
 
@@ -199,6 +203,7 @@ async function runCorroborationQuery(
   raw: ResearchFindingRaw,
   check: CorroborationCheckName,
   sql: string,
+  at: CheckPlace,
 ): Promise<RunOutcome> {
   const budget = r.deps.budget;
   if (budget.queries >= budget.limits.maxQueries) {
@@ -218,14 +223,15 @@ async function runCorroborationQuery(
   const executedAt = (r.deps.now?.() ?? new Date()).toISOString();
   const out = await runValidatedQuery({
     discoveryService: counting,
-    connectionId: r.deps.connectionId,
-    databaseName: r.deps.databaseName,
+    connectionId: at.connectionId,
+    databaseName: at.databaseName,
+    ...(at.route ? { route: at.route } : {}),
     sql,
     maxRows: 1,
     repair: async () => null,
     onFailure: (f) =>
       r.deps.sqlErrors?.record(
-        { kind: 'corroboration', engine: r.deps.databaseType, subQuestionId: raw.subQuestionId, datasets: raw.pack?.datasets ?? raw.joinPlan?.relevantDatasets ?? [] },
+        { kind: 'corroboration', engine: at.databaseType, subQuestionId: raw.subQuestionId, datasets: raw.pack?.datasets ?? raw.joinPlan?.relevantDatasets ?? [] },
         [f],
       ),
   });
@@ -238,7 +244,7 @@ async function runCorroborationQuery(
       kind: 'corroboration',
       origin: 'code',
       engine: 'warehouse',
-      dialect: r.dialect,
+      dialect: dialectName(at.databaseType),
       sql: out.sql,
       runnableOnSource: true,
       rowCount: out.ok ? out.result.rowCount : null,
@@ -251,6 +257,7 @@ async function runCorroborationQuery(
     r.queries.push(record);
     r.deps.onQuery?.(record);
   }
+  if (!out.ok && out.notRouted) return { ok: false, outcome: 'inconclusive', detail: NO_PLACE };
   if (!out.ok) {
     return {
       ok: false,
@@ -272,6 +279,28 @@ async function runCorroborationQuery(
 
 // ─── The checks ───
 
+/** Where the statements of a finding's checks run. */
+interface CheckPlace {
+  connectionId: string;
+  databaseName?: string;
+  databaseType: string;
+  route?: StatementRoute;
+}
+
+const JOINED_IN_MEMORY = 'the result joins results of several connections in memory; no database holds a second total of it';
+const NO_PLACE = 'it cannot be told which connection the corroborating statement reads';
+
+const dialectName = (databaseType: string) => (databaseType || 'unknown').toLowerCase();
+
+/** The connection the finding's statement ran on; null when the model has several and it is not known which. */
+function placeOf(r: Runner, raw: ResearchFindingRaw, stmt: { sql: string; stepId: number }): CheckPlace | null {
+  const { sources, connectionId, databaseName, databaseType } = r.deps;
+  if (!sources) return { connectionId, databaseName, databaseType };
+  const route = statementRoute(sources, raw.joinPlan?.steps?.find((s) => s.stepId === stmt.stepId)?.sourceKey, raw.pack?.metrics);
+  const at = route(stmt.sql);
+  return at.ok ? { ...at.source, route: statementRoute(sources, at.source.sourceKey, raw.pack?.metrics) } : null;
+}
+
 const check = (name: CorroborationCheckName, outcome: CorroborationCheck['outcome'], detail: string, ratio: number | null = null): CorroborationCheck => ({
   name,
   outcome,
@@ -287,23 +316,31 @@ function answerStatement(raw: ResearchFindingRaw) {
   return { ...last, data: raw.resultData[last.stepId], spec: raw.querySpecs.find((q) => q.stepId === last.stepId) ?? null };
 }
 
+function evidencePlace(r: Runner, raw: ResearchFindingRaw): CheckPlace | null {
+  const stmt = answerStatement(raw);
+  return stmt && !stmt.result.combine ? placeOf(r, raw, stmt) : null;
+}
+
 const fromBuild = <T>(name: CorroborationCheckName, b: Extract<CorroborationBuild<T>, { ok: false }>) => check(name, b.outcome, b.detail);
 
 async function totalCheck(r: Runner, raw: ResearchFindingRaw): Promise<CorroborationCheck> {
   const stmt = answerStatement(raw);
   if (!stmt) return check('total_check', 'not_applicable', 'no SQL result to check');
+  if (stmt.result.combine) return check('total_check', 'not_applicable', JOINED_IN_MEMORY);
   if (stmt.data.truncated || stmt.result.sqlResult?.truncated) {
     return check('total_check', 'inconclusive', 'the result was cut at its row cap, so its groups cannot be summed');
   }
+  const at = placeOf(r, raw, stmt);
+  if (!at) return check('total_check', 'inconclusive', NO_PLACE);
   const build = buildTotalCheck({
     sql: stmt.sql,
-    dialect: sqlDialectOf(r.deps.databaseType),
+    dialect: sqlDialectOf(at.databaseType),
     resultColumns: stmt.data.columns,
     measureDatasets: stmt.spec?.measureDatasets,
-    datasets: (raw.pack?.datasets ?? []).map((d) => ({ name: d.name, source: d.source })),
+    datasets: datasetsIn((raw.pack?.datasets ?? []).map(tableRef), stmt.result.sourceKey),
   });
   if (!build.ok) return fromBuild('total_check', build);
-  const run = await runCorroborationQuery(r, raw, 'total_check', build.plan.sql);
+  const run = await runCorroborationQuery(r, raw, 'total_check', build.plan.sql, at);
   if (!run.ok) return check('total_check', run.outcome, run.detail);
   const row = run.data.rows[0];
   if (!row) return check('total_check', 'inconclusive', 'the total statement returned no row');
@@ -334,19 +371,23 @@ async function totalCheck(r: Runner, raw: ResearchFindingRaw): Promise<Corrobora
 async function secondRoute(r: Runner, raw: ResearchFindingRaw): Promise<CorroborationCheck> {
   const stmt = answerStatement(raw);
   if (!stmt) return check('second_route', 'not_applicable', 'no SQL result to check');
-  const metrics = (raw.pack?.metrics ?? []).map((m) => ({ name: m.name, expression: m.expression, datasets: m.datasets ?? [], synonyms: m.synonyms ?? [] }));
+  if (stmt.result.combine) return check('second_route', 'not_applicable', JOINED_IN_MEMORY);
+  const at = placeOf(r, raw, stmt);
+  if (!at) return check('second_route', 'inconclusive', NO_PLACE);
+  // No metric of several connections is a second route on one
+  const metrics = (raw.pack?.metrics ?? []).filter((m) => !m.crossSource).map((m) => ({ name: m.name, expression: m.expression, datasets: m.datasets ?? [], synonyms: m.synonyms ?? [] }));
   const build = buildSecondRoute({
     sql: stmt.sql,
-    dialect: sqlDialectOf(r.deps.databaseType),
+    dialect: sqlDialectOf(at.databaseType),
     resultColumns: stmt.data.columns,
     metrics,
-    datasets: (raw.pack?.datasets ?? []).map((d) => ({ name: d.name, source: d.source })),
+    datasets: datasetsIn((raw.pack?.datasets ?? []).map(tableRef), stmt.result.sourceKey),
   });
   if (!build.ok) return fromBuild('second_route', build);
   if (stmt.data.truncated || stmt.result.sqlResult?.truncated) {
     return check('second_route', 'inconclusive', 'the result was cut at its row cap, so its column cannot be summed');
   }
-  const run = await runCorroborationQuery(r, raw, 'second_route', build.plan.sql);
+  const run = await runCorroborationQuery(r, raw, 'second_route', build.plan.sql, at);
   if (!run.ok) return check('second_route', run.outcome, run.detail);
   const found = columnSum(stmt.data, build.plan.resultIndex);
   const other = numericCell(run.data.rows[0]?.[0]) ?? 0;
@@ -393,7 +434,7 @@ function guardChecks(raw: ResearchFindingRaw): Evidence['checks'] {
 export async function corroborateFindings(findingsRaw: ResearchFindingRaw[], deps: ResearchCorroborateDeps): Promise<ResearchCorroborateResult> {
   const started = Date.now();
   const emit = deps.emit ?? (() => undefined);
-  const runner: Runner = { deps, dialect: (deps.databaseType || 'unknown').toLowerCase(), queries: [] };
+  const runner: Runner = { deps, queries: [] };
   emit({ type: 'phase_start', phase: 'research_corroborate', description: 'Checking each finding' });
 
   const findings: Finding[] = [];
@@ -411,6 +452,7 @@ export async function corroborateFindings(findingsRaw: ResearchFindingRaw[], dep
       route = await secondRoute(runner, raw).catch(() => check('second_route', 'inconclusive', 'the second route could not run'));
     }
 
+    const ownType = (answered && evidencePlace(runner, raw)?.databaseType) || deps.databaseType;
     const evidence = buildEvidence({
       contextPack: raw.pack ?? null,
       plan: raw.plan ?? null,
@@ -419,7 +461,10 @@ export async function corroborateFindings(findingsRaw: ResearchFindingRaw[], dep
       verificationReport: raw.verificationReport,
       joinPlan: raw.joinPlan ?? null,
       caveats: raw.caveats,
-      databaseType: deps.databaseType,
+      databaseType: ownType,
+      ...(deps.sources
+        ? { databaseTypeOf: (stepId: number) => databaseTypeOfStep({ sources: deps.sources, databaseType: ownType, joinPlan: raw.joinPlan }, stepId) }
+        : {}),
       includeConcepts: true,
       now: (deps.now?.() ?? new Date()).toISOString(),
     });

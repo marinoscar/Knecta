@@ -1,6 +1,6 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
-import { GENERATION_CONTEXT_MAX_LENGTH } from '../context/generation-context';
+import { contextTextSchema } from '../context/context-parts';
 import { MAX_BULK_SYNONYM_TARGETS, MAX_SYNONYM_SUGGESTIONS, SUGGESTION_MODES, SUGGESTION_TARGETS } from '../suggestions/suggestion-types';
 
 /**
@@ -14,7 +14,7 @@ export const suggestionsRequestSchema = z
   .object({
     target: z.enum(SUGGESTION_TARGETS),
     mode: z.enum(SUGGESTION_MODES).default('grounded'),
-    context: z.string().max(GENERATION_CONTEXT_MAX_LENGTH).optional(),
+    context: contextTextSchema.optional(),
     count: z.number().int().min(1).max(MAX_SYNONYM_SUGGESTIONS).optional(),
   })
   .strict();
@@ -33,7 +33,7 @@ export const bulkSynonymSuggestionsSchema = z
     elementIds: z.array(z.string().uuid()).min(1).max(MAX_BULK_SYNONYM_TARGETS).optional(),
     datasets: z.array(z.string().min(1).max(500)).min(1).max(MAX_BULK_SYNONYM_TARGETS).optional(),
     mode: z.enum(SUGGESTION_MODES).default('grounded'),
-    context: z.string().max(GENERATION_CONTEXT_MAX_LENGTH).optional(),
+    context: contextTextSchema.optional(),
     countPerField: z.number().int().min(1).max(MAX_SYNONYM_SUGGESTIONS).optional(),
   })
   .strict();

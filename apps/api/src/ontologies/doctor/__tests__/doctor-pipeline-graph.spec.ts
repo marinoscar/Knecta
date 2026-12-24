@@ -30,6 +30,7 @@ async function runStage(over: { state?: () => Promise<DoctorGraphState>; read?: 
     {} as CatalogReader,
     {} as never,
     { read } as unknown as GraphCountReader,
+    {} as never,
   );
   const ctx = pipeline.createContext({
     run: { id: 'run-1', ontologyId: 'onto-1', tier: 'quick', trigger: 'manual' },

@@ -25,7 +25,7 @@ import { prepareFindings, type PreparedFinding } from '../prepare-findings';
 import { emptyCounts, judgeRun } from '../verdict';
 import { doctorFixture, metric } from './doctor-fixture';
 import { engineError, fakeClient, proofAnswer } from './fake-examination';
-import { catalogReader, dropColumn, warehouseOf } from './fake-warehouse';
+import { catalogReader, dropColumn, warehouseOf, ONE_SOURCE } from './fake-warehouse';
 
 const SCHEMA_FILE = join(__dirname, '../../../../../../docs/specs/schemas/doctor-report-v1.schema.json');
 const validate = new Ajv2020({ strict: false, allErrors: true }).compile(JSON.parse(readFileSync(SCHEMA_FILE, 'utf8')));
@@ -118,6 +118,13 @@ const EVIDENCE_SAMPLE: DoctorEvidence = {
   toKeyDistinct: 30,
   otherColumnMatchPercent: 80,
   comparedAsText: true,
+  sourceKey: 'ventas',
+  sourceKeys: ['ventas', 'ops'],
+  sampledKeys: 5000,
+  matchedKeys: 4800,
+  matchRate: 0.96,
+  zeroPaddingMatchRate: 0.99,
+  denseLeftOut: 1,
   engineCode: '42P01',
   portableFormRuns: false,
   notChecked: 7,
@@ -651,8 +658,7 @@ describe('a diagnosis of the fixture, exported (OD.12 redaction)', () => {
 
   const inputsOf = (input: DependencyInput, over: Partial<DoctorInputs> = {}): DoctorInputs => ({
     ontology: { id: ONTOLOGY.id, status: 'ready', sourceModelHash: 'older' },
-    semanticModel: { id: 'model-1', connectionId: 'connection-1', databaseName: 'warehouse', modelVersion: 1, model: input.model },
-    dbType: 'postgresql',
+    semanticModel: { id: 'model-1', modelVersion: 1, model: input.model, sources: ONE_SOURCE },
     dialect: 'postgresql',
     conceptMappings: [],
     dependencyConcepts: input.conceptMappings,
@@ -720,7 +726,7 @@ describe('a diagnosis of the fixture, exported (OD.12 redaction)', () => {
     const { reader } = catalogReader(warehouseOf(input, (w) => dropColumn(w, 'crm.customers', 'region_code')));
     const inputs = { load: async () => inputsOf(input), loadLastFullRun: async () => null };
 
-    const { out } = expectComplete(await check(new DoctorPipeline(inputs as never, reader, {} as never, {} as never), { id: run().id, tier: 'quick' }));
+    const { out } = expectComplete(await check(new DoctorPipeline(inputs as never, reader, {} as never, {} as never, {} as never), { id: run().id, tier: 'quick' }));
 
     expect(out.findings.map((f) => f.code)).toEqual(expect.arrayContaining(['column_removed', 'verified_query_will_fail']));
     expect(out.findings.find((f) => f.code === 'column_removed')!.treatment.action).not.toBe('none');
@@ -764,7 +770,7 @@ describe('a diagnosis of the fixture, exported (OD.12 redaction)', () => {
       });
       const { reader } = catalogReader(warehouseOf(input));
       const inputs = { load: async () => inputsOf(input), loadLastFullRun: async (): Promise<unknown> => null };
-      const pipeline = new DoctorPipeline(inputs as never, reader, discovery as never, {} as never);
+      const pipeline = new DoctorPipeline(inputs as never, reader, discovery as never, {} as never, {} as never);
 
       const full = await check(pipeline, { id: FULL_RUN_ID, tier: 'full' }, { maxMetrics: 4 });
       const modelHash = modelChanged ? 'another' : full.modelHash;

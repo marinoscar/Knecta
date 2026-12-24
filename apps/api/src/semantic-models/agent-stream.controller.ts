@@ -10,6 +10,9 @@ import { SemanticModelsService } from './semantic-models.service';
 import { RunUsageCounter } from './utils/run-usage';
 import { SemanticModelRegenerationService } from './regeneration/regeneration.service';
 import { CANCEL_POLL_MS } from './agent/run-cancellation';
+import { keepCheckedRelationships } from './agent/relationships/relationship-progress';
+import { ContextExceedsModelWindowError } from './context/context-window';
+import { selectionOfRun } from './sources/run-selection';
 
 /**
  * Step labels for UI display
@@ -19,6 +22,7 @@ const STEP_LABELS: Record<string, string> = {
   describe_datasets: 'Describing Datasets',
   generate_relationships: 'Generating Relationships',
   prove_relationships: 'Proving Relationships',
+  cross_source_relationships: 'Relationships Across Connections',
   assemble_model: 'Assembling Model',
   verify_model: 'Verifying Model',
   repair_model: 'Repairing Model',
@@ -186,9 +190,10 @@ class SSEStreamHandler extends BaseCallbackHandler {
  * - progress: Per-table progress (currentTable, totalTables, tableName, phase, percentComplete)
  * - table_complete: A table was processed successfully
  * - table_error: A table failed to process
+ * - relationship_checked: A relationship was checked (`relationship`), in a run over several connections
  * - token_update: Cumulative token usage update
  * - run_complete: Agent execution completed (with semanticModelId, tokensUsed, failedTables, report, duration)
- * - run_error: Agent execution failed (with error message; with the run report when the model failed validation)
+ * - run_error: Agent execution failed (with error message; with the run report when the model failed validation; with `code` and `details` when the context does not fit the model)
  */
 @ApiTags('Semantic Models')
 @Controller('semantic-models')
@@ -237,7 +242,9 @@ export class AgentStreamController {
       });
 
       // 4. Create emit helper
+      const { service: runs, collect } = keepCheckedRelationships(this.semanticModelsService);
       const emit = (event: object) => {
+        collect(event);
         if (!raw.writableEnded) {
           raw.write(`data: ${JSON.stringify(event)}\n\n`);
         }
@@ -274,13 +281,10 @@ export class AgentStreamController {
       try {
         // 5. Create agent graph — pass semanticModelsService and emit for per-table progress
         const { graph, initialState } = await this.agentService.createAgentGraph(
-          run.connectionId,
+          selectionOfRun(run),
           userId,
-          run.databaseName,
-          run.selectedSchemas as string[],
-          run.selectedTables as string[],
           runId,
-          this.semanticModelsService,
+          runs,
           emit,
           undefined, // llmProvider
           run.name || undefined,
@@ -302,7 +306,7 @@ export class AgentStreamController {
         const sseHandler = new SSEStreamHandler(
           emit,
           STEP_LABELS,
-          this.semanticModelsService,
+          runs,
           runId,
         );
 
@@ -352,7 +356,7 @@ export class AgentStreamController {
         const duration = Date.now() - startTime;
 
         // 11. Final progress update
-        await this.semanticModelsService.updateRunProgress(runId, {
+        await runs.updateRunProgress(runId, {
           currentStep: null,
           currentStepLabel: null,
           percentComplete: 100,
@@ -426,6 +430,8 @@ export class AgentStreamController {
         emit({
           type: 'run_error',
           message: error.message || 'Agent execution failed',
+          // SMC.7: CONTEXT_EXCEEDS_MODEL_WINDOW with the numbers
+          ...(error instanceof ContextExceedsModelWindowError ? { code: error.code, details: error.details } : {}),
         });
 
         raw.end();

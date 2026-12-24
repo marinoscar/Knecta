@@ -1,3 +1,4 @@
+import { sourceNames } from '../../semantic-models/sources/dataset-source';
 import type { DiagnosticErrorInfo } from './bundle.types';
 
 /**
@@ -93,7 +94,7 @@ export function buildModelNames(datasets: readonly ModelNameSource[]): ModelName
   for (const d of datasets) if (typeof d?.name === 'string') add(tables, d.name.trim().toLowerCase(), d.name);
   for (const d of datasets) {
     if (typeof d?.source === 'string') {
-      const parts = nameParts(d.source);
+      const parts = (sourceNames(d.source) ?? []).map((part) => part.toLowerCase());
       add(tables, parts.join('.'), d.source);
       add(tables, parts[parts.length - 1] ?? '', d.source);
     }

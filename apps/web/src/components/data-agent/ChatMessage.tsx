@@ -23,6 +23,10 @@ import { AnswerStatusRow } from './AnswerStatusRow';
 import { isCardAnswer, splitHeadline, tableSteps } from './answerCard';
 import { ResearchReport } from './ResearchReport';
 import { researchReportOf } from './researchView';
+import { answeringSteps, combinesOf, connectionsRead } from './answerSources';
+import { MessageConnectionNames } from './ConnectionNames';
+import { ConnectionsChip } from './ConnectionsChip';
+import { SourceRefusalNote } from './SourceRefusalNote';
 
 interface ChatMessageProps {
   message: DataChatMessage;
@@ -41,6 +45,8 @@ interface ChatMessageProps {
   onViewFindingQueries?: (findingId: string) => void;
   /** The chat's ontology, given only where the viewer may open ontologies: a research report links to it (#508). */
   ontologyId?: string;
+  /** The chat's semantic model, given only to someone who may check its relationships (#649). */
+  checkModelId?: string;
 }
 
 function TypingIndicator() {
@@ -259,7 +265,16 @@ function AnswerNarrative({ content, theme }: { content: string; theme: Theme }) 
   );
 }
 
-export function ChatMessage({
+/** One message; an answer over several connections names them by the labels it stored (#649). */
+export function ChatMessage(props: ChatMessageProps) {
+  return (
+    <MessageConnectionNames sources={props.message.metadata?.sourcesUsed}>
+      <MessageBody {...props} />
+    </MessageConnectionNames>
+  );
+}
+
+function MessageBody({
   message,
   onClarificationAnswer,
   onProceedWithAssumptions,
@@ -270,6 +285,7 @@ export function ChatMessage({
   feedbackChatId,
   onViewFindingQueries,
   ontologyId,
+  checkModelId,
 }: ChatMessageProps) {
   const theme = useTheme();
   const isUser = message.role === 'user';
@@ -306,7 +322,8 @@ export function ChatMessage({
   // A completed data answer with stored rows reads as a card (DA4.21); others keep the bubble
   const card = isCardAnswer(message);
   const verifiedQueryLabel = verifiedQueryLabelOf(message);
-  const steps = card ? message.metadata?.stepResults ?? [] : [];
+  const steps = card ? answeringSteps(message.metadata?.stepResults) : [];
+  const combines = combinesOf(message.metadata).map((c) => c.combine);
   const rowsByStep = card ? new Map(tableSteps(message).map((t) => [t.stepId, t])) : new Map();
   const multiStep = rowsByStep.size > 1;
   // Answer feedback (DA4.18) leads the answer's actions: inline in the card's status row, else after the receipt
@@ -344,6 +361,8 @@ export function ChatMessage({
             durationMs={message.metadata?.durationMs ?? null}
             onViewFindingQueries={onViewFindingQueries}
             ontologyId={ontologyId}
+            connections={connectionsRead(message.metadata)}
+            checkModelId={checkModelId}
             renderMarkdown={(text) => (
               <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents(theme)}>
                 {text}
@@ -416,7 +435,7 @@ export function ChatMessage({
         {card ? (
           <>
             {/* How I read your question, from the evidence receipt (DA4.21) */}
-            <HowIReadQuestion evidence={message.metadata?.evidence} />
+            <HowIReadQuestion evidence={message.metadata?.evidence} combines={combines} />
 
             {/* Per step: the chart, then the result table from the stored rows */}
             {steps.map((step) => {
@@ -445,7 +464,7 @@ export function ChatMessage({
           </>
         ) : (
           /* Interactive Charts from Step Results */
-          message.metadata?.stepResults?.map((step) =>
+          answeringSteps(message.metadata?.stepResults).map((step) =>
             step.chartSpec ? (
               <Box key={`chart-${step.stepId}`}>
                 <ChartRenderer chartSpec={step.chartSpec} />
@@ -453,6 +472,9 @@ export function ChatMessage({
             ) : null
           )
         )}
+
+        {/* Data of several connections that could not be brought together (#649) */}
+        {message.status === 'complete' && <SourceRefusalNote metadata={message.metadata} checkModelId={checkModelId} />}
 
         {/* Limitations of the answer, from metadata (DA4.5) */}
         {message.status === 'complete' && (
@@ -498,6 +520,12 @@ export function ChatMessage({
               </Box>
             )}
 
+            {message.status === 'complete' && connectionsRead(message.metadata).length > 1 && (
+              <Box sx={{ mt: 1 }}>
+                <ConnectionsChip sourceKeys={connectionsRead(message.metadata)} />
+              </Box>
+            )}
+
             {/* Verified query label and action (DA2.15) */}
             {message.status === 'complete' && (verifiedQueryLabel || onMarkVerified) && (
               <Box sx={{ mt: 1, display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
@@ -525,7 +553,7 @@ export function ChatMessage({
             )}
 
             {/* How this was answered: the evidence receipt (DA4.5) */}
-            {message.status === 'complete' && <EvidenceReceipt evidence={message.metadata?.evidence} />}
+            {message.status === 'complete' && <EvidenceReceipt evidence={message.metadata?.evidence} combines={combines} />}
             {message.status === 'complete' && actions}
           </>
         )}

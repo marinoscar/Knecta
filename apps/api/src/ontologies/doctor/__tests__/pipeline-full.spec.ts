@@ -18,7 +18,7 @@ import {
 } from '../doctor.types';
 import { doctorFixture } from './doctor-fixture';
 import { engineError, fakeClient, proofAnswer } from './fake-examination';
-import { indexOf } from './fake-warehouse';
+import { indexOf, ONE_SOURCE, oneSourceCatalog } from './fake-warehouse';
 
 const BEFORE = new Date('2026-12-01T09:00:00Z');
 const STARTED = new Date('2026-12-01T09:50:00Z');
@@ -43,7 +43,7 @@ function setup(tier: DoctorTier, last: { findings: RawFinding[]; modelHash?: str
       findings: last.findings.map(fromFullRun),
     },
   );
-  const pipeline = new DoctorPipeline({ loadLastFullRun } as never, {} as never, {} as never, {} as never);
+  const pipeline = new DoctorPipeline({ loadLastFullRun } as never, {} as never, {} as never, {} as never, {} as never);
   const ctx: DoctorRunContext = pipeline.createContext({
     run: { id: 'run-1', ontologyId: 'ontology-1', tier, trigger: 'manual' },
     settings: DEFAULT_ONTOLOGY_DOCTOR_SETTINGS,
@@ -75,7 +75,7 @@ function setup(tier: DoctorTier, last: { findings: RawFinding[]; modelHash?: str
 const codes = (ctx: DoctorRunContext) => ctx.findings.map((f) => f.code);
 
 describe('DoctorPipeline: the tiers', () => {
-  const pipeline = new DoctorPipeline({} as never, {} as never, {} as never, {} as never);
+  const pipeline = new DoctorPipeline({} as never, {} as never, {} as never, {} as never, {} as never);
   const names = (tier: DoctorTier) => pipeline.stagesOf(tier).map((s) => s.name);
 
   it('runs the whole quick check-up first, then the three warehouse checks, which count their items', () => {
@@ -171,7 +171,7 @@ describe('DoctorPipeline: stored checks without a result (#627)', () => {
     /** Runs the stages that test relationships and metrics; `client` answers for the warehouse. */
     async function examine(client: ReturnType<typeof fakeClient>, { full = {}, notes = [NOT_RUN], connectionAvailable = true } = {}) {
       const { ctx } = setup('full', null, [unproved, untested], notes);
-      const pipeline = new DoctorPipeline({} as never, {} as never, client as never, {} as never);
+      const pipeline = new DoctorPipeline({} as never, {} as never, client as never, {} as never, {} as never);
       const input = doctorFixture((i) => {
         i.model.semantic_model[0].relationships = i.model.semantic_model[0].relationships!.filter((r) => r.name === RELATIONSHIP);
         i.model.semantic_model[0].metrics = i.model.semantic_model[0].metrics!.filter((m) => m.name === METRIC);
@@ -180,8 +180,8 @@ describe('DoctorPipeline: stored checks without a result (#627)', () => {
         { kind: 'relationship', key: RELATIONSHIP },
         { kind: 'metric', key: METRIC },
       ].map((e) => ({ ...e, checkStatus: 'inconclusive', reasonCode: 'no_rows', reviewStatus: 'accepted', inModel: true, origin: 'generated' }));
-      ctx.source = { ...ctx.source!, index: indexOf(input), inputs: { semanticModel: { model: input.model, connectionId: 'c', databaseName: 'd' }, dbType: 'postgresql', elements: rows, verifiedQueries: [] } } as never;
-      ctx.catalog = { connectionAvailable } as never;
+      ctx.source = { ...ctx.source!, index: indexOf(input), inputs: { semanticModel: { model: input.model, sources: ONE_SOURCE }, elements: rows, verifiedQueries: [] } } as never;
+      ctx.catalog = oneSourceCatalog(input, { connectionAvailable } as never);
       Object.assign(ctx, { settings: { ...ctx.settings, full: { ...ctx.settings.full, ...full } } });
       for (const stage of pipeline.stagesOf('full').filter((s) => s.countsItems && s.layer === 'semantic_model')) await stage.run(ctx);
       ctx.gate!.close();

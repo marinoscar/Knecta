@@ -29,6 +29,11 @@
  * never a warehouse value, the metric value, the expression or an error text
  * from the warehouse (it can quote a value).
  *
+ * A metric over datasets of several sources (#644) is kept and never run: no
+ * single statement reads two connections. It is `not_checked` with
+ * `cross_source_metric`, whatever the other checks could tell, unless one of
+ * them fails. `join_path` is not one of these: nothing joins two sources.
+ *
  * Every expression is first rewritten to its portable form (#563,
  * `portable-expression.ts`), so the checks, the dry run and the stored metric
  * all use the text that runs on every warehouse.
@@ -39,6 +44,7 @@ import type { TableProfile, ColumnProfile } from '../profile/table-profile';
 import type { ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
 import { buildMetricSql } from '../../../benchmarks/generated/semantic-model-score';
 import { runValidatedQuery } from '../../../data-agent/agent/utils/validated-query';
+import { SourceScope, TableKeys, byDataset, parseDatasetSource, sourceNames, statedSourceKey } from '../../sources/dataset-source';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
 import {
   MetricAst,
@@ -75,6 +81,9 @@ export type MetricReasonCode =
 
 /** Reason of an `inconclusive` dry run (recorded in evidence and as the element's reason code). */
 export type DryRunInconclusiveReason = 'dry_run_disabled' | 'dry_run_unavailable' | 'dry_run_not_built' | 'dry_run_error';
+
+/** Reason of a metric that no check can run: its datasets are in several sources (#644). */
+export const CROSS_SOURCE_METRIC = 'cross_source_metric';
 
 export const CHECK_REASON: Record<Exclude<MetricCheckName, 'dry_run'>, MetricReasonCode> = {
   parses: 'parse_error',
@@ -115,6 +124,8 @@ export interface MetricEvidence {
   parseReason?: string;
   /** Datasets the expression uses. */
   datasetsUsed: string[];
+  /** The sources of those datasets, when there are several (#644). */
+  sourcesUsed?: string[];
   /** Datasets the model listed that the expression does not use, or that do not exist. */
   datasetsListedNotUsed?: string[];
   /** `qualifier.column` references that name no field (names only). */
@@ -148,9 +159,9 @@ export interface MetricEvidence {
 export interface MetricOutcome {
   name: string;
   kept: boolean;
-  /** `passed` / `inconclusive` for a kept metric, `failed` for a rejected one. */
-  checkStatus: 'passed' | 'inconclusive' | 'failed';
-  reasonCode?: MetricReasonCode | DryRunInconclusiveReason;
+  /** `passed`, `inconclusive` or (across sources) `not_checked` for a kept metric, `failed` for a rejected one. */
+  checkStatus: 'passed' | 'inconclusive' | 'not_checked' | 'failed';
+  reasonCode?: MetricReasonCode | DryRunInconclusiveReason | typeof CROSS_SOURCE_METRIC;
   evidence: MetricEvidence;
   /** The Ossie fragment (in the model when kept, the proposal when rejected). */
   metric: OSIMetric;
@@ -163,7 +174,7 @@ export interface MetricCheckContext {
   /** Relationships currently in the model (the proven ones once SMQ.7 lands). */
   relationships: OSIRelationship[];
   profiles: TableProfile[];
-  foreignKeys?: ForeignKeyInfo[];
+  foreignKeys?: (ForeignKeyInfo & SourceScope)[];
   /** Dataset that an unqualified column belongs to (a metric declared on a dataset). */
   defaultDataset?: string;
 }
@@ -173,7 +184,8 @@ export type MetricDryRunResult =
   | { ok: true; rows: number; firstValueNull: boolean; ms: number }
   | { ok: false; stage: 'validate' | 'execute'; transient: boolean; ms: number; error?: string };
 
-export type MetricDryRunner = (sql: string) => Promise<MetricDryRunResult>;
+/** `datasets` are the names of those the SQL reads, all of one source. */
+export type MetricDryRunner = (sql: string, datasets: string[]) => Promise<MetricDryRunResult>;
 
 export interface CheckMetricsOptions {
   dryRunEnabled: boolean;
@@ -192,17 +204,8 @@ export interface CheckMetricsOptions {
 // ─── Model lookups ───────────────────────────────────────────────────────────
 
 const lc = (s: unknown) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
-const unquote = (s: string) => s.replace(/^"|"$/g, '');
 
-function tableOf(ds: OSIDataset): string {
-  const parts = String(ds.source || ds.name).split('.').map(unquote);
-  return lc(parts[parts.length - 1]);
-}
-
-function schemaTable(ds: OSIDataset): string {
-  const parts = String(ds.source || ds.name).split('.').map(unquote);
-  return parts.slice(-2).map(lc).join('.');
-}
+const tableOf = (ds: OSIDataset): string => lc(sourceNames(ds.source)?.at(-1) ?? ds.name);
 
 interface Resolved {
   dataset: OSIDataset;
@@ -211,17 +214,30 @@ interface Resolved {
 
 class ModelIndex {
   private readonly byName = new Map<string, OSIDataset>();
-  private readonly byTable = new Map<string, OSIDataset>();
-  private readonly profiles = new Map<string, TableProfile>();
+  /** The first dataset of a table name; null when datasets of several sources have a table of that name. */
+  private readonly byTable = new Map<string, OSIDataset | null>();
+  private readonly keys: TableKeys;
+  private readonly profileOf: (dataset: unknown) => TableProfile | undefined;
 
   constructor(private readonly ctx: MetricCheckContext) {
     for (const d of ctx.datasets) this.byName.set(lc(d.name), d);
-    for (const d of ctx.datasets) if (!this.byTable.has(tableOf(d))) this.byTable.set(tableOf(d), d);
-    for (const p of ctx.profiles ?? []) this.profiles.set(lc(p.table), p);
+    this.keys = new TableKeys(ctx.datasets);
+    this.profileOf = byDataset(ctx.datasets, ctx.profiles ?? [], this.keys);
+    const scopeOf = (d: OSIDataset) => this.keys.scopeOf(parseDatasetSource(d) ?? {});
+    for (const d of ctx.datasets) {
+      const first = this.byTable.get(tableOf(d));
+      if (first === undefined) this.byTable.set(tableOf(d), d);
+      else if (first !== null && (scopeOf(first) === null || scopeOf(first) !== scopeOf(d))) this.byTable.set(tableOf(d), null);
+    }
+  }
+
+  /** The keys of the sources these datasets name; one at most while the model has one source. */
+  sourcesOf(names: string[]): string[] {
+    return [...new Set(names.map((n) => statedSourceKey(this.byName.get(lc(n)))).filter((k): k is string => k !== null))];
   }
 
   dataset(name: string): OSIDataset | undefined {
-    return this.byName.get(lc(name)) ?? this.byTable.get(lc(name));
+    return this.byName.get(lc(name)) ?? this.byTable.get(lc(name)) ?? undefined;
   }
 
   /** `[.., qualifier, column]` → dataset and field; null when it names no field. */
@@ -238,7 +254,7 @@ class ModelIndex {
   }
 
   profileColumn(r: Resolved): ColumnProfile | undefined {
-    return this.profiles.get(schemaTable(r.dataset))?.columns.find((c) => lc(c.name) === lc(r.field));
+    return this.profileOf(r.dataset)?.columns.find((c) => lc(c.name) === lc(r.field));
   }
 
   dataType(r: Resolved): string {
@@ -257,9 +273,13 @@ class ModelIndex {
       if (lc(rel.from) === lc(ds.name) && rel.from_columns.some((c) => lc(c) === f)) return 'foreign_key';
       if (lc(rel.to) === lc(ds.name) && rel.to_columns.some((c) => lc(c) === f)) return 'referenced_key';
     }
-    const st = schemaTable(ds);
-    for (const fk of [...(this.ctx.foreignKeys ?? []), ...(this.profiles.get(st)?.foreignKeys ?? [])]) {
-      if (`${lc(fk.fromSchema)}.${lc(fk.fromTable)}` === st && fk.fromColumns.some((c) => lc(c) === f)) return 'foreign_key';
+    const table = this.keys.ofDataset(ds);
+    const profile = this.profileOf(ds);
+    // The keys of a profile are in the source of its table
+    const ofProfile = (profile?.foreignKeys ?? []).map((fk) => ({ ...fk, sourceKey: profile!.sourceKey, database: profile!.database }));
+    const foreignKeys: (ForeignKeyInfo & SourceScope)[] = [...(this.ctx.foreignKeys ?? []), ...ofProfile];
+    for (const fk of table ? foreignKeys : []) {
+      if (this.keys.ofName(`${fk.fromSchema}.${fk.fromTable}`, fk) === table && fk.fromColumns.some((c) => lc(c) === f)) return 'foreign_key';
     }
     const col = this.profileColumn(r);
     if (col?.isPrimaryKey) return 'primary_key';
@@ -425,7 +445,10 @@ export function checkMetricStatic(
   }
 
   // Datasets connected by relationships of the model
-  if (used.length <= 1) {
+  const sources = index.sourcesOf(used);
+  if (sources.length > 1) {
+    evidence.sourcesUsed = sources;
+  } else if (used.length <= 1) {
     checks.join_path = 'passed';
   } else {
     const groups = connectedGroups(used, ctx.relationships ?? []);
@@ -532,7 +555,10 @@ export async function checkMetric(
     name: p.name, kept: false, checkStatus: 'failed', reasonCode: code, evidence, metric, normalised,
   });
   if (reasonCode) return failed(reasonCode);
-  const dry = await dryRunMetric(metric, ctx, opts);
+  if (evidence.sourcesUsed) {
+    return { name: p.name, kept: true, checkStatus: 'not_checked', reasonCode: CROSS_SOURCE_METRIC, evidence, metric, normalised };
+  }
+  const dry = await dryRunMetric(metric, ctx, opts, evidence.datasetsUsed);
   evidence.checks.dry_run = dry.outcome;
   evidence.dryRun = dry;
   if (dry.outcome === 'failed') {
@@ -578,6 +604,8 @@ export async function dryRunMetric(
   metric: OSIMetric,
   ctx: MetricCheckContext,
   opts: CheckMetricsOptions,
+  /** The datasets the formula uses, for a runner that chooses the source. */
+  datasetsUsed: string[] = [],
 ): Promise<NonNullable<MetricEvidence['dryRun']>> {
   if (!opts.dryRunEnabled) return { outcome: 'inconclusive', reason: 'dry_run_disabled' };
   if (!opts.dryRun) return { outcome: 'inconclusive', reason: 'dry_run_unavailable' };
@@ -588,7 +616,7 @@ export async function dryRunMetric(
   if ('error' in built) return { outcome: 'inconclusive', reason: 'dry_run_not_built', stage: 'build' };
   let res: MetricDryRunResult;
   try {
-    res = await opts.dryRun(built.sql);
+    res = await opts.dryRun(built.sql, datasetsUsed);
   } catch {
     return { outcome: 'inconclusive', reason: 'dry_run_error' };
   }
@@ -617,7 +645,7 @@ export function createValidatedMetricDryRunner(
   discoveryService: Pick<DiscoveryService, 'validateQuery' | 'executeQuery'>,
   connectionId: string,
   databaseName?: string,
-): MetricDryRunner {
+): (sql: string) => Promise<MetricDryRunResult> {
   return async (sql: string) => {
     const started = Date.now();
     const outcome = await runValidatedQuery({

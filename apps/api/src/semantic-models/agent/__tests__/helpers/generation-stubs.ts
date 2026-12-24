@@ -6,6 +6,8 @@
  * `ossie-generation.spec.ts` (SMQ.4) and the Ossie 0.3 conformance replay
  * (`osi/__tests__/helpers/replay-generation.ts`, SMQ.17).
  */
+import { runScope } from '../../../sources/run-sources';
+import { selectionOfLegacyBody } from '../../../sources/run-selection';
 import { buildAgentGraph } from '../../graph';
 import { inMemoryProofRunner } from './in-memory-proof-runner';
 import { ColumnInfo } from '../../../../connections/drivers/driver.interface';
@@ -195,6 +197,8 @@ export function stubDiscovery() {
 
 export function stubPrisma() {
   const self: any = {
+    // #638: the source row takes its key from the connection name
+    dataConnection: { findMany: async ({ where }: any) => where.id.in.map((id: string) => ({ id, name: 'Shop' })) },
     semanticModel: { create: jest.fn(async (args: any) => ({ id: 'model-1', ...args.data })) },
     semanticModelRun: {
       update: jest.fn(async (_args: any) => ({})),
@@ -212,9 +216,17 @@ export function stubPrisma() {
 
 export const service = { updateRunProgress: jest.fn().mockResolvedValue(undefined) };
 
+/** The part of the graph state that says what a run over one connection and database reads. */
+export function oneSource(selectedTables: string[], opts: { dbType?: string; database?: string } = {}) {
+  const { database = 'shop', dbType = null } = opts;
+  const source = { key: 'shop', connectionId: 'conn-1', databaseName: database, dbType };
+  const selection = selectionOfLegacyBody({ connectionId: 'conn-1', databaseName: database, selectedTables });
+  return { ...runScope(selection, [], [source]), selectedTables };
+}
+
 export async function runGeneration(
   relationshipAiContext: Record<string, unknown>,
-  opts: { metrics?: MetricsAnswer; generationSettings?: Record<string, unknown>; verify?: VerifyAnswers; domains?: DomainsAnswer } = {},
+  opts: { metrics?: MetricsAnswer; generationSettings?: Record<string, unknown>; dbType?: string; verify?: VerifyAnswers; domains?: DomainsAnswer } = {},
 ) {
   const prisma = stubPrisma();
   const discovery = stubDiscovery();
@@ -224,21 +236,13 @@ export async function runGeneration(
     discovery as any,
     prisma as any,
     service as any,
-    'conn-1',
-    'user-1',
-    'shop',
-    ['public'],
-    ['public.orders', 'public.customers'],
     'run-1',
     jest.fn(),
     opts.generationSettings as any,
   );
   const final = await graph.invoke({
-    connectionId: 'conn-1',
+    ...oneSource(['public.orders', 'public.customers'], { dbType: opts.dbType }),
     userId: 'user-1',
-    databaseName: 'shop',
-    selectedSchemas: ['public'],
-    selectedTables: ['public.orders', 'public.customers'],
     runId: 'run-1',
     modelName: 'Shop',
   });

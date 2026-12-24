@@ -247,3 +247,34 @@ describe('relationship draft prompt (SMA.4)', () => {
     expect(buildRelationshipDraftPrompt({ ...params, datasets: built })).not.toContain('SECRET-SAMPLE');
   });
 });
+
+describe('a draft in a model with two connections (#645)', () => {
+  const sources = [
+    { key: 'ventas', connectionId: 'c1', databaseName: 'db' },
+    { key: 'ops', connectionId: 'c2', databaseName: 'db' },
+  ];
+  /** The shop model with `notes` in the second connection. */
+  const doc = () => {
+    const model = shopModel() as any;
+    for (const d of model.semantic_model[0].datasets) setKnectaValues(d, { source_key: d.name === 'notes' ? 'ops' : 'ventas' });
+    return model;
+  };
+  const orders = proposal({ from: 'orders', from_columns: ['customer_id'], to: 'customers', to_columns: ['customer_id'] });
+
+  it('marks a join between connections and takes the mark off one inside a connection', () => {
+    const form = { name: 'kept', from: 'notes', to: 'orders', from_columns: ['note_id'], to_columns: ['order_id'] } as any;
+    const across = finalize([proposal()], { doc: doc(), sources });
+    expect(knectaValue(across.drafts[0].fragment, 'cross_source')).toBe(true);
+    setKnectaValues(form, { cross_source: true });
+    const inside = finalize([orders], { doc: doc(), sources, scope: { anchor: 'orders' }, form });
+    expect(knectaValue(inside.drafts[0].fragment, 'cross_source')).toBeUndefined();
+  });
+
+  it('names the connection of each dataset in the prompt, and only with several', () => {
+    const connections = sources.map((s) => ({ ...s, dbType: 'postgresql' }));
+    const named = (list: typeof connections) =>
+      relationshipPromptDatasets(doc(), { pair: ['orders', 'notes'] }, noEvidence, () => true, 0, list).datasets.map(formatRelationshipDataset);
+    expect(named(connections).join('\n')).toContain('Connection: ops (PostgreSQL)');
+    expect(named([connections[0]]).join('\n')).not.toContain('Connection:');
+  });
+});

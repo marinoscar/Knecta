@@ -76,6 +76,32 @@ describe('SuiteInstallService', () => {
     });
   });
 
+  it('uninstall is refused before anything is deleted when someone else built a model on the suite connection (#637)', async () => {
+    const row = { id: 'r', suiteKey: 'knecta-fixture', status: 'ready', ontologyId: 'o', semanticModelId: 's', generatedSemanticModelId: 'g', connectionId: 'c' };
+    const prisma = {
+      benchmarkSuiteInstall: { findUnique: jest.fn().mockResolvedValue(row), update: jest.fn(), delete: jest.fn() },
+      benchmark: { count: jest.fn().mockResolvedValue(0) },
+      ontology: { findUnique: jest.fn() },
+      semanticModel: { deleteMany: jest.fn() },
+    };
+    const refusal = new ConflictException({ code: 'CONNECTION_IN_USE', message: 'in use' });
+    const connections = { assertNotInUse: jest.fn().mockRejectedValue(refusal), delete: jest.fn() };
+    const ontologies = { delete: jest.fn() };
+    const service = new SuiteInstallService(prisma as any, { get: jest.fn() } as any, new SuiteRegistry(), {} as any, {} as any, {} as any, {} as any, {} as any, {} as any);
+    Object.assign(service, { connections, ontologies });
+    const removeGenerated = jest.spyOn(service, 'removeGeneratedVariant');
+
+    await expect(service.uninstall('knecta-fixture', admin)).rejects.toBe(refusal);
+
+    // The suite's own models do not count against it
+    expect(connections.assertNotInUse).toHaveBeenCalledWith('c', ['s', 'g']);
+    expect(removeGenerated).not.toHaveBeenCalled();
+    expect(ontologies.delete).not.toHaveBeenCalled();
+    expect(prisma.semanticModel.deleteMany).not.toHaveBeenCalled();
+    expect(connections.delete).not.toHaveBeenCalled();
+    expect(prisma.benchmarkSuiteInstall.delete).not.toHaveBeenCalled();
+  });
+
   it('imports the pack business layer through the business import controller, and skips a pack without one (DA4.17)', async () => {
     const importer = { import: jest.fn().mockResolvedValue({ added: [], changed: [], removed: [] }) };
     const moduleRef = { get: jest.fn().mockReturnValue(importer) };
@@ -145,6 +171,187 @@ describe('SuiteInstallService', () => {
     expect(update).toHaveBeenLastCalledWith({
       where: { id: 'r' },
       data: expect.objectContaining({ status: 'ready', restoredAt: expect.any(Date), suiteVersion: String(version) }),
+    });
+  });
+
+  describe('a suite over two connections (#649)', () => {
+    const KEY = 'knecta-two-sources';
+    /** Fakes keep rows in memory; each database records what was done to it. */
+    function world(opts: { proof?: string; failOn?: string } = {}) {
+      let row: any = null;
+      const connections: any[] = [];
+      const calls: string[] = [];
+      const databases = new Map<string, any>();
+      const elements = { tickets_to_customers: 'not_checked', tickets_to_products: 'not_checked' } as Record<string, string>;
+      const sources: any[] = [];
+      let version = 1;
+      const semanticModelSource = {
+        deleteMany: jest.fn(async () => void (sources.length = 0)),
+        createMany: jest.fn(async ({ data }: any) => void sources.push(...data)),
+        aggregate: jest.fn(async () => ({ _max: { position: sources.length ? sources.length - 1 : null } })),
+        findFirst: jest.fn(async () => null),
+        count: jest.fn(async () => sources.length),
+        findMany: jest.fn(async () => sources),
+      };
+      const prisma: any = {
+        benchmarkSuiteInstall: {
+          findUnique: jest.fn(async () => row),
+          create: jest.fn(async ({ data }: any) => (row = { id: 'row', ...data })),
+          update: jest.fn(async ({ data }: any) => (row = { ...row, ...data })),
+          updateMany: jest.fn(async ({ data }: any) => ((row = { ...row, ...data }), { count: 1 })),
+          delete: jest.fn(async () => void (row = null)),
+        },
+        benchmark: { count: jest.fn(async () => 0) },
+        dataConnection: {
+          findFirst: jest.fn(async ({ where }: any) => connections.find((c) => c.databaseName === where.databaseName && c.username === where.username) ?? null),
+          findUnique: jest.fn(async ({ where }: any) => connections.find((c) => c.id === where.id) ?? null),
+        },
+        semanticModel: {
+          create: jest.fn(async ({ data }: any) => (sources.push(...data.sources.create), { id: 'model' })),
+          findUnique: jest.fn(async () => ({ id: 'model', model: {}, modelVersion: version })),
+          update: jest.fn(),
+          deleteMany: jest.fn(async () => void calls.push('delete model')),
+        },
+        semanticModelSource,
+        semanticModelElement: { findFirst: jest.fn(async ({ where }: any) => ({ id: `el-${where.key}`, checkStatus: elements[where.key], reasonCode: 'low_containment' })) },
+        ontology: { findUnique: jest.fn(async () => ({ id: 'onto', name: 'o' })) },
+        $transaction: jest.fn(async (fn: any) => fn(prisma)),
+      };
+      const recheck = {
+        recheck: jest.fn(async (_model: string, id: string, expected: number) => {
+          expect(expected).toBe(version);
+          version += 1;
+          calls.push(`prove ${id}`);
+          elements[id.slice(3)] = opts.proof ?? 'passed';
+        }),
+      };
+      const connectionsService = {
+        create: jest.fn(async (dto: any) => {
+          const c = { id: `conn-${connections.length + 1}`, ...dto };
+          connections.push(c);
+          return c;
+        }),
+        update: jest.fn(async (id: string) => ({ id })),
+        testExisting: jest.fn(async () => ({ success: true })),
+        assertNotInUse: jest.fn(),
+        delete: jest.fn(async (id: string) => {
+          calls.push(`delete ${id}`);
+          connections.splice(connections.findIndex((c) => c.id === id), 1);
+        }),
+      };
+      const ontologies = { rebuild: jest.fn(async () => ({ status: 'ready' })), delete: jest.fn() };
+      const service = new SuiteInstallService(prisma, { get: jest.fn() } as any, new SuiteRegistry(), connectionsService as any, ontologies as any, {} as any, {} as any, { getProvider: () => ({}) } as any, {
+        get: () => recheck,
+      } as any);
+      const internals = service as any;
+      jest.spyOn(internals, 'database').mockImplementation((...args: unknown[]) => {
+        const name = (args[0] as string | undefined) ?? suiteDatabaseName('bench', args[1] as any);
+        if (!databases.has(name)) {
+          const step = (what: string) => jest.fn(async (...a: any[]) => {
+            if (opts.failOn === `${name}:${what}`) throw new Error('no space');
+            calls.push(`${name}: ${what}`);
+            return what === 'loadData' ? a[0].tableOrder.length : undefined;
+          });
+          databases.set(name, {
+            databaseName: name,
+            roleName: `${name}_ro`,
+            assertPrivileges: step('assertPrivileges'),
+            ensureDatabase: step('ensureDatabase'),
+            loadData: step('loadData'),
+            ensureReadOnlyRole: step('ensureReadOnlyRole'),
+            verifyReadOnlyLogin: step('verifyReadOnlyLogin'),
+            grantSelect: step('grantSelect'),
+            dropAll: step('dropAll'),
+            fingerprint: jest.fn(async () => `fp-${name}`),
+          });
+        }
+        return databases.get(name);
+      });
+      jest.spyOn(internals, 'ensureBenchmarkUser').mockResolvedValue('bench-user');
+      jest.spyOn(internals, 'ensureOntology').mockImplementation(async () => (calls.push('ontology'), 'onto'));
+      jest.spyOn(internals, 'removeGeneratedVariant').mockResolvedValue({ ontologyId: null, semanticModelId: null });
+      for (const step of ['assertOntologyEmbedded', 'importBusinessLayer', 'lastValueIndexRefresh', 'waitForValueIndex', 'syncExamples', 'audit']) {
+        jest.spyOn(internals, step).mockResolvedValue(undefined);
+      }
+      return { service, databases, connections, connectionsService, calls, sources, prisma, recheck, row: () => row };
+    }
+    const MAIN = 'bench_two_sources';
+    const EXTRA = 'bench_two_sources_support';
+
+    it('installs a database, login and connection per source, proves the crossing relationships before the ontology is built', async () => {
+      const w = world();
+      await w.service.install(KEY, admin);
+      await w.service.waitForIdle(KEY);
+
+      expect(w.row()).toMatchObject({ status: 'ready', errorMessage: null, databaseName: MAIN, connectionId: 'conn-1', semanticModelId: 'model', ontologyId: 'onto' });
+      expect(w.connections.map((c) => [c.name, c.databaseName, c.username])).toEqual([
+        ['Benchmark: Knecta two sources (ERP)', MAIN, `${MAIN}_ro`],
+        ['Benchmark: Knecta two sources (Support)', EXTRA, `${EXTRA}_ro`],
+      ]);
+      // Each database gets its own schema and tables only
+      const [erp, erpSql] = w.databases.get(MAIN).loadData.mock.calls[0];
+      const [support, supportSql] = w.databases.get(EXTRA).loadData.mock.calls[0];
+      expect([erp.schemaName, support.schemaName]).toEqual(['bench_erp', 'bench_support']);
+      expect(erpSql).not.toContain('bench_support');
+      expect(supportSql).not.toContain('bench_erp');
+      // The model reads both under the keys its datasets name
+      expect(w.sources.map((s) => [s.key, s.connectionId ?? s.connection?.connect?.id, s.databaseName])).toEqual([
+        ['erp', 'conn-1', MAIN],
+        ['support', 'conn-2', EXTRA],
+      ]);
+      expect(w.calls.slice(-3)).toEqual(['prove el-tickets_to_customers', 'prove el-tickets_to_products', 'ontology']);
+    });
+
+    it('fails when a crossing relationship is not confirmed, and a retry uses the same connections', async () => {
+      const w = world({ proof: 'failed' });
+      await w.service.install(KEY, admin);
+      await w.service.waitForIdle(KEY);
+      expect(w.row()).toMatchObject({ status: 'failed', errorMessage: expect.stringContaining('tickets_to_customers') });
+      expect(w.calls).not.toContain('ontology');
+      await w.service.install(KEY, admin);
+      await w.service.waitForIdle(KEY);
+      expect(w.connections).toHaveLength(2);
+    });
+
+    it('keeps the first connection on record when the second database fails', async () => {
+      const w = world({ failOn: `${EXTRA}:loadData` });
+      await w.service.install(KEY, admin);
+      await w.service.waitForIdle(KEY);
+      expect(w.row()).toMatchObject({ status: 'failed', connectionId: 'conn-1' });
+    });
+
+    it('reload loads both databases again; uninstall removes both, with their connections', async () => {
+      const w = world();
+      await w.service.install(KEY, admin);
+      await w.service.waitForIdle(KEY);
+      const installed = w.row().dataFingerprint;
+      (w.service as any).valueIndex = { scheduleRefresh: jest.fn() };
+      await w.service.reloadData(KEY, admin);
+      await w.service.waitForIdle(KEY);
+      expect(w.row()).toMatchObject({ status: 'ready', dataFingerprint: installed });
+      for (const name of [MAIN, EXTRA]) {
+        expect(w.databases.get(name).loadData).toHaveBeenCalledTimes(2);
+        expect(w.databases.get(name).grantSelect).toHaveBeenCalledTimes(1);
+      }
+
+      await w.service.uninstall(KEY, admin);
+      expect(w.connections).toEqual([]);
+      expect(w.connectionsService.assertNotInUse).toHaveBeenCalledWith('conn-2', ['model']);
+      expect(w.calls.slice(-2)).toEqual([`${MAIN}: dropAll`, `${EXTRA}: dropAll`]);
+      expect(w.calls.indexOf('delete model')).toBeLessThan(w.calls.indexOf('delete conn-2'));
+    });
+
+    it('uninstall is refused before anything is deleted while another model reads the second connection', async () => {
+      const w = world();
+      await w.service.install(KEY, admin);
+      await w.service.waitForIdle(KEY);
+      const refusal = new ConflictException({ code: 'CONNECTION_IN_USE', message: 'in use' });
+      w.connectionsService.assertNotInUse.mockImplementation(async (id: string) => {
+        if (id === 'conn-2') throw refusal;
+      });
+      await expect(w.service.uninstall(KEY, admin)).rejects.toBe(refusal);
+      expect(w.connections).toHaveLength(2);
+      expect(w.calls.some((c) => c.startsWith('delete') || c.endsWith('dropAll'))).toBe(false);
     });
   });
 });

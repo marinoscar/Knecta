@@ -226,7 +226,8 @@ describe('Bulk synonym suggestions and add_synonyms (Integration, SMS.4)', () =>
       await post({ elementIds: [] }).expect(400);
       await post({ elementIds: Array.from({ length: 201 }, () => row('field', 'notes.body').id) }).expect(400);
       await post({ countPerField: 9 }).expect(400);
-      await post({ context: 'x'.repeat(8001) }).expect(400);
+      // SMC.7: no length limit; only a text that cannot be stored is refused
+      await post({ context: 'a\u0000b' }).expect(400);
       await post({ extra: true }).expect(400);
       await request(server())
         .post('/api/semantic-models/00000000-0000-4000-8000-000000000000/suggestions/synonyms')

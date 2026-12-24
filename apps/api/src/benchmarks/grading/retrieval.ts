@@ -6,6 +6,7 @@
  * (`knecta_bench.orders` and `orders` are the same table), which is enough for
  * a fixture whose dataset names equal their table names.
  */
+import { sourceNames } from '../../semantic-models/sources/dataset-source';
 import { TimedEvent } from './types';
 
 const IDENT = '(?:"[^"]+"|`[^`]+`|\\[[^\\]]+\\]|[A-Za-z_][\\w$]*)';
@@ -14,14 +15,9 @@ const TABLE_REF = new RegExp(`\\b(?:from|join)\\s+(${IDENT}(?:\\s*\\.\\s*${IDENT
 const NON_TABLE_FROM = /\b(?:extract|substring|trim|overlay|position)\s*\([^()]*\)|\bdistinct\s+from\b/gi;
 const CTE_NAME = new RegExp(`(?:\\bwith(?:\\s+recursive)?|,)\\s*(${IDENT})\\s+as\\s*\\(`, 'gi');
 
-function unquote(part: string): string {
-  return part.trim().replace(/^["`[]|["`\]]$/g, '');
-}
-
 /** Last component of a (possibly qualified) table name, lower-cased. */
 export function tableKey(name: string): string {
-  const parts = name.split('.').map(unquote).filter(Boolean);
-  return (parts[parts.length - 1] ?? '').toLowerCase();
+  return (sourceNames(name)?.at(-1) ?? '').toLowerCase();
 }
 
 /**

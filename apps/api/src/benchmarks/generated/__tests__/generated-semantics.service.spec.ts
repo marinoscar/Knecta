@@ -77,6 +77,22 @@ describe('generationCacheKey', () => {
 });
 
 describe('GeneratedSemanticsService', () => {
+  it('creates its run trusting the connection the suite install made (#638), under the name of the variant it replaces (#643)', async () => {
+    const { service, semanticModels, suites } = make(readyRow());
+    Object.assign(suites, { assertEmbeddingsAvailable: jest.fn(), deleteGeneratedArtifacts: jest.fn().mockResolvedValue(undefined) });
+    semanticModels.createRun.mockRejectedValue(new Error('stop after the run request'));
+
+    await expect(
+      service.runGeneration(registry.load(KEY), readyRow() as any, settingsFor() as any, 'key', admin.id),
+    ).rejects.toThrow('stop after the run request');
+
+    expect(semanticModels.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({ connectionId: 'c1', databaseName: 'knecta_benchmark' }),
+      admin.id,
+      { trustedConnections: true, allowTakenName: true },
+    );
+  });
+
   it('reuses a variant generated with the current settings: no agent run, nothing spent', async () => {
     const { service, semanticModels, prisma } = make(readyRow());
     const res = await service.generate(KEY, admin);
@@ -95,6 +111,12 @@ describe('GeneratedSemanticsService', () => {
     await expect(make(readyRow({ suiteVersion: '0' })).service.generate(KEY, admin)).rejects.toMatchObject({
       response: { code: 'SUITE_VERSION_MISMATCH' },
     });
+  });
+
+  it('refuses a suite over several connections (#649)', async () => {
+    const { service, prisma } = make(readyRow());
+    await expect(service.generate('knecta-two-sources', admin)).rejects.toMatchObject({ response: { code: 'GENERATED_SEMANTICS_NOT_SUPPORTED' } });
+    expect(prisma.benchmarkSuiteInstall.updateMany).not.toHaveBeenCalled();
   });
 
   it('requireCurrent: not generated, stale, or ready', async () => {

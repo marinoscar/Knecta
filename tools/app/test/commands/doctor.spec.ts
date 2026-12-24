@@ -395,6 +395,51 @@ describe('doctor commands', () => {
       expect(Object.fromEntries(listed)).toEqual(cmd.SAME_RESULT);
     });
 
+    describe('a model with several connections', () => {
+      const item = (code: string, evidence: Record<string, unknown>) => ({ ...finding(1), code, evidence, treatment: { action: 'rerun_checkup' } });
+      const between = { sourceKeys: ['ventas', 'ops'] };
+
+      it('counts the unmatched keys of a sample, not rows', () => {
+        const keys = item('relationship_orphan_rows', { ...between, sampledKeys: 5000, matchedKeys: 4800 });
+        cmd.printFindings('degraded', [keys, keys], 2);
+        expect(logs.filter((l) => l.startsWith('relationship_orphan_rows (between connections): Some of the sampled keys'))).toHaveLength(1);
+        expect(printed()).not.toContain('Some rows');
+        logs.length = 0;
+        cmd.printFindings('degraded', [keys, item('relationship_orphan_rows', { orphanRows: 4 })], 2);
+        expect(printed()).toContain('relationship_orphan_rows: Some rows');
+        expect(printed()).toContain('Some of the sampled keys');
+      });
+
+      it.each(Object.entries({
+        relationship_proof_inconclusive: ['source_unresolved', 'sample_too_small', 'unsupported_type'],
+        metric_dry_run_inconclusive: ['cross_source_metric', 'source_unresolved'],
+        verified_query_dry_run_inconclusive: ['verified_query_cross_source', 'verified_query_source_invalid', 'source_ambiguous'],
+      }))('explains the reasons of %s', (code, reasons) => {
+        for (const reason of reasons) {
+          logs.length = 0;
+          cmd.printFindings('inconclusive', [item(code, { reason })], 1);
+          expect(printed()).toContain(`${code} (${reason}): ${cmd.SOURCE_REASONS[reason]}`);
+          expect(printed()).toContain('by hand: another examination gives the same result');
+        }
+      });
+
+      it('explains runs of whole numbers between connections, and prints what it did for one connection', () => {
+        const code = 'relationship_proof_inconclusive';
+        cmd.printFindings('inconclusive', [item(code, { ...between, reason: 'dense_integer_keys' })], 1);
+        expect(printed()).toContain(`${code} (dense_integer_keys): ${cmd.DENSE_KEYS_BETWEEN}`);
+        logs.length = 0;
+        cmd.printFindings('inconclusive', [item(code, { reason: 'dense_integer_keys' })], 1);
+        expect(printed()).not.toContain('(dense_integer_keys)');
+      });
+
+      it('says it in the words of the API', () => {
+        const source = readFileSync(new URL('../../../../apps/api/src/ontologies/doctor/finding-text.ts', import.meta.url), 'utf8');
+        for (const [reason, text] of [...Object.entries(cmd.SOURCE_REASONS), ['dense_integer_keys', cmd.DENSE_KEYS_BETWEEN]]) {
+          expect(source).toContain(`  ${reason}: '${text}',`);
+        }
+      });
+    });
+
     it('says "This one" when the only finding listed is from an earlier full examination', () => {
       cmd.printFindings('breaking', [{ ...finding(1), carriedFromCheckedAt: '2026-12-20T02:09:00Z' }], 1);
       expect(printed()).toContain('This one is from the full examination of 2026-12-20 02:09 UTC. The next full examination tests it again.');

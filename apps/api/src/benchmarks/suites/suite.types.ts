@@ -34,6 +34,19 @@ export interface PackCounts {
   metrics: number;
 }
 
+/** One connection of a pack whose model reads several (#649). */
+export interface PackSource {
+  /** Key of the source in the semantic model (`source_key` of its datasets). */
+  key: string;
+  title: string;
+  /** Schema of its tables; the pack's DDL creates it on this source's database only. */
+  schemaName: string;
+  /** Its database is `<suite database>_<databaseSuffix>`; absent on the first source, which has the suite database. */
+  databaseSuffix?: string;
+  /** Its tables, parents before children. A table name is unique within the pack. */
+  tables: readonly string[];
+}
+
 /**
  * A built-in suite pack. Its non-TypeScript files sit beside `pack.ts` and are
  * read from `dir` (the pack's `__dirname`, in `src` or in `dist`).
@@ -91,6 +104,14 @@ export interface BenchmarkPackManifest {
    * Absent: the database is `BENCHMARK_DB_NAME` itself (the fixture).
    */
   databaseSuffix?: string;
+  /**
+   * #649: the connections of a pack whose model reads several, first source
+   * first, and the relationships between them, which the install proves.
+   * Reference SQL is one statement over all schemas; the grader runs it in
+   * DuckDB (`grading/across-sources.ts`). Part of the fingerprint. Absent: one
+   * connection.
+   */
+  sources?: { list: readonly PackSource[]; crossingRelationships: readonly string[] };
   /** Deterministic seed data, parents before children. */
   buildData(): Record<string, PackTableData>;
   /** Table names in load order (parents before children). */

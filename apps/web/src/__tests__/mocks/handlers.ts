@@ -263,6 +263,7 @@ export const handlers = [
             lastTestedAt: null,
             lastTestResult: null,
             lastTestMessage: null,
+            capabilities: { discovery: true },
             createdAt: '2024-01-01T00:00:00.000Z',
             updatedAt: '2024-01-01T00:00:00.000Z',
           },
@@ -286,6 +287,7 @@ export const handlers = [
           lastTestedAt: null,
           lastTestResult: null,
           lastTestMessage: null,
+          capabilities: { discovery: true },
           createdAt: '2024-01-01T00:00:00.000Z',
           updatedAt: '2024-01-01T00:00:00.000Z',
         },
@@ -312,6 +314,7 @@ export const handlers = [
         lastTestedAt: null,
         lastTestResult: null,
         lastTestMessage: null,
+        capabilities: { discovery: true },
         createdAt: '2024-01-01T00:00:00.000Z',
         updatedAt: new Date().toISOString(),
         ...body,
@@ -403,6 +406,13 @@ export const handlers = [
     const empty = () => ({ total: 0, needs_review: 0, accepted: 0, rejected: 0, checks: { passed: 0, failed: 0, inconclusive: 0, not_checked: 0 } });
     return HttpResponse.json({
       data: { modelVersion: 1, ...empty(), byKind: { dataset: empty(), field: empty(), relationship: empty(), metric: empty() } },
+    });
+  }),
+
+  // #643 size of a context: a small one that fits
+  http.post(`${API_BASE}/semantic-models/context/measure`, () => {
+    return HttpResponse.json({
+      data: { characters: 10, tokensEstimate: 3, estimateMethod: 'characters_per_4', modelWindowTokens: 200000, share: 0.000015, fitsOneCall: true, perRunCalls: null, perRunTokensEstimate: null },
     });
   }),
 

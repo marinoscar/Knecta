@@ -1,0 +1,243 @@
+/**
+ * SMC.7 (#642): what the HTTP routes answer when a generation context does not
+ * fit the model (suggestions, bulk synonyms, drafts, domains): 422 with the
+ * numbers, no audit row, a trace only when the provider refused; and the
+ * measure route. Prisma is mocked; the model, element and audit tables are
+ * served by an in-memory store. The chat model is a fake: no network, no key.
+ */
+import request from 'supertest';
+import { randomBytes } from 'crypto';
+import { Logger } from '@nestjs/common';
+import { TestContext, createTestApp, closeTestApp } from './helpers/test-app.helper';
+import { resetPrismaMock } from './mocks/prisma.mock';
+import { setupBaseMocks } from './fixtures/mock-setup.helper';
+import { createMockContributorUser, createMockViewerUser, authHeader } from './helpers/auth-mock.helper';
+import { createFakePrisma } from '../src/semantic-models/elements/__tests__/fake-prisma';
+import { shopModel } from '../src/semantic-models/elements/__tests__/fixtures';
+import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-document';
+import { validateAndFixModel } from '../src/semantic-models/agent/validation/structural-validator';
+import { LlmService } from '../src/llm/llm.service';
+import { AgentService } from '../src/semantic-models/agent/agent.service';
+import { SystemSettingsService } from '../src/settings/system-settings/system-settings.service';
+import { DraftsService } from '../src/semantic-models/drafts/drafts.service';
+import { SuggestionsService } from '../src/semantic-models/suggestions/suggestions.service';
+import { fakeSuggestLlm } from '../src/semantic-models/suggestions/__tests__/fake-suggest-llm';
+
+const MODEL_ID = '123e4567-e89b-12d3-a456-4266141740ee';
+/** About 150,000 tokens: over the 128,000 of gpt-4o, within the 1,047,576 of gpt-4.1. */
+const CONTEXT = `CTXSECRET fiscal year starts in July.\n${'x'.repeat(600_000)}`;
+const CONTEXT_TOKENS = Math.ceil(CONTEXT.length / 4);
+
+describe('Generation context and the model window (Integration, SMC.7)', () => {
+  let context: TestContext;
+  let store: any;
+  let traces: any[];
+  let fake: ReturnType<typeof fakeSuggestLlm>;
+  let logSpies: jest.SpyInstance[];
+  let modelName: string;
+  /** Model per phase, over `modelName`. */
+  let phaseModels: Record<string, string>;
+  let semanticSettings: Record<string, unknown>;
+  let refusal: Error | undefined;
+
+  const server = () => context.app.getHttpServer();
+  const base = `/api/semantic-models/${MODEL_ID}`;
+  const row = (kind: string, key: string) => store.elements.find((e: any) => e.kind === kind && e.key === key);
+  const audits = () => (context.prismaMock.auditEvent.create as jest.Mock).mock.calls.map((c: any[]) => c[0].data);
+  const logged = () => JSON.stringify(logSpies.flatMap((spy) => spy.mock.calls));
+
+  const ROUTES: Array<[string, string, () => [string, Record<string, unknown>]]> = [
+    ['suggestions', 'suggest', () => [`${base}/elements/${row('field', 'customers.region').id}/suggestions`, { target: 'synonyms' }]],
+    ['bulk synonyms', 'suggest', () => [`${base}/suggestions/synonyms`, {}]],
+    ['a dataset draft', 'describe', () => [`${base}/elements/draft`, { kind: 'dataset', elementId: row('dataset', 'orders').id }]],
+    ['a relationship draft', 'relationships', () => [`${base}/elements/draft`, { kind: 'relationship', dataset: 'notes' }]],
+    ['a metric draft', 'metrics', () => [`${base}/elements/draft`, { kind: 'metric', request: 'revenue per order' }]],
+    ['domain suggestions', 'domains', () => [`${base}/domains/suggest`, {}]],
+  ];
+
+  beforeAll(async () => {
+    process.env.ENCRYPTION_KEY = randomBytes(32).toString('base64');
+    context = await createTestApp({ useMockDatabase: true });
+  });
+
+  afterAll(async () => {
+    await closeTestApp(context);
+  });
+
+  beforeEach(async () => {
+    resetPrismaMock();
+    setupBaseMocks();
+    jest.restoreAllMocks();
+    context.app.get(DraftsService).limiter.reset();
+    context.app.get(SuggestionsService).limiter.reset();
+    store = createFakePrisma();
+    traces = [];
+    modelName = 'gpt-4o';
+    phaseModels = {};
+    semanticSettings = {};
+    refusal = undefined;
+    const raw = shopModel();
+    validateAndFixModel(raw);
+    const doc = checkOssieDocument(raw).document;
+    await store.semanticModel.create({
+      data: { id: MODEL_ID, name: 'shop', connectionId: 'c0a80101-0000-4000-8000-000000000001', databaseName: 'db', model: doc, modelVersion: 4, generationContext: CONTEXT },
+    });
+    for (const t of ['semanticModel', 'semanticModelSource', 'semanticModelElement', 'semanticModelRun', 'semanticModelContextPart', 'auditEvent'] as const) {
+      for (const op of ['findUnique', 'findFirst', 'findMany', 'count', 'create', 'createMany', 'update', 'updateMany', 'deleteMany', 'groupBy']) {
+        if (context.prismaMock[t]?.[op] && store[t]?.[op]) {
+          const impl = store[t][op];
+          (context.prismaMock[t][op] as jest.Mock).mockImplementation((args: any) => impl(args));
+        }
+      }
+    }
+    (context.prismaMock.dataConnection.findUnique as jest.Mock).mockResolvedValue({ dbType: 'postgresql' });
+    (context.prismaMock.llmTrace.create as jest.Mock).mockImplementation(async ({ data }: any) => {
+      const r = { id: `7a1b2c3d-0000-4000-8000-${String(traces.length + 1).padStart(12, '0')}`, ...data };
+      traces.push(r);
+      return { id: r.id };
+    });
+
+    fake = fakeSuggestLlm(() => {
+      if (refusal) throw refusal;
+      return { suggestions: [] };
+    });
+    const llm = context.app.get(LlmService) as any;
+    jest.spyOn(context.app.get(AgentService), 'resolveAgentConfig').mockResolvedValue({ provider: 'openai', agentConfig: undefined } as any);
+    jest.spyOn(llm, 'resolveSemanticModelPhaseConfig').mockImplementation(async (...args: any[]) => ({
+      config: {},
+      info: { model: phaseModels[args[2]] ?? modelName, reasoningEffort: null, temperature: 0 },
+    }));
+    jest.spyOn(llm, 'resolveProviderType').mockResolvedValue('openai');
+    jest.spyOn(llm, 'resolveModelName').mockImplementation(async () => modelName);
+    jest.spyOn(llm, 'getDefaultProvider').mockResolvedValue('openai');
+    jest.spyOn(llm, 'getChatModel').mockImplementation(async () => fake.llm);
+    jest.spyOn(context.app.get(SystemSettingsService), 'getSettings').mockImplementation(async () => ({ semanticModel: semanticSettings }) as any);
+
+    const user = await createMockContributorUser(context);
+    await request(server()).get(`${base}/elements/summary`).set(authHeader(user.accessToken)).expect(200);
+    (context.prismaMock.auditEvent.create as jest.Mock).mockClear();
+    logSpies = (['log', 'warn', 'error', 'debug', 'verbose'] as const).map((m) => jest.spyOn(Logger.prototype, m));
+  });
+
+  const post = async (url: string, body: Record<string, unknown>) => {
+    const user = await createMockContributorUser(context);
+    return request(server()).post(url).set(authHeader(user.accessToken)).send(body);
+  };
+
+  const expectRefused = (res: request.Response, details: Record<string, unknown>) => {
+    expect(res.status).toBe(422);
+    expect(res.body.code).toBe('CONTEXT_EXCEEDS_MODEL_WINDOW');
+    expect(res.body.details).toMatchObject({ contextTokens: CONTEXT_TOKENS, ...details });
+    expect(res.body.details.promptTokens).toBeGreaterThan(CONTEXT_TOKENS);
+    expect(JSON.stringify(res.body)).not.toMatch(/CTXSECRET|xxxxxxxx/);
+    expect(audits()).toHaveLength(0);
+    expect(logged()).not.toMatch(/CTXSECRET|xxxxxxxx/);
+  };
+
+  describe.each(ROUTES)('%s', (_name, phase, route) => {
+    it('422 before any call for a model whose window is too small: no trace, no audit', async () => {
+      const [url, body] = route();
+      expectRefused(await post(url, body), { phase, model: 'gpt-4o', modelWindowTokens: 128_000, refusedByProvider: false });
+      expect(fake.prompts).toHaveLength(0);
+      expect(traces).toHaveLength(0);
+    });
+
+    it('422 when the provider refuses the prompt for its size, with the refused call traced', async () => {
+      modelName = 'own-model';
+      refusal = new Error('prompt is too long: 250000 tokens > 200000 maximum');
+      const [url, body] = route();
+      expectRefused(await post(url, body), { phase, model: 'own-model', modelWindowTokens: null, refusedByProvider: true });
+      expect(fake.prompts.length).toBeGreaterThan(0);
+      // The domain suggestion keeps no trace rows, and sends a system message first
+      // (its user message is checked in context-graph.spec.ts)
+      if (phase === 'domains') {
+        expect(traces).toHaveLength(0);
+        return;
+      }
+      expect(traces.length).toBeGreaterThan(0);
+      // The whole context went first in the prompt
+      expect(fake.prompts.every((p) => p.startsWith(`## Instructions and Business Context from the user\n${CONTEXT}`))).toBe(true);
+    });
+  });
+
+  describe('POST context/measure', () => {
+    const url = '/api/semantic-models/context/measure';
+    const measure = async (body: Record<string, unknown>) => {
+      const res = await post(url, body);
+      expect(res.status).toBe(200);
+      return res.body.data;
+    };
+
+    it('401 without a token, 403 without semantic_models:read', async () => {
+      await request(server()).post(url).send({ text: 'a' }).expect(401);
+      const viewer = await createMockViewerUser(context);
+      const stored: any = await context.prismaMock.user.findUnique({ where: { id: viewer.id } } as any);
+      for (const ur of stored.userRoles) {
+        ur.role.rolePermissions = ur.role.rolePermissions.filter((rp: any) => rp.permission.name !== 'semantic_models:read');
+      }
+      await request(server()).post(url).set(authHeader(viewer.accessToken)).send({ text: 'a' }).expect(403);
+    });
+
+    it('counts the joined text and compares it with the smallest window; stores, sends and audits nothing', async () => {
+      phaseModels = { verifier: 'gpt-4.1' };
+      const data = await measure({ parts: [{ kind: 'file', title: 'a.md', text: 'CTXSECRET 🚀' }], tables: 3, columns: 30 });
+      const characters = '### File: a.md\nCTXSECRET 🚀'.length;
+      expect(data).toEqual({
+        characters,
+        tokensEstimate: Math.ceil(characters / 4),
+        estimateMethod: 'characters_per_4',
+        modelWindowTokens: 128_000,
+        share: expect.any(Number),
+        fitsOneCall: true,
+        perRunCalls: expect.any(Number),
+        perRunTokensEstimate: data.perRunCalls * Math.ceil(characters / 4),
+      });
+      expect((await measure({ text: CONTEXT })).fitsOneCall).toBe(false);
+      expect(fake.prompts).toHaveLength(0);
+      expect(traces).toHaveLength(0);
+      expect(audits()).toHaveLength(0);
+      expect(context.prismaMock.semanticModel.updateMany).not.toHaveBeenCalled();
+      expect(context.prismaMock.semanticModelContextPart.createMany).not.toHaveBeenCalled();
+      expect(logged()).not.toContain('CTXSECRET');
+    });
+
+    it('counts one call per table batch and one per other phase that is on', async () => {
+      const calls = async (body: Record<string, unknown>) => (await measure({ text: 'abcd', ...body })).perRunCalls;
+      // 3 describe + relationships, domains, metrics, verifier, repair
+      expect(await calls({ tables: 3, columns: 30 })).toBe(8);
+      // One table: no domains
+      expect(await calls({ tables: 1, columns: 90 })).toBe(3 + 4);
+      expect(await calls({ tables: 0, columns: 0 })).toBe(0);
+      expect(await calls({ tables: 3 })).toBeNull();
+      semanticSettings = { verifier: { enabled: false }, metrics: { maxPerModel: 0 }, domains: { enabled: false } };
+      expect(await calls({ tables: 3, columns: 30 })).toBe(4);
+    });
+
+    it('leaves a phase that is switched off out of the window', async () => {
+      phaseModels = { verifier: 'gpt-4o', repair: 'gpt-4o' };
+      modelName = 'gpt-4.1';
+      expect((await measure({ text: CONTEXT })).modelWindowTokens).toBe(128_000);
+      semanticSettings = { verifier: { enabled: false } };
+      expect(await measure({ text: CONTEXT })).toMatchObject({ modelWindowTokens: 1_047_576, fitsOneCall: true });
+    });
+
+    it('does not say that it fits when a window is not known', async () => {
+      modelName = 'own-model';
+      expect(await measure({ text: CONTEXT })).toMatchObject({ modelWindowTokens: null, share: null, fitsOneCall: null });
+      phaseModels = { verifier: 'gpt-4.1' };
+      expect(await measure({ text: CONTEXT })).toMatchObject({ modelWindowTokens: 1_047_576, fitsOneCall: null });
+      phaseModels = { verifier: 'gpt-4o' };
+      expect(await measure({ text: CONTEXT })).toMatchObject({ modelWindowTokens: 128_000, fitsOneCall: false });
+    });
+
+    it('an unknown provider or none configured measures the text only', async () => {
+      (context.app.get(LlmService).resolveSemanticModelPhaseConfig as jest.Mock).mockRejectedValue(new Error('Unsupported provider'));
+      expect(await measure({ text: CONTEXT, provider: 'nope', tables: 0, columns: 0 })).toMatchObject({
+        characters: CONTEXT.length,
+        modelWindowTokens: null,
+        fitsOneCall: null,
+        perRunCalls: 0,
+      });
+    });
+  });
+});

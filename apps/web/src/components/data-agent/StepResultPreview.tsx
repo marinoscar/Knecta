@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Box, Table, TableContainer, Typography } from '@mui/material';
 import type { DataAgentStreamEvent } from '../../types';
 import { getDataTableComponents } from './DataTable';
+import { livePartsOf } from './answerSources';
 
 interface StepResultPreviewProps {
   events: DataAgentStreamEvent[];
@@ -15,11 +16,12 @@ interface EarlyResult {
   truncated: boolean;
 }
 
-/** The latest `step_result` per step, in step order. */
+/** The latest `step_result` per step, in step order. What a step read for another one is no result (#649). */
 export function extractEarlyResults(events: DataAgentStreamEvent[]): EarlyResult[] {
   const byStep = new Map<number, EarlyResult>();
+  const parts = livePartsOf(events);
   for (const event of events) {
-    if (event.type !== 'step_result' || typeof event.stepId !== 'number') continue;
+    if (event.type !== 'step_result' || typeof event.stepId !== 'number' || parts.has(event.stepId)) continue;
     const rows = event.rows ?? [];
     byStep.set(event.stepId, {
       stepId: event.stepId,

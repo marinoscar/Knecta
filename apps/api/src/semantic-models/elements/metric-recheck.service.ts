@@ -5,12 +5,14 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
-import { checkMetric, createValidatedMetricDryRunner } from '../agent/metrics/metric-checks';
+import { checkMetric } from '../agent/metrics/metric-checks';
 import { announceModelChange } from '../semantic-model-events';
 import { ElementProposal, extractElements, replaceElementFragment, splitChildKey } from './element-document';
-import { fragmentAfterMetricCheck, metricCheckContext, metricProposalFromFragment, otherFormulas, rowAfterMetricCheck } from './metric-recheck';
+import { metricSource } from './metric-source';
+import { fragmentAfterMetricCheck, metricProposalFromFragment, otherFormulas, rowAfterMetricCheck } from './metric-recheck';
 import { recheckedElement } from './recheck-response';
 import { requireModelVersion, throwStaleModelVersion } from './semantic-model-elements.service';
+import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../sources/source-rows';
 
 type Obj = Record<string, any>;
 
@@ -20,7 +22,9 @@ type Obj = Record<string, any>;
  * Runs the checks of generation (`checkMetric`) on the metric as it is stored
  * now (in the document, or the fragment of a rejected proposal): the portable
  * form, the static checks and the dry run, which goes only through
- * `createValidatedMetricDryRunner` (`runValidatedQuery`, read-only).
+ * `createValidatedMetricDryRunner` (`runValidatedQuery`, read-only), on the
+ * connection of the datasets the formula uses. A formula over two connections
+ * is not run (`not_checked`, #644).
  *
  * It records the check status, reason code and evidence, and stores the
  * portable formula when that is what passed. It never moves the metric in or
@@ -49,7 +53,7 @@ export class MetricRecheckService {
     const version = requireModelVersion(expectedVersion);
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
-      select: { id: true, model: true, modelVersion: true, connectionId: true, databaseName: true },
+      select: { id: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
     const row = await this.prisma.semanticModelElement.findFirst({ where: { id: elementId, semanticModelId, kind: 'metric' } });
@@ -64,18 +68,18 @@ export class MetricRecheckService {
       throw new ConflictException({ code: 'ELEMENT_NOT_FOUND_IN_MODEL', message: 'The metric is not in the model document' });
     }
 
-    const connection = await this.prisma.dataConnection.findUnique({ where: { id: model.connectionId }, select: { dbType: true } });
-    const databaseType = connection?.dbType ?? null;
     const { dryRun } = resolveSemanticModelSettings((await this.systemSettings.getSettings())?.semanticModel).metrics;
     const { dataset: owner, name } = splitChildKey('metric', row.key);
     const dataset = owner || undefined;
+    const source = metricSource(this.discovery, model.model, { name, fragment, dataset }, sourcesToRead(model));
+    const { databaseType } = source;
     const started = Date.now();
     const outcome = await checkMetric(
       metricProposalFromFragment(name, fragment, databaseType),
-      metricCheckContext(model.model, dataset),
+      source.context,
       {
         dryRunEnabled: dryRun.enabled,
-        dryRun: createValidatedMetricDryRunner(this.discovery, model.connectionId, model.databaseName),
+        dryRun: source.dryRun,
         // #620: a person may want a plain aggregate as a metric; only a generated one fails for it
         plainAggregate: row.origin === 'user' || row.editedByUser ? 'warn' : 'fail',
       },

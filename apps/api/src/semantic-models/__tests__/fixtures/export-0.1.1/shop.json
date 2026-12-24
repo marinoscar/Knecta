@@ -1,0 +1,307 @@
+{
+  "version": "0.1.1",
+  "semantic_model": [
+    {
+      "name": "shop",
+      "description": "Shop",
+      "ai_context": {
+        "synonyms": [],
+        "instructions": ""
+      },
+      "datasets": [
+        {
+          "name": "customers",
+          "source": "db.public.customers",
+          "primary_key": [
+            "customer_id"
+          ],
+          "ai_context": {
+            "synonyms": []
+          },
+          "fields": [
+            {
+              "name": "customer_id",
+              "expression": {
+                "dialects": [
+                  {
+                    "dialect": "ANSI_SQL",
+                    "expression": "customer_id"
+                  }
+                ]
+              },
+              "label": "customer_id",
+              "ai_context": {
+                "synonyms": []
+              },
+              "custom_extensions": [
+                {
+                  "vendor_name": "COMMON",
+                  "data": "{\"knecta\":{\"data_type\":\"text\"}}"
+                }
+              ]
+            },
+            {
+              "name": "name",
+              "expression": {
+                "dialects": [
+                  {
+                    "dialect": "ANSI_SQL",
+                    "expression": "name"
+                  }
+                ]
+              },
+              "label": "name",
+              "ai_context": {
+                "synonyms": []
+              },
+              "custom_extensions": [
+                {
+                  "vendor_name": "COMMON",
+                  "data": "{\"knecta\":{\"data_type\":\"text\"}}"
+                }
+              ]
+            },
+            {
+              "name": "region",
+              "expression": {
+                "dialects": [
+                  {
+                    "dialect": "ANSI_SQL",
+                    "expression": "region"
+                  }
+                ]
+              },
+              "label": "region",
+              "ai_context": {
+                "synonyms": []
+              },
+              "custom_extensions": [
+                {
+                  "vendor_name": "COMMON",
+                  "data": "{\"knecta\":{\"data_type\":\"text\"}}"
+                }
+              ]
+            }
+          ],
+          "custom_extensions": [
+            {
+              "vendor_name": "COMMON",
+              "data": "{\"knecta\":{\"label\":\"Customers\"}}"
+            }
+          ]
+        },
+        {
+          "name": "orders",
+          "source": "db.public.orders",
+          "primary_key": [
+            "order_id"
+          ],
+          "ai_context": {
+            "synonyms": []
+          },
+          "fields": [
+            {
+              "name": "order_id",
+              "expression": {
+                "dialects": [
+                  {
+                    "dialect": "ANSI_SQL",
+                    "expression": "order_id"
+                  }
+                ]
+              },
+              "label": "order_id",
+              "ai_context": {
+                "synonyms": []
+              },
+              "custom_extensions": [
+                {
+                  "vendor_name": "COMMON",
+                  "data": "{\"knecta\":{\"data_type\":\"text\"}}"
+                }
+              ]
+            },
+            {
+              "name": "customer_id",
+              "expression": {
+                "dialects": [
+                  {
+                    "dialect": "ANSI_SQL",
+                    "expression": "customer_id"
+                  }
+                ]
+              },
+              "label": "customer_id",
+              "ai_context": {
+                "synonyms": []
+              },
+              "custom_extensions": [
+                {
+                  "vendor_name": "COMMON",
+                  "data": "{\"knecta\":{\"data_type\":\"text\"}}"
+                }
+              ]
+            },
+            {
+              "name": "amount",
+              "expression": {
+                "dialects": [
+                  {
+                    "dialect": "ANSI_SQL",
+                    "expression": "amount"
+                  }
+                ]
+              },
+              "label": "amount",
+              "ai_context": {
+                "synonyms": []
+              },
+              "custom_extensions": [
+                {
+                  "vendor_name": "COMMON",
+                  "data": "{\"knecta\":{\"data_type\":\"text\"}}"
+                }
+              ]
+            },
+            {
+              "name": "order_date",
+              "expression": {
+                "dialects": [
+                  {
+                    "dialect": "ANSI_SQL",
+                    "expression": "order_date"
+                  }
+                ]
+              },
+              "label": "order_date",
+              "ai_context": {
+                "synonyms": []
+              },
+              "dimension": {
+                "is_time": true
+              },
+              "custom_extensions": [
+                {
+                  "vendor_name": "COMMON",
+                  "data": "{\"knecta\":{\"data_type\":\"text\"}}"
+                }
+              ]
+            }
+          ],
+          "custom_extensions": [
+            {
+              "vendor_name": "COMMON",
+              "data": "{\"knecta\":{\"label\":\"Orders\"}}"
+            }
+          ]
+        },
+        {
+          "name": "notes",
+          "source": "db.public.notes",
+          "ai_context": {
+            "synonyms": []
+          },
+          "fields": [
+            {
+              "name": "note_id",
+              "expression": {
+                "dialects": [
+                  {
+                    "dialect": "ANSI_SQL",
+                    "expression": "note_id"
+                  }
+                ]
+              },
+              "label": "note_id",
+              "ai_context": {
+                "synonyms": []
+              },
+              "custom_extensions": [
+                {
+                  "vendor_name": "COMMON",
+                  "data": "{\"knecta\":{\"data_type\":\"text\"}}"
+                }
+              ]
+            },
+            {
+              "name": "body",
+              "expression": {
+                "dialects": [
+                  {
+                    "dialect": "ANSI_SQL",
+                    "expression": "body"
+                  }
+                ]
+              },
+              "label": "body",
+              "ai_context": {
+                "synonyms": []
+              },
+              "custom_extensions": [
+                {
+                  "vendor_name": "COMMON",
+                  "data": "{\"knecta\":{\"data_type\":\"text\"}}"
+                }
+              ]
+            }
+          ],
+          "custom_extensions": [
+            {
+              "vendor_name": "COMMON",
+              "data": "{\"knecta\":{\"label\":\"Notes\"}}"
+            }
+          ]
+        }
+      ],
+      "relationships": [
+        {
+          "name": "orders_to_customers",
+          "from": "orders",
+          "to": "customers",
+          "from_columns": [
+            "customer_id"
+          ],
+          "to_columns": [
+            "customer_id"
+          ]
+        }
+      ],
+      "metrics": [
+        {
+          "name": "total_revenue",
+          "expression": {
+            "dialects": [
+              {
+                "dialect": "ANSI_SQL",
+                "expression": "SUM(orders.amount)"
+              }
+            ]
+          },
+          "description": "Revenue\nSecond line"
+        },
+        {
+          "name": "order_count",
+          "expression": {
+            "dialects": [
+              {
+                "dialect": "ANSI_SQL",
+                "expression": "COUNT(DISTINCT orders.order_id)"
+              }
+            ]
+          }
+        },
+        {
+          "name": "customer_count",
+          "expression": {
+            "dialects": [
+              {
+                "dialect": "ANSI_SQL",
+                "expression": "COUNT(DISTINCT customers.customer_id)"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

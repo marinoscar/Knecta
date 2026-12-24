@@ -1,6 +1,6 @@
 # Review a semantic model: synonyms, descriptions and context
 
-This guide is for the person who reviews a semantic model. It covers four things: AI suggestions for one dataset or field, synonyms for many fields at once, the model's generation context, and **Accept all**.
+This guide is for the person who reviews a semantic model. It covers six things: AI suggestions for one dataset or field, synonyms for many fields at once, the model's generation context, relationships between connections, models over several connections (datasets, schema changes and importing), and **Accept all**.
 
 To add or edit a dataset, relationship or metric yourself, see [Add and edit a semantic model by hand](SEMANTIC-MODEL-AUTHORING.md).
 
@@ -75,11 +75,35 @@ You can ask for bulk suggestions 5 times a minute.
 
 The generation context is text about your business that the AI reads when it works on this model: what the data is, who uses it, what words mean, how columns are named, what to ignore.
 
-It is used by generation runs, regeneration runs and suggestions. **It is never sent to the Data Agent.** Synonyms and descriptions that you save are part of the model, and the Data Agent does use those.
+Every AI step of generation runs, regeneration runs, suggestions and drafts reads all of it. **It is never sent to the Data Agent.** Synonyms and descriptions that you save are part of the model, and the Data Agent does use those.
 
 ### Write it when you create the model
 
-The last step of the new model wizard has **Generation context (optional)**, up to 2,000 characters. Knecta saves it as the model's context.
+The second step of the new model wizard is **Name and context**.
+
+Give the model a name that no other model has. Capital letters and spaces at the start or end do not make a name different. If the name is taken, the wizard says so and you choose another one. A short description is optional.
+
+Then write the **Generation context** (optional). Knecta saves it as the model's context.
+
+<img src="../ux/screenshots/web-semantic-model-wizard-context-desktop-dark.png" alt="Name and context step with the model name, the context editor, the added files and the size of the context" width="100%">
+
+### Write, add files and check the size
+
+The editor is the same in the wizard and in the **Context** dialog.
+
+- **Write** is for typing plain text or Markdown. **Preview** shows it formatted.
+- **Insert outline** adds four headings to fill in: Business, How the connections relate, Rules and Ignore.
+- **Add text file** adds one or several files: `.txt`, `.md`, `.csv`, `.yaml`, `.yml` or `.json`. Each is listed with its word count and can be removed. Other kinds of file, such as Word, PDF or Excel, are not accepted, nor is an empty file or one that is not UTF-8 text.
+
+There is no length limit, and Knecta never cuts the text. Below the editor, Knecta shows about how large the context is and how much of what the AI model can read at once it takes. A very large text costs more on every AI call.
+
+If it is larger than the model can read, a red message gives the numbers:
+
+- In the wizard you cannot go on until you shorten the text or remove a file.
+- In the **Context** dialog you can still save it, but AI runs and suggestions are refused until it is shorter.
+- A request that uses it is refused.
+
+For some models Knecta does not know the limit. It then says so and blocks nothing; a run that does not fit fails and tells you.
 
 ### Read and edit it
 
@@ -87,7 +111,9 @@ Press **Context** in the model header.
 
 <img src="../ux/screenshots/web-semantic-model-context-desktop-dark.png" alt="Generation context dialog showing the saved text, who saved and edited it, and a character count" width="100%">
 
-The dialog shows the text, who saved it, who last edited it and when. **Edit** lets you change it, up to 8,000 characters. If someone else changed the model in the meantime, press **Reload** and try again.
+The dialog shows the text, who saved it, who last edited it and when. **Edit** lets you change it. If someone else changed the model in the meantime, press **Reload** and try again.
+
+**Edit** shows the files of the context as files, so you can add and remove them. **Save** keeps the text and the files.
 
 ### Change it for one request only
 
@@ -98,7 +124,9 @@ The suggestion panel, the bulk dialog and the **Regenerate** dialog each have th
 | **Use for this request only** | This request reads your text. The model's saved context does not change. |
 | **Save as the model's context** | Your text replaces the saved context for everyone. It is recorded as edited by you. |
 
-An empty text means no context for that request. A copper dot on the button shows that you changed the context. **Reset to the saved context** brings the saved text back into the editor.
+With **Use for this request only**, added files are read as part of one text. In the **Regenerate** dialog, **Save as the model's context** is not offered when the context has files or several parts; change it with the **Context** button of the model instead.
+
+An empty text with no files means no context for that request. A copper dot on the button shows that you changed the context. **Reset to the saved context** brings the saved text back into the editor.
 
 <img src="../ux/screenshots/web-semantic-model-context-edit-desktop-dark.png" alt="Context dialog in edit mode with the choice between using the text for this request only and saving it as the model's context" width="100%">
 
@@ -107,6 +135,65 @@ An empty text means no context for that request. A copper dot on the button show
 The **Regenerate** dialog names the context the run will read, for example who saved or edited the model's context, or **Your context for this request**. If you choose to save it, it is saved when the run starts. **Instructions for this run** are separate and are used once.
 
 <img src="../ux/screenshots/web-semantic-model-regenerate-context-desktop-dark.png" alt="Regenerate dialog with a line naming the context the run reads and a Context button" width="100%">
+
+## Relationships between connections
+
+A model can use tables from more than one connection, for example customers from your sales system and invoices from your accounting system. No database holds both, so nothing says how they are linked. Knecta looks for keys that may be the same, then compares a sample of their values. It stores counts, never the values. Building and asking questions of such a model is covered in [semantic models across several connections](SEMANTIC-MODELS-ACROSS-CONNECTIONS.md).
+
+In the **Relationships** tab, such a relationship can end up like this:
+
+- **Proven:** the values match well enough. You still decide whether to accept it.
+- **Not proven:** Knecta could not tell. This does not mean the link is wrong. It is in the model and waits for your review.
+- **Failed:** the values do not match. It is left out of the model.
+
+The most common reason for **Not proven** is numbering. If both systems number their records 1, 2, 3 and so on, customer 57 in one "matches" record 57 in the other, even when they have nothing to do with each other. The same column name in both is not enough. Only you can say whether they are the same key.
+
+### Help Knecta
+
+Write it in the [generation context](#generation-context), in plain words, and name the tables or columns on both sides.
+
+- Same key: "The column client_code in invoices is the same as customer_number in customers."
+- Not the same key: "The id in tickets and the id in orders are unrelated."
+
+Then press **Regenerate** for those datasets. **Run the proof again** does not read the context, so on its own it gives the same answer.
+
+A regeneration keeps what you already accepted or edited, and what you rejected stays rejected. If you already know a **Not proven** relationship is right, you can simply accept it.
+
+Some values look different in the two systems, such as `00042` and `42`. Knecta does not remove leading zeros to make them match. Make the values the same in one of the sources, then regenerate.
+
+## Models over several connections
+
+On the **Datasets** tab, each dataset shows the connection it is on, in the list and on its card. **Not known** means Knecta cannot tell which of the model's connections it is.
+
+<img src="../ux/screenshots/web-semantic-model-dataset-connection-desktop-dark.png" alt="Datasets tab of a model over two connections, with the connection under each dataset name and on the dataset card" width="100%">
+
+When you retry a failed table or add a new one, Knecta names the connection with the table and reads it there.
+
+### Schema changes
+
+**Schema changes** shows one group for each connection. Read the message at the top of each group:
+
+- **No changes found** means all of that connection was read.
+- **Only part of this connection was checked** means there may be more changes.
+- **This connection could not be checked** means nothing is known about it. It does not mean nothing changed. Check the connection and try again.
+
+Datasets whose connection Knecta cannot tell are listed under **Connection not known**.
+
+<img src="../ux/screenshots/web-semantic-model-drift-connections-desktop-dark.png" alt="Schema changes dialog with one group for each connection, each with its own result" width="100%">
+
+A link from the Ontology Doctor that adds new tables says which connection they are on. If Knecta cannot tell the connection or the database, it opens **Schema changes** on the model page. Choose the tables there.
+
+### Import a file
+
+Knecta matches each dataset of the file to one of the model's connections, mostly by its database name. When the file names a database the model does not have, the dry run asks **Which connection is each source?** Choose a connection for each and press **Dry run** again. The names in the file stay as they are.
+
+<img src="../ux/screenshots/web-semantic-model-import-connections-desktop-dark.png" alt="Import dialog asking which connection of the model each source of the document is" width="100%">
+
+A dataset whose source names no database cannot be placed in the dialog. Write its source as `database.schema.table` in the file and import it again.
+
+The preview then shows how many datasets go to each connection, and which tables were not found, by connection.
+
+<img src="../ux/screenshots/web-semantic-model-import-connections-checked-desktop-dark.png" alt="Dry run preview with the datasets per connection and the source check grouped by connection" width="100%">
 
 ## Accept all
 

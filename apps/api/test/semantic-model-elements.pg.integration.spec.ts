@@ -54,11 +54,16 @@ describeIfDb('Semantic model elements on PostgreSQL (integration)', () => {
     const checked = checkOssieDocument(raw);
     expect(checked.schema.valid).toBe(true);
     const model = checked.document as any;
-    await prisma.semanticModel.create({ data: { id: modelId, name: 'smq5', connectionId, databaseName: 'db', model } });
+    await prisma.semanticModel.create({ data: { id: modelId, name: 'smq5', connectionId, databaseName: 'db', sources: { create: { key: 'main', connectionId, databaseName: 'db', position: 0 } }, model } });
   });
 
   afterAll(async () => {
-    if (connectionId) await prisma.dataConnection.delete({ where: { id: connectionId } }).catch(() => undefined);
+    if (connectionId) {
+      // The connection FKs are ON DELETE RESTRICT: models and runs go first
+      await prisma.semanticModelRun.deleteMany({ where: { connectionId } }).catch(() => undefined);
+      await prisma.semanticModel.deleteMany({ where: { connectionId } }).catch(() => undefined);
+      await prisma.dataConnection.delete({ where: { id: connectionId } }).catch(() => undefined);
+    }
     if (userId) await prisma.user.delete({ where: { id: userId } }).catch(() => undefined);
     await prisma?.$disconnect();
   });
@@ -169,8 +174,8 @@ describeIfDb('Semantic model elements on PostgreSQL (integration)', () => {
     }
     validateAndFixModel(raw);
     const model = checkOssieDocument(raw).document as any;
-    // Removed with the connection (cascade) in afterAll
-    await prisma.semanticModel.create({ data: { id: bigId, name: 'i533', connectionId, databaseName: 'db', model } });
+    // Removed by connectionId in afterAll
+    await prisma.semanticModel.create({ data: { id: bigId, name: 'i533', connectionId, databaseName: 'db', sources: { create: { key: 'main', connectionId, databaseName: 'db', position: 0 } }, model } });
     await service.summary(bigId);
     const where = { semanticModelId: bigId, kind: { in: ['dataset' as const, 'field' as const] } };
     const total = await prisma.semanticModelElement.count({ where });

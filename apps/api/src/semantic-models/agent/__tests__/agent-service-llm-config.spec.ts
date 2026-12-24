@@ -21,7 +21,7 @@ describe('AgentService LLM settings (SMQ.3)', () => {
   let service: AgentService;
   const prisma = {
     llmTrace: { create: jest.fn().mockResolvedValue({ id: 't' }) },
-    dataConnection: { findUnique: jest.fn().mockResolvedValue({ dbType: 'snowflake' }) },
+    dataConnection: { findMany: jest.fn().mockResolvedValue([{ id: 'conn', name: 'Shop', dbType: 'snowflake' }]) },
   };
 
   beforeEach(() => {
@@ -46,8 +46,9 @@ describe('AgentService LLM settings (SMQ.3)', () => {
     );
   });
 
+  const SELECTION = [{ connectionId: 'conn', database: 'db', schema: 'public', table: 'a' }];
   const create = () =>
-    service.createAgentGraph('conn', 'user', 'db', ['public'], ['public.a'], 'run-1', {} as any, () => undefined);
+    service.createAgentGraph(SELECTION, 'user', 'run-1', {} as any, () => undefined);
   const modelsPassed = () => (buildAgentGraph as jest.Mock).mock.calls[0][0];
   const modelName = (m: any) => m.model ?? m.modelName;
 
@@ -87,6 +88,20 @@ describe('AgentService LLM settings (SMQ.3)', () => {
     expect(info.describe).toMatchObject({ model: 'gpt-5.5', reasoningEffort: 'medium' });
     expect(info.relationships).toMatchObject({ model: 'gpt-5.2', reasoningEffort: 'high' });
     expect(info.verifier).toMatchObject({ model: 'gpt-5.5', reasoningEffort: 'low' });
+  });
+
+  it('SMC.7: a context too large for the model of a phase fails before the graph is built', async () => {
+    settings.agentConfigs = { semanticModel: { openai: { phases: { verifier: { model: 'gpt-4o' } } } } };
+    // 600,000 characters are about 150,000 tokens: within 400,000 (gpt-5.2), over 128,000 (gpt-4o)
+    const context = 'x'.repeat(600_000);
+    const run = service.createAgentGraph(
+      SELECTION, 'user', 'run-1', {} as any, () => undefined, undefined, undefined, context,
+    );
+    await expect(run).rejects.toMatchObject({
+      code: 'CONTEXT_EXCEEDS_MODEL_WINDOW',
+      details: { phase: 'verifier', model: 'gpt-4o', contextTokens: 150_000, modelWindowTokens: 128_000, refusedByProvider: false },
+    });
+    expect(buildAgentGraph).not.toHaveBeenCalled();
   });
 
   it('ignores the Data Agent settings', async () => {

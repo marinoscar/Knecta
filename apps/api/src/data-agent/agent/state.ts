@@ -18,6 +18,7 @@ import {
 import type { GroundedRequirements } from './utils/question-requirements';
 import type { SemanticContext } from './prompts/metrics.prompt';
 import type { ContextPack } from '../../ontologies/grounding/grounding.types';
+import type { AnswerSources } from '../../ontologies/sources/answer-sources';
 import type { ExecutedQuery } from './executed-queries/types';
 import type { TurnSummary } from './conversation/turn-summary';
 
@@ -31,6 +32,17 @@ export const DataAgentState = Annotation.Root({
   connectionId: Annotation<string>,
   databaseName: Annotation<string>,
   databaseType: Annotation<string>,
+  // ─── The connections of the model when it has several (#649); null with one. Until the answer is
+  // routed to one, connectionId and databaseName are empty, so nothing can run on a wrong one ───
+  sources: Annotation<AnswerSources | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+  /** Datasets of the earlier results the answer builds on (Deep research, #649); set only with several connections. */
+  carriedDatasets: Annotation<string[]>({
+    reducer: (_, next) => next,
+    default: () => [],
+  }),
   conversationContext: Annotation<string>({
     reducer: (_, next) => next,
     default: () => '',

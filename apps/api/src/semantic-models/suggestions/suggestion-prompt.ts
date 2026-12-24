@@ -2,7 +2,7 @@
  * SMS.2 (#461): prompts of the suggestion calls. The facts come from code
  * (`suggestion-input.ts`): names, labels, types, descriptions, synonyms,
  * stored profile counts, at most `maxSampleValues` sample values, the names
- * of neighbouring fields, and the generation context. The prompt is stored in
+ * of neighbouring fields, and the generation context (first, whole). The prompt is stored in
  * the call's LLM trace and never logged.
  *
  * Grounded mode keeps the describe phase's rule: a suggestion must be
@@ -10,6 +10,7 @@
  * also asks for plausible business terms, tagged `creative`, and the reason
  * says that they are not shown by the evidence.
  */
+import { contextBlock } from '../context/context-block';
 import type { DatasetFacts, FieldFacts, MetricFacts, RelationshipFacts, SuggestionMode, SuggestionTarget } from './suggestion-types';
 
 function pct(share: number | null | undefined): string | undefined {
@@ -53,10 +54,6 @@ function datasetBlock(d: DatasetFacts): string {
     .join('\n');
 }
 
-function contextBlock(context: string | null): string {
-  return context ? `\n## Context from the user (about this model and its business)\n${context}\n` : '';
-}
-
 function modeRules(mode: SuggestionMode, what: 'synonyms' | 'descriptions', count: number): string {
   const grounded =
     what === 'synonyms'
@@ -97,13 +94,13 @@ export function buildElementSuggestionPrompt(p: ElementPromptParams): string {
       ? `Existing synonyms (do not repeat them): ${p.dataset.synonyms.length > 0 ? p.dataset.synonyms.join(', ') : '(none)'}`
       : `Current description (give different alternatives): ${p.dataset.description ?? '(none)'}`;
 
-  return `You suggest ${what} for ${subject} of a semantic model. A reviewer chooses which to keep; nothing is saved without them.
+  return `${contextBlock(p.context)}You suggest ${what} for ${subject} of a semantic model. A reviewer chooses which to keep; nothing is saved without them.
 
 ## Dataset
 ${datasetBlock(p.dataset)}
 ${forField ? `\n## Field (JSON)\n"distinct" and "empty" are measured on a sample. "values" are frequent values, cut to 25 characters.\n${fieldLine(p.field!)}\n\nOther fields of the dataset: ${p.neighbours.length > 0 ? p.neighbours.join(', ') : '(none)'}\n` : ''}
 ${existing}
-${contextBlock(p.context)}
+
 ## Rules
 ${modeRules(p.mode, what, p.count)}
 ${p.target === 'synonyms' ? `- Never give the raw name itself, a synonym already listed, or a term that means one of the other fields.` : `- Each alternative is one or two plain sentences, at most 300 characters, and differs from the others.`}
@@ -130,7 +127,7 @@ export function buildRelationshipSuggestionPrompt(p: JoinOrMetricPromptParams & 
   const r = p.relationship;
   const end = (side: string, e: RelationshipFacts['from']) => `${side}: ${e.name}${e.label ? ` (${e.label})` : ''}${e.description ? ` - ${e.description}` : ''}`;
   const type = (t?: string) => (t ? ` (${t})` : '');
-  return `You suggest descriptions for the relationship "${r.name}" of a semantic model. A reviewer chooses which to keep; nothing is saved without them.
+  return `${contextBlock(p.context)}You suggest descriptions for the relationship "${r.name}" of a semantic model. A reviewer chooses which to keep; nothing is saved without them.
 
 ## Relationship
 ${end('From', r.from)}
@@ -138,7 +135,7 @@ ${end('To', r.to)}
 Joined on: ${r.columns.map((c) => `${r.from.name}.${c.from}${type(c.fromType)} = ${r.to.name}.${c.to}${type(c.toType)}`).join(' and ')}
 ${r.cardinality ? `Cardinality: ${r.cardinality}\n` : ''}
 Current description (give different alternatives): ${r.description ?? '(none)'}
-${contextBlock(p.context)}
+
 ## Rules
 ${modeRules(p.mode, 'descriptions', p.count)}
 - Say in business words how a row of ${r.from.name} relates to a row of ${r.to.name} (for example "Each return belongs to one order."), and when to use the join if the evidence shows it.
@@ -152,7 +149,7 @@ ${SUGGESTION_OUTPUT}`;
 export function buildMetricSuggestionPrompt(p: JoinOrMetricPromptParams & { metric: MetricFacts }): string {
   const m = p.metric;
   const what = p.target === 'synonyms' ? 'synonyms' : 'descriptions';
-  return `You suggest ${what} for the metric "${m.name}" of a semantic model. A reviewer chooses which to keep; nothing is saved without them.
+  return `${contextBlock(p.context)}You suggest ${what} for the metric "${m.name}" of a semantic model. A reviewer chooses which to keep; nothing is saved without them.
 
 ## Metric
 Name: ${m.name}
@@ -163,7 +160,7 @@ ${
     ? `Existing synonyms (do not repeat them): ${m.synonyms.length > 0 ? m.synonyms.join(', ') : '(none)'}`
     : `Current description (give different alternatives): ${m.description ?? '(none)'}`
 }
-${contextBlock(p.context)}
+
 ## Rules
 ${modeRules(p.mode, what, p.count)}
 ${
@@ -187,7 +184,7 @@ export interface BulkSynonymPromptParams {
 
 /** Prompt of one bulk synonym call over several fields of one dataset (SMS.4). Pure. */
 export function buildBulkSynonymPrompt(p: BulkSynonymPromptParams): string {
-  return `You suggest synonyms for several fields of the dataset "${p.dataset.name}" of a semantic model. A reviewer chooses which to keep; nothing is saved without them.
+  return `${contextBlock(p.context)}You suggest synonyms for several fields of the dataset "${p.dataset.name}" of a semantic model. A reviewer chooses which to keep; nothing is saved without them.
 
 ## Dataset
 ${datasetBlock(p.dataset)}
@@ -195,7 +192,7 @@ ${datasetBlock(p.dataset)}
 ## Fields to suggest for (one JSON object per line)
 "distinct" and "empty" are measured on a sample. "values" are frequent values, cut to 25 characters. "synonyms" are the existing ones: do not repeat them.
 ${p.fields.map(fieldLine).join('\n')}
-${contextBlock(p.context)}
+
 ## Rules
 ${modeRules(p.mode, 'synonyms', p.count)}
 - The count is per field.

@@ -5,6 +5,8 @@ import type { DataChatMessage } from '../../types';
 import { StatusChip } from '../../ui';
 import { verificationMessageDisplay } from './verificationStatus';
 import { verifiedQueryLabelOf } from './verifiedQuery';
+import { connectionsRead } from './answerSources';
+import { ConnectionsChip } from './ConnectionsChip';
 
 interface AnswerStatusRowProps {
   message: DataChatMessage;
@@ -46,6 +48,7 @@ export function AnswerStatusRow({ message, onViewSql, onMarkVerified, actions }:
       {datasetCount > 0 && (
         <Chip size="small" variant="outlined" label={`${datasetCount} ${datasetCount === 1 ? 'dataset' : 'datasets'}`} />
       )}
+      <ConnectionsChip sourceKeys={connectionsRead(metadata)} />
       {verified && (
         <Tooltip title={`Follows the verified query “${verified.question}”`}>
           <span>

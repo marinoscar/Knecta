@@ -47,7 +47,7 @@ export interface OntologyCheckInput {
   index: DependencyIndex;
 }
 
-const FAILED_READS: ReadonlySet<string> = new Set<ValueSkipReason>(['stats_failed', 'values_failed']);
+const FAILED_READS: ReadonlySet<string> = new Set<ValueSkipReason>(['stats_failed', 'values_failed', 'source_unavailable', 'source_unresolved']);
 
 export function runOntologyChecks(input: OntologyCheckInput): DoctorCheckResult {
   const { ontology, model, conceptMappings, projectionStale, valueIndexStats, index } = input;
