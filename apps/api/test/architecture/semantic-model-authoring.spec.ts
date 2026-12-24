@@ -29,9 +29,13 @@ const QUERY_CHECK = /dataset-query-check(\.service)?['"]|\bDatasetQueryCheckServ
 const QUERY_CHECK_USERS = [
   'semantic-models/dataset-queries/dataset-query-check.service.ts',
   'semantic-models/dataset-queries/dataset-query-test.service.ts',
+  // #673: the result columns of a query dataset, remembered per model version, for "Add from columns", remap and checks
+  'semantic-models/elements/dataset-columns.service.ts',
   'semantic-models/elements/element-authoring.controller.ts',
   'semantic-models/elements/element-authoring.service.ts',
   'semantic-models/elements/element-check.service.ts',
+  // #673: the route of those columns counts a zero-row run against the limit of the query test
+  'semantic-models/elements/field-remap.controller.ts',
   'semantic-models/elements/field-remap.service.ts',
   'semantic-models/semantic-models.module.ts',
 ];

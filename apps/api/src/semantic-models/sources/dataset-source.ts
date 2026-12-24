@@ -329,6 +329,20 @@ export function setDatasetQuery(dataset: object, sql: string, keys: readonly str
   setQuerySources(dataset, keys);
 }
 
+/**
+ * Gives a dataset the query of a stored query dataset, exactly (mutates it):
+ * the same `source` text, the same `source_keys` and the same primary key. A
+ * regeneration describes the fields of a query dataset and never rewrites its
+ * query (#673), so what a run built is pinned to what is stored. Nothing is
+ * written when `stored` is not a query dataset.
+ */
+export function keepDatasetQuery(dataset: object, stored: unknown): void {
+  if (!isObj(stored) || !isQueryDataset(stored)) return;
+  setDatasetQuery(dataset, stored.source as string, statedSourceKeys(stored));
+  if (Array.isArray(stored.primary_key)) (dataset as Obj).primary_key = [...stored.primary_key];
+  else delete (dataset as Obj).primary_key;
+}
+
 // ─── Comparing tables ────────────────────────────────────────────────────────
 
 /** Source key, database, schema and table in lower case, as one text. */
@@ -436,16 +450,19 @@ export class TableKeys {
 
 /**
  * Finds what belongs to a dataset (its profile) among items that name their
- * table. An item that cannot be told apart belongs to none.
+ * table. An item that cannot be told apart belongs to none. A query dataset
+ * has no table: its item names the dataset (`queryDataset`, #673).
  */
-export function byDataset<T extends SourceScope & { table: string }>(
+export function byDataset<T extends SourceScope & { table: string; queryDataset?: string }>(
   datasets: Iterable<unknown>,
   items: readonly T[],
   keys = new TableKeys(datasets),
 ): (dataset: unknown) => T | undefined {
   const byKey = new Map(items.map((item) => [keys.ofName(item.table, item), item]));
   byKey.delete('');
-  return (dataset) => byKey.get(keys.ofDataset(dataset));
+  const byName = new Map(items.filter((item) => item.queryDataset).map((item) => [item.queryDataset as string, item]));
+  return (dataset) =>
+    byName.size > 0 && isQueryDataset(dataset) ? byName.get(String((dataset as Obj).name)) : byKey.get(keys.ofDataset(dataset));
 }
 
 /**

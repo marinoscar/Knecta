@@ -9,7 +9,7 @@ import type { RequestUser } from '../../auth/interfaces/authenticated-user.inter
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SemanticModelsService } from '../semantic-models.service';
-import { setSourceKey, sourceOfDataset, statedSourceKey } from './dataset-source';
+import { isQueryDataset, setSourceKey, sourceOfDataset, statedSourceKey, type SourceRef } from './dataset-source';
 import { normalizeSelection } from './run-selection';
 import { RunSource, runScope, severalSources, withSourceKeys } from './run-sources';
 
@@ -42,6 +42,23 @@ export function sourceRequired(dataset: string): UnprocessableEntityException {
     code: 'SOURCE_REQUIRED',
     message: `The model does not tell which of its connections the dataset ${dataset} belongs to`,
     details: { dataset },
+  });
+}
+
+/**
+ * #673: a dataset whose source is a query takes no `datasetSource`. A query
+ * says which source it reads by `source_keys`, and its rules were checked
+ * against the sources the model has: placing it in another one, or in a new
+ * one, would store a query nobody checked there. 422
+ * `QUERY_DATASET_SOURCE_NOT_ALLOWED`, before anything is read or written.
+ */
+export function assertNoSourceChoiceForQuery(dataset: unknown, choice: unknown, sources: readonly SourceRef[] = []): void {
+  if (choice === undefined || choice === null || !isQueryDataset(dataset, sources)) return;
+  throw new UnprocessableEntityException({
+    code: 'QUERY_DATASET_SOURCE_NOT_ALLOWED',
+    message:
+      'A dataset from a query reads the source its query names (`source_keys`); `datasetSource` applies to the table of a dataset. Add the source to the model first',
+    details: { pointer: '/datasetSource' },
   });
 }
 
