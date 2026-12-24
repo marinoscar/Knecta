@@ -46,6 +46,21 @@ describe('redactUrl (BO.8)', () => {
     expect(redactUrl('/api/data-agent/chats/1/messages?search=x')).toBe('/api/data-agent/chats/1/messages?search=x');
   });
 
+  it('redacts the filter text of the concept list (OB.13, #733), not the routes of one concept', () => {
+    const concepts = '/api/ontologies/66666666-6666-4666-8666-666666666666/business/concepts';
+    expect(redactUrl(`${concepts}?page=1&q=secret%20words&sort=degree`)).toBe(`${concepts}?page=1&q=${REDACTED}&sort=degree`);
+    expect(redactUrl(`${concepts}/?q=x`)).toBe(`${concepts}/?q=${REDACTED}`);
+    expect(redactUrl(`${concepts}/Well?q=x`)).toBe(`${concepts}/Well?q=x`);
+    expect(redactUrl(`${concepts}/Well/neighbourhood?depth=1&limit=150`)).toBe(`${concepts}/Well/neighbourhood?depth=1&limit=150`);
+  });
+
+  it('redacts the search text of the ontology list (OB.13, #733)', () => {
+    expect(redactUrl('/api/ontologies?page=1&search=secret%20words&status=ready')).toBe(
+      `/api/ontologies?page=1&search=${REDACTED}&status=ready`,
+    );
+    expect(redactUrl('/api/ontologies/1?search=x')).toBe('/api/ontologies/1?search=x');
+  });
+
   it('redacts the data graph search text (OB.8, #698) and only there', () => {
     const graph = '/api/ontologies/66666666-6666-4666-8666-666666666666/graph';
     expect(redactUrl(`${graph}/search?q=secret%20words&limit=5`)).toBe(`${graph}/search?q=${REDACTED}&limit=5`);
