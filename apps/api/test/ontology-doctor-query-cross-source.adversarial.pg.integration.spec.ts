@@ -249,18 +249,22 @@ describeDoctorPg('#676 adversarial: the Ontology Doctor over two connections', (
 
   it('a lost grant on one connection is a permission problem (inconclusive), not a breaking query', async () => {
     const role = `od676_ro_${process.pid}`;
-    await crm.query(`CREATE ROLE ${role} LOGIN PASSWORD 'x'`);
+    const password = 'reader-pw';
+    const { encrypt, getEncryptionKey } = require('../src/common/utils/encryption.util');
+    const before = await prisma.dataConnection.findUniqueOrThrow({ where: { id: crmConnection } });
+    await crm.query(`CREATE ROLE ${role} LOGIN PASSWORD '${password}'`);
     try {
       await crm.query(`GRANT USAGE ON SCHEMA ${S} TO ${role}`);
       await crm.query(`GRANT SELECT ON ${S}.notes TO ${role}`);
-      await prisma.dataConnection.update({ where: { id: crmConnection }, data: { username: role } });
+      // The role's own password: a server that asks for one refuses the owner's, and the connection would not open
+      await prisma.dataConnection.update({ where: { id: crmConnection }, data: { username: role, encryptedCredential: encrypt(password, getEncryptionKey()) } });
       const run = await examine('quick');
       expect(run.find('query_table_removed')).toEqual([]);
       expect(run.run.verdict).not.toBe('healthy');
       expect(open(run.rows).filter((f) => f.subject.key === 'order_customers' && f.severity === 'breaking')).toEqual([]);
       expect(run.rows.filter((f) => f.subject.key === 'order_customers').map((f) => f.evidence.reason)).toContain('permission_denied');
     } finally {
-      await prisma.dataConnection.update({ where: { id: crmConnection }, data: { username: pgSettings.user } });
+      await prisma.dataConnection.update({ where: { id: crmConnection }, data: { username: before.username, encryptedCredential: before.encryptedCredential } });
       await crm.query(`DROP OWNED BY ${role}`);
       await crm.query(`DROP ROLE ${role}`);
     }

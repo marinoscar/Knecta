@@ -4,10 +4,11 @@
  * default parser of `pg` read `2024-02-29` there as the local midnight, which
  * is `2024-02-28T15:00Z`, and the copy into DuckDB then held the day before.
  *
- * Opt-in: QUERY_CROSS_ADV_PG_PORT=<port of a throwaway server, trust
- * authentication for `postgres` on 127.0.0.1>, in a process started with
- * `TZ=Asia/Tokyo` (jest gives a spec its own `process.env`, so the zone cannot
- * be set from inside the file):
+ * Opt-in: QUERY_CROSS_ADV_PG_PORT=<port of a throwaway server on 127.0.0.1>
+ * (QUERY_CROSS_ADV_PG_PASSWORD: the password of `postgres` where the server asks
+ * for one, default `postgres`), in a process started with `TZ=Asia/Tokyo` (jest
+ * gives a spec its own `process.env`, so the zone cannot be set from inside the
+ * file):
  *
  *   TZ=Asia/Tokyo QUERY_CROSS_ADV_PG_PORT=54704 npx jest --config ./test/jest.config.js dataset-query-cross-source-timezone
  *
@@ -20,19 +21,21 @@ import { PostgreSQLDriver } from '../src/connections/drivers/postgresql.driver';
 import { prepareCrossSourceQuery, withCrossSourceRelation } from '../src/semantic-models/sources/cross-source-relation';
 
 const port = Number(process.env.QUERY_CROSS_ADV_PG_PORT ?? 0);
+/** Of `postgres`; a server with trust authentication ignores it. */
+const password = process.env.QUERY_CROSS_ADV_PG_PASSWORD ?? 'postgres';
 const describePg = port && new Date(2024, 1, 29).getTimezoneOffset() !== 0 ? describe : describe.skip;
 const SOURCES = [
   { key: 'shop', connectionId: 'tz676_a', databaseName: 'tz676_a', dbType: 'postgresql' },
   { key: 'crm', connectionId: 'tz676_b', databaseName: 'tz676_b', dbType: 'postgresql' },
 ];
-const params = (database: string) => ({ host: '127.0.0.1', port, username: 'postgres', password: 'x', databaseName: database, useSsl: false, options: {} });
+const params = (database: string) => ({ host: '127.0.0.1', port, username: 'postgres', password, databaseName: database, useSsl: false, options: {} });
 
 describePg('#676: dates and timestamps in a process that is not in UTC', () => {
   jest.setTimeout(60_000);
   const driver = new PostgreSQLDriver();
 
   const admin = async (database: string, ...sql: string[]) => {
-    const c = new Client({ host: '127.0.0.1', port, user: 'postgres', database });
+    const c = new Client({ host: '127.0.0.1', port, user: 'postgres', password, database });
     await c.connect();
     try {
       for (const s of sql) await c.query(s);

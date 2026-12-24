@@ -2,8 +2,9 @@
  * #676 adversarial: a query over two connections, on real PostgreSQL through
  * the real driver, compared with PostgreSQL's own answer for the same join.
  * Two databases, each its own connection; a third holds both schemas and is
- * the oracle. Opt-in: QUERY_CROSS_ADV_PG_PORT=<port of a throwaway server,
- * trust authentication for `postgres` on 127.0.0.1>.
+ * the oracle. Opt-in: QUERY_CROSS_ADV_PG_PORT=<port of a throwaway server on
+ * 127.0.0.1>; QUERY_CROSS_ADV_PG_PASSWORD is the password of `postgres` where
+ * the server asks for one (default `postgres`).
  */
 import { Client } from 'pg';
 import { PostgreSQLDriver } from '../src/connections/drivers/postgresql.driver';
@@ -12,6 +13,8 @@ import { prepareDatasetRelation, withDatasetRelation } from '../src/semantic-mod
 import { setDatasetQuery, sourceNames } from '../src/semantic-models/sources/dataset-source';
 
 const port = Number(process.env.QUERY_CROSS_ADV_PG_PORT ?? 0);
+/** Of `postgres`; a server with trust authentication ignores it. */
+const password = process.env.QUERY_CROSS_ADV_PG_PASSWORD ?? 'postgres';
 const describePg = port ? describe : describe.skip;
 const DBS = ['adv676_a', 'adv676_b', 'adv676_oracle'];
 const SOURCES = [
@@ -19,7 +22,8 @@ const SOURCES = [
   { key: 'public', connectionId: 'adv676_b', databaseName: 'adv676_b', dbType: 'postgresql' },
 ];
 const KEYS = SOURCES.map((s) => s.key);
-const params = (database: string, user = 'postgres') => ({ host: '127.0.0.1', port, username: user, password: 'x', databaseName: database, useSsl: false, options: {} });
+const NOBODY_PASSWORD = 'x';
+const params = (database: string, user = 'postgres') => ({ host: '127.0.0.1', port, username: user, password: user === 'postgres' ? password : NOBODY_PASSWORD, databaseName: database, useSsl: false, options: {} });
 
 const A_SETUP = `
   CREATE SCHEMA s1;
@@ -63,7 +67,7 @@ describePg('#676 adversarial on PostgreSQL', () => {
   let user: Record<string, string> = {};
 
   const admin = async (database: string, ...sql: string[]) => {
-    const c = new Client({ host: '127.0.0.1', port, user: 'postgres', database });
+    const c = new Client({ host: '127.0.0.1', port, user: 'postgres', password, database });
     await c.connect();
     try {
       for (const s of sql) await c.query(s);
@@ -109,9 +113,9 @@ describePg('#676 adversarial on PostgreSQL', () => {
     await admin('adv676_a', A_SETUP);
     await admin('adv676_b', B_SETUP);
     await admin('adv676_oracle', A_SETUP, B_SETUP.replace("CREATE TABLE public.orders (id int, who text); INSERT INTO public.orders VALUES (1, 'from-b');", ''));
-    await admin('postgres', 'DROP ROLE IF EXISTS adv676_nobody', "CREATE ROLE adv676_nobody LOGIN PASSWORD 'x'");
+    await admin('postgres', 'DROP ROLE IF EXISTS adv676_nobody', `CREATE ROLE adv676_nobody LOGIN PASSWORD '${NOBODY_PASSWORD}'`);
     await admin('adv676_a', 'GRANT USAGE ON SCHEMA s1 TO adv676_nobody');
-    oracle = new Client({ host: '127.0.0.1', port, user: 'postgres', database: 'adv676_oracle' });
+    oracle = new Client({ host: '127.0.0.1', port, user: 'postgres', password, database: 'adv676_oracle' });
     await oracle.connect();
   });
   afterAll(async () => {
@@ -292,7 +296,7 @@ describePg('#676 adversarial on PostgreSQL', () => {
       const p = prepareDatasetRelation(d, source);
       expect(p.ok).toBe(false);
       expect((await oracle.query('SELECT 1')).rowCount).toBe(1);
-      const c = new Client({ host: '127.0.0.1', port, user: 'postgres', database: 'adv676_a' });
+      const c = new Client({ host: '127.0.0.1', port, user: 'postgres', password, database: 'adv676_a' });
       await c.connect();
       try {
         expect((await c.query('SELECT id FROM s1.secret')).rows).toEqual([{ id: 42 }]);
