@@ -774,7 +774,7 @@ The measures and reason codes are those of a table. The rules are checked twice:
 | Outcome of `inconclusive` | When |
 |---|---|
 | `QUERY_NOT_READ_ONLY` | The stored query no longer passes the rules (nothing is sent), or PostgreSQL refuses a write (`25006`) |
-| `QUERY_DATASET_NOT_SUPPORTED_YET` | A query over several sources (#676), or a caller that passes no sources (the Ontology Doctor, #675) |
+| `QUERY_DATASET_NOT_SUPPORTED_YET` | A query over several sources (#676), or a caller that passes no sources |
 | `unsupported_engine` | The connection runs no dataset query |
 
 **Columns.** The columns of a query dataset are those of its result, read by a zero-row run and used by the remap of a field, the check of a field and `GET .../elements/:elementId/columns`. They are cached in the API process per model version and query, for at most 10 minutes and 200 entries. Limits:

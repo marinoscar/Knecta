@@ -3466,7 +3466,7 @@ The four switches belong to the ontology. The times are the system settings `ont
 #### POST /ontologies/{id}/doctor/runs
 Start a check-up in the background. **Permission:** `ontologies:write`
 
-**Request Body (optional):** `{ "tier": "quick" }` or `{ "tier": "full" }` (default `quick`). The quick check-up runs no query on warehouse data. The full examination also proves the relationships and dry-runs the metrics and active verified queries, with read-only queries that use the warehouse's compute.
+**Request Body (optional):** `{ "tier": "quick" }` or `{ "tier": "full" }` (default `quick`). The quick check-up runs no query that returns warehouse data; each dataset from a query is run once with zero rows, read-only, with a 30 second limit, up to `ontologyDoctor.quick.maxQueryDatasets`. The full examination also proves the primary keys of those datasets and the relationships, and dry-runs the metrics and active verified queries, with read-only queries that use the warehouse's compute. A verified query that names a dataset from a query is `inconclusive` (`query_dataset_not_supported_yet`) for now.
 
 **Response (202):** `{ "runId": "uuid", "status": "queued" }`. Poll the run until it is `completed`, `failed` or `cancelled`.
 
@@ -3523,6 +3523,8 @@ Start a check-up in the background. **Permission:** `ontologies:write`
 
 `carriedFromRunId` and `carriedFromCheckedAt` are set on a finding that a quick check-up kept from the last full examination: that run and its date. `carriedFromRunId` is `null` once that run is deleted; the date stays.
 
+Datasets from a query have their own codes: `query_table_removed`, `query_dry_run_failed`, `query_dry_run_inconclusive`, `query_not_read_only`, `query_unreadable`, `query_column_missing`, `query_column_type_changed`, `query_new_column`, `query_key_not_unique` and `query_key_inconclusive`. Their evidence holds `tables`, `count`, `existenceConfirmed`, `reason`, `engineCode`, `rules`, `fields`, `storedType`, `liveType`, `change`, `renameCandidates`, `columns` or `hasNulls`, by code, never the query. `table_removed`, `column_removed` and `table_unreadable` may also hold `queryDatasets`. Two treatment actions, `edit_query` and `choose_key`, name the dataset in `params.dataset`. See the [catalogue](specs/ONTOLOGY-DOCTOR.md#query-datasets).
+
 `treatment` is the recommended action; Knecta does not apply it. The grant statement of `grant_read_access` names the connection's user or role only for a caller with `connections:read`; others get the placeholder `<role>` ([specification](specs/ONTOLOGY-DOCTOR.md#4-finding-catalogue)).
 
 **Error Cases:** 400 invalid query, 404 run not found.
@@ -3563,7 +3565,7 @@ For the latest completed run, `verdict`, `counts` and `openFindings` are the one
 }
 ```
 
-It holds ids, names, codes and counts only: a verified query by its id, a grant template with its `<role>` placeholder, never a data value or question text. Within v1 fields and codes may be added; ignore what you do not know. Audited `ontology.doctor_exported` (run id, format, finding count).
+It includes the codes of datasets from a query, their reasons (lower case, such as `query_fails`, `write_refused`, `key_not_unique`) and the treatment actions `edit_query` and `choose_key`, all additions within v1. It holds ids, names, codes and counts only: a verified query by its id, a grant template with its `<role>` placeholder, never a data value or question text. Within v1 fields and codes may be added; ignore what you do not know. Audited `ontology.doctor_exported` (run id, format, finding count).
 
 **Error Cases:** 400 unknown format, 404 run not found, 409 `DOCTOR_NOT_COMPLETED` (the run is live, failed or was cancelled), 429 `TOO_MANY_REQUESTS` with `Retry-After`.
 
