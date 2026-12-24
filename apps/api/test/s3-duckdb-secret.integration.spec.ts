@@ -4,7 +4,8 @@
  *
  * Opt-in: runs only with S3_IT_ENDPOINT. It needs the `duckdb` native module
  * and extensions.duckdb.org (or an extension already installed for this DuckDB
- * version). It creates the bucket when missing, writes under its own folder
+ * version). A session with a time limit runs in a process of its own (#686),
+ * which the last cases cover. It creates the bucket when missing, writes under its own folder
  * and deletes what it wrote. A throwaway store:
  *
  *   python3 -m venv /tmp/moto && /tmp/moto/bin/pip install 'moto[server]'
@@ -14,18 +15,41 @@
  *     npx jest --config ./test/jest.config.js s3-duckdb-secret -w 1
  */
 import { randomUUID } from 'crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { CreateBucketCommand, DeleteObjectCommand, HeadBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { ConnectionParams } from '../src/connections/drivers/driver.interface';
+import { DuckDBProcess } from '../src/connections/drivers/duckdb-process';
 import { DuckDBSession, S3Credentials, sqlString } from '../src/connections/drivers/duckdb.util';
 import { S3Driver } from '../src/connections/drivers/s3.driver';
+import { classifyWarehouseError } from '../src/connections/drivers/warehouse-error';
 
 const endpoint = process.env.S3_IT_ENDPOINT;
 const describeS3 = endpoint ? describe : describe.skip;
 
 jest.setTimeout(120_000);
+
+const onLinuxProc = existsSync('/proc/self/stat');
+
+function exists(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    // A zombie has ended and only waits to be collected
+    return !onLinuxProc || !/\) Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+/** Milliseconds until the process is gone. */
+async function goneAfter(pid: number, from = Date.now()): Promise<number> {
+  while (exists(pid)) {
+    if (Date.now() - from > 5_000) throw new Error(`process ${pid} still runs`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  return Date.now() - from;
+}
 
 describeS3('S3 credentials as a DuckDB secret (#741)', () => {
   const credentials: S3Credentials = {
@@ -105,5 +129,87 @@ describeS3('S3 credentials as a DuckDB secret (#741)', () => {
     for (const sql of ["SELECT current_setting('s3_secret_access_key')", 'SELECT * FROM duckdb_settings()', 'SELECT * FROM duckdb_secrets()']) {
       await expect(driver.executeReadOnlyQuery(params, sql, 10)).rejects.toThrow(/^read-only: /);
     }
+  });
+
+  // The secret is created over the IPC channel, in the process that then reads the store
+  describe('in a session with a time limit, which has a process of its own (#686)', () => {
+    let started: DuckDBProcess[];
+
+    beforeEach(() => {
+      started = [];
+      const start = DuckDBProcess.start.bind(DuckDBProcess);
+      jest.spyOn(DuckDBProcess, 'start').mockImplementation(async () => {
+        const one = await start();
+        started.push(one);
+        return one;
+      });
+    });
+
+    afterEach(async () => {
+      await Promise.all(started.map((one) => one.close()));
+      jest.restoreAllMocks();
+    });
+
+    it('reads the table through the child process', async () => {
+      const session = await driver.openSession(params, { statementTimeoutMs: 60_000 });
+      try {
+        expect(started).toHaveLength(1);
+        const pid = started[0].pid!;
+        expect(pid).not.toBe(process.pid);
+        const inChild = jest.spyOn(started[0], 'queryCapped');
+
+        const result = await session.query(`SELECT region, count(*)::int AS n FROM "${folder}"."orders" GROUP BY region ORDER BY region`, 10);
+
+        expect(result.rows).toEqual([['north', 2], ['south', 1]]);
+        expect(inChild).toHaveBeenCalledTimes(1);
+        expect(exists(pid)).toBe(true);
+      } finally {
+        await session.close();
+      }
+      expect(exists(started[0].pid!)).toBe(false);
+    });
+
+    it('stops a statement over the table at the limit, and the child is gone', async () => {
+      const limit = 3_000;
+      const session = await driver.openSession(params, { statementTimeoutMs: limit });
+      try {
+        const pid = started[0].pid!;
+        // Hours of work, if nothing stops it
+        const long = `SELECT sum(o.id + a.range * b.range) AS s FROM "${folder}"."orders" o, range(10000000) a, range(10000000) b`;
+        const from = Date.now();
+
+        const error = await session.query(long, 10).catch((e) => e);
+        const failedAt = Date.now();
+
+        expect(error.message).toBe('statement timeout');
+        expect(classifyWarehouseError(error).class).toBe('timeout');
+        expect(failedAt - from).toBeGreaterThanOrEqual(limit - 5);
+        expect(await goneAfter(pid, failedAt)).toBeLessThan(1_000);
+        expect(await session.isAlive()).toBe(false);
+      } finally {
+        await session.close();
+      }
+    });
+
+    it('does not put the secret access key in an error of the store', async () => {
+      // A manifest is used as it is, so DuckDB in the child is the one that finds no file
+      const manifest = { missing: { uri: `s3://${bucket}/${folder}/missing.parquet`, partitioned: false } };
+      const withManifest = { ...params, options: { ...params.options, tableManifest: manifest } } as ConnectionParams;
+      const session = await driver.openSession(withManifest, { statementTimeoutMs: 60_000 });
+      try {
+        expect(started).toHaveLength(1);
+
+        const error = await session.query('SELECT * FROM missing', 10).then(() => null, (e) => e);
+
+        // The store's answer, not a lost process or the time limit
+        expect(error?.message).toContain('missing.parquet');
+        const everything = [error.message, error.stack, String(error.cause ?? ''), JSON.stringify(error)].join('\n');
+        expect(everything).not.toContain(credentials.secretAccessKey);
+        // The error leaves the session usable
+        expect((await session.query('SELECT 1 AS a', 1)).rows).toEqual([[1]]);
+      } finally {
+        await session.close();
+      }
+    });
   });
 });
