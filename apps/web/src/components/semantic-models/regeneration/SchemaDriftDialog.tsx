@@ -166,6 +166,17 @@ function DatasetName({ entry, children }: { entry: { dataset: string; sourceKind
   );
 }
 
+/**
+ * #676: " on Operations" after a table of a query over several connections:
+ * the API says the connection of the table (`sourceKey`) next to those of the
+ * query (`sourceKeys`). Nothing for any other entry.
+ */
+function OnConnection({ entry }: { entry: EntryScope }) {
+  const across = useContext(AcrossLabel);
+  if (!across || !isAcross(entry) || !entry.sourceKey) return null;
+  return <> on {across([entry.sourceKey])}</>;
+}
+
 /** What was not checked, the new and removed tables and the changed columns. */
 function DriftLists({ drift, picked, onPick, canGenerate, onAddDataset, addAction, regenerateAction, inGroup, where, onEditDataset }: DriftListsProps) {
   return (
@@ -186,6 +197,13 @@ function DriftLists({ drift, picked, onPick, canGenerate, onAddDataset, addActio
                   <Box component="span" sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1.5, rowGap: 0.5 }}>
                     <Box component="span" sx={{ flex: '1 1 260px', minWidth: 0 }}>
                       <DatasetName entry={t} /> {queryNotCheckedSentence(t.reasonCode)}
+                      {t.table && isAcross(t) && (
+                        <>
+                          {' '}
+                          The table is <Mono>{inDatabase(t, t.table)}</Mono>
+                          <OnConnection entry={t} />.
+                        </>
+                      )}
                     </Box>
                     {onEditDataset && queryReasonNeedsEdit(t.reasonCode) && (
                       <Button size="small" variant="outlined" onClick={() => onEditDataset(t.dataset)} aria-label={`Edit query of ${t.dataset}`} sx={{ minHeight: 44, flexShrink: 0 }}>
@@ -260,7 +278,8 @@ function DriftLists({ drift, picked, onPick, canGenerate, onAddDataset, addActio
               <Typography component="li" variant="body2" key={`${t.dataset}:${tableId(t)}`}>
                 {isQueryEntry(t) ? (
                   <>
-                    <DatasetName entry={t} /> reads <Mono>{inDatabase(t, t.table)}</Mono>, which is gone. Its query fails until it is edited.
+                    <DatasetName entry={t} /> reads <Mono>{inDatabase(t, t.table)}</Mono>
+                    <OnConnection entry={t} />, which is gone. Its query fails until it is edited.
                   </>
                 ) : (
                   <>

@@ -53,7 +53,7 @@ import { AskAiPanel, type AiTurn } from './AskAiPanel';
 import { ReadOnlyChip, ReadsChips } from './QueryParts';
 import { QueryTestPanel, type PanelTab } from './QueryTestPanel';
 import { readNameOf, tablesNamedIn } from './queryDataset';
-import { INPUT_ROW_CAP_DEFAULT, problemSentence } from './queryProblems';
+import { inputRowCapNote, problemSentence } from './queryProblems';
 
 /** A query that passed its test: what the dataset step is made from. Never a row. */
 export interface TestedQuery {
@@ -133,6 +133,8 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
   // ---------------------------------------------------------------- test
   /** The answer of the last test, rows included. Only here. */
   const [result, setResult] = useState<QueryTestResult | null>(null);
+  /** #676: the row limit of one table, as the last test over several connections answered it; kept while the query is edited. */
+  const [inputRowCap, setInputRowCap] = useState<number | undefined>(undefined);
   const [testedSql, setTestedSql] = useState<string | null>(null);
   /** A test that passed before the person went on, on a text they came back to. Its rows were dropped. */
   const [carried, setCarried] = useState<TestedQuery | null>(initial?.tested ?? null);
@@ -161,6 +163,7 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
       // The connections changed while it ran: the answer is about the others (`changeSources` moved the counter)
       if (mine !== testSeq.current) return;
       setResult(answer);
+      if (answer.inputRowCap !== undefined) setInputRowCap(answer.inputRowCap);
       setTestedSql(asked);
       setCarried(null);
       setPanelTab((c) => ({ tab: answer.status === 'passed' ? 'result' : 'checks', n: c.n + 1 }));
@@ -311,7 +314,7 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
   };
 
   const marks: SqlLineMark[] = fresh
-    ? result.problems.filter((p) => p.line !== undefined).map((p) => ({ line: p.line as number, ...(p.column !== undefined ? { column: p.column } : {}), severity: 'error' as const, message: problemSentence(p, sql) }))
+    ? result.problems.filter((p) => p.line !== undefined).map((p) => ({ line: p.line as number, ...(p.column !== undefined ? { column: p.column } : {}), severity: 'error' as const, message: problemSentence(p, sql, result.inputRowCap) }))
     : [];
   const reads = fresh && result.reads.length > 0 ? result.reads.map(nameOfRead) : byAi && drafted.reads.length > 0 ? drafted.reads : tested ? tested.reads.map(nameOfRead) : tablesNamedIn(sql);
   const engine = several ? 'DuckDB' : engineLabel(source.dbType);
@@ -498,7 +501,7 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
                 <Box component="code" sx={{ fontFamily: 'monospace' }}>
                   {exampleTable}
                 </Box>
-                . Knecta reads each table on its own connection, read-only, and joins the rows itself. It reads at most {INPUT_ROW_CAP_DEFAULT} rows of a table, unless an administrator changed the limit. This is slower than a query on one connection, because the rows are copied first. Such a dataset works only inside Knecta: the export keeps the query, but other tools cannot run it.
+                . Knecta reads each table on its own connection, read-only, and joins the rows itself. {inputRowCapNote(inputRowCap)} This is slower than a query on one connection, because the rows are copied first. Such a dataset works only inside Knecta: the export keeps the query, but other tools cannot run it.
               </Alert>
             )}
 
@@ -632,9 +635,9 @@ export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new
         <TablePicker
           modelId={modelId}
           source={picking}
-          pick={(table) => {
+          pick={(table, place) => {
             setPicking(null);
-            insert(tableNameIn(picking, table, several));
+            insert(tableNameIn(picking, table, several, place));
           }}
           onBack={() => setPicking(null)}
           onClose={() => setPicking(null)}

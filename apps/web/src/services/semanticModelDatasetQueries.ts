@@ -84,6 +84,8 @@ export interface QueryTestResult {
   /** #676, only for a query over several connections: what was read of each table, and the time of the join in Knecta. */
   inputs?: QueryTestInput[];
   joinMs?: number;
+  /** #676, only for a query over several connections: the most rows one table may have; over it nothing runs. */
+  inputRowCap?: number;
 }
 
 /** Most characters of a request to the AI. */

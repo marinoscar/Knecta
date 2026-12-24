@@ -131,7 +131,9 @@ const REASONS: Record<string, string> = {
   query_failed: 'A query on the warehouse failed.',
   unsupported_engine: 'This check does not run on this type of database.',
   query_not_read_only: 'A dataset it reads has a query that no longer passes the read-only rules, so nothing was run.',
-  query_dataset_not_supported_yet: 'It reads a dataset whose query reads tables of several connections. This check does not run such a query yet, so it was not checked.',
+  query_dataset_not_supported_yet: 'It reads a dataset whose query reads tables of several connections, and this check could not open them, so it was not checked.',
+  input_too_large:
+    'It reads a dataset whose query reads tables of several connections, and one of those tables has more rows than Knecta reads for such a query. Nothing is computed over a part of the rows, so it was not checked.',
   query_dataset_fails: 'The query of a dataset it reads fails on the warehouse. Its own SQL is not at fault.',
   table_not_a_dataset: 'Its SQL reads a table that is not a dataset of the model. The model has a dataset from a query, and a statement over such a model reads datasets only, so it can no longer be validated as written.',
   statement_not_read: 'Its SQL cannot be read for certain. The model has a dataset from a query, and a statement over such a model is sent only when every table it reads is recognised, so it can no longer be validated as written.',
@@ -194,6 +196,19 @@ function reason(e: DoctorEvidence, texts: Record<string, string> = REASONS): str
 /** `reason` of a relationship. */
 const proofReason = (f: FindingTextInput) => reason(f.evidence, isBetweenSources(f) ? REASONS_BETWEEN : REASONS);
 
+/** #676: `tables` of a query over several connections, each with the connection it is on (`tableSources`, same order). */
+function withSources(tables: string[], e: DoctorEvidence): string[] {
+  const at = evidenceNames(e, 'tableSources');
+  return at.length === 0 ? tables : tables.map((t, i) => (at[i] ? `${t} (connection ${at[i]})` : t));
+}
+
+/** #676: the one table of a query over several connections that a reason is about; nothing for a query over one. */
+function tableAt(e: DoctorEvidence): string {
+  const tables = evidenceNames(e, 'tables');
+  const at = evidenceNames(e, 'tableSources');
+  return tables.length === 1 && at.length === 1 ? ` The table is ${tables[0]}, on connection ${at[0]}.` : '';
+}
+
 // ---------------------------------------------------------------- one function per code
 
 const concept = (f: FindingTextInput) => f.concepts[0] ?? null;
@@ -253,7 +268,8 @@ const QUERY_REASONS: Record<string, string> = {
   query_table_not_in_model: 'It reads a table that is not on a connection of the model.',
   query_not_read_only: 'It no longer passes the read-only rules.',
   write_refused: 'It calls something that writes: the read-only session stopped it, and nothing was written.',
-  query_dataset_not_supported_yet: 'It reads tables of several connections. This check does not run such a query yet, so it was not checked.',
+  query_dataset_not_supported_yet: 'It reads tables of several connections, and this check could not open them, so it was not checked.',
+  input_too_large: 'A table it reads has more rows than Knecta reads for a query over several connections. Nothing is run over a part of the rows, so it was not checked.',
   query_fails: 'The warehouse returned an error for it.',
   fails_on_rows: 'It runs with no rows, and the warehouse returns an error once it reads rows, as a division by zero or a value that no longer converts does.',
   time_limit: 'The check-up had no time left to run it.',
@@ -457,7 +473,7 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
   },
   relationship_proof_inconclusive: (f) => ({
     title: `Relationship ${f.subject.key} could not be proved`,
-    sentence: `The proof ${sameResultText(f) ? 'could not decide' : 'did not finish'}, so the relationship is not reported as healthy.${proofReason(f)}`,
+    sentence: `The proof ${sameResultText(f) ? 'could not decide' : 'did not finish'}, so the relationship is not reported as healthy.${proofReason(f)}${tableAt(f.evidence)}`,
   }),
   metric_dry_run_failed: (f) =>
     evidenceText(f.evidence, 'reason') === 'returns_null'
@@ -465,7 +481,7 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
       : { title: `Metric ${subjectName(f.subject)} does not run`, sentence: `Answers that use it fail.${reason(f.evidence)}` },
   metric_dry_run_inconclusive: (f) => ({
     title: `Metric ${subjectName(f.subject)} could not be tested`,
-    sentence: `${sameResultText(f) ? 'It has no dry run that could judge it' : 'Its dry run did not finish'}, so it is not reported as healthy.${reason(f.evidence)}`,
+    sentence: `${sameResultText(f) ? 'It has no dry run that could judge it' : 'Its dry run did not finish'}, so it is not reported as healthy.${reason(f.evidence)}${tableAt(f.evidence)}`,
   }),
   verified_query_dry_run_failed: (f) => {
     // #675: the query of a dataset it reads fails, so the dataset is what is corrected
@@ -483,13 +499,13 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
   },
   verified_query_dry_run_inconclusive: (f) => ({
     title: 'A verified query could not be tested',
-    sentence: `${sameResultText(f) ? 'It has no dry run that could judge it' : 'Its dry run did not finish'}, so it is not reported as healthy.${reason(f.evidence)}`,
+    sentence: `${sameResultText(f) ? 'It has no dry run that could judge it' : 'Its dry run did not finish'}, so it is not reported as healthy.${reason(f.evidence)}${tableAt(f.evidence)}`,
   }),
   // Datasets from a query (#675): the dataset by name, never its query
   query_table_removed: (f) => {
     const tables = evidenceNames(f.evidence, 'tables');
     const count = evidenceNumber(f.evidence, 'count') ?? Math.max(tables.length, 1);
-    const what = tables.length > 0 ? `${count === 1 ? 'the table' : 'the tables'} ${joinNames(tables, count)}` : 'a table';
+    const what = tables.length > 0 ? `${count === 1 ? 'the table' : 'the tables'} ${joinNames(withSources(tables, f.evidence), count)}` : 'a table';
     return {
       title: `The query of dataset ${f.subject.key} reads ${count === 1 ? 'a table that is' : 'tables that are'} gone`,
       sentence:
@@ -510,7 +526,7 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
         },
   query_dry_run_inconclusive: (f) => ({
     title: `The query of dataset ${f.subject.key} could not be checked`,
-    sentence: `${reason(f.evidence, QUERY_REASONS).trim() || 'It was not run.'} The dataset and what depends on it are not reported as healthy.`,
+    sentence: `${reason(f.evidence, QUERY_REASONS).trim() || 'It was not run.'}${tableAt(f.evidence)} The dataset and what depends on it are not reported as healthy.`,
   }),
   query_not_read_only: (f) => ({
     title: `The query of dataset ${f.subject.key} is not read-only`,
@@ -560,7 +576,7 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
   },
   query_key_inconclusive: (f) => ({
     title: `The primary key of dataset ${f.subject.key} could not be checked`,
-    sentence: `${reason(f.evidence, QUERY_REASONS).trim() || 'The check did not finish.'} The key is not reported as unique.`,
+    sentence: `${reason(f.evidence, QUERY_REASONS).trim() || 'The check did not finish.'}${tableAt(f.evidence)} The key is not reported as unique.`,
   }),
   examination_incomplete: (f) => {
     const n = evidenceNumber(f.evidence, 'notChecked');

@@ -1,10 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { render } from '../../utils/test-utils';
-import { ValueIndexStatus } from '../../../components/ontologies/ValueIndexStatus';
+import { ValueIndexStatus, connectionProblems } from '../../../components/ontologies/ValueIndexStatus';
 
 const API = '*/api/ontologies/onto-1/values';
 
@@ -85,6 +85,24 @@ describe('ValueIndexStatus over several connections (#648)', () => {
     server.use(http.get(API, () => HttpResponse.json({ data: status({ fields }) })));
     render(<ValueIndexStatus ontologyId="onto-1" canRefresh />);
     expect(await screen.findByText(/^A connection of the semantic model could not be opened/)).toBeInTheDocument();
+  });
+
+  it('says when a table a query over several connections reads is over the row limit (#676)', async () => {
+    const large = [skipped('customers_360', 'stage', 'input_too_large'), skipped('customers_360', 'owner', 'input_too_large')];
+    server.use(http.get(API, () => HttpResponse.json({ data: status({ fields: [...large, fields[3]] }) })));
+    render(<ValueIndexStatus ontologyId="onto-1" canRefresh />);
+    const list = await screen.findByRole('list', { name: 'Values that are not indexed' });
+    expect(list).toHaveTextContent(
+      'The dataset customers_360 has a query over several connections, and a table its query reads is over the row limit, so the values of 2 fields are not indexed.',
+    );
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+  });
+
+  it('says it once for several datasets', () => {
+    const one = (dataset: string) => skipped(dataset, 'stage', 'input_too_large');
+    expect(connectionProblems(status({ fields: [one('b_set'), one('a_set')] }) as never)).toEqual([
+      'The datasets a_set and b_set have queries over several connections, and a table their queries read is over the row limit, so the values of 2 fields are not indexed.',
+    ]);
   });
 
   it('shows only the chip for the other reasons', async () => {

@@ -160,6 +160,8 @@ const QUERY_SENTENCES: Record<string, string> = {
   permission_denied: 'Knecta may not read a table of the query.',
   discovery_failed: 'Its tables could not be listed, so it is not known whether one is gone.',
   source_unknown: 'The model does not say which of its connections the query runs on.',
+  // #676: a query over several connections; nothing is compared over a part of the rows
+  input_too_large: 'A table the query reads has more rows than Knecta reads for a query over several connections.',
 };
 
 /** Reasons a person settles by changing the query, so "Edit query" is offered beside them. */

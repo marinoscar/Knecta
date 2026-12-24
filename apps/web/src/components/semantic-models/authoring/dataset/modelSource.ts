@@ -81,14 +81,25 @@ export function sourceKeysOf(source: ModelSource | null | undefined): { sourceKe
  */
 export const sourceAlias = (key: string): string => key.replace(/-/g, '_');
 
+/** Where `GET tables/available` read the tables: the database, and whether the source fixes it (#676). */
+export interface TablePlace {
+  database?: string;
+  databaseFixed?: boolean;
+}
+
 /**
  * A table as a query writes it. Over one connection: `database.schema.table`.
  * Over several (#676): `<source>.<schema>.<table>`, the source being the
- * alias of its key; the database of the source is not written, since the
- * source says it.
+ * alias of its key. The database of the source is not written, since the
+ * source says it; a source of a whole connection fixes none, so the database
+ * the tables were read in (`place`) stands in front of the schema:
+ * `<source>.<database>.<schema>.<table>`.
  */
-export function tableNameIn(source: ModelSource, table: { schema: string; table: string }, several: boolean): string {
-  if (several && source.key) return [sourceAlias(source.key), table.schema, table.table].join('.');
+export function tableNameIn(source: ModelSource, table: { schema: string; table: string }, several: boolean, place?: TablePlace): string {
+  if (several && source.key) {
+    const database = place && place.databaseFixed === false ? place.database : undefined;
+    return [sourceAlias(source.key), database, table.schema, table.table].filter(Boolean).join('.');
+  }
   return [source.databaseName, table.schema, table.table].filter(Boolean).join('.');
 }
 

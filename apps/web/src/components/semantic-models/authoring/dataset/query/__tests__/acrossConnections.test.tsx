@@ -34,7 +34,7 @@ import { MODEL, SOURCE, VERSION, button, detail, field, makeDocument, ok, pick, 
 import { modelSourceOfDataset, sourceKeysOf, tableNameIn } from '../../modelSource';
 import { QueryTestPanel } from '../QueryTestPanel';
 import { datasetFromQuery, readNameOf } from '../queryDataset';
-import { checkSentence, inconclusiveSentence, problemSentence } from '../queryProblems';
+import { checkSentence, inconclusiveSentence, inputRowCapNote, problemSentence } from '../queryProblems';
 import { passed } from './queryKit';
 
 const setup = () => userEvent.setup({ delay: null, pointerEventsCheck: 0 });
@@ -203,7 +203,9 @@ describe('"+ Connection": the connections a query reads', () => {
     expect(text).toContain('DuckDB SQL');
     expect(text).toContain('start each table with its source, such as sales.schema.table');
     expect(text).toContain('Knecta reads each table on its own connection, read-only, and joins the rows itself.');
-    expect(text).toContain('at most 10,000 rows of a table');
+    // No test answered the limit yet: no number is said
+    expect(text).toContain('A table with more rows than the limit an administrator sets is not read, and the query then does not run.');
+    expect(text).not.toMatch(/10,000/);
     expect(text).toContain('works only inside Knecta: the export keeps the query, but other tools cannot run it.');
     expect(screen.getByText('DuckDB SQL · one SELECT')).toBeInTheDocument();
   });
@@ -251,6 +253,19 @@ describe('"Insert a table" with several connections', () => {
     await waitFor(() => expect(editor().value).toBe('ops_eu.crm.accounts'));
   }, 20000);
 
+  it('writes the database in front of the schema when the source does not fix one', async () => {
+    const user = setup();
+    // As the API answers for a source of a whole connection: the database it read, and that the source fixes none
+    serve({ 'GET tables/available': (call) => ok({ ...(tables(call) as { data: object }).data, database: 'OPS', databaseFixed: false }) });
+    open();
+    await toTwoConnections(user);
+    await user.click(button('Insert a table'));
+    await user.click(within(await screen.findByRole('menu', { name: 'Connection of the table' })).getByRole('menuitem', { name: /A table of Operations/ }));
+    await user.click(await screen.findByRole('radio', { name: /accounts/ }));
+    await user.click(button('Insert'));
+    await waitFor(() => expect(editor().value).toBe('ops_eu.OPS.crm.accounts'));
+  }, 20000);
+
   it('with one connection opens the tables at once and inserts the name as before', async () => {
     const user = setup();
     serve({ 'GET tables/available': tables });
@@ -268,6 +283,13 @@ describe('"Insert a table" with several connections', () => {
     expect(tableNameIn(ops, { schema: 'crm', table: 'accounts' }, true)).toBe('ops_eu.crm.accounts');
     expect(tableNameIn(ops, { schema: 'crm', table: 'accounts' }, false)).toBe('OPS.crm.accounts');
     expect(tableNameIn({ ...SOURCE }, { schema: 'public', table: 'orders' }, false)).toBe('retail.public.orders');
+    // `GET tables/available`: a source that fixes its database never has it written; one that does not, has
+    const table = { schema: 'crm', table: 'accounts' };
+    expect(tableNameIn(ops, table, true, { database: 'OPS', databaseFixed: true })).toBe('ops_eu.crm.accounts');
+    expect(tableNameIn(ops, table, true, { database: 'OPS', databaseFixed: false })).toBe('ops_eu.OPS.crm.accounts');
+    expect(tableNameIn(ops, table, true, { database: '', databaseFixed: false })).toBe('ops_eu.crm.accounts');
+    expect(tableNameIn(ops, table, true, { database: 'OPS' })).toBe('ops_eu.crm.accounts');
+    expect(tableNameIn(ops, table, false, { database: 'OTHER', databaseFixed: false })).toBe('OPS.crm.accounts');
   });
 });
 
@@ -316,6 +338,32 @@ describe('the result of a test over two connections', () => {
     // Testing again is still possible, once the query reads less
     expect(button('Test query')).toBeEnabled();
   }, 20000);
+
+  it('says the row limit the test answered, in the sentence and in the note, and keeps it while the query is edited', async () => {
+    const user = setup();
+    serve({ 'POST dataset-queries/test': () => ok({ ...tooLarge(), inputRowCap: 25000 }) });
+    open();
+    await toTwoConnections(user);
+    write(SQL);
+    await user.click(button('Test query'));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('The table ops_eu.crm.accounts has more rows than Knecta reads from one table for a query over several connections (25,000). Nothing ran');
+    expect(screen.getByText('Runs on the database').closest('li')!).toHaveTextContent('for a query over several connections (25,000).');
+    expect(note()).toHaveTextContent('A table with more than 25,000 rows is not read, and the query then does not run.');
+    write(`${SQL} `);
+    expect(note()).toHaveTextContent('A table with more than 25,000 rows is not read');
+    expect(document.body.textContent).not.toMatch(/unless an administrator changed the limit/);
+  }, 20000);
+
+  it('says no number when the answer has none', () => {
+    const p = { code: 'input_too_large', table: 'ops_eu.crm.accounts' };
+    expect(problemSentence(p, SQL)).toBe(
+      'The table ops_eu.crm.accounts has more rows than Knecta reads from one table for a query over several connections. Nothing ran, so nothing says your query is wrong. Read fewer or smaller tables in the query, or filter the rows upstream, in a view on the connection.',
+    );
+    expect(problemSentence(p, SQL, 10000)).toContain('for a query over several connections (10,000). Nothing ran');
+    expect(inconclusiveSentence({ ...tooLarge(), inputRowCap: 500 })).toContain('(500)');
+    expect(inputRowCapNote(0)).toBe(inputRowCapNote());
+  });
 
   it('says the same in words without a table name', () => {
     const result = { ...tooLarge(), problems: [] };
@@ -530,6 +578,17 @@ describe('a saved dataset whose query reads two connections', () => {
     expect(screen.queryByText(/^Connections:/)).not.toBeInTheDocument();
   });
 
+  it('reads the Dataset node as `GET ontologies/:id/graph` returns it', () => {
+    // Lists as lists, and no `sourceKey`: a query over several connections is on none of them
+    const several = { ontologyId: 'o1', name: 'big_customers', label: '', source: '', sourceKind: 'query', sourceTables: ['main.sales.customers_raw', 'crm.public.accounts'], sourceKeys: ['main', 'crm'], description: '', primaryKey: ['id'], uniqueKeys: '[]' };
+    expect(datasetSourceOf(several)).toEqual({ kind: 'query', tables: ['main.sales.customers_raw', 'crm.public.accounts'], sources: ['main', 'crm'] });
+    render(<DatasetSource properties={several} sourceNames={{ main: 'Warehouse', crm: 'CRM' }} />);
+    expect(screen.getByText('Connections: Warehouse + CRM')).toBeInTheDocument();
+    // A query over one connection has no `sourceKeys` property at all (null is not stored), a table neither
+    expect(datasetSourceOf({ name: 'one', source: '', sourceKey: 'main', sourceKind: 'query', sourceTables: ['sales.orders'] })).toEqual({ kind: 'query', tables: ['sales.orders'] });
+    expect(datasetSourceOf({ name: 'orders', source: 'sales.orders', sourceKey: 'main' })).toEqual({ kind: 'table', source: 'sales.orders' });
+  });
+
   it('has a group of its own in the schema changes, with its connections named', async () => {
     const drift: SchemaDrift = {
       semanticModelId: MODEL,
@@ -564,6 +623,49 @@ describe('a saved dataset whose query reads two connections', () => {
     expect(within(screen.getByRole('region', { name: 'Warehouse' })).queryByText('customers_360.stage')).not.toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: 'Operations' })).getByText('No changes found.')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Connection not known' })).not.toBeInTheDocument();
+  });
+
+  it('names the connection of each table in the schema changes', async () => {
+    const at = { sourceKind: 'query' as const, sourceKeys: ['sales', 'ops-eu'] };
+    const drift: SchemaDrift = {
+      semanticModelId: MODEL,
+      modelVersion: VERSION,
+      checkedAt: '2026-12-21T10:00:00Z',
+      status: 'partial',
+      schemas: [],
+      newTables: [],
+      // As the API answers: `sourceKeys` of the query, `sourceKey` of the table
+      removedTables: [
+        { ...at, sourceKey: 'ops-eu', dataset: 'customers_360', table: 'crm.accounts' },
+        { sourceKind: 'query', sourceKey: 'sales', dataset: 'order_names', table: 'public.orders' },
+      ],
+      newColumns: [],
+      removedColumns: [],
+      changedTypes: [],
+      inconclusiveTables: [
+        { ...at, sourceKey: 'ops-eu', dataset: 'accounts_360', table: 'crm.events', reasonCode: 'input_too_large' },
+        { ...at, dataset: 'slow_360', table: '', reasonCode: 'timeout' },
+      ],
+      uncheckedFields: 0,
+      counts: { newTables: 0, removedTables: 2, newColumns: 0, removedColumns: 0, changedTypes: 0 },
+      sources: [
+        { key: 'sales', status: 'checked' },
+        { key: 'ops-eu', status: 'checked' },
+      ],
+    };
+    server.use(http.get('*/api/semantic-models/:id/drift', () => HttpResponse.json({ data: drift })));
+    render(<SchemaDriftDialog open modelId={MODEL} sources={[SALES, OPS]} canGenerate onClose={vi.fn()} onRegenerate={vi.fn()} />);
+    const group = within(await screen.findByRole('region', { name: 'Queries over several connections' }));
+    const gone = group.getByText('crm.accounts').closest('li')!;
+    expect(gone).toHaveTextContent('reads crm.accounts on Operations, which is gone. Its query fails until it is edited.');
+    const large = group.getByText('crm.events').closest('li')!;
+    expect(large).toHaveTextContent('Not checked: a table the query reads has more rows than Knecta reads for a query over several connections. The table is crm.events on Operations.');
+    // A reason about no table names none
+    expect(group.getByText('slow_360').closest('li')!).not.toHaveTextContent('The table is');
+    // A query over one connection is in the group of its connection, which already says where the table is
+    const own = within(screen.getByRole('region', { name: 'Warehouse' })).getByText('public.orders').closest('li')!;
+    expect(own).toHaveTextContent('reads public.orders, which is gone.');
+    expect(own).not.toHaveTextContent('on Warehouse');
   });
 });
 

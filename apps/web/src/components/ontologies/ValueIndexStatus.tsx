@@ -28,7 +28,8 @@ const fieldCount = (n: number) => `${n} ${n === 1 ? 'field' : 'fields'}`;
 
 /**
  * What a connection that could not be read left out, a sentence per
- * connection. Only an ontology over several connections has these reasons.
+ * connection, and the datasets whose query reads a table over the row limit
+ * (`input_too_large`, #676). Only an ontology over several connections has these reasons.
  */
 export function connectionProblems(status: OntologyValueIndexStatus, connectionOf?: (dataset: string) => string | null): string[] {
   if (!status.enabled || status.state === 'running') return [];
@@ -40,6 +41,9 @@ export function connectionProblems(status: OntologyValueIndexStatus, connectionO
   }
   const unresolved = skipped('source_unresolved');
   const datasets = [...new Set(unresolved.map((f) => f.dataset))].sort();
+  // #676: a dataset whose query reads several connections, and a table it reads is over the row limit
+  const tooLarge = skipped('input_too_large');
+  const large = [...new Set(tooLarge.map((f) => f.dataset))].sort();
   return [
     ...[...unavailable].map(
       ([name, n]) => `${name ? `The connection ${name}` : 'A connection of the semantic model'} could not be opened, so the values of ${fieldCount(n)} are not indexed.`,
@@ -47,6 +51,11 @@ export function connectionProblems(status: OntologyValueIndexStatus, connectionO
     ...(unresolved.length > 0
       ? [
           `The semantic model does not say which connection the ${datasets.length === 1 ? 'dataset' : 'datasets'} ${joinNames(datasets)} ${datasets.length === 1 ? 'is' : 'are'} on, so the values of ${fieldCount(unresolved.length)} are not indexed.`,
+        ]
+      : []),
+    ...(tooLarge.length > 0
+      ? [
+          `The ${large.length === 1 ? 'dataset' : 'datasets'} ${joinNames(large)} ${large.length === 1 ? 'has a query' : 'have queries'} over several connections, and a table ${large.length === 1 ? 'its query reads' : 'their queries read'} is over the row limit, so the values of ${fieldCount(tooLarge.length)} are not indexed.`,
         ]
       : []),
   ];

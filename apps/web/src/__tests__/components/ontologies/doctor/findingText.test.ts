@@ -365,6 +365,37 @@ describe('a model with several connections (#648)', () => {
     expect(findingText(finding({ code: 'connection_unavailable', subject: ontology, evidence: at })).sentence).toContain('It holds 2 datasets of the model: invoices and payments.');
   });
 
+  it('names the connection of each table of a query over several connections (#676)', () => {
+    const queryDataset: DoctorSubject = { kind: 'dataset', key: 'customers_360', dataset: 'customers_360' };
+    const several = { sourceKeys: ['sales', 'ops'], tables: ['public.customers', 'crm.accounts'], tableSources: ['sales', 'ops'], count: 2 };
+    expect(findingText(finding({ code: 'query_table_removed', subject: queryDataset, evidence: several })).sentence).toContain(
+      'the tables public.customers (connection sales) and crm.accounts (connection ops)',
+    );
+    // Without `tableSources`, as for a query over one connection: the tables alone
+    const one = findingText(finding({ code: 'query_table_removed', subject: queryDataset, evidence: { tables: ['public.customers'], count: 1 } })).sentence;
+    expect(one).toContain('the table public.customers');
+    expect(one).not.toContain('connection');
+
+    const large = { reason: 'input_too_large', sourceKeys: ['sales', 'ops'], tables: ['crm.accounts'], tableSources: ['ops'], sourceKey: 'ops' };
+    const inconclusive = findingText(finding({ code: 'query_dry_run_inconclusive', subject: queryDataset, evidence: large })).sentence;
+    expect(inconclusive).toBe(
+      'A table it reads has more rows than Knecta reads for a query over several connections. Nothing is run over a part of the rows, so it was not checked. The table is crm.accounts, on connection ops. The dataset and what depends on it are not reported as healthy.',
+    );
+    expect(findingText(finding({ code: 'query_key_inconclusive', subject: queryDataset, evidence: large })).sentence).toContain('The table is crm.accounts, on connection ops. The key is not reported as unique.');
+    for (const [code, subject] of [
+      ['metric_dry_run_inconclusive', metric],
+      ['verified_query_dry_run_inconclusive', vq],
+    ] as const) {
+      const sentence = findingText(finding({ code, subject, evidence: large })).sentence;
+      expect(sentence).toContain('one of those tables has more rows than Knecta reads for such a query.');
+      expect(sentence).toMatch(/ The table is crm\.accounts, on connection ops\.$/);
+      expectClean(sentence);
+    }
+    expect(findingText(finding({ code: 'query_dry_run_inconclusive', subject: queryDataset, evidence: { reason: 'query_dataset_not_supported_yet' } })).sentence).toContain(
+      'It reads tables of several connections, and this check could not open them, so it was not checked.',
+    );
+  });
+
   it('says to state the connection of a dataset', () => {
     const f = finding({ code: 'table_unreadable', evidence: { reason: 'source_unresolved', datasets: ['invoices'] } });
     expect(findingText(f).sentence).toContain('does not say which one it is on');

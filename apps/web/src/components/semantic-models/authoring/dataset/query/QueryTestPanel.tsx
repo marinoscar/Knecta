@@ -66,7 +66,7 @@ export function QueryTestPanel({ result, sql, connectionName, stale = false, ini
       {result.status === 'failed' && (
         <Alert severity="error" role="alert">
           <AlertTitle>The query did not pass the test</AlertTitle>
-          <ProblemList problems={result.problems} sql={sql} />
+          <ProblemList problems={result.problems} sql={sql} inputRowCap={result.inputRowCap} />
         </Alert>
       )}
       {result.status === 'inconclusive' && (
@@ -123,7 +123,7 @@ export function QueryTestPanel({ result, sql, connectionName, stale = false, ini
   );
 }
 
-function ProblemList({ problems, sql }: { problems: QueryProblem[]; sql: string }) {
+function ProblemList({ problems, sql, inputRowCap }: { problems: QueryProblem[]; sql: string; inputRowCap?: number }) {
   if (problems.length === 0) return null;
   return (
     <Box component="ul" aria-label="Problems of the query" sx={{ m: 0, p: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 0.5 }}>
@@ -135,7 +135,7 @@ function ProblemList({ problems, sql }: { problems: QueryProblem[]; sql: string 
             </Typography>
           )}
           <Typography component="span" variant="body2">
-            {problemSentence(p, sql)}
+            {problemSentence(p, sql, inputRowCap)}
           </Typography>
         </Box>
       ))}
@@ -150,7 +150,7 @@ function Blocked({ result, sql, connectionName }: { result: QueryTestResult; sql
     <Box component="section" aria-label="Test result" sx={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
       <Alert severity="error" role="alert">
         <AlertTitle>{refusedBySession ? 'The database refused this query' : 'This query was not sent to the database'}</AlertTitle>
-        <ProblemList problems={result.problems} sql={sql} />
+        <ProblemList problems={result.problems} sql={sql} inputRowCap={result.inputRowCap} />
         <Typography variant="body2" sx={{ mt: 1 }}>
           Test and Continue are off until the query only reads.
         </Typography>

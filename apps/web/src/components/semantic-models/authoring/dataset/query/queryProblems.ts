@@ -17,8 +17,8 @@ const RULE_CODES = new Set(['not_a_select', 'multiple_statements', 'writes_data'
 
 export const isRuleProblem = (p: QueryProblem): boolean => RULE_CODES.has(p.code);
 
-/** One problem in a sentence. `sql` gives the word at its place ("DELETE changes data"). */
-export function problemSentence(p: QueryProblem, sql: string): string {
+/** One problem in a sentence. `sql` gives the word at its place ("DELETE changes data"); `inputRowCap` is the row limit the test answered (#676). */
+export function problemSentence(p: QueryProblem, sql: string, inputRowCap?: number): string {
   const word = p.line !== undefined && p.column !== undefined ? sqlTokenAt(sql, p.line, p.column)?.text : undefined;
   const keyword = word && /^[A-Za-z_]+$/.test(word) ? word.toUpperCase() : null;
   switch (p.code) {
@@ -41,7 +41,7 @@ export function problemSentence(p: QueryProblem, sql: string): string {
     case 'unknown_table':
       return unknownTableSentence(p);
     case 'input_too_large':
-      return inputTooLargeSentence(p.table);
+      return inputTooLargeSentence(p.table, inputRowCap);
     case 'unknown_column':
       return `The column ${p.columnName ?? 'named here'} was not found${p.suggestion ? `. Did you mean ${p.suggestion}?` : '.'}`;
     case 'duplicate_column':
@@ -76,18 +76,30 @@ function unknownTableSentence(p: QueryProblem): string {
   }
 }
 
+/** The row limit a test answered (`inputRowCap`), as "10,000"; null when the answer has none. */
+export const rowCapWords = (cap: number | null | undefined): string | null => (typeof cap === 'number' && Number.isFinite(cap) && cap > 0 ? cap.toLocaleString('en-US') : null);
+
 /**
  * #676: a table of a query over several connections has more rows than
  * Knecta reads from one table. Nothing ran, so this says nothing about the
- * query itself.
+ * query itself. `inputRowCap` is the limit in force, as the test answered it
+ * (`dataAgent.research.intermediateRowCap`); without it no number is said.
  */
-export function inputTooLargeSentence(table: string | undefined): string {
-  return `${table ? `The table ${table}` : 'A table of the query'} has more rows than Knecta reads from one table for a query over several connections (${INPUT_ROW_CAP_WORDS}). Nothing ran, so nothing says your query is wrong. Read fewer or smaller tables in the query, or filter the rows upstream, in a view on the connection.`;
+export function inputTooLargeSentence(table: string | undefined, inputRowCap?: number): string {
+  const cap = rowCapWords(inputRowCap);
+  return `${table ? `The table ${table}` : 'A table of the query'} has more rows than Knecta reads from one table for a query over several connections${cap ? ` (${cap})` : ''}. Nothing ran, so nothing says your query is wrong. Read fewer or smaller tables in the query, or filter the rows upstream, in a view on the connection.`;
 }
 
-/** The default of `dataAgent.research.intermediateRowCap`, the most rows read of one table; an administrator can change it, and the test does not say the value in force. */
-export const INPUT_ROW_CAP_DEFAULT = '10,000';
-const INPUT_ROW_CAP_WORDS = `${INPUT_ROW_CAP_DEFAULT} unless an administrator changed the limit`;
+/**
+ * The row limit in the note of a query over several connections: the number
+ * once a test answered it, else that an administrator sets one.
+ */
+export function inputRowCapNote(inputRowCap?: number): string {
+  const cap = rowCapWords(inputRowCap);
+  return cap
+    ? `A table with more than ${cap} rows is not read, and the query then does not run.`
+    : 'A table with more rows than the limit an administrator sets is not read, and the query then does not run.';
+}
 
 /** "Line 4", or nothing when the problem has no place. */
 export const problemPlace = (p: QueryProblem): string | null => (p.line !== undefined ? `Line ${p.line}` : null);
@@ -125,10 +137,10 @@ const INCONCLUSIVE: Record<string, string> = {
 const tooLargeTable = (result: Pick<QueryTestResult, 'problems'> | undefined): string | undefined => result?.problems.find((p) => p.code === 'input_too_large')?.table;
 
 /** What one check found, in a sentence. `result` gives the table an inconclusive check is about, and whether Knecta ran the query itself. */
-export function checkSentence(c: QueryTestCheck, result?: Pick<QueryTestResult, 'problems' | 'inputs'>): string {
+export function checkSentence(c: QueryTestCheck, result?: Pick<QueryTestResult, 'problems' | 'inputs' | 'inputRowCap'>): string {
   if (c.outcome === 'passed') return result?.inputs ? (CHECK_PASSED_SEVERAL[c.name] ?? CHECK_PASSED[c.name]) : CHECK_PASSED[c.name];
   if (c.outcome === 'not_run') return 'Not run, because a check before it did not pass.';
-  if (c.outcome === 'inconclusive' && c.code === 'input_too_large') return `Could not be checked. ${inputTooLargeSentence(tooLargeTable(result))}`;
+  if (c.outcome === 'inconclusive' && c.code === 'input_too_large') return `Could not be checked. ${inputTooLargeSentence(tooLargeTable(result), result?.inputRowCap)}`;
   if (c.outcome === 'inconclusive') return `Could not be checked. ${INCONCLUSIVE[c.code ?? ''] ?? 'Try again.'}`;
   return c.name === 'read_only' ? 'The query was refused before it reached the database.' : 'Did not pass: see the problems.';
 }
@@ -141,7 +153,7 @@ export const OUTCOME_STATUS: Record<QueryCheckOutcome, string> = { passed: 'comp
 export function inconclusiveSentence(result: QueryTestResult): string {
   const open = result.checks.find((c) => c.outcome === 'inconclusive');
   // Not a fault of the query, and testing again changes nothing: the table has to get smaller
-  if (open?.code === 'input_too_large' || (!open && tooLargeTable(result) !== undefined)) return `The query could not be tested. ${inputTooLargeSentence(tooLargeTable(result))}`;
+  if (open?.code === 'input_too_large' || (!open && tooLargeTable(result) !== undefined)) return `The query could not be tested. ${inputTooLargeSentence(tooLargeTable(result), result.inputRowCap)}`;
   return `The query could not be tested. ${INCONCLUSIVE[open?.code ?? ''] ?? 'A check could not run.'} Nothing says it is wrong: test it again.`;
 }
 
