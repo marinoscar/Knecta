@@ -426,12 +426,14 @@ export function ChatView({
           submitLabel="Save as verified"
           initial={verifyTarget?.initial ?? { question: '', sql: '', notes: '' }}
           onClose={() => setVerifyTarget(null)}
+          semanticModelId={chat.ontology?.semanticModelId}
           onSubmit={async (values) => {
             await createVerifiedQuery(chat.ontologyId, {
               question: values.question,
               sql: values.sql,
               notes: values.notes || null,
               sourceMessageId: verifyTarget?.messageId ?? null,
+              ...(values.sourceKey ? { sourceKey: values.sourceKey } : {}),
             });
             setVerifyTarget(null);
             setVerifiedNotice(true);

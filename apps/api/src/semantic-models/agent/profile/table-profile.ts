@@ -457,6 +457,8 @@ export async function profileTable(discovery: ProfileDiscovery, input: ProfileTa
 /** Per-table summary for the run report: counts and column names, never a value. Pure. */
 export interface TableProfileSummary {
   table: string;
+  /** Its source, in a run with several (#644). */
+  sourceKey?: string;
   status: TableProfile['status'] | 'failed';
   reasonCode?: string;
   rowCountEstimate: number | null;
@@ -475,6 +477,7 @@ export interface TableProfileSummary {
 export function summarizeTableProfile(p: TableProfile): TableProfileSummary {
   return {
     table: p.table,
+    ...(p.sourceKey ? { sourceKey: p.sourceKey } : {}),
     status: p.status,
     ...(p.reasonCode ? { reasonCode: p.reasonCode } : {}),
     rowCountEstimate: p.rowCountEstimate,

@@ -12,6 +12,7 @@ import { WarningAmber as WarningIcon } from '@mui/icons-material';
 import type { ReactNode } from 'react';
 import type { ElementCheck, Fragment } from '../../../services/semanticModelAuthoring';
 import { QUERY_DATASET_NOT_SUPPORTED_YET, reasonSentence } from '../review/reasonSentences';
+import { crossSourceReason, isCrossSource, sampledMatch, shareText } from '../review/crossSourceProof';
 import { percent, proofSentence, relationshipEvidence } from '../review/relationshipEvidence';
 import { CheckResultCard } from './EditorParts';
 import { relationshipValues } from './relationshipFragment';
@@ -52,6 +53,7 @@ export function RelationshipCheckView({ fragment, check, checkedAt }: Relationsh
   const v = relationshipValues(fragment);
   const ev = relationshipEvidence(check);
   const c = ev.containment;
+  const across = isCrossSource(ev);
   const orphans = ev.orphanRows ?? null;
   const unique = ev.uniqueness;
   const columns = v.pairs.map((p) => p.from).join(', ');
@@ -64,6 +66,11 @@ export function RelationshipCheckView({ fragment, check, checkedAt }: Relationsh
     tiles.push(<Tile key="distinct" value={n(c.fromDistinct)} label={`Distinct ${columns} in ${v.from}`} />);
     tiles.push(<Tile key="found" value={n(c.matchedDistinct)} share={percent(c.ratio)} label={`Found in ${v.to}`} tone={low ? 'error' : null} />);
   }
+  if (across && typeof ev.sampledKeys === 'number') {
+    tiles.push(<Tile key="sampled" value={n(ev.sampledKeys)} label={`Sampled keys of ${v.from}`} />);
+    if (typeof ev.matchedKeys === 'number')
+      tiles.push(<Tile key="found" value={n(ev.matchedKeys)} share={typeof ev.matchRate === 'number' ? shareText(ev.matchRate) : undefined} label={`Found in ${v.to}`} tone={low ? 'error' : null} />);
+  }
   if (orphans !== null) tiles.push(<Tile key="orphans" value={n(orphans)} label="Rows without a match" tone={passed && orphans > 0 ? 'warning' : null} />);
   if (unique && (unique.status === 'unique' || unique.status === 'not_unique')) {
     const { keyRows, keyDistinct } = unique;
@@ -73,28 +80,30 @@ export function RelationshipCheckView({ fragment, check, checkedAt }: Relationsh
     tiles.push(<Tile key="duplicates" value="Not counted" label="Duplicates on the “one” side: it is a declared key" />);
   }
 
+  const why = (across ? crossSourceReason(check.reasonCode, 'sentence') : null) ?? reasonSentence(check.reasonCode);
+
   let title: string;
   let text: string;
   if (passed) {
     title = 'Check passed';
-    const share = c && c.ratio < 1 ? `${percent(c.ratio)} of the values of ${v.from}.${columns} exist in ${v.to}` : `Every value of ${v.from}.${columns} exists in ${v.to}`;
+    const share = across
+      ? `${sampledMatch(ev) ?? 'The sampled keys'} of ${v.from}.${columns} exist in ${v.to}`
+      : c && c.ratio < 1 ? `${percent(c.ratio)} of the values of ${v.from}.${columns} exist in ${v.to}` : `Every value of ${v.from}.${columns} exists in ${v.to}`;
     text = `${share}, and ${target} is ${unique?.status === 'declared' ? 'a declared key' : 'unique'}.`;
   } else if (check.status === 'failed') {
     title = low && c ? `Check failed: only ${percent(c.ratio)} of the values of ${v.from}.${columns} exist in ${v.to}` : `Check failed: ${lowerFirst(proofSentence({ checkStatus: 'failed', reasonCode: check.reasonCode, evidence: check.evidence }))}`;
-    text = `${low ? 'A check fails when fewer than half of the values are found.' : reasonSentence(check.reasonCode) ?? ''} Only counts are shown. Change the columns and check again, or save it for later.`.trim();
+    text = `${low ? `A check fails when fewer than half of the ${across ? 'sampled keys' : 'values'} are found.` : why ?? ''} Only counts are shown. Change the columns and check again, or save it for later.`.trim();
   } else {
     const fromQuery = check.reasonCode === QUERY_DATASET_NOT_SUPPORTED_YET;
     title = fromQuery ? 'Not checked yet' : 'Could not be checked';
-    text = fromQuery
-      ? `${reasonSentence(check.reasonCode)} Nothing ran on the warehouse.`
-      : `${reasonSentence(check.reasonCode) ?? 'The check could not finish.'} The data neither proves nor disproves the join.`;
+    text = fromQuery ? `${reasonSentence(check.reasonCode)} Nothing ran on the warehouse.` : `${why ?? 'The check could not finish.'} The data neither proves nor disproves the join.`;
   }
 
   return (
     <CheckResultCard
       status={check.status}
       title={title}
-      note={checkedAt ? `Checked at ${checkedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} on the warehouse, read-only` : 'From the last stored check'}
+      note={checkedAt ? `Checked at ${checkedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} ${across ? 'on samples of the keys' : 'on the warehouse'}, read-only` : 'From the last stored check'}
     >
       {tiles.length > 0 && (
         <Box component="ul" aria-label="Counts" sx={{ listStyle: 'none', p: 0, m: 0, mb: 1.5, display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: `repeat(${tiles.length}, minmax(0, 1fr))` }, gap: 1.25 }}>

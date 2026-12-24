@@ -51,7 +51,7 @@ import {
 } from './datasetRelationships';
 import { DraftRelationships, StoredRelationships } from './DatasetRelationshipsSection';
 import { FieldEditor } from './FieldEditor';
-import type { ModelSource } from './modelSource';
+import { sourceKeysOf, type ModelSource } from './modelSource';
 import { EditQueryDialog } from './query/EditQueryDialog';
 import { QuerySourceBlock } from './query/QuerySourceBlock';
 import { isQueryDataset, listOf, originOf, shortTable, tablesNamedIn, uncheckedSince, withQuery, type QueryOrigin } from './query/queryDataset';
@@ -123,7 +123,7 @@ function columnFieldGone(fragment: Fragment, columns: string[]): string | null {
 
 export function DatasetEditor({ modelId, modelVersion, document, source, opened, initialFragment: newFragment, fromTable, query, canWrite, onSaved, onClose, onReload }: DatasetEditorProps) {
   const confirm = useConfirm();
-  const [initialFragment] = useState<Fragment>(() => opened?.fragment ?? newFragment ?? emptyDataset());
+  const [initialFragment] = useState<Fragment>(() => opened?.fragment ?? newFragment ?? emptyDataset(source?.choice));
   const [rows, setRows] = useState<DraftRelationship[]>(() =>
     fromTable ? foreignKeyRows(fromTable.relationships.map((r) => r.fragment), nameOf(initialFragment)) : [],
   );
@@ -145,6 +145,8 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
   const queryColumns = useMemo(() => (query ? fieldNames(initialFragment) : []), [query, initialFragment]);
   /** What the save of a new query dataset has to tell besides "saved". */
   const saveNotes = useRef<string[]>([]);
+  /** #647: the connection chosen for a new dataset goes with every request about it. */
+  const datasetSource = opened ? undefined : source?.choice;
 
   const editor = useElementEditor<DatasetCheckResult>({
     modelId,
@@ -179,15 +181,15 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
             : {}),
         }
       : {
-          runCheck: (f: Fragment, o: { run: boolean; modelVersion: number }) => checkDataset(modelId, f, rows, o),
+          runCheck: (f: Fragment, o: { run: boolean; modelVersion: number }) => checkDataset(modelId, f, rows, { ...o, ...(datasetSource ? { datasetSource } : {}) }),
           write: async (f: Fragment, version: number) => {
             if (query) {
-              const saved = await saveNewQueryDataset(modelId, f, initialFragment, version);
+              const saved = await saveNewQueryDataset(modelId, f, initialFragment, version, sourceKeysOf(source).sourceKeys);
               saveNotes.current = saved.notes;
               return saved.written;
             }
             const relationships = tickedFragments(rows, nameOf(f));
-            return createElement(modelId, { kind: 'dataset', fragment: f, ...(relationships.length > 0 ? { relationships } : {}) }, version);
+            return createElement(modelId, { kind: 'dataset', fragment: f, ...(relationships.length > 0 ? { relationships } : {}), ...(datasetSource ? { datasetSource } : {}) }, version);
           },
         }),
     onSaved: (outcome) => {
@@ -577,6 +579,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
             : {
                 ...(open.row ? { initialFragment: rowFragment(open.row, name) } : {}),
                 datasetFragment: fragment,
+                datasetSource,
                 otherDrafts,
                 onReload,
                 apply: {

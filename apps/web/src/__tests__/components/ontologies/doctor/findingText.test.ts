@@ -333,3 +333,37 @@ describe('reason codes of the full examination', () => {
   });
 });
 
+describe('a model with several connections (#648)', () => {
+  const at = { sourceKey: 'billing', datasets: ['invoices', 'payments'], count: 2 };
+
+  it('names the connection only when the evidence does', () => {
+    const cases: [Partial<Parameters<typeof finding>[0]>, string, string][] = [
+      [{ code: 'connection_unavailable', subject: ontology }, 'The warehouse connection could not be opened', 'The connection billing could not be opened'],
+      [{ code: 'catalog_unsupported_engine', subject: ontology }, 'This type of database cannot be examined', 'The type of database of connection billing cannot be examined'],
+      [{ code: 'table_unreadable', subject: table }, 'Table public.orders could not be read', 'Table public.orders (billing) could not be read'],
+    ];
+    for (const [f, one, several] of cases) {
+      expect(findingText(finding(f)).title).toBe(one);
+      expect(findingText(finding({ ...f, evidence: at })).title).toBe(several);
+    }
+    expect(findingText(finding({ code: 'table_removed', subject: table, evidence: at })).title).toContain('public.orders (billing)');
+    expect(findingText(finding({ code: 'connection_unavailable', subject: ontology, evidence: at })).sentence).toContain('It holds 2 datasets of the model: invoices and payments.');
+  });
+
+  it('says to state the connection of a dataset', () => {
+    const f = finding({ code: 'table_unreadable', evidence: { reason: 'source_unresolved', datasets: ['invoices'] } });
+    expect(findingText(f).sentence).toContain('does not say which one it is on');
+    expect(treatmentText({ action: 'edit_model', params: { dataset: 'invoices' } }, f)).toMatch(/^State in the semantic model which connection/);
+  });
+
+  it('words the proof of a relationship between two connections by its sample of keys', () => {
+    const between = { sourceKeys: ['crm', 'billing'], reason: 'join_empty', sampledKeys: 1000, matchedKeys: 0, matchRate: 0, zeroPaddingMatchRate: 0.985 };
+    const failed = finding({ code: 'relationship_proof_failed', subject: relationship, evidence: between });
+    expect(findingText(failed).sentence).toMatch(/^None of the sampled keys is found on the other side\. Without leading zeros, 98\.5% of them are found\./);
+    const dense = { reason: 'dense_integer_keys' };
+    const text = (evidence: Record<string, unknown>) =>
+      treatmentText({ action: 'rerun_checkup', params: {} }, finding({ code: 'relationship_proof_inconclusive', subject: relationship, evidence }));
+    expect(text(dense)).toMatch(/both sides are small runs/);
+    expect(text({ ...dense, sourceKeys: ['crm', 'billing'] })).toMatch(/target key is a run of whole numbers/);
+  });
+});

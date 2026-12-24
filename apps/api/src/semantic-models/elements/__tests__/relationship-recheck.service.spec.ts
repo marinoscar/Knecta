@@ -9,6 +9,7 @@ import { checkOssieDocument } from '../../agent/osi/ossie-document';
 import { knectaValue } from '../../agent/osi/knecta-extensions';
 import { inMemoryProofRunner, Rows } from '../../agent/__tests__/helpers/in-memory-proof-runner';
 import type { ProofRunner } from '../../agent/relationships/prove-relationship';
+import type { CrossSourceProofRunner } from '../../agent/relationships/cross-source/prove-across-sources';
 import { proofOrigin, proposalFromFragment } from '../relationship-recheck';
 
 const USER = '00000000-0000-4000-8000-000000000001';
@@ -27,10 +28,10 @@ const ROWS: Rows = {
 
 class TestRecheckService extends RelationshipRecheckService {
   constructor(prisma: any, private readonly fake: ProofRunner) {
-    super(prisma, {} as any);
+    super(prisma, {} as any, { getSettings: async () => ({}) } as any);
   }
-  protected runner(): ProofRunner {
-    return this.fake;
+  protected runner(): CrossSourceProofRunner {
+    return this.fake as CrossSourceProofRunner;
   }
 }
 
@@ -40,7 +41,7 @@ async function setup(runner: ProofRunner = inMemoryProofRunner(ROWS)) {
   const doc = checkOssieDocument(raw).document;
   const prisma = createFakePrisma();
   const model = await prisma.semanticModel.create({
-    data: { name: 'shop', model: doc, modelVersion: 1, connectionId: 'conn-1', databaseName: 'db' },
+    data: { name: 'shop', model: doc, modelVersion: 1, connectionId: 'conn-1', databaseName: 'db', sources: [{ key: 'main', connectionId: 'conn-1', databaseName: 'db', connection: { name: 'Main', dbType: 'postgresql' } }] },
   });
   const elements = new SemanticModelElementsService(prisma);
   await elements.ensureRows(model.id);

@@ -89,6 +89,8 @@ export interface QueryDraftBody {
   /** The text in the editor, when it holds a query to change. */
   currentSql?: string;
   history?: QueryDraftTurn[];
+  /** The one source of the model the query reads; needed when the model has several. */
+  sourceKeys?: string[];
 }
 
 export interface QueryDraftResult {
@@ -105,9 +107,13 @@ export interface QueryDraftResult {
 
 const base = (modelId: string) => `/semantic-models/${modelId}`;
 
-/** Run a query read-only. One source only: `sourceKeys` is left to the API until #676. */
-export function testDatasetQuery(modelId: string, sql: string): Promise<QueryTestResult> {
-  return api.post<QueryTestResult>(`${base(modelId)}/dataset-queries/test`, { sql });
+/**
+ * Run a query read-only. `sourceKeys` names the one source of the model the
+ * query reads: needed when the model has several (422 `SOURCE_REQUIRED`
+ * without it), left out with one. Several keys come with #676.
+ */
+export function testDatasetQuery(modelId: string, sql: string, sourceKeys?: string[]): Promise<QueryTestResult> {
+  return api.post<QueryTestResult>(`${base(modelId)}/dataset-queries/test`, { sql, ...(sourceKeys?.length ? { sourceKeys } : {}) });
 }
 
 export function draftDatasetQuery(modelId: string, body: QueryDraftBody): Promise<QueryDraftResult> {
@@ -119,6 +125,8 @@ export interface QueryDatasetBody {
   name: string;
   /** Result columns of the query. A query declares no key, so one is required. */
   primaryKey: string[];
+  /** The one source of the model the query reads; needed when the model has several. */
+  sourceKeys?: string[];
 }
 
 /** What the check of the new dataset found; the dataset is stored whatever it is. */
@@ -140,8 +148,9 @@ export interface CreateQueryDatasetResult extends CreateElementResult {
  * Store a new dataset whose `source` is a query: `POST elements/from-query`
  * (#670). The API runs the test itself (a result the web holds is never
  * taken), stores one field per result column, then checks the dataset and
- * its key. The one place that knows the route; `sourceKeys` is left to the
- * API until several connections are offered (#676).
+ * its key. The one place that knows the route. `sourceKeys` holds the one
+ * source the query reads in a model with several; a query over several
+ * connections comes with #676.
  */
 export function createQueryDataset(modelId: string, body: QueryDatasetBody, modelVersion: number): Promise<CreateQueryDatasetResult> {
   return api.post<CreateQueryDatasetResult>(`${base(modelId)}/elements/from-query`, body, { headers: { 'If-Match': `"${modelVersion}"` } });
@@ -169,7 +178,12 @@ function sharedMessage(err: ApiError): string | null {
       return 'The query is too long. An administrator sets the longest query under Administration, Semantic models.';
     case 'MULTI_SOURCE_NOT_SUPPORTED':
       return 'A query can read one connection for now.';
-    case 'SOURCE_REQUIRED':
+    case 'SOURCE_REQUIRED': {
+      const keys = (err.details as { sourceKeys?: unknown } | undefined)?.sourceKeys;
+      // Several sources and none named: the model has its connections, the request did not say which
+      if (Array.isArray(keys) && keys.length > 1) return 'This model has several connections. Choose the one the query reads, then try again.';
+      return 'The connection of this model was not found, so the query cannot be run.';
+    }
     case 'SOURCE_NOT_FOUND':
     case 'MODEL_SOURCE_MISSING':
       return 'The connection of this model was not found, so the query cannot be run.';

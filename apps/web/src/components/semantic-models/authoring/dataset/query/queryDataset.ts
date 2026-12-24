@@ -10,7 +10,7 @@ import type { ColumnInfo } from '../../../../../types';
 import type { Fragment } from '../../../../../services/semanticModelAuthoring';
 import type { QueryColumn, QueryRead } from '../../../../../services/semanticModelDatasetQueries';
 import { sqlTokens } from '../../../../../ui/sql/sqlTokens';
-import { knectaValue } from '../../../review/datasetDocument';
+import { knectaValue, setKnectaValue } from '../../../review/datasetDocument';
 import { fieldFromColumn, fieldsOf, nameOf, withKnecta, withPrimaryKey } from '../datasetDraft';
 
 type Obj = Record<string, unknown>;
@@ -92,8 +92,12 @@ function fieldOfColumn(column: QueryColumn, taken: string[]): Fragment {
  * a person already wrote for an earlier version of the query (`carry`) stays:
  * the name and texts of the dataset, the fields whose column is still there,
  * and the key when all its fields are.
+ *
+ * `sourceKey` is the connection the query reads in a model with several: the
+ * dataset then says so the way the API stores it (`source_kind`,
+ * `source_keys`), which is how its check knows where to run.
  */
-export function datasetFromQuery(sql: string, columns: QueryColumn[], carry: Fragment | null = null): Fragment {
+export function datasetFromQuery(sql: string, columns: QueryColumn[], carry: Fragment | null = null, sourceKey?: string): Fragment {
   const before = new Map((carry ? fieldsOf(carry) : []).map((f) => [nameOf(f).toLowerCase(), f]));
   const fields: Fragment[] = [];
   for (const column of columns) {
@@ -106,6 +110,12 @@ export function datasetFromQuery(sql: string, columns: QueryColumn[], carry: Fra
   const names = new Set(fields.map(nameOf));
   const key = carry && Array.isArray(carry.primary_key) ? carry.primary_key.filter((k): k is string => typeof k === 'string') : [];
   const dataset: Fragment = { name: '', ...texts, source: sql, primary_key: [], fields };
+  if (sourceKey) {
+    // The list of what was carried is not written to
+    if (Array.isArray(dataset.custom_extensions)) dataset.custom_extensions = [...dataset.custom_extensions];
+    setKnectaValue(dataset, 'source_kind', 'query');
+    setKnectaValue(dataset, 'source_keys', [sourceKey]);
+  }
   return withPrimaryKey(dataset, key.length > 0 && key.every((k) => names.has(k)) ? key : []);
 }
 

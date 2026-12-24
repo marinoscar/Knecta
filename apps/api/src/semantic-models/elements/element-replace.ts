@@ -303,3 +303,42 @@ export function sameJoin(a: Obj, b: Obj): boolean {
     stableJson([r.from, r.to, strings(r.from_columns) ? r.from_columns.map(lc) : null, strings(r.to_columns) ? r.to_columns.map(lc) : null, knectaValue(r, 'cardinality') ?? null]);
   return join(a) === join(b);
 }
+
+/**
+ * #670: what names a field whose column left the result of a dataset's new
+ * query. Nothing is rewritten: a relationship that joins on the field and a
+ * metric whose formula names its column have to be edited first, and a key of
+ * the dataset that holds it is the dataset's own to change.
+ */
+export function droppedFieldDependents(document: unknown, datasetName: string, fields: readonly string[]): ReplaceDependent[] {
+  const def = definitionOf(document);
+  const dataset = objects(def?.datasets).find((d) => d.name === datasetName);
+  const names = new Set(fields.map(lc));
+  const columns = objects(dataset?.fields)
+    .filter((f) => names.has(lc(f.name)))
+    .map((f) => sourceColumnOf(f) ?? String(f.name));
+  const out: ReplaceDependent[] = [];
+  for (const r of objects(def?.relationships)) {
+    if (typeof r.name !== 'string') continue;
+    const joins = (end: unknown, cols: unknown) => end === datasetName && Array.isArray(cols) && cols.some((c) => names.has(lc(c)));
+    if (joins(r.from, r.from_columns) || joins(r.to, r.to_columns)) out.push({ kind: 'relationship', key: r.name, change: 'none', needsEdit: true });
+  }
+  for (const m of extractElements(document).filter((e) => e.kind === 'metric')) {
+    const texts = objects((m.fragment as Obj).expression?.dialects).map((d) => d.expression);
+    // A formula names a column of this dataset with the dataset in front; only a metric of the dataset itself may leave it out
+    const own = m.dataset === datasetName;
+    const named = (t: unknown, c: string) => (own && mentions(t, c)) || qualified(t, datasetName, c);
+    if (texts.some((t) => columns.some((c) => named(t, c)))) out.push({ kind: 'metric', key: m.key, change: 'none', needsEdit: true });
+  }
+  return out;
+}
+
+/** Whether a formula holds `dataset.column`, quoted or not, in any letter case. */
+function qualified(text: unknown, dataset: string, column: string): boolean {
+  if (typeof text !== 'string') return false;
+  const part = (name: string) => {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return `(?:"${escaped}"|\`${escaped}\`|\\[${escaped}\\]|${escaped})`;
+  };
+  return new RegExp(`(?<![\\w$])${part(dataset)}\\s*\\.\\s*${part(column)}(?![\\w$])`, 'i').test(text);
+}

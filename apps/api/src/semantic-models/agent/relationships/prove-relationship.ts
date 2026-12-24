@@ -39,7 +39,7 @@
  */
 import { withSourceColumns } from '../../elements/source-columns';
 import type { OSIDataset } from '../osi/types';
-import { byDataset } from '../../sources/dataset-source';
+import { QUERY_DATASET_NOT_SUPPORTED_YET, byDataset, isQueryDataset } from '../../sources/dataset-source';
 import type { TableProfile } from '../profile/table-profile';
 import type {
   ContainmentCounts,
@@ -78,7 +78,8 @@ export type ProofReasonCode =
   | 'timeout'
   | 'permission_denied'
   | 'unsupported_engine'
-  | 'query_failed';
+  | 'query_failed'
+  | typeof QUERY_DATASET_NOT_SUPPORTED_YET;
 
 export interface RelationshipProofEvidence {
   origin: RelationshipOrigin;
@@ -104,13 +105,13 @@ export interface RelationshipProofEvidence {
   ms: number;
 }
 
-export interface RelationshipProof {
+export interface RelationshipProof<Evidence = RelationshipProofEvidence, Reason extends string = ProofReasonCode> {
   checkStatus: ProofCheckStatus;
-  reasonCode?: ProofReasonCode;
+  reasonCode?: Reason;
   cardinality?: RelationshipCardinality;
   /** Passed, every distinct `from` tuple found and no orphan rows. */
   fullyMatching: boolean;
-  evidence: RelationshipProofEvidence;
+  evidence: Evidence;
 }
 
 /** The discovery call the proof uses (`DiscoveryService.runRelationshipProof`). */
@@ -170,8 +171,62 @@ class StepFailed extends Error {
   }
 }
 
+/** Runs one statement of a proof, for at most `timeoutMs`. */
+export async function withProofTimeout<T>(timeoutMs: number, run: () => Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new ProofTimeoutError(timeoutMs)), timeoutMs);
+    });
+    return await Promise.race([run(), timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+// ─── Measures and thresholds, shared with the proof across sources ───────────
+
+/** Why a join of this containment fails, or null. `ratio`: the share of distinct `from` keys found in `to`. */
+export function containmentFailure(anyMatch: boolean, ratio: number): 'join_empty' | 'low_containment' | null {
+  if (!anyMatch) return 'join_empty';
+  return ratio < MIN_CONTAINMENT ? 'low_containment' : null;
+}
+
+/** The candidate against its best decoy: `containments` holds one share per decoy column. */
+export function decoyResult(ratio: number, containments: readonly number[]): RelationshipProofEvidence['decoys'] {
+  const best = Math.max(0, ...containments);
+  const margin = round4(ratio - best);
+  return {
+    status: margin >= DECOY_MARGIN ? 'passed' : 'failed',
+    count: containments.length,
+    bestContainment: round4(best),
+    margin,
+    requiredMargin: DECOY_MARGIN,
+  };
+}
+
+/** Share of the integers between the lowest and the highest value that the column holds. */
+export const integerDensity = (x: IntegerRangeCounts): number => (x.span > 0 ? round4(x.distinct / x.span) : 0);
+
+/** Whether both sides are small ranges filled with integers, where containment proves nothing. */
+function denseIntegerResult(from: IntegerRangeCounts, to: IntegerRangeCounts): RelationshipProofEvidence['denseIntegers'] {
+  const isDense = (x: IntegerRangeCounts) => x.span > 0 && x.span <= DENSE_MAX_SPAN && integerDensity(x) >= DENSE_MIN_DENSITY;
+  return { status: isDense(from) && isDense(to) ? 'dense' : 'not_dense', fromDensity: integerDensity(from), toDensity: integerDensity(to) };
+}
+
+/** Why a join that matches is still not proven, or null. `supported`: a declared key, the names or a person's link speak for it. */
+export function unprovenReason(
+  { decoys, denseIntegers }: Pick<RelationshipProofEvidence, 'decoys' | 'denseIntegers'>,
+  targetUnique: boolean,
+  supported: boolean,
+): 'target_not_unique' | 'dense_integer_keys' | 'no_decoy_columns' | null {
+  if (!targetUnique) return 'target_not_unique';
+  if (denseIntegers.status === 'dense' && !supported) return 'dense_integer_keys';
+  return decoys.status === 'skipped' && !supported ? 'no_decoy_columns' : null;
+}
+
 const norm = (s: string) => s.trim().toLowerCase();
-const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
+export const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
 
 function profileOf(ctx: ProveContext, name: string): TableProfile | undefined {
   return byDataset(ctx.datasets, ctx.profiles)(datasetOf(ctx, name));
@@ -200,7 +255,8 @@ export function declaredUnique(profile: TableProfile | undefined, columns: strin
   return Array.isArray(pk) && pk.length > 0 && same(pk);
 }
 
-function columnType(ctx: ProveContext, dataset: OSIDataset | undefined, profile: TableProfile | undefined, column: string): string | null {
+/** The data type of a column: the profile's, else the one the document records. */
+export function columnTypeOf(profile: TableProfile | undefined, dataset: OSIDataset | undefined, column: string): string | null {
   const p = profile?.columns.find((c) => norm(c.name) === norm(column));
   return p?.dataType ?? fieldDataType(dataset, column);
 }
@@ -254,17 +310,15 @@ export async function proveRelationship(r: ProposedRelationship, ctx: ProveConte
 
   const run = async <T extends RelationshipProofResult>(request: RelationshipProofRequest): Promise<T> => {
     evidence.warehouseQueries += 1;
-    let timer: NodeJS.Timeout | undefined;
-    try {
-      const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new ProofTimeoutError(timeoutMs)), timeoutMs);
-      });
-      const out = await Promise.race([runner.runRelationshipProof(ctx.connectionId, ctx.database, request), timeout]);
-      return out.data as T;
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+    const out = await withProofTimeout(timeoutMs, () => runner.runRelationshipProof(ctx.connectionId, ctx.database, request));
+    return out.data as T;
   };
+
+  // #670: the statements below name a table. A query dataset has none, and its query runs only
+  // in the read-only session of #669, so nothing is sent until #673 reads it as a relation
+  if (isQueryDataset(datasetOf(ctx, r.from)) || isQueryDataset(datasetOf(ctx, r.to))) {
+    return finish('inconclusive', QUERY_DATASET_NOT_SUPPORTED_YET);
+  }
 
   // The proof compares and queries source columns, not field names (#584)
   const fromDs = sourceDatasetOf(ctx, r.from);
@@ -300,7 +354,7 @@ export async function proveRelationship(r: ProposedRelationship, ctx: ProveConte
 
     // 2. Join probe, with a text cast when the types differ
     const typesDiffer = r.fromColumns.some(
-      (c, i) => norm(columnType(ctx, fromDs, fromProfile, c) ?? '') !== norm(columnType(ctx, toDs, toProfile, r.toColumns[i]) ?? ''),
+      (c, i) => norm(columnTypeOf(fromProfile, fromDs, c) ?? '') !== norm(columnTypeOf(toProfile, toDs, r.toColumns[i]) ?? ''),
     );
     let castToText = false;
     let hit = false;
@@ -324,57 +378,44 @@ export async function proveRelationship(r: ProposedRelationship, ctx: ProveConte
     evidence.orphanRows = c.orphanRows;
     evidence.fromUnique = c.fromRows > 0 ? c.fromRows === c.fromDistinct : null;
     if (c.fromRows === 0) return finish('inconclusive', 'no_rows');
-    if (!hit) return finish('failed', 'join_empty');
-    if (ratio < MIN_CONTAINMENT) return finish('failed', 'low_containment');
+    const failure = containmentFailure(hit, ratio);
+    if (failure) return finish('failed', failure);
 
     // 4. Better than chance: decoy columns of the target
     if (r.toColumns.length > 1) {
       evidence.decoys = { status: 'skipped', reason: 'composite_key', count: 0, requiredMargin: DECOY_MARGIN };
     } else {
-      const family = typeFamily(columnType(ctx, toDs, toProfile, r.toColumns[0]));
+      const family = typeFamily(columnTypeOf(toProfile, toDs, r.toColumns[0]));
       const decoys = pickDecoys(toDs, toProfile, r.toColumns[0], family);
       if (decoys.length === 0) {
         evidence.decoys = { status: 'skipped', reason: 'no_decoy_columns', count: 0, requiredMargin: DECOY_MARGIN };
       } else {
-        let best = 0;
+        const containments: number[] = [];
         for (const decoy of decoys) {
           const d = await run<ContainmentCounts>({ kind: 'containment', from, to: { ...to, columns: [decoy] }, castToText });
-          best = Math.max(best, d.fromDistinct > 0 ? d.matchedDistinct / d.fromDistinct : 0);
+          containments.push(d.fromDistinct > 0 ? d.matchedDistinct / d.fromDistinct : 0);
         }
-        const margin = round4(ratio - best);
-        const passedDecoys = margin >= DECOY_MARGIN;
-        evidence.decoys = {
-          status: passedDecoys ? 'passed' : 'failed',
-          count: decoys.length,
-          bestContainment: round4(best),
-          margin,
-          requiredMargin: DECOY_MARGIN,
-        };
-        if (!passedDecoys) return finish('failed', 'no_better_than_chance');
+        evidence.decoys = decoyResult(ratio, containments);
+        if (evidence.decoys.status === 'failed') return finish('failed', 'no_better_than_chance');
       }
     }
 
     // 5. Dense integer guard
-    let dense = false;
     const intKey =
       r.fromColumns.length === 1 &&
-      typeFamily(columnType(ctx, fromDs, fromProfile, r.fromColumns[0])) === 'integer' &&
-      typeFamily(columnType(ctx, toDs, toProfile, r.toColumns[0])) === 'integer';
+      typeFamily(columnTypeOf(fromProfile, fromDs, r.fromColumns[0])) === 'integer' &&
+      typeFamily(columnTypeOf(toProfile, toDs, r.toColumns[0])) === 'integer';
     if (!intKey) {
       evidence.denseIntegers = { status: 'not_applicable' };
     } else {
       const fr = await run<IntegerRangeCounts>({ kind: 'integer_range', schema: r.fromSchema, table: r.fromTable, column: r.fromColumns[0] });
       const tr = await run<IntegerRangeCounts>({ kind: 'integer_range', schema: r.toSchema, table: r.toTable, column: r.toColumns[0] });
-      const density = (x: IntegerRangeCounts) => (x.span > 0 ? round4(x.distinct / x.span) : 0);
-      const isDense = (x: IntegerRangeCounts) => x.span > 0 && x.span <= DENSE_MAX_SPAN && density(x) >= DENSE_MIN_DENSITY;
-      dense = isDense(fr) && isDense(tr);
-      evidence.denseIntegers = { status: dense ? 'dense' : 'not_dense', fromDensity: density(fr), toDensity: density(tr) };
+      evidence.denseIntegers = denseIntegerResult(fr, tr);
     }
 
     const cardinality: RelationshipCardinality = evidence.fromUnique ? 'one_to_one' : 'many_to_one';
-    if (!targetUnique) return finish('inconclusive', 'target_not_unique', cardinality);
-    if (dense && !supported) return finish('inconclusive', 'dense_integer_keys', cardinality);
-    if (evidence.decoys.status === 'skipped' && !supported) return finish('inconclusive', 'no_decoy_columns', cardinality);
+    const unproven = unprovenReason(evidence, targetUnique, supported);
+    if (unproven) return finish('inconclusive', unproven, cardinality);
     return finish('passed', undefined, cardinality);
   } catch (error) {
     return finish('inconclusive', error instanceof StepFailed ? error.reason : proofErrorReason(error));

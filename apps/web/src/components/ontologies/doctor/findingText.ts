@@ -22,7 +22,7 @@ import type {
   TreatmentOption,
 } from '../../../services/ontologyDoctor';
 import { DOCTOR_SEVERITIES } from '../../../services/ontologyDoctor';
-import { needsFullExamination, sameResultText } from './doctorFeatures';
+import { isBetweenSources, needsFullExamination, sameResultText } from './doctorFeatures';
 
 export interface FindingText {
   title: string;
@@ -139,9 +139,9 @@ const REASONS: Record<string, string> = {
   dense_integer_keys: 'Both sides are small runs of whole numbers, so a match proves nothing.',
   dry_run_failed: 'The dry run on the warehouse failed.',
   dry_run_error: 'The dry run did not finish.',
+  dry_run_not_built: 'No test query could be built for it from the model.',
   dry_run_disabled: 'The dry run is switched off in the settings.',
   dry_run_unavailable: 'No warehouse connection was available for the dry run.',
-  dry_run_not_built: 'No test query could be built for it from the model.',
   returns_null: 'The dry run returned nothing.',
   skipped: 'The dry run was skipped.',
   dry_run_skipped: 'The dry run was skipped.',
@@ -156,15 +156,36 @@ const REASONS: Record<string, string> = {
   no_join_path: 'The datasets it uses are not joined by relationships of the model.',
   column_missing: 'A column it names does not exist.',
   parse_error: 'Its expression cannot be read.',
+  source_unavailable: 'Its connection could not be opened.',
+  source_unresolved: 'The model has several connections and does not say which one it is on.',
+  cross_source_metric: 'It uses datasets of several connections, and no single query can run it.',
+  verified_query_cross_source: 'Its SQL reads tables of several connections, and a verified query runs on one.',
+  verified_query_source_invalid: 'The connection chosen for it is no longer in the model, or does not hold its tables.',
+  source_ambiguous: 'Its SQL does not tell which connection of the model it runs on.',
+  sample_too_small: 'The source table has fewer than 20 different keys, too few to tell a match from chance.',
+  unsupported_type: 'The type of a joined column cannot be compared between two connections.',
+  duckdb_failed: 'Knecta could not compare the keys it read from the two connections.',
+  unknown_source: 'The model does not say which connection a joined dataset is on.',
+};
+
+/** Reasons that mean something else for a relationship between two connections, where a sample of keys is compared. */
+const REASONS_BETWEEN: Record<string, string> = {
+  join_empty: 'None of the sampled keys is found on the other side.',
+  low_containment: 'Fewer than half of the sampled keys are found on the other side.',
+  no_decoy_columns: 'The target has no other column that could tell the match from chance, or the join uses several columns.',
+  dense_integer_keys: 'The target key is a run of whole numbers with few gaps. The serial numbers of any other system match it too, so a match proves nothing.',
 };
 
 /** The reason code of the evidence as a sentence, with a leading space; '' without one. */
-function reason(e: DoctorEvidence): string {
+function reason(e: DoctorEvidence, texts: Record<string, string> = REASONS): string {
   // `parse_error: <detail>`: the detail can quote the formula, so only the code is read.
   const code = evidenceText(e, 'reason', 'reasonCode', 'errorCode')?.split(':')[0].trim();
   if (!isCode(code)) return '';
-  return ` ${REASONS[code] ?? `Reason: ${words(code).toLowerCase()}.`}`;
+  return ` ${texts[code] ?? REASONS[code] ?? `Reason: ${words(code).toLowerCase()}.`}`;
 }
+
+/** `reason` of a relationship. */
+const proofReason = (f: FindingTextInput) => reason(f.evidence, isBetweenSources(f) ? REASONS_BETWEEN : REASONS);
 
 // ---------------------------------------------------------------- one function per code
 
@@ -187,9 +208,31 @@ const missingNames = (e: DoctorEvidence, fallback: string) => {
   return names.length > 0 ? joinNames(names, evidenceNumber(e, 'count') ?? names.length) : `${fallback} that does not exist`;
 };
 
+/** With the connection it is on, for a model with several. */
+function tableName({ subject, evidence }: FindingTextInput): string {
+  const source = evidenceText(evidence, 'sourceKey');
+  return source ? `${subjectName(subject)} (${source})` : subjectName(subject);
+}
+
+/** What stands on a connection of which nothing was read; '' when the finding does not say. */
+const onSource = (e: DoctorEvidence) => {
+  const datasets = evidenceNames(e, 'datasets');
+  const count = evidenceNumber(e, 'count') ?? datasets.length;
+  return count > 0 ? ` It holds ${plural(count, 'dataset')} of the model${datasets.length > 0 ? `: ${joinNames(datasets, count)}` : ''}.` : '';
+};
+
+/** A share of 1. */
+const percentText = (share: number) => `${(share * 100).toLocaleString('en-US', { maximumFractionDigits: 1 })}%`;
+
+/** The hint that a key is padded with zeros on one side; '' when leaving them out matches no more keys. */
+function withoutZeros(e: DoctorEvidence): string {
+  const rate = evidenceNumber(e, 'zeroPaddingMatchRate');
+  return rate !== null && rate > (evidenceNumber(e, 'matchRate') ?? 0) ? ` Without leading zeros, ${percentText(rate)} of them are found.` : '';
+}
+
 const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
   table_removed: (f) => {
-    const name = subjectName(f.subject);
+    const name = tableName(f);
     const c = concept(f);
     const effect = c
       ? `The concept ${c} has no data behind it, so the Data Agent cannot answer questions about it.`
@@ -224,23 +267,29 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
     if (f.evidence.partial === true) {
       const count = evidenceNumber(f.evidence, 'count') ?? Math.max(hidden.length, 1);
       return {
-        title: `${plural(count, 'column')} of table ${subjectName(f.subject)} could not be read${hidden.length > 0 ? `: ${joinNames(hidden, count)}` : ''}`,
+        title: `${plural(count, 'column')} of table ${tableName(f)} could not be read${hidden.length > 0 ? `: ${joinNames(hidden, count)}` : ''}`,
         sentence: `${reason(f.evidence).trim() || 'Reading the table failed.'} What depends on ${count === 1 ? 'it' : 'them'} was not checked, so it is not reported as healthy.`,
       };
     }
     return {
-      title: `Table ${subjectName(f.subject)} could not be read`,
+      title: `Table ${tableName(f)} could not be read`,
       sentence: `${reason(f.evidence).trim() || 'Reading its columns failed.'} Nothing that depends on it was checked, so it is not reported as healthy.`,
     };
   },
-  catalog_unsupported_engine: () => ({
-    title: 'This type of database cannot be examined',
-    sentence: 'Knecta cannot read the list of tables and columns of this type of connection, so the source was not compared with the model.',
-  }),
-  connection_unavailable: (f) => ({
-    title: 'The warehouse connection could not be opened',
-    sentence: `The source was not checked, so nothing that depends on it is reported as healthy.${reason(f.evidence)}`,
-  }),
+  catalog_unsupported_engine: (f) => {
+    const source = evidenceText(f.evidence, 'sourceKey');
+    return {
+      title: source ? `The type of database of connection ${source} cannot be examined` : 'This type of database cannot be examined',
+      sentence: `Knecta cannot read the list of tables and columns of this type of connection, so the source was not compared with the model.${source ? onSource(f.evidence) : ''}`,
+    };
+  },
+  connection_unavailable: (f) => {
+    const source = evidenceText(f.evidence, 'sourceKey');
+    return {
+      title: source ? `The connection ${source} could not be opened` : 'The warehouse connection could not be opened',
+      sentence: `The source was not checked, so nothing that depends on it is reported as healthy.${source ? onSource(f.evidence) : ''}${reason(f.evidence)}`,
+    };
+  },
   new_table: (f) => {
     const tables = evidenceNames(f.evidence, 'tables');
     const count = evidenceNumber(f.evidence, 'count') ?? Math.max(tables.length, 1);
@@ -292,7 +341,7 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
         },
   relationship_check_failed: (f) => ({
     title: `Relationship ${f.subject.key} failed its last proof`,
-    sentence: `Answers that join these datasets may be wrong or miss rows.${reason(f.evidence)}`,
+    sentence: `Answers that join these datasets may be wrong or miss rows.${proofReason(f)}`,
   }),
   metric_check_failed: (f) => ({
     title: `Metric ${subjectName(f.subject)} failed its last check`,
@@ -300,7 +349,7 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
   }),
   relationship_check_inconclusive: (f) => ({
     title: `Relationship ${f.subject.key} could not be proved`,
-    sentence: `Its last check ended without a result, so it is not reported as healthy.${reason(f.evidence)}`,
+    sentence: `Its last check ended without a result, so it is not reported as healthy.${proofReason(f)}`,
   }),
   metric_check_inconclusive: (f) => ({
     title: `Metric ${subjectName(f.subject)} could not be checked`,
@@ -347,11 +396,19 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
   }),
   relationship_proof_failed: (f) => ({
     title: `Relationship ${f.subject.key} no longer proves`,
-    sentence: `${reason(f.evidence).trim() || 'The proof on the warehouse failed.'} ${
+    sentence: `${proofReason(f).trim() || 'The proof on the warehouse failed.'}${withoutZeros(f.evidence)} ${
       f.severity === 'breaking' ? 'Answers that join these datasets come back empty.' : 'Answers that join these datasets may be wrong.'
     }`,
   }),
   relationship_orphan_rows: (f) => {
+    const sampled = evidenceNumber(f.evidence, 'sampledKeys');
+    const matched = evidenceNumber(f.evidence, 'matchedKeys');
+    if (sampled && matched !== null) {
+      return {
+        title: `Relationship ${f.subject.key} leaves keys out`,
+        sentence: `${percentText(1 - matched / sampled)} of the sampled keys (${num(sampled - matched)} of ${num(sampled)}) have no match on the other side, so answers that join these datasets may miss what belongs to them.`,
+      };
+    }
     const percent = evidenceNumber(f.evidence, 'percentage', 'percent', 'orphanPercent');
     const rows = evidenceNumber(f.evidence, 'orphanRows', 'orphanCount', 'orphans');
     const share =
@@ -364,7 +421,7 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
   },
   relationship_proof_inconclusive: (f) => ({
     title: `Relationship ${f.subject.key} could not be proved`,
-    sentence: `The proof ${sameResultText(f) ? 'could not decide' : 'did not finish'}, so the relationship is not reported as healthy.${reason(f.evidence)}`,
+    sentence: `The proof ${sameResultText(f) ? 'could not decide' : 'did not finish'}, so the relationship is not reported as healthy.${proofReason(f)}`,
   }),
   metric_dry_run_failed: (f) =>
     evidenceText(f.evidence, 'reason') === 'returns_null'
@@ -455,7 +512,10 @@ const TREATMENT: Record<TreatmentAction, TreatmentText> = {
     f.code === 'metric_check_inconclusive'
       ? 'Open the metric and check it again, or correct its formula.'
       : `Correct the formula of the metric ${metricName(paramText(o, 'metric') ?? f.subject.key)}, then check it again.`,
-  edit_model: () => 'Correct the relationship or key in the semantic model.',
+  edit_model: (_, f) =>
+    f.code === 'table_unreadable'
+      ? 'State in the semantic model which connection the dataset is on, then run the check-up again.'
+      : 'Correct the relationship or key in the semantic model.',
   regenerate_datasets: (o, f) => {
     const datasets = paramList(o, 'datasets');
     const names = datasets.length > 0 ? datasets : [datasetOf(o, f)];

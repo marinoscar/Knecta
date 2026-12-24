@@ -5,6 +5,7 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../../../../__tests__/mocks/server';
 import { render } from '../../../../__tests__/utils/test-utils';
 import { ModelContextButton } from '../ModelContextButton';
+import { GenerationContextDialog } from '../GenerationContextDialog';
 import { useRegenerationFlow } from '../../regeneration/useRegenerationFlow';
 import type { RegenerationTarget } from '../../regeneration/RegenerateDialog';
 import { STALE_VERSION_MESSAGE } from '../../../../services/semanticModelElements';
@@ -83,11 +84,12 @@ describe('model Context button (mock 04)', () => {
     const box = within(dialog).getByRole('textbox', { name: 'Context' });
     await user.clear(box);
     await user.type(box, 'New text');
-    expect(within(dialog).getByText('8 characters')).toBeInTheDocument();
+    // There is no length limit, so nothing counts characters while writing
+    expect(within(dialog).queryByText(/characters/i)).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(puts).toHaveLength(1));
-    expect(puts[0]).toEqual({ body: { context: 'New text' }, ifMatch: `"${VERSION}"` });
+    expect(puts[0]).toEqual({ body: { parts: [{ id: 'p-1', kind: 'text', title: '', text: 'New text' }] }, ifMatch: `"${VERSION}"` });
     expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ modelVersion: VERSION + 1, context: 'New text' }));
     // Back to read mode with the stored text
     expect(await within(dialog).findByTestId('context-text')).toHaveTextContent('New text');
@@ -135,40 +137,35 @@ describe('model Context button (mock 04)', () => {
     const box = within(dialog).getByRole('textbox', { name: 'Context' });
     expect(box).not.toHaveAttribute('maxlength');
     fireEvent.change(box, { target: { value: LONG } });
-    expect(within(dialog).getByText(`${LONG.length.toLocaleString('en-US')} characters`)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/characters/i)).not.toBeInTheDocument();
     expect(box).not.toHaveAttribute('aria-invalid', 'true');
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(LONG.length).toBeGreaterThan(100_000);
-    expect(puts[0].body).toEqual({ context: LONG });
+    expect(puts[0].body).toEqual({ parts: [{ id: 'p-1', kind: 'text', title: '', text: LONG }] });
   });
 
+  const sent = (id: string, over: { title?: string; text?: string; kind?: string } = {}) => ({ id, kind: 'text', title: '', text: CONTEXT.context, ...over });
+
   it.each([
-    [
-      'several parts',
-      [part({}), part({ id: 'p-2', text: 'Second part.' })],
-      'This context has 2 parts, so it cannot be edited here: saving it as one text would lose them.',
-    ],
-    [
-      'one file part',
-      [part({ kind: 'file', title: 'glossary.md' })],
-      'This context has a named part or a file, so it cannot be edited here: saving it as one text would lose its name.',
-    ],
-    [
-      'one titled text part',
-      [part({ title: 'Glossary' })],
-      'This context has a named part or a file, so it cannot be edited here: saving it as one text would lose its name.',
-    ],
-  ])('is read only for a context of %s, and says why', async (_name, parts, message) => {
+    ['several parts', [part({}), part({ id: 'p-2', text: 'Second part.' })], CONTEXT.context, ['Another text'], [sent('p-1'), sent('p-2', { text: 'Second part.' })]],
+    ['one file part', [part({ kind: 'file', title: 'glossary.md' })], '', ['glossary.md'], [sent('p-1', { kind: 'file', title: 'glossary.md' })]],
+    ['one titled text part', [part({ title: 'Glossary' })], '', ['Glossary'], [sent('p-1', { title: 'Glossary' })]],
+  ])('edits a context of %s and saves every part with its id', async (_name, parts, main, listed, saved) => {
     serve(undefined, { ...CONTEXT, context: 'Joined text of the parts.', length: 25, parts });
     const user = userEvent.setup();
     const dialog = await openModelDialog(user);
     expect(within(dialog).getByTestId('context-text')).toHaveTextContent('Joined text of the parts.');
     expect(within(dialog).getByText('25 characters')).toBeInTheDocument();
-    expect(within(dialog).getByRole('alert')).toHaveTextContent(message);
-    expect(within(dialog).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
-    expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Close' })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Edit' }));
+    expect(within(dialog).getByRole('textbox', { name: 'Context' })).toHaveValue(main);
+    const rows = within(within(dialog).getByRole('list', { name: 'Added to the context' })).getAllByRole('listitem');
+    expect(rows).toHaveLength(listed.length);
+    listed.forEach((name, i) => expect(rows[i]).toHaveTextContent(`${name} · `));
+    expect(rows[0]).toHaveTextContent('added by María López');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toEqual({ body: { parts: saved }, ifMatch: `"${VERSION}"` });
   });
 
   it('an answer without parts holds one text and can be edited', async () => {
@@ -181,7 +178,7 @@ describe('model Context button (mock 04)', () => {
     expect(within(dialog).getByRole('textbox', { name: 'Context' })).toHaveValue(CONTEXT.context);
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
-    expect(puts[0].body).toEqual({ context: CONTEXT.context });
+    expect(puts[0].body).toEqual({ parts: [{ kind: 'text', title: '', text: CONTEXT.context }] });
   });
 
   it.each([
@@ -201,6 +198,70 @@ describe('model Context button (mock 04)', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(words);
     expect(box).toHaveValue(LONG);
+  });
+});
+
+describe('model Context dialog with files (#643)', () => {
+  beforeEach(() => serve());
+  const glossary = part({ id: 'p-2', kind: 'file', title: 'glossary.md', text: '# Glossary' });
+
+  async function edit(user: ReturnType<typeof userEvent.setup>) {
+    render(<ModelContextButton modelId={MODEL} modelName="Sales" modelVersion={VERSION} canWrite onSaved={vi.fn()} onReload={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Context' }));
+    const dialog = await screen.findByRole('dialog', { name: /Generation context/ });
+    await within(dialog).findByTestId('context-text');
+    await user.click(within(dialog).getByRole('button', { name: 'Edit' }));
+    return dialog;
+  }
+
+  it('saves the parts it keeps with their ids and an added file without one', async () => {
+    serve(undefined, { ...CONTEXT, parts: [part({}), glossary] });
+    const user = userEvent.setup();
+    const dialog = await edit(user);
+    await user.upload(within(dialog).getByLabelText('Text files to add') as HTMLInputElement, new File(['Cents.'], 'rules.txt'));
+    await within(dialog).findByRole('button', { name: 'Remove rules.txt' });
+    await user.click(within(dialog).getByRole('button', { name: 'Remove glossary.md' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0].body).toEqual({
+      parts: [
+        { id: 'p-1', kind: 'text', title: '', text: CONTEXT.context },
+        { kind: 'file', title: 'rules.txt', text: 'Cents.' },
+      ],
+    });
+  });
+
+  it('over the window it says so, and the model context can still be saved', async () => {
+    server.use(
+      http.post('*/api/semantic-models/context/measure', () =>
+        HttpResponse.json({ data: { characters: 9, tokensEstimate: 300000, estimateMethod: 'characters_per_4', modelWindowTokens: 200000, share: 1.5, fitsOneCall: false, perRunCalls: null, perRunTokensEstimate: null } }),
+      ),
+    );
+    const user = userEvent.setup();
+    const dialog = await edit(user);
+    expect(await within(dialog).findByText(/too large for the AI model.*You can save it, but AI runs and suggestions are refused/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+  });
+
+  it('a request that saves at once (suggestions) keeps files as files', async () => {
+    const onApply = vi.fn();
+    const user = userEvent.setup();
+    render(<GenerationContextDialog open modelId={MODEL} purpose="request" saveNow canEdit onClose={vi.fn()} onApply={onApply} />);
+    const dialog = await screen.findByRole('dialog', { name: /Generation context/ });
+    await within(dialog).findByTestId('context-text');
+    await user.click(within(dialog).getByRole('button', { name: 'Edit' }));
+    await user.upload(within(dialog).getByLabelText('Text files to add') as HTMLInputElement, new File(['Cents.'], 'rules.txt'));
+    await within(dialog).findByRole('button', { name: 'Remove rules.txt' });
+    await user.click(within(dialog).getByRole('radio', { name: /Save as the model's context/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save and use' }));
+    await waitFor(() => expect(onApply).toHaveBeenCalledWith({ override: null, save: true }));
+    expect(puts[0].body).toEqual({
+      parts: [
+        { id: 'p-1', kind: 'text', title: '', text: CONTEXT.context },
+        { kind: 'file', title: 'rules.txt', text: 'Cents.' },
+      ],
+    });
   });
 });
 
@@ -321,11 +382,45 @@ describe('regenerate with context (mock 05)', () => {
     expect(runs[0].body).toEqual({ scope: 'datasets', datasets: ['orders'], includeMetrics: false, contextMode: 'override', context: LONG });
   });
 
+  it('joins an added file into the override, and does not offer to save it', async () => {
+    const user = userEvent.setup();
+    const { dialog, ctxDialog } = await openRequestContext(user);
+    await user.click(within(ctxDialog).getByRole('radio', { name: /Save as the model's context/ }));
+    await user.upload(within(ctxDialog).getByLabelText('Text files to add') as HTMLInputElement, new File(['Cents.'], 'rules.txt'));
+    await within(ctxDialog).findByRole('button', { name: 'Remove rules.txt' });
+    expect(within(ctxDialog).getByRole('radio', { name: /Save as the model's context/ })).toBeDisabled();
+    expect(within(ctxDialog).getByRole('radio', { name: /Use for this request only/ })).toBeChecked();
+    expect(within(ctxDialog).getByText(/Not offered here with files: a run saves one text/)).toBeInTheDocument();
+    await user.click(within(ctxDialog).getByRole('button', { name: 'Use for this request' }));
+    await within(dialog).findByRole('button', { name: 'Context, changed for this request' });
+
+    // Edited again, the file is still a file
+    await user.click(within(dialog).getByRole('button', { name: 'Context, changed for this request' }));
+    const again = await screen.findByRole('dialog', { name: /Generation context/ });
+    await user.click(await within(again).findByRole('button', { name: 'Edit' }));
+    expect(within(again).getByRole('textbox', { name: 'Context' })).toHaveValue(CONTEXT.context);
+    expect(within(again).getByRole('button', { name: 'Remove rules.txt' })).toBeInTheDocument();
+    await user.click(within(again).getByRole('button', { name: 'Use for this request' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Generation context/ })).not.toBeInTheDocument());
+
+    await user.click(within(dialog).getByRole('button', { name: 'Regenerate' }));
+    await waitFor(() => expect(runs).toHaveLength(1));
+    expect(runs[0].body).toEqual({
+      scope: 'datasets',
+      datasets: ['orders'],
+      includeMetrics: false,
+      contextMode: 'override',
+      context: `${CONTEXT.context}\n\n### File: rules.txt\nCents.`,
+    });
+    expect(puts).toHaveLength(0);
+  });
+
   it.each([
-    ['several parts', [part({}), part({ id: 'p-2' })]],
-    ['one file part', [part({ kind: 'file', title: 'glossary.md' })]],
-    ['one titled part', [part({ title: 'Glossary' })]],
-  ])('does not offer to save over a context of %s; the override for this run still works', async (_name, parts) => {
+    // The override is one text: the parts joined, a file under a line with its name
+    ['several parts', [part({}), part({ id: 'p-2' })], `${CONTEXT.context} Extra.\n\n${CONTEXT.context}`],
+    ['one file part', [part({ kind: 'file', title: 'glossary.md' })], ` Extra.\n\n### File: glossary.md\n${CONTEXT.context}`],
+    ['one titled part', [part({ title: 'Glossary' })], ` Extra.\n\n${CONTEXT.context}`],
+  ])('does not offer to save over a context of %s; the override for this run still works', async (_name, parts, joined) => {
     serve(undefined, { ...CONTEXT, parts });
     const user = userEvent.setup();
     const { dialog, ctxDialog } = await openRequestContext(user);
@@ -342,7 +437,7 @@ describe('regenerate with context (mock 05)', () => {
       datasets: ['orders'],
       includeMetrics: false,
       contextMode: 'override',
-      context: `${CONTEXT.context} Extra.`,
+      context: joined,
     });
     expect(puts).toHaveLength(0);
   });

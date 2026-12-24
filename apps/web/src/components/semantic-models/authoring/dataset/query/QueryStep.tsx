@@ -13,7 +13,7 @@
  * dialog closes. The conversation with the AI is kept the same way.
  */
 import { useEffect, useId, useRef, useState } from 'react';
-import { Alert, Box, Button, Chip, CircularProgress, Dialog, IconButton, Link, Step, StepLabel, Stepper, Tooltip, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, CircularProgress, Dialog, IconButton, Link, MenuItem, Step, StepLabel, Stepper, TextField, Tooltip, Typography } from '@mui/material';
 import {
   Add as AddIcon,
   ArrowForward as ContinueIcon,
@@ -41,7 +41,7 @@ import { SqlCodeEditor, StatusChip, useBreakpoint, useConfirm, type SqlCodeEdito
 import { formatSql } from '../../../../../ui/sql/sqlFormat';
 import { AiButton } from '../../EditorParts';
 import { useAiAvailable } from '../../useAiDraft';
-import { engineLabel, sourceLabel, type ModelSource } from '../modelSource';
+import { engineLabel, sourceKeysOf, sourceLabel, type ModelSource } from '../modelSource';
 import { TablePicker } from '../TablePicker';
 import { AskAiPanel, type AiTurn } from './AskAiPanel';
 import { ReadOnlyChip, ReadsChips } from './QueryParts';
@@ -66,6 +66,14 @@ export interface QueryStepState {
 export interface QueryStepProps {
   modelId: string;
   source: ModelSource;
+  /**
+   * The connections of a model with several: the person chooses the one the
+   * query reads. Empty or left out, the query reads `source` and nothing is
+   * asked. A query over several connections comes with #676.
+   */
+  sources?: ModelSource[];
+  /** Another connection was chosen; `source` then follows. */
+  onSource?: (source: ModelSource) => void;
   /** `edit`: the query of a dataset that is open in the editor. */
   mode?: 'new' | 'edit';
   /** The name of that dataset. */
@@ -90,7 +98,7 @@ const CHIP = {
 
 let nextTurn = 0;
 
-export function QueryStep({ modelId, source, mode = 'new', datasetName, initial, aiEnabled, onContinue, onClose }: QueryStepProps) {
+export function QueryStep({ modelId, source, sources = [], onSource, mode = 'new', datasetName, initial, aiEnabled, onContinue, onClose }: QueryStepProps) {
   const { isPhone, isDesktop } = useBreakpoint();
   const confirm = useConfirm();
   const titleId = useId();
@@ -131,7 +139,7 @@ export function QueryStep({ modelId, source, mode = 'new', datasetName, initial,
     setTestError(null);
     setDrafted(null);
     try {
-      const answer = await testDatasetQuery(modelId, asked);
+      const answer = await testDatasetQuery(modelId, asked, sourceKeysOf(source).sourceKeys);
       if (mine !== testSeq.current) return;
       setResult(answer);
       setTestedSql(asked);
@@ -180,7 +188,7 @@ export function QueryStep({ modelId, source, mode = 'new', datasetName, initial,
     setAiLoading(true);
     setAiError(null);
     try {
-      const answer = await draftDatasetQuery(modelId, { request, ...(asked.trim() ? { currentSql: asked } : {}), ...(history.length > 0 ? { history } : {}) });
+      const answer = await draftDatasetQuery(modelId, { request, ...(asked.trim() ? { currentSql: asked } : {}), ...(history.length > 0 ? { history } : {}), ...sourceKeysOf(source) });
       if (mine !== aiSeq.current) return;
       const turn: AiTurn = {
         id: ++nextTurn,
@@ -243,6 +251,23 @@ export function QueryStep({ modelId, source, mode = 'new', datasetName, initial,
   };
 
   const [picking, setPicking] = useState(false);
+
+  /** The connection the query reads changed: a test, or a draft of the AI, was about the other one. */
+  const choosable = sources.length > 1 && onSource !== undefined;
+  const changeSource = (key: string) => {
+    const next = sources.find((s) => s.key === key);
+    if (!next || next.key === source.key) return;
+    testSeq.current += 1;
+    aiSeq.current += 1;
+    setTesting(false);
+    setAiLoading(false);
+    setResult(null);
+    setTestedSql(null);
+    setCarried(null);
+    setTestError(null);
+    setDrafted(null);
+    onSource?.(next);
+  };
   const insert = (text: string) => {
     if (editorRef.current?.insert(text)) return;
     setSql((cur) => (cur === '' || /\s$/.test(cur) ? `${cur}${text}` : `${cur} ${text}`));
@@ -349,7 +374,25 @@ export function QueryStep({ modelId, source, mode = 'new', datasetName, initial,
               <Typography variant="body2" color="text.secondary">
                 Reads from
               </Typography>
-              <Chip variant="outlined" icon={<SourceIcon aria-hidden />} label={sourceLabel(source)} sx={{ maxWidth: '100%' }} />
+              {choosable ? (
+                <TextField
+                  select
+                  size="small"
+                  value={source.key ?? ''}
+                  onChange={(e) => changeSource(e.target.value)}
+                  disabled={testing || aiLoading}
+                  inputProps={{ 'aria-label': 'Connection the query reads' }}
+                  sx={{ minWidth: { xs: '100%', sm: 260 }, maxWidth: '100%', '& .MuiInputBase-root': { minHeight: { xs: 44, sm: 40 } } }}
+                >
+                  {sources.map((s) => (
+                    <MenuItem key={s.key} value={s.key} sx={{ minHeight: 44 }}>
+                      {[sourceLabel(s), s.databaseName].filter(Boolean).join(' · ')}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              ) : (
+                <Chip variant="outlined" icon={<SourceIcon aria-hidden />} label={sourceLabel(source)} sx={{ maxWidth: '100%' }} />
+              )}
               <Tooltip title="A query reads one connection for now. Joining tables of several connections comes later.">
                 <span>
                   <Button variant="outlined" size="small" startIcon={<AddIcon aria-hidden />} disabled sx={{ minHeight: { xs: 44, sm: 32 }, textTransform: 'none' }}>

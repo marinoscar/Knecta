@@ -156,7 +156,7 @@ describeIfDb('Administrator diagnostics on PostgreSQL (integration)', () => {
       data: { id: connectionId, name: `diag518-${run}`, dbType: 'postgresql', host: 'localhost', port: 5432 },
     });
     await prisma.semanticModel.create({
-      data: { id: semanticModelId, name: `diag518-${run}`, connectionId, databaseName: 'db' },
+      data: { id: semanticModelId, name: `diag518-${run}`, connectionId, databaseName: 'db', sources: { create: { key: 'main', connectionId, databaseName: 'db', position: 0 } } },
     });
     for (const [ontologyId, name] of [[ontologyA, 'a'], [ontologyB, 'b'], [ontologyBig, 'big']]) {
       await prisma.ontology.create({ data: { id: ontologyId, name: `diag518-${name}-${run}`, semanticModelId } });

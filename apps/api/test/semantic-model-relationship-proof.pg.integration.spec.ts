@@ -102,11 +102,12 @@ describeIfDb('Relationship proof on the fixture database (PostgreSQL integration
     }));
 
     const state: any = {
+      sources: [{ key: 'fixture', connectionId: 'conn-it', databaseName: database!, dbType: 'postgresql' }],
       datasets, foreignKeys, tableProfiles: profiles, selectedTables: TABLE_ORDER.map((t) => `${FIXTURE_SCHEMA}.${t}`),
       failedTables: [], tokensUsed: { prompt: 0, completion: 0, total: 0 }, tableMetrics: [],
     };
     const discover = createDiscoverRelationshipsNode(
-      discovery, 'conn-it', database!, { updateRunProgress: async () => undefined } as any, 'run-it', () => undefined, { proveRelationships: true },
+      discovery, { updateRunProgress: async () => undefined } as any, 'run-it', () => undefined, { proveRelationships: true },
     );
     const discovered: any = await discover(state);
     const numbered = numberCandidates(discovered.relationshipCandidates, datasets);

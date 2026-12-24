@@ -7,7 +7,7 @@
  * changes `primary_key` and `unique_keys`, and the Knecta `is_primary_key`
  * flag of a field follows `primary_key`.
  */
-import type { ColumnInfo } from '../../../../types';
+import type { ColumnInfo, SourceChoice } from '../../../../types';
 import type { Fragment } from '../../../../services/semanticModelAuthoring';
 import { fieldSourceColumn, knectaValue, setKnectaValue } from '../../review/datasetDocument';
 
@@ -17,7 +17,12 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 const clone = (f: Fragment): Obj => JSON.parse(JSON.stringify(f)) as Obj;
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : []);
 
-export const emptyDataset = (): Fragment => ({ name: '', source: '', primary_key: [], fields: [] });
+/** An empty dataset. In a model with several sources it states its own, which an AI draft reads from the fragment. */
+export function emptyDataset(choice?: SourceChoice): Fragment {
+  const dataset: Fragment = { name: '', source: '', primary_key: [], fields: [] };
+  if (choice && 'sourceKey' in choice) setKnectaValue(dataset, 'source_key', choice.sourceKey);
+  return dataset;
+}
 export const emptyField = (): Fragment => ({ name: '', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: '' }] } });
 
 /** The fields that can be shown; typed YAML may hold anything. */

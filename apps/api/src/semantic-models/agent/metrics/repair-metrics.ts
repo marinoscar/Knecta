@@ -39,6 +39,8 @@ export interface RepairMetricsInput {
   /** The engine in plain words (`Snowflake`), or null when unknown. */
   engine: string | null;
   proposals: ProposedMetric[];
+  /** With several sources: the engine of each metric by its name, instead of `engine`. */
+  engineOf?: (outcome: MetricOutcome) => string | null;
   /** Outcome of each proposal, in the same order. */
   outcomes: MetricOutcome[];
   /** Warehouse error per metric name (`CheckMetricsOptions.onQueryFailed`). */
@@ -91,6 +93,7 @@ export async function repairFailedMetrics(input: RepairMetricsInput): Promise<Re
     metrics: failed.map((i) => ({
       name: outcomes[i].name,
       expression: refused(i),
+      ...(input.engineOf ? { engine: input.engineOf(outcomes[i]) } : {}),
       error: errors.get(outcomes[i].name)!.replace(/\s+/g, ' ').trim().slice(0, MAX_REPAIR_ERROR_LENGTH),
     })),
   });

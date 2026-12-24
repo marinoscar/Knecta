@@ -46,7 +46,7 @@ export function inWords(err: unknown): unknown {
   return words ? new ApiError(words, err.status === 422 ? 400 : err.status, 'QUERY_DATASET_REFUSED') : err;
 }
 
-const QUERY_CODES = new Set(['ELEMENT_EXISTS', 'PRIMARY_KEY_REQUIRED', 'QUERY_NOT_READ_ONLY', 'QUERY_TABLE_NOT_FOUND', 'QUERY_FAILS', 'CONNECTION_UNAVAILABLE', 'QUERY_DROPS_FIELDS', 'QUERY_DATASETS_DISABLED', 'QUERY_TOO_LONG']);
+const QUERY_CODES = new Set(['ELEMENT_EXISTS', 'PRIMARY_KEY_REQUIRED', 'QUERY_NOT_READ_ONLY', 'QUERY_TABLE_NOT_FOUND', 'QUERY_FAILS', 'CONNECTION_UNAVAILABLE', 'QUERY_DROPS_FIELDS', 'QUERY_DATASETS_DISABLED', 'QUERY_TOO_LONG', 'SOURCE_REQUIRED', 'SOURCE_NOT_FOUND', 'MULTI_SOURCE_NOT_SUPPORTED']);
 
 export interface NewQueryDatasetSave {
   written: WrittenElements;
@@ -54,10 +54,15 @@ export interface NewQueryDatasetSave {
   notes: string[];
 }
 
-export async function saveNewQueryDataset(modelId: string, draft: Fragment, start: Fragment, modelVersion: number): Promise<NewQueryDatasetSave> {
+/** `sourceKeys`: the one source the query reads, for a model with several (`POST elements/from-query` answers 422 `SOURCE_REQUIRED` without it). */
+export async function saveNewQueryDataset(modelId: string, draft: Fragment, start: Fragment, modelVersion: number, sourceKeys?: string[]): Promise<NewQueryDatasetSave> {
   let created;
   try {
-    created = await createQueryDataset(modelId, { sql: typeof draft.source === 'string' ? draft.source : '', name: nameOf(draft).trim(), primaryKey: keyOf(draft) }, modelVersion);
+    created = await createQueryDataset(
+      modelId,
+      { sql: typeof draft.source === 'string' ? draft.source : '', name: nameOf(draft).trim(), primaryKey: keyOf(draft), ...(sourceKeys?.length ? { sourceKeys } : {}) },
+      modelVersion,
+    );
   } catch (err) {
     throw inWords(err);
   }

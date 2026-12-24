@@ -48,6 +48,8 @@ export const STEP_GROUPS: { key: string; label: string; phases: string[]; option
   { key: 'profile', label: 'Profile the tables', phases: ['profile_tables'] },
   { key: 'describe', label: 'Describe datasets and fields', phases: ['describe_datasets'] },
   { key: 'relationships', label: 'Find and prove relationships', phases: ['discover_relationships', 'generate_relationships', 'prove_relationships'] },
+  // #645: only a run over several connections has it
+  { key: 'across', label: 'Relationships across connections', phases: ['cross_source_relationships'], optional: true },
   // SMQ.19: listed only for a run that has the phase (runs before it never had the step)
   { key: 'domains', label: 'Suggest domains', phases: ['suggest_domains'], optional: true },
   { key: 'metrics', label: 'Propose and check metrics', phases: ['propose_metrics', 'check_metrics'] },
@@ -76,8 +78,11 @@ function words(name: string): string {
 export function runSteps(report: SemanticModelRunReport): RunStep[] {
   const phases = report.phases ?? [];
   const known = new Set(STEP_GROUPS.flatMap((g) => g.phases));
+  const across = phases.some((p) => p.name === 'cross_source_relationships');
   const groups = [
-    ...STEP_GROUPS.filter((g) => !g.optional || phases.some((p) => g.phases.includes(p.name))),
+    ...STEP_GROUPS.filter((g) => !g.optional || phases.some((p) => g.phases.includes(p.name))).map((g) =>
+      across && g.key === 'relationships' ? { ...g, label: 'Relationships inside each connection' } : g,
+    ),
     ...phases.filter((p) => !known.has(p.name)).map((p) => ({ key: p.name, label: words(p.name), phases: [p.name] })),
   ];
   const tablesPartial = `${n(report.datasets.generated)} of ${n(report.datasets.selected)}`;
@@ -118,6 +123,18 @@ export function runCost(run: Pick<RunWithReport, 'llmCalls' | 'promptTokens' | '
     promptTokens: run.promptTokens ?? sum((p) => p.promptTokens),
     completionTokens: run.completionTokens ?? sum((p) => p.completionTokens),
     warehouseQueries: sum((p) => p.warehouseQueries),
+  };
+}
+
+/** The checks of every relationship of the run; the report counts those between connections apart. Null when nothing was counted. */
+export function relationshipChecks({ relationships: { checks, crossSource } }: SemanticModelRunReport) {
+  if (!checks || !crossSource) return checks ?? crossSource?.checks ?? null;
+  const both = crossSource.checks;
+  return {
+    passed: checks.passed + both.passed,
+    inconclusive: checks.inconclusive + both.inconclusive,
+    failed: checks.failed + both.failed,
+    notChecked: checks.notChecked + both.notChecked,
   };
 }
 

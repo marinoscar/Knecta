@@ -10,7 +10,7 @@ import { Alert, Box, Button, CircularProgress, Typography } from '@mui/material'
 import { Edit as EditIcon, PlayArrow as TestIcon } from '@mui/icons-material';
 import { queryTestErrorMessage, testDatasetQuery, type QueryTestResult } from '../../../../../services/semanticModelDatasetQueries';
 import { SqlCodeEditor } from '../../../../../ui';
-import { sourceLabel, type ModelSource } from '../modelSource';
+import { sourceKeysOf, sourceLabel, type ModelSource } from '../modelSource';
 import { QueryChip, ReadOnlyChip, ReadsChips } from './QueryParts';
 import { QueryTestPanel } from './QueryTestPanel';
 import { originOf, type QueryOrigin } from './queryDataset';
@@ -62,7 +62,7 @@ export function QuerySourceBlock({ modelId, sql, reads, source, readOnly, editBl
     // The rows of the test before are not shown under an answer that is not theirs
     setResult(null);
     try {
-      const answer = await testDatasetQuery(modelId, sql);
+      const answer = await testDatasetQuery(modelId, sql, sourceKeysOf(source).sourceKeys);
       if (mine !== seq.current) return;
       setResult(answer);
       if (answer.status === 'passed') handed.current(originOf(answer.columns, answer.reads));

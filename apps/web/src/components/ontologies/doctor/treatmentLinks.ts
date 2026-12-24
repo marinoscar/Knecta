@@ -5,10 +5,11 @@
  * changes nothing: each target keeps its own confirmation and its own
  * permission, and a reader without that permission gets no button.
  */
+import type { ModelSources } from '../../../hooks/useModelSources';
 import type { DoctorFinding, TreatmentOption } from '../../../services/ontologyDoctor';
-import { addTablesLink, regenerateLink } from '../../semantic-models/regeneration/regenerationLinks';
+import { addTablesLink, regenerateLink, type LinkedPlace } from '../../semantic-models/regeneration/regenerationLinks';
 import { needsFullExamination, sameResultText } from './doctorFeatures';
-import { joinNames, metricName, paramList, paramText } from './findingText';
+import { evidenceText, joinNames, metricName, paramList, paramText } from './findingText';
 
 export type DoctorAction = 'rebuild_ontology' | 'refresh_value_index' | 'rerun_checkup' | 'full_examination';
 
@@ -45,6 +46,10 @@ export interface TreatmentContext {
   runId?: string | null;
   /** On the finding's own page: a link back to it would go nowhere. */
   onFindingPage?: boolean;
+  /** The connection the finding names, in a model with several (#648); null or absent when it names none or it is not known. */
+  connection?: { id: string; name: string; sourceKey: string } | null;
+  /** The connections of the model, read once for all findings on the page and only when one names a connection. */
+  sources?: ModelSources;
 }
 
 const PERMISSION_WORDS: Record<string, string> = {
@@ -71,6 +76,19 @@ export function datasetPath(modelId: string, dataset: string | null, field: stri
   const q = new URLSearchParams({ dataset });
   if (field) q.set('field', field.startsWith(`${dataset}.`) ? field : `${dataset}.${field}`);
   return `/semantic-models/${modelId}/datasets?${q.toString()}`;
+}
+
+/**
+ * Where the new tables of a finding are. The check names the source in the
+ * evidence; the database is only in the subject's key
+ * (`<source>/<database>:<schema>.*`), and only when the source has several.
+ */
+function placeOfNewTables({ evidence, subject }: DoctorFinding): LinkedPlace {
+  const sourceKey = evidenceText(evidence, 'sourceKey') ?? undefined;
+  const start = `${sourceKey}/`;
+  const end = `:${subject.source}`;
+  const named = sourceKey && subject.source && subject.key.startsWith(start) && subject.key.endsWith(end);
+  return { sourceKey, database: named ? subject.key.slice(start.length, -end.length) || undefined : undefined };
 }
 
 export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding, ctx: TreatmentContext): TreatmentTarget {
@@ -134,7 +152,7 @@ export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding,
     }
     case 'add_tables': {
       const tables = paramList(option, 'tables');
-      return needs('semantic_models:generate', { kind: 'link', label: tables.length === 1 ? 'Add the new table' : 'Add the new tables', to: addTablesLink(modelId, tables) });
+      return needs('semantic_models:generate', { kind: 'link', label: tables.length === 1 ? 'Add the new table' : 'Add the new tables', to: addTablesLink(modelId, tables, placeOfNewTables(finding)) });
     }
     case 'review_relationship': {
       const affected = finding.affects.relationships;
@@ -168,7 +186,11 @@ export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding,
       return free(text ? { kind: 'copy', label: /^\s*grant\s/i.test(text) ? 'Copy the grant statement' : 'Copy the request', text } : null);
     }
     case 'test_connection':
-      return needs('connections:test', { kind: 'link', label: 'Open connections', to: '/connections' });
+      return needs('connections:test', {
+        kind: 'link',
+        label: ctx.connection ? `Open connection ${ctx.connection.name}` : 'Open connections',
+        to: ctx.connection ? `/connections?${new URLSearchParams({ connection: ctx.connection.id }).toString()}` : '/connections',
+      });
     case 'open_model_validation':
       return needs('semantic_models:write', { kind: 'link', label: 'Open the semantic model', to: `/semantic-models/${modelId}` });
     case 'rerun_checkup':

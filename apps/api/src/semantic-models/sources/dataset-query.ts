@@ -683,6 +683,28 @@ export function datasetQueryBody(sql: string, dialect: SqlDialect): string {
   return body.trim();
 }
 
+/**
+ * The text two dataset queries are compared by (section 8.3): without
+ * comments and trailing semicolons, with one space between tokens. String
+ * literals, names and letter case stay as written. A text no tokenizer reads
+ * is compared with its white space folded only.
+ */
+export function normalizedDatasetQuery(sql: string, dialect: SqlDialect = 'postgresql'): string {
+  let tokens: SqlTokenSpan[];
+  try {
+    tokens = tokenizeSqlSpans(sql, defaultLexicalRules(dialect));
+  } catch {
+    return sql.trim().split(/\s+/).join(' ');
+  }
+  let last = tokens.length - 1;
+  while (last >= 0 && (tokens[last].type === 'comment' || tokens[last].type === 'semicolon')) last -= 1;
+  return tokens
+    .slice(0, last + 1)
+    .filter((t) => t.type !== 'comment')
+    .map((t) => sql.slice(t.start, t.end))
+    .join(' ');
+}
+
 /** The table of a table dataset, quoted as the profile and the proofs write it. */
 function tableReference(table: { database: string | null; schema: string; table: string }, dialect: SqlDialect): string {
   const q = (name: string) => quoteName(name, dialect);

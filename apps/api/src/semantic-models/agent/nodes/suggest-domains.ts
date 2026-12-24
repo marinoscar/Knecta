@@ -17,6 +17,7 @@
  */
 import { Logger } from '@nestjs/common';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import { fallbackModelName } from '../../sources/run-sources';
 import { AgentStateType } from '../state';
 import { SemanticModelsService } from '../../semantic-models.service';
 import type { RunDomainsReport } from '../report/run-report';
@@ -102,7 +103,7 @@ export function createSuggestDomainsNode(
 
     const result = await suggestDomains({
       llm,
-      modelName: state.modelName || `Model for ${state.databaseName}`,
+      modelName: state.modelName || fallbackModelName(state.sources),
       datasets,
       relationships: domainRelationshipPairs(runDocument),
       instructions: state.instructions,

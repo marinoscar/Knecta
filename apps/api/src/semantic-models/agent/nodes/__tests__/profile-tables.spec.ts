@@ -1,3 +1,4 @@
+import { oneSource } from '../../__tests__/helpers/generation-stubs';
 import { createProfileTablesNode, tableConcurrency, DEFAULT_TABLE_CONCURRENCY } from '../profile-tables';
 
 describe('profile_tables node (SMQ.6)', () => {
@@ -35,10 +36,10 @@ describe('profile_tables node (SMQ.6)', () => {
     };
     const service = { updateRunProgress: jest.fn().mockResolvedValue(undefined) };
     const events: any[] = [];
-    const node = createProfileTablesNode(discovery as any, service as any, 'c', 'db', 'run', (e) => events.push(e), {
+    const node = createProfileTablesNode(discovery as any, service as any, 'run', (e) => events.push(e), {
       sampleRows: 100, maxSampleValues: 5, denyPatterns: [],
     });
-    const out = await node({ selectedTables: ['public.ok', 'public.broken'], tokensUsed: { prompt: 0, completion: 0, total: 0 } } as any);
+    const out = await node({ ...oneSource(['public.ok', 'public.broken'], { database: 'db' }), tokensUsed: { prompt: 0, completion: 0, total: 0 } } as any);
 
     expect(out.tableProfiles.map((p) => p.table)).toEqual(['public.ok']);
     expect(out.tableProfiles[0]).toMatchObject({ comment: null, rowCountEstimate: null, sampledRows: 2, declaredUniqueKeys: [] });
@@ -46,6 +47,6 @@ describe('profile_tables node (SMQ.6)', () => {
     expect(out.failedTableDetails).toEqual([{ table: 'public.broken', reasonCode: 'discovery_failed', message: expect.any(String) }]);
     expect(out.foreignKeys).toEqual([]);
     expect(events.some((e) => e.type === 'table_error' && e.tableName === 'public.broken')).toBe(true);
-    expect(discovery.profileColumnStats).toHaveBeenCalledWith('c', 'db', 'public', 'ok', [{ name: 'id', kind: 'numeric' }], 100);
+    expect(discovery.profileColumnStats).toHaveBeenCalledWith('conn-1', 'db', 'public', 'ok', [{ name: 'id', kind: 'numeric' }], 100);
   });
 });

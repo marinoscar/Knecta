@@ -1,5 +1,6 @@
 import type { McpSystemSettings } from './oauth';
 import type { UserSignInMethod } from './account-security';
+import type { ContextPartInput } from '../services/semanticModelSuggestions';
 
 export interface Role {
   name: string;
@@ -226,9 +227,23 @@ export interface SemanticModelQueryDatasetsSettings {
   ai: { enabled: boolean };
 }
 
+/**
+ * `semanticModel.crossSource` (SMC.10, #645): relationships between tables of
+ * different connections. `sampleKeys` (100 to 100,000) is the most distinct key
+ * values read per check, `maxCandidates` (0 to 200) the most pairs checked per
+ * run. Defaults in apps/api/src/common/schemas/settings.schema.ts.
+ */
+export interface SemanticModelCrossSourceSettings {
+  enabled: boolean;
+  sampleKeys: number;
+  maxCandidates: number;
+}
+
 export interface SemanticModelSystemSettings {
   domains?: SemanticModelDomainsSettings;
   queryDatasets?: Partial<Omit<SemanticModelQueryDatasetsSettings, 'ai'>> & { ai?: { enabled?: boolean } };
+  describe?: { columnsPerCall: number };
+  crossSource?: SemanticModelCrossSourceSettings;
   [key: string]: unknown;
 }
 
@@ -448,6 +463,45 @@ export type SemanticModelStatus = 'draft' | 'generating' | 'ready' | 'failed';
 
 export type RunStatus = 'pending' | 'planning' | 'executing' | 'completed' | 'failed' | 'cancelled';
 
+/** Where tables of a model are (#639): one database of one connection, or all of them. */
+export interface SemanticModelSource {
+  /** Stable within the model: a dataset, a drift entry and a request name the source by it. */
+  key: string;
+  connectionId: string;
+  connectionName: string;
+  dbType: DatabaseType;
+  /** Null: every database of the connection. */
+  databaseName: string | null;
+}
+
+/** One connection and database of a run, by name (#646). */
+export interface RunSourceInfo {
+  /** The model's source; null while the run has no model, or when the model has no such source. */
+  key: string | null;
+  connectionId: string;
+  /** Null, like `dbType`, when the connection no longer exists. */
+  connectionName: string | null;
+  dbType: DatabaseType | null;
+  databaseName: string | null;
+}
+
+/** The size of the context a run read, never its text (#646). */
+export interface RunContextSummary {
+  /** Null, like `files`, when the run did not record how its text was put together. */
+  parts: number | null;
+  files: number | null;
+  characters: number;
+}
+
+/** Where the table of a new dataset is, as the authoring routes take it. */
+export type SourceChoice = { sourceKey: string } | { connectionId: string; database: string };
+
+/** A table of a regeneration. `schema.table` alone is in the model's first source. */
+export type TableRequest =
+  | string
+  | { sourceKey: string; schema: string; table: string }
+  | { connectionId: string; database: string; schema: string; table: string };
+
 export interface SemanticModel {
   id: string;
   name: string;
@@ -468,6 +522,8 @@ export interface SemanticModel {
     name: string;
     dbType: DatabaseType;
   };
+  /** Every source of the model; the first is `connectionId` with `databaseName`. */
+  sources?: SemanticModelSource[];
   /** Ossie spec version of the stored document (SMQ.4); null before the first validation. */
   specVersion?: string | null;
   /** Result of the Ossie schema check; null before the first validation. */
@@ -477,7 +533,7 @@ export interface SemanticModel {
   /** Outcome and failed tables of the newest generation run (SMQ.2); null without a run. */
   lastRun?: SemanticModelLastRun | null;
   /** Failed tables of every completed run that no later run recovered (SMQ.16), newest first. */
-  failedTables?: { table: string; reasonCode: string; message: string; runId: string }[];
+  failedTables?: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string; runId: string }[];
   /** SMS.1: the model has a saved generation context (the text is read from `GET .../context`). */
   hasGenerationContext?: boolean;
 }
@@ -491,7 +547,7 @@ export interface OssieSchemaProblem {
 export interface SemanticModelLastRun {
   id: string;
   outcome: 'completed' | 'completed_with_warnings' | 'failed' | null;
-  failedTables: { table: string; reasonCode: string; message: string }[];
+  failedTables: { table: string; sourceKey?: string; database?: string; reasonCode: string; message: string }[];
 }
 
 /** `POST /semantic-models/validate`: structural checks and the Ossie schema; nothing is saved. */
@@ -521,8 +577,18 @@ export interface SemanticModelRun {
   databaseName: string;
   selectedSchemas: string[];
   selectedTables: string[];
+  /** The tables of the run, over any number of connections (#638); null or absent on an older run and on a regeneration. */
+  selection?: TableReference[] | null;
+  /** The connections and databases of the run; absent from an older API. */
+  sources?: RunSourceInfo[] | null;
+  contextSummary?: RunContextSummary | null;
   name: string | null;
+  /** What the person wrote for the model, if anything. */
+  description?: string | null;
+  /** The generation context as one text. */
   instructions: string | null;
+  /** The generation context as its parts, when the API answers them. */
+  contextParts?: ContextPartInput[] | null;
   status: RunStatus;
   plan: Record<string, unknown> | null;
   progress: RunProgress | null;
@@ -542,13 +608,22 @@ export interface RunProgress {
   message: string;
 }
 
-export interface CreateRunPayload {
+/** A table of any connection, its names as the catalog gives them (they may hold dots). */
+export interface TableReference {
   connectionId: string;
-  databaseName: string;
-  selectedSchemas: string[];
-  selectedTables: string[];
+  database: string;
+  schema: string;
+  table: string;
+}
+
+export interface CreateRunPayload {
   name: string;
-  instructions?: string;
+  /** 1 to 2,000 tables of at most 20 connections. */
+  selection: TableReference[];
+  /** At most 1,000 characters; without one the generated description is stored. */
+  description?: string;
+  /** The generation context, in order; no length limit. */
+  contextParts?: ContextPartInput[];
   dataImportId?: string;
 }
 
@@ -663,6 +738,8 @@ export interface VerifiedQuery {
   question: string;
   sql: string;
   notes: string | null;
+  /** The source of the model a person chose for it (#648); null or absent when its tables tell. */
+  sourceKey?: string | null;
   sourceMessageId: string | null;
   createdByUserId: string | null;
   createdByUser?: { id: string; email: string; displayName: string | null } | null;
@@ -684,17 +761,21 @@ export interface VerifiedQueryPayload {
   notes?: string | null;
   sourceMessageId?: string | null;
   status?: VerifiedQueryStatus;
+  /** Sent only when a person chooses a connection (#648); null clears the stored choice. */
+  sourceKey?: string | null;
 }
 
 export type VerifiedQueryValidation =
   | { ok: true; stage: 'dry_run'; skipped?: boolean; method: 'explain' }
-  | { ok: false; stage: 'read_only' | 'dry_run' | 'connection'; error: string };
+  | { ok: false; stage: 'read_only' | 'dry_run' | 'connection' | 'source'; error: string };
 
 /** The rebuild response: the ontology plus the verified queries re-validated after it. */
 export interface OntologyRebuildResult extends Ontology {
   verifiedQueries?: {
     checked: number;
     disabled: Array<{ id: string; question: string; error: string }>;
+    /** Still active but not checked: the SQL does not tell which connection it reads (#648). Absent when there is none. */
+    notChecked?: Array<{ id: string; question: string; reason: string }>;
   };
 }
 
@@ -713,6 +794,7 @@ export interface OntologyValueIndexStatus {
     field: string;
     indexed: boolean;
     distinctCount: number | null;
+    /** A code; `source_unavailable` and `source_unresolved` only for a model with several connections (#648). */
     reasonSkipped: string | null;
     refreshedAt: string;
   }>;
@@ -1489,7 +1571,7 @@ export interface AnswerReview extends AnswerReviewPayload {
 export interface AnswerReviewProblem {
   /** The body field the problem is about. */
   field: string;
-  /** `UNKNOWN_DATASET`, `UNKNOWN_CONCEPT`, `SQL_NOT_READ_ONLY` or `SQL_CHECK_FAILED`. */
+  /** `UNKNOWN_DATASET`, `UNKNOWN_CONCEPT`, `SQL_NOT_READ_ONLY`, `SQL_CHECK_FAILED` or `SQL_CROSS_SOURCE`. */
   code: string;
   /** The name that is not known. */
   value?: string;

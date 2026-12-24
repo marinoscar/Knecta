@@ -580,3 +580,94 @@ describe('DatasetsReviewTab', () => {
     expect(within(table).getAllByRole('row')[3]).toHaveTextContent('New version available');
   });
 });
+
+/** #647: a dataset says which connection it is on, only when there are several. */
+describe('connection of a dataset', () => {
+  const sales = { key: 'sales', connectionId: 'c-1', connectionName: 'Sales Postgres', dbType: 'postgresql', databaseName: 'retail' };
+  const ops = { key: 'ops', connectionId: 'c-2', connectionName: 'Operations Snowflake', dbType: 'snowflake', databaseName: 'OPS' };
+
+  it('names it with several connections', async () => {
+    mockViewportWidth(1440);
+    serve();
+    renderTab({ sources: [sales, ops] }, `/semantic-models/${MODEL}/datasets?dataset=orders`);
+    const detail = await screen.findByRole('region', { name: 'orders' });
+    expect(within(detail).getByText('Connection')).toBeInTheDocument();
+    expect(within(detail).getByText('Sales Postgres')).toBeInTheDocument();
+  });
+
+  it('shows nothing about it with one', async () => {
+    mockViewportWidth(1440);
+    serve();
+    renderTab({ sources: [sales] }, `/semantic-models/${MODEL}/datasets?dataset=orders`);
+    const detail = await screen.findByRole('region', { name: 'orders' });
+    expect(within(detail).queryByText('Connection')).not.toBeInTheDocument();
+    expect(within(detail).queryByText('Sales Postgres')).not.toBeInTheDocument();
+  });
+
+  const onOps = (name: string) => ({ name, source: `OPS.public.${name}`, fields: [], custom_extensions: knecta({ source_key: 'ops' }) });
+  const withOps = (...names: string[]) => {
+    const document = makeDocument();
+    document.semantic_model[0].datasets.push(...(names.map(onOps) as unknown as (typeof document.semantic_model)[0]['datasets']));
+    return document;
+  };
+  const choose = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+    await user.click(screen.getByRole('combobox', { name: 'Connection' }));
+    await user.click(await screen.findByRole('option', { name }));
+  };
+  const names = () => within(screen.getByRole('list', { name: 'Datasets of the model' })).getAllByRole('button').map((b) => b.textContent);
+
+  it('keeps the datasets of one connection over every page of the list, not only the page on screen', async () => {
+    const user = userEvent.setup();
+    mockViewportWidth(1440);
+    serve();
+    // 120 datasets of the first connection come before the only two of the second
+    datasets = [
+      ...Array.from({ length: 120 }, (_, i) => element({ id: `s-${i}`, key: `s_${i}`, name: `s_${i}`, summary: { source: `retail.public.s_${i}` } })),
+      ...['returns', 'suppliers'].map((name) => element({ id: name, key: name, name, summary: { source: `OPS.public.${name}` } })),
+    ];
+    const failed = [
+      { table: 'public.shipments', sourceKey: 'ops', reasonCode: 'timeout', message: 'x' },
+      { table: 'public.stores', sourceKey: 'sales', reasonCode: 'timeout', message: 'x' },
+    ];
+    try {
+      renderTab({ sources: [sales, ops], document: withOps('returns', 'suppliers'), failedTables: failed });
+      expect(await screen.findByText('1–50 of 122')).toBeInTheDocument();
+      await choose(user, 'Operations Snowflake');
+      expect(await screen.findByText('1–2 of 2')).toBeInTheDocument();
+      expect(names().map((t) => t?.split('Operations')[0])).toEqual(['returns', 'suppliers', 'shipments']);
+      const read = calls.filter((c) => c.get('kind') === 'dataset' && c.get('pageSize') === '100');
+      expect(read.map((c) => c.get('page'))).toEqual(['1', '2']);
+
+      await choose(user, 'All connections');
+      expect(await screen.findByText('1–50 of 122')).toBeInTheDocument();
+    } finally {
+      datasets = DATASETS;
+    }
+  });
+
+  it('offers the datasets it cannot place as a choice of their own', async () => {
+    const user = userEvent.setup();
+    mockViewportWidth(1440);
+    serve();
+    datasets = [...DATASETS, element({ id: 'lost', key: 'lost', name: 'lost', reviewStatus: 'rejected', inModel: false, summary: { source: 'elsewhere.public.lost' } })];
+    try {
+      renderTab({ sources: [sales, ops], failedTables: [] });
+      await screen.findByText('1–3 of 3');
+      await choose(user, 'Not known');
+      expect(await screen.findByText('1–1 of 1')).toBeInTheDocument();
+      expect(names()[0]).toContain('lost');
+      await choose(user, 'Operations Snowflake');
+      expect(await screen.findByText('No dataset is on this connection.')).toBeInTheDocument();
+    } finally {
+      datasets = DATASETS;
+    }
+  });
+
+  it('has no filter with one connection', async () => {
+    mockViewportWidth(1440);
+    serve();
+    renderTab({ sources: [sales] });
+    await screen.findByRole('list', { name: 'Datasets of the model' });
+    expect(screen.queryByRole('combobox', { name: 'Connection' })).not.toBeInTheDocument();
+  });
+});

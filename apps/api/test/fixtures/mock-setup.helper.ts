@@ -610,6 +610,9 @@ export function setupBaseMocks(): void {
     count: Array.isArray(data) ? data.length : 1,
   }));
 
+  // No semantic model has the name of a new run (#643)
+  (prismaMock.semanticModel.findMany as jest.Mock).mockResolvedValue([]);
+
   // Mock LLM provider operations (needed by LlmProviderService)
   (prismaMock.llmProvider.findMany as jest.Mock).mockResolvedValue([]);
   (prismaMock.llmProvider.findUnique as jest.Mock).mockResolvedValue(null);

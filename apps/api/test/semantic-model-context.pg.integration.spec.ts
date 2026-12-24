@@ -50,7 +50,7 @@ describeIf('Generation context parts on PostgreSQL (SMC.7)', () => {
     return user.id;
   };
   const newModel = async (data: Record<string, unknown> = {}) => {
-    const model = await prisma.semanticModel.create({ data: { name: 'ctx-it', connectionId, databaseName: 'db', ...data } });
+    const model = await prisma.semanticModel.create({ data: { name: 'ctx-it', connectionId, databaseName: 'db', sources: { create: { key: 'main', connectionId, databaseName: 'db', position: 0 } }, ...data } });
     models.push(model.id);
     return model.id;
   };

@@ -132,7 +132,7 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
 
   async function createOntology(name: string, document: unknown = model) {
     const semantic = await prisma.semanticModel.create({
-      data: { name, connectionId, databaseName: DB, status: 'ready', model: document, createdByUserId: adminId },
+      data: { name, connectionId, databaseName: DB, sources: { create: { key: 'main', connectionId, databaseName: DB, position: 0 } }, status: 'ready', model: document, createdByUserId: adminId },
     });
     const { hashSemanticModel } = require('../src/semantic-models/utils/semantic-model-hash');
     const ontology = await prisma.ontology.create({

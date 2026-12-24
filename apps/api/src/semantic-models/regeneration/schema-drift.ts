@@ -21,7 +21,7 @@ export interface DriftCatalog {
   schemas: Map<string, CatalogRead<TableInfo>>;
   /** Per `schema.table` (lower case) of a model dataset: its columns, or why they could not be listed. */
   columns: Map<string, CatalogRead<ColumnInfo>>;
-  /** Datasets these reads do not cover (`datasetsNotRead`): they are in another source of the model. */
+  /** Datasets these reads do not cover: they are in another source of the model, and nothing is said about them. */
   notRead?: ReadonlySet<string>;
 }
 
@@ -87,12 +87,6 @@ export function computeSchemaDrift(doc: unknown, catalog: DriftCatalog, failedTa
   };
   let reads = 0;
   let failedReads = 0;
-  for (const t of catalog.notRead?.size ? modelTables(doc) : []) {
-    if (!catalog.notRead!.has(t.dataset)) continue;
-    reads += 1;
-    failedReads += 1;
-    drift.inconclusiveTables.push({ dataset: t.dataset, table: t.table, reasonCode: 'other_source' });
-  }
 
   for (const [schema, read] of [...catalog.schemas.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     reads += 1;

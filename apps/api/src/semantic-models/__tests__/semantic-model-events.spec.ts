@@ -68,7 +68,7 @@ async function world(document: any = ossieShop()): Promise<World> {
   prisma.dataConnection = { findUnique: async () => ({ dbType: 'postgresql' }) };
   prisma.ontology = { findMany: async () => [] };
   const model = await prisma.semanticModel.create({
-    data: { name: 'shop', model: document, modelVersion: 1, connectionId: 'conn', databaseName: 'db' },
+    data: { name: 'shop', model: document, modelVersion: 1, connectionId: 'conn', databaseName: 'db', sources: [{ key: 'main', connectionId: 'conn', databaseName: 'db', connection: { name: 'Main', dbType: 'postgresql' } }] },
   });
   const events = new EventEmitter2();
   const announced: Announced[] = [];
@@ -121,6 +121,8 @@ function regenerationState(w: World) {
       base: inlineKnectaDocument(w.prisma.models[0].model),
       baseRows: [],
     },
+    sources: [],
+    tables: [],
     tableProfiles: [],
     datasets: [],
     failedTables: [],
@@ -224,10 +226,10 @@ const PATHS: WritePath[] = [
       });
       class Recheck extends RelationshipRecheckService {
         protected runner() {
-          return runner;
+          return runner as any;
         }
       }
-      const service = new Recheck(w.prisma, {} as any, w.events);
+      const service = new Recheck(w.prisma, {} as any, { getSettings: async () => ({}) } as any, w.events);
       return () => service.recheck(w.id, w.row('relationship', 'orders_to_customers').id, 1, USER);
     },
   },
@@ -421,13 +423,13 @@ describe('a write that raises the model version announces the change (OD.13)', (
     const events = new EventEmitter2();
     const listener = jest.fn();
     events.on(SEMANTIC_MODEL_CHANGED_EVENT, listener);
-    const prisma: any = { dataConnection: { findUnique: async () => null } };
+    const prisma: any = { dataConnection: { findMany: async () => [] } };
     const llm: any = { getSemanticModelPhaseModels: async () => ({ models: {}, info: {} }) };
     const settings: any = { getSettings: async () => ({}) };
     const service = new AgentService({} as any, prisma, llm, settings, { getSpecText: async () => '' } as any, events);
     jest.spyOn(service, 'resolveAgentConfig').mockResolvedValue({ provider: 'openai', agentConfig: {} } as any);
 
-    await service.createAgentGraph('conn', USER, 'db', ['public'], ['public.orders'], 'run-1', {} as any, () => undefined);
+    await service.createAgentGraph([{ connectionId: 'conn', database: 'db', schema: 'public', table: 'orders' }], USER, 'run-1', {} as any, () => undefined);
     expect(listener).not.toHaveBeenCalled();
     const onModelMerged = jest.mocked(buildAgentGraph).mock.calls.at(-1)!.at(-1) as (id: string) => void;
     onModelMerged('model-1');

@@ -5,7 +5,7 @@ import { ModelElementRow, runModelChecks } from '../checks/model-checks';
 import type { DependencyInput } from '../dependency-index';
 import type { RawFinding } from '../doctor.types';
 import { computedField, datasetIn, doctorFixture, metric, relationship } from './doctor-fixture';
-import { dropColumn, indexOf, readCatalog, Warehouse, warehouseOf } from './fake-warehouse';
+import { dropColumn, indexOf, readCatalog, Warehouse, warehouseOf, oneSourceCatalog } from './fake-warehouse';
 
 jest.mock('../../../semantic-models/agent/validation/structural-validator', () => {
   const actual = jest.requireActual('../../../semantic-models/agent/validation/structural-validator');
@@ -19,7 +19,7 @@ async function check(
   input: DependencyInput = doctorFixture(),
   { vary, elements = [], withCatalog = true }: { vary?: (w: Warehouse) => void; elements?: ModelElementRow[]; withCatalog?: boolean } = {},
 ) {
-  const catalog = withCatalog ? await readCatalog(input, warehouseOf(input, vary)) : null;
+  const catalog = withCatalog ? oneSourceCatalog(input, await readCatalog(input, warehouseOf(input, vary))) : null;
   return runModelChecks({ model: input.model, catalog, index: indexOf(input), elements });
 }
 
@@ -124,7 +124,7 @@ describe('runModelChecks', () => {
     const index = indexOf(input);
     const reason = 'parse_error: unexpected token in SUM(orders.secret_margin)';
     index.unresolved.push({ kind: 'metric', key: 'Margin', reason }, { kind: 'computed_field', key: 'orders.net', reason });
-    const result = runModelChecks({ model: input.model, catalog: await readCatalog(input, warehouseOf(input)), index, elements: [] });
+    const result = runModelChecks({ model: input.model, catalog: oneSourceCatalog(input, await readCatalog(input, warehouseOf(input))), index, elements: [] });
     expect(lines(result.findings).sort()).toEqual(['computed_field_unresolved inconclusive orders.net', 'metric_unresolved inconclusive Margin']);
     expect(result.findings.map((f) => f.evidence)).toEqual([{ reason: 'parse_error' }, { reason: 'parse_error' }]);
     expect(JSON.stringify(result)).not.toMatch(/secret_margin|SUM|unexpected/);

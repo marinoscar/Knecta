@@ -38,6 +38,8 @@ import { getElementDetail } from '../../services/semanticModelRegeneration';
 import { applyFieldRemap, previewFieldRemap, remapErrorMessage, type FieldRemapResult } from '../../services/semanticModelRemap';
 import type { ColumnInfo } from '../../types';
 import { ErrorBanner, useBreakpoint } from '../../ui';
+import { placeOfDataset, severalSources, sourceLabel } from './modelSources';
+import { reasonSentence } from './review/reasonSentences';
 import { fieldSourceColumn, findDataset, findField, sourceTable } from './review/datasetDocument';
 import { problemsOf } from './review/ossieProblems';
 import { CodeText } from './review/ReviewParts';
@@ -75,6 +77,8 @@ interface Loaded {
   columnsError: string | null;
   /** Column (lower case) to the other field that reads it. */
   usedBy: Map<string, string>;
+  /** #647: the connection the columns are read from, for a model with several. */
+  connection: string | null;
 }
 
 interface Failure {
@@ -92,11 +96,17 @@ async function loadField(modelId: string, elementId: string, currentColumn: stri
     const column = f?.name === field?.name ? null : fieldSourceColumn(f);
     if (column) usedBy.set(column.toLowerCase(), String(f.name));
   }
-  const loaded = { modelVersion: model.modelVersion, current: fieldSourceColumn(field) ?? currentColumn, usedBy };
+  // The columns are those of the connection the dataset is on, which need not be the model's first
+  const { sources } = model;
+  const place = placeOfDataset(dataset, sources);
+  const connection = severalSources(sources) && place ? sourceLabel(place.source, sources) : null;
+  const loaded = { modelVersion: model.modelVersion, current: fieldSourceColumn(field) ?? currentColumn, usedBy, connection };
   const table = sourceTable(dataset);
   if (!table) return { ...loaded, columns: null, columnsError: 'The dataset of this field does not name a table, so its columns cannot be listed.' };
+  if (severalSources(sources) && !place) return { ...loaded, columns: null, columnsError: `The columns cannot be listed. ${reasonSentence('source_unknown')}` };
   try {
-    const columns = await getConnectionColumns(model.connectionId, model.databaseName, table.schema, table.table);
+    const at = severalSources(sources) && place ? { connectionId: place.source.connectionId, database: place.database ?? '' } : { connectionId: model.connectionId, database: model.databaseName || place?.database || '' };
+    const columns = await getConnectionColumns(at.connectionId, at.database, table.schema, table.table);
     if (columns.length > 0) return { ...loaded, columns, columnsError: null };
     return { ...loaded, columns: null, columnsError: 'The table was not found in the data source, or the connection may not read its columns.' };
   } catch (err) {
@@ -436,6 +446,11 @@ export function RemapFieldDialog({
                     Current column
                   </Typography>
                   <CodeText>{loaded.current}</CodeText>
+                  {loaded.connection && (
+                    <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+                      The columns are read from the connection {loaded.connection}.
+                    </Typography>
+                  )}
                   {currentMissing && (
                     <Typography variant="body2" color="text.secondary">
                       The table no longer has this column.

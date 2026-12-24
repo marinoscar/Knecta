@@ -44,7 +44,12 @@ describe('drift response', () => {
   it('is exactly this', async () => {
     const prisma = {
       semanticModel: {
-        findUnique: jest.fn(async () => ({ id: 'm1', connectionId: 'c1', databaseName: 'shop', model: MODEL, modelVersion: 7 })),
+        findUnique: jest.fn(async () => ({
+          id: 'm1',
+          model: MODEL,
+          modelVersion: 7,
+          sources: [{ key: 'shop', connectionId: 'c1', databaseName: 'shop', connection: { name: 'Shop', dbType: 'postgresql' } }],
+        })),
       },
       semanticModelRun: {
         findMany: jest.fn(async ({ where }: any) =>

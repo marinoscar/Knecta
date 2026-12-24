@@ -1,4 +1,4 @@
-import { useState, useEffect, Suspense, lazy } from 'react';
+import { useCallback, useEffect, useMemo, useState, Suspense, lazy } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Badge,
@@ -28,6 +28,8 @@ import { ImportBusinessDialog } from '../components/ontologies/business/ImportBu
 import { DoctorPanel } from '../components/ontologies/doctor/DoctorPanel';
 import { plural } from '../components/ontologies/doctor/findingText';
 import { useOntologyDoctor } from '../hooks/useOntologyDoctor';
+import { useModelSources } from '../hooks/useModelSources';
+import { datasetSources, hasSeveralSources } from '../components/ontologies/graph/graphModel';
 import type { MetricGroupSelection } from '../components/ontologies/OntologyGraph';
 
 // The Glossary tab (BO.12): its own chunk, loaded when opened.
@@ -93,8 +95,19 @@ export default function OntologyDetailPage() {
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
-    severity: 'success' | 'error';
+    severity: 'success' | 'warning' | 'error';
   }>({ open: false, message: '', severity: 'success' });
+
+  // The connections are named, and read, only when the datasets are on several (#648).
+  const sourceKeys = useMemo(() => datasetSources(graph), [graph]);
+  const { nameOf: connectionName } = useModelSources(ontology?.semanticModelId, hasSeveralSources(sourceKeys));
+  const connectionOf = useCallback(
+    (dataset: string) => {
+      const key = sourceKeys.get(dataset);
+      return key ? connectionName(key) : null;
+    },
+    [sourceKeys, connectionName],
+  );
 
   // Read with the page, not with the tab: the tab's badge shows the breaking findings.
   const doctor = useOntologyDoctor(id, canRead && !!ontology && ontology.status !== 'creating');
@@ -247,16 +260,18 @@ export default function OntologyDetailPage() {
       // A rebuild can start a check-up of its own.
       void doctor.reload();
       const disabled = verifiedQueries?.disabled.length ?? 0;
+      const notChecked = verifiedQueries?.notChecked?.length ?? 0;
+      const disabledText = disabled > 0 ? ` ${disabled} verified ${disabled === 1 ? 'query no longer runs and was' : 'queries no longer run and were'} disabled: see Verified queries.` : '';
+      const notCheckedText =
+        notChecked > 0
+          ? ` ${notChecked} verified ${notChecked === 1 ? 'query was' : 'queries were'} not checked, because ${notChecked === 1 ? 'its' : 'their'} SQL does not tell which connection it reads. Validate ${notChecked === 1 ? 'it' : 'them'} in Verified queries.`
+          : '';
       if (verifiedQueries) setVerifiedReloadKey((k) => k + 1);
       setSnackbar(
         result.status !== 'ready'
           ? { open: true, message: result.errorMessage || 'Rebuild failed', severity: 'error' }
-          : disabled > 0
-            ? {
-                open: true,
-                message: `Ontology graph rebuilt. ${disabled} verified ${disabled === 1 ? 'query no longer runs and was' : 'queries no longer run and were'} disabled: see Verified queries.`,
-                severity: 'error',
-              }
+          : disabled + notChecked > 0
+            ? { open: true, message: `Ontology graph rebuilt.${disabledText}${notCheckedText}`, severity: disabled > 0 ? 'error' : 'warning' }
             : { open: true, message: 'Ontology graph rebuilt', severity: 'success' },
       );
     } catch (err) {
@@ -349,6 +364,7 @@ export default function OntologyDetailPage() {
               ontologyId={ontology.id}
               canRefresh={canWrite}
               reloadKey={ontology.updatedAt}
+              connectionOf={connectionOf}
               onError={(message) => setSnackbar({ open: true, message, severity: 'error' })}
             />
           )}
@@ -420,6 +436,7 @@ export default function OntologyDetailPage() {
       {tab === 'verified' && ontology.status !== 'creating' && (
         <VerifiedQueriesPanel
           ontologyId={ontology.id}
+          semanticModelId={ontology.semanticModelId}
           canWrite={canWrite}
           reloadKey={verifiedReloadKey}
           linkedId={searchParams.get('query')}
@@ -441,6 +458,7 @@ export default function OntologyDetailPage() {
       {tab === 'review' && ontology.status !== 'creating' && (
         <AnswerFeedbackReviewPanel
           ontologyId={ontology.id}
+          semanticModelId={ontology.semanticModelId}
           onNotify={(message, severity) => setSnackbar({ open: true, message, severity })}
           onVerifiedQuerySaved={() => setVerifiedReloadKey((k) => k + 1)}
         />
@@ -495,6 +513,7 @@ export default function OntologyDetailPage() {
             open={!!selectedNode || !!selectedGroup}
             onClose={closeInspector}
             onSelectNode={handleSelectRelated}
+            connectionName={connectionName}
           />
         </>
       )}

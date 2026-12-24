@@ -9,7 +9,7 @@
  */
 import type { OSIDataset } from '../agent/osi/types';
 import { knectaValue, setKnectaValues } from '../agent/osi/knecta-extensions';
-import type { RelationshipProof } from '../agent/relationships/prove-relationship';
+import { AnyRelationshipProof, isCrossSourceProof } from '../agent/relationships/cross-source/prove-between';
 import { hasNameEvidence, ProposedRelationship, RelationshipOrigin, tableOfDataset } from '../agent/relationships/relationship-proposals';
 import type { CandidateSource } from '../agent/types/relationship-candidate';
 import { sourceColumnsOf } from './source-columns';
@@ -77,7 +77,7 @@ export function documentDatasets(doc: unknown): OSIDataset[] {
 }
 
 /** The element row after a proof: check status, reason and evidence (numbers and outcomes only). */
-export function rowAfterProof(proof: RelationshipProof, checkedAt: Date): { checkStatus: RelationshipProof['checkStatus']; reasonCode: string | null; evidence: Obj } {
+export function rowAfterProof(proof: AnyRelationshipProof, checkedAt: Date): { checkStatus: AnyRelationshipProof['checkStatus']; reasonCode: string | null; evidence: Obj } {
   return {
     checkStatus: proof.checkStatus,
     reasonCode: proof.reasonCode ?? null,
@@ -91,12 +91,15 @@ export function rowAfterProof(proof: RelationshipProof, checkedAt: Date): { chec
 }
 
 /**
- * Write the proof's cardinality and check status into the Knecta extension
+ * Write the proof's cardinality and check status, and whether it ran between
+ * two connections, into the Knecta extension
  * of a relationship fragment (a copy). Returns null when nothing changes.
  */
-export function fragmentAfterProof(fragment: Obj, proof: RelationshipProof): Obj | null {
+export function fragmentAfterProof(fragment: Obj, proof: AnyRelationshipProof): Obj | null {
   const values: Obj = { check_status: proof.checkStatus };
   if (proof.cardinality) values.cardinality = proof.cardinality;
+  if (isCrossSourceProof(proof)) values.cross_source = true;
+  else if (knectaValue(fragment, 'cross_source') !== undefined) values.cross_source = undefined;
   const same = Object.entries(values).every(([k, v]) => knectaValue(fragment, k) === v);
   if (same) return null;
   const copy = JSON.parse(JSON.stringify(fragment)) as Obj;

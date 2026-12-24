@@ -20,6 +20,8 @@ import { isQueryDataset, tablesNamedIn, uncheckedSince } from '../authoring/data
 
 export interface FailedTable {
   table: string;
+  sourceKey?: string;
+  database?: string;
   reasonCode: string;
   message: string;
 }
@@ -31,6 +33,8 @@ export interface DatasetDetailProps {
   element: ModelElement | null;
   /** Set when the last run could not generate this table. */
   failed?: FailedTable | null;
+  /** #647: the connection it is on, for a model with several. */
+  connection?: string | null;
   canWrite: boolean;
   onEdit: () => void;
   /** SMQ.16: `semantic_models:generate`, for "Regenerate this dataset" and "Retry this table". */
@@ -62,6 +66,16 @@ function Keys({ columns }: { columns: string[] }) {
   );
 }
 
+function Connection({ name }: { name: string }) {
+  return (
+    <PanelField label="Connection">
+      <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+        {name}
+      </Typography>
+    </PanelField>
+  );
+}
+
 function RegenerateButton({ onClick }: { onClick: () => void }) {
   return (
     <Button variant="outlined" startIcon={<RegenerateIcon aria-hidden />} onClick={onClick} sx={{ minHeight: 44 }}>
@@ -83,6 +97,7 @@ export function DatasetDetail({
   document,
   element,
   failed,
+  connection,
   canWrite,
   onEdit,
   canGenerate = false,
@@ -133,6 +148,11 @@ export function DatasetDetail({
               ? `This dataset was rejected, so it is not in the model. Its fields left with it.${canWrite && onReopen ? ' Reopen it to put it back.' : ''}`
               : 'This dataset is not in the model.'}
         </Typography>
+        {connection && (
+          <Box sx={{ mt: 1.5 }}>
+            <Connection name={connection} />
+          </Box>
+        )}
       </Paper>
     );
   }
@@ -217,6 +237,11 @@ export function DatasetDetail({
             <CodeText>{view.source}</CodeText>
           ) : (
             <Typography variant="body2" color="text.secondary">Not recorded</Typography>
+          )}
+          {connection && (
+            <Box sx={{ mt: 1.5 }}>
+              <Connection name={connection} />
+            </Box>
           )}
         </PanelField>
         <PanelField label="Primary key">

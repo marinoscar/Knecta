@@ -45,11 +45,17 @@ export const KNECTA_DATASET_KEYS = ['label'] as const;
  *   element as edited by a person;
  * - `ai_context`, the Neo4j dataset nodes and every Data Agent prompt.
  * Read and write them with `domains/domain-document.ts` only.
+ *
+ * `cross_source` on a relationship (#645) says that its datasets are in two
+ * connections. The datasets say so already, so it is information only.
  */
 export const KNECTA_DISPLAY_ONLY_KEYS = {
   model: ['domains'],
   dataset: ['domain', 'domain_reason'],
+  relationship: ['cross_source'],
 } as const;
+
+type DisplayOnlyKind = keyof typeof KNECTA_DISPLAY_ONLY_KEYS;
 
 /**
  * Knecta keys that say which table an element is (#639): `source_key`, the
@@ -184,7 +190,7 @@ export function copyKnectaDisplayOnly(from: unknown, to: Obj, kind: 'model' | 'd
 }
 
 /** Split extension values into the display-only ones, those that identify the element and the rest. */
-function splitExtension(ext: Obj, kind: 'model' | 'dataset'): { display: Obj; identity: Obj; rest: Obj } {
+function splitExtension(ext: Obj, kind: DisplayOnlyKind): { display: Obj; identity: Obj; rest: Obj } {
   const out = { display: {} as Obj, identity: {} as Obj, rest: {} as Obj };
   const display = KNECTA_DISPLAY_ONLY_KEYS[kind] as readonly string[];
   const identity = (kind === 'dataset' ? KNECTA_IDENTITY_KEYS : []) as readonly string[];
@@ -280,7 +286,7 @@ export function moveKnectaDataToExtensions(document: unknown): KnectaMoveSummary
  * this shape, so every reader of the graph (grounding, the Data Agent guards,
  * the value index, MCP) and every prompt see what they saw before SMQ.4.
  * An element without a Knecta extension is returned unchanged (same object).
- * A dataset's display-only values (`KNECTA_DISPLAY_ONLY_KEYS`) are left out,
+ * The display-only values of a dataset or relationship (`KNECTA_DISPLAY_ONLY_KEYS`) are left out,
  * unless `keepDisplayOnly` asks to keep them in an extension of their own; its
  * identity values (`KNECTA_IDENTITY_KEYS`) likewise with `keepIdentity`.
  */
@@ -298,7 +304,7 @@ export function withKnectaInline<T>(
   const i = knectaEntryIndex(element);
   if (i < 0) return out as T;
   const all = parseKnectaData((element.custom_extensions as unknown[])[i]) as Obj;
-  const split = kind === 'dataset' ? splitExtension(all, 'dataset') : { display: {}, identity: {}, rest: all };
+  const split = kind === 'field' ? { display: {}, identity: {}, rest: all } : splitExtension(all, kind);
   const ext = split.rest;
   const rest = (element.custom_extensions as unknown[]).filter((_, j) => j !== i);
   const kept: Obj = { ...(options.keepIdentity ? split.identity : {}), ...(options.keepDisplayOnly ? split.display : {}) };
@@ -360,7 +366,7 @@ export function inlineKnectaDocument(document: unknown, options: KnectaInlineOpt
       if (!isObject(def)) return def;
       const out: Obj = { ...(options.keepDisplayOnly ? def : withoutModelDisplayOnly(def)) };
       if (Array.isArray(def.datasets)) out.datasets = def.datasets.map((d) => withKnectaInline(d, 'dataset', { ...options, keepIdentity: true }));
-      if (Array.isArray(def.relationships)) out.relationships = def.relationships.map((r) => withKnectaInline(r, 'relationship'));
+      if (Array.isArray(def.relationships)) out.relationships = def.relationships.map((r) => withKnectaInline(r, 'relationship', { keepDisplayOnly: options.keepDisplayOnly }));
       return out;
     }),
   };

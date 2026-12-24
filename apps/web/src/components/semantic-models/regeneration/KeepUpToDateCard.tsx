@@ -7,17 +7,21 @@
 import { Box, Button, Card, CardContent, Typography } from '@mui/material';
 import { Replay as RetryIcon, Sync as DriftIcon } from '@mui/icons-material';
 import type { OutstandingFailedTable } from '../../../services/semanticModelRegeneration';
+import type { SemanticModelSource } from '../../../types';
+import { scopeLabel, tableId } from '../modelSources';
 import { reasonSentence } from '../review/reasonSentences';
 import type { RegenerationTarget } from './RegenerateDialog';
 
 export interface KeepUpToDateCardProps {
   failedTables: OutstandingFailedTable[];
+  /** The sources of the model: with several, each table says which connection it is on. */
+  sources?: readonly SemanticModelSource[];
   canGenerate: boolean;
   onRegenerate: (target: RegenerationTarget) => void;
   onCheckDrift: () => void;
 }
 
-export function KeepUpToDateCard({ failedTables, canGenerate, onRegenerate, onCheckDrift }: KeepUpToDateCardProps) {
+export function KeepUpToDateCard({ failedTables, sources, canGenerate, onRegenerate, onCheckDrift }: KeepUpToDateCardProps) {
   return (
     <Card variant="outlined" component="section" aria-labelledby="keep-up-to-date-title">
       <CardContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
@@ -33,17 +37,21 @@ export function KeepUpToDateCard({ failedTables, canGenerate, onRegenerate, onCh
               {failedTables.length === 1 ? '1 table could not be generated' : `${failedTables.length.toLocaleString('en-US')} tables could not be generated`}
             </Typography>
             <Box component="ul" sx={{ m: 0, pl: 2.5, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-              {failedTables.map((t) => (
-                <Typography component="li" variant="body2" key={t.table}>
-                  <Box component="span" sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
-                    {t.table}
-                  </Box>
-                  <Box component="span" sx={{ color: 'text.secondary' }}>
-                    {' · '}
-                    {reasonSentence(t.reasonCode)}
-                  </Box>
-                </Typography>
-              ))}
+              {failedTables.map((t) => {
+                const where = scopeLabel(t, sources);
+                return (
+                  <Typography component="li" variant="body2" key={tableId(t)}>
+                    <Box component="span" sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
+                      {t.table}
+                    </Box>
+                    <Box component="span" sx={{ color: 'text.secondary' }}>
+                      {where && ` · ${where}`}
+                      {' · '}
+                      {reasonSentence(t.reasonCode)}
+                    </Box>
+                  </Typography>
+                );
+              })}
             </Box>
           </Box>
         ) : (

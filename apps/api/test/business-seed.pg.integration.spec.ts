@@ -56,7 +56,7 @@ describeIfDb('Business seed on PostgreSQL (integration)', () => {
     await prisma.user.create({ data: { id: userId, email: `bo5-it-${userId}@example.test` } as any });
     await prisma.dataConnection.create({ data: { id: connectionId, name: 'bo5-it', dbType: 'postgresql', host: 'localhost', port: 5432 } as any });
     await prisma.semanticModel.create({
-      data: { id: semanticModelId, name: 'knecta_benchmark_retail', connectionId, databaseName: 'db', status: 'ready', model: buildOsiModel() as any },
+      data: { id: semanticModelId, name: 'knecta_benchmark_retail', connectionId, databaseName: 'db', sources: { create: { key: 'main', connectionId, databaseName: 'db', position: 0 } }, status: 'ready', model: buildOsiModel() as any },
     });
   });
 

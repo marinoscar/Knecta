@@ -132,6 +132,10 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   fewer_than_two_datasets: 'The model has fewer than two datasets, so there is nothing to group.',
   nothing_to_assign: 'Every dataset of the run already had a domain.',
   model_has_no_domains: 'The model has no domains yet, so the new datasets were left unassigned.',
+  // A model over several connections (#645, #647)
+  cross_source_metric: 'Uses tables of several connections, so it cannot be tested.',
+  source_unknown: 'The model does not say which of its connections this dataset is in, so it could not be checked.',
+  other_source: 'The table is on another connection, so it was not checked.',
   // Review
   referenced: 'Other elements of the model use it.',
 };

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box,
@@ -23,6 +23,7 @@ import {
 import Markdown from 'react-markdown';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import type { CheckedRelationship } from '../../services/semanticModelRunProgress';
 import { api } from '../../services/api';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { useCancelRun } from './runs/useCancelRun';
@@ -42,6 +43,19 @@ interface AgentLogProps {
   viewModelLabel?: string;
   /** Called once when the run ends: `run_complete`, `run_error` or cancelled. */
   onFinished?: (outcome: 'completed' | 'error' | 'cancelled') => void;
+  /** Every event of the stream, as it arrives (#646). */
+  onEvent?: (event: { type: string }) => void;
+  /** Shown in place of the chips, the bar, Cancel and the log, which then waits behind "Show the detailed log" (#646). */
+  overview?: (view: AgentLogView) => ReactNode;
+}
+
+/** What an `overview` needs to know about the run it follows. */
+export interface AgentLogView {
+  status: LogStatus;
+  canCancel: boolean;
+  cancelling: boolean;
+  cancelError: string | null;
+  onCancel: () => void;
 }
 
 type StreamEvent =
@@ -51,6 +65,7 @@ type StreamEvent =
   | { type: 'progress'; currentTable: number; totalTables: number; tableName: string; phase: 'discover' | 'generate'; percentComplete: number }
   | { type: 'table_complete'; tableName: string; tableIndex: number; totalTables: number; datasetName: string }
   | { type: 'table_error'; tableName: string; error: string }
+  | { type: 'relationship_checked'; relationship: CheckedRelationship | null }
   | { type: 'text'; content: string }
   | { type: 'token_update'; tokensUsed: { prompt: number; completion: number; total: number } }
   | { type: 'run_complete'; semanticModelId: string | null; tokensUsed?: { prompt: number; completion: number; total: number }; failedTables?: string[]; duration?: number }
@@ -84,13 +99,16 @@ interface StepSection {
 
 type LogStatus = 'connecting' | 'running' | 'completed' | 'error' | 'cancelled';
 
-export function AgentLog({ runId, onRetry, onExit, onViewModel, viewModelLabel, onFinished }: AgentLogProps) {
+export function AgentLog({ runId, onRetry, onExit, onViewModel, viewModelLabel, onFinished, onEvent, overview }: AgentLogProps) {
   const navigate = useNavigate();
   const { notify } = useNotifications();
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
   const onFinishedRef = useRef(onFinished);
   onFinishedRef.current = onFinished;
+  const onEventRef = useRef(onEvent);
+  onEventRef.current = onEvent;
+  const [showLog, setShowLog] = useState(false);
   const onViewModelRef = useRef(onViewModel);
   onViewModelRef.current = onViewModel;
 
@@ -187,6 +205,7 @@ export function AgentLog({ runId, onRetry, onExit, onViewModel, viewModelLabel, 
 
     const handleEvent = (event: StreamEvent) => {
       const timestamp = new Date().toLocaleTimeString();
+      onEventRef.current?.(event);
 
       switch (event.type) {
         case 'run_start':
@@ -366,12 +385,13 @@ export function AgentLog({ runId, onRetry, onExit, onViewModel, viewModelLabel, 
     };
   }, [runId]);
 
-  // Auto-scroll to bottom when new entries arrive
+  // Auto-scroll to bottom when new entries arrive; under an overview it would pull the page away from it
+  const hasOverview = overview !== undefined;
   useEffect(() => {
-    if (sentinelRef.current) {
+    if (!hasOverview && sentinelRef.current) {
       sentinelRef.current.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [sections, status]);
+  }, [sections, status, hasOverview]);
 
   const handleViewModel = () => {
     if (onViewModel) {
@@ -391,17 +411,14 @@ export function AgentLog({ runId, onRetry, onExit, onViewModel, viewModelLabel, 
     }
   };
 
-  return (
+  const own = !overview;
+  const log = (
     <Paper
       ref={containerRef}
-      sx={{
-        p: 2,
-        maxHeight: '60vh',
-        overflow: 'auto',
-        bgcolor: 'background.default',
-      }}
+      elevation={own ? 1 : 0}
+      sx={own ? { p: 2, maxHeight: '60vh', overflow: 'auto', bgcolor: 'background.default' } : { bgcolor: 'transparent' }}
     >
-      {(status === 'running' || status === 'completed') && (
+      {own && (status === 'running' || status === 'completed') && (
         <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, mb: 1 }}>
           <Chip
             size="small"
@@ -422,7 +439,7 @@ export function AgentLog({ runId, onRetry, onExit, onViewModel, viewModelLabel, 
         </Box>
       )}
 
-      {status === 'running' && (
+      {own && status === 'running' && (
         <Box sx={{ mb: 2 }}>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
             <Typography variant="body2" color="text.secondary">
@@ -440,7 +457,7 @@ export function AgentLog({ runId, onRetry, onExit, onViewModel, viewModelLabel, 
         </Box>
       )}
 
-      {status === 'running' && canCancel && (
+      {own && status === 'running' && canCancel && (
         <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 2 }}>
           <Button
             variant="outlined"
@@ -454,13 +471,13 @@ export function AgentLog({ runId, onRetry, onExit, onViewModel, viewModelLabel, 
           </Button>
         </Box>
       )}
-      {cancelError && (
+      {own && cancelError && (
         <Alert severity="error" sx={{ mb: 2 }}>
           {cancelError}
         </Alert>
       )}
 
-      {status === 'connecting' && (
+      {own && status === 'connecting' && (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, p: 2 }}>
           <CircularProgress size={16} />
           <Typography variant="body2" color="text.secondary">
@@ -469,7 +486,7 @@ export function AgentLog({ runId, onRetry, onExit, onViewModel, viewModelLabel, 
         </Box>
       )}
 
-      {sections.map((section, idx) => (
+      {(own || showLog) && sections.map((section, idx) => (
         <Box key={`${section.step}-${idx}`} sx={{ mb: 2 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
             {section.isActive ? (
@@ -640,5 +657,20 @@ export function AgentLog({ runId, onRetry, onExit, onViewModel, viewModelLabel, 
 
       <div ref={sentinelRef} />
     </Paper>
+  );
+  if (!overview) return log;
+  // How the run ended comes before the phases it reached; an open log keeps its place below them
+  const ended = status === 'completed' || status === 'error' || status === 'cancelled';
+  return (
+    <Box>
+      {ended && !showLog && <Box sx={{ mb: 2 }}>{log}</Box>}
+      {overview({ status, canCancel, cancelling, cancelError, onCancel: () => void handleCancel() })}
+      {sections.length > 0 && (
+        <Button onClick={() => setShowLog((v) => !v)} aria-expanded={showLog} sx={{ mt: 1, minHeight: 44 }}>
+          {showLog ? 'Hide the detailed log' : 'Show the detailed log'}
+        </Button>
+      )}
+      {(!ended || showLog) && log}
+    </Box>
   );
 }

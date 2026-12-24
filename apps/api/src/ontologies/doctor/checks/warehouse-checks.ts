@@ -12,6 +12,7 @@ import { fieldColumn } from '../../../semantic-models/regeneration/merge-regener
 import { datasetTable, tableKey } from '../../../semantic-models/sources/dataset-source';
 import { computeSchemaDrift, modelTables } from '../../../semantic-models/regeneration/schema-drift';
 import { CatalogResult, isHiddenColumn } from '../catalog-reader.service';
+import { sharedTableNames, type DoctorCatalog, type ReadPart } from '../catalog-parts';
 import type { DependencyIndex } from '../dependency-index';
 import {
   DoctorCheckResult,
@@ -25,7 +26,7 @@ import {
   emptyAffects,
 } from '../doctor.types';
 import { modelColumnsByTable, renameCandidates } from '../rename-candidates';
-import { checkResult, firstNames, mergeAffects, sortedNames } from './check-helpers';
+import { checkResult, firstNames, mergeAffects, mergeCheckResults, sortedNames } from './check-helpers';
 
 export interface WarehouseCheckInput {
   /** The stored document; never changed. */
@@ -34,6 +35,11 @@ export interface WarehouseCheckInput {
   index: DependencyIndex;
   /** The setting `ontologyDoctor.renameSuggestion.enabled`. */
   renameSuggestion: boolean;
+  /** Set when the catalog is one of several: its findings name the source. */
+  part?: Pick<ReadPart, 'scope' | 'sourceKey' | 'datasets'> & {
+    /** Sources in lower case that datasets of another part write the same way. */
+    sharedNames: ReadonlySet<string>;
+  };
 }
 
 interface ModelTable {
@@ -88,7 +94,47 @@ function computedReferences(doc: unknown, index: DependencyIndex, notRead?: Read
   return out;
 }
 
-export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: WarehouseCheckInput): DoctorCheckResult {
+/** Every source of the model, one after the other. With one part this is `runWarehouseChecks` over it. */
+export function runSourceChecks(input: Omit<WarehouseCheckInput, 'catalog' | 'part'> & { catalog: DoctorCatalog }): DoctorCheckResult {
+  const { parts, unresolved } = input.catalog;
+  const sharedNames = sharedTableNames(input.model, input.catalog);
+  const results = parts.map(({ catalog, ...part }) =>
+    runWarehouseChecks({ ...input, catalog, ...(part.scope === null ? {} : { part: { ...part, sharedNames } }) }),
+  );
+  if (unresolved.length > 0) results.push(unresolvedDatasets(input, unresolved, sharedNames));
+  if (results.length === 0) return checkResult('warehouse', [], { checked: 0, incomplete: false, notes: [] });
+  return results.reduce(mergeCheckResults);
+}
+
+/** Datasets for which the model does not tell the source: nothing was read, and nothing is guessed. */
+function unresolvedDatasets(
+  { model, index }: Pick<WarehouseCheckInput, 'model' | 'index'>,
+  names: readonly string[],
+  sharedNames: ReadonlySet<string>,
+): DoctorCheckResult {
+  const others = new Set<string>((definitionOf(model)?.datasets ?? []).map((d: { name: string }) => d?.name).filter((n: string) => !names.includes(n)));
+  const tables = tablesOfModel(model, others);
+  const findings = [...tables.values()].map(({ source, datasets }): RawFinding => {
+    const table = doctorSubject.table(source, datasets[0]);
+    return {
+      code: 'table_unreadable',
+      severity: 'inconclusive',
+      layer: 'warehouse',
+      subject: sharedNames.has(source.trim().toLowerCase()) ? { ...table, key: `unresolved:${source}` } : table,
+      concepts: sortedNames(datasets.flatMap((d) => index.conceptsOf(doctorSubject.dataset(d)))),
+      affects: mergeAffects(datasets.map((d) => index.impactOfDataset(d))),
+      evidence: { reason: 'source_unresolved', datasets: sortedNames(datasets) },
+    };
+  });
+  const withoutTable = names.length - [...tables.values()].reduce((n, t) => n + t.datasets.length, 0);
+  return checkResult('warehouse', findings, {
+    checked: 0,
+    incomplete: true,
+    notes: withoutTable > 0 ? [`dataset_without_table:${withoutTable}`] : [],
+  });
+}
+
+export function runWarehouseChecks({ model, catalog, index, renameSuggestion, part }: WarehouseCheckInput): DoctorCheckResult {
   const findings: RawFinding[] = [];
   const add = (
     code: DoctorFindingCode,
@@ -97,14 +143,27 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: 
     evidence: DoctorEvidence,
     affects: Affects = emptyAffects(),
     concepts: string[] = index.conceptsOf(subject),
-  ) => findings.push({ code, severity, layer: 'warehouse', subject, concepts, affects, evidence });
+  ) => findings.push({ code, severity, layer: 'warehouse', subject, concepts, affects, evidence: part ? { ...evidence, sourceKey: part.sourceKey } : evidence });
+  /** Nothing of the source was read. With several, the finding is about this one and what stands on it. */
+  const addUnread = (code: DoctorFindingCode, evidence: DoctorEvidence) => {
+    if (!part) return add(code, 'inconclusive', doctorSubject.ontology(), evidence);
+    const { datasets, scope } = part;
+    add(
+      code,
+      'inconclusive',
+      { kind: 'ontology', key: `source:${scope}` },
+      { ...evidence, count: datasets.length, datasets: firstNames(datasets) },
+      mergeAffects(datasets.map((d) => index.impactOfDataset(d))),
+      sortedNames(datasets.flatMap((d) => index.conceptsOf(doctorSubject.dataset(d)))),
+    );
+  };
 
   if (!catalog.engineSupported) {
-    add('catalog_unsupported_engine', 'inconclusive', doctorSubject.ontology(), {});
+    addUnread('catalog_unsupported_engine', {});
     return checkResult('warehouse', findings, { checked: 0, incomplete: true, notes: [] });
   }
   if (!catalog.connectionAvailable) {
-    add('connection_unavailable', 'inconclusive', doctorSubject.ontology(), { reason: catalog.connectionReason ?? 'connection_failed' });
+    addUnread('connection_unavailable', { reason: catalog.connectionReason ?? 'connection_failed' });
     return checkResult('warehouse', findings, { checked: 0, incomplete: true, notes: [] });
   }
 
@@ -120,10 +179,11 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: 
   const addTable = (code: DoctorFindingCode, severity: DoctorSeverity, key: string, evidence: DoctorEvidence, affects?: Affects) => {
     const table = tables.get(key);
     if (!table) return;
+    const subject = doctorSubject.table(table.source, table.datasets[0]);
     add(
       code,
       severity,
-      doctorSubject.table(table.source, table.datasets[0]),
+      part?.sharedNames.has(table.source.trim().toLowerCase()) ? { ...subject, key: `${part.scope}:${table.source}` } : subject,
       { ...evidence, datasets: sortedNames(table.datasets) },
       affects ?? mergeAffects(table.datasets.map((d) => index.impactOfDataset(d))),
       sortedNames(table.datasets.flatMap((d) => index.conceptsOf(doctorSubject.dataset(d)))),
@@ -228,7 +288,8 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: 
     else newTables.set(schema, [t.table]);
   }
   for (const [schema, names] of newTables) {
-    add('new_table', 'info', doctorSubject.table(`${schema}.*`), { count: names.length, tables: firstNames(names) }, emptyAffects(), []);
+    const inSchema = doctorSubject.table(`${schema}.*`);
+    add('new_table', 'info', part ? { ...inSchema, key: `${part.scope}:${inSchema.key}` } : inSchema, { count: names.length, tables: firstNames(names) }, emptyAffects(), []);
   }
   const newColumns = new Map<string, string[]>();
   for (const c of drift.newColumns) {
@@ -245,14 +306,12 @@ export function runWarehouseChecks({ model, catalog, index, renameSuggestion }: 
 
   const notes: string[] = [];
   const { unreadableSchemas, datasetsWithoutTable } = catalog;
-  const elsewhere = notRead?.size ?? 0;
   if (unreadableSchemas.length > 0) notes.push(`schemas_not_listed:${unreadableSchemas.length}`);
   if (datasetsWithoutTable.length > 0) notes.push(`dataset_without_table:${datasetsWithoutTable.length}`);
-  if (elsewhere > 0) notes.push(`datasets_in_other_source:${elsewhere}`);
   if (untyped > 0) notes.push(`types_not_compared:${untyped}`);
   return checkResult('warehouse', findings, {
     checked: catalog.tables.size + (catalog.missingIsCertain ? catalog.missingTables.length : 0),
-    incomplete: unreadableSchemas.length > 0 || datasetsWithoutTable.length > 0 || elsewhere > 0 || untyped > 0,
+    incomplete: unreadableSchemas.length > 0 || datasetsWithoutTable.length > 0 || untyped > 0,
     notes,
   });
 }

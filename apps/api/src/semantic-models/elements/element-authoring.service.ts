@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
   Optional,
+  ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -12,16 +13,32 @@ import { Prisma, SemanticModelElement } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CheckedOssieDocument, prepareOssieDocument } from '../agent/osi/ossie-document';
 import { validateAndFixModel } from '../agent/validation/structural-validator';
-import type { CreateElementBody, ReplaceElementBody } from '../dto/elements.dto';
+import { QUERY_REASON, datasetFromQuery, resultColumn, type QueryDatasetCheck } from '../dataset-queries/dataset-query-check';
+import { DatasetQueryCheckService } from '../dataset-queries/dataset-query-check.service';
+import type { DatasetQueryTestProblem, DatasetQueryTestResponse } from '../dataset-queries/dataset-query-test';
+import type { CreateElementBody, DatasetFromQueryBody, ReplaceElementBody } from '../dto/elements.dto';
 import { announceModelChange } from '../semantic-model-events';
-import { Candidate, CheckedCandidate, candidateConflicts, checkCandidate, normalizeFragment, spliceCandidate } from './candidate-fragment';
+import { isQueryDataset, setQuerySources } from '../sources/dataset-source';
+import {
+  Candidate,
+  CheckedCandidate,
+  candidateConflicts,
+  checkCandidate,
+  normalizeFragment,
+  queryCheckOutdated,
+  sameDatasetQuery,
+  spliceCandidate,
+} from './candidate-fragment';
 import { chunked, runBulkTransaction } from './element-batch';
 import { DocElement, ElementKind, ElementProposal, elementId, extractElements, replaceElement } from './element-document';
-import { ElementReplacePlan, ReplaceDependent, planElementReplace, renameInFragment } from './element-replace';
+import { ElementReplacePlan, ReplaceDependent, droppedFieldDependents, planElementReplace, renameInFragment } from './element-replace';
 import { syncElements } from './element-sync';
 import { recheckedElement } from './recheck-response';
 import { SemanticModelElementsService, requireModelVersion, throwStaleModelVersion } from './semantic-model-elements.service';
-import { firstSourceType } from '../sources/legacy-source';
+import { addModelSources } from '../sources/source-rows';
+import { RunSource, engineOfDataset, keyRejectedDatasets } from '../sources/run-sources';
+import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
+import { ChosenSource, SourceChoiceService, assertKnownSource, placeDataset } from '../sources/source-choice';
 
 type Obj = Record<string, any>;
 type Tx = Prisma.TransactionClient;
@@ -36,6 +53,14 @@ export interface CreatedElement {
   /** Only for a dataset. */
   fields?: AuthoredElement[];
   relationships?: AuthoredElement[];
+}
+
+/** A dataset made from a query: what `POST elements` answers, with the fragment and warnings as `from-table` gives them. */
+export interface CreatedQueryDataset extends CreatedElement {
+  fragment: Obj;
+  /** The check of the new dataset that did not pass: the dataset is stored all the same. */
+  warnings: { code: string; message: string }[];
+  check: QueryDatasetCheck;
 }
 
 export interface ReplacedElement {
@@ -84,26 +109,109 @@ export class ElementAuthoringService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly elements: SemanticModelElementsService,
+    private readonly sources: SemanticModelSourcesService,
+    private readonly sourceChoice: SourceChoiceService,
     @Optional() private readonly events?: EventEmitter2,
+    @Optional() private readonly queryChecks?: DatasetQueryCheckService,
   ) {}
 
   // ---------------------------------------------------------------- create
 
-  async create(semanticModelId: string, body: CreateElementBody, expectedVersion: number | undefined, userId: string): Promise<CreatedElement> {
+  create(semanticModelId: string, body: CreateElementBody, expectedVersion: number | undefined, userId: string): Promise<CreatedElement> {
+    return this.createElement(semanticModelId, body, expectedVersion, userId);
+  }
+
+  /**
+   * #670: a dataset from a query. The test of #669 runs here, on the server:
+   * a result the client holds is never taken. Then the dataset is made of the
+   * result's columns and checked (fields, primary key), and stored with the
+   * outcome of that check: a key that is not unique does not stop the create.
+   */
+  async createFromQuery(
+    semanticModelId: string,
+    body: DatasetFromQueryBody,
+    expectedVersion: number | undefined,
+    userId: string,
+  ): Promise<CreatedQueryDataset> {
+    const version = requireModelVersion(expectedVersion);
+    const queryChecks = this.queries();
+    const document = await this.currentDocument(semanticModelId, version);
+    const primaryKey = [...new Set(body.primaryKey ?? [])];
+    if (primaryKey.length === 0) throw primaryKeyRequired();
+    const draft: Obj = { name: body.name, source: body.sql };
+    setQuerySources(draft, body.sourceKeys ?? []);
+    assertNoConflict(document, { kind: 'dataset', fragment: draft });
+
+    const tested = await queryChecks.test(semanticModelId, { sql: body.sql, ...(body.sourceKeys ? { sourceKeys: body.sourceKeys } : {}) }, userId);
+    if (tested.status !== 'passed') throw testRefused(tested);
+    const keyColumns = primaryKey.map((name) => resultColumn(tested.columns, name)?.name);
+    const unknown = primaryKey.filter((_, i) => keyColumns[i] === undefined);
+    if (unknown.length > 0) throw primaryKeyRequired(unknown);
+
+    const fragment = datasetFromQuery({
+      name: body.name,
+      sql: body.sql,
+      columns: tested.columns,
+      primaryKey: keyColumns as string[],
+      // One source until #676: the one the test ran on
+      sourceKey: tested.reads[0]?.sourceKey ?? (await queryChecks.rules(semanticModelId, draft)).sourceKeys[0],
+    }) as unknown as Obj;
+    // A key that is not unique, or could not be proven in time, does not stop the create: the row says so
+    const check = await queryChecks.check(semanticModelId, fragment);
+
+    const created = await this.createElement(semanticModelId, { kind: 'dataset', fragment }, version, userId, check);
+    return {
+      ...created,
+      fragment: created.element.fragment,
+      warnings:
+        check.status === 'passed'
+          ? []
+          : [
+              {
+                code: check.reasonCode ?? 'CHECK_FAILED',
+                message: check.status === 'failed' ? 'The check of the new dataset failed' : 'The check of the new dataset could not run',
+              },
+            ],
+      check,
+    };
+  }
+
+  private async createElement(
+    semanticModelId: string,
+    body: CreateElementBody,
+    expectedVersion: number | undefined,
+    userId: string,
+    /** The check a dataset from a query was given before it is stored. */
+    datasetCheck?: QueryDatasetCheck,
+  ): Promise<CreatedElement> {
     const version = requireModelVersion(expectedVersion);
     if (body.kind === 'metric' && body.dataset) {
       throw new BadRequestException({ code: 'METRIC_SCOPE_NOT_SUPPORTED', message: 'A metric belongs to the model, not to a dataset' });
     }
     const document = await this.currentDocument(semanticModelId, version);
+    const modelSources = await this.sources.sourcesOf(semanticModelId);
     const candidate: Candidate = {
+      sources: modelSources,
       kind: body.kind,
       fragment: normalizeFragment(body.kind, body.fragment),
       ...(body.kind === 'field' ? { dataset: body.dataset! } : {}),
       ...(body.kind === 'dataset' ? { relationships: (body.relationships ?? []).map((r) => normalizeFragment('relationship', r)) } : {}),
     };
-    assertDatasetExists(document, candidate);
-    assertNoConflict(document, candidate);
-    const result = checkCandidate(document, candidate);
+    // #670: the rules of a query dataset first; they fill in the sources its query reads, which place it below
+    const sourceKind = await this.queryRules(semanticModelId, candidate);
+    // The document with the sources the model has after this write; the stored one stays what the rows are compared with
+    let base = document;
+    let added: RunSource[] = [];
+    if (candidate.kind === 'dataset') {
+      const choice: ChosenSource | null = body.datasetSource ? await this.sourceChoice.choose(modelSources, body.datasetSource) : null;
+      const placed = placeDataset(document, candidate.fragment, modelSources, choice);
+      base = placed.document;
+      Object.assign(candidate, { fragment: placed.fragment, sources: placed.sources });
+      added = choice?.added ?? [];
+    }
+    assertDatasetExists(base, candidate);
+    assertNoConflict(base, candidate);
+    const result = checkCandidate(base, candidate);
     if (!result.checked) throw candidateInvalid(result);
     const checked = result.checked;
 
@@ -113,10 +221,22 @@ export class ElementAuthoringService {
 
     await runBulkTransaction(this.prisma, async (tx) => {
       await this.elements.storeDocument(tx, semanticModelId, version, checked);
+      await addModelSources(tx, semanticModelId, added);
+      if (modelSources.length === 1 && added.length > 0) await keyRejectedDatasets(tx, semanticModelId, modelSources);
       const reused = await rowsOf(tx, semanticModelId, created);
       if (body.kind === 'dataset') await deleteOrphans(tx, semanticModelId, main.key, new Set(reused.map((r) => r.id)));
       await syncElements(tx, semanticModelId, document, checked.document, { origin: 'user' });
       await resetRows(tx, semanticModelId, reused);
+      if (datasetCheck) {
+        await tx.semanticModelElement.updateMany({
+          where: { semanticModelId, kind: 'dataset', key: main.key },
+          data: {
+            checkStatus: datasetCheck.status,
+            reasonCode: datasetCheck.reasonCode,
+            evidence: { ...datasetCheck.evidence, recheckedAt: new Date().toISOString() } as Prisma.InputJsonValue,
+          },
+        });
+      }
       await tx.auditEvent.create({
         data: {
           actorUserId: userId,
@@ -130,7 +250,10 @@ export class ElementAuthoringService {
             key: main.key,
             fields: created.filter((e) => e.kind === 'field').length,
             relationships: created.filter((e) => e.kind === 'relationship').length,
+            ...(added.length > 0 ? { sourcesAdded: added.map(({ connectionId, databaseName }) => ({ connectionId, databaseName })) } : {}),
             modelVersion: version + 1,
+            ...sourceKind,
+            ...(datasetCheck ? { checkStatus: datasetCheck.status, reasonCode: datasetCheck.reasonCode } : {}),
           } as Prisma.InputJsonValue,
         },
       });
@@ -159,15 +282,21 @@ export class ElementAuthoringService {
     const version = requireModelVersion(expectedVersion);
     const document = await this.currentDocument(semanticModelId, version);
     const { row, element } = await this.storedElement(semanticModelId, id, document);
-    const databaseType = await this.databaseType(semanticModelId);
+    const sources = await this.sources.sourcesOf(semanticModelId);
+    const databaseType = engineOfDataset(extractElements(document).find((e) => e.kind === 'dataset' && e.key === element.dataset)?.fragment, sources);
     const fragment = normalizeFragment(element.kind, body.fragment, element.fragment);
-    const candidate: Candidate = { kind: element.kind, fragment, replaceKey: element.key };
+    if (element.kind === 'dataset') assertKnownSource(fragment, sources, element.fragment);
+    const candidate: Candidate = { kind: element.kind, fragment, replaceKey: element.key, sources };
+    const sourceKind = await this.queryRules(semanticModelId, candidate);
+    const removable = sourceKind.sourceKind ? await this.fieldsLeavingResult(semanticModelId, document, element, fragment, userId) : [];
+    if (removable.length > 0) candidate.removableFields = removable;
     const plan = planElementReplace(document, element.kind, element.key, fragment, databaseType);
-    if (plan.removedFields.length > 0) {
+    const removedFields = plan.removedFields.filter((f) => !removable.includes(f));
+    if (removedFields.length > 0) {
       throw new UnprocessableEntityException({
         code: 'FIELDS_REMOVED',
         message: 'A field of the dataset is missing. Reject a field to remove it from the model; rename one on its own',
-        details: { fields: plan.removedFields },
+        details: { fields: removedFields },
       });
     }
     assertNoConflict(document, candidate);
@@ -194,6 +323,7 @@ export class ElementAuthoringService {
             newKey,
             dependents: plan.dependents.length,
             modelVersion: version + 1,
+            ...sourceKind,
           } as Prisma.InputJsonValue,
         },
       });
@@ -239,6 +369,16 @@ export class ElementAuthoringService {
     await syncElements(tx, semanticModelId, previous, checked.document, { origin: 'user', markEdits: true, renames });
     await resetRows(tx, semanticModelId, reused);
 
+    // #670: the stored check of a query dataset is about its query and its key. With another
+    // query or another key it proves nothing, and nothing runs here: the row waits for a check
+    const outdated = element.kind === 'dataset' ? queryCheckOutdated(old, extractElements(checked.document).find((e) => e.kind === 'dataset' && e.key === newKey)?.fragment) : null;
+    if (outdated) {
+      await tx.semanticModelElement.updateMany({
+        where: { semanticModelId, kind: 'dataset', key: newKey, inModel: true },
+        data: { checkStatus: 'not_checked', reasonCode: null, evidence: { [outdated]: true } },
+      });
+    }
+
     const stale = plan.dependents.filter((d) => d.change === 'check_reset');
     for (const kind of ['relationship', 'metric'] as const) {
       for (const keys of chunked(stale.filter((d) => d.kind === kind).map((d) => d.key))) {
@@ -248,6 +388,55 @@ export class ElementAuthoringService {
         });
       }
     }
+  }
+
+  // -------------------------------------------------------- query datasets
+
+  private queries(): DatasetQueryCheckService {
+    if (!this.queryChecks) throw new Error('DatasetQueryCheckService is not provided');
+    return this.queryChecks;
+  }
+
+  /**
+   * #670: a dataset whose source is a query is taken only when the read-only
+   * rules pass and it has a primary key. Nothing connects here. Fills in the
+   * source the query reads, and returns what the audit row says about it.
+   */
+  private async queryRules(semanticModelId: string, candidate: Candidate): Promise<{ sourceKind?: 'query' }> {
+    if (candidate.kind !== 'dataset' || !isQueryDataset(candidate.fragment)) return {};
+    const rules = await this.queries().rules(semanticModelId, candidate.fragment);
+    if (!rules.ok) throw queryRefused(rules.code ?? QUERY_REASON.notReadOnly, rules.problems);
+    const key = candidate.fragment.primary_key;
+    if (!Array.isArray(key) || key.filter((k: unknown) => typeof k === 'string' && k.trim() !== '').length === 0) throw primaryKeyRequired();
+    setQuerySources(candidate.fragment, rules.sourceKeys);
+    return { sourceKind: 'query' };
+  }
+
+  /**
+   * #670: a replace that changes the query of a dataset reads the columns of
+   * the new result (a zero-row run) before anything is written. A field of the
+   * fragment whose column is gone is 409 `QUERY_DROPS_FIELDS`; a stored field
+   * the fragment leaves out may go when its column is gone too, and those are
+   * returned. Columns that cannot be read: nothing is written. Only a replace
+   * that runs this counts toward the limit of the query test (429
+   * `RATE_LIMITED`); one that keeps the query runs nothing and is not counted.
+   */
+  private async fieldsLeavingResult(semanticModelId: string, document: Obj, element: DocElement, fragment: Obj, userId: string): Promise<string[]> {
+    if (sameDatasetQuery(element.fragment, fragment)) return [];
+    // The zero-row run is a statement on the warehouse: it counts as a query test (20 per user per minute)
+    this.queries().checkRateLimit(userId);
+    const changes = await this.queries().fieldChanges(semanticModelId, element.fragment, fragment);
+    if (changes.status !== 'found') {
+      throw changes.status === 'inconclusive' ? connectionUnavailable(changes.reasonCode) : queryRefused(changes.reasonCode, changes.problems);
+    }
+    if (changes.dropped.length > 0) {
+      throw new ConflictException({
+        code: 'QUERY_DROPS_FIELDS',
+        message: 'The new query no longer returns the column of a field. Remove the field from the dataset, or point it at another column',
+        details: { fields: changes.dropped, dependents: droppedFieldDependents(document, element.key, changes.dropped) },
+      });
+    }
+    return changes.removable;
   }
 
   // --------------------------------------------------------------- helpers
@@ -265,11 +454,6 @@ export class ElementAuthoringService {
     const element = row.inModel ? extractElements(document).find((e) => e.kind === row.kind && e.key === row.key) : undefined;
     if (!element) throw new ConflictException({ code: 'ELEMENT_NOT_IN_MODEL', message: 'The element is rejected or not in the model document' });
     return { row, element };
-  }
-
-  private async databaseType(semanticModelId: string): Promise<string | null> {
-    const model = await this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { connection: { select: { dbType: true } } } });
-    return firstSourceType(model);
   }
 
   /** The rows of document elements, in document order. */
@@ -293,6 +477,48 @@ export function assertDatasetExists(document: unknown, c: Candidate): void {
   throw new NotFoundException({ code: 'DATASET_NOT_FOUND', message: `The model has no dataset ${c.dataset}` });
 }
 
+/** 422 for a query the rules, the catalog or the database refuse; `details.problems` holds codes, positions and names. */
+function queryRefused(code: string, problems: readonly DatasetQueryTestProblem[]): UnprocessableEntityException {
+  const message =
+    code === QUERY_REASON.notReadOnly
+      ? 'The query is not a read-only SELECT'
+      : code === QUERY_REASON.tableNotFound
+        ? 'The query reads a table that is not in a source of the model'
+        : 'The query does not run';
+  return new UnprocessableEntityException({ code, message, details: { problems, pointer: '/source' } });
+}
+
+function primaryKeyRequired(unknown: readonly string[] = []): UnprocessableEntityException {
+  return new UnprocessableEntityException({
+    code: QUERY_REASON.primaryKeyRequired,
+    message:
+      unknown.length > 0
+        ? `The primary key names a column the query does not return: ${unknown.join(', ')}`
+        : 'A dataset from a query needs a primary key: a query declares none',
+    details: { pointer: '/primary_key', ...(unknown.length > 0 ? { unknownColumns: [...unknown] } : {}) },
+  });
+}
+
+/** 503: a step could not run, so nothing was written. */
+function connectionUnavailable(reason: string | null): ServiceUnavailableException {
+  return new ServiceUnavailableException({
+    code: 'CONNECTION_UNAVAILABLE',
+    message: 'The query could not be run on the data source, so nothing was changed',
+    details: { reason },
+  });
+}
+
+/** The refusal of a create whose server-side test did not pass. */
+function testRefused(tested: DatasetQueryTestResponse): Error {
+  if (tested.status === 'inconclusive') {
+    return connectionUnavailable(tested.checks.find((c) => c.outcome === 'inconclusive')?.code ?? null);
+  }
+  const failed = (name: string) => tested.checks.find((c) => c.name === name)?.outcome === 'failed';
+  // `read_only` also fails when the read-only session of the database refused a write the rules let through
+  const code = tested.status === 'blocked' || failed('read_only') ? QUERY_REASON.notReadOnly : failed('tables_exist') ? QUERY_REASON.tableNotFound : QUERY_REASON.fails;
+  return queryRefused(code, tested.problems);
+}
+
 function assertNoConflict(document: unknown, c: Candidate): void {
   const conflict = candidateConflicts(document, c);
   if (conflict.key !== null) {
@@ -305,7 +531,7 @@ function assertNoConflict(document: unknown, c: Candidate): void {
   if (conflict.sourceDataset !== null) {
     throw new ConflictException({
       code: 'ELEMENT_EXISTS',
-      message: `The dataset ${conflict.sourceDataset} already uses this table`,
+      message: `The dataset ${conflict.sourceDataset} already uses this ${isQueryDataset(c.fragment) ? 'query' : 'table'}`,
       details: { kind: 'dataset', key: conflict.sourceDataset, pointer: '/source' },
     });
   }

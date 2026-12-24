@@ -6,7 +6,7 @@ import { contextPartsSchema, contextTextSchema } from '../context/context-parts'
 const catalogName = z.string().min(1).max(255);
 
 /** A table of any connection (#638). */
-const tableReferenceSchema = z.object({
+export const tableReferenceSchema = z.object({
   connectionId: z.string().uuid(),
   database: catalogName,
   schema: catalogName,

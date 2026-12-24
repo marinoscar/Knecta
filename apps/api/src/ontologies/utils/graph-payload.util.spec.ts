@@ -1,3 +1,4 @@
+import { setSourceKey } from '../../semantic-models/sources/dataset-source';
 import { datasetIn, doctorFixture, metric, plainField, relationship } from '../doctor/__tests__/doctor-fixture';
 import { buildGraphPayload, graphPayloadCounts } from './graph-payload.util';
 
@@ -72,5 +73,78 @@ describe('graphPayloadCounts', () => {
     ['no datasets', { semantic_model: [{ name: 'm', datasets: [] }] }],
   ])('refuses a model with %s', (_label, model) => {
     expect(() => buildGraphPayload(model)).toThrow();
+  });
+});
+
+describe('buildGraphPayload and the sources of a model (#648)', () => {
+  const source = (key: string, databaseName: string) => ({ key, connectionId: `connection-${key}`, databaseName, dbType: 'postgresql' });
+  const MAIN = source('main', 'warehouse');
+  const OPS = source('ops', 'ops');
+
+  /** `orders` and `invoices` as they are; `customers` moved to `ops`. */
+  function twoSources(over: { stated?: boolean } = {}) {
+    const input = doctorFixture((i) => {
+      for (const d of i.model.semantic_model[0].datasets) {
+        const key = d.name === 'customers' ? 'ops' : 'main';
+        if (d.name === 'customers') d.source = 'ops.crm.customers';
+        if (over.stated !== false) setSourceKey(d, key);
+      }
+    });
+    return input.model;
+  }
+
+  const keysOf = (payload: ReturnType<typeof buildGraphPayload>) => Object.fromEntries(payload.datasetNodes.map((d) => [d.name, d.sourceKey]));
+  const crossOf = (payload: ReturnType<typeof buildGraphPayload>) => Object.fromEntries(payload.relationshipEdges.map((r) => [r.name, r.crossSource]));
+  /** Everything a payload holds but the two properties of the sources. */
+  const withoutSources = (payload: ReturnType<typeof buildGraphPayload>) => ({
+    ...payload,
+    datasetNodes: payload.datasetNodes.map(({ sourceKey: _k, ...rest }) => rest),
+    relationshipEdges: payload.relationshipEdges.map(({ crossSource: _c, ...rest }) => rest),
+  });
+
+  it('with one source adds its key and no connection between sources, and changes nothing else', () => {
+    const model = doctorFixture().model;
+    const payload = buildGraphPayload(model, [MAIN]);
+
+    expect(new Set(payload.datasetNodes.map((d) => d.sourceKey))).toEqual(new Set(['main']));
+    expect(new Set(payload.relationshipEdges.map((r) => r.crossSource))).toEqual(new Set([false]));
+    expect(withoutSources(payload)).toEqual(withoutSources(buildGraphPayload(model)));
+    expect(graphPayloadCounts(payload)).toEqual(FIXTURE_COUNTS);
+  });
+
+  it('with several sources says where each dataset is and which relationships connect two', () => {
+    const payload = buildGraphPayload(twoSources(), [MAIN, OPS]);
+
+    expect(keysOf(payload)).toMatchObject({ customers: 'ops', orders: 'main', invoices: 'main' });
+    expect(crossOf(payload)).toEqual({
+      customers_to_sales_regions: true,
+      orders_to_customers: true,
+      shipments_to_orders: false,
+      invoices_to_orders: false,
+    });
+    expect(graphPayloadCounts(payload)).toEqual(FIXTURE_COUNTS);
+  });
+
+  it('tells a source by the database of a dataset that states no key', () => {
+    expect(keysOf(buildGraphPayload(twoSources({ stated: false }), [MAIN, OPS]))).toMatchObject({ customers: 'ops', orders: 'main' });
+  });
+
+  it('leaves both properties empty, so that none is written, when a source cannot be told', () => {
+    const model = twoSources({ stated: false });
+    model.semantic_model[0].datasets.find((d) => d.name === 'customers')!.source = 'elsewhere.crm.customers';
+    const payload = buildGraphPayload(model, [MAIN, OPS]);
+
+    expect(keysOf(payload).customers).toBeNull();
+    expect(crossOf(payload)).toMatchObject({ orders_to_customers: null, invoices_to_orders: false });
+  });
+
+  it('without sources has those the document states, and none when it states none', () => {
+    expect(keysOf(buildGraphPayload(twoSources()))).toMatchObject({ customers: 'ops', orders: 'main' });
+    expect(new Set(Object.values(keysOf(buildGraphPayload(doctorFixture().model))))).toEqual(new Set([null]));
+  });
+
+  it('keeps the source of a dataset as the model writes it', () => {
+    const payload = buildGraphPayload(twoSources(), [MAIN, OPS]);
+    expect(payload.datasetNodes.find((d) => d.name === 'customers')!.source).toBe('ops.crm.customers');
   });
 });

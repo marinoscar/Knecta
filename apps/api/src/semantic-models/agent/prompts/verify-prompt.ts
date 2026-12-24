@@ -18,6 +18,8 @@ export interface PromptFinding {
 export function buildVerifierPrompt(params: {
   modelName: string;
   view: Record<string, unknown>;
+  /** The datasets of the view are in several connections, each with its `connection`. */
+  severalConnections?: boolean;
   /** Deterministic findings on elements of this view. */
   knownIssues: PromptFinding[];
   /** The generation context (and run instructions): first in the prompt, whole. */
@@ -31,7 +33,7 @@ export function buildVerifierPrompt(params: {
 Model: ${params.modelName}
 
 ## Model (compact view)
-Every dataset, field, relationship and metric has a "key". Use exactly these keys.
+Every dataset, field, relationship and metric has a "key". Use exactly these keys.${params.severalConnections ? ' The datasets are in several connections: "connection" names the one of each dataset and its SQL engine. Judge an expression by the engine of its own datasets.' : ''}
 
 \`\`\`json
 ${JSON.stringify(params.view)}

@@ -217,6 +217,13 @@ export function isQueryDataset(dataset: unknown, sources: readonly SourceRef[] =
   return startsAsQuery(text) && !(leadingDatabase(text, databasesOf(sources)) && sourceParts(text, databasesOf(sources)));
 }
 
+/**
+ * Reason code of a check that does not read a query dataset yet (#673 teaches
+ * the relationship proof and the metric dry run to): the check is
+ * `inconclusive` and sends nothing to the warehouse.
+ */
+export const QUERY_DATASET_NOT_SUPPORTED_YET = 'QUERY_DATASET_NOT_SUPPORTED_YET';
+
 /** The sources a query dataset reads: those it states, else the one source of the model. */
 function querySourceKeys(dataset: unknown, sources: readonly SourceRef[]): string[] {
   const stated = statedSourceKeys(dataset);
@@ -313,6 +320,15 @@ export function setQuerySources(dataset: object, keys: readonly string[]): void 
   setKnectaValues(dataset as Obj, { [SOURCE_KIND_VALUE]: 'query', [SOURCE_KEYS_VALUE]: [...new Set(keys)], [SOURCE_KEY_VALUE]: undefined });
 }
 
+/**
+ * Makes a dataset a query dataset (mutates it): the query becomes its `source`
+ * as written, and the extension says so (`setQuerySources`).
+ */
+export function setDatasetQuery(dataset: object, sql: string, keys: readonly string[]): void {
+  (dataset as Obj).source = sql;
+  setQuerySources(dataset, keys);
+}
+
 // ─── Comparing tables ────────────────────────────────────────────────────────
 
 /** Source key, database, schema and table in lower case, as one text. */
@@ -350,6 +366,8 @@ export function tableKey(ref: { schema: string; table: string }): string {
  */
 export class TableKeys {
   readonly severalSources: boolean;
+  /** The one source that the datasets name, if any. */
+  private readonly onlySource: string | null;
   private readonly databases = new Map<string, Set<string>>();
 
   constructor(
@@ -357,7 +375,9 @@ export class TableKeys {
     private readonly sources: readonly SourceRef[] = [],
   ) {
     const refs = [...datasets].map((d) => datasetTable(d, sources)).filter((r): r is DatasetSource => r !== null);
-    this.severalSources = sources.length > 1 || new Set(refs.map((r) => lc(r.sourceKey)).filter(Boolean)).size > 1;
+    const named = new Set(refs.map((r) => lc(r.sourceKey)).filter(Boolean));
+    this.severalSources = sources.length > 1 || named.size > 1;
+    this.onlySource = named.size === 1 ? [...named][0] : null;
     // The database tells tables apart only where a source may have several. In a model
     // of one database, a `source` that names another one is the same table, as ever.
     const severalDatabases = this.severalSources || sources.some((s) => s.databaseName === null);
@@ -368,9 +388,12 @@ export class TableKeys {
     }
   }
 
-  /** The source as far as it has to be told apart: `''` while there is one, null when it is unknown. */
+  /**
+   * The source as far as it has to be told apart: `''` while there is one, null when it is unknown. Something
+   * that names another source than the only one of the datasets is about none of them.
+   */
   scopeOf(ref: SourceScope): string | null {
-    if (!this.severalSources) return '';
+    if (!this.severalSources) return this.onlySource && ref.sourceKey && lc(ref.sourceKey) !== this.onlySource ? null : '';
     return lc(ref.sourceKey) || null;
   }
 

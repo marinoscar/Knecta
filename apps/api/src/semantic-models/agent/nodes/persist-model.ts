@@ -7,7 +7,8 @@ import { buildGenerationRows, writeGenerationRows } from '../../elements/generat
 import { withMetricOutcomes } from '../../elements/metric-elements';
 import { BULK_TRANSACTION_OPTIONS } from '../../elements/element-batch';
 import { RunCancelledError } from '../run-cancellation';
-import { newModelSources } from '../../sources/source-rows';
+import { modelSourcesOf } from '../../sources/source-rows';
+import { fallbackModelName } from '../../sources/run-sources';
 import { plannedDescription } from '../../sources/generation-plan';
 import { withReviewFindings } from '../../elements/review-elements';
 import { joinContextParts, readableParts, storedRunParts, textAsParts } from '../../context/context-parts';
@@ -38,7 +39,7 @@ export function createPersistNode(prisma: PrismaService) {
     }
 
     const modelDef = (state.semanticModel as any)?.semantic_model?.[0];
-    const name = state.modelName || modelDef?.name || `Model for ${state.databaseName}`;
+    const name = state.modelName || modelDef?.name || fallbackModelName(state.sources);
     const description = modelDef?.description || '';
     const stats = computeModelStats(state.semanticModel as Record<string, unknown>);
 
@@ -80,10 +81,10 @@ export function createPersistNode(prisma: PrismaService) {
           data: {
             name,
             description: givenDescription ?? description,
-            connectionId: state.connectionId,
-            databaseName: state.databaseName,
-            // #638: one source until the agent reads several (#644)
-            sources: await newModelSources(tx, [{ connectionId: state.connectionId, databaseName: state.databaseName }]),
+            connectionId: state.sources[0].connectionId,
+            databaseName: state.sources[0].databaseName ?? '',
+            // With the keys the datasets name; a source whose tables all failed is kept, so they can be retried
+            sources: modelSourcesOf(state.sources),
             status: 'ready',
             model: state.semanticModel as any,
             tableCount: stats.tableCount,
