@@ -235,9 +235,6 @@ import type {
   SemanticModelValidation,
   SemanticModelRun,
   CreateRunPayload,
-  DatabaseInfo,
-  SchemaInfo,
-  TableInfo,
   ColumnInfo,
   LLMProviderInfo,
   LLMProviderDetail,
@@ -513,18 +510,6 @@ export async function deleteSemanticModelRun(runId: string): Promise<void> {
 // ==========================================
 // Discovery API
 // ==========================================
-
-export async function getConnectionDatabases(connectionId: string): Promise<DatabaseInfo[]> {
-  return api.get<DatabaseInfo[]>(`/connections/${connectionId}/databases`);
-}
-
-export async function getConnectionSchemas(connectionId: string, database: string): Promise<SchemaInfo[]> {
-  return api.get<SchemaInfo[]>(`/connections/${connectionId}/databases/${encodeURIComponent(database)}/schemas`);
-}
-
-export async function getConnectionTables(connectionId: string, database: string, schema: string): Promise<TableInfo[]> {
-  return api.get<TableInfo[]>(`/connections/${connectionId}/databases/${encodeURIComponent(database)}/schemas/${encodeURIComponent(schema)}/tables`);
-}
 
 export async function getConnectionColumns(connectionId: string, database: string, schema: string, table: string): Promise<ColumnInfo[]> {
   return api.get<ColumnInfo[]>(`/connections/${connectionId}/databases/${encodeURIComponent(database)}/schemas/${encodeURIComponent(schema)}/tables/${encodeURIComponent(table)}/columns`);

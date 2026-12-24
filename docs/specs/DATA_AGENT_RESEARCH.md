@@ -433,7 +433,7 @@ A model with several connections is answered in Deep research too. The rules of 
 
 ### Research graph as built (#348)
 
-Code: `apps/api/src/data-agent/agent/research/graph.ts` (`buildResearchGraph`), `research/run-registry.ts` (`ResearchRunRegistry`, "Answer now"), `research/turn-summary.ts` (`buildResearchTurnSummary`); the entry is `DataAgentAgentService.executeAgent(..., webSearchEnabled, { mode: 'deep_research' })` (`agent.service.ts`, private `executeResearch`). Types `AgentMode`, `AGENT_MODES`, `RESEARCH_DISABLED` and `MessageResearchMetadata` in `research/types.ts`.
+Code: `apps/api/src/data-agent/agent/research/graph.ts` (`buildResearchGraph`), `research/run-registry.ts` (`ResearchRunRegistry`, "Answer now"), `research/turn-summary.ts` (`buildResearchTurnSummary`); the entry is `DataAgentAgentService.executeAgent(..., webSearchEnabled, { mode: 'deep_research' })` (`agent.service.ts`, private `executeResearch`). Types `AgentMode`, `AGENT_MODES` and `MessageResearchMetadata` in `research/types.ts`.
 
 **Entry.** `executeAgent` runs as in Standard mode up to the context pack (chat, ontology, preferences, conversation context, `discovery_start`, the starting pack, `discovery_complete`, phase models, web search tool). It then reads the settings (the caps). For a `deep_research` message `executeResearch` builds the run's tracer with `tagSubQuestionEvents(emit)` and the research graph. Without the business read services (a module that does not provide them) the message fails with `research_unavailable`. Standard mode below that branch is unchanged: no research code is loaded and the stored Standard metadata has no `mode`.
 

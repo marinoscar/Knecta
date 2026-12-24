@@ -605,24 +605,6 @@ export interface CreateRunPayload {
 // Discovery
 // ==========================================
 
-export interface DatabaseInfo {
-  name: string;
-  catalog?: string;
-}
-
-export interface SchemaInfo {
-  name: string;
-  database: string;
-}
-
-export interface TableInfo {
-  name: string;
-  schema: string;
-  database: string;
-  type: 'TABLE' | 'VIEW';
-  rowCountEstimate?: number;
-}
-
 export interface ColumnInfo {
   name: string;
   dataType: string;
