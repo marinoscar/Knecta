@@ -641,6 +641,7 @@ Every driver with an agent SQL path (`getDiscoveryDriver`: PostgreSQL, Snowflake
 
 - `validateQuery(params, sql): Promise<{ ok: true; skipped?: boolean } | { ok: false; error: string }>`: a **dry run**. The warehouse parses, binds and plans the statement without running it. `error` is the warehouse's message (a bad column, a syntax error). A statement that is not read-only throws `ReadOnlyViolationError` before any connection is opened.
 - `openSession(params, options?): Promise<WarehouseSession>`: a reusable session (`query(sql, maxRows)`, `validate(sql)`, `isAlive()`, `close()`), set up read-only where the engine allows it and with its statement timeout.
+- `executeReadOnlyQuery(params, sql, maxRows?, options?)` opens a session with those options, runs one statement and closes it. Only the relationship proof and its key reads pass options, `statementTimeoutMs` of 60 s ([SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#proof-statements-and-time-limit-759)); every other caller has the driver's default.
 - `executeReadOnlyQuery` returns `{ columns, rows, rowCount, truncated }`. `rowCount` is the number of rows returned (at most `maxRows`); `truncated` is true when more rows existed.
 
 | Driver | Dry run | Row cap at the warehouse |
