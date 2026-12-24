@@ -37,6 +37,37 @@ interface ErrorResponse {
   message?: string;
 }
 
+/** A device flow outcome that ends polling (denied, expired, refused). */
+export class DeviceFlowError extends Error {
+  constructor(
+    message: string,
+    public readonly code: string,
+  ) {
+    super(message);
+    this.name = 'DeviceFlowError';
+  }
+}
+
+/**
+ * The RFC 8628 error code of a token poll answer. The API sends
+ * `{ error, error_description }` at the top level; an older API wrapped its
+ * errors, so `error` is also looked for one level down (`message`, `details`,
+ * `data`). Returns '' when the body holds none.
+ */
+export function deviceTokenErrorCode(body: unknown): string {
+  if (!body || typeof body !== 'object') return '';
+  const record = body as Record<string, unknown>;
+  if (typeof record.error === 'string') return record.error;
+  for (const key of ['message', 'details', 'data']) {
+    const inner = record[key];
+    if (inner && typeof inner === 'object') {
+      const code = (inner as Record<string, unknown>).error;
+      if (typeof code === 'string') return code;
+    }
+  }
+  return '';
+}
+
 /**
  * Perform device authorization flow
  */
@@ -91,11 +122,18 @@ export async function loginWithDeviceFlow(): Promise<AuthTokens> {
   const expiresIn = (codeData.expiresIn || 900) * 1000; // Default 15 minutes
   const deadline = Date.now() + expiresIn;
 
-  while (Date.now() < deadline) {
-    await sleep(pollInterval);
+  // What the last poll that could not be understood looked like, for the
+  // message when the code runs out.
+  let lastProblem = '';
 
+  // Polling always ends when the device code does (`expires_in`), whatever
+  // the API answers.
+  while (Date.now() < deadline) {
+    await sleep(Math.min(pollInterval, Math.max(0, deadline - Date.now())));
+
+    let tokenResponse: Response;
     try {
-      const tokenResponse = await fetch(`${config.apiUrl}/auth/device/token`, {
+      tokenResponse = await fetch(`${config.apiUrl}/auth/device/token`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -104,75 +142,105 @@ export async function loginWithDeviceFlow(): Promise<AuthTokens> {
           deviceCode: codeData.deviceCode,
         }),
       });
-
-      if (tokenResponse.ok) {
-        const { data: tokenData } = (await tokenResponse.json()) as TokenResponse;
-
-        // Calculate expiration timestamp
-        const expiresAt = Date.now() + tokenData.expiresIn * 1000;
-
-        const tokens: AuthTokens = {
-          accessToken: tokenData.accessToken,
-          refreshToken: tokenData.refreshToken,
-          expiresAt,
-        };
-
-        // Save tokens
-        saveTokens(tokens);
-        output.blank();
-
-        return tokens;
-      }
-
-      // Handle error responses
-      let errorData: ErrorResponse;
-      try {
-        errorData = (await tokenResponse.json()) as ErrorResponse;
-      } catch {
-        // If we can't parse the error, continue polling
-        process.stdout.write('.');
-        continue;
-      }
-
-      const errorCode = errorData.error || '';
-
-      switch (errorCode) {
-        case 'authorization_pending':
-          // User hasn't approved yet, continue polling
-          process.stdout.write('.');
-          continue;
-
-        case 'slow_down':
-          // Polling too fast, increase interval
-          pollInterval += 5000;
-          process.stdout.write('s');
-          continue;
-
-        case 'expired_token':
-          throw new Error('Authorization code expired. Please try again.');
-
-        case 'access_denied':
-          throw new Error('Authorization was denied.');
-
-        default:
-          // For unknown errors, continue polling instead of failing immediately
-          // The API might return different error formats
-          process.stdout.write('?');
-          continue;
-      }
-    } catch (err) {
-      // Network error or other issue - continue polling
-      const error = err as Error;
-      if (error.message.includes('expired') || error.message.includes('denied')) {
-        throw error;
-      }
+    } catch {
+      // Network error: try again until the code expires
+      lastProblem = 'the API could not be reached';
       process.stdout.write('!');
       continue;
+    }
+
+    let body: unknown;
+    try {
+      body = await tokenResponse.json();
+    } catch {
+      body = undefined;
+    }
+
+    if (tokenResponse.ok) {
+      const tokenData = (body as TokenResponse | undefined)?.data;
+      if (!tokenData?.accessToken || !tokenData.refreshToken) {
+        output.blank();
+        throw new DeviceFlowError(
+          'The API approved the device but its answer held no tokens. Please try again.',
+          'invalid_response',
+        );
+      }
+
+      // Calculate expiration timestamp
+      const expiresAt = Date.now() + tokenData.expiresIn * 1000;
+
+      const tokens: AuthTokens = {
+        accessToken: tokenData.accessToken,
+        refreshToken: tokenData.refreshToken,
+        expiresAt,
+      };
+
+      // Save tokens
+      saveTokens(tokens);
+      output.blank();
+
+      return tokens;
+    }
+
+    const errorCode = deviceTokenErrorCode(body);
+
+    switch (errorCode) {
+      case 'authorization_pending':
+        // User hasn't approved yet, continue polling
+        process.stdout.write('.');
+        continue;
+
+      case 'slow_down':
+        // Polling too fast: wait 5 seconds longer from now on (RFC 8628)
+        pollInterval += 5000;
+        process.stdout.write('s');
+        continue;
+
+      case 'expired_token':
+        output.blank();
+        throw new DeviceFlowError(
+          'The authorization code expired before it was approved. Run the login again.',
+          errorCode,
+        );
+
+      case 'access_denied':
+        output.blank();
+        throw new DeviceFlowError(
+          'Authorization was denied in the browser. This device was not signed in.',
+          errorCode,
+        );
+
+      case 'invalid_grant':
+      case 'invalid_request':
+      case 'invalid_client':
+      case 'unauthorized_client':
+      case 'unsupported_grant_type':
+        // The API will never approve this code: stop now
+        output.blank();
+        throw new DeviceFlowError(
+          `The API refused the device code (${errorCode}). Run the login again.`,
+          errorCode,
+        );
+
+      default:
+        // An answer this CLI does not understand (an unparseable body, an
+        // unknown code, an older API that wraps its errors). Keep trying,
+        // but only until the code expires.
+        lastProblem = errorCode
+          ? `the API answered "${errorCode}" (HTTP ${tokenResponse.status})`
+          : `the API answered HTTP ${tokenResponse.status} without an error code`;
+        process.stdout.write('?');
+        continue;
     }
   }
 
   output.blank();
-  throw new Error('Authorization timed out. Please try again.');
+  throw new DeviceFlowError(
+    lastProblem
+      ? `Authorization timed out: the code expired, and at the last attempt ${lastProblem}. Please try again.`
+      : 'Authorization timed out: the code expired before it was approved. Please try again.',
+    'timeout',
+  );
 }
 
 /**
