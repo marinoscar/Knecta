@@ -4,6 +4,7 @@ import { BrowserRouter, MemoryRouter } from 'react-router-dom';
 import OntologyDetailPage from '../OntologyDetailPage';
 import { ONTOLOGY_BUILD_POLL_MS } from '../../hooks/useOntologyBuildPolling';
 import { ConfirmProvider } from '../../ui';
+import { failedBuild, ontologyBuild, partialBuild } from '../../__tests__/helpers/ontologyBuild';
 import { getOntology, getOntologyGraph, exportOntologyRdf, deleteOntology } from '../../services/api';
 import type { Ontology, OntologyGraph } from '../../types';
 import { getBusinessModel, getMostConnectedConcept, getNeighbourhood, listConcepts } from '../../services/businessOntology';
@@ -687,6 +688,78 @@ describe('OntologyDetailPage - RDF Export', () => {
 
       await advance(ONTOLOGY_BUILD_POLL_MS);
       expect(await screen.findByTestId('mock-business-graph')).toBeInTheDocument();
+    });
+
+    // Progress of the build (#695)
+    const card = () => screen.queryByRole('region', { name: 'Ontology build' });
+
+    it('shows the progress card instead of the message, with Delete disabled, then the graph', async () => {
+      vi.mocked(getOntology)
+        .mockResolvedValueOnce({ ...mockCreatingOntology, build: ontologyBuild() })
+        .mockResolvedValue({ ...mockReadyOntology, build: ontologyBuild({ status: 'completed', percent: 100 }) });
+      vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+      renderPage();
+
+      expect(await screen.findByRole('heading', { name: 'Building the ontology' })).toBeInTheDocument();
+      expect(screen.getByText('27%')).toBeInTheDocument();
+      expect(screen.queryByText(building)).not.toBeInTheDocument();
+      expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+      expect(screen.queryByText(/^Nodes:/)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
+
+      await advance(ONTOLOGY_BUILD_POLL_MS);
+      expect(await screen.findByTestId('mock-business-graph')).toBeInTheDocument();
+      expect(card()).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
+    });
+
+    it.each([
+      ['partial', { ...mockReadyOntology, build: partialBuild() }, 'Partial', 'Ready, but business concepts are not connected'],
+      ['failed', { ...mockFailedOntology, build: failedBuild() }, 'Failed', 'The build stopped at step 1'],
+    ])('keeps the card above the tabs after a %s build, and does not poll', async (_name, ontology, chip, title) => {
+      vi.mocked(getOntology).mockResolvedValue(ontology);
+      vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+      renderPage();
+
+      const heading = await screen.findByRole('heading', { name: title });
+      expect(screen.getByText(chip, { selector: '.MuiChip-label' })).toBeInTheDocument();
+      expect(heading.compareDocumentPosition(screen.getByRole('tab', { name: 'Graph' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
+      // The stored message can hold the database's words; the card has its own.
+      expect(screen.queryByText('Graph creation failed')).not.toBeInTheDocument();
+
+      await advance(ONTOLOGY_BUILD_POLL_MS * 2);
+      expect(getOntology).toHaveBeenCalledTimes(1);
+    });
+
+    it('follows a rebuild of a ready ontology without loading the graph on every poll', async () => {
+      const at = (done: number) => ({ ...mockReadyOntology, build: ontologyBuild({ kind: 'rebuild', steps: { embed_graph: { done } } }) });
+      vi.mocked(getOntology)
+        .mockResolvedValueOnce(at(6_400))
+        .mockResolvedValueOnce(at(7_000))
+        .mockRejectedValueOnce(new Error('Network error'))
+        .mockResolvedValue({ ...mockReadyOntology, updatedAt: '2026-12-23T10:05:00Z', build: ontologyBuild({ kind: 'rebuild', status: 'completed', percent: 100, finishedAt: '2026-12-23T10:05:00Z' }) });
+      vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+      renderPage();
+
+      expect(await screen.findByRole('heading', { name: 'Rebuilding from the semantic model' })).toBeInTheDocument();
+      expect(screen.getByText('Rebuilding')).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: 'Graph' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
+
+      await advance(ONTOLOGY_BUILD_POLL_MS);
+      expect(await screen.findByText('7,000 of 10,500')).toBeInTheDocument();
+      await advance(ONTOLOGY_BUILD_POLL_MS); // fails
+      expect(screen.getByText('7,000 of 10,500')).toBeInTheDocument();
+      expect(screen.queryByText('Network error')).not.toBeInTheDocument();
+      expect(getOntologyGraph).toHaveBeenCalledTimes(1);
+
+      await advance(ONTOLOGY_BUILD_POLL_MS);
+      await waitFor(() => expect(card()).not.toBeInTheDocument());
+      expect(getOntologyGraph).toHaveBeenCalledTimes(2);
+      expect(await screen.findByTestId('mock-business-graph')).toBeInTheDocument();
+      await advance(ONTOLOGY_BUILD_POLL_MS * 2);
+      expect(getOntology).toHaveBeenCalledTimes(4);
     });
   });
 });

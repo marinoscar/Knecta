@@ -1,0 +1,163 @@
+// Every word about an ontology build (#695): step titles and descriptions, the
+// titles of the outcomes, and one sentence with a next action per error code.
+import type { Ontology, OntologyBuild, OntologyBuildStep, OntologyBuildStepKey } from '../../../types';
+
+const STEP_TITLE: Record<OntologyBuildStepKey, string> = {
+  load_graph: 'Load tables and fields',
+  embed_graph: 'Make data searchable',
+  seed_concepts: 'Create business concepts',
+  project_concepts: 'Connect concepts to data',
+  embed_concepts: 'Make concepts searchable',
+};
+
+const STEP_DESCRIPTION: Record<OntologyBuildStepKey, string> = {
+  load_graph: 'The data graph: tables and fields',
+  embed_graph: 'So questions find the right table and field',
+  seed_concepts: 'Drafts you can edit later',
+  project_concepts: 'So business terms lead to tables',
+  embed_concepts: 'So search works by meaning',
+};
+
+/** What a partial build lacks when the step failed, as in "Ready, but …". */
+const STEP_MISSING: Record<OntologyBuildStepKey, string> = {
+  load_graph: 'the data graph is not complete',
+  embed_graph: 'data is not searchable',
+  seed_concepts: 'business concepts are missing',
+  project_concepts: 'business concepts are not connected',
+  embed_concepts: 'business concepts are not searchable',
+};
+
+/** What that means for the person. */
+const STEP_CONSEQUENCE: Record<OntologyBuildStepKey, string> = {
+  load_graph: 'Questions may miss tables and fields until this step succeeds.',
+  embed_graph: 'Questions may miss the right table or field until this step succeeds.',
+  seed_concepts: 'Answers will not use your business terms until this step succeeds.',
+  project_concepts: 'Answers will not use your business terms until this step succeeds.',
+  embed_concepts: 'Concepts are found by their words, not by meaning, until this step succeeds.',
+};
+
+const ERROR_SENTENCE: Record<string, string> = {
+  graph_out_of_memory: 'The graph database ran out of memory: ask your administrator to give it more memory, then rebuild.',
+  graph_unavailable: 'The graph database did not answer: check that it is running, then rebuild.',
+  embedding_failed: 'The embedding service did not answer as expected: check its key and limits, then rebuild.',
+  timeout: 'This step took too long and was stopped: rebuild to try again.',
+  invalid_model: 'The semantic model has a problem: check the semantic model, then rebuild.',
+  interrupted: 'The server restarted during the build: rebuild to run it again.',
+  internal: 'Something went wrong on the server: rebuild, and tell your administrator if it happens again.',
+  no_embedding_provider: 'No embedding provider is set up: ask your administrator to add one, then rebuild.',
+  no_datasets: 'The semantic model has no tables: add some to it, then rebuild.',
+};
+
+const GENERAL_ERROR = 'This step did not finish: rebuild, and tell your administrator if it happens again.';
+
+/** One sentence with a next action. An unknown code gets a general sentence, never the code. */
+export function errorText(code: string | null | undefined): string {
+  return code && Object.prototype.hasOwnProperty.call(ERROR_SENTENCE, code) ? ERROR_SENTENCE[code] : GENERAL_ERROR;
+}
+
+/** A rebuild checks the concepts the ontology already has; it does not create them again. */
+const checksConcepts = (key: OntologyBuildStepKey, build: Pick<OntologyBuild, 'kind'>) => key === 'seed_concepts' && build.kind === 'rebuild';
+
+export function stepTitle(key: OntologyBuildStepKey, build: Pick<OntologyBuild, 'kind'>): string {
+  return checksConcepts(key, build) ? 'Check business concepts' : STEP_TITLE[key];
+}
+
+export function stepDescription(key: OntologyBuildStepKey, build: Pick<OntologyBuild, 'kind'>): string {
+  return checksConcepts(key, build) ? 'Your concepts are kept' : STEP_DESCRIPTION[key];
+}
+
+export const formatCount = (n: number): string => n.toLocaleString('en-US');
+
+/** "6,400 of 10,500"; null for a step that has no count yet. */
+export function countText(step: Pick<OntologyBuildStep, 'done' | 'total'>): string | null {
+  return step.total > 0 ? `${formatCount(step.done)} of ${formatCount(step.total)}` : null;
+}
+
+/** The state of a step in words; "Not started" once the build ended without it. */
+export function stepStateText(step: OntologyBuildStep, build: Pick<OntologyBuild, 'status'>): string {
+  switch (step.state) {
+    case 'done':
+      return 'Done';
+    case 'running':
+      return countText(step) ?? 'Working';
+    case 'failed':
+      return 'Failed';
+    case 'skipped':
+      return 'Skipped';
+    default:
+      return build.status === 'running' ? 'Waiting' : 'Not started';
+  }
+}
+
+export const isBuildRunning = (build: OntologyBuild | null | undefined): build is OntologyBuild & { status: 'running' } => build?.status === 'running';
+
+/** Something is being built: the screen asks the API again until this is false. */
+export function isOntologyBuilding(ontology: Pick<Ontology, 'status' | 'build'>): boolean {
+  return ontology.status === 'creating' || isBuildRunning(ontology.build);
+}
+
+/** The status to show: the ontology's own, or what its build adds to it ("Rebuilding", "Partial"). */
+export function ontologyDisplayStatus(ontology: Pick<Ontology, 'status' | 'build'>): string {
+  const { status, build } = ontology;
+  if (isBuildRunning(build)) return build.kind === 'create' ? 'creating' : 'rebuilding';
+  return status === 'ready' && build?.status === 'partial' ? 'partial' : status;
+}
+
+const failedSteps = (build: OntologyBuild) => build.steps.filter((s) => s.state === 'failed');
+
+/** The number of the step the build is at, or stopped at; counted from 1. */
+export function currentStepNumber(build: OntologyBuild): number {
+  const failed = build.status === 'running' ? -1 : build.steps.findIndex((s) => s.state === 'failed');
+  return failed >= 0 ? failed + 1 : Math.min(Math.max(build.stepIndex, 1), build.stepCount);
+}
+
+/** "Step 2 of 5". */
+export const stepOfText = (build: OntologyBuild): string => `Step ${currentStepNumber(build)} of ${build.stepCount}`;
+
+export function currentStepTitle(build: OntologyBuild): string {
+  const step = build.steps[currentStepNumber(build) - 1];
+  return step ? stepTitle(step.key, build) : '';
+}
+
+/** "business concepts are not connected": what a partial build lacks. */
+function missingText(build: OntologyBuild): string {
+  return failedSteps(build).map((s) => STEP_MISSING[s.key]).join(' and ') || 'the build did not finish';
+}
+
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+export function cardTitle(build: OntologyBuild): string {
+  if (build.status === 'failed') return `The build stopped at step ${currentStepNumber(build)}`;
+  if (build.status === 'partial') return `Ready, but ${missingText(build)}`;
+  return build.kind === 'rebuild' ? 'Rebuilding from the semantic model' : 'Building the ontology';
+}
+
+/** The sentence under the title of a build that failed or lost a part. */
+export function outcomeText(build: OntologyBuild): string {
+  const failed = failedSteps(build);
+  if (build.status === 'failed') return `${errorText(failed[0]?.errorCode)} Your semantic model is unchanged.`;
+  if (failed.length === 0) return GENERAL_ERROR;
+  const consequences = [...new Set(failed.map((s) => STEP_CONSEQUENCE[s.key]))].join(' ');
+  return failed.some((s) => s.key === 'load_graph') ? consequences : `The graph works and you can ask questions. ${consequences}`;
+}
+
+/** One line for the list; null when the build has nothing to say. */
+export function listLine(build: OntologyBuild): string | null {
+  switch (build.status) {
+    case 'running':
+      return `${stepOfText(build)} · ${currentStepTitle(build)}`;
+    case 'partial':
+      return capitalize(missingText(build));
+    case 'failed':
+      return `Stopped at step ${currentStepNumber(build)} of ${build.stepCount}`;
+    default:
+      return null;
+  }
+}
+
+/** Under the steps while a build runs. `opensWhenDone`: the page shows nothing else until it ends. */
+export function footerText(opensWhenDone: boolean): string {
+  return opensWhenDone
+    ? 'You can leave this page: the build continues. The graph, glossary and Data Agent open when all five steps are done.'
+    : 'You can leave this page: the build continues. Chats and preferences are kept. Questions asked while it rebuilds may fail.';
+}
