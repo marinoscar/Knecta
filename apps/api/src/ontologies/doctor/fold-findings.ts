@@ -6,7 +6,18 @@
 import type { Affects, DoctorFindingCode, DoctorSubjectKind, RawFinding } from './doctor.types';
 
 /** Causes in the order they are preferred when several explain a finding; every other code comes after. */
-const ROOT_ORDER: readonly DoctorFindingCode[] = ['table_removed', 'column_removed', 'column_type_changed'];
+const ROOT_ORDER: readonly DoctorFindingCode[] = ['table_removed', 'query_table_removed', 'column_removed', 'column_type_changed'];
+
+/**
+ * Breaking warehouse findings that another one explains (#675): a dataset
+ * query that no longer runs because a table or a column it reads is gone, and
+ * the table a query reads when that table is a dataset's own and is reported
+ * as removed.
+ */
+const FOLDED_WAREHOUSE: ReadonlySet<DoctorFindingCode> = new Set<DoctorFindingCode>(['query_dry_run_failed', 'query_table_removed']);
+
+/** What a finding about a dataset query is explained by: never by another finding of the same kind on the same dataset. */
+const QUERY_CAUSES: ReadonlySet<DoctorFindingCode> = new Set<DoctorFindingCode>(['table_removed', 'query_table_removed', 'column_removed']);
 
 /** The `affects` lists that can name a subject of each kind. */
 const LISTS_OF_KIND: Readonly<Partial<Record<DoctorSubjectKind, readonly (keyof Affects)[]>>> = {
@@ -23,7 +34,7 @@ type Fingerprinted = RawFinding & { fingerprint: string };
 interface Cause {
   finding: Fingerprinted;
   affected: Set<string>;
-  /** Datasets of a removed table: whatever is reported on them has that cause. */
+  /** Datasets of a removed table, and datasets whose query reads it (#675): whatever is reported on them has that cause. */
   removedDatasets: Set<string>;
 }
 
@@ -48,10 +59,16 @@ function causeOf(finding: Fingerprinted): Cause {
     if (finding.subject.dataset) removedDatasets.add(finding.subject.dataset);
     if (Array.isArray(finding.evidence.datasets)) finding.evidence.datasets.forEach((d) => removedDatasets.add(d));
   }
+  // The dataset of a query that lost a table it reads
+  if (finding.code === 'query_table_removed' && finding.subject.dataset) removedDatasets.add(finding.subject.dataset);
+  if (QUERY_CAUSES.has(finding.code) && Array.isArray(finding.evidence.queryDatasets)) finding.evidence.queryDatasets.forEach((d) => removedDatasets.add(d));
   return { finding, affected, removedDatasets };
 }
 
-function explains(cause: Cause, { subject }: RawFinding): boolean {
+function explains(cause: Cause, { subject, code }: RawFinding): boolean {
+  // The change itself is explained by a change in the source only, not by what else it breaks
+  if (FOLDED_WAREHOUSE.has(code) && !QUERY_CAUSES.has(cause.finding.code)) return false;
+  if (code === 'query_table_removed' && cause.finding.code !== 'table_removed') return false;
   if (LISTS_OF_KIND[subject.kind]?.some((list) => cause.affected.has(`${list}:${subject.key}`))) return true;
   const onDataset = subject.kind === 'dataset' || subject.kind === 'field' || subject.kind === 'column';
   return onDataset && subject.dataset !== undefined && cause.removedDatasets.has(subject.dataset);
@@ -64,6 +81,8 @@ function explains(cause: Cause, { subject }: RawFinding): boolean {
  * - Only a breaking finding is a cause, and only for a subject in its
  *   `affects` (or on a dataset of its removed table).
  * - A breaking warehouse finding is never folded: it is the change itself.
+ *   The exception is a dataset query that no longer runs (`query_dry_run_failed`),
+ *   which a removed table or column it reads explains.
  * - `causedBy` always names a finding that is not folded itself. Where two
  *   breaking findings name each other, the preferred one is the root.
  */
@@ -74,7 +93,7 @@ export function foldFindings<T extends Fingerprinted>(findings: readonly T[]): (
 
   const rootOf = (finding: Fingerprinted): Cause | null => {
     const own = position.get(finding);
-    if (own !== undefined && finding.layer === 'warehouse') return null;
+    if (own !== undefined && finding.layer === 'warehouse' && !FOLDED_WAREHOUSE.has(finding.code)) return null;
     const known = roots.get(finding);
     if (known !== undefined) return known;
     // Until it is decided a finding is no root of the ones it is compared with, so a circle ends

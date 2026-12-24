@@ -16,6 +16,7 @@ import type { CrossSourceReasonCode } from '../../semantic-models/agent/relation
 import type { CatalogReadReason } from '../../semantic-models/catalog/catalog-listing';
 import type { QUERY_DATASET_NOT_SUPPORTED_YET } from '../../semantic-models/sources/dataset-source';
 import type { QUERY_NOT_READ_ONLY } from '../../semantic-models/sources/dataset-relation';
+import type { DatasetQueryProblemCode } from '../../semantic-models/sources/dataset-query';
 import type { VerifiedQueryDryRunErrorCode } from '../verified-queries/verified-query-dry-run';
 import type { NotCheckedReason } from './checks/full/examination';
 import type { DoctorTrigger } from './doctor-run.types';
@@ -161,9 +162,9 @@ const pointers: Rule = (v) => (Array.isArray(v) ? v.filter((p): p is string => t
 /** SQLSTATE or the engine's number. */
 const engineCode = matching(/^(?:[0-9A-Z]{5}|\d{1,6})$/);
 
-// The reasons of a proof or dry run over a query dataset are not in the report: `QUERY_DATASET_NOT_SUPPORTED_YET`
-// (#670) and `QUERY_NOT_READ_ONLY` (#673). The Doctor's checks do not read query datasets yet, so neither reaches
-// a finding; the allow-list and the schema gain them with #675
+// The reasons of a proof or dry run over a query dataset, `QUERY_DATASET_NOT_SUPPORTED_YET` (#670) and
+// `QUERY_NOT_READ_ONLY` (#673), are codes of the authoring routes. A finding holds them in lower case
+// (`doctorReason`), as every reason of the report is written: `query_dataset_not_supported_yet`, `query_not_read_only`
 type QueryDatasetReason = typeof QUERY_DATASET_NOT_SUPPORTED_YET | typeof QUERY_NOT_READ_ONLY;
 type ReasonCode =
   | ConnectionFailureReason
@@ -174,6 +175,20 @@ type ReasonCode =
   | Exclude<DryRunInconclusiveReason, QueryDatasetReason>
   | VerifiedQueryDryRunErrorCode
   | NotCheckedReason
+  // Datasets from a query (#675): the rule that refuses the stored query, why it was not run, what its key shows
+  | DatasetQueryProblemCode
+  | 'query_not_read_only'
+  | 'query_dataset_not_supported_yet'
+  | 'query_table_not_in_model'
+  | 'write_refused'
+  | 'query_fails'
+  | 'query_column_missing'
+  | 'query_table_missing'
+  | 'not_supported'
+  | 'connection_unavailable'
+  | 'key_not_unique'
+  | 'key_has_nulls'
+  | 'no_primary_key'
   // Checks that did not finish or could not start
   | 'check_failed'
   | 'model_unreadable'
@@ -249,7 +264,29 @@ const REASONS: Readonly<Record<ReasonCode, true>> = {
   unavailable: true,
   access_denied: true,
   not_read: true,
+  not_a_select: true,
+  multiple_statements: true,
+  writes_data: true,
+  locks_rows: true,
+  not_parsed: true,
+  query_too_long: true,
+  unknown_table: true,
+  query_not_read_only: true,
+  query_dataset_not_supported_yet: true,
+  query_table_not_in_model: true,
+  write_refused: true,
+  query_fails: true,
+  query_column_missing: true,
+  query_table_missing: true,
+  not_supported: true,
+  connection_unavailable: true,
+  key_not_unique: true,
+  key_has_nulls: true,
+  no_primary_key: true,
 };
+
+/** The rules that refuse a stored dataset query, by code. */
+const ruleCodes: Rule = (v) => (Array.isArray(v) ? v.filter((c): c is string => typeof c === 'string' && has(REASONS, c)) : undefined);
 
 /** Only the code of `parse_error: <detail>`: the detail can quote an expression. */
 const reason: Rule = (v) => {
@@ -303,14 +340,24 @@ const UNRESOLVED: Rules = { count, missing: names, reason };
 
 /** The evidence keys of each code that are exported. A `Record` over the codes: a new one fails typecheck. */
 const EVIDENCE: Readonly<Record<DoctorFindingCode, Rules>> = {
-  table_removed: { ...SOURCE, datasets: names, existenceConfirmed: flag },
-  column_removed: { ...SOURCE, fields: names, storedType: typeName, renameCandidates: names },
+  table_removed: { ...SOURCE, datasets: names, existenceConfirmed: flag, queryDatasets: names },
+  column_removed: { ...SOURCE, fields: names, storedType: typeName, renameCandidates: names, queryDatasets: names },
   column_type_changed: { ...SOURCE, fields: names, storedType: typeName, liveType: typeName, change: oneOf('breaking', 'unknown', 'compatible') },
-  table_unreadable: { ...SOURCE, datasets: names, reason, partial: flag, count, hiddenColumns: names },
+  table_unreadable: { ...SOURCE, datasets: names, reason, partial: flag, count, hiddenColumns: names, queryDatasets: names },
   catalog_unsupported_engine: { ...SOURCE, datasets: names, count },
   connection_unavailable: { ...SOURCE, reason, datasets: names, count },
   new_table: { ...SOURCE, count, tables: names },
   new_column: { ...SOURCE, count, columns: names },
+
+  // Datasets from a query (#675): names, types, codes and counts; never the query
+  query_table_removed: { ...SOURCE, tables: names, count, existenceConfirmed: flag },
+  query_dry_run_failed: { ...SOURCE, reason, engineCode, tables: names },
+  query_dry_run_inconclusive: { ...SOURCE, reason, engineCode, tables: names },
+  query_not_read_only: { ...SOURCE, reason, rules: ruleCodes },
+  query_unreadable: { ...SOURCE, reason },
+  query_column_missing: { ...SOURCE, fields: names, storedType: typeName, renameCandidates: names },
+  query_column_type_changed: { ...SOURCE, fields: names, storedType: typeName, liveType: typeName, change: oneOf('breaking', 'unknown', 'compatible') },
+  query_new_column: { ...SOURCE, count, columns: names },
 
   model_schema_invalid: { count, truncated: flag, pointers },
   // Without `issues`: they are messages, not codes
@@ -347,6 +394,8 @@ const EVIDENCE: Readonly<Record<DoctorFindingCode, Rules>> = {
   metric_dry_run_inconclusive: METRIC_DRY_RUN,
   verified_query_dry_run_failed: QUERY_DRY_RUN,
   verified_query_dry_run_inconclusive: QUERY_DRY_RUN,
+  query_key_not_unique: { ...SOURCE, columns: names, reason, hasNulls: flag },
+  query_key_inconclusive: { ...SOURCE, reason },
   examination_incomplete: { notChecked: count, reason },
 };
 
@@ -375,6 +424,8 @@ const TREATMENT_PARAMS: Readonly<Record<TreatmentAction, Rules>> = {
   edit_field: { dataset: name, field: name, fields: names },
   edit_metric: { metric: name },
   edit_model: { dataset: name, datasets: names, field: name, relationship: name, metric: name },
+  edit_query: { dataset: name },
+  choose_key: { dataset: name },
   regenerate_datasets: { datasets: names },
   add_tables: { tables: names },
   review_relationship: { relationship: name },
@@ -383,7 +434,7 @@ const TREATMENT_PARAMS: Readonly<Record<TreatmentAction, Rules>> = {
   edit_verified_query: { queryId: id },
   revalidate_verified_query: { queryId: id },
   refresh_value_index: {},
-  grant_read_access: { source: name, statement: grantTemplate, hiddenColumns: names },
+  grant_read_access: { source: name, statement: grantTemplate, hiddenColumns: names, dataset: name, tables: names },
   test_connection: {},
   open_model_validation: {},
   rerun_checkup: {},
