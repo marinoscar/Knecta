@@ -37,7 +37,16 @@ export type DoctorFindingCode =
   | 'connection_unavailable'
   | 'new_table'
   | 'new_column'
+  // Quick check-up: query datasets (#675), warehouse side
+  | 'query_table_removed'
+  | 'query_dry_run_failed'
+  | 'query_dry_run_inconclusive'
   // Quick check-up: semantic model
+  | 'query_not_read_only'
+  | 'query_unreadable'
+  | 'query_column_missing'
+  | 'query_column_type_changed'
+  | 'query_new_column'
   | 'model_schema_invalid'
   | 'model_rule_broken'
   | 'metric_unresolved'
@@ -65,6 +74,8 @@ export type DoctorFindingCode =
   | 'metric_dry_run_inconclusive'
   | 'verified_query_dry_run_failed'
   | 'verified_query_dry_run_inconclusive'
+  | 'query_key_not_unique'
+  | 'query_key_inconclusive'
   | 'examination_incomplete';
 
 export interface FindingCatalogueEntry {
@@ -86,6 +97,18 @@ export const FINDING_CATALOGUE: Readonly<Record<DoctorFindingCode, FindingCatalo
   connection_unavailable: { layer: 'warehouse', defaultSeverity: 'inconclusive', tier: 'quick' },
   new_table: { layer: 'warehouse', defaultSeverity: 'info', tier: 'quick' },
   new_column: { layer: 'warehouse', defaultSeverity: 'info', tier: 'quick' },
+
+  // Datasets from a query (#675): what the query reads and whether it still runs
+  query_table_removed: { layer: 'warehouse', defaultSeverity: 'breaking', tier: 'quick' },
+  query_dry_run_failed: { layer: 'warehouse', defaultSeverity: 'breaking', tier: 'quick' },
+  query_dry_run_inconclusive: { layer: 'warehouse', defaultSeverity: 'inconclusive', tier: 'quick' },
+  // The stored query against the read-only rules, and its result against the fields
+  query_not_read_only: { layer: 'semantic_model', defaultSeverity: 'breaking', tier: 'quick' },
+  query_unreadable: { layer: 'semantic_model', defaultSeverity: 'inconclusive', tier: 'quick' },
+  query_column_missing: { layer: 'semantic_model', defaultSeverity: 'breaking', tier: 'quick' },
+  // `info` when the types are compatible, `breaking` when they are not, as for a table
+  query_column_type_changed: { layer: 'semantic_model', defaultSeverity: 'degraded', tier: 'quick' },
+  query_new_column: { layer: 'semantic_model', defaultSeverity: 'info', tier: 'quick' },
 
   model_schema_invalid: { layer: 'semantic_model', defaultSeverity: 'degraded', tier: 'quick' },
   model_rule_broken: { layer: 'semantic_model', defaultSeverity: 'breaking', tier: 'quick' },
@@ -115,6 +138,8 @@ export const FINDING_CATALOGUE: Readonly<Record<DoctorFindingCode, FindingCatalo
   metric_dry_run_inconclusive: { layer: 'semantic_model', defaultSeverity: 'inconclusive', tier: 'full' },
   verified_query_dry_run_failed: { layer: 'verified_queries', defaultSeverity: 'breaking', tier: 'full' },
   verified_query_dry_run_inconclusive: { layer: 'verified_queries', defaultSeverity: 'inconclusive', tier: 'full' },
+  query_key_not_unique: { layer: 'semantic_model', defaultSeverity: 'degraded', tier: 'full' },
+  query_key_inconclusive: { layer: 'semantic_model', defaultSeverity: 'inconclusive', tier: 'full' },
   // The finding carries the layer of the elements that were not examined
   examination_incomplete: { layer: 'semantic_model', defaultSeverity: 'inconclusive', tier: 'full' },
 };
@@ -197,6 +222,8 @@ export type TreatmentAction =
   | 'edit_field'
   | 'edit_metric'
   | 'edit_model'
+  | 'edit_query'
+  | 'choose_key'
   | 'regenerate_datasets'
   | 'add_tables'
   | 'review_relationship'
