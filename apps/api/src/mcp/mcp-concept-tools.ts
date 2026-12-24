@@ -3,8 +3,8 @@ import type {
   BusinessLayer,
   ConceptDetail,
   ConceptRelationshipView,
+  ConceptSummary,
 } from '../ontologies/business/business-ontology-read.service';
-import { describeConcept } from '../ontologies/business/business-ontology-read.service';
 import { knectaAnnotations } from '../ontologies/business/business-validator';
 
 /**
@@ -23,7 +23,7 @@ export const LIST_CONCEPTS_MAX_LIMIT = 100;
 // ─── Mapping status ───
 
 /** The concept's derived mapping status (BO.6); null for value types and calculated concepts. */
-export function conceptStatusOf(detail: ConceptDetail): {
+export function conceptStatusOf(detail: Pick<ConceptDetail, 'status' | 'statusReason'>): {
   status: string | null;
   statusReason: string | null;
 } {
@@ -140,7 +140,7 @@ export interface ConceptListItem {
 }
 
 /** One `list_concepts` entry. */
-export function conceptListItem(detail: ConceptDetail): ConceptListItem {
+export function conceptListItem(detail: ConceptSummary): ConceptListItem {
   return {
     name: detail.name,
     displayName: detail.displayName,
@@ -150,24 +150,6 @@ export function conceptListItem(detail: ConceptDetail): ConceptListItem {
     linkCount: detail.links.length,
     attributeCount: detail.attributes.length,
   };
-}
-
-/** Every concept of the layer, filtered by domain (exact, case-insensitive) and name (contains). */
-export function filterConcepts(
-  layer: BusinessLayer,
-  filter: { domain?: string; query?: string },
-): ConceptDetail[] {
-  const domain = filter.domain?.trim().toLowerCase();
-  const query = filter.query?.trim().toLowerCase();
-  return layer.concepts
-    .map((stored) => describeConcept(layer, stored))
-    .filter((d) => !domain || (d.domain ?? '').toLowerCase() === domain)
-    .filter(
-      (d) =>
-        !query ||
-        d.name.toLowerCase().includes(query) ||
-        (d.displayName ?? '').toLowerCase().includes(query),
-    );
 }
 
 function relationshipOut(view: ConceptRelationshipView) {

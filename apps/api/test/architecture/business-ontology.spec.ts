@@ -112,8 +112,11 @@ describe('business layer: only a user action writes it (architecture)', () => {
   });
 
   it('the read service writes nothing', () => {
-    const reader = files.find((f) => f.path === `${DIR}business-ontology-read.service.ts`)!.text;
-    expect(reader).not.toMatch(/\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(/);
+    for (const name of ['business-ontology-read.service.ts', 'business-concept-reads.ts']) {
+      const reader = files.find((f) => f.path === `${DIR}${name}`)!.text;
+      expect(reader).not.toMatch(/\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(/);
+      expect(reader).not.toMatch(/\$executeRaw/);
+    }
   });
 
   it('the Data Agent, the MCP server, OAuth and the jobs cannot reach the write surface', () => {
