@@ -25,6 +25,7 @@ import {
   candidateConflicts,
   checkCandidate,
   normalizeFragment,
+  queryCheckOutdated,
   sameDatasetQuery,
   spliceCandidate,
 } from './candidate-fragment';
@@ -264,7 +265,7 @@ export class ElementAuthoringService {
     const fragment = normalizeFragment(element.kind, body.fragment, element.fragment);
     const candidate: Candidate = { kind: element.kind, fragment, replaceKey: element.key };
     const sourceKind = await this.queryRules(semanticModelId, candidate);
-    const removable = sourceKind.sourceKind ? await this.fieldsLeavingResult(semanticModelId, document, element, fragment) : [];
+    const removable = sourceKind.sourceKind ? await this.fieldsLeavingResult(semanticModelId, document, element, fragment, userId) : [];
     if (removable.length > 0) candidate.removableFields = removable;
     const plan = planElementReplace(document, element.kind, element.key, fragment, databaseType);
     const removedFields = plan.removedFields.filter((f) => !removable.includes(f));
@@ -345,6 +346,16 @@ export class ElementAuthoringService {
     await syncElements(tx, semanticModelId, previous, checked.document, { origin: 'user', markEdits: true, renames });
     await resetRows(tx, semanticModelId, reused);
 
+    // #670: the stored check of a query dataset is about its query and its key. With another
+    // query or another key it proves nothing, and nothing runs here: the row waits for a check
+    const outdated = element.kind === 'dataset' ? queryCheckOutdated(old, extractElements(checked.document).find((e) => e.kind === 'dataset' && e.key === newKey)?.fragment) : null;
+    if (outdated) {
+      await tx.semanticModelElement.updateMany({
+        where: { semanticModelId, kind: 'dataset', key: newKey, inModel: true },
+        data: { checkStatus: 'not_checked', reasonCode: null, evidence: { [outdated]: true } },
+      });
+    }
+
     const stale = plan.dependents.filter((d) => d.change === 'check_reset');
     for (const kind of ['relationship', 'metric'] as const) {
       for (const keys of chunked(stale.filter((d) => d.kind === kind).map((d) => d.key))) {
@@ -383,10 +394,14 @@ export class ElementAuthoringService {
    * the new result (a zero-row run) before anything is written. A field of the
    * fragment whose column is gone is 409 `QUERY_DROPS_FIELDS`; a stored field
    * the fragment leaves out may go when its column is gone too, and those are
-   * returned. Columns that cannot be read: nothing is written.
+   * returned. Columns that cannot be read: nothing is written. Only a replace
+   * that runs this counts toward the limit of the query test (429
+   * `RATE_LIMITED`); one that keeps the query runs nothing and is not counted.
    */
-  private async fieldsLeavingResult(semanticModelId: string, document: Obj, element: DocElement, fragment: Obj): Promise<string[]> {
+  private async fieldsLeavingResult(semanticModelId: string, document: Obj, element: DocElement, fragment: Obj, userId: string): Promise<string[]> {
     if (sameDatasetQuery(element.fragment, fragment)) return [];
+    // The zero-row run is a statement on the warehouse: it counts as a query test (20 per user per minute)
+    this.queries().checkRateLimit(userId);
     const changes = await this.queries().fieldChanges(semanticModelId, element.fragment, fragment);
     if (changes.status !== 'found') {
       throw changes.status === 'inconclusive' ? connectionUnavailable(changes.reasonCode) : queryRefused(changes.reasonCode, changes.problems);

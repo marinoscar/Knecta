@@ -163,6 +163,20 @@ export function sameDatasetQuery(a: unknown, b: unknown): boolean {
 }
 
 /**
+ * #670: why the stored check of a query dataset no longer applies after a
+ * replace: the query changed (comments and white space aside; also to or from
+ * a table), or the primary key names other fields. Null when neither did, or
+ * when no query is involved: a table dataset has no stored check of its own.
+ */
+export function queryCheckOutdated(before: unknown, after: unknown): 'queryEdited' | 'primaryKeyEdited' | null {
+  if (!isObj(before) || !isObj(after) || (!isQueryDataset(before) && !isQueryDataset(after))) return null;
+  if (!sameDatasetQuery(before, after)) return 'queryEdited';
+  const key = (d: Obj) =>
+    JSON.stringify((Array.isArray(d.primary_key) ? d.primary_key : []).map((k: unknown) => (typeof k === 'string' ? k.trim().toLowerCase() : '')).sort());
+  return key(before) === key(after) ? null : 'primaryKeyEdited';
+}
+
+/**
  * The same source. Tables: by the key when both datasets name one, else by the
  * text. Queries: by the normalised text. A query and a table are never the
  * same source, also when the query reads that table.
