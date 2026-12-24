@@ -9,6 +9,7 @@ import { buildPlannerRelationshipsSection, MAX_OTHER_DATASET_NAMES } from './pla
 import type { TopologyEdge } from '../../../ontologies/join-paths/join-path-resolver';
 import type { VerifiedExample } from '../../../ontologies/verified-queries/verified-query.types';
 import type { TurnSummary } from '../conversation/turn-summary';
+import { datasetSourceLine } from '../utils/dataset-queries';
 
 /**
  * Router prompt (fast path, DA2.13; epic #108 sections 6.3 and 6.7).
@@ -22,7 +23,7 @@ import type { TurnSummary } from '../conversation/turn-summary';
 export interface RouterPromptInput {
   databaseType: string;
   clarificationRound: number;
-  datasets: Array<{ name: string; description: string; source: string; yaml: string }>;
+  datasets: Array<{ name: string; description: string; source: string; yaml: string; sourceKind?: 'query'; sourceTables?: string[] }>;
   otherDatasetNames: string[];
   relationships: TopologyEdge[];
   semanticContext: SemanticContext | null;
@@ -79,7 +80,7 @@ export function buildRouterPrompt(input: RouterPromptInput): string {
   let datasetsSection =
     input.datasets.length > 0
       ? input.datasets
-          .map((ds) => `### ${ds.name}\nSource: \`${ds.source}\`\n${ds.description}\n\n\`\`\`yaml\n${ds.yaml}\n\`\`\``)
+          .map((ds) => `### ${ds.name}\n${datasetSourceLine(ds)}\n${ds.description}\n\n\`\`\`yaml\n${ds.yaml}\n\`\`\``)
           .join('\n\n')
       : 'No datasets matched the question.';
   if (input.otherDatasetNames.length > 0) {

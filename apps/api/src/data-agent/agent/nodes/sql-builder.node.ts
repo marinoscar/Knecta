@@ -23,6 +23,7 @@ import {
   checkRequirements,
   unmetRequirementViolations,
 } from '../utils/question-requirements';
+import { queryDatasetFields } from '../utils/dataset-queries';
 
 const QuerySpecSchema = z.object({
   queries: z.array(z.object({
@@ -151,6 +152,7 @@ export function createSqlBuilderNode(
             description: ds.description,
             source: ds.source,
             yaml: ds.yaml,
+            ...queryDatasetFields(ds),
             ...(state.sources?.sourceKeyOf(ds.name) ? { sourceKey: state.sources.sourceKeyOf(ds.name)! } : {}),
           })),
         };

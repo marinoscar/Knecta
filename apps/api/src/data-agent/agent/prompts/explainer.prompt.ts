@@ -1,6 +1,7 @@
 import { PlanArtifact, StepResult, VerificationReport } from '../types';
 import { uncheckedChecksCaveat, verificationStatusOf } from '../utils/result-caveats';
 import type { EvidenceMetric } from '../evidence/types';
+import { datasetSourceLabel } from '../utils/dataset-queries';
 
 /**
  * The "Definitions used" block (DA4.4): the metrics the query used, with the
@@ -116,12 +117,12 @@ export function buildConversationalPrompt(
   userQuestion: string,
   plan: PlanArtifact,
   conversationContext: string,
-  datasetDetails?: Array<{ name: string; description: string; source: string; yaml: string }>,
+  datasetDetails?: Array<{ name: string; description: string; source: string; yaml: string; sourceKind?: 'query'; sourceTables?: string[] }>,
   userPreferences?: Array<{ key: string; value: string }>,
   webSearchEnabled: boolean = false,
 ): string {
   const datasetsSection = datasetDetails && datasetDetails.length > 0
-    ? `\n## Available Datasets\n\n${datasetDetails.map((ds) => `- **${ds.name}**: ${ds.description} (source: \`${ds.source}\`)`).join('\n')}`
+    ? `\n## Available Datasets\n\n${datasetDetails.map((ds) => `- **${ds.name}**: ${ds.description} (${ds.sourceKind === 'query' ? datasetSourceLabel(ds) : `source: \`${ds.source}\``})`).join('\n')}`
     : '';
 
   const preferencesSection = userPreferences && userPreferences.length > 0
