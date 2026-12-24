@@ -6,6 +6,8 @@
 import type { ConceptAttribute } from '../../../services/businessOntology';
 import type { OverviewArrange, OverviewShow } from './overviewLayout';
 
+/** Lines drawn at most (pairs beyond are left out; the concepts stay). */
+export const OVERVIEW_MAX_LINES = 5000;
 /** Names drawn by the fixed-size name layer at most. */
 export const MAX_NAMES_IN_VIEW = 60;
 /** Attribute cards show their attributes while at most this many concepts are in view. */

@@ -15,7 +15,7 @@
 import { createHash } from 'crypto';
 import type { ConceptDocument, ConceptMapping, OntologyDocument, RelationshipDocument, RelationshipKind } from './business.types';
 import { knectaAnnotations } from './business-validator';
-import { conceptReferences } from './business-edit';
+import { conceptsReferencing } from './business-edit';
 import { deriveStatus, type ConceptStatus, type MappingStatus, type MappingStatusReason } from './mapping-status';
 import { indexSemanticModel } from './business-expressions';
 
@@ -140,18 +140,12 @@ export function affectedConcepts(
   input: Pick<ProjectionInput, 'document' | 'mappings'>,
   names: string[],
 ): { project: string[]; removed: string[] } {
+  const requested = new Set(names);
   const declared = new Set(input.document.concepts.map((c) => c.name));
-  const project = new Set<string>();
-  const removed: string[] = [];
-  for (const name of new Set(names)) {
-    if (declared.has(name)) project.add(name);
-    else removed.push(name);
-    for (const ref of conceptReferences(input.document as OntologyDocument, input.mappings, name)) {
-      if (ref.concept && declared.has(ref.concept)) project.add(ref.concept);
-    }
-  }
+  const referrers = conceptsReferencing(input.document as OntologyDocument, input.mappings, requested);
+  const removed = [...requested].filter((n) => !declared.has(n));
   // Document order, so writes are deterministic.
-  return { project: input.document.concepts.map((c) => c.name).filter((n) => project.has(n)), removed };
+  return { project: input.document.concepts.map((c) => c.name).filter((n) => requested.has(n) || referrers.has(n)), removed };
 }
 
 /**

@@ -9,8 +9,15 @@ import {
   CONCEPT_RELATIONSHIP_EMBEDDING_INDEX,
   PROJECTION_CYPHER,
 } from './business-projection.service';
+import { affectedConcepts } from './business-projection-plan';
 import type { BusinessLayer } from './business-ontology-read.service';
 import type { MappingDocument, OntologyDocument } from './business.types';
+
+// The real plan; `affectedConcepts` is wrapped to see whether a refresh looks for referrers.
+jest.mock('./business-projection-plan', () => {
+  const actual = jest.requireActual('./business-projection-plan');
+  return { ...actual, affectedConcepts: jest.fn((...args: unknown[]) => actual.affectedConcepts(...args)) };
+});
 
 const FIXTURES = join(__dirname, '../../../test/fixtures/ossie');
 const yaml = <T>(file: string) => load(readFileSync(join(FIXTURES, file), 'utf8')) as T;
@@ -147,6 +154,26 @@ describe('BusinessProjectionService', () => {
     expect(runs.some((r) => r.cypher === PROJECTION_CYPHER.removeConcepts)).toBe(false);
     const written = runs.reduce((n, r) => n + (Array.isArray(r.params.rows) ? r.params.rows.length : 0), 0);
     expect(written).toBeLessThan(7 + 10 + 18 + 3);
+  });
+
+  it('a refresh that names every concept is a full one, without looking for referrers; one name less stays partial (#692)', async () => {
+    const affected = jest.mocked(affectedConcepts).mockClear();
+    const layer = layerOf('people');
+    const names = layer.document.concepts.map((c) => c.name);
+
+    const { service, neo } = setup({ layer });
+    const all = await service.refresh(ONTOLOGY_ID, [...names].reverse().concat('OldName'));
+    expect(all).toMatchObject({ full: true, projected: names, removed: [] });
+    expect(affected).not.toHaveBeenCalled();
+    // A name that is gone is removed too: a full refresh removes whatever is not in Postgres.
+    expect(dataRuns(neo.writes).find((r) => r.cypher === PROJECTION_CYPHER.removeConcepts)!.params).toMatchObject({ full: true, keep: names });
+
+    // Employee is left out and is a referrer: everything is written, by the partial path.
+    const partial = setup({ layer });
+    const most = await partial.service.refresh(ONTOLOGY_ID, names.filter((n) => n !== 'Employee'));
+    expect(most).toMatchObject({ full: false, removed: [] });
+    expect(affected).toHaveBeenCalledTimes(1);
+    expect(dataRuns(partial.neo.writes).some((r) => r.cypher === PROJECTION_CYPHER.removeConcepts)).toBe(false);
   });
 
   it('a deleted (or renamed-away) concept is removed', async () => {

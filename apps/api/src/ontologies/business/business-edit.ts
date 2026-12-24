@@ -269,6 +269,94 @@ export function conceptReferences(ontology: OntologyDocument, mappings: ConceptM
   return refs;
 }
 
+const IDENTIFIER_BEFORE = /[A-Za-z0-9_$.]/;
+const IDENTIFIER_AFTER = /[A-Za-z0-9_$]/;
+
+/**
+ * The concepts outside `names` that reference at least one of `names`: for
+ * every other concept, the same as asking `conceptReferences` name by name,
+ * but in one pass over the layer, so the work does not grow with
+ * layer × names (#692). A rule of the ontology itself has no referring
+ * concept, so `requires` at the root is not read.
+ */
+export function conceptsReferencing(ontology: OntologyDocument, mappings: ConceptMapping[], names: ReadonlySet<string>): Set<string> {
+  // Names can hold spaces, dots and any other character, so the text is not
+  // split into tokens: at each position the names that could start there are
+  // looked up by length.
+  const lengthsByFirst = new Map<string, Set<number>>();
+  for (const name of names) {
+    const lengths = lengthsByFirst.get(name.charAt(0)) ?? new Set<number>();
+    lengths.add(name.length);
+    lengthsByFirst.set(name.charAt(0), lengths);
+  }
+  /** Whether a requested name starts at `at` and the character after it passes `ends` ('' at the end of the text). */
+  const nameAt = (text: string, at: number, ends: (next: string) => boolean): boolean => {
+    for (const length of lengthsByFirst.get(text.charAt(at)) ?? []) {
+      const end = at + length;
+      if (end <= text.length && ends(text.charAt(end)) && names.has(text.slice(at, end))) return true;
+    }
+    return false;
+  };
+  // As `identifierPattern`.
+  const inExpression = (expression: string): boolean => {
+    let found = false;
+    mapOutsideLiterals(expression, (code) => {
+      for (let i = 0; i < code.length && !found; i++) {
+        if (i > 0 && IDENTIFIER_BEFORE.test(code.charAt(i - 1))) continue;
+        found = nameAt(code, i, (next) => !IDENTIFIER_AFTER.test(next));
+      }
+      return code;
+    });
+    return found;
+  };
+  // As the `{Name}` and `{Name:role}` placeholders of `conceptReferences`.
+  const inVerbalization = (v: unknown): boolean => {
+    if (typeof v !== 'string') return false;
+    for (let i = v.indexOf('{'); i !== -1; i = v.indexOf('{', i + 1)) {
+      if (nameAt(v, i + 1, (next) => next === '}' || next === ':')) return true;
+    }
+    return false;
+  };
+  // `Concept.relationship`; the concept name itself can hold dots.
+  const inQualified = (r: string): boolean => {
+    for (let i = r.indexOf('.'); i !== -1; i = r.indexOf('.', i + 1)) {
+      if (names.has(r.slice(0, i))) return true;
+    }
+    return false;
+  };
+
+  const found = new Set<string>();
+  for (const c of ontology.concepts) {
+    if (names.has(c.name) || found.has(c.name)) continue;
+    const mentions =
+      (c.extends ?? []).some((s) => names.has(s)) ||
+      (c.derived_by ?? []).some(inExpression) ||
+      (c.requires ?? []).some(inExpression) ||
+      (c.relationships ?? []).some(
+        (r) =>
+          (r.roles ?? []).some((role) => names.has(role?.concept)) ||
+          (r.verbalizes ?? []).some(inVerbalization) ||
+          (r.derived_by ?? []).some(inExpression) ||
+          (r.requires ?? []).some(inExpression),
+      );
+    if (mentions) found.add(c.name);
+  }
+  for (const cm of mappings) {
+    if (names.has(cm.concept) || found.has(cm.concept)) continue;
+    walkConceptMapping(cm, {
+      concept: (c) => {
+        if (names.has(c)) found.add(cm.concept);
+        return c;
+      },
+      relationship: (r) => {
+        if (inQualified(r)) found.add(cm.concept);
+        return r;
+      },
+    });
+  }
+  return found;
+}
+
 // ---------------------------------------------------------------------------
 // Merge (import)
 // ---------------------------------------------------------------------------

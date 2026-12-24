@@ -51,6 +51,12 @@ export interface ResponsiveListProps<T> {
   windowAfter?: number;
 }
 
+/** On a phone a pagination footer wraps instead of scrolling sideways. */
+const PHONE_FOOTER = {
+  '& .MuiTablePagination-toolbar': { flexWrap: 'wrap', justifyContent: 'flex-end', px: 0 },
+  '& .MuiTablePagination-spacer': { display: 'none' },
+};
+
 /** Rows per window chunk. */
 export const WINDOW_CHUNK = 25;
 /** How far outside the viewport a chunk stays rendered. */
@@ -190,7 +196,7 @@ export function ResponsiveList<T>({ items, columns, renderCard, getKey, onRowCli
             </CardChunk>
           ))}
         </Stack>
-        {footer}
+        {footer && <Box sx={PHONE_FOOTER}>{footer}</Box>}
       </Box>
     );
   }

@@ -20,7 +20,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { scaleRespond, scaleWrite } from './scaleFixture.mjs';
+import { overLimitRespond, scaleRespond, scaleWrite } from './scaleFixture.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -783,6 +783,37 @@ const ontologies = [
   { id: 'o-2', name: 'Asset maintenance graph', description: 'Wells, equipment, work orders and crews', semanticModelId: 'm-2', semanticModel: { name: 'Asset maintenance', status: 'ready' }, status: 'ready', nodeCount: 152, relationshipCount: 171, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(60 * 6), updatedAt: ago(60 * 6) },
   { id: 'o-3', name: 'Ledger graph', description: 'Accounts and journal entries', semanticModelId: 'm-3', semanticModel: { name: 'General ledger', status: 'generating' }, status: 'creating', nodeCount: 0, relationshipCount: 0, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(3), updatedAt: ago(3) },
 ];
+// Ontology builds (#695): the content of docs/ux/mocks/ontology-build.
+const BUILD_STEPS = ['load_graph', 'embed_graph', 'seed_concepts', 'project_concepts', 'embed_concepts'];
+/** `states`: per step, "done", "running", "failed" or "waiting", with its counts and error code. */
+const ontologyBuild = (over, states) => ({
+  kind: 'create', status: 'running', stepCount: 5, startedAt: ago(4 / 3), finishedAt: over.status && over.status !== 'running' ? ago(1) : null, report: null, ...over,
+  steps: BUILD_STEPS.map((key, i) => { const [state = 'waiting', done = 0, total = 0, errorCode = null] = states[i] ?? []; return { key, state, done, total, errorCode }; }),
+});
+const BUILDS = {
+  building: ontologyBuild({ percent: 27, stepIndex: 2 }, [['done', 10501, 10501], ['running', 6400, 10500]]),
+  rebuilding: ontologyBuild({ kind: 'rebuild', percent: 84, stepIndex: 5 }, [['done', 152, 152], ['done', 151, 151], ['done', 160, 160], ['done', 160, 160], ['running', 192, 320]]),
+  partial: ontologyBuild({ status: 'partial', percent: 45, stepIndex: 4 }, [['done', 2140, 2140], ['done', 2139, 2139], ['done', 2139, 2139], ['failed', 900, 2139, 'graph_out_of_memory']]),
+  failed: ontologyBuild({ status: 'failed', percent: 5, stepIndex: 1 }, [['failed', 16000, 42001, 'graph_out_of_memory']]),
+  // Ended well, with no embedding provider: steps 2 and 5 skipped.
+  noSearch: ontologyBuild({ status: 'completed', percent: 100, stepIndex: 5 }, [['done', 152, 152], ['skipped', 0, 0, 'no_embedding_provider'], ['done', 160, 160], ['done', 160, 160], ['skipped', 0, 0, 'no_embedding_provider']]),
+};
+const buildOntology = (over) => ({ ...ontologies[0], createdAt: ago(80), ...over });
+// The two whose pages show a graph are about sales, as the mocked graph is.
+const BUILD_ONTOLOGIES = [
+  buildOntology({ id: 'o-b1', name: 'Upstream operations', description: 'Wells, facilities, production and maintenance', semanticModel: { name: 'Upstream operations', status: 'ready' }, status: 'creating', nodeCount: 0, relationshipCount: 0, build: BUILDS.building }),
+  buildOntology({ id: 'o-b2', name: 'Sales', description: 'Customers, orders and products', nodeCount: 152, relationshipCount: 171, build: BUILDS.rebuilding }),
+  buildOntology({ id: 'o-b3', name: 'Retail sales', description: 'Stores, products and returns', semanticModel: { name: 'Retail sales', status: 'ready' }, nodeCount: 2140, relationshipCount: 2391, build: BUILDS.partial }),
+  buildOntology({ id: 'o-b4', name: 'Asset maintenance', description: 'Equipment, work orders and crews', semanticModel: { name: 'Asset maintenance', status: 'ready' }, build: null }),
+  buildOntology({ id: 'o-b5', name: 'General ledger', description: 'Accounts and journal entries', semanticModel: { name: 'General ledger', status: 'ready' }, status: 'failed', nodeCount: 0, relationshipCount: 0, errorMessage: 'Graph creation failed', dataAgentEnabled: false, build: BUILDS.failed }),
+];
+/** The list, or one of its ontologies (`over` changes it), for a shot of a build. */
+const buildRespond = (id, over) => (method, path) => {
+  const p = path.split('?')[0];
+  if (method !== 'GET') return undefined;
+  if (/\/api\/ontologies$/.test(p)) return page(BUILD_ONTOLOGIES);
+  return id && p.endsWith(`/ontologies/${id}`) ? { ...BUILD_ONTOLOGIES.find((o) => o.id === id), ...over } : undefined;
+};
 const DATASETS = ['customers', 'orders', 'order_items', 'products', 'territories', 'sales_reps', 'returns'];
 const DATASET_LABELS = { customers: 'Customers', orders: 'Sales orders', order_items: 'Order line items', products: 'Product catalogue', territories: 'Sales territories', sales_reps: 'Sales representatives', returns: 'Product returns' };
 // Joins as the API returns them: a relationship name and JSON-encoded column lists.
@@ -2254,6 +2285,13 @@ const SHOTS = [
   },
   { name: 'semantic-model-datasets-field', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200 },
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
+  // The progress and outcome of an ontology build (#695; mocks in docs/ux/mocks/ontology-build).
+  { name: 'ontologies-building', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: buildRespond() },
+  { name: 'ontology-build-running', path: '/ontologies/o-b1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: buildRespond('o-b1') },
+  { name: 'ontology-build-rebuilding', path: '/ontologies/o-b2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 2000, respond: buildRespond('o-b2') },
+  { name: 'ontology-build-partial', path: '/ontologies/o-b3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 2000, respond: buildRespond('o-b3') },
+  { name: 'ontology-build-no-search', path: '/ontologies/o-b2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000, respond: buildRespond('o-b2', { build: BUILDS.noSearch }) },
+  { name: 'ontology-build-failed', path: '/ontologies/o-b5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: buildRespond('o-b5') },
   // The Graph tab: Business (Explore) on a desktop; a phone opens on Browse (BO.15), so its Business shot asks for Explore.
   { name: 'ontology-detail', phoneScroll: true, path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-business', phoneScroll: true, path: '/ontologies/o-1?entry=explore', viewports: ['phone'], modes: ['light', 'dark'], settle: 2500 },
@@ -2272,6 +2310,9 @@ const SHOTS = [
   { name: 'ontology-overview-scale-flow', path: '/ontologies/o-2?entry=overview&arrange=flow', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3500 },
   // After "Zoom in" of the notice: 60 or fewer cards in view, each with its attributes.
   { name: 'ontology-overview-scale-cards', path: '/ontologies/o-2?entry=overview&show=attributes', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3500, action: async (p) => { await p.getByRole('status').getByRole('button', { name: 'Zoom in' }).click(); await p.waitForTimeout(1500); } },
+  // #699: a business model above the API's safety limit (invented totals): the notice above the view and the glossary.
+  { name: 'ontology-over-limit', phoneScroll: true, path: '/ontologies/o-2?entry=overview', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000, respond: overLimitRespond },
+  { name: 'ontology-over-limit-glossary', phoneScroll: true, path: '/ontologies/o-2?section=glossary', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, respond: overLimitRespond },
   { name: 'ontology-explore-search', phoneScroll: true, path: '/ontologies/o-2?entry=explore&centre=Well&q=what+do+we+produce+from+a+well', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000 },
   { name: 'ontology-browse', phoneScroll: true, path: '/ontologies/o-2?entry=browse', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000, action: async (p) => { const open = p.getByRole('button', { name: 'Open Asset' }); if (await open.isVisible()) { await open.click(); await p.waitForTimeout(400); const well = p.getByRole('button', { name: 'Open Well' }); if (await well.isVisible()) { await well.click(); await p.waitForTimeout(600); } } } },
   // SMQ.21: editing domains in the ontology. A domain's menu (from "Edit domains" beside the bubbles, from the row
