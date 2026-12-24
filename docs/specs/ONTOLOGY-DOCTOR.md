@@ -373,7 +373,7 @@ The time comes from the `DOCTOR_CLOCK` provider (`doctor-clock.ts`), which the s
 
 `queued` -> `running` -> `completed`, `failed` or `cancelled`. Every status change is conditional on the run still being live, and the findings are written in the transaction that completes the run, so a run that ends otherwise has no findings.
 
-- **One run at a time.** A partial unique index allows one `queued` or `running` run per ontology across all API processes; a second start is 409 `DOCTOR_RUNNING`. A start is also refused while the ontology is `creating` (409 `ONTOLOGY_BUILDING`).
+- **One run at a time.** A partial unique index allows one `queued` or `running` run per ontology across all API processes; a second start is 409 `DOCTOR_RUNNING`. A start is also refused while the ontology is `creating` (409 `ONTOLOGY_BUILDING`) or `deleting` (409 `ONTOLOGY_DELETING`). The deletion of an ontology cancels its live run and waits for it.
 - **Cancel.** The request is recorded on the run and aborts it at once when this process holds it; another process reads it between two stages, and between two elements of a full examination. The run ends `cancelled`.
 - **Time limit.** Past the `timeoutSeconds` of its tier the run ends `failed` with `timeout`. The warehouse checks of a full examination stop before that (section 2), and so do the zero-row runs of query datasets ([Query datasets](#query-datasets)).
 - **Error codes** of a failed run: `timeout`, `interrupted`, `model_unreadable` (the stored model has no dataset list), `internal_error`.

@@ -6,7 +6,9 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertNotDeleting, lockUnlessDeleting } from '../deletion/deletion-guard';
 import { EmbeddingService } from '../../embedding/embedding.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { cosineSimilarity, sqlDialectForDatabaseType } from './verified-query-match';
@@ -181,7 +183,7 @@ export class VerifiedQueriesService {
 
   /** Create a verified query. An active one must pass the read-only validator and the dry run. */
   async create(ontologyId: string, dto: CreateVerifiedQueryDto, userId: string) {
-    const scope = await this.requireOntology(ontologyId);
+    const scope = await this.requireWritableOntology(ontologyId);
     const status: VerifiedQueryStatus = dto.status ?? 'active';
 
     if (dto.sourceMessageId) {
@@ -199,7 +201,7 @@ export class VerifiedQueriesService {
 
     const sourceKey = sourceKeyToStore(scope.model, scope.sources, dto.sql, dto.sourceKey);
     const embedding = await this.embed(dto.question);
-    const item = await this.prisma.dataAgentVerifiedQuery.create({
+    const item = await this.write(ontologyId, (tx) => tx.dataAgentVerifiedQuery.create({
       data: {
         ontologyId,
         question: dto.question,
@@ -214,7 +216,7 @@ export class VerifiedQueriesService {
         lastValidationError: validation.ok ? null : validation.error,
       },
       select: PUBLIC_SELECT,
-    });
+    }));
 
     await this.audit(userId, 'verified_query.created', item.id, {
       ontologyId,
@@ -234,7 +236,7 @@ export class VerifiedQueriesService {
    * not speak for a changed one.
    */
   async update(ontologyId: string, id: string, dto: UpdateVerifiedQueryDto, userId: string) {
-    const scope = await this.requireOntology(ontologyId);
+    const scope = await this.requireWritableOntology(ontologyId);
     const existing = await this.prisma.dataAgentVerifiedQuery.findFirst({ where: { id, ontologyId } });
     if (!existing) throw new NotFoundException(`Verified query with ID ${id} not found`);
 
@@ -277,11 +279,7 @@ export class VerifiedQueriesService {
 
     if (changed.length === 0) return this.getById(ontologyId, id);
 
-    const item = await this.prisma.dataAgentVerifiedQuery.update({
-      where: { id },
-      data,
-      select: PUBLIC_SELECT,
-    });
+    const item = await this.write(ontologyId, (tx) => tx.dataAgentVerifiedQuery.update({ where: { id }, data, select: PUBLIC_SELECT }));
     await this.audit(userId, 'verified_query.updated', id, {
       ontologyId,
       verifiedQueryId: id,
@@ -298,7 +296,7 @@ export class VerifiedQueriesService {
       select: { id: true },
     });
     if (!existing) throw new NotFoundException(`Verified query with ID ${id} not found`);
-    await this.prisma.dataAgentVerifiedQuery.delete({ where: { id } });
+    await this.write(ontologyId, (tx) => tx.dataAgentVerifiedQuery.delete({ where: { id } }));
     await this.audit(userId, 'verified_query.deleted', id, { ontologyId, verifiedQueryId: id });
   }
 
@@ -312,7 +310,7 @@ export class VerifiedQueriesService {
    * with it when it was needed.
    */
   async validate(ontologyId: string, id: string, userId: string, sourceKey?: string) {
-    const scope = await this.requireOntology(ontologyId);
+    const scope = await this.requireWritableOntology(ontologyId);
     const existing = await this.prisma.dataAgentVerifiedQuery.findFirst({ where: { id, ontologyId } });
     if (!existing) throw new NotFoundException(`Verified query with ID ${id} not found`);
 
@@ -324,7 +322,7 @@ export class VerifiedQueriesService {
     const isOtherSource = kept !== existing.sourceKey;
     const validation = await this.validationOf(decision, existing.sql, scope);
     const disable = !validation.ok && existing.status === 'active';
-    const item = await this.prisma.dataAgentVerifiedQuery.update({
+    const item = await this.write(ontologyId, (tx) => tx.dataAgentVerifiedQuery.update({
       where: { id },
       data: {
         lastValidatedAt: new Date(),
@@ -333,7 +331,7 @@ export class VerifiedQueriesService {
         ...(isOtherSource ? { sourceKey: kept } : {}),
       },
       select: PUBLIC_SELECT,
-    });
+    }));
     await this.audit(userId, 'verified_query.updated', id, {
       ontologyId,
       verifiedQueryId: id,
@@ -450,6 +448,21 @@ export class VerifiedQueriesService {
   }
 
   // ─── Helpers ──────────────────────────────────────────────────────────────
+
+  /** A write of one row, refused with 409 `ONTOLOGY_DELETING` when the deletion began while the SQL was being checked. */
+  private write<T>(ontologyId: string, work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    return this.prisma.$transaction(async (tx) => {
+      await lockUnlessDeleting(tx, ontologyId);
+      return work(tx);
+    });
+  }
+
+  /** `requireOntology` for a write: also 409 `ONTOLOGY_DELETING`, before any SQL runs. */
+  private async requireWritableOntology(ontologyId: string): Promise<QueryScope> {
+    const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { status: true } });
+    if (ontology) assertNotDeleting(ontology);
+    return this.requireOntology(ontologyId);
+  }
 
   /** 409 `MODEL_SOURCE_MISSING` when the model has no connection to run SQL on. */
   private async requireOntology(ontologyId: string): Promise<QueryScope> {

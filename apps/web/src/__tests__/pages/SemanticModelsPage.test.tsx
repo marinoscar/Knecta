@@ -22,12 +22,13 @@ vi.mock('react-router-dom', async () => {
 });
 
 // Mock usePermissions to control permissions. `connections:read` is on in the tests that name connections.
-const access = vi.hoisted(() => ({ connections: false }));
+const access = vi.hoisted(() => ({ connections: false, ontologies: false }));
 vi.mock('../../hooks/usePermissions', () => ({
   usePermissions: () => ({
     hasPermission: (perm: string) => {
       // Give all permissions by default
       if (perm === 'connections:read') return access.connections;
+      if (perm === 'ontologies:read') return access.ontologies;
       return ['semantic_models:read', 'semantic_models:generate', 'semantic_models:delete'].includes(perm);
     },
     isAdmin: true,
@@ -613,6 +614,33 @@ describe('SemanticModelsPage', () => {
         expect(screen.getByText('Delete this semantic model?')).toBeInTheDocument();
         expect(screen.getByText(/“Test Model” will be deleted/)).toBeInTheDocument();
       });
+    });
+
+    it.each([true, false])('in use: names the ontologies, as links with ontologies:read (%s); the list shows no error', async (canOpen) => {
+      access.ontologies = canOpen;
+      server.use(
+        http.delete('*/api/semantic-models/:id', () =>
+          HttpResponse.json({ code: 'SEMANTIC_MODEL_IN_USE', message: 'In use', details: { ontologies: [{ id: 'o-1', name: 'Ventas' }] } }, { status: 409 }),
+        ),
+      );
+      render(<SemanticModelsPage />);
+      const row = (await screen.findByText('Test Model')).closest('tr')!;
+      await userEvent.click(within(row).getAllByRole('button').find((b) => b.querySelector('[data-testid="DeleteIcon"]'))!);
+      const question = await screen.findByRole('dialog');
+      expect(question).toHaveTextContent('review state');
+      expect(question).toHaveTextContent('generation context');
+      await userEvent.click(within(question).getByRole('button', { name: 'Delete' }));
+      const dialog = await screen.findByRole('dialog', { name: '“Test Model” was not deleted' });
+      expect(dialog).toHaveTextContent('This semantic model is used by 1 ontology. Delete it first.');
+      expect(within(dialog).getByText('Ventas')).toBeInTheDocument();
+      const link = within(dialog).queryByRole('link', { name: 'Ventas' });
+      if (canOpen) expect(link).toHaveAttribute('href', '/ontologies/o-1');
+      else expect(link).toBeNull();
+      access.ontologies = false;
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.getByText('Test Model')).toBeInTheDocument();
     });
 
     it('deletes model on confirmation', async () => {

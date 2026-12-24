@@ -6,7 +6,7 @@ import { embedInBatches } from '../embedding/embed-in-batches';
 import { EmbeddingService } from '../embedding/embedding.service';
 import type { EmbeddingProvider } from '../embedding/providers/embedding-provider.interface';
 import type { SourceRef } from '../semantic-models/sources/dataset-source';
-import { batchesOf, deleteInBatches, toCount } from '../neo-graph/neo-batch.util';
+import { batchesOf, deleteInBatches, toCount, type BatchHooks } from '../neo-graph/neo-batch.util';
 import {
   asStringArray,
   datasetNodeSource,
@@ -991,7 +991,7 @@ export class NeoOntologyService {
    * Deletes label by label, in batches, so the ontologyId indexes are used and
    * no transaction grows with the ontology.
    */
-  async deleteGraph(ontologyId: string): Promise<void> {
+  async deleteGraph(ontologyId: string, hooks?: BatchHooks): Promise<void> {
     for (const label of PHYSICAL_LABELS) {
       await deleteInBatches(
         this.neoGraphService,
@@ -1000,9 +1000,22 @@ export class NeoOntologyService {
          DETACH DELETE n
          RETURN count(*) AS deleted`,
         ontologyId,
+        hooks,
       );
     }
 
     this.logger.log(`Deleted graph for ontology ${ontologyId}`);
+  }
+
+  /** Nodes of the physical graph, read now: what `deleteGraph` would delete. */
+  async countNodes(ontologyId: string): Promise<number> {
+    return this.neoGraphService.readTransaction(async (tx) => {
+      let nodes = 0;
+      for (const label of PHYSICAL_LABELS) {
+        const result = await tx.run(`MATCH (n:${label} {ontologyId: $ontologyId}) RETURN count(n) AS nodes`, { ontologyId });
+        nodes += toCount(result.records[0]?.get('nodes'));
+      }
+      return nodes;
+    });
   }
 }

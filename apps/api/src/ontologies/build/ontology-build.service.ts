@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertNotDeleting } from '../deletion/deletion-guard';
 import { errorClass } from './build-error-code';
 import {
   initialSteps,
@@ -47,7 +48,7 @@ interface ClaimState {
  * the later steps runs on a `ready` one. So any other `running` row beside
  * another status is a build whose last write was lost, and it blocks nothing.
  */
-const isRunning = ({ status, build }: ClaimState): boolean =>
+export const isRunning = ({ status, build }: { status: string; build: { kind: BuildKind; status: string } | null }): boolean =>
   status === 'creating' || (build?.status === 'running' && build.kind === 'retry');
 
 const newBuild = (ontologyId: string, kind: BuildKind, userId: string | null | undefined): BuildSnapshot => ({
@@ -124,11 +125,15 @@ export class OntologyBuildService {
   }
 
   /**
-   * Claims an ontology for its deletion, by the status `creating`: 409
+   * Claims an ontology for its deletion (#747), by the status `deleting`: 409
    * `ONTOLOGY_BUILDING` while a build runs, and no build can start afterwards.
+   * `record` writes the deletion in the same transaction.
    */
-  async claimDeletion(ontologyId: string): Promise<void> {
-    await this.whileIdle(ontologyId, ONTOLOGY_BUILDING_MESSAGE, (tx) => this.setCreating(tx, ontologyId));
+  async claimDeletion(ontologyId: string, record: (tx: Prisma.TransactionClient) => Promise<void>): Promise<void> {
+    await this.whileIdle(ontologyId, ONTOLOGY_BUILDING_MESSAGE, async (tx) => {
+      await tx.ontology.updateMany({ where: { id: ontologyId }, data: { status: 'deleting', errorMessage: null } });
+      await record(tx);
+    });
   }
 
   /**
@@ -188,7 +193,7 @@ export class OntologyBuildService {
 
   /**
    * Runs `claim` while it holds the lock of the ontology's row, and only when
-   * no build of it runs: a second claim waits for the first to commit, then
+   * no build of it runs and it is not being deleted: a second claim waits for the first to commit, then
    * reads what it wrote. Every claim locks the ontology first.
    */
   private async whileIdle<T>(
@@ -204,6 +209,7 @@ export class OntologyBuildService {
         select: { status: true, build: { select: { kind: true, status: true, steps: true, report: true } } },
       });
       if (!current) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+      assertNotDeleting(current);
       if (isRunning(current)) throw new ConflictException({ code: ONTOLOGY_BUILDING, message: busyMessage });
       return claim(tx, current);
     }, CLAIM_TX_OPTIONS);

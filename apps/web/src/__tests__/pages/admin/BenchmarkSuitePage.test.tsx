@@ -51,6 +51,7 @@ import {
 } from '../../../services/benchmarks';
 import { ApiError, getOntology, getSemanticModel, rebuildOntology, updateOntology } from '../../../services/api';
 import { failedBuild, ontologyBuild, partialBuild } from '../../helpers/ontologyBuild';
+import { ontologyDeletion } from '../../helpers/ontologyDeletion';
 import { ONTOLOGY_BUILD_POLL_MS } from '../../../hooks/useOntologyBuildPolling';
 import type { Ontology } from '../../../types';
 import BenchmarkSuitePage from '../../../pages/admin/BenchmarkSuitePage';
@@ -480,6 +481,28 @@ describe('BenchmarkSuitePage', () => {
       expect(within(layer()).getByText(line)).toBeInTheDocument();
       expect(within(layer()).getByRole('link', { name: 'Open ontology' })).toHaveAttribute('href', '/ontologies/o1');
       expect(screen.queryByText('Ontology rebuilt')).not.toBeInTheDocument();
+    });
+
+    it('being deleted elsewhere: shows it, offers nothing on it, and reads the suite again at the end (#751)', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      setup('modified', { detail: outOfDate('model_changed') });
+      vi.mocked(getOntology).mockResolvedValue(at(completed.build, { status: 'deleting', deletion: ontologyDeletion() }));
+      visit();
+      await screen.findByRole('region', { name: 'Ontology layer' });
+      expect(await within(layer()).findByText('Deleting')).toBeInTheDocument();
+      expect(within(layer()).getByText('Step 2 of 5 · Delete the data graph')).toBeInTheDocument();
+      expect(within(layer()).queryByRole('button', { name: 'Rebuild' })).not.toBeInTheDocument();
+      expect(within(layer()).queryByRole('switch')).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Run benchmark' })).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByText(/are unavailable: The ontology is being deleted\./)).toBeInTheDocument();
+      expect(screen.queryByText(/Rebuild the ontology before/)).not.toBeInTheDocument();
+
+      const reads = vi.mocked(getBenchmarkSuite).mock.calls.length;
+      vi.mocked(getOntology).mockRejectedValue(new ApiError('Not found', 404));
+      vi.mocked(getBenchmarkSuite).mockResolvedValue(detail('modified', { ontology: null }));
+      await poll();
+      await waitFor(() => expect(getBenchmarkSuite).toHaveBeenCalledTimes(reads + 1));
+      await waitFor(() => expect(screen.queryByText('Deleting')).not.toBeInTheDocument());
     });
 
     it('says how many verified queries were disabled', async () => {

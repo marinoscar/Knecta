@@ -17,6 +17,7 @@ import type { BenchmarkSuiteDetail } from '../../../types/benchmarks';
 import { StatusChip } from '../../../ui';
 import { OntologyBuildStatus } from '../../ontologies/build/OntologyBuildStatus';
 import { isBuildRunning, listLine, rebuildLabel } from '../../ontologies/build/buildText';
+import { isOntologyDeleting } from '../../ontologies/deletion/deletionText';
 import { formatDay } from '../format';
 
 const BUTTON_SX = { minHeight: { xs: 44, sm: 'auto' } } as const;
@@ -97,8 +98,10 @@ export function SuiteLayerCards(props: SuiteLayerCardsProps) {
   const sources = suite.sources ?? [];
   /** A build that runs, failed or lost a part: its progress or outcome takes the place of the chip. */
   const build = ontology?.build;
-  const showBuild = Boolean(build && listLine(build));
-  const canRebuild = Boolean(ont?.outOfDate) || ontology?.status === 'failed' || props.rebuilding;
+  /** Being deleted from the Ontologies page: no rebuild, no switch. */
+  const deleting = ontology ? isOntologyDeleting(ontology) : ont?.status === 'deleting';
+  const showBuild = deleting ? ontology !== null : Boolean(build && listLine(build));
+  const canRebuild = !deleting && (Boolean(ont?.outOfDate) || ontology?.status === 'failed' || props.rebuilding);
 
   return (
     <Box
@@ -193,39 +196,43 @@ export function SuiteLayerCards(props: SuiteLayerCardsProps) {
         {ont ? (
           <>
             {ontology && showBuild && (
-              <Box role="group" aria-label="Ontology build">
+              <Box role="group" aria-label={deleting ? 'Ontology deletion' : 'Ontology build'}>
                 <OntologyBuildStatus ontology={ontology} fullWidth />
               </Box>
             )}
-            {build && showBuild && !isBuildRunning(build) && <Line>Open the ontology to see why and try again.</Line>}
+            {!deleting && build && showBuild && !isBuildRunning(build) && <Line>Open the ontology to see why and try again.</Line>}
             <Line>
               {ontology ? `${fmt(ontology.nodeCount)} nodes · ${fmt(ontology.relationshipCount)} relationships` : 'Counts not available'}
               {vi ? ` · value index ${fmt(vi.fieldsIndexed)} fields` : ''}
             </Line>
             <Line>Built {formatDay(ont.builtAt) ?? 'at an unknown time'}.</Line>
-            {ont.outOfDate && !props.rebuilding && (
+            {ont.outOfDate && !props.rebuilding && !deleting && (
               <Alert severity="warning" sx={{ py: 0, overflowWrap: 'anywhere' }}>
                 {outOfDateText(ont.outOfDate)}
               </Alert>
             )}
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={ont.dataAgentEnabled}
-                  onChange={(e) => props.onAvailabilityChange(e.target.checked)}
-                  disabled={!props.canWriteOntology || props.togglingAvailability}
-                />
-              }
-              label={
-                <Typography variant="body2">
-                  Available in the Data Agent
-                  <Typography component="span" variant="body2" color="text.secondary">
-                    {ont.dataAgentEnabled ? ' · shown to users' : ' · hidden from users'}
+            {deleting ? (
+              <Line>No longer available in the Data Agent.</Line>
+            ) : (
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={ont.dataAgentEnabled}
+                    onChange={(e) => props.onAvailabilityChange(e.target.checked)}
+                    disabled={!props.canWriteOntology || props.togglingAvailability}
+                  />
+                }
+                label={
+                  <Typography variant="body2">
+                    Available in the Data Agent
+                    <Typography component="span" variant="body2" color="text.secondary">
+                      {ont.dataAgentEnabled ? ' · shown to users' : ' · hidden from users'}
+                    </Typography>
                   </Typography>
-                </Typography>
-              }
-              sx={{ mr: 0 }}
-            />
+                }
+                sx={{ mr: 0 }}
+              />
+            )}
           </>
         ) : (
           <Line>The ontology is built at install.</Line>

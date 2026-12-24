@@ -34,6 +34,8 @@ export interface ResponsiveListProps<T> {
   /** One item below `md`, where the list is a stack of cards. */
   renderCard: (item: T) => ReactNode;
   getKey: (item: T) => string;
+  /** A row that stands out from the others: something is happening to it. */
+  isHighlighted?: (item: T) => boolean;
   /** Opens an item: a row click, or Enter on a focused row. */
   onRowClick?: (item: T) => void;
   selection?: ListSelection;
@@ -136,7 +138,7 @@ function fromControl(target: EventTarget, row: HTMLElement): boolean {
  * the items it is given: paging is the caller's (keyset paging from the API,
  * with a "load more" in `footer`).
  */
-export function ResponsiveList<T>({ items, columns, renderCard, getKey, onRowClick, selection, footer, getLabel, windowAfter, ...rest }: ResponsiveListProps<T>) {
+export function ResponsiveList<T>({ items, columns, renderCard, getKey, isHighlighted, onRowClick, selection, footer, getLabel, windowAfter, ...rest }: ResponsiveListProps<T>) {
   const { isDesktop } = useBreakpoint();
   const label = rest['aria-label'];
   // An item that cannot be selected does not count towards "all selected".
@@ -230,6 +232,7 @@ export function ResponsiveList<T>({ items, columns, renderCard, getKey, onRowCli
               {() =>
             chunk.map((item) => {
               const key = getKey(item);
+              const highlight = isHighlighted?.(item) ? { bgcolor: 'background.paper' } : {};
               const open = onRowClick
                 ? {
                     hover: true,
@@ -240,9 +243,9 @@ export function ResponsiveList<T>({ items, columns, renderCard, getKey, onRowCli
                     onKeyDown: (e: KeyboardEvent<HTMLTableRowElement>) => {
                       if (e.key === 'Enter' && !fromControl(e.target, e.currentTarget)) onRowClick(item);
                     },
-                    sx: { cursor: 'pointer', '&:focus-visible': { outline: 2, outlineColor: 'primary.main', outlineOffset: -2 } },
+                    sx: { ...highlight, cursor: 'pointer', '&:focus-visible': { outline: 2, outlineColor: 'primary.main', outlineOffset: -2 } },
                   }
-                : {};
+                : { sx: highlight };
               return (
                 <TableRow key={key} selected={selection?.selected.has(key)} {...open}>
                   {selection && (

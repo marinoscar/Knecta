@@ -51,8 +51,9 @@ describeIfDb('Business ontology service on PostgreSQL (integration)', () => {
 
   afterAll(async () => {
     if (connectionId) {
-      // The connection FKs are ON DELETE RESTRICT: models and runs go first
+      // The connection FKs are ON DELETE RESTRICT: ontologies, models and runs go first
       await prisma.semanticModelRun.deleteMany({ where: { connectionId } }).catch(() => undefined);
+      await prisma.ontology.deleteMany({ where: { semanticModel: { connectionId } } }).catch(() => undefined);
       await prisma.semanticModel.deleteMany({ where: { connectionId } }).catch(() => undefined);
       await prisma.dataConnection.delete({ where: { id: connectionId } }).catch(() => undefined);
     }

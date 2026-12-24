@@ -8,16 +8,21 @@ export const TARGETS = Object.freeze({
   heapLimitMb: 1024, // NODE_OPTIONS=--max-old-space-size of the measured process
   maxSeedTransactionMs: 30_000, // "well under" the 60 s limit of the seed transaction: half of it
   maxSliceBytes: 300 * 1024, // no business slice response exceeds 300 KB
+  maxDeleteAnswerMs: 2000, // a deletion answers at once and runs in the background (epic #744)
 });
 
 /** The five steps of a build, in order (epic #690, D2). */
 export const BUILD_STEP_KEYS = Object.freeze(['load_graph', 'embed_graph', 'seed_concepts', 'project_concepts', 'embed_concepts']);
+/** The five steps of a deletion, in order (epic #744, D6). */
+export const DELETION_STEP_KEYS = Object.freeze(['take_out_of_use', 'delete_graph', 'delete_glossary', 'delete_chats', 'delete_rest']);
 
 export const USAGE = `Usage: node scripts/ontology-build-scale-check.mjs --tables N --yes-throwaway-database
   --tables N               tables of the generated semantic model (required)
   --fields N               fields per table (default 20)
   --embedding-delay-ms N   wait of the stub embedding provider per call (default 0)
   --extra-checks           also open the ontology page, rebuild and delete
+  --chats N                with --extra-checks: chats on the ontology before the deletion, each with
+                           6 messages and 8 traces of 20 KB of prompt (default 0)
   --yes-throwaway-database required: POSTGRES_DB and Neo4j may be written to and thrown away
 
 Needs apps/api built, and POSTGRES_HOST, POSTGRES_DB (migrations applied), POSTGRES_USER,
@@ -26,7 +31,7 @@ Exit 0: every target met. 1: a target missed. 2: not run or not cleaned up. 130:
 
 /** Parse argv (without node and script) into options. Throws on a bad one. */
 export function parseArgs(argv) {
-  const opts = { tables: null, fields: 20, embeddingDelayMs: 0, extraChecks: false, confirmed: false, help: false };
+  const opts = { tables: null, fields: 20, embeddingDelayMs: 0, extraChecks: false, chats: 0, confirmed: false, help: false };
   const count = (flag, value, min) => {
     const n = Number(value);
     if (value === undefined || value === '' || !Number.isInteger(n) || n < min) throw new Error(`${flag} needs a whole number of at least ${min}`);
@@ -38,11 +43,13 @@ export function parseArgs(argv) {
     else if (a === '--fields') opts.fields = count(a, argv[++i], 2); // id and parent_id
     else if (a === '--embedding-delay-ms') opts.embeddingDelayMs = count(a, argv[++i], 0);
     else if (a === '--extra-checks') opts.extraChecks = true;
+    else if (a === '--chats') opts.chats = count(a, argv[++i], 0);
     else if (a === '--yes-throwaway-database') opts.confirmed = true;
     else if (a === '--help' || a === '-h') opts.help = true;
     else throw new Error(`Unknown option ${a}`);
   }
   if (!opts.help && opts.tables === null) throw new Error('--tables is required');
+  if (opts.chats > 0 && !opts.extraChecks) throw new Error('--chats needs --extra-checks: only that deletes the ontology');
   return opts;
 }
 
@@ -133,6 +140,27 @@ function judgeBuild(run, targets) {
   return [...misses, ...limits(run, at, targets)];
 }
 
+/** Misses of the deletion. A preview has the limits of a page read, and must have counted what is there. */
+function judgeDeletion(d, chats, targets) {
+  const misses = [];
+  for (const p of d.previews) {
+    if (p.error) misses.push(`${p.label}: failed (${p.error})`);
+    else if (!p.graphCounted || p.chats !== chats) misses.push(`${p.label}: counted ${p.chats} chats of ${chats}, graph ${p.graphCounted ? 'counted' : 'not counted'}`);
+    misses.push(...limits(p, p.label, targets));
+  }
+  if (d.error) misses.push(`delete: failed (${d.error})`);
+  if (d.answer == null) misses.push('delete: the answer was not measured');
+  else if (d.answer.ms >= targets.maxDeleteAnswerMs) misses.push(`delete: answered after ${d.answer.ms} ms (target < ${targets.maxDeleteAnswerMs} ms)`);
+  for (const key of DELETION_STEP_KEYS) {
+    const step = d.steps.find((s) => s.key === key);
+    if (step?.state !== 'done') misses.push(`delete: step ${key} is ${step ? step.state : 'missing'}`);
+  }
+  if (d.rowsBefore === 0) misses.push('delete: no row was counted before it, so what is left is not known');
+  if (d.leftRows == null || d.leftNodes == null) misses.push('delete: what is left was not counted');
+  else if (d.leftRows || d.leftNodes) misses.push(`delete: left ${d.leftRows} rows and ${d.leftNodes} graph nodes`);
+  return [...misses, ...limits(d, 'delete', targets)];
+}
+
 /** Every miss of a measured result, as sentences. Empty: all targets met. */
 export function judge(result, targets = TARGETS) {
   const misses = [];
@@ -145,12 +173,7 @@ export function judge(result, targets = TARGETS) {
     if (read.slice && read.bytes >= targets.maxSliceBytes) misses.push(`${at}: ${(read.bytes / 1024).toFixed(1)} KB (target < ${targets.maxSliceBytes / 1024} KB)`);
     misses.push(...limits(read, at, targets));
   }
-  if (result.deleted) {
-    const d = result.deleted;
-    if (d.error) misses.push(`delete: failed (${d.error})`);
-    if (d.leftRows || d.leftNodes) misses.push(`delete: left ${d.leftRows} rows and ${d.leftNodes} graph nodes`);
-    misses.push(...limits(d, 'delete', targets));
-  }
+  if (result.deleted) misses.push(...judgeDeletion(result.deleted, result.chats?.chats ?? 0, targets));
   if (result.extraChecks && !result.crashed) {
     if (!result.builds.some((b) => b.name === 'rebuild')) misses.push('rebuild: not run');
     if (result.reads.length === 0) misses.push('page reads: not run');
@@ -187,14 +210,19 @@ export function formatReport(result, targets = TARGETS) {
   for (const r of result.reads) out.push(line(`page ${r.label}`, r.error ? 'failed' : 'ok', r.ms, r, r.error ?? `${(r.bytes / 1024).toFixed(1)} KB`));
   if (result.deleted) {
     const d = result.deleted;
-    out.push(line('delete', d.error ? 'failed' : 'ok', d.ms, d, d.error ?? `left ${d.leftRows} rows, ${d.leftNodes} graph nodes`));
+    if (result.chats) out.push(`  chats before the deletion: ${Object.entries(result.chats).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+    for (const p of d.previews) out.push(line(p.label, p.error ? 'failed' : 'ok', p.ms, p, p.error ?? ''));
+    out.push(line('delete, whole', d.error ? 'failed' : 'ok', d.ms, d, d.error ?? `left ${d.leftRows ?? '?'} of ${d.rowsBefore ?? '?'} rows, ${d.leftNodes ?? '?'} graph nodes`));
+    if (d.answer) out.push(line('  answer (202)', 'ok', d.answer.ms, d.answer, `${d.answer.ms} ms`));
+    for (const s of d.steps) out.push(line(`  ${s.key}`, s.state, s.ms, s, s.total ? `${s.done}/${s.total}` : ''));
+    if (d.polls) out.push(`  progress read ${d.polls.count} times while it ran, the slowest in ${d.polls.slowestMs} ms`);
   }
   if (result.overall) out.push(line('whole run', '-', result.overall.ms, result.overall));
 
   const misses = judge(result, targets);
   out.push(
     '',
-    `targets: all five steps done, block < ${targets.maxLoopBlockMs} ms, process memory < ${targets.maxPeakRssMb} MB (heap limit ${targets.heapLimitMb} MB), seed transaction < ${targets.maxSeedTransactionMs / 1000} s`,
+    `targets: all five steps done, block < ${targets.maxLoopBlockMs} ms, process memory < ${targets.maxPeakRssMb} MB (heap limit ${targets.heapLimitMb} MB), seed transaction < ${targets.maxSeedTransactionMs / 1000} s, delete answered < ${targets.maxDeleteAnswerMs} ms and nothing left`,
     ...misses.map((m) => `MISS: ${m}`),
     misses.length === 0 ? 'RESULT: all targets met' : `RESULT: ${misses.length} target(s) missed`,
   );

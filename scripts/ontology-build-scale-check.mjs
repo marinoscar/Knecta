@@ -22,6 +22,11 @@
 // a stub embedding provider and drives OntologiesService, the path that records
 // the build. The value index and verified queries are not wired: both need a
 // warehouse.
+//
+// With --extra-checks the ontology is deleted as DELETE /api/ontologies/:id does
+// it (epic #744): the call answers, the steps run in the background, and the
+// check polls as the web does. --chats N puts chats on it first. PostgreSQL
+// writes them itself, so they add nothing to the memory that is measured.
 
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -89,6 +94,9 @@ async function loadServices({ embeddingDelayMs = 0, embeddings = { calls: 0, tex
     ['BusinessSeedService', 'ontologies/business/business-seed.service'],
     ['BusinessSlicesService', 'ontologies/business/business-slices.service'],
     ['OntologyBuildService', 'ontologies/build/ontology-build.service'],
+    ['OntologyDeletionStore', 'ontologies/deletion/ontology-deletion.store'],
+    ['OntologyDeletionService', 'ontologies/deletion/ontology-deletion.service'],
+    ['DeletionPreviewService', 'ontologies/deletion/deletion-preview.service'],
     ['OntologiesService', 'ontologies/ontologies.service'],
   ]) {
     classes[name] = fromDist(path)[name];
@@ -115,10 +123,91 @@ async function countNodes(neo, ontologyId) {
   });
 }
 
+/** Rows of the ontology in every table that has an `ontology_id`, its own row, and the rows of its chats. */
+async function countRows(prisma, ontologyId, tag) {
+  const tables = await prisma.$queryRaw`
+    SELECT table_name AS name FROM information_schema.columns
+    WHERE table_schema = 'public' AND column_name = 'ontology_id'`;
+  const parts = [
+    `SELECT count(*) AS n FROM ontologies WHERE id = $1::uuid`,
+    ...tables.map((t) => `SELECT count(*) FROM "${t.name}" WHERE ontology_id = $1::uuid`),
+    // These have no ontology_id: they are found by the tag they were written with
+    `SELECT count(*) FROM llm_traces WHERE model = $2`,
+    `SELECT count(*) FROM data_chat_messages WHERE metadata->>'tag' = $2`,
+    `SELECT count(*) FROM data_chat_shares WHERE share_token LIKE $2 || '-%'`,
+  ];
+  const [{ n }] = await prisma.$queryRawUnsafe(`SELECT sum(n)::int AS n FROM (${parts.join(' UNION ALL ')}) t`, ontologyId, shortTag(tag));
+  return n;
+}
+
 // --- Setup and cleanup (this process) -----------------------------------------
 
 /** Everything is named after the run's tag, so cleanup finds it whatever failed. */
 const named = (tag) => ({ name: tag, email: `${tag}@example.com` });
+
+/** A share token holds 64 characters. */
+const shortTag = (tag) => tag.slice(0, 40);
+
+const CHATS_PER_INSERT = 100;
+/** Random text of n * 32 characters for the row `row`: a constant would compress to almost nothing. */
+const text = (n, row) => `(SELECT string_agg(md5(random()::text || k || ${row}), '') FROM generate_series(1, ${n}) k)`;
+
+/**
+ * Chats as the Data Agent leaves them: 6 messages (an answer has 8 KB of
+ * metadata), 8 traces with 20 KB of prompt and 2 KB of response, a rating on
+ * the last answer, and a shared link on every tenth chat. PostgreSQL makes the rows.
+ */
+async function insertChats(prisma, { ontologyId, userId, tag, chats }) {
+  const from = performance.now();
+  const id = shortTag(tag);
+  for (let first = 1; first <= chats; first += CHATS_PER_INSERT) {
+    const last = Math.min(chats, first + CHATS_PER_INSERT - 1);
+    await prisma.$executeRawUnsafe(
+      `WITH chats AS (
+         INSERT INTO data_chats (id, name, ontology_id, owner_id, updated_at)
+         SELECT gen_random_uuid(), $3 || '-' || n, $1::uuid, $2::uuid, now() FROM generate_series($4::int, $5::int) n
+         RETURNING id, name
+       ), new_messages AS MATERIALIZED (
+         SELECT gen_random_uuid() AS id, c.id AS chat_id, k FROM chats c, generate_series(1, 6) k
+       ), messages AS (
+         INSERT INTO data_chat_messages (id, chat_id, role, content, metadata, created_at)
+         SELECT m.id, m.chat_id, CASE WHEN k % 2 = 1 THEN 'user' ELSE 'assistant' END,
+                CASE WHEN k % 2 = 1 THEN ${text(4, 'k')} ELSE ${text(64, 'm.id')} END,
+                CASE WHEN k % 2 = 1 THEN jsonb_build_object('tag', $3::text)
+                     ELSE jsonb_build_object('tag', $3::text, 'steps', ${text(250, 'm.id')}) END,
+                now() + k * interval '1 second'
+         FROM new_messages m
+       ), traces AS (
+         INSERT INTO llm_traces (id, message_id, phase, call_index, purpose, provider, model, prompt_messages, response_content,
+                                 prompt_tokens, completion_tokens, total_tokens, started_at, completed_at, duration_ms)
+         SELECT gen_random_uuid(), m.id, 'sql', t, 'scale check', 'stub', $3,
+                jsonb_build_array(jsonb_build_object('role', 'user', 'content', ${text(625, 't || m.id::text')})), ${text(64, 't || m.id::text')},
+                5000, 500, 5500, now(), now(), 1000
+         FROM new_messages m, generate_series(1, 3) t
+         WHERE m.k IN (2, 4) OR (m.k = 6 AND t <= 2)
+       ), ratings AS (
+         INSERT INTO data_agent_answer_feedback (id, message_id, chat_id, ontology_id, user_id, rating, updated_at)
+         SELECT gen_random_uuid(), m.id, m.chat_id, $1::uuid, $2::uuid, 'up', now() FROM new_messages m WHERE m.k = 6
+       )
+       INSERT INTO data_chat_shares (id, chat_id, share_token, created_by_id, updated_at)
+       SELECT gen_random_uuid(), id, name, $2::uuid, now() FROM chats WHERE name LIKE '%0'`,
+      ontologyId,
+      userId,
+      id,
+      first,
+      last,
+    );
+  }
+  const [counts] = await prisma.$queryRawUnsafe(
+    `SELECT (SELECT count(*)::int FROM data_chats WHERE ontology_id = $1::uuid) AS chats,
+            (SELECT count(*)::int FROM data_chat_messages WHERE metadata->>'tag' = $2) AS messages,
+            (SELECT count(*)::int FROM llm_traces WHERE model = $2) AS traces,
+            (SELECT coalesce(round(sum(pg_column_size(prompt_messages)) / 1e6), 0)::int FROM llm_traces WHERE model = $2) AS prompts_mb`,
+    ontologyId,
+    id,
+  );
+  return { chats: counts.chats, messages: counts.messages, traces: counts.traces, 'MB of prompts': counts.prompts_mb, 'seconds to write': Math.round((performance.now() - from) / 1000) };
+}
 
 async function insertModel(services, tag, tables, fields) {
   const { prisma } = services;
@@ -294,6 +383,7 @@ async function measured(job) {
     extraChecks: job.extraChecks,
     builds: [],
     reads: [],
+    chats: null,
     deleted: null,
     overall: null,
     crashed: null,
@@ -417,13 +507,15 @@ async function measured(job) {
     if (job.extraChecks && ontology?.status === 'ready') {
       await openPage({ result, timed, get, ontologyId: ontology.id });
       await build('rebuild', () => ontologies.rebuild(ontology.id, job.userId));
-      const { entry } = await timed('delete', () => ontologies.delete(ontology.id, job.userId));
-      const rows = await Promise.all([
-        prisma.ontology.count({ where: { id: ontology.id } }),
-        prisma.ontologyBuild.count({ where: { ontologyId: ontology.id } }),
-        prisma.ontologyConcept.count({ where: { ontologyId: ontology.id } }),
-      ]);
-      result.deleted = { ...entry, leftRows: rows.reduce((a, b) => a + b, 0), leftNodes: await countNodes(neo, ontology.id) };
+      if (job.chats > 0) {
+        phase = 'writing chats';
+        await report();
+        result.chats = await insertChats(prisma, { ontologyId: ontology.id, userId: job.userId, tag: job.tag, chats: job.chats });
+      }
+      const count = () => countRows(prisma, ontology.id, job.tag);
+      await deleteOntology({ result, timed, get, meter, report, count, ontologyId: ontology.id, userId: job.userId });
+      result.deleted.leftRows = await count();
+      result.deleted.leftNodes = await countNodes(neo, ontology.id);
     }
     phase = 'end';
     await report();
@@ -465,6 +557,88 @@ async function openPage({ result, timed, get, ontologyId }) {
   }
   await read('overview', true, () => slices.overview(ontologyId));
   await read('data graph overview', false, () => get('GraphSlicesService').overview(ontologyId));
+}
+
+/** How often the deletion is polled. The web asks less often. */
+const POLL_MS = 250;
+
+/** The preview behind the confirmation, twice, then the deletion as the API runs it: answer, background, poll until 404. */
+async function deleteOntology({ result, timed, get, meter, report, count, ontologyId, userId }) {
+  const ontologies = get('OntologiesService');
+  const deleted = { previews: [], answer: null, steps: [], polls: { count: 0, slowestMs: 0 }, ms: null };
+  result.deleted = deleted;
+  for (const label of ['preview, first', 'preview, second']) {
+    const { value, entry } = await timed(label, () => get('DeletionPreviewService').preview(ontologyId, userId));
+    deleted.previews.push({ label, ...entry, chats: value?.chats.count ?? null, graphCounted: Boolean(value?.graph) });
+  }
+
+  // Proof that the count of what is left finds the rows
+  deleted.rowsBefore = await count();
+
+  // The start and end of each step, from the writes that record them.
+  const marks = {};
+  let last = [];
+  const see = (steps, now) => {
+    last = steps;
+    for (const { key, state } of steps) {
+      if (state === 'running') marks[key] ??= { from: now };
+      else if (state === 'done' && marks[key]) marks[key].to ??= now;
+    }
+  };
+  const store = get('OntologyDeletionStore');
+  const hold = store.hold.bind(store);
+  store.hold = (claim, steps) => {
+    if (steps) see(steps, meter.sample());
+    return hold(claim, steps);
+  };
+  const finish = store.finish.bind(store);
+  let finished = null;
+  store.finish = async (claim) => {
+    const done = await finish(claim);
+    // The last step includes the transaction that deletes the ontology
+    if (done) see(claim.steps, (finished = meter.sample()));
+    return done;
+  };
+
+  const from = meter.sample();
+  const sum = () => {
+    const now = finished ?? meter.sample();
+    Object.assign(deleted, meter.stats(from, now));
+    deleted.steps = last.map(({ key, state, done, total }) => ({
+      key,
+      state,
+      done,
+      total,
+      ...(marks[key] ? meter.stats(marks[key].from, marks[key].to ?? now) : { ms: null, blockMs: null, peakHeapMb: null, peakRssMb: null }),
+    }));
+  };
+  const { entry } = await timed('delete', () => ontologies.delete(ontologyId, userId));
+  deleted.answer = entry;
+  if (entry.error) {
+    deleted.error = entry.error;
+    return sum();
+  }
+  let reported = 0;
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    const asked = performance.now();
+    let view;
+    try {
+      view = await ontologies.getById(ontologyId);
+    } catch (error) {
+      if (error?.getStatus?.() !== 404) deleted.error = errorCode(error);
+    }
+    deleted.polls.count += 1;
+    deleted.polls.slowestMs = Math.max(deleted.polls.slowestMs, Math.round(performance.now() - asked));
+    if (view?.deletion?.status === 'stopped') deleted.error = view.deletion.errorCode ?? 'stopped';
+    // A crash still leaves what was measured up to here
+    if (performance.now() - reported > 5000) {
+      reported = performance.now();
+      sum();
+      await report();
+    }
+    if (!view || deleted.error) return sum();
+  }
 }
 
 const send = (message) => new Promise((resolve) => (process.connected ? process.send(message, resolve) : resolve()));

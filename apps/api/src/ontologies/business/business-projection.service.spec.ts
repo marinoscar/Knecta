@@ -84,6 +84,7 @@ function setup(opts: { layer: BusinessLayer; neo?: ReturnType<typeof fakeNeo>; p
   const neo = opts.neo ?? fakeNeo();
   const prisma = {
     $executeRaw: jest.fn().mockResolvedValue(1),
+    ontology: { findUnique: jest.fn().mockResolvedValue({ status: 'ready' }) },
     ontologyBusinessModel: { findUnique: jest.fn().mockResolvedValue({ projectionStale: opts.layer.model?.projectionStale ?? false }) },
   };
   const generateEmbeddings = jest.fn(async (texts: string[]) => texts.map(() => [0.1, 0.2, 0.3]));
@@ -671,6 +672,108 @@ describe('BusinessProjectionService batches of a large refresh (OB.3)', () => {
     expect(seen).toBe(5);
     expect(staleFlags(prisma)).toEqual([true]);
     expect(generateEmbeddings).not.toHaveBeenCalled();
+  });
+});
+
+describe('a refresh whose ontology is deleted meanwhile (#747)', () => {
+  const REMOVALS: string[] = [PROJECTION_CYPHER.removeSomeRelationships, PROJECTION_CYPHER.removeSomeConcepts];
+  const isRemoval = (runs: Run[]) => runs.every((r) => REMOVALS.includes(r.cypher));
+  const wrote = (runs: Run[]) => runs.some((r) => r.cypher === PROJECTION_CYPHER.createConcepts);
+  const removals = (writes: Run[][]) => writes.filter(isRemoval).map((w) => [w[0].cypher, w[0].params.ontologyId]);
+  const BOTH = REMOVALS.map((cypher) => [cypher, ONTOLOGY_ID]);
+
+  /** Calls `then` once the write that creates concepts has committed for the `nth` time. */
+  function afterWrite(neo: ReturnType<typeof fakeNeo>, then: () => void, nth = 1) {
+    const commit = neo.neoGraph.writeTransaction.getMockImplementation()!;
+    let seen = 0;
+    neo.neoGraph.writeTransaction.mockImplementation(async (work: any) => {
+      const result = await commit(work);
+      if (wrote(neo.writes.at(-1)!) && ++seen === nth) then();
+      return result;
+    });
+  }
+
+  let warnings: jest.SpyInstance;
+  beforeEach(() => (warnings = jest.spyOn(Logger.prototype, 'warn').mockImplementation()));
+  afterEach(() => warnings.mockRestore());
+
+  it.each([
+    ['is being deleted', { status: 'deleting' }],
+    ['is gone', null],
+  ])('removes what it wrote and ends as gone when the ontology %s, without embedding anything', async (_how, row) => {
+    const { service, neo, prisma, generateEmbeddings } = setup({ layer: layerOf('people') });
+    afterWrite(neo, () => prisma.ontology.findUnique.mockResolvedValue(row as any));
+    // Would never end if the removal waited in the queue behind this refresh
+    await expect(service.refresh(ONTOLOGY_ID)).resolves.toBeNull();
+    expect(removals(neo.writes)).toEqual(BOTH);
+    expect(isRemoval(neo.writes.at(-1)!)).toBe(true);
+    expect(generateEmbeddings).not.toHaveBeenCalled();
+    expect(service.isRefreshing(ONTOLOGY_ID)).toBe(false);
+  });
+
+  it('looks again after the embedding step', async () => {
+    const { service, neo, prisma, generateEmbeddings } = setup({ layer: layerOf('people') });
+    generateEmbeddings.mockImplementation(async (texts: string[]) => {
+      prisma.ontology.findUnique.mockResolvedValue(null as any);
+      return texts.map(() => [0.1, 0.2, 0.3]);
+    });
+    await expect(service.refresh(ONTOLOGY_ID)).resolves.toBeNull();
+    expect(embeddingWrites(neo.writes)).not.toHaveLength(0);
+    expect(removals(neo.writes)).toEqual(BOTH);
+  });
+
+  it('removes the batches that were written before the deletion was seen', async () => {
+    const { service, neo, prisma } = setup({ layer: largeLayer(2500), provider: false });
+    afterWrite(neo, () => prisma.ontology.findUnique.mockResolvedValue({ status: 'deleting' }), 2);
+    await expect(service.refresh(ONTOLOGY_ID)).resolves.toBeNull();
+    expect(neo.writes.filter(wrote)).toHaveLength(2);
+    expect(removals(neo.writes)).toEqual(BOTH);
+  });
+
+  it('removes them too when the refresh fails, and a write whose outcome is unknown counts', async () => {
+    const { service, neo, prisma } = setup({ layer: layerOf('people') });
+    afterWrite(neo, () => {
+      prisma.ontology.findUnique.mockResolvedValue(null as any);
+      throw new Error('connection lost');
+    });
+    await expect(service.refresh(ONTOLOGY_ID)).resolves.toBeNull();
+    expect(removals(neo.writes)).toEqual(BOTH);
+  });
+
+  it('ends as gone and writes nothing when the deletion began before the first write', async () => {
+    const { service, neo, prisma } = setup({ layer: layerOf('people') });
+    prisma.ontology.findUnique.mockResolvedValueOnce({ status: 'ready' }).mockResolvedValue({ status: 'deleting' });
+    await expect(service.refresh(ONTOLOGY_ID)).resolves.toBeNull();
+    expect(neo.writes.some(wrote)).toBe(false);
+    expect(removals(neo.writes)).toEqual([]);
+  });
+
+  it('keeps the outcome of the refresh when PostgreSQL cannot be read, and warns with the id only', async () => {
+    const { service, neo, prisma } = setup({ layer: layerOf('people'), provider: false });
+    const ready = { status: 'ready' };
+    const down = () => Promise.reject(new Error('secret host is down'));
+    // Before the refresh, before the write, after the write; the last check fails
+    prisma.ontology.findUnique.mockResolvedValueOnce(ready).mockResolvedValueOnce(ready).mockResolvedValueOnce(ready).mockImplementation(down);
+    await expect(service.refresh(ONTOLOGY_ID)).resolves.toMatchObject({ full: true });
+    expect(removals(neo.writes)).toEqual([]);
+    expect(warnings).toHaveBeenCalledTimes(1);
+    expect(warnings.mock.calls[0][0]).toContain(ONTOLOGY_ID);
+    expect(warnings.mock.calls[0][0]).not.toContain('secret');
+  });
+
+  it('ends as gone with a warning when the nodes cannot be removed', async () => {
+    const { service, neo, prisma } = setup({ layer: layerOf('people'), provider: false });
+    afterWrite(neo, () => {
+      prisma.ontology.findUnique.mockResolvedValue(null as any);
+      neo.neoGraph.writeTransaction.mockRejectedValue(new Error('secret host is down'));
+    });
+    await expect(service.refresh(ONTOLOGY_ID)).resolves.toBeNull();
+    expect(warnings).toHaveBeenCalledTimes(1);
+    expect(warnings.mock.calls[0][0]).not.toContain('secret');
+  });
+
+  it('the statements that store vectors match nodes and create none', () => {
+    for (const cypher of EMBEDDING_STATEMENTS) expect(cypher).not.toMatch(/\b(CREATE|MERGE)\b/);
   });
 });
 

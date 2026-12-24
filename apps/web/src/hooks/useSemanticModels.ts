@@ -5,6 +5,7 @@ import {
   deleteSemanticModel,
   exportSemanticModelYaml,
 } from '../services/api';
+import { hasErrorCode } from '../services/errorCodes';
 
 interface UseSemanticModelsResult {
   models: SemanticModel[];
@@ -75,6 +76,8 @@ export function useSemanticModels(): UseSemanticModelsResult {
         // Refresh the list
         await fetchModels({ page, pageSize });
       } catch (err) {
+        // In use: the page explains it in a dialog; it is not a failure of the list.
+        if (hasErrorCode(err, 'SEMANTIC_MODEL_IN_USE')) throw err;
         const message =
           err instanceof Error ? err.message : 'Failed to delete semantic model';
         setError(message);

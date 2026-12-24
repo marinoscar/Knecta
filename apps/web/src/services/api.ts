@@ -243,6 +243,7 @@ import type {
   OntologiesResponse,
   Ontology,
   CreateOntologyPayload,
+  OntologyDeletionPreview,
   OntologyGraph,
   OntologyGraphDataset,
   OntologyGraphOverview,
@@ -584,8 +585,19 @@ export async function createOntology(data: CreateOntologyPayload): Promise<Ontol
   return api.post<Ontology>('/ontologies', data);
 }
 
-export async function deleteOntology(id: string): Promise<void> {
-  await api.delete<void>(`/ontologies/${id}`);
+/** Starts the deletion in the background (202): the ontology comes back `deleting`, with its `deletion`. */
+export async function deleteOntology(id: string): Promise<Ontology> {
+  return api.delete<Ontology>(`/ontologies/${id}`);
+}
+
+/** Continues a deletion that stopped (202; 409 `DELETION_RUNNING`). */
+export async function continueOntologyDeletion(id: string): Promise<Ontology> {
+  return api.post<Ontology>(`/ontologies/${id}/deletion/continue`);
+}
+
+/** What a deletion would take away, for its confirmation. */
+export async function getOntologyDeletionPreview(id: string): Promise<OntologyDeletionPreview> {
+  return api.get<OntologyDeletionPreview>(`/ontologies/${id}/deletion/preview`);
 }
 
 /** Starts a rebuild in the background (202): the ontology comes back `creating`, with its running `build`. */

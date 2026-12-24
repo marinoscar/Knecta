@@ -182,13 +182,39 @@ describe('SemanticModelDetailPage', () => {
 
     await user.click(await screen.findByRole('button', { name: /^delete$/i }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('Delete semantic model')).toBeInTheDocument();
+    expect(within(dialog).getByText('Delete this semantic model?')).toBeInTheDocument();
+    expect(dialog).toHaveTextContent('review state');
+    expect(dialog).toHaveTextContent('generation context');
+    expect(dialog).not.toHaveTextContent('Ontologies');
     await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
 
     await waitFor(() => {
       expect(deleted).toBe(true);
       expect(mockNavigate).toHaveBeenCalledWith('/semantic-models');
     });
+  });
+
+  it.each([1440, 390])('in use: names the ontologies as links, and stays (%i px)', async (width) => {
+    const restore = mockViewportWidth(width);
+    try {
+      const user = userEvent.setup();
+      server.use(
+        http.delete('*/api/semantic-models/model-1', () =>
+          HttpResponse.json({ code: 'SEMANTIC_MODEL_IN_USE', message: 'In use', details: { ontologies: [{ id: 'o-1', name: 'Ventas' }, { id: 'o-2', name: 'Pozos' }] } }, { status: 409 }),
+        ),
+      );
+      renderPage();
+      const direct = screen.queryByRole('button', { name: 'More' }) ?? (await screen.findByRole('button', { name: /^delete$|^more$/i }));
+      await user.click(direct);
+      if (!screen.queryByRole('dialog')) await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+      const dialog = await screen.findByRole('dialog', { name: /was not deleted/ });
+      expect(dialog).toHaveTextContent('This semantic model is used by 2 ontologies. Delete them first.');
+      expect(within(dialog).getByRole('link', { name: 'Ventas' })).toHaveAttribute('href', '/ontologies/o-1');
+      expect(within(dialog).getByRole('link', { name: 'Pozos' })).toHaveAttribute('href', '/ontologies/o-2');
+    } finally {
+      restore();
+    }
   });
 
   it('does not delete when the confirmation is cancelled', async () => {

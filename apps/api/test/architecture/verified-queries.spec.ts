@@ -25,6 +25,7 @@ const files = sourceFiles(SRC).map((path) => ({ path: relative(SRC, path).replac
 
 const SERVICE = 'ontologies/verified-queries/verified-queries.service.ts';
 const CONTROLLER = 'ontologies/verified-queries/verified-queries.controller.ts';
+const DELETION_ROWS = 'ontologies/deletion/deletion-rows.ts';
 const WRITE_METHODS = ['create', 'update', 'delete', 'validate'];
 const DEPENDENTS = 'ontologies/field-dependents.ts';
 const REMAP_SERVICE = 'semantic-models/elements/field-remap.service.ts';
@@ -88,7 +89,8 @@ describe('verified queries: only a user action writes them (architecture)', () =
     const writers = files
       .filter((f) => /dataAgentVerifiedQuery\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(/.test(f.text))
       .map((f) => f.path);
-    expect(writers).toEqual([SERVICE]);
+    // The rows of an ontology that is being deleted go with it (#747); ontology-deletion.spec.ts proves that this file only deletes
+    expect(writers.sort()).toEqual([DELETION_ROWS, SERVICE]);
     const raw = files.filter((f) => /data_agent_verified_queries/.test(f.text) && f.path !== SERVICE).map((f) => f.path);
     expect(raw).toEqual([]);
   });

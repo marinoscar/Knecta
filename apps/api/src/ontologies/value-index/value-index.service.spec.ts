@@ -45,7 +45,10 @@ function makePrisma() {
       upsert: jest.fn().mockReturnValue('stats.upsert'),
       findMany: jest.fn().mockResolvedValue([]),
     },
-    $transaction: jest.fn().mockResolvedValue([]),
+    $transaction: jest.fn(async (work: any) =>
+      // The row lock of a write reads the status of the ontology
+      typeof work === 'function' ? work({ ...prisma, $queryRaw: jest.fn(async () => [{ status: 'ready' }]) }) : [],
+    ),
     $queryRaw: jest.fn().mockResolvedValue([]),
   };
   return prisma;

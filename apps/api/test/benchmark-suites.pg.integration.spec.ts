@@ -178,7 +178,7 @@ describeIf('Benchmark suite install (PostgreSQL + Neo4j integration)', () => {
   afterAll(async () => {
     if (!app) return;
     await cleanSuite().catch(() => undefined);
-    if (unrelated.ontologyId) await ontologies.delete(unrelated.ontologyId, user.id).catch(() => undefined);
+    if (unrelated.ontologyId) await ontologies.deleteAndWait(unrelated.ontologyId, user.id).catch(() => undefined);
     if (unrelated.connectionId) {
       await prisma.semanticModelRun.deleteMany({ where: { connectionId: unrelated.connectionId } });
       await prisma.semanticModel.deleteMany({ where: { connectionId: unrelated.connectionId } });

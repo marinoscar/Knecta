@@ -13,6 +13,8 @@ import { getOntology, getSemanticModel } from '../services/api';
 import { SUITE_BUSY_STATES, isBenchmarkLive, type BenchmarkListItem, type BenchmarkSuiteChanges, type BenchmarkSuiteDetail } from '../types/benchmarks';
 import type { Ontology, SemanticModel } from '../types';
 import { isOntologyBuilding } from '../components/ontologies/build/buildText';
+import { isDeletionRunning } from '../components/ontologies/deletion/deletionText';
+import { hasErrorStatus } from '../services/errorCodes';
 import { useOntologyBuildPolling } from './useOntologyBuildPolling';
 import { BENCHMARKS_POLL_MS, isSuiteInstalled, type Part } from './useBenchmarksOverview';
 
@@ -124,12 +126,20 @@ export function useBenchmarkSuite(key: string): BenchmarkSuiteData {
   }, [polling, reload]);
 
   const ontologyBuilding = ontology !== null && isOntologyBuilding(ontology);
-  useOntologyBuildPolling(ontologyBuilding && !polling, async () => {
+  // Deleted from the Ontologies page: followed until it is gone, when the suite is read again (#751).
+  const ontologyDeletionRuns = ontology !== null && isDeletionRunning(ontology);
+  useOntologyBuildPolling((ontologyBuilding || ontologyDeletionRuns) && !polling, async () => {
     if (!ontology) return;
-    const next = await getOntology(ontology.id);
+    let next: Ontology;
+    try {
+      next = await getOntology(ontology.id);
+    } catch (err) {
+      if (ontologyDeletionRuns && hasErrorStatus(err, 404)) await reload();
+      return;
+    }
     if (!mounted.current) return;
     setOntology((prev) => (prev?.id === next.id ? next : prev));
-    if (!isOntologyBuilding(next)) await reload();
+    if (!isOntologyBuilding(next) && !isDeletionRunning(next)) await reload();
   });
 
   return { suite, changes, benchmarks, model, ontology, busy, benchmarkLive, polling, ontologyBuilding, followOntology, reload };

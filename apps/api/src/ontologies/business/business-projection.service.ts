@@ -1,10 +1,11 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import neo4j, { type ManagedTransaction } from 'neo4j-driver';
+import { errorKind } from '../../common/utils/error-kind';
 import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NeoGraphService } from '../../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../../neo-graph/neo-vector.service';
-import { NEO_BATCH_ROWS, batchesOf, breather, deleteInBatches } from '../../neo-graph/neo-batch.util';
+import { NEO_BATCH_ROWS, batchesOf, breather, deleteInBatches, toCount, type BatchHooks } from '../../neo-graph/neo-batch.util';
 import { embedInBatches } from '../../embedding/embed-in-batches';
 import { EmbeddingService } from '../../embedding/embedding.service';
 import type { EmbeddingProvider } from '../../embedding/providers/embedding-provider.interface';
@@ -76,6 +77,9 @@ export interface ProjectionRefreshResult {
 }
 
 const NOTHING_TO_EMBED: EmbeddingOutcome = { total: 0, stored: 0, failed: 0, noProvider: false, errorCode: null };
+
+/** The ontology is being deleted, or is gone: the refresh ends without an error (#747). */
+class OntologyGoingError extends Error {}
 
 // ---------------------------------------------------------------------------
 // Cypher. None of these writes a Dataset, Field or Metric node: Dataset is
@@ -210,6 +214,10 @@ export const PROJECTION_CYPHER = {
     WITH c LIMIT $limit
     DETACH DELETE c
     RETURN count(*) AS deleted`,
+  countNodes: `
+    MATCH (n:Concept {ontologyId: $ontologyId}) RETURN count(n) AS nodes
+    UNION ALL
+    MATCH (n:ConceptRelationship {ontologyId: $ontologyId}) RETURN count(n) AS nodes`,
 } as const;
 
 function int(n: number) {
@@ -307,23 +315,36 @@ export class BusinessProjectionService {
    * that no longer exist (deleted, the old name of a rename): their nodes are
    * removed. The whole ontology without names, when the names cover every
    * concept, or while the projection is stale. Throws, leaving the projection
-   * marked stale, when it fails.
+   * marked stale, when it fails. Null when the ontology is gone or is being
+   * deleted, also when that began during the refresh: its nodes are then removed.
    */
   async refresh(
     ontologyId: string,
     conceptNames?: string[],
     hooks: ProjectionHooks = {},
   ): Promise<ProjectionRefreshResult | null> {
-    return this.serialize(ontologyId, () => this.doRefresh(ontologyId, conceptNames, hooks));
+    return this.serialize(ontologyId, () => this.refreshUnlessGoing(ontologyId, conceptNames, hooks));
   }
 
   /** Remove the whole business projection of an ontology (its Concept and ConceptRelationship nodes). */
-  async removeAll(ontologyId: string): Promise<void> {
-    await this.serialize(ontologyId, async () => {
-      await deleteInBatches(this.neoGraph, PROJECTION_CYPHER.removeSomeRelationships, ontologyId);
-      await deleteInBatches(this.neoGraph, PROJECTION_CYPHER.removeSomeConcepts, ontologyId);
-    });
+  async removeAll(ontologyId: string, hooks?: BatchHooks): Promise<void> {
+    await this.serialize(ontologyId, () => this.removeNodes(ontologyId, hooks));
     this.logger.log(`Removed the business projection of ontology ${ontologyId}`);
+  }
+
+  /** Nodes of the business projection, read now: what `removeAll` would remove. */
+  async countNodes(ontologyId: string): Promise<number> {
+    const result = await this.neoGraph.readTransaction((tx) => tx.run(PROJECTION_CYPHER.countNodes, { ontologyId }));
+    return result.records.reduce((sum, record) => sum + toCount(record.get('nodes')), 0);
+  }
+
+  /** Resolves when no refresh or removal of this process is queued or running for the ontology. Never rejects. */
+  async whenIdle(ontologyId: string): Promise<void> {
+    for (let work = this.queues.get(ontologyId); work; work = this.queues.get(ontologyId)) {
+      await work.catch(() => undefined);
+      // `serialize` drops the finished work from the queue in the turns that follow
+      await yieldToEventLoop();
+    }
   }
 
   /**
@@ -345,8 +366,8 @@ export class BusinessProjectionService {
         isStale = row?.projectionStale === true;
       }
       if (!isStale) return false;
-      await this.refresh(ontologyId);
-      return true;
+      // Null: the ontology is gone or is being deleted
+      return (await this.refresh(ontologyId)) !== null;
     } catch (error) {
       this.logger.warn(`Retry of the stale business projection of ontology ${ontologyId} failed: ${message(error)}`);
       return false;
@@ -370,6 +391,72 @@ export class BusinessProjectionService {
 
   // -------------------------------------------------------------------------
 
+  /**
+   * True when the ontology is being deleted or is gone (#747). Asked before
+   * every transaction that creates nodes, and once more after them (see
+   * `refreshUnlessGoing`): a refresh that waited behind the removal, or one of
+   * another process, must not put them back.
+   */
+  private async isGoing(ontologyId: string): Promise<boolean> {
+    const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { status: true } });
+    return !ontology || ontology.status === 'deleting';
+  }
+
+  private async stopIfGoing(ontologyId: string): Promise<void> {
+    if (await this.isGoing(ontologyId)) throw new OntologyGoingError('the ontology is being deleted');
+  }
+
+  private async removeNodes(ontologyId: string, hooks?: BatchHooks): Promise<void> {
+    await deleteInBatches(this.neoGraph, PROJECTION_CYPHER.removeSomeRelationships, ontologyId, hooks);
+    await deleteInBatches(this.neoGraph, PROJECTION_CYPHER.removeSomeConcepts, ontologyId, hooks);
+  }
+
+  /**
+   * A refresh that takes back what it wrote when the ontology began to go
+   * meanwhile. The check before a write cannot see a deletion that another
+   * process starts, and even finishes, while that write is open: its nodes
+   * would then belong to no ontology for ever. So once a write was sent,
+   * however the refresh ended, the status is read again. A deletion that
+   * starts after that reading finds the committed nodes itself, because
+   * nothing after the main write creates one.
+   */
+  private async refreshUnlessGoing(
+    ontologyId: string,
+    conceptNames: string[] | undefined,
+    hooks: ProjectionHooks,
+  ): Promise<ProjectionRefreshResult | null> {
+    const sent = { write: false };
+    let result: ProjectionRefreshResult | null = null;
+    let failure: { error: unknown } | null = null;
+    try {
+      result = await this.doRefresh(ontologyId, conceptNames, hooks, sent);
+    } catch (error) {
+      if (!(error instanceof OntologyGoingError)) failure = { error };
+    }
+    if (sent.write && (await this.removedBecauseGoing(ontologyId))) return null;
+    if (failure) throw failure.error;
+    return result;
+  }
+
+  /** Removes the projection of an ontology that is going, and says whether it is. In the turn of the caller, not queued behind it. Never throws. */
+  private async removedBecauseGoing(ontologyId: string): Promise<boolean> {
+    try {
+      if (!(await this.isGoing(ontologyId))) return false;
+    } catch {
+      this.logger.warn(`Could not check whether ontology ${ontologyId} was deleted during the refresh of its business projection`);
+      return false;
+    }
+    try {
+      await this.removeNodes(ontologyId);
+      this.logger.log(`Removed the business projection of ontology ${ontologyId}, deleted during its refresh`);
+    } catch (error) {
+      this.logger.warn(
+        `Could not remove the business projection of ontology ${ontologyId}, deleted during its refresh (${errorKind(error)})`,
+      );
+    }
+    return true;
+  }
+
   private async serialize<T>(ontologyId: string, work: () => Promise<T>): Promise<T> {
     const previous = this.queues.get(ontologyId) ?? Promise.resolve();
     const next = previous.catch(() => undefined).then(work);
@@ -386,7 +473,10 @@ export class BusinessProjectionService {
     ontologyId: string,
     conceptNames: string[] | undefined,
     hooks: ProjectionHooks,
+    /** `write` becomes true when the first transaction of the main write is sent: a failed one may have committed. */
+    sent: { write: boolean },
   ): Promise<ProjectionRefreshResult | null> {
+    if (await this.isGoing(ontologyId)) return null;
     let layer;
     try {
       layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
@@ -473,14 +563,18 @@ export class BusinessProjectionService {
       // loses its old vector and hash here and gets the new ones below.
       const gone = full ? conceptsNotIn(existing, projectSet) : removed;
       if (project.length + gone.length > SINGLE_TRANSACTION_CONCEPTS) {
-        await this.writeInBatches(ontologyId, { project, gone, existing, plan, counts, clear }, hooks);
+        await this.writeInBatches(ontologyId, { project, gone, existing, plan, counts, clear }, hooks, sent);
       } else {
+        await this.stopIfGoing(ontologyId);
+        sent.write = true;
         await this.neoGraph.writeTransaction(async (tx) => {
           await this.write(tx, ontologyId, { full, project, removed, keep: allNames, plan, counts, clear });
         });
         hooks.onProjectProgress?.(project.length, project.length);
       }
 
+      // The vectors can take minutes: the nodes of a deleted ontology do not wait for them.
+      await this.stopIfGoing(ontologyId);
       hooks.onProjected?.();
 
       // Never throws: a batch that fails leaves its nodes without a vector,
@@ -608,12 +702,16 @@ export class BusinessProjectionService {
       clear: ReadonlySet<string>;
     },
     hooks: ProjectionHooks,
+    sent: { write: boolean },
   ): Promise<void> {
     const { project, gone, existing, plan, counts, clear } = args;
-    const commit = (statements: Array<[cypher: string, params: Record<string, unknown>]>) =>
-      this.neoGraph.writeTransaction((tx) =>
+    const commit = async (statements: Array<[cypher: string, params: Record<string, unknown>]>) => {
+      await this.stopIfGoing(ontologyId);
+      sent.write = true;
+      await this.neoGraph.writeTransaction((tx) =>
         Promise.all(statements.map(([cypher, params]) => tx.run(cypher, { ontologyId, ...params }))),
       );
+    };
 
     const planned = new Set(plan.relationships.map((r) => r.key));
     const staleKeys = [...existing.keys()].filter((id) => id.startsWith('r:') && !planned.has(id.slice(2))).map((id) => id.slice(2));

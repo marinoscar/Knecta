@@ -314,7 +314,7 @@ The suite page (`/admin/settings/benchmarks/suites/:key`) shows the four layers 
 7. Keeps the generated variant (§4.3) unless the body says `{ "removeGenerated": true }`.
 8. Writes an audit event `benchmark.suite_restored`.
 
-Uninstall (`DELETE /api/benchmarks/suites/:key`) removes the database, connection, model and ontology, and the generated variant's model and ontology; benchmark results are kept and show "suite not installed". If a semantic model that a user made (not one of the suite's two) uses the suite's connection, uninstall answers 409 and removes nothing; delete that model first. Public pack uninstall does the same.
+Uninstall (`DELETE /api/benchmarks/suites/:key`) removes the database, connection, model and ontology, and the generated variant's model and ontology; benchmark results are kept and show "suite not installed". If a semantic model that a user made (not one of the suite's two) uses the suite's connection, uninstall answers 409 and removes nothing; delete that model first. Likewise, if a user built another ontology on one of the suite's models, uninstall, `DELETE .../generated` and restore with `removeGenerated` answer 409 `SEMANTIC_MODEL_IN_USE` before anything is removed. Public pack uninstall does the same for both. The ontologies are deleted through the background deletion, waited for in process (`OntologiesService.deleteAndWait`); 503 `ONTOLOGY_DELETION_STOPPED` when one stops.
 
 ## 6. Ontology availability in the Data Agent
 
@@ -567,14 +567,14 @@ Permissions: `benchmarks:read` and `benchmarks:run`, Admin only by default. They
 | `GET /api/benchmarks/suites/:key/questions` | read | Questions and categories; reference SQL included |
 | `POST /api/benchmarks/suites/:key/install` | run (+ `ontologies:write`) | 202; idempotent; 409 `SUITE_BUSY`; a public pack's key answers 409 `PUBLIC_PACK` |
 | `POST /api/benchmarks/suites/:key/reload-data` | run (+ `ontologies:write`) | 202; 409 `BENCHMARK_RUNNING` while a benchmark is live, `SUITE_BUSY` while the suite is busy |
-| `POST /api/benchmarks/suites/:key/restore` | run (+ `ontologies:write`) | 202; 409 `BENCHMARK_RUNNING` while a benchmark is live; `{ "removeGenerated": true }` also deletes the generated variant |
-| `DELETE /api/benchmarks/suites/:key` | run | Uninstall (200 `{ key, uninstalled: true }`), generated variant included; 409 `BENCHMARK_RUNNING` while a benchmark is live, `SUITE_BUSY` while busy |
+| `POST /api/benchmarks/suites/:key/restore` | run (+ `ontologies:write`) | 202; 409 `BENCHMARK_RUNNING` while a benchmark is live; `{ "removeGenerated": true }` also deletes the generated variant (409 `SEMANTIC_MODEL_IN_USE`) |
+| `DELETE /api/benchmarks/suites/:key` | run | Uninstall (200 `{ key, uninstalled: true }`), generated variant included; 409 `BENCHMARK_RUNNING` while a benchmark is live, `SUITE_BUSY` while busy, `SEMANTIC_MODEL_IN_USE` |
 | `GET /api/benchmarks/suites/:key/generated` | read | Generated variant: status, run tokens, cost, stale, score (§4.3) |
 | `POST /api/benchmarks/suites/:key/generated` | run (+ `ontologies:write`) | 202; reuses a current variant (`reused: true`) unless `{ "regenerate": true }`; spends tokens; 409 `SUITE_NOT_READY`, `SUITE_BUSY`, `BENCHMARK_RUNNING`, `GENERATED_SEMANTICS_NOT_SUPPORTED` (a suite with several connections, §4.7) |
-| `DELETE /api/benchmarks/suites/:key/generated` | run | Remove the generated model and ontology |
+| `DELETE /api/benchmarks/suites/:key/generated` | run | Remove the generated model and ontology; 409 `SEMANTIC_MODEL_IN_USE` when another ontology uses the model |
 | `GET /api/benchmarks/public-packs`, `GET /api/benchmarks/public-packs/:key` | read | Public packs (§4.6): source, licence, files with host, size and checksum status, supplied files, blockers, grading rule, hints, sample option, install state |
 | `POST /api/benchmarks/public-packs/:key/install` | run | 202; body `{ "acknowledgeSourceAndLicence": true, "sampleSize"?: n \| null }` (400 `VALIDATION_ERROR` without the acknowledgement); 409 `CHECKSUM_UNKNOWN`, `SUPPLIED_FILE_MISSING`, `SUITE_BUSY` |
-| `DELETE /api/benchmarks/public-packs/:key` | run | Uninstall; `?deleteFiles=true` also deletes the downloads |
+| `DELETE /api/benchmarks/public-packs/:key` | run | Uninstall; `?deleteFiles=true` also deletes the downloads; 409 `SEMANTIC_MODEL_IN_USE` as for a suite |
 | `POST /api/benchmarks/checks`, `GET /api/benchmarks/checks/latest`, `GET /api/benchmarks/checks/:id` | run, read, read | Component checks |
 | `POST /api/benchmarks/estimate` | read (+ `ontologies:read` for `ontology:<id>`) | Trials, spend range, time; when an arm uses generated semantics, a separate `generation` line (there is no dedicated generation-estimate route). A `deep_research` arm (DRD.2) is priced from the research-arm trials of the last completed benchmark on the suite that had some (they are kept out of the Standard profile), else from the research caps: low end the Standard median, high end `maxLlmCalls` calls at the Standard p90 tokens per call and `maxDurationSeconds`; no trial above `research.budgetUsd`. `basis.research` (`source`: `last_benchmark` or `research_caps`, `description`, `profile`, `spendCeilingUsd`) says which, and `perArm[].agentMode` marks the arm; both are absent without a research arm |
 | `GET /api/benchmarks`, `POST /api/benchmarks` | read, run (+ `ontologies:read` for `ontology:<id>`) | List; start (201, status `queued`; 409 `BENCHMARK_RUNNING` when one is live) |

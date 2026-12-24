@@ -100,7 +100,8 @@ describe('business layer: only a user action writes it (architecture)', () => {
   it('only the write service writes the four business tables', () => {
     const writes = new RegExp(`\\.(${TABLES.join('|')})\\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\\(`);
     const writers = files.filter((f) => writes.test(f.text)).map((f) => f.path);
-    expect(writers).toEqual([SERVICE]);
+    // The rows of an ontology that is being deleted go with it (#747); ontology-deletion.spec.ts proves that this file only deletes
+    expect(writers.sort()).toEqual([SERVICE, 'ontologies/deletion/deletion-rows.ts']);
     // The one exception: the projection (BO.6) flips the bookkeeping flag
     // projection_stale, and nothing else, with this exact statement.
     const PROJECTION_FLAG = /UPDATE ontology_business_models SET projection_stale = \$\{stale\} WHERE ontology_id = \$\{ontologyId\}::uuid/g;

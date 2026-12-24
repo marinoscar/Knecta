@@ -44,7 +44,7 @@ export class OntologiesController {
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiQuery({ name: 'search', required: false, type: String })
-  @ApiQuery({ name: 'status', required: false, enum: ['creating', 'ready', 'failed'] })
+  @ApiQuery({ name: 'status', required: false, enum: ['creating', 'ready', 'failed', 'deleting'] })
   @ApiQuery({
     name: 'dataAgentEnabled',
     required: false,
@@ -105,6 +105,7 @@ export class OntologiesController {
   @ApiResponse({ status: 400, description: 'Invalid request body' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse({ status: 409, description: 'ONTOLOGY_DELETING: the ontology is being deleted' })
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateOntologyDto,
@@ -115,25 +116,45 @@ export class OntologiesController {
 
   @Delete(':id')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_DELETE] })
-  @HttpCode(HttpStatus.NO_CONTENT)
+  @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({
-    summary: 'Delete an ontology',
+    summary: 'Delete an ontology in the background',
     description:
-      'Deletes the ontology from PostgreSQL and its graph from Neo4j. Refused with 409 ONTOLOGY_BUILDING while a create, a rebuild or a retry of its build runs: wait until it ends. Requires ontologies:delete. Audited as ontology.deleted.',
+      'Takes the ontology out of use, answers at once with status "deleting" and its `deletion`, and deletes the graph, the business concepts, the chats of every user and the rest in five steps; poll GET /api/ontologies/{id} until it answers 404. It cannot be stopped or undone. A step that fails is tried again, then the deletion is "stopped" and can be continued. The semantic model stays. Requires ontologies:delete. Audited as ontology.deletion_started, and ontology.deleted when it ends.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 204, description: 'Ontology deleted' })
+  @ApiResponse({ status: 202, description: 'Deletion started; status is deleting', type: OntologyResponseDto })
   @ApiResponse({ status: 403, description: 'Missing ontologies:delete' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse({
     status: 409,
-    description: 'ONTOLOGY_BUILDING: a build of the ontology is running; nothing is deleted',
+    description: 'ONTOLOGY_BUILDING: a build of the ontology is running; nothing is deleted. ONTOLOGY_DELETING: it is being deleted already',
   })
   async delete(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser('id') userId: string,
   ) {
-    await this.service.delete(id, userId);
+    return this.service.delete(id, userId);
+  }
+
+  @Post(':id/deletion/continue')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_DELETE] })
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({
+    summary: 'Continue a deletion that stopped',
+    description:
+      'Goes on in the background at the first step that is not done, and answers at once with the ontology and its `deletion`. Anyone with ontologies:delete may continue it. Audited as ontology.deletion_continued.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({ status: 202, description: 'Deletion continued; status is deleting', type: OntologyResponseDto })
+  @ApiResponse({ status: 403, description: 'Missing ontologies:delete' })
+  @ApiResponse({ status: 404, description: 'Ontology not found, or it is not being deleted' })
+  @ApiResponse({ status: 409, description: 'DELETION_RUNNING: the deletion is running' })
+  async continueDeletion(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.service.continueDeletion(id, userId);
   }
 
   @Post(':id/rebuild')
@@ -149,7 +170,7 @@ export class OntologiesController {
   @ApiResponse({ status: 400, description: 'Linked semantic model missing, not ready or empty' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
-  @ApiResponse({ status: 409, description: 'ONTOLOGY_BUILDING: a create, a rebuild or a retry of the ontology is running' })
+  @ApiResponse({ status: 409, description: 'ONTOLOGY_BUILDING: a create, a rebuild or a retry of the ontology is running. ONTOLOGY_DELETING: it is being deleted' })
   async rebuild(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser('id') userId: string,
@@ -172,7 +193,7 @@ export class OntologiesController {
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse({
     status: 409,
-    description: 'ONTOLOGY_BUILDING: a build of the ontology is running. NOTHING_TO_RETRY: no step of the last build failed',
+    description: 'ONTOLOGY_BUILDING: a build of the ontology is running. NOTHING_TO_RETRY: no step of the last build failed. ONTOLOGY_DELETING: it is being deleted',
   })
   async retryBuild(
     @Param('id', ParseUUIDPipe) id: string,
@@ -208,7 +229,7 @@ export class OntologiesController {
   @ApiResponse({ status: 400, description: 'Value index switched off, or ontology not ready' })
   @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
-  @ApiResponse({ status: 409, description: 'A build is already running' })
+  @ApiResponse({ status: 409, description: 'A build is already running, or the ontology is being deleted (ONTOLOGY_DELETING)' })
   async refreshValueIndex(@Param('id', ParseUUIDPipe) id: string) {
     return this.valueIndexService.refresh(id);
   }

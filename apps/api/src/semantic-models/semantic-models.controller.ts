@@ -290,10 +290,15 @@ export class SemanticModelsController {
   @Delete(':id')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_DELETE] })
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Delete a semantic model' })
+  @ApiOperation({ summary: 'Delete a semantic model that no ontology uses' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 204, description: 'Model deleted' })
   @ApiResponse({ status: 404, description: 'Model not found' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'SEMANTIC_MODEL_IN_USE: nothing is deleted. `details.ontologies` lists the ontologies on the model, of any status (`id`, `name`)',
+  })
   async delete(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser('id') userId: string,

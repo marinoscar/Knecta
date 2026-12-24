@@ -9,6 +9,10 @@ function makePrisma() {
   const rows = new Map<string, any>();
   let seq = 0;
   const prisma: any = {
+    $transaction: jest.fn(async (work: any) =>
+      // The row lock of a write reads the status of the ontology
+      typeof work === 'function' ? work({ ...prisma, $queryRaw: jest.fn(async () => [{ status: 'ready' }]) }) : [],
+    ),
     _rows: rows,
     ontology: {
       findUnique: jest.fn().mockResolvedValue({

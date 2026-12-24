@@ -15,7 +15,6 @@ import {
   createMockOntology,
   createMockDataAgentPreference,
 } from './fixtures/test-data.factory';
-import { NeoOntologyService } from '../src/ontologies/neo-ontology.service';
 import { DataAgentService } from '../src/data-agent/data-agent.service';
 
 describe('Ontology Preference Cascade (Integration)', () => {
@@ -40,14 +39,14 @@ describe('Ontology Preference Cascade (Integration)', () => {
   // NOTE: The actual CASCADE DELETE is enforced at the PostgreSQL level via the
   // Prisma schema FK constraint (onDelete: Cascade on dataAgentPreference.ontologyId).
   // Since tests use a mocked Prisma client (no real DB), we verify:
-  //   1. The ontology DELETE endpoint functions correctly
+  //   1. The ontology DELETE endpoint claims the deletion (202; it runs in the background)
   //   2. The service layer correctly scopes preferences to an ontologyId
   //   3. getEffectivePreferences only returns prefs for the right ontology
   //   4. getPreferences with scope=ontology correctly isolates per-ontology prefs
   // ==========================================================================
 
   describe('DELETE /api/ontologies/:id — preference isolation', () => {
-    it('should delete the ontology successfully', async () => {
+    it('should answer 202, claim the deletion and leave the row to the background steps', async () => {
       const contributor = await createMockContributorUser(context);
       const ontologyId = randomUUID();
 
@@ -56,26 +55,33 @@ describe('Ontology Preference Cascade (Integration)', () => {
         name: 'To Delete',
         semanticModelId: randomUUID(),
         createdByUserId: contributor.id,
+        status: 'ready',
       });
+      // First the claim reads the ontology, then the answer shows it claimed
+      context.prismaMock.ontology.findUnique.mockResolvedValueOnce(mockOntology).mockResolvedValue({
+        ...mockOntology,
+        status: 'deleting',
+        deletion: { status: 'running', steps: [], errorCode: null, startedAt: new Date(), stoppedAt: null, startedByUser: null },
+      } as any);
+      // The background run loses its claim at its first proof and ends there
+      context.prismaMock.ontologyDeletion.updateMany.mockResolvedValue({ count: 0 });
 
-      context.prismaMock.ontology.findUnique.mockResolvedValue(mockOntology);
-      context.prismaMock.ontology.delete.mockResolvedValue(mockOntology);
-      context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
-
-      const mockNeoOntologyService =
-        context.module.get(NeoOntologyService) as any;
-      if (mockNeoOntologyService && mockNeoOntologyService.deleteGraph) {
-        mockNeoOntologyService.deleteGraph.mockResolvedValue(undefined);
-      }
-
-      await request(context.app.getHttpServer())
+      const response = await request(context.app.getHttpServer())
         .delete(`/api/ontologies/${ontologyId}`)
         .set(authHeader(contributor.accessToken))
-        .expect(204);
+        .expect(202);
+      await new Promise((resolve) => setImmediate(resolve));
 
-      expect(context.prismaMock.ontology.delete).toHaveBeenCalledWith({
-        where: { id: ontologyId },
+      expect(response.body.data).toMatchObject({ id: ontologyId, status: 'deleting', deletion: { status: 'running' } });
+      expect(context.prismaMock.ontologyDeletion.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ ontologyId, status: 'running', startedByUserId: contributor.id }),
       });
+      const { claimToken } = context.prismaMock.ontologyDeletion.create.mock.calls[0][0].data;
+      expect(context.prismaMock.ontologyDeletion.updateMany).toHaveBeenCalledTimes(1);
+      expect(context.prismaMock.ontologyDeletion.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { ontologyId, status: 'running', claimToken } }),
+      );
+      expect(context.prismaMock.ontology.delete).not.toHaveBeenCalled();
     });
 
     it('should not affect global preferences when an ontology is deleted', async () => {

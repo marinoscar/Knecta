@@ -394,6 +394,23 @@ A rebuild shows only the card until it ends. A retry of steps 2 to 5 keeps the t
 <tr><td align="center"><b>Search skipped, dark</b><br><img src="ux/screenshots/web-ontology-build-no-search-desktop-dark.png" width="420" alt="Ready without search by meaning, dark"></td><td align="center"><b>Search skipped, phone, dark</b><br><img src="ux/screenshots/web-ontology-build-no-search-phone-dark.png" width="200" alt="Ready without search by meaning on a phone, dark"></td></tr>
 </table>
 
+### 4.19 While it is deleted
+
+**Built (#744).** Deleting asks first, from the list and the ontology page. The dialog names what goes for good with real counts (chats of everyone, business concepts, verified queries, data graph, check-ups), says the semantic model, its connections and the warehouse data are not touched, and asks for the ontology's name. **Switch off instead** is offered when the ontology is on and the person may change it. When the counts cannot be loaded it names the same things without numbers. The deletion runs in the background, in five steps: Take it out of use, Delete the data graph, Delete the business glossary, Delete chats, Delete what is left. It cannot be stopped or undone.
+
+| State | The list | The ontology page |
+|---|---|---|
+| **Deleting** | A highlighted row: Deleting chip, percentage, bar, "Step 3 of 5 · Delete the business glossary"; Delete is blocked | No tabs: who started it and when, and the progress card with the five steps and their counts. A person can leave |
+| **Deletion stopped** | Deletion stopped chip, percentage, "Stopped at step 2 of 5 · ..." | The card with the reason in plain words, **Continue deleting** (`ontologies:delete`; others are told to ask) and **Back to Ontologies** |
+| **Done** | The row is gone; a message says it was deleted and the semantic model is still there | The page returns to the list, with the same message |
+
+No remaining time is shown. A semantic model that has ontologies is not deleted: the message lists them as links.
+
+<table>
+<tr><td align="center"><b>Confirmation, dark</b><br><img src="ux/screenshots/web-ontology-delete-confirm-desktop-dark.png" width="420" alt="Confirmation of an ontology deletion, dark"></td><td align="center"><b>Deleting, dark</b><br><img src="ux/screenshots/web-ontology-delete-running-desktop-dark.png" width="420" alt="Progress of a deletion, dark"></td></tr>
+<tr><td align="center"><b>List while deleting, dark</b><br><img src="ux/screenshots/web-ontologies-deleting-desktop-dark.png" width="420" alt="The list during a deletion, dark"></td><td align="center"><b>Stopped, dark</b><br><img src="ux/screenshots/web-ontology-delete-stopped-desktop-dark.png" width="420" alt="A stopped deletion, dark"></td></tr>
+</table>
+
 ## 5. Vocabulary
 
 | Term | Meaning | In Apache Ossie |

@@ -23,6 +23,7 @@ import { SuiteLayerCards } from '../../components/benchmarks/suite/SuiteLayerCar
 import { SuiteQuestionsDialog } from '../../components/benchmarks/suite/SuiteQuestionsDialog';
 import { SuiteFailurePanel, SuiteInstallPanel, SuiteOperationProgress } from '../../components/benchmarks/suite/SuiteStatusPanels';
 import { buildDoneText, buildStartError, cardTitle, disabledQueriesText, rebuildReport, uncheckedQueriesText } from '../../components/ontologies/build/buildText';
+import { isOntologyDeleting } from '../../components/ontologies/deletion/deletionText';
 import { suiteStateChip } from '../../components/benchmarks/format';
 import { useSaveFeedback } from '../../components/settings/useSaveFeedback';
 import { useBenchmarkSuite } from '../../hooks/useBenchmarkSuite';
@@ -75,6 +76,8 @@ export default function BenchmarkSuitePage() {
   const [starting, setStarting] = useState(false);
   const [startingRebuild, setStartingRebuild] = useState(false);
   const rebuilding = startingRebuild || ontologyBuilding;
+  /** Being deleted from the Ontologies page (#751): nothing on the suite can use it. */
+  const ontologyDeleting = ontology !== null && isOntologyDeleting(ontology);
   const [toggling, setToggling] = useState(false);
   const [questionsOpen, setQuestionsOpen] = useState(false);
 
@@ -94,7 +97,9 @@ export default function BenchmarkSuitePage() {
       ? 'A benchmark on this suite is queued or running. Wait for it or cancel it first.'
       : ontologyBuilding
         ? 'The ontology is being built. Wait until the build ends.'
-        : null;
+        : ontologyDeleting
+          ? 'The ontology is being deleted.'
+          : null;
 
   const run = async (op: () => Promise<unknown>, started: string, failed: string) => {
     setStarting(true);
@@ -165,7 +170,7 @@ export default function BenchmarkSuitePage() {
   useEffect(() => {
     const ended = wasBuilding.current && !ontologyBuilding && !busy;
     wasBuilding.current = ontologyBuilding;
-    if (!ended || !ontology) return;
+    if (!ended || !ontology || isOntologyDeleting(ontology)) return;
     const { build } = ontology;
     if (ontology.status !== 'ready' || build?.status === 'partial') {
       fail(new Error(build ? `${cardTitle(build)}. Open the ontology to see why and try again.` : (ontology.errorMessage ?? '')), 'Failed to rebuild the ontology');
@@ -193,7 +198,7 @@ export default function BenchmarkSuitePage() {
   };
 
   // ─── Header ────────────────────────────────────────────────────────────────
-  const runBlocked = !installed || busy || rebuilding || outOfDate !== null;
+  const runBlocked = !installed || busy || rebuilding || ontologyDeleting || outOfDate !== null;
   const primary: PageAction = {
     key: 'run',
     label: 'Run benchmark',
@@ -231,7 +236,7 @@ export default function BenchmarkSuitePage() {
             Restore factory settings and Reload data are unavailable: {operationBlocked}
           </Typography>
         )}
-        {detail && installed && outOfDate && !rebuilding && canRun && (
+        {detail && installed && outOfDate && !rebuilding && !ontologyDeleting && canRun && (
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
             Rebuild the ontology before you run a benchmark.
           </Typography>

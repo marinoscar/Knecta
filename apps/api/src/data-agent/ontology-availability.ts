@@ -29,8 +29,10 @@ export class OntologyNotAvailableException extends ConflictException {
 
 /** True when the Data Agent may use the ontology under these options */
 export function isOntologyAvailableForAgent(
-  ontology: { dataAgentEnabled: boolean },
+  ontology: { dataAgentEnabled: boolean; status?: string },
   options: OntologyAvailabilityOptions = {},
 ): boolean {
+  // Being deleted (#747): its chats and its graph are going, for every caller
+  if (ontology.status === 'deleting') return false;
   return ontology.dataAgentEnabled !== false || options.allowDisabled === true;
 }

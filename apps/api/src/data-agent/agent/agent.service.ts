@@ -1,4 +1,5 @@
 import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { CHAT_DELETED, ChatDeletedError } from '../chat-deleted';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService, LlmModelConfig } from '../../llm/llm.service';
 import { NeoOntologyService } from '../../ontologies/neo-ontology.service';
@@ -784,6 +785,7 @@ export class DataAgentAgentService {
       }
 
     } catch (error) {
+      if (this.endOnDeletedChat(error, messageId, onEvent)) return;
       // A model call timed out after its retries (DA5.1)
       const timedOut = tracer.timeoutFailure();
       if (timedOut) {
@@ -1056,6 +1058,7 @@ export class DataAgentAgentService {
       await this.dataAgentService.updateAssistantMessage(messageId, content, metadata, 'complete');
       onEvent({ type: 'message_complete', content, metadata });
     } catch (error) {
+      if (this.endOnDeletedChat(error, messageId, onEvent)) return;
       const timedOut = tracer.timeoutFailure();
       if (timedOut) {
         await this.failOnTimeout(messageId, onEvent, timedOut, tracer, startedAt, withFailure, undefined, { mode: 'deep_research' });
@@ -1074,6 +1077,14 @@ export class DataAgentAgentService {
     } finally {
       this.researchRuns.unregister(messageId);
     }
+  }
+
+  /** The chat was deleted while the answer ran (#747): tells the browser, writes nothing. False for any other error. */
+  private endOnDeletedChat(error: unknown, messageId: string, onEvent: (event: AgentStreamEvent) => void): boolean {
+    if (!(error instanceof ChatDeletedError)) return false;
+    this.logger.log(`Answer ${messageId} ended: its chat was deleted`);
+    onEvent({ type: 'message_error', message: error.message, code: CHAT_DELETED });
+    return true;
   }
 
   /**

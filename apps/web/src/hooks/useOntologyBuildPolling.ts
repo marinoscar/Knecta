@@ -6,6 +6,9 @@ import { useEffect, useRef } from 'react';
 /** How often a screen that shows a `creating` ontology asks the API again. */
 export const ONTOLOGY_BUILD_POLL_MS = 3000;
 
+/** The same while all it shows is a deletion that stopped: another person may continue it. */
+export const STOPPED_DELETION_POLL_MS = 15_000;
+
 /**
  * Calls `refresh` every `intervalMs` while `active` is true, and stops when it
  * turns false or the component unmounts. The next call is scheduled only after

@@ -56,6 +56,14 @@ export async function* batchesOf<T>(
   if (batch.length > 0) yield batch;
 }
 
+/** What a caller does around the batches of a deletion. */
+export interface BatchHooks {
+  /** Awaited before every batch; what it throws ends the deletion. */
+  beforeBatch?: () => Promise<void>;
+  /** The nodes the last batch deleted, after it committed. */
+  onProgress?: (deleted: number) => void;
+}
+
 /**
  * Run a deletion statement, one transaction per batch, until it deletes less
  * than a full batch. The statement takes `$ontologyId` and `$limit` and returns
@@ -65,14 +73,17 @@ export async function deleteInBatches(
   neoGraph: Pick<NeoGraphService, 'writeTransaction'>,
   cypher: string,
   ontologyId: string,
+  hooks: BatchHooks = {},
 ): Promise<number> {
   let total = 0;
   for (;;) {
+    await hooks.beforeBatch?.();
     const deleted = await neoGraph.writeTransaction(async (tx) => {
       const result = await tx.run(cypher, { ontologyId, limit: neo4j.int(NEO_BATCH_ROWS) });
       return toCount(result?.records?.[0]?.get('deleted'));
     });
     total += deleted || 0;
+    if (deleted > 0) hooks.onProgress?.(deleted);
     // Only a full batch is a reason to go on: an answer without a count ends the loop
     if (!(deleted >= NEO_BATCH_ROWS)) return total;
   }

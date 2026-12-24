@@ -32,11 +32,12 @@ import { useSemanticModels } from '../hooks/useSemanticModels';
 import { usePermissions } from '../hooks/usePermissions';
 import { listAllRuns, deleteSemanticModelRun, getSemanticModelRun } from '../services/api';
 import { ModelConnectionNames, ModelDatabaseNames } from '../components/semantic-models/ModelSourcesLine';
+import { SemanticModelInUseDialog, deleteModelBody, semanticModelInUseOntologies } from '../components/semantic-models/SemanticModelInUseDialog';
 import { severalSources } from '../components/semantic-models/modelSources';
 import { needsNames, runSourcesText, sourcesOfRun, tablesOfRun } from '../components/semantic-models/runs/runSources';
 import { useConnectionNames } from '../components/semantic-models/runs/useConnectionNames';
 import { isRunLive, retryRunState } from '../services/semanticModelRuns';
-import type { SemanticModel, SemanticModelStatus, SemanticModelRun } from '../types';
+import type { SemanticModel, SemanticModelInUseDetails, SemanticModelStatus, SemanticModelRun } from '../types';
 import {
   EmptyState,
   ErrorBanner,
@@ -75,6 +76,8 @@ export default function SemanticModelsPage() {
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('');
+  // The ontologies that keep it from being deleted (#746). Kept after closing, so the text does not blank mid-transition.
+  const [inUse, setInUse] = useState<{ open: boolean; name: string } & SemanticModelInUseDetails>({ open: false, name: '', ontologies: [] });
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
@@ -197,7 +200,7 @@ export default function SemanticModelsPage() {
   const handleDelete = async (model: SemanticModel) => {
     const ok = await confirm({
       title: 'Delete this semantic model?',
-      body: `“${model.name}” will be deleted. This cannot be undone.`,
+      body: deleteModelBody(model.name),
       confirmLabel: 'Delete',
       destructive: true,
     });
@@ -206,6 +209,8 @@ export default function SemanticModelsPage() {
       await deleteModel(model.id);
       setSnackbar({ open: true, message: 'Semantic model deleted successfully', severity: 'success' });
     } catch (err) {
+      const ontologies = semanticModelInUseOntologies(err);
+      if (ontologies) return setInUse({ open: true, name: model.name, ontologies });
       setSnackbar({
         open: true,
         message: err instanceof Error ? err.message : 'Failed to delete semantic model',
@@ -601,6 +606,14 @@ export default function SemanticModelsPage() {
           )}
         </Box>
       )}
+
+      <SemanticModelInUseDialog
+        open={inUse.open}
+        modelName={inUse.name}
+        ontologies={inUse.ontologies}
+        canOpenOntologies={hasPermission('ontologies:read')}
+        onClose={() => setInUse((s) => ({ ...s, open: false }))}
+      />
 
       <Snackbar
         open={snackbar.open}

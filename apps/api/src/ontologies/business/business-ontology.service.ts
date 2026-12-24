@@ -43,6 +43,7 @@ import {
   type BusinessLayer,
   type ConceptDetail,
 } from './business-ontology-read.service';
+import { assertNotDeleting, lockUnlessDeleting } from '../deletion/deletion-guard';
 import { BusinessProjectionService } from './business-projection.service';
 import {
   MAX_DOMAIN_ASSIGN_CONCEPTS,
@@ -814,6 +815,7 @@ export class BusinessOntologyService {
     for (let attempt = 0; ; attempt++) {
       try {
         return await this.prisma.$transaction(async (tx) => {
+          assertNotDeleting((await tx.ontology.findUnique({ where: { id: ontologyId }, select: { status: true } })) ?? {});
           const layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: options.semanticModel === undefined, client: tx });
           const semanticModel = options.semanticModel ?? layer.ontology.semanticModel ?? undefined;
           const layerVersion = layer.model?.version ?? 0;
@@ -848,6 +850,8 @@ export class BusinessOntologyService {
           );
           await yieldToEventLoop();
           const nextVersion = await this.apply(tx, ontologyId, layer, m, diff, options);
+          // Last, so a long write does not hold up a build or a deletion: it commits before the deletion claims the ontology, or not at all
+          await lockUnlessDeleting(tx, ontologyId);
           return { dryRun: false, diff, problems: annotated, valid, layerVersion: nextVersion };
         }, TX_OPTIONS);
       } catch (error) {

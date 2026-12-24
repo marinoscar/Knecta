@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   BUILD_STEP_KEYS,
+  DELETION_STEP_KEYS,
   TARGETS,
   formatReport,
   generateModel,
@@ -27,6 +28,17 @@ const build = (over = {}) => ({
   counts: { concepts: 5 },
   ...over,
 });
+const deleted = (over = {}) => ({
+  ...measures,
+  previews: [{ label: 'preview, first', chats: 0, graphCounted: true, ...measures }],
+  answer: { ...measures, ms: 40 },
+  steps: DELETION_STEP_KEYS.map((key) => ({ key, state: 'done', done: 5, total: 5, ...measures })),
+  polls: { count: 9, slowestMs: 20 },
+  rowsBefore: 50,
+  leftRows: 0,
+  leftNodes: 0,
+  ...over,
+});
 const result = (over = {}) => ({
   tables: 65,
   fields: 20,
@@ -42,13 +54,14 @@ const result = (over = {}) => ({
 });
 
 test('parseArgs needs --tables and keeps the confirmation off by default', () => {
-  assert.deepEqual(parseArgs(['--tables', '65']), { tables: 65, fields: 20, embeddingDelayMs: 0, extraChecks: false, confirmed: false, help: false });
-  const all = parseArgs(['--tables', '500', '--fields', '10', '--embedding-delay-ms', '50', '--extra-checks', '--yes-throwaway-database']);
-  assert.deepEqual(all, { tables: 500, fields: 10, embeddingDelayMs: 50, extraChecks: true, confirmed: true, help: false });
+  assert.deepEqual(parseArgs(['--tables', '65']), { tables: 65, fields: 20, embeddingDelayMs: 0, extraChecks: false, chats: 0, confirmed: false, help: false });
+  const all = parseArgs(['--tables', '500', '--fields', '10', '--embedding-delay-ms', '50', '--extra-checks', '--chats', '100', '--yes-throwaway-database']);
+  assert.deepEqual(all, { tables: 500, fields: 10, embeddingDelayMs: 50, extraChecks: true, chats: 100, confirmed: true, help: false });
   assert.throws(() => parseArgs([]), /--tables is required/);
   assert.throws(() => parseArgs(['--tables', 'many']), /whole number/);
   assert.throws(() => parseArgs(['--tables']), /whole number/);
   assert.throws(() => parseArgs(['--tables', '5', '--fields', '1']), /at least 2/);
+  assert.throws(() => parseArgs(['--tables', '5', '--chats', '10']), /needs --extra-checks/);
   assert.throws(() => parseArgs(['--tables', '5', '--force']), /Unknown option/);
   assert.equal(parseArgs(['--help']).help, true);
 });
@@ -118,12 +131,33 @@ test('judge wants every extra check when asked, and judges them', () => {
     extraChecks: true,
     builds: [build(), build({ name: 'rebuild', seedTransactionMs: null })],
     reads: [{ label: 'summary', slice: true, bytes: 100, ...measures }],
-    deleted: { leftRows: 0, leftNodes: 0, ...measures },
+    deleted: deleted(),
   });
   assert.deepEqual(judge(full), []);
   full.reads[0].bytes = TARGETS.maxSliceBytes;
   full.deleted.leftNodes = 3;
   assert.equal(judge(full).length, 2);
+});
+
+test('judge misses on each target of the deletion', () => {
+  const miss = (over, pattern, chats) => {
+    const misses = judge(result({ deleted: deleted(over), chats: chats && { chats } }));
+    assert.equal(misses.length, 1, JSON.stringify(misses));
+    assert.match(misses[0], pattern);
+  };
+  assert.deepEqual(judge(result({ deleted: deleted() })), []);
+  miss({ answer: { ...measures, ms: TARGETS.maxDeleteAnswerMs } }, /answered after 2000 ms/);
+  miss({ answer: null }, /answer was not measured/);
+  miss({ error: 'graph_unavailable' }, /failed \(graph_unavailable\)/);
+  miss({ steps: deleted().steps.slice(0, 4) }, /step delete_rest is missing/);
+  miss({ leftRows: 2 }, /left 2 rows and 0 graph nodes/);
+  miss({ leftNodes: null }, /not counted/);
+  miss({ rowsBefore: 0 }, /no row was counted/);
+  miss({ blockMs: TARGETS.maxLoopBlockMs }, /blocked 1000 ms/);
+  miss({}, /counted 0 chats of 7/, 7);
+  const { text } = formatReport(result({ deleted: deleted(), chats: { chats: 0, messages: 0 } }));
+  assert.match(text, /answer \(202\)/);
+  assert.match(text, /delete_chats/);
 });
 
 test('withHeapLimit replaces any other heap limit', () => {

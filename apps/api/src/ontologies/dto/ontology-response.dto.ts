@@ -11,6 +11,16 @@ import {
   type BuildStepKey,
   type BuildStepState,
 } from '../build/build-steps';
+import { DELETION_ERROR_CODES, type DeletionErrorCode } from '../deletion/deletion-error-code';
+import {
+  DELETION_STATUSES,
+  DELETION_STEP_KEYS,
+  DELETION_STEP_STATES,
+  type DeletionStatus,
+  type DeletionStepKey,
+  type DeletionStepState,
+  type DeletionView,
+} from '../deletion/deletion-steps';
 
 /** One step of a build: keys, codes and counts only. */
 export class OntologyBuildStepDto {
@@ -108,6 +118,62 @@ export class OntologyBuildDto {
   report!: OntologyBuildReportDto | null;
 }
 
+/** One step of a deletion: keys, codes and counts only. */
+export class OntologyDeletionStepDto {
+  @ApiProperty({ enum: DELETION_STEP_KEYS, example: 'delete_graph' })
+  key!: DeletionStepKey;
+
+  @ApiProperty({ enum: DELETION_STEP_STATES, example: 'running' })
+  state!: DeletionStepState;
+
+  @ApiProperty({ example: 6400, description: 'Items deleted: graph nodes, rows or chats' })
+  done!: number;
+
+  @ApiProperty({ type: Number, nullable: true, example: 10500, description: 'Items to delete; null before they are counted, and for take_out_of_use' })
+  total!: number | null;
+
+  @ApiProperty({ enum: DELETION_ERROR_CODES, nullable: true, example: null })
+  errorCode!: DeletionErrorCode | null;
+}
+
+class OntologyDeletionStartedByDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ type: String, nullable: true })
+  displayName!: string | null;
+}
+
+/** The deletion of an ontology in status "deleting" (#747). */
+export class OntologyDeletionDto implements DeletionView {
+  @ApiProperty({ enum: DELETION_STATUSES, description: 'stopped: a step failed; POST /ontologies/{id}/deletion/continue goes on' })
+  status!: DeletionStatus;
+
+  @ApiProperty({ example: 42, description: 'Whole number from 0 to 99 that never goes down; when the deletion ends the ontology answers 404' })
+  percent!: number;
+
+  @ApiProperty({ example: 2, description: '1-based: the step that runs or failed' })
+  stepIndex!: number;
+
+  @ApiProperty({ example: 5 })
+  stepCount!: number;
+
+  @ApiProperty({ type: [OntologyDeletionStepDto] })
+  steps!: OntologyDeletionStepDto[];
+
+  @ApiProperty({ enum: DELETION_ERROR_CODES, nullable: true, description: 'Why it stopped' })
+  errorCode!: DeletionErrorCode | null;
+
+  @ApiProperty({ format: 'date-time' })
+  startedAt!: Date;
+
+  @ApiProperty({ type: OntologyDeletionStartedByDto, nullable: true })
+  startedBy!: OntologyDeletionStartedByDto | null;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  stoppedAt!: Date | null;
+}
+
 class OntologySemanticModelDto {
   @ApiProperty()
   name!: string;
@@ -133,7 +199,7 @@ export class OntologyResponseDto {
   @ApiProperty({ type: OntologySemanticModelDto, nullable: true })
   semanticModel!: OntologySemanticModelDto | null;
 
-  @ApiProperty({ enum: ['creating', 'ready', 'failed'] })
+  @ApiProperty({ enum: ['creating', 'ready', 'failed', 'deleting'] })
   status!: string;
 
   @ApiProperty()
@@ -157,6 +223,9 @@ export class OntologyResponseDto {
     description: 'Progress and outcome of the latest build; null for an ontology built before builds were recorded',
   })
   build!: OntologyBuildDto | null;
+
+  @ApiProperty({ type: OntologyDeletionDto, nullable: true, description: 'Progress of the deletion; null unless the status is "deleting"' })
+  deletion!: OntologyDeletionDto | null;
 
   @ApiProperty({ type: String, format: 'uuid', nullable: true })
   createdByUserId!: string | null;

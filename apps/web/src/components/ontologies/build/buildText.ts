@@ -1,5 +1,6 @@
 // Every word about an ontology build (#695): step titles and descriptions, the
 // titles of the outcomes, and one sentence with a next action per error code.
+import { ONTOLOGY_DELETING, hasErrorCode } from '../../../services/errorCodes';
 import type { Ontology, OntologyBuild, OntologyBuildStep, OntologyBuildStepKey } from '../../../types';
 
 const STEP_TITLE: Record<OntologyBuildStepKey, string> = {
@@ -97,7 +98,8 @@ export const isBuildRunning = (build: OntologyBuild | null | undefined): build i
 
 /** Something is being built: the screen asks the API again until this is false. */
 export function isOntologyBuilding(ontology: Pick<Ontology, 'status' | 'build'>): boolean {
-  return ontology.status === 'creating' || isBuildRunning(ontology.build);
+  // Once it is being deleted its last build says nothing any more.
+  return ontology.status !== 'deleting' && (ontology.status === 'creating' || isBuildRunning(ontology.build));
 }
 
 const RUNNING_STATUS: Record<OntologyBuild['kind'], string> = { create: 'creating', rebuild: 'rebuilding', retry: 'retrying' };
@@ -242,6 +244,7 @@ export function conceptGapsText(names: string[]): string {
 export function buildStartError(err: unknown): { message: string; conflict: boolean } {
   const { code, status } = (err ?? {}) as { code?: unknown; status?: unknown };
   if (code === 'NOTHING_TO_RETRY') return { message: 'Nothing is left to retry: no step of the last build failed.', conflict: true };
+  if (hasErrorCode(err, ONTOLOGY_DELETING)) return { message: 'This ontology is being deleted.', conflict: true };
   if (code === 'ONTOLOGY_BUILDING' || status === 409) return { message: 'A build of this ontology is already running.', conflict: true };
   return { message: err instanceof Error && err.message ? err.message : 'The build could not be started', conflict: false };
 }

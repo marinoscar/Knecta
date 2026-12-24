@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, Suspense, lazy } from 'react';
+import { useState, useCallback, useEffect, useRef, Suspense, lazy } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Badge,
@@ -15,7 +15,8 @@ import {
   useTheme,
 } from '@mui/material';
 import { AccountTree as AccountTreeIcon, Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, UploadFileOutlined as ImportIcon } from '@mui/icons-material';
-import { getOntology, exportOntologyRdf, deleteOntology, rebuildOntology, retryOntologyBuild } from '../services/api';
+import { getOntology, continueOntologyDeletion, exportOntologyRdf, rebuildOntology, retryOntologyBuild } from '../services/api';
+import { hasErrorCode, hasErrorStatus } from '../services/errorCodes';
 import type { Ontology } from '../types';
 import { VerifiedQueriesPanel } from '../components/ontologies/VerifiedQueriesPanel';
 import { AnswerFeedbackReviewPanel } from '../components/ontologies/AnswerFeedbackReviewPanel';
@@ -24,8 +25,11 @@ import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/on
 import { OntologyBuildCard } from '../components/ontologies/build/OntologyBuildCard';
 import { BuildReportAlert } from '../components/ontologies/build/BuildReportAlert';
 import { NO_GRAPH, buildStartError, deleteBlockedReason, isBuildRunning, isOntologyBuilding, ontologyDisplayStatus, rebuildLabel, retryStepNumber, skippedSearchText } from '../components/ontologies/build/buildText';
+import { OntologyDeletionCard } from '../components/ontologies/deletion/OntologyDeletionCard';
+import { deletionDisplayStatus, isDeletionRunning, isDeletionStopped, isOntologyDeleting, startedText } from '../components/ontologies/deletion/deletionText';
+import { useDeleteOntology } from '../hooks/useDeleteOntology';
 import { usePermissions } from '../hooks/usePermissions';
-import { useOntologyBuildPolling } from '../hooks/useOntologyBuildPolling';
+import { ONTOLOGY_BUILD_POLL_MS, STOPPED_DELETION_POLL_MS, useOntologyBuildPolling } from '../hooks/useOntologyBuildPolling';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
 import { ImportBusinessDialog } from '../components/ontologies/business/ImportBusinessDialog';
 import { DoctorPanel } from '../components/ontologies/doctor/DoctorPanel';
@@ -76,7 +80,6 @@ export default function OntologyDetailPage() {
   const [startingBuild, setStartingBuild] = useState<'rebuild' | 'retry' | null>(null);
   const rebuilding = startingBuild !== null;
   const [exporting, setExporting] = useState(false);
-  const [deleting, setDeleting] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const sectionParam = searchParams.get('section') as Section | null;
   // The Review tab (DA4.18) is for users with ontologies:write only, the Doctor tab (OD.8) needs ontologies:read.
@@ -103,50 +106,93 @@ export default function OntologyDetailPage() {
   const connections = useDatasetConnections(ontology);
 
   // Read with the page, not with the tab: the tab's badge shows the breaking findings.
-  const doctor = useOntologyDoctor(id, canRead && !!ontology && ontology.status !== 'creating');
+  const doctor = useOntologyDoctor(id, canRead && !!ontology && ontology.status !== 'creating' && ontology.status !== 'deleting');
   const breaking = doctor.overview?.latest?.counts.breaking ?? 0;
+
+  /** Raised by every read and every change, so an answer that began before a newer one never undoes it. */
+  const readSeq = useRef(0);
+  /** The ontology the page has shown as `deleting`: a 404 on it is the end of the deletion (#751). */
+  const seenDeleting = useRef<{ id: string; name: string } | null>(null);
+  /** Put what the API returned after a change in place. */
+  const applyChange = (next: Ontology) => {
+    readSeq.current += 1;
+    setOntology((prev) => (prev && prev.id === next.id ? next : prev));
+  };
+  const deletingNow = ontology !== null && isOntologyDeleting(ontology);
+  useEffect(() => {
+    if (ontology && deletingNow) seenDeleting.current = { id: ontology.id, name: ontology.name };
+  }, [ontology, deletingNow]);
+  /** The ontology is gone after the page showed its deletion: back to the list, which says so. Once only. */
+  const leaveIfDeleted = useCallback(
+    (err: unknown): boolean => {
+      const seen = seenDeleting.current;
+      if (!seen || seen.id !== id || !hasErrorStatus(err, 404)) return false;
+      seenDeleting.current = null;
+      navigate('/ontologies', { replace: true, state: { deletedOntology: seen.name } });
+      return true;
+    },
+    [id, navigate],
+  );
 
   // Fetch ontology details
   useEffect(() => {
     if (!id) return;
 
     const fetchOntology = async () => {
+      const seq = ++readSeq.current;
       setLoading(true);
       setError(null);
       try {
         const result = await getOntology(id);
+        if (seq !== readSeq.current) return;
         setOntology(result);
       } catch (err) {
+        if (seq !== readSeq.current || leaveIfDeleted(err)) return;
         setError(err instanceof Error ? err.message : 'Failed to load ontology');
-      } finally {
-        setLoading(false);
       }
+      setLoading(false);
     };
 
-    fetchOntology();
+    void fetchOntology();
+    // `leaveIfDeleted` changes only with `id`; a new `navigate` must not load the page again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   const refresh = async () => {
     if (!id) return;
+    const seq = ++readSeq.current;
     try {
       const result = await getOntology(id);
+      if (seq !== readSeq.current) return;
+      // Someone else continued the deletion: the focused button of the card goes, so the card takes the focus.
+      if (ontology && isDeletionStopped(ontology) && isDeletionRunning(result) && buildCardRef.current?.contains(document.activeElement)) {
+        setBuildsStarted((n) => n + 1);
+      }
       // Ignore an answer for an ontology the page has since left.
       setOntology((prev) => (prev && prev.id === result.id ? result : prev));
-    } catch {
-      // Keep the last state; the next poll or reload asks again.
+    } catch (err) {
+      // Any other failure keeps the last state; the next poll or reload asks again.
+      leaveIfDeleted(err);
     }
   };
 
   // The ontology is built in the background (#535): while it is `creating`, or
   // a build of it runs (#695), ask again silently. Once it is `ready` the graph
   // panel loads its data; a failed or partial build keeps its card. A failed
-  // refresh is ignored and tried again.
-  useOntologyBuildPolling(Boolean(id) && !!ontology && isOntologyBuilding(ontology), refresh);
+  // refresh is ignored and tried again. A deletion that runs is followed the
+  // same way (#751), until the API no longer has the ontology; one that stopped
+  // slowly, because someone else may continue it.
+  const somethingRuns = !!ontology && (isOntologyBuilding(ontology) || isDeletionRunning(ontology));
+  useOntologyBuildPolling(
+    Boolean(id) && !!ontology && (somethingRuns || isDeletionStopped(ontology)),
+    refresh,
+    somethingRuns ? ONTOLOGY_BUILD_POLL_MS : STOPPED_DELETION_POLL_MS,
+  );
 
   // A build ended behind the open tabs (seen running, or found with a new end
   // time): what they show is out of date. Not `updatedAt`: the Data Agent
   // switch changes it too, and the graph would lose its centre and selection.
-  const shownId = ontology && ontology.status !== 'creating' ? ontology.id : null;
+  const shownId = ontology && ontology.status !== 'creating' && !deletingNow ? ontology.id : null;
   const buildingBehindTabs = isBuildRunning(ontology?.build);
   const buildEndedAt = ontology?.build?.finishedAt ?? null;
   /** The build the tabs show; `endedAt` is undefined while a newer one runs. */
@@ -205,7 +251,7 @@ export default function OntologyDetailPage() {
     setStartingBuild(kind);
     try {
       const result = await (kind === 'retry' ? retryOntologyBuild : rebuildOntology)(ontology.id);
-      setOntology((prev) => (prev && prev.id === result.id ? result : prev));
+      applyChange(result);
       setBuildsStarted((n) => n + 1);
     } catch (err) {
       const { message, conflict } = buildStartError(err);
@@ -247,28 +293,43 @@ export default function OntologyDetailPage() {
     }
   };
 
-  const handleDelete = async () => {
-    if (!ontology) return;
-    const ok = await confirm({
-      title: 'Delete ontology?',
-      body: `Are you sure you want to delete the ontology "${ontology.name}"? This action cannot be undone.`,
-      confirmLabel: 'Delete',
-      destructive: true,
-    });
-    if (!ok) return;
-    setDeleting(true);
+  /** A deletion started or continued here: its card takes the page and the focus. */
+  const followDeletion = (next: Ontology) => {
+    applyChange(next);
+    setBuildsStarted((n) => n + 1);
+  };
+  const { askToDelete, starting: deleting } = useDeleteOntology({
+    canWrite,
+    onStarted: followDeletion,
+    onSwitchedOff: (updated) => {
+      readSeq.current += 1;
+      setOntology((prev) => (prev ? { ...prev, ...updated } : updated));
+      setSnackbar({ open: true, message: `“${updated.name}” is off for the Data Agent. Nothing was deleted.`, severity: 'success' });
+    },
+    onError: (message, outOfDate) => {
+      setSnackbar({ open: true, message, severity: 'error' });
+      // Refused while someone else builds or deletes it: show that.
+      if (outOfDate) void refresh();
+    },
+  });
+
+  const [continuing, setContinuing] = useState(false);
+  const handleContinueDeletion = async () => {
+    if (!ontology || continuing) return;
+    setContinuing(true);
     try {
-      await deleteOntology(ontology.id);
-      navigate('/ontologies');
+      followDeletion(await continueOntologyDeletion(ontology.id));
     } catch (err) {
-      setDeleting(false);
+      if (leaveIfDeleted(err)) return;
+      const running = hasErrorCode(err, 'DELETION_RUNNING');
       setSnackbar({
         open: true,
-        message: err instanceof Error ? err.message : 'Failed to delete ontology',
-        severity: 'error',
+        message: running ? 'Someone else already continued it.' : err instanceof Error && err.message ? err.message : 'The deletion could not be continued',
+        severity: running ? 'success' : 'error',
       });
-      // Refused while someone else's build runs: show it.
-      if (buildStartError(err).conflict) await refresh();
+      if (running) await refresh();
+    } finally {
+      setContinuing(false);
     }
   };
 
@@ -319,6 +380,50 @@ export default function OntologyDetailPage() {
     );
   }
 
+  const snackbarElement = (
+    <Snackbar
+      open={snackbar.open}
+      autoHideDuration={4000}
+      onClose={() => setSnackbar((prev) => ({ ...prev, open: false }))}
+    >
+      <Alert
+        onClose={() => setSnackbar((prev) => ({ ...prev, open: false }))}
+        severity={snackbar.severity}
+        variant="filled"
+        sx={{ width: '100%' }}
+      >
+        {snackbar.message}
+      </Alert>
+    </Snackbar>
+  );
+
+  // Nothing on it can be used any more: who deletes it, and how far that is.
+  if (deletingNow) {
+    const { deletion } = ontology;
+    return (
+      <Box>
+        <PageHeader back={BACK} title={ontology.name} subtitle={ontology.description ?? undefined}>
+          <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+            <StatusChip status={deletionDisplayStatus(ontology)} size="medium" />
+            {deletion && (
+              <Typography variant="body2" color="text.secondary">
+                {startedText(deletion)}
+              </Typography>
+            )}
+          </Stack>
+        </PageHeader>
+        <Box ref={buildCardRef} tabIndex={-1} sx={{ '&:focus': { outline: 'none' } }}>
+          {deletion ? (
+            <OntologyDeletionCard deletion={deletion} canDelete={canDelete} continuing={continuing} onContinue={() => void handleContinueDeletion()} />
+          ) : (
+            <Alert severity="info">This ontology is being deleted. It leaves the list when the deletion ends.</Alert>
+          )}
+        </Box>
+        {snackbarElement}
+      </Box>
+    );
+  }
+
   const build = ontology.build ?? null;
   const buildRunning = isBuildRunning(build);
   /** Its first build is running: no graph to count or to offer yet. */
@@ -335,7 +440,7 @@ export default function OntologyDetailPage() {
         </Button>
       )}
       {canDelete && (
-        <Button variant="outlined" color="error" startIcon={<DeleteIcon />} disabled={deleting || rebuilding} onClick={() => void handleDelete()}>
+        <Button variant="outlined" color="error" startIcon={<DeleteIcon />} disabled={deleting || rebuilding} onClick={() => void askToDelete(ontology)}>
           Delete
         </Button>
       )}
@@ -385,7 +490,7 @@ export default function OntologyDetailPage() {
       label: 'Delete',
       Icon: DeleteIcon,
       color: 'error',
-      onClick: () => void handleDelete(),
+      onClick: () => void askToDelete(ontology),
       disabled: deleting || deleteBlockedReason(ontology) !== null,
       hidden: !canDelete || stopped,
     },
@@ -589,20 +694,7 @@ export default function OntologyDetailPage() {
         />
       )}
 
-      <Snackbar
-        open={snackbar.open}
-        autoHideDuration={4000}
-        onClose={() => setSnackbar((prev) => ({ ...prev, open: false }))}
-      >
-        <Alert
-          onClose={() => setSnackbar((prev) => ({ ...prev, open: false }))}
-          severity={snackbar.severity}
-          variant="filled"
-          sx={{ width: '100%' }}
-        >
-          {snackbar.message}
-        </Alert>
-      </Snackbar>
+      {snackbarElement}
     </Box>
   );
 }

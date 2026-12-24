@@ -93,6 +93,7 @@ export default function DataAgentPage() {
     autoSavedPreferences,
     error: chatError,
     ontologyUnavailable,
+    ontologyDeleting,
     loadChat,
     sendMessage,
     changeProvider,
@@ -488,7 +489,7 @@ export default function DataAgentPage() {
                   onDismiss={clearPreferenceSuggestions}
                 />
               )}
-              {chat && ontologyUnavailable && <OntologyUnavailableNotice ontologyName={chat.ontology?.name} />}
+              {chat && ontologyUnavailable && <OntologyUnavailableNotice ontologyName={chat.ontology?.name} deleting={ontologyDeleting} />}
               <ChatInput
                 onSend={sendMessage}
                 isStreaming={isStreaming}

@@ -2,11 +2,14 @@ import { Box, LinearProgress, Stack, Typography } from '@mui/material';
 
 import type { Ontology } from '../../../types';
 import { StatusChip } from '../../../ui';
+import { OntologyDeletionStatus } from '../deletion/OntologyDeletionStatus';
+import { isOntologyDeleting } from '../deletion/deletionText';
 import { isBuildRunning, listLine, ontologyDisplayStatus } from './buildText';
 
-/** An ontology's status in the list: its chip and, for a build that runs or lost a part, how far it is or what is missing. */
-export function OntologyBuildStatus({ ontology, fullWidth = false }: { ontology: Pick<Ontology, 'name' | 'status' | 'build'>; fullWidth?: boolean }) {
+/** An ontology's status in the list: its chip and, for a build that runs or lost a part, how far it is or what is missing; for a deletion, how far it is. */
+export function OntologyBuildStatus({ ontology, fullWidth = false }: { ontology: Pick<Ontology, 'name' | 'status' | 'build' | 'deletion'>; fullWidth?: boolean }) {
   const { build } = ontology;
+  if (isOntologyDeleting(ontology)) return <OntologyDeletionStatus ontology={ontology} fullWidth={fullWidth} />;
   const chip = <StatusChip status={ontologyDisplayStatus(ontology)} />;
   const line = build ? listLine(build) : null;
   if (!build || !line) return chip;

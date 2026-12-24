@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
-import { Prisma, RunStatus } from '@prisma/client';
+import { RunStatus } from '@prisma/client';
+import { isForeignKeyViolation } from '../common/utils/foreign-key-violation';
 import type { PrismaService } from '../prisma/prisma.service';
 import { modelsOnConnection } from '../semantic-models/sources/source-rows';
 import { selectionNames } from '../semantic-models/sources/run-selection';
@@ -71,12 +72,6 @@ export async function assertConnectionNotInUse(
 ): Promise<void> {
   const use = await findConnectionUse(prisma, connectionId, ignoreModelIds);
   if (use.semanticModels.length > 0 || use.activeRuns > 0) throw connectionInUse(use);
-}
-
-/** P2003; PostgreSQL 18 reports a RESTRICT violation as 23001, which Prisma has no code for. */
-function isForeignKeyViolation(error: unknown): boolean {
-  if (error instanceof Prisma.PrismaClientKnownRequestError) return error.code === 'P2003';
-  return error instanceof Prisma.PrismaClientUnknownRequestError && /\b23001\b/.test(error.message);
 }
 
 /**

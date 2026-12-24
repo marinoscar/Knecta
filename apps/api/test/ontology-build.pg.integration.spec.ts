@@ -21,6 +21,8 @@ import { BusinessOntologyService } from '../src/ontologies/business/business-ont
 import type { BusinessProjectionService } from '../src/ontologies/business/business-projection.service';
 import { BusinessSeedService } from '../src/ontologies/business/business-seed.service';
 import { CREATION_INTERRUPTED_MESSAGE, OntologiesService } from '../src/ontologies/ontologies.service';
+import { OntologyDeletionService } from '../src/ontologies/deletion/ontology-deletion.service';
+import { OntologyDeletionStore } from '../src/ontologies/deletion/ontology-deletion.store';
 import type { PrismaService } from '../src/prisma/prisma.service';
 
 const database = process.env.BUSINESS_IT_DATABASE;
@@ -35,6 +37,7 @@ function apiProcess(url: string) {
   const state = { gate: Promise.resolve() };
   const neo = {
     deleteGraph: jest.fn(async () => undefined),
+    countNodes: jest.fn(async () => 0),
     loadGraph: jest.fn(async () => {
       await state.gate;
       return { nodeCount: 3, relationshipCount: 1 };
@@ -51,12 +54,17 @@ function apiProcess(url: string) {
       return { embedding: EMBEDDED };
     }),
     removeAll: jest.fn(async () => undefined),
+    countNodes: jest.fn(async () => 0),
+    whenIdle: jest.fn(async () => undefined),
   } as unknown as BusinessProjectionService;
   const reader = new BusinessOntologyReadService(db);
   const writer = new BusinessOntologyService(db, reader, projection);
   const seeder = new BusinessSeedService(db, writer, reader, projection);
+  const builds = new OntologyBuildService(db);
+  const joinPaths = { invalidate: jest.fn() } as any;
+  const deletions = new OntologyDeletionService(db, new OntologyDeletionStore(db, builds), neo as any, projection, joinPaths);
   const service = new OntologiesService(
-    db, neo as any, { invalidate: jest.fn() } as any, undefined, undefined, undefined, seeder, projection, undefined, new OntologyBuildService(db),
+    db, neo as any, joinPaths, undefined, undefined, undefined, seeder, projection, undefined, builds, undefined, deletions,
   );
   const idle = async () => {
     while ((service as any).runningBuilds.size > 0) await new Promise((resolve) => setTimeout(resolve, 5));
@@ -93,6 +101,9 @@ describeIfDb('Ontology builds on PostgreSQL (integration)', () => {
 
   afterAll(async () => {
     if (!one) return;
+    // The foreign keys are ON DELETE RESTRICT: ontologies, then the model, then the connection
+    await one.prisma.ontology.deleteMany({ where: { semanticModel: { connectionId } } }).catch(() => undefined);
+    await one.prisma.semanticModel.deleteMany({ where: { connectionId } }).catch(() => undefined);
     await one.prisma.dataConnection.delete({ where: { id: connectionId } }).catch(() => undefined);
     await one.prisma.auditEvent.deleteMany({ where: { actorUserId: userId } }).catch(() => undefined);
     await one.prisma.user.delete({ where: { id: userId } }).catch(() => undefined);
@@ -123,7 +134,7 @@ describeIfDb('Ontology builds on PostgreSQL (integration)', () => {
   type Process = ReturnType<typeof apiProcess>;
   const retry = (p: Process, id: string) => p.service.retryBuild(id, userId);
   const rebuild = (p: Process, id: string) => p.service.rebuildInBackground(id, userId);
-  const remove = (p: Process, id: string) => p.service.delete(id, userId);
+  const remove = (p: Process, id: string) => p.service.deleteAndWait(id, userId);
 
   it.each([
     ['retry against retry', retry, retry],

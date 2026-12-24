@@ -1,4 +1,4 @@
-import { Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, TextField } from '@mui/material';
+import { Box, Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, TextField, Typography } from '@mui/material';
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useBreakpoint } from './useBreakpoint';
@@ -13,8 +13,12 @@ export interface ConfirmOptions {
   cancelLabel?: string;
   /** Colours the confirm button `error` and starts focus on Cancel. */
   destructive?: boolean;
-  /** A word the user must type before the confirm button enables ("delete"). */
+  /** A word or name the user must type before the confirm button enables. Case counts; spaces at the ends do not. */
   requireText?: string;
+  /** `sm` for a body that is a list; default `xs`. */
+  size?: 'xs' | 'sm';
+  /** A gentler way out, offered under the body. Choosing it closes the dialog (the answer is `false`) and runs `onSelect`. */
+  alternative?: { text: ReactNode; label: string; onSelect: () => void };
 }
 
 /** Asks the user; resolves `true` on confirm, `false` on Cancel, Escape and a backdrop click. Never rejects. */
@@ -35,10 +39,11 @@ const CHROME_PX = 200;
  * `useConfirm()`. On a phone the buttons stack full-width, and the dialog goes
  * full-screen only when its body is taller than the viewport.
  */
-export function ConfirmDialog({ open, title, body, confirmLabel = 'Confirm', cancelLabel = 'Cancel', destructive = false, requireText, onConfirm, onCancel }: ConfirmDialogProps) {
+export function ConfirmDialog({ open, title, body, confirmLabel = 'Confirm', cancelLabel = 'Cancel', destructive = false, requireText, size = 'xs', alternative, onConfirm, onCancel }: ConfirmDialogProps) {
   const { isPhone } = useBreakpoint();
   const titleId = useId();
   const bodyId = useId();
+  const typeId = useId();
   // State, not a ref: the dialog mounts through a portal, after this component's first layout effect.
   const [content, setContent] = useState<HTMLDivElement | null>(null);
   const [typed, setTyped] = useState('');
@@ -50,17 +55,23 @@ export function ConfirmDialog({ open, title, body, confirmLabel = 'Confirm', can
 
   // Full-screen on a phone only when the body does not fit the viewport.
   useLayoutEffect(() => {
-    if (!open || !isPhone) return setTall(false);
-    setTall(content !== null && content.scrollHeight + CHROME_PX > window.innerHeight);
+    if (!open || !isPhone || content === null) return setTall(false);
+    const measure = () => setTall(content.scrollHeight + CHROME_PX > window.innerHeight);
+    measure();
+    // A body that loads its text grows after the dialog opened.
+    if (typeof ResizeObserver === 'undefined' || !content.firstElementChild) return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(content.firstElementChild);
+    return () => observer.disconnect();
   }, [open, isPhone, content, body, requireText]);
 
-  const matches = requireText === undefined || typed.trim() === requireText;
+  const matches = requireText === undefined || typed.trim() === requireText.trim();
   return (
     <Dialog
       open={open}
       onClose={onCancel}
       fullWidth
-      maxWidth="xs"
+      maxWidth={size}
       fullScreen={isPhone && tall}
       aria-labelledby={titleId}
       aria-describedby={body ? bodyId : undefined}
@@ -77,12 +88,46 @@ export function ConfirmDialog({ open, title, body, confirmLabel = 'Confirm', can
           ) : (
             <div id={bodyId}>{body}</div>
           ))}
+        {alternative && (
+          <Box
+            sx={{
+              mt: 2.5,
+              p: 2,
+              border: 1,
+              borderColor: 'divider',
+              borderRadius: 1,
+              bgcolor: 'background.default',
+              display: 'flex',
+              flexDirection: { xs: 'column', sm: 'row' },
+              alignItems: { xs: 'flex-start', sm: 'center' },
+              justifyContent: 'space-between',
+              columnGap: 2,
+              rowGap: 0.5,
+            }}
+          >
+            <Typography variant="body2">{alternative.text}</Typography>
+            <Button
+              onClick={() => {
+                onCancel();
+                alternative.onSelect();
+              }}
+              sx={{ flex: 'none', ml: { xs: -1, sm: 0 }, minHeight: { xs: 44, sm: 'auto' } }}
+            >
+              {alternative.label}
+            </Button>
+          </Box>
+        )}
+        {requireText !== undefined && (
+          <Typography component="label" htmlFor={typeId} variant="body2" sx={{ display: 'block', mt: 2.5, overflowWrap: 'anywhere' }}>
+            Type <strong>{requireText.trim()}</strong> to confirm
+          </Typography>
+        )}
         {requireText !== undefined && (
           <TextField
+            id={typeId}
             fullWidth
-            margin="normal"
             size="small"
-            label={`Type “${requireText}” to confirm`}
+            sx={{ mt: 1, '& .MuiInputBase-root': { minHeight: 44 } }}
             value={typed}
             autoComplete="off"
             autoFocus={!destructive}

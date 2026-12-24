@@ -23,6 +23,10 @@ import { BusinessSlicesService } from './business/business-slices.service';
 import { BusinessSearchService } from './business/business-search.service';
 import { DomainSuggestionService } from './business/domain-suggestion.service';
 import { OntologyBuildService } from './build/ontology-build.service';
+import { DeletionPreviewController } from './deletion/deletion-preview.controller';
+import { DeletionPreviewService } from './deletion/deletion-preview.service';
+import { OntologyDeletionService } from './deletion/ontology-deletion.service';
+import { OntologyDeletionStore } from './deletion/ontology-deletion.store';
 import { StarterQuestionsService } from './suggestions/starter-questions.service';
 
 // VerifiedQueriesService is deliberately not exported (DA2.15): only its
@@ -35,7 +39,7 @@ import { StarterQuestionsService } from './suggestions/starter-questions.service
 // (LlmModule imports PrismaModule only, so there is no import cycle).
 @Module({
   imports: [PrismaModule, SettingsModule, DiscoveryModule, LlmModule],
-  controllers: [OntologiesController, GraphSlicesController, VerifiedQueriesController, BusinessOntologyController],
+  controllers: [OntologiesController, GraphSlicesController, VerifiedQueriesController, BusinessOntologyController, DeletionPreviewController],
   providers: [
     OntologiesService,
     NeoOntologyService,
@@ -54,6 +58,9 @@ import { StarterQuestionsService } from './suggestions/starter-questions.service
     BusinessSearchService,
     DomainSuggestionService,
     OntologyBuildService,
+    DeletionPreviewService,
+    OntologyDeletionStore,
+    OntologyDeletionService,
   ],
   exports: [
     OntologiesService,

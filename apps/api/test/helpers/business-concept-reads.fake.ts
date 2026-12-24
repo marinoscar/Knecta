@@ -74,6 +74,8 @@ export function installConceptReads(prismaMock: any, store: BusinessStore): void
       return structuredClone(of(store.mappings).map((m) => ({ owner: names.get(m.conceptId), objectMappings: m.objectMappings, linkMappings: m.linkMappings })));
     }
     if (sql.includes('FROM ontology_concepts')) return structuredClone(of(store.concepts).map((c) => ({ owner: c.name, ...arrays(c) })));
+    // The lock of a write: no ontology of the fake is being deleted unless its row says so
+    if (sql.includes('FROM ontologies') && sql.includes('FOR SHARE')) return [{ status: store.ontologies.get(ontologyId)?.status ?? 'ready' }];
     throw new Error(`raw query not supported by the fake: ${sql}`);
   });
 }

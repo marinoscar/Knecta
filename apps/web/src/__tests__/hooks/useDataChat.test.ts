@@ -266,6 +266,31 @@ describe('useDataChat — ontology switched off for the Data Agent', () => {
     expect(hook.result.current.ontologyUnavailable).toBe(false);
   });
 
+  it('says that the ontology is being deleted, from the chat or from a refused message (#751)', async () => {
+    const deleting: DataChat = { ...chat, ontology: { id: 'ont-1', name: 'Legacy CRM', status: 'deleting', datasetCount: 2, semanticModelId: 'sm-1', dataAgentEnabled: false } };
+    vi.mocked(api.getDataChat).mockResolvedValue(deleting);
+    const hook = renderHook(() => useDataChat());
+    const load = () => act(async () => { await hook.result.current.loadChat('chat-1'); });
+    const send = () => act(async () => { await hook.result.current.sendMessage('Revenue by region?'); });
+    await load();
+    expect(hook.result.current).toMatchObject({ ontologyDeleting: true, ontologyUnavailable: true });
+
+    // Opened before the deletion began; the API names it.
+    vi.mocked(api.getDataChat).mockResolvedValue(onOntology(true));
+    await load();
+    expect(hook.result.current).toMatchObject({ ontologyDeleting: false, ontologyUnavailable: false });
+    vi.mocked(api.sendDataAgentMessage).mockRejectedValue(Object.assign(new Error('x'), { status: 409, code: 'ONTOLOGY_DELETING' }));
+    await send();
+    expect(hook.result.current).toMatchObject({ ontologyDeleting: true, ontologyUnavailable: true, error: null });
+
+    // Refused as "not available": the chat is read again to learn why.
+    await load();
+    vi.mocked(api.sendDataAgentMessage).mockRejectedValue(Object.assign(new Error('x'), { status: 409, code: 'ONTOLOGY_NOT_AVAILABLE' }));
+    vi.mocked(api.getDataChat).mockResolvedValue(deleting);
+    await send();
+    expect(hook.result.current).toMatchObject({ ontologyDeleting: true, error: null });
+  });
+
   it('keeps other send errors as errors', async () => {
     vi.mocked(api.getDataChat).mockResolvedValue(chat);
     vi.mocked(api.sendDataAgentMessage).mockRejectedValue(Object.assign(new Error('Boom'), { status: 500 }));

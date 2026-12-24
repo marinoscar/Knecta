@@ -62,6 +62,9 @@ describeIfDb('business reads without the whole layer on PostgreSQL (integration,
 
   afterAll(async () => {
     jest.restoreAllMocks();
+    // The foreign keys are ON DELETE RESTRICT: ontologies, then the model, then the connection
+    await prisma.ontology.deleteMany({ where: { semanticModel: { connectionId } } }).catch(() => undefined);
+    await prisma.semanticModel.deleteMany({ where: { connectionId } }).catch(() => undefined);
     await prisma.dataConnection.delete({ where: { id: connectionId } }).catch(() => undefined);
     await prisma.$disconnect();
   });

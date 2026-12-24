@@ -55,7 +55,7 @@ function build() {
       count: q('ontology.count', () => 1),
       findMany: q('ontology.findMany', (args) =>
         // The ontologies section asks for ready ones only; keep it empty here
-        args?.where
+        args?.where?.status === 'ready'
           ? []
           : world.ontologies.map((o) => ({
               id: o.id,

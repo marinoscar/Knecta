@@ -15,6 +15,7 @@ import { FastifyReply } from 'fastify';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
+import { CHAT_DELETED, ChatDeletedError } from './chat-deleted';
 import { DataAgentService } from './data-agent.service';
 import { DataAgentAgentService } from './agent/agent.service';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
@@ -35,7 +36,8 @@ import { LlmModelConfig } from '../llm/llm.service';
  * - tool_end: Tool execution completed (with result)
  * - tool_error: Tool execution failed (with error message)
  * - message_complete: Agent execution completed (with full content and metadata)
- * - message_error: Agent execution failed (with error message)
+ * - message_error: Agent execution failed (with error message); code
+ *   `chat_deleted` when the chat was deleted while its answer ran
  *
  * Deep research (DA4.15, #348) adds `research_brief`, `sub_question_start`,
  * `sub_question_complete`, `research_stopped`, `finding` and `report`, and
@@ -179,6 +181,12 @@ export class AgentStreamController {
       }
 
     } catch (error) {
+      // The agent reports this itself, except when it meets it while storing another failure
+      if (error instanceof ChatDeletedError) {
+        this.logger.log(`Answer ${messageId} of chat ${chatId} ended: the chat was deleted`);
+        emit({ type: 'message_error', message: error.message, code: CHAT_DELETED });
+        return;
+      }
       const errorMessage = error instanceof Error ? error.message : 'An error occurred';
       const errorStack = error instanceof Error ? error.stack : undefined;
       this.logger.error(`Stream error: ${errorMessage}`, errorStack);

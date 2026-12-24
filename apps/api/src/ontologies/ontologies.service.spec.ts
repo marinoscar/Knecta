@@ -1,5 +1,4 @@
 import { BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
-import { ONTOLOGY_BUILDING, ONTOLOGY_BUILDING_MESSAGE } from './build/ontology-build.service';
 import { CREATION_INTERRUPTED_MESSAGE, OntologiesService } from './ontologies.service';
 
 /** Every text of the graph got its vector. */
@@ -70,13 +69,12 @@ describe('OntologiesService grounding cache (DA2.6)', () => {
   const ontologyId = 'ont-1';
   const model = { semantic_model: [{ name: 'M', datasets: [{ name: 'a', source: 'db.s.a' }] }] };
 
-  it('drops the grounding catalog on rebuild and on delete', async () => {
+  it('drops the grounding catalog on rebuild', async () => {
     const prisma: any = {
       ontology: {
         findUnique: jest.fn().mockResolvedValue({ id: ontologyId, name: 'O', semanticModelId: 'sm-1', status: 'ready' }),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         update: jest.fn().mockImplementation(async ({ data }: any) => ({ id: ontologyId, name: 'O', ...data })),
-        delete: jest.fn().mockResolvedValue({}),
       },
       semanticModel: { findUnique: jest.fn().mockResolvedValue({ id: 'sm-1', status: 'ready', model }) },
       auditEvent: { create: jest.fn().mockResolvedValue({}) },
@@ -92,46 +90,6 @@ describe('OntologiesService grounding cache (DA2.6)', () => {
     await service.rebuild(ontologyId, 'user-1');
     expect(grounding.invalidate).toHaveBeenCalledWith(ontologyId);
     expect(grounding.invalidate.mock.invocationCallOrder[0]).toBeGreaterThan(neo.loadGraph.mock.invocationCallOrder[0]);
-
-    grounding.invalidate.mockClear();
-    await service.delete(ontologyId, 'user-1');
-    expect(grounding.invalidate).toHaveBeenCalledWith(ontologyId);
-  });
-
-  it('delete removes the business projection too (BO.6), and a Neo4j failure does not block it', async () => {
-    const prisma: any = {
-      ontology: {
-        findUnique: jest.fn().mockResolvedValue({ id: ontologyId, name: 'O' }),
-        delete: jest.fn().mockResolvedValue({}),
-      },
-      auditEvent: { create: jest.fn().mockResolvedValue({}) },
-    };
-    const projection: any = { removeAll: jest.fn().mockRejectedValue(new Error('neo4j down')) };
-    const service = new OntologiesService(
-      prisma,
-      { deleteGraph: jest.fn().mockResolvedValue(undefined) } as any,
-      { invalidate: jest.fn() } as any,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      projection,
-    );
-    await service.delete(ontologyId, 'user-1');
-    expect(projection.removeAll).toHaveBeenCalledWith(ontologyId);
-    expect(prisma.ontology.delete).toHaveBeenCalledWith({ where: { id: ontologyId } });
-  });
-
-  it('works without a grounding service (optional dependency)', async () => {
-    const prisma: any = {
-      ontology: {
-        findUnique: jest.fn().mockResolvedValue({ id: ontologyId, name: 'O' }),
-        delete: jest.fn().mockResolvedValue({}),
-      },
-      auditEvent: { create: jest.fn().mockResolvedValue({}) },
-    };
-    const service = new OntologiesService(prisma, { deleteGraph: jest.fn() } as any, { invalidate: jest.fn() } as any);
-    await expect(service.delete(ontologyId, 'user-1')).resolves.toBeUndefined();
   });
 });
 
@@ -586,73 +544,39 @@ describe('OntologiesService recorded builds (OB.4, #694)', () => {
   });
 });
 
-describe('OntologiesService.delete while the graph is being built (#535)', () => {
-  const ontologyId = 'ont-1';
-
-  function build(status: string) {
-    const prisma: any = {
-      ontology: {
-        findUnique: jest.fn().mockResolvedValue({ id: ontologyId, name: 'O', status }),
-        delete: jest.fn().mockResolvedValue({}),
-      },
-      auditEvent: { create: jest.fn().mockResolvedValue({}) },
+describe('OntologiesService: an ontology that is being deleted (#747)', () => {
+  const row = { id: 'ont-1', name: 'O', semanticModelId: 'sm-1', status: 'deleting', build: null };
+  const deletion = { status: 'running', steps: [], errorCode: null, startedAt: new Date(), stoppedAt: null, startedByUser: null };
+  const setup = () => {
+    const prisma: any = { ontology: { findUnique: jest.fn(async () => ({ ...row, deletion })), updateMany: jest.fn(), update: jest.fn() } };
+    const deletions: any = {
+      start: jest.fn(async (_id: string, _user: string, answer: () => unknown) => answer()),
+      continue: jest.fn(async (_id: string, _user: string, answer: () => unknown) => answer()),
+      deleteAndWait: jest.fn(async () => undefined),
     };
-    const neo: any = { deleteGraph: jest.fn().mockResolvedValue(undefined) };
-    const resolver: any = { invalidate: jest.fn() };
-    const grounding: any = { invalidate: jest.fn() };
-    const projection: any = { removeAll: jest.fn().mockResolvedValue(undefined) };
-    const service = new OntologiesService(
-      prisma,
-      neo,
-      resolver,
-      grounding,
-      undefined,
-      undefined,
-      undefined,
-      projection,
-    );
-    return { prisma, neo, resolver, grounding, projection, service };
-  }
+    const none = undefined;
+    const service = new OntologiesService(prisma, {} as any, {} as any, none, none, none, none, none, none, none, none, deletions);
+    return { prisma, deletions, service };
+  };
 
-  it('refuses an ontology in creating with 409 ONTOLOGY_BUILDING and deletes nothing', async () => {
-    const { prisma, neo, resolver, grounding, projection, service } = build('creating');
-
-    const error: any = await service.delete(ontologyId, 'user-1').catch((e) => e);
-
-    expect(error).toBeInstanceOf(ConflictException);
-    expect(error.getStatus()).toBe(409);
-    expect(error.getResponse()).toEqual({ code: ONTOLOGY_BUILDING, message: ONTOLOGY_BUILDING_MESSAGE });
-    expect(ONTOLOGY_BUILDING).toBe('ONTOLOGY_BUILDING');
-    expect(ONTOLOGY_BUILDING_MESSAGE).toBe(
-      'The ontology is still being built. Wait until the build ends, then delete it.',
-    );
-
-    expect(neo.deleteGraph).not.toHaveBeenCalled();
-    expect(projection.removeAll).not.toHaveBeenCalled();
-    expect(prisma.ontology.delete).not.toHaveBeenCalled();
-    expect(resolver.invalidate).not.toHaveBeenCalled();
-    expect(grounding.invalidate).not.toHaveBeenCalled();
-    expect(prisma.auditEvent.create).not.toHaveBeenCalled();
+  it('delete and continue answer with the ontology and its deletion', async () => {
+    const { deletions, service } = setup();
+    for (const answer of [await service.delete('ont-1', 'user-1'), await service.continueDeletion('ont-1', 'user-1')]) {
+      expect(answer).toMatchObject({ id: 'ont-1', status: 'deleting', deletion: { status: 'running', percent: 0, stepCount: 5 } });
+    }
+    expect(deletions.start).toHaveBeenCalledWith('ont-1', 'user-1', expect.any(Function));
+    await expect(service.deleteAndWait('ont-1', 'user-1')).resolves.toBeUndefined();
   });
 
-  it.each(['ready', 'failed'])('still deletes an ontology in %s', async (status) => {
-    const { prisma, neo, projection, service } = build(status);
-
-    await expect(service.delete(ontologyId, 'user-1')).resolves.toBeUndefined();
-
-    expect(neo.deleteGraph).toHaveBeenCalledWith(ontologyId);
-    expect(projection.removeAll).toHaveBeenCalledWith(ontologyId);
-    expect(prisma.ontology.delete).toHaveBeenCalledWith({ where: { id: ontologyId } });
-    expect(prisma.auditEvent.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ action: 'ontology.deleted', targetId: ontologyId }),
-    });
-  });
-
-  it('answers 404 before looking at the status when the ontology does not exist', async () => {
-    const { prisma, neo, service } = build('creating');
-    prisma.ontology.findUnique.mockResolvedValue(null);
-
-    await expect(service.delete(ontologyId, 'user-1')).rejects.toBeInstanceOf(NotFoundException);
-    expect(neo.deleteGraph).not.toHaveBeenCalled();
+  it.each([
+    ['the availability switch', (s: OntologiesService) => s.update('ont-1', { dataAgentEnabled: true } as any, 'user-1')],
+    ['a rebuild', (s: OntologiesService) => s.rebuild('ont-1', 'user-1')],
+    ['a rebuild in the background', (s: OntologiesService) => s.rebuildInBackground('ont-1', 'user-1')],
+    ['a retry', (s: OntologiesService) => s.retryBuild('ont-1', 'user-1')],
+  ])('refuses %s with 409 ONTOLOGY_DELETING and writes nothing', async (_name, write) => {
+    const { prisma, service } = setup();
+    await expect(write(service)).rejects.toMatchObject({ status: 409, response: { code: 'ONTOLOGY_DELETING' } });
+    expect(prisma.ontology.update).not.toHaveBeenCalled();
+    expect(prisma.ontology.updateMany).not.toHaveBeenCalled();
   });
 });

@@ -15,4 +15,11 @@ describe('OntologyUnavailableNotice', () => {
     render(<OntologyUnavailableNotice />);
     expect(screen.getByText(/This ontology is switched off for the Data Agent/)).toBeInTheDocument();
   });
+
+  it('says that the ontology is being deleted', () => {
+    render(<OntologyUnavailableNotice ontologyName="Legacy CRM" deleting />);
+    expect(screen.getByRole('status')).toHaveTextContent('This ontology is being deleted');
+    expect(screen.getByRole('status')).toHaveTextContent('“Legacy CRM”');
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
 });

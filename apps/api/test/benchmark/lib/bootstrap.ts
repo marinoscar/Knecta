@@ -54,10 +54,15 @@ export async function ensureBenchmarkOntology(
   }
 
   // Stale or failed benchmark data: remove it (Neo4j graph included) and rebuild.
-  for (const o of existing) await ontologies.delete(o.id, user.id);
+  // An ontology of any name on one of its models would keep that model (ON DELETE RESTRICT).
+  const byConnection = { connection: { name: BENCH_CONNECTION_NAME } };
+  const stale = await prisma.ontology.findMany({
+    where: { OR: [{ name: BENCH_ONTOLOGY_NAME }, { semanticModel: { OR: [{ name: BENCH_MODEL_NAME }, byConnection] } }] },
+    select: { id: true },
+  });
+  for (const o of stale) await ontologies.deleteAndWait(o.id, user.id);
   await prisma.semanticModel.deleteMany({ where: { name: BENCH_MODEL_NAME } });
   // The connection FKs are ON DELETE RESTRICT: whatever uses the connection goes first
-  const byConnection = { connection: { name: BENCH_CONNECTION_NAME } };
   await prisma.semanticModelRun.deleteMany({ where: byConnection });
   await prisma.semanticModel.deleteMany({ where: byConnection });
   await prisma.dataConnection.deleteMany({ where: { name: BENCH_CONNECTION_NAME } });

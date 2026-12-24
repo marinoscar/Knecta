@@ -265,7 +265,7 @@ Neo4j limits the memory of all transactions together, so no write or deletion gr
 - **Load.** `loadGraph` writes datasets, fields, relationships and metrics in batches of at most 1,000 rows and about 2 MB of YAML, each in its own transaction, then the `OntologyMeta` node. Rows are built as they are read.
 - **Check.** It then compares the nodes per label and the edges per type in Neo4j with the counts the model gives. This catches, for example, a batch written twice after a commit the driver could not confirm.
 - **Failure.** When a batch or the count check fails, everything written is deleted and the original error is thrown (a failed cleanup is only logged). The graph can be seen half-loaded while the load runs. A process that dies mid-load leaves nodes behind: the ontology is marked `failed` at start-up, and deleting it removes them.
-- **Delete.** `deleteGraph` and `BusinessProjectionService.removeAll` delete at most 1,000 nodes, with their edges, per transaction.
+- **Delete.** `deleteGraph` and `BusinessProjectionService.removeAll` delete at most 1,000 nodes, with their edges, per transaction. An ontology deletion calls both as steps and reports progress per batch ([Delete Ontology](#4-delete-ontology)).
 
 Measured with stub embeddings, a 512 MB Neo4j heap and 20 fields per table:
 
@@ -383,7 +383,7 @@ WHERE NOT n:Concept AND NOT n:ConceptRelationship
 DETACH DELETE n
 ```
 
-`deleteGraph` (used by delete and rebuild) removes the physical graph only; the business projection ([Graph projection](#graph-projection-bo6)) stays, so a rebuild never deletes a concept. Deleting an ontology also calls `BusinessProjectionService.removeAll`. `getGraph` (the Physical view) leaves out `Concept` and `ConceptRelationship` nodes and their edges.
+`deleteGraph` (used by delete and rebuild) removes the physical graph only; the business projection ([Graph projection](#graph-projection-bo6)) stays, so a rebuild never deletes a concept. Deleting an ontology also calls `BusinessProjectionService.removeAll` (step `delete_glossary`). `getGraph` (the Physical view) leaves out `Concept` and `ConceptRelationship` nodes and their edges.
 
 ### How relationship direction is used
 
@@ -401,7 +401,7 @@ A relationship is never inferred in code from column names: only relationships t
 
 `JoinPathResolverService` (`apps/api/src/ontologies/join-paths/`) answers one question deterministically, without an LLM: *which declared relationships connect these datasets?* The Data Agent uses it to give the model a join tree that comes from the ontology instead of letting the model guess joins (epic #108, section 6.4).
 
-**Topology and cache.** `getTopology(ontologyId)` loads every `Dataset` name and every `RELATES_TO` edge (`name`, from, to, `fromColumns`, `toColumns`, and `aiContext` when present) in one Cypher query. The result is kept in memory per ontology, bounded to 50 ontologies (least recently used evicted). An ontology does not change until it is rebuilt or deleted, so `invalidate(ontologyId)` is called on both (`OntologiesService.delete`, and the rebuild). An empty topology or a failed load is not cached.
+**Topology and cache.** `getTopology(ontologyId)` loads every `Dataset` name and every `RELATES_TO` edge (`name`, from, to, `fromColumns`, `toColumns`, and `aiContext` when present) in one Cypher query. The result is kept in memory per ontology, bounded to 50 ontologies (least recently used evicted). An ontology does not change until it is rebuilt or deleted, so `invalidate(ontologyId)` is called on both (the deletion, and the rebuild). An empty topology or a failed load is not cached.
 
 **`resolve(ontologyId, requiredDatasets, { maxDepth = 6, maxAlternatives = 5 })`** returns:
 
@@ -461,6 +461,7 @@ enum OntologyStatus {
   creating
   ready
   failed
+  deleting
 }
 
 model Ontology {
@@ -478,7 +479,7 @@ model Ontology {
   updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
-  semanticModel SemanticModel @relation("OntologySemanticModel", fields: [semanticModelId], references: [id], onDelete: Cascade)
+  semanticModel SemanticModel @relation("OntologySemanticModel", fields: [semanticModelId], references: [id], onDelete: Restrict)
   createdByUser User?         @relation("UserOntologies", fields: [createdByUserId], references: [id], onDelete: SetNull)
 
   @@index([createdByUserId])
@@ -496,7 +497,7 @@ model Ontology {
 | `name` | String | Yes | User-defined ontology name |
 | `description` | String | No | Optional description |
 | `semanticModelId` | UUID | Yes | Foreign key to semantic_models.id |
-| `status` | Enum | Yes | Creation status (creating, ready, failed) |
+| `status` | Enum | Yes | creating, ready, failed, or deleting (being deleted, #744) |
 | `datasetCount` | Integer | Yes | Number of Dataset nodes in graph (default: 0) |
 | `fieldCount` | Integer | Yes | Number of Field nodes in graph (default: 0) |
 | `relationshipCount` | Integer | Yes | Number of RELATES_TO relationships (default: 0) |
@@ -509,7 +510,7 @@ model Ontology {
 
 - `createdByUserId` - Track creator for audit purposes
 - `semanticModelId` - Find ontology for a semantic model
-- `status` - Filter by creation status
+- `status` - Filter by status
 
 The value index tables `ontology_field_values` and `ontology_field_value_stats` reference `ontologies` with cascade delete; see "Value index (DA2.14)".
 
@@ -529,7 +530,7 @@ GET /api/ontologies
 - `page` (number, default: 1) - Page number
 - `pageSize` (number, default: 20) - Items per page
 - `search` (string, optional) - Search in name/description
-- `status` (enum, optional) - Filter by status (creating, ready, failed)
+- `status` (enum, optional) - Filter by status (creating, ready, failed, deleting)
 - `dataAgentEnabled` (`true` | `false`, optional) - Filter by "Available in the Data Agent"; any other value is 400
 - `semanticModelId` (UUID, optional) - Filter by semantic model
 - `sortBy` (enum, default: 'createdAt') - Sort field (name, status, createdAt, datasetCount)
@@ -580,7 +581,7 @@ GET /api/ontologies/:id
 
 **Permission:** `ontologies:read`
 
-**Response (200):** Single ontology object with metadata, including `dataAgentEnabled` and `build` (see [Builds](#builds-ob4-694); the list has it too)
+**Response (200):** Single ontology object with metadata, including `dataAgentEnabled`, `build` (see [Builds](#builds-ob4-694)) and `deletion` (see [Delete Ontology](#4-delete-ontology); `null` unless `deleting`); the list has both
 
 **Response (404):** Ontology not found
 
@@ -705,23 +706,42 @@ Steps 3 to 9 run after the response. `OntologiesService.create()` still waits fo
 
 ```http
 DELETE /api/ontologies/:id
+POST /api/ontologies/:id/deletion/continue
+GET /api/ontologies/:id/deletion/preview
 ```
 
-**Permission:** `ontologies:delete`
+**Permission:** `ontologies:delete` (all three). Shapes and errors: [API.md](../API.md#delete-ontologiesid). No MCP tool and no Data Agent code reaches a deletion.
 
-**Response (204):** No content (success)
+`DELETE` answers **202** with the ontology in `deleting` and its `deletion`; a deletion runs in the background (#744, `apps/api/src/ontologies/deletion/`). It cannot be stopped or undone. When it ends, `GET` answers 404.
 
-**Response (404):** Ontology not found
+**What goes:** the physical graph and the business projection in Neo4j; business model, concepts, relationships and mappings; verified queries; value index; Doctor runs, findings, acknowledgements and schedule; **every user's chats on it** with messages, traces, shared links, feedback and answer reviews; preferences scoped to it; the build row. **What stays:** the semantic model (which cannot itself be deleted while an ontology uses it, 409 `SEMANTIC_MODEL_IN_USE`), its connections, the warehouse data, benchmark results (their links are set to null) and audit events.
 
-**Response (409):** code `ONTOLOGY_BUILDING`, message `The ontology is still being built. Wait until the build ends, then delete it.`
+**Claim.** The claim locks the ontology's row (as in [One build at a time](#one-build-at-a-time)), sets `status` to `deleting` and creates the `ontology_deletions` row in one transaction. So of two simultaneous `DELETE` calls one wins (409 `ONTOLOGY_DELETING`), and a running build refuses it (409 `ONTOLOGY_BUILDING`).
 
-An ontology with a create, a rebuild or a retry in progress is not deleted: the build keeps writing nodes to Neo4j after the graph is deleted, which would leave nodes with no ontology. Nothing is deleted and no audit event is written. An ontology left `creating` by an API restart is marked `failed` at start-up (see Create Ontology, Failure), so it never stays undeletable. The deletion claims the ontology itself (status `creating` until the record is gone), so no build can start under it.
+**Steps** (stable keys, in this order):
 
-**Side Effects:**
-- Deletes ontology record from PostgreSQL
-- Deletes the ontology's physical graph and business projection from Neo4j, in batches. A Neo4j failure is logged and the record is deleted all the same
-- Invalidates the join path resolver's cached topology (`JoinPathResolverService.invalidate`)
-- Creates audit event
+| Key | What it does | Counted |
+|---|---|---|
+| `take_out_of_use` | Stops the value index refresh, cancels a live Doctor check-up, waits for a running projection refresh, drops the caches | none |
+| `delete_graph` | Deletes the physical graph in batches; checks that no node is left | nodes |
+| `delete_glossary` | Deletes the business projection in batches, checked empty; then relationships, mappings and concepts in PostgreSQL, in batches | nodes and rows |
+| `delete_chats` | Every chat, benchmark trial chats included, 10 per transaction; traces and, for long chats, messages first in batches of their own | chats |
+| `delete_rest` | Verified queries, value index and Doctor history in batches; checks both graphs again; last, the ontology's row, whose cascade takes the rest | rows |
+
+- Every count is taken before the first deletion. `percent` is items deleted out of items counted, at most 99, and never goes down.
+- **The ontology's row goes last, and only after both graphs are confirmed empty.** A failure stops the deletion; it is never skipped.
+- Every step deletes what is there now, so it can run again. Progress is stored with a batch, at most once a second.
+- **Retry.** A passing failure (lost connection, timeout, deadlock) is tried 3 times, with waits of 2 s and 8 s; a try that deleted something starts the count again. Then `status` is `stopped` with `graph_unavailable`, `database_error` or `internal`, and `POST .../deletion/continue` goes on at the first step that is not done.
+- **Restart.** At start-up and every 30 s an API process takes over `running` deletions that were released by a shutdown or have had no heartbeat for 2 minutes. The claim token makes every write conditional, so a worker that lost its claim stops before its next batch. A maintenance command without an HTTP server resumes nothing. A `deleting` ontology is not touched by the sweep of interrupted builds.
+- **Other writers** refuse a `deleting` ontology (409 `ONTOLOGY_DELETING`; the Data Agent `ONTOLOGY_NOT_AVAILABLE`; MCP unknown): see [API.md](../API.md#a-deleting-ontology). Inside a write transaction the row is read `FOR SHARE` (`deletion/deletion-guard.ts`), and the projection checks before each transaction that creates nodes. An answer running on a deleted chat ends with `chat_deleted` and writes nothing.
+- **Audit:** `ontology.deletion_started`, `ontology.deletion_stopped` (step, code), `ontology.deletion_continued` (step) and `ontology.deleted` (name and items deleted per step). The store and logs hold ids, codes, counts and times only.
+- Benchmark suites use `OntologiesService.deleteAndWait`, the same steps in process.
+
+**Deletion record.** Table `ontology_deletions` (model `OntologyDeletion`), one row per ontology, removed with it: `ontology_id` (key, cascade), `status` (`running` \| `stopped`), `steps` (JSONB `{ key, state, done, total, errorCode }`), `attempt`, `error_code`, `heartbeat_at`, `claim_token`, `started_by_user_id` (set null), `started_at`, `stopped_at`, `updated_at`.
+
+**Preview.** Counts of what would go (chats, people, shared links, concepts, verified queries, graph, check-ups), the semantic model that stays and what blocks a deletion now. It changes nothing, is not audited, and `graph` is `null` when Neo4j does not answer within 3 seconds.
+
+**Graphs left by earlier versions.** Before #744 a failed Neo4j deletion only logged a warning, and deleting a semantic model cascaded to its ontologies without cleaning Neo4j. `node scripts/clean-orphan-graphs.mjs --dry-run` lists graphs whose `ontologyId` has no row in PostgreSQL; `--yes` deletes them (`--allow-empty` when the `ontologies` table is empty). It never touches a node with another label or a foreign id. **Warning:** if another deployment shares the Neo4j with its own PostgreSQL, its graphs are listed as orphans and `--yes` deletes them.
 
 ---
 
@@ -955,7 +975,7 @@ A retry of later steps loads no graph, so verified queries, the value index and 
 
 #### One build at a time
 
-`OntologyBuildService.claimRebuild`, `claimRetry` and `claimDeletion` decide who may work on an ontology. Each locks its row (`SELECT ... FOR NO KEY UPDATE`), reads the status and the build, and writes its claim in the same transaction. So one of several simultaneous requests wins, also when they reach different API processes. A build runs when the status is `creating`, or when the build row of a `ready` ontology says a retry is `running`.
+`OntologyBuildService.claimRebuild`, `claimRetry` and `claimDeletion` decide who may work on an ontology. Each locks its row (`SELECT ... FOR NO KEY UPDATE`), reads the status and the build, and writes its claim in the same transaction. So one of several simultaneous requests wins, also when they reach different API processes. A build runs when the status is `creating`, or when the build row of a `ready` ontology says a retry is `running`. A `deleting` ontology refuses every claim (409 `ONTOLOGY_DELETING`).
 
 **Restart.** At start-up a retry on a `ready` ontology is ended as `partial`, with the step it was in `failed` (`interrupted`), and the ontology stays `ready`. A retry of all steps ends `failed`, like a creation. Both can be tried again.
 
@@ -1637,12 +1657,7 @@ Graph data is isolated per ontology:
 
 ### Deletion Safety
 
-When deleting an ontology:
-
-1. PostgreSQL record deleted first (atomic transaction)
-2. Neo4j cleanup runs asynchronously
-3. If Neo4j cleanup fails, ontology marked as "failed" and cleanup retried
-4. No orphaned nodes possible (DELETE uses `ontologyId` filter)
+Both graphs are confirmed empty before the PostgreSQL row is deleted, so a failure never leaves nodes without an ontology; it stops the deletion, which can be continued. Every Cypher statement filters by `ontologyId`. See [Delete Ontology](#4-delete-ontology).
 
 ---
 
@@ -1751,22 +1766,16 @@ async list(
 ### Deleting an Ontology
 
 ```
-1. User clicks delete button
+1. User clicks delete (list or ontology page)
    ↓
-2. Frontend shows confirmation dialog
+2. Confirmation with counts from GET .../deletion/preview; the person types the name
    ↓
-3. User confirms → DELETE /api/ontologies/:id
+3. DELETE /api/ontologies/:id → 202, status deleting
    ↓
-4. OntologiesService refuses an ontology that is still being built (409)
+4. In the background: take_out_of_use → delete_graph → delete_glossary →
+   delete_chats → delete_rest (the PostgreSQL row last)
    ↓
-5. Neo4j cleanup, one transaction per 1,000 nodes, label by label:
-   physical graph (Field, Metric, Dataset, OntologyMeta), then
-   business projection (ConceptRelationship, Concept).
-   A failure is logged and the delete goes on (nodes can remain)
-   ↓
-6. Delete the PostgreSQL record and write the audit event
-   ↓
-7. Return 204 No Content
+5. The web polls until GET answers 404, then says it was deleted
 ```
 
 ---
@@ -1782,14 +1791,15 @@ File: `apps/web/src/pages/OntologiesPage.tsx`
 **Key Features:**
 - Table with columns: Name, Semantic Model, Status, Datasets, Fields, Relationships, Actions
 - Search by name/description
-- Filter by status (All, Creating, Ready, Failed)
+- Filter by status (All, Creating, Ready, Failed, Deleting)
 - Filter by semantic model
 - Pagination
 - Status chips:
   - Creating (blue, with spinner)
   - Ready (green)
   - Failed (red)
-- Action buttons: View, Delete
+  - Deleting (with percentage, bar and step) and Deletion stopped
+- Action buttons: View, Delete (the confirmation shows what goes and what stays)
 - "Create Ontology" button (permission-aware)
 
 **State Management:**
@@ -1950,6 +1960,8 @@ getOntologyGraph(id: string) → GraphData
 - After create, the dialog closes and the ontology is listed as "creating"
 - The list and the detail page re-fetch silently every 3 s while an ontology they show is "creating"
 - Polling stops when the status becomes "ready" or "failed"
+- A running deletion is polled the same way; a 404 on it means it ended
+- While all they show is a deletion that stopped, they re-fetch every 15 s (`STOPPED_DELETION_POLL_MS`), because another person may continue it
 
 ---
 
@@ -2110,10 +2122,10 @@ File: `apps/api/test/ontologies.integration.spec.ts`
 **DELETE /api/ontologies/:id**
 - ✅ 401 if not authenticated
 - ✅ 403 without delete permission
-- ✅ 204 on success
+- ✅ 202 with the ontology in `deleting` (`test/ontologies.integration.spec.ts`)
 - ✅ 404 for non-existent ontology
-- ✅ Deletes Neo4j graph
-- ✅ 409 `ONTOLOGY_BUILDING` while the status is `creating`, nothing deleted (`src/ontologies/ontologies.service.spec.ts`); the same during a retry on a `ready` ontology (`src/ontologies/ontologies.build.spec.ts`, `test/ontology-build.pg.integration.spec.ts`)
+- ✅ Steps, retries, continue and resume (`src/ontologies/deletion/__tests__/`)
+- ✅ 409 `ONTOLOGY_BUILDING` while the status is `creating`, nothing deleted; the same during a retry on a `ready` ontology (`src/ontologies/ontologies.build.spec.ts`, `test/ontology-build.pg.integration.spec.ts`)
 
 **GET /api/ontologies/:id/graph**
 - ✅ 401 if not authenticated
@@ -2160,7 +2172,7 @@ File: `apps/web/src/__tests__/pages/OntologiesPage.test.tsx`
 **Actions**
 - ✅ Opens detail page on View click
 - ✅ Shows confirmation dialog on Delete click
-- ✅ Calls deleteOntology API on confirm
+- ✅ Starts the deletion on confirm (`src/__tests__/hooks/useDeleteOntology.test.tsx`)
 
 **Run:**
 ```bash
@@ -2305,7 +2317,7 @@ The Ontology feature provides a graph-based visualization layer on top of semant
 - **YAML integration** for node-level detail inspection
 - **Consistent RBAC** enforcement across PostgreSQL and Neo4j
 - **Background graph builds** with step-by-step progress and retry
-- **Safe deletion** with coordinated cleanup across databases
+- **Background deletion** in recorded steps that never leaves graph data behind
 - **Type safety** with TypeScript and Zod validation
 - **Comprehensive testing** with integration tests for both databases
 

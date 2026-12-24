@@ -515,13 +515,12 @@ describe('OntologiesService: the steps of a build', () => {
     it.each([
       ['a build that keeps it creating', 'creating', { kind: 'rebuild', status: 'running', steps: steps('running', 'waiting', 'waiting', 'waiting', 'waiting') }],
       ['a retry on a ready ontology', 'ready', { kind: 'retry', status: 'running', steps: steps('done', 'done', 'done', 'running', 'waiting') }],
-    ])('409 ONTOLOGY_BUILDING for retry, rebuild and delete during %s', async (_name, status, build) => {
+    ])('409 ONTOLOGY_BUILDING for retry and rebuild during %s', async (_name, status, build) => {
       const t = setup();
       t.stored(status, build);
       const busy = { status: 409, response: { code: 'ONTOLOGY_BUILDING' } };
       await expect(t.service.retryBuild(ID, USER)).rejects.toMatchObject(busy);
       await expect(t.service.rebuildInBackground(ID, USER)).rejects.toMatchObject(busy);
-      await expect(t.service.delete(ID, USER)).rejects.toMatchObject(busy);
       expect(t.neo.deleteGraph).not.toHaveBeenCalled();
     });
 

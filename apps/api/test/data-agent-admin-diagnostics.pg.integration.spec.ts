@@ -207,7 +207,8 @@ describeIfDb('Administrator diagnostics on PostgreSQL (integration)', () => {
 
   afterAll(async () => {
     await prisma.auditEvent.deleteMany({ where: { actorUserId: admin } }).catch(() => undefined);
-    // Cascades to the semantic model, ontologies, chats, messages, traces, feedback and values
+    // Cascades to the chats, messages, traces, feedback and values
+    await prisma.ontology.deleteMany({ where: { semanticModel: { connectionId } } }).catch(() => undefined);
     await prisma.semanticModelRun.deleteMany({ where: { connectionId } }).catch(() => undefined);
     await prisma.semanticModel.deleteMany({ where: { connectionId } }).catch(() => undefined);
     await prisma.dataConnection.delete({ where: { id: connectionId } }).catch(() => undefined);

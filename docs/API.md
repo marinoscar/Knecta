@@ -2385,6 +2385,7 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 | Method | Path | Permission | Notes |
 |--------|------|------------|-------|
 | GET | `/semantic-models`, `/semantic-models/:id` | `semantic_models:read` | Each model carries `sources` (see "Sources and runs" below); list filter `?connectionId=` matches any source. Each model carries `specVersion`, `specValid`, `specProblems` (`[{ pointer, message }]`) and `specValidatedAt`; all `null` before the first validation. `GET /semantic-models/:id` also returns `lastRun: { id, outcome, failedTables } \| null` and `failedTables: [{ table, reasonCode, message, runId }]` (outstanding failed tables of all completed runs, SMQ.16). Both carry `hasGenerationContext` (SMS.1), never the context text |
+| DELETE | `/semantic-models/:id` | `semantic_models:delete` | 204. 404 unknown model. **409 `SEMANTIC_MODEL_IN_USE`** while an ontology of any status uses the model, with `details.ontologies: [{ id, name }]`; nothing is deleted. Delete those ontologies first. Runs stay, without a model |
 | GET | `/semantic-models/:id/context` | `semantic_models:read` | 200 `{ semanticModelId, context (joined text, or null), parts: [{ id, kind: text\|file, title, text, addedBy: { id, name } \| null, addedAt }], length, createdBy: { id, name } \| null, updatedBy: { id, name } \| null, updatedAt, modelVersion }`; 404 unknown model. `context` is what every AI step on the model reads: the parts separated by a blank line, a file preceded by `### File: <title>` |
 | PUT | `/semantic-models/:id/context` | `semantic_models:write` | Body `{ parts: [{ id?, kind: text\|file, title (≤ 500), text }] }` (the whole list, in order) or `{ context }` (one text part), not both; `[]` or `""` clears. No length limit (20 MB [transport limit](#generation-context-size)); text is stored as sent and a part with only white space is left out. A part sent with its `id` keeps `addedBy` and `addedAt`. `If-Match` model version required: 428 absent, 409 `MODEL_VERSION_STALE`; 400 invalid body or text that cannot be stored; 413 `PAYLOAD_TOO_LARGE`. 200 the GET shape plus `changed`; a change raises `modelVersion`, the same context changes nothing. Audited `semantic_model.context_updated` (`semanticModelId`, `source`, `parts`, `length`, `previousLength`, `cleared`, `modelVersion`); the text is never logged or audited |
 | POST | `/semantic-models/context/measure` | `semantic_models:read` | Size of a context. Body `{ parts }` or `{ text }`, `provider?`, `tables?`, `columns?`. 200 `{ characters, tokensEstimate, estimateMethod: "characters_per_4", modelWindowTokens, share, fitsOneCall, perRunCalls, perRunTokensEstimate }`; the window fields are null when unknown, the per-run fields without `tables` and `columns`. Stores nothing, calls no model, not audited. 400, 413. See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#measure) |
@@ -2812,9 +2813,39 @@ The generation context of a semantic model has no length limit and is never cut.
 
 ### Ontologies
 
-Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the build progress, the graph slices, creation, deletion, the availability switch, the rebuild action, the value index and verified queries.
+Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the build progress, the deletion progress, the graph slices, creation, deletion, the availability switch, the rebuild action, the value index and verified queries.
+
+`status` is `creating`, `ready`, `failed` or `deleting` (`GET /ontologies?status=` takes each).
 
 Every ontology object carries `dataAgentEnabled` ("Available in the Data Agent", default `true`). `GET /ontologies`, `GET /ontologies/:id` and `PATCH /ontologies/:id` also return `benchmarkSuiteKey` (BM.29): the key of the benchmark suite whose gold ontology or generated variant this is, else `null` (read-only). `GET /ontologies` accepts `?dataAgentEnabled=true|false` (any other value is 400).
+
+#### The `deletion` object (#744)
+
+Every ontology object also carries `deletion`: `null` unless the status is `deleting`.
+
+```json
+"deletion": {
+  "status": "running",
+  "percent": 45,
+  "stepIndex": 2,
+  "stepCount": 5,
+  "steps": [
+    { "key": "take_out_of_use", "state": "done", "done": 0, "total": null, "errorCode": null },
+    { "key": "delete_graph", "state": "running", "done": 8412, "total": 14380, "errorCode": null },
+    { "key": "delete_glossary", "state": "waiting", "done": 0, "total": 706, "errorCode": null },
+    { "key": "delete_chats", "state": "waiting", "done": 0, "total": 47, "errorCode": null },
+    { "key": "delete_rest", "state": "waiting", "done": 0, "total": 5200, "errorCode": null }
+  ],
+  "errorCode": null,
+  "startedAt": "2026-12-24T10:00:00.000Z",
+  "startedBy": { "id": "uuid", "displayName": "María López" },
+  "stoppedAt": null
+}
+```
+
+- `status` is `running` or `stopped`. `errorCode` (of the deletion and of a `failed` step) is `graph_unavailable`, `database_error`, `internal` or `null`.
+- `percent` is a whole number from 0 to 99: items deleted out of items counted before the first deletion. It never goes down, and it is never 100: when the last step ends the ontology is gone and `GET` answers **404**.
+- `done` and `total` count graph nodes, rows or chats. `total` is `null` until counted, and always for `take_out_of_use`. `stepIndex` is the 1-based step that runs or stopped.
 
 #### The `build` object (OB.4)
 
@@ -2973,11 +3004,11 @@ Poll as described under [`build`](#the-build-object-ob4). The response has no `b
 - 404 Not Found - Semantic model not found
 
 #### DELETE /ontologies/:id
-Delete an ontology: its PostgreSQL record and its Neo4j graph. Audited as `ontology.deleted`.
+Delete an ontology in the background: its graph, its business concepts, **every user's chats on it**, its verified queries and everything else that hangs from it. The semantic model, its connections and the warehouse data stay. It cannot be stopped or undone. Audited as `ontology.deletion_started`, and `ontology.deleted` when it ends.
 
 **Permission:** `ontologies:delete`
 
-**Response (204):** no content.
+**Response (202):** the ontology object with `status: "deleting"` and its [`deletion`](#the-deletion-object-744). Poll `GET /ontologies/:id` until it answers 404. A step that fails for a passing reason is tried 3 times (waits of 2 s and 8 s); then `deletion.status` is `stopped`. A deletion whose API process ended is taken over at start-up or within 30 s (after 2 minutes without a heartbeat).
 
 **Errors:**
 - 403 Forbidden - Missing `ontologies:delete`
@@ -2986,6 +3017,49 @@ Delete an ontology: its PostgreSQL record and its Neo4j graph. Audited as `ontol
 ```json
 { "statusCode": 409, "code": "ONTOLOGY_BUILDING", "message": "The ontology is still being built. Wait until the build ends, then delete it.", "timestamp": "...", "path": "/api/ontologies/uuid" }
 ```
+- 409 Conflict - Code `ONTOLOGY_DELETING`: it is being deleted already
+
+#### POST /ontologies/:id/deletion/continue
+Go on with a deletion that stopped, at its first step that is not done. Anyone with `ontologies:delete` may do it. Audited as `ontology.deletion_continued`.
+
+**Permission:** `ontologies:delete`
+
+**Request Body:** none
+
+**Response (202):** the ontology object with its `deletion`.
+
+**Errors:** 403; 404 unknown ontology, or one that is not being deleted; 409 `DELETION_RUNNING`.
+
+#### GET /ontologies/:id/deletion/preview
+What deleting the ontology would remove, as counts only: never a chat title, a question or the name of a person. Changes nothing and is not audited.
+
+**Permission:** `ontologies:delete`
+
+**Response (200):**
+```json
+{
+  "data": {
+    "chats": { "count": 47, "people": 9, "yours": 12, "activeShares": 6 },
+    "concepts": { "count": 386, "byPeople": 124 },
+    "verifiedQueries": 23,
+    "graph": { "datasets": 412, "fields": 13640, "metrics": 10, "relationships": 318 },
+    "checkups": 58,
+    "semanticModel": { "id": "uuid", "name": "Upstream operations" },
+    "blockedBy": null
+  }
+}
+```
+
+- `chats` leaves benchmark chats out (they are deleted too). `people` counts their owners, `yours` the caller's own chats, `activeShares` links that are neither revoked nor expired.
+- `concepts.byPeople`: concepts with an `origin` other than `seeded`, or `reviewed`. An edit of a seeded draft changes neither.
+- `graph` is `null`, never zeros, when Neo4j does not answer within 3 seconds or the ontology has no graph.
+- `blockedBy`: `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING` or `null`.
+
+**Errors:** 403; 404 unknown ontology.
+
+#### A `deleting` ontology
+
+These answer 409 `ONTOLOGY_DELETING`: `DELETE`, `PATCH /ontologies/:id`, rebuild, retry, business model writes, verified query create, update, delete and validate, `values/refresh` and starting a Doctor check-up. A live check-up is cancelled. `POST /data-agent/chats`, `.../messages` and `.../stream` answer 409 `ONTOLOGY_NOT_AVAILABLE` whatever the availability switch says, MCP treats the ontology as unknown, and Home does not list or count it. Shared links work until their chat is deleted.
 
 #### PATCH /ontologies/:id
 Switch the ontology on or off for the Data Agent. Off keeps it out of new chats, new messages and MCP; existing chats stay readable, share links keep working, and the ontology pages, graph, rebuild, value index and verified queries are unchanged. Audited as `ontology.data_agent_availability_changed` with meta `{ "dataAgentEnabled": <value> }`.
@@ -3003,6 +3077,7 @@ Switch the ontology on or off for the Data Agent. Off keeps it out of new chats,
 - 400 Bad Request - Missing or non-boolean `dataAgentEnabled`, an unknown key, or an id that is not a UUID
 - 403 Forbidden - Missing `ontologies:write`
 - 404 Not Found - Ontology not found
+- 409 Conflict - `ONTOLOGY_DELETING`
 
 **Data Agent on a switched-off ontology:** `POST /data-agent/chats`, `POST /data-agent/chats/:id/messages` and `POST /data-agent/chats/:chatId/messages/:messageId/stream` answer 409 with body code `ONTOLOGY_NOT_AVAILABLE`:
 ```json
@@ -3145,7 +3220,7 @@ Start a background build of the value index: distinct values of low-cardinality 
 - 400 Bad Request - The value index is switched off (`dataAgent.valueIndex.enabled`), or the ontology is not `ready`
 - 403 Forbidden - Missing `ontologies:write`
 - 404 Not Found - Ontology not found
-- 409 Conflict - A build already runs for this ontology
+- 409 Conflict - A build already runs for this ontology, or `ONTOLOGY_DELETING`
 
 #### Verified queries (DA2.15)
 
@@ -4057,6 +4132,8 @@ Run the agent for a pending assistant message and stream its progress as Server-
 
 **Query datasets (#674).** `metadata.cannotAnswer.reason` can also be `dataset_query_refused`, with `missingDatasets`: a dataset built from a query cannot be read. Usually no query was sent; when the dataset's query fails on the database, a statement was sent. For a model with query datasets, database errors in events and metadata are reduced to a kind, a code and a place. An `executedQueries[]` entry has `queryDatasets: [name]` when its statement names such datasets; `sql` is the statement as written, without their queries. No event or metadata holds a dataset's query. When a query over several connections reads a table over the row cap, the reason is `input_truncated`, with `missingDatasets`, and no partial result is given. Details: `docs/specs/DATA_AGENT.md`, section 19.
 
+**Chat deleted while the answer runs (#744).** When the chat is deleted, on its own or with its ontology, the stream ends with `message_error` `{ "code": "chat_deleted", "message": "This chat was deleted, so the answer was not kept." }` and nothing is written.
+
 The full list of progress events (phases, steps, tools, LLM calls) is in `docs/specs/DATA_AGENT.md`, section 11 "Events and message metadata". The stored message, shared chats and a reload show the final content only; chunks and early results are not stored.
 
 ---
@@ -4285,12 +4362,12 @@ Starts the install in the background and answers **202** with `{ key, status, in
 
 Optional body: `{ "removeGenerated": true }` also deletes the generated variant (its semantic model and ontology). Without it the generated variant is kept.
 
-**Error Cases:** 400 invalid body; 403; 404 not installed; 409 `BENCHMARK_RUNNING`, `SUITE_BUSY` (also while the semantic model is being generated) or `SUITE_INCOMPLETE` (the install never finished: Retry the install).
+**Error Cases:** 400 invalid body; 403; 404 not installed; 409 `BENCHMARK_RUNNING`, `SUITE_BUSY` (also while the semantic model is being generated) or `SUITE_INCOMPLETE` (the install never finished: Retry the install); with `removeGenerated`, 409 `SEMANTIC_MODEL_IN_USE` when someone built another ontology on the generated model (nothing is changed).
 
 ##### DELETE /benchmarks/suites/:key
 Uninstall (synchronous, **200** `{ key, uninstalled: true }`): deletes the ontology (Neo4j graph included), the semantic model, the generated variant's semantic model and ontology, and the connection, drops the suite database and its read-only login, and removes the install row. Benchmark rows are kept. Audited as `benchmark.suite_uninstalled`.
 
-**Error Cases:** 403 missing `benchmarks:run`; 404 not installed; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY` (also while the semantic model is being generated), or `CONNECTION_IN_USE` because a semantic model of your own uses the suite's connection (delete it first; nothing is removed).
+**Error Cases:** 403 missing `benchmarks:run`; 404 not installed; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY` (also while the semantic model is being generated), or `CONNECTION_IN_USE` because a semantic model of your own uses the suite's connection (delete it first), or `SEMANTIC_MODEL_IN_USE` because you built another ontology on a model of the suite (delete it first); nothing is removed. The ontologies are deleted and waited for inside the request: 503 `ONTOLOGY_DELETION_STOPPED` when one stops.
 
 #### Public packs
 
@@ -4354,7 +4431,7 @@ Download, verify and install a pack in the background (`benchmarks:run`; **202**
 **Error Cases:** 400 `VALIDATION_ERROR` (no acknowledgement, bad `sampleSize`) or `INVALID_SAMPLE` (the pack has no sample option); 403; 404 unknown pack; 409 `CHECKSUM_UNKNOWN` (names the variable that sets it), `SUPPLIED_FILE_MISSING` (names the file and how to obtain it), `SUITE_BUSY`. Nothing is downloaded on any of these.
 
 ##### DELETE /benchmarks/public-packs/:key?deleteFiles=true
-Uninstall (`benchmarks:run`): drops the pack's database and login, deletes its connection and generated variant; benchmark rows are kept. The downloads stay unless `deleteFiles=true`. Audited as `benchmark.public_pack_uninstalled`. **Error Cases:** 404 not installed; 409 `SUITE_BUSY`, `BENCHMARK_RUNNING`, or `CONNECTION_IN_USE` because a semantic model of your own uses the pack's connection (delete it first; nothing is removed).
+Uninstall (`benchmarks:run`): drops the pack's database and login, deletes its connection and generated variant; benchmark rows are kept. The downloads stay unless `deleteFiles=true`. Audited as `benchmark.public_pack_uninstalled`. **Error Cases:** 404 not installed; 409 `SUITE_BUSY`, `BENCHMARK_RUNNING`, or `CONNECTION_IN_USE` because a semantic model of your own uses the pack's connection, or `SEMANTIC_MODEL_IN_USE` because you built another ontology on the generated model (delete it first; nothing is removed).
 
 #### Generated semantics
 
@@ -4405,7 +4482,7 @@ Knecta's semantic-model agent can generate the suite's semantic model itself; th
 ##### DELETE /benchmarks/suites/:key/generated
 `benchmarks:run`. **200** `{ key, removed }`: deletes the generated semantic model and its ontology (Neo4j graph included). The run row stays, with its tokens. Audited as `benchmark.suite_generated_removed`.
 
-**Error Cases:** 404 not installed; 409 `SUITE_BUSY` (generating) or `BENCHMARK_RUNNING`.
+**Error Cases:** 404 not installed; 409 `SUITE_BUSY` (generating), `BENCHMARK_RUNNING`, or `SEMANTIC_MODEL_IN_USE` when someone built another ontology on the generated model (nothing is removed).
 
 #### Component checks
 
@@ -5007,6 +5084,9 @@ Audit: `auth.password_sign_in_switched` (`enabled`, `previous`), when the value 
 | `RATE_LIMITED` | 429 | More than 10 domain suggestions, 20 dataset query tests (`from-query`, and a replace that changes a dataset's query, count as tests) or 20 dataset query drafts a minute by one user; `details.retryAfterSeconds` |
 | `DOCTOR_DISABLED` | 403 | `ontologyDoctor.enabled` is off in the system settings |
 | `ONTOLOGY_BUILDING` | 409 | The ontology is being built (check-up start, ontology delete) |
+| `ONTOLOGY_DELETING` | 409 | The ontology is being deleted: a second delete, or a write, build or check-up of it (see [A `deleting` ontology](#a-deleting-ontology)) |
+| `DELETION_RUNNING` | 409 | `deletion/continue` while the deletion runs |
+| `SEMANTIC_MODEL_IN_USE` | 409 | A semantic model with ontologies is not deleted; `details.ontologies` lists `{ id, name }` |
 | `DOCTOR_RUNNING` | 409 | A check-up of the ontology is already queued or running |
 | `DOCTOR_NOT_LIVE` | 409 | The check-up has already ended (cancel) |
 | `DOCTOR_NOT_COMPLETED` | 409 | The check-up is live, failed or was cancelled, so it cannot be exported |

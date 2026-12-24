@@ -16,7 +16,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { BENCHMARKS_POLL_MS } from '../../../hooks/useBenchmarksOverview';
 import { estimateGeneratedSemantics, generateSemantics, getGeneratedSemantics, removeGeneratedSemantics } from '../../../services/benchmarks';
 import type { BenchmarkGeneratedElementScore, BenchmarkGeneratedSemantics, BenchmarkGenerationEstimate } from '../../../types/benchmarks';
-import { ErrorBanner, ListSkeleton, StatusChip, useConfirm } from '../../../ui';
+import { ErrorBanner, ListSkeleton, StatusChip, statusLabel, useConfirm } from '../../../ui';
 import { formatShare, formatStarted, formatUsdSmall } from '../format';
 
 /** The variant's state as one word: `stale` is a ready variant made with other settings. */
@@ -339,7 +339,7 @@ export function GeneratedSemanticsSection({ suiteKey, canRun, canWriteOntology, 
                       Open generated ontology
                     </Link>
                   ) : (
-                    data.ontology.status
+                    statusLabel(data.ontology.status)
                   )}
                 </Fact>
               )}
