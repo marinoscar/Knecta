@@ -14,7 +14,7 @@ import {
 const DEFAULTS = {
   enabled: true,
   schedule: { enabled: true, quickTimeUtc: '06:00', fullWeekday: 0, fullTimeUtc: '02:00' },
-  quick: { timeoutSeconds: 120 },
+  quick: { timeoutSeconds: 120, maxQueryDatasets: 50 },
   full: {
     timeoutSeconds: 900,
     maxRelationships: 200,
@@ -36,6 +36,7 @@ const NUMERIC_KEYS: Array<[string, string, number, number, boolean]> = [
   // block, key, min, max, integer
   ['schedule', 'fullWeekday', 0, 6, true],
   ['quick', 'timeoutSeconds', 30, 900, true],
+  ['quick', 'maxQueryDatasets', 1, 500, true],
   ['full', 'timeoutSeconds', 60, 7200, true],
   ['full', 'maxRelationships', 1, 2000, true],
   ['full', 'maxMetrics', 1, 2000, true],
@@ -71,6 +72,13 @@ describe('ontologyDoctor settings (OD.2, #570)', () => {
         ...DEFAULTS,
         full: { ...DEFAULTS.full, concurrency: 4 },
       });
+    });
+
+    it.each([
+      [{ timeoutSeconds: 60 }, { timeoutSeconds: 60, maxQueryDatasets: 50 }],
+      [{ maxQueryDatasets: 7 }, { timeoutSeconds: 120, maxQueryDatasets: 7 }],
+    ])('fills the missing key of a stored quick block %p (#675)', (quick, expected) => {
+      expect(resolveOntologyDoctorSettings({ quick })).toEqual({ ...DEFAULTS, quick: expected });
     });
 
     it('is an optional block of the system settings', () => {
@@ -164,7 +172,7 @@ describe('ontologyDoctor settings (OD.2, #570)', () => {
     const current = ontologyDoctorSettingsSchema.parse({
       enabled: false,
       schedule: { enabled: false, quickTimeUtc: '07:15', fullWeekday: 3, fullTimeUtc: '03:30' },
-      quick: { timeoutSeconds: 60 },
+      quick: { timeoutSeconds: 60, maxQueryDatasets: 25 },
       full: {
         timeoutSeconds: 1200,
         maxRelationships: 10,
@@ -186,6 +194,7 @@ describe('ontologyDoctor settings (OD.2, #570)', () => {
       ['schedule', 'fullWeekday', 6],
       ['schedule', 'fullTimeUtc', '04:00'],
       ['quick', 'timeoutSeconds', 90],
+      ['quick', 'maxQueryDatasets', 100],
       ['full', 'timeoutSeconds', 600],
       ['full', 'maxRelationships', 11],
       ['full', 'maxMetrics', 21],
