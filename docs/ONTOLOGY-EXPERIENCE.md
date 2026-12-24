@@ -350,6 +350,25 @@ The picture is made in the browser: nothing is sent to the server except the req
 <tr><td align="center"><b>Diagnosis, dark</b><br><img src="ux/screenshots/web-ontology-doctor-desktop-dark.png" width="420" alt="Ontology Doctor diagnosis, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-doctor-phone-dark.png" width="200" alt="Ontology Doctor diagnosis on a phone, dark"></td></tr>
 </table>
 
+### 4.18 While it is built
+
+**Built (#695).** A build has five steps: Load tables and fields, Make data searchable, Create business concepts, Connect concepts to data, Make concepts searchable. A rebuild calls the third "Check business concepts": your concepts are kept. Both screens refresh every few seconds while a build runs.
+
+| State | The list | The ontology page |
+|---|---|---|
+| **Creating** | Percentage, bar, "Step 2 of 5 · Make data searchable"; no counts; "When ready" instead of the Data Agent switch | The progress card only: no tabs yet. Delete is disabled. The graph opens by itself when the build ends |
+| **Rebuilding** | The same, with the counts and the switch kept | The card above the tabs. It warns that questions asked meanwhile may fail |
+| **Partial** | A Partial chip and what is missing | "Ready, but business concepts are not connected" (or what else is missing) above the tabs, what that means for answers, and the failed step |
+| **Failed** | "Stopped at step 1 of 5" | "The build stopped at step 1", the reason with a next action, and that the semantic model is unchanged |
+
+The card shows real counts and the time elapsed, never a time remaining.
+
+<table>
+<tr><td align="center"><b>Ontologies list, dark</b><br><img src="ux/screenshots/web-ontologies-building-desktop-dark.png" width="420" alt="Ontologies list, dark"></td><td align="center"><b>Building, dark</b><br><img src="ux/screenshots/web-ontology-build-running-desktop-dark.png" width="420" alt="Building, dark"></td></tr>
+<tr><td align="center"><b>Building, phone, dark</b><br><img src="ux/screenshots/web-ontology-build-running-phone-dark.png" width="200" alt="Building, phone, dark"></td><td align="center"><b>Failed, phone, dark</b><br><img src="ux/screenshots/web-ontology-build-failed-phone-dark.png" width="200" alt="Failed, phone, dark"></td></tr>
+<tr><td align="center"><b>Partial, dark</b><br><img src="ux/screenshots/web-ontology-build-partial-desktop-dark.png" width="420" alt="Partial, dark"></td><td align="center"><b>Partial, light</b><br><img src="ux/screenshots/web-ontology-build-partial-desktop-light.png" width="420" alt="Partial, light"></td></tr>
+</table>
+
 ## 5. Vocabulary
 
 | Term | Meaning | In Apache Ossie |
