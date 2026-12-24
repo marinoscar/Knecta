@@ -94,7 +94,7 @@ describe('cross_source_relationships', () => {
     expect(result.rejectedRelationshipCandidates).toBe(1);
     const detail = result.relationshipDetail.crossSource;
     expect(detail).toMatchObject({ candidates: 3, fromCode: 3, selectionFailed: false, checks: { passed: 1, inconclusive: 1, failed: 1 } });
-    expect(detail.rejected).toEqual([expect.objectContaining({ toDataset: 'products', reasonCode: 'low_containment', matchRate: 0.2, engine: 'duckdb' })]);
+    expect(detail.rejected).toEqual([expect.objectContaining({ toDataset: 'products', reasonCode: 'low_containment', matchRate: 0.2, sampledKeys: 40, matchedKeys: 8, engine: 'duckdb' })]);
     expect(result.tokensUsed.total).toBe(15);
     expect(phaseStatus('cross_source_relationships', state(), result)).toBe('done');
     expect(events.filter((e) => e.type === 'relationship_checked')).toHaveLength(3);

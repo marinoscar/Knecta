@@ -31,6 +31,8 @@ import {
 import { useSemanticModels } from '../hooks/useSemanticModels';
 import { usePermissions } from '../hooks/usePermissions';
 import { listAllRuns, deleteSemanticModelRun, getSemanticModelRun } from '../services/api';
+import { needsNames, runSourcesText, sourcesOfRun, tablesOfRun } from '../components/semantic-models/runs/runSources';
+import { useConnectionNames } from '../components/semantic-models/runs/useConnectionNames';
 import { isRunLive, retryRunState } from '../services/semanticModelRuns';
 import type { SemanticModel, SemanticModelStatus, SemanticModelRun } from '../types';
 import {
@@ -85,6 +87,10 @@ export default function SemanticModelsPage() {
   const [runsLoading, setRunsLoading] = useState(false);
   const [runsLoaded, setRunsLoaded] = useState(false);
   const [runsStatusFilter, setRunsStatusFilter] = useState<string>('');
+
+  // Runs name their connections; an older API gave ids only, and the names are looked up
+  const nameOf = useConnectionNames(activeTab === 1 && runs.some(needsNames));
+  const connectionsOf = (run: SemanticModelRun) => runSourcesText(sourcesOfRun(run), nameOf);
 
   // The run whose Retry is reading it. The ref blocks a second press before the state renders.
   const [retryingId, setRetryingId] = useState<string | null>(null);
@@ -240,7 +246,7 @@ export default function SemanticModelsPage() {
   const handleDeleteRun = async (run: SemanticModelRun) => {
     const ok = await confirm({
       title: 'Delete this run?',
-      body: `The run on “${run.databaseName}” will be deleted. This cannot be undone.`,
+      body: `The run on “${connectionsOf(run)}” will be deleted. This cannot be undone.`,
       confirmLabel: 'Delete',
       destructive: true,
     });
@@ -380,8 +386,8 @@ export default function SemanticModelsPage() {
     );
 
   const runColumns: Column<SemanticModelRun>[] = [
-    { key: 'database', header: 'Database', render: (r) => r.databaseName },
-    { key: 'tables', header: 'Tables', align: 'right', render: (r) => r.selectedTables.length },
+    { key: 'connections', header: 'Connections', render: (r) => <Box sx={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{connectionsOf(r)}</Box> },
+    { key: 'tables', header: 'Tables', align: 'right', render: (r) => tablesOfRun(r) },
     { key: 'status', header: 'Status', render: (r) => <StatusChip status={r.status} /> },
     { key: 'error', header: 'Error', render: runError },
     { key: 'created', header: 'Created', render: (r) => formatDate(r.createdAt) },
@@ -393,7 +399,7 @@ export default function SemanticModelsPage() {
       <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
         <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
           <Typography variant="body2" sx={{ fontWeight: 500, flexGrow: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
-            {run.databaseName}
+            {connectionsOf(run)}
           </Typography>
           <StatusChip status={run.status} />
         </Stack>
@@ -404,7 +410,7 @@ export default function SemanticModelsPage() {
         )}
         <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
           <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
-            {run.selectedTables.length} tables · {formatDate(run.createdAt)}
+            {tablesOfRun(run)} tables · {formatDate(run.createdAt)}
           </Typography>
           {runActions(run)}
         </Stack>

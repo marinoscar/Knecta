@@ -232,6 +232,37 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
     });
   });
 
+  describe('reading runs (#646)', () => {
+    it('gives their sources and counts the parts of their context, without its text in the counts', async () => {
+      const [first, second] = [await newConnection('Corrida Uno'), await newConnection('Corrida Dos', 'snowflake')];
+      const model = await newModel('run sources', { connectionId: first, databaseName: 'db' }, { connectionId: second, databaseName: null });
+      const semanticModelId = model.id;
+      const part = (kind: string, text: string) => ({ kind, title: kind === 'file' ? 'a.md' : '', text });
+      const contextParts = [part('file', 'uno ñ 🚀'), part('text', 'dos'), part('file', 'tres')];
+      const whole = await newRun([second, first], { semanticModelId, contextParts, instructions: 'joined text 🚀' });
+      const oldText = await newRun([first], { semanticModelId, selection: undefined, instructions: 'old' });
+      const empty = await newRun([first], { semanticModelId });
+
+      const uno = { key: 'corrida-uno', connectionId: first, connectionName: 'Corrida Uno', dbType: 'postgresql', databaseName: 'db' };
+      const dos = { key: 'corrida-dos', connectionId: second, connectionName: 'Corrida Dos', dbType: 'snowflake', databaseName: 'db' };
+      const expected = new Map([
+        [whole.id, { sources: [dos, uno], contextSummary: { parts: 3, files: 2, characters: 'joined text 🚀'.length } }],
+        [oldText.id, { sources: [uno], contextSummary: { parts: null, files: null, characters: 3 } }],
+        [empty.id, { sources: [uno], contextSummary: { parts: 0, files: 0, characters: 0 } }],
+      ]);
+
+      const listed = await service.listRuns(semanticModelId);
+      const all = (await service.listAllRuns({ pageSize: 100 })).runs;
+      expect(listed).toHaveLength(3);
+      for (const [id, view] of expected) {
+        for (const run of [listed.find((r) => r.id === id), all.find((r) => r.id === id), await service.getRunWithContext(id)]) {
+          expect(run).toMatchObject(view);
+        }
+      }
+      expect(listed[0]).not.toHaveProperty('contextParts');
+    });
+  });
+
   describe('deleting a connection', () => {
     const remove = (id: string) => removeConnection(asPrisma(), id);
     const exists = async (id: string) => (await prisma.dataConnection.count({ where: { id } })) === 1;

@@ -95,6 +95,12 @@ function locate(doc: unknown, key: string, kind: 'dataset' | 'field'): Located |
   return fieldIndex < 0 ? null : { datasetIndex, fieldIndex };
 }
 
+/** Every dataset of the document. */
+export function datasetsOf(doc: unknown): Obj[] {
+  const list = definition(doc)?.datasets;
+  return Array.isArray(list) ? list.filter(isObj) : [];
+}
+
 /** The dataset's Ossie object, or null when it is not in the document. */
 export function findDataset(doc: unknown, key: string): Obj | null {
   const at = locate(doc, key, 'dataset');

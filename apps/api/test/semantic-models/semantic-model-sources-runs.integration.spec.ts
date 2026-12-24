@@ -14,6 +14,7 @@ import { AgentService } from '../../src/semantic-models/agent/agent.service';
 
 interface FakeConnection {
   id: string;
+  name?: string;
   dbType: string;
   lastTestResult: boolean | null;
 }
@@ -63,6 +64,12 @@ describe('Semantic model runs over sources (#638)', () => {
     userId = user.id;
     const prisma = context.prismaMock;
     prisma.dataConnection.findUnique.mockImplementation(async ({ where }: any) => connections.get(where.id) ?? null);
+    prisma.dataConnection.findMany.mockImplementation(async ({ where, select }: any) =>
+      [...connections.values()]
+        .filter((c) => where.id.in.includes(c.id))
+        .map((c: any) => Object.fromEntries(Object.keys(select).map((column) => [column, c[column]]))),
+    );
+    prisma.semanticModelSource.findMany.mockResolvedValue([]);
     prisma.dataImport.findFirst.mockResolvedValue(null);
     prisma.auditEvent.create.mockResolvedValue({});
     prisma.semanticModelRun.create.mockImplementation(async ({ data }: any) => {
@@ -236,6 +243,7 @@ describe('Semantic model runs over sources (#638)', () => {
       context.prismaMock.semanticModel.findUnique.mockResolvedValue({ id: modelId });
       context.prismaMock.semanticModelRun.findMany.mockResolvedValue([...runs.values()]);
       context.prismaMock.semanticModelRun.count.mockResolvedValue(2);
+      context.prismaMock.$queryRaw.mockResolvedValue([]);
       for (const path of [`${modelId}/runs`, 'runs']) {
         const text = (await get(path).expect(200)).text;
         expect(text).toContain(created.id);
@@ -244,6 +252,82 @@ describe('Semantic model runs over sources (#638)', () => {
       for (const [args] of context.prismaMock.semanticModelRun.findMany.mock.calls) {
         expect(args.select).not.toHaveProperty('contextParts');
       }
+    });
+
+    describe('the sources and the context size of a run (#646)', () => {
+      const modelId = randomUUID();
+      const get = async (path: string) =>
+        (await request(context.app.getHttpServer()).get(`/api/semantic-models/${path}`).set(authHeader(token)).expect(200)).body.data;
+      /** The three reads of one stored run; the lists get what they select, the counts come from the database. */
+      const readings = async (id: string, counts: object[]) => {
+        const prisma = context.prismaMock;
+        prisma.semanticModel.findUnique.mockResolvedValue({ id: modelId });
+        prisma.semanticModelRun.findMany.mockImplementation(async ({ select }: any) =>
+          [...runs.values()].map((run) => Object.fromEntries(Object.entries(run).filter(([column]) => column in select))),
+        );
+        prisma.semanticModelRun.count.mockResolvedValue(runs.size);
+        prisma.$queryRaw.mockResolvedValue(counts);
+        const all = await get('runs');
+        const ofModel = await get(`${modelId}/runs`);
+        return [await get(`runs/${id}`), all.runs.find((r: any) => r.id === id), ofModel.find((r: any) => r.id === id)];
+      };
+
+      it('are in all three reads, in the order of the tables, with one query for the names of a page', async () => {
+        const [ventas, almacen] = [connection({ name: 'Ventas' }), connection({ name: 'Almacén', dbType: 'snowflake' })];
+        const contextParts = [
+          { kind: 'file', title: 'glossary.md', text: 'CONTEXTSECRET one' },
+          { kind: 'text', title: '', text: 'CONTEXTSECRET two' },
+        ];
+        const selection = [ref(almacen, 'stock'), ref(ventas, 'shop'), ref(almacen, 'stock', 'items')];
+        const created = (await post({ name: 'n', selection, contextParts }).expect(201)).body.data;
+        for (let i = 0; i < 5; i++) await post({ name: `n${i}`, selection: [ref(ventas, 'shop')] }).expect(201);
+        context.prismaMock.dataConnection.findMany.mockClear();
+
+        const read = await readings(created.id, [{ id: created.id, parts: 2, files: 1 }]);
+
+        for (const run of read) {
+          expect(run.sources).toEqual([
+            { key: null, connectionId: almacen, connectionName: 'Almacén', dbType: 'snowflake', databaseName: 'stock' },
+            { key: null, connectionId: ventas, connectionName: 'Ventas', dbType: 'postgresql', databaseName: 'shop' },
+          ]);
+          expect(run.contextSummary).toEqual({ parts: 2, files: 1, characters: created.instructions.length });
+          expect(JSON.stringify(run.contextSummary)).not.toContain('CONTEXTSECRET');
+        }
+        expect(read[1]).not.toHaveProperty('contextParts');
+        expect(read[2]).not.toHaveProperty('contextParts');
+        // One per request
+        expect(context.prismaMock.dataConnection.findMany).toHaveBeenCalledTimes(3);
+      });
+
+      it('name the keys of the sources of the model, and are told for a run from before the selection', async () => {
+        const id = connection({ name: 'Ventas' });
+        const created = (await post(legacy(id)).expect(201)).body.data;
+        Object.assign(runs.get(created.id), { selection: null, semanticModelId: modelId, instructions: 'one old text' });
+        context.prismaMock.semanticModelSource.findMany.mockResolvedValue([
+          { semanticModelId: modelId, key: 'ventas', connectionId: id, databaseName: null },
+        ]);
+
+        for (const run of await readings(created.id, [])) {
+          expect(run.sources).toEqual([{ key: 'ventas', connectionId: id, connectionName: 'Ventas', dbType: 'postgresql', databaseName: 'ventas' }]);
+          expect(run.contextSummary).toEqual({ parts: null, files: null, characters: 12 });
+        }
+      });
+
+      it('leave every other field of a run over one connection as it was, and null the name of a deleted connection', async () => {
+        const id = connection({ name: 'Ventas' });
+        const created = (await post(legacy(id)).expect(201)).body.data;
+        connections.delete(id);
+
+        const [one, ...listed] = await readings(created.id, []);
+
+        const added = {
+          sources: [{ key: null, connectionId: id, connectionName: null, dbType: null, databaseName: 'ventas' }],
+          contextSummary: { parts: 0, files: 0, characters: 0 },
+        };
+        expect(one).toEqual({ ...created, ...added, contextParts: null });
+        // `semanticModel` is only in the list of all runs
+        for (const run of listed) expect(run).toEqual({ ...created, ...added });
+      });
     });
 
     it('answers 403 without connections:read', async () => {

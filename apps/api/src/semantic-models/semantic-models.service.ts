@@ -32,9 +32,11 @@ import type { OssieSchemaProblem } from './agent/osi/ossie-schema-validator';
 import type { ExportModelQuery } from './dto/export-model-query.dto';
 import { outstandingFailedTables } from './regeneration/regeneration-types';
 import { joinContextParts, readableParts, storedRunParts, textAsParts } from './context/context-parts';
+import { countParts, countRunParts, runContextSummary } from './context/run-context-summary';
 import { sourceNotDiscoverable, assertCanListTables } from '../connections/source-discoverable';
 import { generationPlan, plannedDescription } from './sources/generation-plan';
 import { MODEL_SOURCES_INCLUDE, modelsOnConnection, toModelSources } from './sources/source-rows';
+import { describeRunSources } from './sources/run-source-views';
 import {
   assertSelectionSize,
   LegacySelection,
@@ -43,6 +45,7 @@ import {
   selectionOfLegacyBody,
   selectionOfRun,
   sourcesOfSelection,
+  StoredRun,
 } from './sources/run-selection';
 
 /** Every column of a run but its context parts: they can be megabytes, and no list shows them. */
@@ -51,6 +54,9 @@ const RUN_LIST_SELECT = Object.fromEntries(
     .filter((column) => column !== 'contextParts')
     .map((column) => [column, true]),
 ) as Prisma.SemanticModelRunSelect;
+
+/** A run as the lists read it: what its sources and the size of its context are told from. */
+type ListedRun = StoredRun & { id: string; semanticModelId: string | null; instructions: string | null };
 
 /** What `mapModel` reads besides the columns of the model. */
 const MODEL_INCLUDE = {
@@ -481,7 +487,7 @@ export class SemanticModelsService {
       select: RUN_LIST_SELECT,
     });
 
-    return runs.map((run) => this.mapRun(run));
+    return this.mapListedRuns(runs);
   }
 
   /**
@@ -644,7 +650,14 @@ export class SemanticModelsService {
   async getRunWithContext(runId: string) {
     const run = await this.prisma.semanticModelRun.findUnique({ where: { id: runId } });
     if (!run) throw new NotFoundException(`Semantic model run with ID ${runId} not found`);
-    return { ...this.mapRun(run), contextParts: storedRunParts(run.contextParts) };
+    const contextParts = storedRunParts(run.contextParts);
+    const [sources] = await describeRunSources(this.prisma, [run]);
+    return {
+      ...this.mapRun(run),
+      sources,
+      contextSummary: runContextSummary(run.instructions, contextParts && countParts(contextParts)),
+      contextParts,
+    };
   }
 
   /**
@@ -846,11 +859,9 @@ export class SemanticModelsService {
       this.prisma.semanticModelRun.count({ where }),
     ]);
 
+    const mapped = await this.mapListedRuns(runs);
     return {
-      runs: runs.map((run) => ({
-        ...this.mapRun(run),
-        semanticModel: run.semanticModel,
-      })),
+      runs: mapped.map((run, i) => ({ ...run, semanticModel: runs[i].semanticModel })),
       total,
       page,
       pageSize,
@@ -952,6 +963,19 @@ export class SemanticModelsService {
       createdAt: run.createdAt,
       updatedAt: run.updatedAt,
     };
+  }
+
+  /** The runs of a list, with their sources and the size of their context. The queries do not grow with the list. */
+  private async mapListedRuns(runs: readonly ListedRun[]) {
+    const [sources, parts] = await Promise.all([
+      describeRunSources(this.prisma, runs),
+      countRunParts(this.prisma, runs),
+    ]);
+    return runs.map((run, i) => ({
+      ...this.mapRun(run),
+      sources: sources[i],
+      contextSummary: runContextSummary(run.instructions, parts.get(run.id) ?? null),
+    }));
   }
 
   /**

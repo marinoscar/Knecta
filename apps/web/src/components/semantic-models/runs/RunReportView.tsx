@@ -17,10 +17,12 @@ import { listElements, type ModelElement } from '../../../services/semanticModel
 import { usePermissions } from '../../../hooks/usePermissions';
 import { EmptyState, StatusChip } from '../../../ui';
 import type { SemanticModelSource } from '../../../types';
-import { scopeLabel, tableId, type TableScope } from '../modelSources';
+import { keyLabel, scopeLabel, tableId, type TableScope } from '../modelSources';
 import { reasonSentence } from '../review/reasonSentences';
 import { CodeText } from '../review/ReviewParts';
+import { AcrossConnectionsReport } from './AcrossConnectionsReport';
 import { RejectedByChecks } from './RejectedByChecks';
+import { keyedSourcesOfRun } from './runSources';
 import { RunTracesDialog } from './RunTracesDialog';
 import { RegenerationSummary } from '../regeneration/RegenerationSummary';
 import {
@@ -32,6 +34,7 @@ import {
   plural,
   runCost,
   runDurationMs,
+  relationshipChecks,
   runSteps,
   runTitleDate,
 } from './runReport';
@@ -55,7 +58,7 @@ export interface RunReportViewProps {
   onRetryTable?: (table: string, scope?: { sourceKey?: string; database?: string }) => void;
   /** Tables still on the model's failed list; a table a later run recovered offers no retry. Omitted: every failed table of the run. */
   retryableTables?: readonly string[];
-  /** The sources of the model: with several, a failed table says which connection it is on. */
+  /** The sources of the model: with several, a failed table says which connection it is on. Omitted: those the run names. */
   sources?: readonly SemanticModelSource[];
 }
 
@@ -125,7 +128,7 @@ function ReviewRow({ title, body, action }: { title: ReactNode; body: ReactNode;
 
 function tiles(report: SemanticModelRunReport, spec: RunReportViewProps['spec']) {
   const failed = report.datasets.failed.length;
-  const checks = report.relationships.checks;
+  const checks = relationshipChecks(report);
   const relSub = checks
     ? [
         `${n(checks.passed)} proven`,
@@ -155,7 +158,7 @@ function tiles(report: SemanticModelRunReport, spec: RunReportViewProps['spec'])
     {
       label: 'Metrics',
       value: `${n(report.metrics.kept)} kept`,
-      sub: report.metrics.answer === 'failed' ? 'No usable answer from the model' : `${n(report.metrics.rejected)} rejected by checks`,
+      sub: report.metrics.answer === 'failed' ? 'No usable answer from the model' : `${n(report.metrics.rejected)} rejected by checks${report.metrics.notChecked ? `, ${n(report.metrics.notChecked)} not checked` : ''}`,
       subTone: (report.metrics.answer === 'failed' ? 'warning' : 'secondary') as Tone,
     },
     {
@@ -190,14 +193,16 @@ function relName(e: ModelElement): string {
   return e.name;
 }
 
-export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, onRetryTable, retryableTables, sources }: RunReportViewProps) {
+export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, onRetryTable, retryableTables, sources: modelSources }: RunReportViewProps) {
+  // A run opened without its model names its sources itself
+  const sources = modelSources ?? keyedSourcesOfRun(run);
   const { hasPermission } = usePermissions();
   const canReadTraces = hasPermission('semantic_models:read');
   const canRetry = Boolean(onRetryTable && modelId && hasPermission('semantic_models:generate'));
   const retryable = (entry: TableScope) => canRetry && (!retryableTables || retryableTables.includes(tableId(entry)));
   const [tracesOpen, setTracesOpen] = useState(false);
   const report = run.report ?? null;
-  const unproven = report?.relationships.checks?.inconclusive ?? 0;
+  const unproven = (report && relationshipChecks(report)?.inconclusive) ?? 0;
   const unprovenItems = useUnprovenRelationships(modelId, isLatest && unproven > 0);
 
   if (run.status === 'cancelled') {
@@ -311,6 +316,17 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
     );
   }
 
+  const unchecked = report.metrics.notChecked ?? 0;
+  if (unchecked > 0) {
+    reviewRows.push(
+      <ReviewRow
+        key="metrics-not-checked"
+        title={`${plural(unchecked, 'metric', 'metrics')} could not be checked`}
+        body={`${unchecked === 1 ? 'It uses' : 'They use'} tables of several connections, and no single data source can run such a formula. Read ${unchecked === 1 ? 'it' : 'each one'} before you accept it.`}
+      />,
+    );
+  }
+
   const domains = report.domains ?? null;
   const domainsFallback = domains ? domainsFallbackSentence(domains) : null;
   if (domains && domainsFallback) {
@@ -377,10 +393,32 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
               </Box>
             )}
           </Section>
+          {report.relationships.crossSource && (
+            <Section id="run-across" title="Relationships across connections">
+              <AcrossConnectionsReport found={report.relationships.crossSource} />
+            </Section>
+          )}
           <RejectedByChecks modelId={modelId} isLatest={isLatest} report={report} />
         </Box>
 
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: { xs: 2, sm: 3 }, minWidth: 0 }}>
+          {report.sources && report.sources.length > 0 && (
+            <Section id="run-sources" title="Connections of the run">
+              <Box component="ul" sx={{ m: 0, p: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                {report.sources.map((s) => (
+                  <Box component="li" key={s.sourceKey}>
+                    <Typography variant="body2" sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>
+                      {keyLabel(s.sourceKey, sources)}
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      {[plural(s.tables, 'table', 'tables'), s.failedTables > 0 ? `${n(s.failedTables)} failed` : null, s.durationMs > 0 ? `${formatDuration(s.durationMs)} reading it` : null].filter(Boolean).join(', ')}
+                    </Typography>
+                  </Box>
+                ))}
+              </Box>
+            </Section>
+          )}
+
           <Section id="run-steps" title="Steps of the run">
             <Box component="ol" sx={{ m: 0, p: 0, listStyle: 'none' }}>
               {steps.map((s) => (

@@ -44,6 +44,39 @@ export const CLEAN_REPORT: SemanticModelRunReport = {
   phases: PHASES_DONE.map((p) => ({ ...p, status: 'done' })),
 };
 
+/** #645: a run over two connections. */
+export const ACROSS_REPORT: SemanticModelRunReport = {
+  ...CLEAN_REPORT,
+  datasets: { selected: 6, generated: 5, failed: [{ table: 'public.returns', sourceKey: 'ops', reasonCode: 'timeout', message: 'x' }] },
+  relationships: {
+    kept: 7,
+    rejected: 1,
+    proofEnabled: true,
+    checks: { passed: 4, inconclusive: 0, failed: 0, notChecked: 0 },
+    crossSource: {
+      candidates: 4,
+      fromCode: 2,
+      fromContext: 1,
+      modelProposed: 1,
+      dropped: 0,
+      overLimit: 3,
+      excluded: [{ fromDataset: 'suppliers', fromColumns: ['id'], toDataset: 'customers', toColumns: ['id'], reasonCode: 'excluded_by_context' }],
+      rejected: [
+        { fromDataset: 'invoices', fromColumns: ['customer_id'], toDataset: 'customers', toColumns: ['id'], crossSource: true, outcome: 'failed', reasonCode: 'low_containment', engine: 'duckdb', sampledKeys: 5000, matchedKeys: 20, matchRate: 0.004 },
+      ],
+      selectionFailed: false,
+      checks: { passed: 2, inconclusive: 1, failed: 1, notChecked: 0 },
+      reasons: { low_containment: 1 },
+    },
+  },
+  metrics: { kept: 3, rejected: 0, notChecked: 2, answer: 'proposed', items: [] },
+  sources: [
+    { sourceKey: 'sales', tables: 4, failedTables: 0, durationMs: 72000 },
+    { sourceKey: 'ops', tables: 2, failedTables: 1, durationMs: 41000 },
+  ],
+  phases: [...CLEAN_REPORT.phases.slice(0, 5), { ...CLEAN_REPORT.phases[4], name: 'cross_source_relationships' }, ...CLEAN_REPORT.phases.slice(5)],
+};
+
 export const FAILED_REPORT: SemanticModelRunReport = {
   ...WARNINGS_REPORT,
   outcome: 'failed',
