@@ -512,15 +512,23 @@ An architecture spec (`apps/api/test/architecture/dataset-relation.spec.ts`) fin
 
 ### 14.2 Ontology and Data Agent (#674)
 
-- Prompts show a query dataset by name and fields, with no `Source` line. Generated SQL names the dataset (`FROM customers c`).
-- Code prepends one CTE per query dataset the statement uses, merged with the statement's own CTEs. A statement that defines a CTE with a dataset's name is refused. The stored final SQL is the full statement. A repair never changes a prepended CTE.
-- `checkAllQueryJoins` (`data-agent/agent/utils/join-check.ts`) runs on the statement before the CTEs are added. A statement that inlines the query's tables instead of naming the dataset is refused.
-- A relation name that equals a query dataset's name resolves to it **first**. Today `datasetOfTable` matches table names of `source` before dataset names, which would pick a table dataset over the same table.
-- `simple-query-check.ts`, `sql-lineage.ts`, `corroboration-sql.ts`, `diagnostics/error-info.ts`, `concept-coverage.ts`, `information.ts` resolve a query dataset by name; lineage shows the dataset and, beneath it, the tables its query reads.
-- The graph has a dataset node with `sourceKind: "query"` and the tables read; the join path resolver is unchanged.
-- Verified queries may name a query dataset; validation prepends the CTEs the same way.
-- MCP `get_dataset_schema` returns `sourceKind` and the tables, never the text. A `shareable` diagnostics bundle never holds it.
+Built. The detail is in [DATA_AGENT.md](../specs/DATA_AGENT.md#19-query-datasets) and [ONTOLOGY.md](../specs/ONTOLOGY.md).
+
+**Data Agent**
+
+- Prompts show a query dataset by name and fields, with a `Relation:` line in place of `Source:`. Generated SQL names the dataset (`FROM customers c`).
+- Code puts one CTE per query dataset the statement names in front of it at the warehouse boundary, merged with the statement's own CTEs, after checking the stored query again (`sources/dataset-statement.ts`, `dataset-statement-discovery.ts`). A statement that declares a CTE with a dataset's name is refused.
+- The stored and streamed SQL is the statement as the model wrote it, with the dataset names in `executedQueries[].queryDatasets`. A repair never changes a prepended CTE.
+- `checkAllQueryJoins` runs on the statement as written. A statement that reads the tables behind a query dataset in place of naming it is refused.
+- A relation name without a schema that equals a query dataset's name resolves to it **first**.
+- A dataset whose query cannot be read ends in `cannotAnswer` with reason `dataset_query_refused`, and nothing is sent.
+- MCP `get_dataset_schema` returns `sourceKind` and `sourceTables`, never the text. A diagnostics bundle never holds it.
 - The schema-only control arm is untouched.
+
+**Ontology**
+
+- The graph has a Dataset node with `sourceKind: "query"`, `sourceTables`, an empty `source` and no `source` in its YAML; the join path resolver is unchanged. Readers remove the query from graphs built earlier. RDF has `knecta:sourceKind` and `knecta:readsTable`.
+- Verified queries and a review's corrected SQL may name a query dataset; their dry runs, and the own-ontology benchmark, add the CTEs the same way.
 
 ## 15. Ontology Doctor (#675)
 
@@ -747,4 +755,17 @@ Where this section and an earlier point differ, this section says what was built
 105. **Doubled quotes in quoted names are parsed** by giving the grammar a stand-in name. The token rules, the validator and the statement that runs keep the text as written.
 106. **Small changes:** a source without a database takes the one a query's tables name; `tableOfDataset` gives the dataset name for a query dataset; `buildMetricSql` takes `relationOf`.
 107. **Not exercised:** Snowflake, file connections and DuckDB sessions on a real driver, a model call, the export headers over HTTP, the web and benchmarks.
+
+### Found while building #674 (2026-12-24)
+
+Where section 14.2 or an earlier point differs, these points say what was built.
+
+108. **The stored SQL is the model's statement plus dataset names**, not the full statement with its CTEs as section 14.2 first said. No query text may be in an SSE event or message metadata. So a copied statement does not run on the warehouse by itself, while its entry still says `runnableOnSource: true`.
+109. **Lineage names the dataset only**, not the tables its query reads beneath it.
+110. **A prompt quotes a relation name with double quotes** unless it is a plain identifier, whatever the dialect (`relationNameOf`). The CTE is quoted for the dialect and also quotes reserved words. `datasetRelationName`, which gives the dialect's form, has no caller.
+111. **The refusal of a table behind a query dataset** covers the join check and the simple tier only, with the datasets of the step or pack, and tables written with their schema. It is **not** applied to verified queries.
+112. **Refusal codes:** `DATASET_NAME_REDEFINED` and `STATEMENT_NOT_READ` are repairable; a query that no longer passes the rules, another connection, several sources and an engine without dataset queries end in `dataset_query_refused`.
+113. **A graph built earlier** is read without the query but has no `sourceTables` until a rebuild.
+114. **Open follow-ups:** the Ontology Doctor's verified query dry runs do not add the CTE (#675); a query over several connections is not supported (#676); the web does not show `queryDatasets` or the new reason yet.
+115. **Not verified:** a model call, the answer benchmark, the component checks, a graph database, Snowflake and a file connection. The file connection check that section 11 gives to #674 was not done.
 
