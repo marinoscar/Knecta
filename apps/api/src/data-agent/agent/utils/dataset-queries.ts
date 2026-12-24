@@ -144,3 +144,34 @@ export function inlinedQueryTableViolations(found: ReadonlyArray<{ table: string
       `It is part of the dataset ${datasets.join(', ')}: read that dataset by its own name after FROM or JOIN.`,
   );
 }
+
+/**
+ * Tables a statement reads with a schema in front that have the name of a
+ * query dataset and are no table dataset: the dataset is a relation of its
+ * own name alone, and `schema.name` is a table of the database. Returns, per
+ * such table, the dataset it was taken for.
+ */
+export function schemaQualifiedQueryDatasets(
+  tables: ReadonlyArray<{ name: string; schema: string | null }>,
+  datasets: ReadonlyArray<{ name: string; source: string } & QueryDatasetFields>,
+  datasetOf: (table: { name: string; schema: string | null }) => string | null,
+): Array<{ table: string; dataset: string }> {
+  const queries = datasets.filter((d) => isQueryDatasetRecord(d));
+  if (queries.length === 0) return [];
+  const found = new Map<string, string>();
+  for (const t of tables) {
+    if (!t.schema || datasetOf(t) !== null) continue;
+    const dataset = queries.find((d) => lower(d.name) === lower(unquote(t.name)));
+    if (dataset) found.set(`${lower(unquote(t.schema))}.${lower(unquote(t.name))}`, dataset.name);
+  }
+  return [...found].map(([table, dataset]) => ({ table, dataset }));
+}
+
+/** The violation sentence of `schemaQualifiedQueryDatasets`, for the join check and the simple tier. */
+export function schemaQualifiedViolations(found: ReadonlyArray<{ table: string; dataset: string }>, prefix = ''): string[] {
+  return found.map(
+    ({ table, dataset }) =>
+      `${prefix}the SQL reads the table ${table}, which is not a dataset. ` +
+      `The dataset ${dataset} is read by its own name alone after FROM or JOIN, with no schema in front.`,
+  );
+}

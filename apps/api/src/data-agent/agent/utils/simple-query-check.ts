@@ -159,6 +159,17 @@ export function findInlinedQueryTables(sql: string, datasets: SimpleCheckDataset
       violations.push(`The SQL reads the table ${table}, which is not a dataset. It is part of the dataset ${d.name}: read that dataset by its own name after FROM or JOIN.`);
     }
   }
+  // The name of a query dataset with a schema in front: a table of the database, not the dataset
+  const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  for (const d of datasets) {
+    if (d.sourceKind !== 'query') continue;
+    const found = new RegExp(`\\b(?:from|join)\\s+(?:only\\s+)?(?:[a-z0-9_$]+\\.)?([a-z0-9_$]+)\\.${escape(lower(d.name))}(?![a-z0-9_.$])`).exec(text);
+    if (!found) continue;
+    const table = `${found[1]}.${lower(d.name)}`;
+    if (tables.has(table) || seen.has(table)) continue;
+    seen.add(table);
+    violations.push(`The SQL reads the table ${table}, which is not a dataset. The dataset ${d.name} is read by its own name alone after FROM or JOIN, with no schema in front.`);
+  }
   return violations;
 }
 
