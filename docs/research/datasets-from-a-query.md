@@ -325,7 +325,7 @@ Built.
 
 A step that cannot run is `inconclusive`. A refused query is 200 `valid: false` with a problem at `/source` and opens no connection; a missing primary key is 200 `valid: false` with a problem at `/primary_key`. A field of a query dataset is checked against the query result.
 
-**Proofs and dry runs (built, #673).** Both read a query dataset through its query (section 14.1). A query over several sources stays `inconclusive` with `QUERY_DATASET_NOT_SUPPORTED_YET` until #676, and so does a caller that passes no sources. The Ontology Doctor passes them since #675.
+**Proofs and dry runs (built, #673).** Both read a query dataset through its query (section 14.1). Since #676 a query over several sources is read in DuckDB; a metric that mixes it with a dataset of a connection stays `inconclusive` with `QUERY_DATASET_NOT_SUPPORTED_YET`, and so does a caller that passes no sources. The Ontology Doctor passes them since #675.
 
 **Remap.** `POST elements/:elementId/remap` on a field of a query dataset takes a column of the query result (`field-remap.service.ts`). 503 `CATALOG_UNAVAILABLE` when the result columns cannot be read.
 
@@ -493,7 +493,7 @@ The web (#672) states under the input what AI sees. A draft marks "Drafted by AI
 
 ### 14.1 Readers (#673)
 
-**Built.** Since #675 the Ontology Doctor reads query datasets too. A query over several sources (#676) still answers `QUERY_DATASET_NOT_SUPPORTED_YET`. Before anything connects, every reader checks the stored query against the read-only rules again. The detail is in [SEMANTIC-MODELS.md](../specs/SEMANTIC-MODELS.md#reading-a-query-dataset-673).
+**Built.** Since #675 the Ontology Doctor reads query datasets too. Since #676 a query over several sources is read too. Before anything connects, every reader checks the stored query against the read-only rules again. The detail is in [SEMANTIC-MODELS.md](../specs/SEMANTIC-MODELS.md#reading-a-query-dataset-673).
 
 | Reader | With a query dataset, as built |
 |---|---|
@@ -575,6 +575,8 @@ Add to `FINDING_CATALOGUE` (`doctor.types.ts`), `finding-text.ts`, the web's `fi
 Sections 15.1 and 15.2 are the plan. The behaviour as built is in [ONTOLOGY-DOCTOR.md](../specs/ONTOLOGY-DOCTOR.md#query-datasets). The ten codes and the two treatment actions are as planned. The quick check-up runs each query once with zero rows, within the check-up's own time; the full examination reads at most 1000 rows of each, proves the key, and proves and dry-runs the relationships and metrics over a query dataset. A finding about a dataset as a whole is one per dataset (not one per table), with a cause in its subject that is part of its identity. Where it differs, see points 130 and later in section 21.
 
 ## 16. Several sources (#676)
+
+**Built by #676 (2026-12-24).** What was decided while building is in section 21, "Found while building #676".
 
 - **Naming.** Each table is written `<source>.<schema>.<table>` (`<source>.<database>.<schema>.<table>` where the source has several databases), where `<source>` is the source key with `-` written as `_` (`shop-warehouse` is `shop_warehouse`): a hyphen is not valid in an unquoted name. Keys hold no `_`, so the mapping is exact. A key that starts with a digit is quoted.
 - **Sources.** Two databases of one connection are two sources, so a query over both is cross-source.
@@ -829,3 +831,13 @@ Four defects were found and fixed. Where these points and an earlier one differ,
 140. **An error that only rows raise passed both tiers.** The full examination now reads a sample of at most 1000 rows of each query dataset, also one with no primary key, and keeps none. A failure is `query_dry_run_failed` with `fails_on_rows`, kept by later quick check-ups while the model is the same. This replaces point 136 for the full examination.
 141. **Still not caught:** an error in rows beyond the sample; any such error in a quick check-up; a verified query that reads a query dataset (not run yet, `inconclusive`); a lost permission is `inconclusive`, so the source changes guard does not refuse, as for a table dataset; and a finding of the full examination is not kept after the model changes.
 
+### Found while building #676 (2026-12-24)
+
+Where this section and an earlier point differ, this section says what was built.
+
+142. **A dataset over several connections is placed on a stand-in source.** It is on no connection, so the Data Agent and the other routing code treat it as a source of its own, of type DuckDB. A statement there reads such datasets only. A statement on a connection that names one is `QUERY_DATASET_OTHER_CONNECTION`.
+143. **Drift compares kinds of type, not type names**, for a query over several connections, because DuckDB types the columns. A one-connection query is compared as before.
+144. **The export says it is lossy in both versions.** `X-Ossie-Lossy-Mappings` is sent for 0.1.1 too, with `X-Ossie-Lossy-Datasets` naming the datasets.
+145. **The inputs are read again for every run**, also for each statement of a relationship proof. Nothing is cached, so no rows are held after the run and a result never mixes old and new rows.
+146. **Not supported:** a metric that mixes such a dataset with a dataset of a connection; relationship proposals by generation for a query dataset; a verified query that reads such a dataset with a warehouse table.
+147. **Not verified:** a real file connection, Snowflake and a model call. The data lake side of the integration test is a stand-in DuckDB session.

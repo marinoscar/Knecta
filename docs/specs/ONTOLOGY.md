@@ -152,6 +152,7 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
   sourceKind?: 'query';      // Query dataset only (#674)
   sourceTables?: string[];   // Query dataset only: the tables its query reads
   sourceKey?: string;        // Key of the model source (connection) the dataset is in; absent when it cannot be told
+  sourceKeys?: string[];     // Query over several connections only (#676): every source it reads; no sourceKey then
   description?: string;      // Business description
   yaml: string;              // Full OSI YAML for this dataset
   embedding: number[];       // Embedding of name, label, description and synonyms (not the YAML)
@@ -163,7 +164,7 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
 }
 ```
 
-**Query datasets (#674).** A dataset whose `source` is a query is a Dataset node like any other, with its fields and relationships. Its `source` is empty, `sourceKind` is `query`, `sourceTables` lists the tables read (`database.schema.table` or `schema.table`; empty when they cannot be told) and its `yaml` has no `source`. The query is in no node property. A graph built earlier may still hold the query as `source`: every reader removes it on the way out (`datasetNodeSource` and `datasetNodeYaml` in `utils/graph-payload.util.ts`) and returns `sourceKind: "query"` with no tables. A rebuild fills `sourceTables` and removes the stored text.
+**Query datasets (#674).** A dataset whose `source` is a query is a Dataset node like any other, with its fields and relationships. Its `source` is empty, `sourceKind` is `query`, `sourceTables` lists the tables read (`database.schema.table` or `schema.table`; empty when they cannot be told) and its `yaml` has no `source`. The query is in no node property. A graph built earlier may still hold the query as `source`: every reader removes it on the way out (`datasetNodeSource` and `datasetNodeYaml` in `utils/graph-payload.util.ts`) and returns `sourceKind: "query"` with no tables. A rebuild fills `sourceTables` and removes the stored text. A query that reads [several connections](SEMANTIC-MODELS.md#several-connections-676) has `sourceKeys` and no `sourceKey`. Its relationships are marked as between connections.
 
 #### Field Node
 
@@ -908,7 +909,7 @@ Returns the state of the ontology's value index, never its values:
 }
 ```
 
-`state` is `running` while a build runs (then `progress` has `fieldsDone`, `fieldsTotal`, `startedAt`). `reasonSkipped` is one of `not_text`, `calculated`, `key`, `time`, `sensitive`, `deny_pattern`, `no_source`, `stats_failed`, `no_values`, `too_many_values`, `field_cap`, `values_failed`, with several connections `source_unavailable`, `source_unresolved`, and for a query dataset `query_not_read_only`, `query_not_supported`.
+`state` is `running` while a build runs (then `progress` has `fieldsDone`, `fieldsTotal`, `startedAt`). `reasonSkipped` is one of `not_text`, `calculated`, `key`, `time`, `sensitive`, `deny_pattern`, `no_source`, `stats_failed`, `no_values`, `too_many_values`, `input_too_large`, `field_cap`, `values_failed`, with several connections `source_unavailable`, `source_unresolved`, and for a query dataset `query_not_read_only`, `query_not_supported`.
 
 **Response (404):** ontology not found
 
@@ -956,7 +957,8 @@ With several sources (#648) each field is read on the connection of its dataset.
 | `reasonSkipped` | When |
 |---|---|
 | `query_not_read_only` | The stored query no longer passes the rules, a table outside the model included. Nothing is sent |
-| `query_not_supported` | A query over several sources, or a connection that runs no dataset query |
+| `query_not_supported` | A connection that runs no dataset query |
+| `input_too_large` | A query over several connections reads a table with more rows than `dataAgent.research.intermediateRowCap` (#676) |
 | `source_unresolved` | The model has no source the query names |
 | `source_unavailable` | The session did not open |
 | `stats_failed`, `values_failed` | The count or the read of one field failed |

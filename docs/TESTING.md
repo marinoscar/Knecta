@@ -1085,6 +1085,18 @@ QUERY_READERS_IT_DATABASE=qds673 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
   npx jest --config ./test/jest.config.js dataset-query-readers.pg
 ```
 
+## Query Over Several Connections Tests (#676)
+
+`apps/api/test/dataset-query-cross-source.pg.integration.spec.ts` runs a dataset query over several connections on real PostgreSQL databases through the real driver, with DuckDB joining the rows. The data lake side is a stand-in DuckDB session, so no real file connection is exercised. No LLM key is needed. It runs only when `QUERY_CROSS_IT_DATABASE` names a throwaway database. The test also creates and drops `<name>_crm`, so the login in `POSTGRES_*` must be allowed to create databases.
+
+```bash
+cd apps/api
+QUERY_CROSS_IT_DATABASE=qds676 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
+  npx jest --config ./test/jest.config.js dataset-query-cross-source.pg
+```
+
+`apps/api/test/ontology-doctor-query-cross-source.pg.integration.spec.ts` checks the Ontology Doctor on such a dataset. Like the other Doctor PostgreSQL specs, it runs with `ONTOLOGY_DOCTOR_IT=1` and reads the server from `AUTH_E2E_PG_*`.
+
 ## Test Configuration
 
 ### Backend Configuration

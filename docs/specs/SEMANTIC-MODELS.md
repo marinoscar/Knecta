@@ -531,7 +531,7 @@ A `failed` pair is stored `rejected`, outside the model, with its proposal. A `p
 
 Ossie allows a dataset `source` to be a query. The design is in [datasets-from-a-query.md](../research/datasets-from-a-query.md) (sections 6, 7, 9, 10 and 11); it is binding and has the detail.
 
-**Built by #668:** recognising a query, the extension values, the read-only check, the list of tables read, the relation helper and the settings. **Built by #669:** the test of a query ([below](#testing-a-dataset-query-669)). **Built by #671:** the [AI draft](#drafting-a-dataset-query-with-ai-671). **Built by #670:** [creating and checking](#creating-and-checking-a-dataset-from-a-query-670) a query dataset. **Built by #673:** the [other readers of the model](#reading-a-query-dataset-673). There is no web screen yet. **Built by #674:** the ontology graph and the Data Agent ([DATA_AGENT.md](DATA_AGENT.md#19-query-datasets)). The editor (#672), the Ontology Doctor (#675) and queries over several connections (#676) are not built. Until then, do not assume that any of them handles a query dataset.
+**Built by #668:** recognising a query, the extension values, the read-only check, the list of tables read, the relation helper and the settings. **Built by #669:** the test of a query ([below](#testing-a-dataset-query-669)). **Built by #671:** the [AI draft](#drafting-a-dataset-query-with-ai-671). **Built by #670:** [creating and checking](#creating-and-checking-a-dataset-from-a-query-670) a query dataset. **Built by #673:** the [other readers of the model](#reading-a-query-dataset-673). **Built by #672:** the web screens. **Built by #674:** the ontology graph and the Data Agent ([DATA_AGENT.md](DATA_AGENT.md#19-query-datasets)). **Built by #675:** the [Ontology Doctor](ONTOLOGY-DOCTOR.md#query-datasets). **Built by #676:** [queries over several connections](#several-connections-676). The sections from #669 to #673 describe a query over one connection; that section says what differs over several.
 
 **How a query is recognised.** `parseDatasetSource(dataset, sources?)` returns `ParsedSource`, with `kind: 'table'`, `'query'` or `'none'`; `datasetTable` gives the table of a table dataset (else null) and `isQueryDataset` answers the question alone. The text is classified before it is split at dots:
 
@@ -544,7 +544,7 @@ Ossie allows a dataset `source` to be a query. The design is in [datasets-from-a
 | Value | Rules |
 |-------|-------|
 | `source_kind` | `"query"`; absent on a table dataset |
-| `source_keys` | The sources the query reads; one entry until #676. A query dataset has no `source_key` |
+| `source_keys` | The sources the query reads: one, or two or more for a [query over several connections](#several-connections-676). A query dataset has no `source_key` |
 
 `setQuerySources` writes both and removes `source_key`; `setDatasetQuery` also sets the query as the `source`, as written; `statedSourceKeys` reads `source_keys`.
 
@@ -574,7 +574,7 @@ Ossie allows a dataset `source` to be a query. The design is in [datasets-from-a
 
 `POST /api/semantic-models/:id/dataset-queries/test` with `{ sql, sourceKeys? }` (`semantic_models:write`; request, response and errors in [API.md](../API.md#test-a-dataset-query-qds3)). It tells whether the query works, which columns it gives and its first rows. It stores nothing and calls no model. Code: `apps/api/src/semantic-models/dataset-queries/` (`dataset-query-test.ts` pure parts, `dataset-query-test.service.ts`, `dataset-query-test.controller.ts`).
 
-The query reads one source. `sourceKeys` may be left out when the model has exactly one.
+`sourceKeys` names the sources the query reads. It may be left out when the model has exactly one. Two or more keys make a [query over several connections](#several-connections-676).
 
 **Check order.** A later check is `not_run` when an earlier one stops the test.
 
@@ -647,7 +647,7 @@ Not verified on a real engine: Snowflake's column types, time limit and error po
 
 `POST /api/semantic-models/:id/dataset-queries/draft` (`semantic_models:write`; request, response and errors in [API.md](../API.md#draft-a-dataset-query-with-ai-qds5)). A person describes a dataset in plain language, and may send the query in the editor to refine it. The answer is a proposed query. No element is created or changed, and no query runs on a warehouse. Code: `apps/api/src/semantic-models/dataset-queries/dataset-query-draft.*.ts` (`catalog` and `prompt` are pure).
 
-It needs `semanticModel.queryDatasets.enabled` and `ai.enabled`, and reads one source (`sourceKeys` may be left out when the model has exactly one).
+It needs `semanticModel.queryDatasets.enabled` and `ai.enabled`. `sourceKeys` may be left out when the model has exactly one source. Two or more keys ask for [DuckDB SQL over several connections](#several-connections-676).
 
 **What the model sees.**
 
@@ -760,7 +760,7 @@ A row from the first is `KEY_HAS_NULLS`, a row from the second `KEY_NOT_UNIQUE`.
 
 Design record: [datasets-from-a-query.md](../research/datasets-from-a-query.md), sections 14.1 and 21. Code: `sources/dataset-relation.ts` (pure), `sources/dataset-relation-session.ts`, `discovery/discovery.service.ts` (`relationRefs`), `elements/dataset-columns.service.ts`, `regeneration/query-drift.ts`, `interchange/import-queries.ts`.
 
-Every reader checks the stored query against the [read-only rules](#query-as-a-dataset-source-668) again before anything connects. The length limit is not applied again. A query over several sources is not read (#676).
+Every reader checks the stored query against the [read-only rules](#query-as-a-dataset-source-668) again before anything connects. The length limit is not applied again. A query over several sources is read as [below](#several-connections-676).
 
 **Proofs and dry runs.** Both forms are built in code:
 
@@ -774,7 +774,7 @@ The measures and reason codes are those of a table. The rules are checked twice:
 | Outcome of `inconclusive` | When |
 |---|---|
 | `QUERY_NOT_READ_ONLY` | The stored query no longer passes the rules (nothing is sent), or PostgreSQL refuses a write (`25006`) |
-| `QUERY_DATASET_NOT_SUPPORTED_YET` | A query over several sources (#676), or a caller that passes no sources |
+| `QUERY_DATASET_NOT_SUPPORTED_YET` | A metric that mixes a dataset over several connections with a dataset of a connection, or a caller that passes no sources or cannot open connections |
 | `unsupported_engine` | The connection runs no dataset query |
 
 **Columns.** The columns of a query dataset are those of its result, read by a zero-row run and used by the remap of a field, the check of a field and `GET .../elements/:elementId/columns`. They are cached in the API process per model version and query, for at most 10 minutes and 200 entries. Limits:
@@ -785,13 +785,77 @@ The measures and reason codes are those of a table. The rules are checked twice:
 
 **Read-only session.** Drift, the profile of a regeneration and the value index read a stored query in a session of their own (`withDatasetRelation`), with `testTimeoutSeconds` for each statement. Each statement passes `validateReadOnly`. They work while `queryDatasets.enabled` is off.
 
-**Import.** `POST import` checks each query dataset in code: the rules for one source of the model, a `primary_key`, `enabled`, and the tables it reads by catalog listing. No query is run. A failure is a problem in `IMPORT_INVALID`, on a dry run too (codes in [API.md](../API.md#post-semantic-modelsidimport)). Imported query datasets get `source_kind` and `source_keys`. A `source` that is neither a table nor a query and has a space outside quotes is refused unless the model already stores it.
+**Import.** `POST import` checks each query dataset in code: the rules for the source or sources it names, a `primary_key`, `enabled`, and the tables it reads by catalog listing. No query is run. A failure is a problem in `IMPORT_INVALID`, on a dry run too (codes in [API.md](../API.md#post-semantic-modelsidimport)). Imported query datasets get `source_kind` and `source_keys`. A `source` that is neither a table nor a query and has a space outside quotes is refused unless the model already stores it.
 
-**Export.** Both `spec=0.1.1` and `spec=0.3` write the query as the `source` string. There is no 0.3 import.
+**Export.** Both `spec=0.1.1` and `spec=0.3` write the query as the `source` string. A query over several connections is also [marked as lossy](#several-connections-676). There is no 0.3 import.
 
 **Prompts.** No prompt of the generation steps, the element drafts or the suggestions holds a dataset's query text. A description prompt names the dataset and the tables the query reads; the others say "a query". The [query draft](#drafting-a-dataset-query-with-ai-671) is the exception by design: it sends the query in the editor.
 
 **Not exercised:** Snowflake, file connections on a real driver, and a model call.
+
+### Several connections (#676)
+
+A query dataset with two or more `source_keys` reads tables of several connections. Knecta runs it itself, in DuckDB. Code: `sources/dataset-query.ts` (rules), `sources/cross-source-relation.ts` (reading and running), `sources/dataset-relation.ts`.
+
+**How to write it.** The query is DuckDB SQL. Each table carries its source in front:
+
+- `<source>.<schema>.<table>`;
+- `<source>.<database>.<schema>.<table>` where the source has no fixed database.
+
+`<source>` is the source key with `-` written as `_` (`shop-warehouse` is `shop_warehouse`). A name that is not a plain identifier is written in double quotes. Two databases of one connection are two sources.
+
+**Refused before any connection.**
+
+| Refused | Problem |
+|---|---|
+| A table with no source, or with a name that is no source of the model | `unknown_table`, `reason: source_missing` |
+| A source of the model that the query does not name in `sourceKeys` | `unknown_table`, `reason: source_not_chosen` |
+| A file or a path, a function that reads a file or the network, or another function in `FROM` | `unknown_table`, `reason: not_a_table` or `source_missing` |
+| A table name used as a column | `unknown_table`, `reason: table_as_column` |
+| `ATTACH`, any write, a second statement | The [read-only rules](#query-as-a-dataset-source-668) |
+
+A key in `sourceKeys` that the model does not have is 422 `SOURCE_NOT_FOUND`. Every source must be on an engine that runs dataset queries.
+
+**How it runs.**
+
+1. For each table, code builds one read-only `SELECT` of the columns the query names. It takes all columns when that cannot be told (`*`, `NATURAL`, a whole row). The statement is checked again and runs on the read-only path of that table's connection.
+2. It reads at most `dataAgent.research.intermediateRowCap` rows (default 10000). A table over the cap ends the read with `input_too_large`, naming the source and the table. No result over part of the rows is ever computed.
+3. The connections are closed. The rows are loaded into an in-memory DuckDB session, which is then locked (`DUCKDB_MEMORY_LIMIT`, `DUCKDB_THREADS`).
+4. The query runs there, with each table name replaced by the name of its loaded input.
+
+Nothing is attached. No connection sees the tables of another. The rows are read again for each run; nothing is cached.
+
+**Test.** The response adds `inputs: [{ sourceKey, table, rows, durationMs }]`, `joinMs` (time in DuckDB) and `inputRowCap`. A table over the cap is the problem `input_too_large`, and `runs` is `inconclusive`. `readOnlySession` is `in_place` only when every connection's session is read-only.
+
+**Draft.** The model gets the catalog of each chosen source, with the prefixed names, and is asked for DuckDB SQL. The table and size limits are shared between the sources.
+
+**Create, replace, check, columns.** The routes take several `sourceKeys`. The dataset stores them all. The key proof runs in DuckDB over the same inputs. A create whose test hits the cap is 503 `CONNECTION_UNAVAILABLE` (`details.reason: input_too_large`) and stores nothing.
+
+**Other readers.**
+
+| Reader | Behaviour |
+|---|---|
+| Relationship proof and recheck | Proven as a [relationship between connections](#relationships-between-connections-645), with the keys read through the dataset's query. `input_too_large` is `inconclusive` |
+| Metric dry run | Runs in DuckDB when every dataset of the metric is of this kind. A metric that mixes one with a dataset of a connection is `inconclusive` with `QUERY_DATASET_NOT_SUPPORTED_YET` |
+| Drift | Columns are compared by name and by kind of type (number, text, time, other), because DuckDB types them. An entry carries `sourceKeys`; a removed or unreadable table carries its `sourceKey` |
+| Value index | Read through DuckDB. A field whose input is over the cap is skipped with `input_too_large` |
+| Ontology graph | The Dataset node carries `sourceKeys` |
+| Data Agent | [DATA_AGENT.md](DATA_AGENT.md#19-query-datasets) |
+| Ontology Doctor | [ONTOLOGY-DOCTOR.md](ONTOLOGY-DOCTOR.md#query-datasets) |
+
+**Export and import.** The export keeps the query as the `source` string in both versions. Another tool cannot run it, so the export marks it: the dataset counts in `X-Ossie-Lossy-Mappings` (then sent for 0.1.1 too) and is named in `X-Ossie-Lossy-Datasets`. Import checks the rules in code and looks each table up on its own source. It never runs the query.
+
+**Web.** In the query step, "+ Connection" adds a second connection, and a note explains the change. "Insert a table" asks which connection and inserts the prefixed name. A test shows the rows read on each connection and the join time. The connections of a stored dataset cannot be changed with "Edit query". For a source with no fixed database whose database the model cannot tell yet, the person types the database.
+
+**Limits.**
+
+- A metric that mixes such a dataset with a dataset of a connection is not run.
+- Generation proposes no relationship for a query dataset. A person adds one.
+- A verified query that reads such a dataset together with a warehouse table is refused.
+- Nothing is cached, so each test, answer and check-up reads the tables again.
+- The query is valid inside Knecta only.
+
+**Tests.** `apps/api/test/dataset-query-cross-source.pg.integration.spec.ts` uses real PostgreSQL databases. Its data lake side is a stand-in DuckDB session. No real file connection, Snowflake or model call was exercised.
 
 ---
 ## API Endpoints
