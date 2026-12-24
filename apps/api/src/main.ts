@@ -56,7 +56,8 @@ async function bootstrap() {
   // Global prefix for all routes
   app.setGlobalPrefix('api');
 
-  // CORS: same-origin policy (CORS_ORIGIN) for the app; OAuth discovery,
+  // CORS: only the app's own origin (APP_URL, or CORS_ORIGIN) with
+  // credentials, never a reflected origin; OAuth discovery,
   // token/revoke and the MCP endpoint are open to any origin without
   // credentials (see src/oauth/oauth-cors.ts).
   // application/x-www-form-urlencoded bodies (OAuth token endpoint) are parsed
